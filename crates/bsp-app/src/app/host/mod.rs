@@ -14,7 +14,7 @@
 //!   its own, a page to open.
 //! - [`jobs`]: the work of add-ons the user can watch, in the corner where exports are.
 //! - [`commands`]: the command search (Ctrl+K). [`keys`]: the add-ons' keys.
-//! - [`search`]: what the settings' search finds of them. [`first`]: the first start.
+//! - [`first`]: what add-ons ask at the first start.
 
 pub mod asks;
 pub mod commands;
@@ -29,7 +29,6 @@ pub mod manage;
 pub mod pages;
 pub mod parts;
 pub mod pictures;
-pub mod search;
 mod storages;
 
 use std::path::{Path, PathBuf};
@@ -37,6 +36,7 @@ use std::sync::Arc;
 
 use backspin_contract::link::ToHost;
 use backspin_contract::package::SettingValue;
+use backspin_contract::place::Place;
 use bsp_i18n::language;
 use bsp_model::ids::ClipId;
 use bsp_store::{AppPaths, packages};
@@ -46,11 +46,11 @@ use ui_view::{Added, For, Kept, Looks, Places};
 
 use self::games::brought::{self, Brought};
 use self::line::{Line, State, kept, pipe};
-use self::manage::details;
 use self::manage::list::Asked;
-use self::manage::values::{Changed, Whose};
+use self::manage::uninstall;
+use self::manage::values::{self, Changed, Whose};
 use super::App;
-use super::nav::{Move, Page, Section};
+use super::nav::{Move, Page};
 
 /// What the app needs from outside for its add-ons (`super::parts`).
 pub struct HostParts {
@@ -104,6 +104,14 @@ impl HostParts {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Slot(u16);
 
+#[cfg(test)]
+impl Slot {
+    /// The slot of the `at`th piece, for a test without a host.
+    pub const fn nth(at: u16) -> Self {
+        Self(at)
+    }
+}
+
 /// The add-ons as the shell holds them.
 pub struct Host {
     pub places: Places,
@@ -112,6 +120,7 @@ pub struct Host {
     /// most as many as the installed add-ons have pages.
     names: Vec<(String, String)>,
     pub asks: asks::Asks,
+    pub uninstalls: uninstall::Uninstalls,
     pub commands: commands::Commands,
     pub first: first::First,
     pub drafts: ui_view::form::Drafts,
@@ -126,7 +135,6 @@ pub struct Host {
     /// The day of the last pass.
     day: Option<ui_library::logic::words::Day>,
     keys: keys::Keys,
-    found: search::Found,
 }
 
 impl Host {
@@ -141,6 +149,7 @@ impl Host {
             line,
             names: Vec::new(),
             asks: asks::Asks::default(),
+            uninstalls: uninstall::Uninstalls::default(),
             commands: commands::Commands::default(),
             first: first::First::new(is_first_start),
             drafts: ui_view::form::Drafts::default(),
@@ -150,7 +159,6 @@ impl Host {
             told: None,
             day: None,
             keys: keys::Keys::default(),
-            found: search::Found::default(),
         }
     }
 
@@ -206,10 +214,12 @@ pub fn library_id(clip: backspin_contract::clip::ClipId) -> Option<ClipId> {
     clip.to_string().parse().ok()
 }
 
-/// Whether the add-on of `slot` is installed no more.
-fn is_out(host: &Host, slot: Slot) -> bool {
+/// Whether the settings of the add-on of `slot` have no page any more: it is off, or gone.
+fn is_without_form(host: &Host, slot: Slot) -> bool {
     let (id, _) = host.name_of(slot);
-    host.places.is_known() && !host.places.addons().iter().any(|addon| addon.package.id == id)
+    let addons = host.places.addons();
+    host.places.is_known()
+        && !addons.iter().any(|addon| addon.package.id == id && values::has_form(addon))
 }
 
 /// Every pass, also while the window is minimized: what the host sent, and what follows from it.
@@ -234,6 +244,7 @@ pub fn follow(app: &mut App, ctx: &Context) {
     }
     if app.host.places.take_host_gone() {
         app.host.asks.forget();
+        app.host.uninstalls.forget();
         app.exports.forget_host();
     }
     let tag = language().tag;
@@ -254,15 +265,14 @@ pub fn follow(app: &mut App, ctx: &Context) {
         app.library.read_again(&clips.unwrap_or_default(), &app.background);
     }
     keys::follow(app, is_new);
-    search::follow(app, is_new);
     asks::follow(app, ctx);
+    uninstall::follow(app, ctx.input(|input| input.time));
     jobs::follow(app);
     first::follow(app);
     // The page of an add-on that was switched off is gone.
     let home = match app.history.current() {
         Page::Own(slot) if pages::is_gone(&app.host, slot) => Page::Library,
-        Page::OwnSettings(slot) if pages::is_gone(&app.host, slot) => Page::Addons,
-        Page::OneAddon(slot) if is_out(&app.host, slot) => Page::Addons,
+        Page::OneAddon(slot) if is_without_form(&app.host, slot) => Page::Addons,
         _ => return,
     };
     super::actions::navigate(app, ctx, Move::Open(home));
@@ -291,7 +301,7 @@ pub fn dress(app: &mut App, ctx: &Context) {
     look::wear(ctx, looks.worn());
     app.ui_state.look = looks.choice().cloned();
     let names = looks.offered().iter().map(|offered| offered.name.clone()).collect();
-    app.settings.set_looks(ui_settings::Looks { names, worn: looks.worn_at() });
+    app.settings.added().set_looks(ui_settings::Looks { names, worn: looks.worn_at() });
     ctx.request_repaint();
 }
 
@@ -300,6 +310,7 @@ pub fn dress(app: &mut App, ctx: &Context) {
 pub fn show_over(app: &mut App, ctx: &Context) {
     if !app.host.first.is_open() {
         asks::show(app, ctx);
+        uninstall::show(app, ctx);
         commands::show(app, ctx);
     }
 }
@@ -309,10 +320,16 @@ pub fn own_icon(added: &Added) -> Option<icons::Icon> {
     added.contribution.icon.as_ref().and_then(|icon| icons::Icon::named(&icon.0))
 }
 
-/// Opens a page an add-on has for its settings.
-pub fn open_page(app: &mut App, ctx: &egui::Context, (addon, page): (&str, &str)) {
-    let slot = app.host.slot(addon, page);
-    super::actions::navigate(app, ctx, Move::Open(Page::OwnSettings(slot)));
+/// The page the settings of the add-on `id` have: the one it brings, or the app's form of what it
+/// names ([`values::has_form`]). None while it is off.
+pub fn page_of(host: &mut Host, id: &str) -> Option<Page> {
+    let own = host.places.at(&Place::Settings, None).into_iter().find(|added| added.addon == id);
+    if let Some(added) = own.filter(|added| host.places.stands(added)) {
+        return Some(Page::OwnSettings(host.slot(id, &added.contribution.id)));
+    }
+    let addons = host.places.addons();
+    let has_form = addons.iter().any(|own| own.package.id == id && values::has_form(own));
+    has_form.then(|| Page::OneAddon(host.slot(id, "")))
 }
 
 /// Saves `value` for the setting `whose` names; none lets the value under it hold again.
@@ -324,33 +341,17 @@ fn save(host: &Host, whose: Whose, value: Option<SettingValue>) {
 /// Carries out what the user asked on the Add-ons page or an add-on's.
 pub fn run(app: &mut App, ctx: &Context, asked: Asked) {
     match asked {
-        Asked::Open(id) => {
-            let slot = app.host.slot(&id, "");
-            super::actions::navigate(app, ctx, Move::Open(Page::OneAddon(slot)));
-        }
-        Asked::Settings(id, contribution) => open_page(app, ctx, (&id, &contribution)),
+        Asked::Open(page) => super::actions::navigate(app, ctx, Move::Open(page)),
         Asked::Switch(id, is_on) => app.host.places.switch(&id, is_on),
-        Asked::StartAgain(addon) => app.host.places.send(ToHost::Reload { addon }),
-        Asked::StartHost => app.host.start(),
-        Asked::Add => asks::pick_addon(app, ctx),
-        Asked::Remove(addon) => app.host.asks.remove(addon),
-        Asked::Pieces(addon, pieces, shows) => {
-            let hidden = &mut app.ui_state.hidden_pieces;
-            for piece in pieces {
-                let key = details::piece_key(&addon, &piece);
-                hidden.retain(|own| *own != key);
-                if !shows {
-                    hidden.push(key);
-                }
+        Asked::Restart(addon) => {
+            // A storage's engine is reached by a line of its own.
+            if let Some(own) = app.addons.storages().iter().find(|own| own.addon == addon) {
+                app.addons.restart(own.id.as_str());
             }
-            app.host.places.set_hidden(hidden.clone());
+            app.host.places.send(ToHost::Reload { addon });
         }
-        Asked::Colours => {
-            super::actions::navigate(app, ctx, Move::Open(Page::Settings(Section::General)));
-        }
-        Asked::Allow(id, permission, is_allowed) => {
-            app.host.places.allow(&id, &permission, is_allowed);
-        }
+        Asked::StartHost => app.host.start(),
+        Asked::Uninstall(addon) => uninstall::ask(app, &addon),
         Asked::Values(Changed::Value(whose, value)) => save(&app.host, whose, value),
         Asked::Values(Changed::Secret(addon, name, value)) => {
             app.host.places.send(ToHost::SetSecret { addon, name, value });

@@ -681,6 +681,7 @@ name = "bsp-app"
 version = "0.7.3"
 dependencies = [
  "backspin-contract",
+ "bsp-addon-stage",
  "bsp-decode",
  "bsp-draw",
  "bsp-games",
@@ -695,6 +696,7 @@ dependencies = [
  "egui",
  "egui_kittest",
  "image",
+ "organise",
  "raw-window-handle",
  "serde",
  "serde_json",

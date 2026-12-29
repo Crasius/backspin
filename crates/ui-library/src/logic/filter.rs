@@ -2,8 +2,8 @@
 //! it, the popover's field too), a game and, within it, that game's own sub-filters (the
 //! facets of its sessions, the kind of moment, how the clip was saved), a tag, where the clip is
 //! (on this PC, also or only in the cloud: [`super::place::Where`]), the favourites, and a search.
-//! Pure predicates on one entry,
-//! so the derived view ([`super::derived::Derived`]) runs them once per change.
+//! Pure predicates on one entry, so the derived view ([`super::derived::Derived`]) runs them once
+//! per change.
 //!
 //! - A [`Field`] holds one value at most (a [`Pick`]); the fields combine with "and".
 //! - The sub-filters belong to the chosen game: another game, or none, drops them

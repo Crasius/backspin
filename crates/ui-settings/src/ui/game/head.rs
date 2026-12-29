@@ -101,8 +101,9 @@ fn tab_row(ui: &mut Ui, page: &mut SettingsPage, tabs: &[Tab], tab: Tab) {
     let labels: Vec<&str> = tabs.iter().map(|tab| tab.label(page)).collect();
     let mut selected = tabs.iter().position(|other| *other == tab).unwrap_or(0);
     let id = ui.make_persistent_id("ui-settings game tabs");
-    let changed = tabs::tabs(ui, id, &labels, &mut selected);
-    if changed && let Some(chosen) = tabs.get(selected) {
+    if tabs::tabs(ui, id, &labels, &mut selected)
+        && let Some(chosen) = tabs.get(selected)
+    {
         page.view.tab = *chosen;
     }
 }

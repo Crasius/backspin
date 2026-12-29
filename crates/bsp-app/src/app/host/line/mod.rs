@@ -1,8 +1,8 @@
 //! The way to the add-on host.
 //!
 //! A [`Line`] is a [`ui_view::Link`] that also knows how it stands. It connects by itself when a
-//! message goes out that the user or a view waits for ([`needs_host`]), and lets go of the host when
-//! nothing needs it any more ([`Line::rest`]): a Backspin whose add-ons are all off runs none.
+//! message goes out that the user or a view waits for ([`needs_host`]), and lets go of the host
+//! when nothing needs it any more ([`Line::rest`]): a Backspin whose add-ons are all off runs none.
 //!
 //! [`pipe`] is the real one. [`kept`]: what pages showed last, on the disk, so the first frame is
 //! whole without it.

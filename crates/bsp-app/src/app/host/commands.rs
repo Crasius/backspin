@@ -1,18 +1,20 @@
 //! The command search (Ctrl+K): everything the app and its add-ons can open or do, found by typing.
 //!
+//! - It opens only while an add-on that did not come with Backspin brings an action or a page:
+//!   without one everything has its place in the window, and Ctrl+K does nothing.
 //! - It stands near the window's top at one size, so nothing jumps while the list gets shorter. The
 //!   first entry is always chosen: typing and Enter is enough.
 //! - The add-ons' own actions come first, then the pages. An entry of an add-on names it at its
 //!   right end, before its key.
-//! - **An action's key** ([`Contribution::key`]) runs it from every page, and a page's key opens it.
-//!   The app's own keys are read before, so an add-on takes none of them away; while something is
-//!   typed, or a question stands, only the search field and the question have the keys.
+//! - **An action's key** ([`Contribution::key`]) runs it from every page, and a page's key opens
+//!   it. The app's own keys are read before, so an add-on takes none of them away; while something
+//!   is typed, or a question stands, only the search field and the question have the keys.
 //!
 //! [`Contribution::key`]: backspin_contract::place::Contribution::key
 
 use std::rc::Rc;
 
-use backspin_contract::link::About;
+use backspin_contract::link::{About, AddonState};
 use backspin_contract::place::Place;
 use bsp_i18n::t;
 use egui::accesskit::Role;
@@ -46,6 +48,13 @@ pub struct Commands {
     open: Option<Search>,
 }
 
+#[cfg(test)]
+impl Commands {
+    pub fn is_open(&self) -> bool {
+        self.open.is_some()
+    }
+}
+
 #[derive(Default)]
 struct Search {
     query: String,
@@ -73,8 +82,8 @@ struct Entry {
 /// At the end of a frame, after the pages read their keys: opens the search, draws it, and runs an
 /// add-on's action by its key.
 pub fn show(app: &mut App, ctx: &Context) {
-    let is_asked = app.host.asks.is_open();
-    if ctx.input_mut(|input| consume_shortcut(input, OPEN)) && !is_asked {
+    let is_asked = app.host.asks.is_open() || app.host.uninstalls.is_asking();
+    if is_offered(app) && ctx.input_mut(|input| consume_shortcut(input, OPEN)) && !is_asked {
         app.host.commands.open = match app.host.commands.open.take() {
             Some(_) => None,
             None => Some(Search::default()),
@@ -111,6 +120,16 @@ pub fn show(app: &mut App, ctx: &Context) {
     if let Some(does) = does {
         run(app, ctx, does);
     }
+}
+
+/// Whether an add-on from elsewhere that is on brings something to find (module doc).
+fn is_offered(app: &App) -> bool {
+    let addons = app.host.places.addons();
+    let brings = |own: &AddonState| {
+        let mut pieces = own.package.setup.contributions.iter();
+        pieces.any(|piece| matches!(piece.place, Place::Command | Place::Page))
+    };
+    addons.iter().any(|own| own.is_on && !own.is_ours && brings(own))
 }
 
 fn run(app: &mut App, ctx: &Context, does: Does) {

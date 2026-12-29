@@ -14,8 +14,8 @@ use backspin_contract::drawing::Drawing;
 use backspin_contract::link::{AddonState, Condition, FromHost, JobState, ToHost};
 use backspin_contract::message::ViewId;
 use backspin_contract::package::{
-    Package, Permission, Setting, SettingChoice, SettingKind, SettingValue, SettingValues, Setup,
-    Wish,
+    Matter, Package, Permission, Rule, Setting, SettingChoice, SettingKind, SettingValue,
+    SettingValues, Setup, Wish,
 };
 use backspin_contract::place::{Content, Contribution, Place};
 use backspin_contract::view::{Icon, Node};
@@ -114,6 +114,11 @@ impl FakeHost {
         self.0.told.take()
     }
 
+    /// The program of `addon` ends, for the reason `why`.
+    pub fn stop(&self, addon: &str, why: &str) {
+        self.change(addon, |own| own.condition = Condition::Stopped(why.to_owned()));
+    }
+
     /// From here on a change is confirmed by [`Self::confirm`] alone.
     pub fn hold(&self) {
         self.0.is_held.set(true);
@@ -178,7 +183,24 @@ impl Link for FakeHost {
                 self.change(addon, |addon| addon.condition = Condition::Working);
             }
             ToHost::Remove { addon } => {
-                self.0.addons.borrow_mut().retain(|own| own.package.id != *addon);
+                let mut addons = self.0.addons.borrow_mut();
+                if let Some(own) = addons.iter().find(|own| own.package.id == *addon)
+                    && !own.folder.is_empty()
+                {
+                    let folder = std::path::Path::new(&own.folder);
+                    if let Err(error) = bsp_store::packages::uninstall(folder) {
+                        self.say(FromHost::Failed {
+                            addon: addon.clone(),
+                            what: "uninstall".to_owned(),
+                            text: error.to_string(),
+                            detail: String::new(),
+                        });
+                        return;
+                    }
+                    bsp_store::packages::sweep_package(folder);
+                }
+                addons.retain(|own| own.package.id != *addon);
+                drop(addons);
                 self.list();
             }
             ToHost::SetSecret { addon, name, value } => self.change(addon, |addon| {
@@ -264,6 +286,35 @@ pub fn storage(id: &str, name: &str, is_on: bool) -> AddonState {
     };
     let storage = Some(bsp_store::packages::name_in_sidecars(id).to_owned());
     AddonState { is_on, storage, ..addon(id, (name, "cloud"), "Keeps clips.", setup) }
+}
+
+/// The S3 storage as it ships, in its own words, so the pages show what the user sees.
+pub fn private_cloud(is_on: bool) -> AddonState {
+    let mut own = storage("s3-storage", "Private Cloud", is_on);
+    let package = &mut own.package;
+    package.description =
+        "Uploads older clips to your own S3 storage and plays them from there.".to_owned();
+    package.version = "0.7.3".to_owned();
+    package.author = "Backspin".to_owned();
+    package.setup.rules = vec![
+        rule(Matter::Network, "Connects only to the S3 storage you enter."),
+        rule(Matter::Clips, "Uploads the clips your rules pick and those you pick yourself."),
+        rule(
+            Matter::RemoveVideos,
+            "Only after a checked upload, and only if you set it up or ask for it.",
+        ),
+        rule(Matter::Credentials, "Keeps the keys of your storage in Windows' Credential Manager."),
+        rule(
+            Matter::Background,
+            "Keeps uploading when the Backspin window is closed. Automatic uploads wait while a \
+             game runs.",
+        ),
+    ];
+    own
+}
+
+pub fn rule(about: Matter, rule: &str) -> Rule {
+    Rule { about, rule: rule.to_owned() }
 }
 
 fn game(id: &str, name: &str, description: &str) -> AddonState {

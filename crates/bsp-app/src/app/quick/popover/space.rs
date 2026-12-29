@@ -20,8 +20,7 @@ pub fn height(rows: &[SpaceRow]) -> f32 {
     if rows.is_empty() { 0.0 } else { RULE + lines * ROW }
 }
 
-/// Draws `rows` from the top of `rect`; the add-on whose row was clicked, by its place in the
-/// host's list.
+/// Draws `rows` from the top of `rect`; the storage whose row was clicked.
 pub fn show(ui: &Ui, rect: Rect, rows: &[SpaceRow], palette: &Palette) -> Option<String> {
     if rows.is_empty() {
         return None;

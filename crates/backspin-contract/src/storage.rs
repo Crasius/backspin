@@ -40,13 +40,26 @@ pub struct Storage {
     /// The space of a place that has a limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space: Option<Space>,
+    /// Files of a [`Signed`] place that a public link plays or shows. A clip's copy stays there
+    /// while one of its files is named here, also when its video comes back to this PC, and a file
+    /// that [`StorageOp::Publish`] made goes once it is named here no more.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keeps: Vec<String>,
 }
 
 impl Storage {
     /// One at home, with the shipped rules; what else it says is set after.
     pub fn new(name: impl Into<String>, target: impl Into<Target>) -> Self {
         let (name, target) = (name.into(), target.into());
-        Self { name, target, rules: Rules::default(), line: None, closed: None, space: None }
+        Self {
+            name,
+            target,
+            rules: Rules::default(),
+            line: None,
+            closed: None,
+            space: None,
+            keeps: Vec::new(),
+        }
     }
 }
 
@@ -204,6 +217,22 @@ pub struct StorageState {
     /// What the test of the line found, in Mbit/s.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speed: Option<u32>,
+    /// Clips that lie there and are not in this library, as far as somebody looked
+    /// ([`StorageOp::BringBack`]).
+    #[serde(skip_serializing_if = "is_default")]
+    pub missing: u32,
+    /// Clips on their way into the library.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bringing: Option<Bringing>,
+}
+
+/// How far the missing clips are ([`StorageState::bringing`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Bringing {
+    pub done: u32,
+    /// Zero while it still looks what lies there.
+    pub total: u32,
 }
 
 /// Clips that did not go and rest for a while.
@@ -276,6 +305,65 @@ pub enum StorageOp {
     Measure,
     /// Sends clips now, however old they are.
     Send(Vec<ClipId>),
+    /// Puts every clip that lies there and is missing in this library into it: after a new Windows,
+    /// or on a second PC. Its video stays there. How many, as a `u32`; a folder has no such list.
+    BringBack,
+    /// Brings what a public link to the clip plays to a [`Signed`] place, and answers with it, a
+    /// [`Published`]. It plays in every browser: a clip that does lies there as it is, for another
+    /// one a file is made. The progress is a part from 0 to 1. Name its files in
+    /// [`Storage::keeps`] as long as the link lives.
+    Publish {
+        clip: ClipId,
+        quality: Quality,
+    },
+    /// Gives up what [`StorageOp::Publish`] made for a link that did not come to be. A file that is
+    /// not of its making stays.
+    Discard(Vec<String>),
+    /// The clips of this library whose copies these files are, as `Vec<(String, `[`ClipId`]`)>`.
+    ClipsOf(Vec<String>),
+}
+
+/// What a public link plays.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Quality {
+    /// The picture as it was recorded, where browsers play it.
+    #[default]
+    Original,
+    /// Smaller copies in H.264, by the app's own templates.
+    High,
+    Balanced,
+    Small,
+}
+
+/// The files of a public link, by their names at the place, and what a browser has to know before
+/// it loads the video.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Published {
+    pub video: String,
+    /// The picture that stands there before it plays.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
+    /// Pictures from start to end side by side in one file, and how many.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview: Option<String>,
+    pub previews: u32,
+    /// Whether the picture was encoded again and is not the one that was recorded.
+    pub is_encoded: bool,
+    pub length: Span,
+    pub width: u32,
+    pub height: u32,
+    pub fps: f64,
+    /// As a browser is asked for them: `avc1.640028, mp4a.40.2`.
+    pub codecs: String,
+}
+
+impl Published {
+    /// All its files, for [`Storage::keeps`].
+    pub fn files(&self) -> Vec<String> {
+        let pictures = [&self.picture, &self.preview].into_iter().flatten();
+        std::iter::once(&self.video).chain(pictures).cloned().collect()
+    }
 }
 
 /// The interface an add-on with a [`Signed`] target provides. Its methods; their arguments
@@ -290,6 +378,7 @@ pub enum StorageOp {
 /// | `give_up` | the upload's name | nothing |
 /// | `ended` | nothing | `Vec<String>`: uploads whose time ran out and that still take space |
 /// | `read` | the object's name | [`ReadAddress`] |
+/// | `reads` | `Vec<String>`: objects' names | `Vec<`[`ObjectAddress`]`>`, of the small ones |
 /// | `list` | nothing | `Vec<`[`Stored`]`>` |
 /// | `delete` | the object's name | nothing |
 ///
@@ -360,6 +449,13 @@ pub struct ReadAddress {
     pub bytes: u64,
     pub etag: String,
     pub holds: Span,
+}
+
+/// Where one of many small files is read from, whole.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ObjectAddress {
+    pub object: String,
+    pub address: ReadAddress,
 }
 
 /// Without the address: whoever has it can write the file.

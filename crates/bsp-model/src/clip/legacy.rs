@@ -250,6 +250,8 @@ pub(super) struct RawMarker {
     at: TimeSpan,
     source: EventSource,
     confidence: Confidence,
+    #[serde(default)]
+    label: Option<String>,
     /// The old shape's fields: of a `kill`, a `multi_kill`, a `clutch` and a `highscore`.
     #[serde(default)]
     headshot: bool,
@@ -280,6 +282,7 @@ impl RawMarker {
             at: self.at,
             source: self.source,
             confidence: self.confidence,
+            label: self.label,
         }
     }
 }

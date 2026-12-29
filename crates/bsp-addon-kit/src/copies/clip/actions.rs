@@ -107,7 +107,7 @@ pub(in crate::copies) fn offered(
 fn on_copy(place: &dyn Place, entry: &ClipEntry) -> Vec<Action> {
     let Some(copy) = place.copy_of(entry) else { return Vec::new() };
     let (can_delete, words) = (place.may_delete(), place.words());
-    let is_kept = keeps(place, entry).is_some();
+    let is_kept = place.keeps(entry).is_some();
     let why = |held: bool, sentence: Text| held.then(|| sentence.get().to_owned());
     let entry_of = |id: &str, label: &str, disabled: Option<String>| Action {
         id: id.to_owned(),
@@ -127,11 +127,6 @@ fn on_copy(place: &dyn Place, entry: &ClipEntry) -> Vec<Action> {
     let no_right = why(!can_delete, words.no_delete);
     actions.push(entry_of(DELETE_REMOTE, &t!("clip.delete", at = words.at), no_right));
     actions
-}
-
-/// Why the add-on's own work keeps the copy of `entry` (module doc, The add-on's own entries).
-fn keeps(place: &dyn Place, entry: &ClipEntry) -> Option<Text> {
-    place.own().and_then(|own| own.keeps(entry))
 }
 
 /// The words of the Bring back entry (module doc): a move where the copy will go after the
@@ -179,7 +174,7 @@ fn bring_back(
         Some(kept!("stays.not_proven"))
     } else if !site.place.may_delete() {
         Some(kept!("stays.no_delete"))
-    } else if let Some(why) = keeps(site.place.as_ref(), entry) {
+    } else if let Some(why) = site.place.keeps(entry) {
         Some(why.into())
     } else if let Err(error) = marked {
         Some(kept!("stays.not_marked", error = error.to_string()))

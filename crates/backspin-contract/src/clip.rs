@@ -153,7 +153,7 @@ impl fmt::Display for Span {
 pub const EARLIER_COLLECTIONS: &str = "backspin/collections";
 
 /// How a clip came to be.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Origin {
     /// The user pressed the key.
     #[default]

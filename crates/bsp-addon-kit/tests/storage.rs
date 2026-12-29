@@ -101,14 +101,14 @@ fn net_a_clip_goes_to_the_address_the_add_on_signs_and_comes_back() {
     assert_eq!(service.held(copy.detail["object"].as_str().unwrap()), Some(rig.bytes.clone()));
 
     // A new PC has none of the clips: the user has them brought back, and they lie there.
-    let folder = rig.video.parent().unwrap();
-    fs::remove_dir_all(folder).unwrap();
+    let clips = rig.video.parent().unwrap().parent().unwrap();
+    fs::remove_dir_all(clips.join("Test Game")).unwrap();
     let added = rig.ask(StorageOp::BringBack).unwrap();
     assert_eq!(decode::<u32>(&added.0).unwrap(), 1);
-    let sidecar = rig.video.with_extension("json");
-    assert!(sidecar.exists() && !rig.video.exists(), "its video stays there");
+    let video = clips.join("test").join("clip.mp4");
+    assert!(video.with_extension("json").exists() && !video.exists(), "its video stays there");
     rig.app_does(BRING_BACK).unwrap();
-    assert_eq!(fs::read(&rig.video).unwrap(), rig.bytes);
+    assert_eq!(fs::read(&video).unwrap(), rig.bytes);
 
     // Another account has nothing of it.
     rig.storage().declare(place("bob"));

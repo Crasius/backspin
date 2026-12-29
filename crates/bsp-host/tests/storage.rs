@@ -13,10 +13,11 @@ use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, UNIX_EPOCH};
 
 use backspin_contract::link::{About, FromHost, ToHost, Who};
 use backspin_contract::message::{FromAddon, Ticket, ViewId};
-use backspin_contract::op::{HttpRequest, Op, Target};
+use backspin_contract::op::{Fault, HttpRequest, Op, Target};
 use backspin_contract::package::{Permission, Setup, Wish};
 use backspin_contract::place::{Content, Contribution, Place as Where};
 use backspin_contract::storage::{Folder, SignIn, Storage};
@@ -59,6 +60,14 @@ fn storages(name: &str, before: KeyStore) -> (Seams, String) {
     (Seams { storages: Some(storages), ..Seams::default() }, pipe)
 }
 
+/// A clip whose video was written long ago: one that may still be saved waits a while.
+fn old_clip(place: &Place, id: u128, sidecar: &str, bytes: usize) {
+    place.clip(id, sidecar, bytes);
+    let video = place.paths.clips_dir().join("cs2").join(format!("clip {id}.mp4"));
+    let file = fs::File::options().write(true).open(video).unwrap();
+    file.set_modified(UNIX_EPOCH + Duration::from_millis(1_794_000_615_250)).unwrap();
+}
+
 fn videos_in(folder: &Path) -> Vec<PathBuf> {
     let paths = fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path());
     paths
@@ -67,21 +76,21 @@ fn videos_in(folder: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// The user picks "Move to NAS" in the clip's menu; how it ended.
-fn moves_clip(pipe: &str) -> Result<(), String> {
+/// The user picks "Move to NAS" in the clip's menu; returns once its copy is there.
+fn moves_clip(pipe: &str, clip: u128) {
     use bsp_addon::message::{FromAddon, ToAddon};
     let (seen, events) = channel();
     let app = AddonClient::connect(pipe, move |event| {
         let _over = seen.send(event);
     });
     let app = app.expect("the storage is there");
-    let clip = Some(bsp_model::ids::ClipId::from_u128(CLIP).to_string());
+    let id = bsp_model::ids::ClipId::from_u128(clip).to_string();
     let action = UPLOAD_NOW.to_owned();
-    app.send(&ToAddon::Invoke { job: 1, action, clip, choice: None }).unwrap();
+    app.send(&ToAddon::Invoke { job: 1, action, clip: Some(id.clone()), choice: None }).unwrap();
     loop {
         match events.recv().expect("the storage is there") {
-            AddonEvent::Notice(FromAddon::Done { .. }) => return Ok(()),
-            AddonEvent::Notice(FromAddon::Failed { sentence, .. }) => return Err(sentence),
+            AddonEvent::Notice(FromAddon::ClipChanged { clip }) if clip == id => return,
+            AddonEvent::Notice(FromAddon::Failed { sentence, .. }) => panic!("{sentence}"),
             AddonEvent::Notice(_) => {}
             AddonEvent::Disconnected(reason) => panic!("the storage left: {reason:?}"),
         }
@@ -102,7 +111,7 @@ fn clips_go_to_the_folder_an_add_on_names_once_the_user_said_yes_to_it() {
     let nas = place.paths.local_dir().join("nas");
     fs::create_dir_all(&nas).unwrap();
     share(&place, &nas);
-    place.clip(CLIP, include_str!("clip.json"), 5000);
+    old_clip(&place, CLIP, include_str!("clip.json"), 5000);
     let (seams, pipe) = storages("folder", KeyStore::in_memory());
     let first: Host = place.host(Limits::default(), seams);
     let app = place.app(Who::App);
@@ -110,7 +119,7 @@ fn clips_go_to_the_folder_an_add_on_names_once_the_user_said_yes_to_it() {
 
     let (ask, to) = asked(&app);
     assert_eq!(to, nas.display().to_string());
-    app.send(ToHost::Answer { ask, result: Err(Default::default()) });
+    app.send(ToHost::Answer { ask, result: Err(Fault::default()) });
     // The next window asks nothing: the user said no.
     let states = |app: &App| app.state("network-share", |own| own.storage.is_some());
     states(&place.app(Who::App));
@@ -122,18 +131,20 @@ fn clips_go_to_the_folder_an_add_on_names_once_the_user_said_yes_to_it() {
     let ask = asked(&app).0;
     app.answer(ask, encode(&true));
     app.state("network-share", |own| own.storage.is_some());
-    moves_clip(&pipe).unwrap();
+    moves_clip(&pipe, CLIP);
     assert_eq!(fs::read(&videos_in(&nas)[0]).unwrap(), vec![7; 5000]);
     drop(first);
 
-    // The yes holds for the next start, and what is there is known.
-    fs::remove_dir_all(&nas).unwrap();
-    fs::create_dir_all(&nas).unwrap();
+    // The yes holds for the next start.
+    let another = include_str!("clip.json").replace("0a1b2c3d", "1a1b2c3d");
+    let another_id = CLIP ^ (0x10 << 120);
+    old_clip(&place, another_id, &another, 4000);
     let (seams, pipe) = storages("again", KeyStore::in_memory());
     let _host = place.host(Limits::default(), seams);
     let app = place.app(Who::App);
     app.state("network-share", |own| own.storage.is_some());
-    assert!(moves_clip(&pipe).is_ok());
+    moves_clip(&pipe, another_id);
+    assert_eq!(videos_in(&nas).len(), 2);
 }
 
 /// The folder was set up with the program that did this before the host: its clips go on without a
@@ -149,13 +160,13 @@ fn a_place_from_before_the_host_goes_on_without_a_question() {
     fs::write(file, old.to_string()).unwrap();
     fs::write(place.paths.settings_file(), r#"{"addons":{"share":{"enabled":true}}}"#).unwrap();
     share(&place, &nas);
-    place.clip(CLIP, include_str!("clip.json"), 5000);
+    old_clip(&place, CLIP, include_str!("clip.json"), 5000);
     let (seams, pipe) = storages("before", KeyStore::in_memory());
     let _host = place.host(Limits::default(), seams);
     let app = place.app(Who::App);
     let own = app.state("network-share", |own| own.storage.is_some());
     assert!(own.is_on, "it was on before");
-    moves_clip(&pipe).unwrap();
+    moves_clip(&pipe, CLIP);
     assert_eq!(videos_in(&nas).len(), 1);
 }
 
@@ -314,7 +325,7 @@ fn the_network_share_works_from_its_settings_to_its_page() {
     let nas = place.paths.local_dir().join("nas");
     fs::create_dir_all(&nas).unwrap();
     let package = place.package("network-share", &fs::read(module).unwrap(), None);
-    place.clip(CLIP, include_str!("clip.json"), 5000);
+    old_clip(&place, CLIP, include_str!("clip.json"), 5000);
     let (seams, pipe) = storages("shipped", KeyStore::in_memory());
     let _host = place.host(Limits::default(), seams);
     let app = place.app(Who::App);
@@ -334,6 +345,6 @@ fn the_network_share_works_from_its_settings_to_its_page() {
     let state = app.state("network-share", |own| own.storage.is_some());
     assert_eq!(state.storage.as_deref(), Some("share"));
     page(&app, "It works");
-    moves_clip(&pipe).unwrap();
+    moves_clip(&pipe, CLIP);
     assert_eq!(videos_in(&nas).len(), 1);
 }

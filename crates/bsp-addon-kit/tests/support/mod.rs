@@ -173,7 +173,7 @@ impl Rig {
             exporter: Arc::clone(&worker) as _,
             film_strip: |_file, _size| Some(STRIP.to_vec()),
             tell: Arc::new(move |state| {
-                let _test_gone = tell.send(state);
+                let _test_gone = tell.send(state.unwrap_or_default());
             }),
             changed: Arc::new(|_clip| {}),
         };

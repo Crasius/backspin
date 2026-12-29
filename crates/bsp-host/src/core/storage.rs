@@ -88,6 +88,8 @@ impl Storages {
 pub(super) struct Kept {
     storage: Storage,
     said: Option<Said>,
+    /// Its engine runs: the app reaches it.
+    is_up: bool,
     /// The place the user is asked about, with the question's number.
     asked: Option<(u64, String)>,
     /// The place the user said no to.
@@ -226,9 +228,9 @@ impl Core {
         }
     }
 
-    /// The name clips know the copies in the storage of `id` by, while it has a place.
+    /// The name clips know the copies in the storage of `id` by, while its engine runs.
     pub(super) fn stores_as(&self, id: &str) -> Option<String> {
-        self.storages.get(id)?.said.as_ref()?;
+        self.storages.get(id).filter(|kept| kept.is_up && kept.said.is_some())?;
         Some(name_in_sidecars(id).to_owned())
     }
 
@@ -242,7 +244,7 @@ impl Core {
                     return None;
                 }
             };
-            let kept = Kept { storage, said: None, asked: None, refused: None };
+            let kept = Kept { storage, said: None, is_up: false, asked: None, refused: None };
             self.storages.insert(id.to_owned(), kept);
         }
         self.storages.get_mut(id)
@@ -281,8 +283,10 @@ impl Core {
                 exporter: storages.exporter,
                 film_strip: storages.film_strip,
                 tell: Arc::new(move |state| {
-                    *stored.write().unwrap_or_else(PoisonError::into_inner) = Some(state);
-                    let _ending = events.send(Event::Stored(addon.clone()));
+                    let (addon, is_up) = (addon.clone(), state.is_some());
+                    *stored.write().unwrap_or_else(PoisonError::into_inner) =
+                        Some(state.unwrap_or_default());
+                    let _ending = events.send(Event::Stored { addon, is_up });
                 }),
                 changed: Arc::new(move |clip| {
                     librarian.look(vec![backspin_contract::clip::ClipId(clip.as_u128())]);
@@ -418,7 +422,12 @@ impl Core {
     }
 
     /// The engine has another state to tell.
-    pub(super) fn stored(&self, id: &str) {
+    pub(super) fn stored(&mut self, id: &str, is_up: bool) {
+        if let Some(kept) = self.storages.get_mut(id)
+            && std::mem::replace(&mut kept.is_up, is_up) != is_up
+        {
+            self.is_told_addons = false;
+        }
         if let Some(up) = self.addons.get(id).and_then(|own| own.up.as_ref()) {
             up.mail.send(Letter::Message(ToAddon::Changed(Changed::Storage)));
         }

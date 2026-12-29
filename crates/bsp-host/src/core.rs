@@ -31,7 +31,8 @@ use std::time::{Duration, Instant};
 
 use backspin_contract::clip::{ClipId, Time};
 use backspin_contract::link::{
-    About, AddonState, Answered, Condition, FromHost, GAME_ASK, GAME_INTERFACE, JobState, ToHost, Who,
+    About, AddonState, Answered, Condition, FromHost, GAME_ASK, GAME_INTERFACE, JobState, ToHost,
+    Who,
 };
 use backspin_contract::message::{Changed, FromAddon, GameRun, ToAddon, ViewId, topic};
 use backspin_contract::op::{ClipOp, Fault, FaultKind, MediaOp, Op, RecorderOp, Target};
@@ -131,8 +132,11 @@ pub(crate) enum Event {
         run: u64,
         content: Blob,
     },
-    /// A storage does something else now.
-    Stored(String),
+    /// A storage does something else now, or (not `is_up`) its engine ended.
+    Stored {
+        addon: String,
+        is_up: bool,
+    },
     /// A storage needs an address its add-on signs.
     Sign {
         addon: String,
@@ -415,7 +419,7 @@ impl Core {
                     self.declared(&addon, &content);
                 }
             }
-            Event::Stored(addon) => self.stored(&addon),
+            Event::Stored { addon, is_up } => self.stored(&addon, is_up),
             Event::Sign { addon, method, args, answer } => {
                 self.sign(&addon, method, args, answer);
             }

@@ -106,9 +106,10 @@ pub struct Ground {
     /// Makes the files of public links, and their preview strips.
     pub exporter: Arc<dyn Exporter>,
     pub film_strip: FilmStrip,
-    /// Hears how it goes, at most once a second while clips are on their way. It is called on the
-    /// storage's threads.
-    pub tell: Arc<dyn Fn(StorageState) + Send + Sync>,
+    /// Hears how it goes, at most once a second while clips are on their way, and `None` once no
+    /// place is looked after any more. The app reaches the storage from the first state on. It is
+    /// called on the storage's threads.
+    pub tell: Arc<dyn Fn(Option<StorageState>) + Send + Sync>,
     /// Hears of a clip whose sidecar changed: its copy was recorded, its video left or came back.
     pub changed: Arc<dyn Fn(ClipId) + Send + Sync>,
 }
@@ -187,7 +188,7 @@ fn keep(ground: &Ground, words: &Receiver<Word>) {
         match word {
             Word::Declare(None) => {
                 if running.take().is_some() {
-                    (ground.tell)(StorageState::default());
+                    (ground.tell)(None);
                 }
             }
             Word::Declare(Some(storage)) => {
@@ -341,7 +342,7 @@ fn manifest(ground: &Ground, name: &str) -> Manifest {
 /// Tells the host how it goes, where a program would draw its page.
 struct Told {
     state: Arc<Mutex<StorageState>>,
-    tell: Arc<dyn Fn(StorageState) + Send + Sync>,
+    tell: Arc<dyn Fn(Option<StorageState>) + Send + Sync>,
     changed: Arc<dyn Fn(ClipId) + Send + Sync>,
 }
 
@@ -356,7 +357,7 @@ impl Shows for Told {
 
     fn draw_again(&self) {
         let state = self.state.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        (self.tell)(state);
+        (self.tell)(Some(state));
     }
 
     fn clip_changed(&self, clip: &str) {

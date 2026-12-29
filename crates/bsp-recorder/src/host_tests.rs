@@ -186,6 +186,47 @@ fn the_next_clip_brings_back_a_host_that_died_young() {
     assert_eq!(next(&heard).1, saved);
 }
 
+/// While a host that died young is not started again, a clip is saved and the game ends. The end of
+/// the pause brings one, although nothing more is said, and an add-on hears of both once, in their
+/// order, with the game they belong to before them.
+#[test]
+fn what_an_add_on_must_not_miss_waits_for_the_next_host() {
+    let clock = Arc::new(ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(0)));
+    let (serves, up) = mpsc::channel();
+    let own = Arc::clone(&clock) as Arc<dyn Clock>;
+    let stage = Stage::at(own, move |name| serves.send(server(name)).unwrap());
+    stage.link.needs(Needs::Games);
+    stage.link.tell(runs());
+    let (host, heard) = up.recv().unwrap();
+    assert!(matches!(next(&heard).1, ToHost::Hello { .. }));
+    drop(host);
+    assert_eq!(stage.engine.recv().unwrap(), FromHost::Silent(String::new()));
+
+    let saved = ToHost::Saved("clip.mp4".to_owned());
+    stage.link.tell(saved.clone());
+    stage.link.tell(ToHost::Running(Vec::new()));
+    // Its answer says that the line took what was told before it.
+    let code = stage.link.code(kovaaks());
+    let is_there = || !matches!(code.ask(GameAsk::Silent), GameAnswer::Gone(_));
+    let look = || stage.link.0.does(Do::Look);
+    clock.advance(LIVES - TimeSpan::from_millis(1));
+    look();
+    assert!(!is_there());
+    assert_eq!(stage.starts.try_iter().count(), 1, "not before the pause is over");
+
+    clock.advance(TimeSpan::from_millis(1));
+    look();
+    let (_host, heard) = up.recv().unwrap();
+    assert!(matches!(next(&heard).1, ToHost::Hello { .. }));
+    assert_eq!(next(&heard).1, runs());
+    assert_eq!(next(&heard).1, saved);
+    assert_eq!(next(&heard).1, ToHost::Running(Vec::new()));
+    look();
+    let another = ToHost::Saved("another.mp4".to_owned());
+    stage.link.tell(another.clone());
+    assert_eq!(next(&heard).1, another, "each once");
+}
+
 /// Regression-prone (`AGENTS.md`, Secrets): a match report's session goes over the line, and no
 /// text made of its messages, or of an answer that does not read, holds it.
 #[test]

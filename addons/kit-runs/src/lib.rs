@@ -74,7 +74,7 @@ pub fn install<T: Addon>(app: &mut Setup<T>, game: &'static Game) {
         };
         let runs = inject::<Runs>();
         if runs.keep(played) {
-            let clips = clips::find().game(&seen.game.id);
+            let clips = clips::find().game(game.id);
             runs.settle(clips.since(ended - LONGEST).until(ended).all());
         }
     });

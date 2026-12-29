@@ -63,7 +63,7 @@ struct Stage {
     root: PathBuf,
     clips: PathBuf,
     link: HostLink,
-    app: HostClient,
+    _app: HostClient,
     notices: Receiver<FromHost>,
     /// What the engine gets.
     engine: Receiver<FromHost>,
@@ -111,7 +111,7 @@ impl Stage {
             let _over = heard.send(said);
             numbers.fetch_add(1, Ordering::Relaxed)
         });
-        let stage = Self { root, clips, link, app, notices, engine, _host: host };
+        let stage = Self { root, clips, link, _app: app, notices, engine, _host: host };
         stage.until(|notice| match notice {
             FromHost::Addons(addons) | FromHost::Welcome { addons, .. } => {
                 addons.iter().any(|own| own.package.id == id && own.is_on).then_some(())

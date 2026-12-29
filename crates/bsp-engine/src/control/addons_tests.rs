@@ -368,8 +368,10 @@ fn a_bookmark_of_an_add_on_keeps_its_label() {
     harness.run_to(at(22));
     let pressed = harness.control.clock.now();
     clips::bookmark(&mut harness.control, pressed, None).unwrap();
-    harness.control.handle(detected(&GameId::new(ADDON), declared(ADDON, KILL), 22));
-    harness.run_to(at(24));
+    for second in [22, 24] {
+        harness.run_to(at(second));
+        harness.control.handle(detected(&GameId::new(ADDON), declared(ADDON, KILL), second));
+    }
     let pressed = harness.control.clock.now();
     clips::save_manual(&mut harness.control, None, pressed).unwrap();
     harness.run_to(at(120));

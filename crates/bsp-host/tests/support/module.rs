@@ -101,6 +101,10 @@ impl Module {
                   (local.set $at (i32.add (local.get $at) (i32.const 1)))
                   (br_if $next (i32.lt_u (local.get $at) (local.get $end))))
                 (i32.const 0))
+              ;; Whether the message says these eight letters right after its name.
+              (func $names (param $eight i64) (result i32)
+                (i64.eq (local.get $eight) (i64.load (i32.add (i32.const {word})
+                  (i32.and (i32.load8_u (i32.const {length_of_name})) (i32.const 31))))))
               ;; Puts the number at `from`, of one, two or three bytes, into the two at `to`.
               (func $number (param $from i32) (param $to i32) (local $first i32)
                 (local.set $first (i32.load8_u (local.get $from)))
@@ -121,6 +125,8 @@ impl Module {
                 {react}
                 (call $answer (i32.const {nothing_at}) (i32.const {nothing_length}))))"#,
             name = room + 2,
+            length_of_name = room + 1,
+            word = room + 3,
             setup_at = setup.0,
             setup_length = setup.1,
             nothing_at = nothing.0,

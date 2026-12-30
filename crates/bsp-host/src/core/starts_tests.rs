@@ -57,13 +57,15 @@ impl Compile for Late {
     }
 }
 
-/// One whose first module is not done before the test lets go of the other end.
-struct Slow(Mutex<Option<Receiver<()>>>);
+/// One that says when it begins with its first module, and is not done with it before the test lets go
+/// of the other end.
+struct Slow(Mutex<Option<(Sender<()>, Receiver<()>)>>);
 
 impl Compile for Slow {
     fn compile(&self, module: &[u8], code: &Path) -> Result<(), String> {
         let first = self.0.lock().ok().and_then(|mut first| first.take());
-        if let Some(first) = first {
+        if let Some((begins, first)) = first {
+            begins.send(()).unwrap();
             return first.recv().map_err(|_| "nobody wants it any more".to_owned());
         }
         Here.compile(module, code)
@@ -507,15 +509,16 @@ fn a_clip_counts_as_told_once_its_listener_has_run() {
 /// not heard yet along, and the recorder heard that everybody was told of its clip.
 #[test]
 fn what_an_add_on_did_not_hear_the_one_in_its_place_does() {
-    let (lets_go, first) = channel();
-    let slow = Box::new(Slow(Mutex::new(Some(first))));
+    let ((lets_go, first), (begins, has_begun)) = (channel(), channel());
+    let slow = Box::new(Slow(Mutex::new(Some((begins, first)))));
     let mut stage = Listens::with_compiler("told-replaced", "", slow);
     stage.is_saved();
     while stage.host.core.addons["bad"].up.is_none() {
         let event = stage.host.arrived.recv().unwrap();
         stage.host.core.take(event);
     }
-    // The first one still waits for its code.
+    // The first one waits for its code, and not the one in its place.
+    has_begun.recv().unwrap();
     stage.host.core.reload("bad");
     let (before, _told) = stage.before(|event| matches!(event, Event::Told(_)));
     assert_eq!((before, stage.answers()), (vec![Seen::Heard], 0));

@@ -408,11 +408,13 @@ impl Encoding {
                     return;
                 }
                 let Some(encoder) = self.encoder.as_mut() else { return };
-                match self.inputs.id(encoder, &target) {
-                    Ok(id) => {
+                match self.inputs.id(encoder, &self.parts.device, &target) {
+                    Ok(Some(id)) => {
                         self.inputs.show(target, id);
                         self.submit(id, pts);
                     }
+                    // The next frame comes in a texture the encoder takes.
+                    Ok(None) => StageCounters::bump(&self.parts.counters.dropped),
                     Err(error) => {
                         StageCounters::bump(&self.parts.counters.dropped);
                         self.fail(&error);
@@ -606,7 +608,7 @@ impl Encoding {
 /// every end-to-end test).
 #[cfg(test)]
 pub(crate) mod seam {
-    use std::sync::atomic::{AtomicI64, AtomicU8, AtomicU32, AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, AtomicU64, Ordering};
     use std::sync::{Condvar, Mutex, PoisonError};
 
     use bsp_gpu::DeviceRemoval;
@@ -703,6 +705,17 @@ pub(crate) mod seam {
     /// The looks that found none so far ([`refuse_drains`]).
     pub(crate) fn drains_refused() -> u32 {
         DRAINS_REFUSED.load(Ordering::Acquire)
+    }
+
+    static SPARE_ROWS_REFUSED: AtomicBool = AtomicBool::new(false);
+
+    /// Whether encoders refuse a texture with rows below the picture (`frame::inputs`, Spare rows).
+    pub(crate) fn refuse_spare_rows(refuse: bool) {
+        SPARE_ROWS_REFUSED.store(refuse, Ordering::Release);
+    }
+
+    pub(crate) fn spare_rows_refused() -> bool {
+        SPARE_ROWS_REFUSED.load(Ordering::Acquire)
     }
 
     static HANDLED: AtomicU64 = AtomicU64::new(0);
@@ -826,6 +839,10 @@ pub(crate) mod seam {
     pub(super) fn handled() {}
 
     pub(super) fn drain_refused() -> bool {
+        false
+    }
+
+    pub(crate) const fn spare_rows_refused() -> bool {
         false
     }
 

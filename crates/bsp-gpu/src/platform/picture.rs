@@ -194,6 +194,10 @@ impl PoolTexture for Taken {
     fn create(_: &GpuDevice, _: FrameSize, _: PictureFormat) -> Result<Self, GpuError> {
         Ok(Self(OnceLock::new()))
     }
+
+    fn is_current(&self, _: &GpuDevice) -> bool {
+        true
+    }
 }
 
 impl Taken {

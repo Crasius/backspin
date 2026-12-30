@@ -18,8 +18,10 @@
 //!   reads. The wait is the encoder's own, bounded per round ([`ROUND`]) and in all
 //!   ([`STALL`]); a try that is over ends it after the round. This is what keeps the decoder from
 //!   running ahead.
-//! - **Textures.** A pool of NV12 textures, each registered with the encoder once; a texture
-//!   goes back to the pool when the encoder is done with its frame (`Encoder::input_busy`).
+//! - **Textures.** A pool of NV12 textures, each registered with the encoder once, before a picture
+//!   is drawn into it; a texture goes back to the pool when the encoder is done with its frame
+//!   (`Encoder::input_busy`). An encoder that takes none with rows below the picture gets a pool
+//!   without (`crate::frame::inputs`, Spare rows).
 
 use std::sync::Arc;
 
@@ -36,6 +38,7 @@ use bsp_model::units::{FrameRate, FrameSize};
 use super::beside::Packets;
 use crate::export::ExportError;
 use crate::export::control::Turn;
+use crate::frame::inputs;
 
 /// The textures beyond the ones the encoder holds: the one being written and one spare.
 const SPARE_TEXTURES: usize = 2;
@@ -122,15 +125,8 @@ impl Stage {
         packets: &Packets,
         (clock, turn): Watch<'_>,
     ) -> Result<(), ExportError> {
-        let lease = self.free_texture(packets, (clock, turn))?;
+        let (lease, input) = self.input(packets, (clock, turn))?;
         draw(&self.device, lease.texture())?;
-        let slot = self.inputs.get_mut(lease.index()).ok_or(ExportError::Picture("a pool slot"))?;
-        let input = if let Some(input) = *slot {
-            input
-        } else {
-            let registered = self.encoder.register(lease.texture().texture());
-            *slot.insert(registered.map_err(|e| encoder_failed(&e))?)
-        };
         let pts = Timestamp::from_hns(self.submitted);
         let started = clock.now();
         loop {
@@ -165,6 +161,30 @@ impl Stage {
         drop(held);
         finished.map_err(|e| encoder_failed(&e))?;
         written
+    }
+
+    /// A texture the encoder does not read, as an input of its own (module doc, Textures).
+    fn input(
+        &mut self,
+        packets: &Packets,
+        watch: Watch<'_>,
+    ) -> Result<(Lease<OutputTexture>, InputId), ExportError> {
+        loop {
+            let lease = self.free_texture(packets, watch)?;
+            let slot = self.inputs.get_mut(lease.index());
+            let slot = slot.ok_or(ExportError::Picture("a pool slot"))?;
+            if let Some(input) = *slot {
+                return Ok((lease, input));
+            }
+            let registered = inputs::register(&mut self.encoder, &self.device, lease.texture());
+            *slot = registered.map_err(|e| encoder_failed(&e))?;
+            if let Some(input) = *slot {
+                return Ok((lease, input));
+            }
+            // Refused once for its rows: the pool is made again without them, before any picture.
+            let size = lease.size();
+            self.pool.resize(&self.device, size)?;
+        }
     }
 
     /// A texture the encoder does not read, waiting for one if all are in flight.

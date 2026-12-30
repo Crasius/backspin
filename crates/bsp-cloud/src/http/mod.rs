@@ -67,6 +67,7 @@ use self::connection::{Dial, Trust};
 pub use self::lines::{Calls, Line, Lines};
 use crate::limit::Limits;
 use crate::pace::is_stopped;
+pub use crate::platform::hang_up;
 use crate::target::{ByteRange, Problem, Sink, TargetError};
 
 /// Resolving a name (module doc, Timeouts).

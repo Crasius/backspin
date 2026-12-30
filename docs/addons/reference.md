@@ -305,7 +305,6 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.key(key: impl ToString)` | Keeps its state (what is typed, how far it is scrolled) when its neighbours change. |
 | `.on_click(a handler)` | What a click does. |
 | `.on_arrive(a handler that gets bool)` | What happens when the user comes to it: `true` once it is on the screen, `false` when the pointer is back in the window, as after a look at the browser. |
-| `.on_remove(a handler that gets the value)` | What the `×` does that stands on a chip then; for `tokens` the handler gets the word. |
 | `.shows(key: impl ToString, title: impl Into<String>, a method that returns the clips)` | Puts the clips on the wall that a method of yours says, `Self::best`, when it is clicked. |
 | `.showing(shows: Shows, a method that returns the clips)` | `View::shows` with the words your handlers open too: `app::open(Target::Wall(shows))`. |
 | `.when_empty((icon, title): (Icon, impl Into<String>), text: impl Into<String>, way: impl Into<String>)` | What stands on the wall while `View::shows` has no clip: a title, how clips get there, and the button that leads back to all clips. |
@@ -322,6 +321,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.tab(value: &impl Bind<String>)` | Whose tab stands open with `Arrange::Tabs`, by `Part::id`: `.tab(&self.tab)`, a `State<String>`. |
 | `.titled()` | With the title of each over it. |
 | `.on_change(a handler that gets the value)` | What a change does: the handler gets the new value. |
+| `.on_remove(a handler that gets the value)` | What the `×` does that stands on a chip then; for `tokens` the handler gets the word. |
 | `.placeholder(words: impl Into<String>)` | What stands in it while it is empty. |
 | `.on_leave(a handler)` | What the user typed was taken back, or what it stands in closed. |
 | `.on_submit(a handler that gets String)` | What Enter does: the handler gets the text. |

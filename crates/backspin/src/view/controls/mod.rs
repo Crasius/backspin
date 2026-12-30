@@ -10,11 +10,36 @@ use crate::action::{Action, FromValue, Handler, erase};
 use crate::state::Bind;
 pub use faces::{Pointing, Ranging, pickable, point, pressable, range, toggleable, walk};
 
+/// The value of a control that has one, which its change brings.
+#[diagnostic::on_unimplemented(
+    message = "this view has no value of its own that changes",
+    label = "`.on_change(..)` would never hear anything",
+    note = "a list the user picks from tells `.on_pick(..)` which row it was, and `.on_set(..)` its new number"
+)]
+pub trait Changes: FromValue {}
+
+impl Changes for bool {}
+impl Changes for String {}
+impl Changes for f64 {}
+impl Changes for usize {}
+impl Changes for [f64; 2] {}
+impl Changes for Placed {}
+
 impl<V: FromValue> View<V> {
     /// What a change does: the handler gets the new value.
     #[must_use]
-    pub fn on_change<T: 'static, M: 'static>(self, action: impl Action<T, V, M>) -> Self {
+    pub fn on_change<T: 'static, M: 'static>(self, action: impl Action<T, V, M>) -> Self
+    where
+        V: Changes,
+    {
         self.handled(On::Change, erase(action))
+    }
+
+    /// What the `×` does that stands on a chip then; for [`tokens`](super::tokens) the handler gets
+    /// the word.
+    #[must_use]
+    pub fn on_remove<T: 'static, M: 'static>(self, action: impl Action<T, V, M>) -> Self {
+        self.handled(On::Remove, erase(action))
     }
 
     /// Follows a value and changes it, both ways.

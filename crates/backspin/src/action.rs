@@ -7,6 +7,7 @@
 //! field(..).on_change(Self::typed)                 // fn typed(&self, text: String)
 //! button("Open").on_click(Self::open.with(id))     // fn open(&self, id: MatchId)
 //! item(..).renamed(Self::rename.with(id))          // fn rename(&self, id: MatchId, name: String)
+//! field(..).on_change(move |text: String| ..)      // in a function that belongs to no struct
 //! ```
 
 use std::any::{Any, TypeId};
@@ -53,6 +54,7 @@ pub mod way {
     pub struct BoundPlainWith;
     pub struct BoundAsyncWith;
     pub struct Bare;
+    pub struct BareWith;
     pub struct InTheApp;
     pub struct Both<M>(std::marker::PhantomData<M>);
     pub struct Picks;
@@ -64,7 +66,7 @@ pub mod way {
 #[diagnostic::on_unimplemented(
     message = "this is not a handler for a value of type `{A}`",
     label = "not a handler here",
-    note = "a handler is a method of the struct whose view this is, `fn name(&self)` or `fn name(&self, value: {A})`, either of them `async`, returning nothing or `Result`; a closure without a value, `move || ..`; an output of a component, `&self.on_delete`; something in the app, `more.flip()`; or both, `(more.flip(), Self::name)`"
+    note = "a handler is a method of the struct whose view this is, `fn name(&self)` or `fn name(&self, value: {A})`, either of them `async`, returning nothing or `Result`; a closure that needs no struct, `move || ..` or `move |value: {A}| ..`; an output of a component, `&self.on_delete`; something in the app, `more.flip()`; or both, `(more.flip(), Self::name)`"
 )]
 pub trait Action<T, A, M> {
     #[doc(hidden)]
@@ -159,6 +161,17 @@ where
 {
     fn reaction(self) -> Reaction<(), A> {
         Reaction::of(move |_, _| ended(self().into_result()))
+    }
+}
+
+/// The same with what the place hands it: `.on_change(move |text: String| name.set(text))`.
+impl<A: 'static, F, O> Action<(), A, way::BareWith> for F
+where
+    F: Fn(A) -> O + 'static,
+    O: Outcome,
+{
+    fn reaction(self) -> Reaction<(), A> {
+        Reaction::of(move |_, value| ended(self(value).into_result()))
     }
 }
 
@@ -308,7 +321,7 @@ impl Handler {
     }
 }
 
-/// What a widget's change brings to its handler.
+/// What an event brings to its handler.
 pub trait FromValue: Sized + 'static {
     #[doc(hidden)]
     fn from_value(value: Value) -> Option<Self>;

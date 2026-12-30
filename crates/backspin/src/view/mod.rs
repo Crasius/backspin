@@ -38,7 +38,7 @@ use backspin_contract::view::{
     Counted, EmptyWall, Icon, Kind, Look, Node, On, Paint, Reaction, Room, Shows,
 };
 
-use crate::action::{Action, FromValue, Handler, Listed, Lists, both, erase, listed};
+use crate::action::{Action, Handler, Listed, Lists, both, erase, listed};
 use crate::run;
 pub use alive::Alive;
 use alive::keep;
@@ -230,15 +230,6 @@ impl<V> View<V> {
     #[must_use]
     pub fn on_arrive<T: 'static, M: 'static>(self, action: impl Action<T, bool, M>) -> Self {
         self.handled(On::Arrive, erase(action))
-    }
-
-    /// What the `×` does that stands on a chip then; for [`tokens`] the handler gets the word.
-    #[must_use]
-    pub fn on_remove<T: 'static, A: FromValue, M: 'static>(
-        self,
-        action: impl Action<T, A, M>,
-    ) -> Self {
-        self.handled(On::Remove, erase(action))
     }
 
     /// Puts the clips on the wall that a method of yours says, `Self::best`, when it is clicked.

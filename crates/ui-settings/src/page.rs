@@ -662,13 +662,7 @@ impl SettingsPage {
     /// Whether a game's picture or settings, the drive's free space or the replay buffer's drive
     /// check the page asked for is still on its way (the shots wait for them).
     pub fn is_loading(&self) -> bool {
-        self.art.is_loading()
-            || self.game_settings.is_reading()
-            || self.backdrop.is_loading()
-            || self.free.is_reading()
-            || self.ssd.is_checking()
-            || self.playback.is_asking()
-            || self.view.export.folder.is_busy()
+        library::is_loading(self)
     }
 
     pub(crate) fn usage(&self) -> Option<&StorageUse> {

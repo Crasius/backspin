@@ -266,7 +266,7 @@ fn paint(&self, _: &Clip, frame: &Frame) -> Drawing {
 | Line | What the user sees | Your method |
 |---|---|---|
 | `app.settings::<Prefs>()` | A page made from a struct | none: `#[derive(Settings)]` |
-| `app.settings_page("Title", Self::page)` | A page you build yourself | `fn page(&self) -> View` |
+| `app.settings_page("Title", Self::page)` | A page you build yourself; only while `.when(Self::is_there)` says so | `fn page(&self) -> View` |
 | `app.game_settings("Title", Self::part)` | A part of a game's page | `fn part(&self, game: &str) -> View` |
 | `app.quick("Title", Self::row)` | A row of the quick settings | `fn row(&self) -> View` |
 | `app.tray("Title", Self::run)` | An entry in the tray's menu | `fn run(&self)` |

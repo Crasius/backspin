@@ -1303,6 +1303,7 @@ Arranged
   how?: Arrange
   is_titled?: bool
   known?: Vec<String>
+  open?: Option<String>
 Guest
   name?: String
   title?: String

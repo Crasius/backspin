@@ -317,7 +317,8 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.menu(entries: impl IntoIterator<Item = Entry>)` | Its menu on a right click. |
 | `.with(parts: impl Children)` | Parts of this view that stand with them and before them. |
 | `.titled(title: impl Into<String>)` | What the user calls it as one of several parts (`added`): on its tab, over it, on the line it folds behind. |
-| `.arrange(how: impl Arranges<M>)` | How those who stand here stand to each other: a way of `Arrange`, or a method of the add-on (module doc). |
+| `.arrange(how: impl Arranges<M> + 'static)` | How those who stand here stand to each other: a way of `Arrange`, or a method of the add-on (module doc). |
+| `.tab(value: &impl Bind<String>)` | Whose tab stands open with `Arrange::Tabs`, by `Part::id`: `.tab(&self.tab)`, a `State<String>`. |
 | `.titled()` | With the title of each over it. |
 | `.on_change(action: impl Action<T, V, M>)` | What a change does: the handler gets the new value. |
 | `.placeholder(own: impl Into<String>)` | What stands in it while it is empty. |
@@ -1230,6 +1231,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.leaves(place: &Place)` | The user leaves a place, as when they close the player: `app.leaves(&Place::PlayerDetails)`. |
 | `.clip_details(clip: ClipId) -> Shown<'_, T>` | Looks at what stands in the details of a clip beside the wall. |
 | `.has_page(id: &str) -> bool` | Whether the page is in the navigation now (`crate::setup::AddedPage::when`). |
+| `.has_settings_page(title: &str) -> bool` | Whether a page of the settings, by its title, stands there now (`when`). |
 | `.place(place: &Place, subject: Subject) -> Shown<'_, T>` | Any other place that shows a view: `app.place(&Place::GameSettings, Subject::Game("cs2".into()))`. |
 | `.fills(view: &Node) -> Option<Shown<'_, T>>` | What this add-on puts into the places that `view` of another one opens; `None` where it draws nothing. |
 | `.sheet() -> Shown<'_, T>` | The sheet that is open. |

@@ -90,6 +90,8 @@ pub struct View<V = ()> {
     handlers: Vec<Handler>,
     /// Which clips [`Look::shows`] puts on the wall.
     lists: Option<Listed>,
+    /// What says how others in it stand to each other ([`arrange`]).
+    arranges: Option<arrange::Arranging>,
     made: &'static Location<'static>,
     value: PhantomData<V>,
 }
@@ -114,6 +116,7 @@ impl<V> View<V> {
             tools: Vec::new(),
             handlers: Vec::new(),
             lists: None,
+            arranges: None,
             made: Location::caller(),
             value: PhantomData,
         }
@@ -150,6 +153,7 @@ impl<V> View<V> {
             tools: self.tools,
             handlers: self.handlers,
             lists: self.lists,
+            arranges: self.arranges,
             made: self.made,
             value: PhantomData,
         }

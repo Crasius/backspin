@@ -81,6 +81,7 @@ fn a_picture_is_laid_over_a_clip_changed_and_taken_away_with_its_file() {
     let own = TempDir::new("films-own-way");
     let mut rig = Rig::open("films-way", Labels::Off);
     assert_eq!(written(&mut rig).sidecar.overlay, None);
+    assert!(rig.harness.query_by_label("Follows All games").is_none(), "no look to speak of");
 
     // Nothing picked, nothing changed.
     click(&mut rig, Role::Button, "Add: Picture");
@@ -117,6 +118,27 @@ fn a_picture_is_laid_over_a_clip_changed_and_taken_away_with_its_file() {
     rig.editor().close();
     rig.settle("the files", |shell| !shell.editor().is_busy());
     assert!(!is_beside(&rig, team.id) && !is_beside(&rig, logo.id), "nobody needs them any more");
+}
+
+/// Each is a surface of the graphics card, so the way to a ninth is closed.
+#[test]
+fn no_more_than_eight_pictures_lie_over_a_clip() {
+    let own = TempDir::new("films-own-most");
+    let mut rig = Rig::new("films-most", BOARD, Setup::labels(Labels::Off));
+    let library = fixture::library(rig.dir.path());
+    for (count, opened) in [(8, false), (7, true)] {
+        let mut films = Films::default();
+        for id in 1..=count {
+            films.add(test_support::picture(FilmId::from_u32(id), "Logo"));
+        }
+        let look = InputOverlay { films, ..InputOverlay::default() };
+        let entry = update_sidecar(&library, &rig.entry, |own| own.overlay = Some(look.clone()));
+        rig.open_entry(entry.unwrap());
+        rig.rest();
+        pick(&rig, &own, "One more");
+        rig.reach(Role::Button, "Add: Picture");
+        assert_eq!(rig.picks.borrow_mut().pop_front().is_none(), opened, "{count}");
+    }
 }
 
 /// What is no picture says so where the user asked, and the next try takes the words away.

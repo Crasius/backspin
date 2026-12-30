@@ -37,7 +37,9 @@
 //! such an answer is on its way can step past every round that needed it, as fast as the machine
 //! steps. So the mailbox counts those answers too ([`Steps::answered`]), and
 //! a test that needs one waits for the rest after it ([`Steps::wait_answers`]) instead of
-//! stepping.
+//! stepping. What the storage posts to itself, a page's ask or the end of its own work, has a count
+//! of its own ([`Steps::took_own`], [`Steps::wait_own`]): what is planned from such an end on is
+//! planned from a later moment when the test stepped the clock before it.
 //!
 //! # A test that stands for ever
 //! Whoever waits for something that happens only at a later moment waits for good, because nobody
@@ -115,6 +117,8 @@ struct State {
     heard: u64,
     /// How long the mailbox would sleep now without a message.
     sleep: Option<TimeSpan>,
+    /// The mail of the storage to itself it took in so far.
+    own: u64,
     /// The control thread ended: it rests for good.
     ended: bool,
     /// What each sleeper waits for on the clock, and when that is.
@@ -266,6 +270,14 @@ impl Steps {
         state.resting = false;
     }
 
+    /// The storage's mailbox: it handed out mail the storage posted to itself (module doc, Answers of
+    /// the storage's own threads).
+    pub fn took_own(&self) {
+        let mut state = self.state();
+        state.own += 1;
+        state.resting = false;
+    }
+
     /// The storage's mailbox: its control thread ended, so it rests for good and every
     /// [`Steps::wait_rest`] returns.
     pub fn ended(&self) {
@@ -276,6 +288,11 @@ impl Steps {
     /// The answers of the storage's own threads it took in so far.
     pub fn answers(&self) -> u64 {
         self.state().answers
+    }
+
+    /// The mail of the storage to itself it took in so far.
+    pub fn own(&self) -> u64 {
+        self.state().own
     }
 
     /// Whether a [`Steps::wait_rest`] would return at once.
@@ -311,6 +328,15 @@ impl Steps {
     pub fn wait_answers(&self, answers: u64) {
         let mut state = self.state();
         while !state.is_at_rest(|state| state.answers >= answers) {
+            state = self.changed.wait(state).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    /// Blocks until the storage rests having taken in at least `own` mail to itself and every step
+    /// (module doc, Answers of the storage's own threads).
+    pub fn wait_own(&self, own: u64) {
+        let mut state = self.state();
+        while !state.is_at_rest(|state| state.own >= own) {
             state = self.changed.wait(state).unwrap_or_else(PoisonError::into_inner);
         }
     }

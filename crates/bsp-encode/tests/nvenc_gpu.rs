@@ -7,12 +7,17 @@
 //! Each test makes its own D3D11 device on the NVIDIA adapter, its own textures and a moving
 //! gradient; nothing captures a screen or a window. What a test reads back of its stream it
 //! decodes with NVDEC on the same adapter (module `decode`). The tests of the sharper regions
-//! are the module `regions`.
+//! are the module `regions`, the rows below a picture the module `padding`, the measurement of
+//! NVENC's presets the module `variants`.
 
 mod decode;
 mod full_chroma;
+#[path = "nvenc_gpu/padding.rs"]
+mod padding;
 mod platform;
 mod regions;
+#[path = "nvenc_gpu/variants_measure.rs"]
+mod variants;
 
 use std::path::Path;
 

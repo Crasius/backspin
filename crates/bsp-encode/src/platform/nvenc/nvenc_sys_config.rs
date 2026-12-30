@@ -16,7 +16,9 @@ pub(crate) struct NvEncQp {
 }
 
 // NV_ENC_RC_PARAMS bit fields (the word `NvEncRcParams::flags`).
+pub(crate) const BSP_ENABLE_AQ: u32 = 1 << 3;
 pub(crate) const BSP_ENABLE_LOOKAHEAD: u32 = 1 << 5;
+pub(crate) const BSP_ENABLE_TEMPORAL_AQ: u32 = 1 << 8;
 pub(crate) const BSP_ENABLE_EXT_LOOKAHEAD: u32 = 1 << 16;
 
 /// `NV_ENC_RC_PARAMS`.
@@ -45,7 +47,7 @@ pub(crate) struct NvEncRcParams {
     pub _u_dc_qp_index_offset: i8,
     pub _v_dc_qp_index_offset: i8,
     pub qp_map_mode: u32,
-    pub _multi_pass: u32,
+    pub multi_pass: u32,
     pub _alpha_layer_bitrate_ratio: u32,
     pub _cb_qp_index_offset: i8,
     pub _cr_qp_index_offset: i8,

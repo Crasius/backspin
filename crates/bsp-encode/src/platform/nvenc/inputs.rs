@@ -1,6 +1,15 @@
 //! The textures registered with one encoder. Each is registered once and mapped while at least one
 //! of its frames is in flight: the first submit maps it, the last packet out unmaps it, and a
 //! texture submitted again while in flight reuses its mapping (a use count per input).
+//!
+//! **Rows.** A texture may have rows below the picture; NVENC reads none of them. bsp-gpu's have
+//! some, up to a multiple of 64 (`bsp_gpu::OutputTexture`), because the driver otherwise submits
+//! a render packet with every AV1 frame whose picture ends 1 to 32 rows into a block of 64: work
+//! on the engine the game draws with, which no setting of the session takes away. \[measured on
+//! an RTX 5090, driver 32.0.16.2101\] heights of 720, 900, 1416 to 1440: one packet a frame; 360,
+//! 1080, 1448 to 1472, 1600, 2160 and every height of HEVC and H.264: none. 1440p144 beside a load that keeps the
+//! card full cost it 2.3 % of its rate with the packets. With the rows every height submits none,
+//! and the stream is the same byte for byte (`tests/nvenc_gpu/padding.rs`).
 
 use std::ffi::c_void;
 
@@ -89,7 +98,7 @@ impl Inputs {
 
     fn check(&self, desc: &D3D11_TEXTURE2D_DESC) -> Result<(), EncodeError> {
         let fits = desc.Width == self.width
-            && desc.Height == self.height
+            && desc.Height >= self.height
             && desc.Format == self.dxgi_format
             && desc.MipLevels == 1
             && desc.ArraySize == 1
@@ -98,8 +107,8 @@ impl Inputs {
             return Ok(());
         }
         Err(EncodeError::InputMismatch(format!(
-            "{}x{} format {} mips {} array {} samples {}, the encoder needs {}x{} format {} with \
-             one mip, one slice and one sample",
+            "{}x{} format {} mips {} array {} samples {}, the encoder needs {}x{} or more rows, \
+             format {} with one mip, one slice and one sample",
             desc.Width,
             desc.Height,
             desc.Format.0,

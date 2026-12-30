@@ -12,9 +12,9 @@ use bsp_decode::{DecodeError, Decoded, Decoder, Gpu, download, full_chroma};
 use bsp_gpu::{
     Adapter, AdapterChoice, Colour, Composer, Composition, GpuDevice, OutputFormat, OutputPool,
 };
-use bsp_media::{FrameData, RgbaImage};
 use bsp_media::codec::av1::Chroma;
 use bsp_media::codec::nal::annex_b_units;
+use bsp_media::{FrameData, RgbaImage};
 use bsp_model::control::{CodecSupport, FullChroma};
 use bsp_model::time::TimeSpan;
 use bsp_model::units::FrameSize;

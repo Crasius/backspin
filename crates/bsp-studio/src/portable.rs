@@ -89,7 +89,7 @@ pub(crate) fn portable(
     let mut furthest = 0.0;
     // Asked last: the host makes one after another, so those before it have made their files.
     studio.has_room(work.addon, max_bytes.unwrap_or_default())?;
-    worker::run(&*studio.program, (EXPORT_ARG, &text, &file), work.cancel, &mut |line| {
+    worker::run(&*studio.program, (EXPORT_ARG, &text, &file), None, work.cancel, &mut |line| {
         match ExportNotice::from_line(line)? {
             ExportNotice::Progress { step, frames_done, frames, .. } => {
                 let own = part(step, frames_done, frames);

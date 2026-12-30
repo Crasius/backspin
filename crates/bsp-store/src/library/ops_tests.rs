@@ -89,6 +89,22 @@ fn a_new_clip_goes_to_the_fallback_folder_while_its_clips_folder_cannot_be_made(
     assert_eq!(back.fell_back, None);
 }
 
+/// Regression: a clips folder that is there and holds no name ended the save, and the clip was lost.
+#[test]
+fn a_new_clip_goes_to_the_fallback_folder_when_no_name_can_be_held_in_its_own() {
+    let scratch = Scratch::new("ops-fallback-name");
+    let paths = scratch.paths();
+    let s = sidecar(5, "cs2", ClipKind::Auto, 1_794_000_615_250);
+    let held: Vec<_> = (0..99).map(|_| new_clip_path(&paths, &s, s.created).unwrap()).collect();
+    let placed = new_clip_path_or_fallback(&paths, &s, s.created).unwrap();
+    assert_eq!(
+        placed.name.video().parent(),
+        Some(paths.fallback_clips_dir().join("cs2").as_path())
+    );
+    assert_eq!(placed.fell_back.unwrap().clips_dir, paths.clips_dir());
+    drop(held);
+}
+
 #[test]
 fn new_clips_get_readable_free_names_and_their_sidecar_next_to_the_video() {
     let scratch = Scratch::new("ops-new");

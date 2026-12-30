@@ -49,6 +49,7 @@ use bsp_i18n::{Kept, text};
 use bsp_media::MediaError;
 use bsp_model::clip::{InputOverlay, Label, Sidecar};
 use bsp_model::ids::ClipId;
+use bsp_store::library::input::{Part, input_path};
 use bsp_store::library::picture::{self, Moment, PICTURE_WIDTH, Stamp};
 use bsp_store::library::{self, ClipEntry, ClipName, DeleteOutcome, Trigger};
 use ui_base::runtime::Spawner;
@@ -164,16 +165,12 @@ impl ClipFiles for DiskFiles {
             tracing::warn!(%error, "editor: no name for the export");
             ExportFailure::NoName
         })?;
-        let job = OverlayExport {
-            source: source.to_path_buf(),
-            destination: name.video().to_owned(),
-            overlay: plan.overlay,
-        };
+        let job = OverlayExport { source: source.to_path_buf(), name, overlay: plan.overlay };
         let exported = (self.export)(&job, watch);
         watch.ended();
         let mut sidecar = plan.sidecar;
         sidecar.duration = exported?.duration;
-        let entry = library::write_new(&sidecar, name.video()).map_err(|error| {
+        let entry = library::write_new(&sidecar, job.name.video()).map_err(|error| {
             tracing::warn!(%error, "editor: the exported clip's sidecar was not written");
             ExportFailure::Details
         })?;
@@ -469,13 +466,13 @@ fn run_save(source: &mut Source<'_>, plan: ExportPlan) -> Result<ClipEntry, Kept
         .video
         .cut(dst, plan.in_at, plan.out_at, &plan.keep_audio)
         .map_err(|error| save_sentence(&error))?;
-    if let Err(error) = source.input.cut_beside(dst, plan.in_at, report.duration) {
+    let part = source.input.cut(dst, plan.in_at, report.duration).map_err(|error| {
         remove_temp(dst);
-        return Err(input::cut_sentence(&error));
-    }
+        input::cut_sentence(&error)
+    })?;
     let mut sidecar = plan.sidecar;
     sidecar.duration = report.duration;
-    let entry = library::write_new(&sidecar, dst).map_err(|error| {
+    let entry = library::input::write_new_with(sidecar, dst, part).map_err(|error| {
         tracing::warn!(%error, "editor: the trimmed clip's sidecar was not written");
         Kept::from(text!("write.trim_details"))
     })?;
@@ -491,10 +488,12 @@ fn run_cut(entry: &ClipEntry, plan: &CutPlan) -> Result<ClipEntry, Kept> {
         .map_err(|error| save_sentence(&error))
         .and_then(|report| check_cut(&kept, &report).map(|()| report))
         .and_then(|report| {
-            input::Carried::of(entry.id, source)
-                .cut_beside(&kept, plan.in_at, report.duration)
-                .map(|()| report)
-                .map_err(|error| input::cut_sentence(&error))
+            let part = input::Carried::of(entry.id, source)
+                .cut(&kept, plan.in_at, report.duration)
+                .map_err(|error| input::cut_sentence(&error))?;
+            // The swap finds it there, and takes none of a track the user removed meanwhile.
+            let put = |part: Part| std::fs::rename(part.file(), input_path(&kept));
+            part.map_or(Ok(()), put).map(|()| report).map_err(|error| cut_sentence(&error))
         })
         .and_then(|report| {
             library::replace_video(entry, &kept, |sidecar| plan.apply(sidecar, report.duration))

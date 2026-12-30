@@ -1,8 +1,8 @@
 //! The control thread (crate doc, Threads): owns the runs of the running games ([`run`]: each
 //! game's session, settings, policy, events and replay buffer, whose stages run while it holds
 //! the capture and are parked otherwise),
-//! decides which run holds the capture ([`run::front`]), and everything else that is not on the frame
-//! path. It wakes on its channel, at the latest every 250 ms while a
+//! decides which run holds the capture ([`run::front`]), and everything else that is not on the
+//! frame path. It wakes on its channel, at the latest every 250 ms while a
 //! game runs and every watcher scan (1.5 s) otherwise, and on each wake:
 //!
 //! - takes a new input log's reader from its slot ([`Shared::input`]; `crate::clips::input`);
@@ -29,9 +29,10 @@
 //! source names and takes the disk thread's reports; [`sources`] runs what hears the games beside
 //! their pictures (stats files, logs, match reports) and tells what each game's sources do now;
 //! [`games`] keeps the catalog and the detected games in step;
-//! [`addons`] takes what the add-ons say and want; [`meter`] runs the Audio page's microphone meter while the app asks for it; [`scope`] holds
-//! which processes and games the engine sees (all of them, but in a test) and where it reads the
-//! focus; [`settings`] keeps each run on its game's settings.
+//! [`addons`] takes what the add-ons say and want; [`meter`] runs the Audio page's microphone meter
+//! while the app asks for it; [`scope`] holds which processes and games the engine sees (all of
+//! them, but in a test) and where it reads the focus; [`settings`] keeps each run on its game's
+//! settings.
 //!
 //! **Commands** act on the holder's run: the hotkeys, the tray and the app act on the game in
 //! front, and the recorder's status is the holder's. A manual clip, a bookmark and the
@@ -128,6 +129,9 @@ pub(crate) const CONTROL_MESSAGES: usize = 64;
 /// The longest wait while a game runs: the trigger policy's 4 Hz.
 const GAME_WAIT: Duration = Duration::from_millis(250);
 const DISK_EVERY: TimeSpan = TimeSpan::from_secs(30);
+/// How long a stop waits for a step of the disk thread before it takes its drive for one that
+/// hangs, our own: far above a write beside a reader that never lets the drive idle.
+const HANGS_AFTER: Duration = Duration::from_secs(10);
 const GSI_RETRY_EVERY: TimeSpan = TimeSpan::from_secs(30);
 
 /// What reaches the control thread.
@@ -253,7 +257,8 @@ struct Control {
     watcher: Option<GameWatcher>,
     /// The switched-off game the watcher sees now ([`games::follow_switched_off`]).
     switched_off: Option<GameId>,
-    /// One run per running game, at most [`run::front::MAX_RUNS`], in the order they began ([`run`]).
+    /// One run per running game, at most [`run::front::MAX_RUNS`], in the order they began
+    /// ([`run`]).
     runs: Vec<Run>,
     /// The running games whose run a third game ended, with their latest sighting, in the order
     /// they began to wait (`run::front`, Room; [`ticks`], Watcher).
@@ -270,6 +275,8 @@ struct Control {
     facets: FacetLog,
     budget: DailyBudget,
     disk: DiskThread,
+    /// [`HANGS_AFTER`]; a test's own is none.
+    patience: Duration,
     /// The games' code, wherever it runs.
     codes: GameCodes,
     /// The payloads of the push games on their way through their code ([`sources::push`]).
@@ -342,6 +349,7 @@ impl Control {
             facets: FacetLog::default(),
             budget: DailyBudget::default(),
             disk,
+            patience: HANGS_AFTER,
             codes,
             payloads,
             late,
@@ -593,7 +601,8 @@ impl Control {
 
     /// Ends every run, finishes a running recording and the queued clips, and takes their
     /// reports until the last one of each thread: every recording writer reports its outcome,
-    /// the disk thread its end, also after a panic (`crate::recording`, `crate::clips::disk`).
+    /// the disk thread its end, also after a panic (`crate::recording`, `crate::clips::disk`). A
+    /// disk thread whose drive hangs is left behind (`crate::clips::disk`, A drive that hangs).
     fn shutdown(mut self, receiver: &Receiver<ControlMessage>) {
         for run in &self.runs {
             tracing::info!("stopping the session of {}", run.game().as_str());
@@ -605,13 +614,20 @@ impl Control {
         self.log.stop();
         self.disk.close();
         while !self.finishing.is_empty() || !self.disk.has_ended() {
-            match receiver.recv() {
+            match receiver.recv_timeout(self.patience) {
                 Ok(ControlMessage::Disk(report)) => clips::disk_report(&mut self, report),
                 Ok(ControlMessage::Recording { run, outcome }) => {
                     effects::recording_ended(&mut self, run, outcome);
                 }
                 Ok(_) => {}
-                Err(_) => break,
+                Err(RecvTimeoutError::Timeout) => {
+                    if self.disk.stands_still() && self.finishing.is_empty() {
+                        tracing::error!("a drive hangs: the clip in work is left to finish later");
+                        self.disk.leave();
+                        break;
+                    }
+                }
+                Err(RecvTimeoutError::Disconnected) => break,
             }
         }
         self.gsi.stop();

@@ -133,6 +133,8 @@ pub(crate) struct TestRing {
     pub(crate) mode: Mode,
     /// The most RAM it may hold, whatever its drive does: SSD mode's limit.
     pub(crate) ram: ByteSize,
+    /// What it and the rings beside it count against that.
+    pub(crate) limit: RamLimit,
 }
 
 impl TestRing {
@@ -141,7 +143,8 @@ impl TestRing {
         match mode {
             Mode::Memory => {
                 let ring = ReplayRing::new(budget, max_span);
-                Self { ring, worker: None, store: None, stalled: false, mode, ram: budget }
+                let limit = RamLimit::new(budget);
+                Self { ring, worker: None, store: None, stalled: false, mode, ram: budget, limit }
             }
             Mode::Ssd => Self::with_room(mode, budget, max_span, budget),
         }
@@ -158,12 +161,24 @@ impl TestRing {
         if mode == Mode::Memory {
             return Self::new(mode, budget, max_span);
         }
-        let block = ByteSize::from_bytes(u64::try_from(memory_block(budget)).unwrap());
-        let store = MemoryStore::new(spill_slots(room, block));
+        let store = MemoryStore::new(spill_slots(room, block_of(budget)));
         let shared = Arc::clone(&store);
-        let ram = ByteSize::from_bytes(RAM_BLOCKS * heap(block.as_bytes()));
-        let (ring, worker) = ReplayRing::with_spill(budget, max_span, shared, (block, ram));
-        Self { ring, worker: Some(worker), store: Some(store), stalled: false, mode, ram }
+        let limit = RamLimit::new(ram_of(budget));
+        let (ring, worker) = Self::over(shared, (budget, max_span), &limit);
+        Self { worker: Some(worker), store: Some(store), stalled: false, ..ring }
+    }
+
+    /// A ring in SSD mode over `store` that shares `limit`, for a test that runs its worker itself.
+    pub(crate) fn over(
+        store: Arc<dyn SlotStore>,
+        (budget, max_span): (ByteSize, TimeSpan),
+        limit: &RamLimit,
+    ) -> (Self, SpillWorker) {
+        let (block, ram) = (block_of(budget), ram_of(budget));
+        let (ring, worker) =
+            ReplayRing::with_spill(budget, max_span, store, (block, limit.clone()));
+        let (mode, limit) = (Mode::Ssd, limit.clone());
+        (Self { ring, worker: None, store: None, stalled: true, mode, ram, limit }, worker)
     }
 
     /// Writes every block handed to the spill worker, unless stalled.
@@ -186,6 +201,16 @@ impl TestRing {
             Mode::Ssd => (u64::try_from(SPILL_QUEUE).unwrap() + 3) * heap(block),
         }
     }
+}
+
+/// The block size of the tests' rings in SSD mode, memory mode's.
+fn block_of(budget: ByteSize) -> ByteSize {
+    ByteSize::from_bytes(u64::try_from(memory_block(budget)).unwrap())
+}
+
+/// The RAM limit of the tests' rings in SSD mode.
+pub(crate) fn ram_of(budget: ByteSize) -> ByteSize {
+    ByteSize::from_bytes(RAM_BLOCKS * heap(block_of(budget).as_bytes()))
 }
 
 /// A block's heap bytes in SSD mode, its alignment padding included.
@@ -211,7 +236,7 @@ impl DerefMut for TestRing {
 pub(crate) struct Feeder {
     frame: i64,
     audio: i64,
-    key_len: usize,
+    pub(crate) key_len: usize,
     delta_len: usize,
     audio_len: usize,
     buf: Vec<u8>,

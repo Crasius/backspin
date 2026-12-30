@@ -2,14 +2,14 @@
 //! the head, the blocks being written and a small pool.
 //!
 //! - **Slots.** The file is [`spill_slots`] slots of one block each: the budget's blocks, plus
-//!   [`SPILL_QUEUE`] and two more for the blocks a snapshot still reads after the ring evicted them.
-//!   A slot comes back when the ring evicted its block and no [`crate::Snapshot`] still reads it;
-//!   each snapshot counts its holds per slot ([`SlotReaders`]), the ring keeps the free list. Free
-//!   slots go out lowest first while the file is filled for the first time, so the writes advance
-//!   its valid data front to back and the file system zeroes no gap before a write \[untested\].
-//!   A ring that takes a larger budget gets more slots ([`Spill::grow`]): they follow the ones it
-//!   has, and go out after the free ones among those, lowest first again. The counts of their
-//!   readers are added without moving the ones snapshots hold ([`SlotReaders`]).
+//!   [`SPILL_QUEUE`] and two more for the blocks a snapshot still reads after the ring evicted
+//!   them. A slot comes back when the ring evicted its block and no [`crate::Snapshot`] still reads
+//!   it; each snapshot counts its holds per slot ([`SlotReaders`]), the ring keeps the free list.
+//!   Free slots go out lowest first while the file is filled for the first time, so the writes
+//!   advance its valid data front to back and the file system zeroes no gap before a write
+//!   \[untested\]. A ring that takes a larger budget gets more slots ([`Spill::grow`]): they follow
+//!   the ones it has, and go out after the free ones among those, lowest first again. The counts of
+//!   their readers are added without moving the ones snapshots hold ([`SlotReaders`]).
 //! - **The spill thread** ([`SpillWorker`]) writes each closed block to its slot, through the
 //!   [`SlotStore`] the engine opens (an unbuffered file), and sends the block back with the
 //!   result. The ring hands blocks over with `try_send` on a channel of [`SPILL_QUEUE`] jobs and
@@ -27,11 +27,18 @@
 //!   and with it what depends on it: every waiting block up to the next keyframe, in video and
 //!   sound, so what is left plays without a gap inside it. The hole splits a stretch
 //!   (`crate::ring`); [`crate::ReplayRing::given_up`] says how long the holes are, for the
-//!   recorder's health, and a clip whose moment lies in one shows the way up to it. When nothing
-//!   can be given up, since snapshots read all of it or the disk writes it, the newest packets
-//!   are lost up to a keyframe that finds room. So that a clip does not cause that, a snapshot is
-//!   refused ([`crate::CutGap::NoRam`]) once it would leave less than the blocks SSD mode works
-//!   with.
+//!   recorder's health, and a clip whose moment lies in one shows the way up to it, or is refused
+//!   with that reason once the way has left the ring ([`crate::CutGap::GivenUp`]). What giving up
+//!   wins is counted first: when it is too little for the packet, since snapshots read the rest
+//!   or the disk writes it, the ring keeps what it has and the newest packets are lost up to a
+//!   keyframe that finds room. So that a clip does not cause that, a snapshot is refused
+//!   ([`crate::CutGap::NoRam`]) once it would leave less than the blocks SSD mode works with; the
+//!   one being filled and those under a write are never counted as free.
+//! - **Several rings** (a parked game's and the running one's) lie on one drive and stand still
+//!   together, so they share one limit ([`RamLimit`]). It counts a block until its last holder
+//!   drops it, so also what a spill thread that was left in a hanging write still holds. Only the
+//!   running ring takes more; before one starts or goes on, the parked ones make way
+//!   ([`crate::ReplayRing::make_way`]) until half of the limit is free.
 //! - **Alignment.** Unbuffered reads and writes need sector-aligned offsets, lengths and buffer
 //!   addresses \[docs: File Buffering\]. Block windows start on [`SPILL_ALIGN`] bytes in RAM, the
 //!   block size is a multiple of it, and a write covers the block's used bytes rounded up to it.
@@ -44,7 +51,7 @@ use std::sync::{Arc, OnceLock};
 use bsp_model::time::{Clock, TimeSpan};
 use bsp_model::units::ByteSize;
 
-use crate::block::Block;
+use crate::block::{Block, Ram};
 
 /// The alignment of every block window, write and read in SSD mode: a multiple of 512- and
 /// 4096-byte sectors, the two sizes Windows volumes use (module doc, Alignment).
@@ -79,6 +86,25 @@ pub fn spill_slots(budget: ByteSize, block: ByteSize) -> u32 {
 pub(crate) fn aligned_block(block: ByteSize) -> ByteSize {
     let align = u64::try_from(SPILL_ALIGN).unwrap_or(4096);
     ByteSize::from_bytes(block.as_bytes().max(1).next_multiple_of(align))
+}
+
+/// The RAM the rings on one drive may take together (module doc, Several rings). Every clone
+/// counts the same blocks.
+#[derive(Clone, Debug)]
+pub struct RamLimit {
+    pub(crate) ram: Ram,
+    pub(crate) limit: u64,
+}
+
+impl RamLimit {
+    pub fn new(limit: ByteSize) -> Self {
+        Self { ram: Ram::default(), limit: limit.as_bytes() }
+    }
+
+    /// What the rings hold now: every block in RAM, the ones only snapshots still read included.
+    pub fn held(&self) -> ByteSize {
+        ByteSize::from_bytes(self.ram.bytes())
+    }
 }
 
 /// One closed block for its slot.
@@ -178,15 +204,9 @@ pub(crate) struct Spill {
     free: Vec<u32>,
     /// Slots the ring evicted while a snapshot still read them.
     held: Vec<u32>,
-    /// The blocks handed over whose completion the ring has not taken.
-    in_flight: u64,
 }
 
 impl Spill {
-    pub(crate) fn in_flight(&self) -> u64 {
-        self.in_flight
-    }
-
     pub(crate) fn access(&self) -> &DiskAccess {
         &self.access
     }
@@ -212,10 +232,7 @@ impl Spill {
         let slot = self.take_slot().ok_or(NotQueued::NoSlot)?;
         let len = used.next_multiple_of(SPILL_ALIGN).min(block.len());
         match self.jobs.try_send(SpillJob { seq, slot, block: block.clone(), len }) {
-            Ok(()) => {
-                self.in_flight += 1;
-                Ok(slot)
-            }
+            Ok(()) => Ok(slot),
             Err(TrySendError::Full(job) | TrySendError::Disconnected(job)) => {
                 drop(job);
                 self.free.push(slot);
@@ -226,9 +243,7 @@ impl Spill {
 
     /// The next finished write, if one came.
     pub(crate) fn completion(&mut self) -> Option<SpillDone> {
-        let done = self.done.try_recv().ok()?;
-        self.in_flight -= 1;
-        Some(done)
+        self.done.try_recv().ok()
     }
 
     /// A slot whose write failed or whose block left the ring while it was written: nobody reads
@@ -334,6 +349,6 @@ pub(crate) fn pair(
     // The lowest slot goes out first (module doc, Slots).
     let free = (0..slots).rev().collect();
     let held = Vec::with_capacity(usize::try_from(slots).unwrap_or(0));
-    let spill = Spill { access, jobs, done, slots, free, held, in_flight: 0 };
+    let spill = Spill { access, jobs, done, slots, free, held };
     (spill, SpillWorker { store, jobs: job_receiver, done: done_sender })
 }

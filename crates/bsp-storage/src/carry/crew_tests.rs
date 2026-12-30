@@ -8,7 +8,8 @@ use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use bsp_cloud::target::fake::Call;
-use bsp_cloud::target::{Recorded, RemoteRef, Target as _};
+use bsp_cloud::target::{Recorded, RemoteRef, Target as _, TargetError};
+use bsp_i18n::{Kept, kept, text};
 use bsp_model::clip::Sidecar;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::StorageSettings;
@@ -236,6 +237,54 @@ fn a_copy_that_is_watched_is_asked_for_again_after_a_rest() {
     assert_eq!((shown.done, shown.stand, town.held(0)), (1, Stand::Ended, vec!["y".to_owned()]));
 }
 
+/// Regression: a clip that never got free had its move rest and try again for ever. After three rests that
+/// brought nothing the move says why it stands, and goes on when the user asks for it.
+#[test]
+fn a_move_with_nothing_but_a_clip_that_never_gets_free_holds() {
+    let town = Town::new("carry-no-use", 1);
+    let (x, watched) = (Arc::new(town.end("x", &town.x)), u32::MAX);
+    x.watched.store(watched, Ordering::SeqCst);
+    town.board.comes(Arc::clone(&x) as _);
+    town.comes("y", &town.y);
+    let (carrier, hears) = town.carrier();
+    carrier.start(town.order(y())).unwrap();
+    let holds = until(&hears, |shown| {
+        if shown.stand == Stand::Goes && shown.waits.is_some() && shown.under_way.is_empty() {
+            town.steps.advance(TimeSpan::from_secs(600));
+        }
+        matches!(shown.stand, Stand::Holds(_))
+    });
+    let why = kept!("carry.no_use", why = Kept::from("It is watched."));
+    assert_eq!((holds.done, holds.stand), (0, Stand::Holds(why)));
+    assert_eq!(watched - x.watched.load(Ordering::SeqCst), 4, "its turn, and one after each rest");
+    assert_eq!(town.held(0).len(), 2);
+    x.watched.store(0, Ordering::SeqCst);
+    carrier.rest();
+    carrier.go_on();
+    carrier.rest();
+    let shown = carrier.shown().unwrap();
+    assert_eq!((shown.done, shown.stand, town.held(0)), (1, Stand::Ended, vec!["y".to_owned()]));
+}
+
+/// Clips that end faster than the app is told come to it together, each of them once: a word costs the app a
+/// look at its library.
+#[test]
+fn clips_that_end_fast_are_told_together() {
+    let town = Town::new("carry-together", 24);
+    town.comes("y", &town.y);
+    let (carrier, hears) = town.carrier();
+    carrier.start(town.order(y())).unwrap();
+    carrier.rest();
+    let told = std::mem::take(&mut *town.changed.lock().unwrap());
+    let mut clips = told.concat();
+    clips.sort_unstable();
+    let mut all: Vec<_> = town.clips.iter().map(|(clip, _)| *clip).collect();
+    all.sort_unstable();
+    assert_eq!(clips, all);
+    // The clock stands still, so nothing is due but the first word and the last ones.
+    assert!(told.len() <= 3 && hears.try_iter().count() <= 6, "{} times", told.len());
+}
+
 /// The stop is on the disk before the clips under way end, so a program that ends with them stays stopped, and
 /// a host that ends then does not take it back.
 #[test]
@@ -247,9 +296,11 @@ fn a_stop_is_written_before_anything_ends() {
     let file = town.paths.clip_move_file();
     let (stops, asks) = (Arc::downgrade(&carrier), file.clone());
     let (tells, told) = channel();
-    town.x.meanwhile(Call::Delete, move |_x| {
+    town.x.meanwhile(Call::Delete, move |x| {
         let carrier = stops.upgrade().unwrap();
         carrier.stop();
+        // The others may be at their own delete already.
+        x.fail_next(Call::Delete, 1, &TargetError::stopped(text!("storage.call.delete")));
         tells.send(order::load(&asks).0.unwrap().stand).unwrap();
         // The host ends too.
         carrier.0.leave();

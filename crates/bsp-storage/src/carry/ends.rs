@@ -17,6 +17,7 @@ use bsp_model::ids::ClipId;
 use bsp_store::library::ClipEntry;
 use bsp_store::library::clip_move::order::Pin;
 
+use crate::beside::StaysInUse;
 use crate::claims::Claim;
 
 /// One end of a move. Each call says what holds now, so a place the user just changed is the one that
@@ -53,6 +54,9 @@ pub(crate) trait End: Send + Sync {
 
     /// Ends the public links of `clip`, whose copy is `copy`, before that is deleted.
     fn unshare(&self, clip: ClipId, copy: &CloudCopy) -> Result<(), Kept>;
+
+    /// Which of its objects stay when a file goes in their place, because something else uses them.
+    fn stays_in_use(&self) -> Arc<StaysInUse>;
 
     /// The copy of `clip` is gone: what this PC held of it to play goes.
     fn forget(&self, clip: ClipId);

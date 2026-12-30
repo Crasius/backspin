@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::clip::{ClipId, Span};
 use crate::message::{GameRun, ViewId};
-use crate::moving::{MoveAsk, MoveState};
+use crate::moving::{MoveAsk, MovePage, MoveState};
 use crate::op::{Fault, Op, RecorderOp};
 use crate::package::Package;
 use crate::place::WallFilter;
@@ -313,6 +313,8 @@ pub enum FromHost {
     /// How the move of clips stands, whenever that changes and right after the welcome; none while there
     /// is no move.
     Moves(Option<Box<MoveState>>),
+    /// The clips a window asked for with [`MoveAsk::Tell`].
+    MovePage(MovePage),
     /// Something the user started in an add-on did not work.
     Failed {
         addon: String,

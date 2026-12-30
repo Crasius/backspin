@@ -16,7 +16,7 @@ use super::super::ends::{End, Takes};
 use super::unable::{unmarked, unsaved};
 use super::{Seat, Unable, Way};
 use crate::copies::forget_journal_of;
-use crate::deletes::{delete_copy, delete_left};
+use crate::deletes::{delete_left, take_back};
 
 #[expect(clippy::multiple_inherent_impl, reason = "a clip's way to a storage place")]
 impl Way {
@@ -79,12 +79,7 @@ impl Way {
         (entry, copy): (&ClipEntry, &CloudCopy),
         takes: &Takes,
     ) -> Result<(), Unable> {
-        let now = copy.clone().into_copy_of(end.addon(), &takes.label);
-        let patch = if self.delete && copy.verified {
-            CopyPatch::Moved { now, from: self.from.addon() }
-        } else {
-            CopyPatch::Record(now)
-        };
+        let patch = CopyPatch::Record(copy.clone().into_copy_of(end.addon(), &takes.label));
         let mut recorded = patch_copy(&entry.sidecar_path, entry.id, &patch);
         if recorded.is_err()
             && let Some(renamed) = self.index.look_again(entry)
@@ -94,9 +89,7 @@ impl Way {
         let Err(error) = recorded else { return Ok(()) };
         if self.index.entry(entry.id).is_none() {
             tracing::info!("Clip {} was deleted while it was carried.", entry.id);
-            // What was there before was not sent now.
-            let sent = CloudCopy { left: Vec::new(), ..copy.clone() };
-            if let Err(error) = delete_copy(takes.target.as_ref(), entry.id, &sent) {
+            if let Err(error) = take_back(takes.target.as_ref(), entry.id, copy) {
                 tracing::warn!("What was sent of clip {} stays: {error}", entry.id);
             }
         }

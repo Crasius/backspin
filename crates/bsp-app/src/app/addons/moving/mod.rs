@@ -7,7 +7,7 @@
 //! (`backspin_contract::moving`). There is one at a time.
 //!
 //! - `plan`: the window that starts one, with `ground` for what the disk says of a goal.
-//! - `view`: the card of the one there is.
+//! - `view`: the card of the one there is, and `list` the clips it has something to say of.
 //! - `gate`: why a place takes no clips now, and what the user calls it.
 //! - `writes`: **a clip on its way** ([`holds`]) stays as it is: no trim and no re-encode starts on it,
 //!   and it is not renamed or deleted. The limits of Storage leave every clip alone the move still has
@@ -15,6 +15,7 @@
 
 mod gate;
 mod ground;
+pub mod list;
 pub mod plan;
 pub mod view;
 pub mod writes;
@@ -28,6 +29,8 @@ use egui::Context;
 use ui_settings::FreeSpace;
 use ui_view::MoveSaid;
 
+use self::list::Lists;
+use super::ui::move_list::Laid;
 use super::ui::move_pictures::Slots;
 use crate::app::App;
 use crate::app::host::{contract_id, library_id};
@@ -44,6 +47,9 @@ pub struct Moves {
     pub window: Option<plan::Window>,
     /// The clips on their way whose pictures its card shows.
     pub pictures: Slots,
+    /// The clips in the window that lists them, while it is open, and where they stand in it.
+    pub lists: Option<Lists>,
+    pub laid: Option<Laid>,
 }
 
 impl Moves {
@@ -51,13 +57,23 @@ impl Moves {
     pub fn new(parts: &mut Parts) -> Self {
         let free = parts.free_space;
         let (held, pictures) = (writes::Held::guarding(parts), Slots::default());
-        Self { state: None, held, free, window: None, pictures }
+        Self { state: None, held, free, window: None, pictures, lists: None, laid: None }
     }
 
     fn heard(&mut self, state: Option<MoveState>) {
         let clips = state.iter().flat_map(|own| &own.under_way);
         self.held.set(clips.filter_map(|own| library_id(own.clip)).collect());
+        if state.is_none() {
+            self.close_list();
+        } else if let Some(lists) = &mut self.lists {
+            lists.heard();
+        }
         self.state = state;
+    }
+
+    /// The window that lists clips closes.
+    pub fn close_list(&mut self) {
+        (self.lists, self.laid) = (None, None);
     }
 
     /// Whether the app waits for the disk's answer in the window.
@@ -81,6 +97,16 @@ pub fn follow(app: &mut App, ctx: &Context) {
             view::tell_end(app, ctx);
         }
         ctx.request_repaint();
+    }
+    for page in app.host.places.take_move_pages() {
+        if let Some(lists) = &mut app.moves.lists {
+            lists.takes(page);
+            ctx.request_repaint();
+        }
+    }
+    let Moves { state, lists, .. } = &mut app.moves;
+    if let Some(next) = state.as_ref().zip(lists.as_mut()).and_then(|(own, all)| all.asks(own)) {
+        ask(app, next);
     }
 }
 
@@ -108,8 +134,9 @@ fn order(app: &mut App, (from, to, deletes): (AddonId, Goes, bool), clips: &[(Cl
         took_s: None,
         under_way: Vec::new(),
         failed: 0,
-        why: Vec::new(),
-        left_there: None,
+        why: None,
+        left_there: 0,
+        why_left: None,
         twice: 0,
         stand: MoveStand::Goes,
         waits: None,

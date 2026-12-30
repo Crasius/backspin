@@ -460,21 +460,12 @@ impl Desk for PlaceDesk {
 
     fn begin(&mut self, site: &Arc<Site>) {
         self.links.site = Some(Arc::clone(site));
-        self.board.comes(Arc::new(PlaceEnd::new(self.way.clone(), Arc::clone(site))));
+        let links = Arc::clone(&self.links.files);
+        self.board.comes(Arc::new(PlaceEnd::new(self.way.clone(), Arc::clone(site), links)));
     }
 
-    /// A clip that gets another picture leaves the one a link shows, which exists for that link alone
-    /// from then on.
     fn stays_in_use(&self) -> Arc<StaysInUse> {
-        let keeps = self.way.standing().said.keeps.clone();
-        let (files, place) = (Arc::clone(&self.links.files), self.target_id());
-        Arc::new(move |object| {
-            let is_kept = keeps.iter().any(|own| own == object);
-            if is_kept {
-                files.made(&place, object);
-            }
-            is_kept
-        })
+        links::stays_in_use(&self.way, &self.links.files)
     }
 
     fn on(&mut self, mail: Mail, moves: &mut Moves<Mail>) {

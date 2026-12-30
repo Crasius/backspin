@@ -6,7 +6,8 @@ use std::io;
 use std::path::Path;
 
 use backspin_contract::clip::ClipId;
-use backspin_contract::moving::{ClipUnderWay, MoveStand, MoveState};
+use backspin_contract::link::FromHost;
+use backspin_contract::moving::{ClipUnderWay, MovePage, MoveStand, MoveState, MoveTells};
 use bsp_ipc::storage::message::FromStorage;
 use bsp_ipc::storage::message::status::{Activity, Space, Status};
 use bsp_model::settings::Theme;
@@ -161,10 +162,39 @@ fn the_obstacles_shots() {
     shoot(&mut stage, "window-stopped");
 }
 
+/// The end of a move with something to say of many clips, and what the host answers when the user wants to see
+/// them.
+fn many(end: &MoveState) -> (MoveState, Vec<MovePage>) {
+    let damaged = "Das Video dort ist beschädigt.";
+    let versions = "S3-Speicher und Backspin Cloud haben zwei Fassungen dieses Clips. Lösche im Menü \
+                    des Clips die, die du nicht willst, und versuche es dann erneut.";
+    let left = "Der Zugriff wurde verweigert.";
+    let clips = |of, from: u128, count: u128, why: &str| MovePage {
+        of,
+        from: 0,
+        clips: (from..from + count).map(|clip| (ClipId(clip), why.to_owned())).collect(),
+    };
+    let mut stayed = clips(MoveTells::Stayed, 1, 3, damaged);
+    stayed.clips.extend(clips(MoveTells::Stayed, 4, 9, versions).clips);
+    let pages =
+        vec![stayed, clips(MoveTells::Left, 13, 4, left), clips(MoveTells::Twice, 17, 6, "")];
+    let why_left = Some(left.to_owned());
+    let state = MoveState {
+        done: 1449,
+        failed: 12,
+        why: None,
+        left_there: 4,
+        why_left,
+        twice: 6,
+        ..end.clone()
+    };
+    (state, pages)
+}
+
 /// What the user hears of other PCs, of what stayed in the first place and of clips in two versions, on a
 /// move that is `going` and one at its `end`.
 fn words_of(going: &MoveState, end: &MoveState) -> [(&'static str, MoveState); 4] {
-    let (failed, why, under_way) = (0, Vec::new(), Vec::new());
+    let (failed, why, under_way) = (0, None, Vec::new());
     let other = "Ein anderer PC verschiebt gerade Clips in Backspin Cloud. Hier geht es von selbst \
                  weiter, sobald er fertig ist.";
     let left = "Der Zugriff wurde verweigert.";
@@ -179,19 +209,26 @@ fn words_of(going: &MoveState, end: &MoveState) -> [(&'static str, MoveState); 4
                 done: 1461,
                 failed,
                 why,
-                left_there: Some((4, left.to_owned())),
+                left_there: 4,
+                why_left: Some(left.to_owned()),
                 ..end.clone()
             },
         ),
-        ("end-twice", MoveState { done: 1461, failed, why: Vec::new(), twice: 12, ..end.clone() }),
-        (
-            "end-versions",
-            MoveState {
-                why: (14..17).map(|clip| (ClipId(clip), versions.to_owned())).collect(),
-                ..end.clone()
-            },
-        ),
+        ("end-twice", MoveState { done: 1461, failed, why: None, twice: 12, ..end.clone() }),
+        ("end-versions", MoveState { why: Some(versions.to_owned()), ..end.clone() }),
     ]
+}
+
+/// The window with the clips of [`many`], which the user opens from the card.
+fn list_shots(stage: &mut Stage, host: &FakeHost, (how, pages): (MoveState, Vec<MovePage>)) {
+    says(stage, host, Some(how));
+    press(stage, "Clips zeigen");
+    for page in pages {
+        host.say(FromHost::MovePage(page));
+        stage.settle();
+    }
+    shoot_in(stage, "list", &WIDTHS);
+    press(stage, "Schließen");
 }
 
 #[test]
@@ -213,9 +250,7 @@ fn the_progress_shots() {
     };
     let failed = |stand| MoveState {
         failed: 3,
-        why: (14..17)
-            .map(|clip| (ClipId(clip), "Das Video dort ist beschädigt.".to_owned()))
-            .collect(),
+        why: Some("Das Video dort ist beschädigt.".to_owned()),
         under_way: Vec::new(),
         rate: 0,
         left_s: None,
@@ -238,20 +273,15 @@ fn the_progress_shots() {
     let states = [
         ("progress", going.clone()),
         ("progress-few", few),
-        ("progress-waits", MoveState { failed: 0, why: Vec::new(), ..waits }),
+        ("progress-waits", MoveState { failed: 0, why: None, ..waits }),
         (
             "held",
-            MoveState {
-                failed: 0,
-                why: Vec::new(),
-                done: 1204,
-                done_bytes: 258 * GB,
-                ..failed(full)
-            },
+            MoveState { failed: 0, why: None, done: 1204, done_bytes: 258 * GB, ..failed(full) },
         ),
         ("stopped", failed(MoveStand::Stopped)),
         ("end-failed", end.clone()),
-        ("end", MoveState { done: 1461, failed: 0, why: Vec::new(), ..end }),
+        ("end", MoveState { done: 1461, failed: 0, why: None, ..end.clone() }),
+        ("end-many", many(&end).0),
     ];
     for (name, state) in states.into_iter().chain(words) {
         says(&mut stage, &kept.host, Some(state));
@@ -261,6 +291,7 @@ fn the_progress_shots() {
         }
         shoot_in(&mut stage, name, &WIDTHS);
     }
+    list_shots(&mut stage, &kept.host, many(&end));
     says(&mut stage, &kept.host, Some(going));
     let page = page(&mut stage, CLOUD);
     stage.harness.state_mut().history.open(page);

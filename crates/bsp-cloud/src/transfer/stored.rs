@@ -11,8 +11,9 @@
 //! # Sums
 //! Before the object is made, what came is held against what a copy records ([`Transfer::like`],
 //! [`holds`]), also when it came from a file here: by the CRC64NVME, or by the `ETag`, for which the video
-//! is cut as it was cut for that copy ([`cut_of`]). Every version cut a video the same way, so an `ETag`
-//! of another number of parts is not one this can prove, and nothing is sent.
+//! is cut as it was cut for that copy ([`cut_of`]), whichever program did it: the count of parts in the
+//! `ETag` says how (`super::parts`, The cut of an object that is there). Where no cut gives that count nothing
+//! can be proven, and nothing is sent.
 //!
 //! What went is proven by the other target, as any upload is, with what can be known of a part:
 //! - **Where the target makes a checksum of its own** that is the proof ([`Proof::Checksum`]): a part is
@@ -39,8 +40,8 @@ use crate::target::{
     ByteRange, ErrorClass, PieceDone, Proof, RemoteRef, Target, TargetError, failure_of,
 };
 use crate::verify::{
-    Crc64Nvme, FileStamp, Md5, Mismatch, PartHasher, bare_etag, crc64_of_parts, etag_of_parts,
-    is_of_parts, md5_kind,
+    Crc64Nvme, FileStamp, Md5, Mismatch, PartHasher, bare_etag, count_of_parts, crc64_of_parts,
+    etag_of_parts, is_of_parts, md5_kind,
 };
 use crate::wait::Wait;
 
@@ -108,11 +109,14 @@ impl<'a> Stored<'a> {
 /// neither can (module doc).
 pub(super) fn cut_of(copy: &CloudCopy, part_size: u64) -> Option<PartPlan> {
     let etag = bare_etag(&copy.etag);
-    let parts = etag.rsplit_once('-').map_or(Some(1), |(_, count)| count.parse().ok());
-    let cuts = [part_size, PART_SIZE].map(|size| PartPlan::cut(copy.size, size));
-    let is_it =
-        |cut: &PartPlan| copy.crc64nvme.is_some() || md5_kind(&etag) && Some(cut.count()) == parts;
-    cuts.into_iter().find(is_it)
+    if copy.crc64nvme.is_some() {
+        return Some(PartPlan::cut(copy.size, part_size));
+    }
+    // One that went up whole has the sum of all of it, however long it is.
+    let parts = count_of_parts(&etag);
+    let whole = || PartPlan::cut(copy.size, copy.size.as_bytes());
+    let plan = parts.map_or_else(whole, |_| PartPlan::of_object(copy.size, part_size, &etag));
+    (md5_kind(&etag) && plan.count() == parts.unwrap_or(1)).then_some(plan)
 }
 
 /// Whether `parts` are the bytes of `copy`, all of them in their order (module doc, Sums).

@@ -26,10 +26,13 @@
     "left_unknown": "Puede que sean de otra cosa, así que se quedan allí.",
     "lost": "Backspin dejó de trabajar en este clip.",
     "no_input": "No se pudieron leer sus datos de inputs en {name}, así que la copia se queda ahí. Abre el clip, quita sus datos de inputs e inténtalo de nuevo.",
+    "no_picture": "Su imagen de vista previa en {name} se reemplazó por otra, así que la copia se queda ahí. Trae el clip de vuelta a esta PC e inténtalo de nuevo.",
+    "no_use": "Los clips que quedan no llegaron, ni siquiera tras varios intentos. {why}",
     "no_thread": "Windows no pudo ponerlo en camino: {error}.",
     "not_copied": "No se pudo copiar a {folder}: {error}.",
     "not_held": "No se pudo abrir su video: {error}.",
     "not_left": "No se pudieron quitar sus archivos de esta PC: {error}.",
+    "not_whole": "{name} no conserva todos sus archivos, así que la otra copia se queda. Inténtalo de nuevo.",
     "not_stopped": "Se detuvo, pero Backspin no pudo anotarlo, así que podría continuar después de un reinicio: {error}.",
     "not_there": "Uno de los dos almacenamientos está desactivado o aún se está iniciando.",
     "nowhere": "{name} no tiene una copia verificada y su video no está en esta PC.",
@@ -129,6 +132,7 @@
     "settling": "Esperando a que el clip deje de cambiar."
   },
   "storage": {
+    "another_place": "Este clip no está en el lugar al que ahora lleva {name}.",
     "no_place": "Primero indica adónde van tus clips.",
     "no_secret": "Falta la clave o la contraseña.",
     "testing": "Comprobando si se puede usar el lugar…",

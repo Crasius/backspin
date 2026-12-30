@@ -7,12 +7,15 @@
 //! - **A clip that stays** (`Unable::Stays`), because only the user can say which of two versions is
 //!   wanted, is told the same way, and any number of them stops nothing: nothing failed.
 //! - **A clip that may go another time** (`Unable::Again`) is tried [`TRIES`] times.
-//! - **What passes by itself** (`Unable::Later`), a line that is down or a place that is busy, is no
-//!   clip's fault and counts for none, so a night without a line ends no move.
+//! - **What passes by itself** (`Unable::Later`), a place that is busy or a clip that somebody watches, is no
+//!   clip's fault and counts for none.
+//! - **A place that is not reached** (`Unable::Away`) is the same.
 //!
-//! Clips of the last two kinds wait behind the others. When only such clips are left, or [`IN_A_ROW`]
+//! Clips of the last three kinds wait behind the others. When only such clips are left, or [`IN_A_ROW`]
 //! of them came without one that went between them, the move rests, from [`REST`] up to
-//! [`LONGEST_REST`], and tries them first after that.
+//! [`LONGEST_REST`], and tries them first after that. After [`RESTS`] rests that brought no clip further it
+//! is no use to try again by itself: the move holds and says why. Only while a place is not reached it goes on
+//! trying, so a night without a line ends no move.
 //! - **What only the user can end** (`Unable::Move`): everything under way stops and the move holds. A
 //!   storage that is not there or not ready is waited for instead (`super::Board`): its own page says
 //!   what the user can do, and the move goes on by itself once that is done.
@@ -38,6 +41,8 @@ const TRIES: u32 = 3;
 /// The first rest after a round in which no clip went, and the longest (our own).
 const REST: TimeSpan = TimeSpan::from_secs(30);
 const LONGEST_REST: TimeSpan = TimeSpan::from_secs(5 * 60);
+/// Rests in a row that bring nothing before the move holds.
+const RESTS: u32 = 3;
 
 /// What the user or the host wants of the move that is under way.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -78,10 +83,10 @@ pub(super) struct Moving {
     tries: HashMap<usize, u32>,
     /// Shared with everybody who is told, so a word of the move copies none of it.
     failed: Arc<Vec<(ClipId, Kept)>>,
-    /// Clips that arrived and of which something is still at X, and why it is of the last one.
-    left: (u64, Option<Kept>),
+    /// Clips that arrived and of which something is still at X.
+    left: Arc<Vec<(ClipId, Kept)>>,
     /// Clips that arrived where an older copy of them stays.
-    twice: u64,
+    twice: Arc<Vec<ClipId>>,
     pub(super) done: u64,
     pub(super) done_bytes: u64,
     /// The bytes of the clips that wait, those that wait for a rest among them.
@@ -91,8 +96,9 @@ pub(super) struct Moving {
     /// Failures without a clip that went between them: of a clip alone, and those that may pass.
     in_a_row: u32,
     passing: u32,
-    /// Rests without one.
+    /// Rests without one: all, and those since a place was not reached.
     rests: u32,
+    idle: u32,
     pub(super) wish: Wish,
     pub(super) waits: Option<Kept>,
     pub(super) tally: Tally,
@@ -113,8 +119,8 @@ impl Moving {
             ended: Vec::new(),
             tries: HashMap::new(),
             failed: Arc::default(),
-            left: (0, None),
-            twice: 0,
+            left: Arc::default(),
+            twice: Arc::default(),
             done: 0,
             done_bytes: 0,
             waiting_bytes: 0,
@@ -122,21 +128,22 @@ impl Moving {
             in_a_row: 0,
             passing: 0,
             rests: 0,
+            idle: 0,
             wish: Wish::Goes,
             waits: None,
             tally: Tally::default(),
             sent: 0,
             count: Count::default(),
         };
-        let mut failed = Vec::new();
+        let (mut failed, mut left, mut twice) = (Vec::new(), Vec::new(), Vec::new());
         for (at, (clip, bytes)) in own.order.list.iter().enumerate() {
             match said.get(clip) {
                 Some(line @ (Line::Done(_) | Line::Left(..) | Line::Twice(_))) => {
                     own.done += 1;
                     own.done_bytes += bytes;
                     match line {
-                        Line::Left(_, why) => own.left = (own.left.0 + 1, Some(why.clone())),
-                        Line::Twice(_) => own.twice += 1,
+                        Line::Left(_, why) => left.push((*clip, why.clone())),
+                        Line::Twice(_) => twice.push(*clip),
                         _ => {}
                     }
                 }
@@ -147,7 +154,7 @@ impl Moving {
                 }
             }
         }
-        own.failed = Arc::new(failed);
+        (own.failed, own.left, own.twice) = (Arc::new(failed), Arc::new(left), Arc::new(twice));
         own
     }
 
@@ -192,16 +199,16 @@ impl Moving {
             Ok(arrived) => {
                 self.done += 1;
                 self.done_bytes += bytes;
-                (self.in_a_row, self.passing, self.rests) = (0, 0, 0);
+                (self.in_a_row, self.passing, self.rests, self.idle) = (0, 0, 0, 0);
                 self.waits = None;
                 let size = arrived.bytes.unwrap_or(bytes);
                 let line = match arrived.left {
                     Some(why) => {
-                        self.left = (self.left.0 + 1, Some(why.clone()));
+                        Arc::make_mut(&mut self.left).push((clip, why.clone()));
                         Line::Left(size, why)
                     }
                     None if arrived.is_twice => {
-                        self.twice += 1;
+                        Arc::make_mut(&mut self.twice).push(clip);
                         Line::Twice(size)
                     }
                     None => Line::Done(size),
@@ -217,6 +224,10 @@ impl Moving {
                 }
             }
             Err(Unable::Later(why)) => self.puts_off(at, why),
+            Err(Unable::Away(why)) => {
+                self.idle = 0;
+                self.puts_off(at, why);
+            }
             Err(Unable::Again(why)) => {
                 let tries = self.tries.entry(at).or_default();
                 *tries += 1;
@@ -245,15 +256,23 @@ impl Moving {
         self.passing >= IN_A_ROW
     }
 
-    /// How long the move rests now; what waited for that goes first after it.
-    pub(super) fn rests_for(&mut self) -> TimeSpan {
+    /// How long the move rests now; what waited for that goes first after it. `None` once that is no use any
+    /// more: the move holds.
+    pub(super) fn rests_for(&mut self) -> Option<TimeSpan> {
+        if self.idle >= RESTS
+            && let Some(why) = self.waits.take()
+        {
+            self.wish = Wish::Hold(kept!("carry.no_use", why));
+            return None;
+        }
+        self.idle += 1;
         let pause = REST.mul(1_i64 << self.rests.min(8)).min(LONGEST_REST);
         self.rests += 1;
         self.passing = 0;
         for at in self.later.drain(..).rev() {
             self.waiting.push_front(at);
         }
-        pause
+        Some(pause)
     }
 
     fn fails(&mut self, clip: ClipId, why: Kept) {
@@ -310,11 +329,67 @@ impl Moving {
             took: self.tally.took().filter(|_| self.order.stand == Stand::Ended),
             under_way: under_way.collect(),
             failed: Arc::clone(&self.failed),
-            left_there: self.left.clone(),
-            twice: self.twice,
+            left_there: Arc::clone(&self.left),
+            twice: Arc::clone(&self.twice),
             stand: self.order.stand.clone(),
             waits: if is_moving { problem } else { self.waits.clone() },
             is_stopping: !matches!(self.wish, Wish::Goes),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use bsp_cloud::pace::Progress;
+
+    use super::*;
+
+    /// A move of two clips. It writes to a folder that is not there.
+    fn moving() -> Moving {
+        let list = (0..2).map(|at| (ClipId::from_u128(at), 1)).collect();
+        let order = Order::new(AddonId::new("x").unwrap(), Goes::THIS_PC, true, list);
+        Moving::new(order, Book::beside(Path::new("no such folder/clip-move")))
+    }
+
+    /// Every clip has its turn and waits for the next rest for `why`; that rest.
+    fn turn(own: &mut Moving, why: fn(Kept) -> Unable) -> Option<TimeSpan> {
+        while let Some((at, _)) = own.opens(|| Arc::new(Seat { progress: Progress::new() })) {
+            own.settle(at, Err(why("busy".into())));
+        }
+        own.rests_for()
+    }
+
+    /// Regression: a move whose last clips could never go rested and tried again for ever.
+    #[test]
+    fn a_move_that_rests_for_nothing_holds_and_says_why() {
+        let mut own = moving();
+        for rest in 0..RESTS {
+            assert!(turn(&mut own, Unable::Later).is_some(), "{rest}");
+        }
+        assert_eq!(own.wish, Wish::Goes);
+        assert_eq!(turn(&mut own, Unable::Later), None);
+        assert_eq!(own.wish, Wish::Hold(kept!("carry.no_use", why = Kept::from("busy"))));
+        assert_eq!(own.failed.len(), 0, "no clip is to blame");
+    }
+
+    /// A clip that went says that it is of use, and a night without a line ends no move.
+    #[test]
+    fn a_move_goes_on_resting_while_it_gets_further_or_a_place_is_away() {
+        let mut own = moving();
+        for _ in 0..4 * RESTS {
+            assert!(turn(&mut own, Unable::Away).is_some());
+        }
+        // The last of these rests is the first one that is of no use.
+        for _ in 1..RESTS {
+            assert!(turn(&mut own, Unable::Later).is_some());
+        }
+        let (at, _) = own.opens(|| Arc::new(Seat { progress: Progress::new() })).unwrap();
+        own.settle(at, Ok(Arrived { bytes: None, left: None, is_twice: false }));
+        for _ in 0..RESTS {
+            assert!(turn(&mut own, Unable::Later).is_some());
+        }
+        assert_eq!(turn(&mut own, Unable::Later), None);
     }
 }

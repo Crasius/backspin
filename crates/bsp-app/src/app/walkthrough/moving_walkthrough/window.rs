@@ -99,6 +99,28 @@ fn a_folder_that_was_not_picked_starts_nothing() {
     stage.until_drawn("the folder", |stage| main_button(stage).is_some_and(|(_, can)| can));
 }
 
+/// Regression: a clip that is only in the bucket the storage led to before was counted along, and the move
+/// failed at it or sent it from here though nobody asked for that. The count follows the bucket.
+#[test]
+fn clips_in_a_bucket_the_storage_left_are_not_counted() {
+    let (world, yard) = (world("moving-bucket"), Yard::default());
+    yard.clip(&world, 1, S3, true);
+    yard.clip(&world, 2, SHARE, true);
+    record_at(&yard.entry(2), (S3, "before"), true);
+    let (mut stage, dials, _host) = start(world, &yard, &[S3, CLOUD]);
+    let leads_to = |target: &str| {
+        let target = Some(target.to_owned());
+        FromStorage::Status(Status { activity: Activity::Waiting, target, ..Status::default() })
+    };
+    dials.of(S3).push(leads_to("main"));
+    stage.settle();
+    choose(&mut stage, CLOUD_NAME, false);
+    let one = Some(("Copy 1 clip".to_owned(), true));
+    stage.until_drawn("the one there", |stage| main_button(stage) == one);
+    dials.of(S3).push(leads_to("nowhere"));
+    stage.until_drawn("none", |stage| main_button(stage) != one);
+}
+
 /// Every other storage place is a tile: one that is on says how it stands, one that is off or not
 /// set up leads to where the user changes that. A place that stopped has the button that starts it.
 #[test]

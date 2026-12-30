@@ -48,7 +48,7 @@ use super::{Shown, Tools};
 const AHEAD: u64 = 2;
 /// Bytes that stay free on the drive of the clips folder (our own): the recorder writes there.
 const RESERVE: u64 = 1_000_000_000;
-/// How far apart the app is told how it goes (our own).
+/// How far apart the app is told how it goes, also when clips end faster (our own).
 const APART: TimeSpan = TimeSpan::from_millis(200);
 
 /// What the user's other PCs say at the two places.
@@ -428,6 +428,8 @@ impl Crew {
     /// one of the storages went.
     fn carries(self: &Arc<Self>, way: &Arc<Way>) -> bool {
         let (mut seen, mut is_gone, mut is_halted) = (None, false, false);
+        // Whose files changed and nobody was told of it yet.
+        let mut changed: Vec<ClipId> = Vec::new();
         loop {
             let ends = self.now().ends;
             if seen.replace(ends) != Some(ends) {
@@ -440,7 +442,7 @@ impl Crew {
             let Some(moving) = &mut now.moving else { return false };
             let ended = std::mem::take(&mut moving.ended);
             let clips = ended.iter().filter_map(|(at, _)| moving.order.list.get(*at));
-            let changed: Vec<ClipId> = clips.map(|(clip, _)| *clip).collect();
+            changed.extend(clips.map(|(clip, _)| *clip));
             for (at, went) in ended {
                 moving.settle(at, went);
             }
@@ -476,12 +478,19 @@ impl Crew {
                 self.changes(changed);
                 return goes_on;
             }
-            let pause = moving.open.is_empty().then(|| moving.rests_for());
-            self.next.store((clock + APART).as_hns(), Ordering::Relaxed);
-            self.tell(now);
-            self.changes(changed);
+            let rests = moving.open.is_empty();
+            let pause = if rests { moving.rests_for() } else { None };
+            if rests || !goes || self.is_due() {
+                self.next.store((clock + APART).as_hns(), Ordering::Relaxed);
+                self.tell(now);
+                self.changes(std::mem::take(&mut changed));
+            } else {
+                drop(now);
+            }
             if let Some(pause) = pause {
                 way.stop.wait(clock, pause);
+            }
+            if rests {
                 continue;
             }
             let is_quiet = |now: &mut Now| {

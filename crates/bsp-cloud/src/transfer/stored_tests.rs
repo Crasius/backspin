@@ -112,6 +112,33 @@ fn a_copy_goes_up_right_from_another_target() {
     }
 }
 
+/// Regression: only the product's own cut was known, so a clip that another build sent in parts of 5 MiB, or
+/// whole though it is longer than a part, could not be moved, compared or taken for the same video.
+#[test]
+fn a_copy_that_was_cut_otherwise_goes_as_it_was_cut() {
+    const SMALL: usize = 5 << 20;
+    for (len, cut, parts) in [(SMALL + 5, Some(SMALL), 2), (4500, None, 1)] {
+        let mut away = Away::new("stored-cut", 700);
+        away.bytes = bytes(len);
+        let stored = away.x.put_in_parts("clips/cs2/other.mp4", &away.bytes, cut);
+        assert_eq!(count_of_parts(&bare_etag(&stored.stat.etag)), cut.map(|_| parts));
+        (away.copy.object, away.copy.etag) = (stored.object, stored.stat.etag);
+        away.copy.size = stored.stat.size;
+        let now = away.goes().unwrap();
+        assert!(now.verified && now.etag == away.copy.etag, "{now:?}");
+        let sent: Vec<u32> = (1..=parts).chain([1]).collect();
+        assert_eq!(away.y.sent_parts(), sent, "the last one is the sidecar");
+        let there = away.lies_at_y().unwrap();
+        assert!(there.iter().eq(&away.bytes), "{len} bytes");
+        let is_same = away.bench.with(&away.y, |transfer| {
+            transfer.is_same(Stored { at: &away.y, copy: &now }, &away.copy).unwrap()
+        });
+        assert!(is_same, "{len}");
+        let here = away.has_here(&away.bytes);
+        assert!(holds_video(&away.copy, &here, &away.bench.wait).unwrap(), "{len}");
+    }
+}
+
 /// Regression: a share names a file by its checksum and not by an MD5, so a video that came from a
 /// bucket was held against the wrong kind of `ETag`, and no move to a share counted as proven.
 #[test]

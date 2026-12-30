@@ -595,6 +595,10 @@ impl Target for FakeTarget {
         })
     }
 
+    fn names_objects(&self) -> bool {
+        self.state().names == Names::Ids
+    }
+
     fn is_once(&self, object: &str) -> bool {
         match self.state().names {
             Names::Once => names::is_once(object),

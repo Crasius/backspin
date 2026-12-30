@@ -7,7 +7,9 @@
 //!   none that a move takes, one quiet line.
 //! - **A move** from or to the place stands there instead, until the user closes it
 //!   (`super::super::moving::view`): from where to where, its buttons, how far it is, the clips on
-//!   their way (`super::move_pictures`), and one line when something is in the way.
+//!   their way (`super::move_pictures`), and lines when something is in the way. What leads to the clips
+//!   there is something to say of stands beside their number while the move goes, and at the right end of the
+//!   first line once it is over.
 //!
 //! The card takes at most [`SHARE`] of the page and scrolls in it, so the storage's view keeps room
 //! on a small window. A page narrower than [`WIDE`] has the names of the places and the figures in
@@ -23,7 +25,7 @@ use egui::{
 use ui_theme::text;
 use ui_theme::theme::icons::{self, Icon};
 use ui_theme::theme::{self, tokens, tokens::TypeRole};
-use ui_widgets::controls::buttons::Button;
+use ui_widgets::controls::buttons::{Button, inline_action, inline_action_width};
 use ui_widgets::controls::slider;
 use ui_widgets::layout::{page as frame, panel};
 
@@ -148,13 +150,12 @@ fn running(
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             let top = ui.cursor().top();
             let width = ui.available_width();
-            let asked = if width >= WIDE {
+            let mut asked = if width >= WIDE {
                 let asked = with_buttons(ui, shown, |ui| way(ui, shown));
                 ui.add_space(tokens::SPACE_M);
                 bar(ui, shown);
                 ui.add_space(tokens::SPACE_M);
-                figures(ui, shown);
-                asked
+                figures(ui, shown).or(asked)
             } else {
                 way(ui, shown);
                 ui.add_space(tokens::SPACE_S);
@@ -177,12 +178,13 @@ fn running(
                 ui.add_space(tokens::SPACE_M);
                 pictures::show(ui, (slots, clips), size, &mut sources);
             }
-            if let Some(own) = &shown.line {
+            let mut action = shown.shows.filter(|_| shown.failed.is_none());
+            for own in &shown.lines {
                 ui.add_space(tokens::SPACE_M);
-                line(ui, own);
+                asked = line_with(ui, own, action.take()).or(asked);
             }
             if width < WIDE {
-                failed(ui, shown, tokens::SPACE_M);
+                asked = failed(ui, shown, tokens::SPACE_M).or(asked);
             }
             asked
         })
@@ -202,8 +204,24 @@ fn bar(ui: &mut Ui, shown: &view::Shown) {
     slider::progress_bar_in(ui, Some(shown.fraction), size, (name, ink));
 }
 
+/// One line of the card, and at its right end what `shows` the clips it is about.
+fn line_with(ui: &mut Ui, own: &view::Line, shows: Option<&str>) -> Option<view::Asked> {
+    let Some(shows) = shows else {
+        line(ui, own);
+        return None;
+    };
+    // Its words end where the card's column does, the room around them outside.
+    let (width, left) = (ui.available_width() + tokens::SPACE_S, ui.cursor().min);
+    let room = width - inline_action_width(ui, shows) - tokens::SPACE_M;
+    let inside = vec2(room.max(1.0), 0.0);
+    ui.allocate_ui_with_layout(inside, Layout::top_down(Align::Min), |ui| line(ui, own));
+    let half = text::normal_line_height(ui.ctx(), &TypeRole::Body.font()) / 2.0;
+    let is_pressed = inline_action(ui, left + vec2(width, half), (shows, shows), true).clicked();
+    is_pressed.then_some(view::Asked::ShowClips)
+}
+
 /// How many clips went and how many did not, and at the right end how much and how fast.
-fn figures(ui: &mut Ui, shown: &view::Shown) {
+fn figures(ui: &mut Ui, shown: &view::Shown) -> Option<view::Asked> {
     let title = (TypeRole::Label.font(), Ink::Strong);
     let height = text::normal_line_height(ui.ctx(), &title.0).max(tokens::ICON);
     let size = vec2(ui.available_width(), height);
@@ -212,15 +230,16 @@ fn figures(ui: &mut Ui, shown: &view::Shown) {
         ui.add_space(tokens::SPACE_L);
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
             words(ui, shown.came_to.as_ref().unwrap_or(&shown.title), title);
-            failed(ui, shown, tokens::SPACE_L);
-        });
-    });
+            failed(ui, shown, tokens::SPACE_L)
+        })
+        .inner
+    })
+    .inner
 }
 
-/// How many clips did not go while the others do, `after` what stands before it; its tooltip says which
-/// and why.
-fn failed(ui: &mut Ui, shown: &view::Shown, after: f32) {
-    let Some((count, which)) = &shown.failed else { return };
+/// How many clips did not go while the others do, `after` what stands before it, and what shows them.
+fn failed(ui: &mut Ui, shown: &view::Shown, after: f32) -> Option<view::Asked> {
+    let count = shown.failed.as_ref()?;
     ui.add_space(after);
     let font = TypeRole::Body.font();
     let height = text::normal_line_height(ui.ctx(), &font).max(tokens::ICON);
@@ -228,10 +247,14 @@ fn failed(ui: &mut Ui, shown: &view::Shown, after: f32) {
     ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = tokens::SPACE_S;
         let ink = theme::palette(ui.ctx()).warning;
-        let sign = ui_widgets::glyph::decorative(ui, icons::WARNING, tokens::ICON, ink);
-        let said = words(ui, count, (font, Ink::Warning));
-        (sign | said).on_hover_text(which);
-    });
+        ui_widgets::glyph::decorative(ui, icons::WARNING, tokens::ICON, ink);
+        let said = words(ui, count, (font, Ink::Warning)).rect;
+        let action = shown.shows?;
+        let right = said.right() + tokens::SPACE_S + inline_action_width(ui, action);
+        let is_pressed = inline_action(ui, pos2(right, said.center().y), (action, action), true);
+        is_pressed.clicked().then_some(view::Asked::ShowClips)
+    })
+    .inner
 }
 
 /// From where to where: the two places with their icons and an arrow between them, one label for

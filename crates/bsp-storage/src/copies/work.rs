@@ -16,10 +16,11 @@
 //! (`crate::library::leaves_after_upload`). A failure keeps the local file in every case.
 //!
 //! **Failures** sort by what the user can do ([`Failure`]): one that only the user
-//! or the place can end (it refuses the sign-in, it is set up wrong) stops the copies; one that
-//! passes by itself (unreachable, busy) and one of the clip alone (its file changed or is gone, the
-//! copy did not match) skip the clip for a while; a stop leaves the journal for the resume. An
-//! upload the place no longer knows (`Problem::Missing`) starts over soon: its journal is gone.
+//! or the place can end (it refuses the sign-in, it is set up wrong, a service has no room) stops the
+//! copies; one that passes by itself (unreachable, busy, a folder without room) and one of the clip alone
+//! (its file changed or is gone, the copy did not match) skip the clip for a while; a stop leaves the
+//! journal for the resume. An upload the place no longer knows (`Problem::Missing`) starts over soon: its
+//! journal is gone.
 //!
 //! **The last word.** The worker always tells the control thread how its job ended, even when it
 //! panics ([`LastWord`]), so the control thread never waits for a job that is gone.
@@ -48,7 +49,7 @@ use bsp_store::library::picture::{Moment, PICTURE_WIDTH, Stamp};
 use bsp_store::library::{self, ClipEntry, CopyPatch, picture, strip};
 
 use super::mailbox::{Mail, Post};
-use super::{Files, Sweep, Words};
+use super::{Files, Kind, Sweep, Words};
 use crate::beside::{self, Sender, StaysInUse};
 use crate::claims::Claims;
 use crate::deletes::delete_left;
@@ -224,7 +225,7 @@ fn send_beside(bench: &Bench, video: &Path) -> Result<(), Failure> {
         checksum: bench.checksum,
         stays_in_use: bench.stays_in_use.as_ref(),
     };
-    beside::send(&sender, video).map_err(|error| failure_of(&error))
+    beside::send(&sender, video).map_err(|error| failure_of(&error, bench.words.kind()))
 }
 
 /// Copies `entry` to the place (module doc).
@@ -251,7 +252,7 @@ fn copy(bench: &Bench, entry: &ClipEntry) -> Result<Stored, Failure> {
             journal: &journal,
             checksum: bench.checksum,
         })
-        .map_err(|error| failure_of(&error))?;
+        .map_err(|error| failure_of(&error, bench.words.kind()))?;
     let verified = copy.verified;
     // As the file is now: the copy may have changed while the video went.
     let before = library::read_entry(&entry.video_path).ok().and_then(|now| copy_of(bench, &now));
@@ -378,21 +379,26 @@ fn keep_picture_with(
     }
 }
 
-/// The failure of a transfer error (module doc, Failures).
-pub(super) fn failure_of(error: &TransferError) -> Failure {
-    let class = match error {
+/// The failure of a transfer error at a place of this `kind` (module doc, Failures).
+pub(super) fn failure_of(error: &TransferError, kind: Kind) -> Failure {
+    let is_refused = match error {
         TransferError::Stopped => return Failure::Stopped,
-        TransferError::Target(error) | TransferError::Source(error) => Some(error.class()),
-        _ => None,
+        TransferError::Target(error) | TransferError::Source(error) => {
+            let has_room_later = error.is(Problem::Full) && !kind.tells_room();
+            error.class() == ErrorClass::Refused && !has_room_later
+        }
+        _ => false,
     };
-    if class == Some(ErrorClass::Refused) {
+    if is_refused {
         return Failure::Refused(error.words().sentence());
     }
     let retry_in = match error {
         TransferError::FileChanged => SETTLE,
         TransferError::File { .. } => FILE_SKIP,
         TransferError::Target(error) | TransferError::Source(error)
-            if error.class() == ErrorClass::Later || error.is(Problem::Missing) =>
+            if error.class() == ErrorClass::Later
+                || error.is(Problem::Missing)
+                || error.is(Problem::Full) =>
         {
             SETTLE
         }
@@ -508,22 +514,27 @@ mod tests {
         }
     }
 
-    /// A refused sign-in stops the copies; a place that is away or busy and an upload it no
-    /// longer knows wait and go again; a stop leaves the journal.
+    /// A refused sign-in and a service without room stop the copies; a place that is away or busy, a folder
+    /// without room, which nobody tells of, and an upload the place no longer knows wait and go again; a stop
+    /// leaves the journal.
     #[test]
     fn a_failure_stops_the_moves_skips_the_clip_or_leaves_it_for_the_resume() {
-        assert_eq!(failure_of(&TransferError::Stopped), Failure::Stopped);
-        assert_eq!(
-            failure_of(&target(Problem::KeysRefused)),
-            Failure::Refused(Kept::from("the place said no").sentence())
-        );
-        for later in [Problem::Unreachable, Problem::Busy, Problem::Missing] {
-            let Failure::Skipped { retry_in, .. } = failure_of(&target(later)) else {
+        let folder = Kind::Folder;
+        assert_eq!(failure_of(&TransferError::Stopped, folder), Failure::Stopped);
+        for (problem, kind) in [(Problem::KeysRefused, folder), (Problem::Full, Kind::Service)] {
+            assert_eq!(
+                failure_of(&target(problem), kind),
+                Failure::Refused(Kept::from("the place said no").sentence())
+            );
+        }
+        for later in [Problem::Unreachable, Problem::Busy, Problem::Missing, Problem::Full] {
+            let Failure::Skipped { retry_in, .. } = failure_of(&target(later), folder) else {
                 panic!("{later:?} skips the clip")
             };
             assert_eq!(retry_in, SETTLE, "{later:?}");
         }
-        let Failure::Skipped { retry_in, .. } = failure_of(&target(Problem::Rejected)) else {
+        let Failure::Skipped { retry_in, .. } = failure_of(&target(Problem::Rejected), folder)
+        else {
             panic!("a clip the place will not take is skipped")
         };
         assert_eq!(retry_in, CLIP_SKIP);

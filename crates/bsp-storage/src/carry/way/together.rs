@@ -17,9 +17,9 @@ use bsp_cloud::wait::{StopSignal, Wait as _};
 use bsp_i18n::text;
 use bsp_model::ids::ClipId;
 
-use crate::deletes::{Deleted, delete_copies, delete_recorded};
+use crate::deletes::{Answer, delete_copies, delete_recorded};
 
-type CameTo = Result<Deleted, TargetError>;
+type CameTo = Result<Answer, TargetError>;
 
 /// The deletes of one move (module doc). It holds no more copies than the move has clips open.
 #[derive(Default)]

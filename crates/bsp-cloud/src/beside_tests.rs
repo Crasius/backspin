@@ -61,9 +61,7 @@ fn only_what_is_here_and_changed_is_behind() {
         verified: true,
         left: Vec::new(),
     };
-    let names = |entry: &ClipEntry, copy: &CloudCopy, is_here| -> Vec<&str> {
-        behind(entry, copy, is_here).into_iter().map(|(extension, _)| extension).collect()
-    };
+    let names = behind;
     assert_eq!(names(&entry, &copy, true), [PICTURE, INPUT, SIDECAR], "an older copy");
     let sent = [(PICTURE, 20), (INPUT, 30), (SIDECAR, mark)];
     copy.sent = sent.map(|(extension, mark)| (extension.to_owned(), mark)).into();

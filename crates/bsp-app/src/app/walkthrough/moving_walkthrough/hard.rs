@@ -188,7 +188,7 @@ pub fn card_states(
     };
     let failed = |state: MoveState, count: u64| MoveState {
         failed: count,
-        why: (0..count).map(|_| (ClipId(1), WHY.to_owned())).collect(),
+        why: Some(WHY.to_owned()),
         ..state
     };
     let all = |state: MoveState| MoveState { done: state.clips, done_bytes: BYTES, ..state };
@@ -200,10 +200,12 @@ pub fn card_states(
             .collect(),
         ..base(&nas, MoveStand::Goes)
     };
+    let everything = failed(base(&nas, MoveStand::Ended), 1_234);
     let states = [
         ("ended", MoveState { took_s: Some(89 * 60), ..all(base(&folder, MoveStand::Ended)) }),
         ("ended-moved", all(base(&nas, MoveStand::Ended))),
         ("failed", failed(base(&folder, MoveStand::Ended), 7)),
+        ("everything", MoveState { left_there: 11, twice: 12, ..everything }),
         ("one-failed", failed(base(&folder, MoveStand::Ended), 1)),
         ("stopped", failed(base(&folder, MoveStand::Stopped), 7)),
         ("held", failed(base(&folder, MoveStand::Holds(WHY.to_owned())), 7)),
@@ -332,6 +334,14 @@ pub fn own_view(stage: &Stage) -> Option<Rect> {
     Some(title.with_min_y(title.top() - f32::from(ui_widgets::layout::page::PAD_TOP)))
 }
 
+/// Whether `text` is the action behind `own` in its line, as far from it as a small button's padding and a
+/// gap are.
+fn acts_beside(text: &PaintedText, own: &PaintedText) -> bool {
+    let from = own.ink.right() + 2.0 * tokens::SPACE_S;
+    let is_in_line = own.ink.y_range().contains(text.ink.center().y);
+    is_in_line && (from - BEARING..=from + BEARING).contains(&text.ink.left())
+}
+
 /// Checks the card of a move as painted.
 fn card_fits(stage: &mut Stage, name: &str) {
     let captured = painted::frame(&mut stage.harness);
@@ -361,12 +371,14 @@ fn card_fits(stage: &mut Stage, name: &str) {
         let is_way = text.ink.top() < way.bottom();
         if !is_in_button && !is_way {
             assert!(!text.is_elided, "{name}: {:?} is cut", text.text);
-            // At the card's left edge, behind a sign, or up to its right edge.
+            // At the card's left edge, behind a sign, up to its right edge, or as the action beside
+            // the words it belongs to.
             let row = text.rows[0];
             let signs = layer.icons.iter().filter(|icon| row.y_range().contains(icon.center().y));
             let mut signs = signs.map(|icon| icon.left() + TEXT);
             let is_on = starts(text.ink.left(), left)
                 || signs.any(|at| starts(text.ink.left(), at))
+                || layer.within(card).any(|own| acts_beside(text, own))
                 || (right - BEARING..=right + PIXEL).contains(&text.ink.right());
             assert!(is_on, "{name}: {:?} at {:?} in {left} to {right}", text.text, text.ink);
         }

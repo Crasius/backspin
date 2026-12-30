@@ -18,7 +18,7 @@ use bsp_store::library::{ClipEntry, CopyPatch, patch_copy};
 
 use super::lying::{File, Files, Lying};
 use super::{BATCH, Look};
-use crate::beside::put;
+use crate::beside::put_or_say;
 use crate::restore::in_lanes;
 use crate::storage::place::Reach;
 
@@ -84,7 +84,7 @@ pub(super) fn run(
         let files = Files::of(&look.reach, batch.iter().map(|(.., file)| *file))?;
         let brought = in_lanes(batch, |(entry, extension, file)| {
             if let Some(bytes) = files.read(Some(file))? {
-                put(entry, extension, &bytes);
+                put_or_say(entry, extension, &bytes);
             }
             Ok(())
         });

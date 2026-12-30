@@ -33,12 +33,13 @@ use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use bsp_cloud::beside::{INPUT, PICTURE, SIDECAR, behind, digest, holds_removed_input};
+use bsp_cloud::beside::{INPUT, PICTURE, SIDECAR, behind, holds_removed_input, mark};
 use bsp_cloud::target::{ErrorClass, Problem, Recorded, Target, TargetError, read_whole, there};
-use bsp_cloud::transfer::{BesideUpload, TransferError};
+use bsp_cloud::transfer::{BesideUpload, Transfer, TransferError};
 use bsp_cloud::{CloudCopy, TargetId};
 use bsp_i18n::{Kept, text};
 use bsp_model::addon::AddonId;
+use bsp_model::clip::ClipCopy;
 use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock, WallTime};
 use bsp_store::library::{ClipEntry, CopyPatch, input, patch_copy, read_listed};
@@ -191,13 +192,8 @@ fn wants(entry: &ClipEntry, copy: &CloudCopy, is_here: bool) -> Option<u64> {
     }
     let mut wants = DefaultHasher::new();
     (drops, left).hash(&mut wants);
-    for (extension, path) in &files {
-        let is = if *extension == SIDECAR {
-            digest(&entry.sidecar)
-        } else {
-            std::fs::metadata(path).map_or(0, |meta| meta.len())
-        };
-        (extension, is).hash(&mut wants);
+    for extension in &files {
+        (extension, mark(entry, extension)).hash(&mut wants);
     }
     Some(wants.finish())
 }
@@ -240,31 +236,57 @@ pub fn send(with: &Sender<'_>, video: &Path) -> Result<(), TransferError> {
         return if is_noted { said() } else { Ok(()) };
     }
     let dropped = dropped.and(tidied.map_err(|error| TransferError::Target(of_one_clip(error))));
-    if files.is_empty() && copy == on_file {
-        return dropped;
-    }
     let pace = with.seat.pace(with.clock);
-    let transfer = with.seat.transfer(with.target, &pace);
-    let files: Vec<_> = files.into_iter().map(|(extension, _)| extension).collect();
-    let upload =
-        BesideUpload { clip: entry.id, copy: &copy, video, files: &files, checksum: with.checksum };
-    let (now, sent) = transfer.upload_beside(&upload);
-    if now == on_file {
-        return sent.and(dropped);
-    }
+    let line = Line {
+        addon: with.addon,
+        transfer: &with.seat.transfer(with.target, &pace),
+        checksum: with.checksum,
+        stays_in_use: with.stays_in_use,
+    };
+    send_files(&line, &entry, (was, &copy), &files).and(dropped)
+}
+
+/// The way of a clip's files to the place of an add-on.
+pub(crate) struct Line<'a> {
+    pub(crate) addon: &'a AddonId,
+    pub(crate) transfer: &'a Transfer<'a>,
+    /// The place stores the whole object's CRC64NVME.
+    pub(crate) checksum: bool,
+    pub(crate) stays_in_use: &'a StaysInUse,
+}
+
+/// Sends the `files` of the clip of `entry`, by their extension, beside the video of `copy`, which is what
+/// the clip's own files name as `was` or what became of that since, and records the new copy (module doc,
+/// Sending them).
+pub(crate) fn send_files(
+    with: &Line<'_>,
+    entry: &ClipEntry,
+    (was, copy): (&ClipCopy, &CloudCopy),
+    files: &[&'static str],
+) -> Result<(), TransferError> {
+    let (clip, video) = (entry.id, entry.video_path.as_path());
+    let upload = BesideUpload { clip, copy, video, files, checksum: with.checksum };
+    let (now, sent) = if files.is_empty() {
+        (copy.clone(), Ok(()))
+    } else {
+        with.transfer.upload_beside(&upload)
+    };
     let renewed = now.clone().into_copy_of(with.addon.clone(), &was.label);
+    if renewed == *was {
+        return sent;
+    }
     let patch = CopyPatch::Renew { was: was.clone(), now: renewed };
     match patch_copy(&entry.sidecar_path, entry.id, &patch) {
         // Another PC may name what lay beside a copy that was found.
         Ok(true) if copy.objects.stays => {}
-        Ok(true) => delete_replaced(with, &copy, &now),
-        Ok(false) => delete_unowned(with, (&copy, &now)),
+        Ok(true) => delete_replaced(with, copy, &now),
+        Ok(false) => delete_unowned(with, (copy, &now)),
         Err(source) => {
-            delete_unowned(with, (&copy, &now));
+            delete_unowned(with, (copy, &now));
             return Err(not_recorded(source));
         }
     }
-    sent.and(dropped)
+    sent
 }
 
 fn not_recorded(source: io::Error) -> TransferError {
@@ -310,13 +332,15 @@ fn of_one_clip(mut error: TargetError) -> TargetError {
 
 /// Deletes the objects of `before` that `now` has others for: those of another name, and where the
 /// place keeps versions those of the same one, which are still there behind the new ones. Only what goes by
-/// itself (`crate::deletes`).
-fn delete_replaced(with: &Sender<'_>, before: &CloudCopy, now: &CloudCopy) {
-    for own in others(before, now).filter(|own| with.target.retires(&own.object)) {
+/// itself (`crate::deletes`), and as the very object that was recorded: on a share the new file has the name
+/// of the one before, and it may hold the same bytes.
+fn delete_replaced(with: &Line<'_>, before: &CloudCopy, now: &CloudCopy) {
+    let target = with.transfer.target;
+    for own in others(before, now).filter(|own| target.retires(&own.object)) {
         let is_still_there = own.stat.version.is_some()
             || others(now, before).all(|taken| taken.object != own.object);
         if is_still_there && !(with.stays_in_use)(&own.object) {
-            delete_or_say(with.target, &own);
+            delete_or_say(target, &own);
         }
     }
 }
@@ -331,27 +355,28 @@ fn others<'a>(one: &'a CloudCopy, other: &'a CloudCopy) -> impl Iterator<Item = 
 /// the place names its objects nobody else knows of them. Elsewhere they took the names beside the video:
 /// they stay while the place has that one, or does not say, and then only those go that are surely what was
 /// sent: under a name that was given once, or the very file on a share.
-fn delete_unowned(with: &Sender<'_>, (before, now): (&CloudCopy, &CloudCopy)) {
+fn delete_unowned(with: &Line<'_>, (before, now): (&CloudCopy, &CloudCopy)) {
     if !now.beside.is_empty() {
         return delete_replaced(with, now, before);
     }
-    if !matches!(there(with.target, &now.object), Ok(None)) {
+    let target = with.transfer.target;
+    if !matches!(there(target, &now.object), Ok(None)) {
         tracing::warn!("The files beside {} stay at the place with it.", now.object);
         return;
     }
     let is_sure = |own: &Recorded| {
-        with.target.is_once(&own.object)
-            || with.target.retires(&own.object) && own.stat.version.is_some()
+        target.is_once(&own.object) || target.retires(&own.object) && own.stat.version.is_some()
     };
     for own in others(now, before).filter(is_sure) {
-        delete_or_say(with.target, &own);
+        delete_or_say(target, &own);
     }
 }
 
-/// Deletes the object `own`; one that is gone already counts as deleted.
+/// Deletes the object `own` of a copy that is none any more; one that is gone already, or has another one in
+/// its place, counts as deleted.
 fn delete_or_say(line: &dyn Target, own: &Recorded) {
-    if let Err(error) = line.delete(own)
-        && !error.is(Problem::Missing)
+    if let Err(error) = line.retire(own)
+        && !matches!(error.problem, Problem::Missing | Problem::Replaced)
     {
         tracing::warn!("The object {} stays at the place: {error}", own.object);
     }
@@ -378,20 +403,23 @@ pub fn bring(line: &dyn Target, copy: &CloudCopy, entry: &ClipEntry) -> Result<(
                 continue;
             }
         };
-        put(entry, extension, &bytes);
+        put_or_say(entry, extension, &bytes);
     }
     Ok(())
 }
 
 /// Writes the file with `extension` that was missing beside the video of `entry`; an input track only
 /// while it was not removed meanwhile.
-pub fn put(entry: &ClipEntry, extension: &str, bytes: &[u8]) {
-    let written = if extension == INPUT {
-        input::put_back(entry, bytes).map(|_is_written| ())
-    } else {
-        bsp_store::atomic::write(&entry.video_path.with_extension(extension), bytes)
-    };
-    if let Err(error) = written {
+pub fn put(entry: &ClipEntry, extension: &str, bytes: &[u8]) -> io::Result<()> {
+    if extension == INPUT {
+        return input::put_back(entry, bytes).map(|_is_written| ());
+    }
+    bsp_store::atomic::write(&entry.video_path.with_extension(extension), bytes)
+}
+
+/// [`put`] for a clip that is whole without the file.
+pub fn put_or_say(entry: &ClipEntry, extension: &str, bytes: &[u8]) {
+    if let Err(error) = put(entry, extension, bytes) {
         tracing::warn!("A clip's file is not brought back: {error}");
     }
 }

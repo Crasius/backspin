@@ -386,6 +386,7 @@ FromHost
   | PictureKept addon: String name: String
   | Jobs (Vec<JobState>)
   | Moves (Option<Box<MoveState>>)
+  | MovePage (MovePage)
   | Failed addon: String what: String text: String detail?: String
   | Log addon: String level: crate::message::Level text: String
   | Step addon: String ops: Vec<RecorderOp> answer?: Option<Answered>
@@ -484,6 +485,15 @@ MoveAsk
   | Stop
   | GoOn
   | Close
+  | Tell (MoveTells) (u64)
+MoveTells
+  | Stayed
+  | Left
+  | Twice
+MovePage
+  of: MoveTells
+  from: u64
+  clips: Vec<(ClipId, String)>
 MoveWay
   from: String
   to: MoveTo
@@ -503,8 +513,9 @@ MoveState
   took_s?: Option<u64>
   under_way?: Vec<ClipUnderWay>
   failed?: u64
-  why?: Vec<(ClipId, String)>
-  left_there?: Option<(u64, String)>
+  why?: Option<String>
+  left_there?: u64
+  why_left?: Option<String>
   twice?: u64
   stand: MoveStand
   waits?: Option<String>

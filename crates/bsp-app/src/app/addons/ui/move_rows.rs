@@ -175,9 +175,6 @@ pub fn line(ui: &mut Ui, own: &Line) {
         ui_widgets::glyph::paint(ui, icon, center, tokens::ICON, ink);
     }
     ui.painter().galley(pos2(rect.left() + left, rect.top()), galley, first);
-    if let Some(which) = &own.which {
-        response.on_hover_text(which);
-    }
 }
 
 /// `said` in one line of at most `room`, a path cut in its middle (module doc); whether it is cut.

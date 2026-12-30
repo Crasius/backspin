@@ -81,10 +81,10 @@
 //! Later calls run as before.
 //!
 //! # Errors
-//! In the contract's classes by what the user can do (`errors`): the share or the folder
-//! cannot be reached and the share is full are tried again later; refused access stops the
-//! target until the user tests again; a missing object is [`Problem::Missing`], unless the
-//! folder itself is gone, which is the share's trouble, not the object's.
+//! In the contract's classes by what the user can do (`errors`): a share or a folder that
+//! cannot be reached is tried again later; one that is full needs room ([`Problem::Full`]); refused
+//! access stops the target until the user tests again; a missing object is [`Problem::Missing`], unless
+//! the folder itself is gone, which is the share's trouble, not the object's.
 
 mod errors;
 mod files;

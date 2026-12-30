@@ -323,7 +323,8 @@ impl Uploading<'_, '_> {
             Bytes::File(_) => [if is_ahead { missing.as_slice() } else { &[] }, &held].concat(),
             Bytes::Stored { .. } => Vec::new(),
         };
-        let book = Book::new(upload.journal, &mut run.parts, &mut run.journal, self.lanes.cap());
+        let start = (self.lanes.cap(), self.pace.clock.now());
+        let book = Book::new(upload.journal, &mut run.parts, &mut run.journal, start);
         let is_over = || book.failed();
         let sums = || {
             let source = match bytes {
@@ -424,7 +425,7 @@ impl Uploading<'_, '_> {
             sent
         });
         match (sent, unread) {
-            (Ok(done), _) => book.record(done),
+            (Ok(done), _) => book.record(done, self.pace.clock.now()),
             // What does not read says so itself, unless the upload was stopped.
             (Err(error), Some(unread)) if !matches!(error, TransferError::Stopped) => {
                 book.fail(unread.into());

@@ -107,8 +107,13 @@ impl Held {
     pub fn read(path: &Path, clip: ClipId) -> io::Result<Self> {
         let bytes = fs::read(path).map_err(|e| at_path(e, path))?;
         let sidecar = parsed(&bytes, path, clip)?;
-        let file = serde_json::from_slice(&bytes)
-            .map_err(|e| at_path(io::Error::new(io::ErrorKind::InvalidData, e), path))?;
+        Self::of(&bytes, sidecar).map_err(|error| at_path(error, path))
+    }
+
+    /// The `sidecar` that was read from `bytes`.
+    fn of(bytes: &[u8], sidecar: Sidecar) -> io::Result<Self> {
+        let file = serde_json::from_slice(bytes);
+        let file = file.map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         Ok(Self { was: words(&sidecar)?, sidecar, file })
     }
 
@@ -125,6 +130,11 @@ impl Held {
 
     /// Writes the sidecar to `path`, atomically; the caller holds the clip's lock.
     pub fn write(&self, path: &Path) -> io::Result<()> {
+        atomic::write_json(path, &self.told()?)
+    }
+
+    /// What is written of it (module doc, What a write leaves alone).
+    fn told(&self) -> io::Result<Value> {
         let mut now = words(&self.sidecar)?;
         let version = self.file.get("version").and_then(Value::as_u64).unwrap_or(0);
         let is_older = version < u64::from(SIDECAR_VERSION);
@@ -134,8 +144,20 @@ impl Held {
                 now.insert(key.clone(), own.clone());
             }
         }
-        atomic::write_json(path, &Value::Object(now))
+        Ok(Value::Object(now))
     }
+}
+
+/// The sidecar in `bytes` as this version writes it, whichever wrote it: what goes to a place says there
+/// that a version of today sent it.
+pub fn of_today(bytes: &[u8]) -> io::Result<Vec<u8>> {
+    let sidecar: Sidecar = serde_json::from_slice(bytes)?;
+    if sidecar.version >= SIDECAR_VERSION {
+        return Ok(bytes.to_vec());
+    }
+    let mut held = Held::of(bytes, sidecar)?;
+    held.change(|_own| {})?;
+    Ok(serde_json::to_vec_pretty(&held.told()?)?)
 }
 
 /// The fields whose shape changed with a version: a write tells them in today's.

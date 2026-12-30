@@ -10,7 +10,7 @@ use std::sync::Arc;
 use backspin_contract::clip::ClipId;
 use backspin_contract::link::{FromHost, MOVES};
 use backspin_contract::moving::{
-    ClipUnderWay, FAILED_SHOWN, MoveAsk, MoveStand, MoveState, MoveTo, MoveWay,
+    ClipUnderWay, MoveAsk, MovePage, MoveStand, MoveState, MoveTells, MoveTo, MoveWay, PAGE,
 };
 use bsp_i18n::{Kept, t};
 use bsp_ipc::ClientId;
@@ -66,6 +66,11 @@ impl Core {
             MoveAsk::Stop => carrier.stop(),
             MoveAsk::GoOn => carrier.go_on(),
             MoveAsk::Close => carrier.close(),
+            MoveAsk::Tell(of, from) => {
+                if let Some(shown) = carrier.shown() {
+                    self.send(client, &FromHost::MovePage(page(&shown, (of, from))));
+                }
+            }
         }
     }
 
@@ -112,20 +117,49 @@ fn order(way: MoveWay, clips: Vec<(ClipId, u64)>) -> Option<Order> {
     Some(Order::new(from, to, delete, list))
 }
 
+const fn told_id(clip: bsp_model::ids::ClipId) -> ClipId {
+    ClipId(clip.as_u128())
+}
+
+/// The clips of the list `of` from the place `from` on, at most [`PAGE`] of them.
+fn page(shown: &Shown, (of, from): (MoveTells, u64)) -> MovePage {
+    let first = usize::try_from(from).unwrap_or(usize::MAX);
+    let with_why = |list: &[(bsp_model::ids::ClipId, Kept)]| {
+        let own = list.iter().skip(first).take(PAGE);
+        own.map(|(clip, why)| (told_id(*clip), why.said())).collect()
+    };
+    let clips = match of {
+        MoveTells::Stayed => with_why(&shown.failed),
+        MoveTells::Left => with_why(&shown.left_there),
+        MoveTells::Twice => {
+            let own = shown.twice.iter().skip(first).take(PAGE);
+            own.map(|clip| (told_id(*clip), String::new())).collect()
+        }
+    };
+    MovePage { of, from, clips }
+}
+
+/// How many are in `list`, and why, when it is one reason for all of them.
+fn summed(list: &[(bsp_model::ids::ClipId, Kept)]) -> (u64, Option<String>) {
+    let why = list.first().map(|(_, why)| why);
+    let why = why.filter(|why| list.iter().all(|(_, own)| own == *why));
+    (u64::try_from(list.len()).unwrap_or(u64::MAX), why.map(Kept::said))
+}
+
 fn told(shown: Shown) -> MoveState {
-    let clip = |clip: bsp_model::ids::ClipId| ClipId(clip.as_u128());
+    let ((failed, why), (left_there, why_left)) =
+        (summed(&shown.failed), summed(&shown.left_there));
     let to = match shown.to {
         Goes::Place(own) => MoveTo::Storage(own.to_string()),
         Goes::Out(Out::ThisPc {}) => MoveTo::ThisPc,
         Goes::Out(Out::Folder(folder)) => MoveTo::Folder(folder.display().to_string()),
     };
     let under_way = shown.under_way.iter().map(|own| ClipUnderWay {
-        clip: clip(own.clip),
+        clip: told_id(own.clip),
         bytes: own.bytes,
         done: own.done,
     });
     let seconds = |span: TimeSpan| u64::try_from(span.as_millis() / 1000).unwrap_or(0);
-    let why = shown.failed.iter().rev().take(FAILED_SHOWN);
     MoveState {
         way: MoveWay { from: shown.from.to_string(), to, deletes: shown.delete },
         clips: shown.clips,
@@ -136,10 +170,11 @@ fn told(shown: Shown) -> MoveState {
         left_s: shown.left.map(seconds),
         took_s: shown.took.map(seconds),
         under_way: under_way.collect(),
-        failed: u64::try_from(shown.failed.len()).unwrap_or(u64::MAX),
-        why: why.map(|(own, why)| (clip(*own), why.said())).collect(),
-        left_there: shown.left_there.1.map(|why| (shown.left_there.0, why.said())),
-        twice: shown.twice,
+        failed,
+        why,
+        left_there,
+        why_left,
+        twice: u64::try_from(shown.twice.len()).unwrap_or(u64::MAX),
         stand: match shown.stand {
             Stand::Goes => MoveStand::Goes,
             Stand::Holds(why) => MoveStand::Holds(why.said()),

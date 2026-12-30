@@ -113,11 +113,11 @@ impl UploadingClip<'_, '_> {
             verified: uploaded.verdict == Verdict::Verified,
             left: Vec::new(),
         };
-        // What an earlier try stored beside the video is not stored again.
         if let Some(journal) = Journal::load(clip.journal) {
             (copy.beside, copy.sent) = (journal.beside, journal.sent);
             copy.objects.beside = journal.objects;
         }
+        self.keeps_what_is_there(&mut copy)?;
         let ended = self.beside(clip, &mut copy);
         if let Err(TransferError::Target(error)) = &ended
             && error.is(Problem::Taken)
@@ -125,6 +125,21 @@ impl UploadingClip<'_, '_> {
             forget(clip);
         }
         ended.map(|()| copy)
+    }
+
+    /// What an earlier try stored beside the video of `copy`, by its journal, is not stored again where it is
+    /// still there; what is not is no part of the copy.
+    fn keeps_what_is_there(&self, copy: &mut CloudCopy) -> Result<(), TransferError> {
+        for extension in [LAYOUT_EXTENSION, PICTURE, INPUT, SIDECAR] {
+            let Some(own) = copy.stored(extension) else { continue };
+            let held = self.attempt_on_lane(&mut self.backoff(), text!("call.ask"), || {
+                self.target.hold(&own)
+            })?;
+            if held.is_none() {
+                copy.drops(extension);
+            }
+        }
+        Ok(())
     }
 
     /// Sends what lies beside the video of `copy` and records it there.

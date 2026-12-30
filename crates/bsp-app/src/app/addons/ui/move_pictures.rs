@@ -190,6 +190,14 @@ impl Sources<'_> {
         }
     }
 
+    /// Paints it over `rect`, as `strong` as a fade has it.
+    pub fn paints(&mut self, ui: &Ui, clip: ClipId, rect: Rect, strong: f32) {
+        let Shown::Ready(texture, size) = self.picture(ui, clip, rect.size()) else { return };
+        let uv = cover_uv(rect.aspect_ratio(), size.x / size.y.max(1.0));
+        let picture = Image::new((texture, rect.size())).uv(uv).corner_radius(tokens::RADIUS_TILE);
+        picture.tint(Color32::WHITE.gamma_multiply(strong)).paint_at(ui, rect);
+    }
+
     fn name(&self, clip: ClipId) -> String {
         let entry = library_id(clip).and_then(|clip| self.library.entry(clip));
         entry.map_or_else(|| t!("a_clip").to_owned(), |entry| title(&entry.sidecar))
@@ -252,11 +260,7 @@ fn draw(ui: &Ui, (id, rect): (Id, Rect), slot: &mut Slot, sources: &mut Sources<
 
 /// A clip's picture and how far the clip is, both as `strong` as the fade has them.
 fn paint(ui: &Ui, rect: Rect, (clip, strong): (Clip, f32), sources: &mut Sources<'_>) {
-    if let Shown::Ready(texture, size) = sources.picture(ui, clip.id, rect.size()) {
-        let uv = cover_uv(rect.aspect_ratio(), size.x / size.y.max(1.0));
-        let picture = Image::new((texture, rect.size())).uv(uv).corner_radius(tokens::RADIUS_TILE);
-        picture.tint(Color32::WHITE.gamma_multiply(strong)).paint_at(ui, rect);
-    }
+    sources.paints(ui, clip.id, rect, strong);
     let corner = tokens::RADIUS_TILE;
     let strip = rect.with_min_y(rect.bottom() - STRIP);
     let ground = Color32::from_black_alpha(STRIP_GROUND).gamma_multiply(strong);

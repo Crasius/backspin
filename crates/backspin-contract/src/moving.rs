@@ -5,6 +5,10 @@
 //! when the host starts again. There is one at a time. The app starts it with [`MoveAsk::Start`]; from
 //! then on, and at every start of the app, it hears the whole state ([`MoveState`]) whenever that
 //! changes, at most five times a second.
+//!
+//! The state says how many clips the move has something to say of. Which ones the app asks for
+//! ([`MoveAsk::Tell`]) when the user wants to see them, page by page ([`MovePage`]): each of the three lists
+//! ([`MoveTells`]) only grows while the move goes.
 
 use serde::{Deserialize, Serialize};
 
@@ -22,6 +26,32 @@ pub enum MoveAsk {
     GoOn,
     /// Forgets one that is over.
     Close,
+    /// Tells the clips of a list from this place in it on; the answer is a [`MovePage`].
+    Tell(MoveTells, u64),
+}
+
+/// The clips a move has something to say of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MoveTells {
+    /// They did not go, each for a reason.
+    Stayed,
+    /// They went, and a file of theirs is still at the place they left, each for a reason.
+    Left,
+    /// They went, and an older copy of theirs stays beside the new one.
+    Twice,
+}
+
+/// Clips of a page at most: thousands of them with their reasons do not go at once.
+pub const PAGE: usize = 500;
+
+/// Some of the clips of a list.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MovePage {
+    pub of: MoveTells,
+    /// The place of the first one in the list.
+    pub from: u64,
+    /// Each with why; nothing where the list has none.
+    pub clips: Vec<(ClipId, String)>,
 }
 
 /// From where to where. A storage goes by the name clips know their copies there by
@@ -62,14 +92,16 @@ pub struct MoveState {
     /// The clips on their way.
     #[serde(default, skip_serializing_if = "is_default")]
     pub under_way: Vec<ClipUnderWay>,
-    /// How many clips did not go, and the last [`FAILED_SHOWN`] of them, the newest first, each with why.
+    /// How many clips did not go, and why, when it is the same reason for all of them.
     #[serde(default, skip_serializing_if = "is_default")]
     pub failed: u64,
     #[serde(default, skip_serializing_if = "is_default")]
-    pub why: Vec<(ClipId, String)>,
-    /// How many clips went though a file of theirs is still where they were, and why it is of the last one.
+    pub why: Option<String>,
+    /// How many clips went though a file of theirs is still where they were, and why, when it is one reason.
     #[serde(default, skip_serializing_if = "is_default")]
-    pub left_there: Option<(u64, String)>,
+    pub left_there: u64,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub why_left: Option<String>,
     /// Of how many clips an older copy stays at the storage they went to, beside the new one.
     #[serde(default, skip_serializing_if = "is_default")]
     pub twice: u64,
@@ -81,10 +113,6 @@ pub struct MoveState {
     #[serde(default, skip_serializing_if = "is_default")]
     pub is_stopping: bool,
 }
-
-/// Clips that failed in one [`MoveState`]. A move that does not go stops after a few by itself, so more
-/// are the exception.
-pub const FAILED_SHOWN: usize = 50;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClipUnderWay {

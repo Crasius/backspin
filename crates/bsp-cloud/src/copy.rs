@@ -202,6 +202,13 @@ impl CloudCopy {
         beside.contains_key(SIDECAR) && !beside.contains_key(extension)
     }
 
+    /// The target does not have the file with `extension` any more: the copy names none.
+    pub fn drops(&mut self, extension: &str) {
+        self.beside.remove(extension);
+        self.objects.beside.remove(extension);
+        self.sent.remove(extension);
+    }
+
     /// The object beside the video with `extension` (`jpg` for the picture, `json` for the
     /// sidecar): the recorded one, or the video's name with that extension; `None` when neither
     /// names one.

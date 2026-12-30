@@ -14,7 +14,9 @@ use bsp_model::ids::ClipId;
 use bsp_store::library::ClipEntry;
 use bsp_store::library::clip_move::order::Pin;
 
+use super::links::{LinkFiles, stays_in_use};
 use super::place::{Reach, Reached, Way};
+use crate::beside::StaysInUse;
 use crate::carry::ends::{End, Takes};
 use crate::claims::Claim;
 use crate::copies::clip::Site;
@@ -34,12 +36,14 @@ pub(super) struct PlaceEnd {
     place: Reached,
     files: Files,
     site: Arc<Site>,
+    /// The files of its public links.
+    links: Arc<LinkFiles>,
 }
 
 impl PlaceEnd {
-    pub(super) fn new(way: Way, site: Arc<Site>) -> Self {
+    pub(super) fn new(way: Way, site: Arc<Site>, links: Arc<LinkFiles>) -> Self {
         let files = Files::new(&site.paths, &way.id);
-        Self { place: Reached::new(way.clone()), way, files, site }
+        Self { place: Reached::new(way.clone()), way, files, site, links }
     }
 }
 
@@ -106,6 +110,10 @@ impl End for PlaceEnd {
 
     fn unshare(&self, clip: ClipId, copy: &CloudCopy) -> Result<(), Kept> {
         self.place.unshare(clip, copy)
+    }
+
+    fn stays_in_use(&self) -> Arc<StaysInUse> {
+        stays_in_use(&self.way, &self.links)
     }
 
     fn forget(&self, clip: ClipId) {

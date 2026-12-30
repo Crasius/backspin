@@ -44,6 +44,8 @@ struct Inside {
     count: usize,
     /// How many parts came whole.
     puts: usize,
+    /// The parts the store takes wait for its word.
+    holds_parts: bool,
     /// The part the store takes without a word, and every one after it.
     stalls_from: Option<usize>,
     /// The connections that wait for such a word.
@@ -160,6 +162,12 @@ impl Cloud {
         inside.stalls_from = Some(inside.puts + answered);
     }
 
+    /// Whoever sends a part that the store takes waits for its word until it is let go.
+    pub(crate) fn holds_parts(&self, holds: bool) {
+        self.inside().holds_parts = holds;
+        self.changed.notify_all();
+    }
+
     pub(crate) fn answers_again(&self) {
         self.inside().stalls_from = None;
     }
@@ -232,6 +240,7 @@ impl Cloud {
                     self.changed.notify_all();
                     return None;
                 }
+                self.until(|inside| !inside.holds_parts);
                 Vec::new()
             } else {
                 let file = self.held(id)?;

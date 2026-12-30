@@ -4,13 +4,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use bsp_cloud::CloudCopy;
-use bsp_cloud::transfer::{Bringing, Stored, Transfer, TransferError, holds_video};
+use bsp_cloud::transfer::{
+    Bringing, Downloaded, HELD, Stored, Transfer, TransferError, holds_video,
+};
 use bsp_cloud::wait::Wait as _;
 use bsp_i18n::{Kept, kept, text};
 use bsp_model::clip::Sidecar;
 use bsp_model::ids::ClipId;
 use bsp_store::library::clip_move::folder::{
-    CopyError, complete_in_folder, copy_video, is_same_video, put_in_folder,
+    CopyError, MEMORY, complete_in_folder, copy_video, is_same_video, lies_in_folder, put_in_folder,
 };
 use bsp_store::library::{self, ClipEntry, HeldFile, Trigger, patch_brought_back};
 
@@ -77,7 +79,7 @@ impl Way {
         (clip, stored): (ClipId, Stored<'_>),
         to: &Path,
         seat: &Seat,
-    ) -> Result<(), Unable> {
+    ) -> Result<Downloaded, Unable> {
         let map = self.from.map(clip);
         let pace = self.pace();
         let transfer =
@@ -91,7 +93,7 @@ impl Way {
             }
             error => error.into(),
         })?;
-        if came.proven { Ok(()) } else { Err(self.nowhere()) }
+        if came.proven { Ok(came) } else { Err(self.nowhere()) }
     }
 
     /// The video of `entry` comes here to stay; it, held.
@@ -103,13 +105,14 @@ impl Way {
     ) -> Result<HeldFile, Unable> {
         let folder = entry.video_path.parent().unwrap_or(&entry.video_path);
         let _room = self.makes_room(folder, entry)?;
-        self.download((entry.id, stored), &entry.video_path, seat)?;
+        let came = self.download((entry.id, stored), &entry.video_path, seat)?;
         keep(entry)?;
         let held = holds(entry)?;
-        let copy = stored.copy;
-        let is_it = held.file().metadata().and_then(|found| {
+        let is_it = held.identity().and_then(|own| {
+            let found = held.file().metadata()?;
             let modified = library::wall_time(found.modified()?);
-            Ok(found.len() == copy.size.as_bytes() && modified == copy.file_modified)
+            let is_as_it_came = found.len() == came.size.as_bytes() && modified == came.modified;
+            Ok(own == came.file && is_as_it_came)
         });
         // Since it was proven somebody may have cut it.
         if is_it.unwrap_or(false) { Ok(held) } else { Err(self.differs_here()) }
@@ -129,9 +132,11 @@ impl Way {
         let is_on = |_gone: u64| !self.stop.stopped();
         let write = |temp: &Path| -> Result<(), Broken> {
             if let Some(stored) = stored {
-                return Ok(self.download((entry.id, stored), temp, seat)?);
+                self.download((entry.id, stored), temp, seat)?;
+                return Ok(());
             }
             let size = entry.size.as_bytes();
+            let _held = HELD.take(&self.stop, MEMORY).ok_or(Unable::Stopped)?;
             let told = |gone| {
                 seat.progress.begin(gone, size);
                 is_on(gone)
@@ -144,10 +149,11 @@ impl Way {
                 return Ok(true);
             }
             let _lane = self.lanes.take(&self.stop, false).ok_or(Unable::Stopped)?;
-            Ok(match x {
-                Some(x) => holds_video(x, temp, &self.stop).map_err(Unable::from)?,
-                None => is_same_video(&entry.video_path, temp, &is_on)?,
-            })
+            if let Some(x) = x {
+                return Ok(holds_video(x, temp, &self.stop).map_err(Unable::from)?);
+            }
+            let _held = HELD.take(&self.stop, MEMORY).ok_or(Unable::Stopped)?;
+            Ok(is_same_video(&entry.video_path, temp, &is_on)?)
         };
         let put = put_in_folder(&folder.at, (entry, &sidecar, &folder.own), write, proves);
         let put = put.map_err(|why| why.in_folder(folder))?;
@@ -165,21 +171,35 @@ impl Way {
         let mut sidecar = entry.sidecar.clone();
         sidecar.brought_back = true;
         if self.delete {
-            let from = self.from.addon();
-            sidecar.copies.retain(|copy| copy.addon != from);
+            let (from, target) = (self.from.addon(), &self.pins.from.target);
+            sidecar.copies.retain(|copy| copy.addon != from || copy.target != *target);
         }
         sidecar
+    }
+
+    /// Has the folder hold what the clip of `entry` has beside its video, as it is here now; those files, held.
+    /// Its `video` there is the one of this turn, or, when the program ended since, the one that lies there.
+    pub(super) fn completes(
+        &self,
+        folder: &Folder,
+        entry: &ClipEntry,
+        video: Option<&HeldFile>,
+    ) -> Result<Vec<HeldFile>, Unable> {
+        let failed = |why| unable(&folder.at, why);
+        let video = match video {
+            Some(video) => Some(video.path().to_owned()),
+            None => lies_in_folder(&folder.at, entry).map_err(failed)?,
+        };
+        let video = video.ok_or_else(|| self.nowhere())?;
+        let sidecar = self.sidecar_there(entry);
+        complete_in_folder(&folder.at, (entry, &sidecar), &video).map_err(failed)
     }
 
     /// The clip is in the folder and nowhere else: it leaves the library, with its folder's copy
     /// brought up to date first.
     pub(super) fn leave(&self, entry: &ClipEntry, turn: &Turn) -> Result<(), Unable> {
-        let (To::Folder(folder), Some(video)) = (&self.to, &turn.rests) else {
-            return Err(self.nowhere());
-        };
-        let sidecar = self.sidecar_there(entry);
-        complete_in_folder(&folder.at, (entry, &sidecar), video.path())
-            .map_err(|why| unable(&folder.at, why))?;
+        let To::Folder(folder) = &self.to else { return Err(self.nowhere()) };
+        let _held = self.completes(folder, entry, turn.rests.as_ref())?;
         let left = library::delete_clips(std::slice::from_ref(entry), Trigger::MovedOut);
         let kept = left.kept_reason(entry.id).map(ToString::to_string);
         kept.map_or(Ok(()), |error| Err(Unable::Clip(kept!("carry.not_left", error))))

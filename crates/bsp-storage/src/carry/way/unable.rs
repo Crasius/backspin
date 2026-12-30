@@ -17,8 +17,10 @@ pub(in crate::carry) enum Unable {
     /// Nothing failed: the clip stays, for deleting its copy would lose something only the user can
     /// decide about.
     Stays(Kept),
-    /// Nothing is wrong with it: the line is down, a place is busy, somebody watches it.
+    /// Nothing is wrong with it: a place is busy, somebody watches it.
     Later(Kept),
+    /// The same, and nobody has to do anything about it: a place is not reached.
+    Away(Kept),
     /// It may go another time: its file changed meanwhile or is another program's just now, or its
     /// bytes came damaged.
     Again(Kept),
@@ -34,6 +36,7 @@ impl From<TransferError> for Unable {
             TransferError::Target(error) | TransferError::Source(error) => match error.class() {
                 _ if error.is(Problem::Stopped) => Self::Stopped,
                 _ if error.is(Problem::Damaged) => Self::Again(words),
+                _ if error.is(Problem::Unreachable) => Self::Away(words),
                 ErrorClass::Later => Self::Later(words),
                 ErrorClass::Refused => Self::Move(words),
                 ErrorClass::Clip | ErrorClass::Unsupported => Self::Clip(words),

@@ -2,10 +2,13 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
+use bsp_model::clip::{SIDECAR_VERSION, Sidecar};
+
 use super::*;
 use crate::beside::{INPUT, PICTURE, SIDECAR};
 use crate::target::fake::{Call, FakeTarget};
 use crate::target::{RemoteRef, Target as _};
+use crate::transfer::ClipUpload;
 use crate::transfer::test_support::Bench;
 
 /// Where a name may have others: in a folder on a share, and in a bucket under one an earlier build gave.
@@ -336,4 +339,39 @@ fn beside_a_name_that_was_given_once_nothing_is_looked_at() {
         let own = now.stored(extension).unwrap();
         assert_eq!(target.object(&own.object), Some(fs::read(path).unwrap()), "{extension}");
     }
+}
+
+/// Whatever version wrote a clip's sidecar here, the one that goes says that it is sent again when it
+/// changes, with the video and after it: another PC reads from that which title is the newer one
+/// (`crate::beside`, Which version sent a sidecar).
+#[test]
+fn no_sidecar_goes_that_says_an_older_version() {
+    let (bench, target) = (Bench::new("later-version"), FakeTarget::new());
+    let video = bench.file("cs2/Ace.mp4", 1500);
+    let sidecar = video.with_extension(SIDECAR);
+    let here = Bench::sidecar().replace("\"version\":8", "\"version\":3");
+    fs::write(&sidecar, &here).unwrap();
+    let (id, journal) = (Bench::target_id(), bench.journal());
+    let upload = ClipUpload {
+        clip: Bench::clip(),
+        target: &id,
+        video: &video,
+        recording: false,
+        journal: &journal,
+        checksum: true,
+    };
+    let copy = bench.with(&target, |transfer| transfer.upload_clip(&upload)).unwrap();
+    let says = |copy: &CloudCopy| {
+        let there = target.object(&copy.sibling(SIDECAR).unwrap()).unwrap();
+        serde_json::from_slice::<Sidecar>(&there).unwrap().version
+    };
+    assert_eq!(
+        (says(&copy), fs::read_to_string(&sidecar).unwrap()),
+        (SIDECAR_VERSION, here.clone())
+    );
+    fs::write(&sidecar, here.replace("\"kind\"", "\"title\":\"Ace\",\"kind\"")).unwrap();
+    let (now, ended) = send(&bench, &target, (&copy, &[(SIDECAR, sidecar)]));
+    ended.unwrap();
+    assert_ne!(now.sent[SIDECAR], copy.sent[SIDECAR]);
+    assert_eq!(says(&now), SIDECAR_VERSION);
 }

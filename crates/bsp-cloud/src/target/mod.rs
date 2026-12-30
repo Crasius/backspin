@@ -199,7 +199,7 @@ pub trait Target: Send + Sync {
     /// `None` when it is gone or another one is in its place; every other failure is no answer.
     fn hold(&self, own: &Recorded) -> Result<Option<Hold>, TargetError> {
         match self.stat(&RemoteRef::of(own)) {
-            Ok(now) => Ok(own.stat.matches(&now).then(Hold::default)),
+            Ok(now) => Ok(own.is(&now).then(Hold::default)),
             Err(error) if matches!(error.problem, Problem::Missing | Problem::Replaced) => Ok(None),
             Err(error) => Err(error),
         }
@@ -441,7 +441,7 @@ impl RemoteRef {
     /// An object as it was recorded.
     pub fn of(own: &Recorded) -> Self {
         let RemoteStat { etag, version, .. } = own.stat.clone();
-        Self { object: own.object.clone(), etag: Some(etag), version }
+        Self { object: own.object.clone(), etag: Some(etag).filter(|own| !own.is_empty()), version }
     }
 
     /// An object by its name alone, whatever it holds now.
@@ -480,6 +480,14 @@ pub struct Recorded {
     pub object: String,
     #[serde(flatten)]
     pub stat: RemoteStat,
+}
+
+impl Recorded {
+    /// Whether it is what lies under its name `now`. A target that names its objects by itself gives a name
+    /// to one alone, and none of the rest is recorded ([`CloudCopy::stored`]).
+    pub fn is(&self, now: &RemoteStat) -> bool {
+        self.stat.etag.is_empty() || self.stat.matches(now)
+    }
 }
 
 /// Takes the bytes of a range as they come ([`Target::fetch`]).
@@ -622,9 +630,7 @@ pub fn read_recorded(
     largest: u64,
 ) -> Result<Option<Vec<u8>>, TargetError> {
     let read = read_named(target, &own.object, largest)?;
-    // A target that names its objects by itself gives a name to one alone, and none of the rest is known.
-    let is_it = |now: &RemoteStat| own.stat.etag.is_empty() || own.stat.matches(now);
-    Ok(read.filter(|(now, _)| is_it(now)).map(|(_, bytes)| bytes))
+    Ok(read.filter(|(now, _)| own.is(now)).map(|(_, bytes)| bytes))
 }
 
 /// The bytes of the stored object `object` of at most `largest` bytes; `None` when it is not there or

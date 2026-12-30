@@ -7,6 +7,7 @@ use bsp_cloud::{Objects, TargetId};
 use bsp_model::time::WallTime;
 
 use super::*;
+use crate::deletes::Deleted;
 
 /// A copy of the clip `at` that records its video and its sidecar.
 fn copy_at(place: &FakeTarget, at: u128) -> (ClipId, CloudCopy) {
@@ -59,6 +60,9 @@ fn leave(
     std::iter::once(first).chain(others).map(|own| own.join().unwrap()).collect()
 }
 
+/// All of the copy went.
+const WHOLE: CameTo = Ok(Answer { came_to: Deleted::Whole, left: Vec::new() });
+
 /// The first asks at once and for itself, the others that came meanwhile with one call after it, and what
 /// went wrong with one of them is told to that one alone.
 #[test]
@@ -77,8 +81,8 @@ fn clips_that_end_while_a_call_is_under_way_go_with_the_next_one() {
     };
     let came = leave(&place, 5, (&Arc::new(StopSignal::new()), fails));
     assert_eq!(place.many(), [1, 1, 4, 3], "videos, what lies beside them, and the same again");
-    assert_eq!(came[0], Ok(Deleted::Whole));
-    let whole = came.iter().filter(|own| **own == Ok(Deleted::Whole)).count();
+    assert_eq!(came[0], WHOLE);
+    let whole = came.iter().filter(|own| **own == WHOLE).count();
     let failed: Vec<_> = came.iter().filter_map(|own| own.as_ref().err()).collect();
     assert_eq!((whole, failed), (4, vec![&refused]));
     assert_eq!(place.objects().len(), 2, "that clip's video and its sidecar");
@@ -91,7 +95,7 @@ fn a_stop_lets_the_clips_that_wait_go_without_a_delete() {
     place.takes_many();
     let stop = Arc::new(StopSignal::new());
     let came = leave(&place, 4, (&stop, || stop.stop()));
-    assert_eq!(came[0], Ok(Deleted::Whole));
+    assert_eq!(came[0], WHOLE);
     for own in &came[1..] {
         assert!(own.as_ref().is_err_and(|error| error.is(Problem::Stopped)), "{own:?}");
     }

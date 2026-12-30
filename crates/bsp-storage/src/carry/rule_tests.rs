@@ -7,15 +7,16 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::channel;
 
-use bsp_cloud::beside::SIDECAR;
+use bsp_cloud::beside::{SENT_AGAIN, SIDECAR};
 use bsp_cloud::target::fake::{Call, FakeTarget};
 use bsp_cloud::target::share::ShareTarget;
 use bsp_cloud::target::{Problem, Recorded, RemoteRef, Target as _, TargetError, names};
 use bsp_cloud::{CloudCopy, Objects, TargetId};
-use bsp_i18n::{kept, text};
+use bsp_i18n::{Kept, kept, text};
 use bsp_model::clip::Sidecar;
+use bsp_model::time::WallTime;
 use bsp_store::library::clip_move::order::{Goes, Order, Out, Stand};
-use bsp_store::library::update_sidecar;
+use bsp_store::library::{CopyPatch, patch_copy, read_listed, update_sidecar};
 
 use super::rig::{Bucket, addon, sidecar};
 use super::town::{Town, bytes, until, y};
@@ -169,7 +170,8 @@ fn a_clip_that_was_cut_at_one_place_alone_keeps_both() {
     }
 }
 
-/// The video on this PC is neither X's nor Y's: it goes nowhere, and X keeps its own.
+/// The video on this PC is neither X's nor Y's: it goes nowhere, and X keeps its own. Regression: a copy to
+/// this PC said that it was done, and marked the other video as the one that came back.
 #[test]
 fn another_version_on_this_pc_stops_its_clip_alone() {
     let folder = |town: &Town| {
@@ -177,9 +179,10 @@ fn another_version_on_this_pc_stops_its_clip_alone() {
         fs::create_dir_all(&own).unwrap();
         Goes::Out(Out::Folder(own))
     };
-    for goal in ["place", "here", "folder"] {
+    let goals = ["place", "here", "folder"].map(|goal| [(goal, true), (goal, false)]);
+    for (goal, delete) in goals.concat() {
         for (len, own) in [("as long", cut(0)), ("shorter", bytes(0)[..300].to_vec())] {
-            let town = Town::new(&format!("rule-here-{goal}-{}", own.len()), 2);
+            let town = Town::new(&format!("rule-here-{goal}-{delete}-{}", own.len()), 2);
             town.comes("y", &town.y);
             fs::write(&town.clips[0].1, &own).unwrap();
             let before = all(&town.x);
@@ -188,15 +191,18 @@ fn another_version_on_this_pc_stops_its_clip_alone() {
                 "here" => Goes::THIS_PC,
                 _ => folder(&town),
             };
-            let shown = moved(&town, town.order(to));
-            assert_eq!((shown.done, shown.failed.len()), (1, 1), "{goal}, {len}");
+            let shown = moved(&town, Order { delete, ..town.order(to) });
+            assert_eq!((shown.done, shown.failed.len()), (1, 1), "{goal}, {len}, {delete}");
             assert_eq!(shown.failed[0].0, town.clips[0].0, "{goal}, {len}");
             assert_eq!(
                 (town.held(0), fs::read(&town.clips[0].1).unwrap()),
                 (vec!["x".into()], own)
             );
+            assert!(!town.entry(0).sidecar.brought_back, "{goal}, {len}, {delete}");
             let object = town.copy(0, "x").unwrap().object;
-            assert_eq!(all(&town.x), BTreeMap::from([(object.clone(), before[&object].clone())]));
+            let mut there = all(&town.x);
+            there.retain(|own, _| delete || *own == object);
+            assert_eq!(there, BTreeMap::from([(object.clone(), before[&object].clone())]));
             assert!(!town.dir.join("disk/cs2/clip 0.mp4").exists(), "{goal}, {len}");
             let there = town.y.objects();
             assert!(!there.iter().any(|own| own.contains("clip 0")), "{goal}, {len}: {there:?}");
@@ -204,7 +210,7 @@ fn another_version_on_this_pc_stops_its_clip_alone() {
     }
 }
 
-/// A copy that was in Y before is enough for a mere copy, and nothing is sent; a move makes its own beside
+/// A copy that was in Y before is enough for a mere copy, and its video is not sent; a move makes its own beside
 /// it. The older one goes last when this library sent it; one that another PC may count on stays, and the
 /// clip names it on.
 #[test]
@@ -217,12 +223,14 @@ fn a_copy_was_there(object: &str, stays: bool) {
     let town = Town::new(&format!("rule-there-{stays}"), 1);
     town.comes("y", &town.y);
     let stored = town.y.put_object(object, &bytes(0));
+    town.y.put_object(&object.replace("mp4", "json"), sidecar(town.clips[0].0).as_bytes());
     let copy = CloudCopy { target: TargetId::new("y").unwrap(), ..town.copy(0, "x").unwrap() };
     town.records(0, "y", CloudCopy { object: stored.object, etag: stored.stat.etag, ..copy });
     let before = town.copy(0, "y").unwrap();
     let shown = moved(&town, Order { delete: false, ..town.order(y()) });
-    assert_eq!((shown.done, shown.stand, town.y.sent_parts()), (1, Stand::Ended, Vec::new()));
-    assert_eq!(town.copy(0, "y").unwrap(), before);
+    assert_eq!((shown.done, shown.stand), (1, Stand::Ended), "{:?}", shown.failed);
+    assert_eq!(town.copy(0, "y").unwrap().video(), before.video(), "it was not sent again");
+    assert!(beside(&town, ("y", &town.y), "json").is_some(), "the clip knows its sidecar there");
     let shown = moved(&town, town.order(y()));
     assert_eq!((shown.done, shown.stand), (1, Stand::Ended), "{:?}", shown.failed);
     let now = town.copy(0, "y").unwrap();
@@ -230,9 +238,10 @@ fn a_copy_was_there(object: &str, stays: bool) {
     let left: Vec<_> = now.left.iter().map(|own| (&*own.object, own.objects.stays)).collect();
     assert_eq!(left, if stays { vec![(&*before.object, true)] } else { Vec::new() });
     assert_eq!(town.y.object(&before.object).is_some(), stays);
-    assert_eq!(shown.twice, u64::from(stays), "the user hears of it");
+    let twice = if stays { vec![town.clips[0].0] } else { Vec::new() };
+    assert_eq!(*shown.twice, twice, "the user hears of it");
     let (carrier, _hears) = town.carrier();
-    assert_eq!(carrier.shown().unwrap().twice, u64::from(stays), "also after a restart");
+    assert_eq!(*carrier.shown().unwrap().twice, twice, "also after a restart");
     assert_eq!((town.held(0), town.x.objects().len()), (vec!["y".into()], 0));
 }
 
@@ -294,6 +303,116 @@ fn what_another_pc_changed_of_a_clip_is_not_deleted_unread() {
         let sent: Sidecar = serde_json::from_slice(&sent).unwrap();
         assert_eq!((sent.title.as_deref(), town.x.objects().len()), (Some(wanted), 0), "{name}");
     }
+}
+
+/// A copy that says nothing of what was sent is from before 0.8.0. A sidecar there of that time went once,
+/// with the video, and what the clip got here since is newer. One of today follows every change, so it may
+/// be another PC's word: when the user would lose a title the clip stays, and when both say the same it goes.
+#[test]
+fn a_sidecar_nobody_noted_counts_by_the_version_that_sent_it() {
+    for (version, there, goes) in [
+        (3, "There", true),
+        (SENT_AGAIN - 1, "There", true),
+        (SENT_AGAIN, "There", false),
+        (SENT_AGAIN, "Here", true),
+    ] {
+        let name = format!("{version}, {there}");
+        let town = Town::new(&format!("rule-noted-{version}-{there}"), 1);
+        town.comes("y", &town.y);
+        let own = sidecar(town.clips[0].0);
+        // Not the very same file either way: the other PC kept its input track away.
+        let says = format!(r#""version":{version},"title":"{there}","input_removed":true,"#);
+        let object = town.puts_beside(0, SIDECAR, own.as_bytes()).object;
+        town.x.put_object(&object, own.replace(r#""version":3,"#, &says).as_bytes());
+        let mut copy = town.copy(0, "x").unwrap();
+        (copy.sent, copy.objects.beside) = (BTreeMap::new(), BTreeMap::new());
+        town.records(0, "x", copy);
+        update_sidecar(&town.entry(0), |own| own.title = Some("Here".to_owned())).unwrap();
+        let before = all(&town.x);
+        let shown = moved(&town, town.order(y()));
+        assert_eq!(town.entry(0).sidecar.title.as_deref(), Some("Here"), "{name}");
+        if goes {
+            assert_eq!((shown.done, shown.stand), (1, Stand::Ended), "{name}: {:?}", shown.failed);
+            assert_eq!((town.held(0), town.x.objects().len()), (vec!["y".into()], 0), "{name}");
+        } else {
+            assert_eq!(*shown.failed, [(town.clips[0].0, text!("carry.two_titles").into())]);
+            assert_eq!((town.held(0), all(&town.x)), (vec!["x".into()], before), "{name}");
+        }
+    }
+}
+
+/// Regression: the clip was marked as one that left X as soon as Y had it. A move that ended there for good
+/// left the mark, and X never took the clip again by itself.
+#[test]
+fn a_clip_counts_as_gone_from_x_only_once_its_copy_goes() {
+    let town = Town::new("rule-marked", 1);
+    town.comes("y", &town.y);
+    let (x, pc) = (town.end("x", &town.x), town.reads());
+    let ((tells, told), (says, said)) = (channel(), channel());
+    let too = town.reads();
+    x.before_delete(move || {
+        let sidecar = pc.entry(0).sidecar;
+        tells.send((sidecar.copies.len(), sidecar.moved_from)).unwrap();
+    });
+    town.board.comes(Arc::new(x));
+    town.x.meanwhile(Call::Delete, move |_x| {
+        says.send(too.entry(0).sidecar.moved_from).unwrap();
+    });
+    let shown = moved(&town, town.order(y()));
+    assert_eq!((shown.done, shown.stand), (1, Stand::Ended), "{:?}", shown.failed);
+    assert_eq!(told.try_recv().unwrap(), (2, Vec::new()), "Y has it, and X still does");
+    assert_eq!(said.try_recv().unwrap(), [addon("x")]);
+}
+
+/// The program ended once X's copy was gone and before the clip left the library, and X's own look forgot the
+/// copy meanwhile. The clip is in the folder with all it has, and the move counts it as one that went.
+#[test]
+fn a_clip_that_is_in_its_folder_alone_has_arrived() {
+    let town = Town::new("rule-ghost", 1);
+    let folder = town.dir.join("disk");
+    fs::create_dir_all(&folder).unwrap();
+    let to = || Goes::Out(Out::Folder(folder.clone()));
+    assert_eq!(moved(&town, Order { delete: false, ..town.order(to()) }).done, 1);
+    let entry = town.entry(0);
+    let forgets = CopyPatch::Remove { was: entry.sidecar.copies[0].clone() };
+    patch_copy(&entry.sidecar_path, entry.id, &forgets).unwrap();
+    let shown = moved(&town, town.order(to()));
+    assert_eq!((shown.done, shown.stand), (1, Stand::Ended), "{:?}", shown.failed);
+    assert!(read_listed(&town.clips[0].1).is_err(), "it is no clip of the library any more");
+    assert_eq!(fs::read(folder.join("cs2/clip 0.mp4")).unwrap(), bytes(0));
+    assert!(folder.join("cs2/clip 0.json").exists());
+}
+
+/// Regression: the storage X led to another bucket before, and that one still has the clip too. The sidecar
+/// in the folder forgot it with the copy that went.
+#[test]
+fn a_copy_in_the_bucket_before_is_still_named_in_the_folder() {
+    let town = Town::new("rule-before-bucket", 1);
+    let target = TargetId::new("before").unwrap();
+    town.records(0, "x", CloudCopy { target, ..town.copy(0, "x").unwrap() });
+    let folder = town.dir.join("disk");
+    fs::create_dir_all(&folder).unwrap();
+    let shown = moved(&town, town.order(Goes::Out(Out::Folder(folder.clone()))));
+    assert_eq!((shown.done, shown.stand), (1, Stand::Ended), "{:?}", shown.failed);
+    let there = fs::read(folder.join("cs2/clip 0.json")).unwrap();
+    let there: Sidecar = serde_json::from_slice(&there).unwrap();
+    let named =
+        |own: &Sidecar| -> Vec<_> { own.copies.iter().map(|own| own.target.clone()).collect() };
+    assert_eq!(named(&there), ["before"]);
+    assert_eq!(named(&town.entry(0).sidecar), ["before"], "and in the library");
+}
+
+/// Regression: a drive that keeps coarser times than Windows gave the video another one than the copy
+/// records, and the clip that had just come was taken for another version. No drive keeps this one.
+#[test]
+fn a_video_comes_here_though_the_drive_cannot_keep_its_time() {
+    let town = Town::new("rule-coarse", 1);
+    let mut copy = town.copy(0, "x").unwrap();
+    copy.file_modified = WallTime::from_unix_millis(-1);
+    town.records(0, "x", copy);
+    let shown = moved(&town, town.order(Goes::THIS_PC));
+    assert_eq!((shown.done, shown.stand), (1, Stand::Ended), "{:?}", shown.failed);
+    assert_eq!((fs::read(&town.clips[0].1).unwrap(), town.x.objects().len()), (bytes(0), 0));
 }
 
 /// An input track that only X has goes along. One X names and cannot give keeps the copy there.
@@ -360,7 +479,8 @@ fn a_file_the_place_never_deletes_ends_no_move_and_is_not_asked_for_forever() {
     deletes_one(&town.x, Arc::clone(&asked));
     let shown = moved(&town, town.order(y()));
     assert_eq!((shown.done, shown.failed.len(), shown.stand), (1, 0, Stand::Ended));
-    assert_eq!(shown.left_there.0, 1);
+    let why = kept!("carry.left", why = Kept::from("locked"));
+    assert_eq!(*shown.left_there, [(town.clips[0].0, why)]);
     assert_eq!(asked.load(Ordering::SeqCst), 2, "the video, and the track once");
     assert_eq!(town.x.objects(), [track.object], "it is still named by the clip");
     assert_eq!(town.held(0), ["y"]);
@@ -506,5 +626,6 @@ fn an_older_copy_that_another_pc_may_have_does_not_go_with_a_move() {
     assert_eq!(all(&town.x), BTreeMap::from([(theirs.object.clone(), cut(0))]));
     let named = town.copy(0, "x").unwrap();
     assert!(named.objects.gone && named.left.iter().any(|own| own.object == theirs.object));
-    assert_eq!(shown.left_there.0, 1, "the user hears of it");
+    let left: Vec<_> = shown.left_there.iter().map(|(clip, _)| *clip).collect();
+    assert_eq!(left, [town.clips[0].0], "the user hears of it");
 }

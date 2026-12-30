@@ -198,7 +198,7 @@ fn net_a_look_leaves_what_is_just_sent_from_here_to_its_upload() {
     assert!(named.iter().all(|object| rig.service.now().objects.contains_key(object)));
     assert_ne!(copy.beside["json"], first.beside["json"]);
     let entry = library::read_entry(&video).expect(OWN);
-    assert_eq!(behind(&entry, &copy, true), [], "the copy says what was sent");
+    assert_eq!(behind(&entry, &copy, true), [""; 0], "the copy says what was sent");
 }
 
 /// Regression: input data the user removed stayed in the cloud, and the next look there brought it

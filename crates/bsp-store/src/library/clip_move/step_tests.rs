@@ -90,8 +90,7 @@ fn a_move_cut_off_after_any_step_goes_on_with_the_next_one() {
             for (done, step) in whole.iter().enumerate() {
                 facts = after(facts, *step, goal);
                 let mut rest = whole[done + 1..].to_vec();
-                let is_compared = goal == Goal::Folder || goal == Goal::ThisPc && delete;
-                if is_compared && facts.in_x.is_some() {
+                if goal != Goal::Place && facts.in_x.is_some() {
                     rest.insert(0, Step::Compare);
                 }
                 // The clip that left is gone from the library; the move knows it did.
@@ -158,20 +157,22 @@ fn a_copy_that_is_not_there_is_made_again() {
     assert_eq!(steps(both, DELETE, Said::Gone), [Step::Compare, FROM_X, Step::Delete]);
 }
 
-/// To this PC: the video comes and stays, a clip that is here counts at once, and the copy goes
-/// only while the video here is the one it is of.
+/// To this PC: the video comes and stays, and a clip that is here counts once its video is the one the copy
+/// is of.
 #[test]
 fn to_this_pc_the_video_stays_and_only_its_own_copy_goes() {
     let keep = Case { goal: Goal::ThisPc, ..KEEP };
     let delete = Case { goal: Goal::ThisPc, ..DELETE };
     assert_eq!(steps(ONLY_IN_X, keep, Said::Nothing), [FROM_X]);
     assert_eq!(steps(ONLY_IN_X, delete, Said::Nothing), [FROM_X, Step::Delete]);
-    assert_eq!(steps(HERE_TOO, keep, Said::Nothing), []);
+    assert_eq!(steps(HERE_TOO, keep, Said::Same), [Step::Compare]);
     assert_eq!(steps(HERE_TOO, delete, Said::Same), [Step::Compare, Step::Delete]);
-    // Regression: the same length and time were enough.
-    assert_eq!(steps(HERE_TOO, delete, Said::Other), [Step::Compare, Step::Differs]);
     let cut = Facts { here: Some(CUT), ..ONLY_IN_X };
-    assert_eq!((cut.next(keep), cut.next(delete)), (Step::Done, Step::Differs));
+    for case in [keep, delete] {
+        // Regression: the same length and time were enough, and for a copy any video that was here.
+        assert_eq!(steps(HERE_TOO, case, Said::Other), [Step::Compare, Step::Differs]);
+        assert_eq!(cut.next(case), Step::Differs);
+    }
     assert_eq!(Facts::default().next(delete), Step::Nowhere);
 }
 

@@ -36,7 +36,7 @@ pub const THIS_PC: &str = "This PC";
 pub const OPEN: &str = "Move clips\u{2026}";
 pub const PAUSE: &str = "Pause: move clips";
 pub const GO_ON: &str = "Continue: move clips";
-pub const GO_ON_COPY: &str = "Continue: copy clips";
+pub const AGAIN_COPY: &str = "Try again: copy clips";
 pub const MOVED: &str = "2 clips moved";
 pub const GB: u64 = 1_000_000_000;
 /// The bytes of a clip here.
@@ -85,10 +85,15 @@ impl Yard {
 /// Records a copy of the video of `entry` at `place` in the clip's files, one that `stands` for the
 /// video or not.
 pub fn record(entry: &ClipEntry, place: &str, stands: bool) {
+    record_at(entry, (place, "main"), stands);
+}
+
+/// The same in the place that is called `target` there.
+pub fn record_at(entry: &ClipEntry, (place, target): (&str, &str), stands: bool) {
     let copy = ClipCopy {
         addon: AddonId::new(place).unwrap(),
         label: place.to_owned(),
-        target: "main".to_owned(),
+        target: target.to_owned(),
         size: entry.size,
         file_modified: entry.modified,
         recorded: entry.modified,
@@ -295,8 +300,9 @@ pub fn state(way: MoveWay, clips: u64, stand: MoveStand) -> MoveState {
         took_s: None,
         under_way: Vec::new(),
         failed: 0,
-        why: Vec::new(),
-        left_there: None,
+        why: None,
+        left_there: 0,
+        why_left: None,
         twice: 0,
         stand,
         waits: None,

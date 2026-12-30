@@ -76,6 +76,17 @@ fn send_called(place: &FakeTarget, name: &str, id: u32) -> CloudCopy {
     send_as(place, &VIDEO.replace("clip.", &format!("{name}.")), (id, b"one"), &BESIDE)
 }
 
+/// What each of `copies` came to that left in a move; none of them came in the place of another one.
+fn leave(place: &FakeTarget, copies: &[(ClipId, CloudCopy)]) -> Vec<Result<Deleted, TargetError>> {
+    let each = delete_copies(place, copies).into_iter().map(|own| {
+        own.map(|answer| {
+            assert_eq!(answer.left, []);
+            answer.came_to
+        })
+    });
+    each.collect()
+}
+
 /// The same copy as a build before this one recorded it.
 fn of_before(copy: &CloudCopy) -> CloudCopy {
     CloudCopy { objects: Objects::default(), ..copy.clone() }
@@ -239,7 +250,7 @@ fn many_copies_go_in_three_calls_and_each_comes_to_its_own() {
     place.takes_many();
     let copies: Vec<_> =
         (0..5).map(|at| (CLIP, send_called(&place, &format!("{at}"), 7))).collect();
-    assert_eq!(delete_copies(&place, &copies), vec![Ok(Deleted::Whole); 5]);
+    assert_eq!(leave(&place, &copies), vec![Ok(Deleted::Whole); 5]);
     assert_eq!((place.objects(), place.many()), (Vec::new(), vec![5, 15, 5]));
 
     let own = |name: &str| (CLIP, send_called(&place, name, 7));
@@ -253,7 +264,7 @@ fn many_copies_go_in_three_calls_and_each_comes_to_its_own() {
     theirs("picture", "jpg");
     place.put_object("clips/Test/newer.json", &sidecar(7, "a title of another PC"));
     place.fail_next(Call::Delete, 1, &refused);
-    let came_to = delete_copies(&place, &[stays, whole, video, picture, newer, old]);
+    let came_to = leave(&place, &[stays, whole, video, picture, newer, old]);
     let some_stays = || Ok(Deleted::Video(None));
     assert_eq!(
         came_to,
@@ -292,13 +303,70 @@ fn a_move_leaves_a_newer_title_beside_a_name_that_was_given_once() {
         });
         let (object, theirs) = (own.1.sibling(SIDECAR).unwrap(), sidecar(7, "of another PC"));
         place.put_object(&object, &theirs);
-        let came_to = delete_copies(&place, &[own, whole]);
+        let came_to = leave(&place, &[own, whole]);
         assert!(place.objects().iter().eq([&object]), "{:?}", place.objects());
         assert_eq!(place.object(&object).unwrap(), theirs);
         // Where versions are kept the one that was sent is gone, and nobody asks for more.
         let left = if keeps_versions { Deleted::Whole } else { Deleted::Video(None) };
         assert_eq!(came_to, [Ok(left), Ok(Deleted::Whole)]);
     }
+}
+
+/// Regression: what a copy came in the place of was forgotten when anything else of the copy stayed. Whatever
+/// comes of the delete, the one who asked hears which of them are still there, and of no other.
+#[test]
+fn a_move_hears_of_the_older_copies_that_stay_whatever_comes_of_the_copy() {
+    for (replaced, came_to) in [
+        (None, Deleted::Video(Some(text!("deletes.left_stays").into()))),
+        (Some(PICTURE), Deleted::Video(None)),
+        (Some("mp4"), Deleted::Replaced),
+    ] {
+        let place = FakeTarget::new();
+        let theirs = send_called(&place, "theirs", 7);
+        let ours = send_as(&place, &marked("Test/ours.mp4", 1), (7, b"one"), &BESIDE);
+        let mut copy = send(&place, (7, b"two"), &BESIDE);
+        copy.left = vec![theirs.clone(), ours.clone()];
+        if let Some(extension) = replaced {
+            place.put_object(&beside(extension), b"of another PC");
+        }
+        let answer = delete_recorded(&place, CLIP, &copy).unwrap();
+        assert_eq!(answer.came_to, came_to);
+        let left: Vec<_> = answer.left.iter().map(|own| own.object.as_str()).collect();
+        assert_eq!(left, [&theirs.object], "{replaced:?}");
+        assert!(answer.left[0].objects.stays && place.object(&theirs.object).is_some());
+        assert_eq!(place.object(&ours.object), None, "this library sent it: {replaced:?}");
+    }
+}
+
+/// Regression: an upload whose clip was deleted meanwhile took the picture along that it had only found at a
+/// share and counted as sent.
+#[test]
+fn an_upload_that_is_taken_back_leaves_what_it_only_found() {
+    let dir = bsp_media::test_support::TempDir::new("deletes-back");
+    let folder = dir.join("clips").join("Test");
+    std::fs::create_dir_all(&folder).unwrap();
+    let share = ShareTarget::new(&dir.path().to_string_lossy(), None).unwrap();
+    let write = |extension: &str, bytes: &[u8]| {
+        std::fs::write(folder.join(format!("clip.{extension}")), bytes).unwrap();
+        let object = beside(extension);
+        let stat = share.stat(&RemoteRef::named(object.clone())).unwrap();
+        Recorded { object, stat }
+    };
+    let own = write("mp4", b"one");
+    let mut copy = of_before(&send(&FakeTarget::new(), (7, b"one"), &[]));
+    (copy.etag, copy.crc64nvme) = (own.stat.etag, own.stat.crc64nvme);
+    copy.objects.version = own.stat.version;
+    copy.objects.beside.insert(SIDECAR.to_owned(), write(SIDECAR, &sidecar(7, "sent")));
+    let mut found = write(PICTURE, b"of a backup");
+    found.stat.version = None;
+    copy.objects.beside.insert(PICTURE.to_owned(), found);
+    take_back(&share, CLIP, &copy).unwrap();
+    let there: Vec<_> =
+        std::fs::read_dir(&folder).unwrap().map(|own| own.unwrap().path()).collect();
+    assert!(
+        !folder.join("clip.mp4").exists() && there.contains(&folder.join("clip.jpg")),
+        "{there:?}"
+    );
 }
 
 /// The place stops answering once the videos are gone: what lies beside them is asked for once more, all of
@@ -316,7 +384,7 @@ fn what_many_copies_leave_is_asked_for_twice_and_named() {
         let away = away.clone();
         move |place| place.fail_next(Call::Delete, 7, &away)
     });
-    let came_to = delete_copies(&place, &copies);
+    let came_to = leave(&place, &copies);
     assert_eq!(came_to, [Ok(Deleted::Video(Some(away.what))), Ok(Deleted::Whole)]);
     let stays = ["clips/Test/one.jpg", "clips/Test/one.json"].map(str::to_owned).to_vec();
     assert_eq!((place.many(), place.objects()), (vec![2, 6, 6, 1], stays));

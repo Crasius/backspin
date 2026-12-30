@@ -4,13 +4,13 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Mutex};
 
 use bsp_cloud::beside::{SIDECAR, digest_of};
 use bsp_cloud::target::fake::FakeTarget;
-use bsp_cloud::target::{Problem, Recorded, TargetError, names};
+use bsp_cloud::target::{Problem, Recorded, Target as _, TargetError, names};
 use bsp_cloud::{CloudCopy, Objects, TargetId};
 use bsp_media::test_support::TempDir;
 use bsp_model::ids::ClipId;
@@ -26,6 +26,21 @@ use crate::pacing::{Pacing, Steps};
 
 const PART: u64 = 1000;
 
+/// The files of the clips of a [`Town`], for what happens on another thread.
+pub(crate) struct Files(Vec<(ClipId, PathBuf)>);
+
+impl Files {
+    pub(crate) fn entry(&self, at: usize) -> ClipEntry {
+        read_listed(&self.0[at].1).unwrap()
+    }
+
+    /// The copy of the clip `at` on the storage `name`, by its files.
+    pub(crate) fn copy(&self, at: usize, name: &str) -> Option<CloudCopy> {
+        let copies = self.entry(at).sidecar.copies;
+        copies.iter().find_map(|own| CloudCopy::of_addon(own, name))
+    }
+}
+
 /// Clips in a bucket in memory, and another one beside it.
 pub(crate) struct Town {
     pub(crate) dir: TempDir,
@@ -37,6 +52,8 @@ pub(crate) struct Town {
     pub(crate) clips: Vec<(ClipId, PathBuf)>,
     /// The next clip gets no thread.
     pub(crate) starts_none: Arc<AtomicBool>,
+    /// The clips that changed, as they were told together.
+    pub(crate) changed: Arc<Mutex<Vec<Vec<ClipId>>>>,
 }
 
 impl Town {
@@ -79,8 +96,8 @@ impl Town {
         let clips = clips.collect();
         let wall = WallTime::from_unix_millis(1_794_600_000_000);
         let steps = Steps::new(Timestamp::from_hns(1), wall);
-        let (board, starts_none) = (Arc::default(), Arc::default());
-        let own = Self { dir, paths, board, steps, x, y, clips, starts_none };
+        let (board, starts_none, changed) = Default::default();
+        let own = Self { dir, paths, board, steps, x, y, clips, starts_none, changed };
         own.comes("x", &own.x);
         own
     }
@@ -100,8 +117,12 @@ impl Town {
 
     /// The copy of the clip `at` on the storage `name`, by its files.
     pub(crate) fn copy(&self, at: usize, name: &str) -> Option<CloudCopy> {
-        let copies = self.entry(at).sidecar.copies;
-        copies.iter().find_map(|own| CloudCopy::of_addon(own, name))
+        self.reads().copy(at, name)
+    }
+
+    /// The clips' files.
+    pub(crate) fn reads(&self) -> Files {
+        Files(self.clips.clone())
     }
 
     /// Writes down that the storage `name` has `copy` of the clip `at`.
@@ -114,10 +135,17 @@ impl Town {
     /// Puts a file with this `extension` beside the video of the clip `at` in X, as the clip's files say.
     pub(crate) fn puts_beside(&self, at: usize, extension: &str, bytes: &[u8]) -> Recorded {
         let mut copy = self.copy(at, "x").unwrap();
-        let own = self.x.put_object(&copy.sibling(extension).unwrap(), bytes);
+        let is_id = self.x.names_objects();
+        let id = format!("{}.{extension}", copy.object);
+        let own = if is_id { id } else { copy.sibling(extension).unwrap() };
+        let own = self.x.put_object(&own, bytes);
         let sent = digest_of(bytes).unwrap_or(own.stat.size.as_bytes());
         copy.sent.insert(extension.to_owned(), sent);
-        copy.objects.beside.insert(extension.to_owned(), own.clone());
+        if is_id {
+            copy.beside.insert(extension.to_owned(), own.object.clone());
+        } else {
+            copy.objects.beside.insert(extension.to_owned(), own.clone());
+        }
         self.records(at, "x", copy);
         own
     }
@@ -134,8 +162,8 @@ impl Town {
         });
         let (clips, board) = (clips.collect(), Arc::default());
         let (steps, x, y) = (Arc::clone(&self.steps), Arc::clone(&self.x), Arc::clone(&self.y));
-        let starts_none = Arc::default();
-        let own = Self { dir, paths, board, steps, x, y, clips, starts_none };
+        let (starts_none, changed) = Default::default();
+        let own = Self { dir, paths, board, steps, x, y, clips, starts_none, changed };
         own.comes("x", &own.x);
         own.comes("y", &own.y);
         own
@@ -153,6 +181,7 @@ impl Town {
 
     pub(crate) fn carrier(&self) -> (Carrier, Receiver<Option<Shown>>) {
         let (told, hears) = channel();
+        let changed = Arc::clone(&self.changed);
         let tools = Tools {
             paths: self.paths.clone(),
             clock: Arc::clone(&self.steps) as _,
@@ -160,7 +189,7 @@ impl Town {
             board: Arc::clone(&self.board),
             free_space: |_folder| Ok(ByteSize::from_bytes(u64::MAX)),
             told: Box::new(move |shown| drop(told.send(shown))),
-            changed: Box::new(drop),
+            changed: Box::new(move |clips| changed.lock().unwrap().push(clips)),
             starts_none: Arc::clone(&self.starts_none),
         };
         (Carrier::cut_in(tools, ByteSize::from_bytes(PART)), hears)

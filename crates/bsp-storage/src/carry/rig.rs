@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
+use bsp_cloud::beside::INPUT;
 use bsp_cloud::http::Lines;
 use bsp_cloud::limit::Limits;
 use bsp_cloud::secret::S3Keys;
@@ -15,6 +16,7 @@ use bsp_cloud::settings::{Addressing, S3Provider, S3Target as Place};
 use bsp_cloud::target::fake::FakeTarget;
 use bsp_cloud::target::s3::hollow::{self, Apart, Setup};
 use bsp_cloud::target::s3::{self, S3Target};
+use bsp_cloud::target::share::ShareTarget;
 use bsp_cloud::target::{Recorded, RemoteStat, Target};
 use bsp_cloud::wait::{StopSignal, Timing};
 use bsp_cloud::{CloudCopy, Objects, TargetId};
@@ -29,6 +31,7 @@ use bsp_store::library::{ClipEntry, CopyPatch, patch_copy};
 
 use super::ends::{End, Takes};
 use super::{Board, Told, Tools};
+use crate::beside::StaysInUse;
 use crate::claims::{Claim, Claims};
 use crate::pacing::{Pacing, Steps};
 
@@ -82,6 +85,20 @@ impl Rig {
     pub(super) fn order(&self) -> Order {
         let list = self.clips.iter().map(|(id, copy)| (*id, copy.size.as_bytes())).collect();
         Order::new(addon("x"), Goes::Place(addon("y")), true, list)
+    }
+
+    /// X has an input track of every clip, which this PC does not.
+    pub(super) fn puts_tracks(&mut self) {
+        for (clip, copy) in &mut self.clips {
+            let object = copy.object.replace(".mp4", ".bspinput");
+            let (etag, version) = self.x.lay(BUCKET, &object, (5_000, 5_000));
+            let (size, version) = (ByteSize::from_bytes(5_000), Some(version));
+            let stat = RemoteStat { size, etag, version, ..RemoteStat::default() };
+            copy.objects.beside.insert(INPUT.to_owned(), Recorded { object, stat });
+            let own = CopyPatch::Record(copy.clone().into_copy_of(addon("x"), "x"));
+            let video = self.dir.join("clips").join(&copy.object);
+            patch_copy(&video.with_extension("json"), *clip, &own).unwrap();
+        }
     }
 
     /// [`tools`] over its buckets.
@@ -158,18 +175,23 @@ pub(super) fn tools(
     tools_of(dir, ends, how)
 }
 
-/// The bucket at `endpoint` as the end `name` of a move.
+/// The bucket at `endpoint`, or the share in that folder, as the end `name` of a move.
 pub(super) fn end(
     (dir, takes_many): (&Path, bool),
     (name, endpoint): (&'static str, &str),
     limits: &Limits,
 ) -> Bucket {
-    let endpoint = endpoint.to_owned();
-    let lines = Lines::new(false, s3::LINES, limits);
-    let reach = Box::new(move || {
-        let own = bucket(&endpoint).over(&lines);
-        Arc::new(if takes_many { own.deleting_many() } else { own }) as _
-    });
+    let reach: Reaches = if endpoint.starts_with("http") {
+        let endpoint = endpoint.to_owned();
+        let lines = Lines::new(false, s3::LINES, limits);
+        Box::new(move || {
+            let own = bucket(&endpoint).over(&lines);
+            Arc::new(if takes_many { own.deleting_many() } else { own }) as _
+        })
+    } else {
+        let share = Arc::new(ShareTarget::new(endpoint, None).unwrap());
+        Box::new(move || Arc::clone(&share) as _)
+    };
     Bucket::new(name, dir.join("journals").join(name), reach)
 }
 
@@ -321,6 +343,10 @@ impl End for Bucket {
 
     fn unshare(&self, _clip: ClipId, _copy: &CloudCopy) -> Result<(), Kept> {
         Ok(())
+    }
+
+    fn stays_in_use(&self) -> Arc<StaysInUse> {
+        Arc::new(|_object| false)
     }
 
     fn forget(&self, _clip: ClipId) {}

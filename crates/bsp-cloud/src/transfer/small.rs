@@ -11,7 +11,8 @@
 //! A path says it for a moment only: while a long video goes up the user may rename the clip and give its old
 //! name to another one, or cut it. So all of them are read, or opened, in one moment in which nobody can, and
 //! only while the clip and its video are the ones that are meant ([`read_beside`]). Nothing is read by a path
-//! after that.
+//! after that. A sidecar goes in this version's words, whichever wrote the file: the version it says tells
+//! other PCs what to make of it (`crate::beside`, Which version sent a sidecar).
 //!
 //! # Under the video's name
 //! What lies beside a video whose name was given once is the clip's (`crate::target`, A name that is given
@@ -31,7 +32,7 @@ use std::path::Path;
 use bsp_i18n::text;
 use bsp_model::ids::ClipId;
 use bsp_model::units::ByteSize;
-use bsp_store::library::{NotProven, while_it_stays};
+use bsp_store::library::{NotProven, of_today, while_it_stays};
 
 use super::memory::{HELD, Holding};
 use super::summing::Sum;
@@ -102,7 +103,7 @@ pub(super) fn read_beside(
         for &extension in wanted {
             let path = video.with_extension(extension);
             let content = match extension {
-                SIDECAR => Ok(Content::Whole(json.to_vec())),
+                SIDECAR => of_today(json).map(Content::Whole),
                 INPUT if own.input_removed => continue,
                 INPUT => File::open(path).map(Content::Open),
                 LAYOUT_EXTENSION => File::open(video).map(Content::Open),

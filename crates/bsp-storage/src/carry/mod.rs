@@ -22,7 +22,8 @@
 //! every connection busy. A clip that is not on this PC goes from place to place through memory alone.
 //!
 //! # Memory
-//! The list of the clips, about 100 bytes for each; a thread for each open clip
+//! The list of the clips, about 100 bytes for each, and what is to be said of those that did not go or left
+//! something, about as much again for each of them; a thread for each open clip
 //! (`End::at_once` of them at most) and for each part on a line, with the buffers of its two
 //! connections. Nothing of it stays once the move ended.
 
@@ -48,6 +49,8 @@ mod tally;
 #[cfg(test)]
 pub(crate) mod town;
 mod way;
+#[cfg(test)]
+mod whole_tests;
 mod word;
 
 use std::io;
@@ -87,10 +90,10 @@ pub struct Shown {
     pub under_way: Vec<UnderWay>,
     /// The clips that did not go, each with why.
     pub failed: Arc<Vec<(ClipId, Kept)>>,
-    /// How many clips are where they go and left something at the place they left, and why the last did.
-    pub left_there: (u64, Option<Kept>),
-    /// Of how many clips an older copy stays at the place they went to, beside the new one.
-    pub twice: u64,
+    /// The clips that are where they go and left something at the place they left, each with why.
+    pub left_there: Arc<Vec<(ClipId, Kept)>>,
+    /// Those of which an older copy stays at the place they went to, beside the new one.
+    pub twice: Arc<Vec<ClipId>>,
     pub stand: Stand,
     /// What it waits for by itself, while nothing goes.
     pub waits: Option<Kept>,

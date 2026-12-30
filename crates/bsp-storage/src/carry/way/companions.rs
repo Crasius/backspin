@@ -1,49 +1,65 @@
-//! What lies beside a clip's video at X when the clip is about to leave (`super`, The order of a clip,
+//! What lies beside a clip's video at X when the clip begins its way (`super`, The order of a clip,
 //! step 1). It goes with the video or X keeps its copy: nothing is deleted there that is nowhere else.
 //!
 //! - **Title and tags.** The sidecar at X is another one than this PC sent when another PC changed it. When
 //!   nothing was changed here since, that one is the clip's from now on. When both were changed only the
-//!   user can say which one is wanted, and the copy stays.
-//! - **The picture and the input track** go to Y from here, so what is missing here comes here first. An
-//!   input track that X records and does not give keeps the copy there. A picture does not: it is
-//!   made of the video.
-//! - **What is deleted is what was looked at.** The copy that comes back records the sidecar as it was read,
+//!   user can say which one is wanted, and the copy stays; what counts is what the user writes: the title,
+//!   the tags and the favourite. A copy that does not say what was sent of it is from before 0.8.0 or was
+//!   found at the place. A sidecar there from before [`SENT_AGAIN`] is the one of the first upload and
+//!   nothing newer (`bsp_cloud::beside`, Which version sent a sidecar), so what is here counts.
+//! - **The picture and the input track** go to Y from here, so what is missing here comes here first. What
+//!   X does not give, or this PC cannot write, keeps the copy there. Under a name that was given once lies
+//!   the clip's own file, whoever put it there last, and it goes along as it is; under any other name it may
+//!   be another clip's. A picture that X says is gone keeps nothing: it is nowhere any more, and is made of
+//!   the video.
+//! - **What is deleted is what was looked at.** The copy that comes back records each file as it was read,
 //!   so one that somebody puts there after this look stays. A copy from before records were kept names
 //!   none of its files: one of them that holds the very bytes the clip has here is the clip's, and any
 //!   other one stays there and is told.
 
+use std::fs::File;
+use std::io::{self, Read as _};
 use std::path::Path;
 
 use bsp_cloud::CloudCopy;
-use bsp_cloud::beside::{INPUT, PICTURE, SIDECAR, digest};
+use bsp_cloud::beside::{INPUT, PICTURE, SENT_AGAIN, SIDECAR, digest};
 use bsp_cloud::source::LAYOUT_EXTENSION;
 use bsp_cloud::target::names::LARGEST_SIDECAR;
-use bsp_cloud::target::{Recorded, RemoteStat, Target, read_named, read_recorded, there};
+use bsp_cloud::target::{Recorded, RemoteStat, Target, read_named, there};
 use bsp_cloud::transfer::HELD;
-use bsp_cloud::verify::{Md5, bare_etag};
-use bsp_i18n::{kept, text};
+use bsp_cloud::verify::{PartHasher, bare_etag};
+use bsp_i18n::text;
 use bsp_model::clip::Sidecar;
+use bsp_store::library::clip_move::folder::CopyError;
 use bsp_store::library::{ClipEntry, update_sidecar};
 
-use super::unable::{Unable, unmarked};
+use super::unable::{Unable, is_full, unable, unmarked};
 use super::{Leaves, Turn, Way};
 use crate::beside::{LARGEST, put};
 
 /// How long a picture is taken to be that nobody recorded the length of (our own).
 const PICTURE_LEN: u64 = 1 << 20;
+/// Bytes of a file here that are read at once (our own).
+const STEP: usize = 1 << 16;
 
 #[expect(clippy::multiple_inherent_impl, reason = "what goes with a clip's video")]
 impl Way {
     /// Has the clip of `entry` here with all that X has beside its video, and remembers in `turn` what of
-    /// it goes there (module doc); the clip as its files are now.
+    /// it goes there (module doc); the clip as its files are now. A copy that deletes nothing takes along
+    /// what is missing here and leaves the rest as it is.
     pub(super) fn agrees(&self, entry: ClipEntry, turn: &mut Turn) -> Result<ClipEntry, Unable> {
         let copy = self.from.copy_of(&entry).map_err(Unable::Move)?;
         let Some(mut copy) = copy.filter(|copy| copy.verified) else { return Ok(entry) };
         let at = self.reach(&copy)?;
         // One that records its sidecar records everything that is there.
         let is_recorded = at.names_objects() || copy.stored(SIDECAR).is_some();
+        if !self.delete {
+            self.brings(at.as_ref(), &entry, &mut copy)?;
+            turn.leaves = Some(Leaves { copy, is_unsure: false });
+            return Ok(entry);
+        }
         let (entry, sidecar) = self.told_there(at.as_ref(), entry, &copy)?;
-        self.brings(at.as_ref(), &entry, &copy)?;
+        self.brings(at.as_ref(), &entry, &mut copy)?;
         let is_unsure = !is_recorded && self.notes(at.as_ref(), &entry, &mut copy)?;
         if let Some(own) = sidecar.filter(|_| !at.names_objects()) {
             copy.objects.beside.insert(SIDECAR.to_owned(), own);
@@ -64,7 +80,8 @@ impl Way {
         for extension in [PICTURE, INPUT, LAYOUT_EXTENSION] {
             let Some(object) = copy.sibling(extension) else { continue };
             let Some(stat) = self.ask(|| there(at, &object))? else { continue };
-            if is_of(&stat, &entry.video_path.with_extension(extension)) {
+            let is_own = is_of(&stat, &entry.video_path.with_extension(extension));
+            if is_own.unwrap_or(false) {
                 copy.objects.beside.insert(extension.to_owned(), Recorded { object, stat });
             } else {
                 is_unsure = true;
@@ -96,7 +113,11 @@ impl Way {
         let Some((stat, theirs)) = theirs else { return Ok((entry, None)) };
         let sent = copy.sent.get(SIDECAR).copied();
         let (here, there) = (digest(&entry.sidecar), digest(&theirs));
-        let entry = if here == there || sent.is_none_or(|sent| sent == there) {
+        let is_ours = match sent {
+            Some(sent) => sent == there,
+            None => theirs.version < SENT_AGAIN,
+        };
+        let entry = if here == there || is_ours {
             entry
         } else if sent == Some(here) {
             tracing::info!("Clip {} takes what another PC changed of it.", entry.id);
@@ -107,14 +128,23 @@ impl Way {
                 (own.brought_back, own.moved_from) = (was.brought_back, was.moved_from);
             };
             update_sidecar(&entry, adopts).map_err(|error| unmarked(&error))?
+        } else if of_the_user(&entry.sidecar) == of_the_user(&theirs) {
+            entry
         } else {
             return Err(Unable::Stays(text!("carry.two_titles").into()));
         };
         Ok((entry, Some(Recorded { object, stat })))
     }
 
-    /// Brings here what X has beside the video and this PC does not.
-    fn brings(&self, at: &dyn Target, entry: &ClipEntry, copy: &CloudCopy) -> Result<(), Unable> {
+    /// Brings here what X has beside the video and this PC does not, and records in `copy` what it was
+    /// (module doc).
+    fn brings(
+        &self,
+        at: &dyn Target,
+        entry: &ClipEntry,
+        copy: &mut CloudCopy,
+    ) -> Result<(), Unable> {
+        let folder = entry.video_path.parent().unwrap_or(&entry.video_path);
         for extension in [PICTURE, INPUT] {
             let path = entry.video_path.with_extension(extension);
             let is_removed = extension == INPUT && entry.sidecar.input_removed;
@@ -122,28 +152,51 @@ impl Way {
                 continue;
             }
             let own = copy.stored(extension);
-            let named =
-                copy.sibling(extension).map(|object| Recorded { object, ..Recorded::default() });
-            let Some(asked) = own.clone().or(named) else { continue };
+            let named = own.as_ref().map(|own| own.object.clone());
+            let Some(object) = named.or_else(|| copy.sibling(extension)) else { continue };
             // An input track of an unknown length may be as long as any.
             let most = if extension == INPUT { LARGEST } else { PICTURE_LEN };
-            let len = Some(asked.stat.size.as_bytes()).filter(|len| *len > 0);
+            let len = own.as_ref().map(|own| own.stat.size.as_bytes()).filter(|len| *len > 0);
             let len = len.or_else(|| copy.sent.get(extension).copied()).unwrap_or(most);
             let _held = HELD.take(&self.stop, len).ok_or(Unable::Stopped)?;
-            let bytes = self.ask(|| read_recorded(at, &asked, LARGEST))?;
-            let is_there = bytes.is_some_and(|bytes| {
-                put(entry, extension, &bytes);
-                path.exists()
-            });
-            if !is_there && own.is_some() && extension == INPUT {
-                return Err(Unable::Stays(kept!("carry.no_input", name = self.from.name())));
+            let read = self.ask(|| read_named(at, &object, LARGEST))?;
+            let Some((stat, bytes)) = read else {
+                match own {
+                    Some(_) if extension == INPUT => return Err(self.does_not_come(INPUT)),
+                    Some(_) => copy.drops(extension),
+                    None => {}
+                }
+                continue;
+            };
+            if let Some(own) = own.filter(|own| !own.is(&stat)) {
+                if !at.is_once(&own.object) {
+                    return Err(self.does_not_come(extension));
+                }
+                copy.objects.beside.insert(extension.to_owned(), Recorded { stat, ..own });
             }
+            put(entry, extension, &bytes).map_err(|error| {
+                let is_full = is_full(&error);
+                unable(folder, if is_full { CopyError::Full } else { CopyError::Failed(error) })
+            })?;
         }
         Ok(())
     }
 }
 
+/// What the user writes of a clip.
+fn of_the_user(own: &Sidecar) -> (Option<&str>, &[String], bool) {
+    (own.title.as_deref(), &own.tags, own.favourite)
+}
+
 /// Whether the file here holds the very bytes `stat` is of.
-fn is_of(stat: &RemoteStat, here: &Path) -> bool {
-    std::fs::read(here).is_ok_and(|bytes| Md5::of(&bytes).to_string() == bare_etag(&stat.etag))
+fn is_of(stat: &RemoteStat, here: &Path) -> io::Result<bool> {
+    let mut file = File::open(here)?;
+    let (mut sum, mut buffer) = (PartHasher::new(), vec![0_u8; STEP]);
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            return Ok(sum.finish().to_string() == bare_etag(&stat.etag));
+        }
+        sum.update(buffer.get(..read).unwrap_or_default());
+    }
 }

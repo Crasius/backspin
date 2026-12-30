@@ -25,9 +25,12 @@
 //!   beside a name that was given once: nobody asked for the files of another PC, and what that one wrote is
 //!   not at the other place yet. It goes though it may be another PC's only one: the user asked for the
 //!   move, and the clip is at the other place. What it came in the place of never went there, so of those
-//!   only the ones go that would go by themselves. Many copies go in three steps ([`delete_copies`]): the
+//!   only the ones go that would go by themselves, and whatever comes of the copy, whoever deletes hears which
+//!   of them are still there ([`Answer`]). Many copies go in three steps ([`delete_copies`]): the
 //!   videos, then what lies beside those the place says are gone, then the sidecars of those that left
 //!   nothing else.
+//! - **An upload that nobody recorded** is taken back ([`take_back`]) as the very objects it made. What it only
+//!   found there and counted as sent (`bsp_cloud::transfer`, `small`) is somebody else's.
 //! - **What nobody can tell stays**, and the user hears it ([`Deleted::Video`]). So does what the place
 //!   did not delete once the video was gone, after a second try.
 
@@ -55,6 +58,14 @@ pub enum Deleted {
     Video(Option<Kept>),
 }
 
+/// What the delete of a copy that left in a move came to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Answer {
+    pub came_to: Deleted,
+    /// The copies it came in the place of that are still there.
+    pub left: Vec<CloudCopy>,
+}
+
 /// Who wants a copy gone (module doc).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum By {
@@ -64,6 +75,15 @@ enum By {
     Move,
     /// Nobody: another one came in its place.
     Itself,
+    /// Whoever sent it a moment ago and could not record it.
+    Sender,
+}
+
+impl By {
+    /// Whether nothing goes but what the copy records.
+    const fn goes_by_records(self) -> bool {
+        matches!(self, Self::Move | Self::Sender)
+    }
 }
 
 /// Deletes `copy` of `clip` at the place `line`, and first the copies it came in the place of (module
@@ -73,7 +93,7 @@ pub fn delete_copy(
     clip: ClipId,
     copy: &CloudCopy,
 ) -> Result<Deleted, TargetError> {
-    delete_all(line, (clip, copy), By::User)
+    delete_all(line, (clip, copy), By::User).map(|answer| answer.came_to)
 }
 
 /// The same for a clip that left in a move: nothing goes but the objects `copy` records (module doc).
@@ -81,29 +101,40 @@ pub fn delete_recorded(
     line: &dyn Target,
     clip: ClipId,
     copy: &CloudCopy,
-) -> Result<Deleted, TargetError> {
+) -> Result<Answer, TargetError> {
     delete_all(line, (clip, copy), By::Move)
+}
+
+/// Deletes what an upload of `clip` just made of `copy`, which nobody recorded (module doc). What `copy`
+/// came in the place of stays.
+pub fn take_back(
+    line: &dyn Target,
+    clip: ClipId,
+    copy: &CloudCopy,
+) -> Result<Deleted, TargetError> {
+    delete_one(line, clip, copy, By::Sender)
 }
 
 fn delete_all(
     line: &dyn Target,
     (clip, copy): (ClipId, &CloudCopy),
     by: By,
-) -> Result<Deleted, TargetError> {
+) -> Result<Answer, TargetError> {
     let mut all_of_it = copy.clone();
     // The new one goes too, so nobody has to ask for it.
     let is_whole = match delete_before(line, clip, &mut all_of_it, (by, None)) {
         Err(error) if !all_of_it.left.is_empty() => return Err(error),
         left => left.is_ok(),
     };
-    match delete_one(line, clip, copy, by)? {
+    let came_to = match delete_one(line, clip, copy, by)? {
         // The copy names them for the day the user deletes the clip there.
         Deleted::Whole if !all_of_it.left.is_empty() => {
-            Ok(Deleted::Video(Some(text!("deletes.left_stays").into())))
+            Deleted::Video(Some(text!("deletes.left_stays").into()))
         }
-        Deleted::Whole if !is_whole => Ok(Deleted::Video(None)),
-        came_to => Ok(came_to),
-    }
+        Deleted::Whole if !is_whole => Deleted::Video(None),
+        came_to => came_to,
+    };
+    Ok(Answer { came_to, left: all_of_it.left })
 }
 
 /// [`delete_recorded`] of each of `copies`, all at the place `line`, in as few calls as it has for them
@@ -112,7 +143,7 @@ fn delete_all(
 pub fn delete_copies(
     line: &dyn Target,
     copies: &[(ClipId, CloudCopy)],
-) -> Vec<Result<Deleted, TargetError>> {
+) -> Vec<Result<Answer, TargetError>> {
     let goes_along = |(clip, copy): &(ClipId, CloudCopy)| {
         let is_recorded = copy.left.is_empty() && copy.stored(SIDECAR).is_some();
         let is_sure = copy.objects.version.is_some() || !line.is_once(&copy.object);
@@ -147,8 +178,10 @@ pub fn delete_copies(
     others.extend(replaced);
     came_to.extend(others.into_iter().map(|at| (at, Ok(Deleted::Video(None)))));
     came_to.extend(named.into_iter().map(|(at, why)| (at, Ok(Deleted::Video(Some(why))))));
-    let each = copies.iter().enumerate().map(|(at, (clip, copy))| {
-        came_to.remove(&at).unwrap_or_else(|| delete_recorded(line, *clip, copy))
+    let each = copies.iter().enumerate().map(|(at, (clip, copy))| match came_to.remove(&at) {
+        // None of these came in the place of another one.
+        Some(went) => went.map(|came_to| Answer { came_to, left: Vec::new() }),
+        None => delete_recorded(line, *clip, copy),
     });
     each.collect()
 }
@@ -254,10 +287,10 @@ fn delete_one(
     if !line.names(&copy.object, clip)? {
         return Err(TargetError::new(Problem::Rejected, text!("deletes.not_named")));
     }
-    let is_itself = by == By::Itself;
-    let delete = |own: &Recorded| if is_itself { line.retire(own) } else { line.delete(own) };
+    let is_asked_for = matches!(by, By::User | By::Move);
+    let delete = |own: &Recorded| if is_asked_for { line.delete(own) } else { line.retire(own) };
     let says_itself = match delete(&copy.video()) {
-        Ok(()) => by != By::Move,
+        Ok(()) => !by.goes_by_records(),
         Err(error) if error.is(Problem::Missing) => by == By::User,
         Err(error) if error.is(Problem::Replaced) => return Ok(replaced(clip)),
         Err(error) => return Err(error),
@@ -277,7 +310,7 @@ fn delete_rest(
     (by, says_itself): (By, bool),
     delete: &Delete<'_>,
 ) -> Deleted {
-    let goes = if by == By::Move { delete_own } else { delete_beside };
+    let goes = if by.goes_by_records() { delete_own } else { delete_beside };
     let mut is_whole = true;
     for extension in BESIDE {
         let delete = || match goes(line, copy, extension, delete) {

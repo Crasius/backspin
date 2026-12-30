@@ -167,6 +167,8 @@ fn what_is_in_the_folder_is_on_its_disk_before_anybody_relies_on_it() {
         let name = |path: &PathBuf| path.file_name().unwrap().to_string_lossy().into_owned();
         let mut flushed: Vec<String> = FLUSHED.take().iter().map(name).collect();
         flushed.sort();
+        // What lies beside the video has a name of its own too before it takes its place.
+        flushed.retain(|own| own.strip_suffix("tmp").is_none_or(|own| own.ends_with("own.")));
         flushed
     };
     FLUSHED.take();

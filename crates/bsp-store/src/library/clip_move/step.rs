@@ -48,9 +48,12 @@
 //! | The clip | Step |
 //! |---|---|
 //! | no video here, a copy in X | [`Step::Carry`]; the video stays |
-//! | its video here, X's is to go | [`Step::Compare`], then [`Step::Delete`] or [`Step::Differs`] |
-//! | its video here, nothing left | [`Step::Done`] |
+//! | its video here and a copy in X | [`Step::Compare`] |
+//! | .. and it is another video | [`Step::Differs`] |
+//! | .. and it is the same one | [`Step::Delete`] when X's is to go, else [`Step::Done`] |
+//! | its video here, nothing in X | [`Step::Done`] |
 
+use bsp_model::addon::AddonId;
 use bsp_model::clip::ClipCopy;
 use bsp_model::units::ByteSize;
 
@@ -81,6 +84,21 @@ pub struct Facts {
     pub is_ours: bool,
     /// A place that is neither X nor Y holds a checked copy.
     pub elsewhere: bool,
+}
+
+/// A storage as it is set up now.
+#[derive(Clone, Copy, Debug)]
+pub struct At<'a> {
+    pub addon: &'a AddonId,
+    /// What copies there are recorded under; `None` while nobody knows, and then any copy of the add-on
+    /// counts as one there.
+    pub target: Option<&'a str>,
+}
+
+impl At<'_> {
+    pub fn has(self, copy: &ClipCopy) -> bool {
+        copy.addon == *self.addon && self.target.is_none_or(|target| copy.target == target)
+    }
 }
 
 /// What Y is.
@@ -141,19 +159,18 @@ pub enum Step {
 }
 
 impl Facts {
-    /// The facts of `entry`, its video on this PC when it `is_here`, for a move from the add-on
-    /// `x` to the add-on `y`, as far as its files tell without the two places.
-    pub fn of(entry: &ClipEntry, is_here: bool, (x, y): (&str, &str)) -> Self {
+    /// The facts of `entry`, its video on this PC when it `is_here`, for a move from `x` to `y`, where that
+    /// is a storage, as far as its files tell without the two places.
+    pub fn of(entry: &ClipEntry, is_here: bool, (x, y): (At<'_>, Option<At<'_>>)) -> Self {
         let here = is_here.then_some(entry.size);
         let copies = &entry.sidecar.copies;
-        let held = |addon: &str| {
-            let own = copies.iter().filter(|copy| copy.addon.as_str() == addon);
-            // An add-on that had another target before may have left that one's entry.
+        let held = |at: At<'_>| {
+            let own = copies.iter().filter(|copy| at.has(copy));
             own.max_by_key(|copy| (copy.stands_for_video, copy.recorded)).map(Held::of)
         };
-        let is_other = |copy: &&ClipCopy| ![x, y].contains(&copy.addon.as_str());
+        let is_other = |copy: &&ClipCopy| !x.has(copy) && y.is_none_or(|y| !y.has(copy));
         let elsewhere = copies.iter().filter(is_other).any(|copy| copy.stands_for_video);
-        Self { here, in_x: held(x), in_y: held(y), is_ours: false, elsewhere }
+        Self { here, in_x: held(x), in_y: y.and_then(held), is_ours: false, elsewhere }
     }
 
     /// Whether Y seems to have the clip already: for the user, before anybody asked Y.
@@ -175,7 +192,6 @@ impl Facts {
             return match (self.here, case.said) {
                 (None, _) => Step::Carry(Source::X),
                 (Some(_), Said::Same) => gone,
-                (Some(_), _) if !case.delete => Step::Done,
                 (Some(here), Said::Nothing) if here == x.size => Step::Compare,
                 (Some(_), _) => Step::Differs,
             };

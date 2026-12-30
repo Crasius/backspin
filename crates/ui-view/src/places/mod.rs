@@ -56,7 +56,7 @@ use std::sync::Arc;
 use backspin_contract::clip::ClipId;
 use backspin_contract::link::{AddonState, FromHost, JobState, ShownWall, ToHost};
 use backspin_contract::message::ViewId;
-use backspin_contract::moving::MoveState;
+use backspin_contract::moving::{MovePage, MoveState};
 use backspin_contract::op::Fault;
 use backspin_contract::package::{Permission, SettingValue, SettingValues};
 use backspin_contract::place::Place;
@@ -115,6 +115,8 @@ pub struct Places {
     jobs: RefCell<Vec<JobState>>,
     /// What the host said of the move of clips since the last look ([`Places::take_move`]).
     moves: RefCell<Option<MoveSaid>>,
+    /// The clips of it that were asked for ([`Places::take_move_pages`]).
+    move_pages: RefCell<Vec<MovePage>>,
     failed: RefCell<Vec<(String, String)>>,
     /// How often each add-on failed at something.
     failures: RefCell<HashMap<String, u64>>,
@@ -177,6 +179,7 @@ impl Places {
             changed_pictures: RefCell::default(),
             jobs: RefCell::default(),
             moves: RefCell::default(),
+            move_pages: RefCell::default(),
             failed: RefCell::default(),
             failures: RefCell::default(),
             hidden: RefCell::default(),
@@ -285,6 +288,7 @@ impl Places {
             }
             FromHost::Jobs(jobs) => *self.jobs.borrow_mut() = jobs,
             FromHost::Moves(state) => *self.moves.borrow_mut() = Some(MoveSaid(state)),
+            FromHost::MovePage(page) => self.move_pages.borrow_mut().push(page),
             FromHost::Failed { addon, text, .. } => {
                 if self.switched.borrow_mut().remove(&addon).is_some() {
                     self.gives_back_areas(&addon);
@@ -597,6 +601,11 @@ impl Places {
     /// The host's last word on the move of clips, if it said one since the last call.
     pub fn take_move(&self) -> Option<MoveSaid> {
         self.moves.take()
+    }
+
+    /// The clips of the move that were asked for and came since the last call.
+    pub fn take_move_pages(&self) -> Vec<MovePage> {
+        self.move_pages.take()
     }
 
     pub fn jobs(&self) -> Vec<JobState> {

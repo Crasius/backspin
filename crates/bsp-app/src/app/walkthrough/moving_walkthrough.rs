@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use backspin_contract::clip::ClipId as TheirId;
 use backspin_contract::link::FromHost;
-use backspin_contract::moving::{ClipUnderWay, MoveAsk, MoveStand, MoveState};
+use backspin_contract::moving::{ClipUnderWay, MoveAsk, MovePage, MoveStand, MoveState, MoveTells};
 use bsp_ipc::storage::message::FromStorage;
 use bsp_ipc::storage::message::status::{Activity, Space, Status};
 use bsp_model::ids::ClipId;
@@ -128,38 +128,83 @@ fn stop_continue_and_try_again_go_to_the_host() {
     stage.settle();
     assert_eq!(asked(&host), [MoveAsk::GoOn]);
 
-    let why = vec![(TheirId(2), "Backspin Cloud refused the file.".to_owned())];
+    let why = Some("Backspin Cloud refused the file.".to_owned());
     let failed =
         |stand| MoveState { done: 1, failed: 1, why: why.clone(), ..to_cloud(true, stand) };
     says(&mut stage, &host, Some(failed(MoveStand::Goes)));
-    let (count, which) = ("1 failed", "\u{201c}Round 2\u{201d}: Backspin Cloud refused the file.");
-    assert!(has(&stage, count) && !has(&stage, which));
-    let over = stage.harness.get_by_label(count).rect().center();
-    stage.move_to(over);
-    until_says(&mut stage, which);
+    assert!(has(&stage, "1 failed"));
     says(&mut stage, &host, Some(failed(MoveStand::Ended)));
     assert!(has(&stage, "1 of 2 clips moved"));
-    let stayed = "1 clip stayed in Private Cloud: Backspin Cloud refused the file.";
+    let stayed = "1 clip stayed in Private Cloud. Backspin Cloud refused the file.";
     assert!(has(&stage, stayed), "how many and why");
     stage.audit("a move with a failed clip");
-    let over = stage.harness.get_by_label(stayed).rect().center();
-    stage.move_to(over);
-    until_says(&mut stage, which);
     press(&mut stage, "Try again: move clips");
     stage.settle();
     assert_eq!(asked(&host), [MoveAsk::GoOn]);
+}
 
-    let left_there = Some((2, "The files are locked.".to_owned()));
-    let all = MoveState { done: 2, left_there, ..to_cloud(true, MoveStand::Ended) };
-    says(&mut stage, &host, Some(all));
-    let left = "Files of 2 clips are still in Private Cloud. The files are locked.";
-    assert!(has(&stage, "2 clips moved") && has(&stage, left));
-
-    let all = MoveState { done: 2, twice: 1, ..to_cloud(true, MoveStand::Ended) };
-    says(&mut stage, &host, Some(all));
+/// Regression: the card told no more than eight clips and three reasons, and beside a clip that failed not
+/// that files of others are still where they were. Now the lines stand together, and the window has every
+/// clip, however many pages the host sends them in, each reason once.
+#[test]
+fn every_clip_there_is_something_to_say_of_is_listed() {
+    let (_yard, mut stage, _dials, host) = two_clips("moving-list");
+    let ended = MoveState {
+        clips: 1000,
+        done: 400,
+        failed: 600,
+        left_there: 2,
+        why_left: Some("The files are locked.".to_owned()),
+        twice: 1,
+        ..to_cloud(true, MoveStand::Ended)
+    };
+    says(&mut stage, &host, Some(ended));
     let twice = "1 clip is in Backspin Cloud twice. The older copy stays there until you delete the \
                  clip.";
-    assert!(has(&stage, twice));
+    for words in [
+        "600 clips stayed in Private Cloud.",
+        "Files of 2 clips are still in Private Cloud. The files are locked.",
+        twice,
+    ] {
+        assert!(has(&stage, words), "{words}");
+    }
+    press(&mut stage, "Show clips");
+    stage.settle();
+    let page = |stage: &mut Stage, of, from, clips: Vec<(TheirId, String)>| {
+        assert_eq!(asked(&host), [MoveAsk::Tell(of, from)]);
+        host.say(FromHost::MovePage(MovePage { of, from, clips }));
+        stage.settle();
+    };
+    let why = |at: u128| if at.is_multiple_of(2) { "It was cut there." } else { "It is damaged." };
+    let some = |from: u128, to: u128| -> Vec<_> {
+        (from..to).map(|at| (TheirId(at + 1), why(at).to_owned())).collect()
+    };
+    page(&mut stage, MoveTells::Stayed, 0, some(0, 500));
+    assert!(has(&stage, "Round 1") && has(&stage, "It was cut there."));
+    page(&mut stage, MoveTells::Stayed, 500, some(500, 600));
+    let locked = (TheirId(1), "The files are locked.".to_owned());
+    page(&mut stage, MoveTells::Left, 0, vec![locked; 2]);
+    page(&mut stage, MoveTells::Twice, 0, vec![(TheirId(2), String::new())]);
+    assert_eq!(asked(&host), [], "everything is here");
+    let lists = stage.harness.state().moves.lists.as_ref().unwrap();
+    let counted = lists.groups().map(|(_, own)| own.iter().map(|own| own.clips.len()).collect());
+    assert_eq!(counted.collect::<Vec<Vec<usize>>>(), [vec![300, 300], vec![2], vec![1]]);
+    stage.audit("the clips of a move");
+    // The last ones are at the end of the list.
+    let middle = stage.harness.ctx.content_rect().center();
+    stage.move_to(middle);
+    stage.harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, -100_000.0),
+        modifiers: egui::Modifiers::NONE,
+        source: egui::MouseWheelSource::Unknown,
+        phase: egui::TouchPhase::Move,
+    });
+    until_says(&mut stage, "Round 2");
+    assert!(!has(&stage, "It was cut there."), "only what is in sight is drawn");
+    press(&mut stage, "Close");
+    stage.settle();
+    assert!(stage.harness.state().moves.lists.is_none());
 }
 
 /// Whoever looks at another page hears that the move holds; the page says it too.
@@ -175,7 +220,7 @@ fn a_move_that_holds_says_why_wherever_the_user_is() {
     let card = stage.harness.query_by_label("Backspin Cloud is full.");
     assert!(card.is_some() && has(&stage, "0 of 2 clips"));
     stage.audit("a move that holds");
-    press(&mut stage, GO_ON_COPY);
+    press(&mut stage, AGAIN_COPY);
     stage.settle();
     assert_eq!(asked(&host), [MoveAsk::GoOn]);
 }

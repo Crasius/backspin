@@ -5,8 +5,10 @@
 //!   among them, how fast it goes and about how long the rest takes, as the host says them. The bar
 //!   says by its colour whether the move goes, rests, holds or is over.
 //! - **The clips on their way**, which the card shows by their pictures while the move goes.
-//! - **One line** there is only when something is in the way: a storage that stopped, what the move
-//!   waits for, why it holds, or which clips stayed where they were and why.
+//! - **Lines** there are only when something is in the way: a storage that stopped, what the move
+//!   waits for, why it holds, or, at the end, how many clips stayed where they were, left a file there or
+//!   lie twice where they went, each with the reason when it is one for all of them. Which clips those are
+//!   the user sees in a window of their own (`list`), all of them.
 //! - **The end** stays until the user closes it, with "Open folder" for a folder.
 
 use std::path::PathBuf;
@@ -16,20 +18,15 @@ use bsp_i18n::t;
 use bsp_model::addon::AddonId;
 use bsp_store::library::clip_move::order::{Goes, Out};
 use egui::Context;
-use ui_library::logic::words::title;
 use ui_theme::theme::icons::Icon;
 
 use super::super::ui::places::{size, start_again};
 use super::ask;
 use super::gate::{self, Fix, goes_name, name_of};
+use super::list::{Lists, has_any};
 use super::plan::goes_icon;
 use crate::app::App;
 use crate::app::actions::open_folder;
-use crate::app::host::library_id;
-
-/// Failed clips the tooltip names, and how many different reasons the card has (our own).
-const FAILED_SHOWN: usize = 8;
-const REASONS_SHOWN: usize = 3;
 
 /// What the user asked of a move.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,6 +39,8 @@ pub enum Asked {
     /// Start the add-on of this place again, which the move waits for.
     StartAgain(AddonId),
     OpenFolder,
+    /// Open the window that lists the clips there is something to say of.
+    ShowClips,
 }
 
 /// What the card shows of a move.
@@ -52,8 +51,8 @@ pub struct Shown {
     pub title: String,
     /// The same at the end, with what became of them.
     pub came_to: Option<String>,
-    /// How many clips did not go while the others still do, and which and why.
-    pub failed: Option<(String, String)>,
+    /// How many clips did not go while the others still do.
+    pub failed: Option<String>,
     /// The part of the bytes that went, 0 to 1, and in words.
     pub fraction: f32,
     pub amount: String,
@@ -61,7 +60,9 @@ pub struct Shown {
     pub bar: (Bar, String),
     /// The clips on their way; `None` while the move waits, and once it goes no more.
     pub clips: Option<Vec<ClipUnderWay>>,
-    pub line: Option<Line>,
+    pub lines: Vec<Line>,
+    /// The words that lead to the clips there is something to say of ([`Asked::ShowClips`]).
+    pub shows: Option<&'static str>,
     /// The buttons, the one that goes on first.
     pub buttons: Vec<Button>,
 }
@@ -82,8 +83,6 @@ pub struct Line {
     /// Quieter words behind them.
     pub more: String,
     pub tone: Tone,
-    /// Which clips it is about, as its tooltip.
-    pub which: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,7 +107,7 @@ impl Button {
 }
 
 fn line(words: String, tone: Tone) -> Line {
-    Line { words, more: String::new(), tone, which: None }
+    Line { words, more: String::new(), tone }
 }
 
 /// The two ends of `state`; `None` for one that names no storage of ours.
@@ -148,8 +147,8 @@ fn shown(app: &App, state: &MoveState, (from, to): (&AddonId, &Goes)) -> Shown {
     let trouble = [Some(from), to.place()].into_iter().flatten().find_map(place);
     // What a storage lacks to run is the app's to know, and to mend.
     let trouble = trouble.filter(|own| state.stand == MoveStand::Goes && own.is_trouble);
-    let line = match &trouble {
-        Some(wait) => Some(line(wait.words.clone(), Tone::Warning)),
+    let lines = match &trouble {
+        Some(wait) => vec![line(wait.words.clone(), Tone::Warning)],
         None => in_the_way(app, state, (from, to)),
     };
     #[expect(clippy::cast_precision_loss, reason = "a bar's length, not a byte count")]
@@ -158,7 +157,7 @@ fn shown(app: &App, state: &MoveState, (from, to): (&AddonId, &Goes)) -> Shown {
     let from_icon = goes_icon(app, &Goes::Place(from.clone()));
     let to_path = to.folder().map(|folder| folder.display().to_string());
     let (is_over, goes) = (state.stand == MoveStand::Ended, state.stand == MoveStand::Goes);
-    let failed = || (t!("moves.failed_short", count = state.failed), which(app, state));
+    let failed = || t!("moves.failed_short", count = state.failed);
     let waits = state.waits.is_some() && state.under_way.is_empty();
     Shown {
         from: (from_icon, name_of(&app.addons, from)),
@@ -170,7 +169,8 @@ fn shown(app: &App, state: &MoveState, (from, to): (&AddonId, &Goes)) -> Shown {
         amount: amount(state),
         bar: (bar(&state.stand), t!("moves.moved", deletes = deletes)),
         clips: (goes && !waits && trouble.is_none()).then(|| state.under_way.clone()),
-        line,
+        lines,
+        shows: has_any(state).then(|| t!("moves.show_clips")),
         buttons: buttons(app, state, (to, trouble.and_then(|own| own.fix))),
     }
 }
@@ -194,56 +194,40 @@ fn came_to(state: &MoveState) -> String {
     }
 }
 
-/// What keeps the move from going, or kept clips from it.
-fn in_the_way(app: &App, state: &MoveState, (from, to): (&AddonId, &Goes)) -> Option<Line> {
+/// What keeps the move from going, or what came of it that the user has to know.
+fn in_the_way(app: &App, state: &MoveState, ends: (&AddonId, &Goes)) -> Vec<Line> {
     match &state.stand {
-        MoveStand::Goes => state.waits.clone().map(|why| line(why, Tone::Quiet)),
-        MoveStand::Stopped => None,
-        MoveStand::Holds(why) => Some(line(why.clone(), Tone::Warning)),
-        MoveStand::Ended if state.failed == 0 => stays(app, state, (from, to)),
+        MoveStand::Goes => state.waits.iter().map(|why| line(why.clone(), Tone::Quiet)).collect(),
+        MoveStand::Stopped => Vec::new(),
+        MoveStand::Holds(why) => vec![line(why.clone(), Tone::Warning)],
         MoveStand::Ended => {
-            let (count, deletes) = (state.failed, state.way.deletes);
-            let words = t!("moves.stayed", count, deletes, from = name_of(&app.addons, from));
-            let which = Some(which(app, state));
-            Some(Line { words, more: reasons(state), tone: Tone::Warning, which })
+            let whys = [state.why.clone(), state.why_left.clone(), None];
+            let tones = [Tone::Warning, Tone::Quiet, Tone::Quiet];
+            let own = said_of(app, state, ends).into_iter().zip(whys).zip(tones);
+            let own = own.filter_map(|((words, why), tone)| {
+                Some(Line { words: words?, more: why.unwrap_or_default(), tone })
+            });
+            own.collect()
         }
     }
 }
 
-/// Files that are still where their clips were though those went, and older copies beside the new ones.
-fn stays(app: &App, state: &MoveState, (from, to): (&AddonId, &Goes)) -> Option<Line> {
-    let twice = (state.twice > 0)
-        .then(|| t!("moves.twice", count = state.twice, to = goes_name(&app.addons, to)));
-    let Some((count, why)) = state.left_there.clone() else {
-        return twice.map(|words| line(words, Tone::Quiet));
-    };
-    let words = t!("moves.left_there", count, from = name_of(&app.addons, from));
-    let more = [Some(why), twice].into_iter().flatten().collect::<Vec<_>>().join(" ");
-    Some(Line { words, more, tone: Tone::Quiet, which: None })
+/// How many clips stayed where they were, left a file there, and lie twice where they went, in the order of
+/// `list`; nothing for none.
+fn said_of(app: &App, state: &MoveState, (from, to): (&AddonId, &Goes)) -> [Option<String>; 3] {
+    let (from, deletes) = (name_of(&app.addons, from), state.way.deletes);
+    let stayed = |count| t!("moves.stayed", count, deletes, from = &from);
+    let left = |count| t!("moves.left_there", count, from = &from);
+    let twice = |count| t!("moves.twice", count, to = goes_name(&app.addons, to));
+    let any = |count: u64| Some(count).filter(|count| *count > 0);
+    [any(state.failed).map(stayed), any(state.left_there).map(left), any(state.twice).map(twice)]
 }
 
-/// Why clips failed, each reason once.
-fn reasons(state: &MoveState) -> String {
-    let mut told: Vec<&str> = Vec::new();
-    for (_, why) in &state.why {
-        if told.len() < REASONS_SHOWN && !told.contains(&why.as_str()) {
-            told.push(why);
-        }
-    }
-    told.join(" ")
-}
-
-/// The clips that failed last, each with why, and how many more there are.
-fn which(app: &App, state: &MoveState) -> String {
-    let count = usize::try_from(state.failed).unwrap_or(usize::MAX);
-    let named = state.why.iter().take(FAILED_SHOWN).map(|(clip, reason)| {
-        let entry = library_id(*clip).and_then(|clip| app.library.entry(clip));
-        let clip = entry.map_or_else(|| t!("a_clip").to_owned(), |own| title(&own.sidecar));
-        t!("moves.failed_clip", clip, reason)
-    });
-    let more = count.saturating_sub(FAILED_SHOWN);
-    let more = (more > 0).then(|| t!("moves.more_failed", count = more));
-    named.chain(more).collect::<Vec<_>>().join("\n")
+/// The headings of the window that lists the clips of the move.
+pub fn headings(app: &App) -> Option<[String; 3]> {
+    let state = app.moves.state.as_ref()?;
+    let (from, to) = ends(state)?;
+    Some(said_of(app, state, (&from, &to)).map(Option::unwrap_or_default))
 }
 
 /// "137 of 312 GB · 290 MB/s · about 32 min left", and at the end "312 GB in 18 min".
@@ -323,9 +307,8 @@ fn buttons(app: &App, state: &MoveState, (to, fix): (&Goes, Option<Fix>)) -> Vec
             let stop = Button { is_off: state.is_stopping, ..stop };
             return again.into_iter().chain([stop]).collect();
         }
-        MoveStand::Holds(_) | MoveStand::Stopped => {
-            Some(asks(t!("moves.continue"), Asked::Continue))
-        }
+        MoveStand::Holds(_) => Some(asks(t!("try_again"), Asked::Continue)),
+        MoveStand::Stopped => Some(asks(t!("moves.continue"), Asked::Continue)),
         MoveStand::Ended if state.failed > 0 => Some(asks(t!("try_again"), Asked::Continue)),
         MoveStand::Ended => to.folder().map(|_| {
             let label = t!("moves.open_folder");
@@ -374,6 +357,7 @@ pub fn run(app: &mut App, ctx: &Context, asked: Asked) {
             ask(app, MoveAsk::Close);
             app.moves.heard(None);
         }
+        Asked::ShowClips => app.moves.lists = Some(Lists::default()),
         Asked::StartAgain(id) => start_again(app, id.as_str()),
         Asked::OpenFolder => {
             let to = app.moves.state.as_ref().and_then(ends).map(|(_, to)| to);

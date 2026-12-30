@@ -19,8 +19,10 @@
 //! - **Proven** ([`prove_in_folder`]) before anything is deleted because of a copy that was there before: a
 //!   video of the clip's length is held and the caller holds its bytes against what it knows of them. What
 //!   belongs to the clip is made complete, and all of it is flushed under its names.
-//! - **Brought up to date** ([`complete_in_folder`]) before the clip leaves the library: the user may
-//!   have tagged it since the proof.
+//! - **Brought up to date** ([`complete_in_folder`]) before the copy it came from goes and before the clip
+//!   leaves the library: the user may have tagged it since the proof. What lies beside the video goes there in
+//!   small pieces, however long an input track is, and is read back from the folder's disk and held as the
+//!   video is.
 //! - **The folder that is away** ([`CopyError::Away`]) is told from a clip that does not go: the
 //!   folder itself is never created.
 
@@ -41,8 +43,12 @@ use crate::library::{ClipEntry, HeldFile, wall_time};
 use crate::paths::game_folder_name;
 use crate::{at_path, atomic};
 
-/// Bytes moved per call: a stop is taken between two calls (our own).
+/// Bytes of a video moved per call: a stop is taken between two calls (our own).
 const STEP: usize = 1 << 22;
+/// The same for what lies beside it, which is short (our own).
+const SMALL_STEP: usize = 1 << 16;
+/// What the work on a video holds in memory at most.
+pub const MEMORY: u64 = 2 * (STEP as u64) + SECTOR as u64;
 /// What an unbuffered read needs its buffer aligned to: a sector, at most 4 KiB on the disks
 /// Windows serves \[docs: File Buffering\].
 const SECTOR: usize = 4096;
@@ -153,7 +159,7 @@ pub fn prove_in_folder<E: From<CopyError>>(
         flush_all(&[&video]).map_err(failed)?;
         let held = HeldFile::open(&video).map_err(|error| failed(at_path(error, &video)))?;
         if proves(&video)? {
-            settle_beside(&video, entry, sidecar).map_err(failed)?;
+            drop(settle_beside(&video, entry, sidecar).map_err(failed)?);
             return Ok(Some(held));
         }
     }
@@ -161,24 +167,24 @@ pub fn prove_in_folder<E: From<CopyError>>(
 }
 
 /// Writes `sidecar` and what else belongs to the clip `entry` beside its `video` in the folder `root` as
-/// it is here now (module doc).
+/// it is here now; those files, held (module doc).
 pub fn complete_in_folder(
     root: &Path,
     (entry, sidecar): (&ClipEntry, &Sidecar),
     video: &Path,
-) -> Result<(), CopyError> {
+) -> Result<Vec<HeldFile>, CopyError> {
     settle_beside(video, entry, sidecar).map_err(|error| failed(root, error))
 }
 
 /// Copies the video `from` to `temp` with its time, past Windows' cache: a share that goes away takes no
 /// bytes with it that Windows still held.
 pub fn copy_video(from: &Path, temp: &Path, told: Told<'_>) -> Result<(), CopyError> {
-    write(from, temp, told).map_err(of)
+    write((from, STEP), temp, told).map_err(of)
 }
 
 /// Whether `copy`, read from its disk and not from Windows' cache, holds what `from` holds.
 pub fn is_same_video(from: &Path, copy: &Path, told: Told<'_>) -> Result<bool, CopyError> {
-    is_same(from, copy, told).map_err(of)
+    File::open(from).and_then(|from| is_same((&from, STEP), copy, told)).map_err(of)
 }
 
 /// The videos the clip `entry` may be in the folder `root`, by its names there in order.
@@ -247,7 +253,7 @@ fn place(
         if !is_ours {
             continue;
         }
-        settle_beside(&video, entry, sidecar)?;
+        drop(settle_beside(&video, entry, sidecar)?);
         if fs::metadata(&video).is_ok_and(|found| found.len() == 0) {
             // An earlier version took the name with an empty file.
             fs::remove_file(&video).map_err(|error| at_path(error, &video))?;
@@ -271,33 +277,57 @@ fn takes(path: &Path) -> io::Result<bool> {
 }
 
 /// Writes what belongs to the clip `entry` beside its `video` in the folder, whose name is the
-/// clip's: `sidecar`, the picture and the input track it has here.
-fn complete(video: &Path, entry: &ClipEntry, sidecar: &Sidecar) -> io::Result<()> {
-    let mut files = vec![(video.with_extension("json"), serde_json::to_vec_pretty(sidecar)?)];
+/// clip's: `sidecar`, the picture and the input track it has here. Each is on the folder's disk then and held.
+fn settle_beside(video: &Path, entry: &ClipEntry, sidecar: &Sidecar) -> io::Result<Vec<HeldFile>> {
+    let (path, json) = (video.with_extension("json"), serde_json::to_vec_pretty(sidecar)?);
+    let writes = || atomic::write(&path, &json);
+    let mut held = vec![settle(&path, writes, |path| {
+        is_same((json.as_slice(), SMALL_STEP), path, &|_gone| true)
+    })?];
     for beside in [picture_path, input_path] {
-        let here = beside(&entry.video_path);
-        match fs::read(&here) {
-            Ok(bytes) => files.push((beside(video), bytes)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(at_path(error, &here)),
-        }
-    }
-    for (path, bytes) in files {
-        if fs::read(&path).is_ok_and(|there| there == bytes) {
+        let (here, there) = (beside(&entry.video_path), beside(video));
+        if !fs::exists(&here).map_err(|error| at_path(error, &here))? {
             continue;
         }
-        atomic::write(&path, &bytes)?;
-        if fs::read(&path).map_err(|error| at_path(error, &path))? != bytes {
-            return Err(unlike(&path));
-        }
+        held.push(settle(
+            &there,
+            || take_the_place(&here, &there),
+            |there| {
+                let here = File::open(&here).map_err(|error| at_path(error, &here))?;
+                is_same((&here, SMALL_STEP), there, &|_gone| true)
+            },
+        )?);
     }
-    Ok(())
+    Ok(held)
 }
 
-/// [`complete`], and all of that is on the folder's disk under its names.
-fn settle_beside(video: &Path, entry: &ClipEntry, sidecar: &Sidecar) -> io::Result<()> {
-    complete(video, entry, sidecar)?;
-    flush_all(&[&video.with_extension("json"), &picture_path(video), &input_path(video)])
+/// The file at `path`, on its disk and held, once it `is_it`; `write` puts it there where it is not.
+fn settle(
+    path: &Path,
+    write: impl Fn() -> io::Result<()>,
+    is_it: impl Fn(&Path) -> io::Result<bool>,
+) -> io::Result<HeldFile> {
+    let is_there = fs::exists(path).map_err(|error| at_path(error, path))?;
+    if !is_there || !is_it(path)? {
+        write()?;
+    }
+    // Nobody may write to it while it is held, and a flush is a write.
+    flush_all(&[path])?;
+    let held = HeldFile::open(path).map_err(|error| at_path(error, path))?;
+    if is_it(path)? { Ok(held) } else { Err(unlike(path)) }
+}
+
+/// Copies `from` into the place of `to`, whole or not at all.
+fn take_the_place(from: &Path, to: &Path) -> io::Result<()> {
+    let temp = atomic::temp_path(to)?;
+    let put = write((from, SMALL_STEP), &temp, &|_gone| true)
+        .and_then(|()| flush_all(&[&temp]))
+        .and_then(|()| fs::rename(&temp, to).map_err(|error| at_path(error, to)));
+    if put.is_err() {
+        // Every reader skips the name.
+        let _left_behind = fs::remove_file(&temp);
+    }
+    put
 }
 
 /// Has the folder put those of `files` on its disk that are there.
@@ -313,23 +343,23 @@ fn flush_all(files: &[&Path]) -> io::Result<()> {
     Ok(())
 }
 
-/// [`copy_video`].
-fn write(from: &Path, temp: &Path, told: Told<'_>) -> io::Result<()> {
+/// [`copy_video`], in pieces of `step`.
+fn write((from, step): (&Path, usize), temp: &Path, told: Told<'_>) -> io::Result<()> {
     let mut source = past_the_cache(OpenOptions::new().read(true), from)?;
     let found = source.metadata()?;
     let mut writes = OpenOptions::new();
     let writes = writes.write(true).create(true).truncate(true);
     let mut copy = past_the_cache(writes, temp)?;
     let mut memory = Aligned::default();
+    let buffer = memory.whole(step)?;
     let mut gone = 0_u64;
     loop {
         go_on(told, gone)?;
-        let buffer = memory.whole()?;
         let read = source.read(buffer)?;
         // Whole sectors; what is behind the video's last byte goes right after.
         copy.write_all(buffer.get(..read.next_multiple_of(SECTOR)).unwrap_or_default())?;
         gone += read as u64;
-        if read < STEP {
+        if read < step {
             break;
         }
     }
@@ -349,10 +379,10 @@ fn past_the_cache(options: &mut OpenOptions, path: &Path) -> io::Result<File> {
 struct Aligned(Vec<u8>);
 
 impl Aligned {
-    fn whole(&mut self) -> io::Result<&mut [u8]> {
-        self.0.resize(STEP + SECTOR, 0);
+    fn whole(&mut self, step: usize) -> io::Result<&mut [u8]> {
+        self.0.resize(step + SECTOR, 0);
         let skip = self.0.as_ptr().align_offset(SECTOR);
-        self.0.get_mut(skip..skip + STEP).ok_or_else(|| io::Error::other("no buffer"))
+        self.0.get_mut(skip..skip + step).ok_or_else(|| io::Error::other("no buffer"))
     }
 }
 
@@ -367,33 +397,34 @@ fn flush(path: &Path, file: &File) -> io::Result<()> {
     file.sync_all()
 }
 
-/// [`is_same_video`].
-fn is_same(from: &Path, copy: &Path, told: Told<'_>) -> io::Result<bool> {
-    let mut source = File::open(from).map_err(|error| at_path(error, from))?;
+/// Whether the file at `copy`, read from its disk, holds what `source` does, compared in pieces of `step`.
+fn is_same(
+    (mut source, step): (impl io::Read, usize),
+    copy: &Path,
+    told: Told<'_>,
+) -> io::Result<bool> {
     let mut there = past_the_cache(OpenOptions::new().read(true), copy)?;
-    let length = source.metadata()?.len();
-    if there.metadata()?.len() != length {
-        return Ok(false);
-    }
     let mut memory = Aligned::default();
-    let buffer = memory.whole()?;
-    let mut expected = vec![0_u8; STEP];
+    let buffer = memory.whole(step)?;
+    let mut expected = vec![0_u8; step];
     let mut gone = 0_u64;
     loop {
         go_on(told, gone)?;
         let read = there.read(buffer)?;
         let expected = expected.get_mut(..read).unwrap_or_default();
-        source.read_exact(expected)?;
+        match source.read_exact(expected) {
+            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(false),
+            came => came?,
+        }
         if buffer.get(..read) != Some(&*expected) {
             return Ok(false);
         }
         gone += read as u64;
         // An unbuffered read stops short only at the file's end.
-        if read < STEP {
-            break;
+        if read < step {
+            return Ok(source.read(&mut [0])? == 0);
         }
     }
-    Ok(gone == length)
 }
 
 fn go_on(told: Told<'_>, gone: u64) -> io::Result<()> {

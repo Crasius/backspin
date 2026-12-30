@@ -2,8 +2,10 @@
 
 use backspin_contract::area::{self, is_inside};
 use backspin_contract::clip::{Clip, ClipId};
+use backspin_contract::message::{Changed, ToAddon};
 use backspin_contract::op::Query;
 use backspin_contract::place::{Contribution, Stands, WallFilter};
+use backspin_contract::view::Guest;
 use backspin_contract::{Blob, encode};
 use serde::Serialize;
 
@@ -125,6 +127,31 @@ impl<T: Addon> TestApp<T> {
     ) -> Shown<'_, T> {
         let about = about.subject(self);
         self.standing(Stands::Beside, name.name(), about)
+    }
+
+    /// Other add-ons have something in a region this one opens, or in an area it shows its own way
+    /// ([`guest`](super::guest)); those that were there before go. A view that arranges them with a
+    /// method of its own draws anew.
+    ///
+    /// ```ignore
+    /// app.has_guests("match", [guest("Build tips", "Tips"), guest("Notes", "")]);
+    /// assert!(app.page("matches").sees("Tips"));
+    /// ```
+    pub fn has_guests(&mut self, place: impl AreaName, guests: impl IntoIterator<Item = Guest>) {
+        let name = place.name();
+        let name = if name.contains('/') { name.to_owned() } else { format!("{}/{name}", self.id) };
+        self.library.guests.borrow_mut().insert(name, guests.into_iter().collect());
+        self.tell(ToAddon::Changed(Changed::Guests));
+    }
+
+    /// Whether what the add-on puts beside what is in an area is there at all
+    /// ([`when`](crate::setup::More::when)).
+    ///
+    /// # Panics
+    /// When `setup` puts nothing beside such an area.
+    pub fn has_beside<N: AreaName>(&mut self, name: N, about: impl AboutArea<N::About>) -> bool {
+        let about = Subject::Whether(Box::new(about.subject(self)));
+        !self.standing(Stands::Beside, name.name(), about).is_empty()
     }
 
     fn standing(&mut self, stands: Stands, area: &str, about: Subject) -> Shown<'_, T> {

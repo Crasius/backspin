@@ -9,11 +9,12 @@ use backspin_contract::place::{Content, Place, Stands};
 use backspin_contract::view::{Kind, Node};
 
 use super::names::Name;
-use super::{Added, More, Setup, named, shown};
+use super::{Added, IsThere, More, Setup, named, shown};
 use crate::action::Handler;
 use crate::area::{AreaName, TakesBeside, TakesInstead};
 use crate::region::{self, Fills};
 use crate::run;
+use crate::view::IntoView;
 
 #[expect(clippy::multiple_inherent_impl, reason = "the areas stand in a file of their own")]
 impl<T: 'static> Setup<T> {
@@ -23,8 +24,8 @@ impl<T: 'static> Setup<T> {
     pub fn beside<N: TakesBeside, M>(
         &mut self,
         name: N,
-        view: impl Fills<T, N::About, M>,
-    ) -> More<'_> {
+        view: impl Fills<T, N::About, M, Gives: IntoView>,
+    ) -> More<'_, IsThere<'_, T, N::About>> {
         self.stand(Stands::Beside, name.name(), "", view)
     }
 
@@ -44,8 +45,8 @@ impl<T: 'static> Setup<T> {
         &mut self,
         name: N,
         title: &str,
-        view: impl Fills<T, N::About, M>,
-    ) -> More<'_> {
+        view: impl Fills<T, N::About, M, Gives: IntoView>,
+    ) -> More<'_, IsThere<'_, T, N::About>> {
         self.stand(Stands::Around, name.name(), title, view)
     }
 
@@ -64,8 +65,8 @@ impl<T: 'static> Setup<T> {
         &mut self,
         name: N,
         title: &str,
-        view: impl Fills<T, N::About, M>,
-    ) -> More<'_> {
+        view: impl Fills<T, N::About, M, Gives: IntoView>,
+    ) -> More<'_, IsThere<'_, T, N::About>> {
         self.stand(Stands::Instead, name.name(), title, view)
     }
 
@@ -74,20 +75,20 @@ impl<T: 'static> Setup<T> {
         stands: Stands,
         area: &str,
         title: &str,
-        view: impl Fills<T, S, M>,
-    ) -> More<'_> {
+        view: impl Fills<T, S, M, Gives: IntoView>,
+    ) -> More<'_, IsThere<'_, T, S>> {
         let region = area.to_owned();
         let place = Place::Region(area.to_owned());
         let named: Name = named(&view);
         let mut added = Added::standing(named, (place, stands), title);
         added.drawn = Some(std::rc::Rc::new(move |this, about, handlers: &mut Vec<Handler>| {
-            let content = shown(view.view(this, &region, about), handlers);
+            let content = shown(view.of(this, &region, about).map(IntoView::into_view), handlers);
             if let Content::View(node) = &content {
                 looked_at(node, &region, stands);
             }
             content
         }));
-        More::of(&mut self.added, added)
+        More::about(&mut self.added, added)
     }
 
     /// Opens a region to others by its short name; [`crate::region::region`] puts it into a view.
@@ -116,14 +117,17 @@ fn looked_at(node: &Node, area: &str, stands: Stands) {
             run::say_once(Level::Error, name, TWICE);
         }
     }
-    if originals(node) > 1 {
-        run::say_once(Level::Error, "original()", TWICE);
+    for (kind, name) in [(Kind::Original, "original()"), (Kind::Added, "added()")] {
+        if count(node, &kind) > 1 {
+            run::say_once(Level::Error, name, TWICE);
+        }
     }
 }
 
 const TWICE: &str = "stands in this view twice, and only the first one is shown";
 
-fn originals(node: &Node) -> usize {
-    let own = usize::from(node.kind == Kind::Original);
-    own + node.children.iter().map(originals).sum::<usize>()
+/// How often `kind` stands in a view.
+fn count(node: &Node, kind: &Kind) -> usize {
+    let own = usize::from(node.kind == *kind);
+    own + node.children.iter().map(|child| count(child, kind)).sum::<usize>()
 }

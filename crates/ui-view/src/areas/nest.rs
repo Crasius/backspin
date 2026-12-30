@@ -22,6 +22,8 @@ pub(crate) struct Nest {
     is_quiet: bool,
     /// The outermost area of the app around it, with which it is closed.
     root: Option<Rc<str>>,
+    /// The areas around it whose older parts stand among the others in what replaced them.
+    moved: Vec<String>,
 }
 
 /// How many nodes the views in regions have, by the place each region stands in: however often it is
@@ -49,6 +51,17 @@ impl Nest {
 
     pub fn root(&self) -> Option<&str> {
         self.root.as_deref()
+    }
+
+    /// The same for what was in `area` before: what add-ons have in that by an older way stands
+    /// elsewhere now.
+    pub fn moved(mut self, area: &str) -> Self {
+        self.moved.push(area.to_owned());
+        self
+    }
+
+    pub fn has_moved(&self, area: &str) -> bool {
+        self.moved.iter().any(|own| own == area)
     }
 
     pub const fn is_quiet(&self) -> bool {

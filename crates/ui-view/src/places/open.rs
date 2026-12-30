@@ -66,11 +66,13 @@ pub(super) fn subject(about: &About) -> About {
 /// Under which name a view is kept for the next start: those of the first frame that are not
 /// about one clip or a stretch of frames.
 pub(super) fn kept_name((addon, contribution, about): &Key) -> Option<String> {
-    let about = match about {
+    let about = match about.itself() {
+        About::None if matches!(about, About::Whether(_)) => "?".to_owned(),
         About::None => String::new(),
-        About::Whether => "?".to_owned(),
+        About::Game(_) | About::Library(_) if matches!(about, About::Whether(_)) => return None,
         About::Game(game) | About::Library(game) => game.clone(),
-        About::Clip(_)
+        About::Whether(_)
+        | About::Clip(_)
         | About::Clips(_)
         | About::Shown(_)
         | About::Wall

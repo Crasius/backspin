@@ -39,12 +39,12 @@ use crate::storage::{STORAGE, Storage};
 use crate::view::{Entry, IntoView, View, clip_of, entries};
 use faces::grouped;
 pub use faces::{CardFace, Frame, Heading, Mark, badge};
-pub use more::{AddedPage, More};
+pub use more::{AddedPage, IsThere, More};
 use names::{Name, given, handler_name, joined, method_name, named};
 pub use picked::{OnWall, Picked};
 
 type Drawn<T> = Rc<dyn Fn(&Rc<T>, &Subject, &mut Vec<Handler>) -> Content>;
-type When<T> = Rc<dyn Fn(&T) -> bool>;
+type When<T> = Rc<dyn Fn(&T, &Subject) -> bool>;
 type Runs<T> = Rc<dyn Fn(Rc<T>, Subject) -> Option<Task>>;
 type Heard<T> = Rc<dyn Fn(Rc<T>, &Blob) -> Option<Task>>;
 type Served<T> = Rc<dyn Fn(Rc<T>, Asked) -> Option<Calling>>;
@@ -57,7 +57,7 @@ pub(crate) struct Added<T> {
     /// Its method, `Glow::details`, for a message to the author; empty for a closure.
     pub(crate) method: String,
     pub(crate) drawn: Option<Drawn<T>>,
-    /// Whether it is there now ([`AddedPage::when`]).
+    /// Whether it is there now ([`AddedPage::when`], [`More::when`]).
     pub(crate) stands: Option<When<T>>,
     pub(crate) runs: Option<Runs<T>>,
     /// What happens when the user left it ([`More::on_close`]).
@@ -285,7 +285,7 @@ impl<T: 'static> Setup<T> {
         &mut self,
         title: &str,
         view: impl Fn(&T, &Clip) -> V + 'static,
-    ) -> More<'_> {
+    ) -> More<'_, IsThere<'_, T, Clip>> {
         self.about_clip(Place::Details, title, view)
     }
 
@@ -314,7 +314,7 @@ impl<T: 'static> Setup<T> {
         &mut self,
         title: &str,
         view: impl Fn(&T, &Clip) -> V + 'static,
-    ) -> More<'_> {
+    ) -> More<'_, IsThere<'_, T, Clip>> {
         self.about_clip(Place::PlayerPanel, title, view)
     }
 
@@ -324,7 +324,7 @@ impl<T: 'static> Setup<T> {
         &mut self,
         title: &str,
         view: impl Fn(&T, &Clip) -> V + 'static,
-    ) -> More<'_> {
+    ) -> More<'_, IsThere<'_, T, Clip>> {
         self.about_clip(Place::PlayerDetails, title, view)
     }
 
@@ -333,10 +333,12 @@ impl<T: 'static> Setup<T> {
         place: Place,
         title: &str,
         view: impl Fn(&T, &Clip) -> V + 'static,
-    ) -> More<'_> {
-        self.show(named(&view), place, title, move |this, subject, handlers| {
+    ) -> More<'_, IsThere<'_, T, Clip>> {
+        let mut added = Added::new(named(&view), place, title);
+        added.drawn = Some(Rc::new(move |this: &Rc<T>, subject: &Subject, handlers: &mut _| {
             clip_of(subject).map_or(Content::Nothing, |clip| shown(view(this, clip), handlers))
-        })
+        }));
+        More::about(&mut self.added, added)
     }
 
     /// More moments on the player's timeline, or more words about those there: a [`Mark`] of the

@@ -216,7 +216,7 @@ pub mod prelude {
     };
     pub use crate::group::{self, Group};
     pub use crate::interface::interface;
-    pub use crate::region::{original, region};
+    pub use crate::region::{Arrange, Part, Parts, added, original, region};
     pub use crate::settings::{Choices, Secret, Settings, change_settings, settings, settings_for};
     pub use crate::setup::{CardFace, Frame, Heading, Mark, OnWall, Setup, badge};
     pub use crate::sheet::Sheet;

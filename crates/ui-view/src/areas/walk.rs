@@ -17,6 +17,7 @@ use egui::Ui;
 use super::composed::Level;
 use super::{At, Spot, Surface, ask_view, region};
 use crate::controls::menus;
+use crate::nodes::items;
 use crate::painter::{Drawer, Painter, Paints};
 
 /// Who goes along.
@@ -99,16 +100,26 @@ impl Walk<'_> {
                 if is_its_own {
                     self.by.sees(ui, d, node);
                 }
-                is_its_own
+                // Somebody who is folded away is not even asked.
+                is_its_own && !(holds_one(node) && items::is_folded(d, ui, node, id))
             });
         }
     }
 }
 
-/// Whether somebody stands in a region in `node`.
+/// Whether somebody stands in a place in `node`.
 fn has_guests(d: &Drawer<'_, '_>, node: &Node) -> bool {
-    matches!(&node.kind, Kind::Region { name, .. } if d.stage.painter.places.here(name).is_some())
-        || node.children.iter().any(|child| has_guests(d, child))
+    let has_own = match &node.kind {
+        Kind::Region { name, .. } => d.stage.painter.places.here(name).is_some(),
+        Kind::Added | Kind::Guest(_) => true,
+        _ => false,
+    };
+    has_own || node.children.iter().any(|child| has_guests(d, child))
+}
+
+/// Whether `node` has a part of an arrangement in it.
+fn holds_one(node: &Node) -> bool {
+    node.children.iter().any(|own| matches!(own.kind, Kind::Guest(_)))
 }
 
 /// What of a view is there now.
@@ -122,6 +133,8 @@ pub(super) struct There<'s> {
     has_own: bool,
     /// The areas it puts somewhere that lie in the one it stands in.
     pub areas: Vec<String>,
+    /// Whether it has a place for the others in it.
+    pub has_added: bool,
 }
 
 impl<'s> There<'s> {
@@ -134,8 +147,14 @@ impl<'s> There<'s> {
         width: f32,
     ) -> Self {
         let area = at.spot.area;
-        let mut own =
-            Self { surface, area, has_original: false, has_own: false, areas: Vec::new() };
+        let mut own = Self {
+            surface,
+            area,
+            has_original: false,
+            has_own: false,
+            areas: Vec::new(),
+            has_added: false,
+        };
         let mut walk = Walk { by: &mut own };
         let mut painter = Painter { paints: Paints::Nothing, ..painter.borrowed() };
         let look = (at.now.palette, at.id_of(level));
@@ -165,6 +184,19 @@ impl Goes for There<'_> {
             Kind::Region { name, .. } if is_inside(name, self.area) && self.surface.knows(name) => {
                 self.areas.push(name.clone());
             }
+            Kind::Added => {
+                self.has_added = true;
+                // Where it puts the others, it can put these too.
+                let is_said = |own: &&Node| matches!(own.kind, Kind::Arranged(_));
+                for own in node.children.iter().filter(is_said) {
+                    self.has_original |= own.holds_original();
+                    let here = own.regions().into_iter().map(|(name, _)| name);
+                    let here = here
+                        .filter(|name| is_inside(name, self.area) && self.surface.knows(name))
+                        .map(str::to_owned);
+                    self.areas.extend(here);
+                }
+            }
             _ => {}
         }
     }
@@ -177,6 +209,8 @@ fn is_seen(node: &Node) -> bool {
         Kind::Nothing
             | Kind::Newer
             | Kind::Region { .. }
+            | Kind::Added
+            | Kind::Titled { .. }
             | Kind::Row
             | Kind::Column
             | Kind::Wrap

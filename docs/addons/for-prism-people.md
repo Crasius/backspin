@@ -14,7 +14,8 @@ You know most of this already. The names differ, and several steps are gone beca
 | `RegionContext` | `region("tips").about(&id)` | It arrives as a typed argument: `fn view(&self, id: MatchId) -> View` |
 | The shell with its regions | `area::PLAYER`, `area::PLAYER_CONTROLS`, .. | Backspin's own window is made of regions too, and `app.beside(..)` adds to each ([regions.md](regions.md)) |
 | `region.RemoveAll()`, then a view of your own | `app.replace(area::PLAYER, "Coach", Self::player)` | The user picks who has it. Your view can hold the parts of what it replaces: `region(area::PLAYER_PICTURE)` |
-| A `RegionAdapter` or a behaviour that puts something around a view | `app.wrap(area::PLAYER, "Banner", Self::banner)` | `original()` is what was there |
+| A `RegionAdapter`, a `TabControl` as region | `region("tips").arrange(Arrange::Tabs)`, or a method of yours | It gets the titles of the parts and puts each where it goes ([regions.md](regions.md#how-the-others-stand)) |
+| A behaviour that puts something around a view | `app.wrap(area::PLAYER, "Banner", Self::banner)` | `original()` is what was there |
 | A default view in a region | `region("tips").or(self.no_tips())` | It stands there until somebody replaces it |
 | `[ObservableProperty]`, `INotifyPropertyChanged` | `State<T>` | Whoever reads it is drawn again. There is no name to raise and no binding path to mistype |
 | `ObservableCollection<T>` | `State<Vec<T>>` | The view is a function of the list; only what changed is sent |

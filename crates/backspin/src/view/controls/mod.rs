@@ -1,10 +1,14 @@
-//! What follows a control: what happens when the user changes it.
+//! What follows a control: what happens when the user changes it. Those with a face of your own
+//! stand in [`faces`].
+
+mod faces;
 
 use backspin_contract::view::{Kind, On, Value};
 
 use super::View;
 use crate::action::{Action, FromValue, Handler, erase};
 use crate::state::Bind;
+pub use faces::{Pointing, Ranging, pickable, point, pressable, range, toggleable, walk};
 
 impl<V: FromValue> View<V> {
     /// What a change does: the handler gets the new value.

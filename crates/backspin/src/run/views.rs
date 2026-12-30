@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use backspin_contract::limits::ANSWERS;
 use backspin_contract::message::{FromAddon, ViewId};
-use backspin_contract::place::Subject;
+use backspin_contract::place::{Stands, Subject};
 use backspin_contract::view::{HandAt, Phase, Value};
 use backspin_contract::{Blob, encode};
 
@@ -21,7 +21,7 @@ pub(super) struct Live {
     /// The method that draws it, for a message to the author; empty where there is none.
     pub(super) method: String,
     /// The area it stands around or instead of, whose parts it can put into its view.
-    pub(super) area: Option<String>,
+    pub(super) area: Option<(String, Stands)>,
     pub(super) draw: Draw,
     pub(super) owner: Rc<dyn Any>,
     pub(super) subject: Rc<Subject>,

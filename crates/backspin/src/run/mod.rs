@@ -27,7 +27,7 @@ use std::sync::{Arc, PoisonError};
 use backspin_contract::clip::Clip;
 use backspin_contract::message::{Changed, FromAddon, Level, Ticket, ToAddon, ViewId};
 use backspin_contract::op::{Answer, Fault, FaultKind, Op, Question};
-use backspin_contract::place::{Content, Subject};
+use backspin_contract::place::{Content, Stands, Subject};
 use backspin_contract::{Blob, CONTRACT, name_of, try_encode};
 use serde::Serialize;
 
@@ -59,8 +59,8 @@ pub(crate) trait Program {
     fn owner(&self) -> Rc<dyn Any>;
     /// Its method as the author wrote it, `Glow::details`; empty for a closure.
     fn method(&self, contribution: &str) -> Option<String>;
-    /// The area it stands around or instead of.
-    fn area(&self, contribution: &str) -> Option<String>;
+    /// The area it stands around or instead of, and which of the two.
+    fn area(&self, contribution: &str) -> Option<(String, Stands)>;
     /// Whether `setup` opens the region of this full name.
     fn opens(&self, region: &str) -> bool;
     fn draw(&self, contribution: &str) -> Option<Draw>;
@@ -149,6 +149,7 @@ enum Outside {
     Words,
     Storage,
     Day,
+    Guests,
 }
 
 fn with<R>(use_it: impl FnOnce(&Runtime) -> R) -> R {
@@ -355,6 +356,7 @@ fn outside_changed(changed: &Changed) {
         Changed::Language => Outside::Words,
         Changed::Storage => Outside::Storage,
         Changed::Day => Outside::Day,
+        Changed::Guests => Outside::Guests,
         // Only this add-on writes what it saved, and it tells its readers itself.
         Changed::Saved(_) => return,
         Changed::Newer => return passed_over("a change"),
@@ -432,6 +434,7 @@ pub(crate) fn ask(question: Question) -> Answer {
         Question::Words => Some(Outside::Words),
         Question::Storage => Some(Outside::Storage),
         Question::Now => Some(Outside::Day),
+        Question::Guests(_) => Some(Outside::Guests),
         // What was recorded changes only with its clip, and the view is about that.
         Question::Offset(_)
         | Question::Saved(_)
@@ -461,6 +464,15 @@ pub(crate) fn go_on() -> Vec<FromAddon> {
 
 /// The area the view that is being drawn stands around or instead of.
 pub(crate) fn stands_in() -> Option<String> {
+    area().map(|(area, _)| area)
+}
+
+/// The one it stands instead of.
+pub(crate) fn replaces() -> Option<String> {
+    area().filter(|(_, stands)| *stands == Stands::Instead).map(|(area, _)| area)
+}
+
+fn area() -> Option<(String, Stands)> {
     with(|own| own.views.borrow().get(&own.drawing.get()?)?.area.clone())
 }
 

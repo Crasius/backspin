@@ -83,6 +83,8 @@ pub enum Changed {
     Day,
     /// How its storage does; while clips go up at most once a second.
     Storage,
+    /// Who has something in a region or an area.
+    Guests,
     /// Something this version does not know yet, so nothing here has read it.
     #[serde(other)]
     Newer,

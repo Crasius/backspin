@@ -366,7 +366,10 @@ impl Core {
     pub(super) fn tell(&mut self) {
         match std::mem::replace(&mut self.untold, Untold::Nothing) {
             Untold::Nothing => {}
-            untold => self.tell_addons(untold == Untold::Packages),
+            untold => {
+                self.tell_guests();
+                self.tell_addons(untold == Untold::Packages);
+            }
         }
         if !std::mem::replace(&mut self.is_told_jobs, true) {
             self.windows_hear(&FromHost::Jobs(self.job_list()));

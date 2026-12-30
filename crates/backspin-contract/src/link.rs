@@ -40,8 +40,8 @@ pub const GAME_ASK: &str = "ask";
 pub enum About {
     #[default]
     None,
-    /// Only whether it is there now ([`crate::place::Subject::Whether`]).
-    Whether,
+    /// Only whether it is there now, about this ([`crate::place::Subject::Whether`]).
+    Whether(Box<Self>),
     Game(String),
     Clip(ClipId),
     Clips(Vec<ClipId>),
@@ -63,6 +63,13 @@ pub enum About {
         drawn: Blob,
     },
     Own(Blob),
+}
+
+impl About {
+    /// What it is about, where only whether it is there is asked too.
+    pub fn itself(&self) -> &Self {
+        if let Self::Whether(about) = self { about.itself() } else { self }
+    }
 }
 
 /// What the wall shows ([`crate::place::Wall`]), as the app tells it.

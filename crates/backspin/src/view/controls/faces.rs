@@ -18,9 +18,9 @@ use std::ops::RangeInclusive;
 
 use backspin_contract::view::{Behaviour, Kind, Point, Range, Turn, Walk};
 
-use super::live::Reading;
-use super::{Children, IntoView, View};
 use crate::state::Bind;
+use crate::view::live::Reading;
+use crate::view::{Children, IntoView, View};
 
 #[track_caller]
 fn face_of<V>(name: impl Into<String>, does: Behaviour, face: impl IntoView) -> View<V> {
@@ -60,7 +60,7 @@ pub fn pickable(name: impl Into<String>, is_picked: bool, face: impl IntoView) -
 
 /// One stop for Tab, in which the arrows go from one control to the next: tiles to pick from, a
 /// bar of tools, a calendar (`Walk::Both`). Its children run as the arrows do; for more than a row
-/// or a column put a [`grid`](super::grid) in it.
+/// or a column put a [`grid`](crate::view::grid) in it.
 #[track_caller]
 pub fn walk(way: Walk, children: impl Children) -> View {
     let kind = if way == Walk::Across { Kind::Row } else { Kind::Column };
@@ -70,7 +70,7 @@ pub fn walk(way: Walk, children: impl Children) -> View {
 }
 
 /// A number the user turns, with a face of your own: a knob, a rating, a scrubber. It follows
-/// `value`, a [`State`](crate::State) of the add-on or a [`value`](super::value) in the app.
+/// `value`, a [`State`](crate::State) of the add-on or a [`value`](crate::view::value) in the app.
 #[track_caller]
 pub fn range(
     name: impl Into<String>,

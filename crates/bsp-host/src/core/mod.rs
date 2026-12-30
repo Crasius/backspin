@@ -4,11 +4,12 @@
 //!
 //! The state stands here; what is done with it, by topic, in the modules: [`packages`] and their
 //! [`starts`], the [`clients`], the [`operations`] of add-ons with their [`interfaces`] and what
-//! they ask the user ([`asks`]), the [`storage`] of those that keep clips elsewhere, and what
-//! changes [`outside`].
+//! they ask the user ([`asks`]), the [`storage`] of those that keep clips elsewhere, who stands
+//! where ([`guests`]), and what changes [`outside`].
 
 mod asks;
 mod clients;
+mod guests;
 mod interfaces;
 mod operations;
 mod outside;
@@ -53,6 +54,9 @@ use clients::{Open, Peer};
 use interfaces::Call;
 use operations::Opened;
 
+pub(crate) use guests::Guests;
+#[cfg(feature = "test-support")]
+pub(crate) use guests::guests;
 pub use storage::Storages;
 pub(crate) use storage::{STORAGE, Stored};
 use times::{Due, Times};

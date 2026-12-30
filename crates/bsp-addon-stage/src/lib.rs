@@ -38,7 +38,7 @@ use backspin_contract::view::Icon;
 use backspin_contract::{Blob, decode, encode};
 use bsp_cloud::KeyStore;
 use bsp_cloud::secret::Secret;
-use bsp_host::testing::{Clips, Kept};
+use bsp_host::testing::{Clips, Kept, guests};
 use bsp_store::AppPaths;
 use ui_view::{Link, Places};
 
@@ -301,6 +301,7 @@ impl Stage {
                 self.0.plays.borrow().clone().map(|own| Answer::Plays(Some(Box::new(own))))
             }
             Question::Now => Some(Answer::Now(self.0.now.get())),
+            Question::Guests(region) => Some(Answer::Guests(guests(&self.packages(), region))),
             // The messages themselves are read from the add-on's folder.
             Question::Words => {
                 let language = self.0.language.borrow().clone();
@@ -316,6 +317,14 @@ impl Stage {
         addons.iter().find(|own| own.state.borrow().package.id == id).cloned()
     }
 
+    /// Those that are on, as the user reads them.
+    fn packages(&self) -> Vec<Package> {
+        let language = self.0.language.borrow();
+        let addons = self.0.addons.borrow();
+        let states = addons.iter().map(|own| own.state.borrow()).filter(|own| own.is_on);
+        states.map(|own| own.package.in_language(&language)).collect()
+    }
+
     fn say(&self, message: FromHost) {
         self.0.to_app.borrow_mut().push_back(message);
     }
@@ -328,6 +337,8 @@ impl Stage {
         };
         let addons = self.0.addons.borrow().iter().map(spoken).collect();
         self.say(FromHost::Addons(addons));
+        drop(language);
+        self.everybody_hears(&ToAddon::Changed(Changed::Guests));
     }
 
     /// Tells an add-on something, and does what it says to that.

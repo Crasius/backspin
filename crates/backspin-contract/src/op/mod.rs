@@ -19,7 +19,7 @@ use crate::message::{GameRun, RunId, Ticket};
 use crate::package::Permission;
 pub use crate::package::address::{host_of, origin_of};
 use crate::storage::{Plays, StorageOp, StorageState};
-use crate::view::{Picture, Shows, Tone};
+use crate::view::{Guest, Picture, Shows, Tone};
 use crate::{Blob, input, is_default};
 pub use fault::{Fault, FaultKind};
 pub use http::{Body, FormFile, HttpReply, HttpRequest};
@@ -71,6 +71,10 @@ pub enum Question {
         first: u32,
         count: u32,
     },
+    /// Who has something in a region of the add-on or in an area it stands instead of, by its full
+    /// name: what other add-ons put beside what is there, and what they have in the older places
+    /// that lie in it.
+    Guests(String),
 }
 
 impl Question {
@@ -100,6 +104,7 @@ impl Question {
             Self::Input { .. } => Answer::Input(None),
             Self::Described => Answer::Described(Box::default()),
             Self::OnWall { .. } => Answer::OnWall(Vec::new()),
+            Self::Guests(_) => Answer::Guests(Vec::new()),
         }
     }
 }
@@ -129,6 +134,8 @@ pub enum Answer {
     /// The clip at each place that was asked for, and none where that clip is gone; as many as the
     /// wall has places there.
     OnWall(Vec<Option<Clip>>),
+    /// In the user's order.
+    Guests(Vec<Guest>),
     /// What this version does not know yet; nobody here asked for it.
     #[serde(other)]
     Newer,

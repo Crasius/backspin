@@ -13,6 +13,7 @@ use backspin_contract::message::{FromAddon, ToAddon};
 use backspin_contract::op::{Answer, ClipOp, Fault, Question};
 use backspin_contract::package::Package;
 use backspin_contract::place::Subject;
+use backspin_contract::view::Guest;
 use bsp_cloud::KeyStore;
 use bsp_store::AppPaths;
 use ureq::http::Uri;
@@ -30,6 +31,11 @@ pub struct InTest {
     /// Runs every add-on in this process, and none from its package.
     pub native: Option<Natives>,
     pub doors: Doors,
+}
+
+/// Who has something in a region or an area while these packages are on, in this order.
+pub fn guests(on: &[Package], region: &str) -> Vec<Guest> {
+    crate::core::guests(on).remove(region).unwrap_or_default()
 }
 
 /// Answers what an add-on asks while it works.

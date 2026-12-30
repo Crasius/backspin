@@ -15,8 +15,8 @@
 
 mod alive;
 mod area;
+mod arrange;
 mod controls;
-mod faces;
 pub mod hands;
 pub mod kit;
 mod live;
@@ -39,10 +39,12 @@ use backspin_contract::view::{
 use crate::action::{Action, FromValue, Handler, both, erase};
 use crate::run;
 pub use alive::Alive;
-use alive::{Parts, keep};
+use alive::keep;
 pub use area::{Area, Path, path};
-pub use controls::{Picked, Placed, Set};
-pub use faces::{Pointing, Ranging, pickable, point, pressable, range, toggleable, walk};
+pub use arrange::{Arranges, HoldsOthers, Others, Part, Parts, added};
+pub use controls::{
+    Picked, Placed, Pointing, Ranging, Set, pickable, point, pressable, range, toggleable, walk,
+};
 pub use hands::{
     Click, Does, DoubleClick, Drag, Hold, Key, PointerOver, Press, Release, SingleClick, Trigger,
     Wheel,
@@ -322,8 +324,8 @@ impl<V> Roomed for View<V> {
 }
 
 impl<V> Alive for View<V> {
-    fn parts(&mut self) -> Parts<'_> {
-        Parts { look: &mut self.look, handlers: &mut self.handlers }
+    fn parts(&mut self) -> alive::Parts<'_> {
+        alive::Parts { look: &mut self.look, handlers: &mut self.handlers }
     }
 
     fn answers(&mut self, on: On, handler: Handler) {
@@ -344,7 +346,7 @@ pub(crate) fn counted(says: impl Fn(usize) -> String) -> Counted {
     Counted { one: says(1), many }
 }
 
-/// What can stand as children: a tuple, an array, a `Vec`, an `Option`, one view.
+/// What can stand as children: a tuple, an array, a `Vec`, `.iter().map(..)`, an `Option`, one view.
 pub trait Children {
     fn into_views(self) -> Vec<View>;
 }
@@ -409,6 +411,13 @@ impl Children for () {
 impl<I: IntoView, const N: usize> Children for [I; N] {
     fn into_views(self) -> Vec<View> {
         self.into_iter().map(IntoView::into_view).collect()
+    }
+}
+
+/// As many as there are of something: `column(parts.iter().map(|part| part.view()))`.
+impl<I: Iterator, V: IntoView, F: FnMut(I::Item) -> V> Children for std::iter::Map<I, F> {
+    fn into_views(self) -> Vec<View> {
+        self.map(IntoView::into_view).collect()
     }
 }
 

@@ -82,6 +82,64 @@ fn bracket(&self, id: MatchId) -> View {
 - `match/below` is a region inside `match`. Whoever replaces `match` can put it into their view.
 - Which of them other add-ons use you cannot see, so a name stays once it is out.
 
+## How the others stand
+
+What add-ons put beside each other stands one below the other. Whoever opens a region says it differently with one line, and the app does the rest at once:
+
+```rust
+region("match").about(&own.id).arrange(Arrange::Tabs)
+```
+
+| Way | How they stand |
+|---|---|
+| `Arrange::Below` | One below the other, as without the line |
+| `Arrange::Beside` | In one row, each with the same width |
+| `Arrange::Flow` | Beside each other, and on in the next line where the room ends |
+| `Arrange::Grid(2)` | In so many columns |
+| `Arrange::Tabs` | One at a time, with a tab for each; the one the user picked stays |
+| `Arrange::Fold` | A line for each, which opens it |
+
+`.titled()` puts the title of each over it. For anything else take a method. It gets what the parts are called and puts each where it goes:
+
+```rust
+fn two_columns(&self, parts: &Parts) -> View {
+    grid(2, parts.iter().map(|part| column((heading(part.title()), part.view()))))
+}
+```
+
+```rust
+region("match").about(&own.id).arrange(Self::two_columns)
+```
+
+- It runs again when an add-on comes or goes, and when a value it reads changes.
+- `part.addon()`, `part.icon()` and `part.is_in(group::UPLOADS)` say more about a part. What is in it nobody but the app sees.
+- A part you leave out stands behind "More".
+- The heading goes with its part: while that has nothing to show, neither is there.
+
+What stands instead of an area can do the same with what others put there. `added()` is where they go, and `.with(..)` adds parts of your own before them:
+
+```rust
+fn details(&self) -> View<Others> {
+    added().with(original().titled("Clip")).arrange(Arrange::Tabs)
+}
+```
+
+Tags and every other part of the details have a tab then, each from the add-on that had it.
+
+A tab that opens on nothing helps nobody. When yours has something to say only now and then, tell the app with a method that is quick to answer:
+
+```rust
+app.beside(area::PLAYER_DETAILS, Self::notes).title("Notes").when(Self::has_notes);
+```
+
+```rust
+fn has_notes(&self, clip: &Clip) -> bool {
+    self.notes.get(clip.id.to_string()).is_some()
+}
+```
+
+It has the arguments of your view. As long as it says no, there is no tab, no line and no heading, and the view is not asked.
+
 ## The library
 
 An area of the library is about the wall: how the user narrowed it, how many clips that leaves, and the clips by their places. A list asks for those in view, so it is as quick with ten thousand clips as with ten:

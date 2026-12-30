@@ -24,7 +24,7 @@ use ui_theme::theme::{self, Palette};
 use ui_widgets::layout::page;
 
 use crate::areas::nest::Nest;
-use crate::areas::{Keys, Stand, Walk, region};
+use crate::areas::{Guests, Keys, Stand, Walk, region};
 use crate::controls::drag;
 use crate::limits;
 use crate::nodes::items::{self, Line};
@@ -50,6 +50,8 @@ pub struct Painter<'a> {
     /// What lies around what it draws, where that is an area of the app.
     pub(crate) nest: Option<Nest>,
     pub(crate) paints: Paints,
+    /// Who goes where in the tree it draws, where an add-on arranges others.
+    pub(crate) guests: Option<Guests<'a>>,
 }
 
 /// What becomes of what a painter is given.
@@ -141,7 +143,8 @@ impl<'a> Painter<'a> {
         pictures: &'a mut dyn Pictures,
         parts: &'a mut dyn Parts,
     ) -> Self {
-        Self { places, pictures, parts, stand: None, nest: None, paints: Paints::All }
+        let (stand, nest, guests) = (None, None, None);
+        Self { places, pictures, parts, stand, nest, paints: Paints::All, guests }
     }
 
     /// The painter of a page that is the area `area` of the app: what it draws there in any way is
@@ -182,7 +185,14 @@ impl Painter<'_> {
             stand,
             nest: nest.clone(),
             paints: *paints,
+            guests: None,
         }
+    }
+
+    /// Whether what add-ons have in `area` by an older way than an area ([`crate::areas::Held`])
+    /// stands somewhere else now, among the others: the app's own part goes without it.
+    pub fn has_moved(&self, area: &str) -> bool {
+        self.nest.as_ref().is_some_and(|nest| nest.has_moved(area))
     }
 
     /// The same for an area of the app that lies in `nest`.

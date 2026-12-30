@@ -58,6 +58,7 @@ use crate::run::{self, program};
 pub use areas::AboutArea;
 pub use backspin_contract::op::Op;
 pub use backspin_contract::place::{Place, Subject};
+pub use backspin_contract::view::Guest;
 #[doc(hidden)]
 pub use bare::Bare;
 use library::{Library, put};
@@ -75,6 +76,18 @@ pub fn clip(game: &str) -> Clip {
         is_here: true,
         bytes: 40_000_000,
         ..Clip::default()
+    }
+}
+
+/// Something of another add-on in a place this one arranges, by the add-on's name and its title:
+/// `Guest { group: Some(group::UPLOADS.into()), ..guest("Backblaze", "Backups") }`.
+pub fn guest(addon: &str, title: &str) -> Guest {
+    let id = |words: &str| words.to_lowercase().replace(' ', "-");
+    Guest {
+        name: format!("{}/{}", id(addon), id(title)),
+        title: title.to_owned(),
+        addon: addon.to_owned(),
+        ..Guest::default()
     }
 }
 

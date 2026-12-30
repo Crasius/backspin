@@ -1,5 +1,6 @@
 //! What always holds where add-ons stand around, beside and instead of a part of the app.
 
+mod arranged;
 mod composed;
 mod measure;
 mod regions;

@@ -1,7 +1,7 @@
 //! The examples of `regions.md`.
 
 use backspin::prelude::*;
-use backspin::region::Region;
+use backspin::region::{Others, Region};
 
 type MatchId = u64;
 
@@ -10,7 +10,9 @@ struct Match {
 }
 
 #[derive(Default)]
-struct Coach;
+struct Coach {
+    notes: SavedMap<String>,
+}
 
 impl Addon for Coach {
     fn setup(app: &mut Setup<Self>) {
@@ -20,6 +22,8 @@ impl Addon for Coach {
         app.beside("league-of-legends/match", Self::tips);
         app.replace("league-of-legends/match", "Bracket", Self::bracket);
         app.replace(area::LIBRARY_CLIPS, "Table", Self::table);
+        app.replace(area::PLAYER_DETAILS, "Details as tabs", Self::details);
+        app.beside(area::PLAYER_DETAILS, Self::notes).title("Notes").when(Self::has_notes);
         app.opens("match");
         app.page("matches", "Matches", Self::matches);
     }
@@ -46,6 +50,14 @@ impl Coach {
         is_ace.then(|| column((heading("Ace"), original().grow())))
     }
 
+    fn has_notes(&self, clip: &Clip) -> bool {
+        self.notes.get(clip.id.to_string()).is_some()
+    }
+
+    fn details(&self) -> View<Others> {
+        added().with(original().titled("Clip")).arrange(Arrange::Tabs)
+    }
+
     fn table(&self, wall: &OnWall) -> View {
         list(wall.count, 32.0, |at| wall.clip(at).map(|clip| self.line(&clip)))
     }
@@ -60,6 +72,18 @@ impl Coach {
 
     fn own_match(&self, own: &Match) -> View<Region> {
         region("match").about(&own.id).or(self.scoreboard(own))
+    }
+
+    fn tabs(&self, own: &Match) -> View<Region> {
+        region("match").about(&own.id).arrange(Arrange::Tabs)
+    }
+
+    fn columns(&self, own: &Match) -> View<Region> {
+        region("match").about(&own.id).arrange(Self::two_columns)
+    }
+
+    fn two_columns(&self, parts: &Parts) -> View {
+        grid(2, parts.iter().map(|part| column((heading(part.title()), part.view()))))
     }
 
     fn scoreboard(&self, own: &Match) -> View {

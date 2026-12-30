@@ -3,7 +3,8 @@
 //! What was there keeps the height it needs, and those beside it share the rest: where that is less
 //! than they are high, each scrolls in its part. Where hardly anything is left for them, all of the
 //! area scrolls, so that nothing in it is out of reach. Where what was there takes any room there is,
-//! and at the end of a line, they have at most half of it.
+//! and at the end of a line, they have at most half of it. Where the add-on whose place it is
+//! arranges them ([`super::arranged`]), all of them are one here.
 
 use backspin_contract::area::Side;
 use backspin_contract::view::Node;
@@ -14,13 +15,14 @@ use ui_theme::text;
 use ui_theme::theme::tokens::TypeRole;
 
 use super::composed::Level;
-use super::{At, Composition, Stand, ask_view, draw_view};
+use super::{At, Composition, Stand, ask_view, draw_view, more};
 use crate::limits;
 use crate::nodes::words;
-use crate::painter::{Drawer, Painter};
+use crate::painter::{Drawer, Painter, done};
+use crate::stage::area;
 
 /// The height of the line that stands for a view that is not shown.
-const LINE: f32 = 20.0;
+pub(super) const LINE: f32 = 20.0;
 /// The most of an area that all of them take together.
 const MOST: f32 = 0.5;
 /// Less than this is no room for them to scroll in: two lines and a control.
@@ -58,14 +60,17 @@ impl Sizes {
 }
 
 /// How large they are in an area that is `width` wide.
-pub(super) fn sizes(
-    ui: &Ui,
-    painter: &mut Painter<'_>,
-    (at, composed): (&At<'_>, &Composition),
-    width: f32,
-) -> Sizes {
+pub(super) fn sizes(ui: &Ui, painter: &mut Painter<'_>, stand: &Stand<'_>, width: f32) -> Sizes {
+    let (at, composed) = (stand.at, stand.own);
     let (side, gap) = (at.side, at.gap);
     let mut own = Sizes { side, gap, each: Vec::new(), tallest: 0.0 };
+    let arranged = arranged(painter, stand, |d, (node, id)| {
+        d.begin(ui, node, id, width);
+        d.high(ui, node, id, width)
+    });
+    if let Some(high) = arranged {
+        own.each.push(high + more_high(composed));
+    }
     for (_, shown) in &composed.beside {
         let Ok(level) = shown else {
             own.each.push(if side == Side::InLine { 0.0 } else { LINE });
@@ -110,10 +115,10 @@ pub(super) fn split(
 ) -> Split {
     let (at, composed) = (stand.at, stand.own);
     let most = rect.height();
-    if composed.beside.is_empty() {
+    if !composed.has_beside() {
         return Split { high: most, own: rect, beside: Vec::new() };
     }
-    let sizes = sizes(ui, painter, (at, composed), rect.width());
+    let sizes = sizes(ui, painter, stand, rect.width());
     if sizes.side == Side::InLine {
         let (own, beside) = in_line(&sizes, rect);
         return Split { high: most, own, beside };
@@ -150,13 +155,14 @@ pub(super) fn split(
 pub(super) fn widths(
     ui: &Ui,
     painter: &mut Painter<'_>,
-    (at, composed): (&At<'_>, &Composition),
+    stand: &Stand<'_>,
     width: f32,
 ) -> (f32, Vec<f32>) {
-    if at.side != Side::InLine || composed.beside.is_empty() {
-        return (width, vec![width; composed.beside.len()]);
+    let count = stand.own.beside.len();
+    if stand.at.side != Side::InLine || count == 0 {
+        return (width, vec![width; count]);
     }
-    let sizes = sizes(ui, painter, (at, composed), width);
+    let sizes = sizes(ui, painter, stand, width);
     let (own, beside) = in_line(&sizes, Rect::from_min_size(Pos2::ZERO, vec2(width, 0.0)));
     (own.width(), beside.iter().map(Rect::width).collect())
 }
@@ -175,17 +181,24 @@ fn in_line(sizes: &Sizes, rect: Rect) -> (Rect, Vec<Rect>) {
     (own, places)
 }
 
-pub(super) fn draw(
-    ui: &mut Ui,
-    painter: &mut Painter<'_>,
-    (at, composed): (&At<'_>, &Composition),
-    places: &[Rect],
-) {
+pub(super) fn draw(ui: &mut Ui, painter: &mut Painter<'_>, stand: &Stand<'_>, places: &[Rect]) {
+    let (at, composed) = (stand.at, stand.own);
+    if let Some(place) = places.first() {
+        let bottom = (place.bottom() - more_high(composed)).max(place.top());
+        let rect = place.with_max_y(bottom);
+        arranged(painter, stand, |d, (node, id)| {
+            d.begin(ui, node, id, rect.width());
+            d.hear(ui);
+            d.stage.stands_in(rect);
+            d.draw(ui, node, id, area(rect));
+            done(d, ui);
+        });
+    }
     for ((added, shown), place) in composed.beside.iter().zip(places) {
         let level = match shown {
             Ok(level) => level,
             Err(why) => {
-                refused(ui, *place, &limits::words(why, &added.addon_name));
+                line(ui, *place, &limits::words(why, &added.addon_name));
                 continue;
             }
         };
@@ -199,8 +212,25 @@ pub(super) fn draw(
     }
 }
 
+/// Does `then` with the hand on what the add-on whose region it is makes of those beside it.
+pub(super) fn arranged<R>(
+    painter: &mut Painter<'_>,
+    stand: &Stand<'_>,
+    then: impl for<'d, 'p> FnOnce(&mut Drawer<'d, 'p>, (&'d Node, Id)) -> R,
+) -> Option<R> {
+    let arranged = stand.own.arranged.as_ref().filter(|own| own.stands_beside())?;
+    let by = stand.surface.arranger(stand.at.spot.area)?;
+    Some(arranged.ask(painter, &by, (stand.at, None), then))
+}
+
+/// The height of "More" below what is arranged in a region; what replaced that has its own.
+pub(super) fn more_high(composed: &Composition) -> f32 {
+    let is_here = composed.instead.is_none() && !composed.left_out.is_empty();
+    if is_here { more::HEIGHT } else { 0.0 }
+}
+
 /// A line that says why a view is not there.
-fn refused(ui: &mut Ui, rect: Rect, words: &str) {
+pub(super) fn line(ui: &mut Ui, rect: Rect, words: &str) {
     let ink = ui_theme::theme::palette(ui.ctx()).text_secondary;
     let _said = words::name(ui, rect, Role::Label, words);
     let galley = text::line(ui, words, TypeRole::Small.font(), ink, rect.width());

@@ -11,7 +11,7 @@
 //!   ([`Game::by_name_only`]): it is recorded and clipped by hotkey, without auto clips. Its words
 //!   stay, so the clips it made still read right ([`name_words`]).
 //! - **New rules of a game count at once.** A package that says something else of its game, or
-//!   whose screen rules are others ([`Package::version`]), is read anew and takes the place of the
+//!   whose screen rules are others, is read anew and takes the place of the
 //!   version before. What goes on with the old one meanwhile is its user's business (the engine's
 //!   `detect`, New rules). One that does not read, or that the caller's check refuses ([`Fits`]),
 //!   leaves the version before at work, and [`Problem`] says so once for each such version.

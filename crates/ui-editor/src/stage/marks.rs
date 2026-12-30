@@ -1,36 +1,95 @@
 //! How often the page draws while its clip plays ([`watch`]): the video shows itself, so only for what
-//! moves beside it.
+//! changes beside it.
 //!
-//! - **The playhead** moves with every pixel of the strip, and the clock's text with every second.
-//! - **A layer over the video** (an add-on's, `super::overlay`) goes with the picture: it is drawn with
-//!   every one.
+//! - **What follows the playhead** ([`Playhead`]) is drawn anew with every pixel it moves, without the
+//!   page.
+//! - **The page** draws when the clock's text changes, when another moment's row is lit, and in full
+//!   screen, beside a clip of another aspect, when the ambient fill takes the next cell of the strip.
+//! - **A layer over the video** (an add-on's, `super::overlay`) goes with the picture: the page is drawn
+//!   with every one.
 //! - **A clip read from far away** is looked after ten times a second (`super::remote`): the play has to
 //!   stop before its bytes run out.
 
 use bsp_model::time::TimeSpan;
-use egui::Context;
+use egui::{Color32, Context, Painter, Rect, Shape, pos2};
+use ui_player::{Head, Marks, Player};
+use ui_theme::theme::tokens;
+use ui_widgets::controls::filmstrip;
 
 use super::layout::Places;
-use super::{Editor, overlay};
+use super::session::{self, Session};
+use super::{Editor, act, overlay, video};
 
 const SECOND: TimeSpan = TimeSpan::from_secs(1);
 const FAR_AWAY: TimeSpan = TimeSpan::from_millis(100);
+/// The strip's cells, from which the ambient fill takes its picture.
+const CELLS: usize = tokens::FILMSTRIP_FRAMES;
+
+/// The playhead over the length of the page's clip.
+pub(super) struct Playhead {
+    head: Head,
+    length: TimeSpan,
+}
+
+impl Playhead {
+    pub(super) fn of(player: &Player, session: &Session) -> Self {
+        Self { head: player.head(), length: session.duration() }
+    }
+
+    /// Paints in `rect` what `shapes` gives for the playhead's fraction of the clip, wherever it goes.
+    pub(super) fn paint(
+        &self,
+        painter: &Painter,
+        rect: Rect,
+        shapes: impl Fn(f32) -> Vec<Shape> + Send + Sync + 'static,
+    ) {
+        let length = self.length;
+        self.head.paint(painter, rect, move |at| shapes(session::share(at, length)));
+    }
+
+    /// Paints its line through a lane at `rect`.
+    pub(super) fn line(&self, painter: &Painter, rect: Rect, ink: Color32) {
+        self.paint(painter, rect, move |at| {
+            let x = filmstrip::x_at(rect, at);
+            let line = Rect::from_min_max(pos2(x - 1.0, rect.top()), pos2(x, rect.bottom()));
+            vec![Shape::rect_filled(line, 0, ink)]
+        });
+    }
+}
 
 /// Tells the player when the page wants to draw.
 pub(super) fn watch(editor: &mut Editor, places: &Places, ctx: &Context) {
-    let most = if editor.remote.is_some() { FAR_AWAY } else { SECOND };
-    let pixels = places.strip.width() * ctx.pixels_per_point();
-    let step =
-        (!overlay::stands_over(editor)).then(|| step(editor.player.duration(), pixels, most));
-    editor.player.watch(step);
+    let marks = editor.session.as_ref().filter(|_| !overlay::stands_over(editor)).map(|session| {
+        let is_full = editor.fullscreen.is_on;
+        // Full screen has the line at its foot when the strip is hidden.
+        let line = if is_full { places.picture } else { places.strip };
+        let lead = act::lead_in(editor.mode);
+        let moments = session.moments.iter().flat_map(|own| [own.landing(lead), own.at]);
+        let has_fill = is_full && video::has_room_beside(&session.entry, places.picture);
+        Marks {
+            every: if editor.remote.is_some() { FAR_AWAY } else { SECOND },
+            at: at((session.duration(), if has_fill { CELLS } else { 1 }), moments),
+            head: step(session.duration(), line.width() * ctx.pixels_per_point()),
+        }
+    });
+    editor.player.watch(marks);
 }
 
-/// The time a playhead takes for one of `pixels` through `length`, at most `most`.
-fn step(length: TimeSpan, pixels: f32, most: TimeSpan) -> TimeSpan {
-    if pixels < 1.0 {
-        return most;
-    }
-    TimeSpan::from_secs_f64(length.as_secs_f64() / f64::from(pixels)).min(most)
+/// The time a playhead takes for one of `pixels` through `length`.
+fn step(length: TimeSpan, pixels: f32) -> TimeSpan {
+    TimeSpan::from_secs_f64(length.as_secs_f64() / f64::from(pixels.max(1.0)))
+}
+
+/// The `moments`, and where each but the first of `cells` parts of `length` begins, in order.
+fn at(
+    (length, cells): (TimeSpan, usize),
+    moments: impl Iterator<Item = TimeSpan>,
+) -> Vec<TimeSpan> {
+    let cells = i64::try_from(cells).unwrap_or(1);
+    let begins = (1..cells).map(|cell| TimeSpan::from_hns(length.as_hns() * cell / cells));
+    let mut at: Vec<TimeSpan> = begins.chain(moments).collect();
+    at.sort_unstable();
+    at
 }
 
 #[cfg(test)]
@@ -38,10 +97,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_page_draws_for_each_pixel_of_its_playhead_and_each_second_of_its_clock() {
-        let half_a_minute = TimeSpan::from_secs(30);
-        assert_eq!(step(half_a_minute, 1_000.0, SECOND), TimeSpan::from_millis(30));
-        assert_eq!(step(TimeSpan::from_secs(3_600), 1_000.0, SECOND), SECOND);
-        assert_eq!(step(half_a_minute, 0.0, SECOND), SECOND, "full screen without its controls");
+    fn a_page_draws_for_its_moments_and_cells_and_only_the_playhead_for_each_pixel() {
+        let ms = TimeSpan::from_millis;
+        assert_eq!(step(ms(30_000), 1_000.0), ms(30));
+        assert_eq!(step(ms(30_000), 0.0), ms(30_000), "a page that has no strip yet");
+        let at = at((ms(16_000), CELLS), [ms(2_500), ms(500)].into_iter());
+        assert_eq!(at[..4], [ms(500), ms(1_000), ms(2_000), ms(2_500)]);
+        assert_eq!((at.len(), at.last()), (17, Some(&ms(15_000))));
     }
 }

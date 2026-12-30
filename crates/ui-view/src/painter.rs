@@ -26,6 +26,7 @@ use ui_widgets::layout::page;
 use crate::areas::nest::Nest;
 use crate::areas::{Guests, Keys, Stand, Walk, region};
 use crate::controls::drag;
+use crate::controls::menus::{self, Picked};
 use crate::limits;
 use crate::nodes::items::{self, Line};
 use crate::parts::{Parts, Pictures};
@@ -107,6 +108,8 @@ pub(crate) struct Hand<'d, 'a> {
     pub lines: Vec<Line<'d>>,
     /// The room of the place the view stands in, as far as it is seen.
     pub place: bsp_view::Size,
+    /// What the user picked in its menus, until it is drawn ([`menus::picked`]).
+    pub picked: Vec<Picked>,
     /// The ids egui has for the app's own controls ([`Self::knows`]).
     controls: HashMap<Id, egui::Id>,
 }
@@ -365,6 +368,7 @@ impl<'d> PutDown<'d> for Drawer<'d, '_> {
 
 /// The view is drawn: what the hands did in it happens.
 pub(crate) fn done(d: &mut Drawer<'_, '_>, ui: &mut Ui) {
+    menus::picked(d);
     d.finish(ui);
     items::keys(d, ui);
     if !d.stage.is_resting() {
@@ -402,6 +406,7 @@ impl<'d, 'a> Hand<'d, 'a> {
             naming: None,
             lines: Vec::new(),
             place: bsp_view::Size::default(),
+            picked: Vec::new(),
             controls: HashMap::new(),
         };
         View::new(hand, answers, heard).watched(probe)

@@ -1,14 +1,15 @@
 //! The block arithmetic of a stream and the choice of the next block to fetch, pure.
 //!
-//! An object of `len` bytes is cut into blocks of `block` bytes, the last one shorter. A fetch
-//! lane asks [`next_job`] what to fetch: a block of the span a reader waits for, else a block
-//! of the span a read ahead asked for, else the first missing block of the window ahead of the
-//! reader, else the first missing block of the rest of the clip, else nothing. A block another
-//! lane fetches is never chosen twice.
+//! An object of `len` bytes is cut into blocks of `block` bytes, the last one shorter, and into
+//! stretches of `stretch` bytes, whole blocks, which each lie in a file of their own (`super::cache`).
+//! A fetch lane asks [`next_job`] what to fetch: a block a reader waits for, the newest wait before
+//! the others, else the first missing block of the window ahead of the reader, else the first missing
+//! block of the rest of the clip, else nothing. What another lane fetches is not chosen again, but
+//! for a block a reader waits for that lies far back in a run: it is asked for on its own.
 //!
 //! # In order
 //! So the lanes of a stream that fetches the whole clip hold the next missing blocks after the
-//! read position, one each, in order: the held part grows from the position to the clip's end
+//! read position, one run each, in order: the held part grows from the position to the clip's end
 //! as one run, and then from the clip's start up to the position. A seek moves the position
 //! and with it the next block; what flies is not dropped. The blocks of one hand-out land in
 //! any order, though, so the map of what is held is ragged at its front for as long as a
@@ -20,27 +21,55 @@
 //! # Runs
 //! One ranged request brings a run of blocks, not one block: a storage counts, bills
 //! and caps its downloads by the request, and a request's wait is paid once a run. A block a
-//! reader waits for is still a request of its own, so a seek's first bytes come as soon as
-//! they did. What nobody waits for is taken as the missing blocks in a row from the chosen
-//! one, as many as the block lies ahead of the read position and at most [`Runs::most`]: one
-//! block right at the position, then two, four, eight and so on, so the blocks the playhead
-//! reaches next land in the time of a small request and the rest of the clip comes in a few
-//! large ones. What lies before the position is taken in full runs.
+//! reader waits for is still a request of its own, so a seek's blocks come side by side. What nobody
+//! waits for is taken as the missing blocks in a row from the chosen one, as many as the block lies
+//! ahead of the read position and at most [`Runs::most`]: one block right at the position, then two,
+//! four, eight and so on, so the blocks the playhead reaches next come on several lanes and the rest
+//! of the clip in a few long requests. A run ends at a block that is held or that another lane
+//! fetches.
 //!
+//! # Lanes for the read-ahead
 //! [`ahead_lanes`] is how many lanes may fetch what nobody waits for: enough to bring
-//! [`AHEAD_PACE`](super::AHEAD_PACE) times the clip's rate at the rate one lane measured, and
-//! always one lane fewer than there are, so a block a reader waits for finds a free lane.
+//! [`AHEAD_PACE`](super::AHEAD_PACE) times the clip's rate at the rate one lane measured, and always
+//! a quarter fewer than there are ([`spared`]), so the blocks a reader waits for find free lanes.
+
+/// Blocks of a run that come before a request of their own would bring them (our own).
+const SOON: u64 = 2;
 
 /// How an object is cut into blocks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Cut {
     pub len: u64,
     pub block: u64,
+    pub stretch: u64,
 }
 
 impl Cut {
-    pub fn new(len: u64, block: u64) -> Self {
-        Self { len, block: block.max(1) }
+    /// `stretch` is brought to whole blocks.
+    pub fn new(len: u64, block: u64, stretch: u64) -> Self {
+        let block = block.max(1);
+        Self { len, block, stretch: stretch.max(1).next_multiple_of(block) }
+    }
+
+    /// How many stretches the object has.
+    pub fn stretches(self) -> u64 {
+        self.len.div_ceil(self.stretch)
+    }
+
+    /// The stretch block `index` lies in.
+    pub fn stretch_of(self, index: u64) -> u64 {
+        index / (self.stretch / self.block)
+    }
+
+    /// The blocks of stretch `stretch`.
+    pub fn blocks_of(self, stretch: u64) -> std::ops::Range<u64> {
+        let each = self.stretch / self.block;
+        stretch * each..((stretch + 1) * each).min(self.count())
+    }
+
+    /// The bytes of stretch `stretch`.
+    pub fn stretch_len(self, stretch: u64) -> u64 {
+        self.len.saturating_sub(stretch.saturating_mul(self.stretch)).min(self.stretch)
     }
 
     /// How many blocks the object has.
@@ -76,7 +105,7 @@ pub(super) type Span = (u64, u64);
 pub(super) enum Why {
     /// A reader waits for it: fetched at once, on any lane, at the line's speed.
     Waited,
-    /// A read ahead asked for it, or it fills the window: nobody waits yet.
+    /// It fills the window or the rest of the clip: nobody waits yet.
     Ahead,
 }
 
@@ -86,6 +115,29 @@ pub(super) struct Job {
     pub index: u64,
     pub count: u64,
     pub why: Why,
+}
+
+/// A ranged request in flight.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Flight {
+    /// The lane it is on.
+    pub lane: usize,
+    /// The block its next bytes are of, and the one behind its last.
+    pub next: u64,
+    pub end: u64,
+    pub why: Why,
+}
+
+impl Flight {
+    /// Whether it still brings block `index`.
+    pub fn brings(&self, index: u64) -> bool {
+        (self.next..self.end).contains(&index)
+    }
+
+    /// Whether it brings block `index` as soon as a request of its own would.
+    fn brings_soon(&self, index: u64) -> bool {
+        self.brings(index) && index < self.next + SOON
+    }
 }
 
 /// How long a run may be (module doc, Runs).
@@ -107,11 +159,9 @@ impl Runs {
 
 /// What the readers of a stream want now.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct Wish {
-    /// The blocks a reader waits for.
-    pub waited: Option<Span>,
-    /// The blocks a read ahead waits for (`super::remote`, A read ahead).
-    pub asked: Option<Span>,
+pub(super) struct Wish<'a> {
+    /// The blocks the readers wait for, the newest wait last.
+    pub waited: &'a [Span],
     /// The window kept filled: from the block of the last read to the last block ahead.
     pub window: Span,
     /// What is fetched once the window is full: the blocks before the last read, when the
@@ -119,32 +169,34 @@ pub(super) struct Wish {
     pub rest: Option<Span>,
 }
 
-/// What a lane fetches next (module doc). `present` has one entry per block, `flying` the
-/// blocks other lanes fetch now; with `ahead` false only a block a reader waits for is chosen.
-/// `runs` bounds the blocks of a request nobody waits for (module doc, Runs).
+/// What a lane fetches next (module doc). `present` has one entry per block, `flying` is what other
+/// lanes fetch now; with `ahead` false only a block a reader waits for is chosen. `runs` bounds the
+/// blocks of a request nobody waits for (module doc, Runs).
 pub(super) fn next_job(
     present: &[bool],
-    flying: &[u64],
-    wish: &Wish,
+    flying: &[Flight],
+    wish: &Wish<'_>,
     (ahead, runs): (bool, Runs),
 ) -> Option<Job> {
-    let missing = |index: &u64| {
-        let held = usize::try_from(*index).ok().and_then(|at| present.get(at));
-        held.is_some_and(|held| !held) && !flying.contains(index)
+    let lacks = |index: u64| {
+        let held = usize::try_from(index).ok().and_then(|at| present.get(at));
+        held.is_some_and(|held| !held)
     };
-    let first_in = |span: Option<Span>| {
-        let (first, last) = span?;
-        (first..=last).find(missing).map(|index| (index, last))
-    };
-    if let Some((index, _)) = first_in(wish.waited) {
+    let end = u64::try_from(present.len()).unwrap_or(u64::MAX);
+    let late = |index: &u64| lacks(*index) && !flying.iter().any(|run| run.brings_soon(*index));
+    let mut waited = wish.waited.iter().rev().map(|(first, last)| *first..=*last.min(&end));
+    if let Some(index) = waited.find_map(|mut span| span.find(late)) {
         return Some(Job { index, count: 1, why: Why::Waited });
     }
     if !ahead {
         return None;
     }
-    let (index, last) = first_in(wish.asked)
-        .or_else(|| first_in(Some(wish.window)))
-        .or_else(|| first_in(wish.rest))?;
+    let missing = |index: &u64| lacks(*index) && !flying.iter().any(|run| run.brings(*index));
+    let first_in = |(first, last): Span| {
+        let last = last.min(end);
+        (first..=last).find(missing).map(|index| (index, last))
+    };
+    let (index, last) = first_in(wish.window).or_else(|| first_in(wish.rest?))?;
     let end = last.min(index.saturating_add(runs.most_at(index) - 1));
     let count = (index..=end).take_while(missing).count();
     Some(Job { index, count: u64::try_from(count).unwrap_or(1).max(1), why: Why::Ahead })
@@ -153,20 +205,33 @@ pub(super) fn next_job(
 /// Whether block `index`, which is held, landed before a block handed out ahead of it (module
 /// doc, In order): a block of `flying` lies at most `reach` blocks before it, with nothing but
 /// held or flying blocks between the two.
-pub(super) fn lands_early(index: u64, flying: &[u64], present: &[bool], reach: u64) -> bool {
+pub(super) fn lands_early(index: u64, flying: &[Flight], present: &[bool], reach: u64) -> bool {
     let held = |at: u64| usize::try_from(at).ok().and_then(|at| present.get(at)).copied();
-    flying.iter().any(|&before| {
-        before < index
-            && index - before <= reach
-            && (before + 1..index).all(|at| held(at) == Some(true) || flying.contains(&at))
+    let is_flying = |at: u64| flying.iter().any(|flight| flight.brings(at));
+    // The nearest one before it: what lies between that and a further one is held or flies too.
+    let before = flying.iter().filter(|flight| flight.end <= index).map(|flight| flight.end - 1);
+    before.max().is_some_and(|before| {
+        index - before <= reach
+            && (before + 1..index).all(|at| held(at) == Some(true) || is_flying(at))
     })
+}
+
+/// How many of `lanes` lanes are kept for the blocks a reader waits for (module doc): a quarter, one
+/// at least; none of a single lane.
+fn spared(lanes: usize) -> usize {
+    (lanes / 4).max(1).min(lanes.saturating_sub(1))
+}
+
+/// The most of `lanes` lanes that fetch what nobody waits for.
+pub(super) fn most_ahead(lanes: usize) -> usize {
+    lanes.saturating_sub(spared(lanes)).max(1)
 }
 
 /// How many of `lanes` lanes may fetch ahead (module doc): `clip` and `lane` are bytes per
 /// second, `lane` 0 before the first block was measured, `pace` the multiple of the clip's
 /// rate the read-ahead aims at.
 pub(super) fn ahead_lanes(clip: u64, lane: u64, lanes: usize, pace: u64) -> usize {
-    let most = lanes.saturating_sub(1).max(1);
+    let most = most_ahead(lanes);
     if lane == 0 {
         return most;
     }
@@ -181,78 +246,75 @@ mod tests {
     /// A block a request, as the first builds fetched.
     const SINGLE: Runs = Runs { from: 0, most: 1 };
 
+    /// Runs in flight, each from its next block up to the one behind its last.
+    fn flying(runs: &[(u64, u64)]) -> Vec<Flight> {
+        let runs = runs.iter().enumerate();
+        runs.map(|(lane, &(next, end))| Flight { lane, next, end, why: Why::Ahead }).collect()
+    }
+
+    /// Every one of `blocks` in flight on its own.
+    fn singles(blocks: &[u64]) -> Vec<Flight> {
+        flying(&blocks.iter().map(|block| (*block, block + 1)).collect::<Vec<_>>())
+    }
+
     #[test]
-    fn an_object_is_cut_into_whole_blocks_and_a_shorter_last_one() {
-        let cut = Cut::new(10, 4);
-        assert_eq!(cut.count(), 3);
+    fn an_object_is_cut_into_whole_blocks_and_stretches_and_a_shorter_last_one() {
+        let cut = Cut::new(10, 4, 4);
+        assert_eq!((cut.count(), cut.stretches()), (3, 3));
         assert_eq!(
             (cut.index_of(0), cut.index_of(3), cut.index_of(4), cut.index_of(9)),
             (0, 0, 1, 2)
         );
         assert_eq!([cut.range(0), cut.range(1), cut.range(2)], [(0, 4), (4, 4), (8, 2)]);
         assert_eq!(cut.range(3), (10, 0), "past the end");
-        assert_eq!(Cut::new(8, 4).count(), 2);
-        assert_eq!(Cut::new(0, 4).count(), 0);
-        assert_eq!(Cut::new(5, 0).count(), 5, "a block is never empty");
+        assert_eq!(Cut::new(8, 4, 8).count(), 2);
+        assert_eq!(Cut::new(0, 4, 8).count(), 0);
+        assert_eq!(Cut::new(5, 0, 0).count(), 5, "a block is never empty");
         // A read's bytes as blocks: within one, across three, to the end and no further.
         assert_eq!(
             [cut.span_of(1, 2), cut.span_of(3, 6), cut.span_of(8, 100)],
             [(0, 0), (0, 2), (2, 2)]
         );
         assert_eq!(cut.span_of(5, 0), (1, 1), "a read of nothing names its block");
+        // Five blocks, three to a stretch.
+        let cut = Cut::new(18, 4, 9);
+        assert_eq!((cut.stretch, cut.stretches()), (12, 2), "whole blocks");
+        assert_eq!([0, 2, 3, 4].map(|block| cut.stretch_of(block)), [0, 0, 1, 1]);
+        assert_eq!([cut.blocks_of(0), cut.blocks_of(1)], [0..3, 3..5]);
+        assert_eq!([cut.stretch_len(0), cut.stretch_len(1), cut.stretch_len(2)], [12, 6, 0]);
     }
 
     #[test]
-    fn a_waited_block_goes_first_then_an_asked_one_then_the_window_and_none_twice() {
+    fn a_waited_block_goes_first_then_the_window_and_none_twice() {
         let present = [true, false, true, false, false, false];
         let job = |index, why| Some(Job { index, count: 1, why });
-        let wish = Wish { waited: Some((3, 4)), asked: Some((1, 1)), window: (0, 2), rest: None };
-        assert_eq!(
-            next_job(&present, &[], &wish, (true, SINGLE)),
-            job(3, Why::Waited),
-            "a seek's block"
-        );
-        assert_eq!(
-            next_job(&present, &[3], &wish, (true, SINGLE)),
-            job(4, Why::Waited),
-            "the next of its span on another lane"
-        );
-        assert_eq!(
-            next_job(&present, &[3, 4], &wish, (true, SINGLE)),
-            job(1, Why::Ahead),
-            "then the asked"
-        );
-        assert_eq!(
-            next_job(&present, &[3, 4], &wish, (false, SINGLE)),
-            None,
-            "a lane kept for the waited"
-        );
-        let rest = Wish { waited: None, asked: None, window: (2, 9), rest: None };
-        assert_eq!(
-            next_job(&present, &[], &rest, (true, SINGLE)),
-            job(3, Why::Ahead),
-            "from the position"
-        );
-        assert_eq!(
-            next_job(&present, &[3, 4, 5], &rest, (true, SINGLE)),
-            None,
-            "it ends with the object"
-        );
-        let held = Wish { waited: Some((0, 0)), asked: Some((2, 2)), window: (0, 0), rest: None };
-        assert_eq!(next_job(&present, &[], &held, (true, SINGLE)), None, "nothing is missing");
-        let whole = Wish { waited: None, asked: None, window: (4, 5), rest: Some((0, 3)) };
-        assert_eq!(
-            next_job(&present, &[], &whole, (true, SINGLE)),
-            job(4, Why::Ahead),
-            "to the end first"
-        );
-        assert_eq!(
-            next_job(&present, &[4, 5], &whole, (true, SINGLE)),
-            job(1, Why::Ahead),
-            "then before"
-        );
-        let past = Wish { waited: Some((9, 9)), asked: None, window: (9, 17), rest: None };
-        assert_eq!(next_job(&present, &[], &past, (true, SINGLE)), None, "past the end");
+        let next = |blocks: &[u64], wish: &Wish<'_>, ahead| {
+            next_job(&present, &singles(blocks), wish, (ahead, SINGLE))
+        };
+        let wish = Wish { waited: &[(3, 4)], window: (0, 2), rest: None };
+        assert_eq!(next(&[], &wish, true), job(3, Why::Waited), "a seek's block");
+        assert_eq!(next(&[3], &wish, true), job(4, Why::Waited), "its next on another lane");
+        assert_eq!(next(&[3, 4], &wish, true), job(1, Why::Ahead), "then the window");
+        assert_eq!(next(&[3, 4], &wish, false), None, "a lane kept for the waited");
+        let two = Wish { waited: &[(3, 3), (5, 5)], ..wish };
+        assert_eq!(next(&[], &two, false), job(5, Why::Waited), "the newest wait first");
+        assert_eq!(next(&[5], &two, false), job(3, Why::Waited), "then the one before");
+        let rest = Wish { waited: &[], window: (2, 9), rest: None };
+        assert_eq!(next(&[], &rest, true), job(3, Why::Ahead), "from the position");
+        assert_eq!(next(&[3, 4, 5], &rest, true), None, "it ends with the object");
+        let held = Wish { waited: &[(0, 0)], window: (0, 0), rest: None };
+        assert_eq!(next(&[], &held, true), None, "nothing is missing");
+        let whole = Wish { waited: &[], window: (4, 5), rest: Some((0, 3)) };
+        assert_eq!(next(&[], &whole, true), job(4, Why::Ahead), "to the end first");
+        assert_eq!(next(&[4, 5], &whole, true), job(1, Why::Ahead), "then before");
+        let past = Wish { waited: &[(9, 9)], window: (9, 17), rest: None };
+        assert_eq!(next(&[], &past, true), None, "past the end");
+        // A run brings blocks 1 to 5: a reader does not wait for its end.
+        let run = flying(&[(1, 6)]);
+        let far =
+            |span| next_job(&present, &run, &Wish { waited: &[span], ..wish }, (true, SINGLE));
+        assert_eq!(far((4, 5)), job(4, Why::Waited), "far back in the run");
+        assert_eq!(far((1, 1)), None, "its next block comes anyway");
     }
 
     /// Regression: a storage refused a clip after 443 requests for its 232 MB.
@@ -264,29 +326,24 @@ mod tests {
         const BLOCKS: u64 = 443;
         let open = |seek_at: Option<usize>| {
             let mut present = vec![false; 443];
-            let mut flying: Vec<Job> = Vec::new();
+            let mut flying: Vec<Flight> = Vec::new();
             let mut position = 0_u64;
             let mut jobs: Vec<Job> = Vec::new();
             loop {
-                let wish = Wish {
-                    waited: None,
-                    asked: None,
-                    window: (position, BLOCKS - 1),
-                    rest: position.checked_sub(1).map(|before| (0, before)),
-                };
+                let rest = position.checked_sub(1).map(|before| (0, before));
+                let wish = Wish { waited: &[], window: (position, BLOCKS - 1), rest };
                 let runs = Runs { from: position, most: 16 };
                 while flying.len() < 7 {
-                    let blocks: Vec<u64> =
-                        flying.iter().flat_map(|job| job.index..job.index + job.count).collect();
-                    let Some(job) = next_job(&present, &blocks, &wish, (true, runs)) else { break };
-                    flying.push(job);
+                    let Some(job) = next_job(&present, &flying, &wish, (true, runs)) else { break };
+                    let end = job.index + job.count;
+                    flying.push(Flight { lane: 0, next: job.index, end, why: job.why });
                     jobs.push(job);
                 }
                 if flying.is_empty() {
                     break;
                 }
                 let landed = flying.remove(0);
-                for at in landed.index..landed.index + landed.count {
+                for at in landed.next..landed.end {
                     let slot = &mut present[usize::try_from(at).unwrap()];
                     assert!(!std::mem::replace(slot, true), "block {at} was fetched twice");
                 }
@@ -313,45 +370,49 @@ mod tests {
         let present = [false, false, false, true, false, false, false, false, false, false];
         let runs = Runs { from: 0, most: 4 };
         let job = |index, count| Some(Job { index, count, why: Why::Ahead });
-        let whole = Wish { waited: None, asked: None, window: (0, 9), rest: None };
-        assert_eq!(next_job(&present, &[0, 1], &whole, (true, runs)), job(2, 1), "a held block");
-        assert_eq!(next_job(&present, &[0, 1, 2, 6], &whole, (true, runs)), job(4, 2), "a flying");
-        assert_eq!(next_job(&present, &[0, 1, 2, 4], &whole, (true, runs)), job(5, 4), "the most");
+        let next = |blocks: &[u64], wish: &Wish<'_>, runs| {
+            next_job(&present, &singles(blocks), wish, (true, runs))
+        };
+        let whole = Wish { waited: &[], window: (0, 9), rest: None };
+        assert_eq!(next(&[0, 1], &whole, runs), job(2, 1), "a held block");
+        assert_eq!(next(&[0, 1, 2, 6], &whole, runs), job(4, 2), "a flying");
+        assert_eq!(next(&[0, 1, 2, 4], &whole, runs), job(5, 4), "the most");
         let window = Wish { window: (5, 6), ..whole };
         let far = Runs { from: 0, most: 16 };
-        assert_eq!(next_job(&present, &[], &window, (true, far)), job(5, 2), "the span's end");
+        assert_eq!(next(&[], &window, far), job(5, 2), "the span's end");
         // Before the read position nothing is near the playhead: full runs.
         let before = Wish { window: (9, 9), rest: Some((0, 8)), ..whole };
-        let at_end = Runs { from: 9, most: 3 };
-        assert_eq!(next_job(&present, &[9], &before, (true, at_end)), job(0, 3));
+        assert_eq!(next(&[9], &before, Runs { from: 9, most: 3 }), job(0, 3));
         // A block a reader waits for is one request, whatever lies beside it.
-        let waited = Wish { waited: Some((4, 7)), ..whole };
+        let waited = Wish { waited: &[(4, 7)], ..whole };
         let alone = Some(Job { index: 4, count: 1, why: Why::Waited });
-        assert_eq!(next_job(&present, &[], &waited, (true, far)), alone);
+        assert_eq!(next(&[], &waited, far), alone);
     }
 
     #[test]
     fn a_block_that_landed_before_one_handed_out_ahead_of_it_is_early() {
         let present = [true, false, true, true, false, true, true, true, true, true];
+        let early =
+            |index, blocks: &[u64], reach| lands_early(index, &singles(blocks), &present, reach);
         // Block 1 flies: 2 and 3 landed before it.
-        assert!(lands_early(2, &[1], &present, 7) && lands_early(3, &[1], &present, 7));
-        assert!(!lands_early(0, &[1], &present, 7), "what lies before it did not");
+        assert!(early(2, &[1], 7) && early(3, &[1], 7));
+        assert!(!early(0, &[1], 7), "what lies before it did not");
         // Block 4 is missing and nobody fetches it: what lies behind it is an island of its
         // own, not a ragged front.
-        assert!(!lands_early(5, &[1], &present, 7));
-        assert!(lands_early(5, &[1, 4], &present, 7), "both fly: one front");
-        assert!(lands_early(9, &[4], &present, 7) && !lands_early(9, &[4], &present, 4), "reach");
-        assert!(!lands_early(2, &[], &present, 7), "nothing flies");
+        assert!(!early(5, &[1], 7));
+        assert!(early(5, &[1, 4], 7), "both fly: one front");
+        assert!(early(9, &[4], 7) && !early(9, &[4], 4), "reach");
+        assert!(!early(2, &[], 7), "nothing flies");
     }
 
     #[test]
-    fn the_read_ahead_takes_the_lanes_that_bring_its_pace_and_leaves_one_free() {
+    fn the_read_ahead_takes_the_lanes_that_bring_its_pace_and_leaves_a_quarter_free() {
         // A 100 Mbit/s clip on lanes of 140 Mbit/s, four times as fast: three lanes.
         assert_eq!(ahead_lanes(12_500_000, 17_500_000, 8, 4), 3);
         assert_eq!(ahead_lanes(2_500_000, 17_500_000, 8, 4), 1, "a small clip: one lane");
-        assert_eq!(ahead_lanes(50_000_000, 17_500_000, 8, 4), 7, "never the last lane");
-        assert_eq!(ahead_lanes(12_500_000, 0, 8, 4), 7, "not measured yet");
-        assert_eq!(ahead_lanes(12_500_000, 17_500_000, 1, 4), 1, "one lane does both");
+        assert_eq!(ahead_lanes(50_000_000, 17_500_000, 8, 4), 6, "never the last two of eight");
+        assert_eq!(ahead_lanes(12_500_000, 0, 16, 4), 12, "not measured yet");
+        assert_eq!([1, 2, 3].map(most_ahead), [1, 1, 2], "one lane does both");
         assert_eq!(ahead_lanes(0, 17_500_000, 8, 4), 1);
     }
 }

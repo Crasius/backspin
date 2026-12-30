@@ -200,7 +200,7 @@ fn clip_round_trip(rig: &Rig, target: &dyn Target, name: &str, len: usize) -> Cl
     // The whole video comes back as it was.
     let back = rig.dir.join(format!("back/cs2/{name}.mp4"));
     let downloaded = rig.transfer(target, PART_SIZE, |t| {
-        t.download(Bringing { copy: &copy, dest: &back, map: None }, &|_, _| {})
+        t.download(Bringing { copy: &copy, dest: &back, map: None, held: None }, &|_, _| {})
     });
     let downloaded = live.hold(&format!("download of {name}"), downloaded);
     rig.say(format!(
@@ -241,7 +241,7 @@ fn net_b2_6_clips_go_up_verified_and_read_back_in_ranges() {
     }
     let back = rig.dir.join("back/cs2/replaced.mp4");
     let failed = rig.transfer(&target, PART_SIZE, |t| {
-        t.download(Bringing { copy: &old, dest: &back, map: None }, &|_, _| {})
+        t.download(Bringing { copy: &old, dest: &back, map: None, held: None }, &|_, _| {})
     });
     rig.say(format!(
         "download of the replaced copy: refused: {}, no file left: {}",

@@ -105,7 +105,7 @@ bsp_i18n::catalog!("en", "de", "es");
 
 pub use audio::gain;
 pub use decode::{ClipSource, FileBytes, Sound, Wake};
-pub use player::{Env, Player, REST};
+pub use player::{Env, Head, Marks, Player, REST};
 pub use rate::{Rate, Speed};
 #[cfg(feature = "test-support")]
 pub use render::Samples;

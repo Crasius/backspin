@@ -3,12 +3,10 @@
 //!
 //! - [`protocol`]: the recorder's pipe, [`Command`] from the app and the storages, [`Notice`]
 //!   from the recorder, as serde JSON; [`Protocol`] ties a pipe's two message types together.
-//! - [`storage`]: the pipes of a storage, which the host runs for an add-on that keeps clips
-//!   elsewhere: the control pipe's messages, a data pipe's blocks, the names by the storage's id.
-//!   No message of any pipe carries a key.
+//! - [`storage`]: the pipe of a storage, which the host runs for an add-on that keeps clips
+//!   elsewhere: its messages, and the names by the storage's id. No message of any pipe carries a
+//!   key.
 //! - [`host`]: the add-on host's pipe, carrying the contract's `link` messages.
-//! - [`data`]: a stream's data pipe on the wire: a block request, an answer's head and bytes.
-//! - [`held`]: the map of what a storage holds of a track, the bytes of a track's map pipe.
 //! - [`frame`]: a `u32` little-endian length and the body, at most 1 MiB (64 MiB on the host's
 //!   pipe), with typed errors.
 //! - [`PipeServer`] and [`PipeClient`], one per protocol: [`IpcServer`] (recorder) and
@@ -27,9 +25,7 @@
 bsp_i18n::catalog!("en", "de", "es");
 
 mod client;
-pub mod data;
 pub mod frame;
-pub mod held;
 pub mod host;
 mod instance;
 #[cfg(test)]
@@ -55,8 +51,7 @@ pub use server::{
     ClientId, FromClient, IpcServer, MAX_CLIENTS, NoticeSender, PipeSender, PipeServer,
 };
 pub use storage::{
-    StorageClient, StorageEvent, StoragePipe, StorageServer, storage_data_pipe_name,
-    storage_instance, storage_pipe_name,
+    StorageClient, StorageEvent, StoragePipe, StorageServer, storage_instance, storage_pipe_name,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use worker::test_support;

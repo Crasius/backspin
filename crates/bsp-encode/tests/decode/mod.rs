@@ -31,9 +31,9 @@ pub fn frames<'a>(
     let mut decoder =
         Decoder::open(&gpu, &config, room).expect("the GPU's decoder takes the stream");
     decoder.prime().expect("prime the decoder");
-    let mut scratch = Vec::new();
+    let mut units = Vec::new();
     for (index, packet) in packets.enumerate() {
-        let sample = FrameData::of(index, sample_of(codec, packet, &mut scratch).to_vec());
+        let sample = FrameData::of(index, sample_of(codec, packet, &mut units).to_vec());
         let frame = decoder.send(&sample, true).expect("the decoder takes the sample");
         let frame = frame.expect("its picture").into_host().expect("it in system memory");
         assert_eq!((frame.width(), frame.height()), size, "{codec:?}: the frame's size");

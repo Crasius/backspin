@@ -1,9 +1,9 @@
-//! Stand-ins for the tests: a storage in memory behind [`FakeDial`] (the link without a pipe) and a
-//! data pipe server over bytes in memory ([`serve_track`]). The storage walkthroughs use them
+//! Stand-ins for the tests: a storage in memory behind [`FakeDial`] (the link without a pipe) and
+//! the clips it plays, in files of a test's own ([`Shelf`]). The storage walkthroughs use them
 //! instead of a real one.
 
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, Sender};
+use std::path::Path;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use ui_theme::test_support::wait::Wake;
@@ -12,11 +12,9 @@ use backspin_contract::drawing::Drawing;
 use backspin_contract::link::AddonState;
 use backspin_contract::place::Place;
 use backspin_contract::view::{Icon, Kind, Look, Node, Space, TextStyle, Weight};
-use bsp_ipc::data;
-use bsp_ipc::held::HeldMap;
 use bsp_ipc::storage::VERSION;
-use bsp_ipc::storage::block::{BLOCK, BLOCK_LEN, BlockStatus};
-use bsp_ipc::storage::message::{Action, ClipOffer, FromStorage, ToStorage};
+use bsp_ipc::storage::message::{Action, ClipOffer, FromStorage, ToStorage, Track, Want};
+use bsp_media::held::{self, HeldMap, PIECE, STRETCH};
 
 use super::link::{Deliver, Dial, Incoming, Wire};
 use super::{Standing, Storage};
@@ -224,76 +222,78 @@ impl Dial for FakeDial {
     }
 }
 
-/// How a test's data pipe answers.
+/// How the parts of a track come once its reader asks.
 #[derive(Clone)]
 pub enum Serve {
-    Blocks,
-    /// Answers each request once this returned, called on the pipe's thread, as a block fetched
-    /// from far away.
-    After(Arc<dyn Fn() + Send + Sync>),
-    /// Reads the first request, calls this and never answers.
-    Hang(Arc<dyn Fn() + Send + Sync>),
+    /// All of it is here.
+    Held,
+    /// Only what a read waits for, at once.
+    Asked,
+    /// What a read waits for, from far away: this gets the message that says it is here, and the
+    /// test hands it on ([`FakeDial::push`]).
+    Late(Arc<dyn Fn(FromStorage) + Send + Sync>),
 }
 
-static PIPES: AtomicU64 = AtomicU64::new(0);
-
-/// A fresh data pipe name for this process.
-pub fn pipe_name(tag: &str) -> String {
-    let n = PIPES.fetch_add(1, Ordering::Relaxed);
-    format!(r"\\.\pipe\Backspin-AddonTest.{tag}.{}.{n}", std::process::id())
+/// One track of a clip as a storage brings it: its bytes lie in files in a folder of its own, and
+/// what the reader is told is here follows [`Serve`].
+pub struct Shelf {
+    track: Track,
+    serve: Serve,
+    held: Mutex<HeldMap>,
 }
 
-/// Serves `bytes` in blocks on the new data pipe `name` from a thread of its own, until the app
-/// closes its end.
-pub fn serve_track(name: &str, bytes: Arc<[u8]>, serve: Serve) {
-    let pipe = data::listen(name).unwrap();
-    std::thread::spawn(move || {
-        if data::accept(&pipe).is_err() {
-            return;
+impl Shelf {
+    /// `bytes` and their stored layout, in `folder`.
+    pub fn new(folder: &Path, bytes: &[u8], layout: Option<&[u8]>, serve: Serve) -> Self {
+        std::fs::create_dir_all(folder).unwrap();
+        let mut held = HeldMap::none((u64::try_from(bytes.len()).unwrap(), PIECE, STRETCH));
+        for (stretch, part) in (0_u64..).zip(bytes.chunks(usize::try_from(STRETCH).unwrap())) {
+            std::fs::write(folder.join(held::file_name(stretch, 1)), part).unwrap();
         }
-        let mut pipe = pipe;
-        while let Ok(request) = data::read_request(&mut pipe) {
-            if let Serve::Hang(asked) = &serve {
-                asked();
-                // Holds the pipe open and never answers, until the app cancels and closes.
-                let mut rest = [0_u8; 1];
-                let _closed = std::io::Read::read(&mut pipe, &mut rest);
-                return;
-            }
-            if let Serve::After(come) = &serve {
-                come();
-            }
-            let start = usize::try_from(request.block * BLOCK).unwrap_or(usize::MAX);
-            let block = bytes.get(start..).map(|rest| &rest[..rest.len().min(BLOCK_LEN)]);
-            let written = match block {
-                Some(block) if !block.is_empty() => {
-                    data::write_answer(&mut pipe, BlockStatus::Ok, block)
-                }
-                _ => data::write_answer(&mut pipe, BlockStatus::Refused, b""),
-            };
-            if written.is_err() {
-                return;
-            }
-        }
-    });
-}
+        held.files.fill(1);
+        let layout = layout.map(|layout| {
+            let path = folder.join("layout");
+            std::fs::write(&path, layout).unwrap();
+            path.to_string_lossy().into_owned()
+        });
+        let (len, identity) = (held.len, "\"etag\"".to_owned());
+        let folder = folder.to_string_lossy().into_owned();
+        Self { track: Track { len, identity, folder, layout }, serve, held: Mutex::new(held) }
+    }
 
-/// Serves the map of what the add-on holds on the new data pipe `name` from a thread of its own:
-/// each request's version goes to `asked`, and the next of `maps` answers it. Ends with either.
-pub fn serve_maps(name: &str, asked: Sender<u64>, maps: Receiver<HeldMap>) {
-    let mut pipe = data::listen(name).unwrap();
-    std::thread::spawn(move || {
-        if data::accept(&pipe).is_err() {
-            return;
+    pub fn track(&self) -> Track {
+        self.track.clone()
+    }
+
+    /// The map of the track with its first `pieces` pieces.
+    pub fn map(&self, pieces: u64) -> Vec<u8> {
+        let mut map = self.held.lock().unwrap().clone();
+        for piece in 0..pieces.min(map.len.div_ceil(map.piece)) {
+            held::set(&mut map.bits, piece);
         }
-        while let Ok(request) = data::read_request(&mut pipe) {
-            if asked.send(request.block).is_err() {
-                return;
-            }
-            let Ok(map) = maps.recv() else { return };
-            if data::write_answer(&mut pipe, BlockStatus::Ok, &map.encode()).is_err() {
-                return;
-            }
+        map.shown.clone_from(&map.bits);
+        map.encode()
+    }
+
+    /// What the storage says to the reader of track `track` of `stream`, who wants `want`.
+    pub fn told(&self, (stream, track): (u32, u32), want: Want) -> Option<FromStorage> {
+        let Want::Waits { offset, len } = want else { return None };
+        if matches!(self.serve, Serve::Held) {
+            return Some(FromStorage::Held { stream, track, map: self.map(u64::MAX) });
         }
-    });
+        let mut held = self.held.lock().unwrap();
+        for piece in offset / PIECE..=(offset + len - 1).min(held.len - 1) / PIECE {
+            held::set(&mut held.bits, piece);
+        }
+        held.version += 1;
+        drop(held);
+        let told = FromStorage::Held { stream, track, map: self.map(0) };
+        match &self.serve {
+            Serve::Late(far) => {
+                far(told);
+                None
+            }
+            _ => Some(told),
+        }
+    }
 }

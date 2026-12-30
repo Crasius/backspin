@@ -27,7 +27,7 @@ use egui::accesskit::Role;
 use egui::{Key, Modifiers, MouseWheelUnit, Pos2, Rect, Vec2, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use ui_library::logic::filter::{Filter, Pick};
+use ui_library::logic::filter::{Filter, Own, Pick};
 use ui_library::logic::moment::Moment;
 use ui_library::logic::place::Where;
 use ui_library::{Choices, PictureSource, Unplayable};
@@ -246,31 +246,37 @@ fn host() -> Added {
     (host, addons)
 }
 
-/// A line that shows `clips` on the wall, over the lines below it.
-fn shows(label: &str, clips: &[u128], below: Vec<Node>) -> Node {
+/// A line that shows `count` clips on the wall, over the lines below it.
+fn shows(label: &str, count: usize, below: Vec<Node>) -> Node {
     let kind = Kind::Item {
         label: label.to_owned(),
         icon: Some(Icon("stack".into())),
-        trailing: clips.len().to_string(),
+        trailing: count.to_string(),
         starts_closed: false,
     };
-    let clips = clips.iter().copied().map(Id).collect();
     let mut node = Node::from(kind);
-    node.look.shows =
-        Some(Shows { title: label.to_owned(), clips, key: label.to_owned(), ..Shows::default() });
+    let (title, key) = (label.to_owned(), label.to_owned());
+    node.look.shows = Some(Shows { title, key, ..Shows::default() });
     node.children = below;
     node
 }
 
+/// What the host is asked for the clips of a line.
+fn line_of(key: &str) -> About {
+    About::Shown(key.to_owned())
+}
+
+/// The clips of the line `key` as its add-on says them.
+fn clips_of(key: &str, clips: &[u128]) -> Content {
+    Content::Clips { key: key.to_owned(), clips: clips.iter().copied().map(Id).collect() }
+}
+
 /// The section "Collections" an add-on puts into the rail.
-fn collections(aces: &[u128]) -> Content {
+fn collections(aces: usize) -> Content {
     let mut list = Node::from(Kind::Column);
     list.look.gap = Some(Space::None);
-    let below = vec![shows("Clutches", &[15, 40], Vec::new()), shows("Aces", aces, Vec::new())];
-    list.children = vec![
-        shows("Highlights", &[1, 2, 7, 15, 40], below),
-        shows("For the montage", &[5, 9, 31], Vec::new()),
-    ];
+    let below = vec![shows("Clutches", 2, Vec::new()), shows("Aces", aces, Vec::new())];
+    list.children = vec![shows("Highlights", 5, below), shows("For the montage", 3, Vec::new())];
     list.tools = [("Find a collection", "magnifying_glass"), ("New collection", "plus")]
         .map(|(hint, icon)| {
             let mut tool = Node::from(Kind::Button {
@@ -301,9 +307,10 @@ fn with_rail((host, mut addons): Added) -> Added {
     ];
     addons.push(("organise", own));
     addons.push(("records", vec![adds("record", Place::WallHead, "", Some(LEAGUE))]));
-    host.show("organise", "collections", About::None, collections(&[2, 7]));
+    host.show("organise", "collections", About::None, collections(2));
+    host.show("organise", "collections", line_of("Aces"), clips_of("Aces", &[2, 7]));
     let rules = "Clips from any game with an ace, and 1 added by hand";
-    host.show("organise", "rules", About::Shown("Aces".to_owned()), line(rules));
+    host.show("organise", "rules", line_of("Aces"), line(rules));
     let record = "7 matches, 5 won, most kills with Ahri";
     host.show("records", "record", About::Game(LEAGUE.to_owned()), line(record));
     (host, addons)
@@ -575,20 +582,23 @@ fn a_groups_own_menu_acts_and_an_add_on_that_is_off_leaves_the_plain_wall() {
 }
 
 #[test]
-fn a_line_of_the_rail_shows_its_clips_at_once_and_follows_its_add_on() {
+fn a_line_of_the_rail_shows_its_clips_and_follows_its_add_on() {
     let added = with_rail(host());
     let (mut harness, host, _scratch) = stage_of(added, Filter::default(), Theme::Dark, BOARD);
     assert!(harness.query_by_label("Collections").is_some());
+    assert!(!host.is_asked("collections", &line_of("Aces")), "nobody came to it");
     harness.get_by_label_contains("Aces").click();
+    // The click, the frame that hears it, and the one after it with the answer.
     harness.step();
     harness.step();
-    assert_eq!(order(&harness), [2, 7], "without an answer of the add-on");
-    assert_eq!(host.take_done(), [], "which was not asked");
-    settle(&mut harness);
+    harness.step();
+    assert_eq!(order(&harness), [2, 7]);
     let head = harness.query_by_label_contains("Clips from any game with an ace");
-    assert!(head.is_some(), "the head is the add-on's");
+    assert!(head.is_some(), "the add-on's head came with them");
+    assert_eq!(host.take_done(), [], "a click on a line does nothing in the add-on");
     // A clip joins the collection, then the collection is deleted.
-    host.show("organise", "collections", About::None, collections(&[2, 7, 15]));
+    host.show("organise", "collections", line_of("Aces"), clips_of("Aces", &[2, 7, 15]));
+    host.show("organise", "collections", About::None, collections(3));
     harness.step();
     settle(&mut harness);
     assert_eq!(order(&harness), [2, 7, 15]);
@@ -600,6 +610,57 @@ fn a_line_of_the_rail_shows_its_clips_at_once_and_follows_its_add_on() {
     harness.step();
     settle(&mut harness);
     assert!(harness.query_by_label("All clips").is_none(), "no rail without add-ons");
+}
+
+#[test]
+fn the_wall_stands_until_the_clips_of_a_line_are_there() {
+    let (mut harness, host, _scratch) =
+        stage_of(with_rail(host()), Filter::default(), Theme::Dark, BOARD);
+    let picks = |harness: &mut Harness<'_, App>, line: &str| {
+        harness.get_by_label_contains(line).click();
+        settle(harness);
+    };
+    let montage = || clips_of("For the montage", &[5, 9]);
+    let all = order(&harness);
+    let is_lit = |harness: &Harness<'_, App>, line: &str| {
+        harness.get_by_label_contains(line).accesskit_node().is_selected() == Some(true)
+    };
+    picks(&mut harness, "For the montage");
+    assert!(host.is_asked("collections", &line_of("For the montage")));
+    assert_eq!(order(&harness), all, "its add-on takes a while");
+    assert!(is_lit(&harness, "For the montage") && !is_lit(&harness, "All clips"));
+    picks(&mut harness, "All clips");
+    host.show("organise", "collections", line_of("For the montage"), montage());
+    settle(&mut harness);
+    assert_eq!(order(&harness), all, "the user went back meanwhile");
+    picks(&mut harness, "Aces");
+    assert_eq!(order(&harness), [2, 7]);
+    picks(&mut harness, "Clutches");
+    assert_eq!(order(&harness), [2, 7], "from line to line too");
+    picks(&mut harness, "For the montage");
+    assert_eq!(order(&harness), [5, 9]);
+}
+
+#[test]
+fn the_wall_starts_with_the_line_it_was_left_on_and_never_with_all_clips() {
+    let mut filter = Filter::default();
+    filter.pick(Pick::Own(Own::new("organise", "Clutches")));
+    let added = with_rail(host());
+    let (mut harness, host, _scratch) = stage_of(added, filter, Theme::Dark, BOARD);
+    assert_eq!(order(&harness), [], "nobody said yet what it shows");
+    host.show("organise", "collections", line_of("Clutches"), clips_of("Clutches", &[15, 40]));
+    settle(&mut harness);
+    assert_eq!(order(&harness), [15, 40]);
+}
+
+#[test]
+fn a_line_picked_while_the_wall_waits_at_the_start_takes_the_place_of_the_kept_one() {
+    let mut filter = Filter::default();
+    filter.pick(Pick::Own(Own::new("organise", "Clutches")));
+    let (mut harness, ..) = stage_of(with_rail(host()), filter, Theme::Dark, BOARD);
+    harness.get_by_label_contains("Aces").click();
+    settle(&mut harness);
+    assert_eq!(order(&harness), [2, 7]);
 }
 
 #[test]

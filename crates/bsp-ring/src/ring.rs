@@ -10,7 +10,8 @@ use bsp_model::clip::AudioTrackKind;
 use bsp_model::time::{HNS_PER_SEC, TimeSpan, Timestamp};
 use bsp_model::units::ByteSize;
 
-use crate::arena::{Arena, Lost};
+use crate::arena::Arena;
+use crate::arena::limit::{self, Lost};
 use crate::block::{Block, NEVER, VIDEO};
 use crate::snapshot::{PacketKind, Snapshot};
 use crate::spill::{self, RamLimit, SlotStore, SpillWorker};
@@ -262,9 +263,21 @@ impl ReplayRing {
         self.is_parked = true;
     }
 
-    /// Copies one encoded video packet into the ring and evicts what no longer fits. Packets
-    /// arrive in pts order without B-frames, so pts is also the decode order.
+    /// Copies one encoded video packet into the ring ([`Self::push_video_with`]).
     pub fn push_video(&mut self, pts: Timestamp, frame: FrameKind, data: &[u8]) {
+        self.push_video_with(pts, frame, data.len(), |place| place.copy_from_slice(data));
+    }
+
+    /// Puts one encoded video packet of `len` bytes, which `write` fills in, into the ring and
+    /// evicts what no longer fits. `write` is not called for a packet the ring does not take.
+    /// Packets arrive in pts order without B-frames, so pts is also the decode order.
+    pub fn push_video_with(
+        &mut self,
+        pts: Timestamp,
+        frame: FrameKind,
+        len: usize,
+        write: impl FnOnce(&mut [u8]),
+    ) {
         let before = self.newest_video();
         if before.is_some_and(|newest| pts <= newest) {
             self.stats.dropped_out_of_order += 1;
@@ -275,12 +288,12 @@ impl ReplayRing {
             self.stats.dropped_before_keyframe += 1;
             return;
         }
-        if !self.is_storable(data) {
+        if !self.is_storable(len) {
             self.stats.dropped_oversize += 1;
             self.awaiting_keyframe = true;
             return;
         }
-        if !self.make_room(pts, data.len()) {
+        if !self.make_room(pts, len) {
             self.lose(pts);
             return;
         }
@@ -291,7 +304,7 @@ impl ReplayRing {
             self.stats.dropped_before_keyframe += 1;
             return;
         }
-        self.arena.write(PacketKind::Video(frame), pts, data);
+        self.arena.write(PacketKind::Video(frame), pts, len, write);
         if frame == FrameKind::Key {
             let closed = self.closed.take();
             let before = closed.map_or(before, |closed| closed.end);
@@ -305,7 +318,7 @@ impl ReplayRing {
 
     /// Copies one encoded audio packet of `track` into the ring and evicts what no longer fits.
     pub fn push_audio(&mut self, track: AudioTrackKind, pts: Timestamp, data: &[u8]) {
-        if !self.is_storable(data) {
+        if !self.is_storable(data.len()) {
             self.stats.dropped_oversize += 1;
             return;
         }
@@ -318,7 +331,7 @@ impl ReplayRing {
             self.lose(pts);
             return;
         }
-        self.arena.write(kind, pts, data);
+        self.arena.write(kind, pts, data.len(), |place| place.copy_from_slice(data));
         self.stats.audio_packets += 1;
         self.evict();
     }
@@ -477,14 +490,14 @@ impl ReplayRing {
     /// all of it would not be enough.
     fn make_room(&mut self, pts: Timestamp, len: usize) -> bool {
         self.arena.take_completions();
-        let short = self.arena.short_of(pts, len);
+        let short = limit::short_of(&self.arena, pts, len);
         if short == 0 {
             return true;
         }
-        if self.arena.reclaimable() < short {
+        if limit::reclaimable(&mut self.arena) < short {
             return false;
         }
-        while self.arena.short_of(pts, len) > 0 {
+        while limit::short_of(&self.arena, pts, len) > 0 {
             if !self.give_up_oldest() {
                 return false;
             }
@@ -499,7 +512,7 @@ impl ReplayRing {
             let next = keyframes.partition_point(|key| key.pts <= lost_to);
             keyframes.get(next).map(|key| key.pts)
         };
-        let Some(lost) = self.arena.give_up(next_key) else { return false };
+        let Some(lost) = limit::give_up(&mut self.arena, next_key) else { return false };
         self.cut_out(lost);
         true
     }
@@ -509,7 +522,7 @@ impl ReplayRing {
     /// half the RAM they may. Frees it under the caller's lock, which no push waits for.
     pub fn make_way(&mut self) {
         self.arena.take_completions();
-        while self.arena.is_past_half() {
+        while limit::is_past_half(&self.arena) {
             // What was given up goes to the pool first.
             if !self.arena.empty_pool() && !self.give_up_oldest() {
                 return;
@@ -572,8 +585,8 @@ impl ReplayRing {
         Some(newest).filter(|newest| *newest != NEVER)
     }
 
-    fn is_storable(&self, data: &[u8]) -> bool {
-        u32::try_from(data.len()).is_ok_and(|len| u64::from(len) <= self.budget)
+    fn is_storable(&self, len: usize) -> bool {
+        u32::try_from(len).is_ok_and(|len| u64::from(len) <= self.budget)
     }
 
     /// Drops whole GOPs, oldest first, while the blocks in use exceed the budget or the oldest

@@ -48,6 +48,7 @@ use super::summing::{Sum, Summing};
 use super::{Backoff, Lanes, PartPlan, Transfer, TransferError, spawn};
 use crate::CloudCopy;
 use crate::pages::Pages;
+use crate::source::HeldParts;
 use crate::target::{ByteRange, ErrorClass, Problem, RemoteRef, Sink, Target, TargetError};
 use crate::verify::{
     Crc64Nvme, Md5, Mismatch, bare_etag, crc64_of_parts, expected_etag, is_of_parts,
@@ -76,6 +77,8 @@ pub struct Bringing<'a> {
     /// Where a download keeps what it has (module doc, The file on the way); `None` for one that
     /// begins anew each time.
     pub map: Option<&'a Path>,
+    /// What this PC has of the copy already, from playing it: it is not fetched again.
+    pub held: Option<&'a HeldParts>,
 }
 
 /// The downloads of a transfer: this module's half of what a [`Transfer`] does.
@@ -108,7 +111,7 @@ impl Downloading<'_, '_> {
         let copy = bringing.copy;
         let ranges = cut(copy.size, &self.lanes, self.part_size.as_bytes());
         let partial = Partial::open(bringing, ranges, self.pace.clock.wall_now())?;
-        let fetched = self.fetch(copy, &partial, told).and_then(|proven| {
+        let fetched = self.fetch(bringing, &partial, told).and_then(|proven| {
             partial.place(copy)?;
             Ok(Downloaded { size: copy.size, proven })
         });
@@ -121,10 +124,11 @@ impl Downloading<'_, '_> {
     /// Fetches what `partial` lacks and holds the whole against the copy; whether it is proven.
     fn fetch(
         &self,
-        copy: &CloudCopy,
+        bringing: Bringing<'_>,
         partial: &Partial,
         told: &dyn Fn(u64, u64),
     ) -> Result<bool, TransferError> {
+        let copy = bringing.copy;
         let total = copy.size.as_bytes();
         partial.look_again(&|| self.pace.wait.stopped())?;
         if self.pace.wait.stopped() {
@@ -155,7 +159,7 @@ impl Downloading<'_, '_> {
             for work in works {
                 let fetches = move || {
                     self.lanes.entered();
-                    self.fetch_ranges(board, copy);
+                    self.fetch_ranges(board, bringing);
                     drop(work);
                 };
                 spawn(scope, ("bsp-download-part", fetches), failed);
@@ -167,8 +171,9 @@ impl Downloading<'_, '_> {
     }
 
     /// Fetches one range after another until none is left or the download ended.
-    fn fetch_ranges(&self, board: &Board<'_>, copy: &CloudCopy) {
-        let remote = RemoteRef::of_copy(copy);
+    fn fetch_ranges(&self, board: &Board<'_>, bringing: Bringing<'_>) {
+        let remote = RemoteRef::of_copy(bringing.copy);
+        let from = (self.target, &remote, bringing.held);
         let mut pages = Pages::default();
         while let Some((number, range)) = board.next() {
             let Some(_lane) = self.lanes.take(self.pace.wait, self.first) else {
@@ -179,7 +184,7 @@ impl Downloading<'_, '_> {
             let mut unwritten = None;
             let fetched = self.attempt(&mut backoff, text!("call.read"), || {
                 let mut into = Writing::new(board, &mut pages, range);
-                let ended = into.fill(self.target, &remote, range).map(|()| into.crc.value());
+                let ended = into.fill(from, range).map(|()| into.crc.value());
                 if ended.is_err() {
                     board.took_back(into.came);
                 }
@@ -273,15 +278,26 @@ impl<'a, 'b> Writing<'a, 'b> {
     }
 
     /// Fetches the whole `range`; a target may hand on less at once than it was asked for.
+    /// What is `held` is not asked for.
     fn fill(
         &mut self,
-        target: &dyn Target,
-        remote: &RemoteRef,
+        (target, remote, held): (&dyn Target, &RemoteRef, Option<&HeldParts>),
         range: ByteRange,
     ) -> Result<(), TargetError> {
         while self.came < range.len {
-            let start = range.start + self.came;
-            let rest = ByteRange { start, len: range.len - self.came };
+            let mut rest = range.from(self.came);
+            match held.map(|held| held.give(rest, self)) {
+                Some(Ok(_)) if self.failed.is_some() => {
+                    return Err(TargetError::stopped(text!("call.read")));
+                }
+                Some(Ok(_)) => continue,
+                // Some may have come before the file did not read on.
+                Some(Err(missing)) => {
+                    rest = range.from(self.came);
+                    rest.len = missing.min(rest.len);
+                }
+                None => {}
+            }
             if target.fetch(remote, rest, self)? == 0 {
                 let what = text!("copy.ends_early");
                 return Err(TargetError::new(Problem::PastEnd, what));

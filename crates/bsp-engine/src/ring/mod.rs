@@ -53,6 +53,7 @@ pub(crate) use route::{AudioRoute, VideoRoute};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use bsp_media::TrackSpec;
+use bsp_media::codec::FrameSample;
 use bsp_model::clip::AudioTrackKind;
 use bsp_model::time::{TimeSpan, Timestamp};
 use bsp_model::units::ByteSize;
@@ -117,9 +118,15 @@ impl SharedRing {
         self.ring.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(crate) fn push_video(&self, pts: Timestamp, keyframe: bool, data: &[u8]) {
+    pub(crate) fn push_video(&self, pts: Timestamp, keyframe: bool, sample: FrameSample<'_>) {
         let kind = if keyframe { FrameKind::Key } else { FrameKind::Delta };
-        self.lock().push_video(pts, kind, data);
+        self.lock().push_video_with(pts, kind, sample.len(), |mut place| {
+            sample.each(|part| {
+                if let Some(here) = place.split_off_mut(..part.len()) {
+                    here.copy_from_slice(part);
+                }
+            });
+        });
     }
 
     pub(crate) fn push_audio(&self, track: AudioTrackKind, pts: Timestamp, data: &[u8]) {

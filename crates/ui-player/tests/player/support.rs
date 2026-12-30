@@ -123,6 +123,7 @@ impl Rig {
             clock: Arc::clone(&clock) as Arc<dyn bsp_model::time::Clock>,
             sound,
             wake: wakes.wake(),
+            redraw: wakes.wake(),
         };
         let repaint = wakes.wake();
         let painted = Arc::new(Mutex::new(Painted::default()));

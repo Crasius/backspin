@@ -10,6 +10,7 @@ pub mod av1;
 pub mod bits;
 pub mod nal;
 pub mod names;
+mod sample;
 
 #[cfg(test)]
 mod tests;
@@ -19,20 +20,7 @@ use bsp_model::clip::VideoCodec;
 use crate::error::Result;
 use av1::{Av1Config, Chroma, ColorDescription};
 use nal::NalConfig;
-
-/// The MP4 sample of one encoded frame of `codec` as the encoder wrote it, in `scratch` where
-/// the sample differs from the frame: AV1 without its temporal delimiters (the AV1 binding,
-/// 2.4), HEVC and H.264 with a length before each NAL unit and without parameter sets ([`nal`],
-/// Two shapes of one stream). `scratch` grows only for a frame larger than any before.
-pub fn sample_of<'a>(codec: VideoCodec, frame: &'a [u8], scratch: &'a mut Vec<u8>) -> &'a [u8] {
-    match codec {
-        VideoCodec::Av1 => av1::strip_temporal_delimiters(frame),
-        VideoCodec::Hevc | VideoCodec::H264 => {
-            nal::to_sample(codec, frame, scratch);
-            scratch
-        }
-    }
-}
+pub use sample::{FrameSample, Units, sample_of};
 
 /// What a codec configuration says about the pictures of its stream.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

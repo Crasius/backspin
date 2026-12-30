@@ -38,6 +38,8 @@ use crate::spill::{
     DiskAccess, NotQueued, RamLimit, SPILL_ALIGN, SPILL_QUEUE, Spill, SpillDone, spill_slots,
 };
 
+pub(crate) mod limit;
+
 /// Upper bound of block slots reserved up front: 1 TiB of 16 MiB blocks. A larger budget still
 /// works; its slot vectors then grow during the first fill.
 const MAX_RESERVED_SLOTS: u64 = 65_536;
@@ -45,9 +47,6 @@ const MAX_RESERVED_SLOTS: u64 = 65_536;
 /// block under the spill thread's write and one spare.
 const SSD_RAM_BLOCKS: u64 = SPILL_QUEUE as u64 + 3;
 
-/// The RAM a clip leaves for the ring at the limit (`crate::spill`, The limit): the blocks SSD
-/// mode works with while its drive keeps up.
-const LIVE_BLOCKS: u64 = SSD_RAM_BLOCKS;
 /// The blocks handed over per block that closes: the closed one, and one the drive did not take
 /// or failed to write before (`crate::spill`, The limit).
 const HAND_OVERS: usize = 2;
@@ -98,13 +97,6 @@ pub(crate) struct Window {
     pub(crate) records: Chunks,
     /// The pts of its last packet of any stream.
     pub(crate) end: Timestamp,
-}
-
-/// The packets of blocks given up at the RAM limit: the pts of the first and of the last.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Lost {
-    pub(crate) from: Timestamp,
-    pub(crate) to: Timestamp,
 }
 
 /// The arena's counters (`crate::RingStats` names them).
@@ -255,51 +247,6 @@ impl Arena {
         self.spill.as_ref().map(|spill| spill.access().clone())
     }
 
-    /// What a packet of `len` bytes at `pts` needs beyond the RAM limit; 0 when it finds room. A
-    /// packet with a block of its own takes the pool's bytes ([`Arena::open_jumbo`]), any other
-    /// one of its blocks.
-    pub(crate) fn short_of(&self, pts: Timestamp, len: usize) -> u64 {
-        let Some(limit) = self.limit else { return 0 };
-        let is_jumbo = len > self.block_size;
-        if !is_jumbo && (self.head_takes(pts, len) || !self.pool.is_empty()) {
-            return 0;
-        }
-        let block = if is_jumbo { len } else { self.block_size + self.align - 1 };
-        let held = self.total.bytes().saturating_sub(self.pooled);
-        (held + byte_len(block)).saturating_sub(limit)
-    }
-
-    /// The RAM that giving up every block that may be given up frees.
-    pub(crate) fn reclaimable(&mut self) -> u64 {
-        (0..self.closed()).filter_map(|index| self.may_give_up(index)).sum()
-    }
-
-    /// Gives up the oldest block in RAM that is neither the head, nor under a write, nor shared
-    /// with a snapshot, and with it every such block after it whose packets are all older than
-    /// the first keyframe after it, which `next_key` finds: they are of no use without it. `None`
-    /// when there is no such block.
-    pub(crate) fn give_up(
-        &mut self,
-        next_key: impl Fn(Timestamp) -> Option<Timestamp>,
-    ) -> Option<Lost> {
-        let mut at = (0..self.closed()).find(|&index| self.may_give_up(index).is_some())?;
-        let mut lost = self.drop_block(at)?;
-        let key = next_key(lost.to);
-        let depends = |entry: &Entry| key.is_none_or(|key| entry.index.is_before(key));
-        while at < self.closed() && self.entries.get(at).is_some_and(depends) {
-            if self.may_give_up(at).is_some()
-                && let Some(more) = self.drop_block(at)
-            {
-                lost.from = lost.from.min(more.from);
-                lost.to = lost.to.max(more.to);
-            } else {
-                at += 1;
-            }
-        }
-        self.trim_records();
-        Some(lost)
-    }
-
     /// Forgets the records from before the oldest block.
     fn trim_records(&mut self) {
         let first = self.entries.front().map(|entry| entry.index.run().first);
@@ -309,37 +256,6 @@ impl Arena {
     /// The blocks before the head.
     fn closed(&self) -> usize {
         self.entries.len().saturating_sub(1)
-    }
-
-    /// The RAM that giving up the block at `index` frees; `None` when nobody may: a snapshot
-    /// reads it, the drive writes it, or its bytes are gone from RAM.
-    fn may_give_up(&mut self, index: usize) -> Option<u64> {
-        match &mut self.entries.get_mut(index)?.stored {
-            Stored::Ram { block } => (!block.is_shared()).then(|| block.heap()),
-            Stored::Writing { .. } | Stored::Disk { .. } => None,
-        }
-    }
-
-    /// Takes the block at `index`, which may be given up, out of the ring; its RAM goes to the
-    /// pool, for the packet that needs it.
-    fn drop_block(&mut self, index: usize) -> Option<Lost> {
-        let (from, to) = self.entries.get(index)?.index.span()?;
-        let Entry { stored: Stored::Ram { block }, seq, index, size, .. } =
-            self.entries.remove(index)?
-        else {
-            return None;
-        };
-        self.payload -= index.payload();
-        self.counts.packets_given_up += index.run().len;
-        self.counts.blocks_given_up += 1;
-        self.in_use = self.in_use.saturating_sub(size);
-        self.ram = self.ram.saturating_sub(block.heap());
-        if block.len() == self.block_size {
-            self.pooled += block.heap();
-            self.pool.push(block);
-        }
-        self.forget_waiting(seq);
-        Some(Lost { from, to })
     }
 
     /// The block `seq` left RAM without the drive.
@@ -355,48 +271,27 @@ impl Arena {
         self.pool.drain(..).count() > 0
     }
 
-    /// Whether the rings of this drive hold more than half the RAM they may.
-    pub(crate) fn is_past_half(&self) -> bool {
-        self.limit.is_some_and(|limit| self.total.bytes() > limit / 2)
-    }
-
-    /// Whether a snapshot of the blocks `first..=last` leaves the ring enough RAM to go on at the
-    /// limit: what no give-up can free (the head, the blocks snapshots share, those under a write
-    /// and these) and the rest of the [`LIVE_BLOCKS`] stay within it. A block under a write is no
-    /// live one here: the drive that brought the ring to its limit may never finish it.
-    fn admits(&mut self, first: usize, last: usize) -> bool {
-        let (Some(limit), true) = (self.limit, self.spill.is_some()) else { return true };
-        let block = byte_len(self.block_size + self.align - 1);
-        // While the drive keeps up, RAM holds a few blocks and no look at them is needed.
-        if self.total.bytes() + LIVE_BLOCKS * block <= limit {
-            return true;
-        }
-        let head = self.closed();
-        let free: u64 =
-            (0..first).chain(last + 1..head).filter_map(|index| self.may_give_up(index)).sum();
-        let kept = self.total.bytes().saturating_sub(self.pooled + free);
-        // The head goes on taking packets unless this snapshot shares it.
-        let live = u64::from(last < head);
-        kept + (LIVE_BLOCKS - live) * block <= limit
-    }
-
     fn index_of(&self, seq: u64) -> Option<usize> {
         self.entries.binary_search_by_key(&seq, |entry| entry.seq).ok()
     }
 
-    /// Copies the packet `data` into the arena.
-    pub(crate) fn write(&mut self, kind: PacketKind, pts: Timestamp, data: &[u8]) {
-        let offset = if data.len() > self.block_size {
-            self.open_jumbo(pts, data);
-            0
-        } else {
-            if !self.head_takes(pts, data.len()) {
-                self.open_block(pts);
-            }
-            self.append(data)
-        };
+    /// Makes a place of `len` bytes for a packet, which `fill` writes.
+    pub(crate) fn write(
+        &mut self,
+        kind: PacketKind,
+        pts: Timestamp,
+        len: usize,
+        fill: impl FnOnce(&mut [u8]),
+    ) {
+        if len > self.block_size {
+            self.open_jumbo(pts, len);
+        } else if !self.head_takes(pts, len) {
+            self.open_block(pts);
+        }
+        let (offset, place) = self.append(len);
+        fill(place);
         let offset = u32::try_from(offset).expect("offsets stay below the block size of 16 MiB");
-        let len = u32::try_from(data.len()).expect("the ring takes no packet above 4 GiB");
+        let len = u32::try_from(len).expect("the ring takes no packet above 4 GiB");
         let head = self.entries.back_mut().expect("the packet's block was just written");
         let delta = head.index.delta(pts);
         let delta = delta.expect("a packet out of the block's reach opens the next one");
@@ -405,22 +300,22 @@ impl Arena {
         self.payload += u64::from(len);
     }
 
-    /// Copies `data` to the end of the head, which has room for it; where it starts there.
-    fn append(&mut self, data: &[u8]) -> usize {
+    /// The next `len` bytes of the head, which has room for them; where they start there.
+    fn append(&mut self, len: usize) -> (usize, &mut [u8]) {
         let head = self.entries.back_mut();
         let offset = head.as_ref().map_or(0, |entry| entry.used);
-        let end = offset + data.len();
-        head.and_then(|entry| {
-            entry.used = end;
-            match &mut entry.stored {
-                Stored::Ram { block } => block.bytes_mut(),
-                Stored::Writing { .. } | Stored::Disk { .. } => None,
-            }
-        })
-        .and_then(|block| block.get_mut(offset..end))
-        .expect("an open head block is in RAM, owned by the arena alone and has room")
-        .copy_from_slice(data);
-        offset
+        let end = offset + len;
+        let place = head
+            .and_then(|entry| {
+                entry.used = end;
+                match &mut entry.stored {
+                    Stored::Ram { block } => block.bytes_mut(),
+                    Stored::Writing { .. } | Stored::Disk { .. } => None,
+                }
+            })
+            .and_then(|block| block.get_mut(offset..end));
+        let place = place.expect("an open head is in RAM, owned by the arena alone, with room");
+        (offset, place)
     }
 
     /// Frees every block whose packets are all older than `pts`; how many packets that were.
@@ -473,7 +368,7 @@ impl Arena {
         if first > last {
             return Err(CutGap::Nothing);
         }
-        if !is_parked && !self.admits(first, last) {
+        if !is_parked && !limit::admits(self, first, last) {
             self.counts.cuts_refused += 1;
             return Err(CutGap::NoRam);
         }
@@ -559,23 +454,22 @@ impl Arena {
         self.head_closed = false;
     }
 
-    /// A block of exactly `data`, already in it; at the RAM limit it takes the place of pooled
-    /// ones.
-    fn open_jumbo(&mut self, base: Timestamp, data: &[u8]) {
+    /// A block for one packet of `len` bytes; at the RAM limit it takes the place of pooled ones.
+    fn open_jumbo(&mut self, base: Timestamp, len: usize) {
         self.close_head();
-        while self.limit.is_some_and(|limit| self.total.bytes() + byte_len(data.len()) > limit)
+        while self.limit.is_some_and(|limit| self.total.bytes() + byte_len(len) > limit)
             && let Some(pooled) = self.pool.pop()
         {
             self.pooled -= pooled.heap();
         }
         let index = self.next_index(base);
-        let block = Block::of(data, &self.total);
+        let block = Block::new(len, 1, &self.total);
         self.counts.blocks_allocated += 1;
         self.counts.jumbo_blocks += 1;
-        let size = byte_len(data.len());
+        let size = byte_len(len);
         self.ram += block.heap();
         self.in_use += size;
-        self.push_entry(Stored::Ram { block }, index, (data.len(), size));
+        self.push_entry(Stored::Ram { block }, index, (0, size));
         self.head_closed = true;
     }
 

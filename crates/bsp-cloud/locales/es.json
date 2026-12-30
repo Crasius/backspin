@@ -153,22 +153,17 @@
     "file_changed": "el archivo cambió después de subirse",
     "target_changed": "el destino ya no tiene la copia tal como se subió"
   },
-  "fetch": {
-    "stopped": "se detuvo",
-    "not_written": "no se pudo escribir el archivo ({error})",
-    "other_bytes": "los bytes en el almacenamiento en la nube no son los del clip"
-  },
   "measure": {
     "stopped": "se detuvo la medición",
     "no_counters": "No se pueden leer los contadores del adaptador de red: {error}.",
     "nothing_sent": "La subida al destino no transfirió ningún byte."
   },
   "stream": {
-    "buffering": "Cargando",
     "lost": "No se puede conectar con el almacenamiento en la nube. Revisa la conexión e inténtalo de nuevo.",
     "replaced": "Este clip se reemplazó en el almacenamiento en la nube y no se puede reproducir desde ahí.",
     "gone": "Este clip ya no está en el almacenamiento en la nube.",
     "refused": "El almacenamiento en la nube rechazó el acceso. Prueba la conexión en los ajustes de la nube.",
+    "unusable": "El almacenamiento en la nube no entrega partes de este clip, así que no se puede reproducir desde allí. Tráelo de vuelta a este PC para verlo.",
     "cache_failed": "No se pudo escribir en la carpeta de caché de los clips en la nube. Revisa la unidad."
   },
   "age": {

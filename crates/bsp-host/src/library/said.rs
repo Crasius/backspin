@@ -46,13 +46,13 @@ pub(super) fn described(own: &Sidecar) -> Described {
 }
 
 pub(super) fn held(entry: &ClipEntry, is_here: bool, described: Arc<Described>) -> Held {
-    Held {
+    Held::known_by(Held {
         clip: clip_of(entry, is_here),
         video: entry.video_path.clone(),
         has_input: !entry.sidecar.input_removed,
         described,
         version: 0,
-    }
+    })
 }
 
 /// The clip as the contract says it, in the words of the language in use.

@@ -2,9 +2,11 @@
 //! whoever drives it hears what to show, when to come again and whether the interface has something new.
 //!
 //! - **News** ([`Turn::is_news`]). The interface draws again only for what it shows: another state,
-//!   another picture while paused, and while playing the position's next mark ([`Core::watch`]) or, for
-//!   what lies over the picture, every picture. It is told once and then not again until it looked
+//!   another picture while paused, and while playing the position's next mark ([`Marks`]) or, for what
+//!   lies over the picture, every picture. It is told once and then not again until it looked
 //!   ([`Core::look`]).
+//! - **The playhead** ([`Turn::has_moved`]) moves far more often than the page changes, so what follows it
+//!   (`super::head`) is drawn anew without the page.
 
 use std::time::Duration;
 
@@ -29,8 +31,21 @@ pub(super) struct Turn {
     pub(super) next: Option<Duration>,
     /// The interface has something to draw (module doc).
     pub(super) is_news: bool,
+    /// Only the playhead moved.
+    pub(super) has_moved: bool,
     /// The pictures' graphics device is to go ([`Core::rest`]).
     pub(super) is_resting: bool,
+}
+
+/// When the interface draws while a clip plays ([`super::Player::watch`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Marks {
+    /// The page: whenever the position passes another multiple of this,
+    pub every: TimeSpan,
+    /// or one of these, in order.
+    pub at: Vec<TimeSpan>,
+    /// What follows the playhead: whenever it passes another multiple of this.
+    pub head: TimeSpan,
 }
 
 /// What the interface shows of the player, as far as it draws anew when that changes.
@@ -39,15 +54,17 @@ pub(super) struct Glance {
     state: PlayerState,
     is_held: bool,
     picture: Option<usize>,
-    mark: Option<i64>,
+    mark: Option<(i64, usize)>,
 }
 
 /// What the interface knows of the player, and what it wants to know (module doc).
 #[derive(Debug, Default)]
 pub(super) struct News {
-    /// The step of the position it shows; none: it draws with every picture.
-    pub(super) marks: Option<TimeSpan>,
+    /// None: it draws with every picture.
+    pub(super) marks: Option<Marks>,
     seen: Glance,
+    /// Where the playhead was drawn last, in steps.
+    head: Option<i64>,
     /// It was told of something newer than `seen`.
     is_told: bool,
 }
@@ -64,21 +81,36 @@ impl News {
         self.is_told |= is_news;
         is_news
     }
+
+    /// Whether the playhead has to be drawn at `head`.
+    fn moves(&mut self, head: Option<i64>) -> bool {
+        head.is_some() && std::mem::replace(&mut self.head, head) != head
+    }
 }
 
 impl Glance {
     pub(super) fn of(core: &Core) -> Self {
-        let steps = core.news.marks.filter(|_| core.state == PlayerState::Playing);
-        let (picture, mark) = match steps {
+        let (picture, mark) = match marks(core) {
             // Its first picture counts, whatever the marks.
-            Some(step) => {
-                let is_there = core.frames.shown().map(|_| 0);
-                (is_there, Some(core.position().as_hns() / step.as_hns()))
+            Some(marks) => {
+                let (at, is_there) = (core.position(), core.frames.shown().map(|_| 0));
+                let passed = marks.at.partition_point(|mark| *mark <= at);
+                (is_there, Some((steps(at, marks.every), passed)))
             }
             None => (core.frames.shown(), None),
         };
         Self { state: core.state, is_held: core.held.is_some(), picture, mark }
     }
+}
+
+/// The marks of a clip that plays.
+fn marks(core: &Core) -> Option<&Marks> {
+    core.news.marks.as_ref().filter(|_| core.state == PlayerState::Playing)
+}
+
+/// How many times `step` goes into `at`.
+fn steps(at: TimeSpan, step: TimeSpan) -> i64 {
+    at.as_hns() / step.as_hns().max(1)
 }
 
 /// Takes what the decode thread sent and moves the clock on.
@@ -104,11 +136,14 @@ pub(super) fn turn(core: &mut Core) -> Turn {
         audio.null_look(&core.env.wake);
     }
     let is_news = core.news.tell(Glance::of(core));
+    let head = marks(core).map(|marks| steps(core.position(), marks.head));
+    let has_moved = core.news.moves(head) && !is_news;
     Turn {
         picture: core.frames.take_upload(),
         late: core.frames.take_late(),
         next: next_turn(core),
         is_news,
+        has_moved,
         is_resting: core.is_resting,
     }
 }

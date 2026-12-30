@@ -1,27 +1,26 @@
-//! Streams: a clip's bytes for the app's player.
+//! Streams: a clip only on its copy, for the app's player.
 //!
 //! The app opens a stream under a number it chose ([`super::ToStorage::OpenStream`]); the storage
 //! answers [`super::FromStorage::Opened`] with the stream's tracks or
-//! [`super::FromStorage::StreamFailed`]. The bytes themselves never use the control pipe: each
-//! track has data pipes of its own, read in blocks ([`super::super::block`]).
+//! [`super::FromStorage::StreamFailed`]. The bytes never cross the pipe: the storage writes what it
+//! fetches into files in the track's folder, and the app reads those (`bsp_media::held`).
 //!
+//! - **The map.** [`super::FromStorage::Held`] says what is in the files by now: at once when a part
+//!   came that the reader waits for, else a few times a second while something comes. The storage
+//!   begins right after `Opened`; a reader that waits for a part that is here gets the map once more.
+//! - **The reader** says where it is and what it waits for ([`super::ToStorage::ReadStream`]), so what
+//!   it waits for comes first and what follows it next.
 //! - **One track or two.** One MP4 is one track. A platform that delivers the picture and the
-//!   sound as two files opens two, each with its own length, identity and pipes, so a late
-//!   block of sound never holds back a block of picture. Each holds one MP4 track, the picture or
-//!   the sound, in either order: the app joins the two by kind on the timeline they share (DASH
-//!   renditions of one video), and each track's stored layout is its own file's.
-//! - **A wanted block never waits behind a speculative one**: a track names every data pipe it
-//!   serves ([`Track::pipes`]), the first for the block the decoder waits for, any further one for
-//!   reading ahead.
-//! - **A stored layout** (`bsp_media::Layout`) crosses as the bytes of a pipe of its own
-//!   ([`Track::layout_pipe`]), because a long recording's can exceed a control frame.
+//!   sound as two files opens two, each with its own length, identity and folder. Each holds one MP4
+//!   track, the picture or the sound, in either order: the app joins the two by kind on the timeline
+//!   they share (DASH renditions of one video), and each track's stored layout is its own file's.
+//! - **A stored layout** (`bsp_media::Layout`) is a file too ([`Track::layout`]), because a long
+//!   recording's can exceed a frame. The app reads it before it plays.
 
 use serde::{Deserialize, Serialize};
 
 /// Tracks a stream has at most.
 pub const MAX_TRACKS: usize = 2;
-/// Data pipes a track serves at most (our own).
-pub const MAX_TRACK_PIPES: usize = 4;
 
 /// One track of an opened stream.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,18 +30,23 @@ pub struct Track {
     /// What tells this object from a replaced one (an `ETag`, a version): the app's caches
     /// key on it.
     pub identity: String,
-    /// The names of the track's data pipes, the first for wanted blocks (module doc).
-    pub pipes: Vec<String>,
-    /// The pipe that serves the stored layout as a track of its own, when one is stored.
+    /// The folder its files lie in.
+    pub folder: String,
+    /// The file with its stored layout, when one is stored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub layout_pipe: Option<String>,
+    pub layout: Option<String>,
 }
 
-impl Track {
-    /// Whether the track names at least one pipe and at most [`MAX_TRACK_PIPES`].
-    pub fn is_well_formed(&self) -> bool {
-        (1..=MAX_TRACK_PIPES).contains(&self.pipes.len())
-    }
+/// What a track's reader wants, in bytes of the track (`bsp_media::held::Want`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "is")]
+pub enum Want {
+    /// It reads up to here now.
+    At { offset: u64 },
+    /// It waits for the first of these bytes and reads on to the last.
+    Waits { offset: u64, len: u64 },
+    /// File `number` of `stretch` is not there any more.
+    Gone { stretch: u64, number: u32 },
 }
 
 /// How a stream is.
@@ -56,23 +60,4 @@ pub enum StreamState {
     Lost {
         sentence: String,
     },
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_track_names_its_pipes_within_bounds() {
-        let track = Track {
-            len: 3 << 30,
-            identity: "\"etag\"".to_owned(),
-            pipes: vec!["wanted".to_owned(), "ahead".to_owned()],
-            layout_pipe: None,
-        };
-        assert!(track.is_well_formed());
-        assert!(!Track { pipes: Vec::new(), ..track.clone() }.is_well_formed());
-        let many = vec![String::new(); MAX_TRACK_PIPES + 1];
-        assert!(!Track { pipes: many, ..track }.is_well_formed());
-    }
 }

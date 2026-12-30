@@ -62,6 +62,7 @@ use super::pick::Pick;
 use super::platform::{Event as Ended, Line};
 use super::spool::{Spool, SpoolReader};
 use super::*;
+use crate::frame::encode::seam;
 
 /// An export with none before it in its process.
 fn run(
@@ -692,6 +693,26 @@ fn assert_sound(before: &Mp4File, after: &Mp4File, video: &Track) {
         let offset = presented(new).0 - presented(video).0;
         let aac_frame = new.spec.span(i64::from(AAC_FRAME));
         assert!(offset <= aac_frame, "audio offset {offset}");
+    }
+}
+
+/// An NVIDIA card's textures have rows below the picture; an encoder that refuses them gets ones
+/// without (`crate::frame::inputs`, Spare rows), and the file every picture.
+#[test]
+#[ignore = "gpu: a D3D11 device on the high-performance adapter and its hardware encoder"]
+fn an_export_whose_encoder_refuses_the_rows_below_the_picture_has_every_picture() {
+    let dir = TempDir::new("export-rows");
+    let source = pattern_clip(&dir, &[AudioTrackKind::Game]);
+    let destination = dir.join("out.mp4");
+    let job = overlay_job(&source, destination.clone(), layers(&dir));
+    seam::refuse_spare_rows(true);
+    let report = run(&job, &still(), &Control::new(), &mut |_| {}).expect("the export runs");
+    seam::refuse_spare_rows(false);
+    assert_eq!(report.frames, test_support::FRAMES as u64);
+    let wanted = [0, 36];
+    for (clean, exported) in decoded(&source, &wanted).iter().zip(decoded(&destination, &wanted)) {
+        let outside = luma_difference(&exported, clean, &[PAD, KEY], false);
+        assert!(outside < 4.0, "the clip's picture: {outside}");
     }
 }
 

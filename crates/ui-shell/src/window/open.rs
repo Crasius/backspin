@@ -2,12 +2,15 @@
 //! life means for them.
 //!
 //! - **One frame a turn.** winit's loop comes round between two frames, so input is taken before the
-//!   next one is drawn, however long frames take.
+//!   next one is drawn, however long frames take. When nothing is due the turn sleeps
+//!   (`crate::platform::bell`), never winit.
 //! - **A frame needs a slot** of the chain (`crate::platform::chain`). When none comes, because the
 //!   display is off or the PC is locked, the app's logic still runs for whoever asked, and the frame is
 //!   owed until a slot comes.
 //! - **Nobody sees a minimized window**: it draws nothing. The app's logic runs when somebody asks, at
 //!   most ten times a second ([`TICK`]).
+//! - **The last frame once more** ([`Open::draw_again`]) is what a playhead costs that moves on a page
+//!   where nothing else does (`crate::live`): no pass of the page, the same meshes and one new.
 //! - **A frame of a new size** is drawn before the window has it (`crate::platform::edge`).
 //! - **Pictures** that never reached the device, or went with it, start over before the next frame
 //!   (`Page::start_over`). One that a worker still brings from before then is missed by the painter
@@ -20,7 +23,7 @@ use bsp_model::time::{Clock, TimeSpan, Timestamp};
 use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
 use windows::Win32::Foundation::HWND;
 use winit::event::WindowEvent;
-use winit::event_loop::{ActiveEventLoop, ControlFlow};
+use winit::event_loop::ActiveEventLoop;
 use winit::platform::windows::MonitorHandleExtWindows as _;
 use winit::window::Window;
 
@@ -28,10 +31,11 @@ use super::due::{Due, Next};
 use super::life::{Answer, Life, Made, Make};
 use super::make::{Ahead, Outcome, Place};
 use super::pace::Pace;
-use super::page::{Facts, Page, Unseen};
-use super::screen::{LARGEST, Screen};
+use super::page::{Drawn, Facts, Page, Unseen};
+use super::screen::{LARGEST, Screen, Turn};
 use super::{icon, make};
-use crate::platform::chain::{Shown, When, Woke};
+use crate::platform::bell::{Bell, Rang, Woke};
+use crate::platform::chain::{Shown, When};
 use crate::platform::edge::{self, Edge};
 
 /// How long a due frame waits for a slot before the app's logic runs without one.
@@ -65,6 +69,7 @@ pub(crate) struct Open {
     ahead: Ahead,
     pace: Pace,
     due: Arc<Due>,
+    bell: Arc<Bell>,
     clock: Arc<dyn Clock>,
     made: Arc<dyn Fn(u64, Outcome) + Send + Sync>,
     /// The display the window stands on (`HMONITOR`).
@@ -79,6 +84,8 @@ pub(crate) struct Open {
     owes_frame: bool,
     /// The size of a frame that is drawn and waits for the window to get it.
     held: Option<[u32; 2]>,
+    /// The last frame, while parts of it move by themselves.
+    moving: Option<Drawn>,
 }
 
 /// Whether anybody can see the window.
@@ -97,6 +104,7 @@ pub(crate) struct Parts {
     pub(crate) edge: Edge,
     pub(crate) ahead: Ahead,
     pub(crate) due: Arc<Due>,
+    pub(crate) bell: Arc<Bell>,
     pub(crate) clock: Arc<dyn Clock>,
     /// Hears on whatever thread how the making of a device ended.
     pub(crate) made: Arc<dyn Fn(u64, Outcome) + Send + Sync>,
@@ -104,7 +112,7 @@ pub(crate) struct Parts {
 
 impl Open {
     pub(crate) fn new(parts: Parts) -> Result<Self, Problem> {
-        let Parts { window, page, edge, ahead, due, clock, made } = parts;
+        let Parts { window, page, edge, ahead, due, bell, clock, made } = parts;
         let handle = handle_of(&window).ok_or(Problem::Handle)?;
         let mut open = Self {
             page,
@@ -116,6 +124,7 @@ impl Open {
             ahead,
             pace: Pace::default(),
             due,
+            bell,
             clock,
             made,
             display: None,
@@ -125,6 +134,7 @@ impl Open {
             is_missing_pictures: false,
             owes_frame: false,
             held: None,
+            moving: None,
         };
         open.stand();
         let first = open.life.open();
@@ -141,8 +151,8 @@ impl Open {
         self.page.event(&self.window, event);
     }
 
-    /// One turn of winit's loop: at most one frame, and until when to rest.
-    pub(crate) fn turn(&mut self, events: &ActiveEventLoop) -> Result<ControlFlow, Problem> {
+    /// One turn of winit's loop: at most one frame, or a sleep until there may be one.
+    pub(crate) fn turn(&mut self, events: &ActiveEventLoop) -> Result<(), Problem> {
         self.due.woke();
         self.notice_sight();
         let now = self.clock.now();
@@ -153,34 +163,48 @@ impl Open {
             return self.turn_unseen(now, events);
         }
         let next = self.due.next(self.pace.floor());
-        // Without a device the frame waits for it, and its arrival wakes the loop.
-        let Some(screen) = &mut self.screen else { return Ok(ControlFlow::Wait) };
-        let most = match next {
-            Next::Frame => Some(LATE),
-            Next::Rest(at) if self.owes_frame => at.map(|at| length(at - now)),
-            Next::Rest(at) => return Ok(rest(now, at)),
+        let Some(screen) = &mut self.screen else {
+            // The frame waits for the device, whose arrival is a message.
+            self.bell.attend(None, None);
+            return Ok(());
         };
-        match screen.wait(most) {
-            Woke::Slot => {
+        let most = match next {
+            // The frame that is owed has the parts that move.
+            Next::Again if self.owes_frame => {
+                self.due.begin_again();
+                return Ok(());
+            }
+            Next::Frame | Next::Again => Some(LATE),
+            Next::Rest(at) if self.owes_frame => at.map(|at| length(at - now)),
+            Next::Rest(at) => {
+                self.rest(now, at);
+                return Ok(());
+            }
+        };
+        match screen.chain().wait(&self.bell, most) {
+            Woke::Rang(Rang::Slot) if next == Next::Again => self.draw_again()?,
+            Woke::Rang(Rang::Slot) => {
                 self.draw(self.size(), Some(events))?;
                 self.show(When::NextRefresh)?;
             }
-            Woke::Late if next == Next::Frame => {
+            Woke::Rang(Rang::Late) if next == Next::Again => self.owes_frame = true,
+            Woke::Rang(Rang::Late) if next == Next::Frame => {
                 self.owes_frame = true;
                 self.due.begin();
                 self.page.tick(&self.window, Unseen::Late);
             }
-            Woke::Late | Woke::Message => {}
+            Woke::Rang(_) | Woke::Message => {}
         }
-        Ok(ControlFlow::Poll)
+        Ok(())
+    }
+
+    /// Sleeps until `at`, or until somebody rings or sends the window a message.
+    fn rest(&self, now: Timestamp, at: Option<Timestamp>) {
+        self.bell.attend(None, at.map(|at| length(at - now)));
     }
 
     /// [`Self::turn`] of a minimized window.
-    fn turn_unseen(
-        &mut self,
-        now: Timestamp,
-        events: &ActiveEventLoop,
-    ) -> Result<ControlFlow, Problem> {
+    fn turn_unseen(&mut self, now: Timestamp, events: &ActiveEventLoop) -> Result<(), Problem> {
         match self.due.next(self.ticked_at.map(|at| at + TICK)) {
             Next::Frame => {
                 self.ticked_at = Some(now);
@@ -190,13 +214,14 @@ impl Open {
                 } else {
                     self.page.tick(&self.window, Unseen::Minimized);
                 }
-                Ok(ControlFlow::Poll)
             }
+            Next::Again => self.due.begin_again(),
             Next::Rest(at) => {
                 let gives_back = self.life.gives_back_at();
-                Ok(rest(now, [at, gives_back].into_iter().flatten().min()))
+                self.rest(now, [at, gives_back].into_iter().flatten().min());
             }
         }
+        Ok(())
     }
 
     /// A pass of the page nobody sees, because the app asked for one.
@@ -227,11 +252,17 @@ impl Open {
             return Ok(());
         }
         let now = self.clock.now();
-        match self.due.next(self.pace.floor()) {
-            Next::Frame => {
-                if self.screen.as_mut().is_some_and(|screen| screen.has_slot_within(LATE_INSIDE)) {
-                    self.draw(self.size(), None)?;
-                    self.show(When::NextRefresh)?;
+        let next = self.due.next(self.pace.floor());
+        match next {
+            Next::Frame | Next::Again => {
+                let has_slot = |screen: &mut Screen| screen.has_slot_within(LATE_INSIDE);
+                match self.screen.as_mut().is_some_and(has_slot) {
+                    true if next == Next::Again => self.draw_again()?,
+                    true => {
+                        self.draw(self.size(), None)?;
+                        self.show(When::NextRefresh)?;
+                    }
+                    false => {}
                 }
                 self.window.request_redraw();
             }
@@ -246,9 +277,9 @@ impl Open {
         Ok(())
     }
 
-    /// Somebody asked for a frame while the loop rested.
+    /// Somebody asked for a frame while a loop of Windows' own ran.
     pub(crate) fn wake(&self) {
-        // winit's loop comes round by itself. Windows' own does not.
+        // winit's comes round by itself when that is over.
         if self.edge.is_looping() {
             self.window.request_redraw();
         }
@@ -408,9 +439,10 @@ impl Open {
         self.due.begin();
         self.owes_frame = false;
         let began = self.clock.now();
-        let drawn = self.page.draw(&self.window, events, facts(size, self.cpu, Some(screen)));
-        let result = screen.draw(&drawn, size);
-        drop(drawn);
+        let mut drawn = self.page.draw(&self.window, events, facts(size, self.cpu, Some(screen)));
+        let result = screen.draw(&drawn, size, Turn::New);
+        drawn.pictures.clear();
+        self.moving = drawn.moves().then_some(drawn);
         self.cpu = Some(length(self.clock.now() - began));
         self.pace.drew(began);
         if screen.missed_one() {
@@ -418,6 +450,21 @@ impl Open {
             self.due.ask(Duration::ZERO);
         }
         result.or_else(|why| self.lose(&why))
+    }
+
+    /// Draws and shows the last frame once more, with the parts that move as they are now.
+    fn draw_again(&mut self) -> Result<(), Problem> {
+        self.due.begin_again();
+        let size = self.size();
+        let (Some(screen), Some(last)) = (&mut self.screen, &self.moving) else { return Ok(()) };
+        if self.is_missing_pictures || screen.size() != size {
+            self.due.ask(Duration::ZERO);
+            return Ok(());
+        }
+        match screen.draw(last, size, Turn::Again) {
+            Ok(()) => self.show(When::NextRefresh),
+            Err(why) => self.lose(&why),
+        }
     }
 
     /// Shows the frame drawn last, and the window with the first one.
@@ -435,6 +482,12 @@ impl Open {
             self.window.set_visible(true);
         }
         Ok(())
+    }
+
+    /// [`Screen::shown`].
+    #[cfg(test)]
+    pub(crate) fn shown(&self) -> (Vec<u8>, bool) {
+        self.screen.as_ref().expect("the window has its device").shown()
     }
 
     /// The display gives no slots any more.
@@ -470,6 +523,7 @@ impl Open {
     fn let_go(&mut self) {
         self.screen = None;
         self.held = None;
+        self.moving = None;
         // Now for the memory they hold, and once more before the next frame for what is made until
         // then.
         self.page.start_over();
@@ -486,11 +540,6 @@ impl Open {
 
 fn facts(size: [u32; 2], cpu: Option<Duration>, screen: Option<&Screen>) -> Facts<'_> {
     Facts { size, cpu, card: screen.map(Screen::info), largest: LARGEST }
-}
-
-/// The rest of winit's loop until `at`, or until it is woken.
-fn rest(now: Timestamp, at: Option<Timestamp>) -> ControlFlow {
-    at.map_or(ControlFlow::Wait, |at| ControlFlow::wait_duration(length(at - now)))
 }
 
 /// `span` as the standard library's; nothing for one that is over.

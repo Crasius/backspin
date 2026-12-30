@@ -4,8 +4,9 @@
 //!   start codes, the parameter sets in band on every keyframe. An MP4 sample holds the same
 //!   NAL units, each behind its length in four bytes, and for the sample entries `avc1` and
 //!   `hvc1` this crate writes the parameter sets live in the sample entry only, so
-//!   [`to_sample`] drops them (and access unit delimiters, which a sample does not need) on the
-//!   way in. Whoever reads the stream back has them from [`NalConfig::parameter_sets`].
+//!   [`sample_of`](super::sample_of) drops them (and access unit delimiters, which a sample does
+//!   not need) on the way in. Whoever reads the stream back has them from
+//!   [`NalConfig::parameter_sets`].
 //! - **The record** ([`NalConfig`]): `avcC` (`AVCDecoderConfigurationRecord`, 5.3.3.1) or
 //!   `hvcC` (`HEVCDecoderConfigurationRecord`, 8.3.3.1), built from the encoder's parameter
 //!   sets or read from a file, with the picture facts of its sequence parameter set ([`h264`], [`hevc`]).
@@ -18,14 +19,18 @@ pub mod h264;
 pub mod hevc;
 mod sps;
 
+use std::ops::Range;
+
 use bsp_model::clip::VideoCodec;
 
 use crate::codec::PictureInfo;
 use crate::error::{MediaError, Result};
 
 const START_CODE: [u8; 4] = [0, 0, 0, 1];
+/// What every start code ends with; its first zero, if there is one, trails the unit before.
+const START_CODE_PREFIX: [u8; 3] = [0, 0, 1];
 /// The bytes of a sample's NAL length field, as the records here declare it.
-const LENGTH_BYTES: usize = 4;
+pub(super) const LENGTH_BYTES: usize = 4;
 
 const H264_SPS: u8 = 7;
 const H264_PPS: u8 = 8;
@@ -69,38 +74,52 @@ fn unit(codec: VideoCodec, nal: &[u8]) -> Unit {
 /// bytes that trail a unit (H.264 and H.265, Annex B). Bytes before the first start code are
 /// not a unit.
 pub fn annex_b_units(data: &[u8]) -> impl Iterator<Item = &[u8]> {
-    let mut rest = after_start_code(data);
+    unit_ranges(data).filter_map(|unit| data.get(unit))
+}
+
+/// Where the units of [`annex_b_units`] lie in `data`.
+fn unit_ranges(data: &[u8]) -> impl Iterator<Item = Range<usize>> {
+    let next = |from: usize| start_code(data.get(from..)?).map(|at| from + at);
+    let mut start = next(0).map(|at| at + START_CODE_PREFIX.len());
     std::iter::from_fn(move || {
-        let current = rest?;
-        let end = current.windows(3).position(|w| w == [0, 0, 1]).unwrap_or(current.len());
-        let (unit, tail) = current.split_at(end);
-        rest = after_start_code(tail);
+        let from = start?;
+        let end = next(from);
+        start = end.map(|at| at + START_CODE_PREFIX.len());
+        let unit = data.get(from..end.unwrap_or(data.len())).unwrap_or_default();
         let used = unit.iter().rposition(|byte| *byte != 0).map_or(0, |last| last + 1);
-        Some(unit.get(..used).unwrap_or_default())
+        Some(from..from + used)
     })
     .filter(|unit| !unit.is_empty())
 }
 
-/// What follows the next start code of `data`.
-fn after_start_code(data: &[u8]) -> Option<&[u8]> {
-    let at = data.windows(3).position(|w| w == [0, 0, 1])?;
-    data.get(at + 3..)
+/// Where the next start code of `data` begins. A frame is one long unit most of the time, so what
+/// this costs is the way through bytes without one: a stretch of them is asked at once whether two
+/// zeros lie side by side in it, which the compiler turns into a few vector instructions.
+fn start_code(data: &[u8]) -> Option<usize> {
+    const STRETCH: usize = 64;
+    let find = |part: &[u8]| part.windows(3).position(|three| three == START_CODE_PREFIX);
+    let mut at = 0;
+    // With the two bytes behind the stretch that a code beginning in it may reach into.
+    while let Some(part) = data.get(at..at + STRETCH + 2) {
+        let pairs = part.iter().zip(part.iter().skip(1)).take(STRETCH);
+        let is_near = pairs.fold(u8::MAX, |least, (byte, next)| least.min(byte | next)) == 0;
+        if is_near && let Some(found) = find(part) {
+            return Some(at + found);
+        }
+        at += STRETCH;
+    }
+    find(data.get(at..)?).map(|found| at + found)
 }
 
-/// Writes the MP4 sample of an Annex B access unit into `out` (cleared first): every NAL unit
-/// behind its four-byte length, without the parameter sets and access unit delimiters (module
-/// doc). `out` grows only when the unit is larger than any before, so a caller that keeps it
-/// allocates nothing in steady state.
-pub fn to_sample(codec: VideoCodec, access_unit: &[u8], out: &mut Vec<u8>) {
-    out.clear();
-    for nal in annex_b_units(access_unit) {
-        if unit(codec, nal) != Unit::Other {
-            continue;
-        }
-        // A NAL unit of 4 GiB does not exist; one would be written with a wrong length.
-        out.extend_from_slice(&u32::try_from(nal.len()).unwrap_or(u32::MAX).to_be_bytes());
-        out.extend_from_slice(nal);
-    }
+/// Where the units of an Annex B access unit that its MP4 sample holds lie in it: all but the
+/// parameter sets and the access unit delimiters (module doc).
+pub(super) fn sample_units_of(
+    codec: VideoCodec,
+    access_unit: &[u8],
+) -> impl Iterator<Item = Range<usize>> {
+    unit_ranges(access_unit).filter(move |range| {
+        unit(codec, access_unit.get(range.clone()).unwrap_or_default()) == Unit::Other
+    })
 }
 
 /// The NAL units of an MP4 sample (four-byte lengths).

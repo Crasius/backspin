@@ -3,14 +3,14 @@
 //!
 //! | Messages | Served by |
 //! |---|---|
-//! | `OpenStream`, `CloseStream` | a thread per open (`super::clip::stream`), our pipes |
+//! | `OpenStream`, `ReadStream`, `CloseStream` | a thread per open, which then tells the app what came (`super::clip::stream`) |
 //! | `ClipActions` | a thread per ask, for all its clips (`super::clip::actions`, `offered`) |
 //! | `Invoke` of an action on a clip's copy (a fetch and a Bring back say how far they are with `Progress`), `Cancel` | a thread per job (`super::clip::actions`); a Bring back beyond the places waits its turn (`places`) |
 //! | everything else: `Hello`, the status, pause and resume, the move's actions | the control thread's mailbox (`super::control`) |
 //!
 //! The dispatch thread never waits for the place or the disk: an open, a menu's actions and a
 //! job each run on a thread of their own and answer the app themselves. An app that goes away
-//! takes its streams with it: their pipes close.
+//! takes its streams with it.
 //!
 //! **Bring backs of a selection** (`super::clip::actions`, A selection). The pipe's thread first
 //! asks whether the clip's video is here (a look at one file): then the job is done at once,
@@ -143,8 +143,6 @@ struct Stopping {
 /// The front (module doc).
 pub(super) struct Front<M> {
     site: Arc<Site>,
-    /// The storage id the data pipes are named by.
-    data_pipes: String,
     post: Post<M>,
     shows: Arc<dyn Shows>,
     notices: OnceLock<PipeSender<StoragePipe>>,
@@ -152,20 +150,9 @@ pub(super) struct Front<M> {
 }
 
 impl<M: Send + 'static> Front<M> {
-    pub(super) fn new(
-        site: Arc<Site>,
-        data_pipes: String,
-        post: Post<M>,
-        shows: Arc<dyn Shows>,
-    ) -> Self {
-        Self {
-            site,
-            data_pipes,
-            post,
-            shows,
-            notices: OnceLock::new(),
-            open: Mutex::new(Open::default()),
-        }
+    pub(super) fn new(site: Arc<Site>, post: Post<M>, shows: Arc<dyn Shows>) -> Self {
+        let (notices, open) = (OnceLock::new(), Mutex::new(Open::default()));
+        Self { site, post, shows, notices, open }
     }
 
     /// The pipe's sending side, once the server runs.
@@ -195,6 +182,11 @@ impl<M: Send + 'static> Front<M> {
         match command {
             ToStorage::OpenStream { stream, clip, near } => {
                 self.open_stream(client, (stream, near), clip);
+            }
+            ToStorage::ReadStream { stream, want, .. } => {
+                if let Some(opened) = lock(&self.open).streams.get(&(client, stream)) {
+                    opened.want(want);
+                }
             }
             ToStorage::CloseStream { stream } => {
                 let opened = lock(&self.open).streams.remove(&(client, stream));
@@ -234,29 +226,26 @@ impl<M: Send + 'static> Front<M> {
         spawn("copy-open", move || {
             // A preview's stream fetches near what it reads, never the clip whole.
             let setup = if near { StreamSetup::near() } else { StreamSetup::default() };
-            // Weak: the stream it is kept in is held by the front.
-            let teller = Arc::downgrade(&front);
-            let lost: stream::Lost = Arc::new(move |why| {
-                tracing::info!("Stream {number} ended: {}", why.source());
-                let state = StreamState::Lost { sentence: why.said() };
-                if let Some(front) = teller.upgrade() {
-                    front.send(client, &FromStorage::StreamState { stream: number, state });
-                }
-            });
-            let pipes = (front.data_pipes.as_str(), number);
-            let opened = stream::open(&front.site, pipes, &clip, setup, lost);
-            match opened {
-                Ok(opened) => {
-                    let tracks = opened.tracks().to_vec();
-                    lock(&front.open).streams.insert((client, number), opened);
-                    front.send(client, &FromStorage::Opened { stream: number, tracks });
-                }
+            let opened = match stream::open(&front.site, &clip, setup) {
+                Ok(opened) => opened,
                 Err((why, retry)) => {
                     tracing::info!("Clip {clip} did not open: {}", why.source());
                     let sentence = why.said();
                     let failed = FromStorage::StreamFailed { stream: number, sentence, retry };
-                    front.send(client, &failed);
+                    return front.send(client, &failed);
                 }
+            };
+            let (tracks, tell) = (opened.tracks(), opened.teller());
+            lock(&front.open).streams.insert((client, number), opened);
+            front.send(client, &FromStorage::Opened { stream: number, tracks });
+            let ended = tell(&|map| {
+                front.send(client, &FromStorage::Held { stream: number, track: 0, map });
+            });
+            if let Some(why) = ended {
+                let why = front.site.place.words().ended(why);
+                tracing::info!("Stream {number} ended: {}", why.source());
+                let state = StreamState::Lost { sentence: why.said() };
+                front.send(client, &FromStorage::StreamState { stream: number, state });
             }
         });
     }

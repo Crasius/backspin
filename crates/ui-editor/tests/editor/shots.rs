@@ -335,6 +335,8 @@ fn the_viewer_uses_the_height_of_the_card_and_scrolls_only_the_details() {
         rig.settle_on_label("Listening mix");
         let small = Window { size: MINIMUM_WINDOW.into(), pixels_per_point: 1.25 };
         clip_audit::resize(&mut rig.harness, small);
+        // Of another scale they are made anew.
+        rig.settle("the strips of this scale", |shell| shell.editor().held_strips() == 3);
         shots::save(&rig.harness, &format!("Viewer-small-{tone}")).unwrap();
         scroll_details(&mut rig, tone);
     }

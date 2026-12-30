@@ -44,6 +44,7 @@
 //!   write the defaults.
 //! - **The add-ons' rows** for the picked game (`Place::Quick`) follow, each named as the add-on
 //!   names it, with the add-on's view in the control's place, once there is something to show.
+//!   All of the popover is an area of add-ons too (`popover::Inside`).
 //! - **The Apply bar**: while a change waits because it would restart a running game's replay
 //!   buffer, the foot says what Apply does, with Undo and Apply, the pages' own hold. Closing the
 //!   popover keeps the change waiting (the Settings pages show the same bar), and the state line in
@@ -76,7 +77,7 @@ use ui_settings::quick::{
     open_game, set_microphone, undo_held,
 };
 use ui_settings::{GameTab, RecorderLink, Section, SettingsPage};
-use ui_view::{Added, Painter};
+use ui_view::{Added, Painter, Places};
 use ui_widgets::feedback::status_line::{Dot, StatusLine};
 
 use self::space::SpaceRow;
@@ -170,9 +171,12 @@ impl Quick {
         self.open.is_some()
     }
 
-    /// Closes it; the next opening starts at the game in front and Only that game.
-    fn close(&mut self, ctx: &Context) {
-        self.open = None;
+    /// Closes it with all that add-ons have in it; the next opening starts at the game in front and
+    /// Only that game.
+    fn close(&mut self, ctx: &Context, places: &Places) {
+        if self.open.take().is_some() {
+            places.left_area(popover::QUICK);
+        }
         self.picked = None;
         self.all = false;
         popover::hide(ctx);
@@ -232,7 +236,7 @@ pub struct Facts {
     /// What Apply does, while a change waits.
     pub held: Option<String>,
     pub spaces: Vec<SpaceRow>,
-    /// The add-ons' rows for the picked game, drawn by the caller.
+    /// The add-ons with a row for the picked game.
     pub own: Vec<Rc<Added>>,
 }
 
@@ -370,11 +374,15 @@ fn facts(app: &mut App, ctx: &Context) -> Facts {
     Facts {
         own: {
             let game = game.as_ref().map(|(game, _)| game.as_str());
-            let mut own = app.host.places.at(&Place::Quick, game);
-            own.retain(|own| {
-                let shows = app.host.places.show(own, About::None);
-                shows.is_some_and(|shows| *shows != Content::Nothing)
-            });
+            let places = &app.host.places;
+            let mut own = places.at(&Place::Quick, game);
+            // Among others in an add-on's own quick settings, that one asks them.
+            if !places.has_moved(popover::QUICK) {
+                own.retain(|own| {
+                    let shows = places.show(own, About::None);
+                    shows.is_some_and(|shows| *shows != Content::Nothing)
+                });
+            }
             own
         },
         spaces: space::rows(app),
@@ -393,15 +401,16 @@ fn facts(app: &mut App, ctx: &Context) -> Facts {
 }
 
 /// The state button `owner` of this frame: its click opens or closes the popover, which then draws
-/// under it; what the user asked of it.
-pub fn show(app: &mut App, ctx: &Context, owner: Option<&Response>) -> Option<Asked> {
+/// under it; what the user asked of it. `ui` is the page's.
+pub fn show(app: &mut App, ui: &Ui, owner: Option<&Response>) -> Option<Asked> {
+    let ctx = ui.ctx();
     let Some(owner) = owner else {
-        app.quick.close(ctx);
+        app.quick.close(ctx, &app.host.places);
         return None;
     };
     if owner.clicked() {
         if app.quick.is_open() {
-            app.quick.close(ctx);
+            app.quick.close(ctx, &app.host.places);
         } else {
             // Enter or Space on the focused state: no pointer clicked.
             app.quick.open = Some(!ctx.input(|input| input.pointer.any_click()));
@@ -412,21 +421,20 @@ pub fn show(app: &mut App, ctx: &Context, owner: Option<&Response>) -> Option<As
     let facts = facts(app, ctx);
     let about =
         facts.game.as_ref().map_or(About::None, |(game, _)| About::Game(game.as_str().to_owned()));
-    let places = &app.host.places;
     let mut parts = AppParts::new(&app.library, &app.pictures);
-    let pictures = &mut app.pictures;
-    let mut own = |ui: &mut Ui, added: &Added| {
-        let mut painter = Painter::new(places, &mut *pictures, &mut parts);
-        painter.view(ui, added, &about);
-    };
-    let drawn = popover::show(ctx, owner, (&facts, &mut app.settings, &mut own), by_keyboard);
+    let painter = Painter::new(&app.host.places, &mut app.pictures, &mut parts);
+    let settings = &mut app.settings;
+    let mut inside =
+        popover::Inside { facts: &facts, settings, about: &about, by_keyboard, asked: None };
+    let is_closed = popover::show(ui, owner, &mut inside, &mut painter.of_area(popover::QUICK));
+    let asked = inside.asked;
     let done = parts.done();
     app.quick.open = Some(false);
-    if drawn.closes || done.is_closed {
-        app.quick.close(ctx);
+    if is_closed || done.is_closed {
+        app.quick.close(ctx, &app.host.places);
     }
     super::host::parts::run(app, ctx, done);
-    drawn.asked
+    asked
 }
 
 /// The head's state line: `line`, or while a change waits for Apply the same line saying so
@@ -528,7 +536,7 @@ pub fn run(app: &mut App, ctx: &Context, asked: Asked) {
             return;
         }
         Asked::Storage(id) => {
-            app.quick.close(ctx);
+            app.quick.close(ctx, &app.host.places);
             places::open(app, ctx, &id);
             return;
         }
@@ -538,7 +546,7 @@ pub fn run(app: &mut App, ctx: &Context, asked: Asked) {
             _ => app.settings.open(Section::Recording),
         },
     };
-    app.quick.close(ctx);
+    app.quick.close(ctx, &app.host.places);
     app.stage.close();
     app.settings_query.clear();
     app.section = page;

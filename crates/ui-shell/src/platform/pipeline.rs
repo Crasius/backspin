@@ -13,13 +13,14 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_INPUT_ELEMENT_DESC, D3D11_INPUT_PER_VERTEX_DATA, D3D11_RASTERIZER_DESC,
     D3D11_RENDER_TARGET_BLEND_DESC, D3D11_USAGE_DEFAULT, D3D11_VIEWPORT, ID3D11BlendState,
     ID3D11Buffer, ID3D11ClassInstance, ID3D11ClassLinkage, ID3D11DepthStencilState,
-    ID3D11DepthStencilView, ID3D11InputLayout, ID3D11PixelShader, ID3D11RasterizerState,
-    ID3D11RenderTargetView, ID3D11SamplerState, ID3D11ShaderResourceView, ID3D11VertexShader,
+    ID3D11DepthStencilView, ID3D11DeviceContext1, ID3D11InputLayout, ID3D11PixelShader,
+    ID3D11RasterizerState, ID3D11RenderTargetView, ID3D11SamplerState, ID3D11ShaderResourceView,
+    ID3D11VertexShader,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R32_UINT, DXGI_FORMAT_R32G32_FLOAT,
 };
-use windows::core::{PCSTR, s};
+use windows::core::{Interface as _, PCSTR, s};
 
 use super::meshes::Place;
 use super::{Card, byte_size_of};
@@ -113,10 +114,23 @@ impl Pipeline {
     }
 }
 
-/// Fills `target` with nothing: no color and no alpha.
-pub(crate) fn empty(card: &Card, target: &ID3D11RenderTargetView) {
-    // SAFETY: a live target of this device.
-    unsafe { card.context.ClearRenderTargetView(target, &[0.0; 4]) };
+/// Fills `target`, or an area of it, with nothing: no color and no alpha.
+pub(crate) fn empty(
+    card: &Card,
+    target: &ID3D11RenderTargetView,
+    area: Option<RECT>,
+) -> Result<(), DrawError> {
+    const NOTHING: [f32; 4] = [0.0; 4];
+    let Some(area) = area else {
+        // SAFETY: a live target of this device.
+        unsafe { card.context.ClearRenderTargetView(target, &NOTHING) };
+        return Ok(());
+    };
+    let context: ID3D11DeviceContext1 =
+        card.context.cast().context("QueryInterface(ID3D11DeviceContext1)")?;
+    // SAFETY: as above; the call copies the color and the area.
+    unsafe { context.ClearView(target, &NOTHING, Some(&[area])) };
+    Ok(())
 }
 
 /// Binds the buffers the draws read their triangles from.

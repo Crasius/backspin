@@ -191,13 +191,16 @@ pub const ALL: &[AppArea] = &[
         .beside(Side::InLine)
         .never_replaced(),
     // Settings.
-    AppArea::new("backspin/quick", "the quick settings", Gives::Nothing).holds(&[Place::Quick]),
+    AppArea::new("backspin/quick", "the quick settings", Gives::Nothing)
+        .holds(&[Place::Quick])
+        .drawn(),
     settings("backspin/settings/recording", "the settings page Recording"),
     settings("backspin/settings/audio", "the settings page Audio"),
     settings("backspin/settings/keys", "the settings page Keys"),
     AppArea::new("backspin/settings/games", "the settings page of a game", Gives::Game)
         .beside(Side::Below)
-        .holds(&[Place::GameSettings]),
+        .holds(&[Place::GameSettings])
+        .drawn(),
     settings("backspin/settings/storage", "the settings page Storage"),
     settings("backspin/settings/export", "the settings page Export"),
     settings("backspin/settings/general", "the settings page General"),
@@ -209,7 +212,7 @@ pub const ALL: &[AppArea] = &[
 ];
 
 const fn settings(name: &'static str, said: &'static str) -> AppArea {
-    AppArea::new(name, said, Gives::Nothing).beside(Side::Below)
+    AppArea::new(name, said, Gives::Nothing).beside(Side::Below).drawn()
 }
 
 /// Whether this version has what `own` stands in and knows how it stands there. A newer one may have

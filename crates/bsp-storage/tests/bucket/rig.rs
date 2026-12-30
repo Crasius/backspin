@@ -154,7 +154,6 @@ pub(crate) struct Rig {
     pub(crate) paths: AppPaths,
     pub(crate) recorder_pipe: String,
     pub(crate) app_pipe: String,
-    data_pipes: String,
     /// The single-instance marker's name.
     instance: String,
     keys: Arc<Mutex<Option<[String; 2]>>>,
@@ -177,7 +176,6 @@ impl Rig {
             paths,
             recorder_pipe: format!(r"\\.\pipe\Backspin.test.bucket.recorder.{unique}"),
             app_pipe: format!(r"\\.\pipe\Backspin.test.bucket.{unique}"),
-            data_pipes: format!("bucket-test-{unique}"),
             instance: format!("test.bucket.{unique}"),
             keys: Arc::default(),
             addon: AddonId::new(bsp_store::packages::name_in_sidecars("s3-storage")).expect(OWN),
@@ -231,7 +229,6 @@ impl Rig {
             pacing,
             recorder_pipe: self.recorder_pipe.clone(),
             app_pipe: self.app_pipe.clone(),
-            data_pipes: self.data_pipes.clone(),
             instance: self.instance.clone(),
             secret: Arc::new(secret),
             signs: Arc::new(NoSigns),
@@ -240,10 +237,11 @@ impl Rig {
             limits: Limits::default(),
             connection: || Ok(Connection { internet: true, metered: false }),
             layers: Arc::new(|_clip, _file, _stop| Ok(false)),
-            tell: Arc::new(move |state| {
+            tell: Arc::new(move |_start, state| {
                 let _test_gone = tell.send(state);
             }),
             changed: Arc::new(|_clip| {}),
+            alive: mpsc::channel().0,
         }
     }
 
@@ -438,7 +436,10 @@ impl FakeApp {
         self.message(|message| match message {
             FromStorage::Status(status) => wanted(&status).then_some(status),
             // An action the test invoked ended well; an uploaded clip changed.
-            FromStorage::Done { .. } | FromStorage::ClipChanged { .. } => None,
+            // `Held`: what came of a clip that plays.
+            FromStorage::Done { .. }
+            | FromStorage::ClipChanged { .. }
+            | FromStorage::Held { .. } => None,
             other => panic!("unexpected message: {other:?}"),
         })
     }

@@ -21,13 +21,18 @@
 //! - the moment plates above the playhead, then the handles outside the kept part. The Viewer
 //!   offers both handles before a cut too.
 //!
+//! What stands at the playhead (the tint up to it, the line) goes through [`Strip::follow`], so a page
+//! can draw it anew while its clip plays and leave the rest as it is.
+//!
 //! [`preview`] holds the preview over the strip: the panel's popup and the picture's card.
 
 pub mod plates;
 pub mod preview;
 
 use egui::epaint::RectShape;
-use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Stroke, StrokeKind, TextureId, pos2, vec2};
+use egui::{
+    Color32, CornerRadius, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, TextureId, pos2, vec2,
+};
 use ui_theme::theme::tokens::{self, full};
 use ui_theme::theme::{self, Palette};
 
@@ -89,8 +94,14 @@ impl Look {
 const PICTURE_DIM_UPCOMING: f32 = 0.52;
 const PICTURE_DIM_CUT: f32 = 0.66;
 
+/// The shapes at the playhead, by its fraction of the clip.
+pub type AtPlayhead = Box<dyn Fn(f32) -> Vec<Shape> + Send + Sync>;
+
+/// Paints such shapes on a painter, cut at a rect, for as long as the page stands.
+pub type Follow<'a> = &'a dyn Fn(&Painter, Rect, AtPlayhead);
+
 /// What a strip shows (module doc).
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Clone, Copy, Default)]
 pub struct Strip<'a> {
     /// One texture per cell, `None` while it loads.
     pub frames: &'a [Option<TextureId>],
@@ -103,6 +114,8 @@ pub struct Strip<'a> {
     /// Trim's kept part: its border and handles.
     pub kept: Option<(f32, f32)>,
     pub playhead: Option<f32>,
+    /// Who paints what stands there (module doc); none: the strip, once.
+    pub follow: Option<Follow<'a>>,
     pub hover: Option<f32>,
     pub look: Look,
 }
@@ -160,9 +173,7 @@ impl Strip<'_> {
                 }
             }
         }
-        if let Some(at) = self.playhead {
-            self.paint_playhead(painter, rect, x_at(rect, at), palette);
-        }
+        self.paint_playhead(painter, rect, palette);
         for plate in plates(rect, self.ticks) {
             plates::paint(painter, &plate);
         }
@@ -171,20 +182,41 @@ impl Strip<'_> {
         }
     }
 
-    fn paint_playhead(&self, painter: &Painter, rect: Rect, x: f32, palette: &Palette) {
+    /// Paints what `shapes` gives for the playhead.
+    fn at_playhead(
+        &self,
+        painter: &Painter,
+        rect: Rect,
+        shapes: impl Fn(f32) -> Vec<Shape> + Send + Sync + 'static,
+    ) {
+        match (self.playhead, self.follow) {
+            (Some(_), Some(follow)) => follow(painter, rect, Box::new(shapes)),
+            (Some(at), None) => painter.extend(shapes(at)),
+            (None, _) => {}
+        }
+    }
+
+    fn paint_playhead(&self, painter: &Painter, rect: Rect, palette: &Palette) {
         let (top, bottom) =
             (rect.top() - tokens::PLAYHEAD_OVERHANG, rect.bottom() + tokens::PLAYHEAD_OVERHANG);
         let width = match self.look {
             Look::Picture if !self.viewer => PLAYHEAD_PICTURE,
             _ => tokens::PLAYHEAD_WIDTH,
         };
-        let head = Rect::from_min_max(pos2(x - width / 2.0, top), pos2(x + width / 2.0, bottom));
-        if self.viewer || self.look == Look::Picture {
+        let (has_ring, plain) = (self.viewer || self.look == Look::Picture, palette.inverse);
+        // The line reaches over the strip on all sides, its ring a point further.
+        let over = rect.expand2(vec2(width / 2.0 + 1.0, tokens::PLAYHEAD_OVERHANG + 1.0));
+        self.at_playhead(painter, over, move |at| {
+            let x = x_at(rect, at);
+            let head =
+                Rect::from_min_max(pos2(x - width / 2.0, top), pos2(x + width / 2.0, bottom));
             let ring = Stroke::new(1.0, Color32::BLACK.gamma_multiply(PLAYHEAD_HALO));
-            painter.rect(head, 1, Color32::WHITE, ring, StrokeKind::Outside);
-        } else {
-            painter.rect_filled(head, 2, palette.inverse);
-        }
+            vec![if has_ring {
+                RectShape::new(head, 1, Color32::WHITE, ring, StrokeKind::Outside).into()
+            } else {
+                Shape::rect_filled(head, 2, plain)
+            }]
+        });
     }
 
     fn paint_moment_lines(&self, painter: &Painter, rect: Rect) {
@@ -253,30 +285,30 @@ impl Strip<'_> {
     }
 
     fn paint_shading(&self, painter: &Painter, rect: Rect, palette: &Palette) {
-        let shade = |from: f32, to: f32, ink: Color32| {
-            if to > from {
-                let area = Rect::from_min_max(
-                    pos2(x_at(rect, from), rect.top()),
-                    pos2(x_at(rect, to), rect.bottom()),
-                );
-                painter.rect_filled(area, ends(self.look, from, to), ink);
-            }
+        let look = self.look;
+        let shade = move |from: f32, to: f32, ink: Color32| {
+            let area = Rect::from_min_max(
+                pos2(x_at(rect, from), rect.top()),
+                pos2(x_at(rect, to), rect.bottom()),
+            );
+            (to > from).then(|| Shape::rect_filled(area, ends(look, from, to), ink))
         };
         let (ground, cut, upcoming) = match self.look {
             Look::Panel => (palette.frame, tokens::STRIP_DIM_CUT, tokens::STRIP_DIM_UPCOMING),
             Look::Picture => (Color32::BLACK, PICTURE_DIM_CUT, PICTURE_DIM_UPCOMING),
         };
         let (start, end) = self.kept.unwrap_or((0.0, 1.0));
-        shade(0.0, start, ground.gamma_multiply(cut));
-        shade(end, 1.0, ground.gamma_multiply(cut));
-        if self.viewer
-            && let Some(at) = self.playhead
-        {
-            shade(start, at.min(end), palette.accent.gamma_multiply(tokens::STRIP_TINT_PLAYED));
-            if self.kept.is_none() {
-                shade(at, end, ground.gamma_multiply(upcoming));
-            }
+        let cut = ground.gamma_multiply(cut);
+        painter.extend([shade(0.0, start, cut), shade(end, 1.0, cut)].into_iter().flatten());
+        if !self.viewer {
+            return;
         }
+        let played = palette.accent.gamma_multiply(tokens::STRIP_TINT_PLAYED);
+        let upcoming = self.kept.is_none().then(|| ground.gamma_multiply(upcoming));
+        self.at_playhead(painter, rect, move |at| {
+            let ahead = upcoming.and_then(|ink| shade(at, end, ink));
+            [shade(start, at.min(end), played), ahead].into_iter().flatten().collect()
+        });
     }
 
     fn paint_kept_border(

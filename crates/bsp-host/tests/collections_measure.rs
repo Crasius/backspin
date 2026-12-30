@@ -1,6 +1,8 @@
 //! The time of every collection's count over 10,000 clips, by the add-on in the host: the library
 //! main's own measurement counted (`collections_counted_over_ten_thousand_clips`), from the word
-//! that a clip changed to the rail with its new counts. Run it on the release build, after
+//! that a clip changed to the rail with its new counts, first alone and then with the clips of the
+//! line the wall shows; and how long a click on a line takes until they are there. Run it on the
+//! release build, after
 //! `cargo build --release --target wasm32-wasip1 -p organise` in `addons/`:
 //!
 //! ```text
@@ -16,10 +18,12 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use backspin_contract::clip::ClipId;
+use backspin_contract::encode;
 use backspin_contract::link::{About, ToHost, Who};
+use backspin_contract::message::ViewId;
 use backspin_contract::place::Place as Where;
 use bsp_host::Seams;
-use bsp_store::library;
+use bsp_store::library::{self, ClipEntry};
 use bsp_wasm::Limits;
 use serde_json::{Value, json};
 use support::Place;
@@ -102,22 +106,36 @@ fn collections_counted_over_ten_thousand_clips() {
     let rail = package.setup.contributions.iter().find(|own| own.place == Where::Rail).unwrap();
     let began = Instant::now();
     app.show(1, "organise", &rail.id, About::None);
-    app.shown(1);
-    println!("the first rail after {:.1?}", began.elapsed());
+    let (_, first) = app.shown(1);
+    println!("the first rail after {:.1?}, {} bytes", began.elapsed(), encode(&first).len());
 
     let entries = library::scan(&place.paths).entries;
-    let mut took: Vec<Duration> = Vec::new();
-    for entry in entries.iter().take(7) {
-        let entry = library::update_sidecar(entry, |own| own.tags = vec!["ace".into()]).unwrap();
+    let say = |what: &str, mut took: Vec<Duration>| {
+        took.sort();
+        println!("{what}: median {:.1?}, all {took:.1?}", took[took.len() / 2]);
+    };
+    let changes = |entries: &[ClipEntry], tag: &str, views: &[u64]| {
+        let changed = entries.iter().map(|entry| {
+            let entry = library::update_sidecar(entry, |own| own.tags = vec![tag.into()]).unwrap();
+            let began = Instant::now();
+            app.send(ToHost::ClipsChanged(vec![ClipId(entry.id.as_u128())]));
+            app.shown_all(views);
+            began.elapsed()
+        });
+        say(&format!("the rail after a change, views {views:?}"), changed.collect());
+    };
+    println!("{} clips, {COLLECTIONS} collections", entries.len());
+    changes(&entries[..7], "ace", &[1]);
+    let clicks = (2..9).map(|view| {
         let began = Instant::now();
-        app.send(ToHost::ClipsChanged(vec![ClipId(entry.id.as_u128())]));
-        app.shown_raw(1);
-        took.push(began.elapsed());
-    }
-    took.sort();
-    println!(
-        "{} clips, {COLLECTIONS} collections: median {:.1?}, all {took:.1?}",
-        entries.len(),
-        took[3]
-    );
+        app.show(view, "organise", &rail.id, About::Shown(id(0)));
+        app.shown_raw(view);
+        let took = began.elapsed();
+        app.send(ToHost::Hide(ViewId(view)));
+        took
+    });
+    say("a click on a line", clicks.collect());
+    app.show(9, "organise", &rail.id, About::Shown(id(0)));
+    println!("the clips of a line: {} bytes", encode(&app.shown(9).1).len());
+    changes(&entries[7..14], "ace", &[1, 9]);
 }

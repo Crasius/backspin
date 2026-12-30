@@ -2,6 +2,7 @@ use bsp_model::clip::VideoCodec;
 
 use super::*;
 use crate::codec::av1::{Chroma, ColorDescription};
+use crate::codec::sample_of;
 
 /// NVENC's parameter sets of a 2560x1440 session at 144 fps (`tests/fixtures/README.md`).
 const H264_SETS: &[u8] = include_bytes!("../../../tests/fixtures/h264_1440p144_sets.bin");
@@ -60,11 +61,27 @@ fn a_sample_holds_the_units_behind_lengths_without_sets() {
     unit.extend_from_slice(&[0, 0, 1]);
     unit.extend_from_slice(&slice);
     unit.push(0);
-    let mut sample = Vec::new();
-    to_sample(VideoCodec::H264, &unit, &mut sample);
+    let mut units = Vec::new();
+    let sample = sample_of(VideoCodec::H264, &unit, &mut units).to_vec();
     assert_eq!(sample, [&[0, 0, 0, 5][..], &slice].concat());
     let units: Vec<&[u8]> = sample_units(&sample).map(Result::unwrap).collect();
     assert_eq!(units, [&slice[..]]);
+}
+
+/// The search asks 64 bytes at a time; a start code is found wherever it lies, and two zeros beside
+/// each other are not one.
+#[test]
+fn a_start_code_is_found_at_every_place() {
+    for len in [3, 63, 64, 65, 66, 67, 128, 131, 200] {
+        for at in 0..=len - 3 {
+            let mut data = vec![0xA5; len];
+            data[at..at + 3].copy_from_slice(&START_CODE_PREFIX);
+            assert_eq!(start_code(&data), Some(at), "{len} bytes");
+            data[at + 2] = 2;
+            assert_eq!(start_code(&data), None, "{len} bytes, two zeros at {at}");
+        }
+    }
+    assert_eq!((start_code(&[]), start_code(&[0, 0])), (None, None));
 }
 
 #[test]

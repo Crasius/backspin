@@ -8,12 +8,15 @@
 
 mod measure_tests;
 
+use std::sync::atomic::AtomicU8;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 use bsp_model::time::{ManualClock, TimeSpan, Timestamp, WallTime};
-use egui::{Color32, ColorImage, TextureHandle, TextureOptions, ViewportCommand};
+use egui::{
+    Color32, ColorImage, Rect, Shape, TextureHandle, TextureOptions, ViewportCommand, pos2, vec2,
+};
 use winit::platform::windows::EventLoopBuilderExtWindows as _;
 
 use super::life::GRACE;
@@ -52,6 +55,8 @@ struct Probe {
     starts: usize,
     /// It does not let the window close, and wants a drawn pass instead.
     is_held_open: bool,
+    /// The place of a bar over the page that moves by itself, which tells of each time it is drawn.
+    bar: Option<(Arc<AtomicU8>, Sender<()>)>,
 }
 
 impl Probe {
@@ -95,6 +100,15 @@ impl App for Probe {
         });
         let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
         ui.painter().image(picture.id(), rect, uv, Color32::WHITE);
+        if let Some((at, drawn)) = self.bar.clone() {
+            let row = Rect::from_min_size(rect.min, vec2(rect.width(), 40.0));
+            crate::live::paint(ui.painter(), row, move || {
+                let _is_over = drawn.send(());
+                let left = row.left() + f32::from(at.load(Ordering::Relaxed));
+                let bar = Rect::from_min_size(pos2(left, row.top()), vec2(9.5, 60.0));
+                vec![Shape::rect_filled(bar, 2, Color32::BLUE)]
+            });
+        }
         let size = rect.size() * ui.ctx().pixels_per_point();
         #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a page")]
         let page = [size.x.round() as u32, size.y.round() as u32];
@@ -150,6 +164,7 @@ impl Rig {
                     escapes: 0,
                     starts: 0,
                     is_held_open: false,
+                    bar: None,
                 }) as Box<dyn App>
             });
             let setup = Setup { viewport, clock: Arc::new(own), ahead: Ahead::none(), app };
@@ -216,6 +231,13 @@ impl Rig {
             done.send(()).expect("the test waits");
         });
         lost.recv().expect("the window's thread took the device");
+    }
+
+    /// What the window shows, once nothing is due any more, and whether only an area of it was drawn.
+    fn shown(&self) -> (Vec<u8>, bool) {
+        let (tell, told) = channel();
+        self.meddle(move |open| tell.send(open.shown()).expect("the test waits"));
+        told.recv().expect("the window's thread read its picture")
     }
 
     /// Has the display take no frame any more, until there is another device.
@@ -415,5 +437,34 @@ fn what_reaches_a_window_whose_frame_is_late_acts_with_the_next_one() {
     rig.lose_device();
     let drawn = rig.until(|pass| pass.page.is_some());
     assert_eq!(drawn.wheel, 1);
+    rig.close();
+}
+
+/// A playhead moves dozens of times a second on a page where nothing else does.
+#[test]
+fn a_part_that_moves_by_itself_is_drawn_again_without_a_pass_of_the_page() {
+    let rig = Rig::open();
+    let (at, (tell, drawn)) = (Arc::new(AtomicU8::new(0)), channel());
+    let bar = (Arc::clone(&at), tell);
+    rig.have(move |probe, _ctx| probe.bar = Some(bar));
+    drawn.recv().expect("it is drawn with the page");
+    rig.settle();
+    let _before = drawn.try_iter().count();
+    let redraw = crate::live::redraws(&rig.ctx);
+    for left in [40, 80, 120] {
+        at.store(left, Ordering::Relaxed);
+        redraw();
+        drawn.recv().expect("it is drawn again");
+        assert_eq!(rig.settle(), []);
+    }
+    let (again, is_part) = rig.shown();
+    assert!(is_part, "by now both buffers hold the page");
+    rig.ask();
+    rig.until(|pass| pass.page.is_some());
+    rig.settle();
+    let (anew, is_part) = rig.shown();
+    assert!(!is_part);
+    let differs = again.iter().zip(&anew).position(|(own, other)| own != other);
+    assert_eq!(differs, None, "the page as it is drawn anew");
     rig.close();
 }

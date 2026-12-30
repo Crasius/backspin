@@ -12,7 +12,10 @@ use std::io::Write;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bsp_events::stats_files::{Highscore, StatsUpdate};
+use bsp_gpu::AdapterInfo;
+use bsp_model::clip::VideoCodec::{Av1, Hevc};
 use bsp_model::clip::{ClipKind, Facet, FacetKind, Sidecar};
+use bsp_model::control::{CodecSupport, EncodeSupport, EncoderBackend};
 use bsp_model::event::{Confidence, Event, EventSource};
 use bsp_model::game::GameId;
 use bsp_model::settings::{GameField, RateControl, Settings};
@@ -340,6 +343,46 @@ fn a_refused_resume_keeps_the_ring_and_resumes_on_a_later_try() {
     let clip = harness.clips(ClipKind::Manual, 1).remove(0);
     assert!(near(clip.duration, secs(5)), "the packets from before the park: {}", clip.duration);
     assert_eq!(harness.failures(), []);
+    harness.end();
+}
+
+/// Regression: the run's card was gone at a resume and another one served it. The run kept the
+/// first card's codec, which the second one may not have, and its answers under the second one's
+/// name.
+#[test]
+fn a_resume_on_another_card_asks_that_card_before_the_video_starts() {
+    let mut harness = Harness::with_runs("park-card", Scope::default(), settings());
+    harness.see(&finals(), 1);
+    harness.see(&battlefield(), 2);
+    let card = |luid, name: &str, backend, av1| resume::Card {
+        adapter: AdapterInfo {
+            name: name.to_owned(),
+            luid,
+            vendor: 0,
+            device: 0,
+            dedicated_memory: ByteSize::from_gib(8),
+            driver: luid,
+        },
+        encode: EncodeSupport { backend, av1, hevc: CodecSupport::TenBit, ..Default::default() },
+        converts: false,
+    };
+    let nvidia = card(1, "A", EncoderBackend::Nvenc, CodecSupport::TenBit);
+    let amd = card(2, "B", EncoderBackend::Amf, CodecSupport::No);
+    let never = |_| unreachable!("the session asked this card");
+    // On A, on A again, on B when A is gone, and on A when it is back.
+    let turns = [(&nvidia, Av1), (&nvidia, Av1), (&amd, Hevc), (&nvidia, Av1)];
+    for ((card, codec), secs) in turns.into_iter().zip([10, 20, 30, 40]) {
+        hand_to(&mut harness, &battlefield(), secs);
+        let run = harness.control.run_of(&finals()).unwrap();
+        harness.control.runs[run].live.as_mut().unwrap().on_card(card.clone());
+        hand_to(&mut harness, &finals(), secs + 5);
+        let live = live(&harness, &finals());
+        assert_eq!(live.parked_since(), None);
+        assert_eq!(live.chosen.map(resume::Chosen::codec), Some(codec), "{card:?}");
+        assert_eq!(live.encoder_health().backend(), card.encode.backend);
+        let offered = harness.control.shared.devices.offered(&card.adapter, never);
+        assert_eq!(offered, card.encode, "the settings show it under its own name");
+    }
     harness.end();
 }
 

@@ -34,7 +34,7 @@ use std::io;
 use backspin_contract::group::Known;
 use bsp_i18n::t;
 use bsp_model::control::PipelineStatus;
-use bsp_model::game::{DetectedGame, GameCatalog, GameId};
+use bsp_model::game::{DetectedGame, GameId};
 use bsp_model::ids::RecordingId;
 use bsp_model::settings::{Hotkey, HotkeyAction, Settings};
 use bsp_model::stats::{FullChromaBlock, HealthIssue, RecorderState};
@@ -98,8 +98,16 @@ pub fn icon_for(state: &RecorderState, health: &[HealthIssue]) -> TrayIcon {
     }
 }
 
-/// One plain sentence per issue, for the tooltip; `catalog` names the games.
-pub fn issue_text(issue: &HealthIssue, catalog: &GameCatalog) -> String {
+/// The display name of `game`: a listed game's, else that of a game in `detected`, else the id. It
+/// is asked with every status, once a second, so it copies no catalog.
+fn name_of<'a>(game: &'a GameId, detected: &'a [DetectedGame]) -> &'a str {
+    let listed = bsp_games::by_id(game).map(|game| game.name);
+    let detected = || detected.iter().find(|own| own.id == *game).map(|own| own.name.as_str());
+    listed.or_else(detected).unwrap_or(game.as_str())
+}
+
+/// One plain sentence per issue, for the tooltip; `detected` names the detected games.
+fn issue_text(issue: &HealthIssue, detected: &[DetectedGame]) -> String {
     match issue {
         HealthIssue::StuckCapture { for_span } => t!("issue.stuck", span = for_span.to_string()),
         HealthIssue::BlackCapture => t!("issue.black").to_owned(),
@@ -113,7 +121,9 @@ pub fn issue_text(issue: &HealthIssue, catalog: &GameCatalog) -> String {
             t!("issue.buffer_drive", lost = lost.to_string())
         }
         HealthIssue::GsiPortInUse { port } => t!("issue.port", port = port.to_string()),
-        HealthIssue::IntegrationSilent { game } => t!("issue.silent", game = catalog.name_of(game)),
+        HealthIssue::IntegrationSilent { game } => {
+            t!("issue.silent", game = name_of(game, detected))
+        }
         HealthIssue::HotkeyTaken { action } => t!("issue.hotkey", action = action.label()),
         HealthIssue::CodecFallback { wanted, used, broken } => {
             let (wanted, used) = (wanted.label(), used.label());
@@ -261,22 +271,21 @@ impl TrayView {
         settings: &Settings,
         detected: &[DetectedGame],
     ) -> Self {
-        let catalog = bsp_games::catalog().with_detected(detected);
         let icon =
             if failure.is_some() { TrayIcon::Error } else { icon_for(&status.state, health) };
         let mut tooltip = String::from("Backspin");
         if let Some(reason) = failure {
             let _infallible = write!(tooltip, "\n{}", t!("tray.not_recording", reason));
         } else {
-            let _infallible = write!(tooltip, "\n{}", state_text(&status.state, &catalog));
+            let _infallible = write!(tooltip, "\n{}", state_text(&status.state, detected));
             let first = health
                 .iter()
                 .find(|i| is_error(i))
                 .or_else(|| health.iter().find(|i| !i.is_note()));
             if let Some(issue) = first {
-                let _infallible = write!(tooltip, "\n{}", issue_text(issue, &catalog));
+                let _infallible = write!(tooltip, "\n{}", issue_text(issue, detected));
             }
-            if let Some(others) = others_text(status, &catalog) {
+            if let Some(others) = others_text(status, detected) {
                 let _infallible = write!(tooltip, "\n{others}");
             }
         }
@@ -355,23 +364,23 @@ pub fn open_app_balloon(started: &io::Result<()>) -> Option<Balloon> {
     Some(Balloon { title, text, is_warning: true })
 }
 
-fn state_text(state: &RecorderState, catalog: &GameCatalog) -> String {
+fn state_text(state: &RecorderState, detected: &[DetectedGame]) -> String {
     match state {
         RecorderState::WaitingForGame => t!("state.waiting").to_owned(),
-        RecorderState::Idle { game } => t!("state.buffer_off", game = catalog.name_of(game)),
-        RecorderState::Buffering { game } => t!("state.buffer_on", game = catalog.name_of(game)),
+        RecorderState::Idle { game } => t!("state.buffer_off", game = name_of(game, detected)),
+        RecorderState::Buffering { game } => t!("state.buffer_on", game = name_of(game, detected)),
         RecorderState::Recording { game, .. } => {
-            t!("state.recording", game = catalog.name_of(game))
+            t!("state.recording", game = name_of(game, detected))
         }
     }
 }
 
 /// The tooltip's last line while other games run beside the one the state is about (module doc):
 /// "Also running: `<names>`", in the status's order; `None` while only that game runs.
-fn others_text(status: &PipelineStatus, catalog: &GameCatalog) -> Option<String> {
+fn others_text(status: &PipelineStatus, detected: &[DetectedGame]) -> Option<String> {
     let recorded = status.state.game();
     let others = status.running.iter().filter(|run| Some(&run.game) != recorded);
-    let names: Vec<_> = others.map(|run| catalog.name_of(&run.game)).collect();
+    let names: Vec<_> = others.map(|run| name_of(&run.game, detected)).collect();
     (!names.is_empty()).then(|| t!("tray.also_running", games = names.join(", ")))
 }
 

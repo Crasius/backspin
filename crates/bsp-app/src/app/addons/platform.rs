@@ -1,20 +1,12 @@
-//! The Win32 side of a storage's pipes: the cancel of a data pipe read that hangs, and the event the
-//! host sets once a storage's pipe is served.
+//! The Win32 side of a storage's pipe: the event the host sets once the pipe is served.
 //!
-//! - **The cancel** (`CancelSynchronousIo`) ends a synchronous read or write a fetch thread waits
-//!   in, so an add-on that holds a data pipe open and never answers costs the player a failed
-//!   state, never a hang (`super::stream`, The deadline).
-//! - **The ready event** ([`Ready`]) is a named event the app creates before it looks for a
-//!   storage's pipe. The engine sets it once the pipe listens (`bsp_storage::program::serve`, which
-//!   builds the same name), so a dial that waits for the host wakes then.
-#![expect(unsafe_code, reason = "Win32 calls; each unsafe block makes one call")]
+//! [`Ready`] is a named event the app creates before it looks for a storage's pipe. The engine sets
+//! it once the pipe listens (`bsp_storage::program::serve`, which builds the same name), so a dial
+//! that waits for the host wakes then.
 
 use std::io;
-use std::os::windows::io::{AsRawHandle as _, OwnedHandle};
-use std::thread::JoinHandle;
+use std::os::windows::io::OwnedHandle;
 use std::time::Duration;
-
-use windows_sys::Win32::System::IO::CancelSynchronousIo;
 
 use crate::platform::event;
 
@@ -34,12 +26,4 @@ impl Ready {
         // The next connect says whether the pipe is there, also after the limit.
         let _ready = event::wait(&self.0, Some(limit));
     }
-}
-
-/// Ends the synchronous I/O `thread` waits in, if any (module doc). A thread that waits in
-/// none is left as it is.
-pub fn cancel_io<T>(thread: &JoinHandle<T>) {
-    // SAFETY: the handle belongs to the live `JoinHandle` for the length of the call; the call
-    // only asks the kernel to end that thread's pending synchronous I/O.
-    let _none_pending = unsafe { CancelSynchronousIo(thread.as_raw_handle()) };
 }

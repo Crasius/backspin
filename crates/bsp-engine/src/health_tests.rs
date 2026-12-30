@@ -187,6 +187,7 @@ fn a_codec_fallback_is_one_note_for_the_session() {
     use bsp_model::control::codec_test::CodecVerdict;
     use bsp_model::control::{CodecSupport, EncodeSupport};
 
+    use crate::devices::Asked;
     use crate::frame::encode::{EncoderHealth, Fallback};
 
     let encoder = EncoderHealth::default();
@@ -196,19 +197,20 @@ fn a_codec_fallback_is_one_note_for_the_session() {
         h264: CodecSupport::EightBit,
         ..EncodeSupport::default()
     };
-    assert_eq!(encoder.choose(Hevc, older), Hevc, "a codec the GPU has is taken");
+    let of = |encode| Asked { luid: 7, driver: 1, encode };
+    assert_eq!(encoder.choose(Hevc, of(older)), Hevc, "a codec the GPU has is taken");
     assert_eq!(encoder.fallback(), None);
-    assert_eq!(encoder.choose(Av1, older), Hevc, "AV1 falls back to HEVC");
+    assert_eq!(encoder.choose(Av1, of(older)), Hevc, "AV1 falls back to HEVC");
     let missing = Fallback { wanted: Av1, used: Hevc, is_broken: false };
-    assert_eq!((encoder.fallback(), encoder.support()), (Some(missing), older));
+    assert_eq!((encoder.fallback(), encoder.asked()), (Some(missing), of(older)));
     // A codec the test found broken falls back too, and the issue tells the two apart.
     let mut failed = EncodeSupport { av1: CodecSupport::TenBit, ..older };
     failed.tests.set(Av1, CodecVerdict::PlaybackFailed);
     let other = EncoderHealth::default();
-    assert_eq!(other.choose(Av1, failed), Hevc);
+    assert_eq!(other.choose(Av1, of(failed)), Hevc);
     assert_eq!(other.fallback(), Some(Fallback { is_broken: true, ..missing }));
     // A GPU that names no codec keeps the choice: the open then says why it fails.
-    assert_eq!(EncoderHealth::default().choose(Av1, EncodeSupport::default()), Av1);
+    assert_eq!(EncoderHealth::default().choose(Av1, Asked::default()), Av1);
 
     let mut health = HealthMonitor::default();
     let inputs = |now| HealthInputs {
@@ -300,6 +302,7 @@ fn full_chroma_is_recorded_only_where_this_gpu_and_driver_also_play_it() {
     };
     use bsp_model::stats::FullChromaBlock;
 
+    use crate::devices::Asked;
     use crate::frame::encode::{ChromaGpu, EncoderHealth};
 
     let encode = EncodeSupport {
@@ -321,7 +324,7 @@ fn full_chroma_is_recorded_only_where_this_gpu_and_driver_also_play_it() {
     let gpu = ChromaGpu { name: "GPU", driver: 7, converts: true };
     let decide = |wanted, codec, gpu, playback: &[PlaybackSupport]| {
         let health = EncoderHealth::default();
-        assert_eq!(health.choose(codec, encode), codec);
+        assert_eq!(health.choose(codec, Asked { encode, ..Asked::default() }), codec);
         (health.choose_chroma(wanted, codec, gpu, playback), health.chroma_block())
     };
     let known = [answer(7)];

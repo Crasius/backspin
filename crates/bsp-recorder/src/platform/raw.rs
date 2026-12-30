@@ -95,13 +95,18 @@ pub(crate) fn read_raw_input(
     }
     let filled = usize::try_from(read).unwrap_or(0).min(size_of_val(&data));
     let report = report_at(&data, filled, 0)?.0?;
+    take(report, at, input);
+    binding_event(at, report)
+}
+
+/// Hands `report`, which came as a message of its own at `at`, to the capture.
+pub(super) fn take(report: RawReport, at: Timestamp, input: Option<&mut InputCapture>) {
     if let Some(input) = input {
         match report {
             RawReport::Mouse(raw) => input.mouse(at, raw),
             RawReport::Key(raw) => input.key(at, raw),
         }
     }
-    binding_event(at, report)
 }
 
 /// Windows' queue of Raw Input reports for the calling thread (module doc).

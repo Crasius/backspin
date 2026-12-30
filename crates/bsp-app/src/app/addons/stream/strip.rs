@@ -5,15 +5,12 @@
 //! Now the strip job reads the sources the player reads (`open::Again`): one stream a clip, one
 //! cache folder.
 //!
-//! - **After the clip is held.** The job waits until the add-on holds the whole clip, so its
-//!   reads fetch nothing from the add-on's target and move no fetch front under the player; an
-//!   add-on without a map of what it holds is read at once. Its reads move the app's block
-//!   window as a seek does, and the player's next read moves it back: one round trip on the
-//!   local pipe each.
+//! - **After the clip is held.** The job waits until the whole clip is here, so its reads fetch
+//!   nothing from the storage's target and move no fetch front under the player.
 //! - **Never beside a game**: the job asks when it starts and again once the clip is held; and
 //!   not after the clip closed or its stream was lost. It ends with the sentence why.
 //! - **No polling.** The end of [`Viewed::open`] wakes the job ([`Viewed::opened`]), then the
-//!   stream itself (`super::PipeStream::wait_held`).
+//!   stream itself (`bsp_media::held::HeldStream::wait_held`).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};

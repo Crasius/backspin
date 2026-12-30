@@ -31,7 +31,6 @@
     "moved_back_still_named": "The clip is on this PC again and gone from {place}, but its sidecar still names the copy: {error}.",
     "video_stays": "The video stays on this PC: {why}.",
     "video_left": "The video left this PC; the clip plays from {place}.",
-    "no_fetch": "The clip could not be fetched: {error}.",
     "not_fetched": "The clip was not fetched: {error}.",
     "not_downloaded": "The clip was not downloaded: {error}.",
     "not_read": "The clip could not be read: {error}.",
@@ -70,8 +69,7 @@
   "stream": {
     "no_copy": "This clip has no checked copy {at}.",
     "no_answer": "{place} did not answer: {error}.",
-    "not_opened": "The clip could not be opened: {error}.",
-    "no_pipes": "The clip's pipes did not open: {error}."
+    "not_opened": "The clip could not be opened: {error}."
   },
   "work": {
     "no_journal": "The copy's journal folder could not be made: {error}.",
@@ -149,6 +147,7 @@
       "replaced": "This clip was replaced in {name} and cannot be played from there.",
       "gone": "This clip is no longer in {name}.",
       "refused": "{name} did not give the clip. Look at its page in the settings.",
+      "unusable": "{name} does not hand out parts of this clip, so it cannot be played from there. Bring it back to this PC to watch it.",
       "cache_failed": "The folder for clips that play from the cloud could not be written.",
       "send": "Upload to {place}",
       "going": "Uploading to {place}",

@@ -24,7 +24,7 @@ use bsp_decode::Gpu;
 use bsp_model::time::{TimeSpan, Timestamp};
 
 use super::frames::Frames;
-use super::turn::{Glance, News};
+use super::turn::{Glance, Marks, News};
 use super::{Env, transport};
 use crate::audio::gain;
 use crate::audio::shared::Shared;
@@ -354,9 +354,9 @@ impl Core {
         self.news.look(Glance::of(self));
     }
 
-    /// Has the interface hear of every `step` the position makes while playing, or of every picture.
-    pub(super) fn watch(&mut self, step: Option<TimeSpan>) {
-        self.news.marks = step.filter(|step| *step > TimeSpan::ZERO);
+    /// Has the interface hear of these `marks` while playing, or of every picture.
+    pub(super) fn watch(&mut self, marks: Option<Marks>) {
+        self.news.marks = marks;
     }
 
     /// Has a forward play end at `at`, as at the clip's end; none lets it play to that.

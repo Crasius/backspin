@@ -524,6 +524,7 @@ fn fill(paths: &AppPaths, count: u128, storages: [&str; 2]) {
                 crc64nvme: Some(0x1234_5678_9abc_def0),
                 uploaded: modified,
                 verified: true,
+                left: Vec::new(),
             };
             let addon = AddonId::new(name_in_sidecars(addon)).unwrap();
             own.copies.push(copy.into_copy_of(addon, "NAS"));

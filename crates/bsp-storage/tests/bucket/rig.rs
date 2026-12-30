@@ -240,7 +240,7 @@ impl Rig {
             limits: Limits::default(),
             connection: || Ok(Connection { internet: true, metered: false }),
             layers: Arc::new(|_clip, _file, _stop| Ok(false)),
-            tell: Arc::new(move |state| {
+            tell: Arc::new(move |_start, state| {
                 let _test_gone = tell.send(state);
             }),
             changed: Arc::new(|_clip| {}),

@@ -29,7 +29,8 @@
 //!   exporter writes the new video under the first free name, then the sidecar and the picture
 //!   follow as for a trimmed save. It takes minutes, not milliseconds, so it has a thread of its
 //!   own (`ui-export`) and never holds one of the two workers; it is not kept: an app that exits
-//!   ends the export, which leaves no file.
+//!   ends the export, which leaves no file. It finds its clip by the id as the saves do, but the
+//!   worker then reads by the name: what it made while another clip had that one does not count.
 //!
 //! Every write next to a clip, the saves among them, goes through the app's [`ClipFiles`]:
 //! [`DiskFiles`] in the app and the walkthroughs (with its exporter; a delete deletes for good), a
@@ -164,16 +165,28 @@ impl ClipFiles for DiskFiles {
         source: &Path,
         watch: &ExportWatch,
     ) -> Result<ClipEntry, ExportFailure> {
+        let clip = plan.sidecar.source_clip.unwrap_or(plan.sidecar.id);
+        let now = Catalogue::now(&self.paths).find(clip, source).ok_or_else(|| {
+            tracing::warn!("editor: clip {clip} is gone before its export");
+            ExportFailure::Source
+        })?;
         // Held until the clip stands there.
         let name = ClipName::take(&plan.dir, &plan.stem).map_err(|error| {
             tracing::warn!(%error, "editor: no name for the export");
             ExportFailure::NoName
         })?;
-        let job = OverlayExport { source: source.to_path_buf(), name, overlay: plan.overlay };
+        let source = now.entry.video_path;
+        let job = OverlayExport { source, name, overlay: plan.overlay };
         let exported = (self.export)(&job, watch);
         watch.ended();
         let mut sidecar = plan.sidecar;
         sidecar.duration = exported?.duration;
+        // The worker goes by the name.
+        if library::is_anothers(&job.source, clip) {
+            tracing::warn!("editor: another clip got the name of clip {clip} during its export");
+            remove_temp(job.name.video());
+            return Err(ExportFailure::Renamed);
+        }
         let entry = library::write_new(&sidecar, job.name.video()).map_err(|error| {
             tracing::warn!(%error, "editor: the exported clip's sidecar was not written");
             ExportFailure::Details

@@ -80,7 +80,7 @@ pub use ops::{
 pub use patch::{CopyPatch, patch_brought_back, patch_copy};
 pub use proven::{FileIdentity, HeldClip, HeldFile, NotProven};
 pub use replace::{VideoChanged, cut_video, replace_video};
-pub use scan::{read_entry, read_listed, scan, wall_time};
+pub use scan::{is_anothers, read_entry, read_listed, scan, wall_time};
 
 /// Puts `videos` on the clipboard as files, in place of what it held ("Copy file", module doc).
 /// `owner` is the calling window's `HWND`, which the clipboard needs as its owner. Fails when

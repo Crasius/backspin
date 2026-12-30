@@ -142,6 +142,7 @@
     "no_encoder": "Der NVIDIA-Encoder ist nicht verfügbar. Vielleicht nutzt ihn ein anderes Programm, oder der Grafiktreiber ist zu alt.",
     "disk_full": "Das Laufwerk ist voll. Schaffe Platz und versuche es erneut.",
     "source": "Der Clip ließ sich nicht lesen. Vielleicht ist er beschädigt oder nicht mehr in seinem Ordner.",
+    "renamed": "Ein anderer Clip hat während des Exports den Namen dieses Clips bekommen. Versuche es erneut.",
     "no_worker": "Backspin Recorder.exe erledigt den Export und ist nicht gestartet. Die Datei gehört neben Backspin.exe.",
     "no_name": "Alle Namen für den neuen Clip sind in seinem Ordner vergeben. Benenne oder verschiebe ein paar Clips und versuche es erneut.",
     "details": "Der neue Clip wurde geschrieben, seine Angaben aber nicht. Prüfe das Laufwerk und versuche es erneut.",

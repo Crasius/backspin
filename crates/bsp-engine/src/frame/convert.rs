@@ -5,8 +5,8 @@
 //! - **Output size** (`frame::pacing`, Output size). Each arrival's content size gives the target
 //!   size; the first sets the output, a larger one that holds is proposed to the encoder,
 //!   and once it takes it the output pool is recreated at that size on the next arrival. Every
-//!   other content size is scaled into the current output, whose aspect ratio may then differ
-//!   \[untested\].
+//!   other content size is scaled to fit the current output, with bars where its shape is another
+//!   (`bsp_gpu`'s `size`, Another shape).
 //! - **Black capture** (`frame::content`): each arrival's capture texture goes to the check
 //!   first, which reads the thumbnails that are done and, at most twice a second, submits this
 //!   one.

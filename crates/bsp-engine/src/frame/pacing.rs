@@ -19,9 +19,9 @@
 //!   on neither axis, and stays so for [`GROW_HOLD`] ([`SizeFollow`]), is proposed to the
 //!   encoder, which takes it while no recording's feed is installed ([`OutputSize`]): one file
 //!   keeps one size, so a recording keeps its own and the output grows after it. A content whose
-//!   target is smaller on any axis keeps the current output and is scaled into it, as is a
-//!   larger one while a recording runs. The size outlives the session's video stages, so a
-//!   device rebuild keeps it.
+//!   target is smaller on any axis keeps the current output and is scaled to fit it, as is a
+//!   larger one while a recording runs, between bars where its shape is another. The size
+//!   outlives the session's video stages, so a device rebuild keeps it.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 

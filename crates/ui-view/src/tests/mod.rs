@@ -5,6 +5,7 @@ pub(crate) mod bench;
 mod gallery;
 mod kit;
 mod measure;
+mod menus;
 mod pages;
 mod palette;
 mod sorting;
@@ -14,9 +15,8 @@ use backspin_contract::clip::ClipId;
 use backspin_contract::drawing::{Drawing, Outline, Part, Shape};
 use backspin_contract::place::Place;
 use backspin_contract::view::{
-    Axis, Behaviour, BoardPart, Counted, Drop, Icon, Kind, Look, MenuEntry, Node, On, Picture,
-    Point, Reaction, Refuses, Room, Scrolls, Shows, Sizing, Spot, Takes, TextStyle, Tone, Value,
-    Weight,
+    Axis, Behaviour, BoardPart, Counted, Drop, Icon, Kind, Look, Node, On, Picture, Point,
+    Reaction, Refuses, Room, Scrolls, Shows, Sizing, Spot, Takes, TextStyle, Tone, Value, Weight,
 };
 use bsp_model::settings::Theme;
 use egui::accesskit::{Role, Toggled};
@@ -291,105 +291,6 @@ fn a_select_tells_the_place_of_the_choice_and_a_long_one_is_searched() {
         assert_eq!(done(&harness), [(4, Value::Index(3))], "of {count}");
         assert!(harness.query_by_label("Map 2").is_none(), "the list is closed");
     }
-}
-
-fn menu() -> Node {
-    let entry = |label: &str, key: &str, action: u32| MenuEntry {
-        label: label.into(),
-        key: key.into(),
-        action: Some(action),
-        ..MenuEntry::default()
-    };
-    let share =
-        MenuEntry { disabled_because: Some("No clip in it".into()), ..entry("Share", "Ctrl+S", 2) };
-    let below = MenuEntry {
-        label: "Move to".into(),
-        entries: vec![entry("Aces", "", 3)],
-        ..entry("", "", 0)
-    };
-    let entries = vec![
-        entry("Rename", "Ctrl+R", 1),
-        MenuEntry::default(),
-        share,
-        below,
-        entry("Copy", "", 5),
-    ];
-    node(Kind::Menu { label: "More".into(), icon: None, entries }, Vec::new())
-}
-
-/// Presses the keys of two entries, one of them disabled.
-fn press_its_keys(harness: &mut Harness<'_, Bench>) {
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::R);
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::S);
-    harness.run();
-}
-
-#[test]
-fn a_menu_runs_what_is_picked_and_its_keys_work_while_its_view_has_the_focus() {
-    let beside = on(button("Beside", Weight::Normal), On::Click, 7);
-    let mut harness = bench(node(Kind::Row, vec![menu(), beside]));
-    press_its_keys(&mut harness);
-    assert!(done(&harness).is_empty(), "nobody is in this view: the keys are the app's");
-    harness.get_by_label("Beside").focus();
-    harness.run();
-    press_its_keys(&mut harness);
-    assert_eq!(done(&harness), [(1, Value::None)], "a disabled entry's key does nothing");
-    harness.get_by_label("More").click();
-    harness.run();
-    shots::save(&harness, "menu-dark").expect("the shot is written");
-    harness.get_by_label_contains("Copy").click();
-    harness.run();
-    assert_eq!(done(&harness), [(5, Value::None)]);
-}
-
-/// The pointer is on its way to an entry while the view behind the menu changes: the entry stays under
-/// it, and does what it said.
-#[test]
-fn an_open_menu_stands_as_it_opened_while_its_view_shows_others() {
-    let mut harness = bench(menu());
-    let open = |harness: &mut Harness<'_, Bench>| {
-        harness.get_by_label("More").click();
-        harness.run();
-    };
-    open(&mut harness);
-    let copy = harness.get_by_label("Copy").rect();
-    let one =
-        |label: &str| MenuEntry { label: label.into(), action: Some(9), ..MenuEntry::default() };
-    let entries = vec![one("Play"), one("Copy")];
-    let other = node(Kind::Menu { label: "More".into(), icon: None, entries }, Vec::new());
-    harness.state_mut().show(other);
-    harness.run();
-    assert_eq!(harness.get_by_label("Copy").rect(), copy, "in its place");
-    assert!(harness.query_by_label("Play").is_none(), "nothing comes into it");
-    harness.get_by_label("Copy").click();
-    harness.run();
-    assert_eq!(done(&harness), [(5, Value::None)], "what it said as it opened");
-    open(&mut harness);
-    assert!(harness.query_by_label("Play").is_some(), "the next one is as it is by then");
-    assert!(harness.query_by_label("Rename").is_none());
-}
-
-#[test]
-fn an_entry_below_another_is_picked_beside_it() {
-    let mut harness = bench(menu());
-    harness.set_size(vec2(900.0, 400.0));
-    harness.get_by_label("More").click();
-    harness.run();
-    assert!(harness.query_by_label("Aces").is_none());
-    harness.get_by_label("Move to").hover();
-    harness.run();
-    harness.get_by_label("Aces").click();
-    harness.run();
-    assert_eq!(done(&harness), [(3, Value::None)]);
-}
-
-#[test]
-fn a_menu_in_the_head_of_the_window_takes_no_key() {
-    let mut harness = Bench::harness(menu(), Place::Status, Theme::Dark, SMALL);
-    harness.get_by_label("More").focus();
-    harness.run();
-    press_its_keys(&mut harness);
-    assert_eq!(done(&harness), []);
 }
 
 fn region(name: &str) -> Node {

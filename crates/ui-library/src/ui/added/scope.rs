@@ -1,14 +1,19 @@
 //! Clips an add-on puts on the wall in place of all (`Look::shows`): a collection, a saved search.
 //! Which one is a field of the library's filter ([`Filter::own`]), so a line of the rail, the
 //! filter's list of the same lines and whatever else narrows the wall go together, and the app
-//! keeps it across starts. A click shows the clips in the same frame, from the ones the add-on sent
-//! along; the add-on is not asked.
+//! keeps it across starts.
 //!
 //! - **The rail is read, not drawn, for it** ([`take`]): the wall follows what an add-on says of its
-//!   lines also while the rail is closed. A newer answer takes the older one's place by the key the
-//!   add-on gave the line; a line that is gone (the collection was deleted) leads back to all clips.
-//! - **At the start** the wall waits with its skeleton until the add-on has said what the kept line
-//!   shows.
+//!   lines also while the rail is closed. A line that is gone (the collection was deleted) leads
+//!   back to all clips.
+//! - **The add-on is asked for the clips of one line** ([`About::Shown`]), the one the user came to
+//!   last, for as long as the wall shows it; a newer answer takes the older one's place. Until the
+//!   first is there, a frame or two later, the line is lit and everything else stands as it was:
+//!   the clips, the head and the filter change together.
+//! - **Clips that come along** with a click elsewhere, or with what an add-on opens, stand there in
+//!   the same frame. Those with a key follow their line once the rail has it.
+//! - **At the start** the wall shows what the kept line showed last, and waits with its skeleton
+//!   when that was not kept.
 //! - **The head** over the wall is the add-on's (`Place::ShownHead`): it stands still over the
 //!   chips and the tiles. An add-on without one gets a plain head with the title, the count and the
 //!   way back to all clips.
@@ -18,9 +23,10 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
+use backspin_contract::clip::ClipId as Id;
 use backspin_contract::link::About;
 use backspin_contract::place::{Content, Place};
-use backspin_contract::view::{Kind, Node, Shows};
+use backspin_contract::view::{EmptyWall, Kind, Node, Shows};
 use bsp_i18n::t;
 use bsp_model::ids::ClipId;
 use egui::accesskit::Role;
@@ -35,7 +41,7 @@ use ui_widgets::feedback::states::{self, Ways};
 
 use super::views;
 use crate::logic::choices::{Choice, Options};
-use crate::logic::filter::{Field, Own, Pick};
+use crate::logic::filter::{Field, Filter, Own, Pick};
 use crate::logic::words;
 use crate::ui::{PAGE_PADDING, Page, View};
 
@@ -51,11 +57,9 @@ const GAP: f32 = tokens::SPACE_M;
 pub(crate) struct Lists {
     /// The sections of the rail as they were read last (module doc).
     pub read: Vec<Section>,
-    /// What stands on the wall now: the clips of [`Filter::own`].
-    ///
-    /// [`Filter::own`]: crate::logic::filter::Filter::own
-    shown: Option<Shown>,
-    is_waiting: bool,
+    stands: Stands,
+    /// The line the user came to whose clips are not there yet.
+    coming: Option<Own>,
     /// A line went away with an answer: whoever had the keyboard on it gives it to All clips.
     pub has_lost_line: bool,
     head: f32,
@@ -63,7 +67,8 @@ pub(crate) struct Lists {
 
 impl Default for Lists {
     fn default() -> Self {
-        Self { read: Vec::new(), shown: None, is_waiting: false, has_lost_line: false, head: HEAD }
+        let (read, stands) = (Vec::new(), Stands::Nothing);
+        Self { read, stands, coming: None, has_lost_line: false, head: HEAD }
     }
 }
 
@@ -91,12 +96,25 @@ impl Section {
     }
 }
 
-#[derive(Debug)]
+/// What stands on the wall.
+enum Stands {
+    /// Nothing was taken since the start.
+    Nothing,
+    Everything,
+    /// The clips of [`Filter::own`].
+    ///
+    /// [`Filter::own`]: crate::logic::filter::Filter::own
+    Own(Shown),
+}
+
 struct Shown {
     own: Own,
-    shows: Shows,
+    title: String,
+    empty: Option<Box<EmptyWall>>,
     /// The rail has the line: without it the wall goes back to all clips.
     is_in_rail: bool,
+    /// What its clips are from; none when they came along.
+    answer: Option<Rc<Content>>,
 }
 
 impl Lists {
@@ -109,7 +127,19 @@ impl Lists {
 
     /// Whether the wall waits for an add-on to say what the kept line shows.
     pub fn is_waiting(&self) -> bool {
-        self.is_waiting
+        matches!(self.stands, Stands::Nothing)
+    }
+
+    /// The line that is lit: the one the user came to last.
+    pub fn lit<'a>(&'a self, filter: &'a Filter) -> Option<&'a Own> {
+        self.coming.as_ref().or(filter.own.as_ref())
+    }
+
+    fn shown(&self) -> Option<&Shown> {
+        match &self.stands {
+            Stands::Own(shown) => Some(shown),
+            Stands::Nothing | Stands::Everything => None,
+        }
     }
 
     /// The words of the first list for its lines, for closing the rail and for opening it.
@@ -121,11 +151,11 @@ impl Lists {
     }
 
     /// The line `own` names, and whose it is.
-    fn find(&self, own: &Own) -> Option<(Own, &Shows)> {
+    fn find(&self, own: &Own) -> Option<(&Rc<Added>, &Shows)> {
         let of = |section: &&Section| own.addon.is_empty() || section.added.addon == own.addon;
         self.read.iter().filter(of).find_map(|section| {
             let shows = section.node()?.lines().find(|shows| shows.key == own.key)?;
-            Some((Own::new(&section.added.addon, &own.key), shows))
+            Some((&section.added, shows))
         })
     }
 
@@ -161,7 +191,7 @@ fn choices(addon: &str, node: &Node, into: &mut Vec<Choice>) {
                 pick: Pick::Own(Own::new(addon, &shows.key)),
                 label: shows.title.clone(),
                 key: shows.title.to_lowercase(),
-                count: trailing.parse().unwrap_or(shows.clips.len()),
+                count: trailing.parse().unwrap_or_default(),
                 count_text: trailing.clone(),
             });
         }
@@ -178,7 +208,8 @@ trait Lines {
 impl Lines for Node {
     fn lines(&self) -> Box<dyn Iterator<Item = &Shows> + '_> {
         let own = self.look.shows.as_ref().filter(|shows| !shows.key.is_empty());
-        Box::new(own.into_iter().chain(self.children.iter().flat_map(Self::lines)))
+        let inside = self.children.iter().chain(&self.tools);
+        Box::new(own.into_iter().chain(inside.flat_map(Self::lines)))
     }
 
     /// Whether the name of a line in it is asked for.
@@ -189,38 +220,65 @@ impl Lines for Node {
 
 /// Reads the rail and brings what the wall shows up to it and to the filter (module doc).
 pub(in crate::ui) fn take(page: &mut Page<'_>) {
-    let Some(places) = page.places else { return };
-    let is_new = read(page, places);
-    let lists = &mut page.state.added.lists;
-    let shown = lists.shown.as_ref().map(|shown| &shown.own);
-    if !is_new && !lists.is_waiting && shown == page.filter.own.as_ref() {
-        return;
-    }
-    lists.is_waiting = false;
-    let Some(own) = &page.filter.own else {
-        lists.shown = None;
-        page.derived.show_only(None);
+    let Some(places) = page.places else {
+        let lists = &mut page.state.added.lists;
+        if lists.is_waiting() {
+            lists.stands = Stands::Everything;
+        }
         return;
     };
-    if let Some((own, shows)) = lists.find(own) {
-        let is_same = lists.shown.as_ref().is_some_and(|old| old.own == own && old.shows == *shows);
-        if is_same {
+    let is_new = read(page, places);
+    let (lists, filter) = (&mut page.state.added.lists, &mut *page.filter);
+    let before = lists.shown().map(|shown| &shown.own);
+    // Kept from the last start, picked in the filter, or left.
+    if lists.is_waiting() || before != filter.own.as_ref() {
+        let before = before.cloned();
+        lists.coming.clone_from(&filter.own);
+        if filter.own.is_none() {
+            lists.stands = Stands::Everything;
+            page.derived.show_only(None);
+        } else if !lists.is_waiting() {
+            filter.own = before;
+        }
+    }
+    let Some(own) = lists.lit(filter) else { return };
+    let Some((added, shows)) = lists.find(own) else {
+        let is_elsewhere = |shown: &Shown| lists.coming.is_none() && !shown.is_in_rail;
+        // It came from elsewhere, is so new that the rail does not have it yet, or its add-on has
+        // not said what there is.
+        if lists.shown().is_some_and(is_elsewhere)
+            || !places.is_known()
+            || !lists.have_answered(own)
+        {
             return;
         }
-        page.derived.show_only(Some(clips_of(shows)));
-        page.filter.own = Some(own.clone());
-        lists.shown = Some(Shown { own, shows: shows.clone(), is_in_rail: true });
-    } else if lists.shown.as_ref().is_some_and(|old| old.own == *own && !old.is_in_rail) {
-        // It came from elsewhere, or is so new that the rail does not have it yet.
-    } else if places.is_known() && lists.have_answered(own) {
-        page.filter.own = None;
-        lists.shown = None;
-        page.derived.show_only(None);
-    } else {
-        lists.shown = None;
-        lists.is_waiting = true;
-        page.derived.show_only(None);
+        if lists.coming.take().is_none() || lists.is_waiting() {
+            filter.own = None;
+            lists.stands = Stands::Everything;
+            page.derived.show_only(None);
+        }
+        return;
+    };
+    let own = Own::new(&added.addon, &shows.key);
+    let answer = places.show(added, About::Shown(own.key.clone()));
+    if lists.coming.is_some()
+        && let Some((head, about)) = head_of(places, &own)
+    {
+        // So that it is there with the clips.
+        let _comes_with_a_later_frame = places.show(&head, about);
     }
+    let Some(Content::Clips { clips, .. }) = answer.as_deref() else { return };
+    let from = lists.shown().filter(|shown| shown.own == own).and_then(|own| own.answer.as_ref());
+    let is_same = from.is_some_and(|from| answer.as_ref().is_some_and(|now| Rc::ptr_eq(from, now)));
+    if !is_same {
+        page.derived.show_only(Some(ids(clips)));
+    }
+    if !is_same || is_new {
+        let (title, empty) = (shows.title.clone(), shows.empty.clone());
+        filter.own = Some(own.clone());
+        lists.stands = Stands::Own(Shown { own, title, empty, is_in_rail: true, answer });
+    }
+    lists.coming = None;
 }
 
 /// Reads what the add-ons put into the rail; whether something is new.
@@ -251,39 +309,48 @@ fn read(page: &mut Page<'_>, places: &Places) -> bool {
     true
 }
 
-fn clips_of(shows: &Shows) -> HashSet<ClipId> {
-    shows.clips.iter().map(|clip| ClipId::from_u128(clip.0)).collect()
+fn ids(clips: &[Id]) -> HashSet<ClipId> {
+    clips.iter().map(|clip| ClipId::from_u128(clip.0)).collect()
 }
 
-/// The clips `addon` names in `shows` alone stand on the wall from this frame on. What else narrows
-/// it stays, unless the clips stand for that; clips without a name of their own are what they are,
-/// so nothing narrows them at first.
+/// The clips `addon` names in `shows` alone stand on the wall from this frame on, those of a line
+/// of the rail once its add-on has said them. What else narrows it stays, unless the clips stand
+/// for that; clips without a name of their own are what they are, so nothing narrows them at first.
 pub(in crate::ui) fn show_on_wall(page: &mut Page<'_>, addon: &str, shows: &Shows) {
     page.state.selection.clear();
     if shows.key.is_empty() {
         page.filter.search.clear();
     }
     if shows.key.is_empty() || shows.clears_filter {
+        let own = page.filter.own.take();
         page.filter.clear();
+        page.filter.own = own;
     }
     let own = Own::new(addon, &shows.key);
-    page.filter.own = Some(own.clone());
-    page.derived.show_only(Some(clips_of(shows)));
     let lists = &mut page.state.added.lists;
     let is_in_rail = lists.find(&own).is_some();
-    lists.shown = Some(Shown { own, shows: shows.clone(), is_in_rail });
-    lists.is_waiting = false;
+    if is_in_rail && shows.clips.is_empty() {
+        // Of a wall that shows nothing yet the filter says what it waits for.
+        let wanted = if lists.is_waiting() { &mut page.filter.own } else { &mut lists.coming };
+        *wanted = Some(own);
+        return;
+    }
+    page.filter.own = Some(own.clone());
+    page.derived.show_only(Some(ids(&shows.clips)));
+    let (title, empty) = (shows.title.clone(), shows.empty.clone());
+    lists.stands = Stands::Own(Shown { own, title, empty, is_in_rail, answer: None });
+    lists.coming = None;
 }
 
 /// Every clip there is, as far as nothing else narrows the wall.
 pub(in crate::ui) fn show_everything(page: &mut Page<'_>) {
     page.state.selection.clear();
     page.filter.own = None;
+    page.state.added.lists.coming = None;
 }
 
-/// Who fills the head over what the wall shows, with what it is asked about.
-fn head_of(page: &Page<'_>) -> Option<(Rc<Added>, About)> {
-    let (places, own) = (page.places?, page.filter.own.as_ref()?);
+/// Who fills the head over the clips of `own`, with what it is asked about.
+fn head_of(places: &Places, own: &Own) -> Option<(Rc<Added>, About)> {
     let mut heads = places.at(&Place::ShownHead, None).into_iter();
     let head = heads.find(|head| head.addon == own.addon && !own.key.is_empty())?;
     Some((head, About::Shown(own.key.clone())))
@@ -296,10 +363,11 @@ pub(in crate::ui) fn head(
     page: &mut Page<'_>,
     view: &mut View<'_>,
 ) -> Rect {
-    if page.filter.own.is_none() || page.state.added.lists.is_waiting {
+    let Some(own) = page.filter.own.as_ref().filter(|_| !page.state.added.lists.is_waiting())
+    else {
         return wall;
-    }
-    let own = head_of(page);
+    };
+    let own = page.places.and_then(|places| head_of(places, own));
     let content = own.as_ref().and_then(|(added, about)| page.places?.show(added, about.clone()));
     let inner = wall.shrink2(vec2(PAGE_PADDING, HEAD_ROOM));
     if let (Some((added, about)), Some(Content::View(node))) = (&own, content.as_deref()) {
@@ -318,7 +386,7 @@ pub(in crate::ui) fn head(
 
 /// The title, the count, and the way back.
 fn plain_head(ui: &mut Ui, rect: Rect, page: &mut Page<'_>) {
-    let Some(shown) = &page.state.added.lists.shown else { return };
+    let Some(shown) = page.state.added.lists.shown() else { return };
     let palette = theme::palette(ui.ctx());
     let inner = rect.shrink2(vec2(PAGE_PADDING, 0.0));
     let label = t!("wall.all_clips");
@@ -330,7 +398,7 @@ fn plain_head(ui: &mut Ui, rect: Rect, page: &mut Page<'_>) {
     let count =
         text::line(ui, &count, TypeRole::Body.font(), palette.text_secondary, f32::INFINITY);
     let room = place.left() - inner.left() - count.size().x - 2.0 * GAP;
-    let name = &shown.shows.title;
+    let name = &shown.title;
     let title = text::line(ui, name, TypeRole::Title.font(), palette.text_strong, room);
     let baseline = middle - title.size().y / 2.0 + text::baseline(&title);
     let after = inner.left() + title.size().x + GAP;
@@ -361,8 +429,8 @@ fn plain_head(ui: &mut Ui, rect: Rect, page: &mut Page<'_>) {
 /// all clips. `true` when it drew.
 pub(in crate::ui) fn empty(ui: &mut Ui, page: &mut Page<'_>) -> bool {
     let is_alone = page.filter.fields().eq([Field::Own]) && !page.filter.is_searching();
-    let shown = page.state.added.lists.shown.as_ref().filter(|_| is_alone);
-    let Some(words) = shown.and_then(|shown| shown.shows.empty.as_deref()) else { return false };
+    let shown = page.state.added.lists.shown().filter(|_| is_alone);
+    let Some(words) = shown.and_then(|shown| shown.empty.as_deref()) else { return false };
     let icon = words.icon.as_ref().and_then(|icon| Icon::named(&icon.0));
     let icon = icon.unwrap_or(icons::FILM_STRIP);
     let said = (words.title.as_str(), words.text.as_str());

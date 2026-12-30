@@ -24,8 +24,9 @@ use ui_theme::theme::{self, Palette};
 use ui_widgets::layout::page;
 
 use crate::areas::nest::Nest;
-use crate::areas::{Keys, Stand, Walk, region};
+use crate::areas::{Guests, Keys, Stand, Walk, region};
 use crate::controls::drag;
+use crate::controls::menus::{self, Picked};
 use crate::limits;
 use crate::nodes::items::{self, Line};
 use crate::parts::{Parts, Pictures};
@@ -50,6 +51,8 @@ pub struct Painter<'a> {
     /// What lies around what it draws, where that is an area of the app.
     pub(crate) nest: Option<Nest>,
     pub(crate) paints: Paints,
+    /// Who goes where in the tree it draws, where an add-on arranges others.
+    pub(crate) guests: Option<Guests<'a>>,
 }
 
 /// What becomes of what a painter is given.
@@ -105,6 +108,8 @@ pub(crate) struct Hand<'d, 'a> {
     pub lines: Vec<Line<'d>>,
     /// The room of the place the view stands in, as far as it is seen.
     pub place: bsp_view::Size,
+    /// What the user picked in its menus, until it is drawn ([`menus::picked`]).
+    pub picked: Vec<Picked>,
     /// The ids egui has for the app's own controls ([`Self::knows`]).
     controls: HashMap<Id, egui::Id>,
 }
@@ -141,7 +146,8 @@ impl<'a> Painter<'a> {
         pictures: &'a mut dyn Pictures,
         parts: &'a mut dyn Parts,
     ) -> Self {
-        Self { places, pictures, parts, stand: None, nest: None, paints: Paints::All }
+        let (stand, nest, guests) = (None, None, None);
+        Self { places, pictures, parts, stand, nest, paints: Paints::All, guests }
     }
 
     /// The painter of a page that is the area `area` of the app: what it draws there in any way is
@@ -182,7 +188,14 @@ impl Painter<'_> {
             stand,
             nest: nest.clone(),
             paints: *paints,
+            guests: None,
         }
+    }
+
+    /// Whether what add-ons have in `area` by an older way than an area ([`crate::areas::Held`])
+    /// stands somewhere else now, among the others: the app's own part goes without it.
+    pub fn has_moved(&self, area: &str) -> bool {
+        self.nest.as_ref().is_some_and(|nest| nest.has_moved(area))
     }
 
     /// The same for an area of the app that lies in `nest`.
@@ -355,6 +368,7 @@ impl<'d> PutDown<'d> for Drawer<'d, '_> {
 
 /// The view is drawn: what the hands did in it happens.
 pub(crate) fn done(d: &mut Drawer<'_, '_>, ui: &mut Ui) {
+    menus::picked(d);
     d.finish(ui);
     items::keys(d, ui);
     if !d.stage.is_resting() {
@@ -392,6 +406,7 @@ impl<'d, 'a> Hand<'d, 'a> {
             naming: None,
             lines: Vec::new(),
             place: bsp_view::Size::default(),
+            picked: Vec::new(),
             controls: HashMap::new(),
         };
         View::new(hand, answers, heard).watched(probe)

@@ -6,6 +6,8 @@
 //! - Pending auto clips (module doc, Pending auto clips): a step that ends the run's ring,
 //!   buffer or game saves the pending clip of a buffering session and skips that of any other,
 //!   and engine stop announces a clip whose report came as the disk thread ended.
+//! - A drive that hangs (`clips::disk`, A drive that hangs): engine stop leaves the clip that
+//!   reads it behind, and the clip is written once the drive answers.
 //! - The disk queue (`clips::disk`, The queue): a cut of every pending auto clip fits beside a
 //!   manual clip while the disk thread writes another one.
 //! - Auto clips per day (`clips::budget`): a game at its limit drops its due clip, and saves the
@@ -19,7 +21,9 @@
 //!   sees it; it marks the running recording and the auto and manual clips saved after it.
 
 use std::fs;
-use std::sync::{Arc, mpsc};
+use std::io;
+use std::sync::{Arc, Condvar, Mutex, PoisonError, mpsc};
+use std::time::Duration;
 
 use bsp_model::clip::{ClipKind, Facet, FacetKind};
 use bsp_model::control::PipelineEvent;
@@ -28,20 +32,22 @@ use bsp_model::event::{Event, EventSource};
 use bsp_model::game::GameSource;
 use bsp_model::settings::Settings;
 use bsp_model::stats::HealthIssue;
-use bsp_model::time::{TimeSpan, Timestamp};
+use bsp_model::time::{ManualClock, TimeSpan, Timestamp};
 use bsp_model::units::ByteSize;
+use bsp_ring::{FrameKind, RamLimit, ReplayRing, SlotStore};
 use bsp_store::AppPaths;
 use bsp_store::library;
 
 use super::super::detect_tests::{
-    Harness, OBJECTIVE, OWN_GAME, at, edit_rules, moments, near, settings, shown,
+    Harness, OBJECTIVE, OWN_GAME, at, edit_rules, live_on, moments, near, settings, shown,
 };
 use super::super::effects;
 use super::super::session::Input;
 use super::super::{ControlMessage, Scope};
-use crate::clips::disk::DiskThread;
+use crate::clips::disk::{DiskReport, DiskThread};
 use crate::recording::writer::WriterParts;
 use crate::recording::{Feeds, RecordingRun};
+use crate::ring::SharedRing;
 use crate::test_kinds::declared;
 
 /// The detector saw a kill at `secs` (`detect_tests`: its event arrives after its ticks).
@@ -211,6 +217,97 @@ fn engine_stop_announces_a_clip_whose_report_came_as_the_disk_thread_ended() {
     let events = harness.shutdown();
     assert_eq!(clips_of(&events, ClipKind::Auto), 1);
     assert!(failures(&events).is_empty(), "{:?}", failures(&events));
+}
+
+/// A ring file in RAM whose reads hang until the test lets them go.
+#[derive(Default)]
+struct HangingDrive {
+    slots: Mutex<Vec<Vec<u8>>>,
+    /// Whether a read began, and whether it may end.
+    read: Mutex<(bool, bool)>,
+    changed: Condvar,
+}
+
+impl HangingDrive {
+    /// A ring of 64 KiB blocks on this drive with 30 s of video.
+    fn ring(self: &Arc<Self>) -> SharedRing {
+        let (budget, block) = (ByteSize::from_mib(16), ByteSize::from_bytes(64 << 10));
+        let layout = (block, RamLimit::new(budget));
+        let (mut ring, worker) =
+            ReplayRing::with_spill(budget, TimeSpan::from_secs(60), self.clone(), layout);
+        for n in 0..=30 * 60_i64 {
+            let kind = if n % 60 == 0 { FrameKind::Key } else { FrameKind::Delta };
+            ring.push_video(Timestamp::from_hns(n * 10_000_000 / 60), kind, &[7; 1_000]);
+            while worker.try_step(&ManualClock::default(), |_, _| {}) {}
+        }
+        assert!(ring.stats().blocks_spilled > 20, "{:?}", ring.stats());
+        SharedRing::of(ring)
+    }
+
+    fn await_read(&self) {
+        let read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
+        let began = self.changed.wait_while(read, |(began, _)| !*began);
+        drop(began.unwrap_or_else(PoisonError::into_inner));
+    }
+
+    fn let_go(&self) {
+        self.read.lock().unwrap_or_else(PoisonError::into_inner).1 = true;
+        self.changed.notify_all();
+    }
+}
+
+impl SlotStore for HangingDrive {
+    fn write(&self, slot: u32, bytes: &[u8]) -> io::Result<()> {
+        let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
+        let slot = usize::try_from(slot).map_err(io::Error::other)?;
+        let len = slots.len().max(slot + 1);
+        slots.resize(len, Vec::new());
+        slots[slot] = bytes.to_vec();
+        Ok(())
+    }
+
+    fn read(&self, slot: u32, buf: &mut [u8]) -> io::Result<()> {
+        let mut read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
+        read.0 = true;
+        self.changed.notify_all();
+        let done = self.changed.wait_while(read, |(_, may_end)| !*may_end);
+        drop(done.unwrap_or_else(PoisonError::into_inner));
+        let slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
+        let slot = usize::try_from(slot).map_err(io::Error::other)?;
+        buf.copy_from_slice(&slots[slot][..buf.len()]);
+        Ok(())
+    }
+}
+
+/// Regression: the computer went to sleep while a clip read the ring file of a drive that hung.
+/// The stop waited for the disk thread, so nothing recorded after the computer woke up.
+#[test]
+fn engine_stop_leaves_a_clip_behind_whose_drive_hangs_and_it_is_written_later() {
+    let mut harness = Harness::session("hanging-read", "the-finals", settings());
+    let drive = Arc::new(HangingDrive::default());
+    harness.control.holder_run_mut().live = Some(live_on(Arc::new(drive.ring())));
+    harness.run_to(at(30));
+    // The disk thread tells the test as well: after the stop nobody else listens.
+    let (tell, told) = mpsc::channel();
+    let to_control = harness.control.sender.clone();
+    let disk = DiskThread::spawn(move |report| {
+        if let DiskReport::Clip { result, .. } = &report {
+            tell.send(result.as_ref().map(|_| ()).map_err(String::clone)).unwrap();
+        }
+        let _stopped = to_control.send(ControlMessage::Disk(report));
+    });
+    harness.control.disk.await_end();
+    harness.settle();
+    harness.control.disk = disk.unwrap();
+    harness.control.patience = Duration::ZERO;
+    super::save_manual(&mut harness.control, None, at(30)).unwrap();
+    drive.await_read();
+
+    let (events, root) = harness.stop();
+    assert_eq!(clips_of(&events, ClipKind::Manual), 0, "the stop did not wait for it");
+    drive.let_go();
+    assert_eq!(told.iter().collect::<Vec<_>>(), [Ok(())], "it is written, and the thread ends");
+    fs::remove_dir_all(root).unwrap();
 }
 
 /// Regression: the disk queue had room for 4 jobs, the

@@ -1,7 +1,6 @@
-//! What is made from clips for an add-on, as plain data: the job the host writes for the export
-//! worker (`Backspin Recorder.exe --media <job file>`) and what the worker says it made. The
-//! engine does it (`bsp_engine::export`), the host asks for it, and neither links the other, so
-//! the data lies here.
+//! What is made from clips for an add-on, as plain data: the job the host gives the export worker
+//! (`bsp_ipc::protocol::worker`) and what the worker says it made. The engine does it
+//! (`bsp_engine::export`), the host asks for it, and neither links the other, so the data lies here.
 //!
 //! Every time is an offset from a file's first presented frame.
 
@@ -104,16 +103,4 @@ pub struct PlacedPart {
     /// The stretch of its clip it shows: the first frame's start and the last one's end.
     pub from: TimeSpan,
     pub to: TimeSpan,
-}
-
-impl MediaJob {
-    /// The job as the text of its file.
-    pub fn to_json(&self) -> serde_json::Result<String> {
-        serde_json::to_string_pretty(self)
-    }
-
-    /// The job from the text of its file.
-    pub fn from_json(text: &str) -> serde_json::Result<Self> {
-        serde_json::from_str(text)
-    }
 }

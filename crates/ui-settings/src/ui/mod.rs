@@ -28,6 +28,8 @@
 //! - **Sharper regions**: the board the row's Edit opens over the page (`bind::regions`).
 //! - **Keys to record**: the drawing of the board its row's Edit opens (`bind::input`).
 //! - **Export**: the export presets and the Exports folder, a page of its own layout ([`export`]).
+//! - **Add-ons on a page** ([`areas`]): each page is an area they stand beside, around or instead
+//!   of, under its head.
 //! - **Overlay editor**: a page of its own in the area's place while it is open, with its way back
 //!   to the page it opened from (`bind::overlay`).
 //!
@@ -36,6 +38,7 @@
 //! (egui scrolls to nothing by itself).
 
 pub(crate) mod about;
+pub(crate) mod areas;
 pub(crate) mod art;
 pub(crate) mod bind;
 mod card;
@@ -46,7 +49,6 @@ pub(crate) mod games;
 pub(crate) mod hold;
 pub(crate) mod search;
 pub(crate) mod table;
-mod wrap;
 
 use std::sync::mpsc::Receiver;
 
@@ -64,6 +66,7 @@ use ui_widgets::layout::panel;
 
 use crate::logic::fields::Field;
 use crate::page::{Page, Section, SettingsPage};
+use areas::Here;
 use games::add;
 
 /// The page's frame, shared with the add-on pages (`ui_widgets::layout::page`).
@@ -122,6 +125,10 @@ pub(crate) struct View {
     pub input_keys: bind::input::KeysBoard,
     /// The overlay editor page.
     pub overlay: bind::overlay::Board,
+    /// The area the page that shows is, for when the user leaves it (`areas`).
+    pub area: Option<&'static str>,
+    /// How high the page that shows was when it was drawn last, while add-ons stand in it (`areas`).
+    pub high: Option<(Page, f32)>,
     /// The Export section's chosen preset, its Undo and the Exports folder's use ([`export`]).
     pub export: export::ExportView,
 }
@@ -153,6 +160,8 @@ impl View {
             regions: bind::regions::Board::default(),
             input_keys: bind::input::KeysBoard::default(),
             overlay: bind::overlay::Board::default(),
+            area: None,
+            high: None,
             export: export::ExportView::new(spawner),
         }
     }
@@ -173,7 +182,7 @@ pub(crate) struct FolderEdit {
 }
 
 /// Draws `which` (or the search's results for `query`) into the space left in `ui`; `painter` draws
-/// what add-ons draw over a clip.
+/// what add-ons have on the page and over a clip.
 pub(crate) fn page(
     ui: &mut Ui,
     page: &mut SettingsPage,
@@ -192,8 +201,10 @@ pub(crate) fn page(
     let mut body = ui.new_child(UiBuilder::new().max_rect(above));
     page.added.part_at = None;
     // The overlay page takes the page's place while it is open (`bind::overlay`).
-    if !bind::overlay::show(&mut body, page, (which, query), painter, now) {
-        scrolling(&mut body, page, (which, query), above, now);
+    if bind::overlay::show(&mut body, page, (which, query), painter, now) {
+        areas::left(page, painter.places);
+    } else {
+        scrolling(&mut body, page, (which, query), (above, painter), now);
     }
     if let Some(bar) = bar {
         hold::show(ui, page, bar, now);
@@ -214,39 +225,31 @@ fn scrolling(
     body: &mut Ui,
     page: &mut SettingsPage,
     (which, query): (Page, &str),
-    above: Rect,
+    (above, painter): (Rect, &mut Painter<'_>),
     now: f64,
 ) {
+    let here = Here::of(body, page, (which, query), painter, above.width(), now);
+    let has_own = here.as_ref().is_none_or(|here| here.has_own);
     let salt = match table::normalized(query) {
         Some(_) => "ui-settings search".to_owned(),
         None => format!("ui-settings {which:?}"),
     };
     let band = Rect::from_min_size(above.min, vec2(above.width(), tokens::HEADER_HEIGHT));
-    panel::page_head_in(body, band, |ui| head(ui, page, (which, query), now));
+    panel::page_head_in(body, band, |ui| head(ui, page, (which, query), has_own, now));
     let rest = Rect::from_min_max(pos2(above.left(), band.bottom()), above.max);
     let mut below = body.new_child(UiBuilder::new().max_rect(rest));
-    let is_games = which == Page::Games && table::normalized(query).is_none();
-    page.added.part_at = if is_games { game::part(&below, page) } else { None };
+    let has_tabs = which == Page::Games && here.is_some() && has_own;
+    page.added.part_at = if has_tabs { game::part(&below, page) } else { None };
     let is_part = page.added.part_at.is_some();
     let mut area = |ui: &mut Ui| {
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
         follow_focus(ui, &mut page.view);
         if let Some(query) = table::normalized(query) {
             search::show(ui, page, &query, now);
-        } else if which == Page::Games {
-            match page.view.game.clone() {
-                Some(game) => game::show(ui, page, &game, now),
-                None => games::show(ui, page, now),
-            }
-        } else if which == Page::Export {
-            export::show(ui, page, now);
-        } else if which == Page::About {
-            about::show(ui, page, now);
-        } else {
-            lines(ui, page, which, now);
-            if which == Page::Keys {
-                bind::addon_keys::show(ui, page);
-            }
+        } else if which == Page::Games && page.view.game.is_none() {
+            games::show(ui, page, now);
+        } else if let Some(here) = &here {
+            here.show(ui, page, painter, now);
         }
     };
     if !is_part {
@@ -255,12 +258,21 @@ fn scrolling(
 }
 
 /// The page head's row of `which` (module doc): the page's title, the search's, a game page's
-/// own head (its way back, tabs and actions), or the gallery's title with Detection.
-fn head(ui: &mut Ui, page: &mut SettingsPage, (which, query): (Page, &str), now: f64) {
+/// own head (its way back, tabs and actions, the way back alone where an add-on's page shows
+/// instead), or the gallery's title with Detection.
+fn head(
+    ui: &mut Ui,
+    page: &mut SettingsPage,
+    (which, query): (Page, &str),
+    has_own: bool,
+    now: f64,
+) {
     if table::normalized(query).is_some() {
         panel::head_title(ui, search::TITLE.get());
     } else if which == Page::Games {
-        if let Some(game) = page.view.game.clone() {
+        if !has_own {
+            game::head::back_alone(ui, page);
+        } else if let Some(game) = page.view.game.clone() {
             game::head(ui, page, &game, now);
         } else {
             panel::head_title(ui, which.label());

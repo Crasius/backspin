@@ -26,6 +26,7 @@ use std::fs::File;
 use std::io::{self, BufWriter};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
@@ -48,7 +49,6 @@ use ui_overlay::layers::Layers as Shown;
 use ui_theme::theme::{self, Palette};
 use ui_view::{Added, Places, drawing};
 
-use super::worker::JobFile;
 use crate::app::App;
 use crate::app::host::{self, line::State};
 
@@ -57,6 +57,46 @@ const AHEAD: u64 = 2;
 /// The most stretches handed on in one pass: a long clip whose drawings are all there already
 /// must not hold the window's frame.
 const A_PASS: usize = 4;
+
+/// The file of the layers of one export, removed when the export has ended.
+pub struct LayerFile(PathBuf);
+
+impl LayerFile {
+    /// A name in `dir` no other export has, also none of a second app (a shot start).
+    fn new(dir: &Path) -> io::Result<Self> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        std::fs::create_dir_all(dir)?;
+        let count = NEXT.fetch_add(1, Ordering::Relaxed);
+        Ok(Self(dir.join(format!("export-layers-{}-{count}.bin", std::process::id()))))
+    }
+
+    /// The file at `path`, which somebody else named.
+    const fn at(path: PathBuf) -> Self {
+        Self(path)
+    }
+
+    /// It is somebody else's from here on.
+    fn keep(mut self) {
+        self.0 = PathBuf::new();
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for LayerFile {
+    fn drop(&mut self) {
+        if self.0.as_os_str().is_empty() {
+            return;
+        }
+        if let Err(error) = std::fs::remove_file(&self.0)
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            tracing::warn!(%error, "export: a file of it stays in the data folder");
+        }
+    }
+}
 
 /// What an export's thread hears.
 enum Fed {
@@ -128,7 +168,7 @@ impl Layers {
         clip: ForClip,
         dir: &Path,
         stops: impl FnOnce(Stop),
-    ) -> Result<Option<JobFile>, NoLayers> {
+    ) -> Result<Option<LayerFile>, NoLayers> {
         let (stop, asked) = self.ask(clip);
         stops(stop);
         asked.write(dir)
@@ -151,15 +191,15 @@ pub(in crate::app) struct AskedFor {
 
 impl AskedFor {
     /// Waits for them and writes them into a file in `dir`; none without a window.
-    pub fn write(self, dir: &Path) -> Result<Option<JobFile>, NoLayers> {
-        self.write_into(|| JobFile::named(dir, "export-layers", "bin"))
+    pub fn write(self, dir: &Path) -> Result<Option<LayerFile>, NoLayers> {
+        self.write_into(|| LayerFile::new(dir))
     }
 
     /// Waits for them and writes them into the file `named` gives.
     fn write_into(
         self,
-        named: impl Fn() -> io::Result<JobFile>,
-    ) -> Result<Option<JobFile>, NoLayers> {
+        named: impl Fn() -> io::Result<LayerFile>,
+    ) -> Result<Option<LayerFile>, NoLayers> {
         let Self { layers, clip, to, from } = self;
         let Some(ctx) = layers.0.ctx.get().filter(|_| clip.overlay.on) else { return Ok(None) };
         let input = Recorded::open(&input_path(&clip.source)).ok();
@@ -176,10 +216,10 @@ impl AskedFor {
 /// Writes what comes to its end; the file is made with the first stretch.
 fn write(
     from: &Receiver<Fed>,
-    named: impl Fn() -> io::Result<JobFile>,
-) -> io::Result<Result<Option<JobFile>, NoLayers>> {
+    named: impl Fn() -> io::Result<LayerFile>,
+) -> io::Result<Result<Option<LayerFile>, NoLayers>> {
     let mut reel = Reel::default();
-    let mut made: Option<(JobFile, Writer<BufWriter<File>>)> = None;
+    let mut made: Option<(LayerFile, Writer<BufWriter<File>>)> = None;
     loop {
         match from.recv() {
             Ok(Fed::Reel(own)) => reel = own,
@@ -223,7 +263,7 @@ struct ForHost {
     made: Receiver<Made>,
 }
 
-type Made = Result<Option<JobFile>, NoLayers>;
+type Made = Result<Option<LayerFile>, NoLayers>;
 
 impl Drop for ForHost {
     fn drop(&mut self) {
@@ -296,7 +336,7 @@ fn serve_host(app: &mut App, ctx: &Context) {
         let ((tell, made), ctx) = (mpsc::channel(), ctx.clone());
         let work = move || {
             // The file goes when nobody waits for it any more.
-            let _unwanted = tell.send(asked.write_into(|| Ok(JobFile::at(file.clone()))));
+            let _unwanted = tell.send(asked.write_into(|| Ok(LayerFile::at(file.clone()))));
             ctx.request_repaint();
         };
         match std::thread::Builder::new().name("host-layers".to_owned()).spawn(work) {
@@ -313,7 +353,7 @@ fn serve_host(app: &mut App, ctx: &Context) {
             Ok(Err(NoLayers::NoInput)) => Ok(None),
             Ok(made) => made,
         };
-        let result = made.map(|made| encode(&made.map(JobFile::keep).is_some()));
+        let result = made.map(|made| encode(&made.map(LayerFile::keep).is_some()));
         places.answer(drawing.ask, result.map_err(|_| not_drawn(t!("ask.not_drawn"))));
         false
     });

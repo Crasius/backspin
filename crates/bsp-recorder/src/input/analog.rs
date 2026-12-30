@@ -18,7 +18,9 @@
 //!   handed to the input log's depth writer
 //!   (`bsp_input::DepthWriter`), which decodes it and keeps the keys of the capture set, only
 //!   while the game is in front and the typing guard does not hold: the log's gate, which the
-//!   window thread sets (`bsp_input::log`, module `depth`). The log is made once at the
+//!   window thread sets (`bsp_input::log`, module `depth`). A key pressed a little tells the window
+//!   thread nothing, so this thread asks itself which program is in front, after each wait that
+//!   brought reports (`crate::input::Front`). The log is made once at the
 //!   recorder's start with its depth ring, so a keyboard plugged in later is read from the
 //!   next arrival on; a recorder without such a keyboard pays the ring's 276 KB for a
 //!   two-minute buffer and nothing else.
@@ -60,6 +62,7 @@ use bsp_model::control::AnalogKeyboard;
 use bsp_model::time::Clock;
 use tracing::{info, warn};
 
+use crate::input::Front;
 use crate::platform;
 use crate::queue::{ControlMsg, ControlQueue};
 
@@ -235,6 +238,7 @@ pub struct Parts {
     pub depth: DepthWriter,
     /// The same log's reader, for its counters and whether the depth is live.
     pub log: LogReader,
+    pub front: Arc<Front>,
     pub asked: Arc<Asked>,
     pub tell: Tell,
     /// Takes the summary of a session's depth recording when it ends.
@@ -252,11 +256,11 @@ pub struct Analog {
 
 impl Analog {
     /// Starts the thread over Windows' HID calls. `depth` and `log` are the two sides of the
-    /// input log made with its depth ring; the keyboards go to `queue` as
-    /// [`ControlMsg::AnalogKeyboards`].
+    /// input log made with its depth ring, `front` whose input it keeps; the keyboards go to
+    /// `queue` as [`ControlMsg::AnalogKeyboards`].
     pub fn start(
-        depth: DepthWriter,
-        log: LogReader,
+        (depth, log): (DepthWriter, LogReader),
+        front: Arc<Front>,
         clock: Arc<dyn Clock>,
         queue: ControlQueue,
     ) -> io::Result<Self> {
@@ -270,6 +274,7 @@ impl Analog {
             clock,
             depth,
             log,
+            front,
             asked,
             tell: Box::new(tell),
             ended: Box::new(|summary| info!("press depth recording ended after {summary}")),

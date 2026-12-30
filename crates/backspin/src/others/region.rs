@@ -21,6 +21,9 @@
 //! What stands around or instead of an area can put any area that lies in it into its own view:
 //! `region(area::PLAYER_PICTURE)` in the player. The app draws it there, with what the other
 //! add-ons have in it.
+//!
+//! How those beside what is there stand to each other says [`View::arrange`]: as tabs, in columns,
+//! or as a method of yours puts them. In what stands instead of an area [`added`] is where they go.
 
 use std::marker::PhantomData;
 
@@ -35,7 +38,9 @@ use serde::de::DeserializeOwned;
 
 use crate::area::{AnyArea, AreaName, Given};
 use crate::run;
-use crate::view::{Children, IntoView, View};
+pub use crate::view::{Arranges, HoldsOthers, Others, Part, Parts, added};
+use crate::view::{Children, View};
+pub use backspin_contract::view::Arrange;
 
 /// What a [`region`] is until it stands in a view.
 pub struct Region;
@@ -106,7 +111,7 @@ impl View<Region> {
 
 /// Whether the region is one this add-on opens itself; what it is about and what stands there is
 /// its owner's to say.
-fn is_ours(name: &str, word: &str) -> bool {
+pub(crate) fn is_ours(name: &str, word: &str) -> bool {
     let is_ours = is_inside(name, &run::id());
     if !is_ours {
         let says = format!("belongs to whoever opens it, and `.{word}(..)` is theirs to say");
@@ -154,8 +159,8 @@ pub(crate) fn not_ours(name: &str) {
     run::say_once(Level::Error, name, &says);
 }
 
-/// A method that shows something in a region: `fn(&self) -> View`, or with what the region is
-/// about. `S` is what its name says of that.
+/// A method about what stands in a region: `fn(&self) -> View`, or with what the region is about.
+/// `S` is what its name says of that.
 #[diagnostic::on_unimplemented(
     message = "this method does not fit the area",
     label = "not a view about what the area is about",
@@ -166,7 +171,9 @@ pub(crate) fn not_ours(name: &str) {
 )]
 pub trait Fills<T, S: ?Sized, M>: 'static {
     #[doc(hidden)]
-    fn view(&self, this: &T, region: &str, about: &Subject) -> Option<View>;
+    type Gives;
+    #[doc(hidden)]
+    fn of(&self, this: &T, region: &str, about: &Subject) -> Option<Self::Gives>;
 }
 
 /// The ways it can be written; the compiler picks one, nobody names them.
@@ -179,41 +186,41 @@ pub struct Typed;
 #[doc(hidden)]
 pub struct Known<S: ?Sized>(PhantomData<S>);
 
-impl<T, S: ?Sized, V: IntoView, F: Fn(&T) -> V + 'static> Fills<T, S, Plain> for F {
-    fn view(&self, this: &T, _: &str, _: &Subject) -> Option<View> {
-        Some(self(this).into_view())
+impl<T, S: ?Sized, V, F: Fn(&T) -> V + 'static> Fills<T, S, Plain> for F {
+    type Gives = V;
+    fn of(&self, this: &T, _: &str, _: &Subject) -> Option<V> {
+        Some(self(this))
     }
 }
 
 /// An area of the app by its constant.
-impl<T, S: Given + ?Sized, V: IntoView, F: Fn(&T, &S) -> V + 'static> Fills<T, S, Typed> for F {
-    fn view(&self, this: &T, region: &str, about: &Subject) -> Option<View> {
+impl<T, S: Given + ?Sized, V, F: Fn(&T, &S) -> V + 'static> Fills<T, S, Typed> for F {
+    type Gives = V;
+    fn of(&self, this: &T, region: &str, about: &Subject) -> Option<V> {
         let given = known::<S>(region, about)?;
-        Some(self(this, &given).into_view())
+        Some(self(this, &given))
     }
 }
 
 /// The same by its name.
-impl<T, S: Given + ?Sized, V: IntoView, F: Fn(&T, &S) -> V + 'static> Fills<T, AnyArea, Known<S>>
-    for F
-{
-    fn view(&self, this: &T, region: &str, about: &Subject) -> Option<View> {
+impl<T, S: Given + ?Sized, V, F: Fn(&T, &S) -> V + 'static> Fills<T, AnyArea, Known<S>> for F {
+    type Gives = V;
+    fn of(&self, this: &T, region: &str, about: &Subject) -> Option<V> {
         let given = known::<S>(region, about)?;
-        Some(self(this, &given).into_view())
+        Some(self(this, &given))
     }
 }
 
 /// A region of another add-on, about its own data.
-impl<T, A: DeserializeOwned, V: IntoView, F: Fn(&T, A) -> V + 'static> Fills<T, AnyArea, About<A>>
-    for F
-{
-    fn view(&self, this: &T, region: &str, about: &Subject) -> Option<View> {
+impl<T, A: DeserializeOwned, V, F: Fn(&T, A) -> V + 'static> Fills<T, AnyArea, About<A>> for F {
+    type Gives = V;
+    fn of(&self, this: &T, region: &str, about: &Subject) -> Option<V> {
         let blob = match about {
             Subject::Own(blob) => blob.0.as_slice(),
             _ => &[],
         };
         match decode::<A>(blob) {
-            Ok(about) => Some(self(this, about).into_view()),
+            Ok(about) => Some(self(this, about)),
             Err(error) => {
                 misread(region, &format!(": {error}"));
                 None

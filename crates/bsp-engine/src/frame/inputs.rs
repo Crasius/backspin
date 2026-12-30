@@ -4,6 +4,10 @@
 //! - **Registration.** NVENC keeps a texture it registered until the encoder drops, so each pool
 //!   slot is registered once per pool generation and encoder ([`Inputs::id`]). The session's
 //!   output pool never changes, so after warm-up this only looks up.
+//! - **Spare rows.** An NVIDIA card's textures have rows below the picture
+//!   (`bsp_gpu::OutputTexture`). All we know of what NVENC says to them is measured on one card, so
+//!   an encoder that refuses such a texture is taken at its word once: from then on the device
+//!   makes textures of exactly the picture's size ([`register`]), and the log says so.
 //! - **Leases.** A lease returns its texture to the pool when it drops, and the video thread
 //!   may write it right after. So the shown frame stays `current` (repeats submit it again) and a
 //!   replaced one moves to `held` until `Encoder::input_busy` says NVENC is done with it.
@@ -11,9 +15,36 @@
 //!   grows past its first capacity.
 
 use bsp_encode::{EncodeError, Encoder, InputId};
-use bsp_gpu::MAX_SLOTS;
+use bsp_gpu::{GpuDevice, MAX_SLOTS, OutputTexture};
 
 use crate::frame::convert::{OUTPUT_POOL, OutputLease};
+use crate::frame::encode::seam;
+
+/// Registers `texture` with `encoder`. `None` when the encoder refused it with its spare rows
+/// (module doc): `device` makes textures without from now on, so the caller makes its own again.
+pub(crate) fn register(
+    encoder: &mut Encoder,
+    device: &GpuDevice,
+    texture: &OutputTexture,
+) -> Result<Option<InputId>, EncodeError> {
+    let spare = texture.has_spare_rows();
+    let registered = if spare && seam::spare_rows_refused() {
+        Err(EncodeError::InputMismatch("refused by a test".to_owned()))
+    } else {
+        encoder.register(texture.texture())
+    };
+    match registered {
+        Err(error) if spare => {
+            tracing::warn!(
+                "the encoder refused a texture with rows below the picture; from now on they have \
+                 exactly the picture's size: {error}"
+            );
+            device.refuse_spare_rows();
+            Ok(None)
+        }
+        registered => registered.map(Some),
+    }
+}
 
 pub(crate) struct Inputs {
     ids: [Option<(u64, InputId)>; MAX_SLOTS],
@@ -28,22 +59,24 @@ impl Default for Inputs {
 }
 
 impl Inputs {
-    /// The input of `lease`'s texture, registered on first sight.
+    /// The input of `lease`'s texture, registered on first sight; `None` when the encoder takes
+    /// none of its pool ([`register`]).
     pub(crate) fn id(
         &mut self,
         encoder: &mut Encoder,
+        device: &GpuDevice,
         lease: &OutputLease,
-    ) -> Result<InputId, EncodeError> {
+    ) -> Result<Option<InputId>, EncodeError> {
         let generation = lease.generation_id();
         let slot =
             self.ids.get_mut(lease.index()).ok_or(EncodeError::InvalidConfig("pool slot"))?;
         if let Some((known, id)) = *slot
             && known == generation
         {
-            return Ok(id);
+            return Ok(Some(id));
         }
-        let id = encoder.register(lease.texture().texture())?;
-        *slot = Some((generation, id));
+        let id = register(encoder, device, lease.texture())?;
+        *slot = id.map(|id| (generation, id));
         Ok(id)
     }
 

@@ -75,6 +75,24 @@ fn the_parts_of_a_recording_that_is_renamed_meanwhile_keep_their_input() {
     assert_eq!(parts, [(true, true); 3]);
 }
 
+/// Regression: a recording that got another name before its split began, and whose old name another one
+/// has by then, was split into parts of that other one's video with its own details and input.
+#[test]
+fn a_split_is_of_the_recording_it_was_planned_for() {
+    let split = Split::new("split-replaced");
+    library::rename(&split.clip, "Another name").unwrap();
+    let other = &split.clip.video_path;
+    write_clip(other, &[AudioTrackKind::Game, AudioTrackKind::Microphone], None);
+    library::write_new(&recording(ClipKind::Recording), other).unwrap();
+    let mut parts = Vec::new();
+    let mut made = |part: ClipEntry| {
+        let tracks = bsp_media::probe(&part.video_path).unwrap().audio.len();
+        parts.push((tracks, input_path(&part.video_path).exists()));
+    };
+    split.run(&mut made).unwrap();
+    assert_eq!(parts, [(1, true); 3]);
+}
+
 /// Regression: a part whose sidecar or input did not get its place left its video, which is no clip and
 /// took the name from the next try.
 #[test]

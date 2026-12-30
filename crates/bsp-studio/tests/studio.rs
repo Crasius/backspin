@@ -5,9 +5,9 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::io::{self, Cursor, Write};
+use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 
 use backspin_contract::Blob;
@@ -17,7 +17,8 @@ use backspin_contract::op::{
     Compose, Cover, Fault, FaultKind, Media, MediaOp, Part, Samples, Track,
 };
 use backspin_contract::view::{Kind, Node, Picture, TextStyle};
-use bsp_ipc::{ExportFailure, ExportJob, ExportNotice, MediaNotice};
+use bsp_ipc::test_support::{self, Side};
+use bsp_ipc::{ExportFailure, ExportNotice, MediaNotice, ToWorker, Worker};
 use bsp_media::sound::SoundReader;
 use bsp_media::test_support::{TempDir, write_clip};
 use bsp_model::clip::{AudioTrackKind, ClipKind, Sidecar};
@@ -28,7 +29,7 @@ use bsp_store::AppPaths;
 use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::picture::{self, Stamp};
 use bsp_store::library::{ClipEntry, ClipName, read_entry, write_new};
-use bsp_studio::worker::{Program, Worker};
+use bsp_studio::worker::Program;
 use bsp_studio::{Cancel, Library, Made, Studio, Work};
 
 const ADDON: &str = "matches";
@@ -91,24 +92,27 @@ fn clip(dir: &Path, id: u128, facets: &str) -> ClipEntry {
     write_new(&serde_json::from_str(&text).unwrap(), &video).unwrap()
 }
 
-type Act = dyn Fn(&str, &Path) -> io::Result<Worker> + Send + Sync;
+type Act = dyn Fn() -> io::Result<Worker> + Send + Sync;
 
-/// The stand-in: does what the test says with the argument and the job file.
+/// The stand-in: starts the worker the test says.
 struct Stand(Box<Act>);
 
 impl Program for Stand {
-    fn start(&self, arg: &str, job: &Path, _: Option<&ClipName>) -> io::Result<Worker> {
-        (self.0)(arg, job)
+    fn start(&self, _: Option<&ClipName>) -> io::Result<Worker> {
+        (self.0)()
     }
 }
 
-/// A worker that has said `lines` and ended.
-fn said(lines: &[String]) -> Worker {
-    Worker {
-        input: Box::new(io::sink()),
-        output: Box::new(Cursor::new(lines.join("\n"))),
-        ended: Box::new(|| Ok(())),
-    }
+/// Workers that do what `does` says with the job.
+fn acting(does: impl Fn(ToWorker, &mut Side) + Send + Sync + 'static) -> Box<Act> {
+    let does = Arc::new(does);
+    Box::new(move || {
+        let does = Arc::clone(&does);
+        test_support::worker(move |mut side| {
+            let job = side.hear().unwrap();
+            does(job, &mut side);
+        })
+    })
 }
 
 fn studio(dir: &TempDir, clips: &[ClipEntry], act: Box<Act>) -> (Arc<Studio>, Arc<Folder>) {
@@ -157,11 +161,10 @@ fn a_video_from_parts_is_a_clip_with_its_moments_its_cover_and_nothing_left_besi
     let jobs: Arc<Mutex<Vec<MediaJob>>> = Arc::default();
     let seen = Arc::clone(&jobs);
     let video = clips[0].sidecar.video;
-    let act = move |arg: &str, file: &Path| {
-        assert_eq!(arg, "--media");
-        let job = MediaJob::from_json(&fs::read_to_string(file)?).unwrap();
+    let act = move |job, side: &mut Side| {
+        let ToWorker::Media(job) = job else { panic!("{job:?}") };
         let MediaJob::Compose(compose) = &job else { panic!("{job:?}") };
-        fs::write(&compose.destination, "a video")?;
+        fs::write(&compose.destination, "a video").unwrap();
         // Two seconds of cover, then the parts, each a frame shorter than asked at its start.
         let made = MediaMade {
             duration: hns(4_500),
@@ -175,10 +178,10 @@ fn a_video_from_parts_is_a_clip_with_its_moments_its_cover_and_nothing_left_besi
             ],
         };
         seen.lock().unwrap().push(job);
-        let notices = [MediaNotice::Progress(250), MediaNotice::Made(made)];
-        Ok(said(&notices.map(|notice| notice.to_line().unwrap())))
+        side.tell(&MediaNotice::Progress(250));
+        side.tell(&MediaNotice::Made(made));
     };
-    let (studio, library) = studio(&dir, &clips, Box::new(act));
+    let (studio, library) = studio(&dir, &clips, acting(act));
     let title = Kind::text("Best of today", TextStyle::Title);
     let view = Box::new(Node::from(title));
     let draw = MediaOp::Draw { name: "cover".to_owned(), view, size: [1_280, 720] };
@@ -248,48 +251,21 @@ fn a_video_from_parts_is_a_clip_with_its_moments_its_cover_and_nothing_left_besi
     assert_eq!(missing.kind, FaultKind::Missing);
 }
 
-/// A worker that says nothing until it is cancelled, and tells `heard` every word it gets.
-fn waiting(started: &Sender<()>, heard: Sender<String>) -> io::Result<Worker> {
-    struct Input(Option<io::PipeWriter>, Sender<String>);
-    impl Write for Input {
-        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-            let word = String::from_utf8_lossy(bytes).trim().to_owned();
-            if word.is_empty() {
-                return Ok(bytes.len());
-            }
-            if word == "cancel"
-                && let Some(mut output) = self.0.take()
-            {
-                let reason = ExportFailure::Cancelled;
-                let last = MediaNotice::Failed { reason, detail: String::new() };
-                writeln!(output, "{}", last.to_line()?)?;
-            }
-            self.1.send(word).map_err(io::Error::other)?;
-            Ok(bytes.len())
-        }
-
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-    let (reader, writer) = io::pipe()?;
-    started.send(()).map_err(io::Error::other)?;
-    Ok(Worker {
-        input: Box::new(Input(Some(writer), heard)),
-        output: Box::new(reader),
-        ended: Box::new(|| Ok(())),
-    })
-}
-
 #[test]
 fn a_cancel_ends_the_video_and_leaves_nothing() {
     let dir = TempDir::new("studio-cancel");
     let clips = [clip(dir.path(), 1, "")];
     let before = files(dir.path());
     let (started, starts) = channel();
-    let (word, words): (Sender<String>, Receiver<String>) = channel();
-    let act = move |_: &str, _: &Path| waiting(&started, word.clone());
-    let (studio, _) = studio(&dir, &clips, Box::new(act));
+    let (word, words) = channel();
+    // It says nothing until it is cancelled.
+    let act = move |_, side: &mut Side| {
+        started.send(()).unwrap();
+        word.send(side.hear()).unwrap();
+        let reason = ExportFailure::Cancelled;
+        side.tell(&MediaNotice::Failed { reason, detail: String::new() });
+    };
+    let (studio, _) = studio(&dir, &clips, acting(act));
     let parts = vec![part(&clips[0], 0, 1_000)];
     let compose = MediaOp::Compose(Compose { parts, ..Compose::default() });
     let cancel = Cancel::default();
@@ -297,7 +273,7 @@ fn a_cancel_ends_the_video_and_leaves_nothing() {
         let running = scope.spawn(|| run(&studio, compose.clone(), &cancel));
         starts.recv().unwrap();
         cancel.cancel();
-        assert_eq!(words.recv().unwrap(), "cancel");
+        assert_eq!(words.recv().unwrap(), Some(ToWorker::Cancel));
         assert!(running.join().unwrap().is_err());
     });
     assert!(run(&studio, compose, &cancel).is_err());
@@ -317,24 +293,23 @@ fn a_copy_gets_the_sound_an_addon_wrote_and_keeps_its_own_where_it_wrote_none() 
     let video = clips[0].sidecar.video;
     let sounds: Arc<Mutex<Vec<Vec<f32>>>> = Arc::default();
     let seen = Arc::clone(&sounds);
-    let act = move |_: &str, file: &Path| {
-        let job = MediaJob::from_json(&fs::read_to_string(file)?).unwrap();
-        let MediaJob::Resound(job) = job else { panic!("{job:?}") };
+    let act = move |job, side: &mut Side| {
+        let ToWorker::Media(MediaJob::Resound(job)) = job else { panic!("{job:?}") };
         assert_eq!(job.track, AudioTrackKind::Microphone);
-        let sound = fs::read(&job.sound)?;
+        let sound = fs::read(&job.sound).unwrap();
         let sound = sound.as_chunks::<4>().0.iter().map(|sample| f32::from_le_bytes(*sample));
         seen.lock().unwrap().push(sound.collect());
-        fs::copy(&job.source, &job.destination)?;
+        fs::copy(&job.source, &job.destination).unwrap();
         let made = MediaMade {
             duration: hns(3_000),
-            bytes: ByteSize::from_bytes(fs::metadata(&job.destination)?.len()),
+            bytes: ByteSize::from_bytes(fs::metadata(&job.destination).unwrap().len()),
             video,
             tracks: vec![AudioTrackKind::Game, AudioTrackKind::Microphone],
             parts: Vec::new(),
         };
-        Ok(said(&[MediaNotice::Made(made).to_line().unwrap()]))
+        side.tell(&MediaNotice::Made(made));
     };
-    let (studio, _) = studio(&dir, &clips, Box::new(act));
+    let (studio, _) = studio(&dir, &clips, acting(act));
     let cancel = Cancel::default();
     let track = Track::Microphone;
     let read = |from, count| {
@@ -378,14 +353,73 @@ fn a_copy_gets_the_sound_an_addon_wrote_and_keeps_its_own_where_it_wrote_none() 
     assert_eq!(files(&dir.join("on its way").join(ADDON)), NOTHING);
 }
 
+/// Regression: the worker opens a video by its name. A clip that got another name before that, while
+/// a third one took the old name, was made of that one's video with its own details and input.
+#[test]
+fn what_was_made_while_another_clip_took_the_name_is_no_clip() {
+    let dir = TempDir::new("studio-name-taken");
+    let clips = [clip(dir.path(), 1, "")];
+    let (own, sidecar) = (clips[0].video_path.clone(), clips[0].sidecar_path.clone());
+    let video = clips[0].sidecar.video;
+    let swap = move || {
+        let away = own.with_file_name("away.mp4");
+        fs::rename(&own, &away).unwrap();
+        fs::rename(&sidecar, away.with_extension("json")).unwrap();
+        fs::write(&own, "another video").unwrap();
+        let other = fs::read_to_string(away.with_extension("json")).unwrap();
+        let other = other.replace(&format!("{:032x}", 1), &format!("{:032x}", 9));
+        fs::write(&sidecar, other).unwrap();
+    };
+    let swap = Mutex::new(Some(swap));
+    let act = move |job, side: &mut Side| {
+        // The second time the name is another clip's already.
+        if let Some(swap) = swap.lock().unwrap().take() {
+            swap();
+        }
+        match job {
+            ToWorker::Export(job) => {
+                fs::write(&job.destination, "small").unwrap();
+                let (duration, elapsed) = (hns(3_000), hns(10));
+                let bytes = ByteSize::from_bytes(5);
+                side.tell(&ExportNotice::Done { frames: 90, duration, elapsed, bytes, passes: 1 });
+            }
+            ToWorker::Media(MediaJob::Compose(job)) => {
+                fs::write(&job.destination, "a video").unwrap();
+                side.tell(&MediaNotice::Made(MediaMade {
+                    duration: hns(1_000),
+                    bytes: ByteSize::from_bytes(7),
+                    video,
+                    tracks: Vec::new(),
+                    parts: vec![Some(PlacedPart { at: hns(0), from: hns(0), to: hns(1_000) })],
+                }));
+            }
+            other => panic!("{other:?}"),
+        }
+    };
+    let (studio, library) = studio(&dir, &clips, acting(act));
+    let compose = Compose {
+        title: "Highlights".to_owned(),
+        parts: vec![part(&clips[0], 0, 1_000)],
+        ..Compose::default()
+    };
+    let portable = MediaOp::Portable { clip: ClipId(1), max_height: 1_080, max_bytes: None };
+    for op in [MediaOp::Compose(compose), portable] {
+        let failed = run(&studio, op, &Cancel::default()).unwrap_err();
+        assert!(failed.text.contains("another name"), "{failed}");
+    }
+    assert!(library.added.lock().unwrap().is_empty());
+    let left = files(dir.path());
+    assert_eq!(left, ["away.json", "away.mp4", "clip 1.json", "clip 1.mp4", "on its way"]);
+    assert_eq!(files(&dir.join("on its way").join(ADDON)), NOTHING);
+}
+
 #[test]
 fn a_copy_to_share_is_a_file_of_the_addon_until_it_ends() {
     let dir = TempDir::new("studio-portable");
     let clips = [clip(dir.path(), 1, "")];
-    let act = |arg: &str, file: &Path| {
-        assert_eq!(arg, "--export");
-        let job = ExportJob::from_json(&fs::read_to_string(file)?).unwrap();
-        fs::write(&job.destination, "small")?;
+    let act = |job, side: &mut Side| {
+        let ToWorker::Export(job) = job else { panic!("{job:?}") };
+        fs::write(&job.destination, "small").unwrap();
         let failed = |reason| ExportNotice::Failed { reason, detail: "ten minutes".to_owned() };
         let is_long = matches!(
             job.video,
@@ -395,8 +429,8 @@ fn a_copy_to_share_is_a_file_of_the_addon_until_it_ends() {
             }
         );
         if is_long {
-            fs::remove_file(&job.destination)?;
-            return Ok(said(&[failed(ExportFailure::TooLong).to_line().unwrap()]));
+            fs::remove_file(&job.destination).unwrap();
+            return side.tell(&failed(ExportFailure::TooLong));
         }
         let done = ExportNotice::Done {
             frames: 90,
@@ -405,9 +439,9 @@ fn a_copy_to_share_is_a_file_of_the_addon_until_it_ends() {
             bytes: ByteSize::from_bytes(5),
             passes: 1,
         };
-        Ok(said(&[done.to_line().unwrap()]))
+        side.tell(&done);
     };
-    let (studio, _) = studio(&dir, &clips, Box::new(act));
+    let (studio, _) = studio(&dir, &clips, acting(act));
     let portable = |max_bytes| MediaOp::Portable { clip: ClipId(1), max_height: 1_080, max_bytes };
     let made = run(&studio, portable(None), &Cancel::default()).unwrap();
     let Made::File(Media::Temp(name)) = made else { panic!("{made:?}") };

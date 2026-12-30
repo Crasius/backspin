@@ -6,11 +6,16 @@
 //! names it instead (`labelled_by`, which takes the place of the control's own name), with its
 //! column's head where a row holds several (a target's "Kill On"); the microphone's meter keeps its
 //! own name, which says more than its row. A list's control returns the index the user picked.
+//!
+//! [`wrapped`] lays out the pages' text over several lines: details, messages, paragraphs and log
+//! entries, through `ui_theme::text`'s galley cache (UR-01, UR-02) with a browser's baseline.
+
+use std::sync::Arc;
 
 use bsp_i18n::t;
 use bsp_model::settings::LEAST_COUNT;
 use egui::accesskit::Role;
-use egui::{Color32, Id, Rect, Response, Sense, Ui, WidgetInfo, pos2, vec2};
+use egui::{Align, Color32, FontId, Galley, Id, Rect, Response, Sense, Ui, WidgetInfo, pos2, vec2};
 use ui_theme::text;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons};
@@ -25,6 +30,18 @@ use crate::logic::rules::Tier;
 
 /// The gap between a bar and its caption.
 const BAR_GAP: f32 = 5.0;
+
+/// `text` in `font` and `color`, wrapped at `width`; allocates only for a text not laid out in
+/// the last two passes.
+pub(crate) fn wrapped(
+    ui: &Ui,
+    text: &str,
+    font: FontId,
+    color: Color32,
+    width: f32,
+) -> Arc<Galley> {
+    text::wrapped(ui, text, (font, color), (width.max(1.0), usize::MAX, Align::LEFT))
+}
 
 /// A dropdown `width` wide showing `choices.current`, named `name`; the entry picked.
 pub(crate) fn dropdown(

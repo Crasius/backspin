@@ -9,24 +9,12 @@
 //! and a finished one wakes the UI once. A card keeps its old picture while a sharper one for a
 //! new width loads, and the store never lets go of a texture the last frame drew (US-05).
 //!
-//! A card without a picture asks for its blurred stand-in and its sharp picture in one frame,
-//! and two jobs take them at once. Only the sharp one may make a missing picture: the stand-in
-//! is read from a stored picture or not at all, so a clip is decoded once, not once per job
-//! (before, both jobs decoded it). A stand-in that found none is not asked for again until the
-//! sharp picture is in.
+//! A card that shows nothing yet gets two pictures from one job and one read of the file: the
+//! blurred stand-in at once, the sharp one behind it.
 //!
-//! # Backfill
-//!
-//! Clips saved before the recorder wrote pictures, or whose picture went stale, get one once
-//! ([`ThumbStore::backfill`]): after a frame that wanted no picture and with no picture job
-//! running, one job makes the picture of the next clip of the library, newest first, that this
-//! run has not checked yet, and writes it beside the clip. Its end wakes the UI, whose next frame
-//! starts the next, so the backfill runs only while the Clips page draws: it pauses while the
-//! editor is open (and plays), while the window is minimized, and whenever a visible card waits;
-//! a visible card's job never waits behind more than one backfill job. Each clip is checked once
-//! per run and place, and a clip whose picture is there costs a file read, never a decode: a
-//! clip brought back from a copy is checked again, now that its video is here to decode.
+//! The clips off screen that have no picture get theirs from [`fill`].
 
+mod fill;
 mod job;
 pub mod key;
 #[cfg(test)]
@@ -37,17 +25,18 @@ pub mod stand_in;
 #[path = "store_tests.rs"]
 mod store_tests;
 
-use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bsp_model::ids::ClipId;
 use bsp_store::library::ClipEntry;
-use bsp_store::library::picture::Stamp;
-use egui::{Context, TextureHandle, TextureId, TextureOptions, Vec2, vec2};
+use bsp_store::library::catalogue::Catalogue;
+use egui::{ColorImage, Context, TextureHandle, TextureId, TextureOptions, Vec2, vec2};
 use ui_base::runtime::{Holder, Spawner, TextureMemory};
 
+use self::fill::Fill;
 use self::job::{DiskTier, Maker, Request};
 pub use self::key::ThumbKey;
 use crate::sources::{Sources, Unplayable};
@@ -80,8 +69,7 @@ struct Shown {
 
 struct Arrival {
     key: ThumbKey,
-    /// `None`: a stand-in without a stored picture to blur (module doc).
-    picture: Result<Option<TextureHandle>, Unplayable>,
+    picture: Result<TextureHandle, Unplayable>,
 }
 
 /// The pictures wanted and decoding, shared with the jobs.
@@ -101,22 +89,11 @@ impl Drop for Slot {
     }
 }
 
-/// Marks the backfill job ended, also when it panicked.
-struct Backfilling(Arc<AtomicBool>);
-
-impl Drop for Backfilling {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::SeqCst);
-    }
-}
-
 /// The memory tier and the workers' queue.
 pub struct ThumbStore {
     memory: TextureMemory<ThumbKey>,
     shown: HashMap<ClipId, Shown>,
     failed: HashMap<ThumbKey, Unplayable>,
-    /// The stand-ins that found no stored picture, until their sharp picture is in.
-    bare: HashSet<ThumbKey>,
     queue: Arc<Mutex<Queue>>,
     jobs: Arc<AtomicUsize>,
     sender: Sender<Arrival>,
@@ -126,34 +103,28 @@ pub struct ThumbStore {
     /// This frame's wishes, reused across frames.
     wanted: Vec<Request>,
     published_nothing: bool,
-    /// The clips the backfill checked this run, with the stamp and the place (whether the video
-    /// is here) they were checked at.
-    checked: HashSet<(ClipId, Stamp, bool)>,
-    backfilling: Arc<AtomicBool>,
-    /// The library held a clip not checked yet in the last frame the page drew.
-    backfill_left: bool,
+    fill: Fill,
 }
 
 impl ThumbStore {
     pub fn new(sources: &Sources) -> Self {
         let (sender, arrivals) = mpsc::channel();
         let tier = DiskTier::Closed { paths: sources.paths.clone(), clock: sources.clock.clone() };
+        let (tier, maker) = (Arc::new(Mutex::new(tier)), Maker::of(sources));
+        let fill = Fill::new(Catalogue::of(&sources.paths), tier.clone(), maker.clone());
         Self {
             memory: TextureMemory::new(&THUMBNAILS, MEMORY_BUDGET),
             shown: HashMap::new(),
             failed: HashMap::new(),
-            bare: HashSet::new(),
             queue: Arc::default(),
             jobs: Arc::default(),
             sender,
             arrivals,
-            tier: Arc::new(Mutex::new(tier)),
-            maker: Maker::of(sources),
+            tier,
+            maker,
             wanted: Vec::new(),
             published_nothing: true,
-            checked: HashSet::new(),
-            backfilling: Arc::default(),
-            backfill_left: false,
+            fill,
         }
     }
 
@@ -161,18 +132,12 @@ impl ThumbStore {
     pub fn receive(&mut self, pass: u64, now: f64) {
         while let Ok(arrival) = self.arrivals.try_recv() {
             match arrival.picture {
-                // A sharp picture that came first is what a stand-in waits for.
-                Ok(None) if self.shown.contains_key(&arrival.key.id) => {}
-                Ok(None) => {
-                    self.bare.insert(arrival.key);
-                }
-                Ok(Some(texture)) => {
+                Ok(texture) => {
                     let key = arrival.key;
                     // A stand-in never takes the place of a sharp picture that came first.
                     if key.is_tiny() && self.shown.contains_key(&key.id) {
                         continue;
                     }
-                    self.bare.remove(&key.stand_in());
                     if let Some(old) = self.shown.remove(&key.id)
                         && old.key != key
                     {
@@ -209,16 +174,9 @@ impl ThumbStore {
     ) -> Thumb {
         let key = ThumbKey::of(entry, here, pixels_wide);
         let has_key = self.shown.get(&entry.id).is_some_and(|shown| shown.key.covers(&key));
-        if !self.shown.contains_key(&entry.id) {
-            // The blurred stand-in first, from the stored picture or the cache only; it never
-            // decodes, the sharp key's job makes a missing picture.
-            let tiny = key.stand_in();
-            if !self.failed.contains_key(&tiny) && !self.bare.contains(&tiny) {
-                self.wanted.push(Request::of(tiny, entry));
-            }
-        }
         if !has_key && !self.failed.contains_key(&key) {
-            self.wanted.push(Request::of(key.clone(), entry));
+            let wants_stand_in = !self.shown.contains_key(&entry.id);
+            self.wanted.push(Request { wants_stand_in, ..Request::of(key.clone(), entry) });
         }
         if let Some(shown) = self.shown.get(&entry.id) {
             self.memory.drawn(&shown.key, pass, now);
@@ -253,8 +211,7 @@ impl ThumbStore {
                 .wanted
                 .extend(self.wanted.drain(..).filter(|request| !decoding.contains(&request.key)));
             queue.decoding = decoding;
-            let backfill = usize::from(self.backfilling.load(Ordering::SeqCst));
-            let free = JOBS.saturating_sub(self.jobs.load(Ordering::SeqCst) + backfill);
+            let free = JOBS.saturating_sub(self.jobs.load(Ordering::SeqCst));
             let starts = free.min(queue.wanted.len());
             drop(queue);
             for _ in 0..starts {
@@ -285,49 +242,32 @@ impl ThumbStore {
                 queue.decoding.push(request.key.clone());
                 request
             };
-            let picture = job::load(&request, &tier, &maker).map(|image| {
-                image.map(|image| {
-                    ctx.load_texture(request.key.texture_name(), image, TextureOptions::LINEAR)
-                })
+            let texture = |key: &ThumbKey, image: ColorImage| {
+                ctx.load_texture(key.texture_name(), image, TextureOptions::LINEAR)
+            };
+            // The store is gone only when the page closed; nobody waits for a picture then.
+            let picture = job::load(&request, &tier, &maker, |blurred| {
+                let key = request.key.stand_in();
+                let picture = Ok(texture(&key, blurred));
+                let _page_closed = sender.send(Arrival { key, picture });
+                ctx.request_repaint();
             });
-            // The store is gone only when the page closed; nobody waits for the picture then.
+            let picture = picture.map(|image| texture(&request.key, image));
             let _page_closed = sender.send(Arrival { key: request.key.clone(), picture });
             let mut queue = queue.lock().unwrap_or_else(PoisonError::into_inner);
             queue.decoding.retain(|key| *key != request.key);
         });
     }
 
-    /// Starts the picture of the next clip of `library` that may lack one, after
-    /// [`Self::dispatch`] (module doc, Backfill); `is_here` says whether a clip's video is on
-    /// this PC (`Model::is_here`).
-    pub fn backfill(
-        &mut self,
-        spawner: &Spawner,
-        library: &[ClipEntry],
-        is_here: impl Fn(ClipId) -> bool,
-    ) {
-        let checked = &self.checked;
-        let next = library
-            .iter()
-            .map(|e| (e, (e.id, Stamp::of(e), is_here(e.id))))
-            .find(|(_, check)| !checked.contains(check));
-        // Also in a frame that starts none: a clip not checked yet is work left, whatever holds
-        // its job back.
-        self.backfill_left = next.is_some();
-        let waits = !self.published_nothing || self.jobs.load(Ordering::SeqCst) > 0;
-        if waits || self.backfilling.load(Ordering::SeqCst) {
-            return;
-        }
-        let Some((entry, check)) = next else { return };
-        self.checked.insert(check);
-        self.backfilling.store(true, Ordering::SeqCst);
-        let ended = Backfilling(self.backfilling.clone());
-        let request = Request::of(ThumbKey::of(entry, check.2, 0.0), entry);
-        let (tier, maker) = (self.tier.clone(), self.maker.clone());
-        spawner.spawn(move || {
-            let _ended_when_dropped = ended;
-            job::backfill(&request, &tier, &maker);
-        });
+    /// The library changed: clips off screen may have no picture ([`fill`]).
+    pub fn look_for_missing(&self) {
+        self.fill.look();
+    }
+
+    /// Makes the missing pictures of clips off screen while `may_run` and no card waits for its
+    /// own; call after [`Self::dispatch`].
+    pub fn fill(&self, may_run: bool, spawner: &Spawner) {
+        self.fill.set(may_run && !self.is_busy(), spawner);
     }
 
     /// The pixels of the picture shown for `id`; `None` while its card has none.
@@ -335,12 +275,9 @@ impl ThumbStore {
         self.shown.get(&id).map(|shown| shown.texture.size())
     }
 
-    /// Whether pictures are still wanted, decoding or left to backfill.
+    /// Whether a card waits for its picture.
     pub fn is_busy(&self) -> bool {
-        self.jobs.load(Ordering::SeqCst) > 0
-            || !self.published_nothing
-            || self.backfilling.load(Ordering::SeqCst)
-            || self.backfill_left
+        self.jobs.load(Ordering::SeqCst) > 0 || !self.published_nothing
     }
 }
 

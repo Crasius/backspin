@@ -1,0 +1,10 @@
+{
+  "addon": {
+    "name": "Matchnotizen",
+    "description": "Ein Beispiel: deine Notizen zu einem Match, auf seinem Verlauf."
+  },
+  "notes": "Notizen",
+  "minute": "Um welche Minute es geht",
+  "minutes": "min",
+  "new": "Was ist da passiert?"
+}

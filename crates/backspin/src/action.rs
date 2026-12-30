@@ -191,6 +191,68 @@ where
     }
 }
 
+/// Which clips stand on the wall for a line ([`View::shows`](crate::view::View::shows)). Written
+/// for you: a method of the add-on, or one with its value.
+///
+/// ```ignore
+/// item("Best", ()).shows("best", "Best", Self::best)          // fn best(&self) -> Vec<ClipId>
+/// item(name, ()).shows(id, name, Self::clips_in.with(id))     // fn clips_in(&self, id: Id) -> Vec<ClipId>
+/// ```
+#[diagnostic::on_unimplemented(
+    message = "this does not say which clips stand on the wall",
+    label = "not a method that returns clips",
+    note = "give it a method of your add-on, `Self::best` for `fn best(&self) -> Vec<ClipId>`, or `Self::clips_in.with(id)` for `fn clips_in(&self, id: Id) -> Vec<ClipId>`; or a closure, `move || clips.clone()`"
+)]
+pub trait Lists<T, M>: 'static {
+    #[doc(hidden)]
+    fn list(&self, this: &T) -> Vec<ClipId>;
+}
+
+impl<T, F, I> Lists<T, way::Plain> for F
+where
+    F: Fn(&T) -> I + 'static,
+    I: IntoIterator<Item = ClipId>,
+{
+    fn list(&self, this: &T) -> Vec<ClipId> {
+        self(this).into_iter().collect()
+    }
+}
+
+impl<T, B, F, I> Lists<T, way::PlainWith> for Bound<F, B>
+where
+    B: Clone + 'static,
+    F: Fn(&T, B) -> I + 'static,
+    I: IntoIterator<Item = ClipId>,
+{
+    fn list(&self, this: &T) -> Vec<ClipId> {
+        (self.0)(this, self.1.clone()).into_iter().collect()
+    }
+}
+
+impl<F, I> Lists<(), way::Bare> for F
+where
+    F: Fn() -> I + 'static,
+    I: IntoIterator<Item = ClipId>,
+{
+    fn list(&self, (): &()) -> Vec<ClipId> {
+        self().into_iter().collect()
+    }
+}
+
+/// A [`Lists`] with its types put away: it reads the struct the view belongs to, as a handler
+/// does.
+pub(crate) type Listed = Rc<dyn Fn(&Rc<dyn Any>) -> Vec<ClipId>>;
+
+pub(crate) fn listed<T: 'static, M: 'static>(clips: impl Lists<T, M>) -> Listed {
+    Rc::new(move |owner| {
+        let this = this_of::<T>(owner);
+        if this.is_none() {
+            crate::warn(stranger::<T>().to_string());
+        }
+        this.map(|this| clips.list(&this)).unwrap_or_default()
+    })
+}
+
 /// A handler with its types put away, as a view keeps it.
 // repo-lint: expect(RL003) handler is the SDK's own word for what an author writes, in every page
 pub(crate) type Handler = Rc<dyn Fn(&Rc<dyn Any>, Value) -> Option<Task>>;
@@ -317,17 +379,18 @@ where
     T: 'static,
     M: 'static,
 {
+    match this_of::<T>(owner) {
+        Some(this) => action.start(this, value),
+        None => ended(Err(stranger::<T>())),
+    }
+}
+
+/// The struct a handler runs on: the one the view belongs to, or the one instance of another.
+fn this_of<T: 'static>(owner: &Rc<dyn Any>) -> Option<Rc<T>> {
     // A closure without a value belongs to nobody.
     let nobody: Rc<dyn Any> = Rc::new(());
     let owner = if TypeId::of::<T>() == TypeId::of::<()>() { &nobody } else { owner };
-    let this = match Rc::clone(owner).downcast::<T>() {
-        Ok(this) => this,
-        Err(_) => match run::injected::<T>() {
-            Some(this) => this,
-            None => return ended(Err(stranger::<T>())),
-        },
-    };
-    action.start(this, value)
+    Rc::clone(owner).downcast::<T>().ok().or_else(run::injected::<T>)
 }
 
 /// Both handlers, one after the other.

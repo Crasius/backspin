@@ -21,7 +21,7 @@ use bsp_input::LogReader;
 use bsp_integration::{Game, GameCode};
 use bsp_model::control::codec_test::TestedGpu;
 use bsp_model::control::{
-    DeviceInfo, GpuInfo, Pipeline, PipelineCommand, PipelineEvent, PipelineSink, PipelineStatus,
+    DeviceInfo, ListGpus, Pipeline, PipelineCommand, PipelineEvent, PipelineSink, PipelineStatus,
 };
 #[cfg(test)]
 use bsp_model::game::GameId;
@@ -206,8 +206,9 @@ impl Pipeline for Engine {
         crate::devices::audio()
     }
 
-    fn gpus(&self) -> Vec<GpuInfo> {
-        self.shared.devices.gpus()
+    fn gpus(&self) -> ListGpus {
+        let shared = Arc::clone(&self.shared);
+        Box::new(move || shared.devices.gpus())
     }
 
     fn set_tested_gpus(&mut self, tested: &[TestedGpu]) {

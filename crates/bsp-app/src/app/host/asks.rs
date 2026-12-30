@@ -29,6 +29,7 @@ use backspin_contract::package::{Setting, SettingKind, SettingValue};
 use backspin_contract::place::{Contribution, Place};
 use backspin_contract::view::Tone;
 use bsp_i18n::t;
+use bsp_model::time::TimeSpan;
 use bsp_model::units::ByteSize;
 use egui::{Context, Id, Key, Modifiers, Rect, Ui, Vec2};
 use ui_base::platform::{PickedFolder, open_folder_action};
@@ -297,10 +298,13 @@ fn open(app: &mut App, ctx: &Context, addon: &str, target: Target) -> bool {
             actions::navigate(app, ctx, Move::Open(page));
             true
         }
-        Target::Clip { clip, .. } => {
+        Target::Clip { clip, at } => {
             let known = library_id(clip).filter(|clip| app.library.entry(*clip).is_some());
             if let Some(clip) = known {
                 app.stage.open(ctx, &app.library, clip);
+                if let Some(at) = at {
+                    app.stage.seek(TimeSpan::from_millis(at.millis()));
+                }
             }
             known.is_some()
         }

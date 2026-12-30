@@ -1,5 +1,5 @@
 //! Add-ons' views on this page, drawn by the [`Painter`]: the heads over the wall and a group's own
-//! heading. A node that shows clips on the wall is answered here, in the same frame's end.
+//! heading. A node that shows clips on the wall is answered here ([`super::scope`]).
 //!
 //! The picked game's heads (`Place::WallHead`) stand in the wall's content, so they scroll away with
 //! it. Their height is measured as they are drawn and holds for the next frame; until an add-on
@@ -28,7 +28,7 @@ const GAP: f32 = tokens::SPACE_M;
 #[derive(Default)]
 pub(in crate::ui) struct Wall {
     shows: Option<Shows>,
-    /// What the wall shows now, and of which add-on.
+    /// The line that is lit, and of which add-on.
     own: Option<Own>,
     /// How many clips the wall shows.
     count: usize,
@@ -97,7 +97,7 @@ pub(in crate::ui) fn draw_lines(
             label: t!("wall.all_clips").to_owned(),
             name: t!("rail.all_count", count = &count),
             count,
-            is_shown: parts.0.filter.own.is_none(),
+            is_shown: parts.0.state.added.lists.lit(parts.0.filter).is_none(),
             takes_focus,
         }
     });
@@ -130,14 +130,14 @@ fn paint(
     work: impl FnOnce(&mut Painter<'_>) -> f32,
 ) -> f32 {
     let Some(places) = page.places else { return 0.0 };
-    let (own, count) = (page.filter.own.clone(), page.derived.order().len());
+    let own = page.state.added.lists.lit(page.filter).cloned();
+    let count = page.derived.order().len();
     let mut wall = Wall { own, count, everything, ..Wall::default() };
     let mut nothing = NoPictures;
     let pictures: &mut dyn Pictures = match view.pictures.as_deref_mut() {
         Some(pictures) => pictures,
         None => &mut nothing,
     };
-    // What was clicked stands on the wall in this frame, or in the one the click asks for.
     let height = work(&mut Painter::new(places, pictures, &mut wall));
     if let Some(shows) = wall.shows {
         scope::show_on_wall(page, &added.addon, &shows);

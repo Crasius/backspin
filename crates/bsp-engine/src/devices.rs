@@ -11,8 +11,11 @@
 //!   its whole driver into the process, which then stays, and a recorder in the tray needs none.
 //!   The adapter a session runs on is not asked again (encoder sessions are a shared resource the
 //!   game's stream may need): it reports what the session asked at its start
-//!   ([`EncoderHealth::support`]). A session asks its own card at each start and never trusts
+//!   ([`EncoderHealth::asked`]). A session asks its own card at each start and never trusts
 //!   the file.
+//! - **An answer names its card** ([`Asked`]). A session may go on another card than it started on,
+//!   after a loss or a resume; what it asked counts, here and in the file, for the card and the
+//!   driver that answered and for no other.
 //! - **The codec test**'s verdicts are the recorder's ([`Devices::set_tested`]); they are laid over
 //!   each answer when it is given, so a new one counts for the list and for the next session.
 
@@ -34,6 +37,15 @@ struct Answer {
     gpu: String,
     driver: u64,
     encode: EncodeSupport,
+}
+
+/// What an encoder answered a session, and the card and the driver it is of (module doc, An answer
+/// names its card).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Asked {
+    pub(crate) luid: u64,
+    pub(crate) driver: u64,
+    pub(crate) encode: EncodeSupport,
 }
 
 /// The cards' answers (module doc, GPUs): one entry per card name, so bounded by the GPUs this PC
@@ -87,8 +99,8 @@ impl Answers {
 #[derive(Default)]
 pub(crate) struct Devices {
     answers: Mutex<Answers>,
-    /// The adapter of the running session and its encoder's state.
-    active: Mutex<Option<(u64, Arc<EncoderHealth>)>>,
+    /// The encoder's state of the running session.
+    active: Mutex<Option<Arc<EncoderHealth>>>,
     /// Bounded by the GPUs this PC ever had, one entry each.
     tested: Mutex<Vec<TestedGpu>>,
 }
@@ -128,19 +140,10 @@ impl Devices {
             .map(|adapter| adapter.info().luid)
             .map_err(|error| tracing::warn!("the high-performance GPU is not known: {error}"))
             .ok();
-        let active = self.active.lock().unwrap_or_else(PoisonError::into_inner).clone();
         adapters
             .into_iter()
             .map(|adapter| {
-                let asked = match &active {
-                    Some((luid, health)) if *luid == adapter.luid => {
-                        let answered = health.support();
-                        self.answers().keep(&adapter, answered);
-                        answered
-                    }
-                    _ => self.answer(&adapter, ask),
-                };
-                let encode = self.with_tests(asked, &adapter);
+                let encode = self.with_tests(self.offered(&adapter, ask), &adapter);
                 GpuInfo {
                     luid: adapter.luid,
                     name: adapter.name,
@@ -153,9 +156,29 @@ impl Devices {
             .collect()
     }
 
-    /// The session on `luid` started (`Some`) or stopped (`None`).
-    pub(crate) fn set_active(&self, active: Option<(u64, Arc<EncoderHealth>)>) {
+    /// A session started (`Some`) or stopped (`None`).
+    pub(crate) fn set_active(&self, active: Option<Arc<EncoderHealth>>) {
         *self.active.lock().unwrap_or_else(PoisonError::into_inner) = active;
+    }
+
+    /// What `adapter`'s encoder offers: what the running session asked of this card, else the kept
+    /// answer, else what `ask` learns from the card (module doc, An answer names its card).
+    pub(crate) fn offered(
+        &self,
+        adapter: &AdapterInfo,
+        ask: impl FnOnce(u64) -> Result<EncodeSupport, String>,
+    ) -> EncodeSupport {
+        let active = self.active.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let asked = active
+            .map(|health| health.asked())
+            .filter(|asked| (asked.luid, asked.driver) == (adapter.luid, adapter.driver));
+        match asked {
+            Some(Asked { encode, .. }) => {
+                self.answers().keep(adapter, encode);
+                encode
+            }
+            None => self.answer(adapter, ask),
+        }
     }
 
     /// What the recorder's codec test found so far.
@@ -207,6 +230,7 @@ pub(crate) fn asked_of(device: &GpuDevice) -> Result<EncodeSupport, bsp_encode::
 
 #[cfg(test)]
 mod tests {
+    use bsp_model::clip::VideoCodec;
     use bsp_model::control::CodecSupport;
     use bsp_model::units::ByteSize;
 
@@ -256,6 +280,30 @@ mod tests {
         std::fs::write(&file, "{ no list").unwrap();
         let damaged = Devices::kept_in(file);
         assert_eq!(damaged.answer(&card("A", 2), |_| Ok(av1())), av1());
+        let _absent = std::fs::remove_dir_all(dir);
+    }
+
+    /// Regression: a session that went on another card kept the first one's answers, and the
+    /// settings' list saved them under the second one's name for good.
+    #[test]
+    fn what_a_session_asked_counts_for_the_card_and_the_driver_that_answered() {
+        let dir = std::env::temp_dir().join(format!("bsp-engine-asked-{}", std::process::id()));
+        let file = dir.join("encoders.json");
+        let hevc = EncodeSupport { hevc: CodecSupport::EightBit, ..EncodeSupport::default() };
+        let [own, updated] = [1, 2].map(|driver| card("A", driver));
+        let other = AdapterInfo { luid: 8, ..card("B", 1) };
+        let health = Arc::new(EncoderHealth::default());
+        health.choose(VideoCodec::Av1, Asked { luid: own.luid, driver: 1, encode: av1() });
+
+        let devices = Devices::kept_in(file.clone());
+        devices.set_active(Some(Arc::clone(&health)));
+        assert_eq!(devices.offered(&own, never), av1(), "the session's card is not asked again");
+        assert_eq!(devices.offered(&other, |_| Ok(hevc)), hevc);
+        let next = Devices::kept_in(file);
+        assert_eq!((next.offered(&own, never), next.offered(&other, never)), (av1(), hevc));
+        // A driver that came with the session still running answers for itself.
+        next.set_active(Some(health));
+        assert_eq!(next.offered(&updated, |_| Ok(hevc)), hevc);
         let _absent = std::fs::remove_dir_all(dir);
     }
 

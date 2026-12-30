@@ -13,6 +13,8 @@
 //!   somebody replaced.
 //! - **"More" opens what was found out for it**: what is left out is composed as if it stood there,
 //!   and that is what the user reads and gets.
+//! - **Who stands beside what is there** follows it, one below the other, unless the add-on whose
+//!   place it is, or the one that shows it its own way, puts them elsewhere ([`Arranged`]).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -20,9 +22,10 @@ use std::rc::Rc;
 use backspin_contract::area::is_inside;
 use backspin_contract::link::About;
 use backspin_contract::place::Content;
-use backspin_contract::view::Node;
+use backspin_contract::view::{Kind, Node};
 use egui::Ui;
 
+use super::arranged::{Arranged, Says};
 use super::nest::Nest;
 use super::walk::There;
 use super::{At, Spot, Surface, more};
@@ -44,7 +47,7 @@ pub(crate) struct Level {
 
 impl Level {
     /// What `added` shows at `at` now, inside `nest`.
-    fn of(places: &Places, at: &At<'_>, added: &Rc<Added>, nest: &Nest) -> Option<Self> {
+    pub fn of(places: &Places, at: &At<'_>, added: &Rc<Added>, nest: &Nest) -> Option<Self> {
         let (root, now) = (nest.root(), at.now.time);
         let standing = Standing { id: at.id, root, about: at.spot.about, now };
         let seen = places.stands_now(added, &standing)?;
@@ -124,7 +127,9 @@ pub(crate) struct Composition {
     /// The outermost first.
     pub around: Vec<Level>,
     pub instead: Option<Level>,
+    /// None where the add-on whose place it is arranges them.
     pub beside: Vec<Neighbour>,
+    pub arranged: Option<Arranged>,
     pub left_out: Vec<LeftOut>,
     /// What lies around what was there before all add-ons.
     pub nest: Nest,
@@ -187,33 +192,91 @@ impl Composition {
                 nest.is_back_at(before);
             }
         }
-        let around = nest.clone();
+        own.nest = nest.clone();
+        let others = here.beside.iter().filter(fits);
+        let mut others: Vec<_> = others.map(|added| (Rc::clone(added), about.clone())).collect();
         // One the user picked for this game goes before one for all, also while it is not there.
         let picked = here.instead.iter().filter(fits);
         let picked = picked.min_by_key(|added| added.contribution.game.is_none());
         if let Some(level) = picked.and_then(|added| Level::of(places, at, added, &nest)) {
-            let before = nest.taken();
-            let there = There::of(ui, painter, surface, (at, &level), width);
-            if there.is_something() && nest.takes(at.id, level.seen.size) {
-                nest = nest.deeper(level.seen.size.levels);
-                if !there.has_original {
-                    let apart = At { nest: around.over(), ..*at };
-                    own.left_out = left_out(ui, painter, surface, (&apart, &level), &there.areas);
-                }
-                own.instead = Some(Level { has_original: there.has_original, ..level });
-            } else {
-                nest.is_back_at(before);
-            }
+            own.replace(ui, painter, surface, (at, level, width), &mut others);
         }
-        own.nest = nest;
-        let beside = here.beside.iter().filter(fits).filter_map(|added| {
-            let level = Level::of(places, at, added, &around)?;
-            let has_room = around.takes(at.id, level.seen.size);
-            let shown = if has_room { Ok(Rc::new(level)) } else { Err(Refused::Large) };
-            Some((Rc::clone(added), shown))
-        });
-        own.beside = beside.collect();
+        if let Some(by) = surface.arranger(area).filter(|_| !others.is_empty()) {
+            let says = Says { by: by.added, root: by.root, node: by.node };
+            own.arranged =
+                Arranged::of(ui, places, (at, &nest), &says, std::mem::take(&mut others));
+        }
+        own.beside = others
+            .into_iter()
+            .filter_map(|(added, _)| {
+                let level = Level::of(places, at, &added, &nest)?;
+                let has_room = nest.takes(at.id, level.seen.size);
+                let shown = if has_room { Ok(Rc::new(level)) } else { Err(Refused::Large) };
+                Some((added, shown))
+            })
+            .collect();
+        own.finds_the_rest(places, &At { nest: nest.over(), ..*at });
         own
+    }
+
+    /// What `level` shows stands there instead, if that is anything; where it has a place for them,
+    /// the `others` stand in it and not beside it.
+    fn replace(
+        &mut self,
+        ui: &Ui,
+        painter: &mut Painter<'_>,
+        surface: &dyn Surface,
+        (at, level, width): (&At<'_>, Level, f32),
+        others: &mut Vec<(Rc<Added>, About)>,
+    ) {
+        let (places, area) = (painter.places, at.spot.area);
+        let around = self.nest.clone();
+        let before = around.taken();
+        let there = There::of(ui, painter, surface, (at, &level), width);
+        if !around.takes(at.id, level.seen.size) {
+            return around.is_back_at(before);
+        }
+        let mut nest = around.deeper(level.seen.size.levels);
+        if there.has_added {
+            let held = surface.held(area).into_iter();
+            let held = held.filter(|own| own.seen_in == SeenIn::Itself);
+            let all = others.iter().cloned().chain(held.map(|own| (own.added, own.about)));
+            self.arranged = arranged(ui, places, (at, &nest), &level, all.collect());
+        }
+        if !there.is_something() && self.arranged.is_none() {
+            return around.is_back_at(before);
+        }
+        if there.has_added {
+            places.moves(area);
+            nest = nest.moved(area);
+            others.clear();
+        }
+        if !there.has_original {
+            let apart = At { nest: around.over(), ..*at };
+            let mut left = left_out(ui, painter, surface, (&apart, &level), &there.areas);
+            let is_there = |added: &Added| self.arranged.as_ref().is_some_and(|all| all.has(added));
+            left.retain(|own| own.area != area || !is_there(&own.added));
+            self.left_out = left;
+        }
+        self.nest = nest;
+        self.instead = Some(Level { has_original: there.has_original, ..level });
+    }
+
+    /// Those whom the one who arranges them knows and put nowhere are found behind "More".
+    fn finds_the_rest(&mut self, places: &Places, at: &At<'_>) {
+        let area = at.spot.area;
+        for (added, about) in self.arranged.iter().flat_map(|own| &own.left_out) {
+            let at = at.leaves_out(area, about);
+            let Some(level) = Level::of(places, &at, added, &at.nest) else { continue };
+            let (added, area, about) = (Rc::clone(added), area.to_owned(), about.clone());
+            let opens = Opens::Itself(Rc::new(level));
+            self.left_out.push(LeftOut { added, area, about, opens });
+        }
+    }
+
+    /// Whether somebody stands beside what is there.
+    pub fn has_beside(&self) -> bool {
+        !self.beside.is_empty() || self.arranged.as_ref().is_some_and(Arranged::stands_beside)
     }
 
     /// The height of a step at a width, which `ask` says the first time that what is in it
@@ -234,6 +297,24 @@ impl Composition {
             high
         })
     }
+}
+
+/// The others at the `Kind::Added` of `level`.
+fn arranged(
+    ui: &Ui,
+    places: &Places,
+    at: (&At<'_>, &Nest),
+    level: &Level,
+    others: Vec<(Rc<Added>, About)>,
+) -> Option<Arranged> {
+    let root = level.node()?;
+    let says = Says { by: &level.added, root, node: added_in(root)? };
+    Arranged::of(ui, places, at, &says, places.in_order(others))
+}
+
+/// The first [`Kind::Added`] in a view.
+fn added_in(node: &Node) -> Option<&Node> {
+    if node.kind == Kind::Added { Some(node) } else { node.children.iter().find_map(added_in) }
 }
 
 /// What the replacement `level` put nowhere and somebody else stands in; it puts these `areas`

@@ -1,0 +1,10 @@
+{
+  "addon": {
+    "name": "Matchverlauf",
+    "description": "Ein Beispiel: der Verlauf eines Matches mit dem, was andere Add-ons davon wissen."
+  },
+  "matches": "Matchverlauf",
+  "kill": "Kill",
+  "kills": "Kills",
+  "on_its_way": "Kommt gleich"
+}

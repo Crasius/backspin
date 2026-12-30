@@ -1,5 +1,5 @@
 //! The Windows side of the app's processes (rule `desktop`, Processes and rights): starting the
-//! recorder and an export worker here, the running window a second start brings to the front
+//! recorder here, the running window a second start brings to the front
 //! ([`window`]), and the named events shared with another process ([`event`]).
 //!
 //! The recorder is [`bsp_model::exe::RECORDER`] from the app's own folder, started as a GUI process
@@ -7,11 +7,6 @@
 //! streams), its own process group, so a console signal to the app never reaches it, and no right
 //! to take the foreground: the recorder never shows a window on its own (UI-11). It outlives the
 //! app; nothing waits for it.
-//!
-//! An export worker ([`start_export_worker`]) is the same file started with
-//! [`bsp_ipc::EXPORT_ARG`] and a job file. It gets no console either, and its standard input and
-//! output are pipes to the app: the progress and the result come out, the cancel goes in, and
-//! the input's end tells the worker that the app is gone (`crate::app` `exports`).
 //!
 //! The window's `HWND` ([`window_handle`]) is read from the frame each pass: the library's
 //! Copy file puts files on the clipboard, which needs the window that owns it.
@@ -28,9 +23,8 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::io;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 
-use bsp_store::library::ClipName;
 use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
 
 /// Where the recorder lies: beside the running app.
@@ -51,25 +45,6 @@ pub fn start_recorder(exe: &Path) -> io::Result<()> {
         .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
         .spawn()
         .map(drop)
-}
-
-/// Starts `exe` as the export worker of `job_file` (module doc), which holds the name of the clip it
-/// writes; the caller follows its pipes and waits for it.
-pub fn start_export_worker(
-    exe: &Path,
-    job_file: &Path,
-    name: Option<&ClipName>,
-) -> io::Result<Child> {
-    let folder = exe.parent().ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
-    Command::new(exe)
-        .arg(bsp_ipc::EXPORT_ARG)
-        .arg(job_file)
-        .current_dir(folder)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(name.map_or_else(|| Ok(Stdio::null()), ClipName::for_the_writer)?)
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
 }
 
 /// The app window's `HWND`, for the clipboard's owner; `None` without a Win32 window (the

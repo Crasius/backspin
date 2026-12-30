@@ -130,19 +130,27 @@ impl PictureArray {
     }
 
     /// Fills `slot` with rows of `pitch` bytes, a planar format's chroma behind its luma (tests only:
-    /// shipped pictures come from a decoder).
+    /// shipped pictures come from a decoder). They go through a texture without the decoder's binding:
+    /// into one with it AMD's driver writes nothing \[measured\].
     #[cfg(test)]
     pub(crate) fn upload(&self, slot: u8, bytes: &[u8], pitch: u32) {
-        // SAFETY: the data holds every row of the slice, as the tests lay it out; the call copies it.
+        let mut desc = windows::Win32::Graphics::Direct3D11::D3D11_TEXTURE2D_DESC::default();
+        // SAFETY: a valid texture; the call fills the local struct.
+        unsafe { self.texture.GetDesc(&raw mut desc) };
+        desc.ArraySize = 1;
+        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE.0.cast_unsigned();
+        let mut own = None;
+        // SAFETY: the desc is a valid local; no initial data; the out pointer is a valid local.
+        unsafe { self.device.device().CreateTexture2D(&raw const desc, None, Some(&raw mut own)) }
+            .expect("a texture");
+        let own = own.expect("a texture");
+        let context = self.device.context();
+        // SAFETY: the data holds every row of the texture, as the tests lay it out; the call copies it.
+        unsafe { context.UpdateSubresource(&own, 0, None, bytes.as_ptr().cast(), pitch, 0) };
+        // SAFETY: two textures of this device in one format and size; no box copies all of it.
         unsafe {
-            self.device.context().UpdateSubresource(
-                &self.texture,
-                u32::from(slot),
-                None,
-                bytes.as_ptr().cast(),
-                pitch,
-                0,
-            );
+            let slot = u32::from(slot);
+            context.CopySubresourceRegion(&self.texture, slot, 0, 0, 0, &own, 0, None);
         };
     }
 
@@ -185,6 +193,10 @@ impl PoolTexture for Taken {
 
     fn create(_: &GpuDevice, _: FrameSize, _: PictureFormat) -> Result<Self, GpuError> {
         Ok(Self(OnceLock::new()))
+    }
+
+    fn is_current(&self, _: &GpuDevice) -> bool {
+        true
     }
 }
 

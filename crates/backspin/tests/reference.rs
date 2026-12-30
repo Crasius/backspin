@@ -219,7 +219,7 @@ fn table(page: &mut String, rows: Vec<(String, String)>) {
 
 /// A row for each function of a module.
 fn functions(root: &Path, module: &str) -> Vec<(String, String)> {
-    let places = ["src", "src/services"].map(|folder| root.join(folder).join(module));
+    let places = ["src", "src/services", "src/others"].map(|folder| root.join(folder).join(module));
     let place = places.into_iter().find(|own| own.is_dir() || own.with_extension("rs").is_file());
     let place = place.expect("the module is there");
     let items = items_in(&if place.is_dir() { place } else { place.with_extension("rs") });

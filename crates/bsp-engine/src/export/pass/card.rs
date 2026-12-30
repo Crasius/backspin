@@ -7,7 +7,8 @@
 //! - **One device** for the decoder, the pass that makes the new pictures and the encoder, so a
 //!   picture stays where it is. It is opened with the process's GPU class below the normal one
 //!   (`bsp_gpu::GpuDevice::new`): a game's frames go first.
-//! - **Given back** with everything on it when the try is over (`crate::export::control`).
+//! - **Given back** with everything on it when the try is over (`crate::export::control`). After an export
+//!   that ended well its device alone may stay for the process's next one ([`IdleCard`]).
 
 use std::sync::Arc;
 
@@ -23,6 +24,12 @@ pub(crate) fn line_of(luid: u64) -> String {
     format!("Global\\BackspinExport-{luid:016x}")
 }
 
+/// The device of the last export, empty, for the next one of the same process: making one takes a fifth of
+/// a second. The next export takes it if it chooses the same card and closes it otherwise, and a
+/// pause or a failure leaves none. Whoever has no next export drops it.
+#[derive(Default)]
+pub struct IdleCard(pub(crate) Option<Arc<GpuDevice>>);
+
 /// The card and its device (module doc). Whatever was opened on the device goes before it.
 pub(crate) struct Card {
     device: Arc<GpuDevice>,
@@ -34,14 +41,34 @@ pub(crate) struct Card {
 impl Card {
     /// The settings' card `adapter`, else the high-performance one, once no other export is on it.
     pub(crate) fn take(adapter: Option<&GpuChoice>, turn: &Turn<'_>) -> Result<Self, ExportError> {
+        Self::again(adapter, turn, IdleCard::default())
+    }
+
+    /// The same with the device of `idle` when it is one of this card.
+    pub(crate) fn again(
+        adapter: Option<&GpuChoice>,
+        turn: &Turn<'_>,
+        idle: IdleCard,
+    ) -> Result<Self, ExportError> {
         let luid = Adapter::find(AdapterChoice::of_setting(adapter))?.info().luid;
         let line = turn.wait(|ended| Line::take(&line_of(luid), ended))?;
-        let device = Arc::new(GpuDevice::new(AdapterChoice::Luid(luid))?);
+        let idle = idle.0.filter(|device| device.luid() == luid && device.removal().is_none());
+        let device = match idle {
+            Some(device) => device,
+            None => Arc::new(GpuDevice::new(AdapterChoice::Luid(luid))?),
+        };
         Ok(Self { device, removal: GpuDevice::removal, _line: line })
     }
 
     pub(crate) const fn device(&self) -> &Arc<GpuDevice> {
         &self.device
+    }
+
+    /// The device for the next export; everything on it is closed.
+    pub(crate) fn idle(self) -> IdleCard {
+        // The driver frees what was closed with the next commands it gets.
+        self.device.flush();
+        IdleCard(Some(self.device))
     }
 
     /// `error`, or the loss of the card when that is what made the call fail.

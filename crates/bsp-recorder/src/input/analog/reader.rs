@@ -27,7 +27,7 @@ use tracing::{debug, info, warn};
 use super::board::{Board, Target, wanted};
 use super::session::Session;
 use super::{Asked, DepthSummary, HidApi, OpenError, Parts, READ_REPORTS, Reports, Tell, Wait};
-use crate::input::spread;
+use crate::input::{Front, spread};
 
 /// The keyboard whose reports are read.
 struct Open<D> {
@@ -50,6 +50,7 @@ pub struct Reader<A: HidApi> {
     clock: Arc<dyn Clock>,
     depth: DepthWriter,
     log: LogReader,
+    front: Arc<Front>,
     asked: Arc<Asked>,
     tell: Tell,
     ended: Box<dyn FnMut(&DepthSummary) + Send>,
@@ -66,12 +67,13 @@ pub struct Reader<A: HidApi> {
 
 impl<A: HidApi> Reader<A> {
     pub fn new(api: A, parts: Parts) -> Self {
-        let Parts { clock, depth, log, asked, tell, ended, thread_cpu } = parts;
+        let Parts { clock, depth, log, front, asked, tell, ended, thread_cpu } = parts;
         Self {
             api,
             clock,
             depth,
             log,
+            front,
             asked,
             tell,
             ended,
@@ -160,7 +162,8 @@ impl<A: HidApi> Reader<A> {
     }
 
     /// The reports a wait brought: each gets its stamp (`crate::input`, submodule `drain`,
-    /// Stamps; one report alone is stamped now) and goes to the log.
+    /// Stamps; one report alone is stamped now) and goes to the log, which keeps nothing of
+    /// them while the game is not in front (`crate::input::Front`).
     fn on_reports(&mut self) {
         let now = self.clock.now();
         let Some(open) = &mut self.open else { return };
@@ -168,6 +171,7 @@ impl<A: HidApi> Reader<A> {
         if let Some(session) = &mut self.session {
             session.read(reports.len());
         }
+        self.depth.look(now, self.front.is_game());
         let mut depth = false;
         for (index, report) in reports.iter().enumerate() {
             let Some((id, data)) = report.split_first() else { continue };

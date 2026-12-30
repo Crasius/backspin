@@ -193,11 +193,11 @@ macro_rules! widget {
             }};
         }
         match &$node.kind {
-            Kind::Nothing | Kind::Newer => run!(Nothing),
+            Kind::Nothing | Kind::Newer | Kind::Arranged(_) => run!(Nothing),
             Kind::Spacer => run!(Spacer),
             Kind::Divider => run!(Divider),
             Kind::Row => run!(Row),
-            Kind::Column => run!(Column),
+            Kind::Column | Kind::Titled { .. } => run!(Column),
             Kind::Wrap => run!(Wrap),
             Kind::Grid { columns } => run!(Grid { columns: *columns }),
             Kind::Table => run!(Table),
@@ -262,7 +262,7 @@ macro_rules! widget {
                 run!(Clips { clips, in_one_line: *in_one_line })
             }
             Kind::Player(clip) => run!(Player(*clip)),
-            Kind::Region { .. } | Kind::Original => run!(Area),
+            Kind::Region { .. } | Kind::Original | Kind::Added | Kind::Guest(_) => run!(Area),
         }
     }};
 }

@@ -17,7 +17,7 @@ use ui_widgets::layout::dialog;
 use crate::activity::{Entry, Level};
 use crate::page::SettingsPage;
 use crate::ui::card::{self, Words};
-use crate::ui::wrap;
+use crate::ui::controls;
 
 /// The most the list takes before it scrolls (our own number: room above and below it in the
 /// smallest window); the dialog is the wide one (`dialog::WIDE`, a log line of about 70
@@ -104,7 +104,8 @@ fn line(ui: &mut Ui, entry: &Entry, id: Id) {
     let icon_left = left + time.size().x + tokens::SPACE_M;
     let text_left = icon_left + tokens::ICON_SMALL + tokens::SPACE_S;
     let room = (ui.cursor().left() + width - INSET - text_left).max(1.0);
-    let body = wrap::wrapped(ui, &entry.text, TypeRole::Body.font(), palette.text_primary, room);
+    let body =
+        controls::wrapped(ui, &entry.text, TypeRole::Body.font(), palette.text_primary, room);
     let height = body.size().y.max(time.size().y) + 2.0 * tokens::SPACE_S;
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     if !ui.is_rect_visible(rect) {

@@ -224,8 +224,16 @@ fn entries<P>(lines: &[Line<P>]) -> Vec<Entry<'_>> {
 /// The lines of an add-on's own `entries`, its groups as submenus; `to` says what a pick of an
 /// action stands for.
 pub fn lines<P>(entries: &[MenuEntry], to: &impl Fn(u32) -> P) -> Vec<Line<P>> {
+    lines_by(entries, &|entry| entry.action.map(to))
+}
+
+/// [`lines`] where `to` says what a pick of an entry stands for, and which there is none of.
+pub(crate) fn lines_by<P>(
+    entries: &[MenuEntry],
+    to: &impl Fn(&MenuEntry) -> Option<P>,
+) -> Vec<Line<P>> {
     let own = |(group, entry): (Option<_>, &MenuEntry)| {
-        let what = line(entry, to);
+        let what = line_by(entry, to);
         Own {
             addon: "",
             addon_name: "",
@@ -268,8 +276,13 @@ pub fn grouped<'a>(
 
 /// The line of one entry. The ways beside one that runs itself all have room for the check mark.
 pub fn line<P>(entry: &MenuEntry, to: &impl Fn(u32) -> P) -> Line<P> {
-    let mut beside = lines(&entry.entries, to);
-    if entry.action.is_some() {
+    line_by(entry, &|entry| entry.action.map(to))
+}
+
+fn line_by<P>(entry: &MenuEntry, to: &impl Fn(&MenuEntry) -> Option<P>) -> Line<P> {
+    let mut beside = lines_by(&entry.entries, to);
+    let pick = to(entry);
+    if pick.is_some() {
         for way in beside.iter_mut().filter(|way| !way.is_separator()) {
             way.is_on.get_or_insert(false);
         }
@@ -285,7 +298,7 @@ pub fn line<P>(entry: &MenuEntry, to: &impl Fn(u32) -> P) -> Line<P> {
         rests: because.map_or(Rests::No, Rests::Because),
         is_on: entry.is_checked.then_some(true),
         is_danger: entry.is_danger,
-        pick: entry.action.map(to),
+        pick,
         beside,
         ..Line::default()
     }

@@ -29,15 +29,16 @@
 //!   stretch's start silent), then the video stages on the kept capture's device (a new device
 //!   for the run's adapter and a new session when the kept one cannot serve the resume:
 //!   [`capture`], When a new session starts), the kept session handed the new conversion's sink,
-//!   on the run's codec and chroma, never asked again (a settings change that alters them
+//!   on the run's codec and chroma, not asked again (a settings change that alters them
 //!   restarts the run's buffer, `control::settings`), with the rate, size and the rest from the
-//!   settings in force. The encoder opens at the ring's level (`frame::encode`, The kept level),
-//!   so its first keyframe continues the ring's stream: no generation, and the ring keeps every
-//!   older stretch the buffer length still holds. A resume is the device rebuild's video half
-//!   without a new device and capture session, plus an audio stop and start; the audio
-//!   publishes its specs again, which replace the kept ones (`clips::timeline`, One audio spec
-//!   per kind). An audio track that does not reopen is logged, not reported: the user only
-//!   switched games.
+//!   settings in force. Only when the run's adapter is gone and another one serves the resume,
+//!   that one is asked and they are decided anew: it may have another backend and lack the codec.
+//!   The encoder opens at the ring's level (`frame::encode`, The kept level), so its first keyframe
+//!   continues the ring's stream: no generation, and the ring keeps every older stretch the buffer
+//!   length still holds. A resume is the device rebuild's video half without a new device and
+//!   capture session, plus an audio stop and start; the audio publishes its specs again, which
+//!   replace the kept ones (`clips::timeline`, One audio spec per kind). An audio track that does
+//!   not reopen is logged, not reported: the user only switched games.
 //! - **A failed resume** (no device, NVENC refused the open, WGC refused a window that is still
 //!   changing) leaves the buffer parked with its ring and specs, stops whatever started and
 //!   parks the capture again, raises `EncoderFailed` with the try, and tries again on the
@@ -87,7 +88,7 @@ use std::sync::mpsc::SyncSender;
 use bsp_capture::{CaptureSession, CapturedFrame, GameSighting, TargetVisibility};
 use bsp_gpu::{AdapterChoice, DeviceRemoval, GpuDevice, OutputFormat};
 use bsp_i18n::t;
-use bsp_model::clip::{AudioTrackKind, VideoCodec};
+use bsp_model::clip::AudioTrackKind;
 use bsp_model::game::GameProfile;
 use bsp_model::settings::{RecordingSettings, Settings};
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
@@ -178,9 +179,9 @@ pub(crate) struct Live {
     parked: Option<Timestamp>,
     /// The resume the parked buffer waits for (module doc, Resume).
     resume: Option<Resume>,
-    /// The run's codec and 4:4:4, decided at the start and kept for every resume (module doc,
-    /// Start, Resume).
-    chosen: Option<(VideoCodec, bool)>,
+    /// The run's codec and 4:4:4, decided at the start and kept for every resume on the same
+    /// adapter (module doc, Start, Resume).
+    chosen: Option<resume::Chosen>,
     /// A test's buffer without threads ([`Live::without_threads`]): a resume opens no stage, and
     /// a recording's feeds stay here.
     #[cfg(test)]
@@ -189,6 +190,9 @@ pub(crate) struct Live {
     /// ([`Live::refuse_resumes`]).
     #[cfg(test)]
     refused_resumes: u32,
+    /// The card the next resume of a test's buffer without threads finds ([`Live::on_card`]).
+    #[cfg(test)]
+    card: Option<resume::Card>,
     /// The fake capture of a test's buffer without threads ([`Live::fake_capture`]), parked,
     /// resumed and stopped where the real one is.
     #[cfg(test)]
@@ -266,6 +270,8 @@ impl Live {
             threadless: None,
             #[cfg(test)]
             refused_resumes: 0,
+            #[cfg(test)]
+            card: None,
             #[cfg(test)]
             fake_capture: None,
             ring: Arc::new(SharedRing::of(ring)),
@@ -487,25 +493,25 @@ impl Live {
     }
 
     /// Follows a loss of the session's device (module doc, Device loss), or the resume a parked
-    /// buffer waits for (module doc, Resume); the adapter's LUID once the video stages run again.
-    pub(crate) fn follow_device(&mut self, start: LiveStart<'_>) -> Option<u64> {
+    /// buffer waits for (module doc, Resume); whether the video stages run again now.
+    pub(crate) fn follow_device(&mut self, start: LiveStart<'_>) -> bool {
         if self.parked.is_some() {
             return resume::follow(self, start);
         }
         let now = start.clock.now();
         if self.rebuild.is_none() {
-            let removal = self.loss.removal()?;
+            let Some(removal) = self.loss.removal() else { return false };
             if let Some(feed) = self.stop_video() {
                 self.feed = Some(feed);
             }
             self.rebuild = Some(Rebuild { removal, lost_at: now, tries: 0, given_up: false });
         }
-        let rebuild = self.rebuild?;
+        let Some(rebuild) = self.rebuild else { return false };
         let Rebuild { removal, lost_at, tries, given_up } = rebuild;
         let lost = removal.to_string();
         match health::device_rebuild(lost_at, tries, now) {
-            RebuildStep::Wait => None,
-            RebuildStep::GiveUp if given_up => None,
+            RebuildStep::Wait => false,
+            RebuildStep::GiveUp if given_up => false,
             RebuildStep::GiveUp => {
                 tracing::error!(
                     "{removal}; the capture and the encoder did not come back after \
@@ -518,7 +524,7 @@ impl Live {
                 if let Some(feed) = self.feed.take() {
                     feed.cut(Cut::DeviceLost);
                 }
-                None
+                false
             }
             RebuildStep::Try => {
                 let tries = tries + 1;
@@ -531,8 +537,8 @@ impl Live {
     }
 
     /// One rebuild try (module doc, Device loss): the device, then the video stages; the feed
-    /// that waited goes to the new video thread.
-    fn rebuild_video(&mut self, start: LiveStart<'_>) -> Option<u64> {
+    /// that waited goes to the new video thread. Whether they run again.
+    fn rebuild_video(&mut self, start: LiveStart<'_>) -> bool {
         let rebuilt = encode::seam::rebuild_refused()
             .map_or_else(|| open_device(AdapterChoice::Luid(self.luid)).map(Arc::new), Err);
         let rebuilt = rebuilt.and_then(|device| {
@@ -550,14 +556,14 @@ impl Live {
                 if let Some(feed) = self.feed.take() {
                     feeds::send(self, feed);
                 }
-                Some(luid)
+                true
             }
             Err(error) => {
                 tracing::warn!("the device rebuild failed: {error}");
                 if let Some(feed) = self.stop_video() {
                     self.feed = Some(feed);
                 }
-                None
+                false
             }
         }
     }
@@ -628,11 +634,6 @@ impl Live {
     /// When the encoder's rate control last changed in this session ([`changes`], Sidecars).
     pub(crate) fn rate_changed(&self) -> Option<Timestamp> {
         self.rate_changed
-    }
-
-    /// The adapter the session runs on.
-    pub(crate) fn luid(&self) -> u64 {
-        self.luid
     }
 
     pub(crate) fn ring(&self) -> &Arc<SharedRing> {

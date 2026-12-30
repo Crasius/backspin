@@ -15,8 +15,8 @@
 
 mod alive;
 mod area;
+mod arrange;
 mod controls;
-mod faces;
 pub mod hands;
 pub mod kit;
 mod live;
@@ -27,22 +27,25 @@ mod style;
 mod when;
 mod widgets;
 
+use std::collections::BTreeMap;
 use std::marker::PhantomData;
 use std::panic::Location;
 
-use backspin_contract::clip::{Clip, ClipId};
+use backspin_contract::clip::Clip;
 use backspin_contract::place::Subject;
 use backspin_contract::view::{
     Counted, EmptyWall, Icon, Kind, Look, Node, On, Paint, Reaction, Room, Shows,
 };
 
-use crate::action::{Action, FromValue, Handler, both, erase};
+use crate::action::{Action, FromValue, Handler, Listed, Lists, both, erase, listed};
 use crate::run;
 pub use alive::Alive;
-use alive::{Parts, keep};
+use alive::keep;
 pub use area::{Area, Path, path};
-pub use controls::{Picked, Placed, Set};
-pub use faces::{Pointing, Ranging, pickable, point, pressable, range, toggleable, walk};
+pub use arrange::{Arranges, HoldsOthers, Others, Part, Parts, added};
+pub use controls::{
+    Picked, Placed, Pointing, Ranging, Set, pickable, point, pressable, range, toggleable, walk,
+};
 pub use hands::{
     Click, Does, DoubleClick, Drag, Hold, Key, PointerOver, Press, Release, SingleClick, Trigger,
     Wheel,
@@ -85,6 +88,8 @@ pub struct View<V = ()> {
     /// What the numbers of actions in `look` and `kind` stand for until the tree is put together:
     /// the place in this list.
     handlers: Vec<Handler>,
+    /// Which clips [`Look::shows`] puts on the wall.
+    lists: Option<Listed>,
     made: &'static Location<'static>,
     value: PhantomData<V>,
 }
@@ -108,6 +113,7 @@ impl<V> View<V> {
             menu: Vec::new(),
             tools: Vec::new(),
             handlers: Vec::new(),
+            lists: None,
             made: Location::caller(),
             value: PhantomData,
         }
@@ -143,13 +149,17 @@ impl<V> View<V> {
             menu: self.menu,
             tools: self.tools,
             handlers: self.handlers,
+            lists: self.lists,
             made: self.made,
             value: PhantomData,
         }
     }
 
     /// The tree as the app gets it, its handlers put into the list.
-    pub(crate) fn into_node(self, handlers: &mut Vec<Handler>) -> Node {
+    pub(crate) fn into_node(mut self, handlers: &mut Vec<Handler>) -> Node {
+        if let (Some(shows), Some(lists)) = (&mut self.look.shows, &self.lists) {
+            shows.clips = run::owner_of_drawn().map(|owner| lists(&owner)).unwrap_or_default();
+        }
         let mut own = Node { kind: self.kind, look: Box::new(self.look), ..Node::default() };
         if !self.handlers.is_empty() {
             let first = u32::try_from(handlers.len()).unwrap_or(u32::MAX);
@@ -200,25 +210,48 @@ impl<V> View<V> {
         self.handled(On::Remove, erase(action))
     }
 
-    /// Puts these clips on the wall when it is clicked, at once and without asking the add-on.
-    /// `key` is your own name for them: the wall follows when the clips of this key change, and
-    /// [`crate::Setup::shown_head`] says what stands above them.
+    /// Puts the clips on the wall that a method of yours says, `Self::best`, when it is clicked.
+    /// `key` is your own name for them. In the rail the method is asked once the user comes to the
+    /// line and again when what it read changes, so a line costs its count ([`View::trailing`]) and
+    /// not its clips. [`crate::Setup::shown_head`] says what stands above them.
+    ///
+    /// ```ignore
+    /// item(&own.name, ()).trailing(count).shows(own.id, &own.name, Self::clips_in.with(own.id))
+    ///
+    /// fn clips_in(&self, id: Id) -> Vec<ClipId> { .. }
+    /// ```
     #[must_use]
-    pub fn shows(
+    pub fn shows<T: 'static, M: 'static>(
         self,
         key: impl ToString,
         title: impl Into<String>,
-        clips: impl IntoIterator<Item = ClipId>,
+        clips: impl Lists<T, M>,
     ) -> Self {
-        let (key, title, clips) = (key.to_string(), title.into(), clips.into_iter().collect());
-        self.showing(Shows { title, clips, key, ..Shows::default() })
+        let (key, title) = (key.to_string(), title.into());
+        self.showing(Shows { title, key, ..Shows::default() }, clips)
     }
 
-    /// [`View::shows`] with what your handlers open too: `app::open(Target::Wall(shows))`.
+    /// [`View::shows`] with the words your handlers open too: `app::open(Target::Wall(shows))`.
     #[must_use]
-    pub fn showing(mut self, shows: Shows) -> Self {
+    pub fn showing<T: 'static, M: 'static>(
+        mut self,
+        shows: Shows,
+        clips: impl Lists<T, M>,
+    ) -> Self {
         self.look.shows = Some(shows);
+        self.lists = Some(listed(clips));
         self
+    }
+
+    /// Takes what says the clips of its lines out of it, by their key: they are asked for one by
+    /// one.
+    pub(crate) fn take_lists(&mut self, into: &mut BTreeMap<String, Listed>) {
+        if let Some(shows) = self.look.shows.as_ref().filter(|shows| !shows.key.is_empty())
+            && let Some(lists) = self.lists.take()
+        {
+            into.entry(shows.key.clone()).or_insert(lists);
+        }
+        self.children.iter_mut().chain(&mut self.tools).for_each(|own| own.take_lists(into));
     }
 
     /// What stands on the wall while [`View::shows`] has no clip: a title, how clips get there, and
@@ -322,8 +355,8 @@ impl<V> Roomed for View<V> {
 }
 
 impl<V> Alive for View<V> {
-    fn parts(&mut self) -> Parts<'_> {
-        Parts { look: &mut self.look, handlers: &mut self.handlers }
+    fn parts(&mut self) -> alive::Parts<'_> {
+        alive::Parts { look: &mut self.look, handlers: &mut self.handlers }
     }
 
     fn answers(&mut self, on: On, handler: Handler) {
@@ -344,7 +377,7 @@ pub(crate) fn counted(says: impl Fn(usize) -> String) -> Counted {
     Counted { one: says(1), many }
 }
 
-/// What can stand as children: a tuple, an array, a `Vec`, an `Option`, one view.
+/// What can stand as children: a tuple, an array, a `Vec`, `.iter().map(..)`, an `Option`, one view.
 pub trait Children {
     fn into_views(self) -> Vec<View>;
 }
@@ -409,6 +442,13 @@ impl Children for () {
 impl<I: IntoView, const N: usize> Children for [I; N] {
     fn into_views(self) -> Vec<View> {
         self.into_iter().map(IntoView::into_view).collect()
+    }
+}
+
+/// As many as there are of something: `column(parts.iter().map(|part| part.view()))`.
+impl<I: Iterator, V: IntoView, F: FnMut(I::Item) -> V> Children for std::iter::Map<I, F> {
+    fn into_views(self) -> Vec<View> {
+        self.map(IntoView::into_view).collect()
     }
 }
 

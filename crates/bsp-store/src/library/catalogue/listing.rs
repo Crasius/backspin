@@ -145,7 +145,7 @@ fn list(path: &Path, mut subfolders: Option<&mut Vec<PathBuf>>) -> io::Result<Fo
             }
         } else if file.is_file() {
             let name = item.file_name();
-            if input::is_staged(&name) {
+            if input::staged_for(Path::new(&name)).is_some() {
                 folder.staged.push(item.path());
             } else {
                 take(&mut folder.clips, &name, &file);

@@ -1,7 +1,8 @@
 //! Fixed-size texture pools: the NV12 or AYUV textures the conversion writes and NVENC reads.
 //!
 //! - **Capacity** is fixed at creation, 1 to 32 slots (one bit each in a free mask). The textures
-//!   are created then and only again when the frame size changes ([`TexturePool::resize`]).
+//!   are created then and only again when the frame size changes or the device makes them another
+//!   way ([`TexturePool::resize`]).
 //!   Suggested capacity: 4 slots (the encoder queue budget of 2, PL-07, one being converted, one
 //!   in NVENC).
 //! - **Acquire never blocks and never allocates**: a compare-and-swap on the free mask and one
@@ -37,6 +38,9 @@ pub trait PoolTexture: Sized + Send + Sync {
 
     /// Creates one texture of the kind.
     fn create(device: &GpuDevice, size: FrameSize, format: Self::Format) -> Result<Self, GpuError>;
+
+    /// Whether [`Self::create`] would still make this one the same way.
+    fn is_current(&self, device: &GpuDevice) -> bool;
 }
 
 /// A fixed set of same-sized textures handed out as [`Lease`]s (module doc).
@@ -99,9 +103,10 @@ impl<T: PoolTexture> TexturePool<T> {
         Some(Lease { shared: Arc::clone(&self.shared), index })
     }
 
-    /// Recreates the textures when `size` differs from the current one; returns whether it did.
+    /// Recreates the textures when `size` differs from the current one or `device` makes them
+    /// another way by now; returns whether it did.
     pub fn resize(&mut self, device: &GpuDevice, size: FrameSize) -> Result<bool, GpuError> {
-        if size == self.shared.size {
+        if size == self.shared.size && self.textures().iter().all(|t| t.is_current(device)) {
             return Ok(false);
         }
         self.shared = Arc::new(Self::generation(device, size, self.format, self.capacity)?);

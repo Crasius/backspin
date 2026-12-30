@@ -16,6 +16,8 @@
 //!   it gives some back.
 //! - **Nothing stays behind.** A job that was cancelled or failed leaves no file; what a crashed
 //!   host left goes with the next start ([`Studio::new`]).
+//! - **Of the clip it was asked for.** The worker opens a clip's video by its name, which another
+//!   clip may have by then. So a job counts only when none has it at the end ([`is_of`]).
 //! - **What the host brings** ([`Library`]): where clips and pictures are.
 //!
 //! [`Studio::run`] blocks until the work is done; the host calls it on a thread for work.
@@ -41,7 +43,7 @@ use backspin_contract::view::Picture;
 use bsp_model::clip::Sidecar;
 use bsp_model::time::Clock;
 use bsp_store::library::catalogue::Catalogue;
-use bsp_store::library::{ClipEntry, ClipName};
+use bsp_store::library::{ClipEntry, ClipName, read_listed};
 
 pub use cancel::Cancel;
 
@@ -55,7 +57,7 @@ const MOST_MADE: u64 = 2 << 30;
 
 /// Where clips and pictures are: the host's library (module doc).
 pub trait Library: Send + Sync {
-    /// The clip, with its video on this PC.
+    /// The clip, with its video on this PC, under the name it has now.
     fn clip(&self, clip: ClipId) -> Result<ClipEntry>;
     /// Knows where each clip is by now.
     fn catalogue(&self) -> Arc<Catalogue>;
@@ -107,6 +109,18 @@ fn fault(kind: FaultKind, text: impl Into<String>) -> Fault {
 
 fn failed(text: &str, error: &dyn std::fmt::Display) -> Fault {
     fault(FaultKind::Failed, format!("{text}: {error}"))
+}
+
+/// Whether what a worker made is of `clips`: it is not known once another clip has the name of one
+/// of them (module doc).
+fn is_of(clips: &[ClipEntry]) -> Result {
+    let is_another =
+        |clip: &ClipEntry| read_listed(&clip.video_path).is_ok_and(|now| now.id != clip.id);
+    if clips.iter().any(is_another) {
+        let text = "A clip got another name while its video was read. Try it again";
+        return Err(fault(FaultKind::Failed, text));
+    }
+    Ok(())
 }
 
 /// A file that goes when this does.

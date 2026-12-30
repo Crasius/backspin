@@ -3,7 +3,7 @@
 
 use backspin_contract::view::{Icon, Kind, Look, Node, TextStyle};
 
-use super::{Here, Nature, Stands, Widget};
+use super::{Gives, Here, Nature, Stands, Widget};
 use crate::id::Id;
 use crate::look::LEAST_WORDS;
 use crate::plain::{Parts, icon, muted, text};
@@ -18,7 +18,8 @@ pub(crate) struct Item<'a> {
 
 impl Widget for Item<'_> {
     fn nature(&self, _: &Node) -> Nature {
-        Nature { stands: Stands::Line, ..Nature::BLOCK }
+        // What it has folded away gives no room.
+        Nature { stands: Stands::Line, gives: Gives::AsItIs, ..Nature::BLOCK }
     }
 
     fn wide<'d, S: Stage<'d>>(

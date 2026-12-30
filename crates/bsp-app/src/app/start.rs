@@ -88,7 +88,7 @@ pub fn start((ctx, window): (&egui::Context, &impl HasWindowHandle), mut parts: 
         trims: addons::trim::Trims::new(Arc::clone(&files)),
         moves,
         splits: split::Splits::new(files),
-        recodes: recodes::Recodes::new(paths.local_dir()),
+        recodes: recodes::Recodes::new(),
         exports: exports::Exports::new(ctx, &clock, paths.local_dir(), parts.layers),
         stage: Stage::new(ctx, editor, parts.editor_sound, &ui_state.value),
         clock,

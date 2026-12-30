@@ -2,6 +2,8 @@
 //! px edge, 10 px corners): [`WIDTH`] wide, anchored under the state button with their right edges
 //! aligned and kept inside the window, sized from this frame's tiles and rows (UL-03).
 //!
+//! - **What it holds is an area** ([`QUICK`]): an add-on may stand around it or show quick settings of
+//!   its own instead ([`Inside`]). The card, its place and how it closes stay the app's.
 //! - **Parts**: the head stands at the top and the foot (the storage rows, the Apply bar while a
 //!   change waits, and All settings) at the bottom; the body between them (the tiles and the rows)
 //!   scrolls inside the popover when the window is too low for all of it, so nothing ever leaves
@@ -31,6 +33,9 @@
 //! [`WIDTH`], [`TILE_NAME`], the three tiles to a line and the cards' numbers are our own; the
 //! others are tokens.
 
+use std::rc::Rc;
+
+use backspin_contract::link::About;
 use bsp_i18n::{Text, t, text};
 use egui::accesskit::Role;
 use egui::{
@@ -44,7 +49,8 @@ use ui_theme::pointer;
 use ui_theme::text;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, Palette, icons, motion, style};
-use ui_view::Added;
+use ui_view::areas::{self, Held, SeenIn, Spot, Surface};
+use ui_view::{Added, Painter};
 use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::dropdown::{self, Look};
 use ui_widgets::controls::toggles;
@@ -57,6 +63,8 @@ use super::{Asked, Facts, Recording, Switch};
 mod space;
 mod tiles;
 
+/// What the popover holds, for add-ons (module doc).
+pub const QUICK: &str = "backspin/quick";
 /// The popover's width (our own number: a label column and the widest control the rows share,
 /// the bitrate's slider with its value, with the rows' padding).
 pub const WIDTH: f32 = 420.0;
@@ -165,35 +173,36 @@ pub fn own(name: &str) -> String {
     t!("quick.own", name)
 }
 
-/// Draws what an add-on shows in its row.
-pub type Own<'a> = &'a mut dyn FnMut(&mut Ui, &Added);
-
-/// What one frame of the popover did.
-pub struct Drawn {
+/// The app's own part of what the popover holds in one frame.
+pub struct Inside<'f> {
+    pub facts: &'f Facts,
+    /// The rows edit it.
+    pub settings: &'f mut SettingsPage,
+    /// What the add-ons' rows are about: the picked game.
+    pub about: &'f About,
+    /// The first switch takes the focus.
+    pub by_keyboard: bool,
+    /// What the user asked of it.
     pub asked: Option<Asked>,
-    pub closes: bool,
 }
 
-/// Draws the popover under `owner` (module doc); the rows edit `settings`; `by_keyboard` gives
-/// its switch the focus.
-pub fn show(
-    ctx: &Context,
-    owner: &Response,
-    (facts, settings, own): (&Facts, &mut SettingsPage, Own<'_>),
-    by_keyboard: bool,
-) -> Drawn {
-    let palette = theme::palette(ctx);
-    let frame = place(owner.rect, size(facts), ctx.content_rect());
-    let now = ctx.input(|input| input.time);
-    let mut asked = None;
-    Area::new(id()).order(Order::Foreground).fixed_pos(frame.min).show(ctx, |ui| {
-        ui.multiply_opacity(motion::progress(ctx, id().with("reveal"), true, motion::REVEAL));
-        let (frame, _) = ui.allocate_exact_size(frame.size(), Sense::hover());
-        ui.painter().add(style::popup_shape(&palette, frame));
-        title_bar::hole(ctx, frame);
-        let inner = frame.shrink(EDGE);
+impl Inside<'_> {
+    /// The add-ons whose rows stand in it: none while an add-on has them among the others of its own.
+    fn rows(&self, painter: &Painter<'_>) -> &[Rc<Added>] {
+        if painter.has_moved(QUICK) { &[] } else { &self.facts.own }
+    }
+}
+
+impl Surface for Inside<'_> {
+    fn high(&mut self, _: &Ui, painter: &mut Painter<'_>, _: &str, width: f32) -> f32 {
+        let body = body_height(self.facts, self.rows(painter).len(), width);
+        HEAD + body + foot_height(self.facts)
+    }
+
+    fn draw(&mut self, ui: &mut Ui, painter: &mut Painter<'_>, _: &str, inner: Rect) {
+        let facts = self.facts;
         let head = Rect::from_min_size(inner.min, vec2(inner.width(), HEAD));
-        asked = cards(ui, head, facts, by_keyboard);
+        let mut asked = cards(ui, head, facts, self.by_keyboard);
         let foot =
             Rect::from_min_max(pos2(inner.left(), inner.bottom() - foot_height(facts)), inner.max);
         let body =
@@ -206,15 +215,45 @@ pub fn show(
             .max_height(body.height())
             .auto_shrink([false, false])
             .show(&mut room, |ui| {
-                let (rect, _) =
-                    ui.allocate_exact_size(vec2(body.width(), body_height(facts)), Sense::hover());
-                if let Some(picked) = body_ui(ui, rect, (facts, settings, &mut *own), now) {
+                let high = body_height(facts, self.rows(painter).len(), body.width());
+                let (rect, _) = ui.allocate_exact_size(vec2(body.width(), high), Sense::hover());
+                if let Some(picked) = body_ui(ui, rect, self, painter) {
                     asked = Some(picked);
                 }
             });
+        let palette = theme::palette(ui.ctx());
         if let Some(picked) = foot_ui(ui, foot, facts, &palette) {
             asked = Some(picked);
         }
+        self.asked = asked;
+    }
+
+    fn held(&self, _: &str) -> Vec<Held> {
+        let held = |added: &Rc<Added>| {
+            let (added, about) = (Rc::clone(added), self.about.clone());
+            Held { added, about, seen_in: SeenIn::Itself }
+        };
+        self.facts.own.iter().map(held).collect()
+    }
+}
+
+/// Draws the popover under `owner` (module doc) with what it holds `inside`; `ui` is the page's.
+/// Whether the user closed it.
+pub fn show(ui: &Ui, owner: &Response, inside: &mut Inside<'_>, painter: &mut Painter<'_>) -> bool {
+    let ctx = ui.ctx();
+    let palette = theme::palette(ctx);
+    let game = inside.facts.game.as_ref().map(|(game, _)| game.as_str());
+    let spot = Spot { area: QUICK, about: &About::None, game };
+    let high = areas::high(ui, painter, inside, spot, WIDTH - 2.0 * EDGE);
+    let frame = place(owner.rect, vec2(WIDTH, high + 2.0 * EDGE), ctx.content_rect());
+    Area::new(id()).order(Order::Foreground).fixed_pos(frame.min).show(ctx, |ui| {
+        ui.multiply_opacity(motion::progress(ctx, id().with("reveal"), true, motion::REVEAL));
+        let (frame, _) = ui.allocate_exact_size(frame.size(), Sense::hover());
+        ui.painter().add(style::popup_shape(&palette, frame));
+        title_bar::hole(ctx, frame);
+        let inner = frame.shrink(EDGE);
+        areas::keys(ui, painter, inside, spot, inner.width());
+        areas::show(ui, painter, inside, spot, inner);
     });
     // A press on a list a row opened, the popups over this one, is the list's.
     let on_list = ctx.input(|input| input.pointer.press_origin()).is_some_and(|at| {
@@ -228,7 +267,7 @@ pub fn show(
         owner.request_focus();
     }
     // A navigation closes it in `super::run`, after it read the scope.
-    Drawn { asked, closes: closed_outside || escaped }
+    closed_outside || escaped
 }
 
 /// The tiles' width, and one tile's height.
@@ -244,17 +283,17 @@ fn tile_lines(facts: &Facts) -> usize {
     (facts.tiles.len() + 1).div_ceil(PER_LINE)
 }
 
-fn tiles_height(facts: &Facts) -> f32 {
+fn tiles_height(facts: &Facts, width: f32) -> f32 {
     #[expect(clippy::cast_precision_loss, reason = "a handful of lines")]
     let lines = tile_lines(facts) as f32;
-    lines * tile_size(WIDTH - 2.0 * EDGE).y + (lines - 1.0) * TILE_GAP
+    lines * tile_size(width).y + (lines - 1.0) * TILE_GAP
 }
 
-/// The body: the tiles, the line under them and the rows.
-fn body_height(facts: &Facts) -> f32 {
+/// The body: the tiles, the line under them and the rows, with so many `added` ones.
+fn body_height(facts: &Facts, added: usize, width: f32) -> f32 {
     #[expect(clippy::cast_precision_loss, reason = "a dozen rows")]
-    let rows = (ROWS + facts.own.len()) as f32 * ROW;
-    RING + tiles_height(facts) + tokens::MENU_PAD + RULE + rows
+    let rows = (ROWS + added) as f32 * ROW;
+    RING + tiles_height(facts, width) + tokens::MENU_PAD + RULE + rows
 }
 
 /// The foot: the storage rows, its line, the Apply bar while a change waits, and All settings.
@@ -262,14 +301,8 @@ fn foot_height(facts: &Facts) -> f32 {
     space::height(&facts.spaces) + RULE + if facts.held.is_some() { 2.0 * ROW } else { ROW }
 }
 
-/// The popover's whole size from this frame's tiles and rows (UL-03); [`place`] cuts its height
-/// to the window, and the body scrolls.
-fn size(facts: &Facts) -> Vec2 {
-    vec2(WIDTH, 2.0 * EDGE + HEAD + body_height(facts) + foot_height(facts))
-}
-
 /// Under `owner` with their right edges aligned, above it when there is no room below; always
-/// inside `window` less its margin, no taller than it.
+/// inside `window` less its margin, no taller than it: the body scrolls then.
 fn place(owner: Rect, size: Vec2, window: Rect) -> Rect {
     let room = window.shrink(WINDOW_MARGIN);
     let size = vec2(size.x, size.y.min(room.height()));
@@ -424,13 +457,14 @@ fn record_card(ui: &mut Ui, rect: Rect, facts: &Facts) -> Option<bool> {
 fn body_ui(
     ui: &mut Ui,
     rect: Rect,
-    (facts, settings, own): (&Facts, &mut SettingsPage, Own<'_>),
-    now: f64,
+    inside: &mut Inside<'_>,
+    painter: &mut Painter<'_>,
 ) -> Option<Asked> {
     let palette = theme::palette(ui.ctx());
+    let (facts, now) = (inside.facts, ui.input(|input| input.time));
     let tiles = Rect::from_min_size(
         pos2(rect.left() + ROW_PAD, rect.top() + RING),
-        vec2(rect.width() - 2.0 * ROW_PAD, tiles_height(facts)),
+        vec2(rect.width() - 2.0 * ROW_PAD, tiles_height(facts, rect.width())),
     );
     let mut asked = tiles::tiles_ui(ui, tiles, facts, &palette);
     let mut top = tiles.bottom() + tokens::MENU_PAD;
@@ -451,6 +485,7 @@ fn body_ui(
     let game = facts.game.as_ref().map(|(_, name)| name.as_str());
     for knob in Knob::ALL {
         let row = next();
+        let settings = &mut *inside.settings;
         let label = quick::label(settings, knob, scope);
         let is_own = quick::is_own(settings, knob, scope);
         let (label_end, label_id) = lead(ui, row, label, game.filter(|_| is_own), &palette);
@@ -460,16 +495,16 @@ fn body_ui(
             per_hour_row(ui, next(), &quick::per_hour(settings, scope), &palette);
         }
     }
-    let is_own = quick::is_microphone_own(settings, scope);
+    let is_own = quick::is_microphone_own(inside.settings, scope);
     if let Some(pick) = microphone_row(ui, next(), (facts, game.filter(|_| is_own)), &palette) {
         asked = Some(Asked::Microphone(pick));
     }
-    for added in &facts.own {
+    for added in inside.rows(painter) {
         let row = next();
         let title = &added.contribution.title;
         let label = if title.is_empty() { &added.addon_name } else { title };
         let (label_end, _) = lead(ui, row, label, None, &palette);
-        own(&mut control_room(ui, row, label_end), added);
+        painter.view(&mut control_room(ui, row, label_end), added, inside.about);
     }
     asked
 }

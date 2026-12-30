@@ -6,7 +6,8 @@ use std::sync::atomic::AtomicBool;
 
 use bsp_model::time::Timestamp;
 
-use super::{Live, capture};
+use super::resume::{self, Card};
+use super::{Live, LiveStart, capture};
 use crate::clips::timeline::SessionSpecs;
 use crate::frame::content::ContentWatch;
 use crate::frame::encode::{DeviceLoss, EncoderHealth};
@@ -50,6 +51,7 @@ impl Live {
             chosen: None,
             threadless: Some(Took::default()),
             refused_resumes: 0,
+            card: None,
             fake_capture: None,
             ring,
             spill: None,
@@ -88,6 +90,11 @@ impl Live {
         self.refused_resumes = tries;
     }
 
+    /// The next resume of a buffer without threads runs on `card`, as when the run's own is gone.
+    pub(crate) fn on_card(&mut self, card: Card) {
+        self.card = Some(card);
+    }
+
     /// Gives a buffer without threads a running fake capture, which its parks, resumes and stop
     /// handle as the real one (`super::capture`); returns what the fake counts.
     pub(crate) fn fake_capture(&mut self) -> Arc<capture::fake::Log> {
@@ -105,7 +112,7 @@ impl Live {
 /// The video half of a resume try of a test's buffer without threads: refused while refusals
 /// are left (`Live::refuse_resumes`), else its fake capture, if any, is taken as
 /// `Live::start_video` takes the real one.
-pub(super) fn resume_video(live: &mut Live) -> Result<u64, String> {
+pub(super) fn resume_video(live: &mut Live, start: LiveStart<'_>) -> Result<u64, String> {
     if live.refused_resumes > 0 {
         live.refused_resumes -= 1;
         return Err("the test refused the device".to_owned());
@@ -115,5 +122,8 @@ pub(super) fn resume_video(live: &mut Live) -> Result<u64, String> {
     if let Some(fake) = live.fake_capture.as_mut() {
         fake.take()?;
     }
-    Ok(live.luid)
+    let Some(card) = live.card.clone() else { return Ok(live.luid) };
+    let luid = card.adapter.luid;
+    let _recording = resume::resumed_recording(live, luid, start, || card);
+    Ok(luid)
 }

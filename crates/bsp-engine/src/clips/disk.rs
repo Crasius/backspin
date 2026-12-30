@@ -5,7 +5,15 @@
 //! (`crate::clips::budget`). It writes no picture of a clip: the recorder decodes no video, and
 //! the app makes the picture on the GPU at the card's first view. One thread for the engine's life,
 //! fed by a bounded job channel. Each job's result goes back through the report callback, and
-//! its last report is [`DiskReport::Ended`], also when a job panicked: engine stop waits for it.
+//! its last report is [`DiskReport::Ended`], also when a job panicked: engine stop waits for it,
+//! unless the thread stands still.
+//!
+//! # A drive that hangs
+//! A read or a write takes as long as its drive does, and a read of the ring file stands behind a
+//! write of it that hangs. The engine stops when the computer goes to sleep, and starts again when
+//! it wakes, so it does not wait for that: a thread that made no step ([`Progress`]) for a whole
+//! wait is left to its end ([`DiskThread::leave`]). Its clip lands in the library when the drive
+//! comes back, without a word; when the program ends first, it is lost, as with any hanging drive.
 //!
 //! # Reading the ring
 //! A clip's samples are laid out from the snapshot's packet records (`clips::timeline`,
@@ -50,11 +58,13 @@
 //! the video threads allocate a replacement 16 MiB block under the ring's lock (`bsp_ring`'s
 //! arena, about one per 1.3 s of save at 100 Mbit/s, in memory mode; SSD mode's blocks stay on
 //! the drive and the snapshot holds their slots), and the disk thread frees the
-//! snapshot's blocks when the save ends. A disk thread preempted inside the heap's lock would hold such an
-//! allocation up. The measurements did not show it \[untested\].
+//! snapshot's blocks when the save ends. A disk thread preempted inside the heap's lock would hold
+//! such an allocation up. The measurements did not show it \[untested\].
 
 use std::cell::RefCell;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, SyncSender};
 use std::thread::{self, JoinHandle};
 
@@ -83,6 +93,17 @@ use crate::recording::state;
 const MANUAL_ROOM: usize = 2;
 /// The job channel's bound (module doc, The queue).
 pub(crate) const DISK_JOBS: usize = crate::control::MAX_RUNS * bsp_policy::MAX_GROUPS + MANUAL_ROOM;
+
+/// The steps the disk thread made (module doc, A drive that hangs): each sample it read, and each
+/// part of its work it ended.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Progress(Arc<AtomicU64>);
+
+impl Progress {
+    fn step(&self) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+    }
+}
 
 /// One clip to write.
 pub(crate) struct ClipJob {
@@ -164,6 +185,9 @@ pub(crate) struct DiskThread {
     /// The clips queued and not yet reported ([`DiskThread::reported`]), with their game; at most
     /// [`DISK_JOBS`] and the one in work.
     writes: RefCell<Vec<(ClipId, GameId)>>,
+    progress: Progress,
+    /// How many steps it had made at the last look ([`DiskThread::stands_still`]).
+    seen: Option<u64>,
     /// The jobs queued and not yet reported, for the tests' wait ([`DiskThread::await_idle`]).
     #[cfg(test)]
     pending: std::sync::Arc<tests::Pending>,
@@ -176,6 +200,8 @@ impl DiskThread {
         let pending = std::sync::Arc::new(tests::Pending::default());
         #[cfg(test)]
         let done = std::sync::Arc::clone(&pending);
+        let progress = Progress::default();
+        let steps = progress.clone();
         let thread =
             thread::Builder::new().name("bsp-engine disk".to_owned()).spawn(move || {
                 let _end = End(&report);
@@ -183,7 +209,8 @@ impl DiskThread {
                     tracing::warn!("the disk thread stays at normal priority: {error}");
                 }
                 while let Ok(job) = receiver.recv() {
-                    run(job, &report);
+                    run(job, &steps, &report);
+                    steps.step();
                     #[cfg(test)]
                     done.finished();
                 }
@@ -193,6 +220,8 @@ impl DiskThread {
             thread: Some(thread),
             ended: false,
             writes: RefCell::default(),
+            progress,
+            seen: None,
             #[cfg(test)]
             pending,
         })
@@ -259,6 +288,18 @@ impl DiskThread {
         self.ended
     }
 
+    /// Whether it made no step since the last look; the first look finds none that stands still.
+    pub(crate) fn stands_still(&mut self) -> bool {
+        let steps = self.progress.0.load(Ordering::Relaxed);
+        self.seen.replace(steps) == Some(steps)
+    }
+
+    /// Leaves the thread to its end (module doc, A drive that hangs).
+    pub(crate) fn leave(&mut self) {
+        self.close();
+        drop(self.thread.take());
+    }
+
     pub(crate) fn join(mut self) {
         self.close();
         if let Some(thread) = self.thread.take()
@@ -269,9 +310,9 @@ impl DiskThread {
     }
 }
 
-fn run(job: DiskJob, report: &impl Fn(DiskReport)) {
+fn run(job: DiskJob, steps: &Progress, report: &impl Fn(DiskReport)) {
     match job {
-        DiskJob::Clip(mut job) => report_clip(&mut job, report),
+        DiskJob::Clip(mut job) => report_clip(&mut job, steps, report),
         DiskJob::Limited(mut job, limit) => {
             let day = local_day(limit.local_now);
             let held = held_today(&job.paths, day, job.utc_offset_minutes);
@@ -282,7 +323,7 @@ fn run(job: DiskJob, report: &impl Fn(DiskReport)) {
                 let id = job.draft.id;
                 report(DiskReport::UsedUp { id, game, held: of_game, limit: limit.budget });
             } else {
-                report_clip(&mut job, report);
+                report_clip(&mut job, steps, report);
             }
         }
         DiskJob::Startup { paths, local_now, utc_offset_minutes } => {
@@ -295,9 +336,9 @@ fn run(job: DiskJob, report: &impl Fn(DiskReport)) {
     }
 }
 
-fn report_clip(job: &mut ClipJob, report: &impl Fn(DiskReport)) {
+fn report_clip(job: &mut ClipJob, steps: &Progress, report: &impl Fn(DiskReport)) {
     let (id, kind) = (job.draft.id, job.draft.kind);
-    report(DiskReport::Clip { id, kind, result: write_clip(job) });
+    report(DiskReport::Clip { id, kind, result: write_clip(job, steps) });
 }
 
 /// What the library holds of the auto clips of the local `day`, per game: one scan.
@@ -311,7 +352,7 @@ fn held_today(paths: &AppPaths, day: i64, utc_offset_minutes: i32) -> Vec<(GameI
 /// Writes the clip file (into the fallback folder while the clips folder cannot be made), checks
 /// it and writes its input track and its sidecar (module doc of `crate::clips`). A file that
 /// fails its check stays without a sidecar, and the error names it.
-fn write_clip(job: &mut ClipJob) -> Result<SavedClip, String> {
+fn write_clip(job: &mut ClipJob, steps: &Progress) -> Result<SavedClip, String> {
     let samples = clip_samples(&job.snapshot, &job.tracks);
     let mut sidecar = sidecar::draft(&job.draft, &job.tracks);
     // The one marker list, made before the file is named: the name and the sidecar read it, so
@@ -337,8 +378,10 @@ fn write_clip(job: &mut ClipJob) -> Result<SavedClip, String> {
     }
     let specs = job.tracks.all();
     let (tracks, mut source) = sourced(&specs, &samples, &job.snapshot);
+    source.steps = steps.clone();
     let clip = SourcedClip { tracks: &tracks, window: None, created: Some(job.draft.created) };
     let summary = clip.write(path, &mut source).map_err(|e| e.to_string())?;
+    steps.step();
     if let Err(flaw) = check::check(path, summary.duration) {
         tracing::warn!("{} failed its check: {flaw:?}; the file stays", path.display());
         return Err(t!(
@@ -373,7 +416,7 @@ pub(crate) fn sourced<'a>(
         .filter_map(|i| Some(SourcedTrack { spec: specs.get(i)?, samples: samples.metas.get(i)? }))
         .collect();
     let packets = written().filter_map(|i| samples.packets.get(i).map(Vec::as_slice)).collect();
-    (tracks, RingSource { reader: snapshot.reader(), packets })
+    (tracks, RingSource { reader: snapshot.reader(), packets, steps: Progress::default() })
 }
 
 /// Lends a clip's samples from its snapshot (module doc, Reading the ring).
@@ -381,12 +424,14 @@ pub(crate) struct RingSource<'a> {
     reader: PacketReader<'a>,
     /// The packet of each sample, per written track.
     packets: Vec<&'a [SnapshotPacket]>,
+    steps: Progress,
 }
 
 impl SampleSource for RingSource<'_> {
     fn bytes(&mut self, track: usize, sample: usize) -> bsp_media::Result<&[u8]> {
         let packet = self.packets.get(track).and_then(|packets| packets.get(sample)).copied();
         let packet = packet.ok_or(MediaError::InvalidInput("a sample the clip does not hold"))?;
+        self.steps.step();
         self.reader.data(&packet).map_err(|source| MediaError::Io {
             action: "read",
             path: PathBuf::from("the replay buffer's file"),

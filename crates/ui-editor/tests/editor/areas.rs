@@ -7,7 +7,7 @@ use backspin_contract::place::{Content, Contribution, Place, Stands};
 use backspin_contract::view::{Kind, Node, Space, TextStyle};
 use bsp_model::settings::Theme;
 use egui::accesskit::Role;
-use egui::{Key, Rect, pos2};
+use egui::{Key, Rect, pos2, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use ui_editor::{EditorAction, Mode};
 use ui_player::PlayerState;
@@ -83,6 +83,12 @@ fn says(rig: &Rig, words: &str) -> bool {
 
 fn shot(rig: &mut Rig, name: &str) {
     shots::save(&rig.harness, name).unwrap();
+}
+
+/// The add-on has nothing to say, so every part is as it was.
+fn nothing(rig: &mut Rig, host: &Host, id: &str) {
+    host.now_shows(id, Content::Nothing);
+    rig.harness.run_steps(2);
 }
 
 /// Where the button is whose name starts with one of these.
@@ -242,4 +248,155 @@ fn a_wrap_around_the_player_leaves_it_whole_and_stands_on_a_card() {
     let whole: Rect = plain.places().around.card.union(plain.places().aside);
     assert!(whole.contains(pos2(picture.right(), picture.bottom())));
     assert_the_hands_work(&mut rig);
+}
+
+/// While the user drags an end of the cut, the coach's player arrives, which has no timeline. The
+/// strip never sees them let go: the drag is over as if Escape had ended it, and does not go on when
+/// the strip is back.
+#[test]
+fn a_drag_ends_where_it_began_when_its_strip_goes_away() {
+    let shows = vec![stands("Coach", Stands::Instead, "", Node::default())];
+    let (mut rig, host, _dir) = with("areas-drag", shows);
+    nothing(&mut rig, &host, "Coach");
+    let trim = |rig: &Rig| rig.shell().editor().trim();
+    rig.press(Key::I);
+    rig.harness.run_steps(2);
+    let before = trim(&rig);
+    let handle = vec2(ui_theme::theme::tokens::HANDLE_WIDTH / 2.0 - 6.0, 0.0);
+    let hold = |rig: &mut Rig| {
+        let from = rig.strip_at(1.0) + handle;
+        rig.harness.hover_at(from);
+        rig.harness.step();
+        rig.harness.drag_at(from);
+        rig.harness.step();
+        for at in [0.9, 0.8, 0.7] {
+            let at = rig.strip_at(at) + handle;
+            rig.harness.hover_at(at);
+            rig.harness.step();
+        }
+        rig.harness.step();
+    };
+    hold(&mut rig);
+    assert_ne!(trim(&rig), before, "the end follows the hand");
+
+    let blind = column(vec![line("No timeline"), grows(part("picture"))]);
+    host.now_shows("Coach", Content::View(blind));
+    rig.harness.run_steps(2);
+    assert!(says(&rig, "No timeline"));
+    assert_eq!(trim(&rig), before, "as it was");
+    let at = pos2(rig.places().picture.left() + 40.0, rig.places().picture.center().y);
+    rig.harness.drop_at(at);
+    rig.harness.run_steps(2);
+
+    nothing(&mut rig, &host, "Coach");
+    let at = rig.strip_at(0.3);
+    rig.harness.hover_at(at);
+    rig.harness.run_steps(3);
+    assert_eq!(trim(&rig), before, "nobody holds it any more");
+
+    // A wrap that moves the strip under the hand ends it too: the hand is somewhere else on it.
+    hold(&mut rig);
+    let moved = Node { children: vec![part("details"), grows(original())], ..Kind::Row.into() };
+    let mut moved = column(vec![grows(moved)]);
+    moved.children[0].children[0] = line("Beside it");
+    host.now_shows("Coach", Content::View(moved));
+    rig.harness.run_steps(2);
+    assert_eq!(trim(&rig), before, "the strip is elsewhere");
+}
+
+/// Who types a new name while a wrap of the details arrives or goes types on.
+#[test]
+fn a_name_that_is_half_typed_stays_so_when_something_stands_around_its_field() {
+    const NAME: &str = "Clip name";
+    let shows = vec![stands("Frame", Stands::Around, "/details", Node::default())];
+    let (mut rig, host, _dir) = with("areas-rename", shows);
+    nothing(&mut rig, &host, "Frame");
+    let field = |rig: &Rig| {
+        let field = rig.harness.get_by_role_and_label(Role::TextInput, NAME);
+        (field.is_focused(), field.accesskit_node().value())
+    };
+    let (_, name) = field(&rig);
+    let actions = rig.shell().actions.len();
+    rig.press(Key::F2);
+    rig.harness.step();
+    let mut so_far = String::new();
+    let mut types = |rig: &mut Rig, letter: &str| {
+        rig.harness.event(egui::Event::Text(letter.to_owned()));
+        rig.harness.run_steps(2);
+        so_far.push_str(letter);
+        let (is_focused, value) = field(rig);
+        assert!(is_focused, "after {letter:?}");
+        assert!(value.as_ref().is_some_and(|own| own.contains(&so_far)), "{so_far:?} in {value:?}");
+        assert_ne!(value, name);
+        assert_eq!(rig.shell().actions.len(), actions, "nothing is written yet");
+    };
+    types(&mut rig, "x");
+    let around = column(vec![line("Around it"), grows(original())]);
+    host.now_shows("Frame", Content::View(around));
+    rig.harness.run_steps(2);
+    assert!(says(&rig, "Around it"));
+    types(&mut rig, "y");
+    host.now_shows("Frame", Content::Nothing);
+    rig.harness.run_steps(2);
+    assert!(!says(&rig, "Around it"));
+    types(&mut rig, "z");
+}
+
+#[test]
+fn a_neighbour_as_high_as_a_page_leaves_the_apps_parts_their_room() {
+    let lines = || column((0..60).map(|at| line(&format!("Line {at}"))).collect());
+    let shows = vec![
+        stands("Tall", Stands::Beside, "/controls", lines()),
+        stands("Under", Stands::Beside, "/timeline", lines()),
+        stands("Send", Stands::Beside, "/actions", lines()),
+        stands("Tips", Stands::Beside, "/details", lines()),
+    ];
+    let (mut rig, _host, _dir) = with("areas-tall", shows);
+    let small = Window { size: MINIMUM_WINDOW.into(), pixels_per_point: 1.0 };
+    clip_audit::resize(&mut rig.harness, small);
+    let places = rig.places();
+    let card = places.around.card;
+    for (name, part) in
+        [("picture", places.picture), ("strip", places.strip), ("controls", places.controls)]
+    {
+        assert!(part.is_positive() && card.contains_rect(part), "{name}: {part:?} in {card:?}");
+    }
+    assert!(places.picture.bottom() <= places.strip.top());
+    assert!(places.strip.bottom() <= places.controls.top());
+    assert_the_hands_work(&mut rig);
+}
+
+/// Add-ons for another game change nothing in this clip's player, not even its gaps.
+#[test]
+fn who_is_there_for_another_game_leaves_the_player_as_it_is() {
+    let (plain, _dir) = board("areas-other-plain", Mode::Viewer, None, BOARD_KINDS);
+    let all = [
+        (Stands::Beside, "/actions"),
+        (Stands::Beside, "/details"),
+        (Stands::Beside, "/controls"),
+        (Stands::Around, ""),
+        (Stands::Instead, "/timeline"),
+    ];
+    let shows = all.into_iter().enumerate().map(|(at, (how, area))| {
+        let (own, content) = stands(&format!("own-{at}"), how, area, line("For the league"));
+        (Contribution { game: Some("league-of-legends".to_owned()), ..own }, content)
+    });
+    let (rig, _host, _dir) = with("areas-other", shows.collect());
+    assert!(!says(&rig, "For the league"));
+    assert_eq!(rig.places(), plain.places());
+}
+
+/// A banner that comes after an ace has nothing to say about this clip: the scrim beside the card
+/// closes the player as always.
+#[test]
+fn a_wrap_with_nothing_to_say_takes_no_click() {
+    let shows = vec![stands("Banner", Stands::Around, "", Node::default())];
+    let (mut rig, host, _dir) = with("areas-silent", shows);
+    nothing(&mut rig, &host, "Banner");
+    let (card, aside) = (rig.places().around.card, rig.places().aside);
+    let gutter = pos2(f32::midpoint(card.right(), aside.left()), card.center().y);
+    assert!(card.right() < aside.left(), "there is a gap");
+    rig.click_at(gutter);
+    rig.harness.run_steps(2);
+    assert!(rig.took(|action| matches!(action, EditorAction::Close)));
 }

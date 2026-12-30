@@ -92,7 +92,7 @@ use crate::firsts::{FirstFrames, FirstKey};
 use crate::logic::export::{Labels, take_others};
 use crate::strips::{self, Strips};
 use act::Intent;
-pub use adds::ADDED;
+pub use adds::{ADDED, PLAYER};
 pub use jobs::{ClipFiles, DiskFiles};
 use jobs::{Done, Writes};
 use kept::TrimSwitches;
@@ -339,6 +339,9 @@ impl Editor {
             }
             _ => adds::Here::default(),
         };
+        if self.mode == Mode::Viewer {
+            painter = painter.map(|own| own.of_area(PLAYER, &here.about));
+        }
         match (&painter, &self.session) {
             (Some(painter), Some(session)) => {
                 let game = Some(session.entry.sidecar.game.as_str());
@@ -370,6 +373,9 @@ impl Editor {
             }
             act::take_keys(self, &ctx);
             self.draw(ui, (&mut places, lanes), tick, (&here, painter));
+            if !places.strip.is_positive() {
+                act::drag_back(self);
+            }
             if let Some(remote) = self.remote.as_mut() {
                 remote::show(ui, remote, places.picture, &mut self.player);
             }

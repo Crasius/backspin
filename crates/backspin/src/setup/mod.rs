@@ -26,9 +26,7 @@ use std::rc::Rc;
 use backspin_contract::clip::{Clip, Span};
 use backspin_contract::drawing::Drawing;
 use backspin_contract::package::{Matter, Permission, Rule, Theme, Wish};
-use backspin_contract::place::{
-    Card, Content, Contribution, Does, Place, Stands, Subject, WallFilter,
-};
+use backspin_contract::place::{Card, Content, Contribution, Does, Place, Stands, Subject};
 use backspin_contract::view::{Kind, Node};
 use backspin_contract::{Blob, package};
 
@@ -246,7 +244,7 @@ impl<T: 'static> Setup<T> {
     }
 
     /// A button above the wall. The handler gets the clips that are shown, or [`OnWall`] with the
-    /// user's filter beside them.
+    /// user's filter and their number.
     pub fn wall_tool<A: Picked, M>(
         &mut self,
         title: &str,
@@ -303,15 +301,7 @@ impl<T: 'static> Setup<T> {
         action: impl Action<T, A, M>,
     ) -> More<'_> {
         let more = self.do_it(named(&action), place, title, move |this, subject| {
-            let (clips, filter) = match subject {
-                Subject::Clips(clips) | Subject::Library { clips, .. } => {
-                    (clips, WallFilter::default())
-                }
-                Subject::Wall { clips, filter } => (clips, filter),
-                Subject::Clip(clip) => (vec![*clip], WallFilter::default()),
-                _ => Default::default(),
-            };
-            action.start(this, A::picked(clips, filter)?)
+            action.start(this, A::picked(subject)?)
         });
         more.0.one_clip = A::IS_ONE;
         more

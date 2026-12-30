@@ -93,8 +93,8 @@ pub struct More {
 impl More {
     /// At most `room` higher together; the controls keep what they need.
     fn at_most(self, room: f32) -> Self {
-        let over = (self.timeline + self.controls - room.max(0.0)).max(0.0);
-        Self { timeline: self.timeline - over, ..self }
+        let controls = self.controls.min(room.max(0.0));
+        Self { timeline: self.timeline.min((room - controls).max(0.0)), controls }
     }
 }
 

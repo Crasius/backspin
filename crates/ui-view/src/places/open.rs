@@ -8,6 +8,8 @@ use backspin_contract::link::About;
 use backspin_contract::message::ViewId;
 use backspin_contract::place::Content;
 
+use crate::limits::Size;
+
 /// A view the host was told to show.
 pub(super) struct Open {
     pub(super) view: ViewId,
@@ -19,6 +21,10 @@ pub(super) struct Open {
     /// The revision `content` answers to; zero while no action may be sent for it.
     pub(super) revision: u64,
     pub(super) content: Option<Rc<Content>>,
+    /// How large `content` is, for a view.
+    pub(super) size: Size,
+    /// The outermost area of the app it stands in, for one that stands in any.
+    pub(super) root: Option<String>,
     /// Whether the whole content was asked for again and has not come yet.
     pub(super) is_asked_again: bool,
     /// How often the add-on answered ([`super::Places::answers`]).
@@ -55,7 +61,7 @@ pub(super) fn kept_name((addon, contribution, about): &Key) -> Option<String> {
         About::Clip(_)
         | About::Clips(_)
         | About::Shown(_)
-        | About::Wall { .. }
+        | About::Wall
         | About::Frames { .. }
         | About::Own(_) => return None,
     };

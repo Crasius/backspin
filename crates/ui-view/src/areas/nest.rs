@@ -1,12 +1,22 @@
-//! What lies around a view: how deep it stands, and how much more may be drawn in it.
+//! What lies around a view: which area of the app, how deep it stands, and how much more may be
+//! drawn in it.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
+use backspin_contract::link::About;
 use backspin_contract::place::Place;
 
+use super::Spot;
 use crate::limits;
 use crate::places::Added;
+
+/// The outermost area of the app around a view, and what that is about. The view's keys work while
+/// the area is there, and it is closed with it.
+pub(crate) struct Root {
+    pub area: String,
+    pub about: About,
+}
 
 /// The regions around a view.
 #[derive(Clone)]
@@ -14,33 +24,42 @@ pub(crate) struct Nest {
     names: Vec<String>,
     /// How deep all views around it are together.
     levels: usize,
-    /// How many nodes the views in regions may still have, in this pass over the page.
+    /// How many nodes the views in regions may still have in this frame. Each takes them where it
+    /// is composed, so once however often it is measured.
     left: Rc<Cell<usize>>,
     /// Whether the outermost view's place never listens to keys: it is on every page.
     is_quiet: bool,
-    /// Whether it is the view that began this pass.
-    is_first: bool,
+    root: Option<Rc<Root>>,
+}
+
+impl Default for Nest {
+    fn default() -> Self {
+        let left = Rc::new(Cell::new(limits::NESTED));
+        Self { names: Vec::new(), levels: 0, left, is_quiet: false, root: None }
+    }
 }
 
 impl Nest {
-    /// Around a view that stands in a place of the app by itself, `levels` deep already.
-    pub fn around(added: &Added, levels: usize) -> Self {
+    /// Around a view that stands in a place of the app by itself; `outer` lies around that place.
+    pub fn around(added: &Added, outer: Option<&Self>) -> Self {
         let place = &added.contribution.place;
-        let names = match place {
-            Place::Region(name) => vec![name.clone()],
-            _ => Vec::new(),
-        };
-        Self { names, is_quiet: *place == Place::Status, ..Self::new(levels) }
+        let mut own = outer.cloned().unwrap_or_default();
+        if let Place::Region(name) = place {
+            own.names.push(name.clone());
+        }
+        own.is_quiet |= *place == Place::Status;
+        own
     }
 
-    /// Around an area of the app.
-    pub fn new(levels: usize) -> Self {
-        let left = Rc::new(Cell::new(limits::NESTED));
-        Self { names: Vec::new(), levels, left, is_quiet: false, is_first: true }
+    /// The same where the app draws the area at `spot`; the outermost one stays the root.
+    pub fn rooted(mut self, spot: Spot<'_>) -> Self {
+        let root = || Rc::new(Root { area: spot.area.to_owned(), about: spot.about.clone() });
+        self.root.get_or_insert_with(root);
+        self
     }
 
-    pub const fn levels(&self) -> usize {
-        self.levels
+    pub const fn root(&self) -> Option<&Rc<Root>> {
+        self.root.as_ref()
     }
 
     pub const fn is_quiet(&self) -> bool {
@@ -49,7 +68,7 @@ impl Nest {
 
     /// Around what stands in a view that is `levels` deep itself.
     pub fn deeper(&self, levels: usize) -> Self {
-        Self { levels: self.levels + levels, is_first: false, ..self.clone() }
+        Self { levels: self.levels + levels, ..self.clone() }
     }
 
     /// Around what stands in the region `name`; `None` where it lies in itself, or in too many
@@ -59,7 +78,7 @@ impl Nest {
         if is_in_itself || self.names.len() >= limits::REGIONS {
             return None;
         }
-        let mut own = Self { is_first: false, ..self.clone() };
+        let mut own = self.clone();
         own.names.push(name.to_owned());
         Some(own)
     }
@@ -71,12 +90,5 @@ impl Nest {
             self.left.set(self.left.get() - size.nodes);
         }
         has_room
-    }
-
-    /// Measuring took as much as drawing takes.
-    pub fn is_measured(&self) {
-        if self.is_first {
-            self.left.set(limits::NESTED);
-        }
     }
 }

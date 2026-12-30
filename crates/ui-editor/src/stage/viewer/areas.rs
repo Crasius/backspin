@@ -4,7 +4,9 @@
 //! - **Untouched, it is drawn as it always was**: the areas somebody stands in are looked up once a
 //!   frame, and every other one is drawn at once.
 //! - **What stands around or beside the timeline, the controls and the buttons** makes room for
-//!   itself: the parts are measured with it before anything is drawn, and the picture gives it up.
+//!   itself: the parts are measured with it before anything is drawn, and the picture gives it up,
+//!   down to its least size; what is higher then scrolls in its part. Room is made only for what is
+//!   there now ([`areas::resolve`]).
 //! - **A player of an add-on** has one card in the place of both ([`Places::one_card`]). The scrim,
 //!   the arrows to the clips beside this one and the row below the card stay the app's: there are
 //!   always a way out and the actions of a cut. A view around the player stands on such a card too,
@@ -13,16 +15,20 @@
 //!   chosen, its settings stand where the details do.
 //! - What the app lays over the picture (what a copy says, the toasts) follows it to where it is
 //!   drawn; a player without a picture has it on its card.
+//! - A drag on the timeline that is not there any more, or stands elsewhere, ends as Escape ends it.
 
 use std::cell::Cell;
+use std::rc::Rc;
 
 use egui::{Rect, Stroke, Ui, vec2};
 use ui_theme::theme;
 use ui_theme::theme::tokens::{self, viewer};
-use ui_view::Painter;
-use ui_view::areas::{self, Spot, Surface};
+use ui_view::areas::{self, Held, SeenIn, Spot, Stood, Surface};
+use ui_view::places::Taken;
+use ui_view::{Added, Painter};
 use ui_widgets::controls::filmstrip::Look;
 
+use super::super::adds::PLAYER;
 use super::super::layout::{self, Lanes, More, Places, Timeline};
 use super::super::mode::Shows;
 use super::super::parts::{self, SIDE_PAD};
@@ -30,15 +36,17 @@ use super::super::{Stage, adds, lanes, overlay, strip, video};
 use super::{around, cut, panel};
 use crate::logic::words::Step;
 
-pub(in crate::stage) const PLAYER: &str = "backspin/player";
 const PICTURE: &str = "backspin/player/picture";
 const TIMELINE: &str = "backspin/player/timeline";
 const CONTROLS: &str = "backspin/player/controls";
 const DETAILS: &str = "backspin/player/details";
 const ACTIONS: &str = "backspin/player/actions";
+const ALL: [&str; 6] = [PLAYER, PICTURE, TIMELINE, CONTROLS, DETAILS, ACTIONS];
 
 /// How high the details stand among other parts of a view (our own): their head and some rows.
 const DETAILS_HEIGHT: f32 = 360.0;
+/// The least of their card the details keep, whatever stands with the buttons below them.
+const DETAILS_LEAST: f32 = 200.0;
 /// The room between what stands beside the details and the line under it.
 const UNDER_DETAILS: f32 = tokens::SPACE_M;
 /// The buttons below the details start and end so far from the card's edge, its line included.
@@ -53,13 +61,12 @@ pub(in crate::stage) fn show(
 ) -> Places {
     // A player without a picture shows none.
     stage.session.shows = Shows::Nothing;
-    let taken = stage.painter.as_ref().map(|own| areas::taken(own, PLAYER)).unwrap_or_default();
-    let drawn = Drawn::default();
-    let own = Own { places, lanes, taken: &taken, is_replaced: false, drawn: &drawn };
-    let is_taken = own.is_taken(PLAYER);
-    let is_replaced = is_taken
-        && lent(stage, |_, painter, spot| areas::is_replaced(ui, painter, spot))
-            .unwrap_or_default();
+    let taken = stage.painter.as_ref().map(|own| own.places.taken(PLAYER)).unwrap_or_default();
+    let (drawn, game) = (Drawn::default(), &stage.here.game);
+    let own = Own { places, lanes, taken: &taken, game, is_replaced: false, drawn: &drawn };
+    let room = places.one_card().player().shrink(viewer::CARD_PAD);
+    let stood = own.stood(ui, stage, PLAYER, room.width());
+    let is_replaced = stood.is_replaced;
     let mut places = if is_replaced {
         places.one_card()
     } else {
@@ -69,7 +76,7 @@ pub(in crate::stage) fn show(
     around::scrim(ui, stage, places.around.scrim);
     let whole = places.player();
     let own = Own { places: &places, is_replaced, ..own };
-    if is_taken {
+    if stood.is_any() {
         let ground = around::Ground::new(ui, whole);
         around::chevron(ui, stage, places.around.previous, Step::Previous);
         let room = if is_replaced { whole.shrink(viewer::CARD_PAD) } else { whole };
@@ -82,19 +89,20 @@ pub(in crate::stage) fn show(
             ground.paint(ui, whole.expand(tokens::SPACE_M).intersect(window));
         }
     } else {
-        own.player(ui, stage, whole);
+        areas::scoped(ui, PLAYER, |ui| own.player(ui, stage, whole));
     }
     cut::actions(ui, stage, places.around.hint);
     if drawn.picture.get().is_none() {
         stage.player.update();
     }
     drawn.found(&mut places);
+    stage.details.has_room = drawn.details.get();
     places
 }
 
 /// The keys of what add-ons have around and instead of the player's areas.
 pub(in crate::stage) fn take_keys(ui: &Ui, painter: &mut Painter<'_>, here: &adds::Here) {
-    areas::keys(ui, painter, Spot { area: PLAYER, about: &here.about, game: Some(&here.game) });
+    areas::keys(ui, painter, PLAYER, &here.about);
 }
 
 /// Does `then` with the stage's painter, which it has back afterwards; `None` while the app has no
@@ -124,6 +132,7 @@ struct Drawn {
     picture: Cell<Option<Rect>>,
     timeline: Cell<Option<Timeline>>,
     controls: Cell<Option<Rect>>,
+    details: Cell<bool>,
 }
 
 impl Drawn {
@@ -145,8 +154,9 @@ struct Own<'f> {
     places: &'f Places,
     /// All lanes there are for the timeline.
     lanes: Lanes,
-    /// The areas somebody stands in.
-    taken: &'f [String],
+    /// Who stands in the areas, and the clip's game.
+    taken: &'f Taken,
+    game: &'f str,
     /// The player is an add-on's.
     is_replaced: bool,
     drawn: &'f Drawn,
@@ -166,17 +176,57 @@ impl Surface for Player<'_, '_, '_> {
     fn draw(&mut self, ui: &mut Ui, painter: &mut Painter<'_>, area: &str, rect: Rect) {
         self.own.draw(ui, &mut self.stage.lent(painter), area, rect);
     }
+
+    fn knows(&self, area: &str) -> bool {
+        ALL.contains(&area)
+    }
+
+    fn held(&self, area: &str) -> Vec<Held> {
+        let here = self.stage.here;
+        let held = |added: &Rc<Added>, seen_in| {
+            let (added, about) = (Rc::clone(added), here.about.clone());
+            Held { added, about, seen_in }
+        };
+        match area {
+            PICTURE => {
+                let on = overlay::on_picture(self.stage);
+                on.iter().map(|own| held(own, SeenIn::Apps)).collect()
+            }
+            TIMELINE => {
+                let told = self.stage.session.told.iter().map(|own| &own.added);
+                let all = told.chain(here.lanes.iter().map(|own| &own.added));
+                all.map(|own| held(own, SeenIn::Apps)).collect()
+            }
+            DETAILS => {
+                let all = here.panels.iter().chain(&here.details);
+                all.map(|own| held(&own.added, SeenIn::Itself)).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
 }
 
 impl Own<'_> {
     fn is_taken(self, area: &str) -> bool {
-        self.taken.iter().any(|own| own == area)
+        self.taken.has(area, Some(self.game))
+    }
+
+    /// Who stands in `area` in this frame.
+    fn stood(self, ui: &Ui, stage: &mut Stage<'_>, area: &str, width: f32) -> Stood {
+        if !self.is_taken(area) {
+            return Stood::default();
+        }
+        let stood = lent(stage, |stage, painter, spot| {
+            let player = &mut Player { stage, own: self };
+            areas::resolve(ui, painter, player, spot.at(area), width)
+        });
+        stood.unwrap_or_default()
     }
 
     /// Draws `area` with everybody who stands in it.
     fn area(self, ui: &mut Ui, stage: &mut Stage<'_>, area: &str, rect: Rect) {
         if !self.is_taken(area) {
-            return self.draw(ui, stage, area, rect);
+            return areas::scoped(ui, area, |ui| self.draw(ui, stage, area, rect));
         }
         lent(stage, |stage, painter, spot| {
             areas::show(ui, painter, &mut Player { stage, own: self }, spot.at(area), rect);
@@ -202,7 +252,8 @@ impl Own<'_> {
             DETAILS => DETAILS_HEIGHT,
             ACTIONS => panel::foot_height(width + 2.0 * FOOT_PAD),
             PICTURE => width * 9.0 / 16.0,
-            _ => width * 9.0 / 16.0 + self.lanes.timeline() + layout::CONTROLS,
+            PLAYER => width * 9.0 / 16.0 + self.lanes.timeline() + layout::CONTROLS,
+            _ => 0.0,
         }
     }
 
@@ -229,10 +280,12 @@ impl Own<'_> {
             }
             // In the app's own card they reach to its edges.
             DETAILS if !self.is_replaced => {
+                self.drawn.details.set(true);
                 panel::show(ui, stage, rect.expand2(vec2(SIDE_PAD, 0.0)), super::aside);
             }
             // Among other parts they begin where those do; their scroll bar has its room at the end.
             DETAILS => {
+                self.drawn.details.set(true);
                 let clip = ui.clip_rect().intersect(rect.expand2(vec2(tokens::SPACE_S, 0.0)));
                 let rect = rect.with_min_x(rect.left() - SIDE_PAD);
                 ui_widgets::within(ui, rect, |ui| {
@@ -241,7 +294,9 @@ impl Own<'_> {
                 });
             }
             ACTIONS => panel::foot_row(ui, stage, rect),
-            _ => self.player(ui, stage, rect),
+            PLAYER => self.player(ui, stage, rect),
+            // Not one of the player's: nothing.
+            _ => {}
         }
     }
 
@@ -275,13 +330,18 @@ impl Own<'_> {
             return self.area(ui, stage, DETAILS, details);
         }
         let mut foot = rect.shrink2(vec2(FOOT_PAD, 1.0));
-        if self.is_taken(ACTIONS) {
+        let shorter = rect.right() - SIDE_PAD - 1.0;
+        if self.stood(ui, stage, ACTIONS, shorter - foot.left()).is_any() {
             // What stands behind the buttons ends where the lines above do.
-            foot.max.x = rect.right() - SIDE_PAD - 1.0;
+            foot.max.x = shorter;
         }
-        let high = self.high(ACTIONS, foot.width()) + self.more(ui, stage, ACTIONS, foot.width());
+        let own = self.high(ACTIONS, foot.width());
+        let more = self.more(ui, stage, ACTIONS, foot.width());
+        // The details keep some room of their own.
+        let high = (own + more).min((rect.height() - DETAILS_LEAST).max(own));
         let foot = foot.with_min_y(foot.bottom() - high);
-        let under = if self.is_taken(DETAILS) { UNDER_DETAILS } else { 0.0 };
+        let is_under = self.stood(ui, stage, DETAILS, details.width()).is_any();
+        let under = if is_under { UNDER_DETAILS } else { 0.0 };
         self.area(ui, stage, DETAILS, details.with_max_y(foot.top() - under));
         let line = Stroke::new(1.0, theme::palette(ui.ctx()).line);
         let across = rect.shrink(SIDE_PAD + 1.0).x_range();

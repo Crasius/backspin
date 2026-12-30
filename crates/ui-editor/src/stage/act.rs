@@ -42,7 +42,7 @@
 //!   shows it; its countdown or Play next opens the next clip playing.
 
 use bsp_model::time::TimeSpan;
-use egui::{Context, Event, Id};
+use egui::{Context, Event, Id, Rangef};
 use ui_player::{Listening, Player, PlayerState, Speed};
 use ui_theme::toasts::take_retry;
 
@@ -66,10 +66,13 @@ pub(super) enum Intent {
     PlayNext,
     /// A click on the strip, the frame there; or on a moment, the frame of its landing.
     Seek(TimeSpan),
-    /// A press on the strip took `Grab` at the time under the pointer.
-    Grab(Grab, TimeSpan, f32),
+    /// A press on the strip took `Grab` at the time under the pointer, so far from it, while the
+    /// strip stood there across the window.
+    Grab(Grab, TimeSpan, f32, Rangef),
     DragTo(TimeSpan),
     DragEnd(TimeSpan),
+    /// The strip under a drag is not there any more or stands elsewhere: all is as before it.
+    DragLost,
     /// A stepper's − or +: the start moves this many frames.
     StepStart(i64),
     /// The same for the end.
@@ -444,14 +447,10 @@ fn escape(editor: &mut Editor) {
     if overlay::escape(session, &mut editor.overlay_defaults) {
         return;
     }
-    if let Some(drag) = session.drag.take() {
-        session.range = drag.before;
-        session.legacy = drag.was_legacy;
-        if editor.mode == Mode::Viewer {
-            editor.player.seek(drag.position);
-        }
+    if drag_back(editor) {
         return;
     }
+    let Some(session) = editor.session.as_mut() else { return };
     if editor.adds.details.escape() {
         return;
     }
@@ -471,6 +470,18 @@ fn escape(editor: &mut Editor) {
     mode::back(editor);
 }
 
+/// Ends a drag on the strip with all as it was before; whether there was one.
+pub(super) fn drag_back(editor: &mut Editor) -> bool {
+    let Some(session) = editor.session.as_mut() else { return false };
+    let Some(drag) = session.drag.take() else { return false };
+    session.range = drag.before;
+    session.legacy = drag.was_legacy;
+    if editor.mode == Mode::Viewer {
+        editor.player.seek(drag.position);
+    }
+    true
+}
+
 /// The strip's presses, the steppers and Trim's switches.
 fn points(editor: &mut Editor, intent: &Intent) {
     let Some(playing) = Playing::of(editor) else { return };
@@ -478,7 +489,7 @@ fn points(editor: &mut Editor, intent: &Intent) {
     let grid = session.grid;
     match intent {
         Intent::Seek(at) => editor.player.seek(playing.within(grid.snap(*at))),
-        Intent::Grab(grab, at, offset) => {
+        Intent::Grab(grab, at, offset, across) => {
             if *grab != Grab::Scrub && editor.mode == Mode::Viewer {
                 editor.player.pause();
             }
@@ -488,6 +499,7 @@ fn points(editor: &mut Editor, intent: &Intent) {
                 was_legacy: session.legacy,
                 position: editor.player.position(),
                 offset: *offset,
+                across: *across,
             });
             if *grab != Grab::Scrub {
                 session.begin_edit(editor.mode);
@@ -495,6 +507,9 @@ fn points(editor: &mut Editor, intent: &Intent) {
             drag_to(editor, *at);
         }
         Intent::DragTo(at) => drag_to(editor, *at),
+        Intent::DragLost => {
+            drag_back(editor);
+        }
         Intent::DragEnd(at) => {
             let at = *at;
             drag_to(editor, at);

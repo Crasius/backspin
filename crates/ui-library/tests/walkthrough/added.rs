@@ -12,7 +12,8 @@ use backspin_contract::clip::ClipId as Id;
 use backspin_contract::drawing::{Color, Drawing, Shape};
 use backspin_contract::link::About;
 use backspin_contract::place::{
-    Badge, Card, Content, Contribution, Does, Group, Heading, Kept, NamedPicture, Place, WallFilter,
+    Badge, Card, Content, Contribution, Does, Group, Heading, Kept, MomentFilter, NamedPicture,
+    Place, WallFilter,
 };
 use backspin_contract::view::{
     Icon, Kind, MenuEntry, Node, Picture, Shows, Space, TextStyle, Tone, Value, Weight,
@@ -26,6 +27,7 @@ use egui::{Key, Modifiers, MouseWheelUnit, Pos2, Rect, Vec2, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use ui_library::logic::filter::{Filter, Pick};
+use ui_library::logic::moment::Moment;
 use ui_library::logic::place::Where;
 use ui_library::{Choices, PictureSource, Unplayable};
 use ui_theme::test_support::{clip_audit, shots};
@@ -362,13 +364,24 @@ fn stage_with(filter: Filter, theme: Theme, size: Vec2) -> (Harness<'static, App
 }
 
 fn stage_of(
-    (host, addons): Added,
+    added: Added,
     filter: Filter,
     theme: Theme,
     size: Vec2,
 ) -> (Harness<'static, App>, Host, Scratch) {
+    stage_over(|_| {}, added, (filter, theme, size))
+}
+
+/// [`stage_of`] over [`clips`] after a `change`.
+fn stage_over(
+    change: impl FnOnce(&mut Vec<Clip>),
+    (host, addons): Added,
+    (filter, theme, size): (Filter, Theme, Vec2),
+) -> (Harness<'static, App>, Host, Scratch) {
     let scratch = Scratch::new("added");
-    for clip in clips() {
+    let mut clips = clips();
+    change(&mut clips);
+    for clip in clips {
         clip.write(&scratch.paths());
     }
     let app = App::filtered(&scratch, HeldWrites::open(), colours(), filter);
@@ -465,6 +478,29 @@ fn a_tool_that_works_with_the_filter_stands_in_it_and_rests_without_one() {
         ..WallFilter::default()
     };
     let about = About::Wall { clips, filter };
+    assert_eq!(host.take_done(), [Done::Ran { contribution: "save".to_owned(), about }]);
+}
+
+/// "3K" in a game without one: the wall shows nothing, and the rule is still three kills or more.
+#[test]
+fn a_streak_no_shown_clip_has_is_handed_over_as_what_it_counts() {
+    let (host, mut addons) = host();
+    let save = adds("save", Place::WallTool, "Save as collection", None);
+    addons.push(("organise", vec![Contribution { needs_filter: true, ..save }]));
+    let triple = Moment { kind: "multi_kill".to_owned(), value: Some(3) };
+    let mut filter = only(LEAGUE);
+    filter.pick(Pick::Moment(triple));
+    let has_one = |clips: &mut Vec<Clip>| clips[0] = clips[0].clone().valued("multi_kill", 3);
+    let (mut harness, host, _scratch) =
+        stage_over(has_one, (host, addons), (filter, Theme::Dark, BOARD));
+    assert_eq!(order(&harness), [0; 0]);
+    harness.get_by_role_and_label(Role::Button, "Filter").click();
+    settle(&mut harness);
+    harness.get_by_label("Save as collection").click();
+    settle(&mut harness);
+    let moment = Some(MomentFilter { kind: "kill".to_owned(), at_least: 3 });
+    let filter = WallFilter { game: Some(LEAGUE.to_owned()), moment, ..WallFilter::default() };
+    let about = About::Wall { clips: Vec::new(), filter };
     assert_eq!(host.take_done(), [Done::Ran { contribution: "save".to_owned(), about }]);
 }
 

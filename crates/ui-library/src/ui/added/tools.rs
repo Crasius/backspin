@@ -132,11 +132,13 @@ fn wall_filter(page: &Page<'_>, added: &Added) -> WallFilter {
 }
 
 /// "3K" is at least three of the kind it counts; any other moment is one of its own. What a kind
-/// counts is read from the clips the wall shows, which all have the moment.
+/// counts is read from every clip there is: the wall may show none, and new ones are still to come.
 fn at_least(page: &Page<'_>, moment: &Moment) -> MomentFilter {
-    let counted = page.order().into_iter().find_map(|clip| {
-        kinds::find(&page.model.entry(clip)?.sidecar.kinds, &moment.kind)?.streak_of.clone()
-    });
+    let counted = page
+        .model
+        .shown()
+        .iter()
+        .find_map(|own| kinds::find(&own.sidecar.kinds, &moment.kind)?.streak_of.clone());
     match (counted, moment.value) {
         (Some(kind), Some(at_least)) => MomentFilter { kind, at_least },
         _ => MomentFilter { kind: moment.kind.clone(), at_least: 1 },

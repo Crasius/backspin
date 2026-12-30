@@ -1865,6 +1865,7 @@ version = "0.8.0"
 dependencies = [
  "bsp-detect",
  "bsp-games",
+ "bsp-integration",
  "bsp-model",
  "image",
  "serde",
@@ -2497,7 +2498,6 @@ dependencies = [
  "bsp-model",
  "serde",
  "serde_json",
- "tracing",
 ]
 
 [[package]]

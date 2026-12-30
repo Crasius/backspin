@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use bsp_model::settings::{HotkeyAction, Settings};
-use egui::accesskit::{NodeId, Role, Toggled};
+use egui::accesskit::{Role, Toggled};
 use egui::{Key, Vec2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -203,20 +203,28 @@ fn is_tab_stop(node: &egui_kittest::kittest::AccessKitNode<'_>) -> bool {
 /// Tabs through the page shown: the controls Tab never reached, and the focused ones without a
 /// ring, by role, name and place.
 pub(super) fn tab_through(harness: &mut Harness<'_, State>) -> (Vec<String>, Vec<String>) {
-    let wanted: BTreeSet<NodeId> =
-        harness.query_all_by(is_tab_stop).map(|node| node.accesskit_node().locate().0).collect();
     let mut reached = BTreeSet::new();
+    let mut is_lost = false;
     let mut ringless = Vec::new();
-    for _ in 0..wanted.len() + 4 {
+    // Once round: until Tab is back at a control it reached before. A control below the window's
+    // edge may stand in the tree only once the page has scrolled to it, so none is counted before.
+    loop {
         harness.key_press(Key::Tab);
         // egui moves the focus at the end of the Tab's frame; the next frame scrolls to it, the
         // one after shows it with its ring. Past the last control, Tab wraps to the first one a
         // frame later, so the page runs until it settles, with the jobs its frames start.
         harness.run_settled();
         let Some(id) = harness.ctx.memory(egui::Memory::focused) else {
+            // Between the last control and the first the focus is nowhere, for one Tab.
+            if std::mem::replace(&mut is_lost, true) {
+                break;
+            }
             continue;
         };
-        reached.insert(id.accesskit_id());
+        is_lost = false;
+        if !reached.insert(id.accesskit_id()) {
+            break;
+        }
         let is_text = egui::TextEdit::load_state(&harness.ctx, id).is_some();
         if !is_text && focus::drawn_ring(&harness.ctx) != Some(id) {
             let node = harness.query_all_by(|node| node.locate().0 == id.accesskit_id()).next();

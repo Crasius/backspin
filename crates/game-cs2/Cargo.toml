@@ -15,8 +15,6 @@ bsp-i18n.workspace = true
 bsp-integration.workspace = true
 bsp-model.workspace = true
 serde.workspace = true
-# The one log line of a match whose payloads carry the player's weapons (module `tracker`).
-tracing.workspace = true
 
 [dev-dependencies]
 bsp-i18n = { workspace = true, features = ["test-support"] }

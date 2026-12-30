@@ -3,7 +3,6 @@
 
 use std::cell::RefCell;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 
 use bsp_model::time::Timestamp;
 
@@ -83,7 +82,7 @@ impl Live {
             rebuild: None,
             feed: None,
             audio_feeds: AudioFeeds::new(),
-            detector_on: Arc::new(AtomicBool::new(false)),
+            detector: Arc::default(),
             detector_watch: None,
             reading: super::detector::Reading::default(),
             content: Arc::new(ContentWatch::default()),

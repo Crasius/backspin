@@ -104,7 +104,7 @@ fn new_rules_take_over_at_once_where_nothing_is_read() {
 
     let mut off = Screen::new(true);
     off.show(ELIMINATED, 1);
-    off.links.on.store(false, Ordering::Relaxed);
+    off.links.switch.on.store(false, Ordering::Relaxed);
     let newer = off.renew();
     off.show(ELIMINATED, 1);
     assert!(off.is_at_work(&newer), "the user switched the game's auto clips off");

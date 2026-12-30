@@ -190,7 +190,7 @@ fn the_cs2_page_lists_its_declared_kinds_and_a_change_is_one_sparse_choice() {
         let page = harness.state().page();
         page.texts.tile(&cs2()).map(|tile| tile.status.0.clone()).expect("CS2's tile")
     };
-    assert_eq!(tile(&harness), "Auto clips on, 1 target", "as shipped, before any status");
+    assert_eq!(tile(&harness), "Auto clips on, 2 targets", "as shipped, before any status");
     open_cs2(&mut harness);
     assert_eq!(tabs(&harness), ["Auto clips", "Recording", "Audio"]);
     let declared = bsp_games::by_id(&cs2()).expect("CS2 is registered").events;
@@ -213,7 +213,7 @@ fn the_cs2_page_lists_its_declared_kinds_and_a_change_is_one_sparse_choice() {
     };
     let death_on = choice("death", EventChoice { enabled: Some(true), ..EventChoice::default() });
     assert_eq!(entry(&harness), Some(death_on.clone()), "one choice and nothing else");
-    assert_eq!(tile(&harness), "Auto clips on, 2 targets, own settings");
+    assert_eq!(tile(&harness), "Auto clips on, 3 targets, own settings");
     settle(&mut harness);
     assert_eq!(saved(&scratch).auto_clips.games.get(&cs2()), Some(&death_on), "the file's entry");
     let others = saved(&scratch).auto_clips.games.len();
@@ -222,7 +222,7 @@ fn the_cs2_page_lists_its_declared_kinds_and_a_change_is_one_sparse_choice() {
     press(&mut harness, Role::Switch, "Death On");
     harness.run_settled();
     assert_eq!(entry(&harness), None, "a value set back leaves no choice");
-    assert_eq!(tile(&harness), "Auto clips on, 1 target");
+    assert_eq!(tile(&harness), "Auto clips on, 2 targets");
 
     choose(&mut harness, "Round won After", "8 seconds");
     let after = EventChoice { post_roll: Some(TimeSpan::from_secs(8)), ..EventChoice::default() };

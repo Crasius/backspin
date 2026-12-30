@@ -11,8 +11,8 @@
 //!   user's switch; while it runs, the screen rules rest (`bsp-engine`, `detect::runs_for`), so
 //!   they read paused. Every other source is on while the game's auto clips are.
 //! - **The order** ([`Sources::list`]): the sources that are on first, then the paused, then
-//!   the off; within one state the match report, then the HUD, then the rest in the game's
-//!   order: the source that makes the clips comes first.
+//!   the off; within one state the match report, then what the game itself sends, then the HUD,
+//!   then the rest in the game's order: the source that makes the clips comes first.
 //! - **The banner's words** ([`Sources::lead`], [`Sources::summary`]): where the sources that
 //!   are on run ("On this PC", "Partly online") or "Auto clips off", and a sentence naming them
 //!   ("HUD and game log, on this PC").
@@ -246,8 +246,9 @@ fn element(game: &Game, element: &HudElement) -> Element {
 const fn rank(source: GameSource) -> u8 {
     match source {
         GameSource::MatchReport => 0,
-        GameSource::ScreenRules => 1,
-        _ => 2,
+        GameSource::LocalApiPush | GameSource::LocalApiPoll => 1,
+        GameSource::ScreenRules => 2,
+        _ => 3,
     }
 }
 
@@ -324,8 +325,8 @@ mod tests {
             }
         }
         let cs2 = of("cs2", true, false);
-        assert_eq!(chips(&cs2), [("Game events", "On")]);
-        assert_eq!(cs2.summary, "Game events, on this PC");
+        assert_eq!(chips(&cs2), [("Game events", "On"), ("HUD", "On")]);
+        assert_eq!(cs2.summary, "Game events and HUD, on this PC");
         assert!(cs2.list[0].tip.starts_with("Counter-Strike 2 sends its events to Backspin: your"));
         let finals = of("the-finals", false, false);
         assert_eq!(

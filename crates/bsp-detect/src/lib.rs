@@ -14,6 +14,8 @@
 //!   event (VALORANT's kill banner), whatever the emblem shows.
 //! - [`feed`]: the entries of a list the game marks as the player's own (VALORANT's kill
 //!   feed), whatever their words say: a second source beside the banner or the ring.
+//! - [`counts`]: two numbers a game prints beside the picture's middle (Counter-Strike 2's living
+//!   players), told as numbers whose meaning is the game's code's to say.
 //! - [`fusion`]: hysteresis, the time and confidence of an event (DT-05), for a banner that is
 //!   replaced; [`tally`]: the same for badges that stand side by side (Deadlock: `KILL`,
 //!   `ASSIST`), counted instead of followed.
@@ -29,6 +31,7 @@
 #![forbid(unsafe_code)]
 
 pub mod banner;
+pub mod counts;
 pub mod dead;
 mod detector;
 pub mod disc;

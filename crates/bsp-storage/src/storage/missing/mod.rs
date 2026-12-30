@@ -254,21 +254,24 @@ impl Look {
     /// after the place had taken the whole video, so what lies there stands for it. When the file
     /// was last written nobody noted; a video that is brought back gets the clip's time.
     fn copy(&self, clip: &Lying, sidecar: &Sidecar) -> CloudCopy {
+        let is_signed = matches!(self.reach, Reach::Signed(_));
+        // In a bucket a track is the clip's by its name alone. One that lies there though the clip has
+        // none any more may be anybody's, and what is recorded here is deleted with the clip.
+        let is_own = |extension: &str| is_signed || extension != INPUT || !sidecar.input_removed;
+        let own = || clip.beside.iter().filter(|(extension, _)| is_own(extension));
         let mut beside = std::collections::BTreeMap::new();
-        if matches!(self.reach, Reach::Signed(_)) {
-            let named = clip.beside.iter();
-            beside.extend(named.map(|(extension, file)| (extension.clone(), file.object.clone())));
+        if is_signed {
+            beside.extend(own().map(|(extension, file)| (extension.clone(), file.object.clone())));
         }
         let mut objects = Objects::default();
         if beside.is_empty() {
-            let own = clip.beside.iter();
             objects
                 .beside
-                .extend(own.map(|(extension, file)| (extension.clone(), file.recorded())));
+                .extend(own().map(|(extension, file)| (extension.clone(), file.recorded())));
         }
         let mark = |extension: &str| match extension {
             SIDECAR => Some(digest(sidecar)),
-            _ => clip.beside.get(extension).map(|file| file.bytes),
+            _ => clip.beside.get(extension).filter(|_| is_own(extension)).map(|file| file.bytes),
         };
         let sent = [PICTURE, INPUT, SIDECAR]
             .into_iter()

@@ -66,11 +66,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use bsp_model::ids::ClipId;
 use bsp_sqlite::{Database, Error};
 
+use super::lock::ClipLock;
 use super::view::sort_newest_first;
 use super::{ClipEntry, LibraryScan, ScanNote, ScanProblem, scan};
-use crate::AppPaths;
 #[cfg(not(test))]
 use crate::platform::volume_serial;
+use crate::{AppPaths, settings_file};
 use disk::OnDisk;
 use listing::Place;
 use rows::{Put, Step, Stored};
@@ -183,6 +184,12 @@ impl Catalogue {
         own
     }
 
+    /// The catalogue of the library where the settings at `paths` have it now.
+    pub fn now(paths: &AppPaths) -> Arc<Self> {
+        let storage = settings_file::load(paths).settings.storage;
+        Self::of(&paths.clone().with_storage(&storage))
+    }
+
     /// Looks at the folders (module doc, A look) and wakes every reader; what did not read.
     pub fn look(&self) -> Vec<ScanNote> {
         let look = look::at_folders(self).unwrap_or_default();
@@ -211,6 +218,23 @@ impl Catalogue {
             Some(stored) => settle(stored, &mut Vec::new()).pop(),
             None => self.read_the_files().clips.into_iter().find(|own| own.entry.id == id),
         }
+    }
+
+    /// The clip `id` as the disk has it now, which had its video at `at` when somebody said so. `None`
+    /// is the catalogue's word that it is gone: neither its files at `at` nor its row say so alone,
+    /// for they may be on their way to another name. Such a rename is waited for, however long it
+    /// takes (`library::lock`), and a name somebody gave it in Explorer is found by a look.
+    pub fn find(&self, id: ClipId, at: &Path) -> Option<Listed> {
+        let _no_rename = ClipLock::take_within(id, None)
+            .inspect_err(|error| tracing::warn!("The lock of clip {id}: {error}"));
+        let read = |video: &Path| {
+            let entry = scan::read_listed(video).ok().filter(|entry| entry.id == id)?;
+            Some(Listed { is_here: entry.video_path.exists(), entry })
+        };
+        read(at).or_else(|| read(&self.clip(id)?.entry.video_path)).or_else(|| {
+            self.look();
+            self.clip(id)
+        })
     }
 
     /// The next `most` clips whose video is here without a picture of it as it is now, newest

@@ -215,7 +215,7 @@
     "denied": "Windows did not let Backspin change the clip's files. Another program may have them open.",
     "unwritten": "Backspin could not change the clip's files. Check the drive and try again.",
     "trim_names": "Every name for the trimmed clip is taken in its folder. Rename or move some clips and try again.",
-    "trim_details": "The trimmed clip was written, but its details were not. Check the drive and try again.",
+    "trim_details": "The trimmed clip could not be saved. Check the drive and try again.",
     "read_back": "The kept part did not read back as it was written, so the clip was left as it is. Check the drive and try again.",
     "held": "Another program has the clip open. Close it there and try again.",
     "changed": "The clip changed while it was cut. Open it again and cut it once more.",

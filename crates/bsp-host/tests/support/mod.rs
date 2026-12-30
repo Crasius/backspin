@@ -29,9 +29,8 @@ static NEXT: AtomicU32 = AtomicU32::new(0);
 struct Here;
 
 impl Compile for Here {
-    fn compile(&self, wasm: &Path, code: &Path) -> Result<(), String> {
-        let module = fs::read(wasm).map_err(|error| error.to_string())?;
-        let made = Engine::new().and_then(|engine| engine.compile(&module));
+    fn compile(&self, module: &[u8], code: &Path) -> Result<(), String> {
+        let made = Engine::new().and_then(|engine| engine.compile(module));
         fs::write(code, made.map_err(|error| error.to_string())?).map_err(|error| error.to_string())
     }
 }

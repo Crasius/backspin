@@ -215,7 +215,7 @@
     "denied": "Windows ließ Backspin die Dateien des Clips nicht ändern. Vielleicht hat ein anderes Programm sie geöffnet.",
     "unwritten": "Backspin konnte die Dateien des Clips nicht ändern. Prüfe das Laufwerk und versuche es erneut.",
     "trim_names": "Alle Namen für den zugeschnittenen Clip sind in seinem Ordner vergeben. Benenne oder verschiebe ein paar Clips und versuche es erneut.",
-    "trim_details": "Der zugeschnittene Clip wurde geschrieben, seine Angaben aber nicht. Prüfe das Laufwerk und versuche es erneut.",
+    "trim_details": "Der zugeschnittene Clip konnte nicht gespeichert werden. Prüfe das Laufwerk und versuche es erneut.",
     "read_back": "Der behaltene Teil ließ sich nicht so zurücklesen, wie er geschrieben wurde. Der Clip blieb deshalb, wie er ist. Prüfe das Laufwerk und versuche es erneut.",
     "held": "Ein anderes Programm hat den Clip geöffnet. Schließe ihn dort und versuche es erneut.",
     "changed": "Der Clip hat sich beim Schneiden geändert. Öffne ihn neu und schneide ihn noch einmal.",

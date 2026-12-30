@@ -32,7 +32,7 @@ mod said;
 
 use std::collections::{HashMap, HashSet};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::thread;
@@ -52,6 +52,7 @@ use bsp_store::{AppPaths, settings_file};
 pub(crate) use self::said::clip_of;
 use self::said::{described, held};
 use crate::collections;
+use crate::core::Telling;
 
 /// A clip and where its video lies.
 #[derive(Debug, PartialEq)]
@@ -223,8 +224,10 @@ pub(crate) struct ClipsChanged {
     pub(crate) clips: Vec<ClipId>,
     /// Whether the host changed them, so the app must hear of it.
     pub(crate) is_ours: bool,
-    /// The clip the recorder just saved.
+    /// The clip that is new: the recorder saved it, or it was made for an add-on.
     pub(crate) saved: Option<ClipId>,
+    /// The recorder waits until everybody has heard of it.
+    pub(crate) telling: Option<Arc<Telling>>,
 }
 
 enum Work {
@@ -233,7 +236,7 @@ enum Work {
     /// Reads these clips again; an empty list means all.
     Look(Vec<ClipId>),
     /// The recorder wrote this new clip to that file.
-    Saved(ClipId, PathBuf),
+    Saved(Telling, PathBuf),
     /// Somebody made a clip for an add-on: it is new for the app too. The answer is that the
     /// library has it.
     Made(PathBuf, Sender<()>),
@@ -292,8 +295,9 @@ impl Librarian {
         self.send(Work::After(Box::new(it)));
     }
 
-    pub(crate) fn saved(&self, clip: ClipId, video: PathBuf) {
-        self.send(Work::Saved(clip, video));
+    /// The recorder wrote a clip to `video`.
+    pub(crate) fn saved(&self, telling: Telling, video: PathBuf) {
+        self.send(Work::Saved(telling, video));
     }
 
     /// A clip was made for an add-on; its sidecar stands beside `video`. It is in the library when
@@ -355,9 +359,11 @@ impl Desk {
                     self.look(&clips);
                     self.tell(clips, false);
                 }
-                Work::Saved(clip, video) => {
-                    if let Some(entry) = self.just_saved(clip, &video) {
-                        self.add(&entry, false);
+                Work::Saved(telling, video) => {
+                    let id = bsp_model::ids::ClipId::from_u128(telling.clip.0);
+                    // Under the name it has now, or on a copy alone (module doc).
+                    if let Some(clip) = Catalogue::now(&self.paths).find(id, &video) {
+                        self.add(&clip.entry, Some(telling));
                     } else {
                         tracing::info!("A clip went before an add-on could hear of it.");
                     }
@@ -365,7 +371,7 @@ impl Desk {
                 Work::After(it) => it(),
                 Work::Made(video, done) => {
                     match library::read_entry(&video) {
-                        Ok(entry) => self.add(&entry, true),
+                        Ok(entry) => self.add(&entry, None),
                         Err(error) => tracing::warn!("A new clip does not read: {error}"),
                     }
                     let _nobody_waits = done.send(());
@@ -437,7 +443,7 @@ impl Desk {
     }
 
     fn tell(&self, clips: Vec<ClipId>, is_ours: bool) {
-        (self.heard)(ClipsChanged { clips, is_ours, saved: None });
+        (self.heard)(ClipsChanged { clips, is_ours, saved: None, telling: None });
     }
 
     /// The folders as the settings have them now.
@@ -511,29 +517,14 @@ impl Desk {
         self.library.set(Clips::new(list));
     }
 
-    /// The clip the recorder wrote to `video`, under the name it has now (module doc).
-    fn just_saved(&self, clip: ClipId, video: &Path) -> Option<ClipEntry> {
-        let read = |video: &Path| {
-            library::read_entry(video).ok().filter(|entry| entry.id.as_u128() == clip.0)
-        };
-        read(video).or_else(|| {
-            let catalogue = Catalogue::of(&self.paths());
-            let id = bsp_model::ids::ClipId::from_u128(clip.0);
-            let listed = || read(&catalogue.clip(id)?.entry.video_path);
-            // A name somebody gave it in Explorer is in the catalogue only after a look.
-            listed().or_else(|| {
-                catalogue.look();
-                listed()
-            })
-        })
-    }
-
-    fn add(&mut self, entry: &ClipEntry, is_ours: bool) {
+    /// Takes a new clip in: one the recorder waits for the word of, or one the host made.
+    fn add(&mut self, entry: &ClipEntry, telling: Option<Telling>) {
         if !self.is_cold() {
             self.put(std::slice::from_ref(entry));
         }
         let id = ClipId(entry.id.as_u128());
-        (self.heard)(ClipsChanged { clips: vec![id], is_ours, saved: Some(id) });
+        let (is_ours, telling) = (telling.is_none(), telling.map(Arc::new));
+        (self.heard)(ClipsChanged { clips: vec![id], is_ours, saved: Some(id), telling });
     }
 
     /// Does what an add-on asked: the clips it changed, and how it went. A clip that does not take
@@ -784,6 +775,11 @@ mod tests {
         (librarian, library, said)
     }
 
+    /// The recorder's word of a clip, whose answer nobody waits for.
+    fn word_of(clip: u128) -> Telling {
+        Telling { clip: ClipId(clip), events: channel().0 }
+    }
+
     /// Everything given to the librarian before is done.
     fn all_is_done(librarian: &Librarian) {
         let (done, is_done) = channel();
@@ -802,7 +798,7 @@ mod tests {
         librarian.look(vec![ClipId(1)]);
         librarian.learn_games();
         librarian.touched(ClipId(1));
-        librarian.saved(ClipId(2), scratch.paths.clips_dir().join("cs2/2.mp4"));
+        librarian.saved(word_of(2), scratch.paths.clips_dir().join("cs2/2.mp4"));
         all_is_done(&librarian);
         assert!(library.known().is_none(), "nobody asked");
         let told: Vec<_> = said.try_iter().map(|own| (own.clips, own.is_ours, own.saved)).collect();
@@ -834,7 +830,7 @@ mod tests {
         let librarian = Librarian::start(paths, programs, library.clone(), heard).unwrap();
         // The reading finds the clip, and only then the recorder's word of it is read.
         librarian.send(Work::Load);
-        librarian.saved(ClipId(2), scratch.paths.clips_dir().join("cs2/2.mp4"));
+        librarian.saved(word_of(2), scratch.paths.clips_dir().join("cs2/2.mp4"));
         librarian.after(move || saw.send(None).unwrap());
         assert_eq!(said.recv().unwrap(), Some((ClipId(2), true)));
         assert_eq!(said.recv().unwrap(), None, "told once, and before its game is over");
@@ -855,8 +851,8 @@ mod tests {
         assert!(video.exists(), "another clip has the name now");
         let (librarian, _library, said) = librarian(&scratch);
 
-        librarian.saved(ClipId(1), video.clone());
-        librarian.saved(ClipId(7), video);
+        librarian.saved(word_of(1), video.clone());
+        librarian.saved(word_of(7), video);
         all_is_done(&librarian);
 
         let told: Vec<_> = said.try_iter().map(|own| own.saved).collect();

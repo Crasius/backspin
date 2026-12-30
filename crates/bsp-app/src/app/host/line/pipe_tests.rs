@@ -196,6 +196,24 @@ fn a_host_on_its_way_out_is_followed_by_the_next_one_at_once() {
     assert!(started.try_recv().is_err(), "a second one was started");
 }
 
+/// Regression: a host ended just when the app let go of it and needed the next one at once. The word
+/// of that end came after the new line was there and took it down, with what was said on it.
+#[test]
+fn the_late_end_of_a_line_leaves_the_next_one_alone() {
+    let stage = Stage::new();
+    let first = stage.up();
+    stage.pipe.rest();
+    stage.until(|state| matches!(state, State::Quiet));
+    stage.pipe.to.send(Do::Ended(1, "a late word".to_owned())).unwrap();
+    drop(first);
+
+    let second = stage.up();
+    stage.pipe.to.send(Do::Ended(1, "a later one".to_owned())).unwrap();
+    stage.pipe.send(ToHost::Day);
+    assert_eq!(second.commands.recv().unwrap().1, ToHost::Day);
+    assert!(matches!(stage.pipe.state(), State::Up(2)));
+}
+
 /// The line for the places and the test.
 struct Own(Rc<Pipe>);
 

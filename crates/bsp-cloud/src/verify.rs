@@ -158,6 +158,14 @@ pub fn is_of_parts(etag: &str) -> bool {
     etag.contains('-')
 }
 
+/// Of how many parts the object with this `etag` was made; `None` for one in one piece and for another
+/// kind of `ETag`.
+pub fn count_of_parts(etag: &str) -> Option<u32> {
+    let bare = bare_etag(etag);
+    let (_, count) = bare.split_once('-').filter(|_| md5_kind(&bare))?;
+    count.parse().ok()
+}
+
 /// An `ETag` as targets and the sidecar spell it, reduced to what is compared: without the
 /// weak mark, the quotes and upper case.
 pub fn bare_etag(etag: &str) -> String {

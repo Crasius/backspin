@@ -452,7 +452,7 @@ impl App {
         });
         let host = Arc::new(host.expect("the host serves its pipe"));
         assert!(line.set(Arc::clone(&host)).is_ok());
-        host.send(&ToHost::Hello { who: Who::App, contract: CONTRACT }).expect(OWN);
+        host.send(&ToHost::Hello { who: Who::App, contract: CONTRACT, speaks: 0 }).expect(OWN);
         board.until("the add-on", |now| {
             let condition = &now.addon.condition;
             assert!(!matches!(condition, Condition::Cannot(_)), "{condition:?}");

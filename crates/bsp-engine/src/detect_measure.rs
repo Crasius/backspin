@@ -18,11 +18,8 @@ fn detector_gpu_cost_of_the_region_pass_and_the_tick_at_1440p() {
     let profile = finals_profile();
     let device = gpu();
     let crops = crops(&profile);
-    let pool = CapturePool::new(&device, FRAME, CaptureFormat::Bgra8, crops.len()).unwrap();
-    let leases: Vec<_> = crops
-        .iter()
-        .map(|crop| capture(&device, &pool, &banner_frame(&profile, crop, FRAME)))
-        .collect();
+    let frames: Vec<_> =
+        crops.iter().map(|crop| capture(&device, &banner_frame(&profile, crop, FRAME))).collect();
     let (mut gpu_us, mut events) = (Vec::new(), 0);
     let mut runs = vec![vec![TimeSpan::ZERO; COST_PASSES]; COST_RUNS];
     for ticks in &mut runs {
@@ -32,8 +29,8 @@ fn detector_gpu_cost_of_the_region_pass_and_the_tick_at_1440p() {
                 .unwrap();
         // Each crop holds for 20 passes, so banners fire, clear and re-arm.
         for (k, tick) in (0_i64..).zip(ticks.iter_mut()) {
-            let lease = &leases[usize::try_from(k / 20).unwrap() % leases.len()];
-            assert!(detector.submit_due(lease.texture(), pass_at(k)));
+            let frame = &frames[usize::try_from(k / 20).unwrap() % frames.len()];
+            assert!(detector.submit_due(frame, pass_at(k)));
             // The pass before's timer is read at this submit.
             gpu_us.extend(detector.pass.take_mean_gpu_us());
             await_gpu(&device);
@@ -62,4 +59,37 @@ fn detector_gpu_cost_of_the_region_pass_and_the_tick_at_1440p() {
         us(wall_worst),
     );
     assert!(events >= COST_RUNS * 3, "every run fires its banners");
+}
+
+/// Every game whose moments are read from the screen, with its shipped profile: what one pass costs
+/// the graphics card. What a pass reads hangs on the profile's regions and on how many of its
+/// colour classes compare each cell with the rows below it (`contrast`), not on what the frame
+/// shows.
+#[test]
+#[ignore = "measure: the region pass of every shipped profile; a D3D11 device on the high-performance adapter"]
+fn region_pass_gpu_time_of_every_shipped_profile() {
+    let device = gpu();
+    let bytes = vec![0x40; FRAME.width as usize * FRAME.height as usize * 4];
+    let frame = capture(&device, &bytes);
+    for game in bsp_games::games().into_iter().filter(|game| game.hud.is_some()) {
+        let profile = Hud { game, language: None }.load().expect("its profile loads");
+        let mut pass = GpuRegions::open(&device, &profile).unwrap();
+        let (mut masks, mut took) = (pass.masks(), Vec::new());
+        for k in 0..240 {
+            pass.submit(&frame, pass_at(k)).unwrap();
+            took.extend(pass.take_mean_gpu_us());
+            await_gpu(&device);
+            pass.poll(&mut masks).unwrap();
+        }
+        took.sort_unstable();
+        let compared = profile.classes().iter().filter(|own| own.contrast.is_some()).count();
+        println!(
+            "{} at {FRAME}: {} regions, {} classes, {compared} with contrast: p50 {} us, max {} us",
+            game.name,
+            profile.regions().len(),
+            profile.classes().len(),
+            took[took.len() / 2],
+            took[took.len() - 1],
+        );
+    }
 }

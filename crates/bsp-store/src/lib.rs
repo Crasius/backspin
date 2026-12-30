@@ -10,7 +10,7 @@
 //! with the user's choices about them ([`packages`]).
 //!
 //! Every write is atomic, every read of a file we did not just write survives a damaged file
-//! (defaults plus a note, never a failure that stops the app), and the library index is a cache
+//! (defaults plus a note, never a failure that stops the app), and the library's catalogue is a cache
 //! of the sidecars: losing it loses nothing. Windows calls (known folders, the clipboard, the
 //! registry, a drive's free space: [`free_space`]) sit in `platform/`; everything else, the
 //! deletes for good among it, is plain `std` and testable in temp folders.

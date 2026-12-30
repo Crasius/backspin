@@ -39,7 +39,7 @@ struct Tips;
 
 impl Addon for Tips {
     fn setup(app: &mut Setup<Self>) {
-        app.region("league-of-legends/match", Self::tips);
+        app.beside("league-of-legends/match", Self::tips);
     }
 }
 
@@ -55,7 +55,7 @@ struct Wrong;
 
 impl Addon for Wrong {
     fn setup(app: &mut Setup<Self>) {
-        app.region("league-of-legends/match", Self::by_number);
+        app.beside("league-of-legends/match", Self::by_number);
     }
 }
 
@@ -70,7 +70,7 @@ struct Plain;
 
 impl Addon for Plain {
     fn setup(app: &mut Setup<Self>) {
-        app.region("league-of-legends/match", Self::anywhere);
+        app.beside("league-of-legends/match", Self::anywhere);
     }
 }
 

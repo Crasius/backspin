@@ -33,6 +33,14 @@ impl<'a> More<'a> {
         self
     }
 
+    /// What the user calls it, for what stands beside an area: `app.beside(..).title("Build tips")`.
+    /// The app says it where the view itself is not to be seen, as in "More" and on a tab. Without
+    /// one it says the add-on's name.
+    pub fn title(self, title: &str) -> Self {
+        title.clone_into(&mut self.0.title);
+        self
+    }
+
     /// Its words on a selection of several, from their number:
     /// `.for_many(|count| t!("tag_many", count))`.
     pub fn for_many(self, words: impl Fn(u32) -> String) -> Self {

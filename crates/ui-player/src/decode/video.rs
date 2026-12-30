@@ -288,28 +288,37 @@ impl VideoPart {
         // Counted before the send, so a failed sample is skipped by the recovery.
         self.fed += 1;
         file.read_sample(self.track, index, &mut self.sample).map_err(SampleError::Read)?;
-        self.decoder.send(&mut self.sample, i64::try_from(index).unwrap_or(i64::MAX))?;
-        while let Some(frame) = self.decoder.receive()? {
-            self.take(frame, sink);
+        let pts = i64::try_from(index).unwrap_or(i64::MAX);
+        let routes = Routes { index: &self.index, job: self.job, progress: sink.progress };
+        self.decoder.send(&mut self.sample, pts, &|pts| routes.wants(pts))?;
+        while let Some(output) = self.receive(sink.progress)? {
+            self.take(output, sink);
         }
         Ok(())
     }
 
+    fn receive(&mut self, progress: &Progress) -> Result<Option<bsp_decode::Output>, DecodeError> {
+        let routes = Routes { index: &self.index, job: self.job, progress };
+        self.decoder.receive(&|pts| routes.wants(pts))
+    }
+
     fn drain_one(&mut self, sink: &mut Sink<'_>) -> Result<(), SampleError> {
-        match self.decoder.drain()? {
-            Some(frame) => self.take(frame, sink),
+        let routes = Routes { index: &self.index, job: self.job, progress: sink.progress };
+        match self.decoder.drain(&|pts| routes.wants(pts))? {
+            Some(output) => self.take(output, sink),
             // The decoder holds nothing more: the frames it did not return are not coming.
             None => self.out = self.fed,
         }
         Ok(())
     }
 
-    fn take(&mut self, frame: Decoded, sink: &mut Sink<'_>) {
-        let Ok(index) = usize::try_from(frame.pts()) else {
+    fn take(&mut self, output: bsp_decode::Output, sink: &mut Sink<'_>) {
+        let Ok(index) = usize::try_from(output.pts) else {
             return;
         };
         self.out = index + 1;
-        let Some((generation, role)) = self.role_of(index, sink.progress) else {
+        let routes = Routes { index: &self.index, job: self.job, progress: sink.progress };
+        let Some((frame, (generation, role))) = output.frame.zip(routes.role_of(index)) else {
             return;
         };
         if role == Role::Play {
@@ -318,6 +327,8 @@ impl VideoPart {
         let picture = match frame {
             Decoded::Video { frame, .. } => Picture::video(frame, self.colour, index),
             Decoded::Host(frame) => Picture::host(frame, self.colour, index),
+            // The player opens its decoders with `Decoder::open`, which hands out none.
+            Decoded::Texture { .. } => return,
         };
         sink.outbox.push(Output::Frame(Delivered { generation, index, role, picture }));
         if role == Role::Play && std::mem::take(&mut self.starting) {
@@ -325,8 +336,31 @@ impl VideoPart {
         }
     }
 
-    /// Whom frame `index` goes to under the current job, if anyone.
-    fn role_of(&self, index: usize, progress: &Progress) -> Option<(u64, Role)> {
+    fn recover(&mut self, error: &SampleError) {
+        let failed = self.fed.saturating_sub(1);
+        tracing::warn!(%error, sample = failed, "player: video sample skipped");
+        let past_end = *self.index.presented().end() + 1;
+        self.restart_at(self.index.keyframe_after(failed).unwrap_or(past_end));
+    }
+}
+
+/// Whom the frames go to under the current job, asked before a frame leaves the decoder
+/// (`bsp_decode::Wanted`): an exact seek late in a GOP decodes up to a second of frames and shows
+/// ten.
+struct Routes<'a> {
+    index: &'a VideoIndex,
+    job: Job,
+    progress: &'a Progress,
+}
+
+impl Routes<'_> {
+    fn wants(&self, pts: i64) -> bool {
+        usize::try_from(pts).is_ok_and(|index| self.role_of(index).is_some())
+    }
+
+    /// Whom frame `index` goes to, if anyone.
+    fn role_of(&self, index: usize) -> Option<(u64, Role)> {
+        let progress = self.progress;
         let presented = self.index.presented();
         if !presented.contains(&index) {
             return None;
@@ -348,13 +382,6 @@ impl VideoPart {
             }
             Job::Pause { generation } => Some((generation, Role::Neighbour)),
         }
-    }
-
-    fn recover(&mut self, error: &SampleError) {
-        let failed = self.fed.saturating_sub(1);
-        tracing::warn!(%error, sample = failed, "player: video sample skipped");
-        let past_end = *self.index.presented().end() + 1;
-        self.restart_at(self.index.keyframe_after(failed).unwrap_or(past_end));
     }
 }
 

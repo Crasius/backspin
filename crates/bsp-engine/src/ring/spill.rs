@@ -26,11 +26,17 @@
 //!   block's write.
 //! - **The spill thread** writes each closed block the ring hands over, in background mode or
 //!   not ([`FileIo`]), logs the first failed write (the ring counts them all, PL-02), and ends
-//!   when the ring is gone; the session joins it at its stop and logs the ring's SSD counters
-//!   ([`log_session`]).
+//!   when the ring is gone. The session logs the ring's SSD counters at its stop
+//!   ([`log_session`]) and does not wait for the thread: a write takes as long as a hanging
+//!   drive does, and the control thread has the next game to record.
 //! - **Block size** ([`SSD_BLOCK`]). RAM holds the ring's head, its spill queue and a spare block
 //!   (`bsp_ring`, `SSD_RAM_BLOCKS`), and a clip's reader three more, so the block size sets SSD
 //!   mode's RAM. Our own number, chosen by the measurement in `spill_measure_tests`.
+//! - **A drive that falls behind** ([`RAM_LIMIT`]). Blocks wait in RAM up to the limit; past it
+//!   the ring gives up the oldest of them in whole groups of pictures (`bsp_ring`, The limit).
+//!   Health says how much is missing while the hole is in the buffer
+//!   (`HealthIssue::BufferDriveBehind`), and a clip that would take the RAM the buffer needs to
+//!   go on is refused with that reason.
 
 use std::fs::{self, File, OpenOptions};
 use std::io;
@@ -51,6 +57,9 @@ use crate::config::RingPlan;
 
 /// SSD mode's block size (module doc, Block size).
 pub(crate) const SSD_BLOCK: ByteSize = ByteSize::from_mib(4);
+/// The RAM all blocks of a ring in SSD mode may take while its drive falls behind (module doc),
+/// decided by the maintainer: 20 s of 100 Mbit/s.
+pub(crate) const RAM_LIMIT: ByteSize = ByteSize::from_mib(256);
 /// How the ring file is opened and written (module doc): the measured choice.
 pub(crate) const FILE_IO: FileIo = FileIo { unbuffered: true, background: true };
 
@@ -82,6 +91,9 @@ pub(crate) struct RingFile {
     /// The writes begun so far, for the tests' wait ([`RingFile::await_writes`]).
     #[cfg(test)]
     begun: (std::sync::Mutex<u32>, std::sync::Condvar),
+    /// Behind `file`, so it drops once the handle is closed.
+    #[cfg(test)]
+    _open: seam::Open,
 }
 
 impl RingFile {
@@ -105,6 +117,8 @@ impl RingFile {
             slot_len,
             #[cfg(test)]
             begun: Default::default(),
+            #[cfg(test)]
+            _open: seam::Open::new(),
         })
     }
 
@@ -193,14 +207,14 @@ impl SpillThread {
                 }
                 let mut logged = false;
                 worker.run(&clock, |slot, error| {
-                if !logged {
-                    logged = true;
-                    tracing::error!(
-                        "the replay buffer's file failed a write (slot {slot}); its blocks stay \
-                         in RAM: {error}"
-                    );
-                }
-            });
+                    if !logged {
+                        logged = true;
+                        tracing::error!(
+                            "the replay buffer's file failed a write (slot {slot}); its blocks \
+                         wait in RAM for another: {error}"
+                        );
+                    }
+                });
             })?;
         Ok(Self { thread, file, block })
     }
@@ -211,11 +225,10 @@ impl SpillThread {
         self.file.reserve(spill_slots(budget, self.block))
     }
 
-    /// Waits for the thread, which ends once the ring is gone.
-    pub(crate) fn join(self) {
-        if self.thread.join().is_err() {
-            tracing::error!("the spill thread panicked");
-        }
+    /// Leaves the thread to its end, once the ring is gone and the write it is in is done (module
+    /// doc, The spill thread). The handle is for a caller that wants to see it.
+    pub(crate) fn leave(self) -> JoinHandle<()> {
+        self.thread
     }
 }
 
@@ -312,7 +325,7 @@ pub(crate) fn file_ring(
         .map_err(|e| format!("its file {}: {e}", path.display()))?;
     let file = Arc::new(file);
     let store = Arc::clone(&file);
-    let (ring, worker) = ReplayRing::with_spill(plan.budget, plan.span, store, block);
+    let (ring, worker) = ReplayRing::with_spill(plan.budget, plan.span, store, (block, RAM_LIMIT));
     let thread = SpillThread::spawn(worker, (file, block), clock.clone(), io)
         .map_err(|e| format!("its thread: {e}"))?;
     Ok((ring, thread))
@@ -332,12 +345,14 @@ pub(crate) fn log_session(stats: &RingStats) {
     let ms = |span: bsp_model::time::TimeSpan| span.as_secs_f64() * 1000.0;
     tracing::info!(
         "the replay buffer's session on the SSD ended: {} blocks written, {} kept in RAM ({} \
-         with no free slot, {} failed writes), {} packets larger than a block, writes {:.2} ms \
-         mean, {:.2} ms at most",
+         with no free slot, {} failed writes), {} packets given up, {} clips refused, {} packets \
+         larger than a block, writes {:.2} ms mean, {:.2} ms at most",
         stats.blocks_spilled,
         stats.blocks_kept_in_ram,
         stats.slots_exhausted,
         stats.spill_failures,
+        stats.packets_given_up,
+        stats.cuts_refused,
         stats.jumbo_blocks,
         ms(stats.mean_write()),
         ms(stats.spill_write_max),
@@ -355,6 +370,44 @@ pub(crate) fn remove_leftovers(paths: &AppPaths) {
         .count();
     if removed > 0 {
         tracing::info!("removed {removed} replay buffer file(s) a power loss left behind");
+    }
+}
+
+/// The test seam of the ring files' ends: a session leaves its spill thread (module doc), so its
+/// file is deleted a moment after the session, or as much later as the drive's last write takes.
+/// The files of the whole process count, so the tests that use it run one at a time.
+#[cfg(test)]
+pub(crate) mod seam {
+    use std::sync::{Condvar, Mutex, PoisonError};
+
+    static OPEN: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
+
+    fn count(change: impl FnOnce(&mut usize)) {
+        change(&mut OPEN.0.lock().unwrap_or_else(PoisonError::into_inner));
+        OPEN.1.notify_all();
+    }
+
+    /// An open ring file; dropped once its handle is closed.
+    pub(super) struct Open;
+
+    impl Open {
+        pub(super) fn new() -> Self {
+            count(|open| *open += 1);
+            Self
+        }
+    }
+
+    impl Drop for Open {
+        fn drop(&mut self) {
+            count(|open| *open -= 1);
+        }
+    }
+
+    /// Blocks until at most `files` ring files are open.
+    pub(crate) fn await_open(files: usize) {
+        let open = OPEN.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let _open =
+            OPEN.1.wait_while(open, |open| *open > files).unwrap_or_else(PoisonError::into_inner);
     }
 }
 

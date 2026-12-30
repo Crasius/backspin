@@ -20,7 +20,7 @@ cbuffer Params : register(b0)
     uint2 dst_size;       // output pixels, even
     uint2 src_size;       // source texels
     float2 scale;         // source pixels per output pixel
-    float2 inv_src_size;  // 1 / src_size, for normalised sample positions
+    float2 inv_surface;   // 1 / the whole texture's size, for normalised sample positions
     uint2 taps;           // bilinear taps per output pixel and axis
     uint direct;          // 1: read texels 1:1 (native or cropped), no filtering
     uint unused;
@@ -42,12 +42,14 @@ float3 source_rgb(uint2 p)
         // Taps spread evenly over the pixel's footprint [p * scale, (p + 1) * scale).
         float2 start = float2(p) * scale;
         float2 step = scale / float2(taps);
+        // The texture may go on past the picture: no tap mixes in what lies there.
+        float2 last = float2(src_size) - 0.5;
         [loop] for (uint j = 0; j < taps.y; ++j)
         {
             [loop] for (uint i = 0; i < taps.x; ++i)
             {
                 float2 at = start + (float2(i, j) + 0.5) * step;
-                rgb += finite_rgb(source.SampleLevel(linear_clamp, at * inv_src_size, 0.0).rgb);
+                rgb += finite_rgb(source.SampleLevel(linear_clamp, min(at, last) * inv_surface, 0.0).rgb);
             }
         }
         rgb /= float(taps.x * taps.y);

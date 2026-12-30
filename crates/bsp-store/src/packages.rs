@@ -199,7 +199,8 @@ fn stranger(contract: u32) -> Option<String> {
 pub fn read(folder: &Path, is_ours: bool) -> Option<Found> {
     let name = folder.file_name()?.to_string_lossy().into_owned();
     let (package, problem) = match described(folder)? {
-        Ok(package) => {
+        Ok(mut package) => {
+            package.setup.skip_unknown_areas();
             let problem = problem_of(&package, folder, &name, is_ours);
             (package, problem)
         }
@@ -403,6 +404,37 @@ mod tests {
             let found = read(&user.join(id), false).unwrap();
             assert_eq!((found.package.id.as_str(), found.problem.as_deref()), (id, Some(expected)));
         }
+    }
+
+    /// It was made for a Backspin with more areas: what it has beside that works here too.
+    #[test]
+    fn what_stands_in_an_area_nobody_knows_here_is_skipped_and_the_rest_works() {
+        let scratch = Scratch::new("areas");
+        let user = scratch.paths().user_packages_dir();
+        let own = |id: &str, area: &str, stands: &str| {
+            let place = format!(r#"{{"Region":"backspin/{area}"}}"#);
+            format!(
+                r#"{{"id":"{id}","place":{place},"stands":"{stands}","does":"Shows","title":"A"}}"#
+            )
+        };
+        let all = [
+            r#"{"id":"page","place":"Page","does":"Shows","title":"A"}"#.to_owned(),
+            own("speed", "player/controls/speed", "Around"),
+            own("floats", "player", "Floating"),
+            own("picture", "player/picture", "Instead"),
+            own("player", "player", "Instead"),
+        ];
+        let json = format!(
+            r#"{{"id":"newer","name":"A","contract":{CONTRACT},"contributions":[{}]}}"#,
+            all.join(",")
+        );
+        put(&user, "newer", &json);
+        let found = read(&user.join("newer"), false).unwrap();
+        assert_eq!(found.problem, None);
+        let ids: Vec<_> = found.package.setup.contributions.iter().map(|own| &*own.id).collect();
+        assert_eq!(ids, ["page", "player"]);
+        let whole = described(&user.join("newer")).unwrap().unwrap();
+        assert_eq!(whole.setup.problems().len(), 3, "`backspin check` says each");
     }
 
     #[test]

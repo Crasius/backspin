@@ -185,13 +185,13 @@ pub(crate) struct Shared {
 pub(crate) struct InputHandOver(pub(crate) Option<LogReader>);
 
 impl Shared {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(devices: Devices) -> Self {
         Self {
             status: Mutex::new(PipelineStatus::default()),
             settings: Mutex::new(None),
             input: Mutex::new(None),
             addons: Mutex::default(),
-            devices: Devices::default(),
+            devices,
             #[cfg(test)]
             published: std::sync::Condvar::new(),
         }
@@ -219,8 +219,6 @@ pub(crate) fn spawn(start: ControlStart) -> std::io::Result<JoinHandle<()>> {
         let _closed = reports.send(ControlMessage::Disk(report));
     })?;
     thread::Builder::new().name("bsp-engine control".to_owned()).spawn(move || {
-        // Probe the GPUs before any session runs, so `gpus()` answers from the cache.
-        let _gpus = shared.devices.gpus();
         let mut control = Control::new(paths, clock, sink, shared, sender, (disk, host));
         control.scope = scope;
         games::rebuild_catalog(&mut control);

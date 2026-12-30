@@ -18,7 +18,7 @@ pub mod placement;
 pub mod title_bar;
 
 use egui::ViewportBuilder;
-use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 /// A Win32 struct's size as the `cbSize` field wants it.
 fn struct_size<T>() -> u32 {
@@ -105,13 +105,29 @@ pub fn lower_thread_priority() {
     unsafe { SetThreadPriority(thread, THREAD_PRIORITY_BELOW_NORMAL) };
 }
 
+/// Puts the calling thread in background mode, or takes it out again: its work on the disk waits
+/// for everybody else's \[docs: `SetThreadPriority`, `THREAD_MODE_BACKGROUND_BEGIN`\], for hundreds
+/// of MB that are copied beside a game.
+pub fn work_in_background(is_on: bool) {
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN,
+        THREAD_MODE_BACKGROUND_END,
+    };
+    // SAFETY: takes no arguments and returns a pseudo handle that needs no closing.
+    let thread = unsafe { GetCurrentThread() };
+    let mode = if is_on { THREAD_MODE_BACKGROUND_BEGIN } else { THREAD_MODE_BACKGROUND_END };
+    // SAFETY: changes the calling thread only, the one thread these modes take. A failure leaves it
+    // as it was.
+    unsafe { SetThreadPriority(thread, mode) };
+}
+
 /// Refresh rate of the monitor the window is on, as the display settings report it.
-pub fn monitor_refresh_hz(frame: &eframe::Frame) -> Option<u32> {
+pub fn monitor_refresh_hz(window: &impl HasWindowHandle) -> Option<u32> {
     use windows_sys::Win32::Graphics::Gdi::{
         DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW, GetMonitorInfoW,
         MONITOR_DEFAULTTONEAREST, MONITORINFO, MONITORINFOEXW, MonitorFromWindow,
     };
-    let RawWindowHandle::Win32(handle) = frame.window_handle().ok()?.as_raw() else {
+    let RawWindowHandle::Win32(handle) = window.window_handle().ok()?.as_raw() else {
         return None;
     };
     let mut info = MONITORINFOEXW::default();

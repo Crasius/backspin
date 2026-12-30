@@ -35,6 +35,9 @@ pub(in crate::stage) struct Parts {
     is_left: bool,
     /// A key opened a list this frame.
     has_opened: bool,
+    /// The details stood somewhere in the last frame of the Viewer; a player of an add-on can leave
+    /// them out, and their keys with them.
+    pub(super) has_room: bool,
 }
 
 impl Parts {
@@ -93,7 +96,7 @@ pub(in crate::stage) fn is_alone(here: &Here) -> bool {
 
 /// Draws the part that stands alone in `rect`; whether there is one.
 pub(super) fn alone(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) -> bool {
-    let part = shown(&stage.here).find(|(_, node)| node.look.is_alone);
+    let part = shown(stage.here).find(|(_, node)| node.look.is_alone);
     let (Some((added, node)), Some(painter)) = (part, &mut stage.painter) else { return false };
     let about = adds::about(stage.session.entry.id);
     let room = rect.shrink2(vec2(SIDE_PAD, 0.0));
@@ -196,7 +199,9 @@ pub(in crate::stage) fn take_keys(
     here: &Here,
     places: &Places,
 ) {
-    if editor.mode != Mode::Viewer || act::focus(editor, ctx).is_none_or(|own| own == Focus::Text) {
+    let is_there = editor.fullscreen.is_on || editor.adds.details.has_room;
+    let is_typing = act::focus(editor, ctx).is_none_or(|own| own == Focus::Text);
+    if editor.mode != Mode::Viewer || !is_there || is_typing {
         return;
     }
     let Some(session) = &editor.session else { return };

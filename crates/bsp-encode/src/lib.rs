@@ -31,7 +31,7 @@
 //!   sequence headers, parameter sets and keyframes.
 //!
 //! `Encoder` binds to one thread (NVENC's sequence-header query must run on the thread that
-//! encodes): create it on the encoder thread and keep it there.
+//! encodes): create it on the thread that feeds it and keep it there.
 
 bsp_i18n::catalog!("en", "de", "es");
 
@@ -48,6 +48,6 @@ mod shape;
 pub use config::{DEFAULT_QUEUE_DEPTH, EncoderConfig, InputFormat, MAX_QUEUE_DEPTH, StreamLevel};
 pub use error::{BackendStatus, EncodeError};
 pub use packet::{DrainWait, EncodedPacket, InputId, KeyframeRequest, SubmitOutcome};
+pub use platform::{CompletionMode, Encoder, RateChange, backend_of, encode_support, width_step};
 #[cfg(feature = "test-support")]
-pub use platform::nvenc_qp_delta;
-pub use platform::{CompletionMode, Encoder, RateChange, encode_support, width_step};
+pub use platform::{NvencChoice, nvenc_qp_delta};

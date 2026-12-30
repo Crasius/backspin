@@ -4,12 +4,13 @@
 //!    session exits at once and quietly, before it opens the log the first one writes.
 //! 2. Logging ([`logging::init`] with [`RECORDER_LOG`]); without a log folder the recorder runs
 //!    on without a log.
-//! 3. `settings.json` ([`settings_file::load`]) and the detected games of `games.json`
+//! 3. Process tuning ([`bsp_process::tune`]): below-normal priority, the CPU sets of the CCD
+//!    without V-Cache (PL-07). It comes before anything is started, since a child has its
+//!    parent's priority.
+//! 4. `settings.json` ([`settings_file::load`]) and the detected games of `games.json`
 //!    ([`games_file::load`]); a damaged file gives the defaults or an empty list (logged). The
 //!    results of earlier codec tests come from `codecs.json` ([`codecs::load`]). The
 //!    language of the settings is in use from here on, before the first word is said.
-//! 4. Process tuning ([`process::tune`]): below-normal priority, the CPU sets of the CCD without
-//!    V-Cache (PL-07).
 //! 5. The IPC server on [`default_pipe_name`]; without it the hotkeys and the tray still work.
 //! 6. The input log ([`InputLog`]), made once with this moment as its time 0 and sized
 //!    for the longest replay buffer of the settings just loaded (1.9 MB for two minutes,
@@ -52,6 +53,7 @@ use bsp_model::control::Pipeline;
 use bsp_model::control::codec_test::TestedGpu;
 use bsp_model::settings::{HotkeyAction, HotkeySettings};
 use bsp_model::time::{Clock, QpcClock};
+use bsp_process::CpuSetChoice;
 use bsp_store::AppPaths;
 use bsp_store::logging::{self, RECORDER_LOG};
 use bsp_store::{games_file, profile, settings_file};
@@ -68,7 +70,6 @@ use crate::host::HostLink;
 use crate::input::InputCapture;
 use crate::input::analog::Analog;
 use crate::platform;
-use crate::process::{self, CpuSetChoice};
 use crate::queue::{ControlMsg, ControlQueue};
 use crate::shell::{Shell, ShellMail};
 use crate::sound::ClipSound;
@@ -115,6 +116,8 @@ pub fn run(
     // Without a log there is nowhere to report why; the recorder runs on (module doc).
     let log = logging::init(&paths, RECORDER_LOG, Arc::clone(&clock)).ok();
     info!("Backspin Recorder {VERSION} starting{}", if autostart { " at sign-in" } else { "" });
+    // Before anything is started: a program one of below-normal priority starts has it too.
+    log_tuning(&bsp_process::tune());
     let mut loaded = settings_file::load(&paths);
     if let Some(note) = &loaded.note {
         warn!("settings.json: {note:?}");
@@ -129,9 +132,8 @@ pub fn run(
         warn!("games.json: {note:?}");
     }
     let tested = tested_codecs(&paths);
-    log_tuning(&process::tune());
     let queue = ControlQueue::new();
-    let server = start_server(&queue, &clock);
+    let server = start_server(&queue, &clock, host.clone());
     let (writer, depth, reader) =
         InputLog::start_with_depth(clock.now(), longest_replay_buffer(&loaded.settings));
     let capture = InputCapture::new(writer, reader.clone());
@@ -191,10 +193,20 @@ pub fn run(
     ExitCode::SUCCESS
 }
 
-fn start_server(queue: &ControlQueue, clock: &Arc<dyn Clock>) -> Option<IpcServer> {
-    let started = default_pipe_name().map_err(|e| e.to_string()).and_then(|name| {
-        IpcServer::start(&name, queue.ipc_forwarder(Arc::clone(clock))).map_err(|e| e.to_string())
-    });
+fn start_server(
+    queue: &ControlQueue,
+    clock: &Arc<dyn Clock>,
+    host: Option<HostLink>,
+) -> Option<IpcServer> {
+    let has_host = move |app, is_there| {
+        if let Some(host) = &host {
+            host.app_has_host(app, is_there);
+        }
+    };
+    let forward = queue.ipc_forwarder(Arc::clone(clock), has_host);
+    let started = default_pipe_name().map_err(|e| e.to_string());
+    let started =
+        started.and_then(|name| IpcServer::serve(&name, forward).map_err(|e| e.to_string()));
     match started {
         Ok(server) => Some(server),
         Err(reason) => {
@@ -260,7 +272,7 @@ fn load_addons(paths: &AppPaths, programs: &Path, host: Option<&HostLink>) -> Ve
     added::entries(on.iter().map(|own| &own.package), bsp_i18n::language().tag)
 }
 
-fn log_tuning(tuning: &process::Tuning) {
+fn log_tuning(tuning: &bsp_process::Tuning) {
     match &tuning.priority {
         Ok(()) => debug!("priority below normal"),
         Err(e) => warn!("the priority stays normal: {e}"),
@@ -334,7 +346,7 @@ impl Desktop for WindowsDesktop {
     }
 
     fn set_efficiency_mode(&mut self, on: bool) {
-        match process::set_efficiency_mode(on) {
+        match bsp_process::set_efficiency_mode(on) {
             Ok(()) => debug!("EcoQoS {}", if on { "on" } else { "off" }),
             Err(e) => warn!("EcoQoS stays as it was: {e}"),
         }

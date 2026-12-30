@@ -7,6 +7,7 @@ use std::sync::mpsc::{self, Receiver};
 use bsp_integration::{Code, Game, Native, StatsError, StatsReader, StatsRoot, StatsRun};
 use bsp_model::clip::{Facet, FacetKind};
 use bsp_model::time::TimeSpan;
+use bsp_sqlite::{Access, Database};
 
 use super::*;
 use crate::stats_files::{Highscore, Run, StatsRoots, find_stats};
@@ -205,7 +206,7 @@ fn an_aim_lab_run_is_judged_by_the_games_history() {
     let roots = StatsRoots { steam: None, local_low: Some(dir.0.clone()) };
     let place = find_stats(game, &roots).unwrap();
     let database = place.history.clone().expect("Aim Lab has a history");
-    platform::run_script(&database, KLUTCH).unwrap();
+    Database::open(&database, Access::Write, Duration::ZERO).unwrap().run(KLUTCH).unwrap();
 
     let id = game.game_id();
     let (sink, updates) = mpsc::channel();

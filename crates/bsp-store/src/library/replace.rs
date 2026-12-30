@@ -49,11 +49,11 @@ use bsp_model::clip::Sidecar;
 use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
-use super::ClipEntry;
 use super::input::{InputSwap, input_path};
 use super::lock::{ClipLock, Held};
 use super::ops::file_name;
 use super::scan::wall_time;
+use super::{ClipEntry, catalogue};
 use crate::{at_path, atomic, platform};
 
 /// Puts `replacement` in the place of the clip's video, the input track beside it in the place
@@ -67,6 +67,18 @@ pub fn replace_video(
     change: impl FnOnce(&mut Sidecar),
 ) -> io::Result<ClipEntry> {
     let _lock = ClipLock::take(entry.id)?;
+    let replaced = replace_files(entry, replacement, change);
+    // Whatever came of it: a failure may have left the clip without its video.
+    catalogue::step(&[&entry.video_path]);
+    replaced
+}
+
+/// [`replace_video`]'s steps on the disk; the caller holds the clip's lock.
+fn replace_files(
+    entry: &ClipEntry,
+    replacement: &Path,
+    change: impl FnOnce(&mut Sidecar),
+) -> io::Result<ClipEntry> {
     let mut held = Held::read(&entry.sidecar_path, entry.id)?;
     let now = fs::metadata(&entry.video_path).map_err(|e| at_path(e, &entry.video_path))?;
     let modified = now.modified().map_or(WallTime::default(), wall_time);

@@ -76,7 +76,7 @@ Layout:
 
 Speed:
 - US-01: Prefetch on rest only: the pointer must have moved onto the item and rested (about 80 ms for links, longer for heavy work); a pointer passing over rows starts nothing. [kittest: fly-over sends no request]
-- US-02: The editor loads the neighbours of the open clip (next and previous in the library order) and the hovered card ahead, and releases them when the user moves away.
+- US-02: The hovered card's clip opens ahead of the click; the neighbours of the open clip (next and previous in the library order) load once the stage shows it, not before. Both are released when the user moves away.
 - US-03: The first frame of a view is complete: wait up to a small stated budget (such as 150 ms) for the parts that make it whole (first thumbnails, first timeline strip) so they land together; what comes later fades in, never flashes. [kittest: no frame shows the clip without its first frame]
 - US-04: The app opens on the last run's library state from disk; a fresh scan never moves what is on screen and new clips join without shifting the rows above the viewport. [kittest: scroll anchor stable while clips are added]
 - US-05: A texture cache never evicts what the last frame drew, never swaps a shown thumbnail for its placeholder while a better size loads, and loads in drawing order with a few just-off-screen extras only while nothing on screen waits.

@@ -389,7 +389,7 @@ fn the_end_of_a_game_is_told_after_its_last_clip() {
     follow_games(&mut harness.control);
     let said = told.take();
     assert!(
-        matches!(said.as_slice(), [ToHost::Saved(_), ToHost::Running(runs)] if runs.is_empty())
+        matches!(said.as_slice(), [ToHost::Saved { .. }, ToHost::Running(runs)] if runs.is_empty())
     );
     harness.end();
 }
@@ -444,9 +444,12 @@ fn an_add_on_saves_a_clip_of_its_length() {
     assert_eq!(ends(&told), [ended("clip", None)]);
     let clip = harness.clips(ClipKind::Manual, 1).remove(0);
     assert!((9..=12).contains(&clip.duration.as_millis().div_euclid(1000)), "{}", clip.duration);
-    let saved = told.take();
-    let [ToHost::Saved(path)] = saved.as_slice() else { panic!("{saved:?}") };
-    assert_eq!(Path::new(path).extension(), Some("mp4".as_ref()));
+    let told = told.take();
+    let is_it = |own: &ToHost| {
+        matches!(own, ToHost::Saved { clip: id, video }
+            if id.0 == clip.id.as_u128() && std::path::Path::new(video).is_file())
+    };
+    assert!(told.len() == 1 && is_it(&told[0]), "{told:?}");
     harness.end();
 }
 

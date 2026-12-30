@@ -20,8 +20,8 @@
 //! - **Cost on the window thread (PL-01, PL-03).** A report is one call into the log: a few
 //!   additions and at most a handful of atomic stores, no lock, no allocation, no clock read
 //!   beyond the stamp (`tests/steady_state.rs`). The log was allocated once, before the window
-//!   thread started. What the thread pays for is its wake-ups: one per drain while input is
-//!   kept, whatever the mouse's polling rate.
+//!   thread started. What the thread pays for is its wake-ups: one per drain while reports
+//!   come, whatever the mouse's polling rate, and none while nothing moves.
 //! - **The session's numbers.** While a session records, the capture counts the mouse reports
 //!   it kept and the gaps between their stamps ([`GAP_BOUNDS_US`]); when the session ends,
 //!   [`InputCapture::keep`] returns a [`SessionSummary`] with them, the log's counters and the
@@ -44,8 +44,8 @@ use bsp_model::time::{TimeSpan, Timestamp};
 pub mod analog;
 mod drain;
 
-pub(crate) use drain::spread;
 pub use drain::{DRAIN_PERIOD, DrainStats, RawBatch, RawQueue, RawReport};
+pub(crate) use drain::{Rest, spread};
 
 /// The upper bounds of the gap histogram's buckets in microseconds (ours); one more bucket holds
 /// every longer gap. A mouse at 8 kHz reports every 125 µs, at 4 kHz every 250 µs, at 2 kHz
@@ -171,6 +171,15 @@ impl InputCapture {
         self.since = self.since.max(now);
     }
 
+    /// A report ended the drain's rest at `at`: the stamps of the next drain start here
+    /// (submodule `drain`, Rest).
+    pub fn woke(&mut self, at: Timestamp) {
+        self.since = self.since.max(at);
+        if let Some(session) = &mut self.session {
+            session.drain.rests += 1;
+        }
+    }
+
     /// The window thread woke for a message and found none ([`DrainStats::idle_wakes`]).
     pub fn woke_for_nothing(&mut self) {
         if let Some(session) = &mut self.session {
@@ -250,7 +259,7 @@ struct Session {
 }
 
 impl Session {
-    const fn start(at: Timestamp, cpu: Duration, stats: LogStats) -> Self {
+    fn start(at: Timestamp, cpu: Duration, stats: LogStats) -> Self {
         Self {
             started: at,
             cpu,
@@ -260,7 +269,7 @@ impl Session {
             reports: 0,
             last_report: None,
             gaps: [0; GAP_BUCKETS],
-            drain: DrainStats { drains: 0, largest: 0, by_message: 0, idle_wakes: 0 },
+            drain: DrainStats::default(),
         }
     }
 
@@ -368,10 +377,11 @@ impl fmt::Display for SessionSummary {
         let drain = &self.drain;
         write!(
             f,
-            "; drained every {} ms: {} drains, {} reports in the largest, {} reports by message, \
-             {} wake-ups without a message; ",
+            "; drained every {} ms: {} drains, {} rests, {} reports in the largest, {} reports by \
+             message, {} wake-ups without a message; ",
             DRAIN_PERIOD.as_millis(),
             drain.drains,
+            drain.rests,
             drain.largest,
             drain.by_message,
             drain.idle_wakes,

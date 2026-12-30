@@ -5,7 +5,7 @@
 //!   session and forwards each call with a `match`: no trait object, no allocation, and a new
 //!   backend cannot forget a method. The contract each backend implements is [`Backend`], today's
 //!   method list written down once. An `Encoder` is neither `Send` nor `Sync` (its sessions hold
-//!   raw pointers): it is created, used and dropped on the encoder thread.
+//!   raw pointers): it is created, used and dropped on one thread.
 //! - **The backend of an adapter** ([`encode_support`]): the vendor's native SDK and nothing
 //!   else: NVENC for NVIDIA, AMF for AMD, oneVPL for Intel, picked
 //!   by the adapter's vendor id alone, written into `EncodeSupport::backend` and logged. There
@@ -22,8 +22,9 @@
 //!   answer into another vendor's.
 //! - **Sessions.** All three have a session; oneVPL's is \[untested\] on an Intel GPU.
 //! - **Completion.** [`CompletionMode`] says how `drain` learns that a frame is done; the
-//!   engine's encoder thread only ever drains with `DrainWait::Oldest(period)` while frames are
-//!   in flight and `Never` after a submit, which every mode answers within its rules.
+//!   engine's video thread drains with `DrainWait::Never` when the next frame comes, with
+//!   `Oldest(period)` instead where the mode is `Timed`, and with `Oldest(period)` for each frame
+//!   in flight when no frame follows and before a cut, which every mode answers within its rules.
 
 use bsp_model::clip::VideoCodec;
 use bsp_model::control::{EncodeSupport, EncoderBackend, NativeRuntime};
@@ -126,6 +127,14 @@ fn automatic(adapter: &Adapter) -> Option<EncoderBackend> {
     }
 }
 
+/// The backend of `device`'s GPU by its vendor alone, for a caller that opens one codec and hears
+/// from the open whether the GPU has it: [`encode_support`] opens a session of its own for its
+/// answer, which costs as much as the encoder's.
+pub fn backend_of(device: &ID3D11Device) -> Result<EncoderBackend, EncodeError> {
+    let adapter = Adapter::of(device)?;
+    automatic(&adapter).ok_or(EncodeError::NoBackend { vendor: adapter.vendor })
+}
+
 /// The codecs the GPU of `device` encodes, through its vendor's backend (module doc). The answer
 /// names the backend; a runtime that is missing or too old answers no codec and says so in
 /// `EncodeSupport::native`. Another vendor is `EncodeError::NoBackend`.
@@ -203,6 +212,18 @@ impl Encoder {
             EncoderBackend::Vpl => Session::Vpl(VplSession::open(device, config)?),
         };
         Ok(Self { session })
+    }
+
+    /// [`Encoder::open`] of an NVENC session with a preset of the caller's choice, open for the
+    /// measurement of others than the recorder's (`tests/nvenc_gpu/variants_measure.rs`).
+    #[cfg(feature = "test-support")]
+    pub fn open_nvenc(
+        device: &ID3D11Device,
+        config: EncoderConfig,
+        choice: nvenc::NvencChoice,
+    ) -> Result<Self, EncodeError> {
+        config.validate()?;
+        Ok(Self { session: Session::Nvenc(NvencSession::open_as(device, config, choice)?) })
     }
 
     pub fn config(&self) -> &EncoderConfig {
@@ -317,8 +338,8 @@ impl Encoder {
     /// What a decoder of the session's stream starts with, for the MP4 sample entry: the AV1
     /// sequence header OBU, whole (`av1C`), or the parameter sets of HEVC (`hvcC`: video,
     /// sequence, picture) or H.264 (`avcC`: sequence, picture) as an Annex B byte stream.
-    /// Keyframes repeat it in band. Call it on the encoder thread (NVENC's requirement for this
-    /// query).
+    /// Keyframes repeat it in band. Call it on the thread that opened the encoder (NVENC's
+    /// requirement for this query).
     pub fn sequence_header(&self) -> Result<Vec<u8>, EncodeError> {
         forward!(&self.session, s => s.sequence_header())
     }

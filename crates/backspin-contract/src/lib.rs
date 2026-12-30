@@ -11,6 +11,8 @@
 //! - [`input`]: what the mouse and the keys did in a clip.
 //! - [`layer`]: a layer over the picture as the app's editor knows it.
 //! - [`place`]: where an add-on can add something, and what it answers there.
+//! - [`group`]: what belongs together, whichever add-on it is from.
+//! - [`area`]: the parts of the app an add-on can stand beside, around or instead of.
 //! - [`storage`]: a place that keeps clips elsewhere.
 //! - [`op`]: what an add-on can ask for: the services.
 //! - [`answer`]: what each of them answers with.
@@ -41,9 +43,11 @@
 #![forbid(unsafe_code)]
 
 pub mod answer;
+pub mod area;
 mod bytes;
 pub mod clip;
 pub mod drawing;
+pub mod group;
 pub mod input;
 pub mod keys;
 pub mod layer;
@@ -135,13 +139,18 @@ impl std::error::Error for Malformed {}
 /// `value` as bytes of the contract, for the contract's own types, which can all be written. What
 /// somebody else declared goes through [`try_encode`].
 pub fn encode<T: Serialize + ?Sized>(value: &T) -> Vec<u8> {
-    bytes::write(value).expect("a type of the contract refuses nothing")
+    encode_after(Vec::new(), value)
+}
+
+/// [`encode`] behind what `head` holds already, as the length a frame begins with.
+pub fn encode_after<T: Serialize + ?Sized>(head: Vec<u8>, value: &T) -> Vec<u8> {
+    bytes::write(head, value).expect("a type of the contract refuses nothing")
 }
 
 /// `value` as bytes. It fails only when the type itself refuses to be written; an error is an
 /// error then, never an empty value.
 pub fn try_encode<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, Malformed> {
-    bytes::write(value).map_err(|error| Malformed(error.into_text()))
+    bytes::write(Vec::new(), value).map_err(|error| Malformed(error.into_text()))
 }
 
 /// The value the bytes hold.

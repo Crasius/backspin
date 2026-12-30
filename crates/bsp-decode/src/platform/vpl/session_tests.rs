@@ -24,7 +24,7 @@ use super::full_chroma_on;
 use super::runtime::Runtime;
 use super::session::{DRAIN_WAIT_MS, STEPS, VplSession};
 use super::stream::Stream;
-use crate::decoder::{Decoded, Session as _};
+use crate::decoder::{Decoded, EVERY, Output, Session as _};
 use crate::error::{DecodeError, Refusal, RuntimeState};
 use crate::gpu::Backend;
 
@@ -473,14 +473,16 @@ fn nv12_picture(pts: u8) -> Vec<u8> {
     [&luma[..], &luma, &[100 + pts; 2], &[200 + pts; 2]].concat()
 }
 
-fn host(decoded: Option<Decoded>) -> (i64, Vec<u8>) {
-    match decoded {
+fn host(output: Option<Output>) -> (i64, Vec<u8>) {
+    match output.and_then(|output| output.frame) {
         Some(Decoded::Host(frame)) => {
             let planes = [bsp_media::Plane::Y, bsp_media::Plane::U, bsp_media::Plane::V];
             let data = planes.iter().flat_map(|&p| frame.plane(p).unwrap().data.to_vec()).collect();
             (frame.pts(), data)
         }
-        Some(Decoded::Video { .. }) => panic!("oneVPL hands out frames in system memory"),
+        Some(Decoded::Video { .. } | Decoded::Texture { .. }) => {
+            panic!("oneVPL hands out frames in system memory")
+        }
         None => panic!("no frame"),
     }
 }
@@ -613,11 +615,11 @@ fn a_sample_decodes_into_a_host_frame_with_the_header_in_front_of_the_first_only
     let mut session = open(STREAM, &HEADER).unwrap();
     session.prime(&HEADER).unwrap();
     let mut first = sample(1);
-    session.send(&mut first, 0).unwrap();
-    assert_eq!(host(session.receive().unwrap()), (0, nv12_picture(0)));
-    session.send(&mut sample(2), 1).unwrap();
-    assert_eq!(host(session.receive().unwrap()), (1, nv12_picture(1)));
-    assert!(session.receive().unwrap().is_none());
+    session.send(&mut first, 0, EVERY).unwrap();
+    assert_eq!(host(session.receive(EVERY).unwrap()), (0, nv12_picture(0)));
+    session.send(&mut sample(2), 1, EVERY).unwrap();
+    assert_eq!(host(session.receive(EVERY).unwrap()), (1, nv12_picture(1)));
+    assert!(session.receive(EVERY).unwrap().is_none());
     fake(|f| {
         let annex_b = [0, 0, 0, 1, 0x65, 0x88];
         let expected_first = [&HEADER[..], &annex_b, &[1]].concat();
@@ -631,31 +633,46 @@ fn a_sample_decodes_into_a_host_frame_with_the_header_in_front_of_the_first_only
 }
 
 #[test]
+fn an_unwanted_frame_comes_out_unread_and_its_surface_goes_back() {
+    let mut session = open(STREAM, &HEADER).unwrap();
+    session.prime(&HEADER).unwrap();
+    for pts in 0..3 {
+        session.send(&mut sample(1), pts, EVERY).unwrap();
+    }
+    let mut got = Vec::new();
+    while let Some(output) = session.drain(&|pts| pts == 1).unwrap() {
+        got.push((output.pts, output.frame.is_some()));
+    }
+    assert_eq!(got, [(0, false), (1, true), (2, false)]);
+    fake(|f| assert_eq!((f.maps, f.unmaps, f.released()), (1, 1, 3)));
+}
+
+#[test]
 fn frames_held_back_come_out_with_later_sends_and_the_drain_ends_the_stream() {
     fake(|f| f.hold = 2);
     let mut session = open(STREAM, &HEADER).unwrap();
     session.prime(&HEADER).unwrap();
     for pts in 0..3 {
-        session.send(&mut sample(3), pts).unwrap();
-        let out = session.receive().unwrap();
+        session.send(&mut sample(3), pts, EVERY).unwrap();
+        let out = session.receive(EVERY).unwrap();
         assert_eq!(out.is_some(), pts == 2, "MFX_ERR_MORE_DATA holds sample {pts}");
         if let Some(frame) = out {
-            assert_eq!(frame.pts(), 0);
+            assert_eq!(frame.pts, 0);
         }
     }
     fake(|f| assert_eq!(f.ends, 0, "nothing ends the stream while frames are in flight"));
-    assert_eq!(host(session.drain().unwrap()).0, 1);
-    assert_eq!(host(session.drain().unwrap()).0, 2);
-    assert!(session.drain().unwrap().is_none());
+    assert_eq!(host(session.drain(EVERY).unwrap()).0, 1);
+    assert_eq!(host(session.drain(EVERY).unwrap()).0, 2);
+    assert!(session.drain(EVERY).unwrap().is_none());
     fake(|f| {
         assert_eq!(f.ends, 3, "two frames, then MFX_ERR_MORE_DATA");
         assert_eq!(f.syncs.last(), Some(&DRAIN_WAIT_MS), "the drain waits");
     });
     // After the end only a flush starts the stream again.
-    assert!(session.send(&mut sample(4), 3).unwrap_err().is_failure());
+    assert!(session.send(&mut sample(4), 3, EVERY).unwrap_err().is_failure());
     session.flush().unwrap();
     session.prime(&HEADER).unwrap();
-    session.send(&mut sample(5), 9).unwrap();
+    session.send(&mut sample(5), 9, EVERY).unwrap();
     fake(|f| assert_eq!(f.resets, 1));
 }
 
@@ -663,11 +680,11 @@ fn frames_held_back_come_out_with_later_sends_and_the_drain_ends_the_stream() {
 fn a_stream_without_reordering_drains_without_ending() {
     let mut session = open(STREAM, &HEADER).unwrap();
     session.prime(&HEADER).unwrap();
-    session.send(&mut sample(1), 0).unwrap();
-    assert_eq!(host(session.drain().unwrap()).0, 0);
-    assert!(session.drain().unwrap().is_none());
-    session.send(&mut sample(2), 1).unwrap();
-    assert_eq!(host(session.receive().unwrap()).0, 1);
+    session.send(&mut sample(1), 0, EVERY).unwrap();
+    assert_eq!(host(session.drain(EVERY).unwrap()).0, 0);
+    assert!(session.drain(EVERY).unwrap().is_none());
+    session.send(&mut sample(2), 1, EVERY).unwrap();
+    assert_eq!(host(session.receive(EVERY).unwrap()).0, 1);
     fake(|f| assert_eq!(f.ends, 0, "every sample's frame came out, so nothing ends"));
 }
 
@@ -676,9 +693,9 @@ fn more_surface_and_a_busy_device_call_again_and_in_execution_waits_for_the_next
     fake(|f| (f.busy, f.more_surface, f.in_execution) = (1, 1, 1));
     let mut session = open(STREAM, &HEADER).unwrap();
     session.prime(&HEADER).unwrap();
-    session.send(&mut sample(1), 7).unwrap();
-    assert!(session.receive().unwrap().is_none(), "MFX_WRN_IN_EXECUTION");
-    assert_eq!(host(session.receive().unwrap()).0, 7);
+    session.send(&mut sample(1), 7, EVERY).unwrap();
+    assert!(session.receive(EVERY).unwrap().is_none(), "MFX_WRN_IN_EXECUTION");
+    assert_eq!(host(session.receive(EVERY).unwrap()).0, 7);
     fake(|f| {
         assert_eq!(f.bitstreams.len(), 1, "the sample went in once");
         assert_eq!(f.syncs, [0, 0], "receive never waits");
@@ -691,7 +708,7 @@ fn a_device_that_stays_busy_fails_the_sample_instead_of_spinning() {
     fake(|f| f.busy = u32::MAX);
     let mut session = open(STREAM, &HEADER).unwrap();
     session.prime(&HEADER).unwrap();
-    let failed = session.send(&mut sample(1), 0).unwrap_err();
+    let failed = session.send(&mut sample(1), 0, EVERY).unwrap_err();
     let busy = i64::from(MFX_WRN_DEVICE_BUSY);
     let expected = DecodeError::Failed {
         backend: Backend::Vpl,
@@ -706,11 +723,11 @@ fn a_device_that_stays_busy_fails_the_sample_instead_of_spinning() {
 fn a_flush_and_a_drop_release_the_frames_in_flight() {
     let mut session = open(STREAM, &HEADER).unwrap();
     session.prime(&HEADER).unwrap();
-    session.send(&mut sample(1), 0).unwrap();
+    session.send(&mut sample(1), 0, EVERY).unwrap();
     session.flush().unwrap();
     fake(|f| assert_eq!((f.released(), f.maps, f.resets), (1, 0, 1), "released unread"));
     session.prime(&HEADER).unwrap();
-    session.send(&mut sample(2), 0).unwrap();
+    session.send(&mut sample(2), 0, EVERY).unwrap();
     drop(session);
     fake(|f| assert_eq!(f.released(), 2));
 }
@@ -720,8 +737,8 @@ fn a_four_four_four_stream_comes_out_as_three_full_planes() {
     let full = Stream { full_chroma: true, ..STREAM };
     let mut session = open(full, &HEADER).unwrap();
     session.prime(&HEADER).unwrap();
-    session.send(&mut sample(1), 5).unwrap();
-    let (pts, data) = host(session.receive().unwrap());
+    session.send(&mut sample(1), 5, EVERY).unwrap();
+    let (pts, data) = host(session.receive(EVERY).unwrap());
     assert_eq!(pts, 5);
     assert_eq!(data, [[5; 8], [105; 8], [205; 8]].concat());
 }

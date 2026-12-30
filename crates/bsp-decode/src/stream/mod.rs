@@ -1,0 +1,152 @@
+//! What the graphics card cannot do itself: a hardware decoder behind Windows' decoder interface
+//! takes one picture at a time, with its parameters and the pictures it refers to. This module
+//! reads the headers of a sample (`bsp_media::codec`), keeps the reference pictures and says what
+//! the card has to do ([`Step`]), for all three codecs and any vendor's card.
+//!
+//! - **Pictures live in slots** of the decoder's array, named by their number. A slot is free again
+//!   once no reference points at it: the recorder's encoders write no picture that is shown later
+//!   than it is decoded, so a picture that is used is copied out right after its decode, and no slot
+//!   waits for it.
+//! - **One sample, one shown picture.** AV1 may put hidden frames into a sample and show one of them
+//!   later without decoding (`show_existing_frame`); then the sample has other steps before its
+//!   picture, or none.
+//! - **No GPU here.** The three streams are plain state, so their tests run on the fixtures without
+//!   a card. A sample that contradicts its stream is an error, never a panic (RS-DONT-04): the
+//!   caller skips on to the next keyframe.
+
+mod av1;
+mod h264;
+mod hevc;
+#[cfg(test)]
+mod tests;
+
+use std::ops::Range;
+
+use bsp_media::{MediaError, VideoConfig};
+use bsp_model::clip::VideoCodec;
+
+use crate::platform::d3d11::dxva;
+
+/// One picture for the card.
+pub(crate) struct Picture {
+    pub parameters: Parameters,
+    pub matrices: Option<Matrices>,
+    /// Where its slices or tiles lie in the sample.
+    pub slices: Vec<Slice>,
+    /// The slot it is decoded into.
+    pub slot: u8,
+}
+
+/// The parameters of one picture, as the driver takes them.
+pub(crate) enum Parameters {
+    Av1(dxva::Av1Parameters),
+    Hevc(dxva::HevcParameters),
+    /// HEVC with the range extension: 4:4:4 and more than 10 bits.
+    HevcRange(dxva::HevcRangeParameters),
+    H264(dxva::H264Parameters),
+}
+
+#[expect(clippy::large_enum_variant, reason = "one at a time on the way to the driver's buffer")]
+pub(crate) enum Matrices {
+    Hevc(dxva::HevcMatrices),
+    H264(dxva::H264Matrices),
+}
+
+/// One slice (HEVC, H.264: a NAL unit without its length) or one tile (AV1) of a sample.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Slice {
+    pub bytes: Range<usize>,
+    /// AV1: the tile's row and column.
+    pub tile: (u16, u16),
+}
+
+/// What the card does for a sample, in order.
+pub(crate) enum Step {
+    Decode(Box<Picture>),
+    /// The sample's picture is the one in this slot.
+    Show(u8),
+}
+
+/// The headers and references of one stream (module doc).
+pub(crate) enum Stream {
+    Av1(Box<av1::Av1Stream>),
+    Hevc(Box<hevc::HevcStream>),
+    H264(Box<h264::H264Stream>),
+}
+
+impl Stream {
+    /// The stream `config` describes, as after its decoder header.
+    pub(crate) fn new(config: &VideoConfig) -> Result<Self, MediaError> {
+        let header = config.decoder_header();
+        Ok(match config.codec() {
+            VideoCodec::Av1 => Self::Av1(Box::new(av1::Av1Stream::new(header)?)),
+            VideoCodec::Hevc => Self::Hevc(Box::new(hevc::HevcStream::new(header)?)),
+            VideoCodec::H264 => Self::H264(Box::new(h264::H264Stream::new(header)?)),
+        })
+    }
+
+    /// The slots the stream needs: its references and the picture that is decoded.
+    pub(crate) fn slots(&self) -> u8 {
+        match self {
+            Self::Av1(_) => av1::Av1Stream::slots(),
+            Self::Hevc(stream) => stream.slots(),
+            Self::H264(stream) => stream.slots(),
+        }
+    }
+
+    /// The size the pictures are coded in, before cropping.
+    pub(crate) fn coded_size(&self) -> (u32, u32) {
+        match self {
+            Self::Av1(stream) => stream.coded_size(),
+            Self::Hevc(stream) => stream.coded_size(),
+            Self::H264(stream) => stream.coded_size(),
+        }
+    }
+
+    /// Reads one MP4 sample and says what the card has to do for it.
+    pub(crate) fn read(&mut self, sample: &[u8]) -> Result<Vec<Step>, MediaError> {
+        match self {
+            Self::Av1(stream) => stream.read(sample),
+            Self::Hevc(stream) => stream.read(sample),
+            Self::H264(stream) => stream.read(sample),
+        }
+    }
+
+    /// Forgets the references; the next sample starts at a keyframe.
+    pub(crate) fn flush(&mut self) {
+        match self {
+            Self::Av1(stream) => stream.flush(),
+            Self::Hevc(stream) => stream.flush(),
+            Self::H264(stream) => stream.flush(),
+        }
+    }
+}
+
+/// The first slot below `count` that is not in `used`: every reference and the picture a sample shows
+/// are.
+fn free_slot(count: u8, used: impl Iterator<Item = u8>) -> Result<u8, MediaError> {
+    let used = used.fold(0_u32, |mask, slot| mask | 1 << (slot & 31));
+    (0..count)
+        .find(|slot| used >> slot & 1 == 0)
+        .ok_or(MediaError::Malformed("no free picture for the next one"))
+}
+
+/// Where `part` lies in `whole`, of which it is a piece.
+fn range_in(whole: &[u8], part: &[u8]) -> Range<usize> {
+    let start = part.as_ptr().addr().saturating_sub(whole.as_ptr().addr()).min(whole.len());
+    start..(start + part.len()).min(whole.len())
+}
+
+/// The flags as a number, the first one in the lowest bit.
+fn flags(values: &[bool]) -> u32 {
+    values.iter().rev().fold(0, |number, flag| number << 1 | u32::from(*flag))
+}
+
+/// A number of a header that fits the driver's byte; the parsers bound it.
+fn byte(value: impl TryInto<u8>) -> u8 {
+    value.try_into().unwrap_or(u8::MAX)
+}
+
+fn short(value: impl TryInto<u16>) -> u16 {
+    value.try_into().unwrap_or(u16::MAX)
+}

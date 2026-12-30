@@ -9,11 +9,18 @@
 //! of Backspin makes a new file and never writes over one that runs; the add-on's older ones go.
 //! The compiler is a program of its own (`bsp-addon-compile`): it is large, nobody else needs it,
 //! and it runs for a moment.
+//!
+//! **What was loaded once stays** ([`Kept`]) while the package it is from is there and switched on,
+//! so the next start neither reads nor looks up anything: the code is a view of its file, which
+//! takes no memory of its own beyond what ran. Each start has the place of its package's code; a
+//! package that is read anew has a new place, so a start of the one before puts nothing there,
+//! however late its code comes.
 
 use std::fs;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 
 use backspin_contract::message::{FromAddon, ToAddon};
 use backspin_contract::op::{Answer, Question};
@@ -64,6 +71,9 @@ impl Compile for Compiler {
     }
 }
 
+/// The place of the code of one package, empty until its first start loaded it (module doc).
+pub(crate) type Kept = OnceLock<Code>;
+
 /// Loads modules, and has them compiled when it must (module doc).
 pub(crate) struct Codes {
     pub(crate) engine: Engine,
@@ -76,16 +86,33 @@ impl Codes {
         Self { engine, cache, compiler }
     }
 
-    /// The module of the package `id` in `folder`; the error is for the log.
-    pub(crate) fn load(&self, id: &str, folder: &Path, is_ours: bool) -> Result<Code, String> {
+    /// The module of the package `id` in `folder`, which has its place in `kept`; the error is for
+    /// the log.
+    pub(crate) fn load(
+        &self,
+        kept: &Kept,
+        (id, folder, is_ours): (&str, &Path, bool),
+    ) -> Result<Code, String> {
+        if let Some(code) = kept.get() {
+            return Ok(code.clone());
+        }
+        let code = self.found(id, folder, is_ours)?;
+        Ok(kept.get_or_init(|| code).clone())
+    }
+
+    fn found(&self, id: &str, folder: &Path, is_ours: bool) -> Result<Code, String> {
         if is_ours {
             match self.open(&folder.join(COMPILED_FILE)) {
                 Ok(code) => return Ok(code),
                 Err(error) => tracing::info!("{id} is compiled on this PC: {error}"),
             }
         }
-        let wasm = folder.join(CODE_FILE);
-        let module = fs::read(&wasm).map_err(|error| format!("{CODE_FILE}: {error}"))?;
+        self.compiled(id, &folder.join(CODE_FILE))
+    }
+
+    /// The module in the file `wasm`, compiled now or on an earlier day.
+    fn compiled(&self, id: &str, wasm: &Path) -> Result<Code, String> {
+        let module = fs::read(wasm).map_err(|error| format!("{CODE_FILE}: {error}"))?;
         let digest = digest::digest(&digest::SHA256, &module);
         let name = hex(digest.as_ref().get(..12).unwrap_or_default());
         let file = self.cache.join(format!("{id}.{name}.{ENGINE}.cwasm"));
@@ -93,7 +120,7 @@ impl Codes {
             return Ok(code);
         }
         fs::create_dir_all(&self.cache).map_err(|error| error.to_string())?;
-        self.compiler.compile(&wasm, &file)?;
+        self.compiler.compile(wasm, &file)?;
         self.forget_but(id, Some(&file));
         self.open(&file)
     }
@@ -143,7 +170,7 @@ impl Works {
         if let Some(natives) = &shared.native {
             return Ok(Self::Native(natives(&run.package.id, Box::new(answers))));
         }
-        let code = shared.codes.load(&run.package.id, &run.folder, run.is_ours)?;
+        let code = shared.codes.load(&run.code, (&run.package.id, &run.folder, run.is_ours))?;
         let instance = Instance::new(&shared.codes.engine, &code, shared.limits, answers);
         instance.map(Self::Module).map_err(|error| error.to_string())
     }

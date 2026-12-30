@@ -63,7 +63,7 @@ pub(super) fn general(tag: &str) {
             assert!(problems.is_empty(), "{window}: {problems:?}");
             let palette = if theme == Theme::Light { "light" } else { "dark" };
             let name = format!("settings-width-{window}-{palette}{tag}");
-            ui_theme::test_support::shots::save(&mut harness, &name).unwrap();
+            ui_theme::test_support::shots::save(&harness, &name).unwrap();
         }
     }
 }
@@ -116,7 +116,7 @@ pub(super) fn dropdowns(tag: &str) {
                 assert!(!cards.is_empty(), "{page_name}: dropdowns found");
                 let palette = if theme == Theme::Light { "light" } else { "dark" };
                 let name = format!("settings-column-{page_name}-{window}-{palette}{tag}");
-                ui_theme::test_support::shots::save(&mut harness, &name).unwrap();
+                ui_theme::test_support::shots::save(&harness, &name).unwrap();
             }
         }
     }

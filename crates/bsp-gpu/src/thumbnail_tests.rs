@@ -8,7 +8,7 @@ use bsp_testkit::count_allocations;
 use bsp_model::units::HdrLevels;
 
 use super::*;
-use crate::{AdapterChoice, PoolTexture, ToneState};
+use crate::{AdapterChoice, ToneState};
 
 #[test]
 fn the_thumbnail_is_the_first_level_with_both_sides_within_160_pixels() {

@@ -58,18 +58,7 @@ use cuvid_sys::{
 };
 
 use crate::error::Refusal;
-
-/// The clip's video as the decoder needs to know it before the first sample: from the record of
-/// its sample entry (`av1C`, `hvcC` or `avcC`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Stream {
-    pub codec: VideoCodec,
-    pub width: u32,
-    pub height: u32,
-    pub bit_depth: u8,
-    /// 4:4:4: a chroma sample per pixel; 4:2:0 otherwise.
-    pub full_chroma: bool,
-}
+pub(crate) use crate::shape::Shape as Stream;
 
 /// NVDEC's name for a codec (`cudaVideoCodec`).
 const fn cuvid_codec(codec: VideoCodec) -> u32 {
@@ -80,28 +69,13 @@ const fn cuvid_codec(codec: VideoCodec) -> u32 {
     }
 }
 
-impl Stream {
-    /// NVDEC's name for the stream's codec (`cudaVideoCodec`).
-    pub(crate) const fn cuvid_codec(&self) -> u32 {
-        cuvid_codec(self.codec)
-    }
-
-    /// NVDEC's name for the stream's chroma format (`cudaVideoChromaFormat`).
-    pub(crate) const fn cuvid_chroma(&self) -> u32 {
-        chroma_format(self.full_chroma)
-    }
-
-    /// The surface format the player maps the stream's frames in (`cudaVideoSurfaceFormat`): the
-    /// stream's own chroma format, never a 4:2:0 picture of a 4:4:4 stream.
-    pub(crate) const fn surface_format(&self) -> u32 {
-        surface_format(self.full_chroma, self.bit_depth)
-    }
-}
-
+/// NVDEC's name for a chroma format (`cudaVideoChromaFormat`).
 const fn chroma_format(full_chroma: bool) -> u32 {
     if full_chroma { CUDA_VIDEO_CHROMA_FORMAT_444 } else { CUDA_VIDEO_CHROMA_FORMAT_420 }
 }
 
+/// The surface format the player maps a stream's frames in (`cudaVideoSurfaceFormat`): the
+/// stream's own chroma format, never a 4:2:0 picture of a 4:4:4 stream.
 const fn surface_format(full_chroma: bool, bit_depth: u8) -> u32 {
     match (full_chroma, bit_depth > 8) {
         (false, false) => CUDA_VIDEO_SURFACE_FORMAT_NV12,
@@ -129,7 +103,7 @@ impl Caps {
     /// Why the decoder cannot take `stream`, or `None` when it can.
     pub(crate) fn refusal(&self, stream: &Stream) -> Option<Refusal> {
         let blocks = stream.width.div_ceil(16) * stream.height.div_ceil(16);
-        let format = 1_u16 << stream.surface_format();
+        let format = 1_u16 << surface_format(stream.full_chroma, stream.bit_depth);
         // What the stream asks beyond plain 8-bit 4:2:0 is what a decoder lacks first.
         let beyond = if stream.full_chroma {
             Refusal::FullChroma
@@ -202,7 +176,8 @@ impl NvdecGpu {
     /// Loads the driver, retains the context and reads the decoder's caps for `stream`.
     pub(crate) fn caps(&mut self, stream: &Stream) -> Result<Caps, OpenError> {
         let context = self.context()?;
-        decoder_caps(&context, stream.cuvid_codec(), stream.cuvid_chroma(), stream.bit_depth)
+        let chroma = chroma_format(stream.full_chroma);
+        decoder_caps(&context, cuvid_codec(stream.codec), chroma, stream.bit_depth)
     }
 
     /// Makes the decoder for the stream with decoder header `config`, with a pool of

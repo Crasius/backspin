@@ -193,7 +193,7 @@ pub fn status(ui: &mut Ui, host: &Host, pictures: &mut dyn Pictures) {
         let Some(content) = host.places.show(&added, About::None) else { continue };
         let Content::View(node) = &*content else { continue };
         let mut parts = NoParts;
-        let mut painter = Painter { places: &host.places, pictures, parts: &mut parts };
+        let mut painter = Painter::new(&host.places, pictures, &mut parts);
         let width = painter.width(ui, &added, &About::None, node);
         // Half a word says nothing: without the room for all of it, it stays away.
         if width == 0.0 || width > STATUS_WIDTH.min(ui.available_width()) {
@@ -268,7 +268,7 @@ pub fn draw(
     page.set_clip_rect(rect.intersect(ui.clip_rect()));
     let places = &app.host.places;
     let mut parts = AppParts::new(&app.library, &app.pictures);
-    let mut painter = Painter { places, pictures: &mut app.pictures, parts: &mut parts };
+    let mut painter = Painter::new(places, &mut app.pictures, &mut parts);
     if added.contribution.place == Place::Page {
         let has_ground = places.look_of(&added.addon).is_some();
         looks::dressed(places, &mut page, &added.addon, |page| {

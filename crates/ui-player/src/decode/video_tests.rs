@@ -6,11 +6,14 @@
 //!   leaves the queue is released.
 //! - A job that takes over a drain under way (module doc, Taking over a drain) gets the frames in
 //!   flight, then the rest, without decoding again from the keyframe.
+//! - An exact seek late in a GOP decodes it from the keyframe and takes out of the decoder only the
+//!   frames it sends (`Routes`).
 //!
-//! Both run on bsp-decode's pattern backend: it decodes nothing, hands out frames as the plan says,
+//! They run on bsp-decode's pattern backend: it decodes nothing, hands out frames as the plan says,
 //! and fails a send that breaks the decode contract.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 
 use bsp_media::Mp4File;
@@ -19,7 +22,7 @@ use bsp_model::time::TimeSpan;
 
 use super::{Sink, VideoPart};
 use crate::decode::worker::Outbox;
-use crate::decode::{LEAD, OUTPUTS, Output, Progress, Role};
+use crate::decode::{AHEAD, BEHIND, LEAD, OUTPUTS, Output, Progress, Role};
 use crate::due::{DueQueue, Timed};
 
 /// Clock frames per decoded frame.
@@ -136,4 +139,30 @@ fn a_step_that_takes_over_a_drain_under_way_gets_the_frames_in_flight_without_de
         .map(|index| (3, index, if index == 44 { Role::Shown } else { Role::Neighbour }))
         .collect();
     assert_eq!(taken, expected);
+}
+
+#[test]
+fn an_exact_seek_late_in_a_gop_takes_out_only_the_frames_it_sends() {
+    static DRAWN: AtomicUsize = AtomicUsize::new(0);
+    let dir = TempDir::new("exact-seek-drawn");
+    let path = dir.join("clip.mp4");
+    write_clip(&path, &[], None);
+    let file = Mp4File::open(&path).unwrap();
+    for delay in [0, 4] {
+        DRAWN.store(0, Ordering::Relaxed);
+        let gpu = bsp_decode::test_support::counting(delay, &DRAWN);
+        let mut video = VideoPart::open(&file, &gpu).unwrap();
+        let (sender, outputs) = mpsc::sync_channel(OUTPUTS);
+        let mut outbox = Outbox::new(sender, Arc::new(|| {}));
+        let progress = Progress::default();
+        // 24 frames behind the keyframe at 30.
+        video.show(1, 54, true);
+        let mut shown = Vec::new();
+        while video.step(&file, &mut Sink { outbox: &mut outbox, progress: &progress }) {
+            shown.extend(sent(&outputs).into_iter().map(|(_, index, _)| index));
+        }
+        let wanted: Vec<usize> = (54 - BEHIND..=54 + AHEAD).collect();
+        assert_eq!(shown, wanted, "{delay} frames in flight");
+        assert_eq!(DRAWN.load(Ordering::Relaxed), wanted.len(), "{delay} frames in flight");
+    }
 }

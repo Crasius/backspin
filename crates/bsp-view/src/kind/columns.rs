@@ -18,7 +18,7 @@ pub(crate) struct Columns {
 /// The two halves of `node`, those that are there: the first keeps to its half without the second.
 fn halves(node: &Node, id: Id) -> [Option<(&Node, Id)>; 2] {
     [0, 1].map(|at| {
-        let half = node.children.get(at).filter(|half| !matches!(half.kind, Kind::Nothing));
+        let half = node.children.get(at).filter(|half| !half.kind.is_nothing());
         half.map(|half| (half, child_id((node, id), half, at)))
     })
 }

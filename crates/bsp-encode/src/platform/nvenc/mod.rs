@@ -4,6 +4,7 @@
 //! textures (`inputs`), the QP delta map's blocks and steps (`qp`), the status names (`status`)
 //! and the backend's encoder on top (`encoder`).
 
+mod choice;
 mod encoder;
 mod event;
 mod inputs;
@@ -19,4 +20,6 @@ mod status;
 #[cfg(test)]
 mod layout_tests;
 
+#[cfg(feature = "test-support")]
+pub use choice::NvencChoice;
 pub(super) use encoder::{NvencSession, support};

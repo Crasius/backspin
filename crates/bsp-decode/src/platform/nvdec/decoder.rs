@@ -9,12 +9,14 @@
 //! - **No display delay** (`ulMaxDisplayDelay` 0): a picture is handed out as soon as the parser
 //!   knows it is shown, so the frame of a sample is out when its send returns, and nothing waits
 //!   inside the parser for a drain.
-//! - **Map, copy, unmap at once.** After each parse every picture the display callback named is
+//! - **Map, copy, unmap at once.** After each parse every wanted picture the display callback named is
 //!   mapped (`cuvidMapVideoFrame64` waits for its decode), copied on our stream into a pool buffer
 //!   and unmapped before the next parse: the parser may reuse a surface only once its frame is
 //!   unmapped \[docs: NVDEC programming guide, "the decoding thread must ensure to not reuse the
 //!   corresponding decode picture buffer ... until its entry is consumed and freed by mapping
-//!   thread"\]. The UI never holds an NVDEC surface, so the surface count stays the minimum.
+//!   thread"\]. The UI never holds an NVDEC surface, so the surface count stays the minimum. An
+//!   unwanted picture (`crate::decoder`, Asked before it is copied) is not mapped: nothing waits
+//!   for its decode.
 //! - **Surfaces:** the sequence's `min_num_decode_surfaces` plus [`SURFACE_MARGIN`]; the decoder
 //!   made at open has [`OPEN_SURFACES`] (an AV1 sequence's 8 references, the picture in decode and
 //!   the margin) and is made again only when a sequence needs more or another shape.
@@ -40,6 +42,7 @@ use super::cuvid_sys::{
 };
 use super::frame::{GpuFrame, Layout, Pool};
 use super::{OpenError, Stream, chroma_format, surface_format};
+use crate::decoder::{EVERY, Wanted};
 
 /// Surfaces above the sequence's minimum. Our budget: the parser's own lead.
 const SURFACE_MARGIN: u32 = 2;
@@ -248,7 +251,8 @@ pub(crate) struct NvDecoder {
     /// AV1's sequence header for the parser's system layer; it points into this box.
     ext: Box<CuVideoFormatEx>,
     stream: CuStream,
-    ready: VecDeque<(i64, GpuFrame)>,
+    /// The frames that came out, the unwanted ones without a picture.
+    ready: VecDeque<(i64, Option<GpuFrame>)>,
 }
 
 // SAFETY: the decoder lives on the decode thread; it moves there once, and its raw handles and
@@ -265,7 +269,7 @@ impl NvDecoder {
         config: &[u8],
         pool_frames: usize,
     ) -> Result<Self, OpenError> {
-        let codec = stream.cuvid_codec();
+        let codec = super::cuvid_codec(stream.codec);
         let shape = Shape {
             codec,
             coded: (stream.width, stream.height),
@@ -358,17 +362,23 @@ impl NvDecoder {
     /// Sends the config OBUs, or the parameter sets of HEVC or H.264 as an Annex B byte stream,
     /// without a timestamp: they make no picture.
     pub(crate) fn prime(&mut self, config: &[u8]) -> Result<(), CudaError> {
-        self.parse(config, 0, 0)
+        self.parse(config, (0, 0), EVERY)
     }
 
     /// Sends one sample as the parser reads its codec (AV1's OBUs, an Annex B byte stream for
     /// HEVC and H.264), whose frame comes out with `pts` from [`NvDecoder::receive`].
-    pub(crate) fn send(&mut self, sample: &[u8], pts: i64) -> Result<(), CudaError> {
-        self.parse(sample, CUVID_PKT_TIMESTAMP | CUVID_PKT_ENDOFPICTURE, pts)
+    /// The frames that come out are copied when they are `wanted`.
+    pub(crate) fn send(
+        &mut self,
+        sample: &[u8],
+        pts: i64,
+        wanted: Wanted<'_>,
+    ) -> Result<(), CudaError> {
+        self.parse(sample, (CUVID_PKT_TIMESTAMP | CUVID_PKT_ENDOFPICTURE, pts), wanted)
     }
 
-    /// The next decoded frame and its pts.
-    pub(crate) fn receive(&mut self) -> Option<(i64, GpuFrame)> {
+    /// The pts of the next frame that came out, and the frame when it was wanted.
+    pub(crate) fn receive(&mut self) -> Option<(i64, Option<GpuFrame>)> {
         self.ready.pop_front()
     }
 
@@ -384,7 +394,12 @@ impl NvDecoder {
         self.new_parser()
     }
 
-    fn parse(&mut self, data: &[u8], flags: u32, pts: i64) -> Result<(), CudaError> {
+    fn parse(
+        &mut self,
+        data: &[u8],
+        (flags, pts): (u32, i64),
+        wanted: Wanted<'_>,
+    ) -> Result<(), CudaError> {
         let mut packet = CuvidSourceDataPacket {
             flags,
             payload_size: u32::try_from(data.len()).unwrap_or(u32::MAX),
@@ -401,18 +416,22 @@ impl NvDecoder {
             return Err(error);
         }
         check("cuvidParseVideoData", status)?;
-        self.collect(&current)
+        self.collect(&current, wanted)
     }
 
-    /// Maps, copies and unmaps every picture the parse showed (module doc).
-    fn collect(&mut self, current: &Current<'_>) -> Result<(), CudaError> {
+    /// Maps, copies and unmaps every wanted picture the parse showed (module doc).
+    fn collect(&mut self, current: &Current<'_>, wanted: Wanted<'_>) -> Result<(), CudaError> {
         let shown = std::mem::take(&mut self.state().shown);
         let mut result = Ok(());
         for &(picture, pts) in &shown {
             if result.is_err() {
                 break;
             }
-            result = self.copy_out(current, picture, pts);
+            if wanted(pts) {
+                result = self.copy_out(current, picture, pts);
+            } else {
+                self.ready.push_back((pts, None));
+            }
         }
         // Keep the vector's capacity for the next parse.
         let mut shown = shown;
@@ -454,7 +473,7 @@ impl NvDecoder {
         let status = unsafe { (current.api().unmap_video_frame)(raw, mapped) };
         copied?;
         check("cuvidUnmapVideoFrame64", status)?;
-        self.ready.push_back((pts, frame));
+        self.ready.push_back((pts, Some(frame)));
         Ok(())
     }
 }

@@ -11,7 +11,7 @@ use backspin_contract::op::Query;
 use backspin_contract::place::{Card, Content, Group, Mark};
 use backspin_contract::view::Node;
 
-use super::{Op, Place, Shown, Subject, TestApp, regions};
+use super::{Op, Place, Shown, Subject, TestApp};
 use crate::Addon;
 
 #[expect(clippy::multiple_inherent_impl, reason = "the app's part for its places")]
@@ -25,7 +25,7 @@ impl<T: Addon> TestApp<T> {
         self.open_view(contribution, subject)
     }
 
-    fn open_view(&mut self, contribution: String, subject: Subject) -> ViewId {
+    pub(super) fn open_view(&mut self, contribution: String, subject: Subject) -> ViewId {
         self.views += 1;
         let view = ViewId(self.views);
         self.subjects.insert(view, (contribution.clone(), subject.clone()));
@@ -138,11 +138,11 @@ impl<T: Addon> TestApp<T> {
     /// ```
     pub fn fills(&mut self, view: &Node) -> Option<Shown<'_, T>> {
         let setup = self.setup();
-        let filled = regions(view).into_iter().find(|(name, _)| {
-            setup.contributions.iter().any(|own| own.place == Place::Region((*name).clone()))
+        let filled = view.regions().into_iter().find(|(name, _)| {
+            setup.contributions.iter().any(|own| own.place == Place::Region((*name).to_owned()))
         });
         let (name, about) = filled?;
-        let (place, about) = (Place::Region(name.clone()), Subject::Own(about.clone()));
+        let (place, about) = (Place::Region(name.to_owned()), Subject::Own(about.clone()));
         let view = self.show(&place, None, about);
         let draws = matches!(self.shown.get(&view), Some((_, Content::View(_))));
         draws.then_some(Shown { app: self, view })

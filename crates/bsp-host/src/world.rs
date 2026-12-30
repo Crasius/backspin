@@ -84,6 +84,10 @@ impl World {
     }
 
     /// Where a request to `address` is sent.
+    #[cfg_attr(
+        not(feature = "test-support"),
+        expect(clippy::unused_self, reason = "a test's world has doors")
+    )]
     pub(crate) fn dialled(&self, address: &Uri) -> Uri {
         #[cfg(feature = "test-support")]
         if let Some(door) = self.doors.of(address) {

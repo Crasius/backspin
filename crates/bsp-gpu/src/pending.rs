@@ -1,5 +1,5 @@
 //! The bookkeeping of a ring of GPU results the CPU reads back later: the region masks' staging
-//! buffers and the timer's query sets. Pure, so its policy is tested without a GPU.
+//! buffers, the small pictures' and the timer's query sets. Pure, so its policy is tested without a GPU.
 //!
 //! - Capacity `N` is fixed (3 staging buffers for the region pass, so the CPU maps a result about
 //!   two submissions after it was written and neither side waits, DT-04).
@@ -42,6 +42,11 @@ impl<T: Copy, const N: usize> PendingRing<T, N> {
             .filter_map(|(slot, entry)| entry.map(|(seq, tag)| (seq, slot, tag)))
             .min_by_key(|&(seq, _, _)| seq)
             .map(|(_, slot, tag)| (slot, tag))
+    }
+
+    /// The pending results.
+    pub(crate) fn len(&self) -> usize {
+        self.slots.iter().flatten().count()
     }
 
     /// Marks `slot` as read.

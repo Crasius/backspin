@@ -33,7 +33,7 @@ fn click(stage: &mut Stage, role: Role, name: &str) {
 
 pub(super) fn shoot(stage: &mut Stage, name: &str) {
     if shots_on() {
-        shots::save(&mut stage.harness, name).unwrap();
+        shots::save(&stage.harness, name).unwrap();
     }
 }
 

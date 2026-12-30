@@ -1,4 +1,8 @@
 {
+  "areas": {
+    "more": "More",
+    "more_hint": "What other add-ons show here"
+  },
   "board": {
     "size": "Size {part}",
     "taken": "That room is taken"

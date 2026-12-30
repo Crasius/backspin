@@ -3,11 +3,10 @@
 //! saved while that folder could not be written, under the fallback folder in the same shape
 //! (`crate::AppPaths`, The fallback folder).
 //!
-//! - [`scan`](fn@scan): finds every sidecar of both folders, pairs it with its `.mp4` and caches the
-//!   parsed sidecars in `library-index.json` keyed by path, length and modified time, so a
-//!   rescan parses only new or changed sidecars. The index is a cache: a missing, damaged or
-//!   foreign one means a full scan, never an error. A broken sidecar is skipped with a
-//!   [`ScanNote`], never fatal. A sidecar without its video but with a copy that stands for it
+//! - [`catalogue`]: what every program of Backspin knows of the clips, kept in one file and brought
+//!   up to date by a step per change, so nobody reads the folders to know the library.
+//! - [`scan`](fn@scan): the whole library after a look at both folders. A broken sidecar is skipped
+//!   with a [`ScanNote`], never fatal. A sidecar without its video but with a copy that stands for it
 //!   on an add-on's target is a clip only there ([`LibraryScan::remote_only`]).
 //! - Operations on entries ([`update_sidecar`], [`rename`], [`set_tags`], [`write_new`],
 //!   [`new_clip_path`], [`new_clip_path_or_fallback`]): every sidecar write is atomic; the id
@@ -44,6 +43,7 @@
 //!
 //! Scans and operations touch the disk: callers run them on a background thread (RS-DONT-06).
 
+pub mod catalogue;
 pub mod clip_move;
 mod delete;
 pub mod input;
@@ -71,7 +71,7 @@ pub use delete::{
     delete_clips_if, delete_files, log_delete_summary,
 };
 pub use ops::{
-    FellBack, NewClipPath, new_clip_path, new_clip_path_or_fallback, rename, set_tags,
+    ClipName, FellBack, NewClipPath, new_clip_path, new_clip_path_or_fallback, rename, set_tags,
     update_sidecar, write_new,
 };
 pub use patch::{CopyPatch, patch_brought_back, patch_copy};
@@ -135,11 +135,11 @@ pub struct LibraryScan {
     /// elsewhere).
     pub remote_only: Vec<ClipEntry>,
     pub notes: Vec<ScanNote>,
-    /// Sidecars this scan parsed; the others came from the index.
+    /// Sidecars this scan parsed; the others the catalogue knew.
     pub parsed: usize,
 }
 
-/// A file the scan skipped, or the index it could not save.
+/// A file the scan skipped.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScanNote {
     pub path: PathBuf,
@@ -157,6 +157,4 @@ pub enum ScanProblem {
     VideoMissing,
     /// A second sidecar with an id seen before (a copied clip); the first one by path wins.
     DuplicateId(ClipId),
-    /// The index could not be written; the next scan parses everything again.
-    IndexNotSaved(String),
 }

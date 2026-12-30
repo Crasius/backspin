@@ -28,7 +28,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use backspin_contract::CONTRACT;
-use backspin_contract::link::{FromHost, ToHost, Who};
+use backspin_contract::link::{FromHost, SPEAKS, ToHost, Who};
 use bsp_i18n::kept;
 use bsp_ipc::{DisconnectReason, HostClient, HostEvent, IpcError};
 use ui_view::Link;
@@ -307,7 +307,7 @@ impl Keeper {
     fn took(&self, found: Found) -> Option<HostClient> {
         match found {
             Found::Client(client) => {
-                self.set(State::Up);
+                self.set(State::Up(self.made.get()));
                 Some(client)
             }
             Found::Nothing(why) => {
@@ -325,7 +325,10 @@ impl Keeper {
         for tries in 0..TRIES {
             match self.connect() {
                 Ok(client) => {
-                    say(&client, &ToHost::Hello { who: Who::App, contract: CONTRACT });
+                    say(
+                        &client,
+                        &ToHost::Hello { who: Who::App, contract: CONTRACT, speaks: SPEAKS },
+                    );
                     waiting.0.iter().for_each(|said| say(&client, said));
                     return Found::Client(client);
                 }

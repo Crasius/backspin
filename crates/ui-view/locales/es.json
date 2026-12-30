@@ -1,4 +1,8 @@
 {
+  "areas": {
+    "more": "Más",
+    "more_hint": "Lo que otros add-ons muestran aquí"
+  },
   "board": {
     "size": "Tamaño de {part}",
     "taken": "Ese sitio está ocupado"

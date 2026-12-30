@@ -5,6 +5,8 @@
 //! D3D11 device on the high-performance adapter, so each is ignored in the normal run:
 //! `cargo test -p bsp-gpu -- --ignored`.
 
+use std::sync::Arc;
+
 use bsp_model::detect::{
     ClassMasks, ColourClass, Constraint, Contrast, FrameView, PixelLayout, RegionSpec, reduce,
 };
@@ -13,12 +15,25 @@ use bsp_model::units::{CaptureFormat, FrameSize, HdrLevels};
 use bsp_testkit::count_allocations;
 
 use crate::{
-    AdapterChoice, CapturePool, CaptureTexture, Converter, GpuDevice, MAX_REGIONS, OutputFormat,
-    OutputPool, PoolTexture, RegionStats, ToneState,
+    Adapter, AdapterChoice, CaptureTexture, Converter, GpuDevice, MAX_REGIONS, OutputFormat,
+    OutputPool, RegionStats, ToneState,
 };
 
 pub(super) fn device() -> GpuDevice {
     GpuDevice::new(AdapterChoice::HighPerformance).expect("a D3D11 device on the GPU")
+}
+
+#[test]
+#[ignore = "gpu: a D3D11 device on the high-performance adapter"]
+fn the_app_has_one_device_on_a_card_for_as_long_as_anybody_uses_it() {
+    let luid = Adapter::find(AdapterChoice::HighPerformance).unwrap().info().luid;
+    let window = GpuDevice::shared(luid).unwrap();
+    let player = std::thread::spawn(move || GpuDevice::shared(luid).unwrap()).join().unwrap();
+    assert!(Arc::ptr_eq(&window, &player), "a second device on the card");
+    let gone = Arc::downgrade(&window);
+    drop((window, player));
+    assert!(gone.upgrade().is_none(), "a device nobody uses stayed");
+    assert_eq!(GpuDevice::shared(luid).unwrap().luid(), luid);
 }
 
 /// A frame of tightly packed BGRA8 bytes, each pixel from `rgb`.
@@ -109,15 +124,14 @@ fn conversion_matches_the_cpu_bt709_reference_within_one_code_value() {
         (FrameSize::new(1280, 720), FrameSize::new(640, 360), 2),
     ];
     for (src, dst, factor) in cases {
-        // A surface larger than the content, copied through a pool like the capture callback.
+        // A surface larger than the picture in it, as after a window became smaller.
         let surface_size = FrameSize::new(src.width + 16, src.height + 8);
         let surface = capture_texture(&device, surface_size, &frame(surface_size, pattern));
-        let captures = CapturePool::new(&device, src, CaptureFormat::Bgra8, 1).unwrap();
-        let capture = captures.acquire().unwrap();
-        capture.texture().copy_from_surface(&device, surface.texture()).unwrap();
+        let format = CaptureFormat::Bgra8;
+        let capture = CaptureTexture::of_surface(&device, surface.texture(), src, format).unwrap();
         let outputs = OutputPool::new(&device, dst, OutputFormat::Nv12, 1).unwrap();
         let output = outputs.acquire().unwrap();
-        converter.convert(&device, capture.texture(), output.texture()).unwrap();
+        converter.convert(&device, &capture, output.texture()).unwrap();
         let (luma, chroma) = output.texture().read_planes(&device);
         let (want_luma, want_chroma) = bt709_reference(dst, factor);
         let luma_diff = max_difference("luma", &luma, &want_luma);
@@ -125,6 +139,30 @@ fn conversion_matches_the_cpu_bt709_reference_within_one_code_value() {
         println!("{src} -> {dst}: max luma diff {luma_diff}, max chroma diff {chroma_diff}");
         assert!(luma_diff <= 1 && chroma_diff <= 1, "{src} -> {dst}");
     }
+}
+
+/// A window that became smaller leaves the frames in flight on larger surfaces, and what lies past
+/// the picture there is an older one. At 3:2 the taps of the last pixels reach past the picture.
+#[test]
+#[ignore = "gpu: a D3D11 device on the high-performance adapter"]
+fn what_lies_past_the_picture_is_never_mixed_into_its_edge() {
+    let device = device();
+    let (src, dst) = (FrameSize::new(960, 540), FrameSize::new(640, 360));
+    let larger = FrameSize::new(src.width + 16, src.height + 8);
+    let alone = capture_texture(&device, src, &frame(src, pattern));
+    let past = |x, y| if x < src.width && y < src.height { pattern(x, y) } else { [255; 3] };
+    let surface = capture_texture(&device, larger, &frame(larger, past));
+    let format = CaptureFormat::Bgra8;
+    let cut = CaptureTexture::of_surface(&device, surface.texture(), src, format).unwrap();
+    let mut converter = Converter::new(&device, OutputFormat::Nv12).unwrap();
+    let outputs = OutputPool::new(&device, dst, OutputFormat::Nv12, 1).unwrap();
+    let mut planes = |source| {
+        let output = outputs.acquire().unwrap();
+        converter.convert(&device, source, output.texture()).unwrap();
+        output.texture().read_planes(&device)
+    };
+    let (want, got) = (planes(&alone), planes(&cut));
+    assert!(want == got, "the picture's edge shows what lies past it");
 }
 
 /// The CPU reference of the 4:4:4 pass: each output pixel the mean of its `factor`^2 source
@@ -622,24 +660,20 @@ fn convert_submit_and_poll_allocate_nothing_in_steady_state() {
     let device = device();
     let size = FrameSize::new(640, 360);
     let bgra = frame(size, pattern);
-    let captures = CapturePool::new(&device, size, CaptureFormat::Bgra8, 2).unwrap();
-    for texture in captures.textures() {
-        texture.upload_bgra(&device, &bgra);
-    }
+    let capture = capture_texture(&device, size, &bgra);
     let outputs =
         OutputPool::new(&device, FrameSize::new(320, 180), OutputFormat::Nv12, 2).unwrap();
     let mut converter = Converter::new(&device, OutputFormat::Nv12).unwrap();
     let mut stats = RegionStats::new(&device, &regions(), &[crimson(), white()]).unwrap();
     let mut masks = stats.masks();
     let mut step = |i: i64| {
-        let capture = captures.acquire().unwrap();
         let output = outputs.acquire().unwrap();
         // A new tone state every frame, as during the latch's ease: new constants, no allocation.
         let tone = ToneState::between(f32::from(u16::try_from(i % 600).unwrap()) / 600.0);
         converter.set_tone(tone);
         stats.set_tone(tone);
-        converter.convert(&device, capture.texture(), output.texture()).unwrap();
-        stats.submit(&device, capture.texture(), Timestamp::from_hns(i)).unwrap();
+        converter.convert(&device, &capture, output.texture()).unwrap();
+        stats.submit(&device, &capture, Timestamp::from_hns(i)).unwrap();
         let _tag = stats.poll(&device, &mut masks).unwrap();
         let _mean = converter.take_mean_gpu_us();
     };

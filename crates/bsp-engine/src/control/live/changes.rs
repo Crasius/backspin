@@ -2,14 +2,14 @@
 //! (`crate::config`, Changes). The ring keeps its packets and a running recording goes on in its
 //! file.
 //!
-//! - **Rate control.** A command to the encoder thread (`frame::encode`, A new rate control),
+//! - **Rate control.** A command to the video thread (`frame::encode`, A new rate control),
 //!   sent without waiting; the thread takes it between two frames (PL-01: it never waits for the
-//!   control thread). While a device rebuild runs there is no encoder thread, and the rebuild
+//!   control thread). While a device rebuild runs there is no video thread, and the rebuild
 //!   starts the next one from the settings in force. NVENC refuses a bitrate above what the
-//!   AV1 level of the running stream allows; the encoder thread says so, and the control
+//!   AV1 level of the running stream allows; the video thread says so, and the control
 //!   thread's next wake restarts the pipeline ([`rate_refused`]). A lower bitrate, one within
 //!   the level and constant quality stay in the stream.
-//! - **Sharper regions**. A command to the encoder thread like the rate control's; the
+//! - **Sharper regions**. A command to the video thread like the rate control's; the
 //!   thread writes the encoder's QP delta map between two frames (`frame::encode`, Sharper
 //!   regions). Nothing in the stream but the quantizers of the next frames changes, so no
 //!   encoder refuses it.
@@ -144,20 +144,18 @@ fn take_limits(live: &Live, budget: ByteSize, span: TimeSpan) {
 }
 
 fn set_rate(live: &mut Live, rate: RateControl, now: Timestamp) -> Result<(), String> {
-    if let Some((_, commands)) = &live.encode {
-        commands
-            .try_send(EncoderCommand::Rate(rate))
-            .map_err(|_| "the encoder thread did not take the new rate control".to_owned())?;
+    if live.video.as_ref().is_some_and(|video| !video.send(EncoderCommand::Rate(rate))) {
+        return Err("the video thread did not take the new rate control".to_owned());
     }
     live.rate_changed = Some(now);
     Ok(())
 }
 
 fn set_regions(live: &Live, regions: SharpRegions) -> Result<(), String> {
-    let Some((_, commands)) = &live.encode else { return Ok(()) };
-    commands
-        .try_send(EncoderCommand::Regions(regions))
-        .map_err(|_| "the encoder thread did not take the new sharper regions".to_owned())
+    if live.video.as_ref().is_some_and(|video| !video.send(EncoderCommand::Regions(regions))) {
+        return Err("the video thread did not take the new sharper regions".to_owned());
+    }
+    Ok(())
 }
 
 fn set_cursor(live: &mut Live, on: bool) -> Result<(), String> {

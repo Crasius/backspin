@@ -68,7 +68,6 @@ fn an_exports_progress_never_falls() {
         let progress = |step, pass, frames_done| {
             say(notices, &ExportNotice::Progress { step, pass, frames_done, frames: 100 });
         };
-        progress(ExportStep::Reading, 1, 100);
         progress(ExportStep::Encoding, 1, 50);
         let mut noise = notices;
         writeln!(noise, "no notice").unwrap();
@@ -83,7 +82,7 @@ fn an_exports_progress_never_falls() {
     let told = |done, total| heard.lock().unwrap().push((done, total));
     let in_front = Arc::new(InFront::default());
     assert_eq!(run(&exporter, &in_front, "progress", (&StopSignal::new(), &told)), Ok(()));
-    assert_eq!(*heard.lock().unwrap(), [(50, WHOLE), (500, WHOLE), (500, WHOLE), (WHOLE, WHOLE)]);
+    assert_eq!(*heard.lock().unwrap(), [(475, WHOLE), (475, WHOLE), (WHOLE, WHOLE)]);
 }
 
 /// A stop reaches a worker that says nothing, and a game in front pauses it until it leaves.

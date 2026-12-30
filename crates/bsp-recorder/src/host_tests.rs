@@ -1,15 +1,21 @@
 //! The line to the add-on host against a host's pipe in this process. Every step waits for a
 //! message, none for a time.
 
+use std::sync::Weak;
 use std::sync::atomic::AtomicUsize;
+use std::sync::mpsc::Receiver;
+use std::thread;
 
-use backspin_contract::link::About;
+use backspin_contract::link::{About, Who};
+use backspin_contract::message::{GameRun, topic};
 use backspin_contract::op::{Fault, FaultKind, RecorderOp};
+use backspin_contract::package::{Package, Setup};
 use bsp_integration::{LogQuery, PollMemory, Reach, Reached, Said};
 use bsp_ipc::{ClientId, HostServer};
 use bsp_model::game::GameId;
-use bsp_model::time::{ManualClock, WallTime};
+use bsp_model::time::{ManualClock, TimeSpan, Timestamp, WallTime};
 
+use super::keeper::{LIVES, MOST_KEPT, MOST_TRIES};
 use super::*;
 
 /// The number of the first message the engine takes.
@@ -24,8 +30,6 @@ struct Stage {
     /// What the engine gets.
     engine: Receiver<FromHost>,
 }
-
-type Commands = Receiver<(ClientId, ToHost)>;
 
 impl Stage {
     /// The line; `serve` is what starting the host does.
@@ -54,24 +58,70 @@ impl Stage {
         Self { name, starts, link, engine }
     }
 
-    /// The line looks at its deadline; everything told before is done then.
-    fn look(&self) {
+    /// The line looks at its deadline; everything told before is done then. Whether it has a line
+    /// it lets go of unless something comes.
+    fn look(&self) -> bool {
         let (done, is_done) = mpsc::channel();
         self.link.0.does(Do::Look(done));
-        is_done.recv().unwrap();
+        is_done.recv().unwrap()
     }
 }
 
-fn server(name: &str) -> (HostServer, Commands) {
-    let (heard, commands) = mpsc::channel();
-    let serve = move |client, command| {
-        let _over = heard.send((client, command));
-    };
-    (HostServer::start(name, serve).unwrap(), commands)
+/// What the one add-on needs that is on: it has code and brings `game`.
+fn needs(game: &str, setup: Setup) -> Needs {
+    let games = vec![format!(r#"{{"id":"{game}"}}"#)];
+    let setup = Setup { games, ..setup };
+    Needs::of([&Package { has_code: true, setup, ..Package::default() }])
 }
 
-fn next(heard: &Commands) -> (ClientId, ToHost) {
-    heard.recv().unwrap()
+/// One reads what the game says.
+fn parser() -> Needs {
+    needs("kovaaks", Setup::default())
+}
+
+/// One listens to `topics`.
+fn listener(topics: &[&str]) -> Needs {
+    let listens = topics.iter().map(|&own| own.to_owned()).collect();
+    needs("kovaaks", Setup { listens, ..Setup::default() })
+}
+
+fn background() -> Needs {
+    needs("kovaaks", Setup { works_in_background: true, ..Setup::default() })
+}
+
+/// What a host hears; it says Welcome when the test reads its Hello ([`next`]).
+struct Commands {
+    heard: Receiver<(ClientId, ToHost)>,
+    host: Weak<HostServer>,
+}
+
+fn server(name: &str) -> (Arc<HostServer>, Commands) {
+    let (says, heard) = mpsc::channel();
+    let serve = move |client, command| {
+        let _over = says.send((client, command));
+    };
+    let host = Arc::new(HostServer::start(name, serve).unwrap());
+    let commands = Commands { heard, host: Arc::downgrade(&host) };
+    (host, commands)
+}
+
+fn next(commands: &Commands) -> (ClientId, ToHost) {
+    let (client, message) = commands.heard.recv().unwrap();
+    if matches!(message, ToHost::Hello { .. }) {
+        let host = commands.host.upgrade().unwrap();
+        host.send(client, &FromHost::Welcome { contract: CONTRACT, addons: Vec::new() }).unwrap();
+    }
+    (client, message)
+}
+
+/// Says Welcome.
+fn greet(commands: &Commands) {
+    assert!(matches!(next(commands).1, ToHost::Hello { who: Who::Recorder, .. }));
+}
+
+/// It hears Hello, and nobody there says a word: a host on its way out.
+fn ignore(commands: &Commands) {
+    assert!(matches!(commands.heard.recv().unwrap().1, ToHost::Hello { .. }));
 }
 
 fn kovaaks() -> &'static Game {
@@ -104,7 +154,15 @@ fn manual() -> Arc<ManualClock> {
 }
 
 fn runs() -> ToHost {
-    ToHost::Running(vec![GameRun { game: "kovaaks".to_owned(), ..GameRun::default() }])
+    ToHost::Running(vec![run("kovaaks")])
+}
+
+fn run(game: &str) -> GameRun {
+    GameRun { game: game.to_owned(), ..GameRun::default() }
+}
+
+fn saved(clip: u128) -> ToHost {
+    ToHost::Saved { clip: ClipId(clip), video: format!("{clip}.mp4") }
 }
 
 /// The entry of an add-on in the tray menu.
@@ -119,12 +177,12 @@ fn picked() -> ToHost {
 fn what_an_add_on_said_in_a_step_is_there_before_its_answer() {
     let (serves, up) = mpsc::channel();
     let stage = Stage::new(move |name| serves.send(server(name)).unwrap());
-    stage.link.needs(Needs::Games);
+    stage.link.needs(parser());
     stage.link.tell(runs());
     stage.starts.recv().unwrap();
     let (host, heard) = up.recv().unwrap();
     let (client, hello) = next(&heard);
-    assert!(matches!(hello, ToHost::Hello { who: Who::Recorder, contract: CONTRACT }));
+    assert!(matches!(hello, ToHost::Hello { who: Who::Recorder, contract: CONTRACT, .. }));
     assert_eq!(next(&heard).1, runs(), "said once, although it was the first word too");
 
     let code = stage.link.code(kovaaks());
@@ -156,7 +214,7 @@ fn a_question_outlives_the_host_that_died_on_it() {
     let (serves, up) = mpsc::channel();
     let own = Arc::clone(&clock) as Arc<dyn Clock>;
     let stage = Stage::at(own, move |name| serves.send(server(name)).unwrap());
-    stage.link.needs(Needs::Games);
+    stage.link.needs(parser());
     stage.link.tell(runs());
     let (host, heard) = up.recv().unwrap();
     let code = stage.link.code(kovaaks());
@@ -170,7 +228,7 @@ fn a_question_outlives_the_host_that_died_on_it() {
     clock.advance(LIVES);
     stage.look();
     let (host, heard) = up.recv().unwrap();
-    assert!(matches!(next(&heard).1, ToHost::Hello { .. }));
+    greet(&heard);
     assert_eq!(next(&heard).1, runs());
     let (client, again) = asked(&heard);
     assert_eq!(again, first, "the same question");
@@ -184,7 +242,7 @@ fn a_question_outlives_the_host_that_died_on_it() {
 fn a_question_that_ends_its_add_on_is_given_up_after_a_few_tries() {
     let (serves, up) = mpsc::channel();
     let stage = Stage::new(move |name| serves.send(server(name)).unwrap());
-    stage.link.needs(Needs::Games);
+    stage.link.needs(parser());
     let ask = || {
         let code = stage.link.code(kovaaks());
         let own = Arc::clone(&code);
@@ -214,10 +272,9 @@ fn a_question_that_ends_its_add_on_is_given_up_after_a_few_tries() {
 fn an_add_on_that_works_in_the_background_has_a_host_before_any_game_runs() {
     let (serves, up) = mpsc::channel();
     let stage = Stage::new(move |name| serves.send(server(name)).unwrap());
-    stage.link.needs(Needs::Always);
+    stage.link.needs(background());
     let (_host, heard) = up.recv().unwrap();
-    assert!(matches!(next(&heard).1, ToHost::Hello { who: Who::Recorder, .. }));
-    assert_eq!(next(&heard).1, ToHost::Running(Vec::new()));
+    greet(&heard);
 }
 
 /// A host that dies young is not started again at once; the end of the pause brings it back for an
@@ -228,9 +285,9 @@ fn an_add_on_that_works_in_the_background_gets_its_host_back_after_the_pause() {
     let (serves, up) = mpsc::channel();
     let own = Arc::clone(&clock) as Arc<dyn Clock>;
     let stage = Stage::at(own, move |name| serves.send(server(name)).unwrap());
-    stage.link.needs(Needs::Always);
+    stage.link.needs(background());
     let (host, heard) = up.recv().unwrap();
-    assert!(matches!(next(&heard).1, ToHost::Hello { .. }));
+    greet(&heard);
     drop(host);
     assert_eq!(stage.engine.recv().unwrap(), FromHost::Silent(String::new()));
     stage.look();
@@ -243,12 +300,11 @@ fn an_add_on_that_works_in_the_background_gets_its_host_back_after_the_pause() {
     stage.look();
     assert_eq!(stage.starts.try_iter().count(), 1);
     let (host, heard) = up.recv().unwrap();
-    assert!(matches!(next(&heard).1, ToHost::Hello { .. }));
-    assert_eq!(next(&heard).1, ToHost::Running(Vec::new()));
+    greet(&heard);
 
     drop(host);
     assert_eq!(stage.engine.recv().unwrap(), FromHost::Silent(String::new()));
-    stage.link.needs(Needs::Games);
+    stage.link.needs(parser());
     clock.advance(LIVES);
     stage.look();
     assert_eq!(stage.starts.try_iter().count(), 0, "nobody wants it any more");
@@ -261,18 +317,15 @@ fn a_host_on_its_way_out_holds_up_no_question() {
     let (serves, up) = mpsc::channel();
     let stage = Stage::new(move |name| serves.send(server(name)).unwrap());
     let (leaving, heard) = server(&stage.name);
-    stage.link.needs(Needs::Games);
+    stage.link.needs(parser());
     let code = stage.link.code(kovaaks());
     let waits = thread::spawn(move || code.ask(question()));
-    let (_, first) = asked(&heard);
+    ignore(&heard);
     drop(leaving);
 
     let (host, heard) = up.recv().unwrap();
-    assert!(matches!(next(&heard).1, ToHost::Hello { .. }));
-    assert_eq!(next(&heard).1, ToHost::Running(Vec::new()));
-    let (client, again) = asked(&heard);
-    assert_eq!(again, first, "the same question");
-    answer(&host, (client, again), Ok(GameAnswer::Silent(PollMemory::default())));
+    greet(&heard);
+    answer(&host, asked(&heard), Ok(GameAnswer::Silent(PollMemory::default())));
     assert!(matches!(waits.join().unwrap(), GameAnswer::Silent(_)));
 }
 
@@ -285,15 +338,14 @@ fn what_an_add_on_must_not_miss_waits_for_the_next_host() {
     let (serves, up) = mpsc::channel();
     let own = Arc::clone(&clock) as Arc<dyn Clock>;
     let stage = Stage::at(own, move |name| serves.send(server(name)).unwrap());
-    stage.link.needs(Needs::Games);
+    stage.link.needs(listener(&[topic::GAME_ENDED, topic::CLIP_SAVED]));
     stage.link.tell(runs());
     let (host, heard) = up.recv().unwrap();
-    assert!(matches!(next(&heard).1, ToHost::Hello { .. }));
+    greet(&heard);
     drop(host);
     assert_eq!(stage.engine.recv().unwrap(), FromHost::Silent(String::new()));
 
-    let saved = ToHost::Saved("clip.mp4".to_owned());
-    stage.link.tell(saved.clone());
+    stage.link.tell(saved(1));
     stage.link.tell(picked());
     stage.link.tell(ToHost::Running(Vec::new()));
     clock.advance(LIVES - TimeSpan::from_millis(1));
@@ -303,15 +355,14 @@ fn what_an_add_on_must_not_miss_waits_for_the_next_host() {
     clock.advance(TimeSpan::from_millis(1));
     stage.look();
     let (_host, heard) = up.recv().unwrap();
-    assert!(matches!(next(&heard).1, ToHost::Hello { .. }));
+    greet(&heard);
     assert_eq!(next(&heard).1, runs());
-    assert_eq!(next(&heard).1, saved);
+    assert_eq!(next(&heard).1, saved(1));
     assert_eq!(next(&heard).1, picked());
     assert_eq!(next(&heard).1, ToHost::Running(Vec::new()));
     stage.look();
-    let another = ToHost::Saved("another.mp4".to_owned());
-    stage.link.tell(another.clone());
-    assert_eq!(next(&heard).1, another, "each once");
+    stage.link.tell(saved(2));
+    assert_eq!(next(&heard).1, saved(2), "each once");
 }
 
 /// Regression: with more kept than fits, the word that named the game went first, and an add-on
@@ -322,24 +373,216 @@ fn the_clips_of_a_long_evening_without_a_host_still_belong_to_their_game() {
     let (serves, up) = mpsc::channel();
     let own = Arc::clone(&clock) as Arc<dyn Clock>;
     let stage = Stage::at(own, move |name| serves.send(server(name)).unwrap());
-    stage.link.needs(Needs::Games);
+    stage.link.needs(listener(&[topic::GAME_ENDED, topic::CLIP_SAVED]));
     stage.link.tell(runs());
     let (host, heard) = up.recv().unwrap();
-    assert!(matches!(next(&heard).1, ToHost::Hello { .. }), "it is there before it goes");
+    greet(&heard);
     drop(host);
     assert_eq!(stage.engine.recv().unwrap(), FromHost::Silent(String::new()));
 
-    let saved = |clip: usize| ToHost::Saved(format!("{clip}.mp4"));
-    for clip in 0..MOST_KEPT {
-        stage.link.tell(saved(clip));
+    let clip = |number: usize| saved(number as u128);
+    for number in 0..=MOST_KEPT {
+        stage.link.tell(clip(number));
     }
     stage.look();
     clock.advance(LIVES);
     stage.look();
     let (_host, heard) = up.recv().unwrap();
-    assert!(matches!(next(&heard).1, ToHost::Hello { .. }));
+    greet(&heard);
     assert_eq!(next(&heard).1, runs());
-    assert_eq!(next(&heard).1, saved(1), "the oldest clip made room");
+    assert_eq!(next(&heard).1, clip(1), "the oldest clip made room");
+}
+
+/// Regression: an add-on that only shows something had a host started beside every game, with
+/// all of the library read for nobody.
+///
+/// A game no add-on reads starts none, and neither do its clips. The host of an app that opens
+/// meanwhile hears of the game all the same, since videos nobody waits for wait for its end; one
+/// that ends is the app's to start again.
+#[test]
+fn beside_a_game_no_add_on_reads_only_a_host_that_runs_already_hears_of_it() {
+    let stage = Stage::new(|_| {});
+    let other = ToHost::Running(vec![run("the-finals")]);
+    stage.link.needs(parser());
+    stage.link.tell(other.clone());
+    stage.link.tell(saved(1));
+    let app = ClientId::default();
+    stage.link.app_has_host(app, true);
+    assert!(!stage.look());
+    assert_eq!(stage.starts.try_iter().count(), 0, "nobody needs one");
+
+    for clip in [2, 3] {
+        let (host, heard) = server(&stage.name);
+        stage.link.app_has_host(app, true);
+        greet(&heard);
+        assert_eq!(next(&heard).1, other);
+        stage.link.tell(saved(clip));
+        assert_eq!(next(&heard).1, saved(clip));
+        assert!(stage.look(), "it stays while the game runs");
+        drop(host);
+        assert_eq!(stage.engine.recv().unwrap(), FromHost::Silent(String::new()));
+    }
+    assert!(!stage.look());
+    assert_eq!(stage.starts.try_iter().count(), 0, "the app starts its own");
+}
+
+/// Regression: the line went a minute after the game it was for, or after an entry of the tray menu
+/// the user picked beside a game no add-on reads. What the add-on had ordered the recorder to record
+/// ran on with nobody to end it, and the videos its host held back were made beside the game.
+#[test]
+fn a_line_that_is_there_stays_until_no_game_runs_or_no_add_on_is_on() {
+    let is_over: [fn(&HostLink); 2] =
+        [|link| link.tell(ToHost::Running(Vec::new())), |link| link.needs(Needs::default())];
+    for ends in is_over {
+        let (serves, up) = mpsc::channel();
+        let stage = Stage::new(move |name| serves.send(server(name)).unwrap());
+        stage.link.needs(parser());
+        let other = ToHost::Running(vec![run("the-finals")]);
+        stage.link.tell(other.clone());
+        stage.link.tell(picked());
+        let (host, heard) = up.recv().unwrap();
+        greet(&heard);
+        assert_eq!(next(&heard).1, other);
+        let (client, message) = next(&heard);
+        assert_eq!(message, picked());
+        let op = RecorderOp::SaveClip { length: None };
+        let order = FromHost::Order { order: "clip".to_owned(), addon: "lamp".to_owned(), op };
+        host.send(client, &order).unwrap();
+        assert_eq!(stage.engine.recv().unwrap(), order);
+        assert!(stage.look(), "nobody needs it, and the game runs");
+
+        ends(&stage.link);
+        assert!(!stage.look(), "then it goes");
+        let silent = FromHost::Silent(String::new());
+        assert_eq!(stage.engine.try_recv().unwrap(), silent, "and nothing add-ons ordered holds");
+    }
+}
+
+/// Regression: a host that was about to end took the word of the clip and never read it, or none
+/// came at all, and nobody was told of the clip again.
+#[test]
+fn a_saved_clip_goes_to_the_next_host_until_one_says_it_told_everybody() {
+    let clock = manual();
+    let (serves, up) = mpsc::channel();
+    let own = Arc::clone(&clock) as Arc<dyn Clock>;
+    let stage = Stage::at(own, move |name| serves.send(server(name)).unwrap());
+    let (leaving, heard) = server(&stage.name);
+    stage.link.needs(listener(&[topic::CLIP_SAVED]));
+    stage.link.tell(saved(1));
+    ignore(&heard);
+    drop(leaving);
+
+    let (host, heard) = up.recv().unwrap();
+    greet(&heard);
+    assert_eq!(next(&heard).1, saved(1), "nobody read it before");
+    // The leaving one may have taken the line more than once.
+    stage.engine.try_iter().for_each(drop);
+    drop(host);
+    assert_eq!(stage.engine.recv().unwrap(), FromHost::Silent(String::new()));
+    stage.look();
+    assert_eq!(stage.starts.try_iter().count(), 1, "that one died young");
+
+    clock.advance(LIVES);
+    stage.look();
+    let (host, heard) = up.recv().unwrap();
+    greet(&heard);
+    let (client, again) = next(&heard);
+    assert_eq!(again, saved(1), "a lone clip is reason enough");
+    host.send(client, &FromHost::Took(ClipId(1))).unwrap();
+    // The word after it says that the line has read it.
+    host.send(client, &FromHost::Release("none".to_owned())).unwrap();
+    assert_eq!(stage.engine.recv().unwrap(), FromHost::Release("none".to_owned()));
+    drop(host);
+    assert_eq!(stage.engine.recv().unwrap(), FromHost::Silent(String::new()));
+    clock.advance(LIVES);
+    assert!(!stage.look());
+    assert_eq!(stage.starts.try_iter().count(), 1, "nobody has to hear of it any more");
+}
+
+/// Regression: with nobody who listens to games, the next host heard which game ran when a clip was
+/// saved, and never that another one runs by now.
+#[test]
+fn the_next_host_hears_at_last_which_game_runs_now() {
+    let clock = manual();
+    let (serves, up) = mpsc::channel();
+    let own = Arc::clone(&clock) as Arc<dyn Clock>;
+    let stage = Stage::at(own, move |name| serves.send(server(name)).unwrap());
+    stage.link.needs(listener(&[topic::CLIP_SAVED]));
+    let [first, second] = ["the-finals", "fortnite"].map(|own| ToHost::Running(vec![run(own)]));
+    stage.link.tell(first.clone());
+    stage.link.tell(saved(1));
+    let (host, heard) = up.recv().unwrap();
+    ignore(&heard);
+    drop(host);
+    assert_eq!(stage.engine.recv().unwrap(), FromHost::Silent(String::new()));
+    stage.link.tell(second.clone());
+    clock.advance(LIVES);
+    stage.look();
+
+    let (_host, heard) = up.recv().unwrap();
+    greet(&heard);
+    assert_eq!(next(&heard).1, first);
+    assert_eq!(next(&heard).1, saved(1));
+    assert_eq!(next(&heard).1, second);
+}
+
+/// Regression: the app's word of its next host came before the line had heard that the old one
+/// ended, and then nobody joined the next.
+#[test]
+fn the_host_that_replaces_one_is_joined_although_its_word_came_first() {
+    let stage = Stage::new(|_| {});
+    let game = ToHost::Running(vec![run("the-finals")]);
+    stage.link.needs(parser());
+    stage.link.tell(game.clone());
+    let (old, heard) = server(&stage.name);
+    let app = ClientId::default();
+    stage.link.app_has_host(app, true);
+    greet(&heard);
+    assert_eq!(next(&heard).1, game);
+
+    // The next one is there by the time the line hears that the old one ended.
+    let ((gone, is_gone), (serves, up)) = (mpsc::channel(), mpsc::channel());
+    let (name, is_gone) = (stage.name.clone(), Mutex::new(is_gone));
+    stage.link.listen(move |_| {
+        is_gone.lock().unwrap().recv().unwrap();
+        serves.send(server(&name)).unwrap();
+        0
+    });
+    stage.link.app_has_host(app, true);
+    assert!(stage.look(), "the line has the old one");
+    drop(old);
+    gone.send(()).unwrap();
+    let (_host, heard) = up.recv().unwrap();
+    greet(&heard);
+    assert_eq!(next(&heard).1, game);
+
+    stage.link.0.does(Do::Ended(1, "a late word".to_owned()));
+    assert!(stage.look(), "of the first one, not of this one");
+}
+
+/// Game A closes, B starts, and only then A's last clip is written. An add-on that listens to clips
+/// has a host started for the clip alone, which hears first that A was still there, and of A's end
+/// after the clip.
+#[test]
+fn the_last_clip_of_a_game_is_heard_before_its_end_though_no_host_ran() {
+    let (serves, up) = mpsc::channel();
+    let stage = Stage::new(move |name| serves.send(server(name)).unwrap());
+    stage.link.needs(listener(&[topic::CLIP_SAVED]));
+    let (first, second) = (run("the-finals"), run("fortnite"));
+    let ended = GameRun { ended: backspin_contract::clip::Time(7), ..first.clone() };
+    let both = ToHost::Running(vec![second.clone(), ended]);
+    stage.link.tell(ToHost::Running(vec![first]));
+    stage.link.tell(both.clone());
+    stage.look();
+    assert_eq!(stage.starts.try_iter().count(), 0, "no clip yet");
+
+    stage.link.tell(saved(9));
+    stage.link.tell(ToHost::Running(vec![second.clone()]));
+    let (_host, heard) = up.recv().unwrap();
+    greet(&heard);
+    assert_eq!(next(&heard).1, both);
+    assert_eq!(next(&heard).1, saved(9));
+    assert_eq!(next(&heard).1, ToHost::Running(vec![second]));
 }
 
 /// Regression-prone (`AGENTS.md`, Secrets): a match report's session goes over the line, and no
@@ -353,7 +596,7 @@ fn no_text_of_the_line_holds_a_credential() {
     };
     let (serves, up) = mpsc::channel();
     let stage = Stage::new(move |name| serves.send(server(name)).unwrap());
-    stage.link.needs(Needs::Games);
+    stage.link.needs(parser());
     let code = stage.link.code(kovaaks());
     let of = LogQuery::new(&MARKER);
     let got = vec![Reached::Loopback(Ok(MARKER.to_owned()))];
@@ -400,11 +643,11 @@ fn the_background_add_ons_are_asked_for_only_while_one_is_switched_on() {
         stage.look();
         stage.starts.try_iter().count()
     };
-    assert_eq!(started(&stage, Needs::Nothing), 0, "off at the start and after a reload");
-    assert_eq!(started(&stage, Needs::Always), 1, "switched on");
+    assert_eq!(started(&stage, Needs::default()), 0, "off at the start and after a reload");
+    assert_eq!(started(&stage, background()), 1, "switched on");
     let _host = up.recv().unwrap();
-    assert_eq!(started(&stage, Needs::Always), 0, "still on: the one that runs");
-    assert_eq!(started(&stage, Needs::Nothing), 0, "switched off: the host ends itself");
+    assert_eq!(started(&stage, background()), 0, "still on: the one that runs");
+    assert_eq!(started(&stage, Needs::default()), 0, "switched off: the host ends itself");
 }
 
 /// The user picks an add-on's entry in the tray menu while no game runs: that starts the host, which
@@ -415,7 +658,7 @@ fn an_entry_of_the_tray_menu_starts_the_host_and_its_word_comes_back() {
     let stage = Stage::new(move |name| serves.send(server(name)).unwrap());
     let (says, said) = mpsc::channel();
     stage.link.tells(move |balloon| says.send(balloon).unwrap());
-    stage.link.needs(Needs::Games);
+    stage.link.needs(parser());
     stage.link.tell(picked());
     stage.starts.recv().unwrap();
     let (host, heard) = up.recv().unwrap();

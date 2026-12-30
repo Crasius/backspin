@@ -172,8 +172,7 @@ impl Staged {
     pub fn show(&mut self, ctx: &Context, library: &mut Library) {
         if let Some(sheet) = self.sheets.last() {
             let mut parts = Asked::default();
-            let mut painter =
-                Painter { places: &self.places, pictures: &mut self.pictures, parts: &mut parts };
+            let mut painter = Painter::new(&self.places, &mut self.pictures, &mut parts);
             let id = egui::Id::unique(("stage popup", sheet.ask));
             let own = (id, sheet.title.as_str(), &sheet.added);
             let is_left = popup::show(ctx, &mut painter, own, &sheet.at);

@@ -16,9 +16,6 @@
 //!   ends a start before the next one begins, and a handler that comes back later writes nothing.
 //! - **A click stands behind what comes of it** ([`crate::runner::clicks`]): what the add-on says in the
 //!   turn of the click, and in the turn of each answer to an operation that began in such a turn.
-//! - **What a game says is heard where the recorder works** (PL-07): the thread of an add-on with a game
-//!   yields to the game as the recorder's own threads do, below normal priority and on their processors
-//!   while one runs ([`NetworkThreads`]).
 //! - **After a trap the instance is gone.** Its module would still answer, with a state that broke
 //!   in the middle; so the thread ends with it, and the next start has a new one.
 
@@ -26,6 +23,7 @@ pub(crate) mod clicks;
 pub(crate) mod code;
 pub(crate) mod input;
 pub(crate) mod mail;
+pub(crate) mod walls;
 pub(crate) mod window;
 
 use std::collections::{HashMap, HashSet};
@@ -49,7 +47,6 @@ use backspin_contract::place::{Content, Subject};
 use backspin_contract::storage::Plays;
 use backspin_contract::{Blob, decode, encode};
 use bsp_model::time::{WallTime, utc_offset_minutes_at};
-use bsp_storage::threads::NetworkThreads;
 use bsp_store::{AppPaths, library};
 use bsp_wasm::{Limits, thread_time};
 
@@ -60,9 +57,10 @@ use crate::library::{Clips, Held, Library, clip_of};
 use crate::net::http::Lines;
 use crate::permission;
 use crate::runner::clicks::{Clicks, Turn};
-use crate::runner::code::{Codes, Works};
+use crate::runner::code::{Codes, Kept, Works};
 use crate::runner::input::Inputs;
 use crate::runner::mail::{Letter, Mail, Taken};
+use crate::runner::walls::{For, Told, Wall};
 use crate::runner::window::Windows;
 use crate::world::World;
 
@@ -80,8 +78,8 @@ pub(crate) struct Shared {
     pub(crate) windows: Arc<Windows>,
     /// The games that run, the one in front first.
     pub(crate) running: RwLock<Vec<GameRun>>,
-    /// Where the threads of the games' add-ons run (module doc).
-    pub(crate) threads: NetworkThreads,
+    /// What the wall shows, as the app said it last.
+    pub(crate) wall: RwLock<Arc<Wall>>,
     pub(crate) language: RwLock<String>,
     pub(crate) limits: Limits,
     pub(crate) lines: Lines,
@@ -89,6 +87,12 @@ pub(crate) struct Shared {
     pub(crate) world: World,
     #[cfg(feature = "test-support")]
     pub(crate) native: Option<crate::testing::Natives>,
+}
+
+impl Shared {
+    pub(crate) fn wall(&self) -> Arc<Wall> {
+        Arc::clone(&self.wall.read().unwrap_or_else(PoisonError::into_inner))
+    }
 }
 
 /// What an add-on holds and used, for the Add-ons page.
@@ -134,11 +138,13 @@ pub(crate) struct Run {
     pub(crate) package: Arc<Package>,
     pub(crate) folder: PathBuf,
     pub(crate) is_ours: bool,
+    pub(crate) code: Arc<Kept>,
     pub(crate) keep: Arc<Keep>,
     pub(crate) refused: Arc<RwLock<Vec<Permission>>>,
     pub(crate) stored: Stored,
     /// The input it asked for last.
     pub(crate) inputs: Inputs,
+    pub(crate) walls: Told,
     pub(crate) usage: Arc<Usage>,
     pub(crate) mail: Arc<Mail>,
     pub(crate) life: Arc<Life>,
@@ -159,7 +165,7 @@ impl Run {
         let own = Arc::new(self);
         thread.spawn(move || {
             let why = Runner::new(&own).and_then(|mut runner| runner.work()).err();
-            own.mail.close();
+            // Its mail stays for the core, which gives the next start what still waits there.
             own.life.while_living(|| own.usage.memory.store(0, Ordering::Relaxed));
             own.send(Event::Ended { addon: own.package.id.clone(), run: own.run, why });
         })?;
@@ -183,7 +189,10 @@ impl Run {
 
     fn answer(&self, question: Question) -> Answer {
         let clips = || self.shared.library.clips();
-        if matches!(question, Question::Clip(_) | Question::Clips(_) | Question::Described) {
+        if matches!(
+            question,
+            Question::Clip(_) | Question::Clips(_) | Question::Described | Question::OnWall { .. }
+        ) {
             self.has_clips.store(true, Ordering::SeqCst);
         }
         if !self.may_ask(&question) {
@@ -199,6 +208,12 @@ impl Run {
             }
             Question::Clips(query) => Answer::Clips(clips().find(&query, &self.package.id)),
             Question::Described => Answer::Described(Box::new(clips().described().clone())),
+            Question::OnWall { wall, first, count } => {
+                let wall = self.walls.wall(wall);
+                Answer::OnWall(
+                    wall.map(|wall| wall.clips(&clips(), first, count)).unwrap_or_default(),
+                )
+            }
             Question::Settings { game } => Answer::Settings(self.keep.settings(game.as_deref())),
             Question::Saved(name) => Answer::Saved(self.keep.saved(&name)),
             Question::HasSecret(name) => Answer::HasSecret(self.keep.has_secret(&name)),
@@ -281,13 +296,9 @@ impl Runner {
     }
 
     fn work(&mut self) -> Result<(), String> {
-        let has_game = !self.run.package.setup.games.is_empty();
         self.give(&ToAddon::Setup, None)?;
         self.run.send(Event::Began { addon: self.run.package.id.clone(), run: self.run.run });
         while let Some(taken) = self.run.mail.take() {
-            if has_game {
-                self.run.shared.threads.place_current();
-            }
             match taken {
                 Taken::Letter(letter) => {
                     let by = self.behind(&letter);
@@ -331,9 +342,11 @@ impl Runner {
         match letter {
             Letter::Show { view, contribution, about, is_again } => {
                 let clips = clips_for(&about, &self.run.shared.library);
+                let wall = self.run.shared.wall();
+                self.run.walls.hears(&about, &wall, For::View);
                 let own = Asked {
                     contribution: contribution.clone(),
-                    about: identity(&about, &clips),
+                    about: identity(&about, &clips, &wall),
                     clips: listed(&about, &clips),
                 };
                 let was = self.asked.remove(&view).filter(|_| is_again);
@@ -346,7 +359,7 @@ impl Runner {
                 if update.is_some() {
                     return update;
                 }
-                let Some(subject) = subject(about, &clips) else {
+                let Some(subject) = subject(about, &clips, (&self.run.package.id, &wall)) else {
                     // Its clip is gone: the place is empty until the clip is back.
                     self.show(view, 0, Blob(encode(&Content::Nothing)));
                     return None;
@@ -354,9 +367,10 @@ impl Runner {
                 self.sees(&subject);
                 Some(ToAddon::Show { view, contribution, subject })
             }
-            Letter::Run { contribution, about, .. } => {
+            Letter::Run { contribution, about, wall, .. } => {
                 let clips = clips_for(&about, &self.run.shared.library);
-                let subject = subject(about, &clips)?;
+                self.run.walls.hears(&about, &wall, For::Run);
+                let subject = subject(about, &clips, (&self.run.package.id, &wall))?;
                 self.sees(&subject);
                 Some(ToAddon::Run { contribution, subject })
             }
@@ -385,11 +399,7 @@ impl Runner {
     fn sees(&self, subject: &Subject) {
         let has = matches!(
             subject,
-            Subject::Clip(_)
-                | Subject::Clips(_)
-                | Subject::Library { .. }
-                | Subject::Wall { .. }
-                | Subject::Frames { .. }
+            Subject::Clip(_) | Subject::Clips(_) | Subject::Library { .. } | Subject::Frames { .. }
         );
         if has {
             self.run.has_clips.store(true, Ordering::SeqCst);
@@ -516,13 +526,14 @@ impl Runner {
 }
 
 /// What a view is about right now, as a number: the clips by their versions, not their bytes.
-fn identity(about: &About, clips: &Clips) -> u64 {
+fn identity(about: &About, clips: &Clips, wall: &Wall) -> u64 {
     let mut hasher = DefaultHasher::new();
     about.hash(&mut hasher);
     let mut version = |id: &ClipId| clips.get(*id).map(|held| held.version).hash(&mut hasher);
     match about {
         About::Clip(id) | About::Frames { clip: id, .. } => version(id),
-        About::Clips(ids) | About::Wall { clips: ids, .. } => ids.iter().for_each(version),
+        About::Clips(ids) => ids.iter().for_each(version),
+        About::Wall => wall.id.hash(&mut hasher),
         About::Library(game) => clips.of_game(game).for_each(|held| version(&held.clip.id)),
         About::None | About::Whether | About::Game(_) | About::Shown(_) | About::Own(_) => {}
     }
@@ -533,14 +544,15 @@ fn identity(about: &About, clips: &Clips) -> u64 {
 /// start still reads it, which takes a while for a large one.
 fn clips_for(about: &About, library: &Library) -> Arc<Clips> {
     match about {
-        About::None | About::Whether | About::Game(_) | About::Shown(_) | About::Own(_) => {
-            Arc::default()
+        About::None
+        | About::Whether
+        | About::Game(_)
+        | About::Shown(_)
+        | About::Wall
+        | About::Own(_) => Arc::default(),
+        About::Clip(_) | About::Clips(_) | About::Library(_) | About::Frames { .. } => {
+            library.clips()
         }
-        About::Clip(_)
-        | About::Clips(_)
-        | About::Wall { .. }
-        | About::Library(_)
-        | About::Frames { .. } => library.clips(),
     }
 }
 
@@ -548,9 +560,7 @@ fn clips_for(about: &About, library: &Library) -> Arc<Clips> {
 fn listed(about: &About, clips: &Clips) -> Vec<(ClipId, u64)> {
     let own = |held: &Arc<Held>| (held.clip.id, held.version);
     match about {
-        About::Clips(ids) | About::Wall { clips: ids, .. } => {
-            ids.iter().filter_map(|id| clips.get(*id)).map(own).collect()
-        }
+        About::Clips(ids) => ids.iter().filter_map(|id| clips.get(*id)).map(own).collect(),
         About::Library(game) => clips.of_game(game).map(own).collect(),
         _ => Vec::new(),
     }
@@ -579,9 +589,7 @@ fn update(
 fn ahead_of(message: &mut ToAddon) -> Vec<ToAddon> {
     let ToAddon::Show { view, subject, .. } = message else { return Vec::new() };
     let view = *view;
-    let (Subject::Clips(clips) | Subject::Library { clips, .. } | Subject::Wall { clips, .. }) =
-        subject
-    else {
+    let (Subject::Clips(clips) | Subject::Library { clips, .. }) = subject else {
         return Vec::new();
     };
     let mut ahead = Vec::new();
@@ -597,8 +605,12 @@ fn sample() -> Clip {
     Clip { id: ClipId::SAMPLE, ..Clip::default() }
 }
 
-/// What a letter is about, with the clips filled in; `None` when its one clip is gone.
-pub(crate) fn subject(about: About, clips: &Clips) -> Option<Subject> {
+/// What a letter to `addon` is about, with the clips filled in; `None` when its one clip is gone.
+pub(crate) fn subject(
+    about: About,
+    clips: &Clips,
+    (addon, wall): (&str, &Wall),
+) -> Option<Subject> {
     let clip = |id: ClipId| clips.get(id).map(|held| Box::new(held.clip.clone()));
     let held = |ids: &[ClipId]| -> Vec<Clip> {
         ids.iter().filter_map(|id| clips.get(*id)).map(|held| held.clip.clone()).collect()
@@ -619,7 +631,7 @@ pub(crate) fn subject(about: About, clips: &Clips) -> Option<Subject> {
             Subject::Frames { clip, from, step_us, count, drawn }
         }
         About::Shown(key) => Subject::Shown(key),
-        About::Wall { clips, filter } => Subject::Wall { clips: held(&clips), filter },
+        About::Wall => Subject::Wall(wall.told_to(addon)),
         About::Own(own) => Subject::Own(own),
     })
 }

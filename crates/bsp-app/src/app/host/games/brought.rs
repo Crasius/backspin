@@ -5,6 +5,10 @@
 //! it without any game ([`Needs`]). Both count from the host's confirmation of a switch on, when
 //! the choice is on the disk ([`ui_view::Places::is_confirmed_on`]).
 //!
+//! A host the app has a line to is of use to the recorder beside any game, also one that needs no
+//! host of its own: the app says that it runs ([`tell_of_host`]), again for every new host and
+//! every new recorder.
+//!
 //! The packages are read on a worker; every surface sees the new games in the frame after
 //! (`bsp_games::generation`). The recorder reads the packages itself when it is told to look at
 //! the settings again; that word waits for one that is not there.
@@ -32,6 +36,8 @@ pub struct Brought {
     on: Option<(Vec<(String, String)>, Needs)>,
     /// The recorder has yet to hear that this changed.
     is_untold: bool,
+    /// The connection to a recorder that knows of a host, and the number of the line to that host.
+    known_host: Option<(u64, u64)>,
     generation: u64,
     /// The add-ons that are on with settings a game can have too.
     pub settings: Vec<OfGames>,
@@ -50,6 +56,7 @@ impl Brought {
             programs,
             on: None,
             is_untold: false,
+            known_host: None,
             generation: bsp_games::generation(),
             settings: Vec::new(),
         }
@@ -85,6 +92,17 @@ pub fn follow(app: &mut App, ctx: &Context, is_new: bool) {
     if app.host.brought.generation != generation {
         app.host.brought.generation = generation;
         app.settings.games_changed();
+    }
+}
+
+/// Tells the recorder of the host the app has the line `line` to. A recorder of another version is
+/// about to be started again and may not know the word.
+pub fn tell_of_host(app: &mut App, line: Option<u64>) {
+    let is_ours = app.link.status().is_some_and(|own| own.version == env!("CARGO_PKG_VERSION"));
+    let known = line.map(|line| (app.link.connection(), line));
+    let is_new = known.is_some() && known != app.host.brought.known_host;
+    if is_ours && is_new && app.link.send(&Command::HostRuns).is_ok() {
+        app.host.brought.known_host = known;
     }
 }
 

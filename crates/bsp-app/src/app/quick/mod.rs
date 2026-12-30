@@ -416,7 +416,7 @@ pub fn show(app: &mut App, ctx: &Context, owner: Option<&Response>) -> Option<As
     let mut parts = AppParts::new(&app.library, &app.pictures);
     let pictures = &mut app.pictures;
     let mut own = |ui: &mut Ui, added: &Added| {
-        let mut painter = Painter { places, pictures: &mut *pictures, parts: &mut parts };
+        let mut painter = Painter::new(places, &mut *pictures, &mut parts);
         painter.view(ui, added, &about);
     };
     let drawn = popover::show(ctx, owner, (&facts, &mut app.settings, &mut own), by_keyboard);

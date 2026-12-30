@@ -47,7 +47,7 @@ pub enum Place {
     /// A section of the list on the left of the wall, under its title; the first line, `All
     /// clips`, is the app's. Content: a view, whose [`Node::tools`] stand at the end of the title.
     Rail,
-    /// A button above the wall. It runs with what is shown ([`Subject::Wall`]).
+    /// A button above the wall. It runs with what that shows ([`Subject::Wall`]).
     WallTool,
     /// An entry in a clip's menu, also for a selection. Subject: the clips. Content: entries.
     ClipMenu,
@@ -86,7 +86,9 @@ pub enum Place {
     /// A place that keeps clips elsewhere ([`crate::storage`]). Subject: none. Content: a
     /// storage, or nothing while none is set up.
     Storage,
-    /// A place another add-on opened, by its name (`league/match-heading`).
+    /// An area of the app ([`crate::area`]) or a region another add-on opened, by its name:
+    /// `backspin/player`, `league/match-heading`. How it stands there says [`Contribution::stands`].
+    /// Subject: what the area is about, or what the region was opened with. Content: a view.
     Region(String),
 }
 
@@ -153,6 +155,22 @@ pub enum Does {
     Asks,
 }
 
+/// How a [`Contribution`] stands in a [`Place::Region`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Stands {
+    /// Beside what is there, with those of other add-ons.
+    #[default]
+    Beside,
+    /// Around it: its view holds a [`crate::view::Kind::Original`], where what is there stands.
+    /// Those of several add-ons lie in each other.
+    Around,
+    /// Instead of it. The user picks one for each region.
+    Instead,
+    /// Something this version does not know yet: it is not there.
+    #[serde(other)]
+    Newer,
+}
+
 /// One thing an add-on adds to one place.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[expect(clippy::struct_excessive_bools, reason = "each is one independent word of the SDK")]
@@ -160,6 +178,9 @@ pub struct Contribution {
     /// Unique in its add-on and stable over versions: the user's choices hang on it.
     pub id: String,
     pub place: Place,
+    /// In a [`Place::Region`], how it stands there.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub stands: Stands,
     /// What the user reads: the entry, the page's name, the name of the grouping.
     #[serde(default, skip_serializing_if = "is_default")]
     pub title: String,
@@ -234,6 +255,7 @@ impl Contribution {
         Self {
             id: id.into(),
             place,
+            stands: Stands::Beside,
             title: title.into(),
             icon: None,
             game: None,
@@ -295,11 +317,7 @@ pub enum Subject {
     Clips(Vec<Clip>),
     /// What the wall shows, by the add-on's own key ([`crate::view::Shows::key`]).
     Shown(String),
-    /// What the wall shows, and how the user narrowed it.
-    Wall {
-        clips: Vec<Clip>,
-        filter: WallFilter,
-    },
+    Wall(Wall),
     /// A game with all its clips, the newest first.
     Library {
         game: String,
@@ -318,6 +336,22 @@ pub enum Subject {
     /// Something this version does not know yet, so it has nothing to show for it.
     #[serde(other)]
     Newer,
+}
+
+/// What the wall shows, without its clips: a library has thousands, and a view asks for those it
+/// draws by their places ([`crate::op::Question::OnWall`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Wall {
+    /// Which wall it is. The clips asked for by it are always those the add-on was told of here,
+    /// whatever the wall shows by then.
+    pub id: u64,
+    /// How the user narrowed it.
+    pub filter: WallFilter,
+    /// How many clips it shows, the newest first.
+    pub count: u32,
+    /// How many there are without the filter and the search.
+    pub all: u32,
 }
 
 /// How the user narrowed the wall with the app's own filter; nothing set is the whole library.

@@ -181,9 +181,9 @@ fn the_empty_frame_renders_at_the_boards_size() {
     let mut stage = world.start();
     stage.harness.set_size(egui::vec2(1440.0, 900.0));
     stage.settle();
-    shots::save(&mut stage.harness, "frame-library-empty").unwrap();
+    shots::save(&stage.harness, "frame-library-empty").unwrap();
     stage.open(Page::Settings(Section::Recording));
-    shots::save(&mut stage.harness, "frame-settings").unwrap();
+    shots::save(&stage.harness, "frame-settings").unwrap();
 }
 
 enum Gesture {

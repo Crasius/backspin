@@ -9,7 +9,7 @@ use crate::id::Id;
 use crate::look;
 use crate::plain::Parts;
 use crate::stage::Stage;
-use crate::view::{Long, View, before_each, gives_way, stands};
+use crate::view::{Long, View, before_each, stands};
 
 /// The parts of a view that are not one group: the sections of a page.
 const SECTIONS: f32 = 20.0;
@@ -139,8 +139,9 @@ pub(crate) fn is_row(node: &Node) -> bool {
 /// Whether a card holds settings alone, and what may stand between them: they bring the card of
 /// the settings pages with them.
 pub fn is_settings_card(node: &Node) -> bool {
-    let is_own =
-        |child: &Node| is_row(child) || matches!(child.kind, Kind::Message { .. } | Kind::Nothing);
+    let is_own = |child: &Node| {
+        is_row(child) || matches!(child.kind, Kind::Message { .. }) || child.kind.is_nothing()
+    };
     matches!(node.kind, Kind::Card)
         && node.children.iter().any(is_own)
         && node.children.iter().all(|child| !matches!(nature(child).in_card, InCard::Never))
@@ -343,9 +344,9 @@ pub(crate) fn column<'d, S: Stage<'d>>(
     };
     let mut heights: Vec<f32> = all.iter().zip(&places).map(high).collect();
     let taken = all.iter().map(|(gap, _)| gap).sum::<f32>() + heights.iter().sum::<f32>();
-    let grows: Vec<f32> = all.iter().map(|(_, part)| grow(view, part)).collect();
+    let grows: Vec<Grows> = all.iter().map(|(_, part)| grow(view, on, part)).collect();
     let mut left = rect.height() - taken;
-    if settle(&all, &grows, &mut heights, left) {
+    if settle(&grows, &mut heights, left) {
         left = 0.0;
     }
     let way = view.room(node).and_then(|own| own.spread).unwrap_or_default();
@@ -389,33 +390,40 @@ fn sticks<'d, S: Stage<'d>>(view: &mut View<'d, S>, node: &Node) -> bool {
     view.room(node).and_then(|own| own.sticks).unwrap_or_default()
 }
 
-/// The share of the height left over that a part takes.
-fn grow<'d, S: Stage<'d>>(view: &mut View<'d, S>, part: &Part<'d>) -> f32 {
-    let Some((node, _)) = part.single() else { return 0.0 };
-    let own = view.grows(node);
-    if gives_way(node) { own.max(1.0) } else { own }
+/// What a part does about its height.
+#[derive(Clone, Copy, Debug, Default)]
+struct Grows {
+    /// The share of the height left over that it takes.
+    share: f32,
+    /// Whether it can be lower than it is, and scrolls then.
+    gives_way: bool,
+}
+
+fn grow<'d, S: Stage<'d>>(view: &mut View<'d, S>, on: &S::Floor, part: &Part<'d>) -> Grows {
+    let Some((node, _)) = part.single() else { return Grows::default() };
+    let (own, gives_way) = (view.grows(node), view.gives_way(on, node));
+    Grows { share: if gives_way { own.max(1.0) } else { own }, gives_way }
 }
 
 /// Hands out `extra` height: more to those that grow, less for those that give way. Whether anybody
 /// took it.
-fn settle(all: &[(f32, Part<'_>)], grows: &[f32], heights: &mut [f32], extra: f32) -> bool {
-    let gives = |part: &Part<'_>| part.single().is_some_and(|(node, _)| gives_way(node));
+fn settle(grows: &[Grows], heights: &mut [f32], extra: f32) -> bool {
     if extra > 0.0 {
-        let weight: f32 = grows.iter().sum();
+        let weight: f32 = grows.iter().map(|own| own.share).sum();
         if weight <= 0.0 {
             return false;
         }
         for (grow, height) in grows.iter().zip(heights) {
-            *height += (extra * grow / weight).floor();
+            *height += (extra * grow.share / weight).floor();
         }
         return true;
     }
-    let all = || all.iter().map(|(_, part)| gives(part));
-    let give: f32 = all().zip(heights.iter()).filter(|at| at.0).map(|(_, height)| height).sum();
+    let give = grows.iter().zip(heights.iter()).filter(|(own, _)| own.gives_way);
+    let give: f32 = give.map(|(_, height)| height).sum();
     if extra < 0.0 && give > 0.0 {
         let part = (-extra / give).min(1.0);
-        for (gives, height) in all().zip(heights) {
-            if gives {
+        for (own, height) in grows.iter().zip(heights) {
+            if own.gives_way {
                 *height -= *height * part;
             }
         }

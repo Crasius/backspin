@@ -491,6 +491,8 @@ impl ControlLoop {
                 }
                 self.desktop.find_keyboards();
             }
+            // The line to the host heard of it where it came in (`crate::queue`).
+            Command::HostRuns => {}
             Command::Shutdown => {
                 info!("shutdown requested by {client}");
                 return Flow::Stop;

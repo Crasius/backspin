@@ -31,6 +31,7 @@ use windows::Win32::UI::Input::{
     GetRawInputBuffer, GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTHEADER, RAWKEYBOARD, RAWMOUSE,
     RID_INPUT, RIM_TYPEKEYBOARD, RIM_TYPEMOUSE,
 };
+use windows::Win32::UI::WindowsAndMessaging::{GetQueueStatus, QS_RAWINPUT};
 
 use super::size_u32;
 use super::window::WindowEvent;
@@ -137,6 +138,13 @@ impl RawQueue for WinRawQueue {
         let used = walk(&self.buffer, count, batch);
         // A buffer without room for one more structure may have left reports in the queue.
         Ok(room - used < ONE * WORD)
+    }
+
+    fn waits(&mut self) -> bool {
+        // SAFETY: a constant flag; the call reads the calling thread's own queue. The high word
+        // names what is in the queue now [docs: `GetQueueStatus`].
+        let status = unsafe { GetQueueStatus(QS_RAWINPUT) };
+        (status >> 16) & QS_RAWINPUT.0 != 0
     }
 }
 

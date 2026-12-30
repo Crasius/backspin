@@ -25,7 +25,7 @@ use bsp_model::media_job::{MediaJob, MediaMade, PlacedPart};
 use bsp_model::time::{ManualClock, TimeSpan};
 use bsp_model::units::ByteSize;
 use bsp_store::library::picture::{self, Stamp};
-use bsp_store::library::{ClipEntry, read_entry, write_new};
+use bsp_store::library::{ClipEntry, ClipName, read_entry, write_new};
 use bsp_studio::worker::{Program, Worker};
 use bsp_studio::{Cancel, Library, Made, Studio, Work};
 
@@ -46,8 +46,8 @@ impl Library for Folder {
         self.clips.get(&clip).cloned().ok_or_else(missing)
     }
 
-    fn place(&self, sidecar: &Sidecar) -> io::Result<PathBuf> {
-        Ok(self.dir.join(format!("{}.mp4", sidecar.title.as_deref().unwrap_or("new"))))
+    fn place(&self, sidecar: &Sidecar) -> io::Result<ClipName> {
+        ClipName::take(&self.dir, sidecar.title.as_deref().unwrap_or("new"))
     }
 
     fn added(&self, entry: ClipEntry) {
@@ -90,7 +90,7 @@ type Act = dyn Fn(&str, &Path) -> io::Result<Worker> + Send + Sync;
 struct Stand(Box<Act>);
 
 impl Program for Stand {
-    fn start(&self, arg: &str, job: &Path) -> io::Result<Worker> {
+    fn start(&self, arg: &str, job: &Path, _: Option<&ClipName>) -> io::Result<Worker> {
         (self.0)(arg, job)
     }
 }

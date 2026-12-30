@@ -33,7 +33,7 @@ pub fn exporter(job_dir: PathBuf, layers: Layers) -> Exporter {
 
 /// The worker's job for the editor's `job`: the clip as its source, under `layers`.
 fn job_of(job: &OverlayExport, layers: PathBuf) -> ExportJob {
-    let OverlayExport { source, destination, .. } = job.clone();
+    let (source, destination) = (job.source.clone(), job.name.video().to_owned());
     ExportJob {
         source,
         destination,
@@ -60,8 +60,9 @@ fn export(
     )?;
     // Without a layer the new clip would only be the old one encoded again.
     let drawn = drawn.ok_or(ExportFailure::NothingToDraw)?;
-    let (job_file, mut worker) = worker::start(job_dir, &job_of(job, drawn.path().to_path_buf()))
-        .map_err(|not_started| match not_started {
+    let own = job_of(job, drawn.path().to_path_buf());
+    let started = worker::start(job_dir, &own, Some(&job.name));
+    let (job_file, mut worker) = started.map_err(|not_started| match not_started {
         NotStarted::NoWorker => ExportFailure::NoWorker,
         NotStarted::NoJobFile => ExportFailure::Other,
     })?;

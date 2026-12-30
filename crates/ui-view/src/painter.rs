@@ -7,30 +7,28 @@
 //!   far it is scrolled) stands in egui's memory under the node's place in the tree, or under its
 //!   [`Node::key`], so it survives a new tree.
 //! - **A view may hold others** (`Kind::Region`), at most a few in each other and none in itself;
-//!   where one is refused a line says so ([`crate::limits`]).
+//!   where one is refused a line says so ([`crate::limits`]). It may stand around or instead of
+//!   something, and holds that too (`Kind::Original`, [`crate::areas`]).
 //! - A place that is about something fills its room ([`fills_its_room`]): a list in it scrolls in
 //!   itself. Every other place is as high as its content.
 
-use std::cell::{Cell, OnceCell};
+use std::cell::OnceCell;
 use std::collections::HashMap;
-use std::rc::Rc;
 
 use backspin_contract::link::About;
 use backspin_contract::place::{Content, Contribution, Place};
 use backspin_contract::view::Node;
-use bsp_view::{Id, View, gives_way};
-use egui::accesskit::Role;
-use egui::{Rect, Sense, Ui, vec2};
-use ui_theme::text;
-use ui_theme::theme::tokens::TypeRole;
+use bsp_view::{Id, View};
+use egui::{Rect, ScrollArea, Sense, Ui, Vec2, vec2};
 use ui_theme::theme::{self, Palette};
 use ui_widgets::layout::page;
 
+use crate::areas::nest::Nest;
+use crate::areas::{Spot, Stand, region};
 use crate::controls::drag;
 use crate::controls::menus;
-use crate::limits::{self, Refused};
+use crate::limits;
 use crate::nodes::items::{self, Line};
-use crate::nodes::words;
 use crate::parts::{Parts, Pictures};
 use crate::places::{Added, Places};
 use crate::stage::{area, eid, lifted, scrolling};
@@ -48,6 +46,12 @@ pub struct Painter<'a> {
     pub places: &'a Places,
     pub pictures: &'a mut dyn Pictures,
     pub parts: &'a mut dyn Parts,
+    /// What the view it draws stands around or instead of.
+    pub(crate) stand: Option<Stand<'a>>,
+    /// What lies around what it draws, where that is an area of the app.
+    pub(crate) nest: Option<Nest>,
+    /// It paints something about a moment ago: nothing in it takes a hand, a key or the focus.
+    pub(crate) is_painted_only: bool,
 }
 
 /// The app's hand on one view: the painter, whose view it is, and what its nodes leave for each
@@ -59,6 +63,10 @@ pub(crate) struct Hand<'d, 'a> {
     levels: OnceCell<usize>,
     room: Rect,
     nest: Nest,
+    /// The add-on has not answered about this subject yet: what the user does goes nowhere.
+    is_resting: bool,
+    /// The areas it has drawn in this frame, and an empty one for its original.
+    put: Vec<String>,
     pub painter: &'d mut Painter<'a>,
     pub added: &'d Added,
     pub about: &'d About,
@@ -83,34 +91,84 @@ pub(crate) struct Hand<'d, 'a> {
 /// One view while it is drawn.
 pub(crate) type Drawer<'d, 'a> = View<'d, Hand<'d, 'a>>;
 
-/// The regions around a view.
-#[derive(Clone)]
-struct Nest {
-    names: Vec<String>,
-    /// How deep all views around it are together.
-    levels: usize,
-    /// How many nodes the views in regions may still have, in this pass over the page.
-    left: Rc<Cell<usize>>,
-    /// Whether the outermost view's place never listens to keys: it is on every page.
-    is_quiet: bool,
+/// A view to be drawn: whose it is, what it is about, and what lies around it.
+pub(crate) struct OneView<'v> {
+    pub added: &'v Added,
+    pub about: &'v About,
+    pub node: &'v Node,
+    pub nest: Nest,
+    /// What its state in egui's memory hangs on.
+    pub id: Id,
+    pub room: Room,
+    pub is_resting: bool,
 }
 
-impl Nest {
-    fn around(added: &Added) -> Self {
-        let place = &added.contribution.place;
-        let names = match place {
-            Place::Region(name) => vec![name.clone()],
-            _ => Vec::new(),
-        };
-        let left = Rc::new(Cell::new(limits::NESTED));
-        Self { names, levels: 0, left, is_quiet: *place == Place::Status }
+/// The room a view is given.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Room {
+    /// As high as it is.
+    Its,
+    /// One it fills when it can, so that its lists scroll in it.
+    Filled,
+    /// The same, and it scrolls as a whole where it is higher and nothing in it does.
+    Given,
+}
+
+impl<'a> Painter<'a> {
+    pub fn new(
+        places: &'a Places,
+        pictures: &'a mut dyn Pictures,
+        parts: &'a mut dyn Parts,
+    ) -> Self {
+        Self { places, pictures, parts, stand: None, nest: None, is_painted_only: false }
+    }
+
+    /// The painter of a page that is the area `area` of the app, about `about`: what it draws there
+    /// in any way has its keys while it is there ([`crate::areas::keys`]) and is closed with it
+    /// ([`Places::left_area`]).
+    #[must_use]
+    pub fn of_area(self, area: &str, about: &About) -> Self {
+        let nest = Nest::default().rooted(Spot { area, about, game: None });
+        Self { nest: Some(nest), ..self }
+    }
+
+    /// The hand on a view as it stands in `ui`, to ask it something.
+    fn hand<'d>(
+        &'d mut self,
+        ui: &Ui,
+        own: (&'d Added, &'d About, &'d Node),
+    ) -> (Drawer<'d, 'a>, Id) {
+        let (added, about, _) = own;
+        let id = view_id(ui, added, about);
+        let nest = Nest::around(added, self.nest.as_ref());
+        let mut d = Hand::view(self, own, (theme::palette(ui.ctx()), id), nest);
+        d.stage.place = seen(ui);
+        (d, id)
     }
 }
 
 impl Painter<'_> {
-    /// The same painter for a view inside a view.
-    fn borrowed(&mut self) -> Painter<'_> {
-        Painter { places: self.places, pictures: &mut *self.pictures, parts: &mut *self.parts }
+    /// The same painter for a view inside a view, which stands around nothing.
+    pub fn borrowed(&mut self) -> Painter<'_> {
+        self.standing(None)
+    }
+
+    /// The same for one that stands around or instead of something.
+    pub(crate) fn standing<'s>(&'s mut self, stand: Option<Stand<'s>>) -> Painter<'s> {
+        let Self { places, pictures, parts, nest, is_painted_only, .. } = self;
+        Painter {
+            places,
+            pictures: &mut **pictures,
+            parts: &mut **parts,
+            stand,
+            nest: nest.clone(),
+            is_painted_only: *is_painted_only,
+        }
+    }
+
+    /// The same for an area of the app that lies in `nest`.
+    pub(crate) fn inside(&mut self, nest: &Nest) -> Painter<'_> {
+        Painter { nest: Some(nest.clone()), ..self.standing(None) }
     }
 
     /// Shows a contribution's view and sends what the user does to it. Nothing while there is
@@ -124,34 +182,39 @@ impl Painter<'_> {
 
     /// Draws a node that came inside something else: a heading of a group, a mark's detail.
     pub fn node(&mut self, ui: &mut Ui, added: &Added, about: &About, node: &Node) {
-        self.nested(ui, (added, about), node, Nest::around(added));
+        let nest = Nest::around(added, self.nest.as_ref());
+        let is_filled = fills_its_room(&added.contribution.place);
+        let room = if is_filled { Room::Filled } else { Room::Its };
+        let id = view_id(ui, added, about);
+        self.nested(ui, OneView { added, about, node, nest, id, room, is_resting: false });
     }
 
-    fn nested(&mut self, ui: &mut Ui, (added, about): (&Added, &About), node: &Node, nest: Nest) {
-        let id = view_id(ui, added, about);
-        let is_outermost = nest.levels == 0;
+    pub(crate) fn nested(&mut self, ui: &mut Ui, own: OneView<'_>) {
+        let OneView { added, about, node, nest, id, room, is_resting } = own;
+        let is_resting = is_resting || self.is_painted_only;
+        if is_resting {
+            // Not even the focus; it looks as before.
+            ui.visuals_mut().disabled_alpha = 1.0;
+            ui.disable();
+        }
         let mut d = Hand::view(self, (added, about, node), (theme::palette(ui.ctx()), id), nest);
+        d.stage.is_resting = is_resting;
         let width = ui.available_width();
         d.stage.place = seen(ui);
         d.begin(ui, node, id, width);
         d.hear(ui);
         let natural = d.high(ui, node, id, width);
-        let room = ui.available_height();
-        let fills = fills_its_room(&added.contribution.place) && gives_way(node);
-        let height = if fills && room.is_finite() { room } else { natural };
-        let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-        let own = width.min(node.look.max_width.or(node.look.width).unwrap_or(f32::INFINITY));
-        let own = Rect::from_min_size(rect.min, vec2(own, height));
-        d.stage.room = own;
-        if is_outermost {
-            // Measuring took as much as drawing takes.
-            d.stage.nest.left.set(limits::NESTED);
+        let height = ui.available_height();
+        let fills = room != Room::Its && height.is_finite() && d.gives_way(ui, node);
+        if fills || room != Room::Given || natural <= height + 0.5 {
+            d.put_down(ui, (node, id), vec2(width, if fills { height } else { natural }));
+        } else {
+            let area = ScrollArea::vertical().id_salt(eid(id)).auto_shrink(false);
+            let salt = scrolling::known(ui, eid(id));
+            scrolling::show_carried(area, ui, (salt, false), |ui| {
+                d.put_down(ui, (node, id), vec2(width, natural));
+            });
         }
-        d.draw(ui, node, id, area(own));
-        d.finish(ui);
-        items::keys(&mut d, ui);
-        drag::land(&mut d, ui);
-        lifted::follows(&mut d, ui);
     }
 
     /// The keys of a view that work on the whole page while nobody types: those of its root's menu,
@@ -165,18 +228,14 @@ impl Painter<'_> {
         }
         let Some(content) = self.places.show(added, about.clone()) else { return };
         let Content::View(node) = &*content else { return };
-        let look = (theme::palette(ui.ctx()), view_id(ui, added, about));
-        let mut d = Hand::view(self, (added, about, node), look, Nest::around(added));
+        let (mut d, _) = self.hand(ui, (added, about, node));
         menus::keys(&mut d.stage, ui, &node.look.menu, true);
         menus::page_keys(&mut d, ui, node);
     }
 
     /// The width a node likes: for a place that gives it no more, as the head of the window does.
     pub fn width(&mut self, ui: &Ui, added: &Added, about: &About, node: &Node) -> f32 {
-        let id = view_id(ui, added, about);
-        let look = (theme::palette(ui.ctx()), id);
-        let mut d = Hand::view(self, (added, about, node), look, Nest::around(added));
-        d.stage.place = seen(ui);
+        let (mut d, id) = self.hand(ui, (added, about, node));
         d.begin(ui, node, id, ui.available_width());
         d.wide(ui, node, id)
     }
@@ -190,10 +249,7 @@ impl Painter<'_> {
         node: &Node,
         width: f32,
     ) -> f32 {
-        let id = view_id(ui, added, about);
-        let look = (theme::palette(ui.ctx()), id);
-        let mut d = Hand::view(self, (added, about, node), look, Nest::around(added));
-        d.stage.place = seen(ui);
+        let (mut d, id) = self.hand(ui, (added, about, node));
         d.begin(ui, node, id, width);
         d.high(ui, node, id, width)
     }
@@ -223,7 +279,8 @@ impl Painter<'_> {
             head(ui);
             ui.spacing_mut().item_spacing = space;
         };
-        if let Some(node) = node.filter(|node| gives_way(node)) {
+        let mut fills = |node: &Node| self.hand(ui, (added, about, node)).0.gives_way(ui, node);
+        if let Some(node) = node.filter(|node| fills(node)) {
             let side = f32::from(page::PAD_SIDE);
             let pad = vec2(side, f32::from(page::PAD_TOP));
             let (rect, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
@@ -259,9 +316,36 @@ fn sheet(addon: &str, addon_name: &str, id: &str) -> Added {
     Added { addon: addon.to_owned(), addon_name: addon_name.to_owned(), contribution }
 }
 
+/// What is left to do with a view that is measured.
+trait PutDown<'d> {
+    /// Draws its tree where `ui` stands, and does what the user does to it.
+    fn put_down(&mut self, ui: &mut Ui, own: (&'d Node, Id), size: Vec2);
+}
+
+impl<'d> PutDown<'d> for Drawer<'d, '_> {
+    fn put_down(&mut self, ui: &mut Ui, (node, id): (&'d Node, Id), size: Vec2) {
+        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+        let most = node.look.max_width.or(node.look.width).unwrap_or(f32::INFINITY);
+        let own = Rect::from_min_size(rect.min, vec2(size.x.min(most), size.y));
+        self.stage.stands_in(own);
+        self.draw(ui, node, id, area(own));
+        done(self, ui);
+    }
+}
+
+/// The view is drawn: what the hands did in it happens.
+pub(crate) fn done(d: &mut Drawer<'_, '_>, ui: &mut Ui) {
+    d.finish(ui);
+    items::keys(d, ui);
+    if !d.stage.is_resting() {
+        drag::land(d, ui);
+    }
+    lifted::follows(d, ui);
+}
+
 impl<'d, 'a> Hand<'d, 'a> {
     /// A view about to be laid out.
-    fn view(
+    pub fn view(
         painter: &'d mut Painter<'a>,
         (added, about, root): (&'d Added, &'d About, &'d Node),
         (palette, id): (Palette, Id),
@@ -275,6 +359,8 @@ impl<'d, 'a> Hand<'d, 'a> {
             levels: OnceCell::new(),
             room: Rect::NOTHING,
             nest,
+            is_resting: false,
+            put: Vec::new(),
             painter,
             added,
             about,
@@ -303,101 +389,59 @@ impl<'d, 'a> Hand<'d, 'a> {
         self.controls.get(&id).copied().unwrap_or_else(|| eid(id))
     }
 
+    /// Whether the add-on hears what the user does in it now.
+    pub fn is_heard(&self) -> bool {
+        !self.is_resting && self.painter.places.hears(self.added, self.about)
+    }
+
+    /// Whether it takes no input for now.
+    pub const fn is_resting(&self) -> bool {
+        self.is_resting
+    }
+
+    /// It takes none, for a part of a view that takes none.
+    pub const fn rests(&mut self, is_resting: bool) {
+        self.is_resting = is_resting;
+    }
+
+    /// The id of `node` in the view's own tree.
+    pub fn id_in_view(&self, node: &Node) -> Id {
+        region::id_in((self.root, self.id), node).unwrap_or(self.id)
+    }
+
+    /// Whether the area `name` stands here now for the first time: each does once.
+    pub fn puts(&mut self, name: &str) -> bool {
+        let is_first = !self.put.iter().any(|own| own == name);
+        if is_first {
+            self.put.push(name.to_owned());
+        }
+        is_first
+    }
+
+    /// The view stands in `room`.
+    pub fn stands_in(&mut self, room: Rect) {
+        self.room = room;
+    }
+
+    /// What lies around a region of this view.
+    pub fn nest(&self) -> Nest {
+        self.nest.deeper(*self.levels.get_or_init(|| limits::size(self.root).levels))
+    }
+
+    /// The view's own tree.
+    pub const fn root(&self) -> &'d Node {
+        self.root
+    }
+
     /// Whether the keys of a menu on this view work now: while something in it has the focus. A
     /// view that is on every page listens to none, or it would take the app's own.
     pub fn listens(&self, ui: &Ui) -> bool {
-        let Some(focused) = ui.memory(egui::Memory::focused).filter(|_| !self.nest.is_quiet) else {
+        let Some(focused) = ui.memory(egui::Memory::focused).filter(|_| !self.nest.is_quiet())
+        else {
             return false;
         };
         let place = ui.ctx().read_response(focused);
         place.is_some_and(|own| self.room.contains_rect(own.rect) && own.layer_id == ui.layer_id())
-    }
-}
-
-/// A view another add-on has in a region, or why it is not shown.
-type InRegion = (Rc<Added>, Result<Rc<Content>, Refused>);
-
-/// The height of the line that stands for a view that is not shown.
-const LINE: f32 = 20.0;
-
-/// The views in the region `name`, and what lies around them.
-fn views_in(d: &Drawer<'_, '_>, name: &str, about: &About) -> (Vec<InRegion>, Nest) {
-    let mut nest = d.stage.nest.clone();
-    let is_in_itself = nest.names.iter().any(|own| own == name);
-    let is_too_deep = nest.names.len() >= limits::REGIONS;
-    nest.names.push(name.to_owned());
-    nest.levels += d.stage.levels.get_or_init(|| limits::size(d.stage.root).levels);
-    let places = d.stage.painter.places;
-    let mut views = Vec::new();
-    for added in places.at(&Place::Region(name.to_owned()), None) {
-        // One that lies in itself is not asked for: each would ask for the next.
-        if is_in_itself || is_too_deep {
-            views.push((added, Err(Refused::Large)));
-            continue;
-        }
-        let Some(content) = places.show(&added, about.clone()) else { continue };
-        let Content::View(node) = &*content else { continue };
-        let own = limits::size(node);
-        let is_small = nest.levels + own.levels <= limits::LEVELS && own.nodes <= nest.left.get();
-        if is_small {
-            nest.left.set(nest.left.get() - own.nodes);
-        }
-        views.push((added, if is_small { Ok(content) } else { Err(Refused::Large) }));
-    }
-    (views, nest)
-}
-
-/// The height the views of other add-ons in a region take below each other at `width`.
-pub(crate) fn region_height(
-    d: &mut Drawer<'_, '_>,
-    ui: &Ui,
-    (name, about): (&str, &About),
-    (width, gap): (f32, f32),
-) -> f32 {
-    let (views, nest) = views_in(d, name, about);
-    let mut height = 0.0;
-    for (added, content) in views {
-        let own = match content.as_deref() {
-            Ok(Content::View(node)) => {
-                let look = (d.stage.palette, view_id(ui, &added, about));
-                let mut painter = d.stage.painter.borrowed();
-                let view = (&*added, about, node);
-                let mut inner = Hand::view(&mut painter, view, look, nest.clone());
-                inner.stage.place = seen(ui);
-                inner.begin(ui, node, look.1, width);
-                inner.high(ui, node, look.1, width)
-            }
-            _ => LINE,
-        };
-        height += if height > 0.0 { gap + own } else { own };
-    }
-    height
-}
-
-/// The views other add-ons added to a region, below each other.
-pub(crate) fn draw_region(
-    d: &mut Drawer<'_, '_>,
-    ui: &mut Ui,
-    (name, about): (&str, &About),
-    gap: f32,
-) {
-    ui.spacing_mut().item_spacing.y = gap;
-    let (views, nest) = views_in(d, name, about);
-    let ink = d.stage.palette.text_secondary;
-    let mut painter = d.stage.painter.borrowed();
-    for (added, content) in views {
-        match content.as_deref() {
-            Ok(Content::View(node)) => painter.nested(ui, (&added, about), node, nest.clone()),
-            Ok(_) => {}
-            Err(why) => {
-                let words = limits::words(why, &added.addon_name);
-                let size = vec2(ui.available_width(), LINE);
-                let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-                let _said = words::name(ui, rect, Role::Label, &words);
-                let galley = text::line(ui, &words, TypeRole::Small.font(), ink, rect.width());
-                ui.painter().galley(rect.min, galley, ink);
-            }
-        }
     }
 }
 
@@ -415,7 +459,7 @@ const fn fills_its_room(place: &Place) -> bool {
 }
 
 /// The room of a place, as far as it is seen.
-fn seen(ui: &Ui) -> bsp_view::Size {
+pub(crate) fn seen(ui: &Ui) -> bsp_view::Size {
     let height = ui.available_height().min(ui.clip_rect().height());
     bsp_view::Size::new(ui.available_width(), height)
 }

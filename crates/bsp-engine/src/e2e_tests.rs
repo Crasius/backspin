@@ -130,7 +130,7 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 
-use bsp_decode::{Decoder, Gpu};
+use bsp_decode::{Decoder, EVERY, Gpu};
 use bsp_media::codec::av1::Chroma;
 use bsp_media::{Frame, Mp4File, Plane};
 use bsp_model::clip::{ClipKind, Sidecar, VideoCodec};
@@ -496,13 +496,13 @@ pub(crate) fn read_back(path: &Path) -> ReadBack {
     };
     for (index, sample) in samples.iter().enumerate() {
         file.read_sample(video, index, &mut buf).unwrap();
-        decoder.send(&mut buf, sample.pts).unwrap();
-        while let Some(decoded) = decoder.receive().unwrap() {
-            read(decoded.into_host().unwrap());
+        decoder.send(&mut buf, sample.pts, EVERY).unwrap();
+        while let Some(output) = decoder.receive(EVERY).unwrap() {
+            read(output.into_host().unwrap().unwrap());
         }
     }
-    while let Some(decoded) = decoder.drain().unwrap() {
-        read(decoded.into_host().unwrap());
+    while let Some(output) = decoder.drain(EVERY).unwrap() {
+        read(output.into_host().unwrap().unwrap());
     }
     assert_eq!(counters.len() + unreadable, samples.len(), "the GPU decoded every sample");
     let video_start = track.presentation_time(samples.first().unwrap().pts);
@@ -1004,6 +1004,7 @@ fn e2e_pattern_window_clip_and_recording_decode_with_every_frame_and_aligned_aud
     );
     print_ring(&buffered, &status.stats);
     Box::new(engine).shutdown();
+    crate::ring::spill::seam::await_open(0);
     let ring_files = std::fs::read_dir(paths.replay_buffer_dir()).map_or(0, Iterator::count);
     let load_exit = load.map(ChildProcess::close);
     let gpu_exit = close_gpu_load(gpu);

@@ -55,7 +55,7 @@ impl Stage {
         self.pipe.start();
         let (client, hello) = commands.recv().unwrap();
         assert!(matches!(hello, ToHost::Hello { who: Who::App, .. }));
-        self.until(|state| matches!(state, State::Up));
+        self.until(|state| matches!(state, State::Up(_)));
         Host { server, client, commands }
     }
 
@@ -189,7 +189,7 @@ fn a_host_on_its_way_out_is_followed_by_the_next_one_at_once() {
 
     let (next, commands) = started.recv().unwrap();
     assert!(matches!(commands.recv().unwrap().1, ToHost::Hello { who: Who::App, .. }));
-    stage.until(|state| matches!(state, State::Up));
+    stage.until(|state| matches!(state, State::Up(_)));
 
     drop(next);
     stage.until(|state| matches!(state, State::Down(_)));

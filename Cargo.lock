@@ -743,6 +743,7 @@ dependencies = [
  "ui-overlay",
  "ui-player",
  "ui-settings",
+ "ui-shell",
  "ui-theme",
  "ui-view",
  "ui-widgets",
@@ -914,6 +915,7 @@ dependencies = [
  "bsp-integration",
  "bsp-model",
  "bsp-policy",
+ "bsp-sqlite",
  "bsp-testkit",
  "rcgen",
  "ring",
@@ -962,6 +964,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bsp-groups"
+version = "0.7.3"
+dependencies = [
+ "backspin-contract",
+ "bsp-i18n",
+]
+
+[[package]]
 name = "bsp-host"
 version = "0.7.3"
 dependencies = [
@@ -975,6 +985,7 @@ dependencies = [
  "bsp-ipc",
  "bsp-media",
  "bsp-model",
+ "bsp-process",
  "bsp-storage",
  "bsp-store",
  "bsp-studio",
@@ -1066,6 +1077,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bsp-process"
+version = "0.7.3"
+dependencies = [
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "bsp-recorder"
 version = "0.7.3"
 dependencies = [
@@ -1080,6 +1098,7 @@ dependencies = [
  "bsp-ipc",
  "bsp-media",
  "bsp-model",
+ "bsp-process",
  "bsp-store",
  "bsp-studio",
  "bsp-testkit",
@@ -1128,6 +1147,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "bsp-sqlite"
+version = "0.7.3"
+
+[[package]]
 name = "bsp-storage"
 version = "0.7.3"
 dependencies = [
@@ -1138,6 +1161,7 @@ dependencies = [
  "bsp-ipc",
  "bsp-media",
  "bsp-model",
+ "bsp-process",
  "bsp-storage",
  "bsp-store",
  "ring",
@@ -1158,6 +1182,7 @@ dependencies = [
  "bsp-i18n",
  "bsp-integration",
  "bsp-model",
+ "bsp-sqlite",
  "bsp-testkit",
  "serde",
  "serde_json",
@@ -5840,6 +5865,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ui-shell"
+version = "0.7.3"
+dependencies = [
+ "egui",
+ "egui_kittest",
+ "raw-window-handle",
+ "thiserror 2.0.21",
+ "tracing",
+ "windows",
+]
+
+[[package]]
 name = "ui-theme"
 version = "0.7.3"
 dependencies = [
@@ -5847,7 +5884,9 @@ dependencies = [
  "bsp-model",
  "egui",
  "egui_kittest",
+ "image",
  "resvg",
+ "ui-shell",
 ]
 
 [[package]]

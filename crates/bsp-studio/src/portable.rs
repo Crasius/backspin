@@ -24,8 +24,7 @@ use crate::{Result, Studio, Work, failed};
 /// recorder writes.
 const RATE: Bitrate = Bitrate::from_mbps(16);
 const SOUND: Bitrate = Bitrate::from_kbps(160);
-/// Where the picture's and the file's shares of the work begin (ours).
-const PICTURE_FROM: f32 = 0.05;
+/// Where the file's share of the work begins (ours).
 const FILE_FROM: f32 = 0.95;
 
 const fn picture(height: u32) -> Picture {
@@ -59,8 +58,7 @@ fn ask(max_height: u32, max_bytes: Option<u64>) -> VideoAsk {
 /// How far the export is, 0 to 1.
 fn part(step: ExportStep, done: u64, all: u64) -> f32 {
     let (from, to) = match step {
-        ExportStep::Reading => (0.0, PICTURE_FROM),
-        ExportStep::Encoding => (PICTURE_FROM, FILE_FROM),
+        ExportStep::Reading | ExportStep::Encoding => (0.0, FILE_FROM),
         ExportStep::Writing => (FILE_FROM, 1.0),
     };
     #[expect(clippy::cast_precision_loss, reason = "a part of a bar")]
@@ -89,7 +87,7 @@ pub(crate) fn portable(
     let mut furthest = 0.0;
     // Asked last: the host makes one after another, so those before it have made their files.
     studio.has_room(work.addon, max_bytes.unwrap_or_default())?;
-    worker::run(&*studio.program, (EXPORT_ARG, &text, &file), work.cancel, &mut |line| {
+    worker::run(&*studio.program, (EXPORT_ARG, &text, &file), None, work.cancel, &mut |line| {
         match ExportNotice::from_line(line)? {
             ExportNotice::Progress { step, frames_done, frames, .. } => {
                 let own = part(step, frames_done, frames);

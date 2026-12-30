@@ -10,6 +10,10 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+# An export worker that is a thread, for the tests of the crates that ask one.
+test-support = []
+
 [dependencies]
 # The messages of the add-on host's pipe and their bytes (src/host.rs, frame.rs).
 backspin-contract.workspace = true

@@ -37,6 +37,8 @@ pub fn set_up_again(rig: &Rig) {
 
 fn forget(rig: &Rig) {
     let known = rig.paths.addon_dir(&addon_id()).join("known-clips.json");
+    // The uploads since a look wrote the file; none, when it was the last to write.
+    drop(fs::remove_file(known.with_extension("log")));
     fs::remove_file(known).expect(OWN);
 }
 

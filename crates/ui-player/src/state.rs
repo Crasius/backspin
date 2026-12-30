@@ -14,9 +14,10 @@ use bsp_model::units::FrameRate;
 use crate::seek::VideoIndex;
 
 /// Where the player stands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PlayerState {
     /// No clip is open.
+    #[default]
     Empty,
     /// The decode thread opens the clip and decodes its first frame.
     Loading,

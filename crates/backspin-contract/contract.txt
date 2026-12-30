@@ -359,7 +359,7 @@ ToHost
   | Day
   | Running (Vec<GameRun>)
   | Heard ask: u64 game: String data: Blob
-  | Saved (String)
+  | Saved clip: ClipId video: String
   | Began (String)
   | Ended order: String result: Result<Blob, Fault>
 FromHost
@@ -382,6 +382,7 @@ FromHost
   | Order order: String addon: String op: RecorderOp
   | Release (String)
   | Silent (String)
+  | Took (ClipId)
   | Say from: String text: String is_warning: bool
 Answered
   ask: u64

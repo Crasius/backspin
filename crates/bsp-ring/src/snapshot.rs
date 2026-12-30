@@ -1,8 +1,7 @@
 //! A snapshot: the packets of one clip window with shared references to their blocks, so a clip
 //! writer on another thread reads them while the ring keeps recording. Creating one shares the
-//! window's blocks with their packet records (`crate::block`), one reference each, and copies
-//! neither records nor packet bytes: a block at either end may hold packets outside the window,
-//! which every method here leaves out.
+//! window's blocks and their packets' records (`crate::records`) and copies no packet bytes: a
+//! block at either end may hold packets outside the window, which every method here leaves out.
 //!
 //! - **Blocks.** A block in RAM is shared by reference count; a block in the ring file (SSD mode,
 //!   `crate::spill`) by its slot, which the snapshot holds until it is dropped, so the ring never
@@ -22,7 +21,8 @@ use bsp_model::time::Timestamp;
 use bsp_model::units::ByteSize;
 
 use crate::arena::{Shared, SharedBlock, Window};
-use crate::block::{Record, STREAMS};
+use crate::block::STREAMS;
+use crate::records::{Chunks, Record};
 use crate::ring::FrameKind;
 use crate::spill::{DiskAccess, SPILL_ALIGN};
 
@@ -64,6 +64,8 @@ pub struct SnapshotPacket {
 /// keeps its blocks alive; dropping it frees the ones the ring has evicted meanwhile.
 pub struct Snapshot {
     blocks: Vec<SharedBlock>,
+    /// The records of their packets.
+    records: Chunks,
     start: Timestamp,
     end: Timestamp,
     /// How to read its disk blocks; `None` in memory mode.
@@ -73,7 +75,8 @@ pub struct Snapshot {
 impl Snapshot {
     /// The packets of `window` from `start` on, the pts of a keyframe in it.
     pub(crate) fn new(window: Window, start: Timestamp, disk: Option<DiskAccess>) -> Self {
-        Self { blocks: window.blocks, start, end: window.end, disk }
+        let Window { blocks, records, end } = window;
+        Self { blocks, records, start, end, disk }
     }
 
     /// The pts of the keyframe the snapshot starts with.
@@ -118,7 +121,7 @@ impl Snapshot {
     /// The records of its packets in the order they came.
     fn records(&self) -> impl Iterator<Item = &Record> {
         let window = self.start..=self.end;
-        let all = self.blocks.iter().flat_map(|block| block.records.iter());
+        let all = self.blocks.iter().flat_map(|block| self.records.of(block.run));
         all.filter(move |(pts, _)| window.contains(pts)).map(|(_, record)| record)
     }
 
@@ -167,7 +170,7 @@ struct Cursor {
     stream: usize,
     /// Where the records after `next` begin: the block and the record in it.
     block: usize,
-    record: usize,
+    record: u64,
     next: Option<SnapshotPacket>,
 }
 
@@ -181,7 +184,7 @@ impl Cursor {
     fn advance(&mut self, snapshot: &Snapshot) {
         self.next = None;
         while let Some(shared) = snapshot.blocks.get(self.block) {
-            while let Some((pts, record)) = shared.records.get(self.record) {
+            while let Some((pts, record)) = snapshot.records.get(&shared.run, self.record) {
                 self.record += 1;
                 if record.kind.stream() != self.stream || pts < snapshot.start {
                     continue;
@@ -262,7 +265,7 @@ impl PacketReader<'_> {
         let bytes = match block {
             Some(Shared::Ram(block)) => block.bytes(),
             Some(&Shared::Disk { slot, used }) => self.read_block(packet.block, slot, used)?,
-            Some(Shared::GivenUp) | None => &[],
+            None => &[],
         };
         bytes.get(start..end).ok_or_else(|| io::Error::other("a packet outside its snapshot"))
     }

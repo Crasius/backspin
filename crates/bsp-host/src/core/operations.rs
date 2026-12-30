@@ -87,7 +87,7 @@ impl Core {
                     if topic.starts_with("backspin/") {
                         tracing::warn!("{id} told `{topic}`, which only Backspin tells");
                     } else {
-                        self.publish(&topic, &data);
+                        self.publish(&topic, &data, None);
                     }
                 }
                 FromAddon::Returned { call, result } => {

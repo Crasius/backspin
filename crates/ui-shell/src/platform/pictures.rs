@@ -90,7 +90,7 @@ impl Pictures {
         if let Some(sampler) = self.samplers.get(&options) {
             return Ok(sampler.clone());
         }
-        let sampler = new_sampler(card, options)?;
+        let sampler = sampler(card, options)?;
         self.samplers.insert(options, sampler.clone());
         Ok(sampler)
     }
@@ -185,7 +185,10 @@ fn part_of(size: [u32; 2], at: [usize; 2], image: &ColorImage) -> Option<[u32; 4
     is_inside.then_some([left, top, right, bottom])
 }
 
-fn new_sampler(card: &Card, options: TextureOptions) -> Result<ID3D11SamplerState, DrawError> {
+pub(crate) fn sampler(
+    card: &Card,
+    options: TextureOptions,
+) -> Result<ID3D11SamplerState, DrawError> {
     let wrap = match options.wrap_mode {
         TextureWrapMode::ClampToEdge => D3D11_TEXTURE_ADDRESS_CLAMP,
         TextureWrapMode::Repeat => D3D11_TEXTURE_ADDRESS_WRAP,

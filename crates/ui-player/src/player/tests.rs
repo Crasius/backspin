@@ -8,46 +8,33 @@ use bsp_media::SampleInfo;
 use bsp_model::clip::AudioTrackKind;
 use bsp_model::time::{Clock, ManualClock, TimeSpan, Timestamp, WallTime};
 use bsp_model::units::FrameRate;
-use egui::{Painter, Rect};
 
-use super::{Env, Player, inbox, view};
+use super::core::Core;
+use super::turn::turn;
+use super::{Env, inbox, view};
 use crate::audio::gain;
 use crate::audio::shared::{Device, Shared};
 use crate::clock::AudioReading;
 use crate::decode::{Command, DecodeThread, Delivered, Opened, Role, Sound};
 use crate::rate::{Rate, Speed};
-use crate::render::{Colour, Picture, Surface};
+use crate::render::{Colour, Picture};
 use crate::seek::{Timing, VideoIndex};
 use crate::state::{ClipInfo, Listening, PlayerState, TrackInfo};
 
 const OUTPUT_RATE: u32 = 48_000;
-
-struct Blank;
-
-impl Surface for Blank {
-    fn show(&mut self, _painter: &Painter, _rect: Rect, _upload: Option<Picture>) {}
-
-    fn release(&mut self, _painter: &Painter) {}
-
-    fn release_again(&mut self, _painter: &Painter) {}
-
-    fn has_picture(&self) -> bool {
-        false
-    }
-}
 
 fn ms(millis: i64) -> TimeSpan {
     TimeSpan::from_millis(millis)
 }
 
 /// A paused player on a 3 s clip at 30 fps, its sound playing through `audio`, on `clock`.
-fn player(clock: &Arc<ManualClock>, audio: &Arc<Shared>) -> Player {
+pub(super) fn player(clock: &Arc<ManualClock>, audio: &Arc<Shared>) -> Core {
     let env = Env {
         clock: Arc::clone(clock) as Arc<dyn Clock>,
         sound: Sound::Off,
         wake: Arc::new(|| {}),
     };
-    let mut player = Player::with_surface(env, Box::new(Blank));
+    let mut player = Core::new(env, None);
     let samples: Vec<SampleInfo> = (0..90_u32)
         .map(|i| SampleInfo {
             offset: 0,
@@ -74,19 +61,10 @@ fn player(clock: &Arc<ManualClock>, audio: &Arc<Shared>) -> Player {
     player
 }
 
-/// The repaint the player asks for in a frame.
-fn asked(player: &Player) -> Duration {
-    let ctx = egui::Context::default();
-    let frame = || {
-        let mut output =
-            ctx.run_ui(egui::RawInput::default(), |ui| view::ask_repaint(player, ui.ctx()));
-        // Nothing is painted here.
-        output.textures_delta.clear();
-        output.viewport_output[&egui::ViewportId::ROOT].repaint_delay
-    };
-    // A context's first frames ask for a repaint of their own.
-    let _first = (frame(), frame());
-    frame()
+/// When the interface of a player by hand draws next.
+fn asked(player: &mut Core) -> Duration {
+    let next = turn(player).next;
+    view::asked(player, next).unwrap_or(Duration::MAX)
 }
 
 #[test]
@@ -205,10 +183,10 @@ fn the_speed_names_the_sound_segments_pace_and_scales_the_shuttle_and_quarter_sp
 }
 
 /// `player` with the 3 s clip of [`player`] opened again, its sound through `audio`.
-fn reopen(mut player: Player, audio: &Arc<Shared>) -> Player {
+fn reopen(mut player: Core, audio: &Arc<Shared>) -> Core {
     let clock = Arc::new(ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(0)));
     let fresh = self::player(&clock, audio);
-    let clip = fresh.clip.unwrap();
+    let clip = Arc::into_inner(fresh.clip.unwrap()).unwrap();
     inbox::opened(&mut player, Opened { clip, audio: Some(Arc::clone(audio)) });
     player
 }
@@ -220,11 +198,11 @@ fn every_play_tells_the_decode_thread_its_start_before_the_ui_paints_again() {
     let mut player = player(&clock, &audio);
     let (decode, _commands) = DecodeThread::detached();
     player.decode = Some(decode);
-    let told = |player: &Player| player.decode.as_ref().unwrap().progress().position();
+    let told = |player: &Core| player.decode.as_ref().unwrap().progress().position();
     // A play at 2.5 s that the UI followed for a frame, then a pause and a seek back.
     player.seek(ms(2_500));
     player.play();
-    player.update();
+    turn(&mut player);
     assert_eq!(told(&player), ms(2_500));
     player.pause();
     player.seek(ms(500));
@@ -257,7 +235,7 @@ fn a_seek_before_the_start_while_playing_starts_the_sound_at_zero() {
         .try_iter()
         .filter_map(|command| match command {
             Command::Play { sound, .. } => sound,
-            Command::Show { .. } | Command::Pause { .. } => None,
+            Command::Show { .. } | Command::Pause { .. } | Command::Rest => None,
         })
         .last()
         .unwrap();
@@ -278,12 +256,12 @@ fn a_seek_before_the_start_while_playing_starts_the_sound_at_zero() {
 
 /// Hands `player` the play frame of sample `index` as the decode thread would, under
 /// `generation` (`None`: the player's own), and lets it take it.
-fn deliver_play(player: &mut Player, generation: Option<u64>, index: usize) {
+fn deliver_play(player: &mut Core, generation: Option<u64>, index: usize) {
     let generation = generation.unwrap_or(player.generation);
     let frame = bsp_media::Frame::full_chroma(2, 2, 8, 0, vec![0; 12]).unwrap();
     let picture = Picture::host(frame, Colour::of(None), index);
     inbox::deliver(player, Delivered { generation, index, role: Role::Play, picture });
-    player.update();
+    turn(player);
 }
 
 /// Regression (a clip played from a bucket): after a seek the sound played before the picture had
@@ -303,15 +281,19 @@ fn a_play_and_a_seek_hold_the_clock_and_the_sound_until_their_first_picture_is_q
     player.play();
     assert_eq!(player.state(), PlayerState::Playing);
     clock.advance(ms(700));
-    player.update();
-    assert!(!audio.playing(), "no sound before the picture");
+    turn(&mut player);
+    assert!(!audio.playing() && !audio.paused(), "no sound before the picture, and no pause");
     assert_eq!(player.position(), ms(1_000), "the clock waits for the picture");
-    assert_eq!(asked(&player), Duration::MAX, "the picture's own wake brings the next UI frame");
+    assert_eq!(
+        asked(&mut player),
+        Duration::MAX,
+        "the picture's own wake brings the next UI frame"
+    );
     // Its frame arrives: the sound's segment may play, and the position follows it.
     deliver_play(&mut player, None, 30);
-    assert!(asked(&player) <= Duration::from_millis(34), "it plays: paced by the clip again");
+    assert!(asked(&mut player) <= Duration::from_millis(34), "it plays: paced by the clip again");
     assert!(audio.playing() && audio.plays(player.epoch));
-    let heard = |player: &Player, base: i64| AudioReading {
+    let heard = |player: &Core, base: i64| AudioReading {
         epoch: player.epoch,
         base: ms(base),
         handed: 4_800,
@@ -329,7 +311,10 @@ fn a_play_and_a_seek_hold_the_clock_and_the_sound_until_their_first_picture_is_q
     // the play before still arrives.
     let before = player.generation;
     player.seek(ms(2_000));
-    assert!(!audio.playing(), "the old position's sound stops with the seek");
+    assert!(
+        !audio.playing() && !audio.paused(),
+        "the old position's sound stops with the seek, and its output runs on"
+    );
     clock.advance(ms(900));
     deliver_play(&mut player, Some(before), 34);
     assert!(!audio.playing());
@@ -344,7 +329,7 @@ fn a_play_and_a_seek_hold_the_clock_and_the_sound_until_their_first_picture_is_q
     player.set_rate(Rate::Forward2);
     player.seek(ms(500));
     clock.advance(ms(400));
-    player.update();
+    turn(&mut player);
     assert_eq!(player.position(), ms(500));
     deliver_play(&mut player, None, 15);
     clock.advance(ms(100));
@@ -353,6 +338,7 @@ fn a_play_and_a_seek_hold_the_clock_and_the_sound_until_their_first_picture_is_q
     player.seek(ms(1_500));
     player.pause();
     assert_eq!((player.state(), player.position()), (PlayerState::Ready, ms(1_500)));
+    assert!(audio.paused());
 }
 
 #[test]
@@ -379,7 +365,7 @@ fn a_starved_source_holds_a_play_where_it_is_until_enough_lies_ahead() {
     assert_eq!(player.position(), ms(700), "no frame plays as it arrives");
     // Enough lies ahead again: the play goes on from where it stopped.
     player.set_starved(false);
-    player.update();
+    turn(&mut player);
     assert!(!player.waits_for_picture());
     clock.advance(ms(100));
     assert_eq!(player.position(), ms(900));

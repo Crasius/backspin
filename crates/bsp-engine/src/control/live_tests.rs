@@ -62,7 +62,7 @@ fn a_lost_device_is_retried_on_schedule_with_the_issue_and_given_up_with_the_rec
     // A recording that starts during the rebuild keeps its video feed here.
     let (video, video_out) = feed(4_096);
     let (audio, _audio_out) = feed(4_096);
-    super::feeds::start(&mut live, Feeds { video, audio });
+    super::feeds::start(&mut live, Feeds { video, audio: vec![(AudioTrackKind::Game, audio)] });
     assert!(live.feed.is_some() && !video_out.is_finished());
 
     // The later tries at 0.5, 1.5, 3.5 ... 121.5 s after the loss, none before its time.
@@ -98,7 +98,7 @@ fn a_buffer_without_threads_holds_the_feeds_until_the_recording_stops() {
     let mut live = Live::without_threads(ring, Arc::new(SessionSpecs::default()));
     let (video, video_out) = feed(4_096);
     let (audio, audio_out) = feed(4_096);
-    super::feeds::start(&mut live, Feeds { video, audio });
+    super::feeds::start(&mut live, Feeds { video, audio: vec![(AudioTrackKind::Game, audio)] });
     assert!(!video_out.is_finished() && !audio_out.is_finished(), "the recording runs");
     super::feeds::stop(&mut live);
     assert!(video_out.is_finished() && audio_out.is_finished(), "the recording ends");
@@ -195,8 +195,8 @@ fn a_recording_waiting_for_a_resume_whose_tries_are_spent_ends_as_the_capture_lo
     // A recording that starts while the buffer is parked waits for the resume.
     let (video, video_out) = feed(4_096);
     let (audio, audio_out) = feed(4_096);
-    super::feeds::start(&mut live, Feeds { video, audio });
-    assert!(live.feed.is_some() && live.audio_feed.is_some(), "both feeds wait");
+    super::feeds::start(&mut live, Feeds { video, audio: vec![(AudioTrackKind::Game, audio)] });
+    assert!(live.feed.is_some() && !live.audio_feeds.is_empty(), "both feeds wait");
 
     // Every try is refused; the last waits about two minutes after the first.
     for after in [0, 500, 1_500, 3_500, 7_500, 15_500, 31_500, 61_500, 91_500, 121_500] {
@@ -210,7 +210,7 @@ fn a_recording_waiting_for_a_resume_whose_tries_are_spent_ends_as_the_capture_lo
     let spent = live.encoder_health().failure().unwrap();
     assert!(spent.contains("did not come back after 10 tries"), "{spent}");
     assert!(live.feed.is_none() && video_out.is_finished(), "the recording ends");
-    assert!(live.audio_feed.is_none() && audio_out.is_finished(), "its audio ends with it");
+    assert!(live.audio_feeds.is_empty() && audio_out.is_finished(), "its audio ends with it");
     let cut = video_out.cut().unwrap();
     assert_eq!(cut, Cut::CaptureLost);
 }

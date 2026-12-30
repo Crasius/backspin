@@ -105,7 +105,7 @@ pub fn clip_id(number: u128) -> ClipId {
 struct NoCompiler;
 
 impl Compile for NoCompiler {
-    fn compile(&self, _: &Path, _: &Path) -> Result<(), String> {
+    fn compile(&self, _: &[u8], _: &Path) -> Result<(), String> {
         Err("the add-on runs in the test".to_owned())
     }
 }

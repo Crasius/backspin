@@ -187,7 +187,8 @@
       "refused": "der Speicher hat es abgelehnt"
     },
     "not_written": "Der Clips-Ordner ließ sich nicht beschreiben ({error}).",
-    "not_looked": "Die Suche nach Clips ließ sich nicht starten: {error}."
+    "not_looked": "Die Suche nach Clips ließ sich nicht starten: {error}.",
+    "unproven": "Clips, die dort bleiben, weil der Speicher keine Prüfsumme für sie nennt: {count}."
   },
   "wait": {
     "gate": "{why} {until}",

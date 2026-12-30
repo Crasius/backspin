@@ -62,6 +62,26 @@ impl LogDef {
     pub fn reads(&self, line: &str) -> bool {
         self.texts.is_empty() || self.texts.iter().any(|text| line.contains(text))
     }
+
+    /// Every fact `lines` state to `log`, in their order, for the tests of a tracker; or the first
+    /// line it takes something from although [`Self::texts`] leaves it out. The recorder never hands
+    /// it such a line, and nothing else says so.
+    pub fn facts<'a, T: LogTracker>(
+        &self,
+        log: &mut T,
+        lines: impl IntoIterator<Item = &'a str>,
+    ) -> Result<Vec<LogFact>, &'a str> {
+        let mut all = Vec::new();
+        for line in lines {
+            let before = Memory::keep(log);
+            let facts = all.len();
+            all.extend(log.feed(line));
+            if !self.reads(line) && (all.len() > facts || Memory::keep(log) != before) {
+                return Err(line);
+            }
+        }
+        Ok(all)
+    }
 }
 
 /// The folder a game's log folder lies below (module doc, The file).
@@ -187,6 +207,34 @@ fn recall<T: LogTracker>(memory: &Memory) -> Box<dyn DynLogTracker> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Says of each `end` that a match ended, and remembers how often it saw `begin`.
+    #[derive(Debug, Default, Serialize, Deserialize)]
+    struct Ends(Vec<LogFact>, u32);
+
+    impl LogTracker for Ends {
+        fn feed(&mut self, line: &str) -> Drain<'_, LogFact> {
+            self.1 += u32::from(line.contains("begin"));
+            if line.contains("end") {
+                self.0.push(LogFact::MatchEnded { at: WallTime::default() });
+            }
+            self.0.drain(..)
+        }
+    }
+
+    /// A tracker that learned to read a new line is of no use before the line is in the texts.
+    #[test]
+    fn a_line_the_tracker_reads_and_the_texts_leave_out_is_named() {
+        let def = |texts| LogDef { root: LogRoot::LocalAppData, folder: &[], file: "a.log", texts };
+        let facts = |def: LogDef, lines: [&'static str; 3]| {
+            def.facts(&mut Ends::default(), lines).map(|facts| facts.len())
+        };
+        let lines = ["a word", "begin", "end"];
+        assert_eq!(facts(def(&["begin", "end"]), lines), Ok(1));
+        assert_eq!(facts(def(&[]), lines), Ok(1), "every line is handed to it");
+        assert_eq!(facts(def(&["begin"]), lines), Err("end"), "a fact nobody would hear");
+        assert_eq!(facts(def(&["end"]), lines), Err("begin"), "or one that comes out wrong later");
+    }
 
     #[test]
     fn a_log_query_gives_only_its_type_and_prints_no_content() {

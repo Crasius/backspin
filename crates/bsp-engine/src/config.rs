@@ -16,7 +16,7 @@
 //!   ring budgets (one clip of the whole buffer, plus as much again for a recording).
 //! - **Recording feeds.** The video feed holds [`VIDEO_FEED_SECONDS`] of the bitrate, between
 //!   [`VIDEO_FEED_MIN`] and [`VIDEO_FEED_MAX`]: the disk may stall that long before a recording
-//!   stops. The audio feed is [`AUDIO_FEED_BYTES`].
+//!   stops. A sound track's feed holds [`AUDIO_FEED_BYTES`], 21 s at the highest bitrate.
 //! - **Capture.** `CaptureOptions::for_rate` of the output rate (half its period as WGC's delivery
 //!   interval, `bsp_capture::session`, Rate) with the cursor from the settings and the buffers
 //!   the frames on the way take (`frame::capture`).
@@ -45,7 +45,7 @@ pub(crate) const DISK_LOW_FLOOR: ByteSize = ByteSize::from_gib(5);
 pub(crate) const VIDEO_FEED_SECONDS: u64 = 4;
 pub(crate) const VIDEO_FEED_MIN: usize = 32 << 20;
 pub(crate) const VIDEO_FEED_MAX: usize = 256 << 20;
-pub(crate) const AUDIO_FEED_BYTES: usize = 2 << 20;
+pub(crate) const AUDIO_FEED_BYTES: usize = 512 << 10;
 
 /// The constant output rate (PL-05); a zero setting counts as 1 fps.
 pub(crate) fn frame_rate(recording: &RecordingSettings) -> FrameRate {

@@ -19,6 +19,7 @@ use bsp_model::ids::ClipId;
 pub struct Selection {
     chosen: BTreeSet<ClipId>,
     anchor: Option<ClipId>,
+    revision: u64,
 }
 
 impl Selection {
@@ -34,6 +35,11 @@ impl Selection {
         self.chosen.contains(&clip)
     }
 
+    /// Rises with every change of the chosen clips.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     /// The chosen clips in `order`'s order.
     pub fn in_order<'o>(&'o self, order: &'o [ClipId]) -> impl Iterator<Item = ClipId> + 'o {
         order.iter().copied().filter(|clip| self.chosen.contains(clip))
@@ -45,6 +51,7 @@ impl Selection {
             self.chosen.insert(clip);
         }
         self.anchor = Some(clip);
+        self.revision += 1;
     }
 
     /// Selects the clips from the anchor to `to` in `order` (module doc): instead of the
@@ -65,6 +72,7 @@ impl Selection {
         if self.anchor.is_none_or(|anchor| !order.contains(&anchor)) {
             self.anchor = Some(to);
         }
+        self.revision += 1;
     }
 
     /// Shift+arrow from `from` to `to`: the range from the anchor, or from `from` when there is
@@ -79,20 +87,20 @@ impl Selection {
     /// Every clip in `order`.
     pub fn all(&mut self, order: &[ClipId]) {
         self.chosen.extend(order.iter().copied());
+        self.revision += 1;
     }
 
     pub fn clear(&mut self) {
         self.chosen.clear();
         self.anchor = None;
+        self.revision += 1;
     }
 
-    /// Drops every clip `order` does not hold (module doc).
-    pub fn keep_shown(&mut self, order: &[ClipId]) {
-        if self.chosen.is_empty() {
-            self.anchor = None;
-            return;
-        }
-        self.chosen.retain(|clip| order.contains(clip));
+    /// Drops every clip that `is_shown` says is not (module doc).
+    pub fn keep_shown(&mut self, is_shown: impl Fn(ClipId) -> bool) {
+        let before = self.chosen.len();
+        self.chosen.retain(|clip| is_shown(*clip));
+        self.revision += u64::from(self.chosen.len() != before);
         if self.chosen.is_empty() {
             self.anchor = None;
         }

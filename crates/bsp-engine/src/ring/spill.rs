@@ -36,19 +36,21 @@
 //!   the ring gives up the oldest of them in whole groups of pictures (`bsp_ring`, The limit).
 //!   Health says how much is missing while the hole is in the buffer
 //!   (`HealthIssue::BufferDriveBehind`), and a clip that would take the RAM the buffer needs to
-//!   go on is refused with that reason.
+//!   go on is refused with that reason. The files of all rings lie in one folder, so the limit is
+//!   one for the process ([`RAM`]): the running game's, the parked ones' and what the spill
+//!   threads of ended sessions still hold.
 
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::os::windows::fs::{FileExt, OpenOptionsExt};
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock};
 use std::thread::{self, JoinHandle};
 
 use bsp_model::settings::{BufferStorage, RecordingSettings};
 use bsp_model::units::ByteSize;
-use bsp_ring::{ReplayRing, RingStats, SPILL_ALIGN, SlotStore, SpillWorker, spill_slots};
+use bsp_ring::{RamLimit, ReplayRing, RingStats, SPILL_ALIGN, SlotStore, SpillWorker, spill_slots};
 use bsp_store::AppPaths;
 
 use crate::clips::platform::begin_background_mode;
@@ -57,9 +59,11 @@ use crate::config::RingPlan;
 
 /// SSD mode's block size (module doc, Block size).
 pub(crate) const SSD_BLOCK: ByteSize = ByteSize::from_mib(4);
-/// The RAM all blocks of a ring in SSD mode may take while its drive falls behind (module doc),
-/// decided by the maintainer: 20 s of 100 Mbit/s.
+/// The RAM all blocks of the rings in SSD mode may take while their drive falls behind (module
+/// doc), decided by the maintainer: 20 s of 100 Mbit/s.
 pub(crate) const RAM_LIMIT: ByteSize = ByteSize::from_mib(256);
+/// What the rings of this process count against [`RAM_LIMIT`].
+static RAM: LazyLock<RamLimit> = LazyLock::new(|| RamLimit::new(RAM_LIMIT));
 /// How the ring file is opened and written (module doc): the measured choice.
 pub(crate) const FILE_IO: FileIo = FileIo { unbuffered: true, background: true };
 
@@ -325,7 +329,8 @@ pub(crate) fn file_ring(
         .map_err(|e| format!("its file {}: {e}", path.display()))?;
     let file = Arc::new(file);
     let store = Arc::clone(&file);
-    let (ring, worker) = ReplayRing::with_spill(plan.budget, plan.span, store, (block, RAM_LIMIT));
+    let layout = (block, RAM.clone());
+    let (ring, worker) = ReplayRing::with_spill(plan.budget, plan.span, store, layout);
     let thread = SpillThread::spawn(worker, (file, block), clock.clone(), io)
         .map_err(|e| format!("its thread: {e}"))?;
     Ok((ring, thread))

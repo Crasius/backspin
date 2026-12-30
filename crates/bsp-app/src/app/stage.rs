@@ -67,7 +67,7 @@ use super::addons::ui::Streaming;
 use super::exports::Exports;
 use super::ui_state::UiState;
 use ui_library::logic::words;
-use ui_player::{Env, Player, Sound, Surface};
+use ui_player::{Env, Place, Player, Sound};
 use ui_theme::toasts::Toasts;
 use ui_view::Painter;
 
@@ -132,16 +132,11 @@ pub struct Stage {
 }
 
 impl Stage {
-    /// The app's one editor on `env`, with its own player on `sound` and `surface` decoding on the
-    /// app's GPU, and the levels, the listening level and the speed the app kept.
-    pub fn new(
-        ctx: &egui::Context,
-        env: EditorEnv,
-        (sound, surface): (Sound, Box<dyn Surface>),
-        kept: &UiState,
-    ) -> Self {
+    /// The app's one editor on `env`, with its own player on `sound` whose film stands below the
+    /// interface, and the levels, the listening level and the speed the app kept.
+    pub fn new(ctx: &egui::Context, env: EditorEnv, sound: Sound, kept: &UiState) -> Self {
         let clock = Arc::clone(&env.clock);
-        let player = Player::with_surface(Env::new(ctx, Arc::clone(&clock), sound), surface);
+        let player = Player::new(Env::new(ctx, Arc::clone(&clock), sound), Place::Below);
         let mut editor = Editor::new(env, player);
         editor.set_levels(kept.levels.clone());
         editor.set_playback(kept.playback);
@@ -346,6 +341,17 @@ impl Stage {
         self.has_closed |= self.open.take().is_some();
         self.editor.close();
         self.editor.enter(Mode::Viewer);
+    }
+
+    /// Whether anybody sees the window: while nobody does the clip's sound plays on, and no picture is
+    /// made.
+    pub fn set_unseen(&mut self, is_unseen: bool) {
+        self.editor.set_unseen(is_unseen);
+    }
+
+    /// Lets the pictures of the open clip go; they are made anew when they are drawn next.
+    pub fn forget_pictures(&mut self) {
+        self.editor.forget_pictures();
     }
 
     /// Whether the user closed it since the last time; the app tells the add-ons.

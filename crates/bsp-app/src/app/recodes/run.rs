@@ -1,9 +1,9 @@
 //! One clip's re-encode on a thread of its own (`bsp-app-recode`): the export worker makes the
 //! smaller video beside the clip, and the clip takes it in its place.
 //!
-//! 1. **Encode.** The worker (`super::super::exports::worker`) writes the video under a temp name
-//!    beside the clip (`bsp_store::atomic::temp_path`, so both sit on one volume), every sound
-//!    track copied as it is. What it tells comes to the window as [`Told`].
+//! 1. **Encode.** The worker (`super::super::exports::worker`), one for all clips of a batch, writes the
+//!    video under a temp name beside the clip (`bsp_store::atomic::temp_path`, so both sit on one
+//!    volume), every sound track copied as it is. What it tells comes to the window as [`Told`].
 //! 2. **Weigh.** A result that is not smaller than the clip's video is thrown away and the clip
 //!    stays as it is ([`Told::NotSmaller`]): the point of a re-encode is the space.
 //! 3. **Check.** The new file is read back: a complete video and as many sound tracks as the
@@ -15,23 +15,19 @@
 //!
 //! Every failure leaves the clip as it was and removes what the run wrote.
 
-use std::io::{self, BufRead, BufReader, Write};
+use std::io;
 use std::path::{Path, PathBuf};
-use std::process::ChildStdin;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use bsp_i18n::{Kept, kept, text};
-use bsp_ipc::{
-    EXPORT_CANCEL, EXPORT_PAUSE, EXPORT_RESUME, ExportFailure, ExportJob, ExportNotice, SoundAsk,
-    VideoAsk,
-};
+use bsp_ipc::{ExportFailure, ExportJob, ExportNotice, SoundAsk, VideoAsk};
 use bsp_model::settings::Recode;
 use bsp_model::units::ByteSize;
 use bsp_store::library::input::input_path;
 use bsp_store::library::{ClipEntry, VideoChanged, read_entry, replace_video};
 
-use super::super::exports::worker::{self, NotStarted};
+pub(super) use super::super::exports::Word;
+use super::super::exports::worker::{self, Kept as Between, Said};
 
 /// What a run tells the window.
 #[derive(Debug)]
@@ -48,14 +44,6 @@ pub enum Told {
     Cancelled,
 }
 
-/// A word to the running worker.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Word {
-    Pause,
-    Resume,
-    Cancel,
-}
-
 /// How the window speaks to a run: the worker's input, or a test's stand-in.
 pub trait Say: Send + Sync {
     fn say(&self, word: Word);
@@ -69,88 +57,51 @@ pub trait Runs {
     /// Starts the run of the clip of `video` with `recode`; what it learns arrives through
     /// `tell`, one [`Told`] that ends it last.
     fn start(&mut self, video: PathBuf, recode: Recode, tell: Tell) -> Arc<dyn Say>;
+
+    /// No run follows the last one now: nothing of it stays.
+    fn rest(&mut self);
 }
 
-/// The shipped app's runs: a thread and a worker process each, the job files in `job_dir`.
-pub struct Processes {
-    pub job_dir: PathBuf,
-}
+/// The shipped app's runs: a thread each, and one worker for those that follow each other.
+#[derive(Default)]
+pub struct Processes(Between);
 
 impl Runs for Processes {
+    /// The clip is read on the run's own thread, as it is on the disk then.
     fn start(&mut self, video: PathBuf, recode: Recode, tell: Tell) -> Arc<dyn Say> {
-        start(video, recode, self.job_dir.clone(), &tell)
-    }
-}
-
-/// The worker's standard input, which the window speaks to and the run's thread brings once
-/// the process stands; words said before are kept and written first. A cancel is remembered:
-/// one said after the worker's last line still keeps the clip as it was.
-#[derive(Default)]
-pub struct Input(Mutex<(Option<ChildStdin>, Vec<Word>)>, AtomicBool);
-
-impl Say for Input {
-    fn say(&self, word: Word) {
-        if word == Word::Cancel {
-            self.1.store(true, Ordering::SeqCst);
-        }
-        let mut pipe = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        match &mut pipe.0 {
-            Some(stdin) => write_word(stdin, word),
-            None => pipe.1.push(word),
-        }
-    }
-}
-
-impl Input {
-    fn attach(&self, mut stdin: ChildStdin) {
-        let mut pipe = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        for word in pipe.1.drain(..) {
-            write_word(&mut stdin, word);
-        }
-        pipe.0 = Some(stdin);
-    }
-
-    fn was_cancelled(&self) -> bool {
-        self.1.load(Ordering::SeqCst)
-    }
-}
-
-fn write_word(input: &mut impl Write, word: Word) {
-    let line = match word {
-        Word::Pause => EXPORT_PAUSE,
-        Word::Resume => EXPORT_RESUME,
-        Word::Cancel => EXPORT_CANCEL,
-    };
-    // A worker that is gone has ended already.
-    let _gone = writeln!(input, "{line}").and_then(|()| input.flush());
-}
-
-/// Starts the run of the clip of `video` with `recode` on its own thread; what it learns goes
-/// to `tell`, one [`Told`] that ends it last. The clip is read there, as it is on the disk then.
-fn start(video: PathBuf, recode: Recode, job_dir: PathBuf, tell: &Tell) -> Arc<dyn Say> {
-    let input = Arc::new(Input::default());
-    let heard = Arc::clone(&input);
-    let told = Arc::clone(tell);
-    let thread = std::thread::Builder::new().name("bsp-app-recode".to_owned()).spawn(move || {
-        let last = match read_entry(&video) {
-            Ok(entry) => run(&entry, recode, &job_dir, &heard, &*told),
-            Err(error) => Told::Failed(kept!("clip_unread", error = error.to_string())),
+        let said = Arc::new(Said::default());
+        let (heard, told, kept) = (Arc::clone(&said), Arc::clone(&tell), self.0.clone());
+        let work = move || {
+            let last = match read_entry(&video) {
+                Ok(entry) => run(&entry, recode, (&kept, &heard), &*told),
+                Err(error) => Told::Failed(kept!("clip_unread", error = error.to_string())),
+            };
+            told(last);
         };
-        told(last);
-    });
-    if let Err(error) = thread {
-        tracing::warn!(%error, "re-encode: no thread for the run");
-        tell(Told::Failed(text!("recode.no_start").into()));
+        let thread = std::thread::Builder::new().name("bsp-app-recode".to_owned()).spawn(work);
+        if let Err(error) = thread {
+            tracing::warn!(%error, "re-encode: no thread for the run");
+            tell(Told::Failed(text!("recode.no_start").into()));
+        }
+        said
     }
-    input
+
+    fn rest(&mut self) {
+        self.0.end();
+    }
+}
+
+impl Say for Said {
+    fn say(&self, word: Word) {
+        Self::say(self, word);
+    }
 }
 
 /// The whole run (module doc); its last word.
 fn run(
     entry: &ClipEntry,
     recode: Recode,
-    job_dir: &Path,
-    input: &Input,
+    (kept, said): (&Between, &Said),
     tell: &dyn Fn(Told),
 ) -> Told {
     let Ok(temp) = bsp_store::atomic::temp_path(&entry.video_path) else {
@@ -169,8 +120,8 @@ fn run(
         sound: SoundAsk::copy_all(),
         layers: None,
     };
-    let told = match encode(job_dir, &job, input, tell) {
-        Ok(_) if input.was_cancelled() => Told::Cancelled,
+    let told = match encode(job, (kept, said), tell) {
+        Ok(_) if said.is_cancelled() => Told::Cancelled,
         Ok(bytes) => swap(entry, &temp, bytes),
         Err(told) => told,
     };
@@ -181,49 +132,36 @@ fn run(
     told
 }
 
-/// Runs the worker on `job` to its end; the new file's size, or the run's last word.
+/// Has the worker do `job`; the new file's size, or the run's last word.
 fn encode(
-    job_dir: &Path,
-    job: &ExportJob,
-    input: &Input,
+    job: ExportJob,
+    (kept, said): (&Between, &Said),
     tell: &dyn Fn(Told),
 ) -> Result<ByteSize, Told> {
-    let (job_file, mut worker) = worker::start(job_dir, job).map_err(|not| {
-        Told::Failed(match not {
-            NotStarted::NoWorker => text!("recode.no_worker").into(),
-            NotStarted::NoJobFile => text!("recode.no_job").into(),
-        })
-    })?;
-    if let Some(stdin) = worker.stdin.take() {
-        input.attach(stdin);
-    }
+    let no_worker = |_| Told::Failed(text!("recode.no_worker").into());
+    let (mut worker, words) = kept.ask(job).map_err(no_worker)?;
+    said.attach(words);
     let mut last = Err(Told::Failed(text!("recode.no_result").into()));
-    if let Some(output) = worker.stdout.take() {
-        for line in BufReader::new(output).lines() {
-            let Ok(line) = line else { break };
-            match ExportNotice::from_line(&line) {
-                Some(ExportNotice::Progress { frames_done, frames, .. }) if frames > 0 => {
-                    #[expect(clippy::cast_precision_loss, reason = "a bar's length")]
-                    let part = frames_done.min(frames) as f32 / frames as f32;
-                    tell(Told::Progress(part));
-                }
-                Some(ExportNotice::Done { bytes, .. }) => last = Ok(bytes),
-                Some(ExportNotice::Failed { reason: ExportFailure::Cancelled, .. }) => {
-                    last = Err(Told::Cancelled);
-                }
-                Some(ExportNotice::Failed { reason, detail }) => {
-                    tracing::warn!(?reason, %detail, "re-encode: the worker failed");
-                    last = Err(Told::Failed(sentence(reason)));
-                }
-                Some(_) | None => {}
+    while let Some(notice) = worker.hear() {
+        match notice {
+            ExportNotice::Progress { frames_done, frames, .. } if frames > 0 => {
+                #[expect(clippy::cast_precision_loss, reason = "a bar's length")]
+                let part = frames_done.min(frames) as f32 / frames as f32;
+                tell(Told::Progress(part));
             }
+            ExportNotice::Done { bytes, .. } => last = Ok(bytes),
+            ExportNotice::Failed { reason: ExportFailure::Cancelled, .. } => {
+                last = Err(Told::Cancelled);
+            }
+            ExportNotice::Failed { reason, detail } => {
+                worker::log(reason, &detail);
+                last = Err(Told::Failed(sentence(reason)));
+            }
+            ExportNotice::Started { .. } | ExportNotice::Progress { .. } => {}
         }
     }
-    if let Err(error) = worker.wait() {
-        tracing::warn!(%error, "re-encode: the worker's end was not seen");
-    }
-    drop(job_file);
-    if input.was_cancelled() && last.is_err() {
+    kept.keep(worker);
+    if said.is_cancelled() && last.is_err() {
         return Err(Told::Cancelled);
     }
     last
@@ -304,7 +242,6 @@ fn sentence(reason: ExportFailure) -> Kept {
         ExportFailure::DiskFull => text!("recode.drive_full"),
         ExportFailure::Source => text!("recode.unread"),
         ExportFailure::Destination
-        | ExportFailure::Job
         | ExportFailure::Cancelled
         | ExportFailure::TooLong
         | ExportFailure::Other => text!("recode.failed"),

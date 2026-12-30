@@ -82,6 +82,7 @@ impl Core {
             package: Arc::clone(&own.package),
             folder: own.found.folder.clone(),
             is_ours: own.found.is_ours,
+            code: Arc::clone(&own.code),
             keep: Arc::clone(&own.keep),
             refused: Arc::clone(&own.refused),
             stored: Arc::clone(&own.stored),

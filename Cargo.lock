@@ -728,7 +728,6 @@ dependencies = [
  "bsp-model",
  "bsp-policy",
  "bsp-store",
- "eframe",
  "egui",
  "egui_kittest",
  "image",
@@ -5739,7 +5738,6 @@ version = "0.7.3"
 dependencies = [
  "bsp-i18n",
  "bsp-model",
- "eframe",
  "egui",
  "raw-window-handle",
  "serde",
@@ -5828,18 +5826,18 @@ name = "ui-player"
 version = "0.7.3"
 dependencies = [
  "bsp-decode",
+ "bsp-gpu",
  "bsp-i18n",
  "bsp-media",
  "bsp-model",
  "cpal",
- "eframe",
  "egui",
  "egui_kittest",
- "glow",
  "md-5",
  "rtrb",
  "tracing",
  "ui-player",
+ "ui-shell",
  "ui-theme",
 ]
 
@@ -5872,12 +5870,17 @@ dependencies = [
 name = "ui-shell"
 version = "0.7.3"
 dependencies = [
+ "bsp-gpu",
+ "bsp-model",
  "egui",
+ "egui-winit",
  "egui_kittest",
  "raw-window-handle",
  "thiserror 2.0.21",
  "tracing",
  "windows",
+ "windows-numerics",
+ "winit",
 ]
 
 [[package]]

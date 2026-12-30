@@ -1,7 +1,8 @@
 //! Which volume a folder is on (`GetFileInformationByHandle`), so a drive swapped for another one
-//! under the same letter is told from the one before (`crate::library::catalogue`, A look).
+//! under the same letter is told from the one before (`crate::library::catalogue`, A look); and which
+//! file an open one is, whatever has its name by now.
 
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::windows::fs::OpenOptionsExt as _;
 use std::os::windows::io::AsRawHandle as _;
@@ -19,9 +20,21 @@ pub(crate) fn volume_serial(dir: &Path) -> io::Result<u32> {
     // folder be opened [docs: `CreateFileW`, Directories].
     let folder =
         OpenOptions::new().access_mode(0).custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0).open(dir)?;
+    Ok(information(&folder)?.dwVolumeSerialNumber)
+}
+
+/// What tells the open `file` from every other: its volume and its index there, which is no other
+/// file's while this one is open [docs: `BY_HANDLE_FILE_INFORMATION`].
+pub(crate) fn file_id(file: &File) -> io::Result<(u32, u64)> {
+    let own = information(file)?;
+    let index = u64::from(own.nFileIndexHigh) << 32 | u64::from(own.nFileIndexLow);
+    Ok((own.dwVolumeSerialNumber, index))
+}
+
+fn information(file: &File) -> io::Result<BY_HANDLE_FILE_INFORMATION> {
     let mut own = BY_HANDLE_FILE_INFORMATION::default();
-    // SAFETY: the handle is the open folder's, alive for the call, which fills `own`.
-    unsafe { GetFileInformationByHandle(HANDLE(folder.as_raw_handle()), &raw mut own) }
+    // SAFETY: the handle is the open file's, alive for the call, which fills `own`.
+    unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &raw mut own) }
         .map_err(|error| super::to_io(&error))?;
-    Ok(own.dwVolumeSerialNumber)
+    Ok(own)
 }

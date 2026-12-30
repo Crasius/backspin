@@ -1,25 +1,14 @@
-//! The messages between the app and an export worker: the recorder's binary
-//! started with [`EXPORT_ARG`] and a job file, one process per export. It makes "Save with
-//! overlay" (a library clip as its source, what add-ons draw over it burnt in), every export preset (a
-//! re-encoded copy for sharing), a re-encode in place (a smaller video for the same
-//! library clip, which the app puts in the clip's place) and a copy with the clip's own picture
-//! and its tracks mixed into one (an add-on's file for a link).
+//! What an export worker makes of a clip, and what it tells of it (the line is [`super::worker`]): "Save
+//! with overlay" (a library clip as its source, what add-ons draw over it burnt in), every export
+//! preset (a re-encoded copy for sharing), a re-encode in place (a smaller video for the same library
+//! clip, which the app puts in the clip's place) and a copy with the clip's own picture and its tracks mixed
+//! into one (an add-on's file for a link).
 //!
-//! This is not the recorder's pipe. The worker is a process of its own, so a fault in an export
-//! never ends the replay buffer, and it talks over its standard streams:
-//!
-//! - **The job** is a JSON file the app writes ([`ExportJob`]); the worker reads it once. It
-//!   carries the preset's values, not its id, so an edit in the settings never changes a job
-//!   that waits. The worker resolves them against the file with `bsp_model::settings::plan`,
+//! - **The job** ([`ExportJob`]) carries the preset's values, not its id, so an edit in the settings never
+//!   changes a job that waits. The worker resolves them against the file with `bsp_model::settings::plan`,
 //!   since only the file is the truth, and says what came out in [`ExportNotice::Started`].
-//! - **Standard output** carries one [`ExportNotice`] per line as JSON, adjacently tagged like
-//!   the pipe's messages: `started` once, the progress about five times a second, then one
+//! - **The notices** ([`ExportNotice`]): `started` once, the progress about five times a second, then one
 //!   `done` or `failed`.
-//! - **Standard input** carries the app's words, one on a line: [`EXPORT_CANCEL`],
-//!   [`EXPORT_PAUSE`] and [`EXPORT_RESUME`]. The end of the stream means cancel: the app is
-//!   gone, and nobody would show the new file. A paused worker gives the graphics card back
-//!   at once and tells nothing until it is resumed or cancelled; resumed, it begins the pass it
-//!   was in again.
 //!
 //! A failure names its kind ([`ExportFailure`]), which the app words for the user, and the
 //! worker's own text for the app's log.
@@ -31,15 +20,6 @@ use bsp_model::settings::{Limit, Picture, Plan, RateCap, RateControl};
 use bsp_model::time::TimeSpan;
 use bsp_model::units::{Bitrate, ByteSize};
 use serde::{Deserialize, Serialize};
-
-/// The argument before the job file's path.
-pub const EXPORT_ARG: &str = "--export";
-/// The line on the worker's standard input that ends the export.
-pub const EXPORT_CANCEL: &str = "cancel";
-/// The line that makes the worker wait before its next frame.
-pub const EXPORT_PAUSE: &str = "pause";
-/// The line that lets a waiting worker go on.
-pub const EXPORT_RESUME: &str = "resume";
 
 /// A track's gain in a mix that leaves it as it is, in percent.
 pub const GAIN_UNCHANGED: u16 = 100;
@@ -147,8 +127,6 @@ pub enum ExportFailure {
     DiskFull,
     /// The clip could not be read.
     Source,
-    /// The job file could not be read.
-    Job,
     Other,
 }
 
@@ -169,7 +147,8 @@ pub enum Undecodable {
     Failed,
 }
 
-/// The part of a stream a graphics card's decoder does not take ([`Undecodable::Refused`]).
+/// The part of a stream that is not decoded ([`Undecodable::Refused`]), as `bsp_decode::Refusal` has
+/// it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DecodeLack {
@@ -177,6 +156,12 @@ pub enum DecodeLack {
     FullChroma,
     BitDepth,
     Size,
+    Chroma,
+    Order,
+    Grain,
+    Crop,
+    Changes,
+    Kind,
 }
 
 /// What the worker tells the app (module doc).
@@ -218,33 +203,9 @@ pub enum ExportNotice {
     },
 }
 
-impl ExportJob {
-    /// The job as the text of its file.
-    pub fn to_json(&self) -> serde_json::Result<String> {
-        serde_json::to_string_pretty(self)
-    }
-
-    /// The job from the text of its file.
-    pub fn from_json(text: &str) -> serde_json::Result<Self> {
-        serde_json::from_str(text)
-    }
-}
-
 impl SoundAsk {
     /// Every track as it is.
     pub const fn copy_all() -> Self {
         Self::Copy { keep: Vec::new() }
-    }
-}
-
-impl ExportNotice {
-    /// The notice as one line, without its line break.
-    pub fn to_line(&self) -> serde_json::Result<String> {
-        serde_json::to_string(self)
-    }
-
-    /// The notice of one line; `None` for a line that is none (another version's, or noise).
-    pub fn from_line(line: &str) -> Option<Self> {
-        serde_json::from_str(line.trim()).ok()
     }
 }

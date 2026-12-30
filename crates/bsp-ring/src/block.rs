@@ -1,12 +1,9 @@
-//! One block of the arena: its bytes, and the records of the packets in them.
+//! One block of the arena: its bytes, and what the ring knows of the packets in them.
 //!
 //! - **Bytes** ([`Block`]): a boxed buffer behind an `Arc`, so a snapshot and the spill thread
 //!   share it without a copy.
-//! - **Records** ([`Records`]): what each packet is, when it is and where it starts, 16 bytes
-//!   apiece in the order the packets came, whatever their stream. They belong to the block: they
-//!   come with it, leave with it and are shared with it, so an eviction and a snapshot touch
-//!   blocks and never packets. They stay in RAM when the bytes go to the drive (`crate::spill`),
-//!   so a clip knows its window without reading one.
+//! - **Records.** A block names its own in the ring's log ([`Run`], `crate::records`). They come
+//!   with it and leave with it, so an eviction and a snapshot touch blocks and never packets.
 //! - **Bounds.** Per stream the pts of its first packet in the block, and of its newest packet in
 //!   this block or any before it. A stream's pts rise, so the second is sorted over the blocks:
 //!   a binary search finds the block that holds a stream's time, and the records in it settle
@@ -17,9 +14,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use bsp_model::clip::AudioTrackKind;
-use bsp_model::time::{TimeSpan, Timestamp};
+use bsp_model::time::Timestamp;
 
-use crate::snapshot::PacketKind;
+use crate::records::Run;
 
 /// The streams of the ring in merge order: video first, so it wins a tie in pts, then the
 /// tracks in the order of [`AudioTrackKind::ALL`].
@@ -30,8 +27,8 @@ pub(crate) const VIDEO: usize = 0;
 /// Before every packet: the newest pts of a stream without one.
 pub(crate) const NEVER: Timestamp = Timestamp::from_hns(i64::MIN);
 
-/// The heap bytes of every block of one ring, whoever still holds it: the ring, the spill thread
-/// or a snapshot.
+/// The heap bytes of every block of a ring, or of all rings on one drive, whoever still holds it:
+/// a ring, its spill thread or a snapshot.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Ram(Arc<AtomicU64>);
 
@@ -115,49 +112,10 @@ impl Block {
     }
 }
 
-/// One packet of a block. Its pts counts from the block's base, which 32 bits hold for 214
-/// seconds either way: a packet further away starts the next block.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Record {
-    /// Hundreds of nanoseconds since the block's base; negative for a packet that came after one
-    /// of another stream with a later pts.
-    delta: i32,
-    /// Where its bytes start in the block; blocks are at most 16 MiB, jumbo packets start at 0.
-    pub(crate) offset: u32,
-    pub(crate) len: u32,
-    pub(crate) kind: PacketKind,
-}
-
-/// The packets of one block (module doc, Records), as a snapshot shares them.
-#[derive(Clone, Debug)]
-pub(crate) struct Records {
-    /// The pts of the first packet written into the block.
-    base: Timestamp,
-    list: Arc<Vec<Record>>,
-}
-
-impl Records {
-    pub(crate) fn iter(&self) -> impl DoubleEndedIterator<Item = (Timestamp, &Record)> {
-        self.list.iter().map(|record| (self.pts(record), record))
-    }
-
-    pub(crate) fn get(&self, index: usize) -> Option<(Timestamp, &Record)> {
-        self.list.get(index).map(|record| (self.pts(record), record))
-    }
-
-    pub(crate) fn len(&self) -> usize {
-        self.list.len()
-    }
-
-    fn pts(&self, record: &Record) -> Timestamp {
-        self.base + TimeSpan::from_hns(i64::from(record.delta))
-    }
-}
-
 /// What the ring knows of a block's packets: their records and the bounds of each stream (module
 /// doc, Bounds).
 pub(crate) struct Index {
-    records: Records,
+    run: Run,
     /// Per stream, the pts of its first packet in this block; `None` without one.
     first: [Option<Timestamp>; STREAMS],
     /// Per stream, the pts of its newest packet in this block or any before it; [`NEVER`]
@@ -168,26 +126,22 @@ pub(crate) struct Index {
 }
 
 impl Index {
-    /// The index of an empty block whose first packet will be at `base`, after blocks whose
-    /// newest packets are `newest`. `list` is empty and shared by nobody.
-    pub(crate) fn new(base: Timestamp, newest: [Timestamp; STREAMS], list: RecordList) -> Self {
-        let records = Records { base, list: list.0 };
-        Self { records, first: [None; STREAMS], newest, payload: 0 }
+    /// The index of an empty block whose first packet will be at `base` and get the record number
+    /// `first`, after blocks whose newest packets are `newest`.
+    pub(crate) fn new(base: Timestamp, newest: [Timestamp; STREAMS], first: u64) -> Self {
+        let run = Run { base, first, len: 0 };
+        Self { run, first: [None; STREAMS], newest, payload: 0 }
     }
 
-    /// Whether a packet at `pts` can join the block (see [`Record`]).
-    pub(crate) fn reaches(&self, pts: Timestamp) -> bool {
-        self.delta(pts).is_some()
+    /// The distance of a packet at `pts` from the block's base; `None` when it is too far away to
+    /// join the block ([`Record`](crate::records::Record)).
+    pub(crate) fn delta(&self, pts: Timestamp) -> Option<i32> {
+        i32::try_from(pts.since(self.run.base).as_hns()).ok()
     }
 
-    /// Adds the packet at `offset`; the caller made sure that it [`Index::reaches`] `pts` and
-    /// that no snapshot shares the block.
-    pub(crate) fn push(&mut self, kind: PacketKind, pts: Timestamp, offset: u32, len: u32) {
-        let delta = self.delta(pts).expect("a packet out of the block's reach opens the next one");
-        let list = Arc::get_mut(&mut self.records.list);
-        let list = list.expect("an open head block's records belong to the arena alone");
-        list.push(Record { delta, offset, len, kind });
-        let stream = kind.stream();
+    /// Counts the packet of `len` bytes at `pts` whose record is the next in the log.
+    pub(crate) fn add(&mut self, stream: usize, pts: Timestamp, len: u32) {
+        self.run.len += 1;
         if let (Some(first), Some(newest)) =
             (self.first.get_mut(stream), self.newest.get_mut(stream))
         {
@@ -197,8 +151,8 @@ impl Index {
         self.payload += u64::from(len);
     }
 
-    pub(crate) fn records(&self) -> &Records {
-        &self.records
+    pub(crate) fn run(&self) -> Run {
+        self.run
     }
 
     pub(crate) fn payload(&self) -> u64 {
@@ -226,49 +180,13 @@ impl Index {
 
     /// The pts of its first and last packets of any stream, `None` in a block without one.
     pub(crate) fn span(&self) -> Option<(Timestamp, Timestamp)> {
-        let times = || self.records.iter().map(|(pts, _)| pts);
-        Some((times().min()?, times().max()?))
-    }
-
-    /// Forgets its packets, whose bytes left the ring (`crate::spill`, The limit); how many they
-    /// were. The bounds of the streams stay for the blocks after it.
-    pub(crate) fn forget(&mut self) -> u64 {
-        let packets = byte_len(self.records.len());
-        if let Some(list) = Arc::get_mut(&mut self.records.list) {
-            list.clear();
-        } else {
-            self.records.list = Arc::default();
-        }
-        self.first = [None; STREAMS];
-        self.payload = 0;
-        packets
-    }
-
-    /// The list for the next block, unless a snapshot still reads it.
-    pub(crate) fn into_list(self) -> Option<RecordList> {
-        let mut list = self.records.list;
-        Arc::get_mut(&mut list)?.clear();
-        Some(RecordList(list))
-    }
-
-    fn delta(&self, pts: Timestamp) -> Option<i32> {
-        i32::try_from(pts.since(self.records.base).as_hns()).ok()
+        let held = || self.first.iter().zip(self.newest).filter_map(|(f, n)| Some(((*f)?, n)));
+        Some((held().map(|(first, _)| first).min()?, held().map(|(_, newest)| newest).max()?))
     }
 }
 
-/// An empty record list with its room, recycled with the blocks (`crate::arena`, Pool).
-pub(crate) struct RecordList(Arc<Vec<Record>>);
-
-impl RecordList {
-    /// Room for the packets of a block like the last one, which held `packets`, and an eighth
-    /// more; a block with more of them grows its list once.
-    pub(crate) fn sized_like(packets: usize) -> Self {
-        Self(Arc::new(Vec::with_capacity(packets + packets / 8 + 8)))
-    }
-}
-
-pub(crate) fn byte_len(len: usize) -> u64 {
-    u64::try_from(len).unwrap_or(u64::MAX)
+pub(crate) const fn byte_len(len: usize) -> u64 {
+    len as u64
 }
 
 #[cfg(test)]

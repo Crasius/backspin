@@ -29,9 +29,8 @@ static NEXT: AtomicU32 = AtomicU32::new(0);
 struct Here;
 
 impl Compile for Here {
-    fn compile(&self, wasm: &Path, code: &Path) -> Result<(), String> {
-        let module = fs::read(wasm).map_err(|error| error.to_string())?;
-        let made = Engine::new().and_then(|engine| engine.compile(&module));
+    fn compile(&self, module: &[u8], code: &Path) -> Result<(), String> {
+        let made = Engine::new().and_then(|engine| engine.compile(module));
         fs::write(code, made.map_err(|error| error.to_string())?).map_err(|error| error.to_string())
     }
 }
@@ -41,7 +40,7 @@ pub struct Place {
     pub paths: AppPaths,
     /// The shipped packages lie in here.
     pub programs: PathBuf,
-    pipe: String,
+    pub pipe: String,
     pub keys: KeyStore,
 }
 
@@ -97,8 +96,14 @@ impl Place {
         .unwrap()
     }
 
+    /// Somebody at the pipe. The recorder is one the host knows by then: what add-ons order goes to
+    /// it, and its first word and the one of whoever makes them order something come on two pipes.
     pub fn app(&self, who: Who) -> App {
-        App::connect(&self.pipe, who).expect("the host is there")
+        let app = App::connect(&self.pipe, who).expect("the host is there");
+        if who == Who::Recorder {
+            app.until(|notice| matches!(notice, FromHost::Welcome { .. }).then_some(()));
+        }
+        app
     }
 
     /// A tool of before the pipe learned its first word ([`SPEAKS`]).

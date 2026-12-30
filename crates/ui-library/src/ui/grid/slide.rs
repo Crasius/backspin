@@ -31,7 +31,7 @@ pub(super) fn show(ui: &Ui, page: &mut Page<'_>, layout: &Layout, (index, origin
         to -= ui.input_mut(|input| std::mem::take(&mut input.smooth_scroll_delta.x));
     }
     if let Some(focused) = page.state.grid.focused(ui.ctx())
-        && let Some(place) = super::place_of(page, focused)
+        && let Some(place) = page.derived.place(focused)
         && layout.section_of(place) == Some(index)
         && let Some((tile, _)) = layout.tile_rect(place, origin)
         && ui_widgets::focus::is_visible(ui.ctx())
@@ -71,6 +71,7 @@ pub(super) fn show(ui: &Ui, page: &mut Page<'_>, layout: &Layout, (index, origin
     let to = to.clamp(0.0, most);
     if (to - slid).abs() > f32::EPSILON {
         page.state.grid.slid.insert(name, to);
+        page.state.grid.slid_version += 1;
         ui.ctx().request_repaint();
     }
 }

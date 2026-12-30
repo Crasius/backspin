@@ -22,7 +22,7 @@ pub(crate) unsafe trait Plain: Copy {
 }
 
 /// The bytes of `values`.
-pub(super) fn bytes<T: Plain>(values: &[T]) -> &[u8] {
+pub(crate) fn bytes<T: Plain>(values: &[T]) -> &[u8] {
     // SAFETY: the implementor has no padding (the trait's contract), so all of the slice's memory
     // is initialised; the length is the slice's own in bytes, and the borrow lasts as long.
     unsafe { std::slice::from_raw_parts(values.as_ptr().cast(), std::mem::size_of_val(values)) }
@@ -50,6 +50,28 @@ plain! {
         global_motion_flags: u8,
         index: u8,
         reserved: u16,
+    }
+
+    /// `film_grain` of `DXVA_PicParams_AV1`.
+    Av1Grain {
+        flags: u16,
+        seed: u16,
+        points_y: [[u8; 2]; 14],
+        num_y_points: u8,
+        points_cb: [[u8; 2]; 10],
+        num_cb_points: u8,
+        points_cr: [[u8; 2]; 10],
+        num_cr_points: u8,
+        ar_coeffs_y: [u8; 24],
+        ar_coeffs_cb: [u8; 25],
+        ar_coeffs_cr: [u8; 25],
+        cb_mult: u8,
+        cb_luma_mult: u8,
+        cr_mult: u8,
+        cr_luma_mult: u8,
+        reserved: u8,
+        cb_offset: u16,
+        cr_offset: u16,
     }
 
     /// `DXVA_PicParams_AV1`.
@@ -104,8 +126,7 @@ plain! {
         segmentation_reserved: [u8; 3],
         feature_mask: [u8; 8],
         feature_data: [[i16; 8]; 8],
-        // The film grain, left at zero: 158 bytes from its flags to `cr_offset`.
-        film_grain: [u8; 158],
+        film_grain: Av1Grain,
         reserved: u32,
         status_report_feedback_number: u32,
     }

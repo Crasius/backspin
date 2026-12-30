@@ -22,6 +22,7 @@ use std::sync::{Arc, Mutex};
 use bsp_i18n::{Language, set_language};
 use bsp_media::test_support::TempDir;
 use bsp_model::time::{Clock, ManualClock, Timestamp};
+use bsp_store::AppPaths;
 use bsp_store::library::ClipEntry;
 use egui::{Key, Modifiers, Painter, Rect, UiBuilder, Vec2, pos2};
 use egui_kittest::Harness;
@@ -47,10 +48,10 @@ pub struct Painted {
     /// The rect of the last frame drawn.
     pub rect: Option<Rect>,
     pub uploads: usize,
-    pub releases: usize,
+    pub clears: usize,
 }
 
-/// A [`Surface`] that records instead of drawing (no GL).
+/// A [`Surface`] that records instead of drawing.
 struct RecordingSurface(Arc<Mutex<Painted>>);
 
 impl Surface for RecordingSurface {
@@ -60,14 +61,8 @@ impl Surface for RecordingSurface {
         painted.rect = Some(rect);
     }
 
-    fn release(&mut self, _painter: &Painter) {
-        self.0.lock().unwrap().releases += 1;
-    }
-
-    fn release_again(&mut self, _painter: &Painter) {}
-
-    fn has_picture(&self) -> bool {
-        self.0.lock().unwrap().uploads > 0
+    fn clear(&mut self) {
+        self.0.lock().unwrap().clears += 1;
     }
 }
 
@@ -190,6 +185,8 @@ impl Rig {
             setup.surface.unwrap_or_else(|| Box::new(RecordingSurface(Arc::clone(&painted))));
         let player = Player::with_surface(env, surface);
         let background = Background::new(harness.ctx.clone());
+        let own = |name| dir.path().join(name);
+        let paths = AppPaths::new(own("config"), own("local"), dir.path().to_path_buf());
         let editor_env = EditorEnv {
             clock: Arc::clone(&clock) as Arc<dyn Clock>,
             spawner: background.spawner(),
@@ -197,7 +194,7 @@ impl Rig {
             kept: None,
             utc_offset_minutes: 60,
             labels: setup.labels,
-            files: Arc::new(DiskFiles { export: setup.export }),
+            files: Arc::new(DiskFiles { paths, export: setup.export }),
         };
         let name = name.to_owned();
         let mut rig =

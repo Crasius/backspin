@@ -10,8 +10,9 @@ use bsp_model::units::ByteSize;
 use bsp_store::AppPaths;
 use bsp_store::library::ClipEntry;
 use bsp_store::library::picture::{self, Moment, PICTURE_WIDTH, Stamp};
+use egui::ColorImage;
 
-use super::{DiskTier, Maker, Request, backfill, load};
+use super::{DiskTier, Maker, Request, keep};
 use crate::logic::tests::clip;
 use crate::sources::{DiskWrites, PictureSource, Unplayable};
 use crate::thumbs::key::ThumbKey;
@@ -74,6 +75,15 @@ fn request(entry: &ClipEntry, pixels_wide: f32) -> Request {
     Request::of(ThumbKey::of(entry, true, pixels_wide), entry)
 }
 
+/// The picture of a card that shows one already.
+fn load(
+    request: &Request,
+    tier: &Mutex<DiskTier>,
+    maker: &Maker,
+) -> Result<ColorImage, Unplayable> {
+    super::load(request, tier, maker, |_| unreachable!("nobody asked for a stand-in"))
+}
+
 #[test]
 fn a_stored_picture_is_shown_without_the_decoder() {
     let scratch = Scratch::new("job-stored");
@@ -83,7 +93,7 @@ fn a_stored_picture_is_shown_without_the_decoder() {
     let jpeg = picture::encode(PICTURE_WIDTH, 459, &grey, stamp).unwrap();
     picture::write_picture(&entry.video_path, &jpeg).unwrap();
     let (maker, decodes) = counting();
-    let shown = load(&request(&entry, 300.0), &scratch.tier(), &maker).unwrap().unwrap();
+    let shown = load(&request(&entry, 300.0), &scratch.tier(), &maker).unwrap();
     assert_eq!(decodes.load(Ordering::SeqCst), 0, "the stored picture, no video decode");
     assert_eq!(shown.size, [320, 180], "scaled to the card's bucket");
     fs::remove_file(&entry.video_path).unwrap();
@@ -92,12 +102,10 @@ fn a_stored_picture_is_shown_without_the_decoder() {
     // The same clip with a copy that stands for its video: the video left on purpose, and the card
     // shows the picture that stayed (such a card once had none).
     let on_copy = Request { on_copy: true, ..request(&entry, 300.0) };
-    let stayed = load(&on_copy, &scratch.tier(), &maker).unwrap().expect("the picture that stayed");
-    assert_eq!(stayed.size, [320, 180]);
-    assert_eq!(decodes.load(Ordering::SeqCst), 0, "nothing is decoded for it");
-    assert!(!backfill(&on_copy, &scratch.tier(), &maker), "and nothing is made for it");
+    let stayed = load(&on_copy, &scratch.tier(), &maker).unwrap();
+    assert_eq!(stayed.size, [320, 180], "the picture that stayed");
     fs::remove_file(picture::picture_path(&entry.video_path)).unwrap();
-    let poster = load(&on_copy, &scratch.tier(), &maker).unwrap().expect("the plain poster");
+    let poster = load(&on_copy, &scratch.tier(), &maker).unwrap();
     assert_eq!(poster.size, [16, 9], "no picture stayed: the poster, not a failure");
     assert_eq!(decodes.load(Ordering::SeqCst), 0);
 }
@@ -107,11 +115,11 @@ fn the_backfill_writes_a_picture_once_and_never_twice() {
     let scratch = Scratch::new("job-backfill");
     let entry = scratch.clip(2, b"video");
     let (tier, (maker, decodes)) = (scratch.tier(), counting());
-    assert!(backfill(&request(&entry, 300.0), &tier, &maker));
+    assert!(keep(&request(&entry, 300.0), &tier, &maker));
     let stored = picture::read_stored(&entry.video_path, Stamp::of(&entry));
     assert!(stored.is_some(), "beside the clip, with its stamp");
-    assert!(!backfill(&request(&entry, 300.0), &tier, &maker), "nothing to make");
-    let shown = load(&request(&entry, 900.0), &tier, &maker).unwrap().unwrap();
+    assert!(keep(&request(&entry, 300.0), &tier, &maker));
+    let shown = load(&request(&entry, 900.0), &tier, &maker).unwrap();
     assert_eq!(decodes.load(Ordering::SeqCst), 1, "made once, then read");
     assert_eq!(shown.size, [816, 459], "the stored width, never scaled up");
 }
@@ -138,7 +146,7 @@ fn a_folder_that_takes_no_picture_keeps_it_in_the_disk_cache() {
     let (tier, (maker, decodes)) = (scratch.tier(), counting());
     load(&request(&entry, 300.0), &tier, &maker).unwrap();
     load(&request(&entry, 600.0), &tier, &maker).unwrap();
-    assert!(!backfill(&request(&entry, 300.0), &tier, &maker));
+    assert!(!keep(&request(&entry, 300.0), &tier, &maker), "none lies beside the clip");
     assert_eq!(decodes.load(Ordering::SeqCst), 1, "the second came from the disk cache");
     let broken: PictureSource = Arc::new(|_: &Path, _: Moment, _: u32| {
         Ok(RgbaImage { width: 4, height: 4, pixels: vec![0; 3] })
@@ -149,23 +157,27 @@ fn a_folder_that_takes_no_picture_keeps_it_in_the_disk_cache() {
     assert_eq!(refused, Some(Unplayable::Damaged), "a buffer that misses its size");
 }
 
-/// A card without a picture asks for its stand-in and its sharp picture at once, and two jobs take
-/// them: only the sharp one decodes (before, both did).
+/// A card that shows nothing yet gets a blurred stand-in out of the stored picture before the sharp
+/// one, and none where the picture is only made now.
 #[test]
-fn a_stand_in_without_a_stored_picture_decodes_nothing() {
+fn a_stand_in_comes_from_the_stored_picture_only() {
     let scratch = Scratch::new("job-stand-in");
     let entry = scratch.clip(6, b"video");
     let (tier, (maker, decodes)) = (scratch.tier(), counting());
-    let tiny = Request::of(ThumbKey::tiny(&entry, true), &entry);
-    assert_eq!(load(&tiny, &tier, &maker), Ok(None), "nothing to blur yet");
-    assert_eq!(decodes.load(Ordering::SeqCst), 0, "and nothing decoded for it");
-    assert!(load(&request(&entry, 300.0), &tier, &maker).unwrap().is_some());
-    assert_eq!(decodes.load(Ordering::SeqCst), 1, "the sharp one made it");
-    let blurred = load(&tiny, &tier, &maker).unwrap().expect("the stored picture, blurred");
-    assert!(blurred.size[0] < 320, "{:?}", blurred.size);
+    let first = Request { wants_stand_in: true, ..request(&entry, 300.0) };
+    let sizes = |request: &Request| {
+        let mut sizes = Vec::new();
+        let sharp = super::load(request, &tier, &maker, |blurred| sizes.push(blurred.size));
+        sizes.push(sharp.unwrap().size);
+        sizes
+    };
+    assert_eq!(sizes(&first), [[320, 180]], "nothing to blur yet");
+    let own = sizes(&first);
+    assert!(own.len() == 2 && own[0][0] < 320 && own[1] == [320, 180], "{own:?}");
     assert_eq!(decodes.load(Ordering::SeqCst), 1);
-    let away = Request { on_copy: true, ..tiny };
+    let away = Request { on_copy: true, ..first };
     fs::remove_file(&entry.video_path).unwrap();
+    assert_eq!(sizes(&away), own);
     fs::remove_file(picture::picture_path(&entry.video_path)).unwrap();
-    assert_eq!(load(&away, &tier, &maker), Ok(None), "no poster as a stand-in");
+    assert_eq!(sizes(&away), [[16, 9]], "the poster is no stand-in");
 }

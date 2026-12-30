@@ -1,19 +1,16 @@
 //! The recorder's program as the maker of a link's file.
 
-use std::fs;
-use std::io::{BufRead as _, BufReader, Write as _, pipe};
-use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use crate::export::{Exporter, Worker};
+use crate::export::Exporter;
 use bsp_cloud::wait::StopSignal;
-use bsp_ipc::{EXPORT_CANCEL, ExportFailure, ExportJob, ExportNotice, VideoAsk};
+use bsp_ipc::{ExportFailure, ExportJob, ExportNotice, ToWorker, VideoAsk, Worker, test_support};
 use bsp_media::test_support::{write_clip, write_nal_clip};
 use bsp_model::clip::{AudioTrackKind, VideoCodec};
 use bsp_model::time::TimeSpan;
 use bsp_model::units::ByteSize;
 
-use super::{OWN, lock};
+use super::lock;
 
 /// The preview strip every clip of these tests has.
 pub const STRIP: &[u8] = b"a strip";
@@ -33,7 +30,7 @@ pub enum Work {
 pub struct FakeWorker {
     work: Mutex<Work>,
     /// The source of each was there, and the layers over it.
-    jobs: Mutex<Vec<ExportJob>>,
+    jobs: Arc<Mutex<Vec<ExportJob>>>,
 }
 
 impl FakeWorker {
@@ -57,34 +54,26 @@ fn done(job: &ExportJob) -> ExportNotice {
     ExportNotice::Done { frames: 1, duration: second, elapsed: second, bytes, passes: 1 }
 }
 
+#[expect(clippy::panic, reason = "a test fails by panicking")]
 impl Exporter for FakeWorker {
-    fn start(&self, job: &Path) -> std::io::Result<Worker> {
-        let job = ExportJob::from_json(&fs::read_to_string(job)?)?;
-        assert!(job.source.is_file(), "there is something to make it of");
-        assert!(job.layers.as_ref().is_none_or(|file| file.is_file()), "what is drawn over it");
-        lock(&self.jobs).push(job.clone());
-        let work = lock(&self.work).clone();
-        let ((words, input), (output, mut notices)) = (pipe()?, pipe()?);
-        let worker = std::thread::spawn(move || {
+    fn start(&self) -> std::io::Result<Worker> {
+        let (work, jobs) = (lock(&self.work).clone(), Arc::clone(&self.jobs));
+        test_support::worker(move |mut side| {
+            let Some(ToWorker::Export(job)) = side.hear() else { panic!("a job first") };
+            assert!(job.source.is_file(), "there is something to make it of");
+            assert!(job.layers.as_ref().is_none_or(|file| file.is_file()), "what is drawn over it");
+            lock(&jobs).push(job.clone());
             let failed = |reason| ExportNotice::Failed { reason, detail: String::new() };
             let notice = match work {
                 Work::Makes => done(&job),
                 Work::Fails(reason) => failed(reason),
                 Work::Waits(stop) => {
                     stop.stop();
-                    let said = BufReader::new(words).lines().next().expect("a word").expect(OWN);
-                    assert_eq!(said, EXPORT_CANCEL);
+                    assert_eq!(side.hear(), Some(ToWorker::Cancel));
                     failed(ExportFailure::Cancelled)
                 }
             };
-            writeln!(notices, "{}", notice.to_line().expect(OWN)).expect(OWN);
-        });
-        Ok(Worker {
-            input: Box::new(input),
-            output: Box::new(output),
-            ended: Box::new(move || {
-                worker.join().map_err(|_| std::io::Error::other("it panicked"))
-            }),
+            side.tell(&notice);
         })
     }
 }

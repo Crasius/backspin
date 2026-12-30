@@ -1,113 +1,65 @@
-//! The export worker as the studio uses it: a process per job ([`run`]).
-//!
-//! - **The job file** lies in the add-on's folder and goes with the job.
-//! - **The words** ([`bsp_ipc::protocol::export`]): a cancel is said on the thread that cancels.
-//!   The worker's input stays open until the worker has ended: its end means cancel, so a worker
-//!   never outlives the host.
+//! The export worker as the studio uses it: a process per job ([`run`]), which holds the name of the clip
+//! it writes for as long as it runs. It hears a cancel on the thread that cancels, and it never outlives
+//! the host (`bsp_ipc::protocol::worker`).
 
-use std::io::{self, BufRead as _, BufReader, Read, Write};
-use std::os::windows::process::CommandExt as _;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::io;
+use std::path::PathBuf;
+use std::process::Stdio;
 
 use backspin_contract::op::{Fault, FaultKind};
-use bsp_ipc::{EXPORT_CANCEL, ExportFailure};
+use bsp_ipc::{ExportFailure, JobNotice, ToWorker, Worker};
+use bsp_store::library::ClipName;
 
-use crate::{Cancel, Result, Scratch, failed, fault};
-
-/// `CREATE_NO_WINDOW` of `CreateProcessW`: a console program without a console.
-const NO_WINDOW: u32 = 0x0800_0000;
+use crate::{Cancel, Result, failed, fault};
 
 /// Starts export workers.
 pub trait Program: Send + Sync {
-    /// Starts the worker with `arg` and the path of its job file.
-    fn start(&self, arg: &str, job: &Path) -> io::Result<Worker>;
-}
-
-/// A started worker.
-pub struct Worker {
-    /// Takes the studio's words.
-    pub input: Box<dyn Write + Send>,
-    /// Gives the worker's notices, one a line.
-    pub output: Box<dyn Read + Send>,
-    /// Blocks until the worker has ended.
-    pub ended: Box<dyn FnOnce() -> io::Result<()> + Send>,
+    /// Starts a worker. It holds `name` when its job writes a clip of the library, so the name is taken
+    /// as long as it writes.
+    fn start(&self, name: Option<&ClipName>) -> io::Result<Worker>;
 }
 
 /// The recorder's program (`bsp_model::exe::RECORDER`), by its path.
 pub struct Recorder(pub PathBuf);
 
 impl Program for Recorder {
-    fn start(&self, arg: &str, job: &Path) -> io::Result<Worker> {
-        let folder = self.0.parent().ok_or(io::ErrorKind::NotFound)?;
-        let mut worker = Command::new(&self.0)
-            .arg(arg)
-            .arg(job)
-            .current_dir(folder)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .creation_flags(NO_WINDOW)
-            .spawn()?;
-        let (input, output) = (worker.stdin.take(), worker.stdout.take());
-        let (input, output) = input.zip(output).ok_or(io::ErrorKind::BrokenPipe)?;
-        Ok(Worker {
-            input: Box::new(input),
-            output: Box::new(output),
-            ended: Box::new(move || worker.wait().map(|_status| ())),
-        })
+    fn start(&self, name: Option<&ClipName>) -> io::Result<Worker> {
+        Worker::start(&self.0, name.map_or_else(|| Ok(Stdio::null()), ClipName::for_the_writer)?)
     }
 }
 
 /// How a job came out, as the worker's last notice says it.
 pub(crate) type Outcome<T> = std::result::Result<T, (ExportFailure, String)>;
 
-/// A worker's input, shared by the threads that speak to it.
-struct Words(Mutex<Box<dyn Write + Send>>);
-
-impl Words {
-    /// Says `word`; a worker that is gone has ended its job already.
-    fn say(&self, word: &str) {
-        let mut input = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let _worker_gone = writeln!(input, "{word}").and_then(|()| input.flush());
-    }
-}
-
 pub(crate) fn cancelled() -> Fault {
     fault(FaultKind::Failed, "It was cancelled")
 }
 
-/// Runs the job `text` with the worker's argument `arg` and blocks until it has ended. `file` takes
-/// the job; `heard` reads each line of the worker and gives the outcome when the line holds it.
-pub(crate) fn run<T>(
+/// Has a worker do `job` and blocks until it has ended. The worker holds `name`; `heard` gets each notice and
+/// gives the outcome with the last.
+pub(crate) fn run<N: JobNotice, T>(
     program: &dyn Program,
-    (arg, text, file): (&str, &str, &Scratch),
+    (job, name): (ToWorker, Option<&ClipName>),
     cancel: &Cancel,
-    heard: &mut dyn FnMut(&str) -> Option<Outcome<T>>,
+    heard: &mut dyn FnMut(N) -> Option<Outcome<T>>,
 ) -> Result<T> {
     if cancel.is_cancelled() {
         return Err(cancelled());
     }
-    let Worker { input, output, ended } = std::fs::write(&file.0, text)
-        .and_then(|()| program.start(arg, &file.0))
-        .map_err(|error| failed("The export worker did not start", &error))?;
-    let words = Arc::new(Words(Mutex::new(input)));
-    let running = Arc::downgrade(&words);
-    cancel.on_cancel(move || {
-        if let Some(words) = running.upgrade() {
-            words.say(EXPORT_CANCEL);
-        }
+    let started = program.start(name).and_then(|mut worker| {
+        let words = worker.ask(job)?;
+        Ok((worker, words))
     });
+    let (mut worker, words) =
+        started.map_err(|error| failed("The export worker did not start", &error))?;
+    cancel.on_cancel(move || words.say(ToWorker::Cancel));
     let mut outcome = None;
-    for line in BufReader::new(output).lines() {
-        let Ok(line) = line else { break };
-        outcome = heard(&line).or(outcome);
+    while let Some(notice) = worker.hear() {
+        outcome = heard(notice).or(outcome);
     }
-    if let Err(error) = ended() {
+    if let Err(error) = worker.end() {
         tracing::warn!("studio: the export worker's end was not seen: {error}");
     }
-    drop(words);
     match outcome {
         Some(Ok(made)) => Ok(made),
         _ if cancel.is_cancelled() => Err(cancelled()),

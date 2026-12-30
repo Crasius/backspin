@@ -14,11 +14,12 @@ use std::collections::{BTreeMap, VecDeque};
 use std::io::Read;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
+use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
 use super::{
     ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, RemoteRef,
-    RemoteStat, Resume, Session, Target, TargetError, TargetTraits,
+    RemoteStat, Resume, Session, Target, TargetError, TargetTraits, Unfinished,
 };
 use crate::verify::{Crc64Nvme, Md5, bare_etag, expected_etag};
 
@@ -37,8 +38,9 @@ pub enum Call {
 /// The root the fake puts every object under, as an S3 target puts its prefix.
 pub const ROOT: &str = "fake-root";
 
-#[derive(Default)]
 struct State {
+    /// What its clock says.
+    now: WallTime,
     objects: BTreeMap<String, Stored>,
     uploads: BTreeMap<String, Upload>,
     failures: VecDeque<(Call, TargetError)>,
@@ -60,6 +62,8 @@ struct Stored {
 
 struct Upload {
     object: String,
+    /// When it began, as [`FakeTarget::at`] says.
+    since: WallTime,
     parts: BTreeMap<u32, (Vec<u8>, String)>,
 }
 
@@ -88,11 +92,21 @@ impl FakeTarget {
             needs_sign_in: false,
             daily_count: false,
         };
-        Self {
-            state: Mutex::new(State::default()),
-            arrived: Condvar::new(),
-            traits: Mutex::new(traits),
-        }
+        let state = State {
+            now: WallTime::from_unix_millis(0),
+            objects: BTreeMap::new(),
+            uploads: BTreeMap::new(),
+            failures: VecDeque::new(),
+            sent_parts: Vec::new(),
+            next_upload: 0,
+            opaque_etags: false,
+            no_checksums: false,
+            proof: Proof::Ahead,
+            damaged: None,
+            deleted: 0,
+            hang_ups: 0,
+        };
+        Self { state: Mutex::new(state), arrived: Condvar::new(), traits: Mutex::new(traits) }
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -134,6 +148,11 @@ impl FakeTarget {
     /// got when `is_told`.
     pub fn damage_next(&self, is_told: bool) {
         self.state().damaged = Some(is_told);
+    }
+
+    /// Its clock says `now`: uploads begin then from now on.
+    pub fn at(&self, now: WallTime) {
+        self.state().now = now;
     }
 
     /// Replaces the bytes of the part `number` the target holds of every unfinished upload.
@@ -245,10 +264,12 @@ impl Target for FakeTarget {
             return Ok(session(None, Vec::new()));
         }
         state.next_upload += 1;
+        let since = state.now;
         let upload_id = format!("upload-{}", state.next_upload);
-        state
-            .uploads
-            .insert(upload_id.clone(), Upload { object: name.clone(), parts: BTreeMap::new() });
+        state.uploads.insert(
+            upload_id.clone(),
+            Upload { object: name.clone(), since, parts: BTreeMap::new() },
+        );
         Ok(session(Some(upload_id), Vec::new()))
     }
 
@@ -329,19 +350,22 @@ impl Target for FakeTarget {
         self.state().uploads.remove(upload_id).map(|_| ()).ok_or_else(|| missing("upload"))
     }
 
-    fn unfinished(&self, object: Option<&str>) -> Result<Vec<Session>, TargetError> {
+    fn unfinished(&self, object: Option<&str>) -> Result<Vec<Unfinished>, TargetError> {
         let state = self.state();
         let object = object.map(|name| format!("{ROOT}/{name}"));
         Ok(state
             .uploads
             .iter()
             .filter(|(_, upload)| object.as_ref().is_none_or(|object| *object == upload.object))
-            .map(|(upload_id, upload)| Session {
-                object: upload.object.clone(),
-                upload_id: Some(upload_id.clone()),
-                held: Vec::new(),
-                checksum: false,
-                clip: None,
+            .map(|(upload_id, upload)| Unfinished {
+                session: Session {
+                    object: upload.object.clone(),
+                    upload_id: Some(upload_id.clone()),
+                    held: Vec::new(),
+                    checksum: false,
+                    clip: None,
+                },
+                since: Some(upload.since),
             })
             .collect())
     }
@@ -379,6 +403,13 @@ impl Target for FakeTarget {
     fn delete(&self, remote: &RemoteRef) -> Result<(), TargetError> {
         self.failing(Call::Delete)?;
         let mut state = self.state();
+        let is_other = |own: &String| {
+            let found = state.objects.get(&remote.object);
+            found.is_some_and(|found| bare_etag(&found.etag) != bare_etag(own))
+        };
+        if remote.etag.as_ref().is_some_and(is_other) {
+            return Err(TargetError::new(Problem::Replaced, "another object took its place"));
+        }
         state.deleted += 1;
         state.objects.remove(&remote.object).map(|_| ()).ok_or_else(|| missing("object"))
     }

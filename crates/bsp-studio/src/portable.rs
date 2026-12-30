@@ -12,13 +12,13 @@ use std::sync::PoisonError;
 use backspin_contract::clip::ClipId;
 use backspin_contract::op::Media;
 use bsp_ipc::protocol::export::VideoAsk;
-use bsp_ipc::{EXPORT_ARG, ExportJob, ExportNotice, ExportStep, SoundAsk};
+use bsp_ipc::{ExportJob, ExportNotice, ExportStep, SoundAsk, ToWorker};
 use bsp_model::clip::VideoCodec;
 use bsp_model::settings::{Limit, Picture, RateCap};
 use bsp_model::units::{Bitrate, ByteSize};
 
 use crate::worker;
-use crate::{Result, Studio, Work, failed};
+use crate::{Result, Studio, Work, is_of};
 
 /// The video's bit rate without a size (ours): good 1080p60 of a fast game, a third of what the
 /// recorder writes.
@@ -75,20 +75,19 @@ pub(crate) fn portable(
     let (own, clip) = (clip, studio.library.clip(clip)?);
     let made = studio.scratch(work.addon, "mp4")?;
     let job = ExportJob {
-        source: clip.video_path,
+        source: clip.video_path.clone(),
         destination: made.0.clone(),
         range: None,
         video: ask(max_height, max_bytes),
         sound: SoundAsk::Mix { bitrate: SOUND, gains: Vec::new() },
         layers: None,
     };
-    let text = job.to_json().map_err(|error| failed("The job", &error))?;
-    let file = studio.scratch(work.addon, "json")?;
     let mut furthest = 0.0;
     // Asked last: the host makes one after another, so those before it have made their files.
     studio.has_room(work.addon, max_bytes.unwrap_or_default())?;
-    worker::run(&*studio.program, (EXPORT_ARG, &text, &file), work.cancel, &mut |line| {
-        match ExportNotice::from_line(line)? {
+    let job = (ToWorker::Export(job), None);
+    worker::run(&*studio.program, job, work.cancel, &mut |notice| {
+        match notice {
             ExportNotice::Progress { step, frames_done, frames, .. } => {
                 let own = part(step, frames_done, frames);
                 // A second pass for the size starts again; a bar does not.
@@ -103,6 +102,7 @@ pub(crate) fn portable(
             ExportNotice::Started { .. } => None,
         }
     })?;
+    is_of(&[clip])?;
     let name = made.0.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let mut copies = studio.copies.lock().unwrap_or_else(PoisonError::into_inner);
     copies.insert((work.addon.to_owned(), name.clone()), (made, own));

@@ -119,7 +119,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[derive(Default)]
 struct Open {
     streams: HashMap<(ClientId, u32), Opened>,
-    jobs: HashMap<(ClientId, u64), Arc<StopSignal>>,
+    jobs: HashMap<(ClientId, u64), Arc<Stopping>>,
     /// The Bring backs that run and those that wait (module doc).
     backs: Places<CopyJob>,
 }
@@ -130,7 +130,14 @@ struct CopyJob {
     job: u64,
     task: OnCopy,
     clip: String,
-    stop: Arc<StopSignal>,
+    stop: Arc<Stopping>,
+}
+
+/// The end of a job before its time.
+struct Stopping {
+    signal: StopSignal,
+    /// The user stopped it, not the program's end: what a Bring back has so far goes.
+    is_given_up: AtomicBool,
 }
 
 /// The front (module doc).
@@ -255,7 +262,8 @@ impl<M: Send + 'static> Front<M> {
     }
 
     fn run_job(self: &Arc<Self>, (client, job): (ClientId, u64), task: OnCopy, clip: String) {
-        let stop = Arc::new(StopSignal::on(self.site.timing.clone()));
+        let signal = StopSignal::on(self.site.timing.clone());
+        let stop = Arc::new(Stopping { signal, is_given_up: AtomicBool::new(false) });
         lock(&self.open).jobs.insert((client, job), Arc::clone(&stop));
         let front = Arc::clone(self);
         let asked = CopyJob { client, job, task, clip, stop };
@@ -300,7 +308,11 @@ impl<M: Send + 'static> Front<M> {
                 front.send(client, &FromStorage::Progress { job: number, progress });
             }
         });
-        let ended = actions::run(&self.site, job.task, &job.clip, (&job.stop, told.as_ref()));
+        let ended =
+            actions::run(&self.site, job.task, &job.clip, (&job.stop.signal, told.as_ref()));
+        if ended.is_err() && job.stop.is_given_up.load(Ordering::Relaxed) {
+            self.site.forget_download(&job.clip);
+        }
         let answer = match ended {
             Ok((outcome, sentence, changed)) => {
                 if let Some(changed) = changed {
@@ -336,8 +348,9 @@ impl<M: Send + 'static> Front<M> {
         // What a stop ends may take a moment (`StopSignal::on_stop`): nobody waits for the lock.
         drop(open);
         let Some(waiting) = waiting else {
-            if let Some(stop) = running {
-                stop.stop();
+            if let Some(own) = running {
+                own.is_given_up.store(true, Ordering::Relaxed);
+                own.signal.stop();
             }
             return;
         };
@@ -348,7 +361,7 @@ impl<M: Send + 'static> Front<M> {
     /// Closes every open stream and stops every job; the storage ends next.
     pub(crate) fn close_all(&self) {
         let open = std::mem::take(&mut *lock(&self.open));
-        open.jobs.values().for_each(|stop| stop.stop());
+        open.jobs.values().for_each(|own| own.signal.stop());
         open.streams.into_values().for_each(Opened::close);
     }
 }

@@ -60,14 +60,14 @@ use bsp_model::time::Timestamp;
 use bsp_model::units::{CaptureFormat, FrameSize};
 
 use crate::error::GpuError;
-use crate::pending::PendingRing;
+use crate::later::pending::PendingRing;
+use crate::later::timer::GpuTimer;
 use crate::platform::compute::{
     ComputeShader, ConstantBuffer, MAX_GROUPS_PER_DIMENSION, Pass, dispatch,
 };
 use crate::platform::masks::{MAX_WORDS, MaskBuffers};
 use crate::platform::{CaptureTexture, GpuDevice};
 use crate::shaders;
-use crate::timer::GpuTimer;
 use crate::tone::{self, ToneState};
 
 /// Regions per pass at most (`MAX_REGIONS` in `regions.hlsl`).

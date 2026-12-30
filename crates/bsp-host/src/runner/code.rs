@@ -8,19 +8,21 @@
 //! The cache names a file by the module's digest and the engine, so a new version of an add-on or
 //! of Backspin makes a new file and never writes over one that runs; the add-on's older ones go.
 //! The compiler is a program of its own (`bsp-addon-compile`): it is large, nobody else needs it,
-//! and it runs for a moment.
+//! and it runs for a moment. It gets the very bytes the digest is of, for the package's file may be
+//! another one by the time it reads.
 //!
-//! **What was loaded once stays** ([`Kept`]) while the host lives, one per add-on, so the next
-//! start neither reads nor looks up anything: the code is a view of its file, which takes no memory
-//! of its own beyond what ran. Another file in its place, by its length and time, is loaded anew.
+//! **What was loaded once stays** ([`Kept`]) while the package it is from is there and switched on,
+//! so the next start neither reads nor looks up anything: the code is a view of its file, which
+//! takes no memory of its own beyond what ran. Each start has the place of its package's code; a
+//! package that is read anew has a new place, so a start of the one before puts nothing there,
+//! however late its code comes.
 
-use std::collections::HashMap;
 use std::fs;
+use std::io::Write as _;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Mutex, PoisonError};
-use std::time::SystemTime;
+use std::sync::OnceLock;
 
 use backspin_contract::message::{FromAddon, ToAddon};
 use backspin_contract::op::{Answer, Question};
@@ -38,8 +40,8 @@ const NO_WINDOW: u32 = 0x0800_0000;
 
 /// Turns a module into machine code.
 pub trait Compile: Send + Sync {
-    /// Compiles `wasm` into `code`, which is whole or not there; the error is for the log.
-    fn compile(&self, wasm: &Path, code: &Path) -> Result<(), String>;
+    /// Compiles `module` into `code`, which is whole or not there; the error is for the log.
+    fn compile(&self, module: &[u8], code: &Path) -> Result<(), String>;
 }
 
 /// The compiler beside the host.
@@ -55,12 +57,15 @@ impl Compiler {
 }
 
 impl Compile for Compiler {
-    #[expect(clippy::disallowed_methods, reason = "a thread of its own waits for the compiler")]
-    fn compile(&self, wasm: &Path, code: &Path) -> Result<(), String> {
+    fn compile(&self, module: &[u8], code: &Path) -> Result<(), String> {
+        let named = |error| format!("{}: {error}", self.0.display());
         let mut command = Command::new(&self.0);
-        command.arg(wasm).arg(code).creation_flags(NO_WINDOW);
-        command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
-        let done = command.output().map_err(|error| format!("{}: {error}", self.0.display()))?;
+        command.arg("-").arg(code).creation_flags(NO_WINDOW);
+        command.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped());
+        let mut compiler = command.spawn().map_err(named)?;
+        // It reads all of it before it says a word. One that ends before that says why.
+        let _ended = compiler.stdin.take().map(|mut stdin| stdin.write_all(module));
+        let done = compiler.wait_with_output().map_err(named)?;
         if done.status.success() {
             return Ok(());
         }
@@ -71,77 +76,43 @@ impl Compile for Compiler {
     }
 }
 
-/// The code of an add-on, and the file it was made of as it was then.
-struct Kept {
-    made_of: (PathBuf, Stamp),
-    code: Code,
-}
-
-/// The length of a file and when it was written.
-type Stamp = (u64, SystemTime);
-
-fn stamp(file: &Path) -> Option<Stamp> {
-    let about = fs::metadata(file).ok()?;
-    Some((about.len(), about.modified().ok()?))
-}
+/// The place of the code of one package, empty until its first start loaded it (module doc).
+pub(crate) type Kept = OnceLock<Code>;
 
 /// Loads modules, and has them compiled when it must (module doc).
 pub(crate) struct Codes {
     pub(crate) engine: Engine,
     cache: PathBuf,
     compiler: Box<dyn Compile>,
-    /// By the add-on; [`Codes::let_go`] when its package goes.
-    kept: Mutex<HashMap<String, Kept>>,
 }
 
 impl Codes {
     pub(crate) fn new(engine: Engine, cache: PathBuf, compiler: Box<dyn Compile>) -> Self {
-        Self { engine, cache, compiler, kept: Mutex::default() }
+        Self { engine, cache, compiler }
     }
 
-    /// The module of the package `id` in `folder`; the error is for the log.
-    pub(crate) fn load(&self, id: &str, folder: &Path, is_ours: bool) -> Result<Code, String> {
-        if let Some(code) = self.still(id, folder) {
-            return Ok(code);
+    /// The module of the package `id` in `folder`, which has its place in `kept`; the error is for
+    /// the log.
+    pub(crate) fn load(
+        &self,
+        kept: &Kept,
+        (id, folder, is_ours): (&str, &Path, bool),
+    ) -> Result<Code, String> {
+        if let Some(code) = kept.get() {
+            return Ok(code.clone());
         }
+        let code = self.found(id, folder, is_ours)?;
+        Ok(kept.get_or_init(|| code).clone())
+    }
+
+    fn found(&self, id: &str, folder: &Path, is_ours: bool) -> Result<Code, String> {
         if is_ours {
-            let file = folder.join(COMPILED_FILE);
-            let made_of = stamp(&file);
-            match self.open(&file) {
-                Ok(code) => return Ok(self.keep(id, (file, made_of), code)),
+            match self.open(&folder.join(COMPILED_FILE)) {
+                Ok(code) => return Ok(code),
                 Err(error) => tracing::info!("{id} is compiled on this PC: {error}"),
             }
         }
-        let wasm = folder.join(CODE_FILE);
-        // Before it is read: who writes it meanwhile leaves another time.
-        let made_of = stamp(&wasm);
-        let code = self.compiled(id, &wasm)?;
-        Ok(self.keep(id, (wasm, made_of), code))
-    }
-
-    /// The code that was loaded before, while the package in `folder` is as it was.
-    fn still(&self, id: &str, folder: &Path) -> Option<Code> {
-        let mut all = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
-        let (file, then) = &all.get(id)?.made_of;
-        if file.parent() == Some(folder) && stamp(file) == Some(*then) {
-            return all.get(id).map(|kept| kept.code.clone());
-        }
-        all.remove(id);
-        None
-    }
-
-    fn keep(&self, id: &str, (file, stamp): (PathBuf, Option<Stamp>), code: Code) -> Code {
-        if let Some(stamp) = stamp {
-            let kept = Kept { made_of: (file, stamp), code: code.clone() };
-            self.kept.lock().unwrap_or_else(PoisonError::into_inner).insert(id.to_owned(), kept);
-        }
-        code
-    }
-
-    /// Forgets the code of `id`, whose package is another one now or goes: a file nobody can
-    /// delete while its code is there.
-    pub(crate) fn let_go(&self, id: &str) {
-        self.kept.lock().unwrap_or_else(PoisonError::into_inner).remove(id);
+        self.compiled(id, &folder.join(CODE_FILE))
     }
 
     /// The module in the file `wasm`, compiled now or on an earlier day.
@@ -154,7 +125,7 @@ impl Codes {
             return Ok(code);
         }
         fs::create_dir_all(&self.cache).map_err(|error| error.to_string())?;
-        self.compiler.compile(wasm, &file)?;
+        self.compiler.compile(&module, &file)?;
         self.forget_but(id, Some(&file));
         self.open(&file)
     }
@@ -168,7 +139,6 @@ impl Codes {
 
     /// Removes the compiled files of an add-on that is gone.
     pub(crate) fn forget(&self, id: &str) {
-        self.let_go(id);
         self.forget_but(id, None);
     }
 
@@ -205,7 +175,7 @@ impl Works {
         if let Some(natives) = &shared.native {
             return Ok(Self::Native(natives(&run.package.id, Box::new(answers))));
         }
-        let code = shared.codes.load(&run.package.id, &run.folder, run.is_ours)?;
+        let code = shared.codes.load(&run.code, (&run.package.id, &run.folder, run.is_ours))?;
         let instance = Instance::new(&shared.codes.engine, &code, shared.limits, answers);
         instance.map(Self::Module).map_err(|error| error.to_string())
     }

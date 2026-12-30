@@ -89,7 +89,7 @@ fn giver(started: u8, closed: Sender<ViewId>) -> Native {
 struct NoCompiler;
 
 impl Compile for NoCompiler {
-    fn compile(&self, _: &Path, _: &Path) -> Result<(), String> {
+    fn compile(&self, _: &[u8], _: &Path) -> Result<(), String> {
         Err("the add-ons run in the test".to_owned())
     }
 }

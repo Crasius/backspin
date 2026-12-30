@@ -13,7 +13,7 @@
 //!   acts on ("Delete the 3 clips selected"). The menu of a selected clip acts on the selection
 //!   too, and its keys with it (`super::menu`).
 
-use backspin_contract::place::{Contribution, Place, counted};
+use backspin_contract::place::{Contribution, counted};
 use bsp_groups::Row;
 use bsp_i18n::t;
 use bsp_model::ids::ClipId;
@@ -70,23 +70,15 @@ pub(super) fn favourite(page: &mut Page<'_>, clips: &[ClipId], is_favourite: boo
 pub(super) fn bar(ui: &mut Ui, row: Rect, page: &mut Page<'_>) {
     let count = page.state.selection.len();
     let palette = theme::palette(ui.ctx());
-    let order = page.order();
-    let chosen: Vec<ClipId> = page.state.selection.in_order(&order).collect();
-    let is_all_starred = !chosen.is_empty()
-        && chosen
-            .iter()
-            .all(|&clip| page.model.entry(clip).is_some_and(|entry| entry.sidecar.favourite));
+    let picked = crate::ui::card::answer::picked(page);
+    let (chosen, is_all_starred) = (&picked.clips, picked.said.is_all_starred);
     let star_name = if is_all_starred {
         t!("select.unstar_name", count)
     } else {
         t!("select.star_name", count)
     };
     let delete_name = t!("select.delete_name", count);
-    let target = page.places.map(|places| {
-        let (place, model) = (Place::ClipMenu, page.model);
-        let is_saving = chosen.iter().any(|clip| model.is_pending(*clip));
-        Target { places, place, model, clips: &chosen, at: None, is_saving }
-    });
+    let target = page.places.map(|places| picked.target(places, page.model, None));
     let asked = ui_widgets::within(ui, row, |ui| {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = tokens::SPACE_S;
@@ -117,10 +109,10 @@ pub(super) fn bar(ui: &mut Ui, row: Rect, page: &mut Page<'_>) {
         menu::choose(target.places, &choice, owner);
     }
     if star {
-        favourite(page, &chosen, !is_all_starred);
+        favourite(page, chosen, !is_all_starred);
     }
     if delete && !chosen.is_empty() {
-        page.state.confirming = Some(Confirming::new(chosen));
+        page.state.confirming = Some(Confirming::new(chosen.clone()));
     }
     if clear {
         page.state.selection.clear();

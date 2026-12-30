@@ -3,6 +3,9 @@
 
 #![warn(clippy::string_slice, clippy::indexing_slicing)]
 
+pub(in crate::read) mod order;
+
+use std::fs::File;
 use std::path::Path;
 
 use bsp_model::time::TimeSpan;
@@ -29,6 +32,11 @@ impl Mp4File {
     /// Opens the file at `path`.
     pub fn open(path: &Path) -> Result<Self> {
         Self::from_source(Box::new(FileSource::open(path)?))
+    }
+
+    /// [`Self::open`] of `file`, open already, which lay at `path`.
+    pub fn of_file(file: File, path: &Path) -> Result<Self> {
+        Self::from_source(Box::new(FileSource::of(file, path)?))
     }
 
     /// Opens `source` by walking its top-level boxes: one small read per box, and the bodies of
@@ -160,14 +168,40 @@ impl Mp4File {
     }
 
     /// Reads sample `index` of `track` into `buf` (resized to the sample; no allocation when its
-    /// capacity suffices).
+    /// capacity suffices). In a video that is stored in another order than shown ([`order`]) these are
+    /// all the samples a decoder needs for the frame beyond those of the frames before it: several, one
+    /// or none.
     pub fn read_sample(&self, track: usize, index: usize, buf: &mut Vec<u8>) -> Result<()> {
-        let track = self.tracks.get(track).ok_or(MediaError::InvalidInput("sample index"))?;
-        let sample = track.samples.get(index).ok_or(MediaError::InvalidInput("sample index"))?;
-        let source = self.source_of(track);
+        let (track, sample) = self.sample(track, index)?;
+        let Some(order) = &track.order else { return self.read_own(track, sample, buf) };
+        buf.clear();
+        for part in order.of_frame(index) {
+            let at = buf.len();
+            let size = usize::try_from(part.size).map_err(|_| MediaError::TooLarge("sample"))?;
+            buf.resize(at + size, 0);
+            let own = buf.get_mut(at..).unwrap_or_default();
+            read_exact_at(self.source_of(track), own, part.offset)?;
+        }
+        Ok(())
+    }
+
+    /// The same for the keyframe a decoder starts at: its own sample alone, without the frames that lead
+    /// it, which nobody can decode from here ([`order`]).
+    pub fn read_start(&self, track: usize, keyframe: usize, buf: &mut Vec<u8>) -> Result<()> {
+        let (track, sample) = self.sample(track, keyframe)?;
+        self.read_own(track, sample, buf)
+    }
+
+    fn sample(&self, track: usize, index: usize) -> Result<(&Track, &SampleInfo)> {
+        let track = self.tracks.get(track);
+        let both = track.and_then(|track| Some((track, track.samples.get(index)?)));
+        both.ok_or(MediaError::InvalidInput("sample index"))
+    }
+
+    fn read_own(&self, track: &Track, sample: &SampleInfo, buf: &mut Vec<u8>) -> Result<()> {
         let len = usize::try_from(sample.size).map_err(|_| MediaError::TooLarge("sample"))?;
         buf.resize(len, 0);
-        read_exact_at(source, buf, sample.offset)
+        read_exact_at(self.source_of(track), buf, sample.offset)
     }
 
     /// Fills `buf` with the bytes from `offset` on of the file `track` lies in.

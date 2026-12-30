@@ -164,9 +164,24 @@ pub(super) fn move_picture(old_video: &Path, new_video: &Path) {
 /// Writes the sidecar of a video just finished, next to it, and returns its entry. A sidecar that
 /// exists is never replaced: `AlreadyExists` (module doc, Who writes a sidecar).
 pub fn write_new(sidecar: &Sidecar, video_path: &Path) -> io::Result<ClipEntry> {
+    write_new_and(sidecar, video_path, || Ok(()))
+}
+
+/// [`write_new`] of a clip that has more files than these: `complete` puts them in their places
+/// before anybody hears of it. A clip that is not complete is none.
+pub(super) fn write_new_and(
+    sidecar: &Sidecar,
+    video_path: &Path,
+    complete: impl FnOnce() -> io::Result<()>,
+) -> io::Result<ClipEntry> {
     let video = fs::metadata(video_path).map_err(|e| at_path(e, video_path))?;
     let sidecar_path = video_path.with_extension("json");
     atomic::write_new_json(&sidecar_path, sidecar)?;
+    complete().inspect_err(|_| {
+        if let Err(error) = fs::remove_file(&sidecar_path) {
+            tracing::warn!("The sidecar of a clip that was not made stays: {error}");
+        }
+    })?;
     catalogue::step(&[video_path]);
     Ok(ClipEntry {
         id: sidecar.id,
@@ -200,37 +215,35 @@ pub struct NewClipPath {
 /// Why a new clip went to the fallback folder (`crate::AppPaths`, The fallback folder).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FellBack {
-    /// The clips folder whose game folder could not be made.
+    /// The clips folder that took no clip.
     pub clips_dir: PathBuf,
     pub fallback_dir: PathBuf,
-    /// Why it could not be made.
+    /// Why it took none.
     pub reason: String,
 }
 
-/// [`new_clip_path`], or the same name in the fallback folder when the clips folder's game
-/// folder cannot be made (its drive is gone, or the folder cannot be created). A clip that can go
-/// to neither fails with both reasons.
+/// [`new_clip_path`], or the same name in the fallback folder when the clips folder takes no clip:
+/// its drive is gone, the game's folder cannot be made there, or no name in it can be held. A clip
+/// that can go to neither fails with both reasons.
 pub fn new_clip_path_or_fallback(
     paths: &AppPaths,
     sidecar: &Sidecar,
     local_created: WallTime,
 ) -> io::Result<NewClipPath> {
-    let reason = match paths.game_dir(&sidecar.game) {
-        Ok(dir) => {
-            let name = named(&dir, sidecar, local_created)?;
-            return Ok(NewClipPath { name, fell_back: None });
-        }
-        Err(error) => at_path(error, paths.clips_dir()),
+    let dir = paths.game_dir(&sidecar.game).map_err(|error| at_path(error, paths.clips_dir()));
+    let reason = match dir.and_then(|dir| named(&dir, sidecar, local_created)) {
+        Ok(name) => return Ok(NewClipPath { name, fell_back: None }),
+        Err(error) => error,
     };
     let fallback_dir = paths.fallback_clips_dir();
-    let dir = paths.fallback_game_dir(&sidecar.game).map_err(|error| {
+    let dir = paths.fallback_game_dir(&sidecar.game);
+    let name = dir.and_then(|dir| named(&dir, sidecar, local_created)).map_err(|error| {
         let error = at_path(error, &fallback_dir);
         io::Error::new(
             error.kind(),
             t!("folder.fallback", reason = reason.to_string(), error = error.to_string()),
         )
     })?;
-    let name = named(&dir, sidecar, local_created)?;
     let clips_dir = paths.clips_dir().to_owned();
     let fell_back = FellBack { clips_dir, fallback_dir, reason: reason.to_string() };
     Ok(NewClipPath { name, fell_back: Some(fell_back) })

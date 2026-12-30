@@ -7,7 +7,7 @@
 use egui::{Context, FullOutput, TextureId, TexturesDelta};
 use egui_kittest::Harness;
 
-use crate::painter::Canvas;
+use crate::canvas::Canvas;
 use crate::platform::offscreen::Offscreen;
 
 /// A frame as rows of pixels from the top, four bytes each, red first, with premultiplied alpha.

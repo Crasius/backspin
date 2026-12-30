@@ -6,8 +6,7 @@
 //!   order asked. An [`Event::Add`] while exports run or wait joins their batch; one after the
 //!   batch ended starts a new one, and the ended batch's card goes.
 //! - **One at a time.** At most one job is [`State::Running`]. The next one starts only after
-//!   the worker of the one before is gone ([`Told::Gone`]), so two worker processes never run
-//!   side by side.
+//!   the one before has ended ([`Told::Gone`]), so two exports of the queue never run side by side.
 //! - **A game in front** ([`Event::Front`]) starts nothing. The running worker hears
 //!   [`Word::Pause`] and, when the game leaves, [`Word::Resume`]; a job that has not started
 //!   waits. The app says which game is in front; the queue only keeps its name for the card.
@@ -98,7 +97,6 @@ impl Fault {
                 reason,
                 ExportFailure::NoEncoder
                     | ExportFailure::DiskFull
-                    | ExportFailure::Job
                     | ExportFailure::Other
                     | ExportFailure::Cancelled
                     | ExportFailure::Undecodable(bsp_ipc::Undecodable::Failed)
@@ -248,7 +246,7 @@ pub enum Told {
     NoWorker,
     /// Every name is taken.
     NoName,
-    /// The worker's process is gone, or never started.
+    /// The worker is done with it, or gone, or never started.
     Gone,
 }
 

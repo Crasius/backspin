@@ -2,12 +2,14 @@
 //!
 //! It is woken by the call that finds it asleep, and by no other: calls that follow each other
 //! cost it nothing but the tick it waits for already. So an add-on that is asked sixty times a
-//! second wakes it once per [`TICK`], and not a hundred and twenty times. It sleeps for good at the
-//! first tick that finds no call.
+//! second wakes it once per [`TICK`], and not a hundred and twenty times. It looks for calls only
+//! after a tick, since the one that woke it is mostly over by the time it is awake, and sleeps for
+//! good at the first tick that finds none.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread::{self, Thread};
+use std::time::Duration;
 
 use crate::TICK;
 
@@ -54,18 +56,33 @@ impl Calls {
 
 impl Clock {
     pub(crate) fn new(tick: impl Fn() + Send + 'static) -> Self {
+        let rest = |most: Option<Duration>| match most {
+            Some(most) => thread::park_timeout(most),
+            None => thread::park(),
+        };
+        Self::with(rest, tick)
+    }
+
+    /// The clock whose thread sleeps in `rest`: until it is woken, or for that long at most.
+    fn with(
+        rest: impl Fn(Option<Duration>) + Send + 'static,
+        tick: impl Fn() + Send + 'static,
+    ) -> Self {
         let calls = Arc::<Calls>::default();
         let own = Arc::clone(&calls);
         let run = move || {
             loop {
                 // A wake without a call is one more look.
                 while !own.counts.load(Ordering::SeqCst) {
-                    thread::park();
+                    rest(None);
                 }
-                while own.goes_on() {
+                loop {
                     // A wake left from before ends it early, which is one tick more.
-                    thread::park_timeout(TICK);
+                    rest(Some(TICK));
                     tick();
+                    if !own.goes_on() {
+                        break;
+                    }
                 }
             }
         };
@@ -99,7 +116,41 @@ impl Drop for Running {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::mpsc::channel;
+
     use super::*;
+
+    /// Regression: the thread that a short call woke found it over, slept for good, and was woken
+    /// by the next one again.
+    #[test]
+    fn short_calls_wake_the_thread_once_per_tick() {
+        let ((sleeps, slept), (ticks, is_over)) = (channel(), channel::<()>());
+        let rest = move |most: Option<Duration>| {
+            sleeps.send(most).unwrap();
+            match most {
+                // The test says when the time is over.
+                Some(_) => is_over.recv().unwrap(),
+                None => thread::park(),
+            }
+        };
+        let clock = Clock::with(rest, || {});
+        assert_eq!(slept.recv().unwrap(), None, "nobody calls");
+        for _ in 0..3 {
+            for _ in 0..100 {
+                drop(clock.enter());
+            }
+            // Windows may end a sleep without a reason, and then it sleeps on.
+            assert_eq!(slept.recv().unwrap(), Some(TICK), "it waits for the tick");
+            for _ in 0..100 {
+                drop(clock.enter());
+            }
+            assert_eq!(slept.try_iter().count(), 0, "and nothing woke it");
+            ticks.send(()).unwrap();
+            assert_eq!(slept.recv().unwrap(), None, "no call ran at the tick");
+        }
+        // Its thread ends in the sleep it is in.
+        drop(clock);
+    }
 
     #[test]
     fn only_the_call_that_finds_it_asleep_wakes_it_and_it_sleeps_after_a_tick_without_one() {

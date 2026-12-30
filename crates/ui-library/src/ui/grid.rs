@@ -99,8 +99,11 @@ pub(crate) struct GridState {
     /// A clip to bring into view (the panel's Previous and Next).
     pub reveal: Option<ClipId>,
     /// Each day's hero and the days in view last frame (`hero`).
-    heroes: HashMap<Day, hero::Hero>,
+    heroes: hero::Heroes,
     in_view: HashSet<Day>,
+    geometry: Option<arrange::Geometry>,
+    /// The rail's marks, and the order ([`Derived::arranged`]) they were made for.
+    marks: Option<(u64, Vec<rail::Mark>)>,
     /// The scroll offset and the view's height last frame.
     offset: f32,
     view: f32,
@@ -117,6 +120,8 @@ pub(crate) struct GridState {
     /// How far each group in one line is slid, by its name (`added::walls::name_of`), and where
     /// its arrows send it.
     slid: HashMap<u64, f32>,
+    /// Rises with every change of `slid`.
+    slid_version: u64,
     sliding: HashMap<u64, f32>,
 }
 
@@ -249,9 +254,12 @@ fn rail_beside(
     (layout, rect): (&Layout, Rect),
     place: rail::Place,
 ) {
-    let today = page.today;
+    let (arranged, sections) = (page.derived.arranged(), page.derived.sections());
+    let last = page.state.grid.marks.take().filter(|(of, _)| *of == arranged);
+    let marks = last.unwrap_or_else(|| (arranged, rail::marks(sections, page.today)));
+    let (_, marks) = page.state.grid.marks.insert(marks);
     let asked = ui_widgets::within(ui, rect, |ui| {
-        rail::show(ui, rect, (layout, page.derived.sections(), today), place)
+        rail::show(ui, rect, (layout, sections, marks.as_slice()), place)
     });
     page.state.rail.set_drawn(asked.drawn);
     if let Some(to) = asked.offset {
@@ -259,18 +267,9 @@ fn rail_beside(
     }
 }
 
-fn place_of(page: &Page<'_>, clip: ClipId) -> Option<usize> {
-    let shown = page.model.shown();
-    page.derived
-        .order()
-        .iter()
-        .position(|&index| shown.get(index).is_some_and(|entry| entry.id == clip))
-}
-
 /// The clip at `place` of the wall's order.
 pub(super) fn clip_at(page: &Page<'_>, place: usize) -> Option<ClipId> {
-    let index = *page.derived.order().get(place)?;
-    Some(page.model.shown().get(index)?.id)
+    page.derived.clips().get(place).copied()
 }
 
 /// The clips as the wall reads them ([`Layout::reading_order`]): the order a range runs in.
@@ -348,7 +347,7 @@ fn draw(
     // The overlay stays only while the pointer is still on its tile or on it this frame.
     let pointer = ctx.pointer_hover_pos();
     let overlay_pointed = page.state.overlay.pointed(pointer);
-    let (selected, many) = (card::answer::selected(page), card::answer::many(page));
+    let picked = card::answer::picked(page);
     ask_cards(page, layout, viewport);
     let mut places = layout.visible(viewport.y_range()).peekable();
     for section in layout.sections_in(viewport.y_range()) {
@@ -391,8 +390,8 @@ fn draw(
                 chosen: chosen(page, entry.id),
                 mark: &mark,
                 copies: view.copies,
-                many: card::answer::many_of(page, entry.id, many),
-                joined: card::answer::joined(page, entry.id, &selected),
+                many: card::answer::many_of(page, entry.id, picked.many()),
+                joined: card::answer::joined(page, entry.id, &picked.clips),
                 offered: (view.exports, view.recordings),
                 added: page.places.map(|places| menu::Added { places, model: page.model }),
                 face,

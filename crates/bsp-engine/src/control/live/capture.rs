@@ -31,6 +31,8 @@ use bsp_capture::{CaptureOptions, CaptureSession, CaptureTarget, CapturedFrame};
 use bsp_gpu::GpuDevice;
 use bsp_model::settings::CaptureSource;
 
+use crate::frame::capture::CAPTURE_BUFFERS;
+
 /// What a run's capture needs of a WGC session (`bsp_capture::CaptureSession`).
 pub(crate) trait Session {
     /// Drops the sink; the session stays.
@@ -76,8 +78,15 @@ impl Session for CaptureSession {
     }
 
     fn stop(self) {
-        if let Err(error) = CaptureSession::stop(self) {
-            tracing::warn!("the capture did not stop cleanly: {error}");
+        match CaptureSession::stop(self) {
+            Ok(stats) if stats.overdue > 0 => {
+                tracing::error!("the capture ended under {} of its frames", stats.overdue);
+            }
+            Ok(stats) => tracing::info!(
+                "frames with one, two and more of the capture's {CAPTURE_BUFFERS} buffers out: {:?}",
+                stats.lent
+            ),
+            Err(error) => tracing::warn!("the capture did not stop cleanly: {error}"),
         }
     }
 }

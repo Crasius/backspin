@@ -36,12 +36,12 @@ pub(crate) fn bytes(
     let at = at.unwrap_or_else(|| picture::moment(&clip.sidecar).at);
     let file = studio.scratch(work.addon, "bmp")?;
     let job = MediaJob::Still(StillJob {
-        video: clip.video_path,
+        video: clip.video_path.clone(),
         at,
         destination: file.0.clone(),
         width,
     });
-    made::media(studio, &job, Work { told: &|_| {}, ..work })?;
+    made::media(studio, (job, None), &[clip], Work { told: &|_| {}, ..work })?;
     std::fs::read(&file.0).map(Some).map_err(|error| failed("The clip's frame", &error))
 }
 

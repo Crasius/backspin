@@ -1,19 +1,24 @@
 //! The add-ons' part of a move: a step's job ([`ask`]), its end ([`on_note`]), the upload that goes on
-//! after its job answered ([`follow_upload`]), a place that went under its job ([`follow_job`]) and
-//! the user's Stop ([`interrupt`]).
+//! after its job answered ([`follow_upload`]), a place that went under its job ([`follow_job`]),
+//! what the second place says of its copy (`super`'s module doc, The check) and the user's Stop
+//! ([`interrupt`]).
 
-use bsp_i18n::{Kept, text};
-use bsp_ipc::storage::message::Phase;
+use bsp_i18n::{Kept, kept, t, text};
 use bsp_ipc::storage::message::action::STOP_UPLOAD;
+use bsp_ipc::storage::message::{Outcome, Phase};
 use bsp_model::ids::ClipId;
 use egui::Context;
 
 use super::ends::fail;
-use super::gate::{addon_of, is_ready, place_of};
+use super::gate::{self, Wait, addon_of, is_ready, place_name, place_of};
 use super::step::{Place, Step};
-use super::{AGAIN_AFTER, Doing, GivesUp, check};
+use super::{AGAIN_AFTER, Doing, GivesUp, ahead};
 use crate::app::App;
 use crate::app::addons::link::Note;
+
+/// Seconds before the place is asked again after it gave no answer (our own): its line, its folder
+/// or its sign-in may be back, and no event of its add-on says so.
+pub const ASK_AGAIN: f64 = 30.0;
 
 /// Asks the add-on of `step` for `action` on the clip on its way.
 pub fn ask(app: &mut App, ctx: &Context, action: &str, step: Step) {
@@ -46,6 +51,7 @@ pub fn let_go(app: &mut App, clip: ClipId) {
 /// Ends what is under way for a stop, where it can be done again: the clip stays on its way, and the
 /// next look puts it away.
 pub fn interrupt(app: &mut App) {
+    ahead::cut(app);
     let Some(run) = &app.moves.run else { return };
     match &mut app.moves.doing {
         Doing::Working { worker, is_cuttable: true } => worker.stop(),
@@ -130,6 +136,9 @@ pub fn on_note(app: &mut App, ctx: &Context, note: &Note) -> bool {
         app.moves.quiet.swap_remove(at);
         return true;
     }
+    if ahead::on_note(app, *number, result) {
+        return true;
+    }
     match &mut app.moves.doing {
         Doing::Uploading { job, answered, .. } if job == number => match result {
             Ok(_) => *answered = Some(*slots),
@@ -140,7 +149,7 @@ pub fn on_note(app: &mut App, ctx: &Context, note: &Note) -> bool {
         },
         Doing::Asked { job, step: Step::Prove, .. } if job == number => {
             app.moves.doing = Doing::Idle;
-            check::answered(app, ctx, result);
+            answered(app, ctx, result);
         }
         Doing::Asked { job, step, is_cut } if job == number => {
             let (step, is_cut) = (*step, *is_cut);
@@ -160,6 +169,36 @@ pub fn on_note(app: &mut App, ctx: &Context, note: &Note) -> bool {
         _ => return false,
     }
     true
+}
+
+/// The check of the copy ended with `result`.
+fn answered(app: &mut App, ctx: &Context, result: &Result<(Outcome, Option<String>), Kept>) {
+    match result {
+        Ok((Outcome::NotThere, _)) if app.moves.way.is_uploaded => {
+            let name = place_name(app, Place::Y);
+            fail(app, ctx, kept!("moves.unproven", name = name));
+        }
+        Ok((outcome, _)) => {
+            let way = &mut app.moves.way;
+            way.is_absent = *outcome == Outcome::NotThere;
+            way.is_proven = !way.is_absent;
+            way.unanswered = None;
+        }
+        // The gate says that the place went, and the step starts again once it is back.
+        Err(_) if !is_ready(app, Place::Y) => {}
+        Err(why) => {
+            app.moves.way.unanswered = Some(why.clone());
+            app.moves.again_at = Some(ctx.input(|input| input.time) + ASK_AGAIN);
+        }
+    }
+}
+
+/// Why the move waits after a check without an answer.
+pub fn unanswered(app: &App) -> Option<Wait> {
+    let why = app.moves.way.unanswered.as_ref()?;
+    let name = place_name(app, Place::Y);
+    let words = t!("moves.unanswered", name = name, why = why);
+    Some(Wait { is_trouble: true, ..gate::wait(words) })
 }
 
 /// Opens the clip on the stage again, when `ask` took it off for `step`.

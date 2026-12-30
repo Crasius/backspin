@@ -190,6 +190,9 @@ pub(crate) trait Convert {
     /// Converts `source` into `target`; `false` when the GPU refused (logged by the
     /// implementation).
     fn convert(&mut self, source: &Self::Source, target: &Self::Target) -> bool;
+
+    /// `source` is decided on and needed no more; its conversion was queued if `is_converted`.
+    fn done(&mut self, source: Self::Source, is_converted: bool);
 }
 
 /// The pacer and the decisions it feeds (module doc).
@@ -254,7 +257,9 @@ impl<C: Convert> Pacing<C> {
         let stage = &mut self.stage;
         self.pacer.finish(&mut |paced| stage.decide(paced, out));
         for slot in &mut stage.parked {
-            *slot = None;
+            if let Some((_, source)) = slot.take() {
+                stage.convert.done(source, false);
+            }
         }
     }
 
@@ -282,8 +287,9 @@ impl<C: Convert> Stage<C> {
         };
         let Some(at) = free.or_else(|| oldest().map(|(i, _)| i)) else { return seq };
         if let Some(slot) = self.parked.get_mut(at)
-            && slot.replace((seq, source)).is_some()
+            && let Some((_, oldest)) = slot.replace((seq, source))
         {
+            self.convert.done(oldest, false);
             self.dropped += 1;
         }
         seq
@@ -303,11 +309,15 @@ impl<C: Convert> Stage<C> {
             Paced::Dropped(seq) => trace::Event::Dropped { seq },
         });
         match paced {
-            Paced::Dropped(seq) => drop(self.take(seq)),
+            Paced::Dropped(seq) => {
+                if let Some(source) = self.take(seq) {
+                    self.convert.done(source, false);
+                }
+            }
             Paced::Frame { at, repeat: true, .. } => out(EncodeItem::Repeat { pts: at }),
             Paced::Frame { at, frame, repeat: false, .. } => {
                 let item = match self.take(frame) {
-                    Some(source) => self.fresh(&source, at),
+                    Some(source) => self.fresh(source, at),
                     None => self.lost(at),
                 };
                 out(item);
@@ -316,13 +326,11 @@ impl<C: Convert> Stage<C> {
     }
 
     /// The item for a fresh slot showing `source` (module doc, Fresh slot).
-    fn fresh(&mut self, source: &C::Source, pts: Timestamp) -> EncodeItem<C::Target> {
-        match self.convert.acquire() {
-            Some(target) if self.convert.convert(source, &target) => {
-                EncodeItem::Fresh { target, pts }
-            }
-            _ => self.lost(pts),
-        }
+    fn fresh(&mut self, source: C::Source, pts: Timestamp) -> EncodeItem<C::Target> {
+        let target = self.convert.acquire();
+        let converted = target.filter(|target| self.convert.convert(&source, target));
+        self.convert.done(source, converted.is_some());
+        converted.map_or_else(|| self.lost(pts), |target| EncodeItem::Fresh { target, pts })
     }
 
     fn lost(&mut self, pts: Timestamp) -> EncodeItem<C::Target> {

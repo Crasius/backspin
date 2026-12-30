@@ -13,7 +13,7 @@ use bsp_model::game::GameId;
 use super::seams::Moment;
 use super::*;
 use crate::library::{
-    KeptReason, Trigger, delete_clips, lock, patch_brought_back, picture, rename, scan,
+    KeptReason, Trigger, delete_clips, input, lock, patch_brought_back, picture, rename, scan,
     update_sidecar, write_new,
 };
 use crate::scratch::{Scratch, copy_of, sidecar, write_clip};
@@ -36,19 +36,58 @@ enum Part {
     DiesBeforeTheBell,
     /// Renames clip 1 and dies after the first file.
     DiesInARename,
+    /// Makes a part of clip 1 with its input and dies after the sidecar.
+    DiesInAPublish,
     /// Has the catalogue open until it is told to go.
     Holds,
 }
 
 impl Part {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Tags,
         Self::TakesTheName,
         Self::DiesBeforeTheRow,
         Self::DiesBeforeTheBell,
         Self::DiesInARename,
+        Self::DiesInAPublish,
         Self::Holds,
     ];
+}
+
+/// Regression: a clip that was asked for while it got another name lay whole under neither, and
+/// counted as gone. Whoever asks waits for the end of the rename and finds it.
+#[test]
+fn a_clip_in_the_middle_of_a_rename_is_not_gone() {
+    let scratch = Scratch::new("catalogue-find");
+    let paths = scratch.paths();
+    let video = write_clip(&paths, "a", &sidecar(1, "cs2", ClipKind::Manual, 0), b"video");
+    let id = ClipId::from_u128(1);
+    let becomes = video.with_file_name("ace.mp4");
+    let held = lock::ClipLock::take(id).unwrap();
+    fs::rename(&video, &becomes).unwrap();
+
+    let (says, said) = std::sync::mpsc::channel();
+    let (asks, own, at) = (says.clone(), paths.clone(), video.clone());
+    let asked = std::thread::spawn(move || {
+        lock::seam::hears(move |_wait| asks.send(None).unwrap());
+        let found = Catalogue::of(&own).find(id, &at).map(|own| own.entry.video_path);
+        says.send(Some(found)).unwrap();
+    });
+    assert_eq!(said.recv().unwrap(), None, "it waits for the lock");
+    fs::rename(video.with_extension("json"), becomes.with_extension("json")).unwrap();
+    drop(held);
+    asked.join().unwrap();
+    assert_eq!(said.iter().flatten().next(), Some(Some(becomes.clone())));
+
+    // Only on a copy it is one too, and only the catalogue says that one is gone.
+    let library = Catalogue::of(&paths);
+    let clip = library.find(id, &video).unwrap().entry;
+    let copied = |own: &mut Sidecar| own.copies.push(copy_of(&clip, true));
+    update_sidecar(&clip, copied).unwrap();
+    fs::remove_file(&becomes).unwrap();
+    assert!(library.find(id, &becomes).is_some_and(|own| !own.is_here));
+    fs::remove_file(becomes.with_extension("json")).unwrap();
+    assert_eq!(library.find(id, &becomes), None);
 }
 
 /// The paths of a library whose scratch folder is `root`.
@@ -108,6 +147,18 @@ fn child() {
             fs::rename(&clip.video_path, &becomes).unwrap();
             say("done");
             std::process::exit(0);
+        }
+        Part::DiesInAPublish => {
+            let mut source = input::Source::of(Arc::clone(&library), clip.id, &clip.video_path);
+            assert!(source.track().unwrap().is_some());
+            let video = clip.video_path.with_file_name("part.mp4");
+            fs::write(&video, b"a part").unwrap();
+            let part = input::Part::new(&video).unwrap();
+            part.file().write_all(b"keys").unwrap();
+            let own =
+                Sidecar { source_clip: Some(clip.id), ..sidecar(2, "cs2", ClipKind::Auto, 2_000) };
+            dies_at(Moment::Published);
+            input::write_new_with(own, &video, (&mut source, Some(part))).unwrap();
         }
         Part::Holds => {}
     }
@@ -297,6 +348,31 @@ fn a_rename_that_died_is_taken_back_by_the_next_look() {
     assert_eq!(fs::read(&entry.video_path).unwrap(), b"video");
     assert_eq!(known(&library), [(1, entry.sidecar, entry.video_path)]);
     says_what_the_disk_says(&library);
+}
+
+/// Regression: a program that died between the two last files of a part left a clip whose only input
+/// the next look deleted as a leftover. The look gives it to the clip.
+#[test]
+fn a_part_whose_program_died_before_its_input_has_it_after_the_next_look() {
+    let scratch = Scratch::new("catalogue-publish");
+    let paths = scratch.paths();
+    let entry = clip_one(&paths);
+    fs::write(input::input_path(&entry.video_path), b"track").unwrap();
+    let library = Catalogue::of(&paths);
+    library.look();
+    let mut second = Second::start(Part::DiesInAPublish, &scratch);
+    second.does_it();
+    second.ends();
+    let video = entry.video_path.with_file_name("part.mp4");
+    let track = input::input_path(&video);
+    assert!(video.with_extension("json").exists() && !track.exists());
+
+    library.look();
+    assert_eq!(fs::read(&track).unwrap(), b"keys");
+    assert_eq!(known(&library).len(), 2);
+    let cut = |own: &fs::DirEntry| own.path().extension().is_some_and(|own| own == "cut");
+    let folder = fs::read_dir(video.parent().unwrap()).unwrap();
+    assert_eq!(folder.map(Result::unwrap).filter(cut).count(), 0);
 }
 
 /// Every change of this process is one step, read from the caller's mark; what did not change is

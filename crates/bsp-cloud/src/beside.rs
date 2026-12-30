@@ -72,7 +72,8 @@ pub fn behind(entry: &ClipEntry, copy: &CloudCopy, is_here: bool) -> Vec<(&'stat
         .filter(|(extension, _)| !(removed && *extension == INPUT))
         .filter(|(extension, path)| len_of(path).is_some_and(|len| sent(extension) != Some(len)))
         .collect();
-    if sent(SIDECAR) != Some(digest(&entry.sidecar)) {
+    // Without a proof of the video none lies there (`crate::transfer`).
+    if copy.verified && sent(SIDECAR) != Some(digest(&entry.sidecar)) {
         behind.push((SIDECAR, entry.sidecar_path.clone()));
     }
     behind

@@ -194,8 +194,13 @@ pub enum ToHost {
         game: String,
         data: Blob,
     },
-    /// From the recorder: it wrote a clip or a recording, the path of its video.
-    Saved(String),
+    /// From the recorder: it wrote a clip or a recording. `video` is its path then; the user may
+    /// have given the clip another name since, and the name to another clip. Answered with
+    /// [`FromHost::Took`]; one that hears of no answer says it again to the next host.
+    Saved {
+        clip: ClipId,
+        video: String,
+    },
     /// From the recorder: the recording of this order runs.
     Began(String),
     /// From the recorder: this order is done, or its recording ended by itself.
@@ -305,6 +310,9 @@ pub enum FromHost {
     Release(String),
     /// To the recorder: this add-on stopped, and nothing it said holds any more.
     Silent(String),
+    /// To the recorder: everybody who listens has heard of this clip ([`ToHost::Saved`]) and is done
+    /// with that, or there is no such clip any more.
+    Took(ClipId),
     /// To the recorder: what the add-on called `from` says about its entry of the tray menu that the
     /// user picked ([`ToHost::Run`]), while no window is open to show it.
     Say {

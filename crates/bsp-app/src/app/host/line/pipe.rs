@@ -13,7 +13,8 @@
 //!   the start, and the places show all their views again to a host that says Welcome
 //!   ([`ui_view::places`]). What the app says belongs to the line it last took a word from, also
 //!   while a newer one is there already: until its Welcome is taken, the app speaks of the host
-//!   before. Only that clips or pictures changed stays true without the host.
+//!   before. Only that clips or pictures changed stays true without the host. The word that a line
+//!   ended names it too: it may come after the line was let go and the next one is there.
 //! - **A host that ends** is started again at once, but one that did not live [`LIVES`] is not:
 //!   then the line is down with the reason, and the user tries again. A host on its way out still
 //!   takes a line for a moment, since the places of its pipe go one after the other: one that was
@@ -58,8 +59,8 @@ struct Said<T> {
 enum Do {
     Start,
     Say(Box<Said<ToHost>>),
-    /// The connection ended; why, for the log.
-    Ended(String),
+    /// The line of this number ended; why, for the log.
+    Ended(u64, String),
     /// Nothing needs the host any more.
     Rest,
     Close,
@@ -287,7 +288,9 @@ impl Keeper {
                     };
                     since = Instant::now();
                 }
-                Do::Ended(why) => {
+                // Of one that was let go, or of the one before this: about nobody.
+                Do::Ended(line, _) if client.is_none() || line != self.made.get() => {}
+                Do::Ended(_, why) => {
                     client = None;
                     tracing::warn!(why, "the add-on host ended");
                     let is_young = since.elapsed() < LIVES;
@@ -307,7 +310,7 @@ impl Keeper {
     fn took(&self, found: Found) -> Option<HostClient> {
         match found {
             Found::Client(client) => {
-                self.set(State::Up);
+                self.set(State::Up(self.made.get()));
                 Some(client)
             }
             Found::Nothing(why) => {
@@ -347,7 +350,7 @@ impl Keeper {
             loop {
                 match does.recv_timeout(until.saturating_duration_since(Instant::now())) {
                     Ok(Do::Say(said)) => waiting.add(said.message),
-                    Ok(Do::Start | Do::Ended(_) | Do::Rest) => {}
+                    Ok(Do::Start | Do::Ended(..) | Do::Rest) => {}
                     Ok(Do::Close) | Err(RecvTimeoutError::Disconnected) => return Found::Closed,
                     Err(RecvTimeoutError::Timeout) => break,
                 }
@@ -379,7 +382,7 @@ impl Keeper {
             HostEvent::Disconnected(DisconnectReason::Stopped) => {}
             HostEvent::Disconnected(why) => {
                 lost();
-                let _closed = own.send(Do::Ended(format!("{why:?}")));
+                let _closed = own.send(Do::Ended(line, format!("{why:?}")));
             }
         });
         if made.is_err() {

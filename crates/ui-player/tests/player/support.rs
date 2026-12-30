@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use bsp_decode::Gpu;
 use bsp_media::test_support::{FRAMES, frames};
 use bsp_model::time::{Clock, ManualClock, TimeSpan, Timestamp, WallTime};
-use egui::{Painter, Rect};
+use egui::{CornerRadius, Painter, Rect};
 use egui_kittest::Harness;
 use ui_player::test_support::{Hardware, hardware, pattern_samples};
 use ui_player::{ClipSource, Env, Picture, Player, PlayerState, Rate, Samples, Sound, Surface};
@@ -40,18 +40,17 @@ pub struct Painted {
     pub uploads: Vec<(usize, u64)>,
     /// The samples of every uploaded picture, in order (not while measuring).
     pub samples: Vec<Samples>,
-    /// Whether the last upload lay in video memory (NVDEC's).
+    /// Whether the last upload lay in video memory.
     pub in_video_memory: bool,
     /// The rect of the last frame drawn.
     pub rect: Option<Rect>,
     /// The rect the player was given last.
     pub given: Option<Rect>,
-    pub releases: usize,
-    /// Releases asked for again after a discarded pass.
-    pub repeats: usize,
+    /// How often the clip closed.
+    pub clears: usize,
 }
 
-/// A [`Surface`] that records instead of drawing (no GL).
+/// A [`Surface`] that records instead of drawing.
 pub struct RecordingSurface {
     painted: Arc<Mutex<Painted>>,
     /// Hashes each upload's samples; off for the measurements, where a 1440p hash per frame
@@ -77,16 +76,8 @@ impl Surface for RecordingSurface {
         painted.rect = Some(rect);
     }
 
-    fn release(&mut self, _painter: &Painter) {
-        self.painted.lock().unwrap().releases += 1;
-    }
-
-    fn release_again(&mut self, _painter: &Painter) {
-        self.painted.lock().unwrap().repeats += 1;
-    }
-
-    fn has_picture(&self) -> bool {
-        !self.painted.lock().unwrap().uploads.is_empty()
+    fn clear(&mut self) {
+        self.painted.lock().unwrap().clears += 1;
     }
 }
 
@@ -152,7 +143,8 @@ impl Rig {
                 move |ui, player: &mut Player| {
                     let rect = ui.max_rect();
                     given.lock().unwrap().given = Some(rect);
-                    player.show(ui, rect);
+                    player.update();
+                    player.show(ui, rect, CornerRadius::ZERO);
                 },
                 player,
             );

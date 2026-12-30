@@ -79,9 +79,14 @@ pub(crate) fn clip_of(entry: &ClipEntry, is_here: bool) -> Clip {
         Some((name.clone(), Blob(bytes)))
     });
     let length = own.duration.as_millis();
-    // The recorder writes down when it saved such a clip, which is its end.
-    let is_dated_at_its_end = matches!(own.kind, ClipKind::Manual | ClipKind::Auto);
-    let created = own.created.as_unix_millis() - if is_dated_at_its_end { length } else { 0 };
+    let created = own.created.as_unix_millis();
+    let created = match (own.kind, own.began) {
+        // An export is dated by when it was made, as in the library.
+        (ClipKind::Export, _) | (ClipKind::Recording, None) => created,
+        (_, Some(began)) => began.as_unix_millis(),
+        // Before the recorder kept that, it wrote down when it saved such a clip, which is its end.
+        (ClipKind::Manual | ClipKind::Auto, None) => created - length,
+    };
     // An older clip says it in its moments and its file's name.
     let session = FacetKind::ALL.into_iter().filter_map(|kind| {
         let value = own.facet(kind, &entry.video_path)?;
@@ -114,5 +119,45 @@ pub(crate) fn clip_of(entry: &ClipEntry, is_here: bool) -> Clip {
         tags: own.tags.clone(),
         moments: moments.collect(),
         facts: facts.chain(collections::filed(&own.collections)).collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use bsp_model::time::WallTime;
+    use bsp_model::units::ByteSize;
+
+    use super::*;
+
+    /// Regression: a clip whose end was cut off began, by its length, as much later as was gone, and
+    /// one cut out of a recording began just before that was done.
+    #[test]
+    fn a_clip_began_when_its_first_picture_was_taken_where_its_file_says_so() {
+        let json = include_str!("../../tests/clip.json");
+        let own: Sidecar = serde_json::from_str(json).unwrap();
+        let (saved, length) = (own.created.as_unix_millis(), own.duration.as_millis());
+        let first = saved - 60_000;
+        let began = Some(WallTime::from_unix_millis(first));
+        for (kind, began, created) in [
+            (ClipKind::Auto, began, first),
+            (ClipKind::Manual, began, first),
+            (ClipKind::Recording, began, first),
+            (ClipKind::Export, began, saved),
+            (ClipKind::Auto, None, saved - length),
+            (ClipKind::Manual, None, saved - length),
+            (ClipKind::Recording, None, saved),
+        ] {
+            let entry = ClipEntry {
+                id: own.id,
+                sidecar: Sidecar { kind, began, ..own.clone() },
+                video_path: PathBuf::from("1.mp4"),
+                sidecar_path: PathBuf::from("1.json"),
+                size: ByteSize::from_bytes(1),
+                modified: WallTime::default(),
+            };
+            assert_eq!(clip_of(&entry, true).created, Time(created), "{kind:?} {began:?}");
+        }
     }
 }

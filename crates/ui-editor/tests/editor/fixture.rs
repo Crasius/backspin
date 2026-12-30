@@ -85,6 +85,7 @@ fn marked(id: u128, kinds: &[AudioTrackKind], markers: Vec<ClipMarker>) -> Sidec
         game_name: "Counter-Strike 2".to_owned(),
         kind: ClipKind::Auto,
         created: WallTime::from_unix_millis(1_794_000_000_000),
+        began: None,
         duration: TimeSpan::from_secs(3),
         video: VideoInfo {
             codec: VideoCodec::Av1,

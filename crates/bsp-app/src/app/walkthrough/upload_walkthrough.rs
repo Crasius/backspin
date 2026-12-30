@@ -192,8 +192,10 @@ fn an_upload_shows_queued_at_once_then_its_progress_its_wait_its_failure_and_its
     // before the Done slot, whose moment then counts only the slot's own bounded frames.
     let refused = "The bucket refused the file.";
     let entry = stage.harness.state().library.entry(ClipId::from_u128(2)).unwrap().clone();
-    bsp_store::library::update_sidecar(&entry, |sidecar| sidecar.copies.push(copy_of(&entry)))
-        .unwrap();
+    bsp_store::library::update_sidecar(&stage.library(), &entry, |sidecar| {
+        sidecar.copies.push(copy_of(&entry));
+    })
+    .unwrap();
     dial.push(FromStorage::ClipChanged { clip: clip(2) });
     stage.until("the library to read the clip again", |app| {
         app.library.entry(entry.id).is_some_and(|read| !read.sidecar.copies.is_empty())

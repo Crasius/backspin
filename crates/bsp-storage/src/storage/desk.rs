@@ -35,8 +35,6 @@ use bsp_i18n::{Kept, text};
 use bsp_ipc::storage::message::status::Space;
 use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
-use bsp_store::library::{self, LibraryScan};
-use bsp_store::{AppPaths, settings_file};
 
 use self::looks::{Looks, by_itself};
 use super::links::{self, LinkFiles};
@@ -353,12 +351,6 @@ fn give(answer: &Mutex<Option<Answer>>, result: Result<Blob, Fault>) {
     if let Some(answer) = answer {
         answer(result);
     }
-}
-
-/// The user's library as it lies on the disk now.
-fn library_of(paths: &AppPaths) -> LibraryScan {
-    let storage = settings_file::load(paths).settings.storage;
-    library::scan(&paths.clone().with_storage(&storage))
 }
 
 fn count(clips: usize) -> u32 {

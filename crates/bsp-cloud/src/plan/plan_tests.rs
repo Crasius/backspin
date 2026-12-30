@@ -4,6 +4,7 @@ use crate::settings::{AgeUnit, UploadAge, UploadKinds};
 use crate::{CloudCopy, Objects};
 use bsp_model::clip::{ClipKind, Sidecar};
 use bsp_model::units::ByteSize;
+use bsp_store::library::ClipFiles;
 
 use super::*;
 
@@ -38,6 +39,7 @@ fn clip(id: u128, kind: ClipKind, age_days: i64) -> ClipEntry {
         sidecar_path: PathBuf::from(format!("clips/cs2/{id}.json")),
         size: ByteSize::from_mib(100),
         modified: days_ago(age_days),
+        files: ClipFiles::default(),
     }
 }
 

@@ -236,6 +236,11 @@ impl Texts {
     pub(crate) fn tile(&self, id: &GameId) -> Option<&Tile> {
         self.tiles.iter().find(|tile| tile.game.id == *id)
     }
+
+    /// The name of the game `id`; the id itself of one the gallery does not list.
+    pub(crate) fn name<'a>(&'a self, id: &'a GameId) -> &'a str {
+        self.tile(id).map_or(id.as_str(), |tile| &tile.game.name)
+    }
 }
 
 /// The gallery's tiles (module doc): `games` are the games with auto clips.

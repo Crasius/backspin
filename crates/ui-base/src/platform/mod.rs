@@ -25,6 +25,7 @@ pub mod heap;
 mod windows;
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use bsp_i18n::text;
 use serde::{Deserialize, Serialize};
@@ -96,10 +97,10 @@ pub enum PickedPicture {
     Failed(String),
 }
 
-/// Opens the picture picker, for a game's own picture (JPEG or PNG). The answer arrives on the
+/// Opens the picture picker, for a game's own picture and one over a clip (JPEG or PNG). The answer arrives on the
 /// receiver and repaints the context. The app passes [`pick_picture`]; tests pass a fake, so no
 /// dialog opens in a test.
-pub type PickPicture = Box<dyn Fn(&egui::Context) -> std::sync::mpsc::Receiver<PickedPicture>>;
+pub type PickPicture = Rc<dyn Fn(&egui::Context) -> std::sync::mpsc::Receiver<PickedPicture>>;
 
 /// Whether the window is focused and shown; unknown counts as active.
 pub fn is_window_active(viewport: &egui::ViewportInfo) -> bool {

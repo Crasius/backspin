@@ -40,6 +40,8 @@
 //!   the library instead of a decode of the video.
 //! - [`input`]: the clip's input track `<stem>.bspinput` beside the pair, which the
 //!   operations above carry and the library never reads.
+//! - [`films`]: the pictures and videos the user laid over a clip, `<stem>.film-<id>` beside the pair, which
+//!   follow the clip as the input track does.
 //! - [`clip_move`]: which clips the app moves from one storage place to another now, for the
 //!   add-ons, whose own rules leave them alone, and a clip's checked copy in any folder.
 //! - [`view`]: pure sorting and grouping for the UI (newest first, by game, by local day), the
@@ -75,11 +77,11 @@ pub use delete::{
     delete_clips_if, delete_files, log_delete_summary,
 };
 pub use ops::{
-    Beside, ClipName, FellBack, NewClipPath, add_remote, new_clip_path, new_clip_path_or_fallback,
-    rename, set_tags, update_sidecar, write_new,
+    Beside, ClipName, FellBack, NewClipPath, add_remote, films, new_clip_path,
+    new_clip_path_or_fallback, rename, set_tags, update_sidecar, write_new,
 };
 pub use patch::{CopyPatch, patch_brought_back, patch_copy};
-pub use proven::{FileIdentity, HeldClip, HeldFile, NotProven, while_it_stays};
+pub use proven::{ClipFiles, FileIdentity, HeldClip, HeldFile, NotProven, while_it_stays};
 pub use replace::{VideoChanged, cut_video, replace_video};
 pub use scan::{is_anothers, read_entry, read_listed, scan, wall_time};
 
@@ -110,6 +112,8 @@ pub struct ClipEntry {
     pub size: ByteSize,
     /// The video file's last write (a recording grows until it stops).
     pub modified: WallTime,
+    /// The files it was read with ([`delete_clips`]).
+    pub files: ClipFiles,
 }
 
 impl ClipEntry {
@@ -161,4 +165,7 @@ pub enum ScanProblem {
     VideoMissing,
     /// A second sidecar with an id seen before (a copied clip); the first one by path wins.
     DuplicateId(ClipId),
+    /// Another file has its name in another case, in a folder that tells the two apart. The library shows
+    /// that one.
+    SameName,
 }

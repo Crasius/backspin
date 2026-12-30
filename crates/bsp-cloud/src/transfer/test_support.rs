@@ -12,6 +12,8 @@ use crate::{CloudCopy, TargetId};
 use bsp_model::ids::ClipId;
 use bsp_model::time::{ManualClock, Timestamp, WallTime};
 use bsp_model::units::ByteSize;
+use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 
 use super::{ClipUpload, FileUpload, Lanes, Transfer, TransferError, Uploaded};
 use crate::pace::{Pace, Progress};
@@ -93,6 +95,12 @@ impl Bench {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, bytes(len)).unwrap();
         path
+    }
+
+    /// The library whose clips folder is the bench's own.
+    pub fn library(&self) -> Arc<Catalogue> {
+        let paths = AppPaths::new(self.path("config"), self.path("local"), self.dir.clone());
+        Catalogue::of(&paths)
     }
 
     pub fn journal(&self) -> PathBuf {

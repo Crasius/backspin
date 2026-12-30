@@ -8,6 +8,8 @@ use egui::{Context, FullOutput, TextureId, TexturesDelta};
 use egui_kittest::Harness;
 
 use crate::canvas::Canvas;
+use crate::over::Call;
+use crate::platform::Card;
 use crate::platform::offscreen::Offscreen;
 
 /// A frame as rows of pixels from the top, four bytes each, red first, with premultiplied alpha.
@@ -57,7 +59,14 @@ pub fn keep_pictures(ctx: &Context) {
 ///
 /// The context keeps no pictures, or the frame could not be drawn.
 pub fn shot<S>(harness: &Harness<'_, S>) -> Result<Shot, String> {
-    let mut card = Offscreen::new().map_err(|error| error.to_string())?;
+    let shapes = &harness.output().shapes;
+    // What lies over a game's picture has a device of its own.
+    let film = shapes.iter().find_map(|own| match &own.shape {
+        egui::Shape::Callback(call) => call.callback.downcast_ref::<Call>()?.gpu(),
+        _ => None,
+    });
+    let card = film.map_or_else(Offscreen::new, |gpu| Offscreen::on(Card::of(&gpu)));
+    let mut card = card.map_err(|error| error.to_string())?;
     let ctx = &harness.ctx;
     let mut pictures = ctx
         .with_plugin(|kept: &mut Kept| kept.pictures.clone())
@@ -70,7 +79,7 @@ pub fn shot<S>(harness: &Harness<'_, S>) -> Result<Shot, String> {
         reason = "a harness's window in pixels"
     )]
     let size = [size.x.round() as u32, size.y.round() as u32];
-    let jobs = ctx.tessellate(harness.output().shapes.clone(), pixels_per_point);
+    let jobs = ctx.tessellate(shapes.clone(), pixels_per_point);
     let canvas = Canvas { size, pixels_per_point };
     let pixels = card.frame(&mut pictures, canvas, &jobs).map_err(|error| error.to_string())?;
     Ok(Shot { size, pixels })

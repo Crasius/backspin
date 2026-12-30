@@ -273,6 +273,7 @@ mod tests {
 
     use bsp_model::time::WallTime;
     use bsp_store::AppPaths;
+    use bsp_store::library::catalogue::Catalogue;
 
     use super::*;
 
@@ -292,7 +293,8 @@ mod tests {
         assert!(writes.listen(wake).unwrap().is_empty());
         let local_now = WallTime::from_unix_millis(1_700_000_000_000);
         let recovers = writes.is_first_start();
-        let job = DiskJob::Startup { recovers, paths, local_now, utc_offset_minutes: 0 };
+        let library = Catalogue::of(&paths);
+        let job = DiskJob::Startup { recovers, library, local_now, utc_offset_minutes: 0 };
         assert!(recovers && !writes.is_first_start() && writes.submit(job));
         writes.leave(Vec::new());
         let ending = std::thread::spawn(move || {

@@ -357,6 +357,7 @@
     "disk_full": "Das Laufwerk des Export-Ordners ist voll. Es blieb nichts zurück.",
     "ten_bit": "Ein Clip mit 10 Bit lässt sich nicht exportieren.",
     "source": "Der Clip ließ sich nicht lesen. Vielleicht ist er beschädigt oder nicht mehr in seinem Ordner.",
+    "film": "Das Bild „{title}“ über dem Clip fehlt oder lässt sich nicht lesen. Entferne es vom Clip oder füge es neu hinzu.",
     "stopped": "Der Export brach mit einem Fehler ab.",
     "no_worker": "Backspin Recorder.exe macht den Export und ist nicht gestartet. Die Datei gehört neben Backspin.exe.",
     "no_preset": "Die Vorlage gibt es nicht mehr. Wähle eine andere.",

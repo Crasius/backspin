@@ -7,7 +7,7 @@
 use bsp_i18n::{Kept, t};
 use bsp_model::clip::Label;
 use bsp_model::ids::ClipId;
-use bsp_store::library::ClipEntry;
+use bsp_store::library::{ClipEntry, KeptReason};
 use egui::{Context, Id};
 use ui_base::platform::open_folder_action;
 use ui_theme::toasts::{ToastAction, Toasts, WaysOut};
@@ -27,6 +27,7 @@ pub(super) struct Saving {
 
 /// Takes every finished job.
 pub(super) fn receive(editor: &mut Editor, ctx: &Context, toasts: &mut Toasts, tick: Tick) {
+    overlay::films::follow(editor, ctx);
     while let Ok(done) = editor.inbox.try_recv() {
         match done {
             Done::Facts { id, frames } => {
@@ -47,6 +48,7 @@ pub(super) fn receive(editor: &mut Editor, ctx: &Context, toasts: &mut Toasts, t
             Done::Exported { source, result } => {
                 overlay::export::ended(editor, source, result, (toasts, tick.now));
             }
+            Done::Shared(shared) => overlay::share::arrived(editor, shared, (toasts, tick.now)),
             Done::Input { id, arrived } => overlay::arrived(editor, id, arrived),
         }
     }
@@ -132,9 +134,22 @@ fn wrote(
             }
             editor.actions.push(EditorAction::Deleted(id));
         }
-        Ok(Written::Deleted(_)) => {
-            // The user's delete keeps a clip only when Windows kept a file of it.
-            let text = t!("changed.kept", open = is_open, title = &title);
+        Ok(Written::Changed(entry)) => {
+            let text = t!("changed.stayed", open = is_open, title = &title);
+            toasts.error(now, text, WaysOut::new(open_folder_action(folder)));
+            if is_open {
+                opening::again(editor, ClipEntry::clone(&entry));
+            }
+            editor.actions.push(EditorAction::Updated(*entry));
+        }
+        Ok(Written::Deleted(outcome)) => {
+            let text = match outcome.kept_reason(id) {
+                Some(KeptReason::Changed) => {
+                    t!("changed.stayed", open = is_open, title = &title)
+                }
+                Some(KeptReason::Away) => t!("changed.away", open = is_open, title = &title),
+                _ => t!("changed.kept", open = is_open, title = &title),
+            };
             toasts.error(now, text, WaysOut::new(open_folder_action(folder)));
             reopen_unchanged(editor, is_open);
         }
@@ -174,7 +189,7 @@ fn not_changed(op: OpKind, (is_open, title): (bool, &str), reason: &Kept) -> Str
         OpKind::Delete => {
             t!("not_changed.delete", open = is_open, title = title, reason = reason)
         }
-        OpKind::Overlay => {
+        OpKind::Overlay | OpKind::Films => {
             t!("not_changed.overlay", open = is_open, title = title, reason = reason)
         }
         OpKind::RemoveInput => {

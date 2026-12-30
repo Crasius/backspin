@@ -10,6 +10,7 @@ use bsp_input::synthetic;
 use bsp_model::clip::ClipKind;
 use bsp_model::time::TimeSpan;
 use bsp_store::library;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::input::input_path;
 
 use super::clips;
@@ -29,7 +30,7 @@ fn fed_log() -> LogReader {
 fn clip_at_130(harness: &mut Harness) -> (PathBuf, TimeSpan) {
     clips::save_manual(&mut harness.control, Some(TimeSpan::from_secs(10)), at(130)).unwrap();
     let sidecar = harness.clips(ClipKind::Manual, 1).remove(0);
-    let entries = library::scan(&harness.control.paths).entries;
+    let entries = library::scan(&Catalogue::of(&harness.control.paths)).entries;
     let entry = entries.into_iter().find(|entry| entry.id == sidecar.id).unwrap();
     (entry.video_path, sidecar.duration)
 }

@@ -3,7 +3,8 @@
 //! Recycle Bin holds them. "Delete clip" ("Delete 3 clips") has the focus, so Delete then Enter
 //! deletes from the keyboard; Escape, a click on the veil and Cancel keep the clips. A confirmed
 //! delete of several clears the selection, and every clip goes on its own: one that stays leaves
-//! its own notice, the others still go.
+//! its own notice, the others still go. A yes is for the clips as they were when the question came: one
+//! whose files are others by then stays, and says so.
 //!
 //! **Clips with a copy elsewhere** ([`copies`]): the dialog names every place that keeps a copy of
 //! the clips, one or several, and how many. While the place's add-on allows it, a check box "Also
@@ -15,7 +16,8 @@
 
 mod copies;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use bsp_i18n::t;
 use bsp_model::ids::ClipId;
@@ -27,19 +29,29 @@ use ui_widgets::layout::dialog;
 
 use self::copies::{Place, Ticks};
 use super::{Action, AddonAsk, Page, View};
-use crate::logic::{Change, words};
+use crate::logic::{Change, Model, words};
 
 /// The clips a delete waits on the user's answer for: one from a card, or the selection.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Confirming {
     pub ids: Vec<ClipId>,
+    /// The clips as they were when the question came, under the names the user gives them.
+    seen: HashMap<ClipId, Arc<ClipEntry>>,
     is_new: bool,
     ticks: Ticks,
 }
 
 impl Confirming {
-    pub fn new(ids: Vec<ClipId>) -> Self {
-        Self { ids, is_new: true, ticks: Ticks::new() }
+    /// The question for the clips `ids` as `model` has them now.
+    pub fn new(ids: Vec<ClipId>, model: &Model) -> Self {
+        let seen = ids.iter().filter_map(|id| Some((*id, Arc::clone(model.shared(*id)?))));
+        Self { seen: seen.collect(), ids, is_new: true, ticks: Ticks::new() }
+    }
+
+    /// The clips that are still in the library.
+    fn entries(&self, model: &Model) -> Vec<&Arc<ClipEntry>> {
+        let there = self.ids.iter().filter(|id| model.shared(**id).is_some());
+        there.filter_map(|id| self.seen.get(id)).collect()
     }
 }
 
@@ -52,7 +64,7 @@ struct Said {
 
 /// One clip by its title; several by their count and, of those here, their size together. What
 /// goes is said of this PC as soon as a copy is elsewhere.
-fn said(page: &Page<'_>, entries: &[&ClipEntry], places: &[Place]) -> Option<Said> {
+fn said(page: &Page<'_>, entries: &[&Arc<ClipEntry>], places: &[Place<'_>]) -> Option<Said> {
     match entries {
         [] => None,
         [entry] => Some(Said {
@@ -86,8 +98,14 @@ pub(super) fn show(ui: &Ui, page: &mut Page<'_>, view: &mut View<'_>) {
     let Some(mut confirming) = page.state.confirming.take() else {
         return;
     };
-    let entries: Vec<&ClipEntry> =
-        confirming.ids.iter().filter_map(|&id| page.model.entry(id)).collect();
+    // A rename that was still under way when the question came.
+    for seen in confirming.seen.values_mut() {
+        if let Some(now) = page.model.renamed(seen) {
+            *seen = now;
+        }
+    }
+    let mut ticks = std::mem::take(&mut confirming.ticks);
+    let entries = confirming.entries(page.model);
     let places = copies::places(page, view, &entries);
     let Some(said) = said(page, &entries, &places) else {
         return;
@@ -99,7 +117,7 @@ pub(super) fn show(ui: &Ui, page: &mut Page<'_>, view: &mut View<'_>) {
         dialog::title(ui, &said.heading);
         dialog::text(ui, &said.body);
         for place in &places {
-            place.show(ui, &mut confirming.ticks);
+            place.show(ui, &mut ticks);
         }
         dialog::foot(ui, |ui| {
             let delete = Button::danger(&said.button).show(ui);
@@ -113,17 +131,16 @@ pub(super) fn show(ui: &Ui, page: &mut Page<'_>, view: &mut View<'_>) {
     let (is_deleted, is_cancelled) = modal.inner;
     if is_deleted {
         let ids: Vec<ClipId> = entries.iter().map(|entry| entry.id).collect();
-        let asks: Vec<AddonAsk> =
-            places.iter().flat_map(|place| place.asks(&confirming.ticks)).collect();
+        let asks: Vec<AddonAsk> = places.iter().flat_map(|place| place.asks(&ticks)).collect();
         let first: HashSet<ClipId> = asks.iter().map(|ask| ask.clip).collect();
         view.actions.extend(asks.into_iter().map(Action::Addon));
-        let now = ids.iter().filter(|id| !first.contains(*id));
-        page.changes.extend(now.map(|&id| (id, Change::Delete)));
+        let now = entries.iter().filter(|entry| !first.contains(&entry.id));
+        page.changes.extend(now.map(|&seen| (seen.id, Change::Delete(Arc::clone(seen)))));
         if ids.len() > 1 {
             page.state.selection.clear();
             page.batch = ids;
         }
     } else if !is_cancelled && !modal.should_close() {
-        page.state.confirming = Some(Confirming { is_new: false, ..confirming });
+        page.state.confirming = Some(Confirming { is_new: false, ticks, ..confirming });
     }
 }

@@ -28,9 +28,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
-use bsp_i18n::t;
+use bsp_i18n::{Kept, t};
 use bsp_model::ids::ClipId;
-use bsp_store::library::{self, ClipEntry, KeptReason, ScanNote, Trigger};
+use bsp_store::library::{self, ClipEntry, KeptReason, Trigger};
 use egui::{Context, Id, Ui};
 use ui_base::platform::open_folder_action;
 use ui_base::runtime::{Background, LOST, Task, TaskPoll};
@@ -136,8 +136,8 @@ impl Library {
             return;
         }
         let started = self.model.scan_started();
-        let (paths, known) = (self.sources.paths.clone(), self.model.known());
-        let task = background.spawn(move || Found::of(library::scan(&paths), &known));
+        let (own, known) = (Arc::clone(&self.sources.library), self.model.known());
+        let task = background.spawn(move || Found::of(library::scan(&own), &known));
         self.scan = Some(Scan { task, started });
     }
 
@@ -177,10 +177,11 @@ impl Library {
         self.model.landed(id, Written::Deleted);
     }
 
-    /// Deletes `id` here as the user's delete does, with the next frame: the delete dialog's "also
-    /// there" once the add-on deleted the copy ([`crate::AddonAsk::then_delete`]).
-    pub fn delete_here(&mut self, id: ClipId) {
-        self.head_changes.push((id, Change::Delete));
+    /// Deletes the clip here as the user's delete does, with the next frame, by the files `seen` had when
+    /// they were asked: the delete dialog's "also there" once the add-on deleted the copy
+    /// ([`crate::AddonAsk::then_delete`]).
+    pub fn delete_here(&mut self, seen: Arc<ClipEntry>) {
+        self.head_changes.push((seen.id, Change::Delete(seen)));
     }
 
     /// The clip `id` stays although a delete asked for it: its copy could not be deleted, and the
@@ -231,6 +232,11 @@ impl Library {
         self.model.entry(id)
     }
 
+    /// The entry of the clip `id` for whoever keeps it as it is now, such as a question about it.
+    pub fn shared(&self, id: ClipId) -> Option<&Arc<ClipEntry>> {
+        self.model.shared(id)
+    }
+
     /// The clips before and after `id` in the page's order: the editor's previous and next.
     pub fn neighbours(&self, id: ClipId) -> (Option<ClipId>, Option<ClipId>) {
         self.derived.neighbours(id)
@@ -242,9 +248,10 @@ impl Library {
         Some((self.derived.place(id)? + 1, self.derived.order().len()))
     }
 
-    /// The files the last scan skipped, for the app's activity log.
-    pub fn notes(&self) -> &[ScanNote] {
-        self.model.notes()
+    /// The files the scans left out since the last call, for the app's activity log: a sentence for each
+    /// folder, with the folder.
+    pub fn take_left_out(&mut self) -> Vec<(Kept, PathBuf)> {
+        words::left_out(&self.model.take_left_out())
     }
 
     /// Whether the first scan is still running.
@@ -536,9 +543,9 @@ impl Library {
             return;
         };
         let title = self.model.entry(clip).map(|entry| words::title(&entry.sidecar));
-        let is_batched = change == Change::Delete && self.batch.holds(clip);
+        let is_batched = matches!(change, Change::Delete(_)) && self.batch.holds(clip);
         let done = match (&result, change) {
-            (Err(_), _) | (Ok(Written::Entry(_)), Change::Delete) => None,
+            (Err(_), _) | (Ok(Written::Entry(_)), Change::Delete(_)) => None,
             (Ok(Written::Deleted), _) => Some(Action::Delete(clip)),
             (Ok(Written::Entry(_)), Change::Favourite(is_favourite)) => {
                 Some(Action::Favourite(clip, is_favourite))
@@ -547,6 +554,10 @@ impl Library {
                 Some(Action::Rename(clip, renamed.trim().to_owned()))
             }
         };
+        if result == Err(Failure::Kept(KeptReason::Changed)) {
+            // The next yes is for the clip as it is now.
+            self.refresh(view.background);
+        }
         if let Some(notice) = self.model.settle(epoch, result) {
             self.fail(view, now, notice);
         }
@@ -621,14 +632,14 @@ fn run(writes: &dyn Writes, job: &WriteJob, trigger: Trigger<'_>) -> Result<Writ
             writes.set_favourite(entry, *is_favourite).map(written).map_err(failure)
         }
         Change::Title(title) => writes.rename(entry, title).map(written).map_err(failure),
-        Change::Delete => match writes.delete(entry, trigger) {
-            Ok(outcome) if outcome.deleted.contains(&entry.id) => Ok(Written::Deleted),
-            Ok(outcome) => {
-                let reason = outcome.kept_reason(entry.id).cloned();
-                let unsaid = || KeptReason::Failed("the clip was not deleted".to_owned());
-                Err(Failure::Kept(reason.unwrap_or_else(unsaid)))
+        Change::Delete(_) => {
+            let outcome = writes.delete(entry, trigger).map_err(failure)?;
+            if outcome.deleted.contains(&entry.id) {
+                return Ok(Written::Deleted);
             }
-            Err(error) => Err(failure(error)),
-        },
+            let reason = outcome.kept_reason(entry.id).cloned();
+            let unsaid = || KeptReason::Failed("the clip was not deleted".to_owned());
+            Err(Failure::Kept(reason.unwrap_or_else(unsaid)))
+        }
     }
 }

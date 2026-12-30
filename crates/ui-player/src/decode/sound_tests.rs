@@ -1,7 +1,7 @@
 //! Whether the output's stream runs, in the orders two threads can come to: the test stands in for
 //! the decode thread and for the UI, and the null output takes the mix when the test says so.
 
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 
 use bsp_media::Mp4File;
 use bsp_media::test_support::{TempDir, write_clip};
@@ -108,6 +108,28 @@ fn the_player_hears_once_that_the_sound_ended_or_lost_its_device() {
     rig.shared.set_device(Device::Failed);
     assert!(rig.part.service(&rig.file), "no device takes it");
     assert!(!rig.part.service(&rig.file), "told already");
+}
+
+/// Regression: whoever moves the clock waits for the sound of a play, and heard of it only with the next
+/// moment, which it would not have let come.
+#[test]
+fn the_player_hears_of_a_segment_that_is_taken_on_while_the_clock_stands() {
+    let mut rig = Rig::new("told-of-a-segment");
+    let (tell, told) = mpsc::channel();
+    let (shared, unpark) = (Arc::downgrade(&rig.shared), Arc::clone(&rig.wake));
+    rig.wake = Arc::new(move || {
+        let reading = shared.upgrade().and_then(|shared| shared.reading());
+        let _test_ended = tell.send(reading.map(|reading| (reading.epoch, reading.stamp)));
+        unpark();
+    });
+    rig.shared.play(1);
+    rig.play(1);
+    rig.hear();
+    rig.shared.play(2);
+    rig.play(2);
+    // The output's thread ends with it, and has told all it had to.
+    drop(rig.part);
+    assert!(told.try_iter().any(|said| said == Some((2, rig.clock.now()))));
 }
 
 #[test]

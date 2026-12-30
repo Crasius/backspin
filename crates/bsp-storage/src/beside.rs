@@ -42,6 +42,7 @@ use bsp_i18n::{Kept, text};
 use bsp_model::addon::AddonId;
 use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock, WallTime};
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::{ClipEntry, CopyPatch, input, patch_copy, read_listed};
 
 use crate::deletes::{delete_beside, delete_left};
@@ -205,6 +206,7 @@ fn wants(entry: &ClipEntry, copy: &CloudCopy, is_here: bool) -> Option<u64> {
 
 /// What a job sends changed files with.
 pub struct Sender<'a> {
+    pub library: &'a Catalogue,
     pub addon: &'a AddonId,
     pub target_id: &'a TargetId,
     pub target: &'a dyn Target,
@@ -234,7 +236,8 @@ pub fn send(with: &Sender<'_>, video: &Path) -> Result<(), TransferError> {
     if tidied.is_err() && is_lost(with.target, &entry, &copy) {
         let now = copy.lost().into_copy_of(with.addon.clone(), &was.label);
         let patch = CopyPatch::Renew { was: was.clone(), now };
-        let is_noted = patch_copy(&entry.sidecar_path, entry.id, &patch).map_err(not_recorded)?;
+        let is_noted = patch_copy(with.library, &entry.sidecar_path, entry.id, &patch);
+        let is_noted = is_noted.map_err(not_recorded)?;
         let why = text!("beside.goes_again");
         let said = || Err(TransferError::Target(TargetError::new(Problem::Rejected, why)));
         // Somebody else changed the copy meanwhile: the next look at the library sees which it is.
@@ -255,7 +258,7 @@ pub fn send(with: &Sender<'_>, video: &Path) -> Result<(), TransferError> {
     }
     let renewed = now.clone().into_copy_of(with.addon.clone(), &was.label);
     let patch = CopyPatch::Renew { was: was.clone(), now: renewed };
-    match patch_copy(&entry.sidecar_path, entry.id, &patch) {
+    match patch_copy(with.library, &entry.sidecar_path, entry.id, &patch) {
         // Another PC may name what lay beside a copy that was found.
         Ok(true) if copy.objects.stays => {}
         Ok(true) => delete_replaced(with, &copy, &now),

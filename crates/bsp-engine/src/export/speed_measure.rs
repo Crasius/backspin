@@ -2,6 +2,7 @@
 //! makes its own 1440p clip with the export's encoder and exports it. Run it optimised when no
 //! game runs: `cargo test --release -p bsp-engine --lib -- --ignored export_speed --nocapture`.
 
+use bsp_draw::reel::{Film, Source, Stands};
 use bsp_model::settings::{GpuChoice, Picture};
 use bsp_model::time::QpcClock;
 
@@ -14,7 +15,8 @@ use super::*;
 ///
 /// `BSP_EXPORT_PRESETS` names what is exported, separated by commas: `overlay` ("Save with
 /// overlay", the default), `discord`, `youtube`, `compact` (the shipped presets by their id).
-/// `BSP_EXPORT_LAYERS=none` exports them without what add-ons draw. `BSP_EXPORT_PICTURE` (`1080p`, `720p`)
+/// `BSP_EXPORT_FILM=<file>` lays that video over the clip, on three tenths of its sides.
+/// `BSP_EXPORT_LAYERS=none` exports them without what add-ons draw and without that video. `BSP_EXPORT_PICTURE` (`1080p`, `720p`)
 /// gives the presets another size, `BSP_EXPORT_CARD` (a part of its name) another card.
 /// `BSP_EXPORT_KEEP=<folder>` keeps a copy of the pattern clip and every exported
 /// file there.
@@ -65,6 +67,7 @@ fn export_speed_against_real_time() {
         let card = cards.into_iter().find(|card| card.name.contains(&part)).unwrap();
         GpuChoice { name: Some(card.name), luid: card.luid }
     });
+    let layers = |dir: &TempDir| layers_and(dir, asked_film());
     let shipped = ExportPreset::shipped();
     for name in presets.split(',') {
         let preset = shipped.iter().find(|preset| preset.id.as_str() == name);
@@ -96,6 +99,20 @@ fn export_speed_against_real_time() {
             std::fs::remove_file(&destination).unwrap();
         }
     }
+}
+
+/// The film of `BSP_EXPORT_FILM`, over both layers.
+fn asked_film() -> Vec<Film> {
+    let film = |file| Film {
+        over: 2,
+        id: 1,
+        file: PathBuf::from(file),
+        source: Source::Video { start: 0 },
+        shown: None,
+        stands: Stands { middle: [0.8, 0.8], size: [96.0, 54.0] },
+        round: 3.0,
+    };
+    std::env::var_os("BSP_EXPORT_FILM").map(film).into_iter().collect()
 }
 
 /// One line of [`export_speed_against_real_time`]: `decoded` is the clip's frames, `peak` the

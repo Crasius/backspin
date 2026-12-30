@@ -62,8 +62,8 @@ use bsp_model::clip::Sidecar;
 use bsp_model::ids::ClipId;
 use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::{self, Beside, ClipEntry, HeldClip, Trigger, add_remote, delete_clips_if};
-use bsp_store::{AppPaths, settings_file};
 
 use self::known::Memory;
 use self::lying::{File, Files, Lying};
@@ -125,7 +125,7 @@ impl Looked {
 
 /// One look (module doc).
 pub(super) struct Look {
-    pub(super) paths: AppPaths,
+    pub(super) library: Arc<Catalogue>,
     pub(super) addon: AddonId,
     pub(super) place: TargetId,
     /// The place's name on a copy.
@@ -149,10 +149,9 @@ impl Look {
     }
 
     fn look(&self, looked: &mut Looked, told: &(dyn Fn(Step) + Sync)) -> Result<(), Kept> {
-        let storage = settings_file::load(&self.paths).settings.storage;
-        let paths = self.paths.clone().with_storage(&storage);
+        let library = self.library.now();
         let is_judged = self.is_recheck && matches!(self.reach, Reach::Signed(_));
-        let before = is_judged.then(|| library::scan(&paths));
+        let before = is_judged.then(|| library::scan(library));
         let is_named = before.as_ref().is_some_and(|scan| !self.named(scan).is_empty());
         if self.wanted == Wanted::Gone && !is_named {
             return Ok(());
@@ -172,7 +171,7 @@ impl Look {
             return Ok(());
         }
         let clips = lying::clips(&self.reach, files);
-        let scan = library::scan(&paths);
+        let scan = library::scan(library);
         let named = self.named(&scan);
         let strays = self.strays(&scan.remote_only, &clips);
         let all = scan.entries.iter().chain(&scan.remote_only).map(|entry| entry.id);
@@ -212,8 +211,7 @@ impl Look {
                 }
             };
             let (here, strays) = (&mut here, &strays);
-            let mut batch =
-                Batch { look: self, paths: &paths, here, strays, clips: batch, told: &tell };
+            let mut batch = Batch { look: self, here, strays, clips: batch, told: &tell };
             let came = batch.run(adds)?;
             looked.count(&came);
             done += batch.clips.len();
@@ -274,7 +272,8 @@ impl Look {
                 tracing::warn!("The list lacks clip {}, which is only there; it stays.", entry.id);
                 return None;
             }
-            let patched = patch_own_copy(entry, &self.addon, copy, |_gone| None);
+            let own = (*entry, &self.addon);
+            let patched = patch_own_copy(&self.library, own, copy, |_gone| None);
             if let Err(error) = &patched {
                 tracing::warn!("The sidecar of clip {} still names its copy: {error}", entry.id);
             }
@@ -343,7 +342,6 @@ fn next_batch<'a>(clips: &mut &'a [&'a Lying]) -> Option<&'a [&'a Lying]> {
 /// The clips one call signs the addresses of.
 struct Batch<'a> {
     look: &'a Look,
-    paths: &'a AppPaths,
     /// The ids of the library's clips, without the strays.
     here: &'a mut HashSet<ClipId>,
     /// The clips that may be nowhere any more ([`Look::strays`]).
@@ -471,7 +469,7 @@ impl Batch<'_> {
         let beside = Beside { picture: picture.as_deref(), input: input.as_deref() };
         let copy = look.copy(clip, sidecar).into_copy_of(look.addon.clone(), &look.label);
         let name = bare(&clip.video.name);
-        add_remote(self.paths, json, (stem_of(&name), beside), &copy)
+        add_remote(&look.library, json, (stem_of(&name), beside), &copy)
             .map(|entry| Put::Added(entry.id))
             .map_err(|error| kept!("storage.not_written", error = error.to_string()))
     }
@@ -487,7 +485,8 @@ impl Batch<'_> {
         let is_same = |seen: &ClipEntry, now: &HeldClip| {
             now.video().is_none() && now.entry().sidecar.copies == seen.sidecar.copies
         };
-        let went = delete_clips_if(std::slice::from_ref(*stray), Trigger::CopyGone, &is_same);
+        let (library, stray) = (&self.look.library, std::slice::from_ref(*stray));
+        let went = delete_clips_if(library, stray, Trigger::CopyGone, &is_same);
         Ok(went.kept.is_empty())
     }
 }

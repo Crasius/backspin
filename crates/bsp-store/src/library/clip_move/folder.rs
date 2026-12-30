@@ -1,5 +1,5 @@
 //! A clip copied into a folder outside the library (a disk, a USB drive, a NAS): the video, the
-//! sidecar, the picture and the recorded input, in the layout and with the names a clips folder has
+//! sidecar, the picture, the recorded input and the films over it, in the layout and with the names a clips folder has
 //! (`<folder>\<game>\<clip>.mp4`), so the folder can be opened as one later.
 //!
 //! - **A clip's name in the folder** is the one it has here, else that name with ` (2)`, ` (3)`,
@@ -7,8 +7,9 @@
 //!   other file is someone else's and stays as it is, and so does a video of the clip that is not
 //!   the one that goes there now.
 //! - **Whole or not there.** The video goes to a temp name, written past Windows' cache, and is
-//!   flushed and looked at: its length and its time ([`copy_to_folder`]). Then the sidecar takes the
-//!   name, the picture and the input track follow, and the video's rename comes last. So a video under
+//!   flushed and looked at: its length and its time ([`copy_to_folder`]). So does each film, which may be
+//!   as large. Then the sidecar takes the name, the picture, the input track and the films follow, and the
+//!   video's rename comes last. So a video under
 //!   a clip's name is a whole one, whatever cut the copy off, and a copy that starts again goes on
 //!   under the name it took. The names are taken with `create_new`, which never replaces a file
 //!   another program put there meanwhile.
@@ -17,8 +18,8 @@
 //!   `TIME_SLACK_MS` off, since a FAT drive keeps two seconds.
 //! - **Proven** ([`prove_in_folder`]) before anything is deleted because of the copy, and only then:
 //!   the video in the folder is read whole past Windows' cache and compared with the one here at that
-//!   moment, what belongs to the clip is made complete, and all of it is flushed
-//!   under its names. A rename alone may still be in a cache when the power goes, and the copy at
+//!   moment, what belongs to the clip is made complete, the films compared as the video is, and all of it
+//!   is flushed under its names. A rename alone may still be in a cache when the power goes, and the copy at
 //!   the place the clip leaves is deleted on this yes.
 //! - **Brought up to date** ([`renew_in_folder`]) before the clip leaves the library: the user may
 //!   have tagged it since the proof.
@@ -31,11 +32,13 @@ use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use bsp_model::clip::Sidecar;
+use bsp_model::clip::overlay::films::FilmId;
 use bsp_model::ids::ClipId;
 use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 use serde::Deserialize;
 
+use crate::library::films::{self, film_path};
 use crate::library::input::input_path;
 use crate::library::picture::picture_path;
 use crate::library::{ClipEntry, wall_time};
@@ -54,8 +57,10 @@ const TIME_SLACK_MS: u64 = 2_000;
 /// Names tried for one clip (our own).
 const MAX_NAMES: u32 = 999;
 
-/// Hears how many bytes went; `false` stops the work.
+/// Hears how many bytes of the video went, all of them while a film goes; `false` stops the work.
 pub type Told<'a> = &'a dyn Fn(u64) -> bool;
+/// Whether the file at the second path is the film at the first.
+type Likeness<'a> = &'a dyn Fn(&Path, &Path) -> io::Result<bool>;
 
 /// Why a clip did not go to the folder.
 #[derive(Debug)]
@@ -104,11 +109,21 @@ pub fn copy_to_folder(
     let dir = root.join(game_folder_name(&entry.sidecar.game));
     fs::create_dir_all(&dir).map_err(|error| failed(root, at_path(error, &dir)))?;
     let temp = dir.join(format!(".{}.tmp", entry.id));
-    let placed =
-        write(&entry.video_path, &temp, told).and_then(|()| place(root, (entry, sidecar), &temp));
+    let films: Vec<_> = sidecar.films().ids().map(|film| staged(&dir, entry.id, film)).collect();
+    let stage = || {
+        let films = sidecar.films().ids().zip(&films);
+        let films = films.map(|(film, temp)| (film_path(&entry.video_path, film), temp));
+        let mut here = films.filter(|(film, _)| film.exists());
+        here.try_for_each(|(film, temp)| write(&film, temp, &|_| told(entry.size.as_bytes())))
+    };
+    let placed = write(&entry.video_path, &temp, told)
+        .and_then(|()| stage())
+        .and_then(|()| place(root, (entry, sidecar), &temp));
     if placed.is_err() {
-        // The next copy of the clip writes over it, and every reader skips the name.
-        let _left_behind = fs::remove_file(&temp);
+        // The next copy of the clip writes over them, and every reader skips the names.
+        for temp in films.iter().chain([&temp]) {
+            let _left_behind = fs::remove_file(temp);
+        }
     }
     placed.map_err(|error| failed(root, error))
 }
@@ -126,7 +141,10 @@ pub fn prove_in_folder(
         for video in taken(root, entry) {
             let is_there = is_whole(&slot(&video, entry.id), entry);
             if is_there && is_same(&entry.video_path, &video, told)? {
-                settle(&video, entry, sidecar)?;
+                let on = |_| told(entry.size.as_bytes());
+                let is_film =
+                    |film: &Path, own: &Path| Ok(looks(film, own)? && is_same(film, own, &on)?);
+                settle(&video, (entry, sidecar), (&is_film, &on))?;
                 return Ok(true);
             }
         }
@@ -140,7 +158,7 @@ pub fn prove_in_folder(
 pub fn renew_in_folder(root: &Path, entry: &ClipEntry, sidecar: &Sidecar) -> Result<(), CopyError> {
     let video = find_in_folder(root, entry)?
         .ok_or_else(|| CopyError::Failed(at_path(io::ErrorKind::NotFound.into(), root)))?;
-    settle(&video, entry, sidecar).map_err(|error| failed(root, error))
+    settle(&video, (entry, sidecar), (&looks, &|_| true)).map_err(|error| failed(root, error))
 }
 
 /// The videos the clip `entry` may be in the folder `root`, by its names there in order.
@@ -177,7 +195,10 @@ fn slot(video: &Path, id: ClipId) -> Slot {
         }));
     }
     let beside = [picture_path(video), input_path(video)];
-    let is_taken = video.exists() || sidecar.exists() || beside.iter().any(|path| path.exists());
+    let is_taken = video.exists()
+        || sidecar.exists()
+        || beside.iter().any(|path| path.exists())
+        || films::of(video).is_ok_and(|films| !films.is_empty());
     if is_taken { Slot::Other } else { Slot::Free }
 }
 
@@ -202,7 +223,7 @@ fn place(
         if !is_ours {
             continue;
         }
-        complete(&video, entry, sidecar)?;
+        complete(&video, (entry, sidecar), (&looks, &|_| true))?;
         let is_taken_before = fs::metadata(&video).is_ok_and(|found| found.len() == 0);
         if is_taken_before || takes(&video)? {
             fs::rename(temp, &video).map_err(|error| at_path(error, &video))?;
@@ -222,8 +243,13 @@ fn takes(path: &Path) -> io::Result<bool> {
 }
 
 /// Writes what belongs to the clip `entry` beside its `video` in the folder, whose name is the
-/// clip's: `sidecar`, the picture and the input track it has here.
-fn complete(video: &Path, entry: &ClipEntry, sidecar: &Sidecar) -> io::Result<()> {
+/// clip's: `sidecar`, the picture, the input track and the films it has here. A film that is there already,
+/// as `is_film` says, stays.
+fn complete(
+    video: &Path,
+    (entry, sidecar): (&ClipEntry, &Sidecar),
+    (is_film, told): (Likeness<'_>, Told<'_>),
+) -> io::Result<()> {
     let mut files = vec![(video.with_extension("json"), serde_json::to_vec_pretty(sidecar)?)];
     for beside in [picture_path, input_path] {
         let here = beside(&entry.video_path);
@@ -242,14 +268,52 @@ fn complete(video: &Path, entry: &ClipEntry, sidecar: &Sidecar) -> io::Result<()
             return Err(unlike(&path));
         }
     }
+    for film in sidecar.films().ids() {
+        let (here, there) = (film_path(&entry.video_path, film), film_path(video, film));
+        // One that is missing here is missing there.
+        if !here.exists() || is_film(&here, &there)? {
+            continue;
+        }
+        let temp = staged(there.parent().unwrap_or(&there), entry.id, film);
+        if !looks(&here, &temp)? {
+            write(&here, &temp, told).inspect_err(|_| drop(fs::remove_file(&temp)))?;
+        }
+        fs::rename(&temp, &there).map_err(|error| at_path(error, &there))?;
+        if !is_film(&here, &there)? {
+            return Err(unlike(&there));
+        }
+    }
     Ok(())
 }
 
+/// The temp name in the folder `dir` of the film `film` over the clip `clip`.
+fn staged(dir: &Path, clip: ClipId, film: FilmId) -> PathBuf {
+    dir.join(format!(".{clip}.{film}.tmp"))
+}
+
+/// Whether the file at `there` has the length and the time of the one at `here`, as a whole copy has.
+fn looks(here: &Path, there: &Path) -> io::Result<bool> {
+    let of = |path: &Path| {
+        let found = fs::metadata(path)?;
+        Ok::<_, io::Error>((found.len(), wall_time(found.modified()?).as_unix_millis()))
+    };
+    let (own, own_time) = of(here).map_err(|error| at_path(error, here))?;
+    match of(there) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        there => there.map(|(len, time)| len == own && time.abs_diff(own_time) <= TIME_SLACK_MS),
+    }
+}
+
 /// [`complete`], and everything of the clip at `video` is on the folder's disk under its names.
-fn settle(video: &Path, entry: &ClipEntry, sidecar: &Sidecar) -> io::Result<()> {
-    complete(video, entry, sidecar)?;
+fn settle(
+    video: &Path,
+    clip: (&ClipEntry, &Sidecar),
+    films: (Likeness<'_>, Told<'_>),
+) -> io::Result<()> {
+    complete(video, clip, films)?;
     let beside = [video.with_extension("json"), picture_path(video), input_path(video)];
-    for path in std::iter::once(video.to_owned()).chain(beside) {
+    let films = clip.1.films().ids().map(|film| film_path(video, film));
+    for path in std::iter::once(video.to_owned()).chain(beside).chain(films) {
         // Windows flushes a file only through a handle that may write.
         match OpenOptions::new().write(true).open(&path) {
             Ok(file) => flush(&path, &file).map_err(|error| at_path(error, &path))?,

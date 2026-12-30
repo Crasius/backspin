@@ -322,6 +322,11 @@ impl<'a> Button<'a> {
         icon + gap + words + arrow + hint
     }
 
+    /// How far its words stand in from its sides, for one whose words stand on an edge of others.
+    pub fn padding(&self) -> f32 {
+        self.height.padding()
+    }
+
     fn outer_width(&self, content: f32) -> f32 {
         let height = self.height.points();
         if self.label.is_none() {

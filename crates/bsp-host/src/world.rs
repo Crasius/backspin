@@ -46,6 +46,13 @@ impl World {
         Self { clock: Arc::clone(&own.clock), pacing: own.pacing.clone(), limits, ..real }
     }
 
+    /// One whose clock a test steps.
+    #[cfg(test)]
+    pub(crate) fn stepped(steps: &Arc<bsp_storage::pacing::Steps>) -> Self {
+        let pacing = Pacing::Stepped(Arc::clone(steps));
+        Self { clock: Arc::<bsp_storage::pacing::Steps>::clone(steps), pacing, ..Self::default() }
+    }
+
     pub(crate) fn now(&self) -> Timestamp {
         self.clock.now()
     }

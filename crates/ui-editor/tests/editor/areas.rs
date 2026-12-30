@@ -82,7 +82,7 @@ fn says(rig: &Rig, words: &str) -> bool {
 }
 
 fn shot(rig: &mut Rig, name: &str) {
-    shots::save(&mut rig.harness, name).unwrap();
+    shots::save(&rig.harness, name).unwrap();
 }
 
 /// Where the button is whose name starts with one of these.

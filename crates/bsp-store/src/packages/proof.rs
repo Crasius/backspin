@@ -9,7 +9,7 @@
 //! - **A proof that does not hold** makes a package nobody can use ([`Refusal`]): a file that is
 //!   another one, is missing or came to it, a link, a key that is not ours or counts no more. A
 //!   package without [`PROOF_FILE`] is a stranger's.
-//! - **The names in it** lead to one file each inside the package, on Windows too ([`is_name`]), and
+//! - **The names in it** lead to one file each inside the package, on Windows too (`is_name`), and
 //!   it holds no more than a package may ([`Room`]). Nothing else is signed, and what says something
 //!   else was signed for a later Backspin.
 //! - **Checked at every read**, by each program for itself: nothing on the disk can say that it was

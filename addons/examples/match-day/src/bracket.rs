@@ -5,84 +5,192 @@ use backspin::prelude::*;
 
 use crate::{BLUE, MatchDay, page};
 
-const GAMES: [(&str, u8, &str, u8, &str); 3] = [
-    ("Tide", 2, "Moss", 1, "Summit"),
-    ("Vale", 0, "Kiln", 2, "Reservoir"),
-    ("Tide", 2, "Kiln", 0, "Harbour"),
+struct CupMatch {
+    arena: &'static str,
+    home: &'static str,
+    home_wins: u8,
+    away: &'static str,
+    away_wins: u8,
+    /// The top left corner of its two boxes in the drawing.
+    corner: [f32; 2],
+}
+
+/// The two semi-finals, then the final.
+const CUP_MATCHES: [CupMatch; 3] = [
+    CupMatch {
+        arena: "Summit",
+        home: "Tide",
+        home_wins: 2,
+        away: "Moss",
+        away_wins: 1,
+        corner: [12.0, 44.0],
+    },
+    CupMatch {
+        arena: "Reservoir",
+        home: "Vale",
+        home_wins: 0,
+        away: "Kiln",
+        away_wins: 2,
+        corner: [12.0, 176.0],
+    },
+    CupMatch {
+        arena: "Harbour",
+        home: "Tide",
+        home_wins: 2,
+        away: "Kiln",
+        away_wins: 0,
+        corner: [200.0, 110.0],
+    },
 ];
+const FINAL: usize = 2;
+
+/// The line from a match a team won to where it goes next.
+struct RunLine {
+    key: &'static str,
+    team: &'static str,
+    points: [[f32; 2]; 4],
+}
+
+const RUN_LINES: [RunLine; 3] = [
+    RunLine {
+        key: "upper",
+        team: "Tide",
+        points: [[146.0, 63.0], [173.0, 63.0], [173.0, 129.0], [200.0, 129.0]],
+    },
+    RunLine {
+        key: "lower",
+        team: "Kiln",
+        points: [[146.0, 233.0], [173.0, 233.0], [173.0, 167.0], [200.0, 167.0]],
+    },
+    RunLine {
+        key: "champion",
+        team: "Tide",
+        points: [[334.0, 129.0], [360.0, 129.0], [360.0, 148.0], [386.0, 148.0]],
+    },
+];
+
+/// A team in one of the matches: what a click on its box picks.
+#[derive(Clone, Copy)]
+pub struct CupTeam {
+    match_index: usize,
+    name: &'static str,
+}
+
+struct TeamBox {
+    /// The arena, the team and a number, as Tide has two boxes that name the final's arena.
+    id: String,
+    team: CupTeam,
+    /// The winner's box has none.
+    wins: Option<u8>,
+    corner: [f32; 2],
+}
+
+const BOX_HEIGHT: f32 = 38.0;
 
 impl MatchDay {
     pub fn bracket(&self) -> View {
-        let mut headings = Drawing::new(500.0, 278.0);
-        for (left, title) in [(12.0, "Semi-finals"), (200.0, "Final"), (386.0, "Winner")] {
-            headings = headings.text([left, 8.0], title, 15.0, Color::Muted);
+        let mut cup = drawing(round_names());
+        for line in &RUN_LINES {
+            cup = cup.area(line.key, |area| self.run_line(area, line));
         }
-        let selection = self.fixture.get();
-        let pinned = |team| selection.is_some_and(|(_, name)| name == team);
-        let mut tree = drawing(headings);
-        for (key, points, team) in [
-            ("upper", [[146., 63.], [173., 63.], [173., 129.], [200., 129.]], "Tide"),
-            ("lower", [[146., 233.], [173., 233.], [173., 167.], [200., 167.]], "Kiln"),
-            ("champion", [[334., 129.], [360., 129.], [360., 148.], [386., 148.]], "Tide"),
-        ] {
-            tree = tree.area(key, |v| {
-                v.path(path(points[0]).lines(points[1..].iter().copied()))
-                    .edge(2.0, Color::Line)
-                    .when(pinned(team), |v| v.edge(2.5, BLUE))
-                    .when(anywhere(team, Hover), |v| v.edge(3.0, BLUE))
-            });
+        for team_box in &team_boxes() {
+            cup = cup.area(&team_box.id, |area| self.team_box(area, team_box));
         }
-        // Two semi-finals, the final, and the winner's box, which names one team and no score.
-        let places = [(12., 44.), (12., 176.), (200., 110.), (386., 129.)];
-        for (at, (left, top)) in places.into_iter().enumerate() {
-            let game = at.min(2);
-            let (home, home_wins, away, away_wins, arena) = GAMES[game];
-            let is_winner = at == 3;
-            let width = if is_winner { 104.0 } else { 134.0 };
-            let sides = [(home, home_wins, top), (away, away_wins, top + 38.0)];
-            for (name, score, top) in sides.into_iter().take(if is_winner { 1 } else { 2 }) {
-                let mut words =
-                    Drawing::default().text([left + 10.0, top + 8.0], name, 18.0, Color::Text);
-                if !is_winner {
-                    let score = score.to_string();
-                    words = words.text([left + 105., top + 8.], score, 18.0, Color::Muted);
-                }
-                let id = format!("{arena} {name} {at}");
-                tree = tree.area(&id, |v| {
-                    v.rect([left, top], [width, 38.0])
-                        .fill(Color::Surface)
-                        .corners(Corners::Control)
-                        .draws(words)
-                        .named(&id)
-                        .group(name)
-                        .when(pinned(name), |v| v.fill(BLUE.faded(0.14)))
-                        .when(anywhere(name, Hover), |v| v.fill(BLUE.faded(0.18)).edge(1.5, BLUE))
-                        .on_click(Self::show_match.with((game, name)))
-                });
-            }
-        }
-        let panel = selection.map(|(game, _)| {
-            let (home, home_wins, away, away_wins, map) = GAMES[game];
-            card((
-                row((heading(map), spacer(), button("Close").quiet().on_click(Self::close_match))),
-                label(format!("{home}   {home_wins} – {away_wins}   {away}")),
-                small("Best of three").muted(),
-            ))
-        });
+        let cup = cup.ratio(500.0 / 278.0).width(share(1.0)).max_width(850.0);
+        let picked = self.picked_cup_team.get();
+        let result = picked.map(|team| result_card(&CUP_MATCHES[team.match_index]));
         page(
             "Winter Cup",
             "Hover a team to trace its run. Select a match for the result.",
-            (tree.ratio(500.0 / 278.0).width(share(1.0)).max_width(850.0), panel),
+            (cup, result),
         )
-        .max_width(882.)
+        .max_width(882.0)
     }
 
-    fn show_match(&self, choice: (usize, &'static str)) {
-        self.fixture.set(Some(choice));
+    fn run_line(&self, area: Area, line: &RunLine) -> Area {
+        let [start, corners @ ..] = line.points;
+        area.path(path(start).lines(corners))
+            .edge(2.0, Color::Line)
+            .when(self.is_picked_team(line.team), |look| look.edge(2.5, BLUE))
+            .when(anywhere(line.team, Hover), |look| look.edge(3.0, BLUE))
     }
-    fn close_match(&self) {
-        self.fixture.set(None);
+
+    fn team_box(&self, area: Area, team_box: &TeamBox) -> Area {
+        let team = team_box.team;
+        let [left, top] = team_box.corner;
+        let mut words =
+            Drawing::default().text([left + 10.0, top + 8.0], team.name, 18.0, Color::Text);
+        if let Some(wins) = team_box.wins {
+            words = words.text([left + 105.0, top + 8.0], wins.to_string(), 18.0, Color::Muted);
+        }
+        let width = if team_box.wins.is_some() { 134.0 } else { 104.0 };
+        area.rect(team_box.corner, [width, BOX_HEIGHT])
+            .fill(Color::Surface)
+            .corners(Corners::Control)
+            .draws(words)
+            .named(&team_box.id)
+            .group(team.name)
+            .when(self.is_picked_team(team.name), |look| look.fill(BLUE.faded(0.14)))
+            .when(anywhere(team.name, Hover), |look| look.fill(BLUE.faded(0.18)).edge(1.5, BLUE))
+            .on_click(Self::show_cup_match.with(team))
     }
+
+    fn is_picked_team(&self, name: &str) -> bool {
+        self.picked_cup_team.get().is_some_and(|team| team.name == name)
+    }
+
+    fn show_cup_match(&self, team: CupTeam) {
+        self.picked_cup_team.set(Some(team));
+    }
+
+    fn close_cup_match(&self) {
+        self.picked_cup_team.set(None);
+    }
+}
+
+fn round_names() -> Drawing {
+    Drawing::new(500.0, 278.0)
+        .text([12.0, 8.0], "Semi-finals", 15.0, Color::Muted)
+        .text([200.0, 8.0], "Final", 15.0, Color::Muted)
+        .text([386.0, 8.0], "Winner", 15.0, Color::Muted)
+}
+
+/// Two boxes for each match, the lower one for the away team, and one for the winner of the cup.
+fn team_boxes() -> Vec<TeamBox> {
+    let mut boxes = Vec::new();
+    for (match_index, cup_match) in CUP_MATCHES.iter().enumerate() {
+        let CupMatch { arena, home, home_wins, away, away_wins, corner } = *cup_match;
+        let [left, top] = corner;
+        boxes.push(TeamBox {
+            id: format!("{arena} {home} {match_index}"),
+            team: CupTeam { match_index, name: home },
+            wins: Some(home_wins),
+            corner: [left, top],
+        });
+        boxes.push(TeamBox {
+            id: format!("{arena} {away} {match_index}"),
+            team: CupTeam { match_index, name: away },
+            wins: Some(away_wins),
+            corner: [left, top + BOX_HEIGHT],
+        });
+    }
+    boxes.push(TeamBox {
+        id: "Harbour Tide 3".to_owned(),
+        team: CupTeam { match_index: FINAL, name: "Tide" },
+        wins: None,
+        corner: [386.0, 129.0],
+    });
+    boxes
+}
+
+fn result_card(cup_match: &CupMatch) -> View {
+    let CupMatch { arena, home, home_wins, away, away_wins, .. } = cup_match;
+    let close = button("Close").quiet().on_click(MatchDay::close_cup_match);
+    card((
+        row((heading(*arena), spacer(), close)),
+        label(format!("{home}   {home_wins} – {away_wins}   {away}")),
+        small("Best of three").muted(),
+    ))
 }
 
 #[cfg(test)]
@@ -95,12 +203,12 @@ mod tests {
     #[test]
     fn follow_the_winner_and_open_the_final() {
         let mut app = TestApp::<MatchDay>::new();
-        let mut p = app.page("bracket");
-        p.hovers("Harbour Tide 2").shot("cup-hover");
-        p.by_hand("Harbour Tide 2", Click);
-        assert!(p.sees("Tide   2 – 0   Kiln"));
-        shots(&mut p, "cup");
-        p.click("Close");
-        assert!(!p.sees("Best of three"));
+        let mut page = app.page("bracket");
+        page.hovers("Harbour Tide 2").shot("cup-hover");
+        page.by_hand("Harbour Tide 2", Click);
+        assert!(page.sees("Tide   2 – 0   Kiln"));
+        shots(&mut page, "cup");
+        page.click("Close");
+        assert!(!page.sees("Best of three"));
     }
 }

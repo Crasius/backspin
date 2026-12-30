@@ -112,6 +112,8 @@ pub(crate) struct Open {
     cover: Cover<Box<Kept>>,
     /// How the time of the frame drawn last went.
     story: Story,
+    /// When a frame waited for the desktop below other windows, since the last one it took.
+    covered_at: Option<Timestamp>,
 }
 
 /// Whether anybody can see the window.
@@ -167,6 +169,7 @@ impl Open {
             counts: None,
             cover: Cover::default(),
             story,
+            covered_at: None,
         };
         open.stand();
         let first = open.life.open();
@@ -229,7 +232,11 @@ impl Open {
                 return Ok(());
             }
         };
-        match screen.chain().wait(&self.bell, most) {
+        let woke = screen.chain().wait(&self.bell, most);
+        if woke != Woke::Rang(Rang::Slot) {
+            self.look_up();
+        }
+        match woke {
             Woke::Rang(Rang::Slot) if next == Next::Again => self.draw_again()?,
             Woke::Rang(Rang::Slot) => {
                 self.draw(self.size(), Some(events))?;
@@ -555,10 +562,22 @@ impl Open {
             self.window.set_visible(true);
         } else {
             // The first frame waited for nothing anybody saw.
-            ledger::with(|ledger| ledger.frame(&self.story, self.pace.period()));
+            let was_covered = self.covered_at.take().is_some();
+            let is_covered = || was_covered || edge::is_covered(self.handle);
+            ledger::with(|ledger| ledger.frame(&self.story, self.pace.period(), is_covered));
         }
         self.tell_log();
         Ok(())
+    }
+
+    /// The desktop gives no slot yet for the frame that is due. When that one is late by now, notices
+    /// whether others lie over the window: it may lie on top again when the slot comes.
+    fn look_up(&mut self) {
+        let (now, period) = (self.clock.now(), self.pace.period());
+        let is_late = self.due.asked_at().is_some_and(|at| now - at > period + period);
+        if is_late && self.covered_at.is_none() && edge::is_covered(self.handle) {
+            self.covered_at = Some(now);
+        }
     }
 
     /// The line that is due, if one is (`crate::ledger`).
@@ -606,6 +625,12 @@ impl Open {
     #[cfg(test)]
     pub(crate) fn stands(&self) -> (Vec<[i32; 4]>, bool) {
         self.screen.as_ref().expect("the window has its device").has()
+    }
+
+    /// Asks for a frame.
+    #[cfg(test)]
+    pub(crate) fn ask(&self) {
+        self.due.ask(Duration::ZERO);
     }
 
     /// Nothing is due (`device::doze`).

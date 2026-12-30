@@ -272,7 +272,12 @@ fn name_block(ui: &mut Ui, page: &mut Page<'_>, entry: &ClipEntry) {
         let details = &mut page.state.details;
         let name = t!("details.name");
         let id = ui.make_persistent_id(("text field", name));
-        if details.focus == Some(Focus::Name) {
+        // egui takes the focus from a field in the frame of a click elsewhere, and the click on Rename in
+        // another clip's menu is one: the field has it from the next frame.
+        let is_click = ui.input(|input| input.pointer.any_click());
+        if details.focus == Some(Focus::Name) && is_click {
+            ui.ctx().request_repaint();
+        } else if details.focus == Some(Focus::Name) {
             // Rename and F2 select the whole name, so typing replaces it.
             let mut state = TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
             let all = egui::text::CCursorRange::select_all_str(&details.name);

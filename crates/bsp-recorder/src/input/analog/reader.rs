@@ -39,6 +39,9 @@ struct Open<D> {
     /// When the wait before brought its reports, or the handle was opened: the span of the
     /// next wait's stamps starts here.
     since: Timestamp,
+    /// When the driver last held none beyond those a wait brought: what a wait brings came after
+    /// that.
+    emptied: Timestamp,
     /// A report with depth came since the handle was opened.
     live: bool,
 }
@@ -132,13 +135,15 @@ impl<A: HidApi> Reader<A> {
         match self.api.open(&collection) {
             Ok(device) => {
                 info!("reading the press depth of {name}");
+                let now = self.clock.now();
                 self.verdict = None;
                 self.open = Some(Open {
                     device,
                     path: collection.path,
                     decoder: Decoder::new(protocol),
                     reports: Reports::new(collection.report_len, READ_REPORTS),
-                    since: self.clock.now(),
+                    since: now,
+                    emptied: now,
                     live: false,
                 });
                 if let Some(session) = &mut self.session {
@@ -163,15 +168,16 @@ impl<A: HidApi> Reader<A> {
 
     /// The reports a wait brought: each gets its stamp (`crate::input`, submodule `drain`,
     /// Stamps; one report alone is stamped now) and goes to the log, which keeps nothing of
-    /// them while the game is not in front (`crate::input::Front`).
+    /// them unless the game was in front all the time they can have come in
+    /// (`crate::input::Front`).
     fn on_reports(&mut self) {
         let now = self.clock.now();
         let Some(open) = &mut self.open else { return };
-        let Open { reports, decoder, since, .. } = open;
+        let Open { reports, decoder, since, emptied, .. } = open;
         if let Some(session) = &mut self.session {
             session.read(reports.len());
         }
-        self.depth.look(now, self.front.is_game());
+        self.depth.look(now, self.front.is_game_since(*emptied));
         let mut depth = false;
         for (index, report) in reports.iter().enumerate() {
             let Some((id, data)) = report.split_first() else { continue };
@@ -183,6 +189,9 @@ impl<A: HidApi> Reader<A> {
             depth |= carried;
         }
         *since = now;
+        if reports.is_all() {
+            *emptied = now;
+        }
         if depth && !std::mem::replace(&mut open.live, true) {
             self.pass_on();
         }

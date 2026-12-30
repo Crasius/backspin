@@ -9,7 +9,7 @@ use backspin_contract::clip::Time;
 use bsp_cloud::limit::Limits;
 use bsp_cloud::wait::Stepped as _;
 use bsp_model::time::{Clock, QpcClock, TimeSpan, Timestamp};
-use bsp_storage::pacing::Pacing;
+use bsp_storage::pacing::{Due, Pacing};
 use ureq::http::Uri;
 
 use crate::core::Storages;
@@ -76,6 +76,14 @@ impl World {
         match self.pacing.real_wait(left) {
             Some(real) => heard.recv_timeout(real),
             None => heard.recv().map_err(|_over| RecvTimeoutError::Disconnected),
+        }
+    }
+
+    /// Says what somebody sleeps for, while a test steps the clock (`bsp_storage::pacing`, A test that
+    /// stands for ever).
+    pub(crate) fn sleeps_for(&self, all: impl FnOnce() -> Vec<Due>) {
+        if let Pacing::Stepped(steps) = &self.pacing {
+            steps.due("the host", all());
         }
     }
 

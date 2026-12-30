@@ -64,7 +64,7 @@ pub const MAX_CROSSINGS: usize = 16;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TrailPoint {
     /// The place on the pad, `0..=1` from its left and its top edge.
-    pub pos: [f32; 2],
+    pub position: [f32; 2],
     /// The point's age as a share of the trail's length: 0 is now, 1 is about to go.
     pub age: f32,
     /// The mouse's smoothed speed as a share of [`FULL_SPEED`], `0..=1`.
@@ -78,7 +78,7 @@ pub struct TrailPoint {
 /// The ring a click leaves.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ClickRing {
-    pub pos: [f32; 2],
+    pub position: [f32; 2],
     /// The time since the press as a share of [`RING_MS`], `0..=1`.
     pub age: f32,
     /// The right button's ring (drawn hollow and dashed); else the left one's.
@@ -101,7 +101,7 @@ pub struct Trail {
 
 /// A point of the path before it is placed on the pad.
 #[derive(Clone, Copy)]
-struct Raw {
+struct PathPoint {
     /// The place in pad widths, unbounded; the pad's centre is 0.5.
     at: [f64; 2],
     age: f32,
@@ -127,94 +127,98 @@ impl Inner {
     /// A place in pad units, `0..=1`, on the pad inside the padding.
     fn place(self, at: [f64; 2]) -> [f32; 2] {
         #[expect(clippy::cast_possible_truncation, reason = "a pad coordinate, clamped to 0..=1")]
-        let pos = at.map(|v| (self.inset + v.clamp(0.0, 1.0) * self.side) as f32);
-        pos
+        let position = at.map(|along| (self.inset + along.clamp(0.0, 1.0) * self.side) as f32);
+        position
     }
 }
 
-/// Puts raw points on the pad: wraps them, or clips them at the pad's edge.
+/// Puts points on the pad: wraps them, or clips them at the pad's edge.
 struct Placer<'a> {
     out: &'a mut Vec<TrailPoint>,
     inner: Inner,
     wrap: bool,
-    last: Option<Raw>,
+    last: Option<PathPoint>,
     /// Wrap: the pad-sized cell the piece being drawn lies in.
     cell: [f64; 2],
-    /// Clip: the last point pushed is the last raw point itself.
+    /// Clip: the last point pushed is the last one of the path itself.
     connected: bool,
 }
 
 impl Placer<'_> {
-    fn emit(&mut self, at: [f64; 2], from: &Raw, jump: bool) {
-        let pos = self.inner.place(at);
-        self.out.push(TrailPoint { pos, age: from.age, speed: from.speed, held: from.held, jump });
+    fn emit(&mut self, at: [f64; 2], from: &PathPoint, jump: bool) {
+        let position = self.inner.place(at);
+        self.out.push(TrailPoint {
+            position,
+            age: from.age,
+            speed: from.speed,
+            held: from.held,
+            jump,
+        });
     }
 
-    fn push(&mut self, raw: Raw) {
-        let Some(last) = self.last.replace(raw) else {
-            self.cell = raw.at.map(f64::floor);
+    fn push(&mut self, point: PathPoint) {
+        let Some(last) = self.last.replace(point) else {
+            self.cell = point.at.map(f64::floor);
             if self.wrap {
-                self.emit(local(raw.at, self.cell), &raw, true);
-            } else if inside(raw.at) {
-                self.emit(raw.at, &raw, true);
+                self.emit(local(point.at, self.cell), &point, true);
+            } else if inside(point.at) {
+                self.emit(point.at, &point, true);
                 self.connected = true;
             }
             return;
         };
-        if self.wrap { self.wrap_to(last.at, &raw) } else { self.clip_to(last.at, &raw) }
+        if self.wrap { self.wrap_to(last.at, &point) } else { self.clip_to(last.at, &point) }
     }
 
-    /// Draws from `from` to `raw`, ending the piece at each pad edge the segment crosses and
+    /// Draws from `from` to `point`, ending the piece at each pad edge the segment crosses and
     /// starting the next one at the opposite edge.
-    fn wrap_to(&mut self, mut from: [f64; 2], raw: &Raw) {
+    fn wrap_to(&mut self, mut from: [f64; 2], point: &PathPoint) {
         for _ in 0..MAX_CROSSINGS {
-            let Some((share, axis, side)) = exit(from, raw.at, self.cell) else {
-                self.emit(local(raw.at, self.cell), raw, false);
+            let Some((share, axis, side)) = exit(from, point.at, self.cell) else {
+                self.emit(local(point.at, self.cell), point, false);
                 return;
             };
-            let [fx, fy] = from;
-            let [tx, ty] = raw.at;
-            let mut edge = [fx + (tx - fx) * share, fy + (ty - fy) * share];
+            let mut edge = part_way(from, point.at, share);
             if let (Some(on), Some(cell)) = (edge.get_mut(axis), self.cell.get(axis)) {
                 *on = cell + if side > 0.0 { 1.0 } else { 0.0 };
             }
-            self.emit(local(edge, self.cell), raw, false);
+            self.emit(local(edge, self.cell), point, false);
             if let Some(cell) = self.cell.get_mut(axis) {
                 *cell += side;
             }
-            self.emit(local(edge, self.cell), raw, true);
+            self.emit(local(edge, self.cell), point, true);
             from = edge;
         }
-        self.cell = raw.at.map(f64::floor);
-        self.emit(local(raw.at, self.cell), raw, true);
+        self.cell = point.at.map(f64::floor);
+        self.emit(local(point.at, self.cell), point, true);
     }
 
-    /// Draws the part of the segment from `from` to `raw` that lies on the pad.
-    fn clip_to(&mut self, from: [f64; 2], raw: &Raw) {
-        let Some((enter, leave)) = clip(from, raw.at) else {
+    /// Draws the part of the segment from `from` to `point` that lies on the pad.
+    fn clip_to(&mut self, from: [f64; 2], point: &PathPoint) {
+        let Some((enter, leave)) = clip(from, point.at) else {
             self.connected = false;
             return;
         };
-        let along = |share: f64| {
-            let ([fx, fy], [tx, ty]) = (from, raw.at);
-            [fx + (tx - fx) * share, fy + (ty - fy) * share]
-        };
         if enter > 0.0 || !self.connected {
-            self.emit(along(enter), raw, true);
+            self.emit(part_way(from, point.at, enter), point, true);
         }
-        self.emit(along(leave), raw, false);
+        self.emit(part_way(from, point.at, leave), point, false);
         self.connected = leave >= 1.0;
     }
 }
 
+/// The place `share` of the way from `from` to `to`.
+fn part_way([from_x, from_y]: [f64; 2], [to_x, to_y]: [f64; 2], share: f64) -> [f64; 2] {
+    [from_x + (to_x - from_x) * share, from_y + (to_y - from_y) * share]
+}
+
 /// `at` inside the pad-sized cell `cell`.
 fn local(at: [f64; 2], cell: [f64; 2]) -> [f64; 2] {
-    let ([x, y], [cx, cy]) = (at, cell);
-    [x - cx, y - cy]
+    [at[0] - cell[0], at[1] - cell[1]]
 }
 
 fn inside(at: [f64; 2]) -> bool {
-    at.iter().all(|v| (0.0..=1.0).contains(v))
+    at.iter().all(|along| (0.0..=1.0).contains(along))
 }
 
 /// Where the segment from `from` to `to` first leaves `cell`: the share of the segment, the axis
@@ -244,15 +248,15 @@ fn clip(from: [f64; 2], to: [f64; 2]) -> Option<(f64, f64)> {
     let (mut enter, mut leave) = (0.0f64, 1.0f64);
     for (from, to) in from.into_iter().zip(to) {
         let delta = to - from;
-        for (p, q) in [(-delta, from), (delta, 1.0 - from)] {
-            if p == 0.0 {
-                if q < 0.0 {
+        for (towards_edge, room) in [(-delta, from), (delta, 1.0 - from)] {
+            if towards_edge == 0.0 {
+                if room < 0.0 {
                     return None;
                 }
-            } else if p < 0.0 {
-                enter = enter.max(q / p);
+            } else if towards_edge < 0.0 {
+                enter = enter.max(room / towards_edge);
             } else {
-                leave = leave.min(q / p);
+                leave = leave.min(room / towards_edge);
             }
         }
     }
@@ -273,12 +277,12 @@ fn bend(excursion: f64) -> f64 {
 struct Walk {
     mode: TrailMode,
     counts_per_pad: f64,
-    tau_ms: f64,
+    fade_ms: f64,
     /// Spring: the last length of time between two samples and what of an excursion is left after
     /// it. A mouse reports at an even pace, so the next one is mostly as long.
     fades: (i64, f64),
     /// Wrap and pan: the summed counts. Pan: relative to the cursor's sum at the time drawn.
-    cum: [i64; 2],
+    counts: [i64; 2],
     origin: [i64; 2],
     /// Spring: the excursion in pad widths and the time it was last moved.
     spring: [f64; 2],
@@ -291,7 +295,7 @@ impl Walk {
         match self.mode {
             TrailMode::Wrap | TrailMode::Pan => {
                 #[expect(clippy::cast_precision_loss, reason = "counts far below 2^52")]
-                let [x, y] = [self.cum[0] - self.origin[0], self.cum[1] - self.origin[1]]
+                let [x, y] = [self.counts[0] - self.origin[0], self.counts[1] - self.origin[1]]
                     .map(|counts| counts as f64 / self.counts_per_pad);
                 [0.5 + x, 0.5 + y]
             }
@@ -307,12 +311,12 @@ impl Walk {
         match after_ms {
             0 => 1.0,
             known if known == self.fades.0 => self.fades.1,
-            _ => (-ms(after_ms) / self.tau_ms).exp(),
+            _ => (-ms(after_ms) / self.fade_ms).exp(),
         }
     }
 
     fn take(&mut self, sample: &Moved) {
-        self.cum = step(self.cum, sample);
+        self.counts = step(self.counts, sample);
         if self.mode != TrailMode::Spring {
             return;
         }
@@ -357,7 +361,7 @@ pub fn build<'a>(
     let window_ms = (at_ms - trail_ms).max(input.from.0);
     // What was held from before is followed to where the model begins to read.
     let rows = &input.mouse;
-    let count_before = |ms: i64| rows.partition_point(|own| i64::from(own.at) < ms);
+    let count_before = |ms: i64| rows.partition_point(|row| i64::from(row.at) < ms);
     // The spring feels all of its past; of a sum only the speed has to be led up to the line.
     let first = match look.mode {
         TrailMode::Spring => count_before(history_ms),
@@ -368,13 +372,13 @@ pub fn build<'a>(
     let samples = &rows[first..count_before(at_ms + 1)];
     let before = &rows[..first];
     let start = before.iter().fold(input.start.mouse, step);
-    let mut buttons = before.last().map_or(input.start.buttons, |own| own.buttons);
+    let mut buttons = before.last().map_or(input.start.buttons, |row| row.buttons);
     let mut walk = Walk {
         mode: look.mode,
         counts_per_pad: counts_per_pad.max(1.0),
-        tau_ms: f64::from(look.spring_ms.max(1)),
+        fade_ms: f64::from(look.spring_ms.max(1)),
         fades: (0, 1.0),
-        cum: start,
+        counts: start,
         origin: [0; 2],
         spring: [0.0; 2],
         spring_at: history_ms,
@@ -403,16 +407,16 @@ pub fn build<'a>(
         speed += (sample_speed(sample, gap_ms, walk.counts_per_pad) - speed) * SPEED_BLEND;
         if t_ms >= window_ms {
             let held = look.clicks && sample.buttons.has(Buttons::LEFT);
-            let raw = Raw { at: walk.place(t_ms), age: age(t_ms), speed, held };
-            placer.push(raw);
-            ring(&mut out.rings, (look, inner), buttons, sample, (raw.at, at_ms));
+            let point = PathPoint { at: walk.place(t_ms), age: age(t_ms), speed, held };
+            placer.push(point);
+            ring(&mut out.rings, (look, inner), buttons, sample, (point.at, at_ms));
         }
         (buttons, last_ms) = (sample.buttons, t_ms);
     }
     let held = look.clicks && buttons.has(Buttons::LEFT);
     if last_ms < at_ms {
         rest(&mut placer, &walk, (last_ms.max(window_ms), at_ms), &age, (0.0, held));
-        placer.push(Raw { at: walk.place(at_ms), age: 0.0, speed: 0.0, held });
+        placer.push(PathPoint { at: walk.place(at_ms), age: 0.0, speed: 0.0, held });
     }
     let cursor = walk.place(at_ms);
     out.head = inner.place(if wrap { local(cursor, cursor.map(f64::floor)) } else { cursor });
@@ -436,7 +440,7 @@ pub fn build<'a>(
 /// When the last sample before the walk came, for the pace of its first one; the walk's beginning when
 /// that is later.
 fn last_before(before: &[Moved], history_ms: i64) -> i64 {
-    before.last().map_or(history_ms, |own| i64::from(own.at).max(history_ms))
+    before.last().map_or(history_ms, |row| i64::from(row.at).max(history_ms))
 }
 
 /// The path while no sample moved it, from `span.0` to just before `span.1`: its place at the
@@ -454,7 +458,7 @@ fn rest(
     }
     let first = placer.last.is_none();
     let mut point =
-        |t_ms: i64| placer.push(Raw { at: walk.place(t_ms), age: age(t_ms), speed, held });
+        |t_ms: i64| placer.push(PathPoint { at: walk.place(t_ms), age: age(t_ms), speed, held });
     if first {
         point(from_ms);
     }
@@ -493,12 +497,12 @@ fn ring(
     if !inside(on_pad) {
         return;
     }
-    let pos = inner.place(on_pad);
+    let position = inner.place(on_pad);
     #[expect(clippy::cast_precision_loss, reason = "less than 300 ms")]
     let age = since_ms as f32 / RING_MS as f32;
     for (button, right) in [(Buttons::LEFT, false), (Buttons::RIGHT, true)] {
         if sample.buttons.has(button) && !before.has(button) {
-            rings.push(ClickRing { pos, age, right });
+            rings.push(ClickRing { position, age, right });
         }
     }
 }

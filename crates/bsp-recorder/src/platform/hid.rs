@@ -150,7 +150,10 @@ impl WinDevice {
     fn drain(&mut self, reports: &mut Reports) -> io::Result<()> {
         while !reports.is_full() {
             self.begin()?;
-            let Some(report) = self.take()? else { break };
+            let Some(report) = self.take()? else {
+                reports.complete();
+                break;
+            };
             reports.push(report);
         }
         Ok(())
@@ -234,6 +237,10 @@ impl WinHid {
         let Some(report) = device.take()? else { return Ok(None) };
         reports.push(report);
         device.set_ticking(true);
+        if !device.ticking {
+            // No tick will ask whether more had come.
+            device.drain(reports)?;
+        }
         Ok(Some(Wait::Reports))
     }
 

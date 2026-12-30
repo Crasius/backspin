@@ -146,11 +146,16 @@ impl RawQueue for WinRawQueue {
     }
 
     fn waits(&mut self) -> bool {
-        // SAFETY: a constant flag; the call reads the calling thread's own queue. The high word
-        // names what is in the queue now [docs: `GetQueueStatus`].
-        let status = unsafe { GetQueueStatus(QS_RAWINPUT) };
-        (status >> 16) & QS_RAWINPUT.0 != 0
+        waits()
     }
+}
+
+/// Whether a Raw Input report waits in the calling thread's queue.
+pub(super) fn waits() -> bool {
+    // SAFETY: a constant flag; the call reads the calling thread's own queue. The high word names
+    // what is in the queue now [docs: `GetQueueStatus`].
+    let status = unsafe { GetQueueStatus(QS_RAWINPUT) };
+    (status >> 16) & QS_RAWINPUT.0 != 0
 }
 
 /// Puts the reports of the first `count` structures in `buffer` into `batch` and says how many

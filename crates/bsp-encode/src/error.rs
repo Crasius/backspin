@@ -114,6 +114,23 @@ impl EncodeError {
         }
     }
 
+    /// Whether the error, of a texture that was to be registered, is about the texture: the encoder
+    /// had the memory and the device it needs. Every other answer counts, because which one a card
+    /// gives that does not take a texture is written nowhere.
+    pub fn is_about_the_texture(&self) -> bool {
+        match self {
+            Self::InputMismatch(_) => true,
+            Self::Backend { status, .. } => !matches!(
+                status.name,
+                "NV_ENC_ERR_OUT_OF_MEMORY"
+                    | "NV_ENC_ERR_DEVICE_NOT_EXIST"
+                    | "NV_ENC_ERR_INVALID_DEVICE"
+                    | "NV_ENC_ERR_INVALID_ENCODERDEVICE"
+            ),
+            _ => false,
+        }
+    }
+
     /// Whether the error says the GPU cannot record at all, or not this stream: no runtime, no
     /// encoder, no free session, not this codec or size. Anything else is a failure of a session
     /// that could run.

@@ -189,7 +189,8 @@ fn event_wait(control: &Control, game: &GameId) -> TimeSpan {
 }
 
 /// The watcher's `event`, unless it is the end of a game that has something under way: then it
-/// waits, and only a recording of the game ends now. What the watcher says of a game goes on after its end that waits.
+/// waits, and only a recording of the game ends now. What the watcher says of a game goes on after
+/// its end that waits.
 pub(super) fn watched(control: &mut Control, event: WatchEvent, now: Timestamp) {
     let game = match &event {
         WatchEvent::GameGone { game, .. } if control.late.is_behind(game, now) => {

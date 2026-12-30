@@ -7,8 +7,10 @@
 //! arrival; the watch runs on a folder of the test's own, never the user's stats folder.
 
 use std::path::Path;
+use std::sync::mpsc;
 
 use bsp_events::stats_files::{Highscore, Run, StatsPlace, StatsThread, StatsUpdate};
+use bsp_integration::{GameAnswer, GameAsk, GameCode, StatsRun};
 use bsp_model::clip::{Facet, FacetKind};
 use bsp_model::event::EventSource;
 use bsp_model::time::WallTime;
@@ -62,7 +64,8 @@ pub(in crate::control) fn watch(harness: &mut Harness, game: &str, folder: &Path
     let start = |game: &'static bsp_integration::Game, def| {
         let place = StatsPlace { folder: folder.to_path_buf(), history: None };
         let source = (def, native_codes()(game));
-        StatsThread::start(game.game_id(), source, place, |_| {}).map_err(|e| e.to_string())
+        StatsThread::start(game.game_id(), source, place, || (), |_, _| {})
+            .map_err(|e| e.to_string())
     };
     harness.control.stats.follow(&[game], at(0), start, |what, why| panic!("{what}: {why}"));
 }
@@ -113,6 +116,99 @@ fn a_highscore_saves_its_whole_run_named_by_its_scenario_and_score() {
         .filter_map(|path| path.file_stem()?.to_str().map(str::to_owned))
         .collect();
     assert!(names.iter().all(|name| name.contains(TITLE)), "{names:?}");
+
+    harness.control.stats.stop();
+    harness.end();
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// The code of a game with one series, whose first answer is held until the test lets it go or
+/// nobody waits for it any more.
+struct Held {
+    asked: Mutex<Option<mpsc::Sender<()>>>,
+    go: mpsc::Sender<bool>,
+    goes_on: Mutex<mpsc::Receiver<bool>>,
+}
+
+impl GameCode for Held {
+    fn ask(&self, ask: GameAsk) -> GameAnswer {
+        match ask {
+            GameAsk::Series(names) => {
+                if let Some(asked) = self.asked.lock().unwrap().take() {
+                    asked.send(()).unwrap();
+                    if !self.goes_on.lock().unwrap().recv().unwrap() {
+                        return GameAnswer::Gone("nobody waits for it".to_owned());
+                    }
+                }
+                GameAnswer::Series(names.iter().map(|_| Some(String::new())).collect())
+            }
+            GameAsk::Run { .. } => GameAnswer::Run(Ok(StatsRun {
+                series: "VT FlyTS Advanced S5".to_owned(),
+                score: 541.0,
+                length: TimeSpan::from_secs(60),
+                ended: None,
+                title: TITLE.to_owned(),
+                facets: filed("VT FlyTS Advanced S5"),
+                history: Vec::new(),
+            })),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn stop(&self) {
+        self.go.send(false).unwrap();
+    }
+}
+
+/// Regression: the game was closed while its code had not said yet what the last file is, and the
+/// end of the run took the highscore along.
+#[test]
+fn the_highscore_of_the_last_run_counts_although_the_game_is_closed_before_its_answer() {
+    let folder = std::env::temp_dir().join(format!("bsp-engine-stats-last-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut harness = Harness::new("stats-last", KOVAAKS, settings());
+    let (sender, clock) = (harness.control.sender.clone(), harness.control.clock.clone());
+    let holds = harness.control.late.holds.clone();
+    let (asked, is_asked) = mpsc::channel();
+    let (go, goes_on) = mpsc::channel();
+    let code = Arc::new(Held {
+        asked: Mutex::new(Some(asked)),
+        go: go.clone(),
+        goes_on: Mutex::new(goes_on),
+    });
+    let start = |game: &'static bsp_integration::Game, def| {
+        let place = StatsPlace { folder: folder.clone(), history: None };
+        let (holds, arrival) = (holds.clone(), clock.clone());
+        let arrive = move || holds.hold(&kovaaks(), arrival.now());
+        let sink = super::stats::sink(sender.clone(), clock.clone());
+        let source = (def, Arc::clone(&code) as Arc<dyn GameCode>);
+        StatsThread::start(game.game_id(), source, place, arrive, sink).map_err(|e| e.to_string())
+    };
+    let game = bsp_games::by_id(&kovaaks()).unwrap();
+    harness.control.stats.follow(&[game], at(0), start, |what, why| panic!("{what}: {why}"));
+    // The folder reads.
+    harness.take_next();
+    harness.run_to(at(100));
+
+    let made = folder.with_extension("csv");
+    std::fs::write(&made, "a run").unwrap();
+    let ended =
+        std::time::UNIX_EPOCH + Duration::from_millis(wall(99).as_unix_millis().cast_unsigned());
+    std::fs::File::options().write(true).open(&made).unwrap().set_modified(ended).unwrap();
+    std::fs::rename(&made, folder.join("last.csv")).unwrap();
+    is_asked.recv().unwrap();
+    let closed = bsp_capture::WatchEvent::GameGone { game: kovaaks(), pid: 0 };
+    late::watched(&mut harness.control, closed, at(100));
+    harness.run_to(at(101));
+    assert_eq!(harness.control.runs.len(), 1, "its end waits for the answer");
+
+    go.send(true).unwrap();
+    harness.take_next();
+    harness.run_to(at(106));
+    assert!(harness.control.runs.is_empty(), "and no longer");
+    let clips = harness.auto_clips(1);
+    assert_eq!(clips[0].title.as_deref(), Some(TITLE));
+    assert_eq!(clips[0].facets, filed("VT FlyTS Advanced S5"));
 
     harness.control.stats.stop();
     harness.end();

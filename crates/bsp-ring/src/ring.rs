@@ -517,12 +517,20 @@ impl ReplayRing {
         true
     }
 
-    /// Another ring takes over from this parked one (`crate::spill`, The limit, Several rings):
-    /// gives up what waits here for the drive, oldest first, until all rings together hold at most
-    /// half the RAM they may. Frees it under the caller's lock, which no push waits for.
-    pub fn make_way(&mut self) {
+    /// The RAM this ring holds of what the rings of its drive share (`crate::spill`, Several rings);
+    /// `None` in memory mode, which takes nothing of it.
+    pub fn owned(&mut self) -> Option<ByteSize> {
         self.arena.take_completions();
-        while limit::is_past_half(&self.arena) {
+        limit::owned(&self.arena).map(ByteSize::from_bytes)
+    }
+
+    /// Another ring, which holds `owned`, takes over from this parked one (`crate::spill`, Several
+    /// rings): gives up what waits here for the drive, oldest first, until all the others together
+    /// hold at most half the RAM they may. Frees it under the caller's lock, which no push waits
+    /// for.
+    pub fn make_way(&mut self, owned: ByteSize) {
+        self.arena.take_completions();
+        while limit::is_past_half(&self.arena, owned.as_bytes()) {
             // What was given up goes to the pool first.
             if !self.arena.empty_pool() && !self.give_up_oldest() {
                 return;

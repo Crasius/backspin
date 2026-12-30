@@ -38,7 +38,8 @@
 //!   together, so they share one limit ([`RamLimit`]). It counts a block until its last holder
 //!   drops it, so also what a spill thread that was left in a hanging write still holds. Only the
 //!   running ring takes more; before one starts or goes on, the parked ones make way
-//!   ([`crate::ReplayRing::make_way`]) until half of the limit is free.
+//!   ([`crate::ReplayRing::make_way`]) until half of the limit is free or its own already
+//!   ([`crate::ReplayRing::owned`]): of two programs in turn neither takes the other's half.
 //! - **Alignment.** Unbuffered reads and writes need sector-aligned offsets, lengths and buffer
 //!   addresses \[docs: File Buffering\]. Block windows start on [`SPILL_ALIGN`] bytes in RAM, the
 //!   block size is a multiple of it, and a write covers the block's used bytes rounded up to it.

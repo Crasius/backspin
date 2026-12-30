@@ -146,11 +146,11 @@ pub trait Desktop: Send {
     fn set_efficiency_mode(&mut self, on: bool);
     fn set_autostart(&mut self, on: bool);
     fn play_clip_sound(&mut self);
-    /// An add-on may have been switched on or off: the games are read anew from the packages
-    /// (`bsp_games::load`), the tray menu has the entries of those that are on, and the add-on host
-    /// runs if one of them works in the background (`crate::host`). Called on every settings
-    /// reload.
-    fn load_addons(&mut self);
+    /// An add-on may have been switched on or off, or replaced: the games are read anew from the
+    /// packages (`bsp_games::load`), the tray menu has the entries of those that are on, and the
+    /// add-on host runs if one of them works in the background (`crate::host`). Gives the games whose
+    /// new rules do not count, each with the reason. Called on every settings reload.
+    fn load_addons(&mut self) -> Vec<(&'static str, String)>;
 }
 
 /// Everything the control loop owns.
@@ -574,7 +574,9 @@ impl ControlLoop {
             self.desktop.bind_hotkeys(&self.settings.hotkeys);
         }
         self.desktop.set_autostart(self.settings.general.start_with_windows);
-        self.desktop.load_addons();
+        for (game, why) in self.desktop.load_addons() {
+            self.fail(None, &t!("game.new_rules", game), &t!("game.old_rules", why));
+        }
         match &mut self.pipeline {
             Some(pipeline) => pipeline.apply_settings(&self.settings),
             // While the user is away the settings wait for their return.

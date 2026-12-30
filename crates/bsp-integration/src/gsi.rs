@@ -32,7 +32,7 @@ use serde::{Deserialize, Serialize};
 use crate::Memory;
 
 /// Where a game's GSI config file goes and what it asks for (module doc).
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GsiDef {
     /// The game's folder under `<Steam library>\steamapps\common\`.
     #[serde(deserialize_with = "kept::text")]

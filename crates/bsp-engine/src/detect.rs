@@ -14,7 +14,8 @@
 //!   switches it with the settings through a flag, without a restart, and a switched-off detector
 //!   runs no pass, no poll and no tick. Auto clips have no switch for every game; the
 //!   game's own switch is the one that stops the detector.
-//! - **Setup**, once per session on the control thread ([`setup`]), for a detector game whether
+//! - **Setup**, on the control thread ([`setup`]) when the video stages begin and when the game's
+//!   package brings other rules while they run ([`renew`]), for a detector game whether
 //!   it runs or not, so the settings can switch it on: the profile, the region pass
 //!   (`RegionStats::new` with the profile's regions and colour classes),
 //!   the masks (`RegionStats::masks`, allocated here once) and the `Detector`. A profile that does
@@ -51,10 +52,13 @@
 //! - **Report** ([`DetectorReport`], for the integration status, `control::sources::integrations`):
 //!   the video thread counts the passes the detector ticked on (one relaxed atomic add) and keeps
 //!   why it stopped (set once, at the stop); the control thread reads both once a second through
-//!   a [`DetectorWatch`], which also holds why a session's detector did not set up.
+//!   a [`DetectorWatch`], which also holds why a session's detector did not set up. A detector with
+//!   new rules counts from its first tick on; until then the report is the one's before it.
 //! - **Cost**, published once a second with the conversion's counters: the passes' mean GPU time
 //!   (`detect_gpu_us`; our budget 100 us per pass, DT-04) and the slowest tick's wall time
 //!   (`detect_tick_us`; our budget 200 us for every tick, DT-04).
+
+pub(crate) mod renew;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError};
@@ -97,6 +101,16 @@ impl<'a> Hud<'a> {
     pub(crate) fn load(self) -> Result<Profile, ProfileError> {
         Profile::for_game(self.game, self.language)
     }
+}
+
+/// Why the screen of `game` cannot be read by its package's rules in one of their languages; a game
+/// without such rules has no reason. It loads their profiles, so it is asked once per version.
+pub fn reads_its_screen(game: &'static Game) -> Result<(), String> {
+    let languages = game.hud.as_ref().map_or(&[][..], |hud| hud.languages);
+    languages.iter().try_for_each(|language| {
+        let hud = Hud { game, language: Some(language.code) };
+        hud.load().map(drop).map_err(|error| t!("detector.profile", error = error.to_string()))
+    })
 }
 
 /// Whether the detector of `game`, whose integration is `integration`, runs (module doc, When):
@@ -212,6 +226,7 @@ impl RateGate {
 }
 
 /// What a session's detector is switched by and reports to.
+#[derive(Clone)]
 pub(crate) struct Wiring {
     /// The game of the session's run, which every event names (module doc, Events).
     pub(crate) game: GameId,
@@ -251,8 +266,9 @@ impl DetectorReport {
 /// A session's detector as the control thread watches it (module doc, Report).
 #[derive(Debug)]
 pub(crate) struct DetectorWatch {
-    /// The running detector's report, or why it did not set up.
-    report: Result<Arc<DetectorReport>, String>,
+    /// The report of the detector at work, then those of the ones with newer rules that wait for its
+    /// place, two at the most; or why none was set up.
+    reports: Result<Vec<Arc<DetectorReport>>, String>,
     /// The tick count the last look saw, and when it saw it rise.
     seen: u64,
     rose: Option<Timestamp>,
@@ -260,16 +276,43 @@ pub(crate) struct DetectorWatch {
 
 impl DetectorWatch {
     pub(crate) fn running(report: Arc<DetectorReport>) -> Self {
-        Self { report: Ok(report), seen: 0, rose: None }
+        Self { reports: Ok(vec![report]), seen: 0, rose: None }
     }
 
     pub(crate) fn failed(reason: String) -> Self {
-        Self { report: Err(reason), seen: 0, rose: None }
+        Self { reports: Err(reason), seen: 0, rose: None }
+    }
+
+    /// The detector of `report` is on its way to the place of the one at work ([`renew`]).
+    pub(crate) fn renewed(&mut self, report: Arc<DetectorReport>) {
+        self.settle();
+        match &mut self.reports {
+            Ok(reports) => {
+                // Only the newest of those that wait will read, and the one before it may have
+                // begun since the last look.
+                if reports.len() > 2 {
+                    reports.remove(1);
+                }
+                reports.push(report);
+            }
+            Err(_) => *self = Self::running(report),
+        }
+    }
+
+    /// One that ticked took the place of those before it.
+    fn settle(&mut self) {
+        let Ok(reports) = &mut self.reports else { return };
+        if let Some(at) = reports.iter().rposition(|own| own.ticks() > 0).filter(|at| *at > 0) {
+            reports.drain(..at);
+            self.seen = 0;
+        }
     }
 
     /// A look at `now`: when the tick count last rose, or why the detector does not run.
     pub(crate) fn look(&mut self, now: Timestamp) -> Result<Option<Timestamp>, &str> {
-        let report = self.report.as_ref().map_err(String::as_str)?;
+        self.settle();
+        let reports = self.reports.as_ref().map_err(String::as_str)?;
+        let Some(report) = reports.first() else { return Ok(None) };
         if let Some(reason) = report.stopped.get() {
             return Err(reason);
         }
@@ -413,6 +456,23 @@ impl<P: RegionPass> LiveDetector<P> {
         let dropped = self.pass.dropped();
         StageCounters::add(&counters.detector_results_lost, dropped.saturating_sub(self.dropped));
         self.dropped = dropped;
+    }
+
+    /// Whether one with newer rules may take its place at `now` ([`renew`]): it reads nothing, or it
+    /// told every moment it saw.
+    fn is_at_rest(&self, now: Timestamp) -> bool {
+        let is_off = self.stopped || !self.wiring.on.load(Ordering::Relaxed);
+        is_off || self.detector.is_at_rest(now)
+    }
+
+    /// `next` takes its place: what it still holds goes out, and no slot gets a second pass.
+    fn hand_over(&mut self, next: &mut Self) {
+        if self.was_on && !self.stopped {
+            while let Some(fired) = self.detector.finish() {
+                self.hand_off(fired.event);
+            }
+        }
+        next.gate = self.gate;
     }
 
     /// Whether the detector runs for the frame at `time`; switched on again, it starts fresh

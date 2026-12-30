@@ -58,6 +58,22 @@ pub(super) static OWN_GAME: Game = Game {
     ..Game::listed("bsp-test-game", "Test game", &["bsp-test-game.exe"], None)
 };
 
+/// The kind of a newer version of [`OWN_GAME`], in the place of the one before.
+pub(super) static CAPTURE: EventDef = EventDef {
+    id: "capture",
+    words: Words {
+        one: Text::plain("Capture"),
+        many: Text::plain("Captures"),
+        title: Text::plain("capture"),
+        hint: None,
+    },
+    ..OBJECTIVE
+};
+pub(super) static NEWER_GAME: Game = Game {
+    events: &[&CAPTURE],
+    ..Game::listed("bsp-test-game", "Test game", &["bsp-test-game.exe"], None)
+};
+
 pub(super) fn at(secs: i64) -> Timestamp {
     Timestamp::default() + TimeSpan::from_secs(secs)
 }

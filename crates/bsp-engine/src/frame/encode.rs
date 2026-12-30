@@ -820,6 +820,19 @@ pub(crate) mod seam {
         RATES.load(Ordering::Relaxed)
     }
 
+    static RULES: AtomicU32 = AtomicU32::new(0);
+
+    /// A detector with new rules took the place of the one before (`crate::detect::renew`).
+    pub(crate) fn rules_taken_over() {
+        RULES.fetch_add(1, Ordering::Relaxed);
+        changed();
+    }
+
+    /// How often new rules took over in this process so far.
+    pub(crate) fn rules_taken() -> u32 {
+        RULES.load(Ordering::Relaxed)
+    }
+
     static CAPTURE_REBUILDS: AtomicU32 = AtomicU32::new(0);
 
     /// The control thread rebuilt the holder's capture session for its health (`control::ticks`).
@@ -867,6 +880,8 @@ pub(crate) mod seam {
     pub(super) fn encoder_opened() {}
 
     pub(super) fn rate_taken() {}
+
+    pub(crate) fn rules_taken_over() {}
 
     pub(crate) fn capture_rebuilt() {}
 }

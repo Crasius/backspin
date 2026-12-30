@@ -26,7 +26,7 @@ use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError, mpsc};
 
-use bsp_model::clip::{ClipKind, Facet, FacetKind};
+use bsp_model::clip::{ClipKind, Facet, FacetKind, Sidecar};
 use bsp_model::control::PipelineEvent;
 use bsp_model::event::RoundState::{Over, Playing};
 use bsp_model::event::{Event, EventSource};
@@ -40,11 +40,11 @@ use bsp_store::AppPaths;
 use bsp_store::library;
 
 use super::super::detect_tests::{
-    Harness, OBJECTIVE, OWN_GAME, at, edit_rules, live_on, moments, near, settings, shown,
+    CAPTURE, Harness, NEWER_GAME, OBJECTIVE, OWN_GAME, at, edit_rules, live_on, moments, near,
+    settings, shown,
 };
-use super::super::effects;
 use super::super::session::Input;
-use super::super::{Control, Scope};
+use super::super::{Control, Scope, effects, games};
 use crate::clips::disk::writes::Writes;
 use crate::recording::writer::{RecordingOutcome, WriterParts};
 use crate::recording::{Feeds, RecordingRun};
@@ -507,6 +507,45 @@ fn a_games_own_kind_makes_a_clip_named_by_its_words_and_none_when_switched_off()
         }
         harness.end();
     }
+}
+
+/// A new version of the game's package while the game runs: the run goes on with its replay buffer,
+/// the new kind makes a clip, and so does the one the new version lacks, which the detector of
+/// before may still tell.
+#[test]
+fn the_kinds_of_a_games_new_version_count_beside_those_of_the_one_before() {
+    let mut settings = settings();
+    settings.auto_clips.edit(&OWN_GAME.game_id(), OWN_GAME.events, |rules| {
+        rules.fight_span = TimeSpan::ZERO;
+        rules.watch = TimeSpan::ZERO;
+        rules.cooldown = TimeSpan::ZERO;
+    });
+    let mut harness = Harness::new("new-rules", OWN_GAME.id, settings);
+    harness.control.scope = Scope::default().with_integration(&OWN_GAME);
+    super::name_game(&mut harness.control, 0);
+    let ring_of = |harness: &Harness| {
+        let live = harness.control.holder_run().live.as_ref();
+        Arc::clone(live.expect("the run buffers").ring())
+    };
+    let ring = ring_of(&harness);
+    harness.run_to(at(20));
+    harness.control.scope = Scope::default().with_integration(&NEWER_GAME);
+    games::take_changed(&mut harness.control);
+    for (kind, secs) in [(&OBJECTIVE, 21), (&CAPTURE, 80)] {
+        harness.run_to(at(secs));
+        let event = Event::new(kind, at(secs), EventSource::Detector);
+        super::on_source_event(&mut harness.control, 0, GameSource::ScreenRules, event);
+    }
+    harness.run_to(at(140));
+    let stats = harness.control.holder_run().policy.stats();
+    assert_eq!(stats.requests, 2, "{stats:?}");
+    let clips = harness.auto_clips(2);
+    let titles: Vec<_> = clips.iter().filter_map(Sidecar::event_title).collect();
+    assert_eq!(titles, ["Objective", "Capture"]);
+    assert!(Arc::ptr_eq(&ring, &ring_of(&harness)), "the same replay buffer");
+    games::take_changed(&mut harness.control);
+    assert_eq!(harness.control.holder_run().kinds.len(), 2, "each kind once");
+    harness.end();
 }
 
 /// Starts the holder's long recording at `secs`: its session records, and a writer runs on feeds

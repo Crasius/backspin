@@ -32,6 +32,10 @@
 //!   ([`Gsi::last_payload`]) and what keeps it from working ([`Gsi::problem`]): its install's
 //!   failure until an install works or the user removes it, else a failure of the token or the
 //!   listener until the listener starts. A taken port is [`Gsi::port_in_use`].
+//! - **New versions.** A package that says something else of its game counts at once: its kinds and
+//!   modes for the next payload, its config file by being written anew, which the game reads at its
+//!   next start. The listener goes on, unless the game has another Steam app, by which it tells
+//!   whose payload one is.
 //! - **Port change:** the listener restarts on the new port and every installed game's file is
 //!   rewritten.
 //! - **Silent** ([`Gsi::silent`], `HealthIssue::IntegrationSilent`): the game the watcher sees
@@ -166,11 +170,7 @@ impl Gsi {
         let serves = |game: &Game| now_pushing.iter().any(|own| own.id == game.id);
         let listed =
             |game: &&'static Game| settings.installed.contains(&game.game_id()) && serves(game);
-        let new = now_pushing.iter().filter(|game| self.game(&game.game_id()).is_none());
-        let new: Vec<&'static Game> = new.copied().collect();
-        if !new.is_empty() {
-            // The listener serves the games it was started with.
-            self.games.extend(new);
+        if now_pushing.iter().filter(|game| self.learn(game)).count() > 0 {
             self.stop();
         }
         self.install_failures.retain(|id, _| settings.installed.contains(id));
@@ -229,6 +229,20 @@ impl Gsi {
                 }
             }
         }
+    }
+
+    /// Takes `game` as its package says it now (module doc, New versions); whether the listener has to
+    /// start anew for it, which serves the games it was started with.
+    fn learn(&mut self, game: &'static Game) -> bool {
+        let Some(own) = self.games.iter_mut().find(|own| own.id == game.id) else {
+            self.games.push(game);
+            return true;
+        };
+        let old = std::mem::replace(own, game);
+        if old.gsi != game.gsi {
+            self.installed.remove(&game.game_id());
+        }
+        old.steam_app_id != game.steam_app_id
     }
 
     /// (Re)starts the listener on `port`; a taken port is kept for the retry (module doc).
@@ -655,6 +669,33 @@ mod tests {
 
     fn pushing(games: &[&'static Game]) -> Gsi {
         Gsi { games: games.to_vec(), ..Gsi::default() }
+    }
+
+    static LANDING: EventDef = EventDef { id: "landing", ..BOOKMARK };
+    static NEWER: Game = Game { events: &[&KILL, &LANDING], ..game("modal", &MODES) };
+    static MOVED: Game = Game { gsi: PLAIN.gsi, steam_app_id: Some(2), ..game("modal", &MODES) };
+
+    /// A new version of a push game's package: its kinds count for the next payload, on the same
+    /// listener, until its Steam app or its config file is another.
+    #[test]
+    fn a_new_version_of_a_push_game_counts_from_the_next_payload_on() {
+        let id = MODAL.game_id();
+        let mut gsi = pushing(&[&MODAL]);
+        gsi.installed.insert(id.clone(), Written { dir: "cfg".into(), port: 52_317, at: at(0) });
+        let landings = |gsi: &mut Gsi| {
+            let (lead, time) = (TimeSpan::ZERO, at(1));
+            let landing = SaidEvent { kind: "landing".into(), value: 0, lead, time };
+            let mut count = 0;
+            let said = Said { events: vec![landing], ..Said::default() };
+            gsi.feed(&id, said, at(1), |_| count += 1);
+            count
+        };
+        assert_eq!(landings(&mut gsi), 0);
+        assert!(!gsi.learn(&NEWER), "the listener goes on");
+        assert_eq!((landings(&mut gsi), gsi.games.len()), (1, 1));
+        assert!(gsi.installed.contains_key(&id), "the file says the same");
+        assert!(gsi.learn(&MOVED), "its payloads name another app");
+        assert!(!gsi.installed.contains_key(&id), "the file is written anew");
     }
 
     /// The gate's table: each mode with the default settings, a mode turned on, the mode without

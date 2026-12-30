@@ -159,7 +159,7 @@ impl VideoThread {
             let now = self.clock.now();
             if now.since(published) >= PUBLISH_EVERY {
                 published = now;
-                self.conversion.publish();
+                self.conversion.publish(now);
                 self.encoding.publish();
             }
             if self.encoding.owes(now) {
@@ -178,7 +178,7 @@ impl VideoThread {
         if self.loss.removal().is_none() {
             self.conversion.finish(&mut |item| self.encoding.encode(item));
         }
-        self.conversion.publish();
+        self.conversion.publish(self.clock.now());
         let feed = self.encoding.finish();
         self.conversion.end();
         feed

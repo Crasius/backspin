@@ -47,7 +47,8 @@
     "and_rest": "{done} {rest}"
   },
   "deletes": {
-    "not_named": "junto al video de ahí ningún archivo de datos menciona este clip"
+    "not_named": "junto al video de ahí ningún archivo de datos menciona este clip",
+    "left_stays": "de una versión anterior de este clip no se puede saber de quién son los archivos de ahí, así que se quedan"
   },
   "library": {
     "gone": "El clip ya no está en la biblioteca.",

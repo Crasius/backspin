@@ -193,6 +193,7 @@ mod tests {
             crc64nvme: None,
             uploaded: wall,
             verified: true,
+            left: Vec::new(),
         };
         // The stream has it as long as a thread that fetches has the stream.
         let (alive, gone) = std::sync::mpsc::channel::<std::convert::Infallible>();

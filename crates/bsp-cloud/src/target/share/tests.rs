@@ -12,6 +12,7 @@ use bsp_model::units::{Bitrate, ByteSize};
 
 use super::*;
 use crate::limit::Limit;
+use crate::target::Guard;
 use crate::transfer::TransferError;
 use crate::transfer::test_support::{Bench, PART, bytes};
 use crate::verify::{Crc64Nvme, Md5, Mismatch, Sent, Verdict, judge};
@@ -96,50 +97,101 @@ fn a_cut_copy_resumes_from_the_parts_its_temp_file_holds() {
     assert_eq!(fs::read(folder.join("cs2").join("clip.mp4")).unwrap(), bytes(3500));
 }
 
-/// A file whose sidecar names another clip is that clip's, whatever put it there: the upload of a
-/// clip of the same name replaces neither the video nor what lies beside it, and says so before the
-/// first byte. The clip's own files are replaced as ever.
-#[test]
-fn a_file_of_another_clip_is_never_replaced() {
-    let bench = Bench::new("share-foreign");
-    let (folder, target) = share(&bench);
-    let video = bench.file("clips/cs2/clip.mp4", 3500);
-    let there = folder.join("cs2");
-    fs::create_dir_all(&there).unwrap();
-    fs::write(there.join("clip.mp4"), b"theirs").unwrap();
-    let theirs = Bench::SIDECAR.replace(r#""id":"7""#, r#""id":"8""#);
-    fs::write(there.join("clip.json"), &theirs).unwrap();
-    let refused = bench.upload(&target, &video, true);
-    assert_eq!(fs::read(there.join("clip.mp4")).unwrap(), b"theirs");
-    let refused = refused.unwrap_err();
-    assert!(matches!(refused, TransferError::Target(ref e) if e.is(Problem::Rejected)));
-    assert_eq!(files_under(&folder), ["cs2/clip.json", "cs2/clip.mp4"], "nothing began");
-    assert_eq!(target.names("cs2/clip.mp4", Bench::CLIP), Ok(false));
+/// Everything under the names of `folder`, with its bytes.
+fn held_in(folder: &Path) -> Vec<(String, Vec<u8>)> {
+    let read = |name: String| (name.clone(), fs::read(folder.join(name)).unwrap());
+    files_under(folder).into_iter().map(read).collect()
+}
 
-    // The other clip came while the upload was under way.
-    fs::remove_file(there.join("clip.json")).unwrap();
-    let plan = ObjectPlan {
+/// Regression: an upload took the place of whatever had its name, unless a sidecar beside it named
+/// another clip. A newer cut of the same clip, a video nobody says anything of and one whose sidecar
+/// does not read may each be the only copy: they stay as they are, and the upload gets the next name.
+#[test]
+fn what_has_the_name_already_stays_and_the_upload_gets_the_next_one() {
+    let theirs = Bench::SIDECAR.replace(r#""id":"7""#, r#""id":"8""#);
+    for sidecar in [Some(Bench::SIDECAR), Some(&theirs), Some("{\"id\":"), None] {
+        let bench = Bench::new("share-occupied");
+        let (folder, target) = share(&bench);
+        // Windows takes the names for the same.
+        bench.file("share/cs2/Clip.mp4", 1800);
+        if let Some(sidecar) = sidecar {
+            fs::write(folder.join("cs2/Clip.json"), sidecar).unwrap();
+        }
+        let before = held_in(&folder);
+        let copy = bench.upload_to(&target, &bench.file("clips/cs2/clip.mp4", 3500));
+        assert_eq!(copy.object, "cs2/clip (2).mp4", "{sidecar:?}");
+        assert_eq!(copy.sibling("json").as_deref(), Some("cs2/clip (2).json"));
+        let now = held_in(&folder);
+        assert_eq!(now.len(), before.len() + 2, "{sidecar:?}: {:?}", files_under(&folder));
+        assert!(before.iter().all(|own| now.contains(own)), "{sidecar:?}");
+        assert_eq!(fs::read(folder.join("cs2/clip (2).mp4")).unwrap(), bytes(3500));
+    }
+}
+
+/// A plan of `len` bytes in one piece as `cs2/clip.mp4`.
+fn one_piece(len: u64, over: Option<RemoteStat>) -> ObjectPlan {
+    ObjectPlan {
         name: "cs2/clip.mp4".to_owned(),
-        is_full_name: false,
-        size: ByteSize::from_bytes(800),
+        is_full_name: true,
+        size: ByteSize::from_bytes(len),
         part_size: ByteSize::from_bytes(PART),
         checksum: false,
-        clip: Some(Bench::CLIP),
-    };
-    let session = target.begin(&plan, None).unwrap();
-    let data = bytes(800);
-    let (md5, mut body) = (Md5::of(&data), data.as_slice());
-    let piece = Piece { number: 1, len: 800, md5: Some(md5), crc64nvme: None, body: &mut body };
-    let sent = target.send(&session, piece).unwrap();
-    fs::write(there.join("clip.json"), &theirs).unwrap();
-    assert_eq!(target.finish(&session, &[sent], None).unwrap_err().problem, Problem::Rejected);
-    assert_eq!(fs::read(there.join("clip.mp4")).unwrap(), b"theirs");
-    target.abort(&session).unwrap();
+        over,
+    }
+}
 
-    fs::write(there.join("clip.json"), Bench::SIDECAR).unwrap();
-    assert_eq!(target.names("cs2/clip.mp4", Bench::CLIP), Ok(true));
-    bench.upload(&target, &video, true).unwrap();
-    assert_eq!(fs::read(there.join("clip.mp4")).unwrap(), bytes(3500));
+/// Sends `data` as the one piece of `session`.
+fn send_whole(target: &ShareTarget, session: &Session, data: &[u8]) -> PieceDone {
+    let (len, mut body) = (data.len() as u64, data);
+    let piece = Piece { number: 1, len, md5: None, crc64nvme: None, body: &mut body };
+    target.send(session, piece).unwrap()
+}
+
+/// Regression: two copies in one piece under one name wrote into one temp file, and the second one's
+/// begin cut the first one's bytes off. Each has its own; the first that is whole has the name, and
+/// nobody takes it from it.
+#[test]
+fn two_sends_of_one_name_do_not_touch_each_other() {
+    let bench = Bench::new("share-two");
+    let (folder, target) = share(&bench);
+    let (first, second) = (bytes(800), vec![7; 700]);
+    let one = target.begin(&one_piece(800, None), None).unwrap();
+    let sent = send_whole(&target, &one, &first);
+    let other = target.begin(&one_piece(700, None), None).unwrap();
+    let late = send_whole(&target, &other, &second);
+    target.finish(&one, &[sent], None).unwrap();
+    assert_eq!(fs::read(folder.join("cs2/clip.mp4")).unwrap(), first);
+    let refused = target.finish(&other, &[late], None).unwrap_err();
+    assert_eq!(refused.problem, Problem::Taken, "{refused}");
+    assert_eq!(fs::read(folder.join("cs2/clip.mp4")).unwrap(), first);
+    target.abort(&other).unwrap();
+    assert_eq!(files_under(&folder), ["cs2/clip.mp4"]);
+}
+
+/// A file goes in the place of the one it names and of no other: a file that somebody changed since
+/// stays, and nothing is left of the try.
+#[test]
+fn a_file_takes_the_place_of_the_very_one_that_is_meant() {
+    let bench = Bench::new("share-over");
+    let (folder, target) = share(&bench);
+    let there = folder.join("cs2/clip.mp4");
+    let put = |data: &[u8], over: Option<RemoteStat>| {
+        let session = target.begin(&one_piece(data.len() as u64, over), None).unwrap();
+        let sent = send_whole(&target, &session, data);
+        let ended = target.finish(&session, &[sent], None);
+        if ended.is_err() {
+            target.abort(&session).unwrap();
+        }
+        ended.map(|own| target.stat(&own).unwrap())
+    };
+    let first = put(b"first", None).unwrap();
+    let second = put(b"second", Some(first.clone())).unwrap();
+    assert_eq!(fs::read(&there).unwrap(), b"second");
+    assert_eq!(put(b"third", Some(first)).unwrap_err().problem, Problem::Taken);
+    assert_eq!(fs::read(&there).unwrap(), b"second");
+    fs::remove_file(&there).unwrap();
+    assert_eq!(put(b"third", Some(second)).unwrap_err().problem, Problem::Missing);
+    assert_eq!(files_under(&folder), [""; 0], "neither a temp file nor the one before");
 }
 
 /// Regression: a delete took what lay under the name. A newer cut of the same clip that another PC put
@@ -270,6 +322,12 @@ impl Target for Cut<'_> {
     fn delete(&self, own: &Recorded) -> Result<(), TargetError> {
         self.inner.delete(own)
     }
+    fn free_name(&self, name: &str) -> Result<String, TargetError> {
+        self.inner.free_name(name)
+    }
+    fn guard(&self) -> Guard {
+        self.inner.guard()
+    }
     fn hang_up(&self) {
         self.inner.hang_up();
     }
@@ -331,7 +389,7 @@ fn an_unfinished_copy_is_a_temp_file_the_sweep_finds_and_removes() {
         size: ByteSize::from_bytes(2000),
         part_size: ByteSize::from_bytes(PART),
         checksum: false,
-        clip: None,
+        over: None,
     };
     let session = target.begin(&plan, None).unwrap();
     let data = bytes(1000);
@@ -372,7 +430,7 @@ fn a_folder_that_is_gone_is_unreachable_and_never_made_anew() {
         size: ByteSize::from_bytes(10),
         part_size: ByteSize::from_bytes(PART),
         checksum: false,
-        clip: None,
+        over: None,
     };
     assert_eq!(target.begin(&plan, None).unwrap_err().problem, Problem::Unreachable);
     assert!(!gone.exists(), "not made");
@@ -387,7 +445,12 @@ fn the_test_writes_reads_back_and_removes_its_own_file() {
     let (folder, target) = share(&bench);
     assert_eq!(
         target.check(),
-        Ok(Probe { can_delete: true, stores_crc64nvme: true, proof: Proof::Checksum })
+        Ok(Probe {
+            can_delete: true,
+            stores_crc64nvme: true,
+            proof: Proof::Checksum,
+            guard: Guard::Condition,
+        })
     );
     assert_eq!(files_under(&folder), Vec::<String>::new());
     assert!(target.free_space().unwrap() > ByteSize::from_bytes(0));
@@ -405,7 +468,7 @@ fn a_hang_up_stops_a_write_in_flight() {
         size: ByteSize::from_bytes(len),
         part_size: ByteSize::from_bytes(len),
         checksum: false,
-        clip: None,
+        over: None,
     };
     let session = target.begin(&plan, None).unwrap();
     let data = vec![1_u8; 2 * files::STEP];
@@ -449,7 +512,7 @@ fn a_copy_and_its_proof_use_up_the_users_limits() {
         size: ByteSize::from_bytes(LEN.into()),
         part_size: ByteSize::from_bytes(LEN.into()),
         checksum: false,
-        clip: None,
+        over: None,
     };
     let session = target.begin(&plan, None).unwrap();
     let data = bytes(usize::try_from(LEN).unwrap());
@@ -483,7 +546,7 @@ fn a_look_takes_no_file_for_the_one_that_was_written() {
         size: ByteSize::from_bytes(20_000),
         part_size: ByteSize::from_bytes(8192),
         checksum: true,
-        clip: None,
+        over: None,
     };
     let place = folder.join("cs2").join("clip.mp4");
     for is_changed in [false, true] {
@@ -514,6 +577,7 @@ fn a_look_takes_no_file_for_the_one_that_was_written() {
         fs::write(&place, &there).unwrap();
         fs::File::options().write(true).open(&place).unwrap().set_modified(time).unwrap();
         assert_eq!(target.stat(&remote).unwrap().crc64nvme, Some(Crc64Nvme::of(&there)));
+        fs::remove_file(&place).unwrap();
     }
 }
 

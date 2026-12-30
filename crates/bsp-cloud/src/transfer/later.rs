@@ -3,7 +3,7 @@
 //!
 //! - **Where names are keys** a file keeps the name of the video's object, whatever the clip is
 //!   called here by now and whatever folder of the target new clips go to: it takes the place of
-//!   the one before.
+//!   the one before, and of no other one ([`Beside::send`]).
 //! - **Where the target names objects** the file becomes an object of its own under a label that
 //!   names its video (`crate::beside`, Labels). The one before stays until the caller has recorded
 //!   the new copy and deletes it.
@@ -17,11 +17,11 @@ use bsp_i18n::text;
 use bsp_model::ids::ClipId;
 
 use super::clip::object_name;
-use super::small::{Name, Small};
+use super::small::{Place, Sent, Small};
 use super::{Transfer, TransferError};
 use crate::CloudCopy;
 use crate::beside::label;
-use crate::target::{Problem, TargetError};
+use crate::target::{Problem, RemoteStat, TargetError, Whose, whose};
 
 /// The changed files of a clip whose video is on a target (module doc).
 #[derive(Clone, Copy, Debug)]
@@ -42,16 +42,20 @@ pub(super) fn upload_beside(
     upload: &BesideUpload<'_>,
 ) -> (CloudCopy, Result<(), TransferError>) {
     let mut copy = upload.copy.clone();
+    let is_label = transfer.target.names_objects() || !copy.beside.is_empty();
     transfer.progress.begin(0, 0);
     for (extension, path) in upload.files {
-        let sent = name_of(upload, extension).and_then(|(name, is_label)| {
-            let name = if is_label { Name::New(&name) } else { Name::Full(&name) };
-            let sent =
-                Small(transfer, upload.clip).file((extension, path), name, upload.checksum)?;
-            Ok((sent, is_label))
-        });
+        let sent = if is_label {
+            labelled(transfer, upload, (extension, path))
+        } else {
+            Beside { transfer, clip: upload.clip, checksum: upload.checksum }.send(
+                &copy,
+                (extension, path),
+                false,
+            )
+        };
         match sent {
-            Ok((sent, is_label)) => {
+            Ok(sent) => {
                 let extension = (*extension).to_owned();
                 if is_label {
                     copy.beside.insert(extension.clone(), sent.own.object);
@@ -71,17 +75,62 @@ pub(super) fn upload_beside(
     (copy, Ok(()))
 }
 
-/// The name of the file with `extension`, and whether it is a label alone (module doc).
-fn name_of(upload: &BesideUpload<'_>, extension: &str) -> Result<(String, bool), TransferError> {
-    let copy = upload.copy;
-    if !copy.beside.is_empty() {
-        let name = object_name(&upload.video.with_extension(""))?;
-        return Ok((label(&name, &copy.object, extension), true));
+/// Sends a file as an object of its own (module doc).
+fn labelled(
+    transfer: &Transfer<'_>,
+    upload: &BesideUpload<'_>,
+    (extension, path): (&str, &Path),
+) -> Result<Sent, TransferError> {
+    let name = object_name(&upload.video.with_extension(""))?;
+    let label = label(&name, &upload.copy.object, extension);
+    Small(transfer).file((extension, path), Place::Label(&label), upload.checksum)
+}
+
+/// Sends a file beside a clip's video where names are keys (module doc).
+pub(super) struct Beside<'t, 'a> {
+    pub(super) transfer: &'t Transfer<'a>,
+    pub(super) clip: ClipId,
+    pub(super) checksum: bool,
+}
+
+impl Beside<'_, '_> {
+    /// Sends the file at `path` under the name of the video of `copy`: one that `is_new` where nothing
+    /// is, another in the place of the clip's own. What the copy says of that one holds first; else
+    /// what lies there tells whose it is ([`whose`]), and anybody else's stays
+    /// ([`Problem::Taken`]).
+    pub(super) fn send(
+        &self,
+        copy: &CloudCopy,
+        (extension, path): (&str, &Path),
+        is_new: bool,
+    ) -> Result<Sent, TransferError> {
+        let name = copy.sibling(extension).ok_or_else(|| {
+            let why = text!("transfer.no_object_name");
+            TransferError::Target(TargetError::new(Problem::Rejected, why))
+        })?;
+        let put = |over: Option<&RemoteStat>| {
+            let place = Place::Name(&name, over);
+            Small(self.transfer).file((extension, path), place, self.checksum)
+        };
+        let own = copy.stored(extension);
+        if is_new || own.is_some() {
+            let sent = put(own.as_ref().map(|own| &own.stat));
+            let is_other =
+                |error: &TargetError| matches!(error.problem, Problem::Taken | Problem::Missing);
+            match sent {
+                Err(TransferError::Target(error)) if is_other(&error) => {}
+                sent => return sent,
+            }
+        }
+        let video = copy.video();
+        let look = || whose(self.transfer.target, self.clip, (copy, Some(&video)), extension);
+        let mut backoff = self.transfer.backoff();
+        match self.transfer.attempt_on_lane(&mut backoff, text!("call.ask"), look)? {
+            Whose::Nobodys => put(None),
+            Whose::Clips(stat) => put(Some(&stat)),
+            Whose::Others => Err(TargetError::taken(text!("call.file")).into()),
+        }
     }
-    let name = copy.sibling(extension).ok_or_else(|| {
-        TransferError::Target(TargetError::new(Problem::Rejected, text!("transfer.no_object_name")))
-    })?;
-    Ok((name, false))
 }
 
 #[cfg(test)]

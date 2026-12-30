@@ -16,7 +16,8 @@ This project runs on Windows. Agents and project scripts use one shell: Git Bash
 - **Junctions when symlinks need admin rights.** Creating a symlink on Windows needs admin rights or developer mode, and Git Bash `ln -s` copies instead. Folder links are junctions: `MSYS_NO_PATHCONV=1 cmd /c mklink /J <link> <folder>` with Windows paths (`cygpath -w`). A junction links local folders only.
 
 ## Command-line length
-- Windows caps one command line at 32,767 characters. An oversized call dies with `ENAMETOOLONG` before anything runs. This cap sets the inline-write limit in rule `execution`.
+- Long text goes in one call, unsplit. If a shell rejects it (`ENAMETOOLONG`, `os error 206`: 32,767 characters per command line), use the file tool.
+- Git Bash silently cuts a native caller's `bash -c` near 8,000 characters. Pipe to `bash -s`.
 
 ## Hooks
 - Hooks run through `sh`. Git's `bin` folder (for example `C:\Program Files\Git\bin`) must be on PATH for the harness process. Why: without it, every hook call fails before the hook runs.

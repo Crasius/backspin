@@ -59,6 +59,7 @@ fn only_what_is_here_and_changed_is_behind() {
         crc64nvme: None,
         uploaded: modified,
         verified: true,
+        left: Vec::new(),
     };
     let names = |entry: &ClipEntry, copy: &CloudCopy, is_here| -> Vec<&str> {
         behind(entry, copy, is_here).into_iter().map(|(extension, _)| extension).collect()

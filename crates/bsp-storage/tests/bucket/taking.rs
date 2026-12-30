@@ -1,5 +1,5 @@
 //! A bucket on loopback that takes every upload, holds it or refuses it as the test says, and says
-//! of each object how large it is.
+//! of each object how large it is. It lists none: each clip of these tests has a name of its own.
 
 use std::collections::HashMap;
 use std::io::{Read as _, Write as _};
@@ -9,6 +9,10 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use bsp_cloud::verify::Md5;
 
 const OWN: &str = "the test's own loopback listener is sound";
+
+/// A `ListObjectsV2` answer without an object.
+pub(crate) const NO_OBJECTS: &str =
+    "<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>";
 
 /// What the bucket does with an upload.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -79,16 +83,20 @@ impl Bucket {
                 objects.insert(address.to_owned(), (body.len(), Md5::of(&body).to_string()));
             }
             let (size, etag) = objects.get(address).cloned().unwrap_or_default();
+            let is_listed = method == "GET" && line.contains("list-type=2");
+            let body = if is_listed { NO_OBJECTS } else { "" };
             let status = match method {
+                "GET" if is_listed => "200 OK",
                 "PUT" if puts == Puts::Refused => "422 Unprocessable Content",
                 "PUT" => "200 OK",
                 "HEAD" if !etag.is_empty() => "200 OK",
                 "DELETE" => "204 No Content",
                 _ => "404 Not Found",
             };
-            let size = if method == "HEAD" { size } else { 0 };
-            let answer =
-                format!("HTTP/1.1 {status}\r\nETag: \"{etag}\"\r\nContent-Length: {size}\r\n\r\n");
+            let size = if method == "HEAD" { size } else { body.len() };
+            let answer = format!(
+                "HTTP/1.1 {status}\r\nETag: \"{etag}\"\r\nContent-Length: {size}\r\n\r\n{body}"
+            );
             drop(objects);
             if stream.write_all(answer.as_bytes()).is_err() {
                 return;

@@ -37,13 +37,13 @@ fn new(paths: AppPaths) -> Due {
 }
 
 /// What is due over `entries` as a read at [`NOW`] would leave it, without the disk.
-fn due_over(entries: Vec<ClipEntry>, asked: &[ClipId], failed: &[FailedUpload]) -> Due {
+fn due_over(entries: &[ClipEntry], asked: &[ClipId], failed: &[FailedUpload]) -> Due {
     let mut due = new(AppPaths::new(PathBuf::new(), PathBuf::new(), PathBuf::new()));
     due.asked = asked.to_vec();
     due.failed = failed.to_vec();
     let plan =
-        due.plan_over(&entries, &CloudSettings::default(), &TargetId::new("r2").unwrap(), NOW);
-    due.read = Some(Read { entries, remote: Vec::new(), plan, at: NOW });
+        due.plan_over(entries, &CloudSettings::default(), &TargetId::new("r2").unwrap(), NOW);
+    due.read = Some(Read::of(entries, plan, NOW));
     due.stale = false;
     due
 }
@@ -63,7 +63,7 @@ fn a_video_the_app_finished_writing_goes_at_once() {
     let read = |due: &mut Due| {
         let target = TargetId::new("r2").unwrap();
         let plan = due.plan_over(&[trimmed.clone()], &CloudSettings::default(), &target, NOW);
-        due.read = Some(Read { entries: vec![trimmed.clone()], remote: Vec::new(), plan, at: NOW });
+        due.read = Some(Read::of(&[trimmed.clone()], plan, NOW));
     };
     let mut due = new(AppPaths::new(PathBuf::new(), PathBuf::new(), PathBuf::new()));
     due.ask(id);
@@ -98,6 +98,7 @@ fn an_ask_the_plan_has_nothing_for_is_used_up_at_the_read() {
         crc64nvme: None,
         uploaded: NOW,
         verified: true,
+        left: Vec::new(),
     };
     uploaded.sidecar.copies.push(copy.into_copy("R2"));
     let entries = vec![clip(1, 2), uploaded];
@@ -116,7 +117,7 @@ fn the_library_is_read_again_only_when_something_may_have_changed() {
     let unread = new(AppPaths::new(PathBuf::new(), PathBuf::new(), PathBuf::new()));
     assert!(unread.wants_read(NOW), "never read");
     assert_eq!(unread.next_read(NOW), TimeSpan::from_secs(0));
-    let mut due = due_over(vec![clip(1, 40)], &[], &[]);
+    let mut due = due_over(&[clip(1, 40)], &[], &[]);
     assert!(!due.wants_read(later(1)));
     assert_eq!(due.next_read(later(1)), TimeSpan::from_secs(14 * 60), "the rest of 15 minutes");
     assert!(due.wants_read(later(15)));
@@ -127,16 +128,26 @@ fn the_library_is_read_again_only_when_something_may_have_changed() {
     let mut young = clip(2, 30);
     young.sidecar.created =
         WallTime::from_unix_millis(young.sidecar.created.as_unix_millis() + 300_000);
-    let due = due_over(vec![young], &[], &[]);
+    let due = due_over(&[young], &[], &[]);
     assert_eq!(due.next(), None);
     assert_eq!(due.next_read(NOW), TimeSpan::from_secs(300));
     assert!(!due.wants_read(later(4)) && due.wants_read(later(5)));
 }
 
+/// Regression: each storage held the whole library from one read to the next.
+#[test]
+fn between_two_reads_only_the_clips_that_are_due_are_held() {
+    let ids = |due: &Due| due.clips().iter().map(|entry| entry.id.as_u128()).collect::<Vec<_>>();
+    let mut due = due_over(&[clip(1, 1), clip(2, 50), clip(3, 1), clip(4, 90)], &[], &[]);
+    assert_eq!(ids(&due), [4, 2], "the oldest first, none of the young ones");
+    due.ended(ClipId::from_u128(4), None);
+    assert_eq!(due.next().map(|entry| entry.id), Some(ClipId::from_u128(2)));
+}
+
 #[test]
 fn an_ended_upload_drops_the_ask_and_keeps_a_failure_newest_first() {
     let (one, two) = (ClipId::from_u128(1), ClipId::from_u128(2));
-    let mut due = due_over(vec![clip(1, 40), clip(2, 50)], &[one], &[]);
+    let mut due = due_over(&[clip(1, 40), clip(2, 50)], &[one], &[]);
     let failure =
         |clip, text: &str| FailedUpload { clip, reason: text.into(), retry_after: later(24 * 60) };
     due.ended(one, Some(failure(one, "The bucket said no.")));
@@ -159,7 +170,7 @@ fn an_ended_upload_drops_the_ask_and_keeps_a_failure_newest_first() {
 #[test]
 fn an_ended_clip_leaves_the_plan_without_a_new_read() {
     let (young, old) = (ClipId::from_u128(3), ClipId::from_u128(2));
-    let mut due = due_over(vec![clip(2, 90), clip(3, 2), clip(4, 1)], &[young], &[]);
+    let mut due = due_over(&[clip(2, 90), clip(3, 2), clip(4, 1)], &[young], &[]);
     let next_asked = |due: &Due| due.queue().next().map(|(_, asked)| asked);
     assert_eq!(next_asked(&due), Some(true), "the asked clip is next");
     due.ended(young, None);
@@ -178,7 +189,7 @@ fn an_ended_clip_leaves_the_plan_without_a_new_read() {
 fn a_failed_clip_is_skipped_by_the_plan_until_its_time() {
     let one = ClipId::from_u128(1);
     let failed = [FailedUpload { clip: one, reason: "No.".into(), retry_after: later(60) }];
-    let due = due_over(vec![clip(1, 40)], &[], &failed);
+    let due = due_over(&[clip(1, 40)], &[], &failed);
     assert_eq!(due.next(), None, "skipped");
     assert_eq!(due.next_read(NOW), TimeSpan::from_secs(15 * 60), "read again before the hour");
     assert!(!due.holds_back());
@@ -188,7 +199,7 @@ fn a_failed_clip_is_skipped_by_the_plan_until_its_time() {
 #[test]
 fn a_stopped_clip_waits_until_it_is_asked_for_again() {
     let entries = vec![clip(1, 40), clip(2, 90)];
-    let mut due = due_over(entries.clone(), &[ClipId::from_u128(2)], &[]);
+    let mut due = due_over(&entries, &[ClipId::from_u128(2)], &[]);
     due.stop(ClipId::from_u128(2));
     assert_eq!(due.stopped(), [ClipId::from_u128(2)]);
     let replanned = |due: &Due| {
@@ -213,8 +224,8 @@ fn a_clip_brought_back_is_not_due_by_its_age() {
     let (back, other) = (ClipId::from_u128(2), ClipId::from_u128(1));
     let planned =
         |due: &Due| due.queue().map(|(entry, asked)| (entry.id, asked)).collect::<Vec<_>>();
-    assert_eq!(planned(&due_over(entries.clone(), &[], &[])), [(other, false)], "left alone");
-    let asked = due_over(entries, &[back], &[]);
+    assert_eq!(planned(&due_over(&entries, &[], &[])), [(other, false)], "left alone");
+    let asked = due_over(&entries, &[back], &[]);
     assert_eq!(planned(&asked), [(back, true), (other, false)], "the user's own upload");
 }
 

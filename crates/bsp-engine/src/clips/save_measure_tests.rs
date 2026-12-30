@@ -219,6 +219,7 @@ fn draft(n: i64) -> Draft {
         game_name: "Counter-Strike 2".to_owned(),
         kind: ClipKind::Manual,
         created,
+        moment: (Timestamp::default(), created),
         bitrate: None,
         title: None,
         facets: Vec::new(),
@@ -428,7 +429,7 @@ fn save_in_steps(job: ClipJob, mode: Mode) -> String {
             out.push(format!("{name} {:.0}/{:.0} ms {allocations} allocs", ms(wall), ms(cpu)));
         };
         let samples = clip_samples(&job.snapshot, &job.tracks);
-        let mut sidecar = sidecar::draft(&job.draft, &job.tracks);
+        let mut sidecar = sidecar::draft(&job.draft, &job.tracks, job.snapshot.start());
         let local = job.draft.created.with_offset_minutes(0);
         let NewClipPath { name, .. } =
             library::new_clip_path_or_fallback(&job.paths, &sidecar, local).unwrap();

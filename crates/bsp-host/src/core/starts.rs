@@ -10,6 +10,9 @@
 //!   on again.
 //! - **How it stands is told before it starts**, so the app hears of a stop and of a switch before
 //!   it sees what the new start shows ([`Core::start`]).
+//! - **The list of all clips goes when nobody looks at it any more** ([`Core::needs_clips`]): the
+//!   last add-on rests, or those left run on whatever happens and show nothing. A storage always
+//!   does, so waiting for its end would hold the list all day.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -182,10 +185,30 @@ impl Core {
         self.drop_open(id, up.run);
     }
 
-    /// Nobody needs the list of all clips while no add-on is awake.
+    /// Whether an add-on may ask for the list of all clips any moment (module doc). One that asks
+    /// all the same has it read again.
+    fn needs_clips(&self) -> bool {
+        let is_shown = |id: &String| self.views.values().any(|open| open.addon == *id);
+        let runs = || self.games.iter().chain(&self.ending);
+        let mut awake = self.addons.iter().filter(|(_, own)| own.up.is_some());
+        !self.leaving.is_empty() || awake.any(|(id, own)| !stays(own, runs()) || is_shown(id))
+    }
+
+    /// Lets go of the list of all clips unless somebody needs it.
     pub(super) fn let_clips_rest(&self) {
-        if self.leaving.is_empty() && self.addons.values().all(|own| own.up.is_none()) {
+        if !self.needs_clips() {
             self.parts.librarian.rest();
+        }
+    }
+
+    /// The same once nobody needed it for a while: whoever goes from one page of a storage to the
+    /// next has it read once.
+    pub(super) fn let_clips_rest_later(&mut self) {
+        let is_idle = self.parts.shared.library.known().is_some() && !self.needs_clips();
+        if is_idle && self.clips_rest.is_none() {
+            self.clips_rest = self.times.add(self.now(), self.parts.rests_after, Then::RestClips);
+        } else if !is_idle && let Some(due) = self.clips_rest.take() {
+            self.times.cancel(due);
         }
     }
 

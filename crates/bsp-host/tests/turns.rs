@@ -297,6 +297,9 @@ fn a_window_that_closes_with_a_question_is_no_no() {
     let (_host, app) = notices(&place);
     let other = place.app(Who::App);
     other.state("own", |own| own.is_on);
+    // A view that stays: an add-on nothing of which is open rests, and hears of no language then.
+    other.show(1, "own", "page", About::None);
+    other.shown(1);
 
     click(&app, "own");
     assert_eq!(comes_up(&app).1, "one.example?");

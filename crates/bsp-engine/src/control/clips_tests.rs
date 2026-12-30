@@ -33,7 +33,7 @@ use bsp_model::event::{Event, EventSource};
 use bsp_model::game::GameSource;
 use bsp_model::settings::Settings;
 use bsp_model::stats::HealthIssue;
-use bsp_model::time::{ManualClock, TimeSpan, Timestamp};
+use bsp_model::time::{Clock as _, ManualClock, TimeSpan, Timestamp};
 use bsp_model::units::ByteSize;
 use bsp_ring::{FrameKind, RamLimit, ReplayRing, SlotStore};
 use bsp_store::AppPaths;
@@ -120,6 +120,28 @@ fn a_clip_whose_clips_folder_cannot_be_made_lands_in_the_fallback_folder_and_say
     assert!(saved[0].is_file(), "nothing moves back on its own");
     harness.run_to(at(242));
     assert_eq!(harness.control.health.issues(), []);
+    harness.end();
+}
+
+/// A clip knows when its first picture was taken, whenever it is asked for and written: the event
+/// a marker stands for is as long after that as the marker says.
+#[test]
+fn an_auto_and_a_manual_clip_say_when_their_first_picture_was_taken() {
+    let mut harness = Harness::session("clip-began", "the-finals", settings());
+    let start = harness.control.clock.wall_now();
+    harness.stream();
+    kill(&mut harness, 20);
+    kill(&mut harness, 25);
+    let manual = shown(&mut harness, 30);
+    harness.run_to(at(120));
+    let auto = harness.auto_clips(1).remove(0);
+    for clip in [&manual, &auto] {
+        let began = clip.began.expect("the recorder knows it");
+        let marked: Vec<_> = clip.markers.iter().map(|marker| began + marker.at).collect();
+        let kills = [20, 25].map(|secs| start + TimeSpan::from_secs(secs));
+        assert_eq!(marked, kills, "{:?}", clip.kind);
+        assert!(began < clip.created, "and not when it was saved");
+    }
     harness.end();
 }
 

@@ -607,12 +607,14 @@ impl Control {
             RateControl::Bitrate(rate) => Some(rate),
             RateControl::Preset(_) | RateControl::Quality(_) => None,
         };
+        let moment = (self.clock.now(), self.clock.wall_now());
         Draft {
             id: ClipId::new(&self.clock),
             game: game.clone(),
             game_name: self.catalog.name_of(game).to_owned(),
             kind,
-            created: self.clock.wall_now(),
+            created: moment.1,
+            moment,
             bitrate,
             title: None,
             facets: Vec::new(),

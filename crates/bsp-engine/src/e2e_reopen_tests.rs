@@ -483,6 +483,7 @@ fn draft(kind: ClipKind) -> Draft {
         game_name: "Pattern window".to_owned(),
         kind,
         created: CREATED,
+        moment: (Timestamp::default(), CREATED),
         bitrate: None,
         title: None,
         facets: Vec::new(),

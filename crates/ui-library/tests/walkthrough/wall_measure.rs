@@ -1,6 +1,7 @@
 //! What the groups cost the wall: the processor time of a frame while it scrolls through 3,000 clips,
 //! by day without add-ons and in 400 groups with their headings and cards, in turns, so a busy PC
-//! slows both. Run it in the release profile:
+//! slows both. And what the library's size costs it, with no clip selected and with all of them:
+//! `BSP_WALL_CLIPS` clips (5,000 by default), sixteen a day. Run it in the release profile:
 //!
 //! ```text
 //! cargo test --release -p ui-library --test walkthrough wall_measure -- --ignored --nocapture
@@ -146,5 +147,29 @@ fn a_frame_of_the_scrolling_wall_by_day_and_in_groups() {
         let whole = cards(wall).iter().filter(|(_, rect)| window.contains_rect(*rect)).count();
         let seen = cards(wall).iter().filter(|(_, rect)| window.intersects(*rect)).count();
         println!("{name}: {seen} cards in view, {whole} of them whole");
+    }
+}
+
+#[test]
+#[ignore = "measure: the frame of a scrolling wall in a large library; a quiet PC"]
+fn a_frame_of_the_scrolling_wall_in_a_large_library() {
+    let count = std::env::var("BSP_WALL_CLIPS").ok().and_then(|n| n.parse().ok()).unwrap_or(5000);
+    let scratch = Scratch::new("measure-size");
+    support::write_wall(&scratch.paths(), count, 90);
+    let mut wall = stage(false, &scratch);
+    for selected in ["none", "all"] {
+        if selected == "all" {
+            wall.key_press_modifiers(Modifiers::COMMAND, egui::Key::A);
+            settle(&mut wall);
+        }
+        let (mut times, mut moved) = (Vec::new(), 0);
+        for _ in 0..TURNS {
+            let (turn, count) = turn(&mut wall);
+            times.extend(turn);
+            moved += count;
+        }
+        let (middle, high) = (at_share(&mut times, 50), at_share(&mut times, 95));
+        println!("{count} clips, {selected} selected: median {middle:.2} ms, p95 {high:.2} ms");
+        assert!(moved * 10 > times.len() * 8, "the wall did not scroll: this measures nothing");
     }
 }

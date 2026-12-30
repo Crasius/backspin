@@ -225,16 +225,13 @@ impl Library {
 
     /// The clips before and after `id` in the page's order: the editor's previous and next.
     pub fn neighbours(&self, id: ClipId) -> (Option<ClipId>, Option<ClipId>) {
-        self.derived.neighbours(&self.model, id)
+        self.derived.neighbours(id)
     }
 
     /// Where `id` stands in the page's order and filter, from 1, and how many clips the page
     /// shows: the viewer's "3 of 42". `None` for a clip the page does not show.
     pub fn position(&self, id: ClipId) -> Option<(usize, usize)> {
-        let shown = self.model.shown();
-        let order = self.derived.order();
-        let place = order.iter().position(|&index| shown.get(index).is_some_and(|e| e.id == id))?;
-        Some((place + 1, order.len()))
+        Some((self.derived.place(id)? + 1, self.derived.order().len()))
     }
 
     /// The files the last scan skipped, for the app's activity log.

@@ -153,10 +153,10 @@ impl Retention {
     /// which the file `moving` names) with the add-ons usable now
     /// and starts the removal, once per start, as soon as no game runs (module doc, While a game
     /// runs); until then every call holds it, and a call that holds it for the delay after a game
-    /// asks `ctx` for one repaint when the delay is over.
+    /// asks `ctx` for one repaint when the delay is over. A call that holds it asks for no entries.
     pub fn start(
         &mut self,
-        (entries, addons): (&[ClipEntry], &UsableAddons),
+        (entries, addons): (impl FnOnce() -> Vec<ClipEntry>, &UsableAddons),
         (storage, moving): (&StorageSettings, PathBuf),
         now: WallTime,
         link: &Link,
@@ -175,7 +175,7 @@ impl Retention {
                 self.run = Run::Held(seen);
                 ctx.request_repaint_after(Duration::from_secs_f64(secs));
             }
-            Gate::Go => self.remove((entries, addons), (storage, moving), now, background),
+            Gate::Go => self.remove((&entries(), addons), (storage, moving), now, background),
         }
     }
 

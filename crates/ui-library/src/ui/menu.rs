@@ -126,15 +126,8 @@ impl Facts<'_> {
     fn stood(&self) -> Stood {
         let own = std::slice::from_ref(&self.clip);
         let clips = if self.many.is_some() { self.joined } else { own };
-        let is_saving = self.many.map_or(self.is_pending, |many| many.is_any_pending);
-        let at = Some(self.clip);
-        let target = self.added.map(|Added { places, model }| Target {
-            places,
-            place: Place::ClipMenu,
-            model,
-            clips,
-            at,
-            is_saving,
+        let target = self.added.map(|Added { places, model }| {
+            Target::of((places, Place::ClipMenu), model, clips, Some(self.clip))
         });
         let stored = self.copies.map(|copies| stored::of(copies, self.clip, self.joined));
         let (uploads, others) = stored.unwrap_or_default();

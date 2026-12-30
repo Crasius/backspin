@@ -65,7 +65,7 @@ impl Resuming<'_, '_, '_> {
         };
         let object = object_plan(upload, journal.object.clone(), &plan);
         let Some(upload_id) = journal.upload_id.clone() else {
-            if !journal.parts.is_empty() {
+            if journal.object_made().is_some() {
                 return self.finished_before(upload, stamp, plan, journal, backoff);
             }
             // Its answer may have been lost: the send looks first.
@@ -124,8 +124,9 @@ impl Resuming<'_, '_, '_> {
     }
 
     /// A journal with every part whose upload the target no longer knows, or one piece that went: the
-    /// object was made and the journal outlived it (`super`). It is held against the journal's parts;
-    /// anything but a copy of them starts the upload over.
+    /// object may have been made and the journal outlived it (`super`). It has to be the one the target
+    /// answered with (`crate::journal`, Whose the object is) and hold the journal's parts. Anything else
+    /// starts the upload over.
     fn finished_before(
         &self,
         upload: &FileUpload<'_>,
@@ -135,12 +136,18 @@ impl Resuming<'_, '_, '_> {
         backoff: &mut Backoff,
     ) -> Result<Option<Start>, TransferError> {
         let Some(sent) = whole(&journal) else { return Ok(None) };
+        let made = journal.object_made();
+        if made.is_none() && !self.target.names_objects() {
+            return Ok(None);
+        }
         let remote = RemoteRef::named(journal.object.clone());
         let look = || there(self.target, &remote.object);
         let Some(stat) = self.attempt_on_lane(backoff, text!("call.ask"), look)? else {
             return Ok(None);
         };
-        if judge(&sent, &stat) != Verdict::Verified {
+        let version = made.and_then(|own| own.version);
+        let is_other = version.is_some() && version != stat.version;
+        if is_other || judge(&sent, &stat) != Verdict::Verified {
             return Ok(None);
         }
         tracing::info!(

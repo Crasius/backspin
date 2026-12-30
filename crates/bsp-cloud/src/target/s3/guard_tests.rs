@@ -1,6 +1,6 @@
 //! Two PCs that send a clip of one name to one bucket, over every kind of guard.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use super::super::store::{Act, Asked, Store, Ways};
 use super::*;
@@ -228,35 +228,39 @@ fn a_clip_whose_name_is_written_at_this_very_moment_begins_again() {
     }
 }
 
-/// A write whose answer was lost is asked again. A service that takes conditions finds the name taken,
-/// by this very upload; one that only keeps versions would take the file a second time.
+/// The answer to a write was lost. Whose the video is that lies there now nobody can tell, so it stays and
+/// the clip goes up once more under the next name. A file beside it that holds the very bytes is the clip's
+/// and does not go again, also where a service that only keeps versions would take it.
 #[test]
-fn a_write_that_was_not_answered_is_no_other_pcs() {
+fn a_video_that_was_not_answered_goes_once_more_beside_the_one_there() {
     for guard in [Guard::Versions, Guard::Condition] {
         let store = Store::start(Ways::Md5);
         if guard == Guard::Versions {
             store.keep_versions();
             store.takes_no_condition();
         }
-        let (is_done, is_told) = (AtomicBool::new(false), AtomicBool::new(false));
+        let (finishes, is_told) = (AtomicUsize::new(0), AtomicBool::new(false));
         store.meets(move |asked| {
             let is_sidecar =
                 asked.method == "PUT" && asked.object.rsplit('.').next() == Some("json");
-            if asked.finishes() && is_done.swap(true, Ordering::SeqCst) {
+            let before = if asked.finishes() { finishes.fetch_add(1, Ordering::SeqCst) } else { 9 };
+            if before == 1 && guard == Guard::Condition {
                 let taken = super::super::store::Reply::error("412 Precondition Failed", "Taken");
                 return Act::Answer(taken);
             }
-            let is_lost = asked.finishes() || is_sidecar && !is_told.swap(true, Ordering::SeqCst);
+            let is_lost = before == 0 || is_sidecar && !is_told.swap(true, Ordering::SeqCst);
             if is_lost { Act::ServeAndHangUp } else { Act::Serve }
         });
         let bench = Bench::new("unanswered");
         let target = target(&store.endpoint()).guarded_by(guard);
         let copy = bench.upload_to(&target, &bench.file("cs2/clip.mp4", 3500));
-        assert_eq!((copy.object.as_str(), copy.verified), (CLIP, true), "{guard:?}");
+        let next = "clips/cs2/clip (2).mp4";
+        assert_eq!((copy.object.as_str(), copy.verified), (next, true), "{guard:?}");
+        assert!([CLIP, next].iter().all(|own| *store.object(own).unwrap() == bytes(3500)));
         let sidecars = store.asked();
         let sidecars = sidecars.iter().filter(|own| own.method == "PUT" && own.part().is_none());
         assert_eq!(sidecars.count(), 1, "{guard:?}: it does not go again");
-        assert_eq!(target.objects().unwrap().len(), 2, "{guard:?}");
+        assert_eq!(target.objects().unwrap().len(), 3, "{guard:?}");
     }
 }
 

@@ -22,8 +22,9 @@
 //! # Under a name of its own
 //! Nothing is written over something that is there (`crate::target`, A name that is taken). When
 //! somebody else takes the name before the object is made, what is there stays and the caller starts
-//! over under another name (`super::clip`). An answer that was lost is no such case: what is there is
-//! looked at, and when it is what was sent in this upload, it is the upload's own object.
+//! over under another name (`super::clip`). So does an upload whose last answer was lost: what is there may
+//! be its own object, and may as well be another PC's of the same clip (`crate::journal`, Whose the object
+//! is). Where the target names objects by itself nobody else has the name.
 //!
 //! # Side by side
 //! The thread that uploads the file walks the missing parts in rising order. For each it takes
@@ -114,7 +115,7 @@ use crate::target::{
     TargetError,
 };
 use crate::transfer::Backoff;
-use crate::verify::{FileStamp, Sent, Verdict, bare_etag, crc64_of_parts, etag_of_parts, judge};
+use crate::verify::{FileStamp, Sent, Verdict, crc64_of_parts, etag_of_parts, judge};
 
 /// One file on its way to a target.
 #[derive(Clone, Copy, Debug)]
@@ -379,13 +380,11 @@ impl Uploading<'_, '_> {
         let sent = self.attempt(&mut backoff, text!("call.part"), || {
             // The name of a whole object.
             if sending.session.upload_id.is_none() {
-                let looks = may_be_there || self.target.guard() == Guard::Versions;
-                let found =
-                    if looks { self.lying(sending.session, (range.len, sum))? } else { None };
-                match found {
-                    Some(own) if may_be_there => return Ok(own),
-                    Some(_) => return Err(TargetError::taken(text!("call.object"))),
-                    None => may_be_there = true,
+                let was_sent = std::mem::replace(&mut may_be_there, true);
+                if (was_sent || self.target.guard() == Guard::Versions)
+                    && there(self.target, &sending.session.object)?.is_some()
+                {
+                    return Err(TargetError::taken(text!("call.object")));
                 }
             }
             let (sent, failed) = self.send_once(sending, (number, range), sum);
@@ -442,18 +441,25 @@ impl Uploading<'_, '_> {
         // A session the target began without checksums is proven by size and ETag alone.
         let crc64nvme = run.crc64nvme();
         let sent_too = crc64nvme.filter(|_| run.session.checksum);
-        let mut tries = 0;
         let finished = self.attempt_on_lane(backoff, text!("call.finish"), || {
-            tries += 1;
             self.target.finish(&run.session, &run.parts, sent_too)
         });
-        let (remote, may_be_anothers) = match finished {
-            Ok(remote) => (remote, false),
-            // An earlier try finished it and its answer was lost; the object decides.
-            Err(TransferError::Target(error))
-                if error.is(Problem::Missing) || tries > 1 && error.is(Problem::Taken) =>
-            {
-                (RemoteRef::named(run.session.object.clone()), true)
+        let remote = match finished {
+            Ok(remote) => {
+                let mut journal = run.journal.clone();
+                journal.made(&remote);
+                if let Err(error) = journal.save(upload.journal) {
+                    // Only a next try would miss it.
+                    tracing::warn!("The journal of clip {} was not written: {error}", upload.clip);
+                }
+                remote
+            }
+            // An earlier try may have finished it (module doc, Under a name of its own).
+            Err(TransferError::Target(error)) if error.is(Problem::Missing) => {
+                if !self.target.names_objects() {
+                    return Err(TargetError::taken(text!("call.finish")).into());
+                }
+                RemoteRef::named(run.session.object.clone())
             }
             Err(error) => return Err(error),
         };
@@ -467,9 +473,6 @@ impl Uploading<'_, '_> {
         };
         let sent = Sent { size: stamp.size, etag: run.etag(), crc64nvme };
         let verdict = judge(&sent, &stat);
-        if may_be_anothers && verdict != Verdict::Verified {
-            return Err(TargetError::taken(text!("call.finish")).into());
-        }
         if let Verdict::Wrong(mismatch) = verdict {
             return Err(TransferError::WrongCopy(mismatch));
         }
@@ -488,28 +491,6 @@ impl Uploading<'_, '_> {
             parts_sent: parts.saturating_sub(run.kept),
             parts_kept: run.kept,
         })
-    }
-
-    /// The whole object under the name of `session`, when it is what is sent there: `len` bytes with
-    /// `sum`. `None` when none is there; [`Problem::Taken`] when it is another one.
-    pub(super) fn lying(
-        &self,
-        session: &Session,
-        (len, sum): (u64, Sum),
-    ) -> Result<Option<PieceDone>, TargetError> {
-        let Some(now) = there(self.target, &session.object)? else { return Ok(None) };
-        if session.over.as_ref().is_some_and(|over| over.matches(&now)) {
-            return Ok(None);
-        }
-        let Sum { md5, crc64nvme } = sum;
-        let is_same = now.size.as_bytes() == len
-            && (md5.is_some_and(|md5| bare_etag(&now.etag) == md5.to_string())
-                || crc64nvme.is_some() && crc64nvme == now.crc64nvme);
-        if !is_same {
-            return Err(TargetError::taken(text!("call.object")));
-        }
-        let (etag, version) = (now.etag, now.version);
-        Ok(Some(PieceDone { number: 1, len, md5, etag, crc64nvme, version }))
     }
 
     /// Aborts an upload that is given up and removes its journal, so the next try starts fresh. Both are

@@ -163,7 +163,7 @@ impl Small<'_, '_> {
             is_whole && session.over.is_none() && self.target.guard() != Guard::Condition;
         self.attempt_on_lane(backoff, text!("call.file"), || {
             if std::mem::replace(&mut looks, is_whole)
-                && let Some(own) = Uploading(self.0).lying(session, own)?
+                && let Some(own) = self.lying(session, own)?
             {
                 return Ok(own);
             }
@@ -176,11 +176,33 @@ impl Small<'_, '_> {
             }
             match sent {
                 Err(error) if is_whole && error.is(Problem::Taken) => {
-                    Uploading(self.0).lying(session, own)?.ok_or(error)
+                    self.lying(session, own)?.ok_or(error)
                 }
                 sent => sent,
             }
         })
+    }
+
+    /// The whole object under the name of `session`, when it is what is sent there: `len` bytes with
+    /// `sum`. `None` when none is there; [`Problem::Taken`] when it is another one.
+    fn lying(
+        &self,
+        session: &Session,
+        (len, sum): (u64, Sum),
+    ) -> Result<Option<PieceDone>, TargetError> {
+        let Some(now) = there(self.target, &session.object)? else { return Ok(None) };
+        if session.over.as_ref().is_some_and(|over| over.matches(&now)) {
+            return Ok(None);
+        }
+        let Sum { md5, crc64nvme } = sum;
+        let is_same = now.size.as_bytes() == len
+            && (md5.is_some_and(|md5| bare_etag(&now.etag) == md5.to_string())
+                || crc64nvme.is_some() && crc64nvme == now.crc64nvme);
+        if !is_same {
+            return Err(TargetError::taken(text!("call.object")));
+        }
+        let (etag, version) = (now.etag, now.version);
+        Ok(Some(PieceDone { number: 1, len, md5, etag, crc64nvme, version }))
     }
 
     fn finish(

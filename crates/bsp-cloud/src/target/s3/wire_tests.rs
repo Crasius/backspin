@@ -787,15 +787,16 @@ fn a_part_cut_off_on_its_way_goes_again_and_the_upload_completes() {
 }
 
 /// Regression: a piece whose answer was lost went once more, and in a bucket that keeps versions there
-/// were two of it. The look finds that it is there.
+/// were two of it. The look finds that something is there, and the clip goes on under another name.
 #[test]
-fn a_piece_that_arrived_and_was_not_answered_does_not_go_again() {
+fn a_piece_that_arrived_and_was_not_answered_does_not_go_over_it() {
     const LEN: usize = 8 << 20;
     let [_, there] = piece_taken(LEN);
-    let [_, head] = piece_taken(LEN);
-    let canned = serve(vec![Step::Cut, there, head]);
+    let canned = serve(vec![Step::Cut, there]);
     let (uploaded, waits) = upload_through(&target(&canned, false), LEN);
-    assert_eq!((uploaded.unwrap().verdict, waits), (Verdict::Verified, 1));
+    let taken = uploaded.unwrap_err();
+    assert!(matches!(taken, TransferError::Target(error) if error.is(Problem::Taken)));
+    assert_eq!(waits, 1);
     let requests = canned.requests();
     assert_eq!(requests.iter().filter(|own| own.starts_with("PUT ")).count(), 1);
 }

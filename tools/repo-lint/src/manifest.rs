@@ -232,7 +232,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
             "ui-widgets",
             "ui-player",
         ],
-        &["bsp-addon-stage", "bsp-testkit"],
+        &["backspin", "bsp-addon-stage", "bsp-testkit"],
     ),
     (
         "ui-editor",

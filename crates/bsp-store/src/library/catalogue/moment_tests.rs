@@ -324,6 +324,56 @@ fn a_name_that_changed_its_case_and_back_is_still_there() {
     says_what_the_disk_says(&library);
 }
 
+/// Regression (Astra, 30 December): some shares and Linux folders tell the case of names apart. A clip
+/// whose sidecar another program had called `.JSON` was not in the library, and nobody heard of it.
+#[test]
+fn a_clip_is_found_and_changed_under_the_ending_its_folder_has() {
+    let scratch = Scratch::new("moment-ending");
+    let paths = scratch.paths();
+    let folder = paths.game_dir(&bsp_model::game::GameId::new("cs2")).unwrap();
+    // The folder tells them apart too, once its owner may do everything in it. All of this holds as well on
+    // a Windows that cannot do so.
+    for (program, before, after) in [
+        ("icacls", &[][..], &["/grant", "*S-1-3-4:F"][..]),
+        ("fsutil", &["file", "setCaseSensitiveInfo"], &["enable"]),
+    ] {
+        let mut own = std::process::Command::new(program);
+        own.args(before).arg(&folder).args(after).stdout(std::process::Stdio::null());
+        own.spawn().unwrap().wait().unwrap();
+    }
+    let video = write_clip(&paths, "Ace", &sidecar(1, "cs2", ClipKind::Auto, 0), b"video");
+    let spelled = video.with_extension("JSON");
+    std::fs::rename(video.with_extension("json"), &spelled).unwrap();
+
+    let library = Catalogue::of(&paths);
+    let entry = scan(&library).entries.remove(0);
+    assert_eq!((&entry.video_path, &entry.sidecar_path), (&video, &spelled));
+    assert_eq!(look::at_folders(&library).unwrap().parsed, 0, "it is known as it is");
+    let entry = update_sidecar(&library, &entry, |own| own.favourite = true).unwrap();
+    assert_eq!(library.clip(entry.id).unwrap().entry, entry);
+    assert_eq!(library.find(entry.id, &video).unwrap().entry, entry);
+    let cut = folder.join("cut");
+    std::fs::write(&cut, b"half").unwrap();
+    let mut entry = crate::library::replace_video(&library, &entry, &cut, |_| {}).unwrap();
+    assert_eq!(library.clip(entry.id).unwrap().entry, entry);
+    // Also its own name again.
+    for title in ["Ace", "Bee"] {
+        entry = crate::library::rename(&library, &entry, title).unwrap();
+        assert_eq!(library.clip(entry.id).unwrap().entry, entry);
+        std::fs::rename(&entry.sidecar_path, entry.sidecar_path.with_extension("JSON")).unwrap();
+        entry = scan(&library).entries.remove(0);
+    }
+    // Nobody takes the name of a clip whose video is only on a copy.
+    let away = folder.join("away");
+    std::fs::rename(&entry.video_path, &away).unwrap();
+    let next = crate::library::ClipName::take(&folder, "Bee").unwrap();
+    assert!(next.video().ends_with("Bee (2).mp4"), "{next:?}");
+    drop(next);
+    std::fs::rename(&away, &entry.video_path).unwrap();
+    let gone = crate::library::delete_clips(&library, &[entry], crate::library::Trigger::Owner);
+    assert_eq!((gone.deleted.len(), std::fs::read_dir(folder).unwrap().count()), (1, 0));
+}
+
 /// Regression: a game's folder in other capitals, or a clips folder that two programs spell in two
 /// ways, had each clip twice, and every look read all of them.
 #[test]

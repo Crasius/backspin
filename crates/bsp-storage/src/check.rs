@@ -8,8 +8,8 @@
 //! - **There.**
 //! - **Not there**: no copy was recorded on the current target, the recorded one is of another
 //!   video than the clip's, or the place answered that it lacks the object or holds another one.
-//!   In that last case the sidecar's entry becomes an unchecked copy: it stands for nothing any
-//!   more, an upload the user asks for goes, and what the entry names is not forgotten.
+//!   In that last case the sidecar's entry says that the copy is gone: it stands for nothing any
+//!   more, the clip goes up as one without a copy, and what the entry names is not forgotten.
 //! - **No answer**, as an error: the place is not set up, signed out, away or refuses. Nothing is
 //!   known then and nothing changes.
 
@@ -22,7 +22,7 @@ use bsp_model::addon::AddonId;
 use bsp_store::library::ClipEntry;
 use bsp_store::library::catalogue::Catalogue;
 
-use crate::library::unchecked;
+use crate::library::patch_own_copy;
 
 /// The answer about `copy`, the copy of `entry` that `addon` recorded on the place `line` as it is
 /// set up now (module doc), with the message for the app when the sidecar changed.
@@ -38,7 +38,7 @@ pub fn check(
         return Ok((Outcome::Nothing, None));
     }
     tracing::warn!("The recorded copy of clip {} is not at its place any more.", entry.id);
-    let changed = unchecked(library, (entry, addon), copy)
+    let changed = patch_own_copy(library, (entry, addon), copy, |own| Some(own.lost()))
         .map_err(|error| kept!("check.not_written", error = error.to_string()))?;
     Ok((Outcome::NotThere, changed))
 }

@@ -10,6 +10,7 @@ use bsp_media::{
 };
 use bsp_model::clip::AudioTrackKind;
 use bsp_model::time::TimeSpan;
+use bsp_model::unfinished;
 use bsp_testkit::killed::{at_work, killed_at_work, part, work_dir};
 
 #[test]
@@ -177,6 +178,23 @@ fn a_clip_cut_inside_mdat_keeps_its_complete_samples_and_a_cut_moov_is_an_error(
     assert!(kept > 0 && kept < fixture().frames.len(), "{kept}");
     fs::write(&cut, &bytes[..600]).unwrap();
     assert!(matches!(Mp4File::open(&cut), Err(MediaError::Truncated(_))));
+}
+
+/// Regression (Astra, 30 December): a clip that was written to its end and had no name yet when the program died
+/// was deleted as a half one. What tells the two apart knows this writer's files.
+#[test]
+fn a_clip_is_whole_only_once_all_of_it_is_written() {
+    let dir = TempDir::new("clip-whole");
+    let path = dir.join("clip.mp4");
+    write_clip(&path, &[AudioTrackKind::Game], None);
+    let is_whole = || unfinished::is_whole(&fs::File::open(&path).unwrap()).unwrap();
+    assert!(is_whole());
+    // The room for all of it, in whole blocks, is there from the start.
+    let len = fs::metadata(&path).unwrap().len();
+    for other in [len.next_multiple_of(64 << 10), len - 1, 600, 0] {
+        fs::File::options().write(true).open(&path).unwrap().set_len(other).unwrap();
+        assert!(!is_whole(), "{other} of {len} bytes");
+    }
 }
 
 #[test]

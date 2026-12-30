@@ -263,27 +263,22 @@ fn a_part_keeps_the_overlay_of_a_clip_without_a_track() {
     }
 }
 
-/// While a part is published nobody removes the track, and a part that did not get all of its files
-/// is no clip and leaves none of them.
+/// A part that got no sidecar is no clip, and leaves nothing of its track.
 #[test]
-fn a_part_and_its_input_stand_together_or_not_at_all() {
-    for in_the_way in ["json", EXTENSION] {
-        let scratch = Scratch::new("input-part-both");
-        let entry = clip(&scratch);
-        let mut split = Split::of(&scratch, &entry);
-        let video = entry.video_path.with_file_name("part.mp4");
-        fs::write(&video, b"a part").unwrap();
-        let blocked = video.with_extension(in_the_way);
-        fs::create_dir(&blocked).unwrap();
-        let part = Part::new(&video).unwrap();
-        let staged = part.path().to_owned();
-        let own = sidecar(2, "cs2", ClipKind::Auto, 2_000);
-        write_new_with(&own, &video, (&mut split.source, Some(part))).unwrap_err();
-        assert!(!staged.exists(), "{in_the_way}");
-        for own in ["json", EXTENSION] {
-            assert!(!video.with_extension(own).is_file(), "{own} with {in_the_way} in the way");
-        }
-    }
+fn a_part_without_a_sidecar_leaves_nothing() {
+    let scratch = Scratch::new("input-part-none");
+    let entry = clip(&scratch);
+    let mut split = Split::of(&scratch, &entry);
+    let video = entry.video_path.with_file_name("part.mp4");
+    fs::write(&video, b"a part").unwrap();
+    fs::create_dir(video.with_extension("json")).unwrap();
+    let part = Part::new(&video).unwrap();
+    let own = sidecar(2, "cs2", ClipKind::Auto, 2_000);
+    write_new_with(&own, &video, (&mut split.source, Some(part))).unwrap_err();
+    let names = fs::read_dir(video.parent().unwrap()).unwrap().map(|own| own.unwrap().file_name());
+    let mut names: Vec<_> = names.map(|own| own.into_string().unwrap()).collect();
+    names.sort();
+    assert_eq!(names, ["Ace.bspinput", "Ace.json", "Ace.mp4", "part.json", "part.mp4"]);
 }
 
 /// Regression: a program that died while it cut a track left the keys in a hidden file of the clips
@@ -359,6 +354,41 @@ fn nobody_touches_a_part_that_is_being_published() {
     assert!(split.part(2, || {}));
     seams::clear();
     assert_eq!(*looks.borrow(), 1);
+}
+
+/// Regression (Astra, 30 December): something failed after the new clip stood there with its sidecar. Who
+/// made it heard that there is none, and took its video away.
+#[test]
+fn a_clip_that_stands_there_was_made_whatever_fails_after_that() {
+    let scratch = Scratch::new("input-part-stands");
+    let entry = clip(&scratch);
+    let library = Catalogue::of(&scratch.paths());
+    let mut source = Source::of(Arc::clone(&library), entry.id, &entry.video_path);
+    let video = entry.video_path.with_file_name("part.mp4");
+    fs::write(&video, b"a part").unwrap();
+    source.track().unwrap();
+    let part = Part::new(&video).unwrap();
+    part.file().write_all(b"its track").unwrap();
+    let (track, reader) = (input_path(&video), Rc::new(RefCell::new(None)));
+    let (place, own) = (track.clone(), Rc::clone(&reader));
+    seams::set(move |moment| {
+        if moment == Moment::Published {
+            // Its track finds no place, and nobody can take the sidecar back.
+            fs::write(&place, b"another").unwrap();
+            let sidecar = place.with_extension("json");
+            let held = fs::OpenOptions::new().read(true).share_mode(1).open(sidecar);
+            *own.borrow_mut() = Some(held.unwrap());
+        }
+    });
+    let new = sidecar(2, "cs2", ClipKind::Auto, 2_000);
+    let made = write_new_with(&new, &video, (&mut source, Some(part))).unwrap();
+    seams::clear();
+    reader.borrow_mut().take();
+    assert_eq!(read_entry(&made.video_path).unwrap().id, made.id);
+    library.look();
+    assert_eq!(fs::read(track).unwrap(), b"another");
+    let aside = video.with_file_name("Input track of part.bspinput");
+    assert_eq!(fs::read(aside).unwrap(), b"its track", "it is there for the user");
 }
 
 /// Regression: a part waited two seconds for another writer of the recording. A rename on a slow

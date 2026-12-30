@@ -186,12 +186,14 @@ fn a_patch_changes_only_its_own_entry_and_keeps_the_rest_of_the_file() {
     assert_eq!(targets, ["r2-main", "b2"], "the old entry converted, mine replaced");
     assert_eq!(now.copies[1], again);
 
-    let remove = CopyPatch::Remove { addon: mine.addon, target: "b2".to_owned() };
-    assert!(patch_copy(&Catalogue::of(&scratch.paths()), path, entry.id, &remove).unwrap());
-    assert!(
-        !patch_copy(&Catalogue::of(&scratch.paths()), path, entry.id, &remove).unwrap(),
-        "nothing left to remove"
-    );
+    let library = Catalogue::of(&scratch.paths());
+    let other = CopyPatch::Remove { was: mine };
+    let patched = patch_copy(&library, path, entry.id, &other).unwrap();
+    assert!(!patched, "another one is in its place by now");
+    assert_eq!(read_now(path, entry.id).unwrap().copies, now.copies);
+    let remove = CopyPatch::Remove { was: again };
+    assert!(patch_copy(&library, path, entry.id, &remove).unwrap());
+    assert!(!patch_copy(&library, path, entry.id, &remove).unwrap(), "nothing left to remove");
     assert_eq!(read_now(path, entry.id).unwrap().copies.len(), 1);
     let other = bsp_model::ids::ClipId::from_u128(8);
     let refused = patch_copy(&Catalogue::of(&scratch.paths()), path, other, &remove).unwrap_err();
@@ -358,7 +360,7 @@ fn a_recorded_copy_takes_its_add_on_out_of_the_places_the_clip_left() {
         sidecar.moved_from.clone_from(&away);
     })
     .unwrap();
-    let gone = CopyPatch::Remove { addon: copy.addon.clone(), target: copy.target.clone() };
+    let gone = CopyPatch::Remove { was: copy.clone() };
     patch_copy(&Catalogue::of(&scratch.paths()), path, entry.id, &gone).unwrap();
     assert_eq!(read_now(path, entry.id).unwrap().moved_from, away, "a delete leaves it");
     patch_copy(&Catalogue::of(&scratch.paths()), path, entry.id, &CopyPatch::Record(copy)).unwrap();

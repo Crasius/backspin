@@ -38,7 +38,7 @@ use bsp_cloud::secret::S3Keys;
 use bsp_cloud::settings::{Addressing, S3Provider, S3Target as S3Settings};
 use bsp_cloud::target::s3::S3Target;
 use bsp_cloud::target::{
-    ByteRange, Guard, ObjectPlan, Piece, PieceDone, Probe, Recorded, RemoteRef, RemoteStat, Resume,
+    ByteRange, ObjectPlan, Piece, PieceDone, Probe, Recorded, RemoteRef, RemoteStat, Resume,
     Session, Target, TargetError, TargetTraits, Unfinished,
 };
 
@@ -306,8 +306,11 @@ impl Target for Metered<'_> {
     fn free_name(&self, name: &str) -> Result<String, TargetError> {
         self.inner.free_name(name)
     }
-    fn guard(&self) -> Guard {
-        self.inner.guard()
+    fn is_once(&self, object: &str) -> bool {
+        self.inner.is_once(object)
+    }
+    fn may_go_on(&self, object: &str) -> bool {
+        self.inner.may_go_on(object)
     }
     fn hang_up(&self) {
         self.inner.hang_up();

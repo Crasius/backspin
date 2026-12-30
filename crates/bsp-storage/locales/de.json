@@ -8,6 +8,7 @@
   },
   "beside": {
     "not_recorded": "Vermerken, welche Dateien gesendet sind",
+    "goes_again": "die neuere Fassung dieses Clips war dort nicht zu finden, deshalb muss er noch einmal hochgeladen werden",
     "input_stays": "die Eingabedaten dort sind nicht die, die dorthin kamen, und bleiben deshalb"
   },
   "card": {
@@ -26,6 +27,7 @@
     "bring_back": "Zurück auf diesen PC holen",
     "delete": "Kopie {at} löschen",
     "stopped": "Der Download wurde gestoppt; auf diesem PC hat sich nichts geändert.",
+    "gone_again": "sein Video ist nicht auf diesem PC geblieben",
     "not_brought_back": "Der Clip wurde nicht zurückgeholt: {error}.",
     "back_copy_stays": "Der Clip ist wieder auf diesem PC. Seine Kopie {at} bleibt: {why}.",
     "moved_back": "Der Clip ist wieder auf diesem PC und von {place} gelöscht.",
@@ -47,6 +49,8 @@
     "and_rest": "{done} {rest}"
   },
   "deletes": {
+    "changed": "die Kopie des Clips dort ist inzwischen eine andere",
+    "not_noted": "die Datei des Clips ließ sich nicht schreiben: {error}",
     "not_named": "neben dem Video dort liegt keine Begleitdatei, die diesen Clip nennt",
     "left_stays": "von einer früheren Fassung dieses Clips ist nicht zu erkennen, wem die Dateien dort gehören, deshalb bleiben sie",
     "new_one_gone": "die neuere Fassung dieses Clips war dort nicht zu finden, deshalb bleibt die frühere"

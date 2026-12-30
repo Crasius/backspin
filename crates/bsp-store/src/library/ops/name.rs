@@ -21,6 +21,7 @@ use windows::Win32::Foundation::{ERROR_SHARING_VIOLATION, GENERIC_WRITE};
 use windows::Win32::Storage::FileSystem::{DELETE, FILE_FLAG_DELETE_ON_CLOSE};
 
 use crate::at_path;
+use crate::library::proven::sidecar_of;
 use crate::library::{input, picture};
 
 /// `<stem> (2)` up to `<stem> (99)` before a new clip path gives up.
@@ -60,9 +61,11 @@ impl ClipName {
 
     /// The name `video`; `None` when a clip has it or a writer is at one of it.
     pub(super) fn exactly(video: PathBuf) -> io::Result<Option<Self>> {
-        let beside = ["json", input::EXTENSION, picture::EXTENSION];
-        let is_there =
-            || video.exists() || beside.iter().any(|own| video.with_extension(own).exists());
+        let is_there = || {
+            let beside =
+                [input::EXTENSION, picture::EXTENSION].map(|own| video.with_extension(own));
+            video.exists() || sidecar_of(&video).exists() || beside.iter().any(|own| own.exists())
+        };
         if is_there() {
             return Ok(None);
         }

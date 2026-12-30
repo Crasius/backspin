@@ -8,7 +8,7 @@ use bsp_i18n::t;
 use super::{ClipName, file_name, file_stem_for, films, is_same_file_name, with_sidecar};
 use crate::at_path;
 use crate::library::catalogue::Catalogue;
-use crate::library::proven::{HeldClip, HeldFile, UnderWay, is_one_file};
+use crate::library::proven::{HeldClip, HeldFile, UnderWay, is_one_file, sidecar_of};
 use crate::library::{ClipEntry, input, lock, picture};
 
 /// Sets the title and renames the file pair to it, in the same folder, the input track
@@ -33,7 +33,7 @@ pub fn rename(library: &Catalogue, entry: &ClipEntry, title: &str) -> io::Result
     // Windows' names ignore case: the clip has this one already. A folder that tells them apart has room
     // for another clip there.
     let has_it = is_same_file_name(&video_path, &now.video_path)
-        && is_one_file(&video_path.with_extension("json"), &now.sidecar_path);
+        && is_one_file(&sidecar_of(&video_path), &now.sidecar_path);
     // Held to the end, so no new clip takes the name meanwhile.
     let _name = if has_it {
         None
@@ -85,7 +85,7 @@ struct Undone {
 }
 
 /// Gives `files` and at last the sidecar at `sidecar` the name of `video`, each with its own
-/// extension.
+/// extension as Backspin spells it.
 fn take_name(mut files: Vec<HeldFile>, sidecar: &Path, video: &Path) -> Result<(), Undone> {
     match HeldFile::open(sidecar) {
         Ok(held) => files.push(held),
@@ -93,7 +93,8 @@ fn take_name(mut files: Vec<HeldFile>, sidecar: &Path, video: &Path) -> Result<(
     }
     let were: Vec<PathBuf> = files.iter().map(|own| own.path().to_owned()).collect();
     let mut moved = files.iter_mut().map(|own| {
-        let to = video.with_extension(own.path().extension().unwrap_or_default());
+        let kind = own.path().extension().unwrap_or_default().to_ascii_lowercase();
+        let to = video.with_extension(kind);
         own.rename(&to).map_err(|error| at_path(error, &to))?;
         #[cfg(test)]
         crate::library::catalogue::seams::at(crate::library::catalogue::seams::Moment::Moved);

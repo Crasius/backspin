@@ -12,8 +12,8 @@
 //! the names are of. A subfolder that fails midway keeps what is known of it ([`Folder::is_whole`]).
 //!
 //! **What dead programs left** is ended here (`super::super::proven`, Work under way), from the
-//! files alone: whoever lists the folders does it, with a catalogue or without one. A half file that
-//! was to become a clip's goes, too, unless somebody has it open: a part of an input track
+//! files alone: whoever lists the folders does it, with a catalogue or without one. So are the files that
+//! were to become a clip's, unless somebody has them open: a part of an input track
 //! (`super::super::input`), and a video that was written (`bsp_model::unfinished`).
 //!
 //! **Two names that differ only in case** are one for Windows and for the catalogue. A folder that
@@ -76,8 +76,8 @@ impl FileStamp {
 /// What lies in a folder under one name of a clip.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Files {
-    /// The sidecar's, as the folder spells it; empty without one.
-    pub stem: String,
+    /// The sidecar's name, as the folder spells it; empty without one.
+    pub name: String,
     pub sidecar: Option<FileStamp>,
     pub video: Option<FileStamp>,
     pub picture: Option<FileStamp>,
@@ -260,7 +260,7 @@ fn take(
         return false;
     }
     if is("json") {
-        (own.sidecar, own.stem) = (stamp, stem.to_owned());
+        (own.sidecar, own.name) = (stamp, name.to_owned());
     } else if is("mp4") {
         own.video = stamp;
     } else if is(picture::EXTENSION) {
@@ -284,6 +284,6 @@ mod tests {
         let names = ["Ace.json", "Ace.mp4", "ace.json", "ACE.mp4", "ace.jpg", "ace.txt", "b.mp4"];
         let taken = names.map(|name| take(&mut clips, &mut last, (name, &file)));
         assert_eq!(taken, [true, true, false, false, true, true, true]);
-        assert_eq!((clips.len(), clips[&names::key("ace")].stem.as_str()), (2, "Ace"));
+        assert_eq!((clips.len(), clips[&names::key("ace")].name.as_str()), (2, "Ace.json"));
     }
 }

@@ -10,7 +10,12 @@
 //!   ([`Known`]).
 //! - **What does not come** is a clip whose video the place cannot prove ([`Reach::proves`]): a clip
 //!   that is only at a place is as good as its copy there. It is counted and told
-//!   ([`Looked::unproven`]), and stays where it is.
+//!   ([`Looked::unproven`]), and stays where it is. Nor does one whose video went while its sidecar was
+//!   read: the place is asked for each video once more right before its clip joins the library.
+//! - **An entry that is only at the place and whose video is gone there**, because another PC sent the
+//!   clip again, gives way to the newer copy of the same clip ([`Batch::makes_way`]).
+//! - **What came so is nobody's to delete by himself** (`bsp_cloud::Objects::stays`): the PC that sent it
+//!   may have nothing else.
 //! - **What comes back by itself** ([`Wanted::Unknown`], for a place the storage signs in to) is what
 //!   this PC never knew. A clip it knew and that is gone was deleted here while its copy stayed, so
 //!   it is only counted, and the user's word ([`Wanted::Everything`]) brings it back too. On a PC
@@ -22,25 +27,32 @@
 //! - **Copies whose clip is gone** at a service, because a plan ended, leave the sidecars
 //!   ([`Look::forget_gone`]), in a look that [`Look::is_recheck`] alone: the add-on said that files
 //!   may have been deleted, or a clip was not there. A clip that is only at the place leaves the
-//!   library with its copy, so a list without it decides nothing by itself. The sidecars are read
+//!   library with its copy, so a list without it decides nothing by itself: the place is asked for the
+//!   very file, and has to say that it is gone. The sidecars are read
 //!   first and the list second, so a clip that goes up meanwhile is not judged, and only a list that
 //!   came whole decides. A folder or a bucket is never judged so: an empty one may be another disk
 //!   under the same name. [`Wanted::Gone`] looks for them alone.
 //! - **How.** The small files of [`BATCH`] clips are read side by side, newest clips first; the app
 //!   hears of each batch, so the library fills while it goes on. What was added stays when a call
 //!   fails, and the next look goes on from there. It never waits for a game.
+//! - **In memory** are the list, the sidecars of one batch, together no longer than one may be
+//!   ([`next_batch`]), and pictures and input tracks as far as the transfers leave room ([`HELD`]).
 
 #[cfg(test)]
 mod bucket_tests;
 mod complete;
 mod known;
 mod lying;
+#[cfg(test)]
+mod two_pcs_tests;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bsp_cloud::beside::{INPUT, PICTURE, SIDECAR, digest};
+use bsp_cloud::target::names::{LARGEST_SIDECAR, bare};
+use bsp_cloud::transfer::{HELD, Holding};
 use bsp_cloud::verify::bare_etag;
 use bsp_cloud::wait::{StopSignal, Wait as _};
 use bsp_cloud::{CloudCopy, Objects, TargetId};
@@ -51,10 +63,10 @@ use bsp_model::ids::ClipId;
 use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 use bsp_store::library::catalogue::Catalogue;
-use bsp_store::library::{self, Beside, ClipEntry, CopyPatch, add_remote};
+use bsp_store::library::{self, Beside, ClipEntry, HeldClip, Trigger, add_remote, delete_clips_if};
 
 use self::known::Memory;
-use self::lying::{Files, Lying};
+use self::lying::{File, Files, Lying};
 use super::Alive;
 use super::place::Reach;
 use crate::library::patch_own_copy;
@@ -140,11 +152,8 @@ impl Look {
         let library = self.library.now();
         let is_judged = self.is_recheck && matches!(self.reach, Reach::Signed(_));
         let before = is_judged.then(|| library::scan(library));
-        let is_named = |scan: &library::LibraryScan| {
-            let mut all = scan.entries.iter().chain(&scan.remote_only);
-            all.any(|entry| self.copy_of(entry).is_some())
-        };
-        if self.wanted == Wanted::Gone && !before.as_ref().is_some_and(is_named) {
+        let is_named = before.as_ref().is_some_and(|scan| !self.named(scan).is_empty());
+        if self.wanted == Wanted::Gone && !is_named {
             return Ok(());
         }
         // The list before the library is read: a clip that goes up meanwhile is not in it, or its
@@ -163,14 +172,10 @@ impl Look {
         }
         let clips = lying::clips(&self.reach, files);
         let scan = library::scan(library);
-        let mut here = HashSet::new();
-        let mut named = HashMap::new();
-        for entry in scan.entries.iter().chain(&scan.remote_only) {
-            here.insert(entry.id);
-            if let Some(copy) = self.copy_of(entry) {
-                named.insert(copy.object, entry.id);
-            }
-        }
+        let named = self.named(&scan);
+        let strays = self.strays(&scan.remote_only, &clips);
+        let all = scan.entries.iter().chain(&scan.remote_only).map(|entry| entry.id);
+        let mut here: HashSet<ClipId> = all.filter(|id| !strays.contains_key(id)).collect();
         let adds = self.wanted == Wanted::Everything
             || self.known.was_looked_at(&self.place)
             || named.is_empty();
@@ -191,8 +196,8 @@ impl Look {
             }
         }
         let total = unread.len();
-        let mut done = 0;
-        for batch in unread.chunks(BATCH) {
+        let (mut unread, mut done) = (&*unread, 0);
+        while let Some(batch) = next_batch(&mut unread) {
             if self.stop.stopped() {
                 return Ok(());
             }
@@ -205,7 +210,8 @@ impl Look {
                     told(Step::Adding { done, total, added: None });
                 }
             };
-            let mut batch = Batch { look: self, here: &mut here, clips: batch, told: &tell };
+            let (here, strays) = (&mut here, &strays);
+            let mut batch = Batch { look: self, here, strays, clips: batch, told: &tell };
             let came = batch.run(adds)?;
             looked.count(&came);
             done += batch.clips.len();
@@ -221,9 +227,32 @@ impl Look {
         Ok(())
     }
 
+    /// Room in memory for `files`, once it is free; `None` when the look was stopped.
+    fn holds<'f>(&self, files: impl IntoIterator<Item = &'f File>) -> Option<Holding<'static>> {
+        HELD.take(self.stop.as_ref(), files.into_iter().map(|file| file.bytes).sum())
+    }
+
     /// The copy of the clip of `entry` at this place.
     fn copy_of(&self, entry: &ClipEntry) -> Option<CloudCopy> {
         CloudCopy::on_addon(&entry.sidecar, self.addon.as_str(), &self.place)
+    }
+
+    /// The videos at this place that the clips of `scan` name.
+    fn named(&self, scan: &library::LibraryScan) -> HashMap<String, ClipId> {
+        let all = scan.entries.iter().chain(&scan.remote_only);
+        all.filter_map(|entry| Some((self.copy_of(entry)?.object, entry.id))).collect()
+    }
+
+    /// The clips of `away` that are only at this place and whose video is not among `clips`.
+    fn strays<'a>(
+        &self,
+        away: &'a [ClipEntry],
+        clips: &[Lying],
+    ) -> HashMap<ClipId, (&'a ClipEntry, CloudCopy)> {
+        let listed: HashSet<&str> = clips.iter().map(|clip| &*clip.video.object).collect();
+        let alone = away.iter().filter(|entry| entry.sidecar.copies.len() == 1);
+        let own = alone.filter_map(|entry| Some((entry.id, (entry, self.copy_of(entry)?))));
+        own.filter(|(_, (_, copy))| !listed.contains(&*copy.object)).collect()
     }
 
     /// Takes the copies out of the sidecars whose video is not `there` any more (module doc); the
@@ -233,40 +262,49 @@ impl Look {
         recorded: impl Iterator<Item = &'a ClipEntry>,
         there: &HashSet<&str>,
     ) -> Vec<ClipId> {
-        let is_gone = |entry: &&ClipEntry| {
-            self.copy_of(entry).is_some_and(|copy| !there.contains(&*copy.object))
-        };
-        let addon = self.addon.clone();
-        let patch = CopyPatch::Remove { addon, target: self.place.as_str().to_owned() };
-        let forget = |entry: &ClipEntry| {
-            let patched = patch_own_copy(&self.library, &entry.sidecar_path, entry.id, &patch);
+        let unlisted: Vec<(&ClipEntry, CloudCopy)> = recorded
+            .filter_map(|entry| Some((entry, self.copy_of(entry)?)))
+            .filter(|(_, copy)| !there.contains(&*copy.object))
+            .collect();
+        let forget = |(entry, copy): &(&ClipEntry, CloudCopy)| {
+            let is_gone = || matches!(self.reach.target().hold(&copy.video()), Ok(None));
+            if !entry.video_path.exists() && !is_gone() {
+                tracing::warn!("The list lacks clip {}, which is only there; it stays.", entry.id);
+                return None;
+            }
+            let own = (*entry, &self.addon);
+            let patched = patch_own_copy(&self.library, own, copy, |_gone| None);
             if let Err(error) = &patched {
                 tracing::warn!("The sidecar of clip {} still names its copy: {error}", entry.id);
             }
             patched.is_ok().then_some(entry.id)
         };
-        recorded.filter(is_gone).filter_map(forget).collect()
+        in_lanes(&unlisted, forget).into_iter().flatten().collect()
     }
 
     /// The copy of `clip`, which the place can prove, as the library records it. Its sidecar went up
     /// after the place had taken the whole video, so what lies there stands for it. When the file
     /// was last written nobody noted; a video that is brought back gets the clip's time.
     fn copy(&self, clip: &Lying, sidecar: &Sidecar) -> CloudCopy {
+        let is_signed = matches!(self.reach, Reach::Signed(_));
+        // In a bucket a track is the clip's by its name alone. One that lies there though the clip has
+        // none any more may be anybody's, and what is recorded here is deleted with the clip.
+        let is_own = |extension: &str| is_signed || extension != INPUT || !sidecar.input_removed;
+        let own = || clip.beside.iter().filter(|(extension, _)| is_own(extension));
         let mut beside = std::collections::BTreeMap::new();
-        if matches!(self.reach, Reach::Signed(_)) {
-            let named = clip.beside.iter();
-            beside.extend(named.map(|(extension, file)| (extension.clone(), file.object.clone())));
+        if is_signed {
+            beside.extend(own().map(|(extension, file)| (extension.clone(), file.object.clone())));
         }
-        let mut objects = Objects::default();
+        // Another PC sent it (module doc).
+        let mut objects = Objects { stays: true, ..Objects::default() };
         if beside.is_empty() {
-            let own = clip.beside.iter();
             objects
                 .beside
-                .extend(own.map(|(extension, file)| (extension.clone(), file.recorded())));
+                .extend(own().map(|(extension, file)| (extension.clone(), file.recorded())));
         }
         let mark = |extension: &str| match extension {
             SIDECAR => Some(digest(sidecar)),
-            _ => clip.beside.get(extension).map(|file| file.bytes),
+            _ => clip.beside.get(extension).filter(|_| is_own(extension)).map(|file| file.bytes),
         };
         let sent = [PICTURE, INPUT, SIDECAR]
             .into_iter()
@@ -288,14 +326,38 @@ impl Look {
     }
 }
 
+/// Takes the next batch off `clips` (module doc, In memory).
+fn next_batch<'a>(clips: &mut &'a [&'a Lying]) -> Option<&'a [&'a Lying]> {
+    let mut bytes = 0;
+    let fits = |clip: &&&Lying| {
+        bytes += clip.beside.get(SIDECAR).map_or(0, |own| own.bytes);
+        bytes <= LARGEST_SIDECAR
+    };
+    let count = clips.iter().take(BATCH).take_while(fits).count();
+    let (batch, rest) = clips.split_at_checked(count).filter(|_| count > 0)?;
+    *clips = rest;
+    Some(batch)
+}
+
 /// The clips one call signs the addresses of.
 struct Batch<'a> {
     look: &'a Look,
-    /// The ids of the library's clips.
+    /// The ids of the library's clips, without the strays.
     here: &'a mut HashSet<ClipId>,
+    /// The clips that may be nowhere any more ([`Look::strays`]).
+    strays: &'a HashMap<ClipId, (&'a ClipEntry, CloudCopy)>,
     clips: &'a [&'a Lying],
     /// Called before each clip is added.
     told: &'a (dyn Fn() + Sync),
+}
+
+/// What came of a clip that is missing here.
+enum Put {
+    Added(ClipId),
+    /// The library has it, as a newer copy of it.
+    Settled,
+    /// Its video is gone, or the look was stopped: the next one reads it anew.
+    Stays,
 }
 
 /// What came of the clips of a batch.
@@ -356,30 +418,75 @@ impl Batch<'_> {
                 wanted.push((*clip, sidecar, json));
             }
         }
-        let told = self.told;
-        let put = in_lanes(&wanted, |(clip, sidecar, json)| {
-            told();
-            let picture = files.read(clip.beside.get(PICTURE))?;
-            let input = clip.beside.get(INPUT).filter(|_| !sidecar.input_removed);
-            let input = files.read(input)?;
-            let beside = Beside { picture: picture.as_deref(), input: input.as_deref() };
-            let copy = look.copy(clip, sidecar).into_copy_of(look.addon.clone(), &look.label);
-            add_remote(&look.library, json, (stem_of(&clip.video.name), beside), &copy)
-                .map(|entry| entry.id)
-                .map_err(|error| kept!("storage.not_written", error = error.to_string()))
+        let puts = in_lanes(&wanted, |(clip, sidecar, json)| {
+            (self.told)();
+            self.put(&files, clip, (sidecar, json))
         });
         let mut added = Vec::new();
-        for ((clip, sidecar, _), put) in wanted.iter().zip(put) {
+        for ((clip, sidecar, _), put) in wanted.iter().zip(puts) {
             match put {
-                Ok(id) => added.push(id),
+                Ok(Put::Added(id)) => {
+                    added.push(id);
+                    continue;
+                }
+                Ok(Put::Settled) => {
+                    settled += 1;
+                    continue;
+                }
+                Ok(Put::Stays) => {}
                 Err(why) => {
-                    self.here.remove(&sidecar.id);
-                    read.retain(|(object, _)| *object != clip.video.object);
                     failed.get_or_insert(why);
                 }
             }
+            self.here.remove(&sidecar.id);
+            read.retain(|(object, _)| *object != clip.video.object);
         }
         look.known.read(&look.place, read);
         Ok(Came { settled, unproven, added, failed })
+    }
+
+    /// Puts `clip` into the library, when its video is there at this moment as it was listed.
+    fn put(
+        &self,
+        files: &Files<'_>,
+        clip: &Lying,
+        (sidecar, json): (&Sidecar, &[u8]),
+    ) -> Result<Put, Kept> {
+        let look = self.look;
+        let picture = clip.beside.get(PICTURE);
+        let input = clip.beside.get(INPUT).filter(|_| !sidecar.input_removed);
+        let Some(_held) = look.holds(picture.into_iter().chain(input)) else {
+            return Ok(Put::Stays);
+        };
+        let (picture, input) = (files.read(picture)?, files.read(input)?);
+        let there = look.reach.target().hold(&clip.video.recorded());
+        if there.map_err(|error| error.what)?.is_none() {
+            return Ok(Put::Stays);
+        }
+        if !self.makes_way(sidecar.id)? {
+            return Ok(Put::Settled);
+        }
+        let beside = Beside { picture: picture.as_deref(), input: input.as_deref() };
+        let copy = look.copy(clip, sidecar).into_copy_of(look.addon.clone(), &look.label);
+        let name = bare(&clip.video.name);
+        add_remote(&look.library, json, (stem_of(&name), beside), &copy)
+            .map(|entry| Put::Added(entry.id))
+            .map_err(|error| kept!("storage.not_written", error = error.to_string()))
+    }
+
+    /// Whether the clip `id` may join the library: also in the place of a stray, once the place says that
+    /// its video is gone and while nothing else of it changed (module doc).
+    fn makes_way(&self, id: ClipId) -> Result<bool, Kept> {
+        let Some((stray, copy)) = self.strays.get(&id) else { return Ok(true) };
+        let held = self.look.reach.target().hold(&copy.video()).map_err(|error| error.what)?;
+        if held.is_some() {
+            return Ok(false);
+        }
+        let is_same = |seen: &ClipEntry, now: &HeldClip| {
+            now.video().is_none() && now.entry().sidecar.copies == seen.sidecar.copies
+        };
+        let (library, stray) = (&self.look.library, std::slice::from_ref(*stray));
+        let went = delete_clips_if(library, stray, Trigger::CopyGone, &is_same);
+        Ok(went.kept.is_empty())
     }
 }

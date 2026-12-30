@@ -803,6 +803,7 @@ dependencies = [
  "crc-fast",
  "md-5",
  "rcgen",
+ "ring",
  "rustls",
  "rustls-platform-verifier",
  "rusty-s3",
@@ -5797,6 +5798,7 @@ dependencies = [
 name = "ui-library"
 version = "0.8.0"
 dependencies = [
+ "backspin",
  "backspin-contract",
  "bsp-addon-stage",
  "bsp-decode",

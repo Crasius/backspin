@@ -16,14 +16,15 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use bsp_cloud::journal::{self, Journal};
 use bsp_cloud::pace::{Pace, Progress};
+use bsp_cloud::target::names;
 use bsp_cloud::target::s3::S3Target;
 use bsp_cloud::target::{
-    ByteRange, Guard, ObjectPlan, Piece, PieceDone, Probe, Problem, Recorded, RemoteRef,
-    RemoteStat, Resume, Session, Target, TargetError, TargetTraits, Unfinished,
+    ByteRange, ObjectPlan, Piece, PieceDone, Probe, Problem, Recorded, RemoteRef, RemoteStat,
+    Resume, Session, Target, TargetError, TargetTraits, Unfinished,
 };
 use bsp_cloud::transfer::{
-    Bringing, ClipUpload, Downloaded, FileUpload, PART_SIZE, Transfer, TransferError, Uploaded,
-    abort_leftovers,
+    Bringing, CONNECTIONS, ClipUpload, Downloaded, FileUpload, Lanes, PART_SIZE, Transfer,
+    TransferError, Uploaded, abort_leftovers,
 };
 use bsp_cloud::verify::{Crc64Nvme, Md5, Verdict, bare_etag, expected_etag};
 use bsp_cloud::wait::StopSignal;
@@ -52,6 +53,8 @@ struct Rig {
     clock: ManualClock,
     stop: StopSignal,
     progress: Progress,
+    /// The parts it sends at the same time.
+    lanes: usize,
     owns_dir: bool,
 }
 
@@ -67,7 +70,8 @@ impl Rig {
         let wall = WallTime::from_unix_millis(1_794_500_000_000);
         let clock = ManualClock::new(Timestamp::from_hns(1), wall);
         let (stop, progress) = (StopSignal::new(), Progress::new());
-        Self { server: server(), dir, prefix, clock, stop, progress, owns_dir }
+        let lanes = CONNECTIONS;
+        Self { server: server(), dir, prefix, clock, stop, progress, lanes, owns_dir }
     }
 
     fn target_with(&self, stores_crc64nvme: bool) -> S3Target {
@@ -115,7 +119,8 @@ impl Rig {
         work: impl FnOnce(&Transfer<'_>) -> T,
     ) -> T {
         let pace = Pace::new(&self.clock, &self.stop);
-        let mut transfer = Transfer::new(target, &pace, &self.progress);
+        let lanes = Arc::new(Lanes::new(self.lanes));
+        let mut transfer = Transfer::new(target, &pace, &self.progress).sharing(lanes, false);
         transfer.part_size = ByteSize::from_bytes(part_size);
         work(&transfer)
     }
@@ -130,6 +135,28 @@ impl Rig {
         self.transfer(target, PART_SIZE, |transfer| {
             transfer.download(Bringing { copy, dest, map: None, held: None }, &|_, _| {})
         })
+    }
+
+    /// Sends the video `cs2/{name}.mp4` of this PC as a clip, with a picture and its sidecar.
+    fn clip(&self, target: &S3Target, name: &str) -> CloudCopy {
+        let sound = "the test's own files and names are sound";
+        let video = self.dir.join(format!("cs2/{name}.mp4"));
+        self.file(&format!("cs2/{name}.jpg"), 20_000);
+        let sidecar = self.dir.join(format!("cs2/{name}.json"));
+        fs::write(&sidecar, SIDECAR).expect(sound);
+        let (id, journal) = (Self::target_id(), self.journal(name));
+        let sent = self.transfer(target, PART_SIZE, |transfer| {
+            transfer.upload_clip(&ClipUpload {
+                clip: ClipId::from_u128(7),
+                target: &id,
+                video: &video,
+                recording: false,
+                journal: &journal,
+                checksum: true,
+            })
+        });
+        journal::remove(&journal).expect(sound);
+        sent.expect("the test server takes the clip")
     }
 
     fn upload(
@@ -236,8 +263,11 @@ impl Target for Counting<'_> {
     fn free_name(&self, name: &str) -> Result<String, TargetError> {
         self.inner.free_name(name)
     }
-    fn guard(&self) -> Guard {
-        self.inner.guard()
+    fn is_once(&self, object: &str) -> bool {
+        self.inner.is_once(object)
+    }
+    fn may_go_on(&self, object: &str) -> bool {
+        self.inner.may_go_on(object)
     }
     fn hang_up(&self) {
         self.inner.hang_up();
@@ -252,6 +282,25 @@ fn etag_of(bytes: &[u8], part_size: u64) -> String {
     }
     let md5s: Vec<Md5> = bytes.chunks(part).map(Md5::of).collect();
     expected_etag(&md5s, false)
+}
+
+/// Puts the small file `path` in the place of whatever `object` is, as a program of somebody else does.
+fn replace(target: &S3Target, object: &str, path: &Path) {
+    let sound = "the test's own files and names are sound";
+    let bytes = fs::read(path).expect(sound);
+    let len = u64::try_from(bytes.len()).expect(sound);
+    let plan = ObjectPlan {
+        name: object.to_owned(),
+        is_full_name: true,
+        size: ByteSize::from_bytes(len),
+        part_size: ByteSize::from_bytes(PART_SIZE),
+        checksum: false,
+        over: None,
+    };
+    let session = target.begin(&plan, None).expect(sound);
+    let (md5, mut body) = (Some(Md5::of(&bytes)), bytes.as_slice());
+    let piece = Piece { number: 1, len, md5, crc64nvme: None, body: &mut body };
+    target.send(&session, piece).expect("the test server takes the file");
 }
 
 fn remove(target: &S3Target, objects: &[String]) {
@@ -286,38 +335,19 @@ fn net_a_clip_goes_up_verified_and_reads_back_in_ranges() {
     println!("connection test: {probe:?}");
     assert!(probe.can_delete, "the test keys may delete");
     let target = rig.target_with(probe.stores_crc64nvme);
-    let id = Rig::target_id();
     let large = usize::try_from(2 * PART_SIZE).unwrap() + 12_345;
     let mut stored = Vec::new();
     let mut copies = Vec::new();
 
     for (name, len) in [("small", 300 * 1024), ("large", large)] {
         let video = rig.file(&format!("cs2/{name}.mp4"), len);
-        let picture = rig.file(&format!("cs2/{name}.jpg"), 20_000);
-        let sidecar = rig.dir.join(format!("cs2/{name}.json"));
-        fs::write(&sidecar, SIDECAR).unwrap();
-        let journal = rig.journal(name);
-        let copy: CloudCopy = rig
-            .transfer(&target, PART_SIZE, |transfer| {
-                transfer.upload_clip(&ClipUpload {
-                    clip: ClipId::from_u128(7),
-                    target: &id,
-                    video: &video,
-                    picture: Some(&picture),
-                    input: None,
-                    sidecar: &sidecar,
-                    recording: false,
-                    journal: &journal,
-                    checksum: true,
-                })
-            })
-            .unwrap();
-        journal::remove(&journal).unwrap();
+        let copy = rig.clip(&target, name);
         let bytes = fs::read(&video).unwrap();
 
         // Verified: the size and the ETag that follows from the bytes, and the checksum.
         assert!(copy.verified, "{name}");
-        assert_eq!(copy.object, format!("{}/cs2/{name}.mp4", rig.prefix));
+        assert_eq!(names::bare(&copy.object), format!("{}/cs2/{name}.mp4", rig.prefix));
+        assert!(names::is_once(&copy.object), "{}", copy.object);
         assert_eq!(copy.size.as_bytes(), u64::try_from(len).unwrap());
         assert_eq!(bare_etag(&copy.etag), etag_of(&bytes, PART_SIZE), "{name}");
         assert_eq!(copy.crc64nvme, probe.stores_crc64nvme.then(|| Crc64Nvme::of(&bytes)));
@@ -357,21 +387,39 @@ fn net_a_clip_goes_up_verified_and_reads_back_in_ranges() {
     stored.sort();
     lists(&target, &stored, &copies[0]);
 
-    // The small video is replaced in the bucket: a read with the copy's ETag fails.
-    let old = copies.first().unwrap();
-    let other = rig.file("cs2/small.mp4", 200 * 1024);
-    rig.upload(&target, &other, PART_SIZE).unwrap();
+    remove(&target, &stored);
+    let gone = target.stat(&RemoteRef::named(copies[0].object.clone())).unwrap_err();
+    assert_eq!(gone.problem, Problem::Missing);
+}
+
+#[test]
+#[ignore = "net: local s3 server"]
+fn net_a_video_sent_twice_is_two_objects_and_a_replaced_one_is_not_read() {
+    let rig = Rig::new("twice");
+    let target = rig.target();
+    let bytes = fs::read(rig.file("cs2/small.mp4", 300 * 1024)).unwrap();
+    let (first, second) = (rig.clip(&target, "small"), rig.clip(&target, "small"));
+    assert_ne!(first.object, second.object);
+    assert_eq!(names::bare(&first.object), names::bare(&second.object));
+
+    // Somebody replaces the first one in the bucket: a read with the copy's ETag fails.
+    replace(&target, &first.object, &rig.file("cs2/other.mp4", 200 * 1024));
     let mut into = vec![0_u8; 1000];
-    let replaced =
-        target.read(&RemoteRef::of_copy(old), ByteRange { start: 0, len: 1000 }, &mut into);
+    let range = ByteRange { start: 0, len: 1000 };
+    let replaced = target.read(&RemoteRef::of_copy(&first), range, &mut into);
     assert_eq!(replaced.unwrap_err().problem, Problem::Replaced, "If-Match on a replaced object");
     let back = rig.dir.join("back/cs2/replaced.mp4");
-    let failed = rig.back(&target, old, &back);
+    let failed = rig.back(&target, &first, &back);
     assert!(matches!(failed, Err(TransferError::Target(_))) && !back.exists(), "{failed:?}");
 
-    remove(&target, &stored);
-    let gone = target.stat(&RemoteRef::named(old.object.clone())).unwrap_err();
-    assert_eq!(gone.problem, Problem::Missing);
+    // The other one is what it was.
+    assert!(rig.back(&target, &second, &back).unwrap().proven);
+    assert!(fs::read(&back).unwrap() == bytes, "the download is the file");
+    let beside = |copy: &CloudCopy, extension| copy.sibling(extension).unwrap();
+    for copy in [first, second] {
+        remove(&target, &[beside(&copy, "jpg"), beside(&copy, "json"), copy.object]);
+    }
+    assert_eq!(target.objects().unwrap(), [], "nothing is left");
 }
 
 #[test]
@@ -383,7 +431,7 @@ fn net_a_killed_upload_resumes_and_sends_only_the_missing_parts() {
     let video = rig.file("cs2/killed.mp4", len);
     let journal_path = rig.journal("killed");
 
-    // The child uploads the same file and dies when its third part is due.
+    // The child uploads the same file, a part at a time, and dies when its third part is due.
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args(["--ignored", "--exact", "net_child_upload_that_dies", "--nocapture"])
         .env(CHILD_DIR, &rig.dir)
@@ -403,7 +451,9 @@ fn net_a_killed_upload_resumes_and_sends_only_the_missing_parts() {
     let journal = Journal::load(&journal_path).expect("the journal outlives the process");
     assert_eq!(journal.parts.len(), 2, "written after each part");
     let upload_id = journal.upload_id.unwrap();
-    let of_video = Some("cs2/killed.mp4");
+    let object = journal.object;
+    assert!(names::is_once(&object), "{object}");
+    let of_video = object.strip_prefix(&format!("{}/", rig.prefix));
     let listed = ids(&target.unfinished(of_video).unwrap());
     assert!(listed.contains(&upload_id), "the upload is unfinished");
 
@@ -412,6 +462,7 @@ fn net_a_killed_upload_resumes_and_sends_only_the_missing_parts() {
     assert_eq!(counting.sends.load(Ordering::SeqCst), 4, "parts 3 to 6 and no other");
     assert_eq!((uploaded.parts_sent, uploaded.parts_kept), (4, 2));
     assert_eq!(uploaded.verdict, Verdict::Verified);
+    assert_eq!(uploaded.remote.object, object, "the name it was given when it began");
     let bytes = fs::read(&video).unwrap();
     let etag = uploaded.remote.etag.clone().unwrap();
     assert_eq!(bare_etag(&etag), etag_of(&bytes, SMALL_PART));
@@ -427,7 +478,8 @@ fn net_child_upload_that_dies() {
         println!("run by net_a_killed_upload_resumes_and_sends_only_the_missing_parts only");
         return;
     };
-    let rig = Rig::at(PathBuf::from(dir), prefix, false);
+    let mut rig = Rig::at(PathBuf::from(dir), prefix, false);
+    rig.lanes = 1;
     let target = rig.target();
     let dying = Counting::new(&target, Some(3));
     let ended = rig.upload(&dying, &rig.dir.join("cs2/killed.mp4"), SMALL_PART);
@@ -452,7 +504,8 @@ fn net_unfinished_uploads_no_journal_names_are_aborted() {
     let second = target.begin(&plan("stray"), None).unwrap();
     let id = |session: &Session| session.upload_id.clone().unwrap();
     let all = BTreeSet::from([id(&kept), id(&stray), id(&second)]);
-    let (of_kept, of_stray) = (Some("cs2/kept.mp4"), Some("cs2/stray.mp4"));
+    let stray_name = "cs2/stray.mp4";
+    let (of_kept, of_stray) = (Some("cs2/kept.mp4"), Some(stray_name));
     let strays = BTreeSet::from([id(&stray), id(&second)]);
     assert_eq!(ids(&target.unfinished(of_stray).unwrap()), strays);
     assert_eq!(ids(&target.unfinished(of_kept).unwrap()), BTreeSet::from([id(&kept)]));
@@ -464,13 +517,13 @@ fn net_unfinished_uploads_no_journal_names_are_aborted() {
     // The sweep by object takes only what it is told to.
     let keep = BTreeSet::from([id(&second)]);
     let goes = |upload: &Unfinished| upload.session.upload_id == stray.upload_id;
-    assert_eq!(abort_leftovers(&target, of_stray, &goes).unwrap(), 1);
+    assert_eq!(abort_leftovers(&target, stray_name, &goes).unwrap(), 1);
     assert_eq!(ids(&target.unfinished(of_stray).unwrap()), keep);
     let resume = Resume { upload_id: id(&stray) };
     let gone = target.begin(&plan("stray"), Some(&resume)).unwrap_err();
     assert_eq!(gone.problem, Problem::Missing, "an aborted upload cannot be resumed");
 
-    // An upload that starts fresh leaves a young one of its object alone: another PC may send it.
+    // An upload of a clip of that name has a name of its own and leaves that one alone.
     let video = rig.file("cs2/stray.mp4", usize::try_from(SMALL_PART).unwrap() + 5);
     let uploaded = rig.upload(&target, &video, SMALL_PART).unwrap();
     assert_eq!(uploaded.verdict, Verdict::Verified);

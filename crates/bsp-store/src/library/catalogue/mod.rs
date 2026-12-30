@@ -408,9 +408,9 @@ impl Catalogue {
             let under = Under::of(&root.path);
             for folder in folders {
                 for files in folder.clips.values().filter(|files| files.sidecar.is_some()) {
-                    let video = folder.path.join(format!("{}.mp4", files.stem));
-                    let disk = disk::read(&video, &under).disk;
-                    stored.extend(Stored::of_file(video, disk, notes));
+                    let video = folder.path.join(&files.name).with_extension("mp4");
+                    let read = disk::read(&video, &under);
+                    stored.extend(Stored::of_file(video, read, notes));
                 }
             }
         }
@@ -601,7 +601,7 @@ fn settle(mut stored: Vec<Stored>, notes: &mut Vec<ScanNote>) -> Vec<(Listed, bo
     let mut seen = HashSet::with_capacity(stored.len());
     let mut clips = Vec::with_capacity(stored.len());
     for own in stored {
-        let sidecar_path = disk::sidecar_path(&own.video_path);
+        let sidecar_path = own.sidecar_path;
         let mut left_out = |path, problem| notes.push(ScanNote { path, problem });
         let sidecar = match own.sidecar {
             Ok(sidecar) => sidecar,

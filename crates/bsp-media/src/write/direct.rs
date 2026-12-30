@@ -94,6 +94,8 @@ impl DirectFile {
         }
         self.flush_window(tail)?;
         self.file.file().set_len(len).map_err(|e| MediaError::io("size", &self.path, e))?;
+        // The flush may take seconds.
+        self.file.keep().map_err(|e| MediaError::io("keep", &self.path, e))?;
         self.flush().map_err(|e| MediaError::io("sync", &self.path, e))?;
         let Self { file, path, .. } = self;
         file.becomes(&path).map_err(|e| MediaError::io("rename", &path, e))

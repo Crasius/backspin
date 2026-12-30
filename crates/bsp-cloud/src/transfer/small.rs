@@ -7,35 +7,51 @@
 //! part, one in memory at a time. An upload the target began and that does not end well is aborted
 //! there.
 //!
-//! The name beside a video is the clip's as the video's is, so an object that has it and holds the very
-//! bytes that are sent is this one, sent by a try whose answer was lost or whose program died. Any
-//! other one is [`Problem::Taken`].
+//! # Whose they are
+//! A path says it for a moment only: while a long video goes up the user may rename the clip and give its old
+//! name to another one, or cut it. So all of them are read, or opened, in one moment in which nobody can, and
+//! only while the clip and its video are the ones that are meant ([`read_beside`]). Nothing is read by a path
+//! after that.
+//!
+//! # Under the video's name
+//! What lies beside a video whose name was given once is the clip's (`crate::target`, A name that is given
+//! once). A file goes there without a look, in the place of the one before if there is one; one whose
+//! answer was lost is asked for first ([`arrived`]).
+//!
+//! Under any other name another clip may have a file: in a folder on a share, or beside a video an earlier
+//! build sent to a bucket. An object there that is not the one it takes the place of is
+//! [`Problem::Taken`]. One with the very bytes that are sent was most likely sent by a try whose answer was
+//! lost or whose program died. It counts as sent, but not as an object this upload made: its record has no
+//! version, so on a share it never goes by itself.
 
 use std::fs::File;
 use std::io::{Cursor, ErrorKind, Read as _, Seek as _, SeekFrom};
 use std::path::Path;
 
 use bsp_i18n::text;
+use bsp_model::ids::ClipId;
 use bsp_model::units::ByteSize;
+use bsp_store::library::{NotProven, while_it_stays};
 
 use super::summing::Sum;
 use super::upload::Uploading;
 use super::{Backoff, PartPlan, Transfer, TransferError};
 use crate::beside::{INPUT, SIDECAR, digest_of};
 use crate::pace::Watched;
+use crate::source::LAYOUT_EXTENSION;
 use crate::target::{
-    Guard, ObjectPlan, Piece, PieceDone, Problem, Recorded, RemoteRef, RemoteStat, Session,
+    ObjectPlan, Over, Piece, PieceDone, Problem, Recorded, RemoteRef, RemoteStat, Session, Target,
     TargetError, there,
 };
-use crate::verify::{Crc64Nvme, Md5, bare_etag, crc64_of_parts, etag_of_parts};
+use crate::verify::{Crc64Nvme, FileStamp, Md5, bare_etag, crc64_of_parts, etag_of_parts};
 
 /// Where a file goes.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Place<'a> {
     /// Under this label, at a target that names objects by itself.
     Label(&'a str),
-    /// Under this full name, where nothing is or in the place of what the target said this of.
-    Name(&'a str, Option<&'a RemoteStat>),
+    /// Under this full name; over this, where others may have the name.
+    Name(&'a str, Option<&'a Over>),
 }
 
 /// A piece of a file, small enough for memory.
@@ -44,6 +60,63 @@ struct Part {
     md5: Md5,
     crc64nvme: Option<u64>,
     bytes: Vec<u8>,
+}
+
+/// A file beside a video as it was in the moment it was the clip's (module doc, Whose they are).
+pub(super) enum Content {
+    /// All of a picture or a sidecar.
+    Whole(Vec<u8>),
+    /// An input track, which may be long; for the layout the video it is made from.
+    Open(File),
+}
+
+impl Content {
+    /// What a copy records of the file with `extension` once it went (`crate::CloudCopy::sent`).
+    pub(super) fn mark(&self, extension: &str) -> Option<u64> {
+        match self {
+            Self::Whole(bytes) if extension == SIDECAR => digest_of(bytes),
+            Self::Whole(bytes) => u64::try_from(bytes.len()).ok(),
+            Self::Open(file) => file.metadata().ok().map(|own| own.len()),
+        }
+    }
+}
+
+/// The files of `clip` with the `wanted` extensions beside its video, which is or was at `video`, in that
+/// order (module doc, Whose they are); those that are there. `is_meant` says whether the video is the one
+/// they go beside, from what it is now, if it is here.
+pub(super) fn read_beside(
+    clip: ClipId,
+    video: &Path,
+    is_meant: impl FnOnce(Option<FileStamp>) -> bool,
+    wanted: &[&'static str],
+) -> Result<Vec<(&'static str, Content)>, TransferError> {
+    let failed = |error| TransferError::file(text!("file.read"))(error);
+    let read = while_it_stays(clip, video, |(json, own), placed| {
+        if !is_meant(placed.map(|(size, modified)| FileStamp { size, modified })) {
+            return Err(TransferError::FileChanged);
+        }
+        let mut files = Vec::new();
+        for &extension in wanted {
+            let path = video.with_extension(extension);
+            let content = match extension {
+                SIDECAR => Ok(Content::Whole(json.to_vec())),
+                INPUT if own.input_removed => continue,
+                INPUT => File::open(path).map(Content::Open),
+                LAYOUT_EXTENSION => File::open(video).map(Content::Open),
+                _ => std::fs::read(path).map(Content::Whole),
+            };
+            match content {
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                content => files.push((extension, content.map_err(failed)?)),
+            }
+        }
+        Ok(files)
+    });
+    match read {
+        Ok(files) => files,
+        Err(NotProven::NotThere | NotProven::Anothers) => Err(TransferError::FileChanged),
+        Err(NotProven::CannotTell(error)) => Err(failed(error)),
+    }
 }
 
 /// A file that went up.
@@ -66,30 +139,25 @@ impl<'a> std::ops::Deref for Small<'_, 'a> {
 }
 
 impl Small<'_, '_> {
-    /// Uploads the file at `path`, which is beside its video under `extension`.
+    /// Uploads `content`, the file beside a video under `extension`.
     pub(super) fn file(
         &self,
-        (extension, path): (&str, &Path),
+        (extension, content): (&str, &Content),
         place: Place<'_>,
         checksum: bool,
     ) -> Result<Sent, TransferError> {
-        if extension == INPUT {
-            return self.track(path, place, checksum);
-        }
-        let bytes = std::fs::read(path).map_err(TransferError::file(text!("file.read")))?;
-        let mark =
-            if extension == SIDECAR { digest_of(&bytes) } else { u64::try_from(bytes.len()).ok() };
-        Ok(Sent { mark, ..self.bytes(bytes, place, checksum)? })
+        let sent = match content {
+            Content::Whole(bytes) => self.bytes(bytes.clone(), place, checksum),
+            Content::Open(file) => self.track(file, place, checksum),
+        };
+        Ok(Sent { mark: content.mark(extension), ..sent? })
     }
 
-    /// Uploads the input track at `path`, which may be several parts long.
-    fn track(&self, path: &Path, place: Place<'_>, checksum: bool) -> Result<Sent, TransferError> {
-        let file = File::open(path).map_err(TransferError::file(text!("file.open")))?;
+    /// Uploads the input track `file`, which may be several parts long.
+    fn track(&self, file: &File, place: Place<'_>, checksum: bool) -> Result<Sent, TransferError> {
         let len = file.metadata().map_err(TransferError::file(text!("file.stamp")))?.len();
         let plan = PartPlan::cut(ByteSize::from_bytes(len), self.part_size.as_bytes());
-        let sent =
-            self.parts(&plan, place, checksum, |number| read_part(&file, &plan, number, checksum))?;
-        Ok(Sent { mark: Some(len), ..sent })
+        self.parts(&plan, place, checksum, |number| read_part(file, &plan, number, checksum))
     }
 
     /// Uploads `bytes` in one piece; the object it became.
@@ -135,14 +203,12 @@ impl Small<'_, '_> {
             .map(|number| self.part(&session, &read(number)?, &mut backoff))
             .collect::<Result<Vec<_>, _>>()
             .and_then(|parts| self.finish(&session, &parts, &mut backoff));
-        if sent.is_err()
-            && let Err(error) = Uploading(self.0).abort(&session, &mut backoff)
-        {
-            tracing::warn!("The unfinished upload of {name} stays on the target: {error}");
+        if sent.is_err() {
+            self.give_up(&session, &mut backoff);
         }
         sent.map(|RemoteRef { object, etag, version }| {
             let etag = etag.unwrap_or_default();
-            let stat = RemoteStat { size: plan.size(), etag, version, crc64nvme: None };
+            let stat = RemoteStat { size: plan.size(), etag, version, ..RemoteStat::default() };
             Sent { own: Recorded { object, stat }, mark: None }
         })
     }
@@ -157,13 +223,10 @@ impl Small<'_, '_> {
         let (number, md5, crc64nvme) = (part.number, Some(part.md5), part.crc64nvme);
         let is_whole = session.upload_id.is_none();
         let own = (len, Sum { md5, crc64nvme });
-        // Since the look for a free name the whole video went. Where nothing guards the name the place is
-        // asked once more; one of the clip's own is looked at by the target ([`ObjectPlan::over`]).
-        let mut looks =
-            is_whole && session.over.is_none() && self.target.guard() != Guard::Condition;
+        let mut looks = is_whole && self.may_meet_another(session);
         self.attempt_on_lane(backoff, text!("call.file"), || {
             if std::mem::replace(&mut looks, is_whole)
-                && let Some(own) = Uploading(self.0).lying(session, own)?
+                && let Some(own) = arrived(self.target, session, own)?
             {
                 return Ok(own);
             }
@@ -176,11 +239,18 @@ impl Small<'_, '_> {
             }
             match sent {
                 Err(error) if is_whole && error.is(Problem::Taken) => {
-                    Uploading(self.0).lying(session, own)?.ok_or(error)
+                    arrived(self.target, session, own)?.ok_or(error)
                 }
                 sent => sent,
             }
         })
+    }
+
+    /// Whether the file of `session` may meet another one's that the target does not look at: nobody else
+    /// has a name that was given once, and at one the file takes the place of the target looks
+    /// ([`ObjectPlan::over`]).
+    fn may_meet_another(&self, session: &Session) -> bool {
+        session.over.is_none() && !self.target.is_once(&session.object)
     }
 
     fn finish(
@@ -189,19 +259,40 @@ impl Small<'_, '_> {
         parts: &[PieceDone],
         backoff: &mut Backoff,
     ) -> Result<RemoteRef, TransferError> {
+        let looks = session.upload_id.is_some() && self.may_meet_another(session);
         let crc64nvme = crc64_of_parts(parts.iter().map(|part| (part.crc64nvme, part.len)))
             .filter(|_| session.checksum);
-        self.attempt_on_lane(backoff, text!("call.finish"), || {
+        let mut is_found = false;
+        let finished = self.attempt_on_lane(backoff, text!("call.finish"), || {
+            if looks && let Some(there) = self.made(session, parts)? {
+                is_found = true;
+                return Ok(there);
+            }
             match self.target.finish(session, parts, crc64nvme) {
                 Err(error) if matches!(error.problem, Problem::Missing | Problem::Taken) => {
-                    self.made(session, parts)?.ok_or(error)
+                    let there = self.made(session, parts)?.ok_or(error)?;
+                    is_found = true;
+                    Ok(there)
                 }
                 finished => finished,
             }
-        })
+        });
+        if is_found {
+            self.give_up(session, backoff);
+        }
+        finished
     }
 
-    /// The object of `session`, when it is there already as `parts` make it.
+    /// Aborts `session`; what does not go stays for the next clean-up.
+    fn give_up(&self, session: &Session, backoff: &mut Backoff) {
+        if let Err(error) = Uploading(self.0).abort(session, backoff) {
+            let name = &session.object;
+            tracing::warn!("The unfinished upload of {name} stays on the target: {error}");
+        }
+    }
+
+    /// The object of `session`, when it is there already as `parts` make it; [`Problem::Taken`] when it may
+    /// be another one's ([`Self::may_meet_another`]).
     fn made(
         &self,
         session: &Session,
@@ -215,9 +306,43 @@ impl Small<'_, '_> {
         let is_same = now.size.as_bytes() == size
             && (etag.is_some_and(|etag| etag == bare_etag(&now.etag))
                 || crc64nvme.is_some() && crc64nvme == now.crc64nvme);
+        if !is_same && self.may_meet_another(session) {
+            return Err(TargetError::taken(text!("call.object")));
+        }
         let object = session.object.clone();
-        Ok(is_same.then_some(RemoteRef { object, etag: Some(now.etag), version: now.version }))
+        let version = now.version.filter(|_| self.target.is_once(&object));
+        Ok(is_same.then_some(RemoteRef { object, etag: Some(now.etag), version }))
     }
+}
+
+/// The whole object under the name of `session`, when it is what is sent there: `len` bytes with `sum`
+/// (module doc, Under the video's name). `None` when it has to go: none is there, or one it takes the place
+/// of; [`Problem::Taken`] when it is another one's.
+pub(super) fn arrived(
+    target: &dyn Target,
+    session: &Session,
+    (len, sum): (u64, Sum),
+) -> Result<Option<PieceDone>, TargetError> {
+    let now = match there(target, &session.object) {
+        // A key that may not list the bucket is told no more of an object that is not there \[docs:
+        // <https://docs.aws.amazon.com/AmazonS3/latest/API/API_HeadObject.html>\]. The send says the rest.
+        Err(error) if error.is(Problem::KeysRefused) => return Ok(None),
+        now => now?,
+    };
+    let Some(now) = now else { return Ok(None) };
+    if matches!(&session.over, Some(Over::One(over)) if over.matches(&now)) {
+        return Ok(None);
+    }
+    let Sum { md5, crc64nvme } = sum;
+    let is_same = now.size.as_bytes() == len
+        && (md5.is_some_and(|md5| bare_etag(&now.etag) == md5.to_string())
+            || crc64nvme.is_some() && crc64nvme == now.crc64nvme);
+    let is_ours = target.is_once(&session.object);
+    if !is_same {
+        return if is_ours { Ok(None) } else { Err(TargetError::taken(text!("call.object"))) };
+    }
+    let version = now.version.filter(|_| is_ours);
+    Ok(Some(PieceDone { number: 1, len, md5, etag: now.etag, crc64nvme, version }))
 }
 
 /// Reads part `number` of `plan` from `file` and hashes it; a file that ends before the part

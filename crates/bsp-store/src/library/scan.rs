@@ -24,6 +24,7 @@ use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
 use super::catalogue::{self, Catalogue};
+use super::proven::sidecar_by;
 use super::{ClipEntry, ClipFiles, LibraryScan};
 use crate::at_path;
 
@@ -57,8 +58,8 @@ pub fn is_anothers(video: &Path, clip: ClipId) -> bool {
 
 /// [`read_entry`], and [`read_listed`] with `on_copy`.
 fn read_at(video_path: &Path, on_copy: bool) -> io::Result<ClipEntry> {
-    let sidecar_path = video_path.with_extension("json");
-    let bytes = fs::read(&sidecar_path).map_err(|e| at_path(e, &sidecar_path))?;
+    let (sidecar_path, read) = sidecar_by(video_path, |path| fs::read(path));
+    let bytes = read.map_err(|e| at_path(e, &sidecar_path))?;
     let sidecar: Sidecar = serde_json::from_slice(&bytes)
         .map_err(|e| at_path(io::Error::new(io::ErrorKind::InvalidData, e), &sidecar_path))?;
     match sidecar.standing_copy().filter(|_| on_copy && !video_path.exists()) {
@@ -66,16 +67,20 @@ fn read_at(video_path: &Path, on_copy: bool) -> io::Result<ClipEntry> {
             let placed = (copy.size, copy.file_modified, ClipFiles::at(video_path)?);
             Ok(listed(sidecar, (video_path.to_owned(), sidecar_path), placed))
         }
-        None => with_video(sidecar, video_path),
+        None => with_video(sidecar, (video_path, sidecar_path)),
     }
 }
 
-/// The clip of `sidecar`, whose video is at `video_path`, as its files are now.
-pub(super) fn with_video(sidecar: Sidecar, video_path: &Path) -> io::Result<ClipEntry> {
+/// The clip of `sidecar`, which is, or will be, at `sidecar_path` beside its video at `video_path`, as its files
+/// are now.
+pub(super) fn with_video(
+    sidecar: Sidecar,
+    (video_path, sidecar_path): (&Path, PathBuf),
+) -> io::Result<ClipEntry> {
     let video = fs::metadata(video_path).map_err(|e| at_path(e, video_path))?;
     let (size, modified) = of_video(&video);
     let placed = (size, modified, ClipFiles::at(video_path)?);
-    Ok(listed(sidecar, (video_path.to_owned(), video_path.with_extension("json")), placed))
+    Ok(listed(sidecar, (video_path.to_owned(), sidecar_path), placed))
 }
 
 /// The size and time of a clip whose video is here: the video's.

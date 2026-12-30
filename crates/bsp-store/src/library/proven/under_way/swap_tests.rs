@@ -39,7 +39,7 @@ fn folder(entry: &ClipEntry) -> Vec<(String, String)> {
     let own = fs::read_dir(entry.video_path.parent().unwrap()).unwrap();
     let paths = own.map(|own| own.unwrap().path());
     let mut files: Vec<_> = paths
-        .filter(|path| path.extension().is_none_or(|own| own != "json"))
+        .filter(|path| path.extension().is_none_or(|own| !own.eq_ignore_ascii_case("json")))
         .map(|path| (file_name(&path), fs::read_to_string(&path).unwrap()))
         .filter(|(name, _)| !is_note(name))
         .collect();
@@ -164,10 +164,11 @@ fn a_sidecar_is_of_the_version_whose_fields_it_has() {
 
 /// A sync program brings the note back, and the file that became a clip since. That makes no second clip,
 /// and the one whose note it is is as free as ever. Regression (Astra, 30 December): the user had given
-/// the clip it became another name, and it became one more with the same id.
+/// the clip it became another name, and it became one more with the same id. So it did when another program
+/// had written the ending of its sidecar in capitals.
 #[test]
 fn what_became_a_clip_becomes_no_second_one() {
-    for name in ["a (2)", "z"] {
+    for (name, ending) in [("a (2)", "json"), ("z", "json"), ("z", "JSON")] {
         let scratch = Scratch::new("swap-again");
         let library = Catalogue::of(&scratch.paths());
         let entry = clip(&scratch);
@@ -175,7 +176,8 @@ fn what_became_a_clip_becomes_no_second_one() {
         let note = notes_of(&entry).remove(0);
         let words = fs::read(&note).unwrap();
         let beside = look(&scratch).into_iter().find(|own| own.id != entry.id).unwrap();
-        rename(&library, &beside, name).unwrap();
+        let beside = rename(&library, &beside, name).unwrap().sidecar_path;
+        fs::rename(&beside, beside.with_extension(ending)).unwrap();
         let mut files = folder(&entry);
         let own: serde_json::Value = serde_json::from_slice(&words).unwrap();
         let hidden = note.with_file_name(own["replace"]["new"]["video"][0].as_str().unwrap());

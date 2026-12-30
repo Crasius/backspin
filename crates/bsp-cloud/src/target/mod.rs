@@ -21,18 +21,37 @@
 //! [`Target::delete`] take. What goes beside a video that is there already is named in full
 //! ([`ObjectPlan::is_full_name`]): the root may be another one by now.
 //!
-//! # A name that is taken
-//! Nothing is written over something that is there. Two PCs write to one place, other programs put
-//! files into a folder, and what lies under a name may be the only copy of a clip.
-//! - **A new object gets a name under which nothing lies**, whatever its extension
-//!   ([`Target::free_name`]): the one it is to have, else the first of ` (2)`, ` (3)`, .. as in the
-//!   library. So the files beside a video find their names free too.
-//! - **Somebody may take it before the upload ends.** What is there stays ([`Problem::Taken`]), and
-//!   the transfer starts over under another name. What keeps a target from it is its [`Guard`].
-//! - **What takes the place of an object says which** ([`ObjectPlan::over`]), and only that one goes.
+//! # A name that is given once
+//! A bucket keeps an object by its name alone, and two PCs, other programs and earlier builds write to one
+//! bucket. A name that can have first this and then that video makes every delete and every resume guess
+//! whose write lies there now, and a write there lands on whatever came meanwhile. So **every new object of
+//! a bucket gets a name nobody ever had and nobody will have** ([`names::once`]): the one the clip has, and
+//! behind it 64 bits of the system's random numbers. What goes with a video has its name, mark and all, with
+//! another extension (`crate::CloudCopy::sibling`). So nothing is looked for before a write and nothing after
+//! it, no write asks for a condition, and one whose answer was lost goes again under the same name.
 //!
-//! A target that names its objects by itself ([`Target::names_objects`]) takes a name for a label,
-//! and two may have the same.
+//! People see the name without the mark ([`names::bare`]). A target that names its objects by itself
+//! ([`Target::names_objects`]) does the same on its side: it takes a name for a label, and two may have the
+//! same.
+//!
+//! **Which write a [`Recorded`] object is** follows from it, and there is no other rule:
+//! - under a name that was given once ([`Target::is_once`]) the name says it, whatever the size, the sums,
+//!   the version and the clocks say: nobody else writes there;
+//! - under any other name its version does, where the target recorded one;
+//! - with neither, nothing does. Size, `ETag` and checksum ([`RemoteStat`]) say that two objects
+//!   hold the same bytes, and another PC with the same clip writes the same bytes.
+//!
+//! # A name that is taken
+//! Two kinds of names may have others:
+//! - **In a folder on a share** people look for their clips, so names stay as the clips are called. A new
+//!   object gets one under which nothing lies, whatever its extension ([`Target::free_name`]): the one it is
+//!   to have, else the first of ` (2)`, ` (3)`, .. as in the library. Somebody may take it before the upload
+//!   ends. What is there stays ([`Problem::Taken`]): a share gives a finished file its name only where
+//!   nothing has it, and the transfer starts over under another name.
+//! - **In a bucket, the names of copies that earlier builds sent.** Nothing new comes there. An upload such
+//!   a build began there is given up and begins again ([`Target::may_go_on`]). Only a file beside such a
+//!   video may still change: what takes the place of an object says which ([`Over::One`]), and only
+//!   that one goes; one that is new there is made only where nothing is ([`Over::Nothing`]).
 //!
 //! # Errors
 //! [`TargetError`] says what failed in the target's own words and sorts every failure into one
@@ -41,14 +60,17 @@
 //! (`crate::transfer::retry`). No error holds a key, a signature or a signed URL.
 //!
 //! # Deleting
-//! What is deleted is the very object that was recorded, never what lies under its name now
-//! ([`Recorded`]): two PCs may write to one place, and other programs put files into a folder. Where
-//! the target keeps versions the recorded one goes, by its id. Elsewhere the object is looked at
-//! right before and has to be the recorded one in everything the target says of it. One that is not
-//! is [`Problem::Replaced`], and one that is gone [`Problem::Missing`]: nothing is asked for then.
+//! What is deleted is the very object that was recorded ([`Recorded`]; A name that is given once). Under a
+//! name that was given once that is whatever lies there. Under any other name it is the recorded version
+//! where there is one; elsewhere the object is looked at right before and has to be the recorded one in
+//! everything the target says of it. One that is not is [`Problem::Replaced`], and one that is gone
+//! [`Problem::Missing`]: nothing is asked for then.
 //!
 //! What another object came in the place of goes by itself ([`Target::retire`]), and only while that
-//! one is there and held ([`Target::hold`]).
+//! one is there and held ([`Target::hold`]). **In a bucket only what has a name that was given once goes so**
+//! ([`Target::retires`]). Under any other name two PCs may have the same clip, no record says whose write
+//! lies there, and nobody is there to ask: it stays until the user deletes it. A folder on a share tells
+//! the very file ([`share`]).
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod fake;
@@ -84,9 +106,10 @@ pub trait Target: Send + Sync {
     fn proof(&self) -> Proof {
         Proof::Ahead
     }
-    /// What keeps an upload from the place of another object, as its last probe found it.
-    fn guard(&self) -> Guard {
-        Guard::Condition
+    /// Where its objects lie, for one whose id does not say it: what is known of an upload to another
+    /// place is no use here.
+    fn place(&self) -> Option<String> {
+        None
     }
     /// Starts an upload, or picks up the one the journal names. A `resume` the target no longer
     /// knows is [`Problem::Missing`].
@@ -132,12 +155,22 @@ pub trait Target: Send + Sync {
         into.came(read).map_err(|_told_by_the_sink| TargetError::stopped(text!("call.read")))?;
         Ok(u64::try_from(read).unwrap_or(0))
     }
-    /// The full name for a new object that is to be called `name` under the root (module doc, A name
-    /// that is taken).
+    /// The full name for a new object that is to be called `name` under the root (module doc, A name that
+    /// is given once; A name that is taken).
     fn free_name(&self, name: &str) -> Result<String, TargetError>;
     /// Whether it names its objects by itself and takes a name for a label.
     fn names_objects(&self) -> bool {
         false
+    }
+    /// Whether the name `object` was given to one upload alone, ever (module doc, A name that is given
+    /// once). What lies under it, and beside it, is that upload's.
+    fn is_once(&self, _object: &str) -> bool {
+        self.names_objects()
+    }
+    /// Whether an upload that began under the name `object` goes on there: not where every new object gets a
+    /// name that is given once and this is none (module doc, A name that is taken).
+    fn may_go_on(&self, _object: &str) -> bool {
+        true
     }
     /// Whether what lies under the name of `video` and beside it says that it is `clip`'s; asked before
     /// that video is deleted. Only a place where other programs put clips too has to look.
@@ -159,8 +192,13 @@ pub trait Target: Send + Sync {
     }
     /// Deletes the object that was recorded and no other one (module doc, Deleting).
     fn delete(&self, own: &Recorded) -> Result<(), TargetError>;
-    /// The same with nobody who asked for it, because another one came in its place. A target whose
-    /// place the user may swap for a copy of it takes only what it knows for the very one.
+    /// Whether an object of the name `object` that was sent from here may go by itself (module doc,
+    /// Deleting).
+    fn retires(&self, object: &str) -> bool {
+        self.is_once(object)
+    }
+    /// The same as [`Self::delete`] with nobody who asked for it, because another one came in its place. A
+    /// target whose place the user may swap for a copy of it takes only what it knows for the very one.
     fn retire(&self, own: &Recorded) -> Result<(), TargetError> {
         self.delete(own)
     }
@@ -213,7 +251,6 @@ pub struct Probe {
     /// The target stores a full-object CRC64NVME and returns it.
     pub stores_crc64nvme: bool,
     pub proof: Proof,
-    pub guard: Guard,
 }
 
 /// What proves that the parts of an upload arrived as they were sent. A target is asked for no more
@@ -230,23 +267,6 @@ pub enum Proof {
     Checksum,
 }
 
-/// What keeps an upload from the place of an object that came there after the look for a free name
-/// (module doc, A name that is taken). As with [`Proof`], a target is trusted with no more than its
-/// connection test saw or its service documents.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Guard {
-    /// Nothing, so a new object gets a name that nobody else gives.
-    #[default]
-    OwnName,
-    /// Nothing either, but it keeps every object of a name as a version: one that comes after another
-    /// hides it and destroys nothing at that moment ([`s3`] says for how long). The name is looked at
-    /// right before the object is made.
-    Versions,
-    /// It makes an object only where there is none, when that is asked for.
-    Condition,
-}
-
 /// The object an upload makes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ObjectPlan {
@@ -259,9 +279,18 @@ pub struct ObjectPlan {
     pub part_size: ByteSize,
     /// The upload sends a CRC64NVME with every piece and for the whole object.
     pub checksum: bool,
-    /// What the target said of the object it takes the place of; `None` for one that goes where
-    /// nothing is (module doc, A name that is taken).
-    pub over: Option<RemoteStat>,
+    /// What has to be there under a name that others may have; `None` where nobody asks (module doc, A name
+    /// that is taken).
+    pub over: Option<Over>,
+}
+
+/// What lies under the name of an object that is about to be made there ([`ObjectPlan::over`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Over {
+    /// Nothing. [`Problem::Unsupported`] from a target that cannot hold to it.
+    Nothing,
+    /// The object the target said this of, whose place it takes.
+    One(RemoteStat),
 }
 
 impl ObjectPlan {
@@ -288,7 +317,7 @@ pub struct Session {
     pub held: Vec<HeldPiece>,
     pub checksum: bool,
     /// As in its plan ([`ObjectPlan::over`]); `None` for an upload that is only given up.
-    pub over: Option<RemoteStat>,
+    pub over: Option<Over>,
 }
 
 /// An upload the target holds unfinished, whoever began it.
@@ -518,6 +547,16 @@ impl TargetError {
 
     pub fn is(&self, problem: Problem) -> bool {
         self.problem == problem
+    }
+
+    /// The same as a matter of one clip where it says that the target refuses: it may refuse a delete and
+    /// take uploads, and a key that may not list a bucket is refused what is not there.
+    #[must_use]
+    pub fn of_one_clip(mut self) -> Self {
+        if self.class() == ErrorClass::Refused {
+            self.problem = Problem::Rejected;
+        }
+        self
     }
 }
 

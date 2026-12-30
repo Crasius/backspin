@@ -116,7 +116,7 @@ mod tests {
 
     fn entry_of(video: &std::path::Path, copy: CloudCopy) -> ClipEntry {
         let stamp = file_stamp(video).unwrap();
-        let mut sidecar: Sidecar = serde_json::from_str(Bench::SIDECAR).unwrap();
+        let mut sidecar: Sidecar = serde_json::from_str(&Bench::sidecar()).unwrap();
         sidecar.copies.push(copy.into_copy("Bench"));
         let text = serde_json::to_vec(&sidecar).unwrap();
         std::fs::write(video.with_extension("json"), text).unwrap();

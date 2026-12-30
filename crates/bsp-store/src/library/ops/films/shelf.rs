@@ -12,14 +12,13 @@
 //!   Nothing is ever deleted for not being named: settings that did not load would name none.
 //! - **Nobody writes into one**, as beside a clip ([`super`]).
 
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write as _};
+use std::fs::{self, File};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use bsp_model::clip::overlay::films::{FilmId, Films};
-use bsp_model::unfinished::Unfinished;
 
-use super::{copied, film_path, named_again};
+use super::{copied, film_path, made, named, named_again};
 use crate::library::ClipEntry;
 use crate::library::catalogue::Catalogue;
 use crate::{AppPaths, at_path};
@@ -46,14 +45,8 @@ impl Shelf {
 
     /// Puts the whole of a new film's file here.
     pub fn put(&self, id: FilmId, bytes: &[u8]) -> io::Result<()> {
-        let film = self.path(id);
-        let write = || {
-            fs::create_dir_all(&self.0)?;
-            let mut own = Unfinished::beside(&film, &mut OpenOptions::new())?;
-            own.write_all(bytes)?;
-            own.becomes(&film)
-        };
-        write().map_err(|error| at_path(error, &film))
+        fs::create_dir_all(&self.0).map_err(|error| at_path(error, &self.0))?;
+        made(bytes, &self.path(id))
     }
 
     /// Has the files of `films` here too, which lie beside the video of `clip`. One that is here already stays,
@@ -94,8 +87,7 @@ impl Shelf {
                 film => film.map_err(|error| at_path(error, &from))?,
             };
             if !named_again((&film, &from), &to)? {
-                let copy = copied(&film, &to, &|_| true)?;
-                copy.becomes(&to).map_err(|error| at_path(error, &to))?;
+                named(copied(&film, &to, &|_| true)?, &to)?;
             }
         }
         Ok(())

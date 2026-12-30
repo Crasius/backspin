@@ -23,7 +23,7 @@ use super::{ClipUpload, Lanes, Transfer};
 use crate::pace::{Pace, Progress};
 use crate::target::fake::FakeTarget;
 use crate::target::{
-    ByteRange, Guard, ObjectPlan, Piece, PieceDone, Probe, Recorded, RemoteRef, RemoteStat, Resume,
+    ByteRange, ObjectPlan, Piece, PieceDone, Probe, Recorded, RemoteRef, RemoteStat, Resume,
     Session, Target, TargetError, TargetTraits, Unfinished,
 };
 use crate::wait::StopSignal;
@@ -126,8 +126,11 @@ impl Target for Line<'_> {
     fn free_name(&self, name: &str) -> Result<String, TargetError> {
         self.inner.free_name(name)
     }
-    fn guard(&self) -> Guard {
-        self.inner.guard()
+    fn is_once(&self, object: &str) -> bool {
+        self.inner.is_once(object)
+    }
+    fn may_go_on(&self, object: &str) -> bool {
+        self.inner.may_go_on(object)
     }
     fn hang_up(&self) {
         self.inner.hang_up();
@@ -158,9 +161,6 @@ fn upload_all(bench: &Bench, clips: &[Clip], lanes: usize, at_once: usize) -> Ti
                         clip: *id,
                         target: &target,
                         video,
-                        picture: None,
-                        input: None,
-                        sidecar: &video.with_extension("json"),
                         recording: false,
                         journal: &bench.path(&format!("journals/{id}.json")),
                         checksum: false,
@@ -183,7 +183,7 @@ fn a_backlog_side_by_side_and_one_after_another() {
         let clip = |(at, len): (usize, &usize)| {
             let id = ClipId::from_u128(u128::try_from(at).unwrap() + 1);
             let video = bench.file(&format!("{name}/clip-{at}.mp4"), *len);
-            let sidecar = Bench::SIDECAR.replace("\"id\":\"7\"", &format!("\"id\":\"{id}\""));
+            let sidecar = Bench::sidecar_of(id);
             fs::write(video.with_extension("json"), sidecar).unwrap();
             (id, video)
         };

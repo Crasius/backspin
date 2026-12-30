@@ -6,6 +6,7 @@ use std::sync::Arc;
 use backspin_contract::op::FaultKind;
 use backspin_contract::storage::{self as said, Bringing, Target as Said};
 use backspin_contract::{Blob, answer};
+use bsp_cloud::transfer::HELD;
 use bsp_cloud::wait::StopSignal;
 use bsp_i18n::{Kept, kept};
 use bsp_model::time::{TimeSpan, Timestamp};
@@ -54,7 +55,10 @@ impl PlaceDesk {
         };
         let stop = Arc::new(StopSignal::new());
         let hung = reach.clone();
-        stop.on_stop(move || hung.target().hang_up());
+        stop.on_stop(move || {
+            hung.target().hang_up();
+            HELD.wake();
+        });
         self.looks.running = Some((wanted, Arc::clone(&stop)));
         self.looks.bringing = (wanted == Wanted::Everything).then(Bringing::default);
         let look = Look {

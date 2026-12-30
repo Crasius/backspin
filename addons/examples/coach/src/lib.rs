@@ -20,9 +20,10 @@ impl Addon for Coach {
 
 impl Coach {
     fn player(&self, clip: &Clip) -> View {
+        let notes = ClipNotes::new(clip.id, self.notes.clone());
         let notes_side = column((
             heading(t!("notes")),
-            region("notes").about(&clip.id).or(self.notes(clip)).grow(),
+            region("notes").about(&clip.id).or(notes).grow(),
             region(area::PLAYER_ACTIONS),
         ));
         let clip_side = column((
@@ -32,31 +33,36 @@ impl Coach {
         ));
         row((notes_side.width(300.0), clip_side.grow())).gap(Space::Large)
     }
+}
 
-    fn notes(&self, clip: &Clip) -> View {
-        let notes = self.notes.get(clip.id.to_string()).unwrap_or_default();
-        let note_lines: Vec<View> = notes
-            .into_iter()
-            .enumerate()
-            .map(|(index, note)| {
-                let remove = button("").icon(Icon::X).named(t!("remove")).quiet();
-                let remove = remove.on_click(Self::remove_note.with((clip.id, index)));
-                row((text(note).grow(), remove))
-            })
-            .collect();
-        let new_note =
-            text_field("").placeholder(t!("new")).on_submit(Self::add_note.with(clip.id));
+/// What was noted on one clip: a line for each note, and a field for the next one.
+#[component]
+struct ClipNotes {
+    clip: ClipId,
+    all_notes: SavedMap<Vec<String>>,
+}
+
+impl Component for ClipNotes {
+    fn view(&self) -> View {
+        let notes = self.all_notes.get(self.clip.to_string()).unwrap_or_default();
+        let note_lines = notes.into_iter().enumerate().map(|(index, note)| {
+            let remove = button("").icon(Icon::X).named(t!("remove")).quiet();
+            row((text(note).grow(), remove.on_click(Self::remove_note.with(index))))
+        });
+        let new_note = text_field("").placeholder(t!("new")).on_submit(Self::add_note);
         column((scroll(note_lines).grow(), new_note))
     }
+}
 
-    fn add_note(&self, clip: ClipId, note: String) {
+impl ClipNotes {
+    fn add_note(&self, note: String) {
         if !note.trim().is_empty() {
-            self.notes.update(clip.to_string(), |notes| notes.push(note));
+            self.all_notes.update(self.clip.to_string(), |notes| notes.push(note));
         }
     }
 
-    fn remove_note(&self, (clip, index): (ClipId, usize)) {
-        self.notes.update(clip.to_string(), |notes| {
+    fn remove_note(&self, index: usize) {
+        self.all_notes.update(self.clip.to_string(), |notes| {
             if index < notes.len() {
                 notes.remove(index);
             }

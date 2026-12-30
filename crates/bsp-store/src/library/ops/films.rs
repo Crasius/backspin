@@ -12,7 +12,7 @@
 //!   into a finished video either; a cut puts another one in its place ([`crate::library::cut_video`]). Where the
 //!   drive cannot, it is a copy, and so is one of any other file, which its own program may write.
 //! - **Whole or not there.** A copy has a hidden name until all of it is there, and goes with its program
-//!   (`bsp_model::unfinished`).
+//!   (`bsp_model::unfinished`) or when it cannot get its own name.
 //! - **The file comes before its entry and goes after it.** Who dies in between leaves a file that goes with
 //!   its clip.
 //! - **A look many clips follow** has its files in one place for all of them ([`shelf`]).
@@ -130,12 +130,7 @@ pub fn take(
         }
         Origin::Made(bytes) => {
             let (_lock, film) = beside()?;
-            let write = || {
-                let mut own = Unfinished::beside(&film, &mut OpenOptions::new())?;
-                own.write_all(bytes)?;
-                own.becomes(&film)
-            };
-            return write().map_err(|error| at_path(error, &film));
+            return made(bytes, &film);
         }
     };
     let film = film_path(&clip.video_path, id);
@@ -144,7 +139,7 @@ pub fn take(
     let copy = copied(&from, &film, told)?;
     // The clip may have got another name since.
     let (_lock, film) = beside()?;
-    copy.becomes(&film).map_err(|error| at_path(error, &film))
+    named(copy, &film)
 }
 
 /// Whether [`take`] copies `length` bytes to a drive with `free` ones. A drive that does not say is left to
@@ -186,6 +181,28 @@ fn copied(from: &File, film: &Path, told: Told<'_>) -> io::Result<Unfinished> {
         gone += read as u64;
     }
     Err(io::ErrorKind::Interrupted.into())
+}
+
+/// The file `film`, made of `bytes`.
+fn made(bytes: &[u8], film: &Path) -> io::Result<()> {
+    let write = || {
+        let mut own = Unfinished::beside(film, &mut OpenOptions::new())?;
+        own.write_all(bytes)?;
+        Ok(own)
+    };
+    named(write().map_err(|error| at_path(error, film))?, film)
+}
+
+/// Gives the whole `copy` the name `film`. One that cannot get it goes: what it was made of is still there, and
+/// left behind a video would be taken for a clip that only lacks its name.
+fn named(copy: Unfinished, film: &Path) -> io::Result<()> {
+    let own = copy.path().to_owned();
+    copy.becomes(film).map_err(|error| {
+        if let Err(error) = fs::remove_file(&own) {
+            tracing::warn!("{} stays without a name: {error}", file_name(&own));
+        }
+        at_path(error, film)
+    })
 }
 
 /// The films' files of a new clip, which go with this unless the clip got them ([`Self::stay`]).
@@ -240,7 +257,7 @@ pub fn give(
     }
     drop(lock);
     for (film, to) in to_copy {
-        copied(&film, &to, &|_| true)?.becomes(&to).map_err(|error| at_path(error, &to))?;
+        named(copied(&film, &to, &|_| true)?, &to)?;
         given.0.push(to);
     }
     Ok(given)

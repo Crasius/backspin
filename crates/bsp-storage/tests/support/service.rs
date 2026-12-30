@@ -40,6 +40,8 @@ struct Inside {
     /// How often its files were listed, and whether the next lists wait.
     lists: usize,
     holds_lists: bool,
+    /// The files its lists do not name though it has them.
+    unlisted: Vec<String>,
     /// How many uploads began.
     count: usize,
     /// How many parts came whole.
@@ -102,9 +104,32 @@ impl Cloud {
         self.until(|inside| inside.deletes >= count);
     }
 
+    /// The labels of its files, by their ids.
+    pub(crate) fn names(&self) -> BTreeMap<String, String> {
+        let inside = self.inside();
+        inside.held.keys().map(|id| (id.clone(), inside.begun[id].name.clone())).collect()
+    }
+
+    /// Another PC sent a file of `bytes` with the label `name`; its id.
+    pub(crate) fn lays(&self, name: &str, bytes: &[u8]) -> String {
+        let mut inside = self.inside();
+        inside.count += 1;
+        let id = format!("object-{:03}", inside.count);
+        let size = u64::try_from(bytes.len()).expect(OWN);
+        let file = Begin { name: name.to_owned(), bytes: size, part_bytes: size, is_test: false };
+        inside.begun.insert(id.clone(), file);
+        inside.held.insert(id.clone(), bytes.to_vec());
+        id
+    }
+
     /// Its lists do not name the file any more, and it does not give it out.
     pub(crate) fn loses(&self, object: &str) {
         self.inside().held.remove(object).expect("it has the file");
+    }
+
+    /// Its lists do not name the file any more, and it still gives it out.
+    pub(crate) fn does_not_list(&self, object: &str) {
+        self.inside().unlisted.push(object.to_owned());
     }
 
     /// Whoever asks for a list waits until it is let go.
@@ -337,7 +362,8 @@ impl Cloud {
                 encode(&given.collect::<Vec<_>>())
             }
             "list" => {
-                let stored = inside.held.iter().map(|(object, held)| Stored {
+                let listed = inside.held.iter().filter(|own| !inside.unlisted.contains(own.0));
+                let stored = listed.map(|(object, held)| Stored {
                     object: object.clone(),
                     name: inside.begun[object].name.clone(),
                     bytes: len(held),

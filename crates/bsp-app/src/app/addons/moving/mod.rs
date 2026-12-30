@@ -81,6 +81,7 @@ use bsp_model::ids::ClipId;
 use bsp_model::units::ByteSize;
 use bsp_store::AppPaths;
 use bsp_store::library::ClipEntry;
+use bsp_store::library::catalogue::Catalogue;
 use egui::Context;
 use ui_library::Library;
 use ui_library::logic::words::title;
@@ -104,6 +105,7 @@ const AGAIN_AFTER: f64 = 10.0;
 
 /// The app's move of clips (module doc).
 pub struct Moves {
+    library: Arc<Catalogue>,
     run: Option<Run>,
     paths: AppPaths,
     /// The clip on its way, for the workers that write next to clips (`writes`).
@@ -201,6 +203,7 @@ impl Moves {
         let held = writes::Held::guarding(parts);
         held.set(run.as_ref().and_then(|run| run.current).into_iter().collect());
         Self {
+            library: Arc::clone(&parts.library),
             run,
             paths,
             held,
@@ -418,8 +421,9 @@ fn save(app: &mut App, ctx: &Context) {
     let videos = left.iter().filter_map(|clip| app.library.entry(*clip));
     let videos: Vec<PathBuf> = videos.map(|entry| entry.video_path.clone()).collect();
     let (run, file) = (app.moves.run.clone(), app.moves.paths.clip_move_file());
+    let library = Arc::clone(&app.moves.library);
     let worker = Worker::start(ctx, move |_| {
-        let settled = run::settle(&videos).and_then(|()| run::save(&file, run.as_ref()));
+        let settled = run::settle(&library, &videos).and_then(|()| run::save(&file, run.as_ref()));
         Worked::Saved(settled.map(|()| left))
     });
     app.moves.doing = Doing::Working { worker, is_cuttable: false };
@@ -484,7 +488,8 @@ fn look(app: &mut App, ctx: &Context) {
         gives_up: way.gives_up.is_some(),
     };
     let (file, cache) = (paths.clip_move_file(), paths.addon_dir(&run.from));
-    let look = Look { run, file, clip, video, case, cache, free: app.moves.free };
+    let library = Arc::clone(&app.moves.library);
+    let look = Look { library, run, file, clip, video, case, cache, free: app.moves.free };
     app.moves.unsaved = false;
     let worker = Worker::start(ctx, move |_| Worked::Looked(Box::new(run::look(look))));
     app.moves.doing = Doing::Working { worker, is_cuttable: false };
@@ -648,6 +653,8 @@ fn own_work(app: &mut App, ctx: &Context, step: Step, entry: &ClipEntry) {
     let Some(run) = app.moves.run.clone() else { return };
     let (entry, cut) = (entry.clone(), !matches!(step, Step::Leave));
     let has_copy = entry.sidecar.copies.iter().any(|copy| copy.addon == run.from);
-    let worker = Worker::start(ctx, move |heard| worker::own_work(step, &run, &entry, heard));
+    let library = Arc::clone(&app.moves.library);
+    let worker =
+        Worker::start(ctx, move |heard| worker::own_work(step, (&library, &run), &entry, heard));
     app.moves.doing = Doing::Working { worker, is_cuttable: cut && has_copy };
 }

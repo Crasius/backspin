@@ -593,6 +593,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
+name = "beside"
+version = "0.1.0"
+dependencies = [
+ "backspin",
+]
+
+[[package]]
 name = "bit-set"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -719,6 +726,7 @@ version = "0.8.0"
 dependencies = [
  "backspin-cloud",
  "backspin-contract",
+ "beside",
  "bsp-addon-stage",
  "bsp-decode",
  "bsp-draw",
@@ -795,6 +803,7 @@ dependencies = [
  "crc-fast",
  "md-5",
  "rcgen",
+ "ring",
  "rustls",
  "rustls-platform-verifier",
  "rusty-s3",
@@ -898,6 +907,7 @@ dependencies = [
  "bsp-ring",
  "bsp-store",
  "bsp-testkit",
+ "png",
  "rtrb",
  "serde",
  "thiserror 2.0.21",
@@ -5792,6 +5802,7 @@ version = "0.8.0"
 dependencies = [
  "backspin-contract",
  "base64 0.23.1",
+ "beside",
  "bsp-addon-stage",
  "bsp-i18n",
  "bsp-input",
@@ -5820,6 +5831,7 @@ dependencies = [
 name = "ui-library"
 version = "0.8.0"
 dependencies = [
+ "backspin",
  "backspin-contract",
  "bsp-addon-stage",
  "bsp-decode",
@@ -5853,9 +5865,12 @@ dependencies = [
  "bsp-model",
  "bsp-store",
  "egui",
+ "image",
  "keyboard-overlay",
  "mouse-overlay",
  "serde_json",
+ "tracing",
+ "ui-base",
  "ui-theme",
  "ui-view",
  "ui-widgets",
@@ -5886,6 +5901,7 @@ name = "ui-settings"
 version = "0.8.0"
 dependencies = [
  "backspin-contract",
+ "beside",
  "bsp-addon-stage",
  "bsp-games",
  "bsp-i18n",
@@ -5896,6 +5912,7 @@ dependencies = [
  "bsp-store",
  "egui",
  "egui_kittest",
+ "image",
  "keyboard-overlay",
  "mouse-overlay",
  "serde",

@@ -104,7 +104,6 @@ use bsp_i18n::{Kept, Text, kept, text};
 use bsp_model::ids::ClipId;
 use bsp_model::units::ByteSize;
 use bsp_store::library::{FileIdentity, HeldFile};
-use serde::Deserialize;
 
 use super::{
     ByteRange, HeldPiece, Hold, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, Recorded,
@@ -115,7 +114,7 @@ use crate::limit::Limits;
 use crate::transfer::{PART_SIZE, PartPlan};
 use crate::verify::{Crc64Nvme, bare_etag, expected_etag, md5_kind};
 use errors::of_io;
-use files::Going;
+use files::{Going, Named};
 
 const DELETE: Text = text!("share.delete");
 
@@ -124,12 +123,6 @@ struct Made {
     own: Recorded,
     /// When the share says it was written last.
     modified: SystemTime,
-}
-
-/// Whose clip a sidecar is.
-#[derive(Deserialize)]
-struct Named {
-    id: ClipId,
 }
 
 /// A folder on a share (module doc).
@@ -403,6 +396,11 @@ impl Target for ShareTarget {
         Proof::Checksum
     }
 
+    /// Every folder of an add-on goes by one id.
+    fn place(&self) -> Option<String> {
+        Some(self.root.to_string_lossy().into_owned())
+    }
+
     fn traits(&self) -> TargetTraits {
         TargetTraits {
             reads_ranges: true,
@@ -432,7 +430,7 @@ impl Target for ShareTarget {
             }
             Err(error) => return Err(self.failed(&error, kept!("share.opening", folder))),
         }
-        let probe = self.root.join(format!(".backspin-test-{}.tmp", names::new_id()));
+        let probe = self.root.join(format!(".backspin-test-{}.tmp", names::new_id()?));
         let bytes: Vec<u8> = (0..=255_u8).cycle().take(64 << 10).collect();
         let is_hung_up = &self.hung_up();
         let (up, down) = (&*self.limits.up, &*self.limits.down);
@@ -456,8 +454,7 @@ impl Target for ShareTarget {
         let can_delete = std::fs::remove_file(&probe).is_ok();
         match read {
             Ok(back) if back.size == len && back.crc64nvme == Crc64Nvme::of(&bytes) => {
-                let (proof, guard) = (self.proof(), self.guard());
-                Ok(Probe { can_delete, stores_crc64nvme: true, proof, guard })
+                Ok(Probe { can_delete, stores_crc64nvme: true, proof: self.proof() })
             }
             Ok(_) => Err(TargetError::new(Problem::Damaged, kept!("share.test_differs", folder))),
             Err(error) => Err(self.stepped(&error, kept!("share.reading_test", folder))),
@@ -491,7 +488,7 @@ impl Target for ShareTarget {
             std::fs::create_dir_all(folder)
                 .map_err(|error| self.failed(&error, text!("share.make_folder")))?;
         }
-        let id = names::new_id();
+        let id = names::new_id()?;
         files::open_for_piece(&unfinished::temp_of(&place, &id), true, false)
             .map_err(|error| self.failed(&error, text!("share.start")))?;
         self.cuts().insert(id.clone(), object.part_size.as_bytes());
@@ -635,11 +632,11 @@ impl Target for ShareTarget {
             }
             lying => lying.map_err(|error| self.failed(&error, text!("share.list_folder")))?,
         };
-        Ok(names::free_among(name, |stem| {
+        names::free_among(name, |stem| {
             let file = stem.rsplit_once('/').map_or(stem, |(_, file)| file);
             let own = format!("{}.", file.to_lowercase());
             lying.iter().any(|there| there.starts_with(&own))
-        }))
+        })
     }
 
     /// By the sidecar beside it (module doc, Deleting). A video that is gone is nobody's.
@@ -680,6 +677,11 @@ impl Target for ShareTarget {
     fn delete(&self, own: &Recorded) -> Result<(), TargetError> {
         self.connect()?;
         self.held_as(own, DELETE)?.delete().map_err(|error| self.failed(&error, DELETE))
+    }
+
+    /// Any may: what goes is told by the very file it is, not by its name.
+    fn retires(&self, _object: &str) -> bool {
+        true
     }
 
     fn retire(&self, own: &Recorded) -> Result<(), TargetError> {

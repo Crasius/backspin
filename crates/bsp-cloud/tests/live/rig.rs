@@ -4,13 +4,15 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use bsp_cloud::TargetId;
 use bsp_cloud::pace::{Pace, Progress};
 use bsp_cloud::target::s3::S3Target;
-use bsp_cloud::target::{Probe, Target, Unfinished};
-use bsp_cloud::transfer::{FileUpload, Transfer, TransferError, Uploaded};
+use bsp_cloud::target::{ObjectPlan, Piece, Probe, Target, Unfinished};
+use bsp_cloud::transfer::{
+    CONNECTIONS, FileUpload, Lanes, PART_SIZE, Transfer, TransferError, Uploaded,
+};
 use bsp_cloud::verify::{Md5, expected_etag};
 use bsp_cloud::wait::StopSignal;
 use bsp_model::ids::ClipId;
@@ -31,6 +33,8 @@ pub struct Rig {
     pub clock: ManualClock,
     pub stop: StopSignal,
     pub progress: Progress,
+    /// The parts it sends at the same time.
+    pub lanes: usize,
     pub owns_dir: bool,
 }
 
@@ -46,7 +50,8 @@ impl Rig {
         let (stop, progress) = (StopSignal::new(), Progress::new());
         let wall = WallTime::from_unix_millis(1_794_500_000_000);
         let clock = ManualClock::new(Timestamp::from_hns(1), wall);
-        Self { live: live(), dir, prefix, clock, stop, progress, owns_dir }
+        let lanes = CONNECTIONS;
+        Self { live: live(), dir, prefix, clock, stop, progress, lanes, owns_dir }
     }
 
     pub fn say(&self, line: impl AsRef<str>) {
@@ -96,7 +101,8 @@ impl Rig {
         work: impl FnOnce(&Transfer<'_>) -> T,
     ) -> T {
         let pace = Pace::new(&self.clock, &self.stop);
-        let mut transfer = Transfer::new(target, &pace, &self.progress);
+        let lanes = Arc::new(Lanes::new(self.lanes));
+        let mut transfer = Transfer::new(target, &pace, &self.progress).sharing(lanes, false);
         transfer.part_size = ByteSize::from_bytes(part_size);
         work(&transfer)
     }
@@ -124,6 +130,26 @@ impl Rig {
                 checksum: self.probe().stores_crc64nvme,
             })
         })
+    }
+
+    /// Puts the small file `path` in the place of whatever `object` is, as a program of somebody else
+    /// does.
+    pub fn replace(&self, target: &dyn Target, object: &str, path: &Path) {
+        let sound = "the test's own files and names are sound";
+        let bytes = fs::read(path).expect(sound);
+        let len = u64::try_from(bytes.len()).expect(sound);
+        let plan = ObjectPlan {
+            name: object.to_owned(),
+            is_full_name: true,
+            size: ByteSize::from_bytes(len),
+            part_size: ByteSize::from_bytes(PART_SIZE),
+            checksum: false,
+            over: None,
+        };
+        let session = target.begin(&plan, None).expect(sound);
+        let (md5, mut body) = (Some(Md5::of(&bytes)), bytes.as_slice());
+        let piece = Piece { number: 1, len, md5, crc64nvme: None, body: &mut body };
+        self.live.hold("replacing an object", target.send(&session, piece));
     }
 
     /// Removes what the test stored in the bucket and ends it (`live`, Cleanup and Lines).

@@ -39,7 +39,7 @@ fn a_copy_that_is_only_recorded_is_made_before_the_other_one_goes() {
     {
         let (world, yard) = (world(&format!("moving-stale-{name}")), Yard::new());
         yard.clip(&world, 1, S3, is_here);
-        record(&yard.entry(1), CLOUD, true);
+        yard.record(&yard.entry(1), CLOUD, true);
         let (mut stage, _) = start(world, &yard, &[S3, CLOUD]);
         choose(&mut stage, CLOUD_NAME, deletes);
         assert!(has(&stage, "1 clip is there already. Backspin checks that"));
@@ -79,7 +79,7 @@ fn two_versions_of_a_clip_stay_at_both_places() {
             let mut cut = yard.entry(1);
             cut.size = ByteSize::from_bytes(cut.size.as_bytes() / 2);
             cut.modified = cut.modified + TimeSpan::from_secs(60);
-            record(&cut, cut_at, true);
+            yard.record(&cut, cut_at, true);
             yard.there.lock().unwrap().insert((cut_at.to_owned(), 1));
             let (mut stage, _) = start(world, &yard, &[S3, CLOUD]);
             begin(&mut stage, CLOUD_NAME, deletes);
@@ -97,7 +97,7 @@ fn two_versions_of_a_clip_stay_at_both_places() {
 fn a_place_that_gives_no_answer_is_waited_for() {
     let (world, yard) = (world("moving-silent"), Yard::new());
     yard.clip(&world, 1, S3, true);
-    record(&yard.entry(1), CLOUD, true);
+    yard.record(&yard.entry(1), CLOUD, true);
     yard.there.lock().unwrap().insert((CLOUD.to_owned(), 1));
     yard.mood().fails.insert(at(CLOUD, CHECK_COPY, 1), "You are offline.");
     let (mut stage, _) = start(world, &yard, &[S3, CLOUD]);
@@ -158,7 +158,7 @@ fn the_clip_on_its_way_is_not_renamed_or_deleted() {
     assert_eq!(refused.to_string(), MOVING.get());
     writes.rename(&free, "Another name").unwrap();
     // The library's own way: its delete says why the clip stays.
-    stage.harness.state_mut().library.delete_here(held.id);
+    stage.harness.state_mut().library.delete_here(Arc::new(held.clone()));
     stage.open(Page::Library);
     until_says(&mut stage, MOVING.get());
     assert!(held.video_path.exists() && held.sidecar_path.exists());

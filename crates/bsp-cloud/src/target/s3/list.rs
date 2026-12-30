@@ -25,15 +25,10 @@ pub struct Listed {
     pub modified: String,
 }
 
-/// The objects under the target's folder.
+/// The objects under the target's folder, every page.
 pub(super) fn all(target: &S3Target) -> Result<Vec<Listed>, TargetError> {
-    let folder =
+    let prefix =
         if target.prefix.is_empty() { String::new() } else { format!("{}/", target.prefix) };
-    under(target, &folder)
-}
-
-/// Every page of the objects whose name begins with `prefix`.
-pub(super) fn under(target: &S3Target, prefix: &str) -> Result<Vec<Listed>, TargetError> {
     let what = text!("call.objects");
     let mut objects = Vec::new();
     let mut next: Option<String> = None;
@@ -42,7 +37,7 @@ pub(super) fn under(target: &S3Target, prefix: &str) -> Result<Vec<Listed>, Targ
         let query = action.query_mut();
         query.insert("list-type", "2");
         if !prefix.is_empty() {
-            query.insert("prefix", prefix.to_owned());
+            query.insert("prefix", prefix.as_str());
         }
         if let Some(token) = next {
             query.insert("continuation-token", token);

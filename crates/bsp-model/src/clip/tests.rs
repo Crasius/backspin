@@ -115,9 +115,14 @@ fn sidecar_round_trips() {
         tags: vec!["clutch".to_owned(), "for-video".to_owned()],
         facets: Vec::new(),
         copies: vec![copy("r2", true)],
-        overlay: Some(InputOverlay { on: true, ..InputOverlay::default() }),
+        overlay: Some(InputOverlay {
+            on: true,
+            films: Films { all: Vec::new(), order: vec!["mouse-overlay/pad".to_owned()] },
+            ..InputOverlay::default()
+        }),
         brought_back: true,
         moved_from: vec![crate::addon::AddonId::cloud_s3()],
+        interrupted: Some(super::Interrupted::Before),
         input_removed: true,
         ext: [("league/match".to_owned(), "gaF4AQ==".to_owned())].into(),
         collections: vec![CollectionId::from_u128(9), CollectionId::from_u128(4)],
@@ -158,7 +163,7 @@ fn a_file_without_the_newer_fields_loads_and_names_none_of_them() {
     // What a clip does not have it does not name, so its file keeps the older versions' shape.
     let newer =
         ["kinds", "tags", "copies", "overlay", "brought_back", "moved_from", "input_removed"];
-    for field in newer.into_iter().chain(["collections", "began"]) {
+    for field in newer.into_iter().chain(["collections", "began", "films", "interrupted"]) {
         assert!(!json.contains(field), "{field}: {json}");
     }
 }
@@ -215,10 +220,10 @@ fn the_sidecar_fixtures_of_versions_1_to_5_load() {
     }
 }
 
-/// An overlay a newer version wrote in a shape this one cannot read costs the layer's look,
-/// never the clip.
+/// An overlay a newer version wrote in a shape this one cannot read costs what lies over the clip, never the
+/// clip, and films in such a shape cost themselves alone.
 #[test]
-fn a_sidecar_with_an_unreadable_overlay_loads_without_one() {
+fn a_sidecar_with_an_unreadable_overlay_or_films_loads_without_them() {
     let base = std::fs::read_to_string(
         Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
             .join("tests")
@@ -230,6 +235,13 @@ fn a_sidecar_with_an_unreadable_overlay_loads_without_one() {
         let json = base.replacen('{', &format!("{{\"overlay\":{overlay},"), 1);
         let sidecar: Sidecar = serde_json::from_str(&json).unwrap();
         assert_eq!(sidecar.overlay, None, "{overlay}");
+        assert_eq!(sidecar.title.as_deref(), Some("Triple on Mirage"), "the clip loads");
+    }
+    for films in [r#""new shape""#, r#"{"all":{"3f9a2c71":{}}}"#, "null", "[1]"] {
+        let own = format!("{{\"overlay\":{{\"on\":true,\"films\":{films}}},");
+        let sidecar: Sidecar = serde_json::from_str(&base.replacen('{', &own, 1)).unwrap();
+        let overlay = sidecar.overlay.as_ref().unwrap();
+        assert!(overlay.on && overlay.films.is_empty(), "{films}");
         assert_eq!(sidecar.title.as_deref(), Some("Triple on Mirage"), "the clip loads");
     }
 }

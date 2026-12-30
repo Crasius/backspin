@@ -10,6 +10,9 @@
 //!   same picture zooms ([`view`]) until the shown ones are large and they are moved, sized, picked
 //!   and hidden ([`arrange`], [`pieces`]). Behind the parts for all games stands a drawn sample
 //!   scene ([`scene`]).
+//! - **One list** ([`list`]) of all that lies over the picture: the layers and the user's own pictures and
+//!   videos ([`film`]), which are files. The settings hold theirs as textures ([`stills`]), the editor on the
+//!   graphics card. A picked file becomes one in [`adding`].
 //! - **Stages as tabs**: Layout, one for each layer of pieces and, in the settings, Background are
 //!   always in view as a tab row ([`tray`], the editor's inspector); the stage is kept in
 //!   [`Editing`] and a tab, a double-click or Enter on the layer changes it
@@ -29,19 +32,24 @@
 //! - The rules of places, sizes and whose overlay a clip shows are pure ([`rules`]), and so are
 //!   the snap lines a dragged part lands on ([`snap`]) and the zoom ([`view`]).
 
+pub mod adding;
 pub mod arrange;
 pub mod canvas;
 pub mod demo;
 pub mod drawn;
+pub mod film;
 pub mod frames;
 pub mod history;
 pub mod layers;
+pub mod list;
 pub mod panel;
 pub mod part;
+pub mod picture_file;
 pub mod pieces;
 pub mod rules;
 pub mod scene;
 pub mod snap;
+pub mod stills;
 pub mod tray;
 pub mod view;
 pub mod whose;
@@ -57,6 +65,7 @@ use std::collections::HashMap;
 
 use bsp_model::clip::InputOverlay;
 use bsp_model::clip::overlay::KeySet;
+use bsp_model::clip::overlay::films::Film;
 use egui::{Id, Vec2};
 use ui_view::Pictures;
 
@@ -257,6 +266,8 @@ pub struct Ctx<'a, T: Target> {
     pub layers: &'a Layers,
     /// `None` while the clip's input is not read.
     pub source: Option<Source<'a>>,
+    /// The user's own pictures and videos ([`film`]).
+    pub films: film::Shown<'a>,
     /// The pictures of add-ons a drawing may show.
     pub pictures: &'a mut dyn Pictures,
     pub sliders: &'a mut Vec<Id>,
@@ -279,12 +290,18 @@ impl<T: Target> Ctx<'_, T> {
             } else {
                 own.square()
             };
-            look.on.then(|| rules::part_rect(look.place, extent, picture))
+            own.is_on(overlay).then(|| rules::part_rect(look.place, extent, picture))
         };
-        let here = self.edit.drawn.get(&part).and_then(|own| own.rect).unwrap_or(picture).center();
+        let films = &overlay.films;
+        let here = film::of(films, part).map(|own| rules::film_rect(own, picture));
+        let here = here.or_else(|| self.edit.drawn.get(&part)?.rect).unwrap_or(picture).center();
         let away = |other: &egui::Rect| other.center().distance_sq(here);
-        let others = self.layers.iter().filter(|own| own.part != part).filter_map(rect);
-        others.min_by(|a, b| away(a).total_cmp(&away(b)))
+        let layers = self.layers.iter().filter(|own| own.part != part).filter_map(rect);
+        let is_other = |own: &&Film| {
+            Part::of_film(own.id) != part && film::is_there(own, self.layers, self.films.at)
+        };
+        let films = films.iter().filter(is_other).map(|own| rules::film_rect(own, picture));
+        layers.chain(films).min_by(|a, b| away(a).total_cmp(&away(b)))
     }
 
     /// The overlays as they are, for a drag to go back to.

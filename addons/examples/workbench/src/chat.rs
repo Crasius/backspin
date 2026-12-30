@@ -3,7 +3,7 @@
 
 use backspin::prelude::*;
 
-use crate::{Workbench, page_intro};
+use crate::page_intro;
 
 #[derive(Clone, Debug)]
 pub struct ChatMessage {
@@ -31,7 +31,7 @@ struct ChatClip {
     game: &'static str,
 }
 
-pub fn first_messages() -> Vec<ChatMessage> {
+fn first_messages() -> Vec<ChatMessage> {
     vec![
         ChatMessage {
             id: 1,
@@ -80,9 +80,19 @@ pub fn first_messages() -> Vec<ChatMessage> {
     ]
 }
 
-impl Workbench {
-    pub fn chat_page(&self) -> View {
-        let messages = self.chat_messages.get();
+/// The messages of a squad, and the line to write one.
+#[component]
+pub struct Chat {
+    #[default(first_messages())]
+    messages: State<Vec<ChatMessage>>,
+    draft: State<String>,
+    shown_profile: State<Option<String>>,
+    playing_clip: State<Option<String>>,
+}
+
+impl Component for Chat {
+    fn view(&self) -> View {
+        let messages = self.messages.get();
         let intro = page_intro(
             "Squad Clip Chat",
             "Share highlights, mention teammates and jump straight into clips.",
@@ -91,8 +101,8 @@ impl Workbench {
             .pad(Space::Medium)
             .edge(Sides::bottom(1.0), Color::Line);
 
-        let profile_banner = self.chat_shown_profile.get().map(|name| profile_banner(&name));
-        let clip_banner = self.chat_playing_clip.get().map(|title| clip_banner(&title));
+        let profile_banner = self.shown_profile.get().map(|name| profile_banner(&name));
+        let clip_banner = self.playing_clip.get().map(|title| clip_banner(&title));
         column((
             header,
             profile_banner.map(|banner| column(banner).pad(Pads::of(16.0, 8.0))),
@@ -103,10 +113,12 @@ impl Workbench {
         ))
         .gap(0.0)
     }
+}
 
+impl Chat {
     /// The line at the foot of the chat to write a message in.
     fn composer(&self) -> View {
-        let draft = field(&self.chat_draft)
+        let draft = field(&self.draft)
             .placeholder("Message #squad-clips (Enter to send)")
             .on_submit(Self::send_message);
         let send = button("Send").primary().icon(Icon::ARROW_RIGHT).on_click(Self::send_draft);
@@ -118,19 +130,19 @@ impl Workbench {
     }
 
     fn show_profile(&self, name: &'static str) {
-        self.chat_shown_profile.set(Some(name.to_owned()));
+        self.shown_profile.set(Some(name.to_owned()));
     }
 
     fn close_profile(&self) {
-        self.chat_shown_profile.set(None);
+        self.shown_profile.set(None);
     }
 
-    fn play_chat_clip(&self, title: &'static str) {
-        self.chat_playing_clip.set(Some(title.to_owned()));
+    fn play_clip(&self, title: &'static str) {
+        self.playing_clip.set(Some(title.to_owned()));
     }
 
     fn retry_message(&self, id: u32) {
-        self.chat_messages.update(|messages| {
+        self.messages.update(|messages| {
             if let Some(failed) = messages.iter_mut().find(|message| message.id == id) {
                 failed.delivery = Delivery::Sent;
             }
@@ -138,7 +150,7 @@ impl Workbench {
     }
 
     fn send_draft(&self) {
-        self.send_message(self.chat_draft.get());
+        self.send_message(self.draft.get());
     }
 
     fn send_message(&self, draft: String) {
@@ -146,7 +158,7 @@ impl Workbench {
         if body.is_empty() {
             return;
         }
-        self.chat_messages.update(|messages| {
+        self.messages.update(|messages| {
             let last_id = messages.iter().map(|message| message.id).max().unwrap_or(0);
             messages.push(ChatMessage {
                 id: last_id + 1,
@@ -159,13 +171,13 @@ impl Workbench {
                 delivery: Delivery::Sent,
             });
         });
-        self.chat_draft.set(String::new());
+        self.draft.set(String::new());
     }
 }
 
 fn profile_banner(name: &str) -> View {
     let words = small(format!("Showing profile for {name}"));
-    let clear = button("Clear").quiet().on_click(Workbench::close_profile);
+    let clear = button("Clear").quiet().on_click(Chat::close_profile);
     banner(Tone::Accent, (icon(Icon::USERS).size(14.0).ink(Tone::Accent), words.grow(), clear))
 }
 
@@ -231,7 +243,7 @@ fn message_body(message: &ChatMessage) -> View {
         .strong()
         .ink(Tone::Accent)
         .fill(Color::Tone(Tone::Accent).faded(0.16))
-        .on_click(Workbench::show_profile.with(name));
+        .on_click(Chat::show_profile.with(name));
     text((mention, " ", message.body.clone()))
 }
 
@@ -245,8 +257,7 @@ fn delivery_line(message: &ChatMessage) -> Option<View> {
         }
         Delivery::Failed => {
             let warning = icon(Icon::WARNING_CIRCLE).size(14.0).ink(Tone::Bad);
-            let retry =
-                button("Try again").quiet().on_click(Workbench::retry_message.with(message.id));
+            let retry = button("Try again").quiet().on_click(Chat::retry_message.with(message.id));
             let reason = small("Could not send").tone(Tone::Bad);
             Some(row((warning, reason, retry)).gap(Space::Small))
         }
@@ -270,7 +281,7 @@ fn clip_card(clip: ChatClip) -> View {
         .edge(1.0, Color::Line);
     pressable(format!("Play {}", clip.title), face)
         .when(Hover, |look| look.edge(1.0, Tone::Accent))
-        .on_click(Workbench::play_chat_clip.with(clip.title))
+        .on_click(Chat::play_clip.with(clip.title))
 }
 
 /// A drawing in place of a frame of the clip, with a play sign and the clip's length.
@@ -297,6 +308,7 @@ fn clip_preview(length: &str) -> View {
 
 #[cfg(test)]
 mod tests {
+    use backspin::contract::place::Place;
     use backspin::contract::view::{On, Value};
     use backspin::test::TestApp;
 
@@ -326,5 +338,14 @@ mod tests {
         page.types("Nice ace!");
         page.change(On::Submit, Value::Text("Nice ace!".into()));
         assert!(page.sees("Nice ace!"));
+    }
+
+    #[test]
+    fn a_draft_is_still_there_when_the_user_comes_back_to_the_page() {
+        let mut app = TestApp::<Workbench>::new();
+        app.page("chat").types("Who has the clutch?");
+        app.leaves(&Place::Page);
+        app.page("chat").click("Send");
+        assert!(app.page("chat").sees("Who has the clutch?"));
     }
 }

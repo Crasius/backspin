@@ -17,16 +17,19 @@ use std::time::Duration;
 use bsp_model::clip::{ClipCopy, ClipKind};
 
 use super::*;
+use crate::library::catalogue::Catalogue;
 use crate::library::ops::update_sidecar_within;
 use crate::library::patch::patch_copy_within;
 use crate::library::{ClipEntry, CopyPatch, patch_brought_back, patch_copy, scan, update_sidecar};
-use crate::scratch::{Scratch, copy_of, place_fixture, shown, sidecar, write_clip};
+use crate::scratch::{Scratch, copy_of, paths_in, place_fixture, shown, sidecar, write_clip};
 
 /// Changes each side makes. With the lock taken out, 10 already lost one in each of 20 runs
 /// \[measured\].
 const ROUNDS: usize = 100;
 /// Tells the child its sidecar.
 const CHILD_ENV: &str = "BSP_STORE_LOCK_RACE";
+/// Tells the child the test's folder.
+const FOLDER_ENV: &str = "BSP_STORE_LOCK_FOLDER";
 /// The child's line when it is ready, and the parent's answer.
 const READY: &str = "lock race: ready";
 const GO: &str = "go";
@@ -34,10 +37,15 @@ const GO: &str = "go";
 /// The race's clip; each test has its own id, since the lock's name is the id's.
 const RACE_CLIP: u128 = 0x7ace;
 
+/// The sidecar at `path` as it is now.
+fn read_now(path: &Path, clip: ClipId) -> io::Result<Sidecar> {
+    Held::read(path, clip).map(|own| own.sidecar)
+}
+
 fn one_clip(scratch: &Scratch, id: u128) -> ClipEntry {
     let paths = scratch.paths();
     write_clip(&paths, "a", &sidecar(id, "cs2", ClipKind::Auto, 0), b"video");
-    scan(&paths).entries.remove(0)
+    scan(&Catalogue::of(&paths)).entries.remove(0)
 }
 
 /// The child's half: `ROUNDS` copies through the add-on's patch, each on its own target.
@@ -58,9 +66,11 @@ fn race_child() {
     io::stdin().lock().read_line(&mut go).unwrap();
     assert_eq!(go.trim(), GO, "the parent's start");
     let copy = copy_of(&entry, true);
+    let folder = PathBuf::from(std::env::var_os(FOLDER_ENV).unwrap());
+    let library = Catalogue::of(&paths_in(&folder));
     for round in 0..ROUNDS {
         let patch = CopyPatch::Record(ClipCopy { target: format!("c{round}"), ..copy.clone() });
-        patch_copy_within(&sidecar_path, entry.id, &patch, None).unwrap();
+        patch_copy_within(&library, (&sidecar_path, entry.id), &patch, None).unwrap();
     }
 }
 
@@ -71,6 +81,7 @@ fn race() -> (usize, usize) {
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "library::lock::tests::race_child", "--nocapture", "--test-threads=1"])
         .env(CHILD_ENV, &entry.sidecar_path)
+        .env(FOLDER_ENV, scratch.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -85,9 +96,10 @@ fn race() -> (usize, usize) {
     }
     let mut start = child.stdin.take().unwrap();
     writeln!(start, "{GO}").unwrap();
+    let library = Catalogue::of(&scratch.paths());
     for round in 0..ROUNDS {
         let tag = |sidecar: &mut Sidecar| sidecar.tags.push(format!("t{round}"));
-        update_sidecar_within(&entry, tag, None).unwrap();
+        update_sidecar_within(&library, &entry, tag, None).unwrap();
     }
     // The rest of the child's lines, so its harness never waits on a full pipe.
     let mut rest = String::new();
@@ -114,7 +126,9 @@ fn a_held_lock_refuses_a_writer_past_its_bound_and_is_free_once_released() {
     });
     assert_eq!(refused.join().unwrap().kind(), io::ErrorKind::TimedOut);
     drop(held);
-    let free = std::thread::spawn(move || update_sidecar(&entry, |s| s.favourite = true));
+    let free = std::thread::spawn(move || {
+        update_sidecar(&Catalogue::of(&scratch.paths()), &entry, |s| s.favourite = true)
+    });
     assert!(free.join().unwrap().unwrap().sidecar.favourite);
 }
 
@@ -145,9 +159,25 @@ fn a_patch_changes_only_its_own_entry_and_keeps_the_rest_of_the_file() {
     fs::write(path, serde_json::to_vec(&file).unwrap()).unwrap();
 
     let mine = ClipCopy { target: "b2".to_owned(), ..copy_of(&entry, false) };
-    assert!(patch_copy(path, entry.id, &CopyPatch::Record(mine.clone())).unwrap());
+    assert!(
+        patch_copy(
+            &Catalogue::of(&scratch.paths()),
+            path,
+            entry.id,
+            &CopyPatch::Record(mine.clone())
+        )
+        .unwrap()
+    );
     let again = ClipCopy { stands_for_video: true, ..mine.clone() };
-    assert!(patch_copy(path, entry.id, &CopyPatch::Record(again.clone())).unwrap());
+    assert!(
+        patch_copy(
+            &Catalogue::of(&scratch.paths()),
+            path,
+            entry.id,
+            &CopyPatch::Record(again.clone())
+        )
+        .unwrap()
+    );
     let raw: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     assert_eq!(raw["a_newer_field"], serde_json::json!({"kept": true}));
     assert_eq!((raw["version"].as_u64(), raw.get("cloud")), (Some(5), None));
@@ -156,12 +186,17 @@ fn a_patch_changes_only_its_own_entry_and_keeps_the_rest_of_the_file() {
     assert_eq!(targets, ["r2-main", "b2"], "the old entry converted, mine replaced");
     assert_eq!(now.copies[1], again);
 
-    let remove = CopyPatch::Remove { addon: mine.addon, target: "b2".to_owned() };
-    assert!(patch_copy(path, entry.id, &remove).unwrap());
-    assert!(!patch_copy(path, entry.id, &remove).unwrap(), "nothing left to remove");
+    let library = Catalogue::of(&scratch.paths());
+    let other = CopyPatch::Remove { was: mine };
+    let patched = patch_copy(&library, path, entry.id, &other).unwrap();
+    assert!(!patched, "another one is in its place by now");
+    assert_eq!(read_now(path, entry.id).unwrap().copies, now.copies);
+    let remove = CopyPatch::Remove { was: again };
+    assert!(patch_copy(&library, path, entry.id, &remove).unwrap());
+    assert!(!patch_copy(&library, path, entry.id, &remove).unwrap(), "nothing left to remove");
     assert_eq!(read_now(path, entry.id).unwrap().copies.len(), 1);
     let other = bsp_model::ids::ClipId::from_u128(8);
-    let refused = patch_copy(path, other, &remove).unwrap_err();
+    let refused = patch_copy(&Catalogue::of(&scratch.paths()), path, other, &remove).unwrap_err();
     assert_eq!(refused.kind(), io::ErrorKind::InvalidData);
 }
 
@@ -179,12 +214,12 @@ fn a_patched_old_file_keeps_its_markers_and_the_next_write_makes_it_describe_its
     let scratch = Scratch::new("lock-versions");
     let paths = scratch.paths();
     let path = place_fixture(&paths, "sidecar_v1.json");
-    let entry = scan(&paths).entries.into_iter().next().unwrap();
+    let entry = scan(&Catalogue::of(&paths)).entries.into_iter().next().unwrap();
     let before = shown(&entry.sidecar);
     assert_eq!(before.0.as_deref(), Some("3 kills"));
 
     let copy = copy_of(&entry, false);
-    assert!(patch_copy(&path, entry.id, &CopyPatch::Record(copy)).unwrap());
+    assert!(patch_copy(&Catalogue::of(&paths), &path, entry.id, &CopyPatch::Record(copy)).unwrap());
     let patched = raw(&path);
     assert_eq!(patched["version"], 5, "the version that has copies, not today's");
     assert_eq!(patched["markers"][0]["count"], 3, "the marker keeps the shape it had");
@@ -192,7 +227,9 @@ fn a_patched_old_file_keeps_its_markers_and_the_next_write_makes_it_describe_its
     let read = read_now(&path, entry.id).unwrap();
     assert_eq!((read.version, read.copies.len(), shown(&read)), (5, 1, before.clone()));
 
-    let written = update_sidecar(&entry, |sidecar| sidecar.favourite = false).unwrap();
+    let written =
+        update_sidecar(&Catalogue::of(&paths), &entry, |sidecar| sidecar.favourite = false)
+            .unwrap();
     let file = raw(&path);
     assert_eq!(file["version"], bsp_model::clip::SIDECAR_VERSION);
     assert_eq!(file["markers"][0]["value"], 3);
@@ -211,7 +248,7 @@ fn a_version_5_file_written_through_the_lock_describes_itself_and_shows_the_same
     let scratch = Scratch::new("lock-version-5");
     let paths = scratch.paths();
     let path = place_fixture(&paths, "sidecar_v5.json");
-    let entry = scan(&paths).entries.into_iter().next().unwrap();
+    let entry = scan(&Catalogue::of(&paths)).entries.into_iter().next().unwrap();
     let before = shown(&entry.sidecar);
     let _lock = ClipLock::take(entry.id).unwrap();
     let written = change_file(&path, entry.id, |sidecar| sidecar.favourite = true).unwrap();
@@ -238,20 +275,24 @@ fn a_write_keeps_the_old_overlay_and_every_word_it_does_not_know() {
     let scratch = Scratch::new("lock-unknown");
     let paths = scratch.paths();
     let path = place_fixture(&paths, "sidecar_v4_depth.json");
-    let entry = scan(&paths).entries.into_iter().next().unwrap();
+    let entry = scan(&Catalogue::of(&paths)).entries.into_iter().next().unwrap();
     let mut old = raw(&path);
     old["a_newer_field"] = serde_json::json!({"kept": true});
     old["overlay"]["mouse"]["a_newer_look"] = serde_json::json!(7);
     old["layers"] = serde_json::json!("a shape of tomorrow");
     fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
 
-    update_sidecar(&entry, |sidecar| sidecar.tags.push("again".to_owned())).unwrap();
+    update_sidecar(&Catalogue::of(&paths), &entry, |sidecar| sidecar.tags.push("again".to_owned()))
+        .unwrap();
     let file = raw(&path);
     for key in ["a_newer_field", "overlay", "layers", "facets", "trim"] {
         assert_eq!(file[key], old[key], "{key}");
     }
     assert_eq!(file["tags"], serde_json::json!(["clutch", "again"]));
-    update_sidecar(&entry, |sidecar| (sidecar.trim, sidecar.overlay) = (None, None)).unwrap();
+    update_sidecar(&Catalogue::of(&paths), &entry, |sidecar| {
+        (sidecar.trim, sidecar.overlay) = (None, None);
+    })
+    .unwrap();
     let file = raw(&path);
     assert_eq!((file["trim"].is_null(), file.get("overlay")), (true, None), "taken away");
 }
@@ -266,15 +307,29 @@ fn the_brought_back_mark_is_set_and_cleared_and_keeps_the_rest_of_the_file() {
     let entry = one_clip(&scratch, 0xb4c);
     let path = &entry.sidecar_path;
     let copy = copy_of(&entry, true);
-    assert!(patch_copy(path, entry.id, &CopyPatch::Record(copy.clone())).unwrap());
+    assert!(
+        patch_copy(
+            &Catalogue::of(&scratch.paths()),
+            path,
+            entry.id,
+            &CopyPatch::Record(copy.clone())
+        )
+        .unwrap()
+    );
     let mut file = raw(path);
     file["a_newer_field"] = serde_json::json!({"kept": true});
     fs::write(path, serde_json::to_vec(&file).unwrap()).unwrap();
     let version = file["version"].clone();
 
-    assert!(!patch_brought_back(path, entry.id, false).unwrap(), "clear already");
-    assert!(patch_brought_back(path, entry.id, true).unwrap());
-    assert!(!patch_brought_back(path, entry.id, true).unwrap(), "set already");
+    assert!(
+        !patch_brought_back(&Catalogue::of(&scratch.paths()), path, entry.id, false).unwrap(),
+        "clear already"
+    );
+    assert!(patch_brought_back(&Catalogue::of(&scratch.paths()), path, entry.id, true).unwrap());
+    assert!(
+        !patch_brought_back(&Catalogue::of(&scratch.paths()), path, entry.id, true).unwrap(),
+        "set already"
+    );
     let file = raw(path);
     assert_eq!(file["a_newer_field"], serde_json::json!({"kept": true}));
     assert_eq!(file["version"], version);
@@ -282,11 +337,12 @@ fn the_brought_back_mark_is_set_and_cleared_and_keeps_the_rest_of_the_file() {
     assert!(now.brought_back);
     assert_eq!(now.copies, [copy]);
 
-    assert!(patch_brought_back(path, entry.id, false).unwrap());
+    assert!(patch_brought_back(&Catalogue::of(&scratch.paths()), path, entry.id, false).unwrap());
     assert_eq!(raw(path).get("brought_back"), None, "as a clip never brought back");
     assert!(!read_now(path, entry.id).unwrap().brought_back);
     let other = bsp_model::ids::ClipId::from_u128(8);
-    let refused = patch_brought_back(path, other, true).unwrap_err();
+    let refused =
+        patch_brought_back(&Catalogue::of(&scratch.paths()), path, other, true).unwrap_err();
     assert_eq!(refused.kind(), io::ErrorKind::InvalidData);
 }
 
@@ -300,11 +356,14 @@ fn a_recorded_copy_takes_its_add_on_out_of_the_places_the_clip_left() {
     let copy = copy_of(&entry, true);
     let other = bsp_model::addon::AddonId::new("elsewhere").unwrap();
     let away = vec![copy.addon.clone(), other.clone()];
-    update_sidecar(&entry, |sidecar| sidecar.moved_from.clone_from(&away)).unwrap();
-    let gone = CopyPatch::Remove { addon: copy.addon.clone(), target: copy.target.clone() };
-    patch_copy(path, entry.id, &gone).unwrap();
+    update_sidecar(&Catalogue::of(&scratch.paths()), &entry, |sidecar| {
+        sidecar.moved_from.clone_from(&away);
+    })
+    .unwrap();
+    let gone = CopyPatch::Remove { was: copy.clone() };
+    patch_copy(&Catalogue::of(&scratch.paths()), path, entry.id, &gone).unwrap();
     assert_eq!(read_now(path, entry.id).unwrap().moved_from, away, "a delete leaves it");
-    patch_copy(path, entry.id, &CopyPatch::Record(copy)).unwrap();
+    patch_copy(&Catalogue::of(&scratch.paths()), path, entry.id, &CopyPatch::Record(copy)).unwrap();
     assert_eq!(read_now(path, entry.id).unwrap().moved_from, [other]);
 }
 

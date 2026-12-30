@@ -15,8 +15,8 @@ use bsp_model::units::{Bitrate, ByteSize};
 
 use super::{Cache, Near, Placement, Stream, StreamEnv, StreamSetup, StreamedClip};
 use crate::target::{
-    ByteRange, Guard, ObjectPlan, Piece, PieceDone, Probe, Problem, Recorded, RemoteRef,
-    RemoteStat, Resume, Session, Sink, Target, TargetError, TargetTraits, Unfinished,
+    ByteRange, ObjectPlan, Piece, PieceDone, Probe, Problem, Recorded, RemoteRef, RemoteStat,
+    Resume, Session, Sink, Target, TargetError, TargetTraits, Unfinished,
 };
 use crate::verify::Md5;
 use crate::wait::StepClock;
@@ -187,8 +187,11 @@ impl<T: Target> Target for Slow<T> {
     fn free_name(&self, name: &str) -> Result<String, TargetError> {
         self.inner.free_name(name)
     }
-    fn guard(&self) -> Guard {
-        self.inner.guard()
+    fn is_once(&self, object: &str) -> bool {
+        self.inner.is_once(object)
+    }
+    fn may_go_on(&self, object: &str) -> bool {
+        self.inner.may_go_on(object)
     }
     fn hang_up(&self) {
         self.gate().hang_ups += 1;

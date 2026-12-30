@@ -10,9 +10,11 @@
 //! - **News** (`core`). The interface is woken for another state and for the first picture, and while the
 //!   clip plays as often as it says ([`Player::watch`]). What changed since its frame began counts,
 //!   commands too: what the frame drew before them is old.
+//! - **Videos over the clip** follow it on threads of their own (`beside`).
 //! - **By hand** (`Player::with_surface`): under a test's clock no thread runs. The interface moves the
 //!   same `core` on and asks for the frame at which the next picture is due.
 
+mod beside;
 mod core;
 mod env;
 mod frames;
@@ -44,6 +46,7 @@ use crate::rate::{Rate, Speed};
 use crate::state::{AudioTrack, ClipInfo, FailReason, Listening, PlayerState, Shown};
 #[cfg(feature = "test-support")]
 use crate::surface::Surface;
+pub use beside::{Beside, Film as FilmBeside};
 pub use env::Env;
 pub use head::Head;
 pub use turn::Marks;
@@ -186,7 +189,8 @@ impl Player {
         self.seen.shown
     }
 
-    /// When the output last took the mix, on the injected clock; `None` before its first take.
+    /// When the output last took the mix of what plays now, on the injected clock; `None` before its
+    /// first take of it.
     /// A test that drives the clock waits for this to reach the clock's moment before it draws
     /// (`audio::device`, the null output).
     #[cfg(feature = "test-support")]
@@ -308,6 +312,16 @@ impl Player {
     /// device is gone or given back. A clip that plays goes on meanwhile.
     pub fn forget_pictures(&mut self) {
         self.command(rest::rest);
+    }
+
+    /// Lays the video `film` over the open clip, whose moments it follows until the clip closes or what this
+    /// gives drops.
+    ///
+    /// # Errors
+    ///
+    /// Windows has no thread or no event to give.
+    pub fn lay(&self, film: FilmBeside) -> std::io::Result<Beside> {
+        beside::lay(&self.core, film)
     }
 
     /// Draws the frame on screen into `rect`, after [`Player::update`] in the same pass, as large as the clip's aspect allows and centred, with

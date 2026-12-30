@@ -19,7 +19,7 @@
 use backspin_contract::layer::{
     Control, Layer, LayerChoice, Row, Section, Slider, Swatch, Value, Values, from_hex,
 };
-use bsp_i18n::{decimal, message};
+use bsp_i18n::decimal;
 use bsp_model::clip::overlay::{LayerLook, SIZE_PERCENT, Style, height_at};
 use egui::{Color32, Id, Ui, vec2};
 use ui_theme::theme;
@@ -139,31 +139,6 @@ pub(super) fn shown(slider: &Slider, value: f64) -> String {
     }
     let figure = figure(slider, value, false);
     if slider.unit.is_empty() { figure } else { format!("{figure}\u{a0}{}", slider.unit) }
-}
-
-/// What `layer` is in one line (`LayerWords::sums_up`), in `look` with so many pieces shown.
-pub(super) fn sums_up(layer: &LayerOf, look: &LayerLook, count: usize) -> String {
-    let values = layer.values(&look.style);
-    let set = layer.pieces().and_then(|pieces| pieces.sets.get(set_of(pieces, look)?));
-    let set = match look.pieces {
-        Some(_) => CUSTOM.get(),
-        None => set.map_or("", |set| set.label.as_str()),
-    };
-    let mut said = vec![("set", set.into()), ("count", count.into())];
-    for row in layer.layer().sections.iter().flat_map(|section| &section.rows) {
-        match &row.does {
-            Control::Slider(own) => {
-                said.push((&own.key, figure(own, number(&values, &own.key), true).into()));
-            }
-            Control::Choice { key, choices, .. } => {
-                let value = text(&values, key);
-                let label = choices.iter().find(|own| own.value == value).or(choices.first());
-                said.push((key, label.map_or("", |own| own.label.as_str()).into()));
-            }
-            _ => {}
-        }
-    }
-    message::said(&layer.layer().words.sums_up, &said)
 }
 
 /// What the rows read of the frame beside the values.

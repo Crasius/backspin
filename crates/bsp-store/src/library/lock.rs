@@ -106,9 +106,12 @@ impl Held {
     /// Reads the sidecar at `path` as it is now, refusing a file of another clip.
     pub fn read(path: &Path, clip: ClipId) -> io::Result<Self> {
         let bytes = fs::read(path).map_err(|e| at_path(e, path))?;
-        let sidecar = parsed(&bytes, path, clip)?;
-        let file = serde_json::from_slice(&bytes)
-            .map_err(|e| at_path(io::Error::new(io::ErrorKind::InvalidData, e), path))?;
+        let bad = |what| at_path(io::Error::new(io::ErrorKind::InvalidData, what), path);
+        let sidecar: Sidecar = serde_json::from_slice(&bytes).map_err(|e| bad(e.to_string()))?;
+        if sidecar.id != clip {
+            return Err(bad("the file holds another clip".to_owned()));
+        }
+        let file = serde_json::from_slice(&bytes).map_err(|e| bad(e.to_string()))?;
         Ok(Self { was: words(&sidecar)?, sidecar, file })
     }
 
@@ -141,27 +144,12 @@ impl Held {
 /// The fields whose shape changed with a version: a write tells them in today's.
 const RESHAPED: [&str; 4] = ["markers", "kinds", "labels", "copies"];
 
-fn words(sidecar: &Sidecar) -> io::Result<Map<String, Value>> {
+/// The sidecar field by field, in today's words.
+pub(super) fn words(sidecar: &Sidecar) -> io::Result<Map<String, Value>> {
     match serde_json::to_value(sidecar)? {
         Value::Object(own) => Ok(own),
         _ => Err(io::Error::new(io::ErrorKind::InvalidData, "a sidecar is an object")),
     }
-}
-
-fn parsed(bytes: &[u8], path: &Path, clip: ClipId) -> io::Result<Sidecar> {
-    let sidecar: Sidecar = serde_json::from_slice(bytes)
-        .map_err(|e| at_path(io::Error::new(io::ErrorKind::InvalidData, e), path))?;
-    if sidecar.id != clip {
-        let other = io::Error::new(io::ErrorKind::InvalidData, "the file holds another clip");
-        return Err(at_path(other, path));
-    }
-    Ok(sidecar)
-}
-
-/// The sidecar at `path` as it is now, for a caller that only reads; a file of another clip is
-/// refused.
-pub(crate) fn read_now(path: &Path, clip: ClipId) -> io::Result<Sidecar> {
-    parsed(&fs::read(path).map_err(|e| at_path(e, path))?, path, clip)
 }
 
 /// Applies `change` to the sidecar of `clip` as the file at `path` holds it now and writes it

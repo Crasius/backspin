@@ -26,6 +26,7 @@ use std::collections::HashMap;
 
 use backspin_contract::layer::UNIT;
 use bsp_i18n::{Text, t, text};
+use bsp_model::clip::InputOverlay;
 use egui::accesskit::Role;
 use egui::{
     Color32, CursorIcon, FontId, Id, Key, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind,
@@ -37,7 +38,8 @@ use ui_theme::theme::{self, motion, tokens};
 use ui_widgets::controls::buttons::Button;
 use ui_widgets::picture::{PALETTE as PICTURE, black, white};
 
-use crate::layers::Layers;
+use crate::film::{self, Lies};
+use crate::layers::{LayerOf, Layers};
 use crate::panel::Memo;
 use crate::scene::Scene;
 use crate::view::{Camera, View};
@@ -266,18 +268,15 @@ fn picture_level<T: Target>(ui: &mut Ui, ctx: &mut Ctx<'_, T>, frame: Frame, pic
     }
     let enter = ui.input(|input| input.key_pressed(Key::Enter));
     let layers = ctx.layers;
-    let mut handled = Vec::with_capacity(2);
-    for layer in layers {
-        handled.push((layer, drawn::show(ui, ctx, layer.part, picture, true)));
-    }
-    for (layer, response) in handled {
-        let part = layer.part;
-        let Some(response) = response else { continue };
+    let selected = ctx.edit.selected;
+    let shows =
+        |own: &LayerOf, overlay: &InputOverlay| own.is_on(overlay) || selected == Some(own.part);
+    for (part, response) in lying(ui, ctx, picture, shows, true) {
         if response.clicked() || response.drag_started() {
             ctx.edit.select(part);
         }
         let steps_in = response.double_clicked() || (response.has_focus() && enter);
-        if layer.pieces().is_some() && steps_in {
+        if steps_in && layers.get(part).is_some_and(|layer| layer.pieces().is_some()) {
             ctx.edit.step_in(part);
         }
     }
@@ -296,6 +295,32 @@ fn picture_level<T: Target>(ui: &mut Ui, ctx: &mut Ctx<'_, T>, frame: Frame, pic
     }
 }
 
+/// All that lies over `picture`, each over the one before (`crate::film::stack`) and of the layers those that
+/// `shows` says yes to, handled by the user when `is_live`; the responses then.
+pub fn lying<T: Target>(
+    ui: &mut Ui,
+    ctx: &mut Ctx<'_, T>,
+    picture: Rect,
+    shows: impl Fn(&LayerOf, &InputOverlay) -> bool,
+    is_live: bool,
+) -> Vec<(Part, Response)> {
+    let layers = ctx.layers;
+    let mut pressed = Vec::new();
+    for lies in film::stack(layers, &ctx.target.overlay().films) {
+        let (part, response) = match lies {
+            Lies::Layer(part) => {
+                if !layers.get(part).is_some_and(|own| shows(own, ctx.target.overlay())) {
+                    continue;
+                }
+                (part, drawn::show(ui, ctx, part, picture, is_live))
+            }
+            Lies::Film(id) => (Part::of_film(id), film::show(ui, ctx, id, picture, is_live)),
+        };
+        pressed.extend(response.map(|response| (part, response)));
+    }
+    pressed
+}
+
 /// Inside the pieces of `part` (module doc, Stages): the other layers shown, the scene dimmed, the
 /// pieces large.
 fn pieces_level<T: Target>(
@@ -306,9 +331,7 @@ fn pieces_level<T: Target>(
     ground: &Response,
 ) {
     let layers = ctx.layers;
-    for other in layers.iter().filter(|own| own.part != part) {
-        drawn::show(ui, ctx, other.part, picture, false);
-    }
+    lying(ui, ctx, picture, |own, overlay| own.part != part && own.is_on(overlay), false);
     ui.painter().rect_filled(frame.room, 0, black(DIM));
     let Some(layer) = layers.get(part) else { return };
     let place = layer.look(ctx.target.overlay()).place;

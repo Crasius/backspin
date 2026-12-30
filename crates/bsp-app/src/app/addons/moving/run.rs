@@ -25,6 +25,7 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use bsp_i18n::{Kept, Text, kept, text};
 use bsp_model::addon::AddonId;
@@ -32,6 +33,7 @@ use bsp_model::clip::Sidecar;
 use bsp_model::ids::ClipId;
 use bsp_model::units::ByteSize;
 use bsp_store::json_file;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::clip_move::folder::{CopyError, find_in_folder};
 use bsp_store::library::{ClipEntry, patch_brought_back, read_entry, read_listed, update_sidecar};
 use serde::{Deserialize, Serialize};
@@ -190,6 +192,7 @@ pub fn save(file: &Path, run: Option<&Run>) -> Result<(), Kept> {
 
 /// What a worker needs for a look at the clip on its way.
 pub struct Look {
+    pub library: Arc<Catalogue>,
     pub run: Run,
     pub file: PathBuf,
     pub clip: ClipId,
@@ -224,7 +227,7 @@ pub enum Unable {
 
 /// Reads the clip, decides its next step and writes down what the step needs (module doc).
 pub fn look(look: Look) -> Result<Looked, Unable> {
-    let Look { mut run, file, clip, video, case, cache, free } = look;
+    let Look { library, mut run, file, clip, video, case, cache, free } = look;
     let entry = match read_listed(&video) {
         Ok(entry) => entry,
         // A clip given up that is gone has nothing left to put away.
@@ -247,15 +250,15 @@ pub fn look(look: Look) -> Result<Looked, Unable> {
             }
         }
         Step::Delete => {
-            mark(&entry, &run.from, true).map_err(Unable::Clip)?;
+            mark(&library, &entry, &run.from, true).map_err(Unable::Clip)?;
             if run.to.goal() == Goal::Folder && !case.fetched && !is_elsewhere(&entry, &run.from) {
-                keep(&entry)?;
+                keep(&library, &entry)?;
             }
         }
         Step::Leave => run.leaving = Some((clip, entry.size.as_bytes())),
         // The copy in X stays after all, so its add-on's own rules hold for the clip again.
         Step::Done | Step::Remove(_) if case.gives_up && facts.in_x.is_some() => {
-            mark(&entry, &run.from, false).map_err(Unable::Clip)?;
+            mark(&library, &entry, &run.from, false).map_err(Unable::Clip)?;
         }
         _ => {}
     }
@@ -270,7 +273,7 @@ pub fn look(look: Look) -> Result<Looked, Unable> {
         && entry.standing_copy_of_video().is_none();
     let stays = is_here && (is_last || (run.to.goal() == Goal::ThisPc && !case.gives_up));
     if stays {
-        keep(&entry)?;
+        keep(&library, &entry)?;
     }
     if stays || (step == Step::Done && (!is_here || entry.sidecar.brought_back)) {
         run.fetched.retain(|held| *held != clip);
@@ -365,8 +368,8 @@ fn fits(what: Text, folder: &Path, bytes: u64, free: FreeSpace) -> Result<(), Ke
 
 /// Marks the video of `entry` as one that stays on this PC, and looks whether it is still there
 /// (module doc, The last video).
-fn keep(entry: &ClipEntry) -> Result<(), Unable> {
-    patch_brought_back(&entry.sidecar_path, entry.id, true)
+fn keep(library: &Catalogue, entry: &ClipEntry) -> Result<(), Unable> {
+    patch_brought_back(library, &entry.sidecar_path, entry.id, true)
         .map_err(|error| Unable::Clip(kept!("moves.unmarked", error = error.to_string())))?;
     if entry.video_path.exists() { Ok(()) } else { Err(Unable::Again) }
 }
@@ -382,12 +385,12 @@ fn is_elsewhere(entry: &ClipEntry, from: &AddonId) -> bool {
 
 /// Marks each of `videos`, which a move that is over had fetched, as one that stays when no copy
 /// stands for it (module doc, The last video).
-pub fn settle(videos: &[PathBuf]) -> Result<(), Kept> {
+pub fn settle(library: &Catalogue, videos: &[PathBuf]) -> Result<(), Kept> {
     for video in videos {
         // One that is not here any more needs no mark.
         let Ok(entry) = read_entry(video) else { continue };
         if entry.standing_copy_of_video().is_none() {
-            patch_brought_back(&entry.sidecar_path, entry.id, true)
+            patch_brought_back(library, &entry.sidecar_path, entry.id, true)
                 .map_err(|error| kept!("moves.unmarked", error = error.to_string()))?;
         }
     }
@@ -396,11 +399,11 @@ pub fn settle(videos: &[PathBuf]) -> Result<(), Kept> {
 
 /// Says in the clip's sidecar that the user moved it away from `addon`, so that add-on does not
 /// upload it again by itself (`Sidecar::moved_from`), or takes that back.
-fn mark(entry: &ClipEntry, addon: &AddonId, left: bool) -> Result<(), Kept> {
+fn mark(library: &Catalogue, entry: &ClipEntry, addon: &AddonId, left: bool) -> Result<(), Kept> {
     if entry.sidecar.moved_from.contains(addon) == left {
         return Ok(());
     }
-    let changed = update_sidecar(entry, |sidecar| {
+    let changed = update_sidecar(library, entry, |sidecar| {
         sidecar.moved_from.retain(|held| held != addon);
         if left {
             sidecar.moved_from.push(addon.clone());
@@ -457,10 +460,11 @@ mod tests {
     #[test]
     fn a_video_that_went_before_its_mark_is_looked_at_again() {
         let world = World::new("moving-keep");
+        let library = Catalogue::of(&world.scratch.paths());
         let entry = Clip::new(1).write(&world.scratch.paths());
-        assert!(keep(&entry).is_ok());
+        assert!(keep(&library, &entry).is_ok());
         std::fs::remove_file(&entry.video_path).unwrap();
-        assert!(matches!(keep(&entry), Err(Unable::Again)));
+        assert!(matches!(keep(&library, &entry), Err(Unable::Again)));
     }
 
     /// The add-ons read which clips are on their way from the file the app writes, and a file that

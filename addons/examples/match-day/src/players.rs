@@ -3,7 +3,7 @@
 
 use backspin::prelude::*;
 
-use crate::{BLUE, MatchDay, page};
+use crate::{BLUE, page};
 
 const PLAYER_COUNT: u32 = 5000;
 const ROW_HEIGHT: f32 = 40.0;
@@ -16,9 +16,16 @@ pub struct PlayerOrder {
     is_descending: bool,
 }
 
-impl MatchDay {
-    pub fn players(&self) -> View {
-        let order = self.player_order.get();
+/// All players. The user can sort them and pick one.
+#[component]
+pub struct Players {
+    order: State<PlayerOrder>,
+    picked_player: State<Option<u32>>,
+}
+
+impl Component for Players {
+    fn view(&self) -> View {
+        let order = self.order.get();
         let mut ids: Vec<u32> = (1..=PLAYER_COUNT).collect();
         ids.sort_by_key(|id| stats(*id)[order.column]);
         if order.is_descending {
@@ -32,10 +39,12 @@ impl MatchDay {
         };
         page("Players", format!("5,000 players   ·   {picked}"), players.head(header))
     }
+}
 
+impl Players {
     fn header_cell(&self, column: usize) -> View {
         let title = HEADERS[column];
-        let order = self.player_order.get();
+        let order = self.order.get();
         let arrow = if order.is_descending { Icon::ARROW_DOWN } else { Icon::ARROW_UP };
         let sort_mark = (column == order.column).then(|| icon(arrow).size(13.0).ink(BLUE));
         row((small(title).strong(), sort_mark))
@@ -66,7 +75,7 @@ impl MatchDay {
 
     /// A second click on the same column turns the order around.
     fn sort_players_by(&self, column: usize) {
-        self.player_order.update(|order| {
+        self.order.update(|order| {
             // Of wins, damage and rating the highest comes first.
             let starts_descending = column >= 2;
             let is_same_column = column == order.column;

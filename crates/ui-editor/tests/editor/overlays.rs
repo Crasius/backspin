@@ -50,7 +50,8 @@ impl Overlays {
                 "keyboard-overlay",
                 "Keyboard overlay",
                 "keyboard",
-            );
+            )
+            .with::<beside::Beside>("beside", "Pictures", "image");
         let places = stage.places();
         Self { stage, places, language: "en", _kept: kept }
     }

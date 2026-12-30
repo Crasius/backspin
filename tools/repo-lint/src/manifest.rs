@@ -202,10 +202,18 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
         &["bsp-gpu", "bsp-model", "bsp-media", "bsp-decode", "ui-shell", "ui-theme", "ui-base"],
         &["bsp-testkit"],
     ),
-    // How the user moves and sizes a layer on the player's picture: no window, no player, no store.
+    // How the user moves and sizes a layer on the player's picture: no player, no store.
     (
         "ui-overlay",
-        &["backspin-contract", "bsp-model", "bsp-input", "ui-theme", "ui-view", "ui-widgets"],
+        &[
+            "backspin-contract",
+            "bsp-model",
+            "bsp-input",
+            "ui-theme",
+            "ui-base",
+            "ui-view",
+            "ui-widgets",
+        ],
         &["bsp-addon-stage", "bsp-draw", "bsp-store"],
     ),
     (
@@ -224,7 +232,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
             "ui-widgets",
             "ui-player",
         ],
-        &["bsp-addon-stage", "bsp-testkit"],
+        &["backspin", "bsp-addon-stage", "bsp-testkit"],
     ),
     (
         "ui-editor",

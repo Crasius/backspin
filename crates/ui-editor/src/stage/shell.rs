@@ -6,11 +6,15 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use bsp_model::clip::Trim;
+use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::{OverlaySettings, PresetId};
-use bsp_model::time::Clock;
+use bsp_model::time::{Clock, TimeSpan};
 use bsp_store::library::ClipEntry;
+use bsp_store::library::films::shelf::Shelf;
+use ui_base::platform::PickPicture;
 use ui_base::runtime::{ColdTier, Spawner};
+use ui_overlay::Part;
 
 use super::{ClipFiles, CopySave};
 #[cfg(doc)]
@@ -31,6 +35,10 @@ pub struct EditorEnv {
     pub labels: Labels,
     /// Every write next to a clip ([`ClipFiles`]): [`DiskFiles`] in the app.
     pub files: Arc<dyn ClipFiles>,
+    /// Where the looks of the settings have the files of their pictures.
+    pub shelf: Shelf,
+    /// Windows' picker for a picture: `ui_base::platform::pick_picture` in the app.
+    pub pick_picture: PickPicture,
 }
 
 /// A clip before or after the open one in the library's order.
@@ -71,6 +79,9 @@ pub enum EditorAction {
     Updated(ClipEntry),
     /// The app saves changes to a game or all games made through "Look of" in the Viewer.
     OverlayDefaults(Box<OverlaySettings>),
+    /// "Settings" beside "Look of": the overlay page of the settings for `game`, or for all games, with
+    /// `part` picked. Its way back leads to this clip at this time, where the same part is picked.
+    OverlaySettings { clip: ClipId, at: TimeSpan, game: Option<GameId>, part: Part },
     /// The clip was deleted for good; the stage shows nothing until the next open.
     Deleted(ClipId),
     /// Show this file in Explorer, selected.

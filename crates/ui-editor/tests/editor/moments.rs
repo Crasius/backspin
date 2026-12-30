@@ -12,7 +12,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use ui_editor::Labels;
 
 use crate::fixture;
-use crate::rig::{BOARD, Rig, Setup};
+use crate::rig::{Rig, Setup, TALL_BOARD};
 
 /// A plate's fill on the strip (`filmstrip::plates`: black at 70 %).
 const PLATE_FILL: Color32 = Color32::from_black_alpha(179);
@@ -54,7 +54,7 @@ fn frame_shown(rig: &Rig) -> Option<usize> {
 
 #[test]
 fn a_kills_count_is_no_moment_in_the_list_on_the_strip_or_for_j_and_l() {
-    let mut rig = Rig::new("moments-streak", BOARD, Setup::labels(Labels::Off));
+    let mut rig = Rig::new("moments-streak", TALL_BOARD, Setup::labels(Labels::Off));
     let entry = fixture::streak_clip(rig.dir.path(), 41);
     let stored = std::fs::read(&entry.sidecar_path).unwrap();
     assert_eq!(entry.sidecar.markers.len(), 8, "the clip holds each kill and its count");

@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use bsp_decode::DecodeError;
 use bsp_media::MediaError;
+use bsp_model::clip::overlay::films::FilmId;
 use bsp_model::clip::{Trim, VideoCodec};
 use bsp_model::settings::{GpuChoice, Limit, Picture, Plan, RateCap, RateControl};
 use bsp_model::time::TimeSpan;
@@ -26,7 +27,8 @@ pub struct Job {
     pub range: Option<Trim>,
     pub video: Video,
     pub sound: Sound,
-    /// The layers add-ons draw over the clip, to burn in (`super::pass::layers`).
+    /// What lies over the clip, to burn in: what add-ons draw there (`super::pass::layers`) and the films
+    /// the user laid over it (`super::source::films`).
     pub layers: Option<PathBuf>,
     /// The settings' GPU; `None` takes the high-performance one.
     pub adapter: Option<GpuChoice>,
@@ -159,6 +161,16 @@ pub enum ExportError {
     /// The file with the layers of add-ons could not be read.
     #[error("the layers of the add-ons: {0}")]
     Layers(#[source] io::Error),
+    /// A film the user laid over the clip is gone or does not read, or the graphics card does not decode it.
+    #[error("the film {id}: {source}")]
+    Film {
+        id: FilmId,
+        #[source]
+        source: Box<ExportError>,
+    },
+    /// The file of a still picture among the films.
+    #[error("a still picture: {0}")]
+    Still(#[source] io::Error),
     /// The destination's folder is not there and could not be made.
     #[error("the destination's folder cannot be made: {0}")]
     Destination(#[source] io::Error),
@@ -221,6 +233,8 @@ pub enum Cause {
     DiskFull,
     /// The clip could not be read or decoded.
     Source,
+    /// This film over the clip could not.
+    Film(FilmId),
     Other,
 }
 
@@ -231,6 +245,14 @@ impl From<bsp_gpu::GpuError> for ExportError {
 }
 
 impl ExportError {
+    /// The same of the film `id`. An export that was cancelled there was cancelled.
+    pub(crate) fn of_film(self, id: FilmId) -> Self {
+        match self {
+            Self::Cancelled => Self::Cancelled,
+            error => Self::Film { id, source: Box::new(error) },
+        }
+    }
+
     pub fn cause(&self) -> Cause {
         // ERROR_HANDLE_DISK_FULL and ERROR_DISK_FULL.
         let is_full = |error: &io::Error| {
@@ -240,6 +262,7 @@ impl ExportError {
         match self {
             Self::Cancelled => Cause::Cancelled,
             Self::FullChroma => Cause::FullChroma,
+            Self::Film { id, .. } => Cause::Film(*id),
             Self::TenBit => Cause::TenBit,
             Self::Decode(DecodeError::Damaged) => Cause::Source,
             Self::Decode(error) => Cause::Undecodable(*error),
@@ -257,6 +280,7 @@ impl ExportError {
             Self::Media(_) | Self::Picture(_) | Self::Sound(_) => Cause::Source,
             Self::Write(_)
             | Self::Layers(_)
+            | Self::Still(_)
             | Self::Gpu(_)
             | Self::CardLost(_)
             | Self::Wait(_)

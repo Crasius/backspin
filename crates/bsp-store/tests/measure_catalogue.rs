@@ -97,7 +97,7 @@ fn reader() {
 }
 
 /// The median time from the return of a change to the end of its reading in the second process.
-fn on_its_way(root: &Path, entry: &ClipEntry) -> f64 {
+fn on_its_way((library, root): (&Catalogue, &Path), entry: &ClipEntry) -> f64 {
     let mut child = Command::new(std::env::current_exe().expect("this test has a file"))
         .args(["--ignored", "--exact", "reader", "--nocapture"])
         .env(ROOT_ENV, root)
@@ -114,7 +114,7 @@ fn on_its_way(root: &Path, entry: &ClipEntry) -> f64 {
     };
     next("reads");
     let way = median(|| {
-        update_sidecar(entry, |own| own.favourite = !own.favourite).expect(OWN);
+        update_sidecar(library, entry, |own| own.favourite = !own.favourite).expect(OWN);
         let done = QpcClock.now().as_hns();
         let read = next("read 1");
         TimeSpan::from_hns(read.parse::<i64>().expect("a time") - done)
@@ -149,12 +149,15 @@ fn the_catalogue_of_a_synthetic_library() {
     let library = Catalogue::of(&paths);
     say("a look that finds nothing", ms(median(|| timed(|| library.look()).0)));
     say("the whole library again", ms(median(|| timed(|| library.read(None)).0)));
-    say("a scan", ms(median(|| timed(|| scan(&paths)).0)));
+    say("a scan", ms(median(|| timed(|| scan(&library)).0)));
     let (reading, held) = count_held(|| library.read(None));
     say("memory of the whole library", format!("{} bytes a clip", held / i64::from(count)));
     let entry = reading.clips.iter().find(|own| own.is_here).expect("clips here").entry.clone();
     let mut mark = reading.mark;
-    let change = || timed(|| update_sidecar(&entry, |own| own.favourite = !own.favourite)).0;
+    let change_in = |library: &Catalogue| {
+        timed(|| update_sidecar(library, &entry, |own| own.favourite = !own.favourite)).0
+    };
+    let change = || change_in(&library);
     say("a change with its step", ms(median(change)));
     say("the news of one change", {
         ms(median(|| {
@@ -165,10 +168,13 @@ fn the_catalogue_of_a_synthetic_library() {
             time
         }))
     });
-    say("a step on its way to a second process", ms(on_its_way(&root, &entry)));
+    say("a step on its way to a second process", ms(on_its_way((&library, &root), &entry)));
     let file = fs::metadata(paths.catalogue_file()).expect("the catalogue is there").len();
     say("the catalogue's file", format!("{} bytes a clip", file / u64::from(count)));
-    drop(library);
-    say("a change without a catalogue", ms(median(change)));
+    // Where its file cannot be made.
+    let without = AppPaths::new(root.join("config"), root.join("no"), root.join("clips"));
+    fs::create_dir_all(without.catalogue_file()).expect(OWN);
+    let without = Catalogue::of(&without);
+    say("a change without a catalogue", ms(median(|| change_in(&without))));
     fs::remove_dir_all(&root).expect(OWN);
 }

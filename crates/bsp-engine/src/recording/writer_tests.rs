@@ -23,7 +23,7 @@ const AAC: i64 = 213_333;
 
 /// A recording of CS2 into `paths`, 60 fps video and the game's audio, read from `video` and
 /// `audio`'s feeds.
-fn parts(paths: AppPaths, video: FeedConsumer, audio: Vec<FeedConsumer>) -> WriterParts {
+fn parts(paths: &AppPaths, video: FeedConsumer, audio: Vec<FeedConsumer>) -> WriterParts {
     let specs = SessionSpecs::default();
     specs.set_video(video_spec(60));
     specs.publish_audio(audio_spec(AudioTrackKind::Game), |_, _| {});
@@ -47,7 +47,7 @@ fn parts(paths: AppPaths, video: FeedConsumer, audio: Vec<FeedConsumer>) -> Writ
         audio,
         specs: Arc::new(specs),
         draft,
-        paths,
+        library: Catalogue::of(paths),
         utc_offset_minutes: 0,
         markers: Arc::default(),
         rate_changed: Arc::default(),
@@ -83,7 +83,7 @@ fn a_cut_video_ends_the_recording_with_its_reason_and_the_audio_up_to_the_last_f
     let kept = (0..70).filter(|n| at(n * AAC) <= last_video).count();
     video.cut(Cut::DeviceLost);
     // The audio producer stays: only the cut ends the recording.
-    let outcome = run(parts(paths, video_out, vec![audio_out]));
+    let outcome = run(parts(&paths, video_out, vec![audio_out]));
     drop(audio);
 
     assert_eq!(outcome.cut_short.as_deref(), Some(Cut::DeviceLost.reason()));
@@ -110,7 +110,7 @@ fn a_finished_recording_leaves_its_writer_in_background_mode() {
     }
     drop((video, audio));
     let (outcome, memory) = std::thread::spawn(move || {
-        let outcome = run(parts(paths, video_out, vec![audio_out]));
+        let outcome = run(parts(&paths, video_out, vec![audio_out]));
         (outcome, thread_priorities().1)
     })
     .join()
@@ -136,7 +136,7 @@ fn a_recording_whose_rate_control_changed_names_its_measured_bitrate() {
             assert!(video.push(Stream::Video, at, n == 0, &[7; 64]));
         }
         drop((video, audio));
-        let mut parts = parts(paths, video_out, vec![audio_out]);
+        let mut parts = parts(&paths, video_out, vec![audio_out]);
         parts.draft.bitrate = Some(configured);
         parts.rate_changed.store(changed, Ordering::Relaxed);
         let bitrate = run(parts).entry.unwrap().sidecar.video.bitrate;
@@ -161,7 +161,7 @@ fn a_recording_carries_the_facets_of_its_start_or_the_ones_it_was_told_last() {
         let (root, paths) = scratch(&format!("facets-{name}"));
         let (sender, outcome) = std::sync::mpsc::channel();
         let build = |video, audio, markers| {
-            let mut parts = parts(paths, video, audio);
+            let mut parts = parts(&paths, video, audio);
             parts.draft.facets.clone_from(&at_start);
             parts.facets = Arc::new(Mutex::new(at_start.clone()));
             parts.markers = markers;
@@ -204,7 +204,7 @@ fn a_parked_writer_is_woken_by_a_cut_an_overflow_and_the_last_producers_end() {
         let build = |video, audio, markers| WriterParts {
             markers,
             pictures_ended: Box::new(move |at| told.send(at).unwrap()),
-            ..parts(paths, video, audio)
+            ..parts(&paths, video, audio)
         };
         let report = move |outcome| {
             // The test waits on the receiver; a send after it gave up has nobody to tell.
@@ -247,7 +247,7 @@ fn a_parked_writer_is_woken_by_a_cut_an_overflow_and_the_last_producers_end() {
 fn a_recordings_sidecar_carries_the_events_marked_while_it_ran() {
     let (root, paths) = scratch("markers");
     let (sender, outcome) = std::sync::mpsc::channel();
-    let build = |video, audio, markers| WriterParts { markers, ..parts(paths, video, audio) };
+    let build = |video, audio, markers| WriterParts { markers, ..parts(&paths, video, audio) };
     let report = move |outcome| {
         // The test waits on the receiver; a send after it gave up has nobody to tell.
         let _gone = sender.send(outcome);
@@ -286,7 +286,7 @@ fn a_recordings_sidecar_carries_the_events_marked_while_it_ran() {
 fn a_recordings_sidecar_carries_the_rounds_and_matches_logged_while_it_ran() {
     let (root, paths) = scratch("course");
     let (sender, outcome) = std::sync::mpsc::channel();
-    let build = |video, audio, markers| WriterParts { markers, ..parts(paths, video, audio) };
+    let build = |video, audio, markers| WriterParts { markers, ..parts(&paths, video, audio) };
     let report = move |outcome| {
         // The test waits on the receiver; a send after it gave up has nobody to tell.
         let _gone = sender.send(outcome);
@@ -328,7 +328,7 @@ fn a_recording_whose_clips_folder_cannot_be_made_fails_at_its_start_and_names_th
     let (audio, audio_out) = feed(1 << 16);
     assert!(video.push(Stream::Video, Timestamp::from_hns(10_000_000), true, &[7; 64]));
 
-    let outcome = run(parts(paths.clone(), video_out, vec![audio_out]));
+    let outcome = run(parts(&paths, video_out, vec![audio_out]));
     drop((video, audio));
 
     let error = outcome.entry.unwrap_err();
@@ -363,7 +363,7 @@ fn a_recordings_input_track_covers_its_lead_and_its_video_and_nothing_else() {
         assert!(video.push(Stream::Video, at, n % 60 == 0, &[7; 64]));
     }
     drop((video, audio));
-    let mut parts = parts(paths, video_out, vec![audio_out]);
+    let mut parts = parts(&paths, video_out, vec![audio_out]);
     parts.input = Some(reader.clone());
     let entry = run(parts).entry.unwrap();
 
@@ -403,7 +403,7 @@ fn a_recording_without_input_has_no_input_track() {
             ));
         }
         drop((video, audio));
-        let mut parts = parts(paths, video_out, vec![audio_out]);
+        let mut parts = parts(&paths, video_out, vec![audio_out]);
         parts.input = late_log.then(|| log().1);
         let entry = run(parts).entry.unwrap();
         assert!(!input_path(&entry.video_path).exists(), "late log: {late_log}");
@@ -428,7 +428,7 @@ fn a_fragment_holds_its_sound_and_is_whole_on_the_drive_once_the_next_keyframe_c
     for n in 0..45 {
         assert!(audio.push(game, at(n * AAC), false, &[9; 32]));
     }
-    let mut parts = parts(paths, video_out, vec![audio_out]);
+    let mut parts = parts(&paths, video_out, vec![audio_out]);
     let mut bytes = Vec::new();
     let mut open = wait_for_keyframe(&mut parts, &mut bytes).unwrap().unwrap();
     assert_eq!(
@@ -490,7 +490,7 @@ fn a_fragment_and_a_cut_hold_every_tracks_sound_whatever_order_it_came_in() {
     for n in 0..47 {
         assert!(mic.push(Stream::Audio(AudioTrackKind::Microphone), at(n * AAC), false, &[5; 32]));
     }
-    let mut parts = parts(paths, video_out, vec![game_out, mic_out]);
+    let mut parts = parts(&paths, video_out, vec![game_out, mic_out]);
     parts.specs.publish_audio(audio_spec(AudioTrackKind::Microphone), |_, _| {});
     let mut bytes = Vec::new();
     let mut open = wait_for_keyframe(&mut parts, &mut bytes).unwrap().unwrap();

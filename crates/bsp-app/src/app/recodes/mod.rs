@@ -39,6 +39,7 @@ use bsp_model::settings::{Lowered, Recode, Template, clip_facts};
 use bsp_model::time::{TimeSpan, WallTime};
 use bsp_model::units::ByteSize;
 use bsp_store::library::ClipEntry;
+use bsp_store::library::catalogue::Catalogue;
 use egui::{Context, Id};
 use ui_widgets::feedback::job_card::Act;
 use ui_widgets::layout::dialog::{self, Answer, Focus};
@@ -137,9 +138,9 @@ struct Upload {
 
 impl Recodes {
     /// No batch.
-    pub fn new() -> Self {
+    pub fn new(library: Arc<Catalogue>) -> Self {
         let (tell, told) = mpsc::channel();
-        let runs = Box::new(Processes::default());
+        let runs = Box::new(Processes::new(library));
         Self { asking: None, batch: None, tell, told, runs, count: 0, quiet: Vec::new() }
     }
 

@@ -15,12 +15,13 @@
 //! - A file that is gone here stays on the target: the copy is there to bring it back. An input track
 //!   the sidecar says was removed (`Sidecar::input_removed`) is the exception: it has to go there
 //!   too ([`holds_removed_input`]), whatever became of the video here.
-//! - A video here that is not the copy's any more takes its files along when it goes up itself.
+//! - A video here that is not the copy's any more, or whose copy is gone, takes its files along when it goes
+//!   up itself.
 //!
 //! # Labels
 //! A target that names objects by itself takes a name as a label, and two uploads may have the
-//! same. What is sent later for a video that is there already names that video in it
-//! ([`label`], [`video_of`]).
+//! same. What goes beside a video names that video in it ([`label`], [`video_of`]), or it could be the
+//! other one's. Up to 0.7.3 only what went later did.
 
 use std::path::{Path, PathBuf};
 
@@ -55,15 +56,10 @@ pub fn digest_of(json: &[u8]) -> Option<u64> {
     serde_json::from_slice(json).ok().map(|sidecar| digest(&sidecar))
 }
 
-/// What a copy notes of the file at `path` here ([`CloudCopy::sent`]); `None` for one that does not read.
-pub(crate) fn mark_of(extension: &str, path: &Path) -> Option<u64> {
-    if extension == SIDECAR { digest_of(&std::fs::read(path).ok()?) } else { len_of(path) }
-}
-
 /// The files of `entry` that changed since `copy` took them, in the order they are sent, by their
 /// extension; `is_here` while its video is on this PC (module doc).
 pub fn behind(entry: &ClipEntry, copy: &CloudCopy, is_here: bool) -> Vec<(&'static str, PathBuf)> {
-    if is_here && !copy.matches_video(entry.size, entry.modified) {
+    if is_here && (copy.objects.gone || !copy.matches_video(entry.size, entry.modified)) {
         return Vec::new();
     }
     let sent = |extension: &str| copy.sent.get(extension).copied();
@@ -97,8 +93,8 @@ fn len_of(path: &Path) -> Option<u64> {
     Some(meta.len()).filter(|len| *len > 0)
 }
 
-/// The label of a file sent later for the object `video` (module doc, Labels), where `name` is that
-/// of the clip here, without an extension.
+/// The label of a file beside the object `video` (module doc, Labels), where `name` is that of the clip
+/// here, without an extension.
 pub fn label(name: &str, video: &str, extension: &str) -> String {
     format!("{name}.{video}.{extension}")
 }

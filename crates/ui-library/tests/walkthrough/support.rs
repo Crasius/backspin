@@ -14,7 +14,8 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use bsp_media::RgbaImage;
 use bsp_model::clip::preview::PreviewPiece;
 use bsp_model::clip::{
-    ClipKind, ClipMarker, Facet, FacetKind, SIDECAR_VERSION, Sidecar, VideoCodec, VideoInfo,
+    ClipKind, ClipMarker, Facet, FacetKind, Interrupted, SIDECAR_VERSION, Sidecar, VideoCodec,
+    VideoInfo,
 };
 use bsp_model::collection::CollectionId;
 use bsp_model::event::{Confidence, EventSource};
@@ -26,6 +27,7 @@ use bsp_model::settings::{
 use bsp_model::time::{ManualClock, TimeSpan, Timestamp, WallTime};
 use bsp_model::units::{Bitrate, FrameRate};
 use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::picture::{self, Moment, PICTURE_WIDTH, Stamp};
 use bsp_store::library::{self, ClipEntry};
 use egui::accesskit::Role;
@@ -112,6 +114,8 @@ pub struct Clip {
     pub collections: Vec<CollectionId>,
     /// Its video stops early: the clip cannot play.
     pub is_cut_short: bool,
+    /// It is what an interrupted change left beside the clip.
+    pub interrupted: Option<Interrupted>,
 }
 
 impl Clip {
@@ -130,6 +134,7 @@ impl Clip {
             facets: Vec::new(),
             collections: Vec::new(),
             is_cut_short: false,
+            interrupted: None,
         }
     }
 
@@ -152,6 +157,12 @@ impl Clip {
 
     pub fn cut_short(mut self) -> Self {
         self.is_cut_short = true;
+        self
+    }
+
+    /// The clip as it was before a change that was interrupted.
+    pub fn old_version(mut self) -> Self {
+        self.interrupted = Some(Interrupted::Before);
         self
     }
 
@@ -200,7 +211,7 @@ impl Clip {
         let video = folder.join(format!("{name} clip {}.mp4", self.id));
         let bytes: &[u8] = if self.is_cut_short { CUT_SHORT } else { b"not a real video" };
         fs::write(&video, bytes).unwrap();
-        library::write_new(&self.sidecar(), &video).unwrap()
+        library::write_new(&Catalogue::of(paths), &self.sidecar(), &video).unwrap()
     }
 
     /// Its sidecar; the kinds of its markers are those a clip from before its own kinds reads
@@ -237,6 +248,7 @@ impl Clip {
             copies: Vec::new(),
             brought_back: false,
             moved_from: Vec::new(),
+            interrupted: self.interrupted,
             input_removed: false,
             ext: std::collections::BTreeMap::new(),
             collections: self.collections.clone(),
@@ -459,16 +471,19 @@ impl App {
     /// The app with the filter it kept from its last run.
     pub fn keeping(scratch: &Scratch, filter: Filter) -> Self {
         let mut app = Self::new(scratch, HeldWrites::open());
-        let paths = scratch.paths();
+        let (paths, writes) = (scratch.paths(), HeldWrites::open());
+        let library = Catalogue::of(&paths);
+        writes.write_into(&library);
         let sources = Sources {
             paths,
+            library,
             clock: Arc::new(ManualClock::new(
                 Timestamp::from_hns(0),
                 WallTime::from_unix_millis(NOW_MS),
             )),
             utc_offset_minutes: || 0,
             pictures: plain_pictures(),
-            writes: HeldWrites::open(),
+            writes,
         };
         app.library = Library::new(sources, filter).with_rail(false);
         app
@@ -495,8 +510,9 @@ impl App {
         let paths = scratch.paths();
         let staged = Some(Staged::new(paths.clone()));
         let clock = ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(NOW_MS));
-        let sources =
-            Sources { paths, clock: Arc::new(clock), utc_offset_minutes: || 0, pictures, writes };
+        let (library, clock) = (Catalogue::of(&paths), Arc::new(clock));
+        writes.write_into(&library);
+        let sources = Sources { paths, library, clock, utc_offset_minutes: || 0, pictures, writes };
         Self {
             // The rail stands closed as a kept state: the wall's walkthroughs measure the wall
             // alone, the collections' open it.

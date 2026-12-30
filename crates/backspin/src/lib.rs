@@ -71,6 +71,7 @@
 //! | keep clips elsewhere | [`storage`] |
 //! | read a game's files | [`files`] |
 //! | draw over the picture | [`Setup::overlay`], [`input`]: the mouse and the keys of a clip, [`layer`]: what the user changes of it |
+//! | let the user lay a picture over a clip | [`Setup::film`] |
 //! | hear what happens | [`event`] |
 //! | change a part of the app itself | [`area`]: beside it, around it or instead of it |
 //! | stand together with what is alike, of any add-on | [`mod@group`]: a submenu, tabs, one button |

@@ -91,6 +91,7 @@ pub(crate) fn failure(error: &ExportError) -> ExportFailure {
         Cause::Destination => ExportFailure::Destination,
         Cause::DiskFull => ExportFailure::DiskFull,
         Cause::Source => ExportFailure::Source,
+        Cause::Film(id) => ExportFailure::Film(id),
         Cause::Other => ExportFailure::Other,
     }
 }
@@ -123,6 +124,7 @@ mod tests {
     use std::io;
 
     use bsp_model::clip::VideoCodec;
+    use bsp_model::clip::overlay::films::FilmId;
     use bsp_model::settings::Plan;
     use bsp_model::time::TimeSpan;
     use bsp_model::units::{Bitrate, ByteSize, FrameRate, FrameSize};
@@ -207,6 +209,8 @@ mod tests {
         let full = || io::Error::from_raw_os_error(112);
         let denied = io::Error::from(io::ErrorKind::PermissionDenied);
         let (length, limit) = (TimeSpan::from_secs(760), ByteSize::from_bytes(20_000_000));
+        let id = FilmId::from_u32(7);
+        let gone = ExportError::Still(io::ErrorKind::NotFound.into());
         let cases = [
             (ExportError::Write(full()), ExportFailure::DiskFull),
             (ExportError::Destination(full()), ExportFailure::DiskFull),
@@ -218,6 +222,7 @@ mod tests {
             (ExportError::TooLarge { bytes: limit, limit }, ExportFailure::TooLong),
             (ExportError::Picture("an even size"), ExportFailure::Source),
             (ExportError::Sound("48 kHz stereo in every track"), ExportFailure::Source),
+            (ExportError::Film { id, source: Box::new(gone) }, ExportFailure::Film(id)),
         ];
         for (error, kind) in cases {
             assert_eq!(failure(&error), kind, "{error}");

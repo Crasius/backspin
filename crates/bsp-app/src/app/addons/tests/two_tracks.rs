@@ -14,8 +14,9 @@
 //! The decode thread and the null output still run on their own threads, so the driven clock
 //! waits for each of them by its state before it moves on, blocking on the player's wakes in
 //! between (the decode thread's results, the null output's takes):
-//! - **The sound.** A step waits until the null output has taken the mix of the clock's moment
-//!   (`Player::sound_taken_at`). That it has looked at the clock is not enough: it takes a mix
+//! - **The sound.** A step waits until the null output has taken the play's mix of the clock's moment
+//!   (`Player::sound_taken_at`). The output runs before the decode thread has begun the play's
+//!   sound, and what it takes until then moves no position. That it has looked at the clock is not enough: it takes a mix
 //!   only once the decode thread wrote it (`ui_player`, the null output), and all that is due by
 //!   then at once. A clock that had gone on meanwhile would find the position several frames
 //!   further with that take, which no device does: its silence does not count.

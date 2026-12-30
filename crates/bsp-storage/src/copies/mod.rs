@@ -287,6 +287,7 @@ pub(crate) mod test_support {
     use bsp_cloud::wait::Timing;
     use bsp_model::time::{ManualClock, Timestamp};
     use bsp_store::library;
+    use bsp_store::library::catalogue::Catalogue;
 
     use super::work::{Bench, Job, Outcome};
     use super::*;
@@ -303,9 +304,10 @@ pub(crate) mod test_support {
     }
 
     impl Uploader<'_> {
-        fn run(&self, job: Job) {
+        fn run(&self, job: Job) -> Result<(), String> {
             let bench = Bench {
                 paths: self.paths.clone(),
+                library: Catalogue::of(self.paths),
                 files: Files::new(self.paths, &self.addon),
                 clock: Arc::new(ManualClock::new(Timestamp::from_hns(1), self.now)),
                 target: Arc::clone(&self.target),
@@ -323,23 +325,33 @@ pub(crate) mod test_support {
                 Outcome::Beside { result, .. } => result,
                 _ => Ok(()),
             };
-            went.unwrap();
+            went.map_err(|why| format!("{why:?}"))
         }
 
         pub(crate) fn send(&self, video: &Path) {
-            self.run(Job::Clip(Box::new(library::read_entry(video).unwrap())));
+            self.try_to_send(video).unwrap();
+        }
+
+        pub(crate) fn try_to_send(&self, video: &Path) -> Result<(), String> {
+            let entry = library::read_entry(video).map_err(|error| error.to_string())?;
+            self.run(Job::Clip(Box::new(entry)))
         }
 
         /// Sends what changed beside the clips that are up; how many clips that were.
         pub(crate) fn follow(&self) -> usize {
-            let scan = library::scan(self.paths);
+            let went = self.try_to_follow();
+            assert!(went.iter().all(Result::is_ok), "{went:?}");
+            went.len()
+        }
+
+        /// The same with what became of each clip.
+        pub(crate) fn try_to_follow(&self) -> Vec<Result<(), String>> {
+            let scan = library::scan(&Catalogue::of(self.paths));
             let mut behind = Behind::default();
             let of_us = (&self.addon, &self.target_id);
             behind.read((&scan.entries, &scan.remote_only), of_us, self.now, |_| false);
-            for (clip, video) in behind.clips() {
-                self.run(Job::Beside(*clip, video.clone()));
-            }
-            behind.clips().len()
+            let clips = behind.clips().iter();
+            clips.map(|own| self.run(Job::Beside(own.clip, own.video.clone()))).collect()
         }
     }
 

@@ -10,6 +10,7 @@ use bsp_ipc::storage::message::status::Activity;
 use bsp_ipc::storage::message::{FromStorage, Outcome, ToStorage};
 use bsp_model::stats::RecorderState;
 use bsp_storage::recorder::RECONNECT;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::{self, CopyPatch};
 use serde_json::Value;
 
@@ -112,10 +113,16 @@ fn net_a_copy_in_another_account_is_not_there() {
     upload(&running);
     let own = library::read_entry(&video).expect(OWN);
     let mut other = own.sidecar.copies[0].clone();
-    let patch = CopyPatch::Remove { addon: other.addon.clone(), target: other.target.clone() };
-    library::patch_copy(&own.sidecar_path, own.id, &patch).expect(OWN);
+    let patch = CopyPatch::Remove { was: other.clone() };
+    library::patch_copy(&Catalogue::of(&rig.paths), &own.sidecar_path, own.id, &patch).expect(OWN);
     account_id("someone@example.com").as_str().clone_into(&mut other.target);
-    library::patch_copy(&own.sidecar_path, own.id, &CopyPatch::Record(other.clone())).expect(OWN);
+    library::patch_copy(
+        &Catalogue::of(&rig.paths),
+        &own.sidecar_path,
+        own.id,
+        &CopyPatch::Record(other.clone()),
+    )
+    .expect(OWN);
     assert_eq!(check(&running), Ok(Outcome::NotThere));
     let entry = library::read_entry(&video).expect(OWN);
     assert_eq!(entry.sidecar.copies, [other]);
@@ -198,7 +205,13 @@ fn net_a_clip_the_user_brought_back_stays_on_this_pc() {
     rig.rules(|rules| rules.frees_space = true);
     let (back, other) = (rig.clip(1, 300_000), rig.clip(2, 300_000));
     let mark = |video: &Path, clip: u128| {
-        library::patch_brought_back(&video.with_extension("json"), clip_id(clip), true).expect(OWN);
+        library::patch_brought_back(
+            &Catalogue::of(&rig.paths),
+            &video.with_extension("json"),
+            clip_id(clip),
+            true,
+        )
+        .expect(OWN);
     };
     mark(&back, 1);
     // From the start: the upload begins as soon as the line was quiet for long enough, which may be

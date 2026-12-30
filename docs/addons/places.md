@@ -185,6 +185,7 @@ There is room for everybody: a menu has 500 entries of one add-on at most, with 
 | `app.moments(Self::moments)` | More on the timeline, or more words about what is there | `fn moments(&self, clip: &Clip) -> Vec<Mark>` |
 | `app.lane("Economy", Self::lane)` | A lane of its own under the timeline | `fn lane(&self, clip: &Clip) -> Vec<Mark>` |
 | `app.overlay("id", "Title", Self::paint)` | A layer over the picture, in the player and in an export | `fn paint(&self, clip: &Clip, frame: &Frame) -> Drawing` |
+| `app.film("id", "Picture", Film::Picture)` | A picture of their own they can lay over a clip | none |
 
 A panel that has nothing to say about a clip returns `None`, and the whole panel is not there:
 
@@ -260,6 +261,21 @@ fn paint(&self, _: &Clip, frame: &Frame) -> Drawing {
 - A **section** holds rows, a **row** a slider, a switch, a choice or colours, each for one value by its key.
 - **Pieces** are for a layer that is a group, such as keys or counters: the user shows, hides, moves, sizes and names each. `frame.drawn.pieces` has the ones that are shown and where.
 - Shapes are drawn the same on the screen and in a video. What reaches past the layer's own size is drawn too: a glow, the edge of a plate.
+
+### A picture of the user's own
+
+`app.film(..)` lets the user lay files of their own over a clip, over all clips of a game or over every clip, up to eight at once. It has no method: the app takes the file, shows it in the player and in an export, and keeps where it stands, how large it is and when it shows.
+
+```rust
+app.film("logo", "Logo", Film::Picture).icon(Icon::IMAGE).layer(Layer {
+    spot: Spot { x: 8_800, y: 1_200, height: 1_500 },
+    ..Layer::default()
+});
+```
+
+- The title is the thing the user adds: "Logo", "Picture".
+- The spot is where a new one stands until the user moves it. Without one it stands in the middle.
+- While your add-on is switched off its pictures are not shown. They stay where the user laid them.
 
 ## Settings
 

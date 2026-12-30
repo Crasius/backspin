@@ -18,6 +18,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use ui_theme::toasts::Severity;
 
 use super::{Clip, Stage, World};
+use crate::app::App;
 use crate::app::addons::fake::{self, FakeDial};
 use crate::app::addons::link::LinkState;
 use crate::app::addons::ui::HostCopies;
@@ -32,8 +33,8 @@ pub(super) fn cloud(dial: &Arc<FakeDial>) -> AddonParts {
 }
 
 /// The add-on in memory for the library: its menu holds the copy's delete, which goes well.
-fn deleting_dial() -> Arc<FakeDial> {
-    FakeDial::new(Arc::new(|message: &ToStorage| match message {
+fn deletes(message: &ToStorage) -> Vec<FromStorage> {
+    match message {
         ToStorage::Hello { .. } => fake::hello(ID),
         ToStorage::ClipActions { ask, clips, .. } => {
             let delete = Action {
@@ -47,7 +48,7 @@ fn deleting_dial() -> Arc<FakeDial> {
             vec![FromStorage::Done { job: *job, outcome: Outcome::Nothing, sentence: None }]
         }
         _ => Vec::new(),
-    }))
+    }
 }
 
 /// Clip 2 with a copy at the storage that stands for its video and plays.
@@ -64,7 +65,10 @@ pub(super) fn with_copy(world: &World) -> ClipEntry {
         plays: true,
         detail: serde_json::Value::Null,
     };
-    bsp_store::library::update_sidecar(&entry, |sidecar| sidecar.copies.push(copy)).unwrap();
+    bsp_store::library::update_sidecar(&world.library(), &entry, |sidecar| {
+        sidecar.copies.push(copy);
+    })
+    .unwrap();
     entry
 }
 
@@ -81,23 +85,61 @@ pub(super) fn ready_with(world: World, dial: &Arc<FakeDial>) -> Stage {
     stage
 }
 
-#[test]
-fn delete_with_the_copy_waits_for_the_storage_then_deletes_the_clip_here() {
-    let world = World::new("copies-delete");
-    let entry = with_copy(&world);
-    let dial = deleting_dial();
-    let mut stage = ready_with(world, &dial);
-    let card = stage.harness.get_by_label_contains("Round 2,");
-    let said = card.accesskit_node().label().unwrap_or_default();
-    assert!(said.contains("also on backblaze b2"), "{said}");
-    card.click_secondary();
-    stage.settle();
-    stage.harness.get_by_role_and_label(Role::MenuItem, "Delete").click();
-    stage.settle();
+/// Deletes clip 2 with its copy, from its menu to the yes.
+fn delete_with_the_copy(stage: &mut Stage) {
+    pick(stage, "Delete");
     let also = "Also delete the copy on Backblaze B2";
     stage.harness.get_by_role_and_label(Role::CheckBox, also).click();
     stage.harness.run();
     stage.harness.get_by_role_and_label(Role::Button, "Delete clip").click();
+}
+
+/// Regression (Astra, 30 December): the storage deleted the copy, and the app looked the clip up by its id
+/// then. So it took the video that had come into the clip's place meanwhile, and the copy was gone too.
+#[test]
+fn a_video_that_came_while_the_storage_deleted_the_copy_stays() {
+    let world = World::new("copies-delete-changed");
+    let entry = with_copy(&world);
+    let dial = FakeDial::new(Arc::new(|message: &ToStorage| match message {
+        // Its end comes later.
+        ToStorage::Invoke { .. } => Vec::new(),
+        _ => deletes(message),
+    }));
+    let mut stage = ready_with(world, &dial);
+    delete_with_the_copy(&mut stage);
+    let running = || {
+        dial.sent().into_iter().find_map(|sent| match sent {
+            ToStorage::Invoke { job, .. } => Some(job),
+            _ => None,
+        })
+    };
+    stage.until_outside("the storage to be at it", || running().is_some());
+    std::fs::rename(&entry.video_path, entry.video_path.with_extension("before")).unwrap();
+    std::fs::write(&entry.video_path, b"brought back by a sync program").unwrap();
+    let App { library, background, .. } = &mut **stage.harness.state_mut();
+    let before = library.entry(entry.id).unwrap().files;
+    library.refresh(background);
+    stage.until("the library to know it", |app| {
+        app.library.entry(entry.id).unwrap().files != before
+    });
+    let done = Outcome::Nothing;
+    dial.push(FromStorage::Done { job: running().unwrap(), outcome: done, sentence: None });
+    stage.until("the answer", |app| app.toasts.standing().next().is_some());
+    let said = stage.harness.state().toasts.standing().map(ui_theme::toasts::Toast::text);
+    assert!(said.into_iter().any(|text| text.contains("changed after you chose")));
+    assert!(entry.video_path.exists() && entry.sidecar_path.exists());
+}
+
+#[test]
+fn delete_with_the_copy_waits_for_the_storage_then_deletes_the_clip_here() {
+    let world = World::new("copies-delete");
+    let entry = with_copy(&world);
+    let dial = FakeDial::new(Arc::new(deletes));
+    let mut stage = ready_with(world, &dial);
+    let card = stage.harness.get_by_label_contains("Round 2,");
+    let said = card.accesskit_node().label().unwrap_or_default();
+    assert!(said.contains("also on backblaze b2"), "{said}");
+    delete_with_the_copy(&mut stage);
     let id = ClipId::from_u128(2);
     stage.until("the clip to leave the library", |app| app.library.entry(id).is_none());
     let invoked = dial.sent().into_iter().any(|sent| {
@@ -259,7 +301,8 @@ fn a_bring_back_shows_how_far_it_is_and_leaves_no_cloud_mark() {
 
     // The add-on's end of a move: the video in its place, the copy's entry out of the sidecar.
     std::fs::write(&entry.video_path, video).unwrap();
-    bsp_store::library::update_sidecar(&entry, |sidecar| sidecar.copies.clear()).unwrap();
+    bsp_store::library::update_sidecar(&stage.library(), &entry, |sidecar| sidecar.copies.clear())
+        .unwrap();
     let moved = "The clip is on this PC again and gone from the cloud storage.";
     dial.push(FromStorage::ClipChanged { clip: clip.clone() });
     dial.push(FromStorage::Done {

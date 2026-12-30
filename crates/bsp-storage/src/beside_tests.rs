@@ -1,14 +1,19 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::windows::fs::OpenOptionsExt as _;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use bsp_cloud::Objects;
-use bsp_cloud::target::fake::{Call, FakeTarget};
+use bsp_cloud::plan::{PlanInput, plan_of};
+use bsp_cloud::settings::CloudSettings;
+use bsp_cloud::target::fake::{Call, FakeTarget, marked};
 use bsp_cloud::target::share::ShareTarget;
 use bsp_cloud::verify::{Crc64Nvme, Md5};
 use bsp_cloud::wait::Timing;
 use bsp_model::time::{ManualClock, Timestamp};
+use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::{self, input};
 
 use super::*;
@@ -19,6 +24,7 @@ const VIDEO: &str = "old folder/Test/clip.mp4";
 /// A clip whose video is only at the place, in a folder of its own, and the place in memory.
 struct Shelf {
     dir: PathBuf,
+    library: Arc<Catalogue>,
     entry: ClipEntry,
     place: FakeTarget,
     clock: ManualClock,
@@ -33,6 +39,8 @@ impl Shelf {
         bsp_model::scratch::declare();
         let of_run = (std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
         let dir = std::env::temp_dir().join(format!("bsp-kit-{name}-{}-{}", of_run.0, of_run.1));
+        let library =
+            Catalogue::of(&AppPaths::new(dir.join("config"), dir.join("local"), dir.clone()));
         let video = dir.join("Test").join("clip.mp4");
         fs::create_dir_all(dir.join("Test")).unwrap();
         fs::write(&video, b"video").unwrap();
@@ -45,7 +53,7 @@ impl Shelf {
         // The clip's lock is named by its id and shared by the whole session.
         let id = u128::from(of_run.0) << 64 | u128::from(of_run.1) << 32;
         sidecar.id = ClipId::from_u128(id);
-        library::write_new(&sidecar, &video).unwrap();
+        library::write_new(&library, &sidecar, &video).unwrap();
         let entry = library::read_entry(&video).unwrap();
         let addon = AddonId::new("shelf").unwrap();
         let target = TargetId::new("main").unwrap();
@@ -65,7 +73,7 @@ impl Shelf {
             left: Vec::new(),
         };
         let recorded = CopyPatch::Record(copy.into_copy_of(addon.clone(), "Shelf"));
-        library::patch_copy(&entry.sidecar_path, entry.id, &recorded).unwrap();
+        library::patch_copy(&library, &entry.sidecar_path, entry.id, &recorded).unwrap();
         fs::remove_file(&video).unwrap();
         let entry = library::read_listed(&video).unwrap();
         let clock = ManualClock::new(Timestamp::from_hns(1), WallTime::from_unix_millis(1));
@@ -73,7 +81,19 @@ impl Shelf {
         if !beside.is_empty() {
             place.go_by_id();
         }
-        Self { dir, entry, place, clock, addon, target }
+        Self { dir, library, entry, place, clock, addon, target }
+    }
+
+    /// Its video has a name that was given once.
+    fn once(self) -> Self {
+        self.record(|copy| copy.object = marked("Test/clip.mp4", 1));
+        self
+    }
+
+    /// The place is a folder on a share.
+    fn in_a_folder(self) -> Self {
+        self.place.names_as_a_folder();
+        self
     }
 
     fn write(&self, extension: &str, bytes: &[u8]) {
@@ -85,12 +105,44 @@ impl Shelf {
         CloudCopy::on_addon(&entry.sidecar, "shelf", &self.target).unwrap()
     }
 
+    /// The copy once the clip is called `stem`.
+    fn copy_at(&self, stem: &str) -> CloudCopy {
+        let video = self.entry.video_path.with_file_name(format!("{stem}.mp4"));
+        let entry = library::read_listed(&video).unwrap();
+        CloudCopy::on_addon(&entry.sidecar, "shelf", &self.target).unwrap()
+    }
+
     fn is_behind(&self) -> bool {
         let away = [library::read_listed(&self.entry.video_path).unwrap()];
         let mut list = Behind::default();
         let now = WallTime::from_unix_millis(2);
         list.read((&[], &away), (&self.addon, &self.target), now, |_| false);
         !list.clips().is_empty()
+    }
+
+    /// Whether the plan sends the clip by itself, long after its video was written.
+    fn is_due(&self) -> bool {
+        let Ok(entry) = library::read_entry(&self.entry.video_path) else { return false };
+        let now = WallTime::from_unix_millis(entry.modified.as_unix_millis() + 3_600_000);
+        let input = PlanInput {
+            entries: &[entry],
+            settings: &CloudSettings::default(),
+            target: &self.target,
+            now,
+            asked: &[],
+            complete: &[],
+            skipped: &[],
+        };
+        !plan_of(&input, self.addon.as_str()).due.is_empty()
+    }
+
+    /// Records the copy as `change` makes it.
+    fn record(&self, change: impl FnOnce(&mut CloudCopy)) {
+        let mut copy = self.copy();
+        change(&mut copy);
+        let recorded = CopyPatch::Record(copy.into_copy_of(self.addon.clone(), "Shelf"));
+        let (path, id) = (&self.entry.sidecar_path, self.entry.id);
+        library::patch_copy(&self.library, path, id, &recorded).unwrap();
     }
 
     fn send(&self, stays_in_use: &StaysInUse) -> Result<(), TransferError> {
@@ -100,6 +152,7 @@ impl Shelf {
     fn send_to(&self, place: &dyn Target, stays_in_use: &StaysInUse) -> Result<(), TransferError> {
         let seat = Row::new(Places::One).seat(Timing::Speed(1), false);
         let sender = Sender {
+            library: &self.library,
             addon: &self.addon,
             target_id: &self.target,
             target: place,
@@ -123,22 +176,25 @@ impl Drop for Shelf {
 /// recording either asks for nothing more.
 #[test]
 fn an_older_copy_is_completed_once_and_then_follows_each_change() {
-    let shelf = Shelf::new("once", &[]);
+    let shelf = Shelf::new("once", &[]).once();
     shelf.write("bspinput", b"track");
     assert!(shelf.is_behind());
     shelf.send(&|_| false).unwrap();
-    let names = ["old folder/Test/clip.bspinput", "old folder/Test/clip.json"];
+    let names = ["bspinput", "json"].map(|own| shelf.copy().sibling(own).unwrap());
     assert_eq!(shelf.place.objects(), names);
     assert!(!shelf.is_behind(), "recording what was sent is no change");
     shelf.send(&|_| false).unwrap();
     assert_eq!(shelf.place.sent_parts().len(), 2, "nothing goes twice");
 
     let entry = library::read_listed(&shelf.entry.video_path).unwrap();
-    library::update_sidecar(&entry, |sidecar| sidecar.title = Some("Ace".to_owned())).unwrap();
+    library::update_sidecar(&shelf.library, &entry, |sidecar| {
+        sidecar.title = Some("Ace".to_owned());
+    })
+    .unwrap();
     assert!(shelf.is_behind());
     shelf.send(&|_| false).unwrap();
     assert_eq!(shelf.place.sent_parts().len(), 3, "the sidecar alone");
-    let there = shelf.place.object(names[1]).unwrap();
+    let there = shelf.place.object(&names[1]).unwrap();
     assert!(String::from_utf8(there).unwrap().contains("Ace") && !shelf.is_behind());
 }
 
@@ -166,42 +222,123 @@ fn a_replaced_object_goes_once_the_new_one_is_recorded() {
     );
 }
 
-/// The user deleted the copy while its files went: nothing is recorded again, and what was sent
-/// goes too, by its own id or by its name.
+/// The user deleted the copy while its files went: nothing is recorded again, and what was sent goes too
+/// where that is surely what lies there: as the place's own object, under a name that was given once, or as the
+/// very file on a share that tells its files apart.
 #[test]
 fn what_was_sent_for_a_copy_that_is_gone_goes_with_it() {
-    for beside in [&[("json", "id-3")][..], &[]] {
-        let shelf = Shelf::new("gone", beside);
-        shelf.write("bspinput", b"track");
-        let (was, copy) = (shelf.entry.sidecar.copies[0].clone(), shelf.copy());
-        let mut now = copy.clone();
-        let object = if beside.is_empty() { "old folder/Test/clip.bspinput" } else { "id-9" };
-        let stored = shelf.place.put_object(object, b"track");
-        now.sent.insert(INPUT.to_owned(), 5);
-        if beside.is_empty() {
-            now.objects.beside.insert(INPUT.to_owned(), stored);
-        } else {
-            now.beside.insert(INPUT.to_owned(), object.to_owned());
+    let once = marked("Test/clip.mp4", 1);
+    let ids = &[("json", "id-3")][..];
+    for (video, beside, keeps_versions, goes) in [
+        (VIDEO, ids, false, true),
+        (&once, &[], false, true),
+        (VIDEO, &[], true, true),
+        (VIDEO, &[], false, false),
+    ] {
+        let mut shelf = Shelf::new("gone", beside);
+        if keeps_versions {
+            shelf.place.keep_versions();
         }
-        let gone = CopyPatch::Remove { addon: shelf.addon.clone(), target: "main".to_owned() };
-        library::patch_copy(&shelf.entry.sidecar_path, shelf.entry.id, &gone).unwrap();
-        let renewed = now.clone().into_copy_of(shelf.addon.clone(), "Shelf");
-        let renew = CopyPatch::Renew { was, now: renewed };
-        let (path, id) = (&shelf.entry.sidecar_path, shelf.entry.id);
-        assert!(!library::patch_copy(path, id, &renew).unwrap());
-        let seat = Row::new(Places::One).seat(Timing::Speed(1), false);
-        let sender = Sender {
-            addon: &shelf.addon,
-            target_id: &shelf.target,
-            target: &shelf.place,
-            clock: &shelf.clock,
-            seat: &seat,
-            checksum: false,
-            stays_in_use: &|_| false,
-        };
-        delete_unowned(&sender, &shelf.entry.video_path, (&copy, &now));
-        assert_eq!(shelf.place.objects(), Vec::<String>::new());
+        if video == VIDEO && beside.is_empty() {
+            shelf = shelf.in_a_folder();
+        }
+        if beside.is_empty() {
+            shelf.record(|copy| video.clone_into(&mut copy.object));
+        }
+        shelf.write("bspinput", b"track");
+        let (path, id) = (shelf.entry.sidecar_path.clone(), shelf.entry.id);
+        let own = Arc::clone(&shelf.library);
+        shelf.place.meanwhile(Call::Send, move |_| {
+            let was = library::read_listed(&path.with_extension("mp4")).unwrap().sidecar.copies;
+            let gone = CopyPatch::Remove { was: was[0].clone() };
+            assert!(library::patch_copy(&own, &path, id, &gone).unwrap());
+        });
+        let _why = shelf.send(&|_| false);
+        assert_eq!(shelf.place.objects().is_empty(), goes, "{:?}", shelf.place.objects());
     }
+}
+
+/// Regression: a sidecar that lay at the place already said what the clip's does, so it was only recorded. The
+/// clip got another name before that and another clip its old one, so nothing could be recorded, and the
+/// sidecar went as if it had just been sent. What was only found there stays, with its video and without.
+#[test]
+fn a_file_that_was_only_found_there_stays_when_it_cannot_be_recorded() {
+    for has_video in [true, false] {
+        let shelf = Shelf::new("found", &[]);
+        shelf.place.keep_versions();
+        if has_video {
+            shelf.place.put_object(VIDEO, b"video");
+        }
+        let object = shelf.copy().sibling(SIDECAR).unwrap();
+        let mut as_it_went = shelf.entry.sidecar.clone();
+        as_it_went.copies.clear();
+        shelf.place.put_object(&object, &serde_json::to_vec(&as_it_went).unwrap());
+        shelf.write("bspinput", b"track");
+        let (own, entry) = (Arc::clone(&shelf.library), shelf.entry.clone());
+        shelf.place.meanwhile(Call::Read, move |_| {
+            library::rename(&own, &entry, "clutch").unwrap();
+            let theirs = bsp_model::clip::Sidecar { id: ClipId::from_u128(8), ..as_it_went };
+            fs::write(&entry.sidecar_path, serde_json::to_vec(&theirs).unwrap()).unwrap();
+        });
+        shelf.send(&|_| false).unwrap_err();
+        assert!(shelf.place.object(&object).is_some());
+        assert_eq!(shelf.place.deleted(), 0, "nor does what went just now under a name of others");
+    }
+}
+
+/// Regression: the clip got another name while its files went. Its copy could not be found under the old
+/// one and counted as deleted, and with it went the sidecar that had lain there before and was only looked
+/// at. What lies there stays, and the clip records it under its new name.
+#[test]
+fn what_was_sent_stays_when_its_clip_got_another_name_meanwhile() {
+    let shelf = Shelf::new("renamed", &[]).in_a_folder();
+    shelf.place.keep_versions();
+    shelf.place.put_object(VIDEO, b"video");
+    let object = shelf.copy().sibling(SIDECAR).unwrap();
+    let sidecar = fs::read(&shelf.entry.sidecar_path).unwrap();
+    shelf.place.put_object(&object, &sidecar);
+    shelf.write("bspinput", b"track");
+    let (own, entry) = (Arc::clone(&shelf.library), shelf.entry.clone());
+    let renames = move |_: &FakeTarget| {
+        library::rename(&own, &entry, "clutch").unwrap();
+    };
+    shelf.place.meanwhile(Call::Send, renames);
+    shelf.send(&|_| false).unwrap_err();
+    let (there, track) = (shelf.place.objects(), shelf.copy_at("clutch").sibling(INPUT).unwrap());
+    assert_eq!(there, [track, object, VIDEO.to_owned()]);
+}
+
+/// A clip that rests after a failure rests for what failed. Regression: a title that was set after somebody
+/// else's picture was found in the place of the clip's waited a day.
+#[test]
+fn a_clip_rests_until_something_else_of_it_is_to_go() {
+    let shelf = Shelf::new("rests", &[]);
+    let (now, until) = (WallTime::from_unix_millis(2), WallTime::from_unix_millis(1_000));
+    let mut list = Behind::default();
+    let read = |list: &mut Behind| {
+        let away = [library::read_listed(&shelf.entry.video_path).unwrap()];
+        list.read((&[], &away), (&shelf.addon, &shelf.target), now, |_| false);
+        (list.clips().len(), list.resting())
+    };
+    let title = |title: &str| {
+        let entry = library::read_listed(&shelf.entry.video_path).unwrap();
+        library::update_sidecar(&shelf.library, &entry, |own| own.title = Some(title.to_owned()))
+            .unwrap();
+    };
+    let clip = shelf.entry.id;
+    assert_eq!(read(&mut list), (1, 0));
+    list.goes(clip);
+    list.rests(clip, until, "the first".into());
+    assert_eq!((read(&mut list), read(&mut list)), ((0, 1), (0, 1)), "nothing else is to go");
+    title("Ace");
+    assert_eq!(read(&mut list), (1, 0));
+    list.goes(clip);
+    // While it is on its way the library is read once more.
+    title("Clutch");
+    assert_eq!(read(&mut list), (1, 0));
+    list.rests(clip, until, "the second".into());
+    assert_eq!(list.why().as_deref(), Some("the second"));
+    assert_eq!(read(&mut list), (1, 0), "the later title never went");
 }
 
 /// Bringing back fills in what is missing and leaves what is here; a file the place does not have
@@ -236,7 +373,8 @@ fn the_copy_another_came_in_the_place_of_goes_later() {
     let there = shelf.place.put_object(VIDEO, b"video").stat;
     let sent = shelf.place.objects();
     let put = |object: &str| shelf.place.put_object(object, b"old");
-    let (video, track) = (put("clips/Test/clip.mp4"), put("clips/Test/clip.bspinput"));
+    let once = marked("Test/clip.mp4", 1);
+    let (video, track) = (put(&once), put(&once.replace("mp4", "bspinput")));
     let name = |is_verified: bool| {
         let mut before = CloudCopy { object: video.object.clone(), ..shelf.copy() };
         (before.size, before.etag) = (video.stat.size, video.stat.etag.clone());
@@ -247,7 +385,8 @@ fn the_copy_another_came_in_the_place_of_goes_later() {
         let left = vec![before];
         let now = CloudCopy { verified: is_verified, etag, crc64nvme, left, ..shelf.copy() };
         let recorded = CopyPatch::Record(now.into_copy_of(shelf.addon.clone(), "Shelf"));
-        library::patch_copy(&shelf.entry.sidecar_path, shelf.entry.id, &recorded).unwrap();
+        library::patch_copy(&shelf.library, &shelf.entry.sidecar_path, shelf.entry.id, &recorded)
+            .unwrap();
     };
     shelf.write("mp4", b"video");
     name(false);
@@ -268,19 +407,82 @@ fn the_copy_another_came_in_the_place_of_goes_later() {
     assert!(!shelf.is_behind() && shelf.place.sent_parts().len() == parts, "nothing was sent");
 }
 
+/// Regression: a copy that came in the place of another one and is lost at the place stayed the clip's
+/// checked copy, so its video never went up again; then the clip got the one before back, and where that was of
+/// the same video it did not either. The copy is noted as gone, and the next plan sends the video. Without the
+/// video here, or while nobody can say whether the new one is there, nothing changes; and nothing is said of a
+/// copy that somebody else changed meanwhile.
+#[test]
+fn a_new_copy_that_is_lost_goes_up_once_more() {
+    #[derive(PartialEq)]
+    enum Case {
+        Lost,
+        Away,
+        NoAnswer,
+        Changed,
+    }
+    for case in [Case::Lost, Case::Away, Case::NoAnswer, Case::Changed] {
+        let shelf = Shelf::new("lost", &[]).once();
+        let old = shelf.place.put_object(&marked("Test/clip.mp4", 2), b"video");
+        let before = CloudCopy { object: old.object, etag: old.stat.etag, ..shelf.copy() };
+        if case != Case::Away {
+            shelf.write("mp4", b"video");
+        }
+        let modified = library::read_listed(&shelf.entry.video_path).unwrap().modified;
+        shelf.record(|copy| {
+            copy.file_modified = modified;
+            copy.left =
+                vec![CloudCopy { file_modified: modified, verified: false, ..before.clone() }];
+        });
+        let now = shelf.copy();
+        if case == Case::NoAnswer {
+            // The look before the old one goes, and the one that asks whether the new one is lost.
+            shelf.place.fail_next(Call::Stat, 2, &TargetError::new(Problem::Unreachable, "away"));
+        }
+        if case == Case::Changed {
+            let (entry, copy) = (shelf.entry.clone(), now.clone());
+            let (own, label) = (Arc::clone(&shelf.library), (shelf.addon.clone(), "Shelf"));
+            // The look that finds it gone, and the one that asks whether it is lost.
+            shelf.place.meanwhile(Call::Stat, move |place| {
+                place.meanwhile(Call::Stat, move |_| {
+                    let copy = CloudCopy { object: "newer.mp4".to_owned(), ..copy };
+                    let patch = CopyPatch::Record(copy.into_copy_of(label.0, label.1));
+                    library::patch_copy(&own, &entry.sidecar_path, entry.id, &patch).unwrap();
+                });
+            });
+        }
+        let said = shelf.send(&|_| false);
+        assert_eq!(said.is_ok(), case == Case::Changed);
+        let copy = shelf.copy();
+        match case {
+            Case::Lost => assert_eq!(copy, now.lost()),
+            Case::Changed => assert_eq!((copy.object.as_str(), copy.verified), ("newer.mp4", true)),
+            // What changed beside the video went all the same.
+            Case::Away | Case::NoAnswer => {
+                assert_eq!((copy.video(), copy.left, copy.verified), (now.video(), now.left, true));
+            }
+        }
+        assert_eq!(shelf.is_due(), case == Case::Lost);
+        assert_eq!(shelf.place.deleted(), 0);
+    }
+}
+
 /// Regression: "Remove input data" left the track at the place, and it came back from there. It goes
 /// from there with the job that sends the marked sidecar; until it went the copy names it, and
 /// nothing brings it back. Where names are keys and where the place names its objects.
 #[test]
 fn a_removed_input_track_goes_from_the_place_and_never_comes_back() {
     for beside in [&[][..], &[("jpg", "id-2"), ("json", "id-3")]] {
-        let shelf = Shelf::new("removed", beside);
+        let mut shelf = Shelf::new("removed", beside);
+        if beside.is_empty() {
+            shelf = shelf.once();
+        }
         shelf.write("bspinput", b"track");
         shelf.send(&|_| false).unwrap();
         let object = shelf.copy().sibling(INPUT).unwrap();
         assert!(shelf.place.object(&object).is_some() && !shelf.is_behind());
 
-        let entry = input::remove_input(&shelf.entry).unwrap();
+        let entry = input::remove_input(&shelf.library, &shelf.entry).unwrap();
         assert!(shelf.is_behind());
         bring(&shelf.place, &shelf.copy(), &entry).unwrap();
         put(&shelf.entry, INPUT, b"track");
@@ -315,7 +517,7 @@ fn a_removed_input_track_goes_from_a_share() {
     let there = input::input_path(&folder.join(VIDEO));
     assert_eq!(fs::read(&there).unwrap(), b"track");
 
-    let entry = input::remove_input(&shelf.entry).unwrap();
+    let entry = input::remove_input(&shelf.library, &shelf.entry).unwrap();
     bring(&share, &shelf.copy(), &entry).unwrap();
     assert!(!input::input_path(&entry.video_path).exists() && there.exists());
     shelf.send_to(&share, &|_| false).unwrap();
@@ -327,18 +529,21 @@ fn a_removed_input_track_goes_from_a_share() {
 /// the user hears of it once, no later job touches the track, and neither does the delete of the copy.
 #[test]
 fn a_foreign_input_track_outlives_every_later_job() {
-    let shelf = Shelf::new("foreign-track", &[]);
+    let shelf = Shelf::new("foreign-track", &[]).in_a_folder();
     shelf.write("bspinput", b"track");
     shelf.send(&|_| false).unwrap();
     let object = shelf.copy().sibling(INPUT).unwrap();
     shelf.place.put_object(&object, b"another program's");
-    let entry = input::remove_input(&shelf.entry).unwrap();
+    let entry = input::remove_input(&shelf.library, &shelf.entry).unwrap();
     let said = shelf.send(&|_| false).unwrap_err();
     assert!(matches!(said, TransferError::Target(error) if error.is(Problem::Rejected)));
     assert!(!shelf.is_behind(), "nothing is to be done about it");
     assert!(shelf.copy().stored(INPUT).is_some(), "and the record says why");
 
-    library::update_sidecar(&entry, |sidecar| sidecar.title = Some("Ace".to_owned())).unwrap();
+    library::update_sidecar(&shelf.library, &entry, |sidecar| {
+        sidecar.title = Some("Ace".to_owned());
+    })
+    .unwrap();
     assert!(shelf.is_behind());
     shelf.send(&|_| false).unwrap();
     let copy = CloudCopy { etag: "gone".to_owned(), ..shelf.copy() };
@@ -353,14 +558,15 @@ fn a_foreign_input_track_outlives_every_later_job() {
 /// picture is tried again when the clip gets another one.
 #[test]
 fn a_foreign_picture_is_said_once_and_holds_up_nothing() {
-    let shelf = Shelf::new("foreign-picture", &[]);
+    let shelf = Shelf::new("foreign-picture", &[]).in_a_folder();
     shelf.write("jpg", b"picture");
     shelf.send(&|_| false).unwrap();
     let object = shelf.copy().sibling(PICTURE).unwrap();
     shelf.place.put_object(&object, b"another program's");
     let title = |title: &str| {
         let entry = library::read_listed(&shelf.entry.video_path).unwrap();
-        library::update_sidecar(&entry, |own| own.title = Some(title.to_owned())).unwrap();
+        library::update_sidecar(&shelf.library, &entry, |own| own.title = Some(title.to_owned()))
+            .unwrap();
         assert!(shelf.is_behind());
     };
     let there = || {
@@ -398,7 +604,8 @@ fn an_intact_copy_of_0_7_3_on_a_share_is_completed_once() {
     let (etag, crc) = (Md5::of(b"video").to_string(), Crc64Nvme::of(b"video"));
     let copy = CloudCopy { etag, crc64nvme: Some(crc), ..shelf.copy() };
     let recorded = CopyPatch::Record(copy.into_copy_of(shelf.addon.clone(), "Shelf"));
-    library::patch_copy(&shelf.entry.sidecar_path, shelf.entry.id, &recorded).unwrap();
+    library::patch_copy(&shelf.library, &shelf.entry.sidecar_path, shelf.entry.id, &recorded)
+        .unwrap();
     let entry = library::read_listed(&shelf.entry.video_path).unwrap();
     let was = shelf.copy();
 
@@ -412,8 +619,12 @@ fn an_intact_copy_of_0_7_3_on_a_share_is_completed_once() {
     assert!(shelf.copy().stored(SIDECAR).is_some(), "recorded from now on");
 
     let recorded = CopyPatch::Record(was.into_copy_of(shelf.addon.clone(), "Shelf"));
-    library::patch_copy(&shelf.entry.sidecar_path, shelf.entry.id, &recorded).unwrap();
-    library::update_sidecar(&entry, |sidecar| sidecar.title = Some("Ace".to_owned())).unwrap();
+    library::patch_copy(&shelf.library, &shelf.entry.sidecar_path, shelf.entry.id, &recorded)
+        .unwrap();
+    library::update_sidecar(&shelf.library, &entry, |sidecar| {
+        sidecar.title = Some("Ace".to_owned());
+    })
+    .unwrap();
     assert!(shelf.is_behind());
     shelf.send_to(&share, &|_| false).unwrap();
     let sidecar = fs::read_to_string(there.with_extension("json")).unwrap();
@@ -424,8 +635,12 @@ fn an_intact_copy_of_0_7_3_on_a_share_is_completed_once() {
     let mut copy = shelf.copy();
     (copy.objects, copy.sent) = (Objects::default(), BTreeMap::new());
     let recorded = CopyPatch::Record(copy.into_copy_of(shelf.addon.clone(), "Shelf"));
-    library::patch_copy(&shelf.entry.sidecar_path, shelf.entry.id, &recorded).unwrap();
-    library::update_sidecar(&entry, |sidecar| sidecar.title = Some("Clutch".to_owned())).unwrap();
+    library::patch_copy(&shelf.library, &shelf.entry.sidecar_path, shelf.entry.id, &recorded)
+        .unwrap();
+    library::update_sidecar(&shelf.library, &entry, |sidecar| {
+        sidecar.title = Some("Clutch".to_owned());
+    })
+    .unwrap();
     fs::write(&there, b"other").unwrap();
     assert!(shelf.send_to(&share, &|_| false).is_err());
     assert_eq!(fs::read_to_string(there.with_extension("json")).unwrap(), sidecar);

@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use bsp_model::ids::ClipId;
 use bsp_store::library::ClipEntry;
-use bsp_store::library::catalogue::Catalogue;
+use bsp_store::library::catalogue::{Behind, Catalogue};
 use bsp_store::library::picture::Stamp;
 use ui_base::runtime::Spawner;
 
@@ -59,7 +59,7 @@ enum Left {
     #[default]
     Nothing,
     All,
-    Behind(Box<ClipEntry>),
+    Behind(Behind),
 }
 
 impl Fill {
@@ -144,20 +144,18 @@ impl Shared {
             Left::All => None,
             Left::Behind(last) => Some(last),
         };
-        let mut found = self.library.without_picture(last.as_deref(), AT_ONCE);
+        let found = self.library.without_picture(last, AT_ONCE);
         let mut state = self.state();
         let is_new = |own: &ClipEntry| !state.in_vain.contains(&(own.id, Stamp::of(own)));
         let clips = found
+            .clips
             .iter()
             .filter(|own| is_new(own))
             .map(|own| Request::of(ThumbKey::of(own, true, 0.0), own))
             .collect();
         // News that came meanwhile ask for all of them again.
-        if found.len() == AT_ONCE
-            && matches!(state.left, Left::Nothing)
-            && let Some(last) = found.pop()
-        {
-            state.left = Left::Behind(Box::new(last));
+        if let (Some(behind), Left::Nothing) = (found.behind, &state.left) {
+            state.left = Left::Behind(behind);
         }
         clips
     }

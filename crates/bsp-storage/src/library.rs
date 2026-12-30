@@ -4,8 +4,9 @@
 //!
 //! [`patch_own_copy`] goes through `bsp_store::library::patch_copy`, which takes the clip's lock,
 //! reads the file as it is now, replaces or removes the one entry and writes atomically, so a
-//! change the app made meanwhile stays. The answer is the [`FromStorage::ClipChanged`] the storage
-//! sends the app, so the app reads the clip again.
+//! change the app made meanwhile stays. It means the copy of one video: an upload may have recorded the next
+//! one in its place while the first was deleted or asked for, and that entry stays. The answer is the
+//! [`FromStorage::ClipChanged`] the storage sends the app, so the app reads the clip again.
 //!
 //! **Finding the clips the app names** ([`entries`]): a clip the storage's last library read
 //! listed is read again from its own sidecar, without a scan
@@ -22,48 +23,69 @@ use bsp_cloud::settings::AfterUpload;
 use bsp_i18n::{Kept, Text, kept, text};
 use bsp_ipc::storage::message::FromStorage;
 use bsp_model::addon::AddonId;
+use bsp_model::clip::{ClipCopy, Sidecar};
 use bsp_model::ids::ClipId;
+use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::{
     self, ClipEntry, CopyPatch, clip_move, patch_brought_back, patch_copy, read_listed,
 };
-use bsp_store::{AppPaths, settings_file};
 
 /// Why a clip the app names is not found.
 const GONE: Text = text!("library.gone");
 
-/// Changes the storage's own entry in the copies of `clip`'s sidecar at `sidecar` (module doc).
-/// `Ok(None)` when the file already said so; otherwise the message for the app.
-pub fn patch_own_copy(
-    sidecar: &Path,
-    clip: ClipId,
-    patch: &CopyPatch,
-) -> io::Result<Option<FromStorage>> {
-    let changed = patch_copy(sidecar, clip, patch)?;
-    Ok(changed.then(|| FromStorage::ClipChanged { clip: clip.to_string() }))
-}
-
-/// Records `copy`, which the add-on `addon` has of the clip of `entry`, as one that stands for nothing
-/// any more: it still names what lies at the place.
-pub fn unchecked(
+/// The entry in the sidecar of the clip of `entry` that names the video of `copy`, which the add-on `addon`
+/// has of it, as the file is now, and what it says; `None` when none does.
+pub fn own_copy(
     entry: &ClipEntry,
     addon: &AddonId,
     copy: &CloudCopy,
+) -> io::Result<Option<(ClipCopy, CloudCopy)>> {
+    let read = std::fs::read(&entry.sidecar_path)?;
+    let now: Sidecar = serde_json::from_slice(&read).map_err(io::Error::other)?;
+    let is_own = |own: &CloudCopy| own.target == copy.target && own.video() == copy.video();
+    let own = now.copies.iter().filter(|_| now.id == entry.id).find_map(|was| {
+        let own = CloudCopy::of_addon(was, addon.as_str()).filter(is_own)?;
+        Some((was.clone(), own))
+    });
+    Ok(own)
+}
+
+/// Puts what `now` makes of that entry in its place, or takes it out where that is nothing (module doc).
+/// `Ok(None)` when the file names the video no more; otherwise the message for the app.
+pub fn patch_own_copy(
+    library: &Catalogue,
+    (entry, addon): (&ClipEntry, &AddonId),
+    copy: &CloudCopy,
+    now: impl Fn(CloudCopy) -> Option<CloudCopy>,
 ) -> io::Result<Option<FromStorage>> {
-    let target = copy.target.as_str();
-    let mut own = entry.sidecar.copies.iter().filter(|held| held.addon == *addon);
-    let own = own.find(|held| held.target == target);
-    let label = own.map(|own| own.label.clone()).unwrap_or_default();
-    let unchecked = CloudCopy { verified: false, ..copy.clone() };
-    let patch = CopyPatch::Record(unchecked.into_copy_of(addon.clone(), &label));
-    patch_own_copy(&entry.sidecar_path, entry.id, &patch)
+    // Again when somebody changed the entry between the look and the lock.
+    while let Some((was, own)) = own_copy(entry, addon, copy)? {
+        let patch = match now(own) {
+            Some(now) => {
+                let now = now.into_copy_of(addon.clone(), &was.label);
+                CopyPatch::Renew { was, now }
+            }
+            None => CopyPatch::Remove { was },
+        };
+        if patch_copy(library, &entry.sidecar_path, entry.id, &patch)? {
+            return Ok(Some(FromStorage::ClipChanged { clip: entry.id.to_string() }));
+        }
+    }
+    Ok(None)
 }
 
 /// Sets or clears the mark of a clip the user brought back in `clip`'s sidecar at `sidecar`
 /// (`bsp_model::clip::Sidecar::brought_back`; module doc); whether the file changed. A storage
 /// sets it when its Bring back put the video in place and clears it when the user uploads the
 /// clip or removes it from this PC by hand.
-pub fn mark_brought_back(sidecar: &Path, clip: ClipId, brought_back: bool) -> io::Result<bool> {
-    patch_brought_back(sidecar, clip, brought_back)
+pub fn mark_brought_back(
+    library: &Catalogue,
+    sidecar: &Path,
+    clip: ClipId,
+    brought_back: bool,
+) -> io::Result<bool> {
+    patch_brought_back(library, sidecar, clip, brought_back)
 }
 
 /// Whether an add-on set to do `after` an upload takes the video of `entry`, the clip as its files
@@ -83,12 +105,16 @@ pub fn leaves_after_upload(paths: &AppPaths, after: AfterUpload, entry: &ClipEnt
 /// the app's and not the user's, so its mark stays, and with it the video. A mark that cannot be
 /// cleared stays: the asked clip goes up all the same, and the next read tries again while the ask
 /// lasts.
-pub fn clear_marks(entries: &mut [ClipEntry], asked: &[ClipId], moving: &[ClipId]) {
+pub fn clear_marks(
+    library: &Catalogue,
+    entries: &mut [ClipEntry],
+    (asked, moving): (&[ClipId], &[ClipId]),
+) {
     let is_asked = |entry: &&mut ClipEntry| {
         entry.sidecar.brought_back && asked.contains(&entry.id) && !moving.contains(&entry.id)
     };
     for entry in entries.iter_mut().filter(is_asked) {
-        match mark_brought_back(&entry.sidecar_path, entry.id, false) {
+        match mark_brought_back(library, &entry.sidecar_path, entry.id, false) {
             Ok(_) => entry.sidecar.brought_back = false,
             Err(error) => {
                 tracing::warn!("Clip {} stays marked as brought back: {error}", entry.id);
@@ -100,16 +126,15 @@ pub fn clear_marks(entries: &mut [ClipEntry], asked: &[ClipId], moving: &[ClipId
 /// The clips `clips` as their sidecars say now, in the order named, each or why not in the
 /// user's words (module doc): `known` is the video path of a clip by the storage's last library
 /// read, where its video is or was; the clips it does not know cost one scan of the library
-/// under `paths` for all of them.
+/// for all of them.
 pub fn entries<'a>(
-    paths: &AppPaths,
+    library: &Catalogue,
     known: impl Fn(ClipId) -> Option<PathBuf>,
     clips: impl IntoIterator<Item = &'a str>,
 ) -> Vec<Result<ClipEntry, Kept>> {
     let read = |id| known(id).and_then(|path| read_listed(&path).ok()).filter(|e| e.id == id);
     let scan = || {
-        let storage = settings_file::load(paths).settings.storage;
-        let scan = library::scan(&paths.clone().with_storage(&storage));
+        let scan = library::scan(library.now());
         // A clip only on its copy is what playback and Bring back are for (`bsp_store::library`).
         let all = scan.entries.into_iter().chain(scan.remote_only);
         all.map(|entry| (entry.id, entry)).collect()
@@ -119,11 +144,11 @@ pub fn entries<'a>(
 
 /// [`entries`] of the one clip `clip`.
 pub fn entry(
-    paths: &AppPaths,
+    library: &Catalogue,
     known: impl Fn(ClipId) -> Option<PathBuf>,
     clip: &str,
 ) -> Result<ClipEntry, Kept> {
-    entries(paths, known, [clip]).pop().unwrap_or_else(|| Err(GONE.into()))
+    entries(library, known, [clip]).pop().unwrap_or_else(|| Err(GONE.into()))
 }
 
 /// [`entries`] over any record of a clip: `read` finds a clip the last read listed, `scan`

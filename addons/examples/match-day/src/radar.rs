@@ -4,7 +4,7 @@
 
 use backspin::prelude::*;
 
-use crate::{BLUE, GOLD, MatchDay, heat, page};
+use crate::{BLUE, GOLD, heat, page};
 
 const PLAYERS_PER_TEAM: usize = 5;
 
@@ -16,9 +16,17 @@ struct Player {
     route: [[f32; 2]; 5],
 }
 
-impl MatchDay {
-    pub fn radar(&self) -> View {
-        let is_playing = self.is_round_playing.get();
+/// The round in one arena. The user can stop it and wind it.
+#[component]
+pub struct RoundReplay {
+    arena: &'static str,
+    is_playing: Binding<bool>,
+    hides_trails: State<bool>,
+}
+
+impl Component for RoundReplay {
+    fn view(&self) -> View {
+        let is_playing = self.is_playing.get();
         let round = clock("round", secs(30)).runs(is_playing).repeats();
 
         let (play_word, play_icon) =
@@ -30,15 +38,16 @@ impl MatchDay {
         let controls =
             row((play_button, small("0:00"), replay_slider(&round).grow(), small("0:30")));
 
-        let arena = self.replayed_arena.get().unwrap_or("Harbour");
         page(
             "Round replay",
-            format!("{arena}   ·   Opening 30 seconds"),
+            format!("{}   ·   Opening 30 seconds", self.arena),
             (self.replay_legend(), self.replay_map(&round), controls),
         )
         .max_width(912.0)
     }
+}
 
+impl RoundReplay {
     fn replay_legend(&self) -> View {
         let words = if self.hides_trails.get() { "Show trails" } else { "Hide trails" };
         let trails_button = button(words).quiet().on_click(Self::show_or_hide_trails);
@@ -58,7 +67,7 @@ impl MatchDay {
     }
 
     fn play_or_pause_round(&self) {
-        self.is_round_playing.update(|is_playing| *is_playing = !*is_playing);
+        self.is_playing.set(!self.is_playing.get());
     }
 
     fn show_or_hide_trails(&self) {

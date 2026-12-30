@@ -142,6 +142,7 @@
     "no_encoder": "Der NVIDIA-Encoder ist nicht verfügbar. Vielleicht nutzt ihn ein anderes Programm, oder der Grafiktreiber ist zu alt.",
     "disk_full": "Das Laufwerk ist voll. Schaffe Platz und versuche es erneut.",
     "source": "Der Clip ließ sich nicht lesen. Vielleicht ist er beschädigt oder nicht mehr in seinem Ordner.",
+    "film": "Das Bild „{title}“ über dem Clip fehlt oder lässt sich nicht lesen. Entferne es vom Clip oder füge es neu hinzu.",
     "renamed": "Ein anderer Clip hat während des Exports den Namen dieses Clips bekommen. Versuche es erneut.",
     "no_worker": "Backspin Recorder.exe erledigt den Export und ist nicht gestartet. Die Datei gehört neben Backspin.exe.",
     "no_name": "Alle Namen für den neuen Clip sind in seinem Ordner vergeben. Benenne oder verschiebe ein paar Clips und versuche es erneut.",
@@ -163,7 +164,7 @@
   },
   "remove_input": {
     "title": "Eingabedaten von „{title}“ entfernen?",
-    "body": "Die mit diesem Clip aufgenommenen Mausbewegungen und Tastendrücke werden gelöscht, und damit sein Overlay. Das Video bleibt. Das lässt sich nicht rückgängig machen.",
+    "body": "Die mit diesem Clip aufgenommenen Mausbewegungen und Tastendrücke werden gelöscht. Das Video bleibt. Das lässt sich nicht rückgängig machen.",
     "yes": "Daten entfernen"
   },
   "copy": {
@@ -234,6 +235,8 @@
     "trimmed": "{open, select, true {„{title}“ zugeschnitten.} other {Clip zugeschnitten.}}",
     "input_removed": "{open, select, true {Eingabedaten von „{title}“ entfernt.} other {Eingabedaten des Clips entfernt.}}",
     "deleted": "{open, select, true {„{title}“ endgültig gelöscht.} other {Clip endgültig gelöscht.}}",
+    "stayed": "{open, select, true {„{title}“ hat sich geändert, nachdem du den Clip löschen wolltest, deshalb bleibt die Datei.} other {Der Clip hat sich geändert, nachdem du ihn löschen wolltest, deshalb bleibt die Datei.}}",
+    "away": "{open, select, true {Der Ordner von „{title}“ ist gerade nicht erreichbar, deshalb wurde nichts gelöscht.} other {Der Ordner des Clips ist gerade nicht erreichbar, deshalb wurde nichts gelöscht.}}",
     "kept": "{open, select, true {Windows hat „{title}“ behalten. Vielleicht hat ein anderes Programm die Dateien geöffnet.} other {Windows hat den Clip behalten. Vielleicht hat ein anderes Programm die Dateien geöffnet.}}"
   },
   "not_changed": {
@@ -297,7 +300,15 @@
     "switch_key": "Eingabe-Overlay (T)",
     "picture": "Bild des Clips mit dem Overlay",
     "name": "Overlay",
-    "show": "Eingabe-Overlay bei diesem Clip zeigen"
+    "stays": "Uploads enthalten Bilder noch nicht.",
+    "use_for": "Verwenden für …",
+    "used_for": "Übernommen für {name}",
+    "undo": "Rückgängig",
+    "undo_tip": "Die Looks von vorher zurückholen",
+    "not_used_for": "Dieser Look konnte nicht für andere Clips übernommen werden. {reason}",
+    "settings": "Einstellungen",
+    "settings_for": "Einstellungen für {name}",
+    "settings_of_all": "Einstellungen für alle Spiele"
   },
   "menu": {
     "rename": "Umbenennen",

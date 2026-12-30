@@ -15,6 +15,7 @@
 
 use std::path::PathBuf;
 
+use bsp_model::clip::overlay::films::FilmId;
 use bsp_model::clip::{Trim, VideoCodec};
 use bsp_model::settings::{Limit, Picture, Plan, RateCap, RateControl};
 use bsp_model::time::TimeSpan;
@@ -127,6 +128,8 @@ pub enum ExportFailure {
     DiskFull,
     /// The clip could not be read.
     Source,
+    /// This picture or video over the clip is gone, or does not read.
+    Film(FilmId),
     Other,
 }
 

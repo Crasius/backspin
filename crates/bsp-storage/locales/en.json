@@ -48,7 +48,9 @@
   },
   "deletes": {
     "not_named": "no sidecar beside the video there names this clip",
-    "left_stays": "of an earlier version of this clip nobody can tell whose the files there are, so they stay"
+    "left_stays": "of an earlier version of this clip nobody can tell whose the files there are, so they stay",
+    "left_elsewhere": "an earlier version of this clip stays in the folder you used before",
+    "new_one_gone": "the newer version of this clip was not found there, so the earlier one stays"
   },
   "library": {
     "gone": "The clip is no longer in the library.",

@@ -150,6 +150,43 @@ fn a_file_takes_the_place_of_the_clips_own_and_of_no_other() {
     }
 }
 
+/// Regression: another program put its own picture in the place of the clip's, and the sidecar beside it
+/// still names the clip: the next picture of the clip was written over it. What the copy recorded is
+/// gone, and what lies there is somebody else's; the same for an input track. Nothing there is another
+/// matter: the file goes there again.
+#[test]
+fn a_file_that_is_not_the_recorded_one_is_not_written_over() {
+    for (at, extension) in [(0, PICTURE), (1, INPUT)] {
+        let bench = Bench::new("later-foreign");
+        let target = FakeTarget::new();
+        let (copy, files) = clip(&bench, &target);
+        let video = bench.path("cs2/Ace.mp4");
+        let send = |copy: &CloudCopy| {
+            let files = &files[at..=at];
+            let (clip, video) = (Bench::CLIP, video.as_path());
+            let upload = BesideUpload { clip, copy, video, files, checksum: true };
+            bench.with(&target, |transfer| transfer.upload_beside(&upload))
+        };
+        let (copy, ended) = send(&copy);
+        ended.unwrap();
+        let object = copy.sibling(extension).unwrap();
+        let own = target.object(&object).unwrap();
+        target.put_object(&object, b"a picture of another program");
+        fs::write(&files[at].1, b"the clip's next one").unwrap();
+        let (now, ended) = send(&copy);
+        let is_taken = |error: &TargetError| error.is(Problem::Taken);
+        assert!(matches!(&ended, Err(TransferError::Target(e)) if is_taken(e)), "{ended:?}");
+        assert_eq!(target.object(&object), Some(b"a picture of another program".to_vec()));
+        assert_eq!(now, copy);
+
+        let theirs = target.stat(&RemoteRef::named(object.clone())).unwrap();
+        target.delete(&crate::target::Recorded { object: object.clone(), stat: theirs }).unwrap();
+        send(&copy).1.unwrap();
+        assert_eq!(target.object(&object), Some(b"the clip's next one".to_vec()));
+        assert_ne!(target.object(&object), Some(own));
+    }
+}
+
 /// Another PC writes the sidecar between the look and the write: what it wrote is looked at too.
 #[test]
 fn a_file_another_pc_wrote_in_between_is_looked_at_again() {

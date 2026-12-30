@@ -12,7 +12,7 @@
 //! A card that shows nothing yet gets two pictures from one job and one read of the file: the
 //! blurred stand-in at once, the sharp one behind it.
 //!
-//! The clips off screen that have no picture get theirs from [`fill`].
+//! The clips off screen that have no picture get theirs from `fill`.
 
 mod fill;
 mod job;
@@ -258,7 +258,7 @@ impl ThumbStore {
         });
     }
 
-    /// The library changed: clips off screen may have no picture ([`fill`]).
+    /// The library changed: clips off screen may have no picture (`fill`).
     pub fn look_for_missing(&self) {
         self.fill.look();
     }

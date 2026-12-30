@@ -5,7 +5,7 @@
 //! The state stands here; what is done with it, by topic, in the modules: [`packages`] and their
 //! [`starts`], the [`clients`], the [`operations`] of add-ons with their [`interfaces`] and what
 //! they ask the user ([`asks`]), the [`storage`] of those that keep clips elsewhere, who stands
-//! where ([`guests`]), what they give to each other ([`points`]), and what changes [`outside`].
+//! where (`guests`), what they give to each other ([`points`]), and what changes [`outside`].
 
 mod asks;
 mod clients;

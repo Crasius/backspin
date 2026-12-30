@@ -135,7 +135,7 @@ pub(crate) struct Runtime {
     reads_words: Cell<Option<ViewId>>,
     instances: RefCell<BTreeMap<TypeId, Rc<dyn Any>>>,
     sheets: RefCell<BTreeMap<String, Rc<OpenSheet>>>,
-    /// What was warned of, so a wall of clips says it once; at most [`MOST_WARNED`].
+    /// What was warned of, so a wall of clips says it once; at most `MOST_WARNED`.
     warned: RefCell<BTreeSet<String>>,
     /// What was worked out and still holds, by the name it read things under.
     memos: RefCell<BTreeMap<ViewId, Weak<dyn Forgets>>>,

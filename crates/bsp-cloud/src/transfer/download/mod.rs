@@ -4,7 +4,7 @@
 //! # In ranges, side by side
 //! [`Transfer::download`] reads the copy's object in ranges, as many at once as there are lanes
 //! (`super::lanes`), each with the copy's `ETag`, so a replaced object is an error and never a mix
-//! of two files. The ranges are cut so that a clip fills every lane ([`cut`]); the bytes of each go
+//! of two files. The ranges are cut so that a clip fills every lane (`cut`); the bytes of each go
 //! from the line to their place in the file as they come, through one buffer.
 //!
 //! # The file on the way
@@ -21,8 +21,8 @@
 //!   object's follows from them. Then the file is read again and held against the same sums: who asked
 //!   for the video may let go of the copy, so what counts is what the disk holds, not what came.
 //! - **Any other** by its size and its `ETag`, which follows from the MD5s of the parts it went up in
-//!   ([`PartPlan::cut`] with the transfer's part size). They are made from the file, eight parts at
-//!   once, on a thread that follows the ranges (`bsp-download-sums`).
+//!   ([`PartPlan::of_object`]). They are made from the file, eight parts at once, on a thread that
+//!   follows the ranges (`bsp-download-sums`).
 //!
 //! A copy that is not verified has an `ETag` of another kind; its download is checked by size
 //! only and reported as [`Downloaded::proven`] `false`.
@@ -31,7 +31,7 @@
 //! progress for the app.
 //!
 //! # Memory
-//! One buffer of [`ROOM`] and one connection's for each range on its way, and the sums' (`super::sums`).
+//! One buffer of `ROOM` and one connection's for each range on its way, and the sums' (`super::sums`).
 
 mod board;
 mod partial;
@@ -138,7 +138,7 @@ impl Downloading<'_, '_> {
         }
         self.progress.begin(held, total);
         told(held, total);
-        let parts = PartPlan::cut(copy.size, self.part_size.as_bytes());
+        let parts = PartPlan::of_object(copy.size, self.part_size.as_bytes(), &copy.etag);
         let mut md5s = Vec::new();
         let board = Board::new(partial, self.progress);
         std::thread::scope(|scope| {

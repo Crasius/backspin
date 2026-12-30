@@ -23,7 +23,7 @@
 //!   refuses a UI crate in this one.
 //! - **A tool** that shows views to their authors hands a [`Probe`] to one ([`View::watched`]): states
 //!   put on it from outside, and a list of what was drawn. No painter has a part in it.
-//! - **A picture** has no hands and no controls: [`plain`] makes the tree of one, and its painter
+//! - **A picture** has no hands and no controls: `plain` makes the tree of one, and its painter
 //!   answers [`Stage::touch`] with nothing.
 //!
 //! [`Kind`]: backspin_contract::view::Kind

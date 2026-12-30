@@ -64,8 +64,9 @@ use bsp_capture::GameSighting;
 use bsp_i18n::{Text, t};
 use bsp_model::clip::{AudioTrackKind, ClipKind};
 use bsp_model::game::GameId;
-use bsp_model::settings::HotkeyAction;
+use bsp_model::settings::{BufferStorage, HotkeyAction};
 use bsp_model::time::{Clock, Timestamp};
+use bsp_model::units::ByteSize;
 
 use crate::clips::sidecar::Draft;
 use crate::config;
@@ -225,8 +226,16 @@ fn take_capture(control: &mut Control, at: usize, now: Timestamp) {
 }
 
 /// The parked rings leave room for the one of the run at `at` before it needs its first block, the
-/// one parked longest first (`crate::ring::spill`, A drive that falls behind).
+/// one parked longest first (`crate::ring::spill`, A drive that falls behind). One in memory needs
+/// none of theirs.
 fn make_way(control: &Control, at: usize) {
+    let taker = &control.runs[at];
+    let on_ssd = taker.settings.recording.buffer_storage == BufferStorage::Ssd;
+    let owned = match &taker.live {
+        Some(live) => live.ring().owned(),
+        None => on_ssd.then_some(ByteSize::ZERO),
+    };
+    let Some(owned) = owned else { return };
     let parked = |(other, run): (usize, &Run)| {
         let live = run.live.as_ref().filter(|_| other != at)?;
         Some((live.parked_since()?, Arc::clone(live.ring())))
@@ -234,7 +243,7 @@ fn make_way(control: &Control, at: usize) {
     let mut parked: Vec<_> = control.runs.iter().enumerate().filter_map(parked).collect();
     parked.sort_unstable_by_key(|(since, _)| *since);
     for (_, ring) in parked {
-        ring.make_way();
+        ring.make_way(owned);
     }
 }
 

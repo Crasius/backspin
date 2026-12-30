@@ -1,7 +1,7 @@
 //! A layer on the picture: the drawing its add-on made of the frame on screen, and where the layer
 //! stands; how the user moves and sizes it is every layer's ([`part`]).
 //!
-//! - **What is asked for** ([`Drawn::ask`]): the frames around the moment (`crate::frames`), in the
+//! - **What is asked for** (`Drawn::ask`): the frames around the moment (`crate::frames`), in the
 //!   user's look, for the pixels the layer has here, with the pieces it shows and what they read.
 //!   Under reduced motion the add-on draws one that stands still.
 //! - **What is drawn.** The add-on's shapes as they are (`ui_view::drawing::Laid`), clipped to the

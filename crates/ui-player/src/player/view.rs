@@ -2,7 +2,7 @@
 //! would show beside it ([`crate::render::fit`], UL-11). The film shows its pictures there by itself, so
 //! the widget asks for no frame.
 //!
-//! [`ByHand`] is the player under a test's clock: each frame of the interface moves the core on, hands a
+//! `ByHand` is the player under a test's clock: each frame of the interface moves the core on, hands a
 //! new picture to the test's surface, and asks for the frame at which the next one is due: at most one of
 //! the clip's frames later, since nobody else wakes it. A play that waits for its first picture and a
 //! paused clip ask for none: the decode thread wakes the interface.

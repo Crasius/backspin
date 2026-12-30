@@ -23,7 +23,7 @@
 //!
 //! **On the way to a sub menu** the pointer crosses the items beside the one that opened it. While
 //! it moves inside the triangle from that item to the sub menu's near side (`layout`), they neither
-//! light up nor open anything; one that rests there for [`PATIENCE`] means the item under it.
+//! light up nor open anything; one that rests there for `PATIENCE` means the item under it.
 //!
 //! **An open menu never moves**: it keeps the place and the size it opened with, so what the pointer
 //! is on stays under it. Words that come later and are longer are cut with an ellipsis and whole in

@@ -19,9 +19,9 @@
 //! - **Whose an event is** goes by when it was heard ([`marked`]): one from before a recording's start
 //!   goes to the policy although the recording runs by now, one from before its stop is the
 //!   recording's although it is over.
-//! - **Bound.** Nothing waits longer than [`Late::patience`] allows, and in order: what comes after
-//!   something that waits, and would wait too, stays behind it. At most [`MOST`], then the oldest
-//!   goes on as it is.
+//! - **Bound.** Nothing waits longer than [`USER_WAIT`] or [`EVENT_WAIT`], and in order: what comes
+//!   after something that waits, and would wait too, stays behind it. At most [`MOST`], then the
+//!   oldest goes on as it is.
 
 use bsp_capture::WatchEvent;
 use bsp_model::event::Event;

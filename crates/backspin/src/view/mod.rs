@@ -29,6 +29,7 @@ mod widgets;
 
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
+use std::ops::{Deref, DerefMut};
 use std::panic::Location;
 
 use backspin_contract::clip::{Clip, ClipId};
@@ -78,6 +79,16 @@ pub use widgets::{
 /// A piece of a view. `V` is what its `on_change` brings: the text of a field, the state of a
 /// toggle; nothing for most.
 pub struct View<V = ()> {
+    /// Apart from it: this is 600 bytes, and a view that is put into another is handed on a few
+    /// times. An add-on's stack would be full of them where views stand deep in each other.
+    inside: Box<Inside>,
+    value: PhantomData<V>,
+}
+
+/// What a [`View`] is made of.
+#[doc(hidden)]
+#[derive(Clone)]
+pub struct Inside {
     kind: Kind,
     look: Look,
     children: Vec<View>,
@@ -93,25 +104,25 @@ pub struct View<V = ()> {
     /// What says how others in it stand to each other ([`arrange`]).
     arranges: Option<arrange::Arranging>,
     made: &'static Location<'static>,
-    value: PhantomData<V>,
+}
+
+impl<V> Deref for View<V> {
+    type Target = Inside;
+
+    fn deref(&self) -> &Inside {
+        &self.inside
+    }
+}
+
+impl<V> DerefMut for View<V> {
+    fn deref_mut(&mut self) -> &mut Inside {
+        &mut self.inside
+    }
 }
 
 impl<V> Clone for View<V> {
     fn clone(&self) -> Self {
-        Self {
-            kind: self.kind.clone(),
-            look: self.look.clone(),
-            children: self.children.clone(),
-            key: self.key.clone(),
-            on: self.on.clone(),
-            menu: self.menu.clone(),
-            tools: self.tools.clone(),
-            handlers: self.handlers.clone(),
-            lists: self.lists.clone(),
-            arranges: self.arranges.clone(),
-            made: self.made,
-            value: PhantomData,
-        }
+        Self { inside: self.inside.clone(), value: PhantomData }
     }
 }
 
@@ -125,7 +136,7 @@ impl Default for View {
 impl<V> View<V> {
     #[track_caller]
     pub(crate) fn of(kind: Kind) -> Self {
-        Self {
+        let inside = Inside {
             kind,
             look: Look::default(),
             children: Vec::new(),
@@ -137,8 +148,16 @@ impl<V> View<V> {
             lists: None,
             arranges: None,
             made: Location::caller(),
-            value: PhantomData,
-        }
+        };
+        Self { inside: Box::new(inside), value: PhantomData }
+    }
+
+    /// One of this kind around `children`.
+    #[track_caller]
+    pub(crate) fn around(kind: Kind, children: Vec<View>) -> Self {
+        let mut own = Self::of(kind);
+        own.children = children;
+        own
     }
 
     /// Keeps a handler for something in its kind or its look; the number that stands for it there.
@@ -162,44 +181,33 @@ impl<V> View<V> {
     }
 
     fn change<W>(self) -> View<W> {
-        View {
-            kind: self.kind,
-            look: self.look,
-            children: self.children,
-            key: self.key,
-            on: self.on,
-            menu: self.menu,
-            tools: self.tools,
-            handlers: self.handlers,
-            lists: self.lists,
-            arranges: self.arranges,
-            made: self.made,
-            value: PhantomData,
-        }
+        View { inside: self.inside, value: PhantomData }
     }
 
     /// The tree as the app gets it, its handlers put into the list.
-    pub(crate) fn into_node(mut self, handlers: &mut Vec<Handler>) -> Node {
-        if let (Some(shows), Some(lists)) = (&mut self.look.shows, &self.lists) {
+    pub(crate) fn into_node(self, handlers: &mut Vec<Handler>) -> Node {
+        let mut inside = self.inside;
+        if let (Some(shows), Some(lists)) = (&mut inside.look.shows, &inside.lists) {
             shows.clips = lists();
         }
-        let mut own = Node { kind: self.kind, look: Box::new(self.look), ..Node::default() };
-        if !self.handlers.is_empty() {
+        let Inside { kind, look, children, key, on, menu, tools, handlers: kept, made, .. } =
+            *inside;
+        let mut own = Node { kind, look: Box::new(look), key, ..Node::default() };
+        if !kept.is_empty() {
             let first = u32::try_from(handlers.len()).unwrap_or(u32::MAX);
-            handlers.extend(self.handlers);
+            handlers.extend(kept);
             own.each_action(&mut |action| *action += first);
         }
-        own.look.menu = entries(self.menu, handlers);
+        own.look.menu = entries(menu, handlers);
         if let Kind::Menu { entries: all, .. } = &mut own.kind {
             *all = std::mem::take(&mut own.look.menu);
         }
-        let on = self.on.into_iter();
+        let on = on.into_iter();
         own.on = on.map(|(on, one)| Reaction { on, action: keep(handlers, one) }).collect();
-        own.children = self.children.into_iter().map(|child| child.into_node(handlers)).collect();
-        own.tools = self.tools.into_iter().map(|tool| tool.into_node(handlers)).collect();
-        own.key = self.key;
+        own.children = children.into_iter().map(|child| child.into_node(handlers)).collect();
+        own.tools = tools.into_iter().map(|tool| tool.into_node(handlers)).collect();
         if cfg!(debug_assertions) {
-            own.source = format!("{}:{}", self.made.file(), self.made.line());
+            own.source = format!("{}:{}", made.file(), made.line());
         }
         own
     }
@@ -269,12 +277,13 @@ impl<V> View<V> {
     /// Takes what says the clips of its lines out of it, by their key: they are asked for one by
     /// one.
     pub(crate) fn take_lists(&mut self, into: &mut BTreeMap<String, Listed>) {
-        if let Some(shows) = self.look.shows.as_ref().filter(|shows| !shows.key.is_empty())
-            && let Some(lists) = self.lists.take()
+        let Inside { look, lists, children, tools, .. } = &mut *self.inside;
+        if let Some(shows) = look.shows.as_ref().filter(|shows| !shows.key.is_empty())
+            && let Some(lists) = lists.take()
         {
             into.entry(shows.key.clone()).or_insert(lists);
         }
-        self.children.iter_mut().chain(&mut self.tools).for_each(|own| own.take_lists(into));
+        children.iter_mut().chain(tools).for_each(|own| own.take_lists(into));
     }
 
     /// What stands on the wall while [`View::shows`] has no clip: a title, how clips get there, and
@@ -303,7 +312,7 @@ impl<V> View<V> {
     /// list(wall.count, 32.0, move |at| wall.clip(at).map(|clip| line(&clip).clip(clip.id)))
     /// ```
     #[must_use]
-    pub const fn clip(mut self, clip: ClipId) -> Self {
+    pub fn clip(mut self, clip: ClipId) -> Self {
         self.look.clip = Some(clip);
         self
     }
@@ -394,7 +403,8 @@ impl<V> Roomed for View<V> {
 
 impl<V> Alive for View<V> {
     fn parts(&mut self) -> alive::Parts<'_> {
-        alive::Parts { look: &mut self.look, handlers: &mut self.handlers }
+        let Inside { look, handlers, .. } = &mut *self.inside;
+        alive::Parts { look, handlers }
     }
 
     fn answers(&mut self, on: On, handler: Handler) {

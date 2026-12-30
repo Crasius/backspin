@@ -15,7 +15,7 @@ use crate::state::Bind;
 
 #[track_caller]
 fn parent(kind: Kind, children: impl Children) -> View {
-    View { children: children.into_views(), ..View::of(kind) }
+    View::around(kind, children.into_views())
 }
 
 /// Side by side.
@@ -516,7 +516,7 @@ pub fn sentence(
 ) -> View<Picked> {
     let kind =
         Kind::Sentence { icon: None, start: start.into(), phrases: phrases.into_iter().collect() };
-    View { children: end.into_views(), ..View::of(kind) }
+    View::around(kind, end.into_views())
 }
 
 /// A part of a [`sentence`]: `from Counter-Strike 2`, and what the value is called.
@@ -548,7 +548,7 @@ pub fn opener(label: impl Into<String>, key: impl Into<String>) -> View {
 #[track_caller]
 pub fn finder(value: &impl Bind<String>, lines: impl Children) -> View<String> {
     let kind = Kind::Finder { text: value.bound(), placeholder: String::new() };
-    View { children: lines.into_views(), ..View::of(kind) }.follows(value)
+    View::around(kind, lines.into_views()).follows(value)
 }
 
 /// Parts the user moves and sizes, on a board of `size` in units of your own. The app does the

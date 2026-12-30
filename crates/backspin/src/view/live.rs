@@ -18,6 +18,7 @@
 
 use std::cell::RefCell;
 use std::ops::RangeInclusive;
+use std::panic::Location;
 use std::rc::Rc;
 
 use backspin_contract::clip::Span;
@@ -592,8 +593,12 @@ pub trait Read {
 ///
 /// What the user only sees change, open or closed, turned, faded, is quicker as a [`flag`] or a
 /// [`value`]: the add-on is not even asked.
+///
+/// A function that stands in a view twice has one value for both. In [`each`] and in [`scope`] each
+/// has its own, and the log names the line where neither is around them.
+#[track_caller]
 pub fn local<T: 'static>(name: impl ToString, start: T) -> State<T> {
-    run::local(&name.to_string(), start)
+    run::local(&name.to_string(), start, Location::caller())
 }
 
 /// Gives the names of [`flag`], [`value`], [`clock`] and [`local`] inside a room of their own, so

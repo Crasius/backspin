@@ -864,7 +864,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 
 ## What it tells: `on_save: Output<String>`
 
-`Output`: What a component tells whoever uses it. `Output` alone is a sign without a value, `Output<String>` brings a text along. Whoever does not listen hears nothing: it does no harm to send.
+`Output`: What a component tells whoever uses it. `Output` alone is a sign without a value, `Output<String>` brings a text along. Whoever does not listen hears nothing: it does no harm to send. A function that returns a view takes one too. Whoever calls it says who listens:
 
 | | |
 |---|---|

@@ -418,6 +418,72 @@ impl NotesOf {
     }
 }
 
+/// A row as a function: whoever makes it says who hears of a delete.
+fn plain_row(note: &Note, on_delete: Output) -> View {
+    let is_open = local("is_open", false);
+    let more = is_open.clone();
+    row((
+        text(&note.text),
+        is_open.get().then(|| text(format!("Open {}", note.id))),
+        button(format!("More {}", note.id)).on_click(move || more.set(true)),
+        button(format!("Delete {}", note.id)).on_click(on_delete),
+    ))
+}
+
+/// Hands on what it is given, as a function in a function does.
+fn framed_row(note: &Note, on_delete: Output) -> View {
+    card(plain_row(note, on_delete))
+}
+
+/// The same rows of functions, in a component that tells what they tell.
+#[component]
+struct PlainNotes {
+    notes: Vec<Note>,
+    on_delete: Output<u32>,
+    is_each: bool,
+}
+
+impl Component for PlainNotes {
+    fn view(&self) -> View {
+        let row_of = |note: &Note| framed_row(note, Output::to(Self::delete.with(note.id)));
+        if self.is_each {
+            column(each(&self.notes, |note| note.id, row_of))
+        } else {
+            column(self.notes.iter().map(row_of))
+        }
+    }
+}
+
+impl PlainNotes {
+    fn delete(&self, id: u32) {
+        self.on_delete.send(id);
+    }
+}
+
+#[test]
+fn a_function_takes_an_output_and_hands_it_on() {
+    let deleted = Received::default();
+    let notes = vec![note(4, "Smoke late"), note(5, "Good call")];
+    let mut notes = TestApp::component(PlainNotes::new(notes, true).on_delete(&deleted));
+    notes.click("Delete 5").click("More 4");
+    assert_eq!(deleted.all(), [5]);
+    assert!(notes.sees("Open 4") && !notes.sees("Open 5"));
+    notes.outside(|app| assert_eq!(warnings(app), [""; 0]));
+}
+
+#[test]
+fn a_function_that_remembers_and_stands_twice_is_told_to_the_author() {
+    let notes = vec![note(4, "Smoke late"), note(5, "Good call")];
+    let mut notes = TestApp::component(PlainNotes::new(notes, false));
+    notes.click("More 4");
+    assert!(notes.sees("Open 4") && notes.sees("Open 5"), "both have the same value");
+    notes.outside(|app| {
+        let [told] = warnings(app)[..] else { panic!("said once: {:?}", app.logged()) };
+        assert!(told.starts_with("`local(\"is_open\", ..)`"), "{told}");
+        assert!(told.contains("components.rs:"), "{told}");
+    });
+}
+
 #[test]
 fn a_component_takes_children_and_changes_a_value_of_whoever_uses_it() {
     let is_open = State::new(false);
@@ -445,6 +511,46 @@ fn a_component_hands_on_what_one_inside_it_tells() {
     notes.click("Ana (3)").click("Edit 5").types("Good").click("Save 5").click("Delete 4");
     assert_eq!(saved.all(), ["Good"]);
     assert_eq!(deleted.all(), [4]);
+}
+
+// ---- One in the other, again and again -----------------------------------------------------------
+
+/// An answer to a note, with the answers to it.
+#[component]
+struct Answer {
+    levels_below: u32,
+    on_delete: Output<u32>,
+    is_open: State<bool>,
+}
+
+impl Component for Answer {
+    fn view(&self) -> View {
+        let below = self.levels_below.checked_sub(1);
+        column((
+            button(format!("Delete {}", self.levels_below)).on_click(Self::delete),
+            self.is_open.get().then(|| text("Open")),
+            below.map(|levels| Self::new(levels).on_delete(&self.on_delete)),
+        ))
+    }
+}
+
+impl Answer {
+    fn delete(&self) {
+        self.on_delete.send(self.levels_below);
+    }
+}
+
+/// An add-on's stack has 256 KiB. This one has more, as a test is built without any optimisation.
+#[test]
+fn sixty_components_in_each_other_need_little_stack_and_the_last_one_is_heard() {
+    let draw = || {
+        let deleted = Received::default();
+        let mut first = TestApp::component(Answer::new(60).on_delete(&deleted));
+        first.click("Delete 0");
+        assert_eq!(deleted.all(), [0]);
+    };
+    let thread = std::thread::Builder::new().stack_size(1 << 20).spawn(draw);
+    thread.expect("a thread").join().expect("it is drawn");
 }
 
 // ---- Mistakes ------------------------------------------------------------------------------------

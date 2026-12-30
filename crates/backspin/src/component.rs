@@ -131,6 +131,16 @@ impl<C: Made> IntoView for C {
 /// ```
 ///
 /// Whoever does not listen hears nothing: it does no harm to send.
+///
+/// A function that returns a view takes one too. Whoever calls it says who listens:
+///
+/// ```ignore
+/// fn note_row(note: &Note, on_delete: Output) -> View {
+///     row((text(&note.text).grow(), button("Delete").on_click(on_delete)))
+/// }
+///
+/// note_row(&note, Output::to(Self::delete_note.with(note.id)))
+/// ```
 pub struct Output<A = ()>(Option<Rc<Heard<A>>>);
 
 struct Heard<A> {
@@ -175,13 +185,19 @@ impl<A> Heard<A> {
 /// `.on_click(&self.on_delete)`, and an output of a component inside of this one.
 impl<A: 'static> Action<(), A, way::Sends> for &Output<A> {
     fn reaction(self) -> Reaction<(), A> {
-        let output = self.clone();
+        self.clone().reaction()
+    }
+}
+
+/// `.on_click(on_delete)` in a function that was given it.
+impl<A: 'static> Action<(), A, way::Sends> for Output<A> {
+    fn reaction(self) -> Reaction<(), A> {
         let in_app = self.0.as_ref().and_then(|heard| heard.in_app.clone());
         if in_app.is_some() && self.0.as_ref().is_some_and(|heard| heard.act.is_none()) {
             return Reaction { work: None, in_app };
         }
         let work = Reaction::of(move |_, value| {
-            let heard = output.0.as_ref()?;
+            let heard = self.0.as_ref()?;
             let wrapped = |task| run::Owned { owners: heard.owners.clone(), task };
             heard.start(value, |task| Some(Box::pin(wrapped(task?)) as Task))
         });

@@ -27,7 +27,7 @@ fn face_of<V>(name: impl Into<String>, does: Behaviour, face: impl IntoView) -> 
     let mut view = face.into_view().change();
     // What has a behaviour already keeps it, and this one goes around.
     if view.look.does.is_some() {
-        view = View { children: vec![view.change()], ..View::of(Kind::Stack) };
+        view = View::around(Kind::Stack, vec![view.change()]);
     }
     view.look.does = Some(Box::new(does));
     view.look.name = name.into();
@@ -64,7 +64,7 @@ pub fn pickable(name: impl Into<String>, is_picked: bool, face: impl IntoView) -
 #[track_caller]
 pub fn walk(way: Walk, children: impl Children) -> View {
     let kind = if way == Walk::Across { Kind::Row } else { Kind::Column };
-    let mut view = View { children: children.into_views(), ..View::of(kind) };
+    let mut view = View::around(kind, children.into_views());
     view.look.does = Some(Box::new(Behaviour::Walk { way }));
     view
 }

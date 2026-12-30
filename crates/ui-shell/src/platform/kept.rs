@@ -99,7 +99,7 @@ impl Kept {
             Ok(Standing { content, whole: film.whole, area: film.area })
         });
         let films = films.collect::<Result<Vec<_>, DrawError>>()?;
-        tree.show(&page)?;
+        tree.show(page)?;
         tree.stand(&films)?;
         tree.commit()?;
         tree.arrive()?;

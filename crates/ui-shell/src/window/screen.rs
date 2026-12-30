@@ -5,6 +5,12 @@
 //! cover (`crate::live`), once both buffers of the chain hold the page: the first time after a page the
 //! other buffer still has the page before. While a clip plays that is a strip of the window, 35 times a
 //! second.
+//!
+//! **What the desktop took is what is there** ([`Screen::show`]). Its tree changes after it took the
+//! interface's frame, never before: the new chain, the films that come, go or move below, and with them
+//! the holes that frame has for them. The frame goes out at once then, and frame and tree reach the
+//! desktop together (`crate::platform::edge`). One it refuses changes nothing, and is shown again in the
+//! same way.
 
 use std::fmt;
 use std::sync::Arc;
@@ -80,8 +86,9 @@ pub(crate) struct Screen {
     copies: u32,
     /// What the frame drawn last differs in from the one before it; none for all of it.
     area: Option<RECT>,
-    /// The interface has a chain the desktop does not know yet.
-    is_new_chain: bool,
+    /// How the frame drawn last was to be shown, which the desktop did not take.
+    refused: Option<When>,
+    /// What the desktop has.
     tree: Tree,
 }
 
@@ -96,7 +103,6 @@ impl Screen {
         let alpha = Alpha::Opaque;
         let chain = Chain::new(&card, size, alpha)?;
         let tree = Tree::new(&card, window, Layer::Lower)?;
-        tree.show(&chain.content())?;
         Ok(Self {
             drawer,
             card,
@@ -106,7 +112,7 @@ impl Screen {
             lacks_film: false,
             copies: 0,
             area: None,
-            is_new_chain: false,
+            refused: None,
             tree,
         })
     }
@@ -167,11 +173,6 @@ impl Screen {
         (self.chain.shown(&self.card), self.area.is_some())
     }
 
-    #[cfg(test)]
-    pub(crate) fn stall(&mut self) {
-        self.chain.stall();
-    }
-
     /// Draws a frame of `size` pixels, for [`Self::show`]: a new one, or the last one once more.
     pub(crate) fn draw(
         &mut self,
@@ -182,21 +183,19 @@ impl Screen {
         let canvas = Canvas { size, pixels_per_point: drawn.pixels_per_point };
         // It asks others what they show, so nobody waits for the device meanwhile.
         let mut films = Films::of(&self.card, canvas, &drawn.jobs);
+        let alpha = if films.below.is_empty() { Alpha::Opaque } else { Alpha::Premultiplied };
+        let is_new_chain = alpha != self.alpha || self.is_new_chain();
         // Whoever else draws with the device waits until the pass is whole.
         let _held = self.drawer.gpu.hold();
         let painter = &mut self.drawer.painter;
         painter.take(&drawn.pictures)?;
-        let alpha = if films.below.is_empty() { Alpha::Opaque } else { Alpha::Premultiplied };
         if alpha != self.alpha {
             // A chain keeps its alpha for life. The new one gets this frame, and the desktop takes it
             // with the films (`Self::show`).
             self.chain = Chain::new(&self.card, size, alpha)?;
-            self.chain.has_slot_within(Duration::ZERO);
-            self.tree.show(&self.chain.content())?;
             self.alpha = alpha;
-            self.is_new_chain = true;
         }
-        if turn == Turn::New || self.is_new_chain || films.below != self.films {
+        if turn == Turn::New || is_new_chain || films.below != self.films {
             self.copies = 0;
         }
         self.area = films.moving.filter(|_| self.copies >= BUFFERS);
@@ -221,25 +220,53 @@ impl Screen {
         Ok(())
     }
 
-    /// Shows the frame drawn last, and the films below it where it left them room.
-    ///
-    /// A film that comes stands there before the interface has its hole, and one that goes stays until the
-    /// interface has closed it, so nobody looks through the window. A frame at once and the tree reach the
-    /// desktop together, in this order (`crate::platform::edge`).
+    /// Shows the frame drawn last, and the films below it where it left them room (module doc).
     pub(crate) fn show(&mut self, when: When) -> Result<Shown, DrawError> {
-        let when = if std::mem::take(&mut self.is_new_chain) { When::AtOnce } else { when };
-        let is_leaving = self.films.len() < self.tree.films();
-        if !is_leaving && self.tree.stand(&self.films)? && when == When::NextRefresh {
-            self.tree.commit()?;
-        }
+        let is_new_chain = self.is_new_chain();
+        let is_rebuilt = is_new_chain || !self.tree.standing().eq(&self.films);
+        let is_at_once = is_rebuilt || self.refused == Some(When::AtOnce);
+        let when = if is_at_once { When::AtOnce } else { when };
+        // A chain that is new has the slot nobody waited for yet.
+        self.chain.has_slot_within(Duration::ZERO);
         let held = self.drawer.gpu.hold();
         let shown = self.chain.show(when, self.area)?;
         drop(held);
-        self.copies = BUFFERS.min(self.copies + u32::from(shown == Shown::Yes));
-        let has_left = is_leaving && self.tree.stand(&self.films)?;
-        if when == When::AtOnce || has_left {
+        if shown == Shown::NotYet {
+            self.refused = Some(when);
+            return Ok(shown);
+        }
+        self.refused = None;
+        self.copies = BUFFERS.min(self.copies + 1);
+        if is_new_chain {
+            self.tree.show(self.chain.content())?;
+        }
+        if is_rebuilt {
+            self.tree.stand(&self.films)?;
+        }
+        if when == When::AtOnce {
             self.tree.commit()?;
         }
         Ok(shown)
+    }
+
+    /// Whether the interface has a chain the desktop does not know yet.
+    fn is_new_chain(&self) -> bool {
+        let content = self.chain.content();
+        self.tree.page().is_none_or(|page| page.chain != content.chain)
+    }
+
+    /// Whether the frame drawn last is to be shown again.
+    pub(crate) fn is_refused(&self) -> bool {
+        self.refused.is_some()
+    }
+
+    /// Where the films stand that the desktop has, and whether it has the interface's chain.
+    #[cfg(test)]
+    pub(crate) fn has(&self) -> (Vec<[i32; 4]>, bool) {
+        let place = |film: &Standing| {
+            let RECT { left, top, right, bottom } = film.whole;
+            [left, top, right, bottom]
+        };
+        (self.tree.standing().map(place).collect(), !self.is_new_chain())
     }
 }

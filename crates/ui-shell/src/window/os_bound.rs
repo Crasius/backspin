@@ -15,15 +15,17 @@ use std::time::Duration;
 
 use bsp_model::time::{ManualClock, TimeSpan, Timestamp, WallTime};
 use egui::{
-    Align2, Color32, ColorImage, FontId, Rect, Shape, TextureHandle, TextureOptions,
+    Align2, Color32, ColorImage, CornerRadius, FontId, Rect, Shape, TextureHandle, TextureOptions,
     ViewportCommand, pos2, vec2,
 };
 use winit::platform::windows::EventLoopBuilderExtWindows as _;
 
 use super::life::GRACE;
 use super::*;
-use crate::Frame;
+use crate::film::{Film, Place, Projected};
 use crate::platform::hand::Hand;
+use crate::platform::stuck::{self, Stuck};
+use crate::{Frame, films};
 
 /// A pass as the app under test saw it.
 #[derive(Clone, Debug, PartialEq)]
@@ -58,6 +60,8 @@ struct Probe {
     is_held_open: bool,
     /// Each frame brings another picture.
     is_loading: bool,
+    /// A film below the page, and where.
+    film: Option<(Film, Rect)>,
     /// The place of a bar over the page that moves by itself, which tells of each time it is drawn.
     bar: Option<(Arc<AtomicU8>, Sender<()>)>,
 }
@@ -109,6 +113,9 @@ impl App for Probe {
         // From the font atlas, which is no picture of the app's.
         let (at, font) = (pos2(40.0, 60.0), FontId::proportional(20.0));
         ui.painter().text(at, Align2::LEFT_TOP, "Every glyph", font, Color32::BLACK);
+        if let Some((film, place)) = &self.film {
+            film.show(ui.painter(), *place, CornerRadius::ZERO);
+        }
         if let Some((at, drawn)) = self.bar.clone() {
             let row = Rect::from_min_size(rect.min, vec2(rect.width(), 40.0));
             crate::live::paint(ui.painter(), row, move || {
@@ -149,6 +156,13 @@ struct Rig {
 impl Rig {
     /// Opens the window and waits for its first frame.
     fn open() -> Self {
+        let rig = Self::open_on(Stuck::Not);
+        rig.settle();
+        rig
+    }
+
+    /// Opens the window on a desktop that is `stuck`, and waits until its first frame is drawn.
+    fn open_on(stuck: Stuck) -> Self {
         let clock = ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(0));
         let (passes, heard) = channel();
         let (deeds, done) = channel();
@@ -166,6 +180,7 @@ impl Rig {
             let tell = Tell::to(&events);
             let app = Box::new(move |ctx: &egui::Context, window: &Window| {
                 let window = Hand::on(window);
+                stuck::be(stuck);
                 opened.send((ctx.clone(), window, tell)).expect("the test waits");
                 Box::new(Probe {
                     window,
@@ -176,6 +191,7 @@ impl Rig {
                     starts: 0,
                     is_held_open: false,
                     is_loading: false,
+                    film: None,
                     bar: None,
                 }) as Box<dyn App>
             });
@@ -218,18 +234,32 @@ impl Rig {
         self.tell.tell(Event::Meddle(Box::new(deed)));
     }
 
-    /// Blocks until nobody waits for a pass any more. The passes till then.
+    /// Blocks until nobody waits for a pass any more and the desktop has the last frame. The passes till
+    /// then.
     fn settle(&self) -> Vec<Pass> {
+        self.settle_as(true)
+    }
+
+    /// The same on a desktop that takes no frame.
+    fn settle_stuck(&self) -> Vec<Pass> {
+        self.settle_as(false)
+    }
+
+    fn settle_as(&self, is_shown: bool) -> Vec<Pass> {
         let mut passes = Vec::new();
         loop {
             let (tell, told) = channel();
             self.meddle(move |open| tell.send(open.rests()).expect("the test waits"));
-            if told.recv().expect("the window runs") {
-                passes.extend(self.passes.try_iter());
-                return passes;
+            match told.recv().expect("the window runs") {
+                (true, has_last) if has_last || !is_shown => {
+                    passes.extend(self.passes.try_iter());
+                    return passes;
+                }
+                // It is drawn as soon as the desktop has room for it.
+                (true, _) => {}
+                (false, _) => self.clock.advance(TimeSpan::from_secs(1)),
             }
             // One comes, or came just now.
-            self.clock.advance(TimeSpan::from_secs(1));
             passes.push(self.until(|_pass| true));
         }
     }
@@ -239,7 +269,7 @@ impl Rig {
         let (done, lost) = channel();
         self.meddle(move |open| {
             // An end of the window would show in the test's next wait.
-            let _end = open.lose(&"a test took it");
+            let _end = device::lose(open, &"a test took it");
             done.send(()).expect("the test waits");
         });
         lost.recv().expect("the window's thread took the device");
@@ -254,6 +284,13 @@ impl Rig {
 
     /// Lets `span` go by with nothing for the window to do but look at its clock.
     fn pass_time(&self, span: TimeSpan) {
+        let (done, dozes) = channel();
+        self.meddle(move |open| {
+            // It may not have come to rest since its last frame, and would count from later on.
+            open.doze();
+            done.send(()).expect("the test waits");
+        });
+        dozes.recv().expect("the window's thread rests");
         self.clock.advance(span);
         self.meddle(|_open| {});
     }
@@ -265,14 +302,49 @@ impl Rig {
         told.recv().expect("the window's thread answers")
     }
 
-    /// Has the display take no frame any more, until there is another device.
+    /// Has the display take no frame any more, until there is another device or a slot is given.
     fn stall(&self) {
         let (done, stalled) = channel();
         self.meddle(move |open| {
-            open.stall();
+            open.chain().stall();
             done.send(()).expect("the test waits");
         });
         stalled.recv().expect("the window's thread took the slots");
+    }
+
+    /// Blocks until the desktop has room for another frame.
+    fn wait_for_slot(&self) {
+        let (tell, told) = channel();
+        self.meddle(move |open| {
+            let has_one = open.chain().has_slot_within(Duration::MAX);
+            tell.send(has_one).expect("the test waits");
+        });
+        assert_eq!(told.recv(), Ok(true));
+    }
+
+    /// Has the desktop be `stuck` from now on, with a slot for the chain there is, and blocks until it
+    /// took a frame when `takes_one`.
+    fn have_desktop(&self, stuck: Stuck, takes_one: bool) {
+        let (hears, took) = channel();
+        self.meddle(move |open| {
+            stuck::be(stuck);
+            if takes_one {
+                stuck::listen(hears);
+            }
+            if !open.chain().has_slot_within(Duration::ZERO) {
+                open.chain().give_slot();
+            }
+        });
+        assert_eq!(took.recv().is_ok(), takes_one);
+    }
+
+    /// Whether the window is there, where its films stand, and whether the desktop has the chain the
+    /// page is drawn into.
+    fn stands(&self) -> (bool, Vec<[i32; 4]>, bool) {
+        let (tell, told) = channel();
+        self.meddle(move |open| tell.send(open.stands()).expect("the test waits"));
+        let (films, has_chain) = told.recv().expect("the window's thread answers");
+        (self.window.is_there(), films, has_chain)
     }
 
     /// Closes the window, which ends it without a problem.
@@ -460,6 +532,8 @@ fn the_frame_of_a_new_size_is_drawn_before_the_window_has_it() {
         ("one side each way", [was[0] + 30, was[1] - 60]),
     ] {
         let before = rig.window.inside();
+        rig.settle();
+        rig.wait_for_slot();
         rig.window.size_inside(size);
         let drawn = rig.until(|pass| pass.page == Some(size));
         assert_eq!(drawn.window, before, "{name}");
@@ -502,10 +576,10 @@ fn a_loop_of_windows_own_holds_up_neither_a_worker_s_frame_nor_a_timed_one() {
 fn without_slots_the_logic_runs_for_each_request_and_the_window_rests() {
     let rig = Rig::open();
     rig.stall();
-    rig.settle();
+    rig.settle_stuck();
     for _request in 0..3 {
         rig.ask();
-        let passes = rig.settle();
+        let passes = rig.settle_stuck();
         // egui asks for another one after each.
         assert!((1..=2).contains(&passes.len()), "{passes:?}");
         assert!(passes.iter().all(|pass| pass.page.is_none()), "{passes:?}");
@@ -520,10 +594,73 @@ fn what_reaches_a_window_whose_frame_is_late_acts_with_the_next_one() {
     rig.stall();
     rig.window.turn_wheel();
     rig.until(|pass| pass.page.is_none());
-    rig.settle();
+    rig.settle_stuck();
     rig.lose_device();
     let drawn = rig.until(|pass| pass.page.is_some());
     assert_eq!(drawn.wheel, 1);
+    rig.close();
+}
+
+/// A frame with a film at each of `places`, or without, each on a desktop that is `stuck` until the test
+/// looked.
+fn show_on(rig: Rig, stuck: Stuck, places: &[Option<f32>]) {
+    let film = Film::new(Place::Below);
+    let mut projector = film.projector().expect("a bell");
+    assert_eq!(films::tests::show(&mut projector, &films::tests::gpu(), [90; 3]), Projected::New);
+    let place = |left: f32| Rect::from_min_size(pos2(left, 50.0), vec2(160.0, 90.0));
+    let mut before = rig.stands();
+    assert_eq!(before, (true, vec![], true));
+    for &left in places {
+        rig.settle();
+        rig.have_desktop(stuck, false);
+        let film = left.map(|left| (film.clone(), place(left)));
+        rig.have(move |probe, _ctx| probe.film = film);
+        rig.until(|pass| pass.page.is_some());
+        rig.settle_stuck();
+        let (is_there, films, has_chain) = rig.stands();
+        // The chain stays as long as the page lets something through.
+        let is_same_chain = left == Some(60.0);
+        assert_eq!((is_there, films, has_chain), (true, before.1, is_same_chain), "{left:?}");
+        rig.have_desktop(Stuck::Not, true);
+        let after = rig.stands();
+        assert_eq!((after.1.len(), after.2), (usize::from(left.is_some()), true), "{left:?}");
+        let passes = rig.settle_stuck();
+        assert!(passes.iter().all(|pass| pass.page.is_none()), "the same frame: {passes:?}");
+        before = after;
+    }
+    rig.close();
+}
+
+/// The desktop may refuse any frame. The page's hole for a film was there without the film then, or the
+/// film without its hole, and the first frame made a window that showed nothing.
+#[test]
+fn a_frame_the_desktop_refuses_changes_nothing_and_is_shown_again_as_it_is() {
+    let rig = Rig::open_on(Stuck::Refuses);
+    rig.settle_stuck();
+    assert_eq!(rig.stands(), (false, vec![], false));
+    rig.have_desktop(Stuck::Not, true);
+    show_on(rig, Stuck::Refuses, &[Some(20.0), Some(60.0), None]);
+}
+
+/// The interface has another chain while something shows through it.
+#[test]
+fn the_first_frame_of_a_chain_without_a_slot_changes_nothing_either() {
+    show_on(Rig::open(), Stuck::Slotless, &[Some(20.0)]);
+}
+
+/// Regression: a window that got another size while its display was off showed a frame without a slot,
+/// and each one after it waited behind another.
+#[test]
+fn a_frame_of_a_new_size_waits_for_a_slot() {
+    let rig = Rig::open();
+    rig.stall();
+    let size = rig.window.inside().map(|side| side + 40);
+    rig.window.size_inside(size);
+    let passes = rig.settle_stuck();
+    assert!(passes.iter().all(|pass| pass.page.is_none()), "{passes:?}");
+    rig.have_desktop(Stuck::Not, true);
+    let drawn: Vec<_> = rig.settle().into_iter().filter_map(|pass| pass.page).collect();
+    assert_eq!(drawn.first(), Some(&size));
     rig.close();
 }
 

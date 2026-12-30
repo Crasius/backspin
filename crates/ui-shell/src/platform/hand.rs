@@ -5,10 +5,10 @@
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, GetClientRect, GetMessageW, GetWindowRect, MSG, PostMessageW,
-    SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SendMessageW,
-    SetWindowPos, ShowWindowAsync, TranslateMessage, WM_APP, WM_CLOSE, WM_ENTERSIZEMOVE,
-    WM_EXITSIZEMOVE, WM_MOUSEWHEEL,
+    DispatchMessageW, GetClientRect, GetMessageW, GetWindowRect, IsWindowVisible, MSG,
+    PostMessageW, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
+    SendMessageW, SetWindowPos, ShowWindowAsync, TranslateMessage, WM_APP, WM_CLOSE,
+    WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_MOUSEWHEEL,
 };
 use winit::window::Window;
 
@@ -53,6 +53,11 @@ impl Hand {
     pub(crate) fn restore(self) {
         // SAFETY: as above, without activating it.
         unsafe { ShowWindowAsync(self.window(), SW_SHOWNOACTIVATE) }.expect("restored");
+    }
+
+    pub(crate) fn is_there(self) -> bool {
+        // SAFETY: a plain question.
+        unsafe { IsWindowVisible(self.window()) }.as_bool()
     }
 
     /// Asks the window to close, as the taskbar does.

@@ -55,6 +55,8 @@ pub(crate) struct Tree<P = Content> {
     _window: IDCompositionTarget,
     root: IDCompositionVisual2,
     interface: IDCompositionVisual2,
+    /// What it shows.
+    page: Option<P>,
     films: Vec<Below<P>>,
 }
 
@@ -91,21 +93,28 @@ impl<P: Picture> Tree<P> {
             .context("IDCompositionVisual::AddVisual")?;
         // SAFETY: a visual of the same composition device.
         unsafe { target.SetRoot(&root) }.context("IDCompositionTarget::SetRoot")?;
-        Ok(Self { device, _window: target, root, interface, films: Vec::new() })
+        Ok(Self { device, _window: target, root, interface, page: None, films: Vec::new() })
     }
 
     /// Shows the interface from `content`, from the next [`Self::commit`] on.
-    pub(crate) fn show(&self, content: &P) -> Result<(), DrawError> {
-        show(&self.interface, content)
+    pub(crate) fn show(&mut self, content: P) -> Result<(), DrawError> {
+        show(&self.interface, &content)?;
+        self.page = Some(content);
+        Ok(())
     }
 
-    /// Has the films stand as `standing` says and no other, from the next [`Self::commit`] on; whether
-    /// anything changes.
-    pub(crate) fn stand(&mut self, standing: &[Standing<P>]) -> Result<bool, DrawError> {
-        let is_same = self.films.iter().map(|film| &film.standing).eq(standing);
-        if is_same {
-            return Ok(false);
-        }
+    /// What the interface is shown from.
+    pub(crate) fn page(&self) -> Option<&P> {
+        self.page.as_ref()
+    }
+
+    /// The films as they stand.
+    pub(crate) fn standing(&self) -> impl Iterator<Item = &Standing<P>> {
+        self.films.iter().map(|film| &film.standing)
+    }
+
+    /// Has the films stand as `standing` says and no other, from the next [`Self::commit`] on.
+    pub(crate) fn stand(&mut self, standing: &[Standing<P>]) -> Result<(), DrawError> {
         while self.films.len() > standing.len()
             && let Some(gone) = self.films.pop()
         {
@@ -119,12 +128,7 @@ impl<P: Picture> Tree<P> {
         for (film, standing) in self.films.iter_mut().zip(standing) {
             film.stand(standing)?;
         }
-        Ok(true)
-    }
-
-    /// How many films stand below the interface.
-    pub(crate) fn films(&self) -> usize {
-        self.films.len()
+        Ok(())
     }
 
     /// A film's visuals, directly below the interface.

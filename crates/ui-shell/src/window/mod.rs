@@ -39,7 +39,7 @@ use winit::window::{Window, WindowId};
 
 use self::due::Due;
 use self::make::Outcome;
-use self::open::{Open, Parts};
+use self::open::{Open, Parts, device};
 use self::page::Page;
 use self::screen::LARGEST;
 use crate::App;
@@ -229,10 +229,10 @@ impl ApplicationHandler<Event> for Shell<'_> {
         let mut done = Ok(());
         match event {
             Event::Wake => open.wake(),
-            Event::Made(number, outcome) => done = open.take(number, outcome),
-            Event::Kept(number, kept) => open.keep(number, kept),
+            Event::Made(number, outcome) => done = device::take(open, number, outcome),
+            Event::Kept(number, kept) => device::keep(open, number, kept),
             Event::News(News::Displays) => open.displays_changed(),
-            Event::News(News::Returns) => open.come_back(),
+            Event::News(News::Returns) => device::come_back(open),
             Event::Access(event) => open.page().access(event.window_event),
             #[cfg(test)]
             Event::Meddle(deed) => deed(open),

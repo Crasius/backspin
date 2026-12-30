@@ -180,7 +180,8 @@ impl Player {
         self.seen.rate
     }
 
-    /// The frame on screen: the desktop took it. One that is due and still waits for that is not it.
+    /// The frame on screen: the desktop took it. One that is due and still waits for that is not it, and
+    /// neither is one the window cannot draw (`ui_shell::film`).
     pub fn shown(&self) -> Option<Shown> {
         self.seen.shown
     }
@@ -341,6 +342,18 @@ impl Player {
 
     fn look(&mut self) {
         self.seen = Seen::of(&lock(&self.core));
+        self.seen.shown = self.seen.shown.filter(|_| self.way.is_showing());
+    }
+}
+
+impl Way {
+    /// Whether a picture the desktop took is there to see.
+    fn is_showing(&self) -> bool {
+        match self {
+            Self::Film(film) => film.is_showing(),
+            #[cfg(feature = "test-support")]
+            Self::ByHand(_) => true,
+        }
     }
 }
 

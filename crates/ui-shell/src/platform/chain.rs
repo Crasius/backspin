@@ -2,9 +2,12 @@
 //! a flip-model swap chain of two for a `DirectComposition` visual (`super::tree`).
 //!
 //! - **A frame needs a slot.** The chain holds one finished frame at most and gives a slot when the
-//!   desktop took it ([`Chain::slot`]), for the first frame too. So a frame is drawn as late as it can
-//!   be, with the latest input, and nothing blocks when it is shown. A slot stays taken until a frame
-//!   is shown with it.
+//!   desktop took it ([`Chain::slot`]). So a frame is drawn as late as it can be, with the latest input,
+//!   and nothing blocks when it is shown. A slot stays taken until a frame is shown with it.
+//! - **The first frame needs one too**, which the chain has from the start. One that was shown without
+//!   it would leave the chain a slot too many for good, and each frame after would wait behind another.
+//! - **The desktop may refuse a frame** ([`Shown::NotYet`]), which then never was: whatever goes with it
+//!   stays as it is, and the same frame is shown again.
 //! - **A display that is off gives no slots**, and neither does a locked PC. A wait ends then without
 //!   one.
 //! - **Alpha.** The interface has it only while a film stands below it: the desktop puts an opaque
@@ -15,9 +18,7 @@
 use std::time::Duration;
 
 use windows::Win32::Foundation::{HANDLE, RECT, WAIT_OBJECT_0};
-use windows::Win32::Graphics::Direct3D11::{
-    ID3D11DepthStencilView, ID3D11Device, ID3D11RenderTargetView, ID3D11Texture2D,
-};
+use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11RenderTargetView, ID3D11Texture2D};
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_ALPHA_MODE_IGNORE, DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_R8G8B8A8_UNORM,
     DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC,
@@ -30,12 +31,14 @@ use windows::Win32::Graphics::Dxgi::{
     IDXGISwapChain2,
 };
 #[cfg(test)]
-use windows::Win32::System::Threading::CreateEventW;
+use windows::Win32::System::Threading::{CreateEventW, SetEvent};
 use windows::Win32::System::Threading::{INFINITE, WaitForSingleObject};
 use windows::core::{Interface as _, Owned};
 
 use super::Card;
 use super::bell::{Bell, Rang, Woke};
+#[cfg(test)]
+use super::stuck::{self, Stuck};
 use crate::error::{CallContext as _, DrawError, created};
 
 /// How many buffers a chain has. The desktop reads one while the next is drawn, and each keeps what was
@@ -46,7 +49,7 @@ pub(crate) const BUFFERS: u32 = 2;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Shown {
     Yes,
-    /// It still works on the one before; the frame has to be drawn again.
+    /// There is no slot, or it still works on the one before: the frame is to be shown again.
     NotYet,
 }
 
@@ -131,7 +134,13 @@ impl Chain {
         }
         // SAFETY: the call gives the caller a handle of its own to close.
         let slot = unsafe { Owned::new(slot) };
-        Ok(Self { buffers: chain, slot, has_slot: false, size, target: None })
+        #[cfg_attr(not(test), expect(unused_mut, reason = "a test takes its slot"))]
+        let mut chain = Self { buffers: chain, slot, has_slot: false, size, target: None };
+        #[cfg(test)]
+        if stuck::is(Stuck::Slotless) {
+            chain.stall();
+        }
+        Ok(chain)
     }
 
     /// The chain as a visual's content.
@@ -186,14 +195,21 @@ impl Chain {
         super::readback::pixels(card, &buffer).expect("its pixels")
     }
 
-    /// Gives no slot any more, as for a display that is off.
+    /// Gives no slot any more, as for a display that is off, but for [`Self::give_slot`].
     #[cfg(test)]
     pub(crate) fn stall(&mut self) {
-        // SAFETY: an event of ours that nobody signals; the call gives a handle to close.
-        let never = unsafe { CreateEventW(None, true, false, None) }.expect("an event");
+        // SAFETY: an event of ours that each wait takes; the call gives a handle to close.
+        let never = unsafe { CreateEventW(None, false, false, None) }.expect("an event");
         // SAFETY: as above.
         self.slot = unsafe { Owned::new(never) };
         self.has_slot = false;
+    }
+
+    /// One more slot for a chain that is stalled; any other gets its own from the desktop.
+    #[cfg(test)]
+    pub(crate) fn give_slot(&self) {
+        // SAFETY: the event of `Self::stall`, or a live handle the call refuses.
+        let _is_its_own = unsafe { SetEvent(*self.slot) };
     }
 
     /// The buffer for the next frame, of `size` pixels.
@@ -203,7 +219,7 @@ impl Chain {
         size: [u32; 2],
     ) -> Result<ID3D11RenderTargetView, DrawError> {
         if size != self.size {
-            self.resize(card, size)?;
+            self.resize(size)?;
         }
         if let Some(target) = &self.target {
             return Ok(target.clone());
@@ -221,12 +237,9 @@ impl Chain {
         Ok(target)
     }
 
-    fn resize(&mut self, card: &Card, size: [u32; 2]) -> Result<(), DrawError> {
-        // Nothing may hold a buffer that goes.
+    fn resize(&mut self, size: [u32; 2]) -> Result<(), DrawError> {
+        // Nothing may hold a buffer that goes, and nobody leaves one bound (`super::pipeline::let_go`).
         self.target = None;
-        let none = None::<&ID3D11DepthStencilView>;
-        // SAFETY: unbinds every target.
-        unsafe { card.context.OMSetRenderTargets(None, none) };
         // SAFETY: no reference to a buffer is left (above); 0 and UNKNOWN keep their count and format.
         unsafe { self.buffers.ResizeBuffers(0, size[0], size[1], DXGI_FORMAT_UNKNOWN, FLAGS) }
             .context("IDXGISwapChain::ResizeBuffers")?;
@@ -235,8 +248,15 @@ impl Chain {
     }
 
     /// Hands the frame just drawn to the desktop, which differs from the last one only in `area` if it
-    /// has one. It never waits.
+    /// has one. It never waits; the caller took a slot before.
     pub(crate) fn show(&mut self, when: When, area: Option<RECT>) -> Result<Shown, DrawError> {
+        #[cfg(test)]
+        if stuck::is(Stuck::Refuses) {
+            return Ok(Shown::NotYet);
+        }
+        if !self.has_slot {
+            return Ok(Shown::NotYet);
+        }
         let interval = match when {
             When::NextRefresh => 1,
             When::AtOnce => 0,
@@ -255,6 +275,8 @@ impl Chain {
         }
         self.has_slot = false;
         shown.ok().context("IDXGISwapChain::Present")?;
+        #[cfg(test)]
+        stuck::took();
         Ok(Shown::Yes)
     }
 }

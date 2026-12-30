@@ -4,6 +4,8 @@
 pub(crate) mod compile;
 #[cfg(test)]
 pub(crate) mod hand;
+#[cfg(test)]
+pub(crate) mod stuck;
 
 pub(crate) mod bell;
 pub(crate) mod chain;

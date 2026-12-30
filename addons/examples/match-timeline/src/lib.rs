@@ -35,42 +35,47 @@ impl Addon for MatchTimeline {
 
 impl MatchTimeline {
     fn matches(&self) -> View {
-        scroll(MATCHES.iter().map(|own| self.one(own))).pad(16.0)
+        scroll(MATCHES.iter().map(|this_match| self.match_card(this_match))).pad(16.0)
     }
 
-    fn one(&self, own: &Match) -> View {
-        let kill = |at: &i64| Happened {
-            at: secs(*at),
-            icon: Icon::CROSSHAIR,
-            says: t!("kill").to_owned(),
-        };
-        let kills: Vec<_> = own.kills.iter().map(kill).collect();
-        let mut lanes = vec![self.lane(own, t!("kills"), Some(&kills))];
-        for gift in gifts::<MatchMarks>(&own.id) {
-            lanes.push(self.lane(own, gift.addon(), gift.value().map(Vec::as_slice)));
+    fn match_card(&self, this_match: &Match) -> View {
+        let kills: Vec<Happened> = this_match.kills.iter().map(|second| kill(*second)).collect();
+        let mut lanes = vec![self.lane(this_match, t!("kills"), Some(&kills))];
+        for gift in gifts::<MatchMarks>(&this_match.id) {
+            let marks = gift.value().map(Vec::as_slice);
+            lanes.push(self.lane(this_match, gift.addon(), marks));
         }
         card((
-            heading(own.title),
+            heading(this_match.title),
             column(lanes),
-            region("match").about(&own.id).arrange(Arrange::Tabs),
+            region("match").about(&this_match.id).arrange(Arrange::Tabs),
         ))
     }
 
-    /// What one of them knows of the match; `None` while that is still on its way.
-    fn lane(&self, own: &Match, from: &str, marks: Option<&[Happened]>) -> Option<View> {
-        #[expect(clippy::cast_possible_truncation, reason = "a share of the line")]
-        let along = |at: Span| (at.secs() / own.length.secs()) as f32;
+    /// What one add-on knows of the match. `marks` is `None` while they are still on their way.
+    fn lane(&self, this_match: &Match, addon: &str, marks: Option<&[Happened]>) -> Option<View> {
         let line = match marks {
-            // Who has nothing on this match takes no room.
+            // An add-on that has nothing on this match takes no room.
             Some([]) => return None,
             Some(marks) => kit::track(marks.iter().map(|mark| {
-                let says = format!("{} {}", mark.at, mark.says);
-                (along(mark.at), icon(mark.icon.clone()).size(18.0).hint(says))
+                let hint = format!("{} {}", mark.at, mark.says);
+                let mark_icon = icon(mark.icon.clone()).size(18.0).hint(hint);
+                (share_of(mark.at, this_match.length), mark_icon)
             })),
             None => row(small(t!("on_its_way")).muted()).height(28.0),
         };
-        Some(row((label(from).width(120.0), line.grow())))
+        Some(row((label(addon).width(120.0), line.grow())))
     }
+}
+
+fn kill(second: i64) -> Happened {
+    Happened { at: secs(second), icon: Icon::CROSSHAIR, says: t!("kill").to_owned() }
+}
+
+/// How far along `length` a moment is, from 0 to 1.
+#[expect(clippy::cast_possible_truncation, reason = "a share of the line")]
+fn share_of(moment: Span, length: Span) -> f32 {
+    (moment.secs() / length.secs()) as f32
 }
 
 backspin::export!(MatchTimeline);

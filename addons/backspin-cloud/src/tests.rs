@@ -30,7 +30,9 @@ fn signed_in() -> TestApp<Cloud> {
 #[test]
 fn the_sign_in_is_the_apps_and_opens_the_place() {
     let mut app = TestApp::<Cloud>::new();
-    assert_eq!(app.storage(), None, "nobody is signed in");
+    let own = app.storage().expect("it says what to do");
+    assert_eq!(own.closed.as_deref(), Some("Sign in to Backspin Cloud to upload."));
+    assert_eq!(own.target, Signed::default().into(), "nobody is signed in");
     // While the browser waits for the plan, and the look that follows.
     app.answer_http(200, ACCOUNT);
     looks(&mut app, NO_LINKS);
@@ -41,7 +43,7 @@ fn the_sign_in_is_the_apps_and_opens_the_place() {
     let bearer = ("Authorization".to_owned(), "Bearer {account}".to_owned());
     assert!(app.requests().iter().all(|own| own.headers.contains(&bearer)));
     assert_eq!(leads(&app), [None], "the plan runs: the browser stays where it is");
-    assert!(app.storage().is_some());
+    assert_eq!(app.storage().unwrap().closed, None);
 }
 
 /// Where the browser went on to after a sign-in.
@@ -200,6 +202,30 @@ fn a_clip_has_one_link_and_the_place_holds_its_files() {
     assert_eq!(app.entries([clip]), ["Share link"]);
 }
 
+/// Regression (a deleted clip stayed public): a link that plays a file of its own is found by its
+/// clip. One the service cannot end stays known, and the app hears that the copy has to stay.
+#[test]
+fn a_clips_link_ends_before_its_copy_whatever_it_plays() {
+    let mut app = signed_in();
+    let clip = app.clip(clip("cs2"));
+    app.links_play(clip, plays("Ace"));
+    app.answer_http(200, made(1));
+    looks(&mut app, &list(1, &format!("video-{}", clip.0)));
+    app.pick_entry("Balanced", [clip]);
+
+    app.answer_http(503, "");
+    let why = app.other(Signs.unshare(clip, "its copy".into())).unwrap_err();
+    assert!(why.to_string().starts_with("The link still works"), "{why}");
+    assert_eq!(app.entries([clip]), ["Copy link", "Stop sharing"]);
+    app.answer_http(204, "");
+    app.other(Signs.unshare(clip, "its copy".into())).unwrap();
+    assert_eq!(asked(&app).last().unwrap(), "DELETE shares/0197f0aa-0000-7000-8000-000000000001");
+    assert_eq!(app.entries([clip]), ["Share link"]);
+    let calls = asked(&app).len();
+    app.other(Signs.unshare(clip, "its copy".into())).unwrap();
+    assert_eq!(asked(&app).len(), calls, "a clip without a link asks nothing");
+}
+
 /// A link the service refuses leaves nothing behind, and the app hears that its files can go.
 #[test]
 fn a_link_that_does_not_come_to_be_gives_its_files_up() {
@@ -233,4 +259,70 @@ fn a_link_that_is_being_made_shows_its_step_and_can_be_stopped() {
     assert_eq!(app.entries([clip]), ["Share link"]);
     assert!(app.card(clip).is_none_or(|card| card.badges.is_empty()));
     app.assert_no_failure();
+}
+
+/// Regression ("No link was made." while it worked): the user stops the link when the service was
+/// asked for it already. Its answer decides, and where that was lost the service's list.
+#[test]
+fn a_link_the_service_may_have_made_is_ended_before_anybody_says_so() {
+    let is_said = |app: &TestApp<Cloud>| {
+        app.did()
+            .iter()
+            .any(|op| matches!(op, Op::Tell { text, .. } if text == "No link was made."))
+    };
+    for is_lost in [false, true] {
+        let mut app = signed_in();
+        let clip = app.clip(clip("cs2"));
+        app.links_play(clip, plays("Ace"));
+        app.holds_up(|op| matches!(op, Op::Http(own) if own.url.ends_with("/shares")));
+        app.pick_entry("Share link", [clip]);
+        app.pick_entry("Stop making the link", [clip]);
+        assert_eq!(app.entries([clip]), Vec::<String>::new());
+        assert!(!is_said(&app), "nobody knows yet");
+        let is_busy = app.other(Signs.unshare(clip, "its copy".into())).unwrap_err();
+        assert_eq!(is_busy.kind(), Some(FaultKind::Busy), "the copy waits for it too");
+
+        let video = format!("video-{}", clip.0);
+        if is_lost {
+            app.answer_http(503, "");
+            app.answer_http(200, list(1, &video));
+        } else {
+            app.answer_http(200, made(1));
+        }
+        app.answer_http(204, "");
+        looks(&mut app, NO_LINKS);
+        app.goes_on();
+        let ended = "DELETE shares/0197f0aa-0000-7000-8000-000000000001".to_owned();
+        assert!(asked(&app).contains(&ended) && is_said(&app), "{:?}", asked(&app));
+        let discarded =
+            |op: &Op| matches!(op, Op::Storage(StorageOp::Discard(own)) if own.contains(&video));
+        assert!(app.did().iter().any(discarded));
+        assert_eq!(app.entries([clip]), ["Share link"]);
+        assert_eq!(copied(&app), Vec::<String>::new());
+    }
+}
+
+/// Neither the answer nor the list came: the user reads that nobody knows.
+#[test]
+fn a_stopped_link_nobody_can_ask_about_is_not_called_unmade() {
+    let mut app = signed_in();
+    let clip = app.clip(clip("cs2"));
+    app.links_play(clip, plays("Ace"));
+    app.holds_up(|op| matches!(op, Op::Http(own) if own.url.ends_with("/shares")));
+    app.pick_entry("Share link", [clip]);
+    app.pick_entry("Stop making the link", [clip]);
+    app.answer_http(503, "");
+    app.answer_http(503, "");
+    looks(&mut app, NO_LINKS);
+    app.goes_on();
+    let said = "Backspin could not find out whether the link was made";
+    assert!(app.failed()[0].contains(said), "{:?}", app.failed());
+}
+
+/// Regression (Backspin Cloud stood twice in the quick settings): the app draws every storage's
+/// space there itself.
+#[test]
+fn the_quick_settings_have_no_row_of_the_add_ons() {
+    let setup = signed_in().setup();
+    assert!(setup.contributions.iter().all(|own| own.place != Place::Quick));
 }

@@ -20,6 +20,11 @@ use crate::is_default;
 /// | `reads` | `Vec<String>`: objects' names | `Vec<`[`ObjectAddress`]`>`, of the small ones |
 /// | `list` | nothing | `Vec<`[`Stored`]`>` |
 /// | `delete` | the object's name | nothing |
+/// | `unshare` | the clip and the object that is its copy | nothing |
+///
+/// `unshare` comes before a clip's copy is deleted on the user's word, and before anything of it is:
+/// whatever public link the clip has ends, also one that plays a file of its own. It fails while a
+/// link may still work; then nothing is deleted.
 ///
 /// What the service does not have is [`crate::op::FaultKind::Missing`], what does not fit is
 /// [`crate::op::FaultKind::Full`], what may work later is [`crate::op::FaultKind::Busy`].

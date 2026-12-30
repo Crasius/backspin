@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
-use backspin_contract::clip::mins;
+use backspin_contract::clip::{ClipId, mins};
 use backspin_contract::op::{Fault, FaultKind};
 use backspin_contract::storage::{
     Begin, Begun, HeldPart, ObjectAddress, PartAddress, ReadAddress, Stored, WhichParts,
@@ -20,6 +20,7 @@ use serde::de::DeserializeOwned;
 use super::{OWN, lock};
 
 #[derive(Default)]
+#[expect(clippy::struct_excessive_bools, reason = "each is a trouble a test switches on alone")]
 struct Inside {
     /// The uploads that began, by their id.
     begun: HashMap<String, Begin>,
@@ -30,6 +31,12 @@ struct Inside {
     is_full: bool,
     is_foreign: bool,
     is_signed_out: bool,
+    /// Links cannot be ended, and no file can be deleted.
+    is_busy: bool,
+    /// The clips whose links were ended, each with its copy.
+    unshared: Vec<(ClipId, String)>,
+    /// The tries to delete a file.
+    deletes: usize,
     /// How many uploads began.
     count: usize,
     /// How many parts came whole.
@@ -75,6 +82,21 @@ impl Cloud {
     /// Nobody is signed in: the add-on has nothing to ask the service with.
     pub(crate) fn is_signed_out(&self, is_signed_out: bool) {
         self.inside().is_signed_out = is_signed_out;
+    }
+
+    /// It cannot end a link or delete a file now.
+    pub(crate) fn is_busy(&self, is_busy: bool) {
+        self.inside().is_busy = is_busy;
+    }
+
+    /// The clips whose links were ended, each with its copy.
+    pub(crate) fn unshared(&self) -> Vec<(ClipId, String)> {
+        self.inside().unshared.clone()
+    }
+
+    /// Waits for the try `count` to delete a file.
+    pub(crate) fn until_deletes(&self, count: usize) {
+        self.until(|inside| inside.deletes >= count);
     }
 
     pub(crate) fn held(&self, object: &str) -> Option<Vec<u8>> {
@@ -204,6 +226,7 @@ impl Cloud {
             let (own,): (T,) = decode(&args.0).expect(OWN);
             own
         }
+        let busy = || Fault { kind: FaultKind::Busy, text: "The service is busy".into() };
         let missing = || Fault { kind: FaultKind::Missing, text: "It is gone".into() };
         let len = |bytes: &[u8]| u64::try_from(bytes.len()).expect(OWN);
         // As a store names an object of parts.
@@ -298,8 +321,18 @@ impl Cloud {
                 encode(&())
             }
             "delete" => {
+                inside.deletes += 1;
+                self.changed.notify_all();
+                if inside.is_busy {
+                    return Err(busy());
+                }
                 inside.held.remove(&only::<String>(args)).ok_or_else(missing)?;
                 self.changed.notify_all();
+                encode(&())
+            }
+            "unshare" if inside.is_busy => return Err(busy()),
+            "unshare" => {
+                inside.unshared.push(decode(&args.0).expect(OWN));
                 encode(&())
             }
             other => {

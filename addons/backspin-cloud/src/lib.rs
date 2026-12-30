@@ -48,7 +48,6 @@ impl Addon for Cloud {
     fn setup(app: &mut Setup<Self>) {
         app.settings_page(t!("page.title"), Self::settings_page).icon(Icon::CLOUD);
         app.storage(t!("addon.name"), Self::storage).icon(Icon::CLOUD);
-        app.quick(t!("addon.name"), Self::room);
         app.clip_entries(t!("menu.share_link"), Self::link_entries).group(Topic::Share).one_clip();
         app.card(Self::link_badge);
         app.provide::<Signs>();
@@ -76,12 +75,11 @@ impl Addon for Cloud {
 }
 
 impl Cloud {
+    /// Where clips go. Without an account it is closed until the user signs in, so everything that
+    /// shows it says so.
     fn storage(&self) -> Option<Storage> {
         let known = self.known.get();
         let account = known.account.clone();
-        if account.is_empty() {
-            return None;
-        }
         let seen = known.of_user();
         let is_out = !token().is_set() || self.visit.read(|visit| visit.leaves.is_some());
         let has_trouble = self.visit.read(|visit| !visit.trouble.is_empty());
@@ -180,6 +178,10 @@ impl ProvideSigns for Cloud {
         // The space it held is free: uploads that did not fit may go on.
         self.has_changed();
         Ok(())
+    }
+
+    async fn unshare(&self, clip: ClipId, object: String) -> Result {
+        self.end_links_of(clip, &object).await
     }
 }
 

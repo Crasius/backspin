@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use backspin_contract::view::MenuEntry;
-use bsp_ipc::storage::message::action::REMOVE_FROM_PC;
+use bsp_ipc::storage::message::action::{DELETE_REMOTE, REMOVE_FROM_PC};
 use bsp_ipc::{ExportFailure, VideoAsk};
 use bsp_model::clip::{InputOverlay, VideoCodec};
 use bsp_model::settings::{Limit, OverlaySettings, Picture, RateCap};
@@ -385,6 +385,55 @@ fn net_a_link_that_is_not_made_leaves_nothing_behind() {
     assert!(state.objects.is_empty() && state.uploads.is_empty() && state.shares.is_empty());
     drop(state);
     assert_no_file_left(&rig);
+    running.stop();
+}
+
+/// Regression (a stopped link worked on): the service made the link when the user stops it. Nobody
+/// says that there is none before the service ended it, and its files go.
+#[test]
+fn net_a_link_stopped_while_the_service_makes_it_is_ended() {
+    let rig = sharing();
+    let _video = rig.mp4(1, 2);
+    let running = started(&rig);
+    rig.service.set(|state| state.holds = Holds::Links);
+    running.picks(&[SHARE, ORIGINAL], 1);
+    rig.service.until("the link is made", |state| state.held > 0);
+    running.picks(&[HALT], 1);
+    running.settle();
+    assert_eq!(ids(&links(&running)), Vec::<&str>::new(), "it is being stopped");
+    assert!(running.board.now().told.is_empty(), "nobody knows yet");
+    rig.service.set(|state| state.holds = Holds::Nothing);
+    assert_eq!(running.told(), "No link was made.");
+    assert!(rig.service.now().shares.is_empty());
+    rig.service.until("its files go", |state| state.objects.is_empty());
+    running.stop();
+}
+
+/// Regression (a deleted clip stayed public): a link that plays a file of its own ends with the
+/// clip's copy, and before it. While the service cannot end the link the copy stays whole.
+#[test]
+fn net_a_deleted_copy_takes_the_link_with_a_file_of_its_own() {
+    let rig = sharing();
+    let video = rig.mp4(1, 2);
+    let running = started(&rig);
+    upload(&running);
+    let _link = share(&running, &[SHARE, ORIGINAL], 1);
+    let copy = Rig::copy(&video).expect("it is up");
+    assert_ne!(held(&rig).1["objectId"], json!(copy.object));
+    let objects = rig.service.now().objects.len();
+
+    rig.service.set(|state| state.once.push(("DELETE", "/shares/", 503, Value::Null)));
+    let why = running.done(running.invoke(DELETE_REMOTE, 1)).expect_err("the link still works");
+    assert!(why.starts_with("The link still works"), "{why}");
+    let state = rig.service.now();
+    assert_eq!((state.shares.len(), state.objects.len()), (1, objects));
+    drop(state);
+    assert_eq!(Rig::copy(&video), Some(copy));
+
+    assert!(running.done(running.invoke(DELETE_REMOTE, 1)).is_ok());
+    assert!(rig.service.now().shares.is_empty());
+    rig.service.until("the link's files go too", |state| state.objects.is_empty());
+    assert!(Rig::copy(&video).is_none() && video.exists());
     running.stop();
 }
 

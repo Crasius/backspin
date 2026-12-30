@@ -4,6 +4,10 @@
 //!
 //! A test holds for the place it was made at ([`fingerprint`]): with another bucket, folder or
 //! account the next clip waits for a new one.
+//!
+//! **A bucket keeps the id its first copies were recorded under** ([`Memory::name`]), whichever
+//! folder in it the user picks later: the folder is where new clips go, and a copy is read by its
+//! whole name, so the clips of the folder before play and come back as ever.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -37,7 +41,7 @@ struct File {
     check: Option<TargetCheck>,
     measured: Option<LineMeasurement>,
     is_paused: bool,
-    /// Places whose copies are recorded under another id than theirs ([`Before::name`]), by theirs.
+    /// The ids the copies in the user's buckets are recorded under, by [`bucket_key`].
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     names: BTreeMap<String, TargetId>,
 }
@@ -54,7 +58,7 @@ pub struct Before {
 impl Before {
     /// Writes it down for `target`, the place of the add-on `addon`.
     pub fn keep(self, paths: &AppPaths, addon: &AddonId, target: &Target) -> io::Result<()> {
-        let name = self.name.map(|name| (target_id(target).as_str().to_owned(), name));
+        let name = bucket_key(target).zip(self.name);
         let own = File {
             place: fingerprint(target),
             check: self.check,
@@ -87,7 +91,22 @@ impl Memory {
         if own.place != fingerprint(target) {
             own.check = None;
         }
-        Self { path, own }
+        let mut memory = Self { path, own };
+        memory.name(target);
+        memory
+    }
+
+    /// Writes down what the copies in a bucket are recorded under, once (module doc).
+    fn name(&mut self, target: &Target) {
+        let Some(key) = bucket_key(target).filter(|key| !self.own.names.contains_key(key)) else {
+            return;
+        };
+        let first = target_id(target);
+        self.keep(|own| {
+            // One that was kept by the bucket and its folder together.
+            let name = own.names.remove(first.as_str()).unwrap_or(first);
+            own.names.insert(key, name);
+        });
     }
 
     pub(super) fn check(&self) -> Option<TargetCheck> {
@@ -112,7 +131,11 @@ impl Memory {
 
 /// A place by its own fields, never by a secret; the secrets are only named in it.
 pub(super) fn fingerprint(target: &Target) -> String {
-    let digest = digest::digest(&digest::SHA256, &encode(target));
+    short_digest(target)
+}
+
+fn short_digest(own: &impl Serialize) -> String {
+    let digest = digest::digest(&digest::SHA256, &encode(own));
     let mut text = String::new();
     for byte in digest.as_ref().iter().take(8) {
         let _infallible = write!(text, "{byte:02x}");
@@ -120,15 +143,19 @@ pub(super) fn fingerprint(target: &Target) -> String {
     text
 }
 
-/// The id the copies at `target` are recorded under. A folder has one name whatever it is, as its
-/// first add-on wrote it: a NAS that got another address keeps its copies.
-pub(super) fn target_id(target: &Target) -> TargetId {
+/// What a bucket is known by, whatever folder in it the clips go to; none for another place.
+fn bucket_key(target: &Target) -> Option<String> {
+    let Target::S3(own) = target else { return None };
+    Some(format!("bucket-{}", short_digest(&(&own.endpoint, &own.bucket))))
+}
+
+/// The id the copies at `target` are recorded under, for a bucket when it is first used
+/// ([`Memory::name`]). A folder has one name whatever it is, as its first add-on wrote it: a NAS
+/// that got another address keeps its copies.
+fn target_id(target: &Target) -> TargetId {
     let id = match target {
         Target::S3(own) => {
-            let place = (&own.endpoint, &own.bucket, &own.folder);
-            let digest = digest::digest(&digest::SHA256, &encode(&place));
-            let hex = digest.as_ref().iter().take(8).map(|byte| format!("{byte:02x}"));
-            format!("s3-{}", hex.collect::<String>())
+            format!("s3-{}", short_digest(&(&own.endpoint, &own.bucket, &own.folder)))
         }
         Target::Folder(_) => "share".to_owned(),
         Target::Signed(own) => own.account.clone(),
@@ -152,17 +179,24 @@ impl Standing {
 
     /// The add-on says something new; whether the place is another one.
     pub(super) fn declare(&mut self, said: Storage) -> bool {
-        let is_moved = fingerprint(&said.target) != fingerprint(&self.said.target);
+        let before = self.place();
         self.said = said;
+        let is_moved = self.place() != before;
         if is_moved {
             self.memory.keep(|own| own.check = None);
+            self.memory.name(&self.said.target);
         }
         is_moved
     }
 
+    /// The place as it is set up now ([`fingerprint`]).
+    pub(super) fn place(&self) -> String {
+        fingerprint(&self.said.target)
+    }
+
     /// The place passed its test.
     pub(super) fn passed(&mut self, check: TargetCheck) {
-        let place = fingerprint(&self.said.target);
+        let place = self.place();
         self.memory.keep(|own| (own.place, own.check) = (place, Some(check)));
     }
 
@@ -175,8 +209,8 @@ impl Standing {
     }
 
     pub(super) fn target_id(&self) -> TargetId {
-        let id = target_id(&self.said.target);
-        self.memory.own.names.get(id.as_str()).cloned().unwrap_or(id)
+        let name = bucket_key(&self.said.target).and_then(|key| self.memory.own.names.get(&key));
+        name.cloned().unwrap_or_else(|| target_id(&self.said.target))
     }
 
     /// Whether the user said where the place is.
@@ -214,6 +248,12 @@ impl Standing {
         matches!(self.said.target, Target::Signed(_))
     }
 
+    /// The place's name once the user can move clips there: it is set up, and the add-on has it open.
+    pub(super) fn label(&self) -> Option<String> {
+        let is_ready = self.is_set_up() && self.said.closed.is_none();
+        is_ready.then(|| self.said.name.clone())
+    }
+
     /// The place's name while a clip can go there.
     pub(super) fn open(&self) -> Option<String> {
         self.missing().is_none().then(|| self.said.name.clone())
@@ -245,13 +285,13 @@ impl Standing {
     /// Why nothing is reached at the moment.
     pub(super) fn why_not(&self) -> Option<Kept> {
         let words = words_of(&self.said);
+        if let Some(away) = self.said.away.clone() {
+            return Some(away.into());
+        }
         if !self.is_set_up() {
             return Some(words.no_place());
         }
-        if !self.has_secrets {
-            return Some(words.no_secret(&self.said.name));
-        }
-        self.said.away.clone().map(Kept::from)
+        (!self.has_secrets).then(|| words.no_secret(&self.said.name))
     }
 }
 
@@ -334,6 +374,64 @@ mod tests {
         assert_eq!(gate(false, &S3::default(), false, false), Some(WaitReason::NoTarget));
         assert_eq!(gate(false, &set_up, false, false), Some(WaitReason::KeysMissing));
         assert_eq!(gate(false, &set_up, true, false), Some(WaitReason::NotTested));
+    }
+
+    /// Regression (clips in the folder before could not be played or brought back): another folder of
+    /// the bucket is the same place for the clips that lie there, also after a restart and for a
+    /// bucket that got its id from the program before the add-on; its test does not count for it.
+    #[test]
+    fn a_bucket_keeps_its_id_when_the_user_picks_another_folder() {
+        let dir = std::env::temp_dir().join(format!("bsp-bucket-id-{}", std::process::id()));
+        let _absent = std::fs::remove_dir_all(&dir);
+        let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
+        let addon = AddonId::cloud_s3();
+        let of = |bucket: &str, folder: &str| {
+            let (bucket, folder) = (bucket.to_owned(), folder.to_owned());
+            Target::from(S3 { endpoint: "https://e".into(), bucket, folder, ..S3::default() })
+        };
+        let load = |target: &Target| {
+            let memory = Memory::load(&paths, &addon, target);
+            Standing::new(Storage::new("Bucket", target.clone()), memory)
+        };
+        let mut standing = load(&of("clips", "backspin"));
+        let first = standing.target_id();
+        assert_eq!(first, target_id(&of("clips", "backspin")), "what its copies name already");
+        let check = TargetCheck {
+            at: WallTime::from_unix_millis(1),
+            can_delete: true,
+            stores_crc64nvme: false,
+        };
+        standing.passed(check);
+        assert!(standing.declare(Storage::new("Bucket", of("clips", "games"))));
+        assert_eq!((standing.target_id(), standing.is_untested()), (first.clone(), true));
+        assert_eq!(load(&of("clips", "elsewhere")).target_id(), first);
+        assert_ne!(load(&of("films", "backspin")).target_id(), first, "another bucket is another");
+        assert_eq!(load(&of("clips", "")).target_id(), first);
+
+        let old = Before { name: TargetId::new("main"), ..Before::default() };
+        old.keep(&paths, &addon, &of("clips", "backspin")).unwrap();
+        assert_eq!(load(&of("clips", "games")).target_id().as_str(), "main");
+        // As the first builds with add-ons kept it.
+        let id = target_id(&of("clips", "backspin")).as_str().to_owned();
+        let names = BTreeMap::from([(id, TargetId::new("main").unwrap())]);
+        save_json(&file_of(&paths, &addon), &File { names, ..File::default() }).unwrap();
+        assert_eq!(load(&of("clips", "backspin")).target_id().as_str(), "main");
+        assert_eq!(load(&of("clips", "games")).target_id().as_str(), "main");
+        let _removed = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Regression (Move clips called an account without a plan ready): a place the add-on has closed
+    /// is none clips can be moved to, whatever lies there.
+    #[test]
+    fn a_closed_place_is_none_to_move_clips_to() {
+        let label = |account: &str, closed: Option<&str>| {
+            let mut said = Storage::new("Cloud", Signed { account: account.to_owned() });
+            said.closed = closed.map(str::to_owned);
+            Standing::new(said, Memory { path: PathBuf::new(), own: File::default() }).label()
+        };
+        assert_eq!(label("ada", None).as_deref(), Some("Cloud"));
+        assert_eq!(label("ada", Some("Choose a plan to upload.")), None);
+        assert_eq!(label("", None), None);
     }
 
     /// What a sidecar says stays true: another password or another way to write the address is the

@@ -15,7 +15,8 @@
 //! - **Copies whose clip is gone** are looked for when the add-on asks and when a clip was not there
 //!   to be read, also while the storage is closed.
 //! - **The files of public links** ([`links`], `sharing`) are made on a thread each, as long as somebody
-//!   waits for them; those no link plays any more go on another, one round at a time.
+//!   waits for them; those no link plays any more go on another, one round at a time, and one the
+//!   place did not delete stays due (`sharing`).
 //! - **How it goes** ([`StorageState`]) is made once a round; the host hears it when it is another
 //!   one (`crate::uploads::overview::Drawn`).
 
@@ -64,18 +65,20 @@ pub(super) enum Mail {
     Declared(Box<said::Storage>),
     SecretsChanged,
     Ask(StorageOp, Asked),
-    /// The test of the place with this id ended.
+    /// The test of this place ended ([`super::memory::Standing::place`]).
     Tested {
-        place: TargetId,
+        place: String,
         found: Result<Found, Kept>,
     },
     /// A file was not there to be read.
     Gone,
     /// The files of a link are there, or what was made of them is due.
     LinksChanged,
-    /// The look at the place with this id goes on.
+    /// The files of links that were due are gone, or stay for now.
+    LinksCleared,
+    /// The look at this place goes on.
     Looked {
-        place: TargetId,
+        place: String,
         step: Step,
     },
 }
@@ -88,6 +91,11 @@ struct Links {
     layers: DrawsLayers,
     /// What stops those that are being made.
     making: Vec<Weak<StopSignal>>,
+    /// Files that are due are being deleted, and whether more became due since.
+    is_clearing: bool,
+    is_more_due: bool,
+    /// No try before this: some stayed at the last one.
+    again: Option<Timestamp>,
     threads: super::Threads,
     site: Option<Arc<Site>>,
 }
@@ -144,6 +152,9 @@ impl PlaceDesk {
             film_strip: ground.film_strip,
             layers: Arc::clone(&ground.layers),
             making: Vec::new(),
+            is_clearing: false,
+            is_more_due: false,
+            again: None,
             threads,
             site: None,
         };
@@ -177,6 +188,7 @@ impl PlaceDesk {
         let let_go: Vec<String> =
             kept.into_iter().filter(|object| !storage.keeps.contains(object)).collect();
         self.links.files.give_up(&let_go);
+        let has_let_go = !let_go.is_empty();
         let is_moved = standing.declare(storage);
         let room = |space: Option<said::Space>| space.map(|own| own.limit.saturating_sub(own.used));
         // Less of it is what the clips on their way take.
@@ -185,6 +197,9 @@ impl PlaceDesk {
         self.limits = standing.limits();
         let is_untested = standing.is_untested();
         drop(standing);
+        if has_let_go {
+            self.links_are_due();
+        }
         self.way.look_for_secrets();
         if is_moved {
             // What is on its way goes to the place the user left.
@@ -268,6 +283,7 @@ impl PlaceDesk {
             StorageOp::ClipsOf(objects) => return self.clips_of(objects, answer),
             StorageOp::Discard(objects) => {
                 self.links.files.give_up(&objects);
+                self.links_are_due();
                 Ok(Blob::default())
             }
             // Answered above.
@@ -287,13 +303,8 @@ impl PlaceDesk {
     }
 
     /// The test of `place` ended.
-    fn was_tested(
-        &mut self,
-        place: &TargetId,
-        found: Result<Found, Kept>,
-        moves: &mut Moves<Mail>,
-    ) {
-        if self.way.standing().target_id() != *place {
+    fn was_tested(&mut self, place: &str, found: Result<Found, Kept>, moves: &mut Moves<Mail>) {
+        if self.way.standing().place() != place {
             // The user picked another place meanwhile; its own test follows.
             self.test = Test::Due;
             return;
@@ -385,8 +396,7 @@ impl Desk for PlaceDesk {
     }
 
     fn label(&self) -> Option<String> {
-        let standing = self.way.standing();
-        standing.is_set_up().then(|| standing.said.name.clone())
+        self.way.standing().label()
     }
 
     fn after_upload(&self) -> AfterUpload {
@@ -472,7 +482,8 @@ impl Desk for PlaceDesk {
             Mail::Ask(op, asker) => self.ask(op, asker, moves),
             Mail::Gone => self.looks.is_recheck_due = true,
             // The round looks at them.
-            Mail::LinksChanged => {}
+            Mail::LinksChanged => self.links_are_due(),
+            Mail::LinksCleared => self.cleared_links(),
             Mail::Tested { place, found } => self.was_tested(&place, found, moves),
             Mail::Looked { place, step } => self.on_look(&place, step, moves),
         }
@@ -504,7 +515,8 @@ impl Desk for PlaceDesk {
 
     fn start_due(&mut self, _moves: &mut Moves<Mail>) {
         self.test = Test::Running;
-        let (way, post, place) = (self.way.clone(), self.post.clone(), self.target_id());
+        let place = self.way.standing().place();
+        let (way, post) = (self.way.clone(), self.post.clone());
         let spawned =
             std::thread::Builder::new().name("storage-test".to_owned()).spawn(move || {
                 post.own(Mail::Tested { place, found: way.test() });
@@ -517,7 +529,7 @@ impl Desk for PlaceDesk {
 
     fn next_look(&self) -> Option<TimeSpan> {
         let look = self.looks.not_before.filter(|_| self.looks.due.is_some());
-        let again = self.again.into_iter().chain(look).min()?;
+        let again = self.again.into_iter().chain(self.links.again).chain(look).min()?;
         Some(again.since(self.clock.now()).max(TimeSpan::from_secs(1)))
     }
 

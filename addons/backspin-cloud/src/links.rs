@@ -10,6 +10,11 @@
 //! - **A link made on another PC** is known from the service's list by the file it plays: a clip
 //!   whose copy that file is has it.
 //! - **A plan without links** leaves "Stop sharing", so a link can always be ended.
+//! - **Nobody could stop the link of a clip that is gone**, so every link of a clip ends before its
+//!   copy is deleted, and the copy stays while one may still work ([`Cloud::end_links_of`]).
+//! - **"Stop making the link"** ends the work at once while the app makes the files. Once the service
+//!   is asked for the link its answer is waited for, and the link it made ends ([`Cloud::unmake`]):
+//!   nobody is told that there is no link before that is so.
 //!
 //! No log and no error names a link.
 
@@ -100,6 +105,11 @@ impl Links {
         self.0.iter().find(|link| link.account == account && link.clip == Some(clip))
     }
 
+    /// The link of `account` that plays the file `video`.
+    fn playing(&self, account: &str, video: &str) -> Option<&Link> {
+        self.0.iter().find(|link| link.account == account && link.video == video)
+    }
+
     /// Whether there is a link of `account`.
     pub fn has_any(&self, account: &str) -> bool {
         self.0.iter().any(|link| link.account == account)
@@ -158,16 +168,20 @@ impl Links {
     }
 }
 
-/// Asks the service for the links and looks for the clips of those made elsewhere.
-pub async fn refresh(links: Saved<Links>, account: String) -> Result {
+/// Asks the service for the links.
+async fn list(links: &Saved<Links>, account: &str) -> Result {
     let ids = |own: &Links| own.0.iter().map(|link| link.id.clone()).collect::<Vec<_>>();
     let before = links.read(ids);
     let rows = service::shares().await?;
+    links.update(|own| own.take(account, &before, rows));
+    Ok(())
+}
+
+/// Asks the service for the links and looks for the clips of those made elsewhere.
+pub async fn refresh(links: Saved<Links>, account: String) -> Result {
+    list(&links, &account).await?;
     let mut videos = Vec::new();
-    links.update(|own| {
-        own.take(&account, &before, rows);
-        videos = own.unplaced(&account);
-    });
+    links.update(|own| videos = own.unplaced(&account));
     if videos.is_empty() {
         return Ok(());
     }
@@ -186,6 +200,8 @@ pub struct Sharing {
     clip: ClipId,
     task: Task,
     step: Step,
+    /// The user wants no link any more, and the service is being asked for it.
+    is_stopped: bool,
 }
 
 /// What the making of a link is at.
@@ -250,7 +266,8 @@ impl Cloud {
     pub(crate) fn link_entries(&self, clips: &[Clip]) -> Vec<Entry> {
         let ([clip], Some((account, seen))) = (clips, self.sharer()) else { return Vec::new() };
         let can_share = seen.account.can_share();
-        let is_making = self.making.read(|all| all.iter().any(|own| own.clip == clip.id));
+        let is_stopped = self.making_of(clip.id).map(|own| own.is_stopped);
+        let is_making = is_stopped.is_some();
         let link = self.link_of(&account, clip.id);
         let plays = storage::plays(clip.id, &account);
         let about = About::of(link.as_ref(), clip, &plays.layers);
@@ -266,7 +283,8 @@ impl Cloud {
             None => can_make.then(share),
         };
         let stop = |_: &Link| entry(t!("menu.stop_sharing"), Self::stop_sharing.with(clip.id));
-        let halt = is_making.then(|| entry(t!("menu.stop_link"), Self::stop_making.with(clip.id)));
+        let can_halt = is_stopped == Some(false);
+        let halt = can_halt.then(|| entry(t!("menu.stop_link"), Self::stop_making.with(clip.id)));
         // Last, so that the entries before it keep their places.
         let again = (can_make && about == About::OtherLayers).then(share);
         halt.into_iter().chain(first).chain(link.as_ref().map(stop)).chain(again).collect()
@@ -293,8 +311,7 @@ impl Cloud {
     /// The steps of a link that is being made, else the mark of one the clip has. While the clip's
     /// own upload waits for its turn the app says why, and this says nothing.
     pub(crate) fn link_badge(&self, clip: &Clip) -> Option<CardFace> {
-        let step = self.making.read(|all| Some(all.iter().find(|own| own.clip == clip.id)?.step));
-        if let Some(step) = step {
+        if let Some(Sharing { step, .. }) = self.making_of(clip.id) {
             if matches!(step, Step::Files(Making { does: MakingStep::Held, .. })) {
                 return None;
             }
@@ -310,29 +327,49 @@ impl Cloud {
         }))
     }
 
+    /// The link to `clip` that is being made.
+    fn making_of(&self, clip: ClipId) -> Option<Sharing> {
+        self.making.read(|all| all.iter().find(|own| own.clip == clip).cloned())
+    }
+
     fn share(&self, (clip, quality): (ClipId, Quality)) {
-        if self.making.read(|all| all.iter().any(|own| own.clip == clip)) {
+        if self.making_of(clip).is_some() {
             app::note(t!("link.being_made"));
             return;
         }
         let task = spawn(self.clone().make(clip, quality));
-        self.making.update(|all| all.push(Sharing { clip, task, step: Step::Begun }));
+        let own = Sharing { clip, task, step: Step::Begun, is_stopped: false };
+        self.making.update(|all| all.push(own));
     }
 
     fn stop_making(&self, clip: ClipId) {
-        let own = self.making.read(|all| all.iter().find(|own| own.clip == clip).cloned());
-        if let Some(own) = own {
-            own.task.stop();
-            app::note(t!("making.stopped"));
+        match self.making_of(clip) {
+            // `make` hears of it and says what came of it (module doc).
+            Some(Sharing { step: Step::Link(_), .. }) => {
+                self.change_making(clip, |own| own.is_stopped = true);
+            }
+            Some(own) => {
+                own.task.stop();
+                app::note(t!("making.stopped"));
+            }
+            None => {}
         }
     }
 
-    fn is_at(&self, clip: ClipId, step: Step) {
+    fn is_stopped(&self, clip: ClipId) -> bool {
+        self.making_of(clip).is_some_and(|own| own.is_stopped)
+    }
+
+    fn change_making(&self, clip: ClipId, change: impl FnOnce(&mut Sharing)) {
         self.making.update(|all| {
             if let Some(own) = all.iter_mut().find(|own| own.clip == clip) {
-                own.step = step;
+                change(own);
             }
         });
+    }
+
+    fn is_at(&self, clip: ClipId, step: Step) {
+        self.change_making(clip, |own| own.step = step);
     }
 
     async fn make(self, clip: ClipId, quality: Quality) -> Result {
@@ -354,15 +391,32 @@ impl Cloud {
         let made = made.await?;
         let published = Published { is_encoded: made.is_encoded || is_encoded, ..made };
         self.is_at(clip, Step::Link(steps.get()));
-        match self.link_to(&account, clip, published.clone()).await {
-            Ok(url) => copied(t!("link.shared"), url),
-            Err(error) => {
-                storage::discard(&published);
-                return Err(error);
-            }
+        let linked = self.link_to(&account, clip, published.clone()).await;
+        let came_of_it = if self.is_stopped(clip) {
+            self.unmake(&account, &published.video).await
+        } else {
+            linked.map(|url| copied(t!("link.shared"), url))
+        };
+        if self.links.read(|own| own.playing(&account, &published.video).is_none()) {
+            storage::discard(&published);
         }
         // What was made for the link takes space.
         self.look();
+        came_of_it
+    }
+
+    /// The user stopped a link the service may have made: once this is `Ok` there is none.
+    async fn unmake(&self, account: &str, video: &str) -> Result {
+        let made = || self.links.read(|own| own.playing(account, video).cloned());
+        if made().is_none() {
+            // Whether it was made before its answer was lost only the service knows.
+            let listed = list(&self.links, account).await;
+            listed.map_err(|error| Error::new(t!("link.unsure", error = error.to_string())))?;
+        }
+        if let Some(link) = made() {
+            self.end(&link).await?;
+        }
+        app::note(t!("making.stopped"));
         Ok(())
     }
 
@@ -371,6 +425,9 @@ impl Cloud {
         // One the edit left behind (module doc).
         if let Some(old) = self.link_of(account, clip).filter(|old| old.video != published.video) {
             self.end(&old).await?;
+        }
+        if self.is_stopped(clip) {
+            return Err(Error::new(t!("making.stopped")));
         }
         self.publish(account, clip, published).await.map_err(|error| {
             if error.is(FaultKind::NotAllowed) {
@@ -477,6 +534,25 @@ impl Cloud {
             Some(link) => self.end(&link).await,
             None => Ok(()),
         }
+    }
+
+    /// The user deletes the copy `object` of `clip`: its links end first, whatever they play, and
+    /// one that is being made comes to nothing. An error keeps the copy (module doc).
+    pub(crate) async fn end_links_of(&self, clip: ClipId, object: &str) -> Result {
+        self.stop_making(clip);
+        if self.making_of(clip).is_some() {
+            return Err(Error::of(FaultKind::Busy, t!("link.being_made")));
+        }
+        let account = self.known.read(|known| known.account.clone());
+        let is_of_clip = |link: &&Link| {
+            link.account == account && (link.clip == Some(clip) || link.video == object)
+        };
+        let links: Vec<Link> =
+            self.links.read(|own| own.0.iter().filter(is_of_clip).cloned().collect());
+        for link in &links {
+            self.end(link).await?;
+        }
+        Ok(())
     }
 }
 

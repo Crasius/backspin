@@ -91,6 +91,10 @@ impl Place for Bucket {
     fn keeps(&self, _entry: &ClipEntry) -> Option<Text> {
         None
     }
+
+    fn unshare(&self, _clip: ClipId, _copy: &CloudCopy) -> Result<(), Kept> {
+        Ok(())
+    }
 }
 
 /// A clip only on its copy in a bucket in memory: the bucket holds the video, the clip's sidecar,

@@ -6,6 +6,7 @@ use std::fs;
 use std::path::Path;
 
 use bsp_ipc::storage::message::action::{CHECK_COPY, DELETE_REMOTE, UPLOAD_NOW};
+use bsp_ipc::storage::message::status::Activity;
 use bsp_ipc::storage::message::{FromStorage, Outcome, ToStorage};
 use bsp_model::stats::RecorderState;
 use bsp_storage::recorder::RECONNECT;
@@ -66,6 +67,37 @@ fn net_a_check_asks_the_service_now_and_a_clip_that_is_gone_goes_up_again() {
     running.until(|page| matches!(page.stand, Stand::Out));
     assert!(check(&running).is_err(), "signed out: no answer");
     assert_eq!(Rig::copy(&video), Some(again));
+    running.stop();
+}
+
+/// Regression (Move clips called it ready, and every clip failed): without a sign-in or a plan that
+/// runs no clips can be moved here, and the app reads what to do. Nothing is asked of the service for
+/// an account that never was.
+#[test]
+fn net_without_a_running_plan_no_clips_can_be_moved_here() {
+    let says = |running: &Running<'_>, why: &str| {
+        running.send(&ToStorage::QueryStatus);
+        running.message("what it waits for", |message| match message {
+            FromStorage::Status(own) if own.waits_for.as_deref() == Some(why) => Some(own.activity),
+            _ => None,
+        })
+    };
+    let rig = Rig::new(GB);
+    let _video = rig.clip(1, 1000);
+    let running = rig.run(Some(RecorderState::WaitingForGame));
+    assert_eq!(says(&running, "Sign in to Backspin Cloud to upload."), Activity::Off);
+    running.pass(130);
+    assert_eq!(rig.service.now().calls, Vec::<String>::new());
+    running.stop();
+
+    let rig = Rig::by_hand(GB);
+    let running = rig.run(Some(RecorderState::WaitingForGame));
+    ready(&running);
+    rig.service.set(|state| state.plan = Some("Ended"));
+    running.ask(&Ask::Opened);
+    assert_eq!(says(&running, "Choose a plan to upload."), Activity::Off);
+    running.ask(&Ask::SignOut);
+    assert_eq!(says(&running, "Sign in to Backspin Cloud to upload."), Activity::Off);
     running.stop();
 }
 

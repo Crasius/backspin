@@ -8,6 +8,7 @@ use backspin_contract::op::FaultKind;
 use backspin_contract::storage::Quality;
 use bsp_cloud::CloudCopy;
 use bsp_model::ids::ClipId;
+use bsp_model::time::TimeSpan;
 use bsp_store::library::ClipEntry;
 
 use super::super::links::{Maker, Steps};
@@ -15,6 +16,9 @@ use super::super::{Answer, Asked, fault};
 use super::{Mail, PlaceDesk, give, library_of};
 use crate::copies::hands::{Hands, Told};
 use crate::copies::{Desk as _, sends};
+
+/// How long after a file of a link stayed it is tried again by itself (our own).
+const CLEAR_AGAIN: TimeSpan = TimeSpan::from_secs(900);
 
 #[expect(clippy::multiple_inherent_impl, reason = "the desk's part for public links")]
 impl PlaceDesk {
@@ -71,20 +75,47 @@ impl PlaceDesk {
         }
     }
 
-    /// Deletes the files no link plays any more, once the place is open.
-    pub(super) fn clear_links(&self) {
+    /// Deletes the files no link plays any more, once the place is open. Those that stayed are tried
+    /// again after [`CLEAR_AGAIN`], or with the next ones.
+    pub(super) fn clear_links(&mut self) {
         let account = self.target_id();
-        if !self.links.files.has_due(&account) || self.closed().is_some() {
+        let is_early = self.links.again.is_some_and(|again| self.clock.now() < again);
+        if self.links.is_clearing || is_early || self.closed().is_some() {
+            return;
+        }
+        self.links.again = None;
+        if !self.links.files.has_due(&account) {
             return;
         }
         let Ok(target) = self.way.target() else { return };
-        let files = Arc::clone(&self.links.files);
-        let spawned = std::thread::Builder::new()
-            .name("storage-links".to_owned())
-            .spawn(move || files.clear(&account, target.as_ref()));
-        if let Err(error) = spawned {
-            tracing::warn!("The files of links that ended stay for now: {error}");
+        let (files, post) = (Arc::clone(&self.links.files), self.post.clone());
+        let clear = move || {
+            files.clear(&account, target.as_ref());
+            post.own(Mail::LinksCleared);
+        };
+        match std::thread::Builder::new().name("storage-links".to_owned()).spawn(clear) {
+            Ok(_runs) => self.links.is_clearing = true,
+            Err(error) => {
+                tracing::warn!("The files of links that ended stay for now: {error}");
+                self.links.again = Some(self.clock.now() + CLEAR_AGAIN);
+            }
         }
+    }
+
+    /// A round of [`Self::clear_links`] ended.
+    pub(super) fn cleared_links(&mut self) {
+        self.links.is_clearing = false;
+        // Those that became due meanwhile wait with the ones that stayed, but for `is_more_due`.
+        let is_more = std::mem::take(&mut self.links.is_more_due);
+        if !is_more && self.links.files.has_due(&self.target_id()) {
+            self.links.again = Some(self.clock.now() + CLEAR_AGAIN);
+        }
+    }
+
+    /// Files of links became due: they go now, with those that stayed.
+    pub(super) fn links_are_due(&mut self) {
+        self.links.again = None;
+        self.links.is_more_due = self.links.is_clearing;
     }
 
     /// The clips of this library whose copies `objects` are, for `answer`.

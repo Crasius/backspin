@@ -187,4 +187,7 @@ pub trait Signs {
     async fn reads(&self, objects: Vec<String>) -> Result<Vec<ObjectAddress>>;
     async fn list(&self) -> Result<Vec<Stored>>;
     async fn delete(&self, object: String) -> Result;
+    /// The user deletes the clip's copy, whose video is `object`: every public link of the clip ends
+    /// first, whatever file it plays. An error keeps the copy, for nobody could stop the link later.
+    async fn unshare(&self, clip: ClipId, object: String) -> Result;
 }

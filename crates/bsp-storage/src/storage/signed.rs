@@ -50,6 +50,7 @@ use bsp_cloud::target::{
 };
 use bsp_cloud::verify::bare_etag;
 use bsp_i18n::{Kept, Text, kept, text};
+use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock, TimeSpan, Timestamp, WallTime};
 use bsp_model::units::ByteSize;
 use serde::Serialize;
@@ -202,6 +203,14 @@ impl SignedTarget {
         method: &str,
         args: A,
     ) -> Result<R, TargetError> {
+        let bytes = self.asked(method, args).map_err(|fault| failed(what, &fault))?;
+        decode(&bytes.0).map_err(|_malformed| {
+            TargetError::of_call(Problem::Rejected, what, text!("storage.signed.no_answer"))
+        })
+    }
+
+    /// The same in the add-on's own terms.
+    fn asked<A: Serialize>(&self, method: &str, args: A) -> Result<Blob, Fault> {
         // The add-on's answer and a hang-up's: neither waits for the other.
         let (answer, heard) = sync_channel(2);
         let number = self.number.fetch_add(1, Ordering::Relaxed);
@@ -210,11 +219,15 @@ impl SignedTarget {
         let heard = heard.recv();
         lock(&self.calls).remove(&number);
         let gone = || Fault { kind: FaultKind::Unreachable, text: String::new() };
-        let result = heard.unwrap_or_else(|_nobody| Err(gone()));
-        let bytes = result.map_err(|fault| failed(what, &fault))?;
-        decode(&bytes.0).map_err(|_malformed| {
-            TargetError::of_call(Problem::Rejected, what, text!("storage.signed.no_answer"))
-        })
+        heard.unwrap_or_else(|_nobody| Err(gone()))
+    }
+
+    /// Ends the public links of `clip`, whose copy is `object`; why one may still work, in the
+    /// add-on's words.
+    pub(super) fn unshare(&self, clip: ClipId, object: &str) -> Result<(), Kept> {
+        let clip = backspin_contract::clip::ClipId(clip.as_u128());
+        let ended = self.asked("unshare", (clip, object));
+        ended.map(|_nothing| ()).map_err(|fault| why_of(&fault))
     }
 
     /// `url` when it leads to a host the add-on may reach.
@@ -440,12 +453,15 @@ fn failed(what: Text, fault: &Fault) -> TargetError {
         FaultKind::Declined => Problem::Stopped,
         FaultKind::Failed => Problem::Rejected,
     };
-    let why = if fault.text.is_empty() {
-        Kept::from(text!("storage.signed.no_answer"))
-    } else {
-        fault.text.clone().into()
-    };
-    TargetError::of_call(problem, what, why)
+    TargetError::of_call(problem, what, why_of(fault))
+}
+
+/// The add-on's words, or that it had none.
+fn why_of(fault: &Fault) -> Kept {
+    if fault.text.is_empty() {
+        return text!("storage.signed.no_answer").into();
+    }
+    fault.text.clone().into()
 }
 
 impl Target for SignedTarget {

@@ -99,6 +99,7 @@
     "signed_out": "Sign in to Backspin Cloud in the settings to share clips.",
     "still_works": "The link still works: {error}.",
     "not_made": "No link was made: {error}.",
+    "unsure": "Backspin could not find out whether the link was made: {error}. If the clip shows a link, stop sharing it.",
     "being_made": "A link to this clip is being made.",
     "none": "This clip has no link.",
     "ended": "The link works no more. Your clip stays.",

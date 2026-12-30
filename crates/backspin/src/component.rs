@@ -120,6 +120,7 @@ impl Place {
     }
 }
 
+#[diagnostic::do_not_recommend]
 impl<C: Made> IntoView for C {
     fn into_view(self) -> View {
         run::stand(self)

@@ -11,7 +11,8 @@
 //!   who chooses something and closes the app at once has chosen it.
 //! - **It has an end** ([`MOST`]): events beyond it are lost with a line in the log, and a game
 //!   hears at once that nobody can read it now. Whatever else waits is one per open view,
-//!   operation or click.
+//!   operation or click, or a clip the recorder waits for the word of ([`Telling`]), which has no
+//!   more under way than it keeps itself.
 //! - **The other way it has one too** ([`Mail::may_say`]): an add-on that says more than the core
 //!   has read yet waits.
 //! - **An add-on with nothing left to do is told to the core once** ([`Taken::Quiet`]), which may
@@ -22,13 +23,15 @@
 //!   ([`Mail::events_left`]), so one that stops while it sets itself up misses nothing.
 
 use std::collections::VecDeque;
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
+use backspin_contract::Blob;
 use backspin_contract::clip::ClipId;
 use backspin_contract::link::{About, GAME_INTERFACE};
 use backspin_contract::message::{Changed, ToAddon, ViewId};
 use backspin_contract::view::Value;
 
+use crate::core::Telling;
 use crate::runner::clicks::Click;
 
 /// Events, or questions of games, that may wait for one add-on.
@@ -42,6 +45,13 @@ const MOST_SAID: usize = 16;
 #[derive(Debug)]
 pub(crate) enum Letter {
     Message(ToAddon),
+    /// Something it listens to.
+    Event {
+        topic: String,
+        data: Blob,
+        /// Who said it waits until this is let go of.
+        telling: Option<Arc<Telling>>,
+    },
     /// `is_again`: only when what the view is about looks different by now.
     Show {
         view: ViewId,
@@ -111,7 +121,7 @@ impl Mail {
             Letter::Message(ToAddon::Changed(Changed::Clips(clips))) => {
                 merge_clips(&mut queue.others, clips);
             }
-            Letter::Message(ToAddon::Event { .. } | ToAddon::Progress { .. })
+            Letter::Event { telling: None, .. } | Letter::Message(ToAddon::Progress { .. })
                 if queue.others.len() >= MOST =>
             {
                 tracing::warn!("An add-on is behind; it does not hear of something.");
@@ -164,7 +174,7 @@ impl Mail {
     pub(crate) fn events_left(&self) -> Vec<Letter> {
         let mut queue = self.queue();
         let all = std::mem::take(&mut queue.others);
-        let is_event = |letter: &Letter| matches!(letter, Letter::Message(ToAddon::Event { .. }));
+        let is_event = |letter: &Letter| matches!(letter, Letter::Event { .. });
         all.into_iter().filter(is_event).collect()
     }
 
@@ -240,7 +250,8 @@ fn merge_clips(waiting: &mut VecDeque<Letter>, clips: Vec<ClipId>) {
 
 #[cfg(test)]
 mod tests {
-    use backspin_contract::Blob;
+    use std::sync::mpsc::channel;
+
     use backspin_contract::link::GAME_ASK;
 
     use super::*;
@@ -335,11 +346,16 @@ mod tests {
     #[test]
     fn it_has_an_end_and_a_game_hears_that() {
         let mail = Mail::default();
-        let event = || {
-            Letter::Message(ToAddon::Event { topic: "some/one".to_owned(), data: Blob::default() })
+        let event = |telling| {
+            let (topic, data) = ("some/one".to_owned(), Blob::default());
+            Letter::Event { topic, data, telling }
         };
-        let taken = (0..2 * MOST).filter(|_| mail.send(event())).count();
+        let taken = (0..2 * MOST).filter(|_| mail.send(event(None))).count();
         assert_eq!(taken, MOST);
+        let (events, told) = channel();
+        let saved = Telling { clip: ClipId(1), events };
+        assert!(mail.send(event(Some(Arc::new(saved)))), "the recorder waits for its word");
+        assert!(told.try_recv().is_err(), "nobody has heard it");
         assert!(mail.send(show(1, "cs2")), "a view is one of few");
         let taken = (0..2 * MOST).filter(|_| mail.send(heard())).count();
         assert_eq!(taken, MOST);

@@ -2,6 +2,7 @@
 //!
 //! ```text
 //! backspin-addon-compile <addon.wasm> <addon.cwasm>   machine code for the host; the file is whole or not there
+//! backspin-addon-compile - <addon.cwasm>              the same of the module on standard input
 //! backspin-addon-compile --setup <addon.wasm>         what the add-on adds, as JSON on standard output
 //! ```
 //!
@@ -16,7 +17,7 @@ mod platform;
 
 use std::error::Error;
 use std::ffi::OsString;
-use std::io::Write;
+use std::io::{Read as _, Write};
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -34,7 +35,7 @@ fn main() -> ExitCode {
         _ if bounded.is_err() => Err("Windows gave the compiler no bounds".into()),
         [flag, wasm] if flag == "--setup" => print_setup(Path::new(wasm)),
         [wasm, code] => compile(Path::new(wasm), Path::new(code)),
-        _ => Err("usage: <addon.wasm> <addon.cwasm> | --setup <addon.wasm>".into()),
+        _ => Err("usage: <addon.wasm | -> <addon.cwasm> | --setup <addon.wasm>".into()),
     };
     let Err(error) = done else { return ExitCode::SUCCESS };
     // Without a console there is nobody to read it; the exit code says enough then.
@@ -44,7 +45,13 @@ fn main() -> ExitCode {
 
 /// Writes beside the target and renames, so the host never maps half a file.
 fn compile(wasm: &Path, code: &Path) -> Result<(), Box<dyn Error>> {
-    let made = Engine::new()?.compile(&std::fs::read(wasm)?)?;
+    let mut module = Vec::new();
+    if wasm.as_os_str() == "-" {
+        std::io::stdin().lock().read_to_end(&mut module)?;
+    } else {
+        module = std::fs::read(wasm)?;
+    }
+    let made = Engine::new()?.compile(&module)?;
     let whole = code.with_extension(format!("{}.tmp", std::process::id()));
     std::fs::write(&whole, made)?;
     std::fs::rename(&whole, code).inspect_err(|_| {

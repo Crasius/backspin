@@ -31,11 +31,12 @@
 //!    graphics card's codecs through [`CheckProcess`] and runs until `Shutdown`, Quit (the tray's, or a
 //!    `WM_CLOSE` from Windows or a tool) or the end of the Windows session.
 //!
-//! On exit the parts stop in reverse order: the pipeline and a running-programs listing (inside
-//! the loop), the window thread, the `bsp-analog` thread and the sound thread (with the
+//! On exit the parts stop in reverse order: the pipeline, the line to the add-on host, which writes
+//! down the clips it could tell nobody of, and a running-programs listing (inside the loop), the window
+//! thread, the `bsp-analog` thread and the sound thread (with the
 //! [`Desktop`]), the IPC server, the log thread, the marker.
 //! Every thread is joined. At the end of the Windows session the window thread holds Windows
-//! until the first of these, the pipeline, has stopped ([`Shell`]'s module doc).
+//! until those of the loop have stopped ([`Shell`]'s module doc).
 //!
 //! `--autostart` ([`AUTOSTART_ARG`]) marks a start by Windows at sign-in. The recorder never
 //! shows a window and never takes the focus in any case (AC-05, UI-11), so the flag only goes
@@ -125,7 +126,7 @@ pub fn run(
     beside::keep_apart(&mut loaded.settings);
     bsp_i18n::set_language(loaded.settings.general.language.over(system));
     let programs_dir = programs_dir();
-    let host = start_host_link(programs_dir.clone(), &clock);
+    let host = start_host_link(programs_dir.clone(), &clock, &paths);
     let added = load_addons(&paths, &programs_dir, host.as_ref());
     let detected = games_file::load(&paths);
     if let Some(note) = &detected.note {
@@ -178,14 +179,11 @@ pub fn run(
         start,
         input,
         programs,
-        host: host.clone(),
+        host,
         codecs: Arc::new(CheckProcess),
         tested,
     })
     .run();
-    if let Some(host) = host {
-        host.close();
-    }
     drop(server);
     info!("Backspin Recorder stopped");
     drop(log);
@@ -217,10 +215,14 @@ fn start_server(
 }
 
 /// The line to the add-on host; without it add-ons say nothing, and everything else goes on.
-fn start_host_link(programs: PathBuf, clock: &Arc<dyn Clock>) -> Option<HostLink> {
+fn start_host_link(
+    programs: PathBuf,
+    clock: &Arc<dyn Clock>,
+    paths: &AppPaths,
+) -> Option<HostLink> {
     let start = Box::new(move || platform::start_host(&programs));
     let name = host_pipe_name();
-    name.and_then(|name| HostLink::new(name, start, Arc::clone(clock)))
+    name.and_then(|name| HostLink::new(name, start, Arc::clone(clock), paths.untold_clips_file()))
         .inspect_err(|e| error!("add-ons say nothing: the line to their host did not start: {e}"))
         .ok()
 }

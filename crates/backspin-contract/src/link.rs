@@ -289,8 +289,8 @@ pub enum FromHost {
     Release(String),
     /// To the recorder: this add-on stopped, and nothing it said holds any more.
     Silent(String),
-    /// To the recorder: everybody who listens was told of this clip ([`ToHost::Saved`]), or there is
-    /// no such clip any more.
+    /// To the recorder: everybody who listens has heard of this clip ([`ToHost::Saved`]) and is done
+    /// with that, or there is no such clip any more.
     Took(ClipId),
     /// To the recorder: what the add-on called `from` says about its entry of the tray menu that the
     /// user picked ([`ToHost::Run`]), while no window is open to show it.

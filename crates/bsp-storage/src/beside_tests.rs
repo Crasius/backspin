@@ -327,6 +327,40 @@ fn the_copy_another_came_in_the_place_of_goes_later() {
     assert!(!shelf.is_behind() && shelf.place.sent_parts().len() == parts, "nothing was sent");
 }
 
+/// Regression: a copy that came in the place of another one and is lost at the place stayed the clip's
+/// checked copy, so its video never went up again and only the version from before was left. The clip has
+/// that one again, which is not of its video. Without the video here, or while nobody can say whether the
+/// new one is there, nothing changes.
+#[test]
+fn a_new_copy_that_is_lost_gives_way_to_the_one_before() {
+    for (is_here, is_known) in [(true, true), (false, true), (true, false)] {
+        let shelf = Shelf::new("lost", &[]);
+        let old = shelf.place.put_object("clips/Test/clip.mp4", b"a longer video");
+        let mut before = CloudCopy { object: old.object.clone(), ..shelf.copy() };
+        (before.size, before.etag) = (old.stat.size, old.stat.etag.clone());
+        if is_here {
+            shelf.write("mp4", b"video");
+        }
+        let modified = library::read_listed(&shelf.entry.video_path).unwrap().modified;
+        let now = CloudCopy { file_modified: modified, left: vec![before.clone()], ..shelf.copy() };
+        let recorded = CopyPatch::Record(now.clone().into_copy_of(shelf.addon.clone(), "Shelf"));
+        library::patch_copy(&shelf.entry.sidecar_path, shelf.entry.id, &recorded).unwrap();
+        if !is_known {
+            shelf.place.fail_next(Call::Stat, 9, &TargetError::new(Problem::Unreachable, "away"));
+        }
+        assert!(shelf.send(&|_| false).is_err());
+        let copy = shelf.copy();
+        if is_here && is_known {
+            assert_eq!(copy, CloudCopy { verified: false, ..before });
+            let entry = library::read_listed(&shelf.entry.video_path).unwrap();
+            assert!(!copy.matches_video(entry.size, entry.modified), "it goes up again");
+        } else {
+            assert_eq!((copy.object, copy.left), (now.object, now.left));
+        }
+        assert_eq!(shelf.place.deleted(), 0);
+    }
+}
+
 /// Regression: "Remove input data" left the track at the place, and it came back from there. It goes
 /// from there with the job that sends the marked sidecar; until it went the copy names it, and
 /// nothing brings it back. Where names are keys and where the place names its objects.

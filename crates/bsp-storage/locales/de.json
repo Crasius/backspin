@@ -8,6 +8,7 @@
   },
   "beside": {
     "not_recorded": "Vermerken, welche Dateien gesendet sind",
+    "goes_again": "die neuere Fassung dieses Clips war dort nicht zu finden, deshalb muss er noch einmal hochgeladen werden",
     "input_stays": "die Eingabedaten dort sind nicht die, die dorthin kamen, und bleiben deshalb"
   },
   "card": {

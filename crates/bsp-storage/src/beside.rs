@@ -25,9 +25,11 @@
 //!   while it still lies there.
 //! - **Deleting any of them** takes the object that was sent and no other one (`crate::deletes`).
 //! - **What a new copy came in the place of** ([`CloudCopy::left`]) goes in the same job, when it could
-//!   not go right after the upload.
+//!   not go right after the upload. When the place lacks the new one and the clip's video is here, the copy
+//!   it had before is the one it has again, unchecked: the video goes up once more as after any cut.
 
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use bsp_cloud::beside::{INPUT, PICTURE, SIDECAR, behind, digest, holds_removed_input};
@@ -227,6 +229,15 @@ pub fn send(with: &Sender<'_>, video: &Path) -> Result<(), TransferError> {
     let drops = holds_removed_input(&entry, &copy);
     let dropped = if drops { drop_input(with.target, &mut copy) } else { Ok(()) };
     let tidied = if copy.verified { delete_left(with.target, entry.id, &mut copy) } else { Ok(()) };
+    if tidied.is_err()
+        && let Some(before) = before_lost(with.target, &entry, &copy)
+    {
+        let now = before.into_copy_of(with.addon.clone(), &was.label);
+        let patch = CopyPatch::Renew { was: was.clone(), now };
+        patch_copy(&entry.sidecar_path, entry.id, &patch).map_err(not_recorded)?;
+        let why = text!("beside.goes_again");
+        return Err(TransferError::Target(TargetError::new(Problem::Rejected, why)));
+    }
     let dropped = dropped.and(tidied.map_err(|error| TransferError::Target(of_one_clip(error))));
     if files.is_empty() && copy == on_file {
         return dropped;
@@ -246,11 +257,26 @@ pub fn send(with: &Sender<'_>, video: &Path) -> Result<(), TransferError> {
         Ok(false) => delete_unowned(with, video, (&copy, &now)),
         Err(source) => {
             delete_unowned(with, video, (&copy, &now));
-            let what = text!("beside.not_recorded").into();
-            return Err(TransferError::File { what, source });
+            return Err(not_recorded(source));
         }
     }
     sent.and(dropped)
+}
+
+fn not_recorded(source: io::Error) -> TransferError {
+    TransferError::File { what: text!("beside.not_recorded").into(), source }
+}
+
+/// The copy that `copy` of the clip of `entry` came in the place of, when the place says that `copy` is not
+/// there and the clip's video is here (module doc). It stands for nothing.
+fn before_lost(line: &dyn Target, entry: &ClipEntry, copy: &CloudCopy) -> Option<CloudCopy> {
+    let is_here = entry.video_path.exists() && copy.matches_video(entry.size, entry.modified);
+    if !is_here || !matches!(line.hold(&copy.video()), Ok(None)) {
+        return None;
+    }
+    let mut left = copy.left.clone();
+    let before = left.pop()?;
+    Some(CloudCopy { verified: false, left, ..before })
 }
 
 /// Deletes the input track beside the video of `copy`, which then names it no more, and goes on

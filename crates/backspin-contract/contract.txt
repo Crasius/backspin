@@ -1284,6 +1284,7 @@ Node
   children?: Vec<Node>
   tools?: Vec<Node>
   key?: String
+  drawn_by?: String
   on?: Vec<Reaction>
   source?: String
 Shows

@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
-use crate::CloudCopy;
 use crate::settings::{AgeUnit, UploadAge, UploadKinds};
+use crate::{CloudCopy, Objects};
 use bsp_model::clip::{ClipKind, Sidecar};
 use bsp_model::units::ByteSize;
 
@@ -50,6 +50,7 @@ fn copy_of(entry: &ClipEntry, on: &TargetId, verified: bool) -> CloudCopy {
     CloudCopy {
         beside: std::collections::BTreeMap::new(),
         sent: std::collections::BTreeMap::new(),
+        objects: Objects::default(),
         target: on.clone(),
         object: format!("backspin/cs2/{}.mp4", entry.id),
         size: entry.size,

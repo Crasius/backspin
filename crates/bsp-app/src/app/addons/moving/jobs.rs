@@ -157,7 +157,12 @@ pub fn on_note(app: &mut App, ctx: &Context, note: &Note) -> bool {
             app.library.refresh(&app.background);
             reopen(app, step, result.is_ok());
             match result {
-                Ok(_) => {
+                Ok((outcome, sentence)) => {
+                    // What the place kept, for it is not what the clip's copy was.
+                    if let (Outcome::ChangedInPart, Some(sentence)) = (outcome, sentence) {
+                        let now = ctx.input(|input| input.time);
+                        app.toasts.warning(now, sentence.clone(), None);
+                    }
                     app.moves.way.ended = Some(step);
                     app.moves.way.is_carried |= matches!(step, Step::Fetch(_));
                     app.moves.way.is_second_try = false;

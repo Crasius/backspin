@@ -269,49 +269,6 @@ pub(super) fn objects_page(xml: &str) -> Option<ObjectsPage> {
     Some(ObjectsPage { objects, next })
 }
 
-/// A version of an object, or a delete marker in front of its versions.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) struct Version {
-    /// The object's name.
-    pub key: String,
-    pub id: String,
-    /// None for a marker, which has no bytes.
-    pub etag: Option<String>,
-}
-
-/// One page of a `ListObjectVersions` answer.
-pub(super) struct VersionsPage {
-    /// Every version, newest first \[docs\], and then every delete marker.
-    pub versions: Vec<Version>,
-    /// Where the next page starts: the key and the version id markers; `None` on the last page.
-    pub next: Option<(String, String)>,
-}
-
-/// Reads a `ListObjectVersions` answer; `None` when it is not one. An entry without its name or
-/// its id makes the answer one this module does not understand: a version left out would stay
-/// on the target after a delete.
-pub(super) fn versions_page(xml: &str) -> Option<VersionsPage> {
-    if !xml.contains("<ListVersionsResult") {
-        return None;
-    }
-    let mut versions = Vec::new();
-    for tag in ["Version", "DeleteMarker"] {
-        for entry in elements(xml, tag) {
-            let id = field(entry, "VersionId")?.trim().to_owned();
-            // A version always counts as one, whether the target says what it holds or not.
-            let etag = (tag == "Version").then(|| field(entry, "ETag").unwrap_or_default());
-            versions.push(Version { key: field(entry, "Key")?, id, etag });
-        }
-    }
-    let truncated = field(xml, "IsTruncated").is_some_and(|value| value.trim() == "true");
-    let next = if truncated {
-        Some((field(xml, "NextKeyMarker")?, field(xml, "NextVersionIdMarker").unwrap_or_default()))
-    } else {
-        None
-    };
-    Some(VersionsPage { versions, next })
-}
-
 /// One page of a `ListParts` answer.
 pub(super) struct HeldPage {
     pub held: Vec<HeldPiece>,

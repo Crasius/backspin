@@ -47,7 +47,7 @@ use bsp_cloud::http::{Calls, Lines, fetch_range, read_into, read_range, read_tex
 use bsp_cloud::journal::{self, Journal};
 use bsp_cloud::measure;
 use bsp_cloud::target::{
-    ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, RemoteRef,
+    ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, Recorded, RemoteRef,
     RemoteStat, Resume, Session, Sink, Target, TargetError, TargetTraits, Unfinished,
 };
 use bsp_cloud::verify::bare_etag;
@@ -473,6 +473,7 @@ impl Target for SignedTarget {
             md5: piece.md5,
             etag: etag.unwrap_or_default().to_owned(),
             crc64nvme: None,
+            version: None,
         })
     }
 
@@ -484,7 +485,8 @@ impl Target for SignedTarget {
     ) -> Result<RemoteRef, TargetError> {
         *lock(&self.asked) = Some(session.object.clone());
         let stored = self.complete(&session.object)?;
-        Ok(RemoteRef { object: stored.object, etag: Some(bare_etag(&stored.etag)) })
+        let etag = Some(bare_etag(&stored.etag));
+        Ok(RemoteRef { etag, ..RemoteRef::named(stored.object) })
     }
 
     fn abort(&self, session: &Session) -> Result<(), TargetError> {
@@ -540,7 +542,7 @@ impl Target for SignedTarget {
             (address.bytes, address.etag)
         };
         let (size, etag) = (ByteSize::from_bytes(size), bare_etag(&etag));
-        Ok(RemoteStat { size, etag, crc64nvme: None })
+        Ok(RemoteStat { size, etag, ..RemoteStat::default() })
     }
 
     fn read(
@@ -578,13 +580,9 @@ impl Target for SignedTarget {
         self.told_of(fetched)
     }
 
-    /// Nothing takes an object's place: the service names each anew.
-    fn is_replaced(&self, _remote: &RemoteRef, _clip: ClipId) -> Result<bool, TargetError> {
-        Ok(false)
-    }
-
-    fn delete(&self, remote: &RemoteRef) -> Result<(), TargetError> {
-        self.remove(&remote.object)
+    /// By its name alone, which the service gives to one object and never again.
+    fn delete(&self, own: &Recorded) -> Result<(), TargetError> {
+        self.remove(&own.object)
     }
 
     fn hang_up(&self) {

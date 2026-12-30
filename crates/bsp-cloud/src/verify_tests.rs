@@ -1,9 +1,11 @@
 use crate::TargetId;
 
 use super::*;
+use crate::Objects;
 
 fn stat(size: u64, etag: &str, crc64nvme: Option<u64>) -> RemoteStat {
-    RemoteStat { size: ByteSize::from_bytes(size), etag: etag.to_owned(), crc64nvme }
+    let size = ByteSize::from_bytes(size);
+    RemoteStat { size, etag: etag.to_owned(), crc64nvme, version: None }
 }
 
 fn sent(size: u64, etag: &str, crc64nvme: Option<u64>) -> Sent {
@@ -76,6 +78,7 @@ fn a_video_leaves_this_pc_only_when_every_condition_of_the_removal_holds() {
     let copy = CloudCopy {
         beside: std::collections::BTreeMap::new(),
         sent: std::collections::BTreeMap::new(),
+        objects: Objects::default(),
         target: TargetId::new("b2").unwrap(),
         object: "clips/cs2/a.mp4".to_owned(),
         size: ByteSize::from_bytes(10),

@@ -90,10 +90,11 @@ pub(crate) fn copy_is_up(rig: &Rig, target: &S3Target, video: &Path, len: u64) {
     assert_eq!(copy.size.as_bytes(), len);
     let stat = target.stat(&RemoteRef::of_copy(&copy)).expect("the video is on the server");
     assert_eq!((stat.size.as_bytes(), &stat.etag), (len, &copy.etag));
-    let beside = RemoteRef::named(copy.sibling("json").expect("a video's name has a sibling"));
-    assert!(target.stat(&beside).is_ok(), "the sidecar went up last");
+    let beside = copy.stored("json").expect("the copy records its sidecar");
+    let there = target.stat(&RemoteRef::named(beside.object.clone()));
+    assert!(there.is_ok_and(|there| beside.stat.matches(&there)), "the sidecar went up last");
     assert!(video.is_file(), "the target keeps: the video stays");
-    target.delete(&RemoteRef::of_copy(&copy)).expect("the test's own object can be removed");
+    target.delete(&copy.video()).expect("the test's own object can be removed");
     target.delete(&beside).expect("the test's own object can be removed");
 }
 

@@ -38,8 +38,8 @@ use bsp_cloud::secret::S3Keys;
 use bsp_cloud::settings::{Addressing, S3Provider, S3Target as S3Settings};
 use bsp_cloud::target::s3::S3Target;
 use bsp_cloud::target::{
-    ByteRange, ObjectPlan, Piece, PieceDone, Probe, RemoteRef, RemoteStat, Resume, Session, Target,
-    TargetError, TargetTraits, Unfinished,
+    ByteRange, ObjectPlan, Piece, PieceDone, Probe, Recorded, RemoteRef, RemoteStat, Resume,
+    Session, Target, TargetError, TargetTraits, Unfinished,
 };
 
 use raw::{Account, Raw};
@@ -299,9 +299,9 @@ impl Target for Metered<'_> {
         spend(0, wanted, 1);
         self.inner.read(remote, range, into)
     }
-    fn delete(&self, remote: &RemoteRef) -> Result<(), TargetError> {
+    fn delete(&self, own: &Recorded) -> Result<(), TargetError> {
         spend(0, 0, 1);
-        self.inner.delete(remote)
+        self.inner.delete(own)
     }
     fn hang_up(&self) {
         self.inner.hang_up();

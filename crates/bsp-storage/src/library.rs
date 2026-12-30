@@ -17,9 +17,11 @@ use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use bsp_cloud::CloudCopy;
 use bsp_cloud::settings::AfterUpload;
 use bsp_i18n::{Kept, Text, kept, text};
 use bsp_ipc::storage::message::FromStorage;
+use bsp_model::addon::AddonId;
 use bsp_model::ids::ClipId;
 use bsp_store::library::{
     self, ClipEntry, CopyPatch, clip_move, patch_brought_back, patch_copy, read_listed,
@@ -38,6 +40,22 @@ pub fn patch_own_copy(
 ) -> io::Result<Option<FromStorage>> {
     let changed = patch_copy(sidecar, clip, patch)?;
     Ok(changed.then(|| FromStorage::ClipChanged { clip: clip.to_string() }))
+}
+
+/// Records `copy`, which the add-on `addon` has of the clip of `entry`, as one that stands for nothing
+/// any more: it still names what lies at the place.
+pub fn unchecked(
+    entry: &ClipEntry,
+    addon: &AddonId,
+    copy: &CloudCopy,
+) -> io::Result<Option<FromStorage>> {
+    let target = copy.target.as_str();
+    let mut own = entry.sidecar.copies.iter().filter(|held| held.addon == *addon);
+    let own = own.find(|held| held.target == target);
+    let label = own.map(|own| own.label.clone()).unwrap_or_default();
+    let unchecked = CloudCopy { verified: false, ..copy.clone() };
+    let patch = CopyPatch::Record(unchecked.into_copy_of(addon.clone(), &label));
+    patch_own_copy(&entry.sidecar_path, entry.id, &patch)
 }
 
 /// Sets or clears the mark of a clip the user brought back in `clip`'s sidecar at `sidecar`

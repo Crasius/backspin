@@ -17,8 +17,8 @@ use bsp_store::library::input::{input_path, remove_input};
 use bsp_store::library::{read_listed, rename, replace_video, update_sidecar};
 
 use super::*;
-use crate::beside::delete_copy;
 use crate::copies::test_support::Uploader;
+use crate::deletes::delete_copy;
 
 const NOW: WallTime = WallTime::from_unix_millis(1_795_000_000_000);
 

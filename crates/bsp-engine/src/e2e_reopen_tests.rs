@@ -8,7 +8,7 @@
 //! run them when no game runs, alone in their process (the device-loss seam is process-wide):
 //! `cargo test -p bsp-engine --lib e2e_tests::reopen -- --ignored --nocapture --test-threads 1`.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use bsp_capture::{CaptureBuffer, CapturedFrame};
 use bsp_encode::{Encoder, EncoderConfig, StreamLevel};
@@ -626,6 +626,59 @@ fn e2e_a_cut_holds_the_last_frame_the_encoder_got_however_often_the_wait_ends_wi
         assert_eq!(clip_length(&path, clock.now()), 29, "{refused} waits without a packet");
         path.stop();
     }
+}
+
+/// Regression: on a screen that stands still the last frame's packet stayed in the encoder until
+/// the pacer closed the next slot, 62.5 ms at 60 fps.
+#[test]
+#[ignore = "e2e: GPU, NVENC"]
+fn e2e_the_last_frames_packet_comes_without_a_next_frame() {
+    let (mut path, clock) = path_with_frames(30);
+    let taken = seam::items_handled();
+    let newest = clock.now();
+    clock.set(newest + TimeSpan::from_millis(30));
+    // The stamp of the 29th slot, the last one the encoder took.
+    let last = Timestamp::from_hns(28 * 10_000_000 / i64::from(FPS));
+    seam::await_until(|| seam::last_pts() >= last);
+    assert_eq!(seam::items_handled(), taken, "no slot was closed for it");
+    path.stop();
+}
+
+/// Regression: while each frame that was handled was followed by one that waited, the thread never
+/// came to its commands. A cut is answered between two batches.
+#[test]
+#[ignore = "e2e: GPU, NVENC"]
+fn e2e_a_cut_is_answered_while_frames_come_faster_than_they_are_handled() {
+    /// Frames the video thread gets one by one, each before it is done with the one before.
+    const MOST: u32 = 2_000;
+    let (mut path, clock) = path_with_frames(2);
+    let size = FrameSize::new(1280, 720);
+    let surface = pattern_surface(&path.device, size, 2);
+    let (input, hand_on) = (Arc::clone(&path.input), Arc::new(AtomicBool::new(true)));
+    let mut sink = CaptureSink::new(
+        Arc::clone(&path.device),
+        input,
+        Arc::default(),
+        Arc::clone(&path.counters),
+    );
+    let (goes_on, brought) = (Arc::clone(&hand_on), Arc::new(AtomicU32::new(3)));
+    let count = Arc::clone(&brought);
+    let next = move || {
+        let n = count.fetch_add(1, Ordering::AcqRel);
+        if n < MOST && goes_on.load(Ordering::Acquire) {
+            let time = Timestamp::from_hns(i64::from(n) * 10_000_000 / i64::from(FPS));
+            clock.set(time);
+            let buffer = CaptureBuffer::of(surface.clone());
+            sink.on_frame(CapturedFrame { buffer, size, format: CaptureFormat::Bgra8, time });
+        }
+    };
+    seam::after_each_item(Some(Box::new(next)));
+    path.capture(size, 2, Timestamp::from_hns(2 * 10_000_000 / i64::from(FPS)));
+    assert_eq!(path.cut(), Settled::Whole);
+    hand_on.store(false, Ordering::Release);
+    seam::after_each_item(None);
+    assert!(brought.load(Ordering::Acquire) < MOST, "answered while frames still came");
+    path.stop();
 }
 
 /// The same for the end of a recording: its feed stays until the last frame of before the stop is

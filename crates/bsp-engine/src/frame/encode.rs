@@ -67,17 +67,17 @@
 //!   frame again with the repeat's pts. `Busy` drains the oldest frame (waiting up to a period)
 //!   and retries once; still busy, the frame is dropped and counted (PL-02, the oldest unencoded
 //!   frame: every frame that waits behind it is newer).
-//! - **Drain.** When the next frame comes, the packets that are done, without waiting
-//!   ([`Encoding::take_done`]); AMD's encoder has no such look, so it is asked with its own bound
-//!   (`bsp_encode::CompletionMode::Timed`). When none comes, after a repeat, every frame in
-//!   flight, each waited for up to a period ([`Encoding::take_all`]). Each packet goes to the
-//!   [`VideoRoute`].
+//! - **Drain.** With each frame or repeat it gets, the packets that are done, without waiting; a
+//!   captured frame no slot shows asks for none. AMD's encoder has no look that does not wait
+//!   (`bsp_encode::CompletionMode::Timed`), so it is asked when it is full (Submit). When no next
+//!   frame came for [`Encoding::overdue`], the thread waits for the packets itself, up to a period
+//!   at a time ([`Encoding::take_owed`]). Each packet goes to the [`VideoRoute`].
 //! - **Boundaries** (`crate::ring::order`). A recording's start and end, a cut and a new sequence
 //!   header take effect behind the last frame the encoder took. While one waits
 //!   ([`Encoding::owes`]), the thread takes the packets as they come, a wait of up to a period at
 //!   a time ([`Encoding::take_owed`]), however many of these waits bring nothing: a frame is out
 //!   once its packet is routed, or once the encoder that held it failed, which the cut is told.
-//!   An encoder that gives nothing for [`STUCK`] while a boundary waits for it has failed.
+//!   An encoder that gives nothing for [`STUCK`] while the thread waits for it has failed.
 //! - **Keyframes.** NVENC's own GOP (1 s, closed) plus a forced keyframe whenever a recording
 //!   starts, so it starts at once.
 //! - **Failure.** A runtime error drops the encoder and its inputs; the next frame reopens it
@@ -134,7 +134,7 @@ use crate::ring::{SharedRing, VideoRoute};
 use crate::stats::StageCounters;
 use latency::Latency;
 
-/// How long the encoder may give nothing while a boundary waits for a frame it holds (module
+/// How long the encoder may give nothing while the thread waits for a frame it holds (module
 /// doc, Boundaries), our own number: longer than the 2 s after which Windows resets a GPU that
 /// hangs (`TdrDelay`, [docs: learn.microsoft.com, "TDR registry keys"]), which is a device loss.
 pub(crate) const STUCK: TimeSpan = TimeSpan::from_secs(3);
@@ -235,7 +235,9 @@ pub(crate) struct Encoding {
     restarts: RestartBudget,
     last_error: Option<String>,
     latency: Latency,
-    /// Since when a boundary waits for an encoder that gives nothing ([`STUCK`]).
+    /// When the encoder took the newest frame.
+    submitted: Timestamp,
+    /// Since when the thread waits for an encoder that gives nothing ([`STUCK`]).
     silent: Option<Timestamp>,
     parts: EncodeParts,
 }
@@ -253,6 +255,7 @@ impl Encoding {
             restarts: RestartBudget::default(),
             last_error: None,
             latency: Latency::default(),
+            submitted: Timestamp::default(),
             silent: None,
             parts,
         }
@@ -274,47 +277,37 @@ impl Encoding {
         }
     }
 
-    /// The packets that are done, before the next frame is converted (module doc, Drain); their
-    /// textures return to the pool.
-    pub(crate) fn take_done(&mut self) {
+    /// The packets that are done, before the encoder gets its next frame (module doc, Drain).
+    fn take_done(&mut self) {
         let Some(encoder) = self.encoder.as_ref() else { return };
-        if encoder.in_flight() > 0 {
-            let look = match encoder.completion_mode() {
-                CompletionMode::Timed => DrainWait::Oldest(self.period),
-                CompletionMode::Events | CompletionMode::Blocking | CompletionMode::Waited => {
-                    DrainWait::Never
-                }
-            };
-            let _taken = self.drain(look);
+        if encoder.in_flight() > 0 && encoder.completion_mode() != CompletionMode::Timed {
+            let _taken = self.drain(DrainWait::Never);
         }
-        self.release();
     }
 
-    /// The packets of every frame in flight, each waited for up to a period (module doc, Drain).
-    pub(crate) fn take_all(&mut self) {
-        let in_flight = self.encoder.as_ref().map_or(0, Encoder::in_flight);
-        for _ in 0..in_flight {
-            if self.encoder.as_ref().is_some_and(|encoder| encoder.in_flight() > 0) {
-                let _taken = self.drain(DrainWait::Oldest(self.period));
-            }
-        }
-        self.release();
+    /// When the thread fetches the packets of the frames in flight itself, should no next frame
+    /// come (module doc, Drain): one and a half periods after the newest, so a game that keeps its
+    /// rate never has it look for one more reason. `None` while the encoder holds none.
+    pub(crate) fn overdue(&self) -> Option<Timestamp> {
+        let holds = self.encoder.as_ref().is_some_and(|encoder| encoder.in_flight() > 0);
+        holds.then(|| self.submitted + TimeSpan::from_hns(self.period.as_hns() * 3 / 2))
     }
 
-    /// A boundary waits for frames the encoder holds (module doc, Boundaries).
-    pub(crate) fn owes(&self) -> bool {
-        self.route.waits()
+    /// A boundary waits at `now` for frames the encoder holds (module doc, Boundaries), or their
+    /// packets are [`Self::overdue`].
+    pub(crate) fn owes(&self, now: Timestamp) -> bool {
+        self.route.waits() || self.overdue().is_some_and(|due| due <= now)
     }
 
-    /// One wait for the packets a boundary needs (module doc, Boundaries).
+    /// One wait for the packets that are owed (module doc, Drain and Boundaries).
     pub(crate) fn take_owed(&mut self) {
         let taken = self.drain(DrainWait::Oldest(self.period));
         self.release();
-        if taken > 0 || !self.owes() {
+        let now = self.parts.clock.now();
+        if taken > 0 || !self.owes(now) {
             self.silent = None;
             return;
         }
-        let now = self.parts.clock.now();
         let silent = now.since(*self.silent.get_or_insert(now));
         if silent >= STUCK {
             self.silent = None;
@@ -394,12 +387,20 @@ impl Encoding {
         }
     }
 
+    /// Encodes `item`. What the encoder is done with returns to the pool with it, so the next
+    /// conversion finds a texture: the encoder holds two at most and one is shown.
     pub(crate) fn encode(&mut self, item: EncodeItem<OutputLease>) {
-        seam::handled();
         if self.device_lost(false) {
             StageCounters::bump(&self.parts.counters.dropped);
-            return;
+        } else {
+            self.take_done();
+            self.take(item);
+            self.release();
         }
+        seam::handled();
+    }
+
+    fn take(&mut self, item: EncodeItem<OutputLease>) {
         match item {
             EncodeItem::Fresh { target, pts } => {
                 if !self.ensure_open(target.size()) {
@@ -439,7 +440,8 @@ impl Encoding {
                 Ok(SubmitOutcome::Submitted) => {
                     self.force_key = false;
                     self.route.submitted();
-                    self.latency.submitted(self.parts.clock.now());
+                    self.submitted = self.parts.clock.now();
+                    self.latency.submitted(self.submitted);
                     let in_flight = u32::try_from(encoder.in_flight()).unwrap_or(u32::MAX);
                     StageCounters::raise(&self.parts.counters.encoder_queue_max, in_flight);
                     return;
@@ -704,10 +706,20 @@ pub(crate) mod seam {
     }
 
     static HANDLED: AtomicU64 = AtomicU64::new(0);
+    type AfterItem = Box<dyn FnMut() + Send>;
+    static AFTER_ITEM: Mutex<Option<AfterItem>> = Mutex::new(None);
+
+    /// Calls `after` on the video thread behind each item it handled; `None` ends it.
+    pub(crate) fn after_each_item(after: Option<AfterItem>) {
+        *AFTER_ITEM.lock().unwrap_or_else(PoisonError::into_inner) = after;
+    }
 
     pub(super) fn handled() {
         HANDLED.fetch_add(1, Ordering::AcqRel);
         changed();
+        if let Some(after) = AFTER_ITEM.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
+            after();
+        }
     }
 
     /// The items the encoders of this process took from the conversion so far.

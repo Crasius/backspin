@@ -200,7 +200,7 @@ pub fn read(folder: &Path, is_ours: bool) -> Option<Found> {
     let name = folder.file_name()?.to_string_lossy().into_owned();
     let (package, problem) = match described(folder)? {
         Ok(mut package) => {
-            package.setup.skip_unknown_areas();
+            package.setup.skip_unknown();
             let problem = problem_of(&package, folder, &name, is_ours);
             (package, problem)
         }
@@ -406,9 +406,9 @@ mod tests {
         }
     }
 
-    /// It was made for a Backspin with more areas: what it has beside that works here too.
+    /// It was made for a Backspin with more areas and groups: what it has beside that works here too.
     #[test]
-    fn what_stands_in_an_area_nobody_knows_here_is_skipped_and_the_rest_works() {
+    fn what_nobody_knows_here_is_skipped_and_the_rest_works() {
         let scratch = Scratch::new("areas");
         let user = scratch.paths().user_packages_dir();
         let own = |id: &str, area: &str, stands: &str| {
@@ -423,6 +423,8 @@ mod tests {
             own("floats", "player", "Floating"),
             own("picture", "player/picture", "Instead"),
             own("player", "player", "Instead"),
+            r#"{"id":"later","place":"ClipMenu","does":"Runs","title":"A","group":[{"key":"later"}]}"#
+                .to_owned(),
         ];
         let json = format!(
             r#"{{"id":"newer","name":"A","contract":{CONTRACT},"contributions":[{}]}}"#,
@@ -432,9 +434,10 @@ mod tests {
         let found = read(&user.join("newer"), false).unwrap();
         assert_eq!(found.problem, None);
         let ids: Vec<_> = found.package.setup.contributions.iter().map(|own| &*own.id).collect();
-        assert_eq!(ids, ["page", "player"]);
+        assert_eq!(ids, ["page", "player", "later"]);
+        assert_eq!(found.package.setup.contributions[2].group, None, "it stands in no group");
         let whole = described(&user.join("newer")).unwrap().unwrap();
-        assert_eq!(whole.setup.problems().len(), 3, "`backspin check` says each");
+        assert_eq!(whole.setup.problems().len(), 4, "`backspin check` says each");
     }
 
     #[test]

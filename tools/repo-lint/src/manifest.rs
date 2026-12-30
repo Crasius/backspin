@@ -184,7 +184,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     // What an add-on shows, drawn with the app's own widgets.
     (
         "ui-view",
-        &["backspin-contract", "bsp-draw", "bsp-view", "ui-theme", "ui-widgets"],
+        &["backspin-contract", "bsp-draw", "bsp-groups", "bsp-view", "ui-theme", "ui-widgets"],
         &["backspin", "bsp-model", "bsp-view-walks"],
     ),
     // An add-on at work inside a test of the app, with the host's own hand on clips and files. No
@@ -210,6 +210,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
         "ui-library",
         &[
             "backspin-contract",
+            "bsp-groups",
             "ui-view",
             "bsp-model",
             "bsp-store",
@@ -270,6 +271,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
             "bsp-decode",
             "backspin-contract",
             "bsp-draw",
+            "bsp-groups",
             "bsp-input",
             "ui-theme",
             "ui-base",
@@ -300,6 +302,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
             "backspin",
             "backspin-contract",
             "backspin-words",
+            "bsp-groups",
             "bsp-integration",
             "bsp-ipc",
             "bsp-model",

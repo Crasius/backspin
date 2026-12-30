@@ -30,7 +30,7 @@ pub(crate) fn pack(projects: &[Project], to: Option<&Path>) -> Result {
 }
 
 /// Everything [`pack`] looks at, without a package: the author reads what is wrong, what each adds
-/// and what of that Backspin shows only later.
+/// and what of that may not be what they mean.
 pub(crate) fn check(projects: &[Project]) -> Result {
     let left = each(projects, |_, _, made| {
         say(made.told(None));
@@ -253,13 +253,14 @@ impl Made {
         let may = wishes.map(|wish| format!("  may   {}, {}", may(&wish.permission), wish.reason));
         let head = format!("\n{} {}  ({size})", own.name, own.version);
         let to = to.map(|to| format!("  in    {}", to.display()));
-        let lines = std::iter::once(head).chain(adds).chain(may).chain(later(&own.setup));
+        let lines = std::iter::once(head).chain(adds).chain(may).chain(hints(&own.setup));
         lines.chain(to).collect::<Vec<_>>().join("\n")
     }
 }
 
-/// A line for each thing in an area this Backspin does not draw yet.
-pub(crate) fn later(setup: &Setup) -> Vec<String> {
+/// A line for each thing that is no mistake and may not be what its author means: one in an area this
+/// Backspin does not draw yet, and a group that only looks like one of Backspin's.
+pub(crate) fn hints(setup: &Setup) -> Vec<String> {
     let is_drawn = |name: &str| area::named(name).is_none_or(|own| own.is_drawn);
     let lines = setup.contributions.iter().filter_map(|own| match &own.place {
         Place::Region(name) if !is_drawn(name) => Some(format!(
@@ -269,7 +270,12 @@ pub(crate) fn later(setup: &Setup) -> Vec<String> {
         )),
         _ => None,
     });
-    lines.collect()
+    let groups = setup.contributions.iter().filter_map(|own| Some((own, own.group.as_ref()?)));
+    let groups = groups.flat_map(|(own, group)| {
+        let hints = bsp_groups::hints(group).into_iter();
+        hints.map(|hint| format!("  look  `{}`: {hint}", own.id))
+    });
+    lines.chain(groups).collect()
 }
 
 fn adds(setup: &Setup) -> Vec<String> {
@@ -360,6 +366,8 @@ fn copy(from: &Path, to: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use backspin_contract::group::{Group, Step};
+
     use super::*;
 
     #[test]
@@ -398,9 +406,20 @@ mod tests {
         };
         let contributions = ["backspin/player", "backspin/library", "league/match"].map(own);
         let setup = Setup { contributions: contributions.into(), ..Setup::default() };
-        let said = later(&setup);
+        let said = hints(&setup);
         assert_eq!(said.len(), 1, "{said:?}");
         assert!(said[0].starts_with("  later `mine`: `backspin/library` is no area"), "{said:?}");
         assert_eq!(adds(&setup)[0], "instead of backspin/player: Mine  [mine]");
+    }
+
+    #[test]
+    fn a_group_that_looks_like_one_of_backspins_is_told() {
+        let step = Step { key: "upload".into(), word: "Uploads".into(), ..Step::default() };
+        let group = Some(Group(vec![step]));
+        let own = Contribution { group, ..Contribution::new("nas", Place::ClipMenu, "NAS") };
+        let said = hints(&Setup { contributions: vec![own], ..Setup::default() });
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].starts_with("  look  `nas`: the group `upload`"), "{said:?}");
+        assert!(said[0].ends_with("`group::UPLOADS`"), "{said:?}");
     }
 }

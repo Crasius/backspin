@@ -8,14 +8,18 @@
 //! - **An add-on that has not answered yet** has its line from the start, resting ([`Line::waits`]).
 //!   Its answer comes into that line ([`Line::answered`]): one entry in its place, several beside
 //!   it.
+//! - **What several add-ons have is merged** ([`bsp_groups`]) as the menu opens; [`stand`] makes
+//!   its rows lines.
 //! - **A pick goes to what the user read** ([`Choice`]): that add-on, that subject, that answer and
 //!   that entry in it. Where that is gone by then nothing runs, and the user is told
 //!   ([`Places::choose`](crate::Places::choose)).
 
 use std::sync::Arc;
 
+use backspin_contract::group::Group;
 use backspin_contract::link::About;
 use backspin_contract::view::MenuEntry;
+use bsp_groups::{Merged, Own, Row};
 use bsp_i18n::t;
 use egui::{Id, Response, Ui};
 use ui_theme::theme::icons::Icon;
@@ -38,6 +42,15 @@ pub struct Choice {
     pub whose: Whose,
     /// The answer the entry stood in, and its action there.
     pub entry: Option<(Answer, u32)>,
+}
+
+/// Whose answer a line stands for while that is on its way.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Waits {
+    /// What a contribution shows.
+    View(Whose),
+    /// What the storage of this add-on offers.
+    Storage(String),
 }
 
 /// Whether a line rests, and why.
@@ -71,8 +84,7 @@ pub struct Line<P> {
     pub pick: Option<P>,
     /// Those that open beside it. One with a pick of its own is picked itself or as one of them.
     pub beside: Vec<Self>,
-    /// Whose answer it stands for while that is on its way.
-    pub waits: Option<Whose>,
+    pub waits: Option<Waits>,
 }
 
 impl<P> Default for Line<P> {
@@ -124,12 +136,9 @@ impl<P> Line<P> {
         self.pick.is_some() && self.rests == Rests::No
     }
 
-    /// It and all beside it.
-    pub fn each(&self, on: &mut dyn FnMut(&Self)) {
-        on(self);
-        for line in &self.beside {
-            line.each(on);
-        }
+    /// How many entries it is, with those beside it.
+    pub fn size(&self) -> usize {
+        1 + self.beside.iter().map(Self::size).sum::<usize>()
     }
 
     /// The answer it waited for has these lines: one stands in its place, several open beside it,
@@ -212,32 +221,89 @@ fn entries<P>(lines: &[Line<P>]) -> Vec<Entry<'_>> {
     lines.iter().map(Line::entry).collect()
 }
 
-/// The lines of an add-on's own `entries`; `to` says what a pick of an action stands for. The ways
-/// beside an entry that runs itself all have room for the check mark.
+/// The lines of an add-on's own `entries`, its groups as submenus; `to` says what a pick of an
+/// action stands for.
 pub fn lines<P>(entries: &[MenuEntry], to: &impl Fn(u32) -> P) -> Vec<Line<P>> {
-    let line = |entry: &MenuEntry| {
-        let mut beside = lines(&entry.entries, to);
-        if entry.action.is_some() {
-            for way in beside.iter_mut().filter(|way| !way.is_separator()) {
-                way.is_on.get_or_insert(false);
-            }
-        }
-        let because = entry.disabled_because.clone();
-        Line {
-            label: entry.label.clone(),
-            icon: entry.icon.as_ref().map(look::icon),
-            key: entry.key.clone(),
-            columns: [String::new(), entry.detail.clone()],
-            note: entry.note.clone(),
-            rests: because.map_or(Rests::No, Rests::Because),
-            is_on: entry.is_checked.then_some(true),
-            is_danger: entry.is_danger,
-            pick: entry.action.map(to),
-            beside,
-            ..Line::default()
+    let own = |(group, entry): (Option<_>, &MenuEntry)| {
+        let what = line(entry, to);
+        Own {
+            addon: "",
+            addon_name: "",
+            order: 0,
+            group,
+            can_stand_alone: !what.alone.is_empty(),
+            size: what.size(),
+            what: Some(what),
         }
     };
-    entries.iter().map(line).collect()
+    stand(merged(grouped(entries, None).into_iter().map(own)).rest())
+}
+
+/// What add-ons have for a place, merged by their groups. What cannot stand there is in the log, for
+/// its author.
+pub fn merged<'a, T>(all: impl IntoIterator<Item = Own<'a, T>>) -> Merged<T> {
+    let merged = bsp_groups::merge(all);
+    for left in &merged.left_out {
+        tracing::warn!(addon = left.addon, why = left.why, "an entry or its group is left out");
+    }
+    merged
+}
+
+/// Each of `entries` with the group it stands in: `group` where it says none itself. One without
+/// words that says a group is only there for those in it.
+pub fn grouped<'a>(
+    entries: &'a [MenuEntry],
+    group: Option<&'a Group>,
+) -> Vec<(Option<&'a Group>, &'a MenuEntry)> {
+    let of = |entry: &'a MenuEntry| {
+        let own = entry.group.as_ref();
+        if own.is_some() && entry.label.is_empty() {
+            grouped(&entry.entries, own)
+        } else {
+            vec![(own.or(group), entry)]
+        }
+    };
+    entries.iter().flat_map(of).collect()
+}
+
+/// The line of one entry. The ways beside one that runs itself all have room for the check mark.
+pub fn line<P>(entry: &MenuEntry, to: &impl Fn(u32) -> P) -> Line<P> {
+    let mut beside = lines(&entry.entries, to);
+    if entry.action.is_some() {
+        for way in beside.iter_mut().filter(|way| !way.is_separator()) {
+            way.is_on.get_or_insert(false);
+        }
+    }
+    let because = entry.disabled_because.clone();
+    Line {
+        label: entry.label.clone(),
+        alone: entry.alone.clone(),
+        icon: entry.icon.as_ref().map(look::icon),
+        key: entry.key.clone(),
+        columns: [String::new(), entry.detail.clone()],
+        note: entry.note.clone(),
+        rests: because.map_or(Rests::No, Rests::Because),
+        is_on: entry.is_checked.then_some(true),
+        is_danger: entry.is_danger,
+        pick: entry.action.map(to),
+        beside,
+        ..Line::default()
+    }
+}
+
+/// The rows of a merged place as lines: a group opens its own, and one that stands without the word
+/// of its group says its words for that.
+pub fn stand<P>(rows: Vec<Row<Line<P>>>) -> Vec<Line<P>> {
+    let line = |row: Row<Line<P>>| match row {
+        Row::One { what, is_alone: true } if !what.alone.is_empty() => {
+            Line { label: what.alone, alone: String::new(), ..what }
+        }
+        Row::One { what, .. } => what,
+        Row::Group { word, icon, rows, .. } => {
+            Line { icon: icon.as_ref().map(look::icon), ..Line::opens(word, stand(rows)) }
+        }
+    };
+    rows.into_iter().map(line).collect()
 }
 
 /// What stands in the menu of `owner` since it opened, as `make` found it then; none while it is

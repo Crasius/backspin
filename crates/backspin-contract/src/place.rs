@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::clip::{Clip, ClipId, Moment, Origin, Span};
 use crate::drawing::Drawing;
+use crate::group::{self, Known};
 use crate::layer::{Drawn, Layer};
 use crate::op::Track;
 use crate::storage::Storage;
@@ -103,43 +104,20 @@ impl Place {
         }
     }
 
-    /// Whether what stands there can belong to this.
-    pub const fn takes_topic(&self, topic: &Topic) -> bool {
-        match topic {
-            Topic::Organise => matches!(self, Self::ClipMenu | Self::GroupMenu | Self::Details),
-            Topic::About | Topic::Make | Topic::Share => {
-                matches!(self, Self::ClipMenu | Self::GroupMenu)
-            }
-            Topic::Named(_) => matches!(self, Self::Page),
-            Topic::Newer => true,
+    /// Whether what stands there can say a group. A part of a clip's details can only be what sorts
+    /// it, which stands before the facts; the others have headings of their own.
+    pub fn takes_group(&self, group: &group::Group) -> bool {
+        match self {
+            Self::ClipMenu
+            | Self::GroupMenu
+            | Self::Tray
+            | Self::Page
+            | Self::Settings
+            | Self::WallTool => true,
+            Self::Details => group.is_spot() && group.known() == Some(Known::Organise),
+            _ => false,
         }
     }
-}
-
-/// What a [`Contribution`] belongs to in its place, so what is alike stands together whoever adds
-/// it. Which place takes which says [`Place::takes_topic`].
-///
-/// In a clip's menu each has a spot among the app's own entries. The entries of one add-on stand
-/// there below each other, in the order it adds them; those of several fold into one line.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Topic {
-    // Entries of a menu.
-    /// What the clip belongs to: its match, its run. Above Delete, between two lines.
-    About,
-    /// Sorts the clip: into a collection, under a tag. After Rename; in a clip's details between
-    /// its name and its facts.
-    Organise,
-    /// Makes something new from it: a video of the best moments, a copy with clean sound. After
-    /// Export and Re-encode.
-    Make,
-    /// Gives it to somebody or to another device. Right under Play, with a line below.
-    Share,
-    // Pages.
-    /// Pages that are one to the user, by a name they share: `matches`, one per game.
-    Named(String),
-    /// Something this version does not know yet: it stands as if it had said nothing.
-    #[serde(other)]
-    Newer,
 }
 
 /// What a [`Contribution`] does, one of three; which ones a place takes says [`Place::takes`].
@@ -190,15 +168,18 @@ pub struct Contribution {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub game: Option<String>,
     /// What it is called on a selection of several, with [`COUNT`] where their number stands: `Add
-    /// tag to {count} clips`. Its title without one.
+    /// tag to {count} clips`. Its title without one. One with [`Contribution::alone`] is called so
+    /// only where it stands alone.
     #[serde(default, skip_serializing_if = "is_default")]
     pub title_of_many: String,
-    /// What it belongs to in its place.
+    /// The group it stands in ([`crate::group`]). What a menu answers is in it too, as far as its
+    /// entries name none themselves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub group: Option<Topic>,
-    /// The submenu it stands in.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub submenu: Option<String>,
+    pub group: Option<group::Group>,
+    /// What it says while no other add-on is in its group, so that no word of that stands over it:
+    /// `Upload to the NAS` in place of `NAS`. Without it the group stands with this one alone.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub alone: String,
     /// What it does, by a name of its own that stays: entries of one add-on with the same one are
     /// one thing to the user and share a key. Without one it is its id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -261,7 +242,7 @@ impl Contribution {
             game: None,
             title_of_many: String::new(),
             group: None,
-            submenu: None,
+            alone: String::new(),
             action: None,
             key: None,
             order: 0,

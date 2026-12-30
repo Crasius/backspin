@@ -416,6 +416,7 @@ fn entries(all: &[MenuEntry], level: usize, size: &mut Size) {
     size.nodes += all.len();
     size.levels = size.levels.max(level);
     for entry in all {
+        size.nodes += entry.group.as_ref().map_or(0, |group| group.0.len());
         entries(&entry.entries, level + 1, size);
     }
 }

@@ -2,7 +2,7 @@
   "id": "theme-blueprint",
   "name": "Blueprint",
   "version": "1.0.0",
-  "contract": 3,
+  "contract": 5,
   "description": "Deep blue, drawn with a sharp yellow pencil.",
   "author": "Northbyte",
   "translations": {

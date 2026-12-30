@@ -20,6 +20,7 @@ path = "src/main.rs"
 backspin.workspace = true
 backspin-contract.workspace = true
 backspin-words.workspace = true
+bsp-groups.workspace = true
 bsp-integration.workspace = true
 # Compiles a module and asks it what it adds.
 bsp-wasm = { workspace = true, features = ["compile"] }

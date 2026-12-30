@@ -10,9 +10,9 @@ pub struct Films;
 
 impl Addon for Films {
     fn setup(app: &mut Setup<Self>) {
-        app.group_menu(t!("join"), Self::join).group(Topic::Make).needs_video();
+        app.group_menu(t!("join"), Self::join).group(group::MAKE).needs_video();
         app.clip_menu(t!("quiet"), Self::quiet).needs_track(Track::Microphone).needs_video();
-        app.clip_menu(t!("phone"), Self::phone).group(Topic::Share).needs_video();
+        app.clip_menu(t!("phone"), Self::phone).group(group::SHARE).needs_video();
         app.works_in_background();
         app.may(Permission::MakeClips, t!("may.make_clips"));
         app.may(Permission::Sound, t!("may.sound"));

@@ -2,10 +2,10 @@
 //! It is committed, so a review sees what a change does to add-ons that are already out there, and
 //! nobody changes the contract by accident.
 //!
-//! Breaks nobody: a new field that may be left out; a new variant of what an add-on says, because
-//! Backspin takes no package of a contract newer than its own; a new variant of what an add-on is
-//! told, where the page says `(and whatever is newer)`: an add-on from before passes it over.
-//! Whatever else changes a line needs a new [`backspin_contract::CONTRACT`]; in the part `storage` a
+//! Breaks nobody: a new field that may be left out; a new variant of what an add-on is told, where the
+//! page says `(and whatever is newer)`: an add-on from before passes it over. Whatever else changes a
+//! line needs a new [`backspin_contract::CONTRACT`], also a new word a package can say ([`WORDS`]):
+//! Backspin takes no package of a contract newer than its own, and says so. In the part `storage` a
 //! new [`backspin_contract::storage::STORAGE`], which touches no add-on that is none.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,11 +14,20 @@ use std::path::{Path, PathBuf};
 use quote::ToTokens;
 use syn::{Attribute, Fields, Item, Type};
 
+/// What a package says by names a Backspin from before may not know. The last is each icon's name.
+const WORDS: [&str; 4] = ["Place", "Does", "Permission", "Icons"];
+
 #[test]
 fn the_contract_is_what_the_page_says() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let page = root.join("contract.txt");
     let now = contract(&root.join("src"));
+    let before = std::fs::read_to_string(&page).unwrap_or_default().replace("\r\n", "\n");
+    assert_eq!(
+        changed_words(&before, &now),
+        [""; 0],
+        "a Backspin from before does not know these words of a package: raise CONTRACT in src/lib.rs"
+    );
     if std::env::var_os("BACKSPIN_WRITE_CONTRACT").is_some() {
         std::fs::write(&page, &now).unwrap();
     }
@@ -30,6 +39,31 @@ fn the_contract_is_what_the_page_says() {
         "the contract changed:\n{gone}\n{new}\nIf that is meant, run this test once with \
          BACKSPIN_WRITE_CONTRACT=1 and commit contract.txt."
     );
+}
+
+/// Those of [`WORDS`] that are not the same in both pages, though these are of one generation.
+fn changed_words(before: &str, now: &str) -> Vec<&'static str> {
+    if before.lines().next() != now.lines().next() {
+        return Vec::new();
+    }
+    let of = |page: &str, name: &str| -> Vec<String> {
+        let own = page.lines().skip_while(|line| *line != name).skip(1);
+        own.take_while(|line| line.starts_with("  ")).map(str::to_owned).collect()
+    };
+    WORDS.into_iter().filter(|name| of(before, name) != of(now, name)).collect()
+}
+
+/// The page is renewed with one command, so the number would be forgotten.
+#[test]
+fn a_new_word_of_a_package_needs_a_new_generation() {
+    let page = |generation: u32, places: &str| {
+        format!("Contract {generation}.\n\n== place\nPlace\n  | Page{places}\nDoes\n  | Runs\n")
+    };
+    let grown = |generation| page(generation, "\n  | Shelf");
+    assert_eq!(changed_words(&page(5, ""), &grown(5)), ["Place"]);
+    assert_eq!(changed_words(&page(5, ""), &grown(6)), [""; 0]);
+    let field = page(5, "").replace("== place", "== place\nBadge\n  text?: String");
+    assert_eq!(changed_words(&page(5, ""), &field), [""; 0], "a field that may be left out");
 }
 
 fn lines_only_in(page: &str, other: &str, mark: char) -> String {
@@ -134,7 +168,9 @@ fn contract(src: &Path) -> String {
         let own = if name == "storage" { &format!(", generation {own} of its own") } else { "" };
         format!("\n== {name}{own}\n{types}")
     });
-    std::iter::once(head).chain(parts).collect()
+    let icons = backspin_contract::icons::ALL.iter().map(|own| format!("\n  | {}", own.0));
+    let icons = format!("\n== icons\nIcons{}\n", icons.collect::<String>());
+    std::iter::once(head).chain(parts).chain([icons]).collect()
 }
 
 /// A type that is written, in a few lines; nothing for everything else.

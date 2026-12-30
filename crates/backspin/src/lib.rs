@@ -239,8 +239,8 @@ pub mod prelude {
         keyed_list, label, lead, letters, level, link, list, menu, message, meter, number, opener,
         options, phrase, pick_action, pick_choice, pick_row, picker, picture, player, progress, qr,
         rate, row, scroll, secret_field, section, segments, select, sentence, separator, setting,
-        shelf, shown_count, sign, skeleton, slider, small, spacer, split, stack, stat, submenu,
-        switch, table, tabs, text, text_field, tick, title, toggle, tokens, wrap,
+        shelf, shown_count, sign, skeleton, slider, small, spacer, split, stack, stat, switch,
+        table, tabs, text, text_field, tick, title, toggle, tokens, wrap,
     };
     pub use crate::words::{Text, message, t, text};
     pub use crate::{

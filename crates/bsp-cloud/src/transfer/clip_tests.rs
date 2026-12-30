@@ -213,7 +213,10 @@ fn gives_up_the_one_before(may_abort: bool) {
     let first = &fs::read(&video).unwrap()[..1000];
     let (md5, mut body) = (Some(Md5::of(first)), first);
     target
-        .send(&begun, Piece { number: 1, len: 1000, md5, crc64nvme: None, body: &mut body })
+        .send(
+            &begun,
+            Piece { number: 1, len: 1000, md5, crc64nvme: None, body: &mut body, cut: None },
+        )
         .unwrap();
     store.put(PLAIN, b"another PC's".to_vec());
     journal_before(&bench, &video, begun.upload_id.as_deref(), None);

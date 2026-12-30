@@ -169,7 +169,7 @@ fn net_stream_a_replaced_object_fails_every_read_and_takes_its_cache() {
     };
     let session = target.begin(&plan, None).unwrap();
     let (md5, mut body) = (Some(Md5::of(&other)), other.as_slice());
-    let piece = Piece { number: 1, len: 300_000, md5, crc64nvme: None, body: &mut body };
+    let piece = Piece { number: 1, len: 300_000, md5, crc64nvme: None, body: &mut body, cut: None };
     target.send(&session, piece).unwrap();
     let far = bsp_media::ByteSource::len(&source) - 64;
     assert!(bsp_media::ByteSource::read_at(&source, far, &mut buf).is_err());

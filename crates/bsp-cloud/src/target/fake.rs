@@ -433,7 +433,9 @@ impl Target for FakeTarget {
         let own = (state.proof == Proof::Checksum && !is_silent).then(|| Crc64Nvme::of(&bytes));
         let (number, len) = (piece.number, piece.len);
         let (etag, version) = if let Some(upload_id) = &session.upload_id {
-            let etag = format!("\"{md5}\"");
+            let (is_opaque, count) = (state.opaque_etags, state.sent_parts.len());
+            let etag =
+                if is_opaque { format!("\"opaque-part-{count}\"") } else { format!("\"{md5}\"") };
             let upload = state.uploads.get_mut(upload_id).ok_or_else(|| missing("upload"))?;
             upload.parts.insert(number, (bytes, etag.clone()));
             (etag, None)

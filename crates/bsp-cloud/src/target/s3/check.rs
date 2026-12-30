@@ -116,7 +116,8 @@ fn made_of_parts(target: &S3Target, object: &str) -> Option<Recorded> {
     };
     let stored = target.begin(&plan, None).and_then(|session| {
         let mut body = Cursor::new(PROBE_BYTES);
-        let piece = Piece { number: 1, len: LEN, md5: None, crc64nvme: None, body: &mut body };
+        let piece =
+            Piece { number: 1, len: LEN, md5: None, crc64nvme: None, body: &mut body, cut: None };
         let sent = target.send(&session, piece);
         // In the place of the object that is there, which is the test's own.
         if let Err(error) = sent.and_then(|done| target.finish(&session, &[done], None)) {
@@ -139,8 +140,14 @@ fn put_probe(
     crc64nvme: Option<u64>,
 ) -> Result<Recorded, TargetError> {
     let mut body = Cursor::new(PROBE_BYTES);
-    let piece =
-        Piece { number: 1, len: LEN, md5: Some(Md5::of(PROBE_BYTES)), crc64nvme, body: &mut body };
+    let piece = Piece {
+        number: 1,
+        len: LEN,
+        md5: Some(Md5::of(PROBE_BYTES)),
+        crc64nvme,
+        body: &mut body,
+        cut: None,
+    };
     let put = target.put(object, None, piece, (crc64nvme.is_some(), None))?;
     let size = ByteSize::from_bytes(LEN);
     let stat = RemoteStat { size, etag: put.etag, version: put.version, ..RemoteStat::default() };

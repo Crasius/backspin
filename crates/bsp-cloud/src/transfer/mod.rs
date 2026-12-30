@@ -43,6 +43,7 @@ pub mod release;
 pub mod retry;
 mod small;
 mod summing;
+mod twice;
 pub mod upload;
 
 use std::fmt;

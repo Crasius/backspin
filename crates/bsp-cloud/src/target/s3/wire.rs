@@ -22,14 +22,14 @@ use crate::http::{
     Calls, Line, Lines, fetch_range, read_range, read_text, retry_after, transport_error,
 };
 use crate::secret::S3Keys;
-use crate::target::{ByteRange, Problem, Sink, TargetError};
+use crate::target::{ByteRange, Cut, Problem, Sink, TargetError};
 
 /// What a request sends after its head.
 pub(super) enum Payload<'a> {
     None,
     Bytes(&'a [u8]),
-    /// A reader and the number of bytes it gives.
-    Stream(&'a mut (dyn Read + Send), u64),
+    /// A reader, the number of bytes it gives, and what ends the call.
+    Stream(&'a mut (dyn Read + Send), u64, Option<&'a Cut>),
 }
 
 /// One request: its method, its signed URL, and the headers that were signed with it.
@@ -154,7 +154,10 @@ impl Wire {
                 request = request.header("content-length", bytes.len());
                 run(request, SendBody::from_reader(&mut Cursor::new(bytes)))
             }
-            Payload::Stream(reader, len) => {
+            Payload::Stream(reader, len, cut) => {
+                if let Some(cut) = cut {
+                    cut.holds(line.ends());
+                }
                 request = request.header("content-length", len);
                 run(request, SendBody::from_reader(reader))
             }

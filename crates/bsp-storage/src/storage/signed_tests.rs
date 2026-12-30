@@ -6,6 +6,7 @@ use std::net::{TcpListener, TcpStream};
 
 use backspin_contract::clip::mins;
 use bsp_cloud::limit::Limits;
+use bsp_cloud::target::Cut;
 use bsp_cloud::verify::Md5;
 use bsp_model::addon::AddonId;
 use bsp_model::time::ManualClock;
@@ -194,12 +195,16 @@ fn net_a_part_address_that_ran_out_is_asked_for_again() {
             over: None,
         };
         let session = target.begin(&plan, None).expect("it begins");
-        let send = || {
-            let (md5, mut body) = (Md5::of(&bytes), &bytes[..]);
-            let piece =
-                Piece { number: 1, len: 1000, md5: Some(md5), crc64nvme: None, body: &mut body };
+        let send_until = |cut: Option<&Cut>| {
+            let (md5, mut body) = (Some(Md5::of(&bytes)), &bytes[..]);
+            let piece = Piece { number: 1, len: 1000, md5, crc64nvme: None, body: &mut body, cut };
             target.send(&session, piece)
         };
+        let send = || send_until(None);
+        // One that another connection brought goes nowhere.
+        let over = Cut::default();
+        over.end();
+        send_until(Some(&over)).expect_err("it is over");
         // The first send keeps the address, which then runs out.
         send().expect("the first address holds");
         service.all_ran_out(status);

@@ -126,9 +126,9 @@ impl Target for Line {
     }
 
     fn send(&self, session: &Session, piece: Piece<'_>) -> Result<PieceDone, TargetError> {
-        let Piece { number, len, md5, crc64nvme, body } = piece;
+        let Piece { body, .. } = piece;
         let mut body = Slowed { body, line: self };
-        self.target.send(session, Piece { number, len, md5, crc64nvme, body: &mut body })
+        self.target.send(session, Piece { body: &mut body, ..piece })
     }
 
     fn finish(

@@ -40,6 +40,8 @@
 //! and the upload at the target stay, so the next try of the clip resumes with the parts that are
 //! missing (`super::retry`, Giving up), unless it is stuck (below).
 //!
+//! A part whose connection is far slower than the others goes a second time at the end (`sending`).
+//!
 //! # Sums
 //! What proves a part is the target's to show ([`Proof`]):
 //! - **Its own checksum of the object**: the CRC64NVME of a part is made of the bytes as they go
@@ -97,25 +99,20 @@
 
 mod book;
 mod resume;
+mod sending;
 
-use std::io;
 use std::path::Path;
 
 use crate::TargetId;
 use bsp_i18n::text;
 use bsp_model::ids::ClipId;
 
-use self::book::Book;
 use self::resume::{Resuming, Start};
 use super::file::Source;
-use super::small::arrived;
-use super::summing::{Sum, Summing, unread_as};
-use super::{Lane, PartPlan, Transfer, TransferError, spawn};
+use super::{PartPlan, Transfer, TransferError};
 use crate::journal::{self, Journal, Opening};
-use crate::pace::Watched;
 use crate::target::{
-    ByteRange, ErrorClass, ObjectPlan, Piece, PieceDone, Problem, Proof, RemoteRef, Session,
-    TargetError,
+    ErrorClass, ObjectPlan, PieceDone, Problem, Proof, RemoteRef, Session, TargetError,
 };
 use crate::transfer::Backoff;
 use crate::verify::{FileStamp, Sent, Verdict, crc64_of_parts, etag_of_parts, judge};
@@ -268,151 +265,6 @@ impl Uploading<'_, '_> {
         if plan.is_single() { Proof::Ahead } else { self.target.proof() }
     }
 
-    /// Sends the parts the run does not have yet, side by side, and sums up what has to be (module
-    /// doc, Side by side; Sums; One file, steps 2 and 3).
-    fn send_parts(
-        &self,
-        upload: &FileUpload<'_>,
-        file: &Source,
-        stamp: FileStamp,
-        run: &mut Run,
-    ) -> Result<(), TransferError> {
-        let (session, is_resumed) = (&run.session, run.is_resumed);
-        let sending = Sending { file, plan: run.plan, session, proof: run.proof, is_resumed };
-        let held: Vec<u32> = run.parts.iter().map(|part| part.number).collect();
-        let missing: Vec<u32> =
-            (1..=run.plan.count()).filter(|number| !held.contains(number)).collect();
-        let is_ahead = run.proof == Proof::Ahead;
-        // First those that wait for their sums.
-        let summed = [if is_ahead { missing.as_slice() } else { &[] }, &held].concat();
-        let book = Book::new(upload.journal, &mut run.parts, &mut run.journal, self.lanes.cap());
-        let is_over = || book.failed();
-        let summing = Summing {
-            source: file,
-            plan: run.plan,
-            is_md5: is_ahead,
-            is_crc: !is_ahead || upload.checksum,
-            is_over: &is_over,
-        };
-        let sums = || {
-            let is_near = |group: &[u32]| group.first().is_some_and(|own| book.waits_for(*own));
-            let ended = summing.run(&summed, &is_near, &mut |part, sum| book.summed(part, sum));
-            if let Err(error) = ended {
-                book.fail(error);
-            }
-        };
-        if let [only] = *missing {
-            book.sends(u32::MAX);
-            sums();
-            if let Some(_lane) = self.lane(&book) {
-                self.send_part(&sending, &book, only);
-            }
-        } else {
-            std::thread::scope(|scope| {
-                let (book, sending, sums) = (&book, &sending, &sums);
-                let failed = &|error| book.fail(error);
-                if !summed.is_empty() {
-                    let sums = move || {
-                        self.lanes.entered();
-                        sums();
-                    };
-                    spawn(scope, ("bsp-upload-sums", sums), failed);
-                }
-                for number in missing {
-                    let Some(lane) = self.lane(book) else { break };
-                    book.sends(number);
-                    let send = move || {
-                        self.lanes.entered();
-                        self.send_part(sending, book, number);
-                        drop(lane);
-                    };
-                    spawn(scope, ("bsp-upload-part", send), failed);
-                }
-                book.sends(u32::MAX);
-            });
-        }
-        book.ended()?;
-        let now = file.stamp().map_err(TransferError::file(text!("file.stamp")))?;
-        if now == stamp { Ok(()) } else { Err(TransferError::FileChanged) }
-    }
-
-    /// A lane for one more part, unless the upload ended.
-    fn lane(&self, book: &Book<'_>) -> Option<Lane<'_>> {
-        let lane = self.lanes.take(self.pace.wait, self.first);
-        if lane.is_none() {
-            book.fail(TransferError::Stopped);
-        }
-        lane.filter(|_| !book.failed())
-    }
-
-    /// Sends part `number` on the lane its caller holds and records it, or notes why it did not go.
-    fn send_part(&self, sending: &Sending<'_>, book: &Book<'_>, number: u32) {
-        let sum = if sending.proof == Proof::Ahead {
-            // None: the upload ended.
-            let Some(sum) = book.sum_of(number) else { return };
-            sum
-        } else {
-            Sum::default()
-        };
-        let Some(range) = sending.plan.part(number) else {
-            return book.fail(TransferError::FileChanged);
-        };
-        let seed = self.pace.clock.now().as_hns().cast_unsigned() ^ u64::from(number);
-        let mut backoff = Backoff::new(seed);
-        let mut unread = None;
-        // A whole object is there after a try whose answer was lost.
-        let is_whole = sending.session.upload_id.is_none();
-        let mut may_be_there = sending.is_resumed;
-        let sent = self.attempt(&mut backoff, text!("call.part"), || {
-            if is_whole
-                && std::mem::replace(&mut may_be_there, true)
-                && let Some(done) = arrived(self.target, sending.session, (range.len, sum))?
-            {
-                return Ok(done);
-            }
-            let (sent, failed) = self.send_once(sending, (number, range), sum);
-            unread = failed;
-            sent
-        });
-        match (sent, unread) {
-            (Ok(done), _) => book.record(done),
-            // A file that does not read says so itself.
-            (Err(_), Some(error)) => book.fail(unread_as(error)),
-            (Err(error), None) => book.fail(error),
-        }
-    }
-
-    /// One try of a part; with it why the file could not be read, if it was that.
-    fn send_once(
-        &self,
-        sending: &Sending<'_>,
-        (number, range): (u32, ByteRange),
-        sum: Sum,
-    ) -> (Result<PieceDone, TargetError>, Option<io::Error>) {
-        let ByteRange { start, len } = range;
-        let is_after = sending.proof == Proof::Checksum;
-        let bytes = sending.file.body((start, start + len), is_after);
-        let mut body = Watched::new(bytes, self.pace, self.progress);
-        let Sum { md5, crc64nvme } = sum;
-        let piece = Piece { number, len, md5, crc64nvme, body: &mut body };
-        let sent = self.target.send(sending.session, piece);
-        let passed = body.passed();
-        let mut bytes = body.into_inner();
-        let sent = sent.and_then(|done| match bytes.crc64nvme() {
-            // What the target says it got is not what went.
-            Some(own) if done.crc64nvme.is_some_and(|came| came != own) => {
-                let why = text!("s3.damaged");
-                Err(TargetError::of_call(Problem::Damaged, text!("call.part"), why))
-            }
-            Some(own) => Ok(PieceDone { crc64nvme: Some(own), ..done }),
-            None => Ok(done),
-        });
-        if sent.is_err() {
-            self.progress.take_back(passed);
-        }
-        (sent, bytes.failed())
-    }
-
     /// Makes the object and holds it against what was sent (module doc, One file, step 4).
     fn finish(
         &self,
@@ -498,16 +350,6 @@ impl Uploading<'_, '_> {
             other => other,
         }
     }
-}
-
-/// What the threads of a file's parts send.
-struct Sending<'a> {
-    file: &'a Source,
-    plan: PartPlan,
-    session: &'a Session,
-    proof: Proof,
-    /// As [`Run::is_resumed`].
-    is_resumed: bool,
 }
 
 /// A round that reached the parts landed none (module doc, A stuck upload): the journal

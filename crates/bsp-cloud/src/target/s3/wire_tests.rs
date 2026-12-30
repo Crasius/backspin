@@ -19,6 +19,7 @@ use super::*;
 use crate::http::connection::{self, Dial};
 use crate::http::{PER_IO, Timeouts, agent_over};
 use crate::pace::Pace;
+use crate::target::Cut;
 use crate::transfer::test_support::{Bench, bytes};
 use crate::transfer::{FileUpload, Lanes, Transfer, TransferError, Uploaded};
 use crate::verify::{Md5, Verdict};
@@ -259,8 +260,26 @@ fn send(
         md5: Some(Md5::of(bytes)),
         crc64nvme: Some(crate::verify::Crc64Nvme::of(bytes)),
         body: &mut body,
+        cut: None,
     };
     target.send(session, piece)
+}
+
+/// Another connection brought the piece: the call goes nowhere, and the next one does.
+#[test]
+fn a_piece_that_is_over_is_not_sent() {
+    let canned = serve(vec![answer("200 OK", &[("ETag", "\"one\"")], "")]);
+    let target = target(&canned, false);
+    let cut = Cut::default();
+    cut.end();
+    for cut in [Some(&cut), None] {
+        let mut body = Cursor::new(b"hello");
+        let md5 = Some(Md5::of(b"hello"));
+        let piece = Piece { number: 1, len: 5, md5, crc64nvme: None, body: &mut body, cut };
+        let sent = target.send(&session(Some("up-1"), false), piece);
+        assert_eq!(sent.is_err(), cut.is_some());
+    }
+    assert_eq!(canned.requests().len(), 1);
 }
 
 fn remote(etag: Option<&str>) -> RemoteRef {

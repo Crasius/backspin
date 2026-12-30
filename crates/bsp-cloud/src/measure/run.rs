@@ -214,8 +214,14 @@ impl Sending<'_> {
             };
             let mut body = Body { bytes: self.part, sending: self };
             let len = PART.as_bytes();
-            let piece =
-                Piece { number, len, md5: Some(self.md5), crc64nvme: None, body: &mut body };
+            let piece = Piece {
+                number,
+                len,
+                md5: Some(self.md5),
+                crc64nvme: None,
+                body: &mut body,
+                cut: None,
+            };
             let sent = self.probe.target.send(self.session, piece);
             let mut tally = self.tally.lock().unwrap_or_else(PoisonError::into_inner);
             match sent {

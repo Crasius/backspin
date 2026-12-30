@@ -228,14 +228,14 @@ impl S3Target {
         piece: Piece<'_>,
         (checksum, condition): (bool, Option<Condition<'_>>),
     ) -> Result<Put, TargetError> {
-        let Piece { len, md5, crc64nvme, body, .. } = piece;
+        let Piece { len, md5, crc64nvme, body, cut, .. } = piece;
         let md5 = md5.map(Md5::to_base64);
         let crc = crc64nvme.filter(|_| checksum).map(crc64_to_base64);
         let sums = [("content-md5", md5.as_deref()), (CHECKSUM_HEADER, crc.as_deref())];
         let sums = sums.iter().filter_map(|(name, sum)| sum.map(|sum| (*name, sum)));
         let headers: Vec<_> = sums.chain(condition).collect();
         let credentials = Some(self.wire.credentials());
-        let payload = Payload::Stream(body, len);
+        let payload = Payload::Stream(body, len, cut);
         let answer = if let Some((upload_id, number)) = part {
             let action = self.bucket.upload_part(credentials, object, number, upload_id);
             self.call(text!("call.part"), action, &headers, payload)?

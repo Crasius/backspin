@@ -3,7 +3,7 @@
 
 use backspin_contract::storage::ReadAddress;
 use bsp_cloud::http::{Line, read_text, retry_after, transport_error};
-use bsp_cloud::target::{ByteRange, Problem, RemoteRef, TargetError};
+use bsp_cloud::target::{ByteRange, Cut, Problem, RemoteRef, TargetError};
 use bsp_cloud::verify::bare_etag;
 use bsp_i18n::{Kept, Text, kept, text};
 use ureq::SendBody;
@@ -58,16 +58,20 @@ impl SignedTarget {
     }
 
     /// Sends `request` to the store with `body`; an answer of 300 or above is the failure it
-    /// names, with its status. The answer comes with its line, which goes back once it is read.
+    /// names, with its status. `cut` ends the call. The answer comes with its line, which goes back once
+    /// it is read.
     pub(super) fn store(
         &self,
         what: Text,
         request: ureq::http::request::Builder,
-        body: SendBody<'_>,
+        (body, cut): (SendBody<'_>, Option<&Cut>),
     ) -> Result<(Response<ureq::Body>, Line), (u16, TargetError)> {
         let request = request.body(body).map_err(|_error| (0, self.foreign()))?;
         let server = request.uri().authority().map_or("", |own| own.as_str()).to_owned();
         let line = self.store.line(&server);
+        if let Some(cut) = cut {
+            cut.holds(line.ends());
+        }
         let answer = line.agent().run(request);
         let mut answer = answer.map_err(|error| (0, transport_error(what, &error)))?;
         let status = answer.status();
@@ -114,7 +118,7 @@ impl SignedTarget {
             if let Some(etag) = &remote.etag {
                 request = request.header("if-match", format!("\"{}\"", bare_etag(etag)));
             }
-            self.store(READ, request, SendBody::none())
+            self.store(READ, request, (SendBody::none(), None))
         };
         let address = self.read_address(&remote.object, Wanted::Held)?.url;
         let answer = match get(&address) {

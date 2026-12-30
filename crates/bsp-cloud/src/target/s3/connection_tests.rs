@@ -134,8 +134,14 @@ fn an_upload_in_parts_begins_sends_and_ends_over_one_connection() {
     let session = target.begin(&plan, None).unwrap();
     let parts = [1_u32, 2].map(|number| {
         let mut body = &clip[..10];
-        let piece =
-            Piece { number, len: 10, md5: Some(Md5::of(body)), crc64nvme: None, body: &mut body };
+        let piece = Piece {
+            number,
+            len: 10,
+            md5: Some(Md5::of(body)),
+            crc64nvme: None,
+            body: &mut body,
+            cut: None,
+        };
         target.send(&session, piece).unwrap()
     });
     let remote = target.finish(&session, &parts, None).unwrap();
@@ -159,7 +165,8 @@ fn a_body_goes_up_whole_over_tls_and_the_connection_serves_on() {
         let len = u64::try_from(clip.len()).unwrap();
         let mut body = clip.as_slice();
         let md5 = Md5::of(&clip);
-        let piece = Piece { number: 1, len, md5: Some(md5), crc64nvme: None, body: &mut body };
+        let piece =
+            Piece { number: 1, len, md5: Some(md5), crc64nvme: None, body: &mut body, cut: None };
         assert_eq!(target.send(&session, piece).unwrap().etag, format!("\"{md5}\""));
         assert_eq!(*store.object("clips/b.mp4").unwrap(), clip);
     }

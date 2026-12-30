@@ -148,7 +148,7 @@ impl Rig {
         };
         let session = target.begin(&plan, None).expect(sound);
         let (md5, mut body) = (Some(Md5::of(&bytes)), bytes.as_slice());
-        let piece = Piece { number: 1, len, md5, crc64nvme: None, body: &mut body };
+        let piece = Piece { number: 1, len, md5, crc64nvme: None, body: &mut body, cut: None };
         self.live.hold("replacing an object", target.send(&session, piece));
     }
 

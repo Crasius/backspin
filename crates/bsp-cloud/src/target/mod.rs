@@ -72,6 +72,7 @@
 //! lies there, and nobody is there to ask: it stays until the user deletes it. A folder on a share tells
 //! the very file ([`share`]).
 
+mod cut;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fake;
 pub mod names;
@@ -90,6 +91,7 @@ use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 use bsp_store::library::HeldFile;
 
+pub use self::cut::Cut;
 pub use self::names::{Whose, whose};
 use crate::verify::{Md5, bare_etag};
 
@@ -346,6 +348,8 @@ pub struct Piece<'a> {
     /// The CRC64NVME of this piece, for a session that sends checksums.
     pub crc64nvme: Option<u64>,
     pub body: &'a mut (dyn Read + Send),
+    /// Ends the call alone, for a piece that goes over two connections.
+    pub cut: Option<&'a Cut>,
 }
 
 /// A piece the target took, as the journal keeps it.

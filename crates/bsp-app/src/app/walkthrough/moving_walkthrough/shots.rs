@@ -167,7 +167,7 @@ fn words_of(going: &MoveState, end: &MoveState) -> [(&'static str, MoveState); 3
     let (failed, why, under_way) = (0, Vec::new(), Vec::new());
     let other = "Ein anderer PC verschiebt gerade Clips in Backspin Cloud. Hier geht es von selbst \
                  weiter, sobald er fertig ist.";
-    let left = "Einige seiner Dateien liegen noch in S3-Speicher: Der Zugriff wurde verweigert.";
+    let left = "Der Zugriff wurde verweigert.";
     let versions = "S3-Speicher und Backspin Cloud haben zwei Fassungen dieses Clips. Lösche im Menü \
                     des Clips die, die du nicht willst, und versuche es dann erneut.";
     let waits = Some(other.to_owned());

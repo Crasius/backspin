@@ -83,6 +83,10 @@ fn a_picture_stays_until_its_clip_went_and_no_place_moves() {
     let last = shown(&stage);
     assert_eq!((names(&stage), last[0].2), (vec!["Round 2".to_owned()], first[1].2));
     assert_eq!(own_view(&stage).unwrap(), below, "the card is as high as before");
+    // It waits for something, and none is on its way.
+    let (way, waits) = (way(S3, to_storage(CLOUD), true), Some("The line is down.".to_owned()));
+    says(&mut stage, &host, Some(MoveState { waits, ..state(way, 9, MoveStand::Goes) }));
+    assert_ne!(own_view(&stage).unwrap(), below, "no empty places stand there meanwhile");
 }
 
 #[test]

@@ -59,7 +59,7 @@ pub struct Shown {
     pub amount: String,
     /// How the bar looks, and what it shows, for screen readers.
     pub bar: (Bar, String),
-    /// The clips on their way; `None` once the move goes no more.
+    /// The clips on their way; `None` while the move waits, and once it goes no more.
     pub clips: Option<Vec<ClipUnderWay>>,
     pub line: Option<Line>,
     /// The buttons, the one that goes on first.
@@ -159,6 +159,7 @@ fn shown(app: &App, state: &MoveState, (from, to): (&AddonId, &Goes)) -> Shown {
     let to_path = to.folder().map(|folder| folder.display().to_string());
     let (is_over, goes) = (state.stand == MoveStand::Ended, state.stand == MoveStand::Goes);
     let failed = || (t!("moves.failed_short", count = state.failed), which(app, state));
+    let waits = state.waits.is_some() && state.under_way.is_empty();
     Shown {
         from: (from_icon, name_of(&app.addons, from)),
         to: (goes_icon(app, to), to_path.unwrap_or_else(|| goes_name(&app.addons, to))),
@@ -168,7 +169,7 @@ fn shown(app: &App, state: &MoveState, (from, to): (&AddonId, &Goes)) -> Shown {
         fraction: fraction.clamp(0.0, 1.0),
         amount: amount(state),
         bar: (bar(&state.stand), t!("moves.moved", deletes = deletes)),
-        clips: goes.then(|| state.under_way.clone()),
+        clips: (goes && !waits && trouble.is_none()).then(|| state.under_way.clone()),
         line,
         buttons: buttons(app, state, (to, trouble.and_then(|own| own.fix))),
     }

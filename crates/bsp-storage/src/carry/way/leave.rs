@@ -6,7 +6,7 @@ use std::sync::Arc;
 use bsp_cloud::beside::{INPUT, SIDECAR};
 use bsp_cloud::target::{Hold, Target, TargetError, there};
 use bsp_cloud::{CloudCopy, journal};
-use bsp_i18n::{Kept, kept};
+use bsp_i18n::{Kept, kept, text};
 use bsp_model::clip::Sidecar;
 use bsp_model::ids::ClipId;
 use bsp_store::library::clip_move::step::Goal;
@@ -116,16 +116,17 @@ impl Way {
         Ok(Gone::Copy(left))
     }
 
-    /// Why something is still at X after a delete that `came_to` this.
+    /// Why something is still at X after a delete that `came_to` this. Whoever says it says first that
+    /// files are still there.
     fn left(&self, clip: ClipId, came_to: &Deleted) -> Option<Kept> {
-        let name = self.from.name();
         let why = match came_to {
             Deleted::Whole => return None,
-            Deleted::Replaced => kept!("carry.left_other", name),
-            Deleted::Video(None) => kept!("carry.left_unknown", name),
-            Deleted::Video(Some(why)) => kept!("carry.left", name, why),
+            Deleted::Replaced => text!("carry.left_other").into(),
+            Deleted::Video(None) => text!("carry.left_unknown").into(),
+            Deleted::Video(Some(why)) => kept!("carry.left", why),
         };
-        tracing::warn!("Clip {clip}: {}", why.source());
+        let name = self.from.name();
+        tracing::warn!("Files of clip {clip} are still in {name}. {}", why.source());
         Some(why)
     }
 

@@ -37,6 +37,8 @@ use crate::app::nav::Page;
 
 /// The most of the page the card takes (our own).
 const SHARE: f32 = 0.62;
+/// What the frame of a card adds to the height of what is in it (`panel::card`).
+const FRAME: f32 = 4.0;
 /// The least width of a card with the two places beside the buttons, and with all figures in one row
 /// (our own).
 const WIDE: f32 = 640.0;
@@ -110,7 +112,8 @@ pub fn show(
         }
         Card::Clips { held, targets } => clips(ui, held, targets),
         Card::Move(shown) => {
-            panel::card(ui, None, |ui, _| running(ui, shown, (most, pictures))).map(Asked::Move)
+            let inside = (most - FRAME, pictures);
+            panel::card(ui, None, |ui, _| running(ui, shown, inside)).map(Asked::Move)
         }
     });
     // The area's own `inner_rect` is the room it had, not what it took.
@@ -165,7 +168,9 @@ fn running(
                 words(ui, &shown.amount, (TypeRole::Body.font(), Ink::Quiet));
                 asked
             };
-            let has = ui.cursor().top() - top + 2.0 * panel::ROW_PAD_X;
+            // With the room of a line that may come under them.
+            let line_under = tokens::SPACE_M + tokens::ICON;
+            let has = ui.cursor().top() - top + 2.0 * panel::ROW_PAD_X + line_under;
             let size = pictures::fits(width);
             let size = size.filter(|(_, size)| has + tokens::SPACE_M + size.y <= most);
             if let (Some(clips), Some(size)) = (&shown.clips, size) {
@@ -217,11 +222,14 @@ fn figures(ui: &mut Ui, shown: &view::Shown) {
 fn failed(ui: &mut Ui, shown: &view::Shown, after: f32) {
     let Some((count, which)) = &shown.failed else { return };
     ui.add_space(after);
-    ui.horizontal(|ui| {
+    let font = TypeRole::Body.font();
+    let height = text::normal_line_height(ui.ctx(), &font).max(tokens::ICON);
+    let size = vec2(ui.available_width(), height);
+    ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = tokens::SPACE_S;
         let ink = theme::palette(ui.ctx()).warning;
         let sign = ui_widgets::glyph::decorative(ui, icons::WARNING, tokens::ICON, ink);
-        let said = words(ui, count, (TypeRole::Body.font(), Ink::Warning));
+        let said = words(ui, count, (font, Ink::Warning));
         (sign | said).on_hover_text(which);
     });
 }

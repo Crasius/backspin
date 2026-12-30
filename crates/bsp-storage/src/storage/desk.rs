@@ -64,9 +64,9 @@ pub(super) enum Mail {
     Declared(Box<said::Storage>),
     SecretsChanged,
     Ask(StorageOp, Asked),
-    /// The test of the place with this id ended.
+    /// The test of this place ended ([`super::memory::Standing::place`]).
     Tested {
-        place: TargetId,
+        place: String,
         found: Result<Found, Kept>,
     },
     /// A file was not there to be read.
@@ -75,7 +75,7 @@ pub(super) enum Mail {
     LinksChanged,
     /// The look at the place with this id goes on.
     Looked {
-        place: TargetId,
+        place: String,
         step: Step,
     },
 }
@@ -287,13 +287,8 @@ impl PlaceDesk {
     }
 
     /// The test of `place` ended.
-    fn was_tested(
-        &mut self,
-        place: &TargetId,
-        found: Result<Found, Kept>,
-        moves: &mut Moves<Mail>,
-    ) {
-        if self.way.standing().target_id() != *place {
+    fn was_tested(&mut self, place: &str, found: Result<Found, Kept>, moves: &mut Moves<Mail>) {
+        if self.way.standing().place() != place {
             // The user picked another place meanwhile; its own test follows.
             self.test = Test::Due;
             return;
@@ -504,7 +499,8 @@ impl Desk for PlaceDesk {
 
     fn start_due(&mut self, _moves: &mut Moves<Mail>) {
         self.test = Test::Running;
-        let (way, post, place) = (self.way.clone(), self.post.clone(), self.target_id());
+        let place = self.way.standing().place();
+        let (way, post) = (self.way.clone(), self.post.clone());
         let spawned =
             std::thread::Builder::new().name("storage-test".to_owned()).spawn(move || {
                 post.own(Mail::Tested { place, found: way.test() });

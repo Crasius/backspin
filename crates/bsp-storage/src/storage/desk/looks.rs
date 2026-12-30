@@ -6,7 +6,6 @@ use std::sync::Arc;
 use backspin_contract::op::FaultKind;
 use backspin_contract::storage::{self as said, Bringing, Target as Said};
 use backspin_contract::{Blob, answer};
-use bsp_cloud::TargetId;
 use bsp_cloud::wait::StopSignal;
 use bsp_i18n::{Kept, kept};
 use bsp_model::time::{TimeSpan, Timestamp};
@@ -61,7 +60,7 @@ impl PlaceDesk {
         let look = Look {
             paths: moves.paths().clone(),
             addon: self.way.id.clone(),
-            place: place.clone(),
+            place,
             label,
             reach,
             known: Arc::clone(&self.way.known),
@@ -69,8 +68,8 @@ impl PlaceDesk {
             now: moves.wall(),
             stop,
         };
-        let post = self.post.clone();
-        let told = move |step| post.own(Mail::Looked { place: place.clone(), step });
+        let (post, at) = (self.post.clone(), self.way.standing().place());
+        let told = move |step| post.own(Mail::Looked { place: at.clone(), step });
         let spawned = std::thread::Builder::new()
             .name("storage-look".to_owned())
             .spawn(move || look.run(&told));
@@ -122,7 +121,7 @@ impl PlaceDesk {
         }
     }
 
-    pub(super) fn on_look(&mut self, place: &TargetId, step: Step, moves: &mut Moves<Mail>) {
+    pub(super) fn on_look(&mut self, place: &str, step: Step, moves: &mut Moves<Mail>) {
         match step {
             Step::Adding { done, total, added } => {
                 self.looks.bringing = Some(Bringing { done: count(done), total: count(total) });
@@ -152,10 +151,11 @@ impl PlaceDesk {
                 if wanted == Wanted::Gone {
                     return;
                 }
-                if self.target_id() == *place {
+                let is_here = self.way.standing().place() == place;
+                if is_here {
                     self.looks.missing = missing;
                 }
-                if why.is_some() && self.looks.due.is_none() && self.target_id() == *place {
+                if why.is_some() && self.looks.due.is_none() && is_here {
                     let is_again = by_itself(&self.way.standing().said).is_some();
                     self.looks.due = is_again.then_some(wanted);
                     self.looks.not_before = Some(self.clock.now() + LOOK_AGAIN);

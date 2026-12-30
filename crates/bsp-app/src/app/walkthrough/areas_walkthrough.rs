@@ -114,6 +114,8 @@ fn the_player_the_user_switched_on_stays_theirs_after_a_restart() {
     assert!(says(&stage, "coach"), "the choice was kept");
 
     switch(&mut stage, "coach", false);
+    assert!(!says(&stage, "coach") && says(&stage, "rival"), "the one that waited is next");
+    switch(&mut stage, "rival", false);
     assert!(!says(&stage, "coach") && !says(&stage, "rival"), "everything as in Backspin");
     assert_eq!(stage.harness.state().ui_state.areas.in_force, [], "nobody has an area any more");
 }

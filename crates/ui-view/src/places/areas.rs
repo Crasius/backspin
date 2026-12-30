@@ -4,6 +4,10 @@
 //! - **One replacement for each area** ([`Pick`]). Switching an add-on on picks it for the areas
 //!   nobody has, as they are at that moment; whoever comes later waits, and an update takes nothing.
 //!   One for a single game stands before one for all.
+//! - **An area that becomes free goes to the next one that waits for it**, in the user's order of the
+//!   add-ons: its holder was switched off, left or has nothing for it any more. The app's own stands
+//!   there only where nobody waits. An area does not change hands while its holder is on, and the one
+//!   before it that comes back waits like any other.
 //! - **A pick is for exactly what the user saw**: the area, the game, the add-on and the
 //!   contribution. When an update makes something else of the contribution, the pick is not in force,
 //!   and once the host's own list says so it goes.
@@ -68,6 +72,11 @@ impl Pick {
             && own.stands == Stands::Instead
             && own.game == self.game
             && (&*self.addon, &*self.contribution) == (&*added.addon, &*own.id)
+    }
+
+    /// Whether `other` cannot have its area while this one holds: it is for that game or for all.
+    fn is_before(&self, other: &Self) -> bool {
+        self.area == other.area && (self.game.is_none() || self.game == other.game)
     }
 }
 
@@ -232,22 +241,45 @@ impl Places {
             let own = addons.iter().find(|own| own.package.id == id);
             own.map(|own| own.package.setup.regions.clone()).unwrap_or_default()
         };
-        let wanted: Vec<Pick> = {
-            let added = self.added.borrow();
-            let (own, others): (Vec<_>, Vec<_>) =
-                added.iter().filter_map(|own| Pick::of(own)).partition(|own| own.addon == id);
-            let others = others.into_iter().filter(|own| opened.contains(&own.area));
-            own.into_iter().chain(others).collect()
-        };
+        let (own, others): (Vec<_>, Vec<_>) =
+            self.wanted().into_iter().partition(|own| own.addon == id);
+        let others = others.into_iter().filter(|own| opened.contains(&own.area));
+        let taken = self.take_free(own.into_iter().chain(others));
+        if self.switched.borrow().contains_key(id) && !taken.is_empty() {
+            self.taken_by.borrow_mut().entry(id.to_owned()).or_default().extend(taken);
+        }
+    }
+
+    /// The replacements there are of add-ons that are on, in the user's order. What the user hid
+    /// waits for nothing.
+    fn wanted(&self) -> Vec<Pick> {
+        let (added, hidden) = (self.added.borrow(), self.hidden.borrow());
+        let is_hidden =
+            |own: &Added| hidden.contains(&format!("{}/{}", own.addon, own.contribution.id));
+        added.iter().filter(|own| !is_hidden(own)).filter_map(|own| Pick::of(own)).collect()
+    }
+
+    /// Each of `wanted` has its area from now on where nobody has; those that got one.
+    fn take_free(&self, wanted: impl IntoIterator<Item = Pick>) -> Vec<Pick> {
+        let mut taken = Vec::new();
         for pick in wanted.into_iter().filter(|pick| self.is_open(&pick.area)) {
             if !self.is_taken(&pick) {
-                if self.switched.borrow().contains_key(id) {
-                    let mut taken = self.taken_by.borrow_mut();
-                    taken.entry(id.to_owned()).or_default().push(pick.clone());
-                }
+                taken.push(pick.clone());
                 self.pick(pick);
             }
         }
+        taken
+    }
+
+    /// The areas of `freed` go to the next ones that wait for them (module doc).
+    fn pass_on(&self, freed: &[Pick]) {
+        if freed.is_empty() {
+            return;
+        }
+        let was_waiting = |own: &Pick| {
+            freed.iter().any(|before| before.is_before(own) && before.addon != own.addon)
+        };
+        self.take_free(self.wanted().into_iter().filter(was_waiting));
     }
 
     /// Switching the add-on `id` on failed: what that took is free again.
@@ -256,24 +288,30 @@ impl Places {
         if !taken.is_empty() {
             let picks = self.picks();
             self.set_picks(picks.iter().filter(|own| !taken.contains(own)).cloned().collect());
+            // The others stand in areas it would have opened, which are not there now.
+            let own: Vec<Pick> = taken.into_iter().filter(|own| own.addon == id).collect();
+            self.pass_on(&own);
         }
     }
 
-    /// The host said all there is: the pick of something an add-on that is on has no more goes. One
-    /// of an add-on that is not there at the moment stays, and is not in force; so does one for an
-    /// area this version does not know, since nobody tells it of what stands there.
-    pub(super) fn drop_old_picks(&self) {
-        let picks = self.picks();
-        let kept: Vec<Pick> = {
-            let (added, addons) = (self.added.borrow(), self.addons.borrow());
+    /// The host said how they stand: the area of a pick that is not in force goes on to the next one.
+    /// Where nobody waits the pick of something an add-on that is on has no more goes. One of an
+    /// add-on that is off or not there at the moment stays; so does one for an area this version does
+    /// not know, since nobody tells it of what stands there.
+    pub(super) fn settle_picks(&self) {
+        let idle: Vec<Pick> = {
+            let added = self.added.borrow();
             let is_newer = |name: &str| area::is_the_apps(name) && area::named(name).is_none();
-            let is_old = |pick: &&Pick| {
-                !is_newer(&pick.area)
-                    && addons.iter().any(|own| own.is_on && own.package.id == pick.addon)
-                    && !added.iter().any(|added| pick.is_of(added))
+            let is_idle = |pick: &&Pick| {
+                !is_newer(&pick.area) && !added.iter().any(|added| pick.is_of(added))
             };
-            picks.iter().filter(|pick| !is_old(pick)).cloned().collect()
+            self.picks().iter().filter(is_idle).cloned().collect()
         };
+        self.pass_on(&idle);
+        let is_on = |id: &str| self.addons().iter().any(|own| own.is_on && own.package.id == id);
+        let picks = self.picks();
+        let is_kept = |pick: &&Pick| !(idle.contains(pick) && is_on(&pick.addon));
+        let kept: Vec<Pick> = picks.iter().filter(is_kept).cloned().collect();
         if kept.len() < picks.len() {
             self.set_picks(kept);
         }
@@ -281,9 +319,11 @@ impl Places {
 
     /// Its areas are free once it is off.
     pub(super) fn leaves_its_areas(&self, id: &str) {
-        let picks = self.picks();
-        if picks.iter().any(|own| own.addon == id) {
-            self.set_picks(picks.iter().filter(|own| own.addon != id).cloned().collect());
+        let (freed, kept): (Vec<_>, Vec<_>) =
+            self.picks().iter().cloned().partition(|own| own.addon == id);
+        if !freed.is_empty() {
+            self.set_picks(kept);
+            self.pass_on(&freed);
         }
     }
 
@@ -302,9 +342,7 @@ impl Places {
     fn is_taken(&self, pick: &Pick) -> bool {
         let added = self.added.borrow();
         let picks = self.picks.borrow();
-        let mut others = picks
-            .iter()
-            .filter(|own| own.area == pick.area && (own.game.is_none() || own.game == pick.game));
+        let mut others = picks.iter().filter(|own| own.is_before(pick));
         others.any(|own| added.iter().any(|added| own.is_of(added)))
     }
 

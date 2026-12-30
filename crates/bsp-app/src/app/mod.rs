@@ -186,7 +186,8 @@ impl App {
     /// Closing the window).
     fn every_pass(&mut self, ctx: &egui::Context) {
         self.take_news(ctx);
-        if ctx.input(|input| input.viewport().minimized == Some(true)) {
+        // A frame that draws the wall says it itself. Behind a game there may be none for hours.
+        if Presence::of(ctx) == Presence::Hidden || retention::game_may_run(&self.link) {
             self.library.out_of_sight(&self.background);
         }
         split::follow(self, ctx);

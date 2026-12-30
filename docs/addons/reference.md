@@ -1274,6 +1274,8 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.sized(width: f32, height: f32) -> &mut Self` | The view has so much room, in points. |
 | `.drags_over(item: &str, spot: Spot, name: &str) -> &mut Self` | The hand holds what is called `item`, and what is picked with it, over what is called `name`, and has not let go: the looks of a drag, and in a picture what is in the hand and the place that opens. |
 | `.less_motion() -> &mut Self` | The user asked Windows for less motion. |
+| `.in_picture(name: &str, trigger: impl Trigger) -> &mut Self` | In a picture (`Shown::shot`) the hand does this too: what the app opens by itself is open there, `page.in_picture("Quality", Click).shot("qualities")`. |
+| `.films(length: Span) -> &mut Self` | Its picture is a film this long, in which everything moves as it does in the app. |
 | `.passes(time: Span) -> &mut Self` | So much time goes by for what moves in the view, `page.passes(secs(2))`: a clock runs, and the add-on hears of its end. |
 | `.by_hand(name: &str, trigger: impl Trigger) -> &mut Self` | Does something with a hand to what is called so: `by_hand("Ace", Click.ctrl())`. |
 | `.by_hand_at(name: &str, trigger: impl Trigger, mut at: HandAt) -> &mut Self` | `Shown::by_hand` with what the handler gets: where, how far, which part of a drag. |

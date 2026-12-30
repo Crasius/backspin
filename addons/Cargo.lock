@@ -208,6 +208,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "gallery"
+version = "0.1.0"
+dependencies = [
+ "backspin",
+]
+
+[[package]]
 name = "game-aimlab"
 version = "0.8.0"
 dependencies = [

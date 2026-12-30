@@ -207,8 +207,8 @@ pub mod prelude {
         Align, BoardPart, Choice, Icon, Phrase, PickRow, Picture, Shows, Sizing, Space, Spot, Tone,
     };
     pub use crate::contract::view::{
-        Amount, Axis, Column, Corners, Cursor, Curve, Dist, Ease, Fill, HandAt, Letters, Pads,
-        Phase, Scrolls, Side, Sides, Spread, TextStyle, Turn, Walk,
+        Amount, Axis, Column, Corners, Cursor, Curve, Dist, Ease, Fill, HandAt, Length, Letters,
+        Pads, Phase, Scrolls, Side, Sides, Spread, TextStyle, Turn, Walk,
     };
     pub use crate::event::{
         ClipSaved, Event, GameEnded, GameStarted, MenuAsked, SettingsChanged, Started, event,

@@ -1,7 +1,6 @@
 use backspin_contract::drawing::Color;
 use backspin_contract::view::{Corners, Pads, Sides, Space, Tone};
 
-use super::{Example, example};
 use crate::view::{IntoView, Painted, View, column, label, row, small, stack};
 
 /// What happened one after the other, along a line: `feed([happened("1:05", "Ace").tone(Tone::Good)])`.
@@ -59,13 +58,4 @@ impl Happened {
         self.tone = own;
         self
     }
-}
-
-pub(super) fn examples() -> Vec<Example> {
-    let round = [
-        happened("0:12", "First blood").line("with the Desert Eagle").tone(Tone::Accent),
-        happened("0:48", "Bomb planted").line("on A"),
-        happened("1:05", "Ace").line("five in eleven seconds").tone(Tone::Good),
-    ];
-    vec![example("a round", feed(round))]
 }

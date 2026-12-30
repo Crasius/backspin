@@ -1,7 +1,6 @@
 use backspin_contract::drawing::Color;
 use backspin_contract::view::{Align, Corners, Icon, Space, Tone};
 
-use super::{Example, example};
 use crate::view::{Alive, Painted, Roomed, View, column, icon, label, narrow, row, small, stack};
 
 /// The steps of something that takes a few, and at which of them the user is, the first at 0:
@@ -35,9 +34,4 @@ pub fn steps(names: impl IntoIterator<Item = impl Into<String>>, now: usize) -> 
         all.push(row((mark, words)).gap(Space::Small));
     }
     row(all).gap(Space::Small)
-}
-
-pub(super) fn examples() -> Vec<Example> {
-    let names = ["Folder", "Quality", "Done"];
-    vec![example("the second of three", steps(names, 1)), example("all done", steps(names, 3))]
 }

@@ -24,8 +24,8 @@ use super::{Backoff, PartPlan, Transfer, TransferError};
 use crate::beside::{INPUT, SIDECAR, digest_of};
 use crate::pace::Watched;
 use crate::target::{
-    ObjectPlan, Piece, PieceDone, Problem, Recorded, RemoteRef, RemoteStat, Session, TargetError,
-    there,
+    Guard, ObjectPlan, Piece, PieceDone, Problem, Recorded, RemoteRef, RemoteStat, Session,
+    TargetError, there,
 };
 use crate::verify::{Crc64Nvme, Md5, bare_etag, crc64_of_parts, etag_of_parts};
 
@@ -160,9 +160,12 @@ impl Small<'_, '_> {
         let (number, md5, crc64nvme) = (part.number, Some(part.md5), part.crc64nvme);
         let is_whole = session.upload_id.is_none();
         let own = (len, Sum { md5, crc64nvme });
-        let mut is_again = false;
+        // Since the look for a free name the whole video went. Where nothing guards the name the place is
+        // asked once more; one of the clip's own is looked at by the target ([`ObjectPlan::over`]).
+        let mut looks =
+            is_whole && session.over.is_none() && self.target.guard() == Guard::Versions;
         self.attempt_on_lane(backoff, text!("call.file"), || {
-            if std::mem::replace(&mut is_again, is_whole)
+            if std::mem::replace(&mut looks, is_whole)
                 && let Some(own) = Uploading(self.0).lying(session, own)?
             {
                 *is_own = false;

@@ -32,11 +32,11 @@
 use bsp_model::units::{CaptureFormat, FrameSize};
 
 use crate::error::GpuError;
+use crate::later::timer::GpuTimer;
 use crate::platform::compute::{ComputeShader, ConstantBuffer, LinearSampler, Pass, dispatch};
 use crate::platform::{CaptureTexture, GpuDevice, OutputFormat, OutputTexture};
 use crate::shaders;
 use crate::size::ScalePlan;
-use crate::timer::GpuTimer;
 use crate::tone::{self, ToneState};
 
 /// 32-bit words of the shader's `Params` constant buffer (four 16-byte registers).

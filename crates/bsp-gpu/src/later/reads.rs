@@ -15,7 +15,7 @@ use std::collections::VecDeque;
 use crate::error::GpuError;
 use crate::platform::GpuDevice;
 use crate::platform::event::EventQuery;
-use crate::platform::fence::Fence;
+use crate::platform::fence::PATIENCE;
 
 /// Module doc.
 pub struct Reads<T> {
@@ -68,10 +68,7 @@ impl<T> Reads<T> {
         if self.is_empty() {
             return Ok(());
         }
-        let mut fence = Fence::new(device)?;
-        let end = fence.next();
-        fence.mark(device)?;
-        fence.wait(end)?;
+        device.catch_up(PATIENCE)?;
         self.free.extend(self.out.drain(..).filter_map(|(_, query)| query));
         Ok(())
     }

@@ -8,7 +8,7 @@
 //! is lost; a set whose GPU clock changed in between is discarded.
 
 use crate::error::GpuError;
-use crate::pending::PendingRing;
+use crate::later::pending::PendingRing;
 use crate::platform::GpuDevice;
 use crate::platform::timer::{Measured, TimerQueries};
 

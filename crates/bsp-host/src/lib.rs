@@ -60,6 +60,7 @@ use std::thread::{self, JoinHandle};
 use bsp_cloud::KeyStore;
 use bsp_i18n::Language;
 use bsp_ipc::{HostServer, IpcError, host_pipe_name};
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::{AppPaths, settings_file};
 use bsp_wasm::{Engine, Limits};
 
@@ -162,15 +163,21 @@ impl Made {
             // It fails only when the host ends.
             let _ending = heard.send(Event::Client(client, message));
         })?;
-        let library = Library::default();
+        // The host's one hold of the clips, for everybody in it who reads or changes them.
+        let (library, catalogue) = (Library::default(), Catalogue::of(&paths));
         let (alive, gone) = channel();
-        let (heard, folders) = (events.clone(), (paths.clone(), programs.clone()));
+        let (heard, folders) = (events.clone(), (Arc::clone(&catalogue), programs.clone()));
         let librarian =
             Librarian::start(folders, library.clone(), Alive::clone(&alive), move |changed| {
                 let _ending = heard.send(Event::Clips(changed));
             })?;
-        let pictures = Pictures::new(paths.clone(), library.clone());
-        media.begin(paths.clone(), library.clone(), librarian.clone(), pictures.clone());
+        let pictures = Pictures::new((paths.clone(), Arc::clone(&catalogue)), library.clone());
+        media.begin(
+            (paths.clone(), Arc::clone(&catalogue)),
+            library.clone(),
+            librarian.clone(),
+            pictures.clone(),
+        );
         let shared = Arc::new(Shared {
             paths: paths.clone(),
             codes: Codes::new(engine, paths.compiled_addons_dir(), compiler),
@@ -191,6 +198,7 @@ impl Made {
         });
         let core = Core::new(Parts {
             paths,
+            catalogue,
             programs,
             shared,
             librarian,

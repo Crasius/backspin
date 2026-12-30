@@ -13,6 +13,7 @@
 //! the user can read what it may do, all without starting it.
 
 pub(crate) mod address;
+mod opening;
 mod others;
 mod permission;
 mod rule;
@@ -26,6 +27,7 @@ use crate::op::{Op, SignIn};
 use crate::place::{Contribution, Does, Place};
 use crate::view::Icon;
 use crate::{Blob, area, decode, icons, is_default, keys, name_of};
+pub use opening::{Opening, Opens};
 pub use others::{Fit, Lack, Other, Rests};
 pub(crate) use permission::is_host;
 pub use permission::{Entered, Permission, Wish, is_this_pc, missing_for, reaches};

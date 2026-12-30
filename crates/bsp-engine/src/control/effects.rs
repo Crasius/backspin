@@ -438,7 +438,7 @@ fn start_recording(control: &mut Control, at: usize) -> Result<(), String> {
     let (facets, known) = (Arc::new(Mutex::new(facets)), Arc::new(Mutex::new(known)));
     let number = control.writes.next_recording();
     let specs = Arc::clone(live.specs());
-    let paths = control.paths.clone();
+    let library = Arc::clone(&control.library);
     let (writes, ended) = (control.writes.clone(), control.sender.clone());
     let input = control.input_for(&settings.recording).cloned();
     let build = |video, audio, markers| WriterParts {
@@ -446,7 +446,7 @@ fn start_recording(control: &mut Control, at: usize) -> Result<(), String> {
         audio,
         specs,
         draft,
-        paths,
+        library,
         utc_offset_minutes: platform::utc_offset_minutes(),
         markers,
         rate_changed: Arc::default(),

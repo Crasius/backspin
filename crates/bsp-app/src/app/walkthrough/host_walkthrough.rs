@@ -606,7 +606,7 @@ fn a_clip_an_add_on_changed_is_read_again_and_not_the_library() {
     let mut stage = start("host-changed", &host, &UiState::default());
     let clip = ClipId::from_u128(2);
     let entry = stage.harness.state().library.entry(clip).unwrap().clone();
-    bsp_store::library::set_tags(&entry, &["ace".to_owned()]).unwrap();
+    bsp_store::library::set_tags(&stage.library(), &entry, &["ace".to_owned()]).unwrap();
     // Nobody named this one: only a look at the whole folder would find it.
     Clip::new(9).seed(&stage.harness.state().sources.paths, None, |_| {});
     host.say(FromHost::ClipsChanged(vec![host::contract_id(clip)]));
@@ -995,8 +995,8 @@ fn an_export_gets_the_layers_the_player_shows() {
     let entry = stage.harness.state().library.entries()[0].clone();
     let layers = stage.harness.state().exports.layers();
     let of = |overlay: &InputOverlay| {
-        let source = entry.video_path.clone();
-        ForClip { source, range: None, overlay: overlay.clone() }
+        let (clip, source) = (entry.id, entry.video_path.clone());
+        ForClip { clip, source, range: None, overlay: overlay.clone() }
     };
     let gathered = |stage: &mut Stage, overlay: &InputOverlay| {
         let (_, asked) = layers.ask(of(overlay));

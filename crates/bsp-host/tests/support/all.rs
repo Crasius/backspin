@@ -11,6 +11,7 @@ use backspin_contract::link::{About, GAME_INTERFACE};
 use backspin_contract::package::{Package, Permission};
 use backspin_contract::place::{Does, Place as Where};
 use backspin_contract::{Blob, encode};
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::packages::{self, Choice, Choices};
 use bsp_store::{AppPaths, library};
 
@@ -43,7 +44,7 @@ impl All {
             choices.addons.insert(own.package.id.clone(), choice);
         }
         choices.save(paths).unwrap();
-        let clips = library::scan(paths).entries.into_iter();
+        let clips = library::scan(&Catalogue::of(paths)).entries.into_iter();
         let clips = clips.map(|own| (ClipId(own.id.as_u128()), own.sidecar.game.as_str().into()));
         Self {
             packages: found.into_iter().map(|own| own.package).collect(),

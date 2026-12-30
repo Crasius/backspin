@@ -71,6 +71,7 @@ windows-sys = { workspace = true, features = [
 [dev-dependencies]
 # The add-ons the app ships, at work inside the walkthroughs (`shipped`).
 backspin-cloud.workspace = true
+beside.workspace = true
 bsp-addon-stage.workspace = true
 keyboard-overlay.workspace = true
 mouse-overlay.workspace = true

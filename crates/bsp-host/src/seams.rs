@@ -4,12 +4,14 @@
 //! work and knows nothing of tickets, add-ons that stop, or the pipe.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use backspin_contract::Blob;
 use backspin_contract::clip::ClipId;
 use backspin_contract::op::{Fault, FaultKind, MediaOp};
 use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 
 use crate::core::Storages;
 use crate::library::pictures::Pictures;
@@ -51,7 +53,7 @@ impl Default for Seams {
 pub trait MediaWork: Send + Sync {
     /// Called once, before anything else. A clip that was made comes into the library with
     /// [`Librarian::made`].
-    fn begin(&mut self, _: AppPaths, _: Library, _: Librarian, _: Pictures) {}
+    fn begin(&mut self, _: (AppPaths, Arc<Catalogue>), _: Library, _: Librarian, _: Pictures) {}
 
     /// Does `op` and answers with what is written at it, as [`backspin_contract::answer`] says. It
     /// runs on a thread for work, no two that write a video at once, and may take as long as it

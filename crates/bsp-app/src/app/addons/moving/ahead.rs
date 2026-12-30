@@ -16,6 +16,8 @@
 //! - **A stop and a hold** end the fetch. A stopped move puts away every clip whose video it fetched
 //!   (`super::stop_now`).
 
+use std::sync::Arc;
+
 use bsp_i18n::Kept;
 use bsp_ipc::storage::message::action::FETCH_VIDEO;
 use bsp_model::ids::ClipId;
@@ -114,7 +116,8 @@ fn look(app: &mut App, ctx: &Context) {
     };
     let paths = &app.moves.paths;
     let (file, cache) = (paths.clip_move_file(), paths.addon_dir(&run.from));
-    let look = Look { run, file, clip, video, case, cache, free: app.moves.free };
+    let library = Arc::clone(&app.moves.library);
+    let look = Look { library, run, file, clip, video, case, cache, free: app.moves.free };
     app.moves.unsaved = false;
     let worker = Worker::start(ctx, move |_| Worked::Looked(Box::new(run::look(look))));
     app.moves.ahead = Some(Ahead { clip, does: Does::Looking(worker) });

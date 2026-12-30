@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use crate::clip::{ClipId, Span};
 use crate::message::{GameRun, ViewId};
 use crate::op::{Fault, Op, RecorderOp};
-use crate::package::{Package, Permission, Rests, Wish};
+use crate::package::{Opening, Package, Permission, Rests, Wish};
 use crate::place::WallFilter;
 use crate::view::Value;
 use crate::{Blob, is_default};
@@ -118,6 +118,7 @@ pub struct Agreed {
     pub version: String,
     pub sum: String,
     pub permissions: Vec<Permission>,
+    pub opens: Vec<Opening>,
 }
 
 /// Who opened the pipe.
@@ -344,6 +345,8 @@ pub enum FromHost {
         /// What tells this package from every other one of its version.
         sum: String,
         wishes: Vec<Wish>,
+        /// What Backspin would open for its games.
+        opens: Vec<Opening>,
     },
     /// A line an add-on wrote, for `backspin dev`.
     Log {

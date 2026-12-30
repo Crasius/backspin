@@ -32,6 +32,7 @@ fn journal() -> Journal {
     Journal::open(Opening {
         clip: ClipId::from_u128(7),
         target: target(),
+        place: None,
         name: NAME.to_owned(),
         object: "clips/cs2/clip.mp4".to_owned(),
         upload_id: Some("upload-1".to_owned()),
@@ -80,8 +81,8 @@ fn a_damaged_journal_and_one_of_another_version_are_no_journal() {
     let json = serde_json::to_string(&whole).unwrap();
     for (name, text) in [
         ("cut off", json.get(..json.len() / 2).unwrap().to_owned()),
-        ("a newer version", json.replacen("\"version\":2", "\"version\":3", 1)),
-        ("the version before", json.replacen("\"version\":2", "\"version\":1", 1)),
+        ("a newer version", json.replacen("\"version\":3", "\"version\":4", 1)),
+        ("the first version", json.replacen("\"version\":3", "\"version\":1", 1)),
         ("a part twice", json.replacen("\"number\":1", "\"number\":2", 1)),
         ("a part 0", json.replacen("\"number\":1", "\"number\":0", 1)),
         ("no part size", json.replacen("\"part_size\":1000", "\"part_size\":0", 1)),
@@ -94,6 +95,9 @@ fn a_damaged_journal_and_one_of_another_version_are_no_journal() {
     fs::write(&path, &json).unwrap();
     assert_eq!(Journal::load(&path), Some(whole));
     assert!(upload_ids(&dir).contains("upload-1"));
+    // 0.7.3 reads this one alone.
+    fs::write(&path, json.replacen("\"version\":3", "\"version\":2", 1)).unwrap();
+    assert!(Journal::load(&path).is_some(), "the version before");
     fs::remove_dir_all(&dir).unwrap();
 }
 

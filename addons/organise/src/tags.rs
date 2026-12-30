@@ -87,38 +87,49 @@ fn add_tag_where_free(clip_ids: &[ClipId], raw: &str) {
     }
 }
 
-impl Organise {
-    /// The tags in a clip's details: what it has with a field for more in one box, and what it
-    /// might get.
-    pub(crate) fn tags(&self, clip: &Clip) -> View {
-        let field = tokens(&clip.tags)
-            .placeholder(t!("details.add_tag"))
-            .on_submit(Self::add_tag.with(clip.id))
-            .on_remove(Self::remove_tag.with(clip.id))
-            .on_leave(Self::release_keyboard);
-        let has_keyboard = self.details.focused_clip.get() == Some(clip.id);
-        let field = if has_keyboard { field.focused() } else { field };
+/// The tags in a clip's details: what it has with a field for more in one box, and what it might
+/// get.
+#[component]
+pub struct ClipTags {
+    clip: Clip,
+    suggestions: Vec<String>,
+    has_keyboard: bool,
+    /// The user is done with the field.
+    on_leave: Output,
+}
 
-        let index = self.index();
-        let suggest = |tag: &String| {
-            suggestion(tag).on_click(Self::add_suggested_tag.with((clip.id, tag.clone())))
-        };
-        let suggestions: Vec<View> =
-            index.tags_besides(&clip.tags).take(SUGGESTED).map(suggest).collect();
+impl Component for ClipTags {
+    fn view(&self) -> View {
+        let field = tokens(&self.clip.tags)
+            .placeholder(t!("details.add_tag"))
+            .on_submit(Self::add)
+            .on_remove(Self::remove)
+            .on_leave(&self.on_leave);
+        let field = if self.has_keyboard { field.focused() } else { field };
+
+        let suggest = |tag: &String| suggestion(tag).on_click(Self::add.with(tag.clone()));
+        let suggestions: Vec<View> = self.suggestions.iter().map(suggest).collect();
         let suggestions = (!suggestions.is_empty()).then(|| wrap(suggestions).gap(Space::Small));
         column((field, suggestions)).gap(Space::Small)
     }
+}
 
-    fn add_tag(&self, clip_id: ClipId, tag: String) {
-        add_tag_where_free(&[clip_id], &tag);
+impl ClipTags {
+    fn add(&self, tag: String) {
+        add_tag_where_free(&[self.clip.id], &tag);
     }
 
-    fn add_suggested_tag(&self, (clip_id, tag): (ClipId, String)) {
-        self.add_tag(clip_id, tag);
+    fn remove(&self, tag: String) {
+        change_tags(vec![self.clip.id], Vec::new(), vec![tag]);
     }
+}
 
-    fn remove_tag(&self, clip_id: ClipId, tag: String) {
-        change_tags(vec![clip_id], Vec::new(), vec![tag]);
+impl Organise {
+    pub(crate) fn tags(&self, clip: &Clip) -> ClipTags {
+        let index = self.index();
+        let suggestions = index.tags_besides(&clip.tags).take(SUGGESTED);
+        let has_keyboard = self.details.focused_clip.get() == Some(clip.id);
+        ClipTags::new(clip.clone(), suggestions, has_keyboard).on_leave(Self::release_keyboard)
     }
 
     fn release_keyboard(&self) {
@@ -134,7 +145,7 @@ impl Organise {
             }
             clips => {
                 let clip_ids = clips.iter().map(|clip| clip.id).collect();
-                sheet::popup("", TagSeveral { clip_ids, typed: State::default() });
+                sheet::popup("", TagSeveral::new(clip_ids));
             }
         }
     }
@@ -146,6 +157,7 @@ pub fn suggestion(tag: &str) -> View {
 }
 
 /// "Add a tag to 3 clips": a field, and under it the tags used most that not all of them have.
+#[component]
 struct TagSeveral {
     clip_ids: Vec<ClipId>,
     typed: State<String>,

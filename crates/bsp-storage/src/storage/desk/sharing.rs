@@ -9,11 +9,11 @@ use backspin_contract::storage::Quality;
 use bsp_cloud::CloudCopy;
 use bsp_model::ids::ClipId;
 use bsp_model::time::TimeSpan;
-use bsp_store::library::ClipEntry;
+use bsp_store::library::{self, ClipEntry};
 
 use super::super::links::{Maker, Steps};
 use super::super::{Answer, Asked, fault};
-use super::{Mail, PlaceDesk, give, library_of};
+use super::{Mail, PlaceDesk, give};
 use crate::copies::hands::{Hands, Told};
 use crate::copies::{Desk as _, sends};
 
@@ -129,7 +129,7 @@ impl PlaceDesk {
         let answer = Arc::new(Mutex::new(Some(answer)));
         let reply = Arc::clone(&answer);
         let work = move || {
-            let scan = library_of(&site.paths);
+            let scan = library::scan(site.library.now());
             let own = |entry: &ClipEntry| {
                 let copy = CloudCopy::on_addon(&entry.sidecar, id.as_str(), &account)?;
                 let clip = backspin_contract::clip::ClipId(entry.id.as_u128());

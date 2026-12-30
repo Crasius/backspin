@@ -12,7 +12,7 @@ use crate::gate::Sample;
 use crate::pace::Progress;
 use crate::target::fake::{Call, FakeTarget};
 use crate::target::{
-    ByteRange, Guard, ObjectPlan, Piece, PieceDone, Probe as Checked, Problem, Recorded, RemoteRef,
+    ByteRange, ObjectPlan, Piece, PieceDone, Probe as Checked, Problem, Recorded, RemoteRef,
     RemoteStat, Resume, Session, Target, TargetTraits, Unfinished,
 };
 use crate::transfer::Lanes;
@@ -168,8 +168,11 @@ impl Target for Line {
     fn free_name(&self, name: &str) -> Result<String, TargetError> {
         self.target.free_name(name)
     }
-    fn guard(&self) -> Guard {
-        self.target.guard()
+    fn is_once(&self, object: &str) -> bool {
+        self.target.is_once(object)
+    }
+    fn may_go_on(&self, object: &str) -> bool {
+        self.target.may_go_on(object)
     }
     fn hang_up(&self) {
         self.target.hang_up();
@@ -377,6 +380,11 @@ fn a_failure_at_the_target_is_told_and_leaves_nothing_there() {
     bench.line.target.fail_next(Call::Abort, 1, &busy);
     let failed = measure_line(&bench.probe(), &mut Adapter::default());
     assert_eq!(failed, Err(MeasureError::Target(busy)));
+    assert_eq!(bench.unfinished(), 1);
+    // Regression: where the target refused that, no clip went up any more. It stays, and the test runs.
+    let refused = TargetError::new(Problem::KeysRefused, "the keys are refused");
+    bench.line.target.fail_next(Call::Abort, 1, &refused);
+    assert!(measure_line(&bench.probe(), &mut Adapter::default()).is_ok());
     assert_eq!(bench.unfinished(), 1);
     assert!(measure_line(&bench.probe(), &mut Adapter::default()).is_ok());
     assert_eq!(bench.unfinished(), 0);

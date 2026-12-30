@@ -4,7 +4,7 @@ use super::super::store::{Act, Store, Ways};
 use super::*;
 use crate::secret::S3Keys;
 use crate::settings::S3Target as S3Settings;
-use crate::target::{Problem, RemoteRef, Target as _};
+use crate::target::{Problem, RemoteRef, RemoteStat, Target as _};
 
 const CLIP: &str = "clips/cs2/a.mp4";
 
@@ -30,6 +30,10 @@ fn sent(store: &Store, target: &S3Target, bytes: &[u8]) -> Recorded {
     store.put(CLIP, bytes.to_vec());
     let stat = target.stat(&RemoteRef::named(CLIP.to_owned())).unwrap();
     Recorded { object: CLIP.to_owned(), stat }
+}
+
+fn delete(target: &S3Target, own: &Recorded) -> Result<(), TargetError> {
+    target.delete(own)
 }
 
 fn deletes(store: &Store) -> usize {
@@ -119,4 +123,26 @@ fn an_object_that_comes_after_the_look_is_refused_by_its_tag() {
     let refused = delete_one(&target, CLIP, &By::Tag(&own.stat.etag)).unwrap_err();
     assert_eq!(refused.problem, Problem::Replaced);
     assert_eq!(store.object(CLIP).unwrap().as_slice(), b"two");
+}
+
+/// Under a name that was given once whatever lies there is the upload's: the object goes though its record
+/// says other sums or no version, and by its version where there is one. What has another name stays until
+/// the user deletes it.
+#[test]
+fn under_a_name_that_was_given_once_nothing_is_compared() {
+    const ONCE: &str = "clips/cs2/a (x0123456789abcdef).mp4";
+    for keeps_versions in [false, true] {
+        for by_itself in [false, true] {
+            let (store, target) = bucket(keeps_versions);
+            store.put(ONCE, b"one".to_vec());
+            let etag = "\"what another service said\"".to_owned();
+            let stat = RemoteStat { etag, ..RemoteStat::default() };
+            let own = Recorded { object: ONCE.to_owned(), stat };
+            assert!(target.retires(ONCE) && !target.retires(CLIP));
+            if by_itself { target.retire(&own) } else { target.delete(&own) }.unwrap();
+            assert_eq!((store.object(ONCE), store.versions(ONCE)), (None, Vec::new()));
+            assert_eq!(target.delete(&own).unwrap_err().problem, Problem::Missing);
+            assert_eq!(deletes(&store), 1);
+        }
+    }
 }

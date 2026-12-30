@@ -78,6 +78,7 @@ static GAME: Game = Game {
     report: Some(ReportDef {
         provider: "Acme",
         hosts: &[],
+        file: &[],
         loopback_root: None,
         on_by_default: true,
         holds: TimeSpan::from_secs(75 * 60),
@@ -217,13 +218,13 @@ fn record(harness: &mut Harness, secs: i64, number: u64) -> Feeds {
     let run = control.holder_run();
     let draft = control.draft(run.game(), &run.settings, ClipKind::Recording);
     let tracks = Arc::clone(run.live.as_ref().expect("the holder's pipeline").specs());
-    let paths = control.paths.clone();
+    let library = Arc::clone(&control.library);
     let build = |video, audio, markers| WriterParts {
         video,
         audio,
         specs: tracks,
         draft,
-        paths,
+        library,
         utc_offset_minutes: 0,
         markers,
         rate_changed: Arc::default(),

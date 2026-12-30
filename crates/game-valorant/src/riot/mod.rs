@@ -100,6 +100,7 @@ const TOKEN_PATH: &str = "/entitlements/v1/token";
 pub const REPORT: ReportDef = ReportDef {
     provider: "Riot",
     hosts: HOSTS,
+    file: LOCKFILE,
     loopback_root: Some(RIOT_ROOT),
     // Off: VALORANT's auto clips come live from the screen.
     on_by_default: false,

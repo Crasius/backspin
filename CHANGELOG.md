@@ -8,18 +8,21 @@ What changed for players in each release of Backspin. The newest release is on t
 - **Exports and re-encodes are about three to five times as fast.** On a PC with an RTX 5090, 24 seconds in 1440p for YouTube are ready in 8 seconds. In 0.7.3 it took 26. With several clips in a row, the next one starts right away.
 - **A big library feels like a small one.** With 20,000 clips the wall scrolls as smoothly as with 100, and Backspin comes to rest much sooner after its start.
 - **Big clips use your whole line** when they upload or download. Your speed limit in the settings still counts.
-- **An upload no longer replaces another clip.** When a name is taken on your own S3 storage or your network share, the new clip gets a number, for example `clip (2).mp4`.
+- **An upload no longer replaces another clip.** On your own S3 storage every new clip gets a short code in its file name, for example `Ace (x3f9a0c41d27be865).mp4`. Backspin itself does not show it. On a network share a taken name gets a number: `Ace (2).mp4`.
 - **Recording takes less from your game.** This helps most in AV1 at 1440p when the game already keeps your graphics card busy.
+- **Lay your own pictures over your clips,** such as a logo. Add a PNG or JPEG in the Overlay section beside a clip, drag it where you want it, and choose its size, its corners and when it shows. It stands in one list with the mouse and the keys, and "Save with overlay" puts it into the new video. Set it once for a game or for all games, in the clip with "Use for…" or in the settings. An upload does not take your pictures along yet.
 - **Counter-Strike 2 clips your clutches.** You are the last one alive in your team and win the round with a kill or a defuse: that round becomes a clip, from the moment you were alone to its end, called for example "Clutch 1v3". Like multi-kills, it is on as soon as you have installed the game's events in Settings, Games.
 - **Every game, input overlay and storage is an add-on now.** Settings, Add-ons shows them by group, games with their picture, and you can switch off what you do not need. Your settings, keys, sign-ins and clips stay as they are.
 - **More clips from other programs play in Backspin,** and they keep their colours when you export or re-encode them.
 - **A game window you resize keeps its proportions in the recording.** The free space beside it is black, and after a change of the resolution the full picture is back within a few frames.
+- **A long fight keeps all its kills.** When it becomes several clips, the next one starts a few seconds before the last one ends. The kills in those seconds are now marked and counted in both.
 - **Moving a clip between two storages keeps both versions of it.** When one storage has your cut and the other one still has the whole clip, both stay and Backspin tells you.
 - What you type in another window stays out of the key overlay, also when your PC stutters at that moment.
 - When Backspin or your PC stops in the middle of an export, no half-finished video stays in your clips folder.
 - A clip whose name starts with a dot no longer disappears from your library.
 - Backspin closes right away, also when a storage does not answer.
-- Do several PCs keep their clips in the same storage? Update Backspin on all of them. 0.7.3 can delete the wrong clip there when a name was used before, and it cannot bring back clips that 0.8.0 put on a network share.
+- When you cut a clip that an older version uploaded, the storage keeps the uncut one too. It goes when you delete the clip there.
+- Do several PCs keep their clips in the same storage? Update Backspin on all of them. On a network share 0.7.3 can still delete or replace the wrong clip, and in your own S3 storage one that was uploaded before the update. It also cannot bring back clips that 0.8.0 put on a network share.
 
 ## v0.7.3
 

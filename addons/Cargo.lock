@@ -64,6 +64,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
+name = "beside"
+version = "0.1.0"
+dependencies = [
+ "backspin",
+]
+
+[[package]]
 name = "block-buffer"
 version = "0.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -89,6 +96,7 @@ dependencies = [
 name = "bsp-integration"
 version = "0.8.0"
 dependencies = [
+ "backspin-contract",
  "bsp-i18n",
  "bsp-model",
  "serde",

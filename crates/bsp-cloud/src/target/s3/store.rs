@@ -154,7 +154,6 @@ struct Inside {
     /// The versions so far, where they are kept.
     versions: Option<usize>,
     uploads: BTreeMap<String, Upload>,
-    takes_no_condition: bool,
     begun: usize,
     asked: Vec<Asked>,
     /// Connections whose request is held.
@@ -176,25 +175,6 @@ impl Inside {
         }
         under.push(object);
         version
-    }
-
-    /// Whether the condition of a write to `asked` holds; what is said when not.
-    fn refuses(&self, asked: &Asked) -> Option<Reply> {
-        let now = self.objects.get(&asked.object).and_then(|under| under.last());
-        let now = now.filter(|own| own.bytes.is_some());
-        let bare = |etag: &str| etag.trim_matches('"').to_owned();
-        let failed = || Reply::error("412 Precondition Failed", "PreconditionFailed");
-        if self.takes_no_condition {
-            return None;
-        }
-        if asked.header("if-none-match") == Some("*") && now.is_some() {
-            return Some(failed());
-        }
-        let wanted = asked.header("if-match")?;
-        match now {
-            None => Some(Reply::error("404 Not Found", "NoSuchKey")),
-            Some(now) => (bare(wanted) != bare(&now.etag)).then(failed),
-        }
     }
 
     /// The object `asked` is about: the version it names, or what has the name now.
@@ -279,12 +259,6 @@ impl Store {
         self.inside().objects.get(name)?.last()?.bytes.clone()
     }
 
-    /// It knows no condition for a write from now on, as a service that passes over what it does not
-    /// know.
-    pub fn takes_no_condition(&self) {
-        self.inside().takes_no_condition = true;
-    }
-
     /// It keeps every version of an object from now on.
     pub fn keep_versions(&self) {
         self.inside().versions.get_or_insert(0);
@@ -302,11 +276,22 @@ impl Store {
         self.lay(name, bytes).0
     }
 
+    /// Takes every version of an object away, as another PC does.
+    pub fn remove(&self, name: &str) {
+        self.inside().objects.remove(name);
+    }
+
     /// Its `ETag` and its version.
     fn lay(&self, name: &str, bytes: Vec<u8>) -> (String, Option<String>) {
         let object = self.whole(bytes);
         let etag = object.etag.clone();
         (etag, self.inside().store(name, object))
+    }
+
+    /// Puts a delete marker in front of the versions of `name`.
+    fn hide(&self, name: &str) {
+        let marker = Object { bytes: None, etag: String::new(), crc: None, version: None };
+        self.inside().store(name, marker);
     }
 
     /// Deletes what `asked` means: the version it names, else what has the name, in front of which a
@@ -321,8 +306,8 @@ impl Store {
             return Reply::error("412 Precondition Failed", "PreconditionFailed");
         }
         if inside.versions.is_some() && !asked.query.contains_key("versionId") {
-            let marker = Object { bytes: None, etag: String::new(), crc: None, version: None };
-            inside.store(&asked.object, marker);
+            drop(inside);
+            self.hide(&asked.object);
         } else if let Some((at, _)) = meant
             && let Some(under) = inside.objects.get_mut(&asked.object)
         {
@@ -519,8 +504,7 @@ impl Store {
                 None => Reply::error("404 Not Found", "NoSuchUpload"),
             },
             ("PUT", None) => {
-                let refused = self.inside().refuses(&asked);
-                if let Some(refused) = refused {
+                if let Some(refused) = self.refuses(&asked) {
                     return refused;
                 }
                 let (etag, version) = self.lay(&asked.object, asked.body);
@@ -531,6 +515,19 @@ impl Store {
             _ if asked.query.contains_key("list-type") => self.list(&asked),
             _ => self.reads(&asked),
         }
+    }
+
+    /// The answer to a write whose condition does not hold.
+    fn refuses(&self, asked: &Asked) -> Option<Reply> {
+        let bare = |etag: &str| etag.trim_matches('"').to_owned();
+        let inside = self.inside();
+        let now = inside.meant(asked).map(|(_, own)| bare(&own.etag));
+        let is_refused = match (asked.header("if-match"), &now) {
+            (Some(_), None) => return Some(Reply::error("404 Not Found", "NoSuchKey")),
+            (Some(wanted), Some(now)) => bare(wanted) != *now,
+            (None, now) => asked.header("if-none-match").is_some() && now.is_some(),
+        };
+        is_refused.then(|| Reply::error("412 Precondition Failed", "PreconditionFailed"))
     }
 
     fn begin(&self, asked: &Asked) -> Reply {
@@ -566,12 +563,10 @@ impl Store {
     }
 
     fn finish(&self, id: &str, asked: &Asked) -> Reply {
-        let mut inside = self.inside();
-        if inside.uploads.contains_key(id)
-            && let Some(refused) = inside.refuses(asked)
-        {
+        if let Some(refused) = self.refuses(asked) {
             return refused;
         }
+        let mut inside = self.inside();
         let Some(upload) = inside.uploads.remove(id) else {
             return Reply::error("404 Not Found", "NoSuchUpload");
         };
@@ -639,8 +634,12 @@ impl Store {
         for (id, upload) in inside.uploads.iter().filter(|(_, own)| own.object.starts_with(&prefix))
         {
             let object = &upload.object;
-            write!(body, "<Upload><Key>{object}</Key><UploadId>{id}</UploadId></Upload>")
-                .expect(OWN);
+            write!(
+                body,
+                "<Upload><Key>{object}</Key><UploadId>{id}</UploadId>\
+                 <Initiated>2026-11-12T00:00:00.000Z</Initiated></Upload>"
+            )
+            .expect(OWN);
         }
         Reply::new("200 OK").with(body + "</ListMultipartUploadsResult>")
     }

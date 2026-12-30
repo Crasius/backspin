@@ -58,6 +58,7 @@ use bsp_model::addon::AddonId;
 use bsp_model::ids::ClipId;
 use bsp_model::time::Clock;
 use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 
 pub use self::links::{keep_link_files, plays};
 pub use self::memory::Before;
@@ -110,6 +111,8 @@ pub struct Ground {
     /// The id clips know their copies by (`bsp_store::packages::name_in_sidecars`).
     pub id: AddonId,
     pub paths: AppPaths,
+    /// The host's hold of the clips.
+    pub library: Arc<Catalogue>,
     pub clock: Arc<dyn Clock>,
     pub pacing: Pacing,
     /// The recorder's pipe, for its word on games.
@@ -319,6 +322,7 @@ fn serve(
     let setup = Setup {
         id: ground.id.clone(),
         paths: ground.paths.clone(),
+        library: Arc::clone(&ground.library),
         clock: Arc::clone(&ground.clock),
         recorder_pipe: ground.recorder_pipe.clone(),
         app_pipe: ground.app_pipe.clone(),

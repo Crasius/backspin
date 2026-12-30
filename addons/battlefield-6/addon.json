@@ -2,7 +2,7 @@
   "id": "battlefield-6",
   "name": "Battlefield 6",
   "version": "1.0.0",
-  "contract": 5,
+  "contract": 6,
   "description": "Auto clips of your multi-kills.",
   "author": "Northbyte",
   "has_code": false,

@@ -128,8 +128,7 @@ fn a_focused_speed_keeps_the_arrow_keys() {
 #[test]
 fn each_tracks_switch_and_volume_set_its_mix_and_carry_over() {
     let mut rig = Rig::open("tracks", Labels::Off);
-    rig.harness.get_by_role_and_label(Role::Switch, "Game").click();
-    rig.harness.run_steps(2);
+    rig.reach(Role::Switch, "Game");
     assert!(rig.shell().editor().player().tracks()[0].muted, "the game track is off");
 
     rig.harness.get_by_role_and_label(Role::Slider, "Microphone volume").focus();
@@ -157,8 +156,7 @@ fn each_tracks_switch_and_volume_set_its_mix_and_carry_over() {
 #[test]
 fn space_plays_with_a_switch_focused_and_enter_still_presses_it() {
     let mut rig = Rig::open("space-switch", Labels::Off);
-    rig.harness.get_by_role_and_label(Role::Switch, "Game").click();
-    rig.harness.run_steps(2);
+    rig.reach(Role::Switch, "Game");
     rig.harness.get_by_role_and_label(Role::Switch, "Game").focus();
     rig.harness.run_steps(2);
     assert!(rig.shell().editor().player().tracks()[0].muted);

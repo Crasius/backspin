@@ -3,10 +3,11 @@
 //! then from the replay buffer.
 //!
 //! - **The game brings data and pure code** ([`ReportDef`]): who answers, the only hosts its
-//!   fetch may reach, the root of its loopback API, how long a match its replay buffer must
-//!   hold, and the fetch ([`ReportFetch`]): the game's steps over an I/O the machinery
-//!   implements ([`ReportIo`]; `bsp_events::report`). The game's crate opens no socket, no file
-//!   and no thread (repo-lint RL005), so its fetch tests with an I/O of the test's own.
+//!   fetch may reach, the only file it may read, the root of its loopback API, how long a match
+//!   its replay buffer must hold, and the fetch ([`ReportFetch`]): the game's steps over an I/O
+//!   the machinery implements ([`ReportIo`]; `bsp_events::report`). The game's crate opens no
+//!   socket, no file and no thread (repo-lint RL005), so its fetch tests with an I/O of the
+//!   test's own.
 //! - **What a fetch is handed** ([`ReportFetch::Query`]): what the game's live source knows of
 //!   the finished match (its log's [`crate::LogQuery`]: the match's id, the host that serves
 //!   it). A query of another type fails the attempt.
@@ -53,6 +54,10 @@ pub struct ReportDef {
     /// The only hosts its fetch may reach past this machine: exact DNS names, lowercase.
     #[serde(deserialize_with = "kept::texts")]
     pub hosts: &'static [Str],
+    /// The only file its fetch may read, below the user's `AppData\Local`, one name per entry;
+    /// empty for a fetch that reads none.
+    #[serde(default, deserialize_with = "kept::texts", skip_serializing_if = "<[Str]>::is_empty")]
+    pub file: &'static [Str],
     /// The one root its provider's loopback API chains to (PEM); `None` for a fetch without a
     /// loopback step.
     #[serde(default, deserialize_with = "kept::maybe_text")]

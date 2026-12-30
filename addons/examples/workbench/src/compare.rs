@@ -3,7 +3,7 @@
 
 use backspin::prelude::*;
 
-use crate::{Workbench, page_intro};
+use crate::page_intro;
 
 const ZOOM_STEP: f32 = 0.25;
 const LEAST_ZOOM: f32 = 1.0;
@@ -48,21 +48,31 @@ impl Frame {
     }
 }
 
-impl Workbench {
-    pub fn compare_page(&self) -> View {
+/// The same frame from two exports.
+#[component]
+pub struct FrameCompare {
+    mode: State<usize>,
+    #[default(1.0)]
+    zoom: State<f32>,
+}
+
+impl Component for FrameCompare {
+    fn view(&self) -> View {
         let intro = page_intro(
             "Frame Comparison",
             "Drag the divider or compare side by side. Ctrl+wheel zooms both frames together.",
         );
-        let zoom = self.compare_zoom.get();
-        let is_wipe = self.compare_mode.get() == 0;
+        let zoom = self.zoom.get();
+        let is_wipe = self.mode.get() == 0;
         let frames = if is_wipe { frames_under_divider(zoom) } else { frames_side_by_side(zoom) };
         let frames = column(frames).on(Wheel.ctrl(), Self::zoom_frames_by_wheel);
-        scroll(column((intro, self.compare_toolbar(), frames)).gap(Space::Medium).pad(Space::Large))
+        scroll(column((intro, self.toolbar(), frames)).gap(Space::Medium).pad(Space::Large))
     }
+}
 
-    fn compare_toolbar(&self) -> View {
-        let zoom_percent = format!("{:.0}%", self.compare_zoom.get() * 100.0);
+impl FrameCompare {
+    fn toolbar(&self) -> View {
+        let zoom_percent = format!("{:.0}%", self.zoom.get() * 100.0);
         let zoom_out =
             button("").icon(Icon::MINUS).quiet().named("Zoom out").on_click(Self::zoom_frames_out);
         let zoom_in =
@@ -75,7 +85,7 @@ impl Workbench {
         ))
         .gap(Space::Tiny)
         .align(Align::Center);
-        row((segments(["Wipe", "Side by side"], &self.compare_mode), spacer(), zoom_controls))
+        row((segments(["Wipe", "Side by side"], &self.mode), spacer(), zoom_controls))
             .gap(Space::Small)
             .when(narrow(520.0), Roomed::down)
     }
@@ -89,7 +99,7 @@ impl Workbench {
     }
 
     fn reset_frame_zoom(&self) {
-        self.compare_zoom.set(1.0);
+        self.zoom.set(1.0);
     }
 
     fn zoom_frames_by_wheel(&self, hand: HandAt) {
@@ -98,7 +108,7 @@ impl Workbench {
     }
 
     fn change_frame_zoom(&self, change: f32) {
-        self.compare_zoom.update(|zoom| *zoom = (*zoom + change).clamp(LEAST_ZOOM, MOST_ZOOM));
+        self.zoom.update(|zoom| *zoom = (*zoom + change).clamp(LEAST_ZOOM, MOST_ZOOM));
     }
 }
 

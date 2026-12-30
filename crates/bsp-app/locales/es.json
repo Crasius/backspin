@@ -357,6 +357,7 @@
     "disk_full": "La unidad de la carpeta de exportaciones está llena. No quedaron restos.",
     "ten_bit": "No se puede exportar un clip de 10 bits.",
     "source": "No se pudo leer el clip. Puede estar dañado o ya no estar en su carpeta.",
+    "film": "La imagen “{title}” sobre el clip ya no está o no se puede leer. Quítala del clip o vuelve a agregarla.",
     "stopped": "La exportación se detuvo con un error.",
     "no_worker": "Backspin Recorder.exe hace la exportación y no se inició. Debe estar junto a Backspin.exe.",
     "no_preset": "Su preset ya no existe. Elige otro.",

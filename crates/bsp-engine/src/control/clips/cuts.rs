@@ -371,7 +371,7 @@ fn write(control: &mut Control, part: Part, loss: Option<Loss>) -> Result<Saved,
         labels,
         input,
         end_missing: loss,
-        paths: control.paths.clone(),
+        library: Arc::clone(&control.library),
         utc_offset_minutes: platform::utc_offset_minutes(),
     };
     let job = match (part.limit, part.manual) {

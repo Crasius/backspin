@@ -65,8 +65,16 @@ pub struct AppPaths {
 impl AppPaths {
     /// Folders of the current user with the default clips folder; apply the settings with
     /// [`AppPaths::with_storage`] once they are loaded (they live in the config folder).
+    ///
+    /// A build for tests has no folders of the user's own Backspin: a test that asks for them
+    /// without a profile once left its made-up clips in a real library, which uploaded them.
     pub fn for_user() -> io::Result<Self> {
-        Self::of_profile(profile::profile())
+        let profile = profile::profile();
+        if cfg!(any(test, feature = "test-support")) && profile.is_none() {
+            let why = format!("a test needs a profile of its own ({})", profile::VARIABLE);
+            return Err(io::Error::other(why));
+        }
+        Self::of_profile(profile)
     }
 
     /// The folders of the profile `profile`, `None` for the product. A Backspin of another
@@ -140,6 +148,12 @@ impl AppPaths {
     /// clips folder.
     pub fn game_picture_file(&self, game: &GameId) -> PathBuf {
         self.game_pictures_dir().join(format!("{}.jpg", game_folder_name(game)))
+    }
+
+    /// The user's own pictures in the looks for a game and for all games ([`crate::library::films::shelf`]), kept
+    /// with the settings that name them. Nothing is created.
+    pub fn look_pictures_dir(&self) -> PathBuf {
+        self.config.join("overlay-pictures")
     }
 
     /// The program file of each game the user added by it ([`crate::game_picture`], Programs):
@@ -366,6 +380,11 @@ mod tests {
 
     fn paths() -> AppPaths {
         AppPaths::new(PathBuf::from(r"C:\cfg"), PathBuf::from(r"C:\local"), PathBuf::from(r"C:\v"))
+    }
+
+    #[test]
+    fn a_test_never_gets_the_folders_of_the_users_own_backspin() {
+        assert_eq!(AppPaths::for_user().is_ok(), profile::profile().is_some());
     }
 
     #[test]

@@ -17,18 +17,26 @@ mod wire;
 pub use self::addons::{Added, AddonKey, GamePart, Looks};
 pub use self::addons::{Place, PlaceAsked, PlaceFix, PlaceState, PlaceTone, Standing};
 pub use self::kinds::{Action, Page, Section, Setup};
+use std::path::PathBuf;
+
 use self::wire::Wire;
+
+use std::sync::Arc;
+
 use bsp_i18n::Kept;
 use bsp_ipc::{Command, Notice};
 use bsp_model::control::{DeviceInfo, GpuInfo, MicLevel};
 use bsp_model::game::{DetectedGame, GameId, GameIntegration};
 use bsp_model::settings::{AudioSettings, GameField, OverlaySettings, RecordingSettings, Settings};
+use bsp_model::time::Clock;
 use bsp_model::units::FrameSize;
 use bsp_store::AppPaths;
 use bsp_store::games_file;
 use bsp_store::library::view::GameUsage;
 use egui::{Context, Ui};
 use ui_base::platform::{PickExe, PickFolder, PickPicture, PickedFolder};
+use ui_base::runtime::Spawner;
+use ui_overlay::adding::Seen;
 
 use crate::activity::{ActivityLog, Level};
 use crate::drive::SsdCheck;
@@ -132,6 +140,10 @@ pub struct SettingsPage {
     pub(crate) places: addons::Places,
     /// What add-ons bring into the settings.
     pub(crate) added: Added,
+    /// The pictures the looks had since the start (`crate::ui::bind::overlay::pictures`).
+    pub(crate) pictures: Seen,
+    pub(crate) clock: Arc<dyn Clock>,
+    pub(crate) spawner: Spawner,
     /// What add-ons draw over the clips of the shown game, or of every one: the rows and the page
     /// of the input overlay show it (`crate::ui::bind::overlay`).
     pub(crate) layers: Layers,
@@ -157,7 +169,7 @@ impl SettingsPage {
         } = setup;
         let draft = load.settings;
         let paths = paths.with_storage(&draft.storage);
-        let mut activity = ActivityLog::new(clock, utc_offset_minutes);
+        let mut activity = ActivityLog::new(Arc::clone(&clock), utc_offset_minutes);
         if let Some(note) = &load.note {
             activity.push(Level::Warning, crate::activity::load_note(note, &paths));
         }
@@ -194,7 +206,7 @@ impl SettingsPage {
             backdrop: Loader::new(frames, spawner.clone(), backdrops),
             free: FreeSpaceReader::new(free_space, spawner.clone()),
             ssd: SsdCheck::new(buffer_drive, spawner.clone()),
-            saver: Saver::new(spawner),
+            saver: Saver::new(spawner.clone()),
             revision: 0,
             last_field: None,
             last_game: None,
@@ -208,6 +220,9 @@ impl SettingsPage {
             keyboards: input::Keyboards::default(),
             places: addons::Places::default(),
             added: Added::default(),
+            pictures: Seen::default(),
+            clock,
+            spawner,
             layers: Layers::default(),
         }
     }
@@ -298,16 +313,7 @@ impl SettingsPage {
     /// while another page shows, so a change reaches the recorder after the user left the page.
     pub fn poll(&mut self, ctx: &Context, link: &dyn RecorderLink) {
         crate::language::follow(self);
-        if self.wire.lists_wanted {
-            let lists = [
-                Command::ListAudioDevices,
-                Command::ListGpus,
-                Command::ListDetectedGames,
-                Command::ListIntegrations,
-            ];
-            // A failed send asks again in the next frame the app draws; no frame is requested.
-            self.wire.lists_wanted = !lists.iter().all(|command| link.send(command).is_ok());
-        }
+        wire::ask_for_lists(self, link);
         wire::send_queued(self, link);
         if std::mem::take(&mut self.save_wanted) {
             self.saver.schedule(When::Now, ctx.input(|input| input.time));
@@ -528,6 +534,11 @@ impl SettingsPage {
         self.activity.push(level, said);
     }
 
+    /// [`Self::log`] about the files in `folder`, which the entry opens.
+    pub fn log_about(&mut self, level: Level, said: impl Into<Kept>, folder: PathBuf) {
+        self.activity.push_about(level, said, Some(folder));
+    }
+
     /// The settings as the page shows them (normalized; saved or about to be).
     pub fn settings(&self) -> &Settings {
         &self.draft
@@ -538,8 +549,7 @@ impl SettingsPage {
         self.revision
     }
 
-    /// The detected games as the recorder listed them last (`games.json` until it does), with
-    /// a count of the lists that came in; the shell names a game by them.
+    /// The detected games as the recorder listed them last (`games.json` until it does) and the count of lists.
     pub fn detected_games(&self) -> (&[DetectedGame], u64) {
         (&self.detected_games, self.detected_revision)
     }
@@ -632,9 +642,13 @@ impl SettingsPage {
         self.backdrop.clear();
     }
 
-    /// Where the picture `game`'s tile shows came from (the user's own, Steam's or its program's
-    /// icon), once it is read; `None` while it loads or when the tile shows the name. Starts no
-    /// read: the walkthroughs check what the gallery drew.
+    /// The name of `game` in the gallery; its id while the gallery does not list it.
+    pub fn game_name<'a>(&'a self, game: &'a GameId) -> &'a str {
+        self.texts.name(game)
+    }
+
+    /// Where the picture `game`'s tile shows came from (the user's own, Steam's or its program's icon), once it
+    /// is read; `None` before and when the tile shows the name. Starts no read.
     pub fn game_picture(&self, game: &GameId) -> Option<crate::GamePicture> {
         self.art.shown(game, crate::ui::art::Kind::Header)
     }
@@ -644,8 +658,7 @@ impl SettingsPage {
         self.art.shown(game, crate::ui::art::Kind::Hero)
     }
 
-    /// Whether a game's picture or settings, the drive's free space or the replay buffer's drive
-    /// check the page asked for is still on its way (the shots wait for them).
+    /// Whether something the page asked for (a picture, a drive's room or its check) is on its way.
     pub fn is_loading(&self) -> bool {
         library::is_loading(self)
     }

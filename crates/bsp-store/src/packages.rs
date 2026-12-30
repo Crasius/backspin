@@ -34,7 +34,7 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 pub use backspin_contract::package::{CODE_FILE, COMPILED_FILE, PACKAGE_FILE};
-use backspin_contract::package::{Package, Permission, is_id};
+use backspin_contract::package::{Opening, Package, Permission, is_id};
 use backspin_contract::storage::STORAGE;
 use backspin_contract::{CONTRACT, is_known};
 use bsp_i18n::t;
@@ -406,6 +406,13 @@ fn problem_of(package: &Package, folder: &Path, name: &str, is_ours: bool) -> Op
     Some(t!("package.wrong", problem))
 }
 
+/// What Backspin opens for the games of `package` (`Description::opens`): nothing for a description
+/// nobody can read, whose package cannot be used either.
+pub fn opens(package: &Package) -> Vec<Opening> {
+    let games = package.setup.games.iter().filter_map(|game| Description::read(game).ok());
+    games.flat_map(|game| game.opens()).collect()
+}
+
 /// The file name for something an add-on named: small letters, digits, `-`, `_` and `.` stay, every
 /// other byte is `~` and its two hex digits, so two names never meet in one file of Windows,
 /// which does not tell `A` from `a`. A long name ends in a number made of all of it.
@@ -516,6 +523,11 @@ impl Choices {
 
     pub fn save(&self, paths: &AppPaths) -> io::Result<()> {
         json_file::save_json(&paths.addon_choices_file(), self)
+    }
+
+    /// Whether the user switched the add-on with this id off; of one that is not here nothing is known.
+    pub fn is_switched_off(&self, id: &str) -> bool {
+        self.addons.get(id).is_some_and(|choice| choice.is_on == Some(false))
     }
 
     /// Whether an add-on is on (module doc).

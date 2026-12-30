@@ -10,8 +10,8 @@ use std::fs;
 use std::os::windows::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
-use backspin_contract::link::{About, AddonState, Agreed, FromHost, ToHost, Who};
-use backspin_contract::package::{Package, Permission, Wish};
+use backspin_contract::link::{About, AddonState, Agreed, Condition, FromHost, ToHost, Who};
+use backspin_contract::package::{Opening, Opens, Package, Permission, Wish};
 use backspin_contract::place::Content;
 use backspin_contract::view::Kind;
 use backspin_contract::{Blob, encode};
@@ -52,11 +52,11 @@ fn install(app: &App, from: &Path, agreed: Option<Agreed>) {
 /// Waits for the question whether an update may do more; the yes to it.
 fn asked(app: &App, from: &Path) -> Agreed {
     app.until(|notice| match notice {
-        FromHost::WantsMore { path, addon, version, sum, wishes, .. } => {
+        FromHost::WantsMore { path, addon, version, sum, wishes, opens, .. } => {
             assert_eq!((path, addon.as_str()), (from.display().to_string(), "own"));
             assert!(wishes.iter().all(|own| own.reason == "to tag clips"));
             let permissions = wishes.into_iter().map(|own| own.permission).collect();
-            Some(Agreed { addon, version, sum, permissions })
+            Some(Agreed { addon, version, sum, permissions, opens })
         }
         _ => None,
     })
@@ -128,6 +128,38 @@ fn an_update_takes_over_after_a_yes_and_the_version_that_came_with_backspin_come
     assert!(!place.paths.user_packages_dir().join("own").exists());
 }
 
+/// The new version may do no more than the one before, and Backspin would ask another host for its
+/// game.
+#[test]
+fn an_update_whose_game_reaches_another_host_asks() {
+    let place = Place::new("update-host");
+    let shipped = place.programs.join(SHIPPED_FOLDER).join("own");
+    version(&shipped, "1.0.0", 1, &[]);
+    let update = place.paths.local_dir().join("from");
+    version(&update, "1.1.0", 2, &[]);
+    for (folder, hosts) in
+        [(&shipped, r#"["a.example"]"#), (&update, r#"["a.example","b.example"]"#)]
+    {
+        let file = folder.join(PACKAGE_FILE);
+        let mut package: Package = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        package.setup.games = vec![format!(r#"{{"id":"a-game","report":{{"hosts":{hosts}}}}}"#)];
+        fs::write(file, serde_json::to_vec(&package).unwrap()).unwrap();
+    }
+    sign(&update);
+    let _host = place.host(Limits::default(), Seams::default());
+    let app = place.app(Who::App);
+    app.start("own");
+
+    install(&app, &update, None);
+    let yes = asked(&app, &update);
+    let what = Opens::Host("b.example".to_owned());
+    assert_eq!(yes.opens, [Opening { game: "a-game".to_owned(), what }]);
+    assert_eq!(yes.permissions, []);
+    assert_eq!(letters(&app, 1), 1, "nothing changed yet");
+    install(&app, &update, Some(yes));
+    app.state("own", |own| is_version(own, "1.1.0", Some("1.0.0")));
+}
+
 /// A tool of before the pipe learned to ask hears why nothing happened.
 #[test]
 fn an_older_tool_hears_that_an_update_wants_more() {
@@ -168,7 +200,8 @@ fn an_update_goes_with_the_version_it_came_for() {
 }
 
 /// The setup took the add-on out while it was on, and the user puts a newer one in by a file: it would
-/// start by the switch of before, so it asks for all it wants.
+/// start by the switch of before, so it asks for all it wants. So does the same one in the place of
+/// itself, once that is damaged and did nothing of it any more.
 #[test]
 fn an_add_on_that_was_on_before_it_went_asks_when_it_comes_back() {
     let place = Place::new("update-back");
@@ -177,13 +210,21 @@ fn an_add_on_that_was_on_before_it_went_asks_when_it_comes_back() {
     place.app(Who::App).start("own");
     drop(host);
     fs::remove_dir_all(place.programs.join(SHIPPED_FOLDER).join("own")).unwrap();
-    let _host = place.host(Limits::default(), Seams::default());
+    let host = place.host(Limits::default(), Seams::default());
     let app = place.app(Who::App);
     install(&app, &update, None);
     let yes = asked(&app, &update);
-    install(&app, &update, Some(yes));
+    install(&app, &update, Some(yes.clone()));
     let now = app.state("own", |own| is_version(own, "1.1.0", None));
     assert!(now.is_on, "the user's switch stays");
+    drop((app, host));
+
+    fs::write(place.paths.user_packages_dir().join("own").join(CODE_FILE), "damaged").unwrap();
+    let _host = place.host(Limits::default(), Seams::default());
+    let app = place.app(Who::App);
+    app.state("own", |own| matches!(own.condition, Condition::Cannot(_)));
+    install(&app, &update, None);
+    assert_eq!(asked(&app, &update), yes);
 }
 
 /// Windows holds a file of the update, or the version it came for is damaged: what works goes on.

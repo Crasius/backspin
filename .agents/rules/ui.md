@@ -97,7 +97,7 @@ States and wording:
 - UW-03: Transport errors, HTML bodies, escaped entities and internal codes are mapped to plain sentences that name the real reason (missing file, locked file, unsupported codec) before they reach the screen.
 - UW-04: An absent item is a state, not an error ("This clip has no microphone track"), drawn greyed with no failure wording.
 - UW-05: A read that started before the user's own write never undoes it (write epoch, reads stamped at their start). [unit test: rename then stale refresh keeps the new name]
-- UW-06: Retry uses the current input, never the copy taken before the failure.
+- UW-06: Retry uses the current input, never the copy taken before the failure. Only a delete's Retry keeps the clip as the user saw it when they said yes: another file in its place is not what they gave up.
 - UW-07: Navigating away or opening an incoming clip while the editor has unsaved in/out points asks first or keeps them; nothing typed or set is lost silently.
 - UW-08: A clip that cannot play (file missing, codec unsupported, still being written) is greyed with the reason in its tooltip and its direct action.
 

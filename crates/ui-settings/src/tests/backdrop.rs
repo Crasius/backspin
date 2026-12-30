@@ -25,12 +25,14 @@ use ui_overlay::canvas::Stage;
 use ui_theme::test_support::{repaint_sources, shots};
 
 use super::Settle as _;
+use super::overlay::showing;
 use super::own::{cs2, open_tab, settings as with_cs2};
 use super::{Scratch, State, filed, harness, press, saved, settle, writes_end};
 use crate::Frames;
 use crate::logic::backdrop::{self, FRAME, LibraryClip, NEWEST, SCENE, Shown};
 use crate::ui::bind::backdrop::{picker, strip};
-use crate::ui::bind::overlay::{EDIT, OVERLAY_FOR, PICTURE};
+use crate::ui::bind::overlay::head::OVERLAY_FOR;
+use crate::ui::bind::overlay::{EDIT, PICTURE};
 
 const AREA: Vec2 = vec2(1440.0, 900.0);
 const CS2: &str = "Counter-Strike 2";
@@ -385,7 +387,7 @@ fn drag(harness: &mut Harness<'_, State>, from: Pos2, to: Pos2) {
 #[test]
 fn undo_takes_back_a_key_move_and_a_background() {
     let scratch = Scratch::new("overlay-backdrop-undo");
-    let mut harness = harness(&scratch, Settings::default(), AREA);
+    let mut harness = harness(&scratch, showing(Settings::default()), AREA);
     harness.run_settled();
     harness.state_mut().page_mut().set_clips(library());
     open_editor(&mut harness);

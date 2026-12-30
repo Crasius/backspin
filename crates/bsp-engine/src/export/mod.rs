@@ -23,8 +23,9 @@
 //!    graphics card without the codec, or one that does not decode the clip, fails before anything is
 //!    read.
 //! 2. **Encode** (`pass`), one pass: decode from the keyframe before the part, pick the frames of
-//!    the new rate (`pick`), lay the layers over them (`pass::layers`), scale, encode (`pass::encode`) into a temp
-//!    file beside the destination (`spool`). All of it happens on the card, and no picture leaves it.
+//!    the new rate (`pick`), lay the layers over them (`pass::layers`) and the user's pictures and videos
+//!    between those (`source::films`), scale, encode (`pass::encode`) into a temp file beside the
+//!    destination (`spool`). All of it happens on the card, and no picture leaves it.
 //!    A job with a size runs this again at a lower bitrate while the result is too large, three passes
 //!    at most (`fit`).
 //! 3. **The sound** (`mix`) is read beside the first pass, on a thread of its own: the kept tracks
@@ -70,6 +71,7 @@ use bsp_model::time::{Clock, TimeSpan};
 use fit::{Made, Target};
 use pass::{Held, Passes, Pipeline};
 use source::Clip;
+use source::films::Film;
 use write::{Encoded, NewFile, Sounds, Tracks};
 
 /// What a [`Cause::Undecodable`] carries, for the worker that words it (`bsp-recorder`).
@@ -102,7 +104,9 @@ pub fn run(
     let started = clock.now();
     let clip = Clip::open(&job.source, job.range)?;
     let target = Target::resolve(&job.video, &job.sound, &clip)?;
-    job.layers.as_deref().map(pass::layers::readable).transpose()?;
+    let over = job.layers.as_deref().map(pass::layers::head).transpose()?;
+    let films = over.as_ref().map(|reel| Film::all(reel, &clip, &target)).transpose()?;
+    let films = films.unwrap_or_default();
     if let Some(folder) = job.destination.parent() {
         std::fs::create_dir_all(folder).map_err(ExportError::Destination)?;
         spool::has_room(&target, bsp_store::free_space(folder))?;
@@ -111,7 +115,8 @@ pub fn run(
     let passes = Passes {
         clip: &clip,
         target: &target,
-        layers: job.layers.as_deref(),
+        layers: job.layers.as_deref().filter(|_| over.is_some_and(|reel| reel.layers > 0)),
+        films: &films,
         destination: &job.destination,
         adapter: job.adapter.as_ref(),
         clock,

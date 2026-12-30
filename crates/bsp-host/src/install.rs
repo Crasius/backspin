@@ -14,8 +14,9 @@
 //! - **Our ids are for what we signed**, and one of ours is taken only when it is newer than the
 //!   version that works there: an old version with an old fault is no update, whoever offers it. The
 //!   one way back is to the version that came with Backspin (`crate::core`).
-//! - **What it wants to do beyond the one before is asked first** ([`Refused::WantsMore`]), whenever it
-//!   is on once it is there. Whether it is on is what the user chose, also where the one before is
+//! - **What it wants beyond the one before is asked first** ([`Refused::WantsMore`]), whenever it
+//!   is on once it is there: its permissions, and what Backspin itself opens for its games
+//!   (`packages::opens`). Whether it is on is what the user chose, also where the one before is
 //!   damaged or gone; what it says of that itself does not count. A yes is to one package
 //!   ([`Agreed`]), and another one at the same path is asked about again.
 //! - **A developer builds right into its place.** The same is asked and refused of that; only the swap
@@ -26,7 +27,7 @@ use std::io::{self, Read, Write as _};
 use std::path::Path;
 
 use backspin_contract::link::Agreed;
-use backspin_contract::package::{Package, Permission, Wish, is_id};
+use backspin_contract::package::{Opening, Package, Permission, is_id};
 use bsp_i18n::t;
 use bsp_store::AppPaths;
 use bsp_store::packages::arriving::Arriving;
@@ -57,8 +58,29 @@ impl Arrived {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Before<'a> {
     pub(crate) choice: &'a Choice,
-    /// What the package that is there asks for.
-    pub(crate) wishes: &'a [Wish],
+    /// The package that is there: what it may do needs no other yes. None that cannot be used, for
+    /// it did nothing of what it asks for.
+    pub(crate) package: Option<&'a Package>,
+}
+
+/// What a package wants beyond the one before.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct More {
+    pub(crate) permissions: Vec<Permission>,
+    /// What Backspin would open for its games.
+    pub(crate) opens: Vec<Opening>,
+}
+
+impl More {
+    /// All that `package` wants.
+    fn all_of(package: &Package) -> Self {
+        let permissions = package.setup.permissions.iter().map(|wish| wish.permission.clone());
+        Self { permissions: permissions.collect(), opens: packages::opens(package) }
+    }
+
+    fn is_nothing(&self) -> bool {
+        self.permissions.is_empty() && self.opens.is_empty()
+    }
 }
 
 /// Why a package did not take its place.
@@ -67,7 +89,7 @@ pub(crate) enum Refused {
     /// In words for the user.
     Because(String),
     /// It wants to do this too, and nobody agreed to it.
-    WantsMore { package: Box<Package>, sum: String, more: Vec<Permission> },
+    WantsMore { package: Box<Package>, sum: String, more: More },
 }
 
 impl From<String> for Refused {
@@ -145,8 +167,8 @@ pub(crate) fn place(
     }
     let is_on = packages::with(paths, programs, found.clone())
         .is_some_and(|counts| before.choice.is_on(&counts));
-    let more = beyond(&found, &sum, before.wishes, agreed);
-    if is_on && !more.is_empty() {
+    let more = beyond(&found, &sum, before.package, agreed);
+    if is_on && !more.is_nothing() {
         return Err(Refused::WantsMore { package: Box::new(found.package), sum, more });
     }
     let failed = |error: io::Error| not_copied(name, &error);
@@ -158,18 +180,20 @@ pub(crate) fn place(
         .ok_or_else(|| failed(io::ErrorKind::NotFound.into()).into())
 }
 
-/// What the package `found` wants to do beyond `wishes`, those of the one before, and what the user
-/// `agreed` to.
-fn beyond(found: &Found, sum: &str, wishes: &[Wish], agreed: Option<&Agreed>) -> Vec<Permission> {
-    let Package { id, version, setup, .. } = &found.package;
+/// What the package `found` wants beyond the one `before` and what the user `agreed` to.
+fn beyond(found: &Found, sum: &str, before: Option<&Package>, agreed: Option<&Agreed>) -> More {
+    let Package { id, version, .. } = &found.package;
     let is_to_it =
         |own: &&Agreed| (&own.addon, &own.version, own.sum.as_str()) == (id, version, sum);
-    let agreed = agreed.filter(is_to_it).map_or(&[][..], |own| &own.permissions);
-    let may = |own: &Permission| {
-        agreed.contains(own) || wishes.iter().any(|before| before.permission == *own)
-    };
-    let own = setup.permissions.iter().map(|wish| &wish.permission);
-    own.filter(|own| !may(own)).cloned().collect()
+    let mut may = before.map(More::all_of).unwrap_or_default();
+    if let Some(yes) = agreed.filter(is_to_it) {
+        may.permissions.extend_from_slice(&yes.permissions);
+        may.opens.extend_from_slice(&yes.opens);
+    }
+    let mut more = More::all_of(&found.package);
+    more.permissions.retain(|own| !may.permissions.contains(own));
+    more.opens.retain(|own| !may.opens.contains(own));
+    more
 }
 
 /// `name` is the add-on's, or its file's.

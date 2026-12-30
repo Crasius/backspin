@@ -24,6 +24,7 @@ use bsp_model::clip::{SIDECAR_VERSION, Sidecar};
 use bsp_model::ids::ClipId;
 use bsp_model::time::{TimeSpan, WallTime};
 use bsp_model::units::{Bitrate, FrameRate};
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::{AppPaths, library};
 use serde::Deserialize;
 use serde_json::{Value, json, to_value};
@@ -61,13 +62,14 @@ fn fill(videos: &Path) -> Done {
     say(&format!("Drawing {} clips. This happens once and takes a few minutes.", numbered.len()));
     let files: Vec<_> = numbered.iter().map(|(id, clip)| file_of(&paths, *id, clip)).collect();
     let drawn = draw(videos, &paths, &numbered, &files)?;
+    let own = Catalogue::of(&paths);
     for ((id, clip), file) in numbered.iter().zip(&files) {
         let video = drawn.iter().find(|own| own.file == *file);
         let video = video.ok_or_else(|| format!("{} was not drawn", file.display()))?;
         // Before the clip's data: a start that ends in between writes both again.
         let hands = input::file(clip, u32::try_from(video.duration_ms)?, u32::try_from(*id)?)?;
         fs::write(library::input::input_path(file), hands)?;
-        library::write_new(&sidecar(*id, clip, video, now)?, file)?;
+        library::write_new(&own, &sidecar(*id, clip, video, now)?, file)?;
     }
     fs::create_dir_all(paths.config_dir())?;
     fs::write(paths.config_dir().join("collections.json"), clips::COLLECTIONS)?;

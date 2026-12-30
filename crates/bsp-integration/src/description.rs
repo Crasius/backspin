@@ -8,15 +8,21 @@
 //!   from: each is one plain name, so none of them leaves it.
 //! - **Files and connections are for the games of Backspin.** A push, a poll, a log, stats files, a
 //!   match report and the setting a HUD profile needs make the recorder or the app open something,
-//!   which no permission the user sees says. A game from elsewhere brings screen rules; its add-on's
-//!   own code reads the folders and reaches the hosts the user allowed it.
+//!   which no permission of its add-on says. A game from elsewhere brings screen rules; its
+//!   add-on's own code reads the folders and reaches the hosts the user allowed it.
+//! - **What ours open is said** ([`Description::opens`]), each host, port, file and folder, so the
+//!   user reads it with the permissions of the add-on, and an update that opens more is asked about
+//!   (`bsp_host`'s `install`). Whatever makes Backspin open something more has to stand there.
 //! - **A number of its own** ([`FORMAT`]): a later Backspin may say more of a game, and an earlier
 //!   one refuses what it does not know.
 
 use std::path::{Component, Path};
 
+use backspin_contract::package::{Opening, Opens};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
+
+use crate::LogRoot;
 
 /// The format [`crate::Game::to_json`] writes; a description without a number is of the first.
 pub const FORMAT: u32 = 1;
@@ -25,16 +31,22 @@ const fn first() -> u32 {
     1
 }
 
+const LOCAL: &str = r"AppData\Local";
+const LOCAL_LOW: &str = r"AppData\LocalLow";
+/// Where Steam installs games, in each of its libraries.
+const COMMON: &str = r"steamapps\common";
+
 /// The parts of a game's description that name something outside it (module doc). It keeps nothing:
 /// the game itself holds for the rest of the process once it is read.
 #[derive(Debug, Deserialize)]
 pub struct Description {
     id: String,
+    steam_app_id: Option<u32>,
     gsi: Option<Push>,
-    poll: Option<IgnoredAny>,
+    poll: Option<Poll>,
     stats: Option<Stats>,
     log: Option<Log>,
-    report: Option<IgnoredAny>,
+    report: Option<Report>,
     hud: Option<Hud>,
 }
 
@@ -42,6 +54,11 @@ pub struct Description {
 struct Push {
     install_dir: String,
     config_dir: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Poll {
+    port: u16,
 }
 
 #[derive(Debug, Deserialize)]
@@ -65,8 +82,17 @@ struct History {
 
 #[derive(Debug, Deserialize)]
 struct Log {
+    root: LogRoot,
     folder: Vec<String>,
     file: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct Report {
+    hosts: Vec<String>,
+    #[serde(default)]
+    file: Vec<String>,
+    loopback_root: Option<IgnoredAny>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -148,9 +174,9 @@ impl Description {
         for name in names.iter().filter(|name| !is_plain(name)) {
             problems.push(format!("`{name}` is no name of one file or folder"));
         }
-        if !is_ours && !self.opens().is_empty() {
-            let opens = self.opens().join("` and `");
-            problems.push(format!("`{opens}` is for the games that come with Backspin"));
+        if !is_ours && !self.sources().is_empty() {
+            let sources = self.sources().join("` and `");
+            problems.push(format!("`{sources}` is for the games that come with Backspin"));
         }
         problems
     }
@@ -170,10 +196,11 @@ impl Description {
             names.extend(folder);
             names.extend(history.iter().flat_map(|own| &own.database));
         }
-        if let Some(Log { folder, file }) = &self.log {
+        if let Some(Log { folder, file, .. }) = &self.log {
             names.extend(folder);
             names.push(file);
         }
+        names.extend(self.report.iter().flat_map(|own| &own.file));
         names.extend(self.settings().into_iter().flat_map(|own| match &own.file {
             File::LocalAppData(parts) => parts.as_slice(),
             File::SteamManifest => &[],
@@ -191,8 +218,54 @@ impl Description {
         needs.language.iter().chain(colours).collect()
     }
 
-    /// What of it makes Backspin open a file, a port or a connection.
-    fn opens(&self) -> Vec<&'static str> {
+    /// Every host, port, file and folder it makes Backspin open, each once (module doc).
+    pub fn opens(&self) -> Vec<Opening> {
+        let mut opens = Vec::new();
+        if let Some(Push { install_dir, config_dir }) = &self.gsi {
+            opens.push(Opens::Writes(below(&below(COMMON, [install_dir]), config_dir)));
+        }
+        opens.extend(self.poll.iter().map(|own| Opens::Port(Some(own.port))));
+        if let Some(Stats { root, folder, history }) = &self.stats {
+            let root = match root {
+                Root::SteamInstall(name) => below(COMMON, [name]),
+                // The folder of whoever plays.
+                Root::LocalLowPlayers(parts) => below(LOCAL_LOW, parts) + r"\*",
+            };
+            opens.push(Opens::Reads(below(&root, folder)));
+            opens.extend(history.iter().map(|own| Opens::Reads(below(&root, &own.database))));
+        }
+        if let Some(Log { root, folder, file }) = &self.log {
+            let root = match root {
+                LogRoot::LocalAppData => LOCAL,
+            };
+            opens.push(Opens::Reads(below(root, folder.iter().chain([file]))));
+        }
+        if let Some(Report { hosts, file, loopback_root }) = &self.report {
+            opens.extend(hosts.iter().cloned().map(Opens::Host));
+            if !file.is_empty() {
+                opens.push(Opens::Reads(below(LOCAL, file)));
+            }
+            opens.extend(loopback_root.as_ref().map(|_| Opens::Port(None)));
+        }
+        opens.extend(self.settings().into_iter().filter_map(|own| match &own.file {
+            File::LocalAppData(parts) => Some(Opens::Reads(below(LOCAL, parts))),
+            File::SteamManifest => {
+                let id = self.steam_app_id?;
+                Some(Opens::Reads(format!(r"steamapps\appmanifest_{id}.acf")))
+            }
+        }));
+        let mut said: Vec<Opening> = Vec::new();
+        for what in opens {
+            let own = Opening { game: self.id.clone(), what };
+            if !said.contains(&own) {
+                said.push(own);
+            }
+        }
+        said
+    }
+
+    /// What of it makes Backspin open a file, a port or a connection, by its name here.
+    fn sources(&self) -> Vec<&'static str> {
         let named = [
             ("gsi", self.gsi.is_some()),
             ("poll", self.poll.is_some()),
@@ -203,6 +276,11 @@ impl Description {
         ];
         named.into_iter().filter_map(|(name, is_there)| is_there.then_some(name)).collect()
     }
+}
+
+/// The place of `parts`, one below the other, in the folder `root`.
+fn below<'a>(root: &str, parts: impl IntoIterator<Item = &'a String>) -> String {
+    parts.into_iter().fold(root.to_owned(), |path, part| path + r"\" + part)
 }
 
 /// `the-finals`: what names a game's folder of clips and its settings.
@@ -286,10 +364,54 @@ mod tests {
             let own = problems(&hud("en", &needs), false);
             assert_eq!(own, ["`hud.needs` is for the games that come with Backspin"]);
         }
-        let report = json!({ "id": "a", "report": {}, "poll": {} });
-        assert_eq!(problems(&report, false).len(), 1);
+        let report =
+            json!({ "id": "a", "report": { "hosts": ["a.example"] }, "poll": { "port": 1 } });
+        let own = problems(&report, false);
+        assert_eq!(own, ["`poll` and `report` is for the games that come with Backspin"]);
         let colours = json!({ "colours": { "default_only": null } });
         assert_eq!(problems(&hud("en", &colours), false), [""; 0], "it only says so");
+    }
+
+    /// The user reads this list and says yes to it: every source is in it, with all it opens.
+    #[test]
+    fn whatever_backspin_opens_for_a_game_is_said() {
+        let opens = |source: &str, own: Value| {
+            let game = json!({ "id": "a", "steam_app_id": 730, source: own });
+            let said = Description::read(&game.to_string()).unwrap().opens();
+            assert!(said.iter().all(|own| own.game == "a"));
+            said.into_iter().map(|own| own.what).collect::<Vec<_>>()
+        };
+        let reads = |place: &str| Opens::Reads(place.to_owned());
+        let push = json!({ "install_dir": "Game", "config_dir": ["game", "cfg"] });
+        let folder = r"steamapps\common\Game\game\cfg".to_owned();
+        assert_eq!(opens("gsi", push), [Opens::Writes(folder)]);
+        assert_eq!(opens("poll", json!({ "port": 2999 })), [Opens::Port(Some(2999))]);
+        let runs = json!({ "root": { "steam_install": "Game" }, "folder": ["stats"] });
+        assert_eq!(opens("stats", runs), [reads(r"steamapps\common\Game\stats")]);
+        let runs = json!({
+            "root": { "local_low_players": ["Maker", "Users"] },
+            "folder": ["Replay"],
+            "history": { "database": ["runs.db"] },
+        });
+        let users = r"AppData\LocalLow\Maker\Users\*";
+        let said = [reads(&format!(r"{users}\Replay")), reads(&format!(r"{users}\runs.db"))];
+        assert_eq!(opens("stats", runs), said);
+        let log = json!({ "root": "local_app_data", "folder": ["Game", "Logs"], "file": "a.log" });
+        assert_eq!(opens("log", log), [reads(r"AppData\Local\Game\Logs\a.log")]);
+        let report = json!({
+            "hosts": ["a.example", "b.example"], "file": ["Client", "lock"], "loopback_root": "PEM",
+        });
+        let [a, b] = ["a.example", "b.example"].map(|own| Opens::Host(own.to_owned()));
+        let said = [a.clone(), b, reads(r"AppData\Local\Client\lock"), Opens::Port(None)];
+        assert_eq!(opens("report", report), said);
+        assert_eq!(opens("report", json!({ "hosts": ["a.example"], "loopback_root": null })), [a]);
+        let steam = json!({ "file": "steam_manifest", "read": "steam_language" });
+        let needs = json!({ "language": steam, "colours": { "default_only": steam } });
+        let said = [reads(r"steamapps\appmanifest_730.acf")];
+        assert_eq!(opens("hud", json!({ "languages": [], "needs": needs })), said, "once");
+        let needs = json!({ "language": setting(&["Game", "a.ini"]), "colours": "any" });
+        let said = [reads(r"AppData\Local\Game\a.ini")];
+        assert_eq!(opens("hud", json!({ "languages": [], "needs": needs })), said);
     }
 
     #[test]

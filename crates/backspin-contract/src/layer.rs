@@ -12,6 +12,8 @@
 //!   layer's size, the set of its pieces.
 //! - **Pieces** ([`Pieces`]) are for a layer that is a group: keys, cards, counters. The user shows,
 //!   hides, moves, sizes and names each on a stage of the layer's own. No two share room.
+//! - **Films** ([`Film`]) are what the user lays over a clip by themselves, a picture of theirs, as many as
+//!   they like. The app shows them by itself and never asks the add-on for a frame.
 //! - **Words** come from the add-on, in the user's language. One that is a message says so; it is
 //!   written as in a language file (`{count, plural, one {# key} other {# keys}}`).
 //!
@@ -60,6 +62,18 @@ pub struct Layer {
     pub sections: Vec<Section>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pieces: Option<Box<Pieces>>,
+    /// The user adds these, and nothing is there until they did. Of the rest only [`Self::spot`] counts
+    /// then: where a new one stands.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub film: Option<Film>,
+}
+
+/// What the user lays over a clip by themselves (module doc).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Film {
+    /// A picture from a file of the user's.
+    Picture,
 }
 
 /// What the app says of a layer beside its title.
@@ -74,10 +88,6 @@ pub struct LayerWords {
     pub on_picture: String,
     /// Its corner that sizes it: `Size the mouse overlay`.
     pub corner: String,
-    /// What it is in one line. A message: `{key}` is what the row of that key shows without its
-    /// unit, a number with the decimals its steps have, `{set}` the set of its pieces, `{count}`
-    /// how many of them are shown.
-    pub sums_up: String,
     /// What stands in place of its look for a clip without recorded keys. Empty for a layer that
     /// does without.
     pub no_keys: String,
@@ -519,7 +529,6 @@ impl Layer {
         each(&format!("{at}.customize"), &mut words.customize);
         each(&format!("{at}.on_picture"), &mut words.on_picture);
         each(&format!("{at}.corner"), &mut words.corner);
-        each(&format!("{at}.sums_up"), &mut words.sums_up);
         each(&format!("{at}.no_keys"), &mut words.no_keys);
         each(&format!("{at}.search"), &mut words.search);
         for look in &mut self.looks {

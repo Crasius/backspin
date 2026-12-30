@@ -19,7 +19,7 @@ use backspin_contract::package::Setup;
 use bsp_ipc::PipeEvent;
 use bsp_ipc::host::{HostClient, host_pipe_name};
 use bsp_store::AppPaths;
-use bsp_store::packages::proof;
+use bsp_store::packages::{self, proof};
 use bsp_wasm::Engine;
 
 use crate::build::{self, Speed};
@@ -129,6 +129,7 @@ impl Backspin {
                     version: package.version.clone(),
                     sum: proof::sum(&staged).map_err(|error| error.to_string())?,
                     permissions: wishes.map(|own| own.permission.clone()).collect(),
+                    opens: packages::opens(package),
                 };
                 let path = staged.display().to_string();
                 send(&ToHost::Install { path, agreed: Some(agreed) })?;

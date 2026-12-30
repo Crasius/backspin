@@ -57,9 +57,9 @@ pub(super) fn grouped(
     groups
 }
 
-/// What stands over a group of clips on the wall ([`Setup::wall`]). It has one form for every
-/// game, so a wall of several games stays calm. Over a single clip there is no heading: its title
-/// and line stand on the card.
+/// What stands over a group of clips on the wall ([`Setup::wall`](super::Setup::wall)). It has one
+/// form for every game, so a wall of several games stays calm. Over a single clip there is no
+/// heading: its title and line stand on the card.
 ///
 /// ```ignore
 /// Heading::new(&own.champion)
@@ -159,7 +159,8 @@ pub fn badge(icon: Icon) -> Badge {
     Badge { icon: Some(icon), ..Badge::default() }
 }
 
-/// Something on the timeline ([`Setup::moments`], [`Setup::lane`]).
+/// Something on the timeline ([`Setup::moments`](super::Setup::moments),
+/// [`Setup::lane`](super::Setup::lane)).
 ///
 /// ```ignore
 /// Mark::on(moment).label("Triple kill").detail(column(kills.iter().map(Self::kill)))
@@ -219,7 +220,7 @@ impl Mark {
     }
 }
 
-/// What an add-on says on a clip's card ([`Setup::card`]):
+/// What an add-on says on a clip's card ([`Setup::card`](super::Setup::card)):
 /// `CardFace::new().title("Ace").badge(badge(Icon::TROPHY))`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CardFace(pub(crate) Card);

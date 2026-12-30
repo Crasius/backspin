@@ -5,7 +5,7 @@
 //! uploader's first step past this PC: a name goes to the system's resolver. So it happens only
 //! once every gate that needs no network is open (`super::gates`), and on a thread of its own,
 //! because the resolver may take seconds and the control thread must answer a pause within
-//! one. The answer comes back as mail ([`Told`]); until then the line is being measured. A name
+//! one. The answer comes back as mail ([`Tell`]); until then the line is being measured. A name
 //! that does not resolve is asked again after `RESOLVE_AGAIN`. An address that is known needs
 //! no resolver.
 //!

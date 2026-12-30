@@ -14,9 +14,9 @@
 //!   ([`Mesh::keep`]), with the same one-pixel fringe across the line: a cap filled to its press
 //!   depth, an outline lit up to it. The corners of the triangles a cut took apart stay in the
 //!   vertex list, unused.
-//! - [`walk`] (module `walk`): the shapes of a [`backspin_contract::drawing::Drawing`] as
+//! - `walk` (module `walk`): the shapes of a [`backspin_contract::drawing::Drawing`] as
 //!   triangles, with the words between them.
-//! - [`surface`] (module `surface`): a form with grounds, a line and a shade.
+//! - `surface` (module `surface`): a form with grounds, a line and a shade.
 
 mod body;
 mod ground;

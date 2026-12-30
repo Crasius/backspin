@@ -239,7 +239,7 @@ impl Mp4File {
     }
 
     /// Reads what a decoder needs for frame `index` of the video `track` beyond what the frames before it
-    /// needed: its sample, or in a video that is stored in another order than shown ([`order`])
+    /// needed: its sample, or in a video that is stored in another order than shown (`order`)
     /// several, one or none.
     pub fn read_frame(&self, track: usize, index: usize, data: &mut FrameData) -> Result<()> {
         let (track, sample) = self.sample(track, index)?;
@@ -251,7 +251,7 @@ impl Mp4File {
     }
 
     /// The same for the keyframe a decoder starts at: its own sample alone, without the frames that lead
-    /// it, which nobody can decode from here ([`order`]).
+    /// it, which nobody can decode from here (`order`).
     pub fn read_start(&self, track: usize, keyframe: usize, data: &mut FrameData) -> Result<()> {
         let (track, sample) = self.sample(track, keyframe)?;
         data.read(keyframe, self.source_of(track), &[own(keyframe, sample)?])

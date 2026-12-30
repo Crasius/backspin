@@ -46,6 +46,9 @@
 //! the target keeps versions the recorded one goes, by its id. Elsewhere the object is looked at
 //! right before and has to be the recorded one in everything the target says of it. One that is not
 //! is [`Problem::Replaced`], and one that is gone [`Problem::Missing`]: nothing is asked for then.
+//!
+//! What another object came in the place of goes by itself ([`Target::retire`]), and only while that
+//! one is there and held ([`Target::hold`]).
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod fake;
@@ -63,6 +66,7 @@ use bsp_model::ids::ClipId;
 use bsp_model::time::TimeSpan;
 use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
+use bsp_store::library::HeldFile;
 
 pub use self::names::{Whose, whose};
 use crate::verify::{Md5, bare_etag};
@@ -140,11 +144,36 @@ pub trait Target: Send + Sync {
     fn names(&self, _video: &str, _clip: ClipId) -> Result<bool, TargetError> {
         Ok(true)
     }
+    /// Whether two full names are one object's now.
+    fn is_one(&self, one: &str, other: &str) -> Result<bool, TargetError> {
+        Ok(one == other)
+    }
+    /// The object that was recorded, asked for at this moment and held where the target can hold one.
+    /// `None` when it is gone or another one is in its place; every other failure is no answer.
+    fn hold(&self, own: &Recorded) -> Result<Option<Hold>, TargetError> {
+        match self.stat(&RemoteRef::of(own)) {
+            Ok(now) => Ok(own.stat.matches(&now).then(Hold::default)),
+            Err(error) if matches!(error.problem, Problem::Missing | Problem::Replaced) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
     /// Deletes the object that was recorded and no other one (module doc, Deleting).
     fn delete(&self, own: &Recorded) -> Result<(), TargetError>;
+    /// The same with nobody who asked for it, because another one came in its place. A target whose
+    /// place the user may swap for a copy of it takes only what it knows for the very one.
+    fn retire(&self, own: &Recorded) -> Result<(), TargetError> {
+        self.delete(own)
+    }
     /// Closes every connection to the target now; a call in flight on another thread fails at
     /// once instead of waiting on its socket. Later calls connect anew.
     fn hang_up(&self);
+}
+
+/// An object that was there ([`Target::hold`]). In a folder nobody writes to it, deletes it or takes its
+/// name while this lives; elsewhere nothing can be held.
+#[derive(Debug, Default)]
+pub struct Hold {
+    _file: Option<HeldFile>,
 }
 
 /// What a kind of target can do.
@@ -211,7 +240,8 @@ pub enum Guard {
     #[default]
     OwnName,
     /// Nothing either, but it keeps every object of a name as a version: one that comes after another
-    /// hides it and destroys nothing. The name is looked at right before the object is made.
+    /// hides it and destroys nothing at that moment ([`s3`] says for how long). The name is looked at
+    /// right before the object is made.
     Versions,
     /// It makes an object only where there is none, when that is asked for.
     Condition,
@@ -321,8 +351,13 @@ pub struct RemoteRef {
 impl RemoteRef {
     /// The video a sidecar's copy records.
     pub fn of_copy(copy: &CloudCopy) -> Self {
-        let version = copy.objects.version.clone();
-        Self { object: copy.object.clone(), etag: Some(copy.etag.clone()), version }
+        Self::of(&copy.video())
+    }
+
+    /// An object as it was recorded.
+    pub fn of(own: &Recorded) -> Self {
+        let RemoteStat { etag, version, .. } = own.stat.clone();
+        Self { object: own.object.clone(), etag: Some(etag), version }
     }
 
     /// An object by its name alone, whatever it holds now.

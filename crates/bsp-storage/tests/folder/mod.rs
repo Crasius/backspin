@@ -110,7 +110,7 @@ fn net_in_a_game_a_clip_sent_by_hand_is_copied_once() {
 
 /// The video of a clip was cut anew, and it goes again: under a name of its own, so the copy before
 /// is whole until the new one is proven and recorded, and then that one goes. Another PC's file that
-/// has the first name since stays.
+/// has the first name since stays, and the user reads that once the storage has sent what is left to send.
 #[test]
 fn a_new_version_of_a_clip_has_a_name_of_its_own_and_the_old_one_goes() {
     for is_taken in [false, true] {
@@ -138,7 +138,14 @@ fn a_new_version_of_a_clip_has_a_name_of_its_own_and_the_old_one_goes() {
         assert_eq!(name("clip.json").exists(), is_taken, "what is beside theirs stays too");
         assert!(name("clip (2).json").exists());
         let copy = rig.copy().unwrap();
-        assert!(copy.stands_for_video && copy.detail.get("left").is_none(), "{:?}", copy.detail);
+        assert_eq!(copy.detail.get("left").is_some(), is_taken, "{:?}", copy.detail);
+        if is_taken {
+            rig.recorder.walk(&rig.clock, &RecorderState::WaitingForGame, 61);
+            let state = rig.until(|state| state.failed.is_some());
+            assert!(state.failed.unwrap().because.contains("earlier version of this clip"));
+            assert!(rig.copy().unwrap().detail.get("left").is_none(), "and never again");
+        }
+        assert!(rig.copy().unwrap().stands_for_video);
         rig.stop();
     }
 }

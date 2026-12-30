@@ -9,7 +9,7 @@
 //!   it at its start.
 //! - **The tail** (module `tail`): every [`LOOK_EVERY`] (our own budget, 4 Hz) the thread opens
 //!   the file shared, reads what was appended, closes it, and asks the game's code what the whole
-//!   lines say (`bsp_integration::GameAsk::Log`), [`PORTION`] bytes at a time (our own number). It
+//!   lines say (`bsp_integration::GameAsk::Log`), `PORTION` bytes at a time (our own number). It
 //!   looks on a timer rather than on Windows' folder change notice (the stats files' wake,
 //!   `crate::platform`, module `changes`), because no event tells of an append to a file its
 //!   writer keeps open: Windows detects a change of size or last write only once the cache is

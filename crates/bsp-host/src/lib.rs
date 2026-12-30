@@ -11,16 +11,16 @@
 //!                                   └─► work (files, http, media), library
 //! ```
 //!
-//! - [`core`]: the state and who may do what when; [`permission`]: the one place that says no.
-//! - [`runner`]: an add-on at work, from its code ([`runner::code`]) over what waits for it
-//!   ([`runner::mail`]) to what waits for a window that reads slowly ([`runner::window`]).
-//! - [`library`]: the clips in memory and every change of a sidecar; [`keep`]: settings, saved
+//! - `core`: the state and who may do what when; `permission`: the one place that says no.
+//! - `runner`: an add-on at work, from its code (`runner::code`) over what waits for it
+//!   (`runner::mail`) to what waits for a window that reads slowly (`runner::window`).
+//! - `library`: the clips in memory and every change of a sidecar; `keep`: settings, saved
 //!   values, pictures, secrets.
-//! - [`net`] and [`files`]: the world outside, with the user's sign-in at an add-on's service.
-//! - [`points`]: what add-ons give to each other's points.
+//! - `net` and `files`: the world outside, with the user's sign-in at an add-on's service.
+//! - `points`: what add-ons give to each other's points.
 //! - [`manners`]: how the whole program behaves beside a game.
-//! - [`work`]: what takes a while; [`seams`]: where the making of videos is put in, and
-//!   [`work::studio`], which makes them.
+//! - `work`: what takes a while; `seams`: where the making of videos is put in, and
+//!   `work::studio`, which makes them.
 //! - `core::storage`: where an add-on's clips go besides this PC; the engine behind it is
 //!   `bsp_storage::storage`.
 //!

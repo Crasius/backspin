@@ -5,7 +5,7 @@
 //! |---|---|
 //! | Amazon S3 | `If-None-Match: *` on `PutObject` and `CompleteMultipartUpload` makes an object only where there is none, `If-Match` only in the place of the one with that `ETag` \[docs: <https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html>\] |
 //! | Cloudflare R2 | the same \[docs: <https://developers.cloudflare.com/r2/api/s3/api/>\] |
-//! | Backblaze B2 | names neither header, and keeps every version of an object, always \[docs: <https://www.backblaze.com/apidocs/introduction-to-the-s3-compatible-api>\] |
+//! | Backblaze B2 | names neither header, and keeps every version of an object until the bucket's lifecycle rules delete it \[docs: <https://www.backblaze.com/apidocs/introduction-to-the-s3-compatible-api>, <https://www.backblaze.com/docs/cloud-storage-lifecycle-rules>\] |
 //! | any other | what its connection test saw ([`seen`]) |
 //!
 //! - **Neither of the two:** objects get names that nobody else gives (`super::super::names`), because
@@ -13,7 +13,8 @@
 //! - **Without a condition** the name is looked at once more right before an object of parts is made:
 //!   an upload that an earlier build began goes on under a name that anybody may give. One piece is the
 //!   transfer's to look for (`crate::transfer::upload`). Where versions are kept, whoever comes between
-//!   that look and the write is hidden, not destroyed.
+//!   that look and the write is hidden, not destroyed. In a bucket that is set to keep the last version
+//!   only, Backblaze B2 deletes the hidden one a day later.
 //! - **In the place of an object** a write goes with `If-Match` where a service documents it.
 //!   Elsewhere the object is looked at right before. The moment between the two calls remains: only
 //!   another PC with this very clip writes there then, because nobody else takes a name that is taken.

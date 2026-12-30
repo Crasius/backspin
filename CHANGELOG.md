@@ -14,7 +14,8 @@ What changed for players in each release of Backspin. The newest release is on t
 - **More clips from other programs play in Backspin,** and they keep their colours when you export or re-encode them.
 - When Backspin or your PC stops in the middle of an export, no half-finished video stays in your clips folder.
 - A clip whose name starts with a dot no longer disappears from your library.
-- Do several PCs keep their clips on the same network share or S3 storage? Update Backspin on all of them. 0.7.3 cannot bring a clip back to the PC that 0.8.0 put on a share, and when you delete an old copy with it, a newer clip with the same name can go too.
+- Backspin closes right away, also when a storage does not answer.
+- Do several PCs keep their clips in the same storage? Update Backspin on all of them. 0.7.3 can delete the wrong clip there when a name was used before, and it cannot bring back clips that 0.8.0 put on a network share.
 
 ## v0.7.3
 

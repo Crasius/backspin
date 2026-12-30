@@ -60,7 +60,7 @@ struct Given {
     heads: f32,
     tile_size: TileSize,
     headings: layout::Headings,
-    /// The sections ([`Derived::arranged`]), their heroes, the heights of their own headings and
+    /// The sections (`Derived::arranged`), their heroes, the heights of their own headings and
     /// how far their lines are slid.
     sections: [u64; 4],
 }

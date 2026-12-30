@@ -1,7 +1,7 @@
 //! The Windows side of the app's processes (rule `desktop`, Processes and rights): starting the
 //! recorder here, the running window a second start brings to the front
 //! ([`window`]), the named events shared with another process ([`event`]), and a word to the user
-//! without a window ([`say`]).
+//! without a window (`say`).
 //!
 //! The recorder is [`bsp_model::exe::RECORDER`] from the app's own folder, started as a GUI process
 //! of its own. It gets no console (`CREATE_NO_WINDOW`), no handles of ours (null standard

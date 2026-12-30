@@ -86,7 +86,7 @@ pub(super) struct Adds {
 pub const ADDED: [Place; 4] =
     [Place::Moments, Place::Lane, Place::PlayerPanel, Place::PlayerDetails];
 
-/// The Viewer as an area add-ons stand in ([`super::viewer::areas`]), and the details in it.
+/// The Viewer as an area add-ons stand in (`super::viewer::areas`), and the details in it.
 pub const PLAYER: &str = "backspin/player";
 pub(super) const DETAILS: &str = "backspin/player/details";
 

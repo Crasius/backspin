@@ -29,6 +29,11 @@
 //! reached the parts and landed none ([`Journal::stalled`]); a landed part sets it back to
 //! zero. A journal of an earlier build has no count and starts at zero.
 //!
+//! # What it leaves
+//! A journal never deletes an object that is whole, not even one its own upload made: another PC with
+//! the same clip may have found it there since, taken it for its copy and let its video go. So an upload
+//! that is given up leaves it, and the log names it ([`Journal::say_left`]).
+//!
 //! A journal that cannot be read (a damaged file, another version) is no journal: the upload
 //! starts over, and the upload the lost journal named is aborted by the sweep of unfinished
 //! uploads (`crate::transfer::leftovers`).
@@ -219,6 +224,19 @@ impl Journal {
         holds(&self.parts, number)
     }
 
+    /// Names in the log what the upload may leave at the target when nobody goes on with it (module
+    /// doc, What it leaves).
+    pub fn say_left(&self) {
+        if self.bytes_done() == self.file_size && !self.parts.is_empty() {
+            let beside: Vec<&str> = self.objects.values().map(|own| own.object.as_str()).collect();
+            tracing::warn!(
+                "Clip {}: {} stays at the target if its upload made it, with {beside:?} beside it.",
+                self.clip,
+                self.object
+            );
+        }
+    }
+
     /// Bytes of the finished parts.
     pub fn bytes_done(&self) -> u64 {
         self.parts.iter().fold(0, |sum, part| sum.saturating_add(part.len))
@@ -263,15 +281,19 @@ pub fn remove_expired(dir: &Path, now: WallTime) -> Vec<Session> {
     let mut removed = Vec::new();
     for (path, journal) in journals(dir).filter(|(_, journal)| journal.expired(now)) {
         match remove(&path) {
-            // One piece leaves no upload behind.
-            Ok(()) if journal.upload_id.is_none() => {}
-            Ok(()) => removed.push(Session {
-                object: journal.object,
-                upload_id: journal.upload_id,
-                held: Vec::new(),
-                checksum: false,
-                over: None,
-            }),
+            Ok(()) => {
+                journal.say_left();
+                // One piece leaves no upload behind.
+                if journal.upload_id.is_some() {
+                    removed.push(Session {
+                        object: journal.object,
+                        upload_id: journal.upload_id,
+                        held: Vec::new(),
+                        checksum: false,
+                        over: None,
+                    });
+                }
+            }
             Err(error) => {
                 tracing::warn!("The expired journal of clip {} stays: {error}", journal.clip);
             }

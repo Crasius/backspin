@@ -10,7 +10,7 @@ use std::sync::Arc;
 use bsp_model::time::TimeSpan;
 
 use super::core::Core;
-use super::{reverse, transport};
+use super::{rest, reverse, transport};
 use crate::audio::shared::Device;
 use crate::clock::{Pace, Timeline};
 use crate::decode::{DecodeThread, Delivered, Opened, Output, Role};
@@ -24,7 +24,8 @@ pub(super) fn receive(core: &mut Core) -> bool {
         any = true;
         match output {
             Output::Opened(described) => opened(core, *described),
-            Output::Failed(reason) => core.fail(reason),
+            Output::Failed(reason) => rest::fail(core, reason),
+            Output::CardGone => rest::lose_card(core),
             Output::Frame(frame) => deliver(core, frame),
         }
     }
@@ -86,14 +87,15 @@ pub(super) fn advance(core: &mut Core) -> bool {
     if core.rate.is_backward() {
         if position <= TimeSpan::ZERO {
             transport::stop(core);
-        } else {
+        } else if !core.is_unseen && !core.is_resting {
             reverse::follow(core, position);
         }
         return false;
     }
     let Some(decode) = &core.decode else { return false };
     decode.progress().set_position(position);
-    let consumed = !core.is_unseen && core.frames.advance(position, decode.progress());
+    let due = core.due_by(position);
+    let consumed = !core.is_unseen && core.frames.advance(due, decode.progress());
     let end = core.stop_at.map_or(timeline.end(), |stop| stop.min(timeline.end()));
     if position >= end {
         transport::halt(core, PlayerState::Ended);

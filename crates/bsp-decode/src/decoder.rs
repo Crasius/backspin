@@ -106,6 +106,16 @@ impl Decoder {
         Ok(Self { session: Sessions::D3d11(session), header: config.decoder_header().to_vec() })
     }
 
+    /// Whether the driver took the decoder's device away: nothing it is sent decodes any more, and
+    /// another decoder may.
+    pub fn is_lost(&self) -> bool {
+        match &self.session {
+            Sessions::D3d11(session) => session.is_lost(),
+            #[cfg(any(test, feature = "test-support"))]
+            Sessions::Pattern(_) => false,
+        }
+    }
+
     fn session(&mut self) -> &mut dyn Session {
         match &mut self.session {
             Sessions::D3d11(session) => session,

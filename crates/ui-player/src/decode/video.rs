@@ -39,6 +39,9 @@
 //! - **Rest** ([`VideoPart::rest`]). The decoder goes with everything it holds on the graphics card; the
 //!   next show or play opens one on the card there is then. A clip that card does not take fails as
 //!   at its open.
+//! - **A card that is gone** ([`VideoPart::take_card_gone`]), because its driver is updated or reset, is no
+//!   fault of the clip: the decoder rests, also when the clip opens at that moment, and the player
+//!   asks again.
 //!
 //! The sample index is the pts sent with each sample, so each frame names its own sample.
 
@@ -112,6 +115,8 @@ pub(super) struct VideoPart {
     job: Job,
     /// Why the clip fails (module doc, Errors).
     lost: Option<FailReason>,
+    /// The decoder rests because its card is gone, which nobody was told yet.
+    is_card_gone: bool,
     /// A play whose first frame is not out yet (module doc, The first frame of a play).
     starting: bool,
 }
@@ -127,7 +132,12 @@ impl VideoPart {
         let first = bsp_decode::check(file, track).map_err(FailReason::Video)?;
         let index = VideoIndex::new(&Timing::of(source)).ok_or(FailReason::Damaged)?;
         let room = Room { held: POOL_FRAMES, is_reordered: source.is_reordered() };
-        let decoder = decoder(gpu.as_ref(), (&spec.config, room)).map_err(FailReason::Video)?;
+        let decoder = match decoder(gpu.as_ref(), (&spec.config, room)) {
+            Ok(decoder) => Some(decoder),
+            // The first picture asks for it again.
+            Err(why) if why.is_lost_card() => None,
+            Err(why) => return Err(FailReason::Video(why)),
+        };
         Ok(Self {
             track,
             index: Arc::new(index),
@@ -135,13 +145,14 @@ impl VideoPart {
             config: spec.config.clone(),
             room,
             gpu,
-            decoder: Some(decoder),
+            decoder,
             first,
             data: FrameData::default(),
             primed: false,
             next: 0,
             job: Job::Idle,
             lost: None,
+            is_card_gone: false,
             starting: false,
         })
     }
@@ -195,6 +206,12 @@ impl VideoPart {
         };
         match result {
             Ok(worked) => worked,
+            Err(error) if self.has_lost_card(&error) => {
+                tracing::warn!(%error, "player: the card of the clip's decoder is gone");
+                self.rest();
+                self.is_card_gone = true;
+                false
+            }
             Err(error) => {
                 let failed = self.next.saturating_sub(1);
                 let reason = match &error {
@@ -214,6 +231,22 @@ impl VideoPart {
                 false
             }
         }
+    }
+
+    /// Whether a sample failed because the decoder's card is gone, or none is there for a new one.
+    fn has_lost_card(&self, error: &SampleError) -> bool {
+        match error {
+            SampleError::Read(_) => false,
+            SampleError::Decode(_) => self.decoder.as_ref().is_some_and(Decoder::is_lost),
+            // The clip had a decoder before, so whatever fails for another one, short of a refusal, is
+            // the card's.
+            SampleError::Refused(why) => matches!(why, DecodeError::NoAdapter) || why.is_failure(),
+        }
+    }
+
+    /// Whether the card went since the last call (module doc).
+    pub(super) fn take_card_gone(&mut self) -> bool {
+        std::mem::take(&mut self.is_card_gone)
     }
 
     /// Why the clip fails, once a sample did not read (module doc, Errors).

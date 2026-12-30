@@ -101,7 +101,7 @@ impl Adds {
         });
         session.hear(told.collect());
         // Among others in what replaced the details, who arranges them asks: one behind a tab is not.
-        let has_moved = places.has_moved(DETAILS);
+        let has_moved = places.has_moved(DETAILS, Some(&game), &about(id));
         let mut standing = |place: &Place| -> Vec<Stands> {
             let all = places.at(place, Some(&game)).into_iter();
             if has_moved && *place != Place::Lane {

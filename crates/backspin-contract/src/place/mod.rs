@@ -109,7 +109,8 @@ impl Place {
             | Self::Region(_)
             | Self::Details
             | Self::PlayerPanel
-            | Self::PlayerDetails => matches!(does, Does::Shows | Does::Asks),
+            | Self::PlayerDetails
+            | Self::Settings => matches!(does, Does::Shows | Does::Asks),
             _ => matches!(does, Does::Shows),
         }
     }

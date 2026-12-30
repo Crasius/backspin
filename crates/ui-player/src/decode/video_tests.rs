@@ -92,7 +92,7 @@ fn sent(outputs: &Receiver<Output>) -> Vec<(u64, usize, Role)> {
         .try_iter()
         .filter_map(|output| match output {
             Output::Frame(frame) => Some((frame.generation, frame.index, frame.role)),
-            Output::Opened(_) | Output::Failed(_) => None,
+            Output::Opened(_) | Output::CardGone | Output::Failed(_) => None,
         })
         .collect()
 }

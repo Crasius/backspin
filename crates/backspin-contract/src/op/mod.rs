@@ -18,7 +18,7 @@ use crate::clip::{Clip, ClipId, Described, Span, Time};
 use crate::message::{GameRun, RunId, Ticket};
 use crate::package::Permission;
 pub use crate::package::address::{host_of, origin_of};
-use crate::point::Point;
+use crate::point::{Point, Within};
 use crate::storage::{Plays, StorageOp, StorageState};
 use crate::view::{Guest, Picture, Shows, Tone};
 use crate::{Blob, input, is_default};
@@ -328,10 +328,11 @@ pub enum Op {
     Point {
         point: Point,
         about: Blob,
-        /// The point it gives to with what it reads here, by its name; empty for a view. A reading
-        /// that would lead back to it is refused ([`FaultKind::NotAllowed`]).
-        #[serde(default, skip_serializing_if = "is_default")]
-        within: String,
+        /// What it gives with what it reads here; none for a view. A reading that would lead back to
+        /// that is refused, and one that makes the chain longer than
+        /// [`CHAIN`](crate::point::CHAIN) ([`FaultKind::NotAllowed`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        within: Option<Within>,
     },
 }
 

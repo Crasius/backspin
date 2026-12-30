@@ -287,6 +287,7 @@
     "trim": "Trim",
     "reveal": "Show in folder",
     "split": "Split into clips",
+    "copy_on": "Copy on {name}",
     "edit_presets": "Edit presets…",
     "own_settings": "Each clip's game's own",
     "many": {

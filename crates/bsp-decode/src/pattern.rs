@@ -9,9 +9,10 @@
 //! - **It answers each sample with a picture drawn from its pts** ([`picture`]), so every frame
 //!   names its sample: the luma is a ramp offset by the pts, the chroma two flat values of it.
 //!   The picture has the clip's size, chroma format and bit depth.
-//! - **Its plan** says how it answers: with a refusal at the open (each [`DecodeError`]), or a failure
-//!   at the frames a test names.
+//! - **Its plan** says how it answers: with a refusal at the open (each [`DecodeError`]), a card that
+//!   is gone for a few opens, or a failure at the frames a test names.
 
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use bsp_media::codec::av1::{Chroma, is_sync_sample};
@@ -28,11 +29,17 @@ use crate::host::HostPicture;
 pub(crate) struct Plan {
     /// The open fails with this.
     pub refusal: Option<DecodeError>,
+    /// How many opens still find the card gone.
+    pub gone: Option<&'static AtomicUsize>,
     /// The frames from the first to before the second fail with the error.
     pub fault: Option<(usize, usize, DecodeError)>,
     /// Counts the pictures drawn: the wanted frames, each of which a real backend copies.
     pub drawn: Option<&'static AtomicUsize>,
 }
+
+/// What Direct3D says of a device its driver took away (`DXGI_ERROR_DEVICE_REMOVED`).
+pub(crate) const GONE: DecodeError =
+    DecodeError::Failed { call: "CreateVideoDecoder", code: -0x7785_FFFB };
 
 /// A test holds the real adapter (`test_support::hardware`, one at a time).
 static HARDWARE: AtomicBool = AtomicBool::new(false);
@@ -118,6 +125,10 @@ impl PatternSession {
     pub(crate) fn open(plan: Plan, config: &VideoConfig) -> Result<Self, DecodeError> {
         if let Some(refusal) = plan.refusal {
             return Err(refusal);
+        }
+        let one_less = |left: usize| left.checked_sub(1);
+        if plan.gone.is_some_and(|left| left.try_update(Relaxed, Relaxed, one_less).is_ok()) {
+            return Err(GONE);
         }
         let info = config.info();
         let size = |value: u32| usize::try_from(value).unwrap_or(0);

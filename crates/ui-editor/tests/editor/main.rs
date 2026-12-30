@@ -59,6 +59,8 @@ mod arranged;
 #[cfg(test)]
 mod audit;
 #[cfg(test)]
+mod details_keys;
+#[cfg(test)]
 mod export;
 #[cfg(test)]
 #[path = "../../../ui-library/tests/walkthrough/collections/file.rs"]

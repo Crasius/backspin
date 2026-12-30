@@ -24,9 +24,9 @@ use super::{Transfer, TransferError};
 use crate::beside::{INPUT, PICTURE, SIDECAR};
 use crate::journal::Journal;
 use crate::source::{LAYOUT_EXTENSION, layout_to_store};
-use crate::target::{Problem, TargetError};
+use crate::target::{Problem, Recorded, TargetError};
 use crate::verify::Verdict;
-use crate::{CloudCopy, TargetId};
+use crate::{CloudCopy, Objects, TargetId};
 
 /// A clip on its way to a target.
 #[derive(Clone, Copy, Debug)]
@@ -74,6 +74,7 @@ impl UploadingClip<'_, '_> {
             object: uploaded.remote.object,
             beside: BTreeMap::new(),
             sent: BTreeMap::new(),
+            objects: Objects { version: uploaded.remote.version, ..Objects::default() },
             size: uploaded.file.size,
             file_modified: uploaded.file.modified,
             etag: uploaded.remote.etag.unwrap_or_default(),
@@ -92,10 +93,8 @@ impl UploadingClip<'_, '_> {
             && copy.verified
             && !held(&copy, LAYOUT_EXTENSION)
             && let Some(layout) = self.upload_layout(clip, &copy)?
-            && by_itself
         {
-            copy.beside.insert(LAYOUT_EXTENSION.to_owned(), layout);
-            note_beside(clip, &copy);
+            note_beside(clip, &mut copy, (LAYOUT_EXTENSION, layout, by_itself));
         }
         let files = [(PICTURE, clip.picture), (INPUT, clip.input), (SIDECAR, Some(clip.sidecar))];
         for (extension, file) in files {
@@ -105,7 +104,7 @@ impl UploadingClip<'_, '_> {
             let name = object_name(file)?;
             let sent =
                 Small(&self.0, clip.clip).file((extension, file), Name::New(&name), clip.checksum);
-            let Sent { object, mark } = match sent {
+            let Sent { own, mark } = match sent {
                 // The user removed the input data while the video went.
                 Err(TransferError::File { source, .. })
                     if extension == INPUT && source.kind() == io::ErrorKind::NotFound =>
@@ -117,10 +116,7 @@ impl UploadingClip<'_, '_> {
             if let Some(mark) = mark {
                 copy.sent.insert(extension.to_owned(), mark);
             }
-            if by_itself {
-                copy.beside.insert(extension.to_owned(), object);
-                note_beside(clip, &copy);
-            }
+            note_beside(clip, &mut copy, (extension, own, by_itself));
         }
         Ok(copy)
     }
@@ -132,7 +128,7 @@ impl UploadingClip<'_, '_> {
         &self,
         clip: &ClipUpload<'_>,
         copy: &CloudCopy,
-    ) -> Result<Option<String>, TransferError> {
+    ) -> Result<Option<Recorded>, TransferError> {
         // Named as the picture and the sidecar are, from the file's place in the clips folder:
         // the target puts its own folder before it, and `layout_object` names the result.
         let name = object_name(&clip.video.with_extension(LAYOUT_EXTENSION))?;
@@ -148,8 +144,18 @@ impl UploadingClip<'_, '_> {
     }
 }
 
-/// Records what `copy` has beside the video in the clip's journal, for the next try.
-fn note_beside(clip: &ClipUpload<'_>, copy: &CloudCopy) {
+/// Records in `copy` that `own` went up beside the video under `extension`. Where the target names
+/// objects `by_itself`, the clip's journal hears of it too, for the next try.
+fn note_beside(
+    clip: &ClipUpload<'_>,
+    copy: &mut CloudCopy,
+    (extension, own, by_itself): (&str, Recorded, bool),
+) {
+    if !by_itself {
+        copy.objects.beside.insert(extension.to_owned(), own);
+        return;
+    }
+    copy.beside.insert(extension.to_owned(), own.object);
     let Some(mut journal) = Journal::load(clip.journal) else { return };
     journal.beside.clone_from(&copy.beside);
     journal.sent.clone_from(&copy.sent);

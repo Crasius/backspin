@@ -156,7 +156,7 @@ fn net_a_read_address_is_kept_until_it_runs_out() {
     let bytes: Vec<u8> = (0..=255).cycle().take(4000).collect();
     let service = SigningStore::start(bytes.clone());
     let (target, clock) = target_of(&service, "read");
-    let remote = RemoteRef { object: "clip".to_owned(), etag: Some("e".to_owned()) };
+    let remote = RemoteRef { etag: Some("e".to_owned()), ..RemoteRef::named("clip".to_owned()) };
     let reads = |times: usize| {
         for from in 0..times {
             let mut into = vec![0; 1000];

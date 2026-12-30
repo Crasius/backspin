@@ -11,7 +11,7 @@
               Credential Manager; GetBestInterfaceEx and GetIfEntry2 for the line's counters; \
               WNetAddConnection2W, GetDiskFreeSpaceExW and GetDriveTypeW for a network share; \
               the AVX2 instructions of the MD5s side by side; DeviceIoControl and MoveFileExW \
-              for a video on its way back"
+              for a video on its way back; GetFileInformationByHandleEx for when a file changed"
 )]
 
 mod credentials;
@@ -22,7 +22,7 @@ mod net_cost;
 mod share;
 
 pub use credentials::KeyStore;
-pub(crate) use files::{move_to_free, set_sparse};
+pub(crate) use files::{changed, move_to_free, set_sparse};
 pub use net::LineCounters;
 pub use net_cost::connection;
 pub(crate) use share::{connect_share, free_space, is_remote};

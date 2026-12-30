@@ -19,6 +19,7 @@ mod frames;
 mod head;
 mod inbox;
 mod pump;
+mod rest;
 mod reverse;
 #[cfg(test)]
 mod tests;
@@ -60,17 +61,6 @@ enum Way {
     Film(Film),
     #[cfg(feature = "test-support")]
     ByHand(view::ByHand),
-}
-
-impl Way {
-    /// Whether a picture that is decoded shows.
-    fn is_showing(&self) -> bool {
-        match self {
-            Self::Film(film) => film.is_showing(),
-            #[cfg(feature = "test-support")]
-            Self::ByHand(_) => true,
-        }
-    }
 }
 
 /// The player as the interface sees it (module doc).
@@ -129,7 +119,7 @@ impl Player {
             Way::Film(film) => {
                 if let Err(error) = pump::start(&self.core, film, clip) {
                     tracing::warn!(%error, "player: nothing to show the clip with");
-                    lock(&self.core).fail(FailReason::Decoder);
+                    rest::fail(&mut lock(&self.core), FailReason::Decoder);
                 }
             }
             #[cfg(feature = "test-support")]
@@ -157,7 +147,7 @@ impl Player {
         self.seen.state
     }
 
-    /// Whether a play holds the clock and the sound until its first picture is queued
+    /// Whether a play holds the clock and the sound until its first picture is on the screen
     /// (`transport`, The first picture).
     pub fn waits_for_picture(&self) -> bool {
         self.seen.is_held
@@ -190,7 +180,8 @@ impl Player {
         self.seen.rate
     }
 
-    /// The frame on screen.
+    /// The frame on screen: the desktop took it. One that is due and still waits for that is not it, and
+    /// neither is one the window cannot draw (`ui_shell::film`).
     pub fn shown(&self) -> Option<Shown> {
         self.seen.shown
     }
@@ -316,7 +307,7 @@ impl Player {
     /// Lets go of the decoder and every picture until the player is shown again: the window's graphics
     /// device is gone or given back. A clip that plays goes on meanwhile.
     pub fn forget_pictures(&mut self) {
-        self.command(Core::rest);
+        self.command(rest::rest);
     }
 
     /// Draws the frame on screen into `rect`, after [`Player::update`] in the same pass, as large as the clip's aspect allows and centred, with
@@ -350,11 +341,19 @@ impl Player {
     }
 
     fn look(&mut self) {
-        let core = lock(&self.core);
-        self.seen = Seen::of(&core);
-        drop(core);
-        // Decoded is not yet on the screen, and the interface asks to know what is seen.
+        self.seen = Seen::of(&lock(&self.core));
         self.seen.shown = self.seen.shown.filter(|_| self.way.is_showing());
+    }
+}
+
+impl Way {
+    /// Whether a picture the desktop took is there to see.
+    fn is_showing(&self) -> bool {
+        match self {
+            Self::Film(film) => film.is_showing(),
+            #[cfg(feature = "test-support")]
+            Self::ByHand(_) => true,
+        }
     }
 }
 

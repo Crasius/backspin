@@ -9,7 +9,8 @@
 //!   frozen phase of `crate::e2e_health_tests` a window that stopped presenting raised
 //!   `StuckCapture` 4.0 s after its last present). The
 //!   stuck rule covers both, and frozen content that is still drawn arrives as frames, which no
-//!   rule flags.
+//!   rule flags. A frame of which no part may be shown, a window's dragged to another shape
+//!   (`bsp_capture`'s `size`), is a frame that arrived.
 //! - **Black capture.** The checked frames (`frame::content`, at most 2 Hz) have been one colour
 //!   for [`BLACK_AFTER`] of their own time while the target is visible. A stuck capture is never
 //!   also black: a capture that delivered black frames and then stopped is stuck. The first
@@ -73,7 +74,7 @@ pub(crate) const REBUILD_WINDOW: TimeSpan = TimeSpan::from_secs(300);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CaptureHealth {
     pub(crate) visible: bool,
-    /// The newest frame's stamp, or the session start before the first frame.
+    /// The stamp of the newest frame, shown or not, or the session start before the first one.
     pub(crate) last_frame: Timestamp,
     /// How long the checked frames have been one colour (`frame::content::ContentWatch`).
     pub(crate) uniform_for: Option<TimeSpan>,

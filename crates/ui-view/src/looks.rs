@@ -27,7 +27,7 @@ use ui_theme::theme::look::{self, Look};
 use crate::Places;
 
 /// The piece of an add-on that is its own look, among those the user hid
-/// ([`Places::set_hidden`]): `<add-on>/:look`. No contribution can have this id.
+/// ([`Places::hide`]). No contribution can have this id.
 pub const OWN: &str = ":look";
 
 /// The look of an add-on's own surfaces, by the add-on's id, as [`Places`] holds it.
@@ -260,7 +260,12 @@ mod tests {
         };
         let (own, ours) = (egui::Color32::from_rgb(0x0a, 0x14, 0x20), ui_theme::theme::DARK.frame);
         assert_eq!(grounds(&ctx), [own, ours, own, ours]);
-        places.set_hidden(vec![format!("league/{OWN}")]);
+        let mut addons = places.addons().to_vec();
+        for own in addons.iter_mut().filter(|own| own.package.id == "league") {
+            own.hidden = vec![OWN.to_owned()];
+        }
+        host.0.borrow_mut().push(FromHost::Addons(addons));
+        places.begin_frame();
         assert_eq!(grounds(&ctx), [ours; 4], "the user switched it off");
     }
 

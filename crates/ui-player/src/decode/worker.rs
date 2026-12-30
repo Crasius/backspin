@@ -88,8 +88,8 @@ impl Outbox {
         !self.held.is_empty()
     }
 
-    /// Wakes the UI for an output it waits for and `push` does not wake for: a play's first
-    /// frame.
+    /// Wakes the UI for what it waits for and `push` does not wake for: a play's first frame, a sound
+    /// that leads the clock no longer.
     pub(super) fn wake(&self) {
         (self.wake)();
     }
@@ -152,11 +152,14 @@ impl Worker {
             // A play's first picture before the sound's refill (`video`, The first frame of a
             // play).
             let sound = self.sound.as_mut().filter(|_| !self.video.starting());
-            if let Some(sound) = sound {
-                sound.service(&self.file);
+            if sound.is_some_and(|sound| sound.service(&self.file)) {
+                outbox.wake();
             }
             let worked = !outbox.blocked()
                 && self.video.step(&self.file, &mut Sink { outbox: &mut *outbox, progress });
+            if self.video.take_card_gone() {
+                outbox.push(Output::CardGone);
+            }
             let lost = self.video.lost().or_else(|| self.sound.as_ref().and_then(SoundPart::lost));
             if let Some(reason) = lost {
                 // The clip's bytes are gone (`video`, Errors): the thread ends with the clip.

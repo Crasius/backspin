@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
-use backspin_contract::link::{About, AddonState, FromHost, ShownWall, ToHost};
+use backspin_contract::link::{About, AddonState, FromHost, ShownWall, ToHost, Whose};
 use backspin_contract::message::ViewId;
 use backspin_contract::package::{Package, Setup};
 use backspin_contract::place::{Card, Content, Contribution, Place};
@@ -23,6 +23,7 @@ struct Inner {
     shows: HashMap<Key, Content>,
     cards: HashMap<(String, String), Vec<Card>>,
     open: HashMap<Key, ViewId>,
+    asks: HashMap<Key, usize>,
     of: HashMap<ViewId, Key>,
     revision: u64,
     wall: Option<ShownWall>,
@@ -64,6 +65,7 @@ impl Link for Host {
             ToHost::Show { view, addon, contribution, about } => {
                 let key = (addon, contribution, about);
                 own.open.insert(key.clone(), view);
+                *own.asks.entry(key.clone()).or_default() += 1;
                 own.of.insert(view, key.clone());
                 if let Some(content) = own.answer(&key) {
                     own.say(view, &content);
@@ -75,7 +77,7 @@ impl Link for Host {
                 }
             }
             ToHost::Wall(wall) => own.wall = Some(*wall),
-            ToHost::Run { contribution, about, .. } => {
+            ToHost::Run(Whose { contribution, about, .. }) => {
                 own.done.push(Done::Ran { contribution, about });
             }
             ToHost::Act { view, action, value, .. } => {
@@ -113,6 +115,15 @@ impl Host {
         self.0.borrow_mut().to_app.push_back(FromHost::Addons(states.collect()));
     }
 
+    /// The user hid a piece of `addon`.
+    pub fn hides(&self, places: &Places, addon: &str, piece: &str) {
+        let mut addons = places.addons().to_vec();
+        for own in addons.iter_mut().filter(|own| own.package.id == addon) {
+            own.hidden = vec![piece.to_owned()];
+        }
+        self.0.borrow_mut().to_app.push_back(FromHost::Addons(addons));
+    }
+
     /// What a place shows from now on.
     pub fn show(&self, addon: &str, contribution: &str, about: About, content: Content) {
         let key = (addon.to_owned(), contribution.to_owned(), about);
@@ -136,6 +147,20 @@ impl Host {
     /// Whether the app wants to know what `contribution` shows for `about`.
     pub fn is_asked(&self, contribution: &str, about: &About) -> bool {
         self.0.borrow().open.keys().any(|(_, own, asked)| own == contribution && asked == about)
+    }
+
+    /// How often the app asked what `contribution` shows for `about`.
+    pub fn asks(&self, contribution: &str, about: &About) -> usize {
+        let own = self.0.borrow();
+        let of = |(_, own, asked): &Key| own == contribution && asked == about;
+        own.asks.iter().filter(|(key, _)| of(key)).map(|(_, count)| count).sum()
+    }
+
+    /// What `contribution` is asked about.
+    pub fn asked(&self, contribution: &str) -> Option<About> {
+        let own = self.0.borrow();
+        let mut keys = own.open.keys().filter(|(_, own, _)| own == contribution);
+        keys.next().map(|(_, _, about)| about.clone())
     }
 
     /// The wall as the app told of it last.

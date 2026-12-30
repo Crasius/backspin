@@ -76,11 +76,21 @@ impl TimerQueries {
     }
 }
 
-/// Reads one query's result into `out`; `false` while it is not ready.
+/// Reads one query's result into `out`; `false` while it is not ready. Sends nothing to the card.
 pub(super) fn get_data<T>(
     device: &GpuDevice,
     query: &ID3D11Query,
     out: &mut T,
+) -> Result<bool, GpuError> {
+    get_data_with(device, query, out, D3D11_ASYNC_GETDATA_DONOTFLUSH.0.cast_unsigned())
+}
+
+/// [`get_data`] with `flags`: with none, what is queued goes to the card first.
+pub(super) fn get_data_with<T>(
+    device: &GpuDevice,
+    query: &ID3D11Query,
+    out: &mut T,
+    flags: u32,
 ) -> Result<bool, GpuError> {
     let context = device.context();
     // SAFETY: the vtable entry is GetData of this valid context, called with a query of the same
@@ -91,7 +101,7 @@ pub(super) fn get_data<T>(
             query.as_raw(),
             std::ptr::from_mut(out).cast(),
             byte_size_of::<T>(),
-            D3D11_ASYNC_GETDATA_DONOTFLUSH.0.cast_unsigned(),
+            flags,
         )
     };
     if status == NOT_READY {

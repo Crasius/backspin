@@ -14,7 +14,6 @@
     "sweep": "Cancelar las subidas sin terminar",
     "unfinished": "Listar las subidas sin terminar",
     "objects": "Listar los objetos del bucket",
-    "versions": "Listar las versiones del objeto",
     "delete": "Eliminar el objeto",
     "read_test": "Leer el objeto de prueba",
     "ask_test": "Consultar el objeto de prueba"
@@ -63,7 +62,6 @@
     "answer": "no se entendió la respuesta ({why})",
     "other_bytes": "la lectura de un rango devolvió otros bytes",
     "not_written": "su tamaño o ETag no es el que se escribió",
-    "no_version_list": "no es una lista de versiones",
     "no_part_list": "no es una lista de partes",
     "no_upload_list": "no es una lista de subidas",
     "no_object_list": "no es una lista de objetos",

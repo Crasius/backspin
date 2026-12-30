@@ -114,6 +114,15 @@ impl Pipeline {
     }
 }
 
+/// Lets go of the target and the picture a frame bound.
+pub(crate) fn let_go(card: &Card) {
+    let nothing: Slot<ID3D11ShaderResourceView> = [None];
+    // SAFETY: unbinds the picture.
+    unsafe { card.context.PSSetShaderResources(0, Some(&nothing)) };
+    // SAFETY: unbinds the target.
+    unsafe { card.context.OMSetRenderTargets(None, None::<&ID3D11DepthStencilView>) };
+}
+
 /// Fills `target`, or an area of it, with nothing: no color and no alpha.
 pub(crate) fn empty(
     card: &Card,

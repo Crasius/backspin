@@ -18,6 +18,8 @@ struct Callback {
     newest: Arc<NewestFrame>,
     counters: Arc<StageCounters>,
     sink: CaptureSink,
+    /// The video thread's.
+    copies: Copies,
     frames: i64,
 }
 
@@ -32,19 +34,24 @@ impl Callback {
             Arc::clone(&newest),
             Arc::clone(&counters),
         );
-        Self { device, out, newest, counters, sink, frames: 0 }
+        let copies = Copies::new(Arc::clone(&device), Arc::clone(&newest));
+        Self { device, out, newest, counters, sink, copies, frames: 0 }
     }
 
     fn deliver(&mut self, texture: &ID3D11Texture2D, size: FrameSize, format: CaptureFormat) {
+        self.deliver_in(CaptureBuffer::of(texture.clone()), size, format);
+    }
+
+    fn deliver_in(&mut self, buffer: CaptureBuffer, size: FrameSize, format: CaptureFormat) {
         self.frames += 1;
-        let (buffer, time) = (CaptureBuffer::of(texture.clone()), Timestamp::from_hns(self.frames));
+        let time = Timestamp::from_hns(self.frames);
         self.sink.on_frame(CapturedFrame { buffer, size, format, time });
     }
 
-    fn arrived(&self) -> CaptureLease {
-        let (lease, at) = self.out.pop().expect("the frame was handed on");
-        assert_eq!(at, Timestamp::from_hns(self.frames), "with its stamp");
-        lease
+    fn arrived(&mut self) -> CaptureLease {
+        let arrival = self.out.pop().expect("the frame was handed on");
+        assert_eq!(arrival.time(), Timestamp::from_hns(self.frames), "with its stamp");
+        self.copies.lease(arrival).expect("a texture the passes read")
     }
 }
 
@@ -69,7 +76,7 @@ fn captured_surfaces_arrive_in_the_size_and_format_of_their_frame() {
     for (texture, size, format) in frames {
         callback.deliver(texture, size, format);
         let lease = callback.arrived();
-        assert_eq!((lease.size(), lease.texture().format()), (size, format));
+        assert_eq!((lease.texture().size(), lease.texture().format()), (size, format));
         assert_eq!(lease.texture().texture(), texture, "the surface itself");
     }
     let read = |counter: &std::sync::atomic::AtomicU64| counter.load(Ordering::Relaxed);
@@ -97,11 +104,47 @@ fn captured_surfaces_no_shader_may_read_arrive_as_copies() {
             assert_eq!(read_bgra(&callback.device, texture, size), picture(shade), "its own copy");
         }
     }
-    assert_eq!(callback.sink.copies.len(), 3);
+    assert_eq!(callback.copies.textures.len(), 3);
     let readable = bgra_surface(&callback.device, FrameSize::new(48, 32), &vec![0; 48 * 32 * 4]);
     callback.deliver(&readable, FrameSize::new(48, 32), CaptureFormat::Bgra8);
     assert_eq!(callback.arrived().texture().texture(), &readable);
-    assert!(callback.sink.copies.is_empty());
+    assert!(callback.copies.textures.is_empty());
+}
+
+/// Regression: the copy was queued in the callback, so a frame that was pushed out of the hand-off
+/// went back while the card was still to read it. It is queued for a frame the video thread takes,
+/// and that one waits until the card ran it.
+#[test]
+#[ignore = "gpu: a D3D11 device on the high-performance adapter"]
+fn captured_surfaces_are_read_by_nothing_before_the_video_thread_takes_them() {
+    let mut callback = Callback::new();
+    let size = FrameSize::new(64, 32);
+    let surface = copy_only_surface(&callback.device, size, &vec![0; 64 * 32 * 4]);
+    let mut backs = Vec::new();
+    for _ in 0..=CAPTURE_DEPTH {
+        let (tells, back) = std::sync::mpsc::channel();
+        callback.deliver_in(
+            CaptureBuffer::telling(surface.clone(), tells),
+            size,
+            CaptureFormat::Bgra8,
+        );
+        backs.push(back);
+    }
+    let is_back = |back: &std::sync::mpsc::Receiver<()>| {
+        back.try_recv() == Err(std::sync::mpsc::TryRecvError::Disconnected)
+    };
+    assert!(is_back(&backs[0]), "pushed out, and read by nothing");
+    assert_eq!(callback.newest.get(), None, "nobody knows yet whether it can be read");
+    let mut held = Held::new(Arc::clone(&callback.device)).unwrap();
+    let arrival = callback.out.pop().expect("the frame was handed on");
+    let taken = callback.copies.lease(arrival).expect("a copy");
+    assert_eq!(callback.newest.get(), Some(Timestamp::from_hns(2)));
+    // The pacer leaves it out.
+    held.done(taken, false);
+    held.give_back();
+    assert!(!is_back(&backs[1]), "nothing was sent to the card yet");
+    held.finish();
+    assert!(is_back(&backs[1]));
 }
 
 /// Regression: the stuck check saw frames nobody could read and left the capture as it was.

@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use bsp_model::time::{Clock as _, QpcClock, WallTime};
+use bsp_store::library::FileIdentity;
 
 use windows::Win32::Storage::FileSystem::{
     FILE_FLAG_NO_BUFFERING, FILE_FLAG_SEQUENTIAL_SCAN, FILE_FLAG_WRITE_THROUGH,
@@ -47,6 +48,15 @@ impl Going<'_> {
         }
         Err(io::Error::new(io::ErrorKind::Interrupted, "the target hung up"))
     }
+}
+
+/// Which file the open `file` is and when it was changed last, to know it by later: whoever writes to
+/// it, or puts another one in its place, changes this. `None` where the file system numbers no files
+/// for good or does not say when one was changed.
+pub(super) fn version_of(file: &File) -> Option<String> {
+    let Ok(FileIdentity::Number { volume, number }) = FileIdentity::of(file) else { return None };
+    let (written, changed) = crate::platform::changed(file).ok()?;
+    (changed != 0).then(|| format!("{volume:x}-{number:x}-{written:x}-{changed:x}"))
 }
 
 /// The temp file of the upload `id` of `path`; `None` is a copy in one piece.

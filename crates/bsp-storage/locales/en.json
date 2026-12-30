@@ -7,7 +7,8 @@
     "other_version": "The app is another version than the add-ons' host. Restart Backspin."
   },
   "beside": {
-    "not_recorded": "Noting which files were sent"
+    "not_recorded": "Noting which files were sent",
+    "input_stays": "the input data there is not what was sent, so it stays"
   },
   "card": {
     "queued": "Queued for {name}"
@@ -37,7 +38,16 @@
     "nothing_deleted": "{why} Nothing was deleted.",
     "not_deleted": "{place} did not do it: {error}.",
     "deleted": "The clip was deleted {at}.",
-    "deleted_still_named": "The clip was deleted {at}, but its sidecar still names the copy: {error}."
+    "deleted_still_named": "The clip was deleted {at}, but its sidecar still names the copy: {error}.",
+    "other_there": "What lies {at} now is not the copy that was sent there. It stays.",
+    "rest_unknown": "A file beside it is not the one that was sent there. It stays {at}.",
+    "rest_left": "Files beside it are still {at}: {error}.",
+    "rest_again": "Files beside it are still {at}: {error}. Delete the copy once more to remove them.",
+    "back_here": "The clip is on this PC again.",
+    "and_rest": "{done} {rest}"
+  },
+  "deletes": {
+    "not_named": "no sidecar beside the video there names this clip"
   },
   "library": {
     "gone": "The clip is no longer in the library.",

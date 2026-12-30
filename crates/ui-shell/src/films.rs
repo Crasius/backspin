@@ -22,6 +22,8 @@ pub(crate) struct Films {
     /// The films below the interface, the lowest first.
     pub(crate) below: Vec<Standing>,
     within: Vec<(TextureId, Slot<ID3D11ShaderResourceView>)>,
+    /// The page has a film that has no picture yet.
+    pub(crate) lacks_one: bool,
     /// What the parts that move by themselves cover, wherever they are in it.
     pub(crate) moving: Option<RECT>,
 }
@@ -60,18 +62,20 @@ impl Films {
         let room = |(whole, _): (RECT, RECT)| {
             [whole.right - whole.left, whole.bottom - whole.top].map(i32::cast_unsigned)
         };
-        match place.and_then(|place| film.seen(room(place)).zip(Some(place))) {
-            Some((Showing::Below(content), (whole, area))) => {
+        let Some(place) = place else { return Call::Nothing };
+        match film.seen(card, room(place)) {
+            Some(Showing::Below(content)) => {
+                let (whole, area) = place;
                 self.below.push(Standing { content, whole, area });
-                Call::Hole(area)
+                return Call::Hole(area);
+            }
+            Some(Showing::Within { view, card: own }) if own.device == card.device => {
+                self.within.push((film.id(), view));
             }
             // A view of another device cannot be drawn with; the player follows the window's.
-            Some((Showing::Within { view, card: own }, _)) if own.device == card.device => {
-                self.within.push((film.id(), view));
-                Call::Nothing
-            }
-            _ => Call::Nothing,
+            Some(Showing::Within { .. }) | None => self.lacks_one = true,
         }
+        Call::Nothing
     }
 
     /// The picture of the film within the interface that has `id`.
@@ -81,7 +85,7 @@ impl Films {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Arc;
 
     use bsp_gpu::{GpuDevice, PictureFormat, PictureLease};
@@ -106,7 +110,7 @@ mod tests {
         Rect::from_min_max(pos2(from, from), pos2(to, to))
     }
 
-    fn gpu() -> Arc<GpuDevice> {
+    pub(crate) fn gpu() -> Arc<GpuDevice> {
         bsp_gpu::software_device().expect("Windows' software renderer")
     }
 
@@ -118,7 +122,8 @@ mod tests {
             .expect("a texture")
     }
 
-    fn show(on: &mut Projector, gpu: &Arc<GpuDevice>, colour: [u8; 3]) -> Projected {
+    pub(crate) fn show(on: &mut Projector, gpu: &Arc<GpuDevice>, colour: [u8; 3]) -> Projected {
+        on.wait(None);
         on.show(&picture(gpu, colour), &BT709).expect("it draws")
     }
 
@@ -212,6 +217,24 @@ mod tests {
             let is_near = [r, g, b].iter().zip(expected).all(|(is, was)| is.abs_diff(was) <= 1);
             assert!(is_near && a == 255, "{samples:?}: {r} {g} {b} {a}, not {expected:?}");
         }
+    }
+
+    /// The window is drawn by Windows' software renderer, or by a card that does not take the clip. The
+    /// preview said that it showed, the still went, and nothing stood in its place.
+    #[test]
+    fn a_film_within_shows_only_where_the_window_draws_with_its_device() {
+        let (own, other) = (gpu(), gpu());
+        let film = Film::new(Place::Within);
+        let mut on = film.projector().expect("an event");
+        let at = (square(16.0, 48.0), square(0.0, 64.0));
+        let shows = |window: &Arc<GpuDevice>| {
+            let pixel = page(window, &film, at)(20, 20);
+            (film.is_showing(), pixel == RED)
+        };
+        assert_eq!(shows(&own), (false, true), "no picture yet");
+        assert_eq!(show(&mut on, &other, [235, 128, 128]), Projected::New);
+        assert_eq!(shows(&own), (false, true));
+        assert_eq!(shows(&other), (true, false));
     }
 
     /// Regression: the pictures of a clip that closed came into the place of the next one.

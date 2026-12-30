@@ -5,21 +5,20 @@
 //!   or a monitor. The frames are DWM's composition of that item; nothing enters the game.
 //! - **Pool.** A free-threaded `Direct3D11CaptureFramePool` on the caller's device, which `bsp-gpu`
 //!   creates on the game's adapter (PL-06), with [`CaptureOptions::buffers`] textures in the
-//!   start's format (Colour below). The pool is recreated when the content size changes (a resized
-//!   window, a new display mode), once every buffer is back: after the first frame of another size
-//!   the callback hands on none more and gives each back unseen, and whoever gives back the last
-//!   one on its way makes the pool again there and then, on that thread, so the next picture has a
-//!   surface of its size. Until then a texture can be larger or smaller than the content, so
-//!   [`CapturedFrame::size`] is the region of the texture that holds the picture: the content cut
-//!   to the frame's own surface (`FrameFit`), never to the size the pool was recreated with. A
-//!   surface has the pool's size \[docs: "always the size specified when creating (or recreating)"
-//!   the pool\] and a recreation discards the frames in the pool \[docs\], yet while the picture
-//!   was cut to the pool's size the engine got a 3826x2153 surface with a 3842x2192 picture
-//!   \[measured\]: a frame composed while the pool grew still came on a surface of the old size
-//!   \[inference\]. Such a frame is delivered cut to its surface and counted
+//!   start's format (Colour below). It is made again at a new content size (a resized window, a new
+//!   display mode) once that size held for some frames; until then the picture is cut to the
+//!   surface or stands (`size`, module doc: how many frames, why, and what is shown). Then it waits
+//!   until every buffer is back: the callback hands on no frame more, gives each back unseen, and
+//!   makes the pool again with the first one that finds none out. A texture can so be larger or smaller
+//!   than the content, and [`CapturedFrame::size`] is the region of it that holds the picture, never
+//!   past the frame's own surface. A surface has the pool's size \[docs: "always the size specified
+//!   when creating (or recreating)" the pool\] and a recreation discards the frames in the pool
+//!   \[docs\], yet while the picture was cut to the pool's size the engine got a 3826x2153 surface
+//!   with a 3842x2192 picture \[measured\]: a frame composed while the pool grew still came on a
+//!   surface of the old size \[inference\]. Such a frame is cut to its surface and counted
 //!   ([`CaptureStats::stale`]); an arrival whose frame a recreation discarded finds none and counts
-//!   as a failure \[inference\]. A resize so costs the frames until the consumer gave the last one
-//!   back, all counted ([`CaptureStats::withheld`]).
+//!   as a failure \[inference\]. The frames given back unseen for a new size are counted
+//!   ([`CaptureStats::withheld`]).
 //! - **Colour**. Each start and rebuild reads the target's display (`platform::colour`):
 //!   on an HDR display the pool is FP16 scRGB with the display's SDR white level and peak
 //!   ([`CaptureFormat::Rgba16Float`]), so no highlight is clipped before `bsp-gpu` tone-maps the
@@ -46,10 +45,8 @@
 //!   gives a buffer back once the card has read it, and keeps no view of it \[docs: Microsoft's
 //!   "Screen capture", no use of a frame's surface after its `Close`\]. Calls never overlap. Once
 //!   [`CaptureSession::stop`] returns the sink has been dropped and is never called again.
-//! - **Order at an end.** A stop, a rebuild, a park and a new size first hand on no frame more,
-//!   then have the ones on their way back, then close the pool or make it again. The session waits
-//!   for them a second at most: a consumer that is still running gives them back by itself,
-//!   one that ended must have done so.
+//! - **Frames on their way at an end** (`pool`, module doc). A stop, a rebuild and a park hand on no
+//!   frame more and wait for none that is out: a frame keeps its pool open until it comes back.
 //! - **Device threads.** A sink that uses the immediate context while another thread uses it too
 //!   needs the device's multithread protection (`ID3D11Multithread`); the device's owner sets it.
 //! - **Rate.** `MinUpdateInterval` caps WGC's delivery rate where Windows has it (24H2 and later,
@@ -118,22 +115,18 @@
 //!   from a control thread: never from a pipeline thread, never from an STA (UI) thread, where the
 //!   wait on an asynchronous Windows Runtime call can deadlock.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
 
 use bsp_model::time::{TimeSpan, Timestamp};
 use bsp_model::units::{CaptureFormat, FrameRate, FrameSize};
-use windows::Graphics::Capture::Direct3D11CaptureFrame;
-use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11Texture2D};
+use windows::Win32::Graphics::Direct3D11::ID3D11Device;
 
 use crate::platform::{colour, desktop, wgc};
+use crate::pool::CaptureBuffer;
 
 /// The most buffers a pool gets, our own bound on [`CaptureOptions::buffers`].
 pub const MOST_BUFFERS: usize = 8;
-/// How long an end waits for the frames on their way (module doc, Order at an end), our own number:
-/// a consumer that runs holds one for a few frame periods.
-const BACK_WITHIN: Duration = Duration::from_secs(1);
 
 /// What to capture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -201,53 +194,6 @@ impl CaptureOptions {
     }
 }
 
-/// A buffer of the frame pool with the picture in it; it goes back to the pool when this drops
-/// (module doc, Sink).
-#[derive(Debug)]
-pub struct CaptureBuffer {
-    texture: ID3D11Texture2D,
-    /// `None` for a texture that is no pool's ([`CaptureBuffer::of`]).
-    _lent: Option<LentFrame>,
-}
-
-/// A frame of the pool; its buffer goes back when this drops.
-#[derive(Debug)]
-pub(crate) struct LentFrame {
-    pub(crate) frame: Direct3D11CaptureFrame,
-    counters: Arc<CaptureCounters>,
-}
-
-impl LentFrame {
-    pub(crate) fn new(frame: Direct3D11CaptureFrame, counters: Arc<CaptureCounters>) -> Self {
-        counters.lend();
-        Self { frame, counters }
-    }
-}
-
-impl Drop for LentFrame {
-    fn drop(&mut self) {
-        if self.frame.Close().is_err() {
-            self.counters.failure();
-        }
-        self.counters.give_back();
-    }
-}
-
-impl CaptureBuffer {
-    pub(crate) fn lent(texture: ID3D11Texture2D, frame: LentFrame) -> Self {
-        Self { texture, _lent: Some(frame) }
-    }
-
-    /// A texture that is no pool's, for the tests of what comes after the capture.
-    pub fn of(texture: ID3D11Texture2D) -> Self {
-        Self { texture, _lent: None }
-    }
-
-    pub fn texture(&self) -> &ID3D11Texture2D {
-        &self.texture
-    }
-}
-
 /// One captured frame, handed to the sink with the buffer it lies in.
 #[derive(Debug)]
 pub struct CapturedFrame {
@@ -259,29 +205,6 @@ pub struct CapturedFrame {
     pub format: CaptureFormat,
     /// When DWM composed the frame (`SystemRelativeTime`, QPC timeline).
     pub time: Timestamp,
-}
-
-/// How one frame fits its surface and the pool (module doc, Pool).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct FrameFit {
-    /// [`CapturedFrame::size`]: the content cut to the surface, so a copy of it never reads past
-    /// the surface.
-    pub(crate) picture: FrameSize,
-    /// The surface is not the pool's size: a composition in flight while the pool was recreated.
-    pub(crate) stale: bool,
-    /// The content is shown and has another size than the pool: recreate it at the content size.
-    pub(crate) recreate: bool,
-}
-
-impl FrameFit {
-    /// The fit of a frame of `content` on a `surface`, with the pool last created or recreated at
-    /// `pool`. A zero side means no content (a minimised window), which recreates nothing.
-    pub(crate) fn of(content: FrameSize, surface: FrameSize, pool: FrameSize) -> Self {
-        let picture =
-            FrameSize::new(content.width.min(surface.width), content.height.min(surface.height));
-        let shown = content.width > 0 && content.height > 0;
-        Self { picture, stale: surface != pool, recreate: shown && content != pool }
-    }
 }
 
 /// Whether a session whose frames are in `session`'s format must be rebuilt for its display,
@@ -333,15 +256,18 @@ pub struct CaptureStats {
     /// Frames handed to the sink on a surface of another size than the pool's last creation or
     /// recreation: compositions in flight while the pool was recreated (module doc, Pool).
     pub stale: u64,
-    /// Frames handed back unseen while a new content size waited for the ones on their way (module
-    /// doc, Pool).
+    /// Frames handed back unseen for a new content size: no part of them may be shown, or the pool
+    /// waited for the ones on their way (module doc, Pool).
     pub withheld: u64,
+    /// The stamp of the newest frame of which no part may be shown: the window is composed, and
+    /// the last picture stands.
+    pub last_unshown: Option<Timestamp>,
     /// The frames handed on while so many buffers were out, their own included: the first number is
     /// for one.
     pub lent: [u64; MOST_BUFFERS],
-    /// Frames still out when their pool was closed after the wait for them (module doc,
-    /// Order at an end); must stay 0.
-    pub overdue: u64,
+    /// The frame pools that are open: the session's, and a former one while frames of it are out
+    /// (`pool`, The end).
+    pub pools: u64,
     /// Sessions started by [`CaptureSession::rebuild`], whether they started or not.
     pub rebuilds: u64,
     /// The stamp of the newest frame handed to the sink.
@@ -359,11 +285,11 @@ pub(crate) struct CaptureCounters {
     recreations: AtomicU64,
     stale: AtomicU64,
     withheld: AtomicU64,
-    overdue: AtomicU64,
+    /// As `last_frame`.
+    last_unshown: AtomicI64,
+    pools: AtomicU64,
     rebuilds: AtomicU64,
-    lent: Mutex<Lent>,
-    /// Rung when the last buffer comes back.
-    all_back: Condvar,
+    lent: [AtomicU64; MOST_BUFFERS],
     /// The newest frame's stamp in 100 ns, or [`CaptureCounters::NO_FRAME`].
     last_frame: AtomicI64,
     closed: AtomicBool,
@@ -371,25 +297,6 @@ pub(crate) struct CaptureCounters {
     /// ([`CaptureSession::await_parked_frames`]).
     #[cfg(feature = "test-support")]
     parked: (std::sync::Mutex<(u64, Option<Timestamp>)>, std::sync::Condvar),
-}
-
-/// The pool's buffers that are out.
-#[derive(Default)]
-struct Lent {
-    now: usize,
-    /// [`CaptureStats::lent`].
-    frames: [u64; MOST_BUFFERS],
-    /// What the last one to come back does (module doc, Pool).
-    then: Option<AllBack>,
-}
-
-pub(crate) type AllBack = Box<dyn FnOnce(&CaptureCounters) + Send>;
-
-impl std::fmt::Debug for Lent {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let Self { now, frames, then } = self;
-        write!(f, "Lent {{ now: {now}, frames: {frames:?}, then: {} }}", then.is_some())
-    }
 }
 
 impl Default for CaptureCounters {
@@ -401,10 +308,10 @@ impl Default for CaptureCounters {
             recreations: AtomicU64::new(0),
             stale: AtomicU64::new(0),
             withheld: AtomicU64::new(0),
-            overdue: AtomicU64::new(0),
+            last_unshown: AtomicI64::new(Self::NO_FRAME),
+            pools: AtomicU64::new(0),
             rebuilds: AtomicU64::new(0),
-            lent: Mutex::default(),
-            all_back: Condvar::new(),
+            lent: Default::default(),
             last_frame: AtomicI64::new(Self::NO_FRAME),
             closed: AtomicBool::new(false),
             #[cfg(feature = "test-support")]
@@ -441,53 +348,25 @@ impl CaptureCounters {
         self.withheld.fetch_add(1, Ordering::Relaxed);
     }
 
-    fn lent(&self) -> MutexGuard<'_, Lent> {
-        self.lent.lock().unwrap_or_else(PoisonError::into_inner)
+    /// No part of the frame composed at `time` may be shown.
+    pub(crate) fn unshown(&self, time: Timestamp) {
+        self.withheld();
+        self.last_unshown.store(time.as_hns(), Ordering::Relaxed);
     }
 
-    fn lend(&self) {
-        let mut lent = self.lent();
-        let others = lent.now;
-        lent.now += 1;
-        if let Some(frames) = lent.frames.get_mut(others) {
-            *frames += 1;
+    /// A frame goes out beside `others`.
+    pub(crate) fn lent(&self, others: usize) {
+        if let Some(frames) = self.lent.get(others) {
+            frames.fetch_add(1, Ordering::Relaxed);
         }
     }
 
-    fn give_back(&self) {
-        let mut lent = self.lent();
-        lent.now -= 1;
-        if lent.now > 0 {
-            return;
-        }
-        let then = lent.then.take();
-        self.all_back.notify_all();
-        drop(lent);
-        if let Some(then) = then {
-            then(self);
-        }
+    pub(crate) fn pool_opened(&self) {
+        self.pools.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// Runs `then` once no buffer is out: here if that is so already, else on the thread that gives
-    /// the last one back.
-    pub(crate) fn when_all_back(&self, then: AllBack) {
-        let mut lent = self.lent();
-        if lent.now > 0 {
-            lent.then = Some(then);
-            return;
-        }
-        drop(lent);
-        then(self);
-    }
-
-    /// Waits until no buffer is out (module doc, Order at an end); what waited for that too is
-    /// dropped.
-    pub(crate) fn await_all_back(&self) {
-        let waited =
-            self.all_back.wait_timeout_while(self.lent(), BACK_WITHIN, |lent| lent.now > 0);
-        let (mut lent, _) = waited.unwrap_or_else(PoisonError::into_inner);
-        self.overdue.fetch_add(lent.now as u64, Ordering::Relaxed);
-        lent.then = None;
+    pub(crate) fn pool_closed(&self) {
+        self.pools.fetch_sub(1, Ordering::Relaxed);
     }
 
     /// The parked callback handed the frame composed at `time` back to the pool.
@@ -504,7 +383,10 @@ impl CaptureCounters {
     }
 
     fn snapshot(&self) -> CaptureStats {
-        let last = self.last_frame.load(Ordering::Relaxed);
+        let stamp = |of: &AtomicI64| {
+            let at = of.load(Ordering::Relaxed);
+            (at != Self::NO_FRAME).then(|| Timestamp::from_hns(at))
+        };
         CaptureStats {
             arrivals: self.arrivals.load(Ordering::Relaxed),
             frames: self.frames.load(Ordering::Relaxed),
@@ -512,10 +394,11 @@ impl CaptureCounters {
             recreations: self.recreations.load(Ordering::Relaxed),
             stale: self.stale.load(Ordering::Relaxed),
             withheld: self.withheld.load(Ordering::Relaxed),
-            overdue: self.overdue.load(Ordering::Relaxed),
-            lent: self.lent().frames,
+            last_unshown: stamp(&self.last_unshown),
+            pools: self.pools.load(Ordering::Relaxed),
+            lent: self.lent.each_ref().map(|frames| frames.load(Ordering::Relaxed)),
             rebuilds: self.rebuilds.load(Ordering::Relaxed),
-            last_frame: (last != Self::NO_FRAME).then(|| Timestamp::from_hns(last)),
+            last_frame: stamp(&self.last_frame),
             closed: self.closed.load(Ordering::Relaxed),
         }
     }
@@ -751,15 +634,6 @@ mod tests {
         }
     }
 
-    /// Regression: the picture was cut to the pool's new size, larger than the surface of a frame
-    /// in flight, and the engine's copy failed (`texture is 3826x2153, expected 3842x2192`).
-    #[test]
-    fn a_frame_from_before_the_pool_recreation_is_cut_to_its_own_surface() {
-        let (old, new) = (FrameSize::new(3826, 2153), FrameSize::new(3842, 2192));
-        let fit = FrameFit::of(new, old, new);
-        assert_eq!(fit, FrameFit { picture: old, stale: true, recreate: false });
-    }
-
     /// Regression: the format was read only at a start or a health rebuild, so a session that
     /// began in HDR kept mapping SDR frames with the old white after HDR was switched off, and a
     /// new SDR brightness kept the old one (module doc, Colour).
@@ -780,25 +654,6 @@ mod tests {
         ];
         for (case, session, display, rebuild) in cases {
             assert_eq!(colour_moved(session, display), rebuild, "{case}");
-        }
-    }
-
-    #[test]
-    fn the_picture_never_exceeds_the_surface_and_a_new_content_size_recreates_the_pool() {
-        // (case, [content, surface, pool, expected picture], stale, recreate)
-        let cases = [
-            ("steady", [(8, 6), (8, 6), (8, 6), (8, 6)], false, false),
-            ("grown", [(9, 7), (8, 6), (8, 6), (8, 6)], false, true),
-            ("shrunk", [(7, 5), (8, 6), (8, 6), (7, 5)], false, true),
-            ("wider and lower", [(9, 5), (8, 6), (8, 6), (8, 5)], false, true),
-            ("shrunk, in flight", [(7, 5), (8, 6), (7, 5), (7, 5)], true, false),
-            ("back to the old size, in flight", [(8, 6), (8, 6), (9, 7), (8, 6)], true, true),
-            ("minimised", [(0, 0), (8, 6), (8, 6), (0, 0)], false, false),
-        ];
-        for (case, sizes, stale, recreate) in cases {
-            let [content, surface, pool, picture] = sizes.map(|(w, h)| FrameSize::new(w, h));
-            let fit = FrameFit::of(content, surface, pool);
-            assert_eq!(fit, FrameFit { picture, stale, recreate }, "{case}");
         }
     }
 }

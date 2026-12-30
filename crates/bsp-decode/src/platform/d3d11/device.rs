@@ -236,6 +236,10 @@ pub(super) struct VideoDecoder {
 }
 
 impl VideoDecoder {
+    pub(super) fn gpu(&self) -> &GpuDevice {
+        &self.gpu
+    }
+
     /// The array the pictures lie in, a slot per slice.
     pub(super) fn pictures(&self) -> &PictureArray {
         &self.pictures

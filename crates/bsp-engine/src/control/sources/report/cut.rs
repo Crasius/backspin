@@ -19,7 +19,8 @@ use bsp_model::time::TimeSpan;
 
 use super::label;
 use crate::control::Control;
-use crate::control::clips::{self, Saved};
+use crate::control::clips;
+use crate::control::cuts::Saved;
 
 /// The most clip jobs of a report with the disk thread at once (module doc); our own.
 pub(super) const CUT_AT_ONCE: usize = 2;
@@ -92,6 +93,21 @@ pub(in crate::control) fn cut_reported(control: &mut Control, id: ClipId) {
     for run in &mut control.runs {
         run.report.cutting.retain(|cutting| *cutting != id);
     }
+}
+
+/// The clip `id` waited for its last moment and is not saved after all (`crate::control::cuts`): room
+/// for the next, and one missed if it was a report's.
+pub(in crate::control) fn cut_missed(control: &mut Control, id: ClipId) {
+    for run in &mut control.runs {
+        let report = &mut run.report;
+        if report.cutting.contains(&id)
+            && let Some(tally) = report.tally.as_mut()
+        {
+            tally.saved -= 1;
+            tally.missed += 1;
+        }
+    }
+    cut_reported(control, id);
 }
 
 /// The auto clips per day dropped a clip of `game`, which reports no id: the oldest job of the

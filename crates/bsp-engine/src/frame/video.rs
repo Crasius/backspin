@@ -15,6 +15,10 @@
 //!   60 fps, for the repeat. So no packet stays in the encoder for want of a next frame. A wait
 //!   ends up to a millisecond late (at 60 fps, waits of 8.3 ms took 9.0 to 9.5 ms), which delays a
 //!   repeat by as much and moves no stamp, so nothing here raises the system timer's resolution.
+//! - **The captured surfaces** the card still reads go back at every wake. Before the thread sleeps
+//!   the card has the work they wait for, whether or not an encoder took a frame, and while some are
+//!   out the thread wakes after a period and a half for them too (`Conversion::look_again`): the
+//!   capture may wait for the last one before it hands on another frame (`bsp_capture`, `pool`).
 //! - **One round** takes the frames that wait, at most as many as the hand-over holds, then closes
 //!   the slot that is due, then takes the commands: frames that come faster than they are encoded
 //!   hold up neither a cut nor a repeat, and a frame captured before a command comes before it.
@@ -22,17 +26,19 @@
 //!   encoder took (`frame::encode`, Boundaries), so none loses its last frames or gets another's.
 //!   While one waits for the encoder, or a packet is overdue, the thread goes round without
 //!   parking and waits for the encoder, up to a period at a time.
-//! - **Commands** wake the thread ([`VideoStage::send`]). None is lost: with [`COMMANDS`] waiting,
-//!   the control thread waits for a place, and the thread takes what came before its stop.
+//! - **Commands** wake the thread ([`VideoStage::send`]). None is lost, and the control thread
+//!   never waits for a place (`crate::frame::outbox`); the thread takes what came before its stop.
 //! - **Device loss** (`frame::encode`, Device loss). The thread abandons the encoder, drops what
 //!   arrives, counted, and waits for its stop.
-//! - **Stop.** The pacer's last slot is closed, the encoder drained into the route, every surface
-//!   of the capture given back once the card has read it, and the recording's feed handed back. The
-//!   capture hands on nothing more by then (`control::live`, Stop).
+//! - **Stop** ([`VideoStage::stop`], then [`VideoStage::end`]). The capture hands on nothing more by
+//!   then (`control::live`, An end). What it brought before goes its whole way with the recording's
+//!   feed still attached: every frame that waits through the pacer, whose last slot is closed, and
+//!   the encoder, which is drained into the route. Then every surface goes back once the card has
+//!   read it, and the feed is handed back.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, SyncSender};
+use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -42,6 +48,7 @@ use crate::clock::SharedClock;
 use crate::frame::capture::CAPTURE_DEPTH;
 use crate::frame::convert::Conversion;
 use crate::frame::encode::{DeviceLoss, EncodeParts, EncoderCommand, Encoding};
+use crate::frame::outbox::Outbox;
 use crate::recording::feed::FeedProducer;
 
 const PUBLISH_EVERY: TimeSpan = TimeSpan::from_secs(1);
@@ -53,7 +60,7 @@ const COMMANDS: usize = 8;
 pub(crate) struct VideoStage {
     stop: Arc<AtomicBool>,
     thread: JoinHandle<Option<FeedProducer>>,
-    commands: SyncSender<EncoderCommand>,
+    commands: Outbox<EncoderCommand>,
 }
 
 impl VideoStage {
@@ -76,21 +83,41 @@ impl VideoStage {
                 VideoThread { conversion, encoding, clock, loss, stop: stopped }.run()
             })
             .map_err(|e| e.to_string())?;
-        Ok(Self { stop, thread, commands })
+        Ok(Self { stop, thread, commands: Outbox::new(commands) })
     }
 
     /// Hands `command` to the thread and wakes it (module doc, Commands); false when the thread
     /// is gone.
     pub(crate) fn send(&self, command: EncoderCommand) -> bool {
-        let sent = self.commands.send(command).is_ok();
+        let sent = self.commands.send(command);
         self.thread.thread().unpark();
         sent
     }
 
-    /// Ends the thread (module doc, Stop); the recording's feed it held comes back.
-    pub(crate) fn end(self) -> Option<FeedProducer> {
+    /// Hands on the commands that found no place before (module doc, Commands).
+    pub(crate) fn flush(&self) {
+        if !self.commands.flush() {
+            tracing::error!("the video thread is gone with the commands that waited for it");
+        }
+    }
+
+    /// The thread ends once it is through with what came (module doc, Stop); waits for nothing but
+    /// a place for its commands.
+    pub(crate) fn stop(&self) {
+        self.commands.finish();
         self.stop.store(true, Ordering::Release);
         self.thread.thread().unpark();
+    }
+
+    /// Whether the thread was told to end, for a test that holds it until then.
+    #[cfg(test)]
+    pub(crate) fn told(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.stop)
+    }
+
+    /// Waits for the thread's end (module doc, Stop); the recording's feed it held comes back.
+    pub(crate) fn end(self) -> Option<FeedProducer> {
+        self.stop();
         let ended = self.thread.join();
         if ended.is_err() {
             tracing::error!("the video thread panicked");
@@ -117,7 +144,7 @@ impl VideoThread {
                 self.encoding.device_lost(false);
                 self.conversion.drop_arrivals();
             } else {
-                self.frames();
+                let _more_may_wait = self.frames();
             }
             self.encoding.commands();
             if self.stop.load(Ordering::Acquire) {
@@ -139,12 +166,14 @@ impl VideoThread {
                 self.encoding.take_owed();
                 continue;
             }
-            let dues = [self.conversion.next_close(), self.encoding.overdue()];
+            let look = self.conversion.look_again(now);
+            let dues = [self.conversion.next_close(), self.encoding.overdue(), look];
             let statistics = published + PUBLISH_EVERY;
             let due = dues.into_iter().flatten().fold(statistics, Timestamp::min);
             thread::park_timeout(until(due, now));
         }
-        // What was sent before the stop; the loop may have looked just before both.
+        // What came and what was sent before the stop; the loop may have looked just before both.
+        while self.loss.removal().is_none() && self.frames() {}
         self.encoding.commands();
         if self.loss.removal().is_none() {
             self.conversion.finish(&mut |item| self.encoding.encode(item));
@@ -155,17 +184,22 @@ impl VideoThread {
         feed
     }
 
-    /// The frames of one round (module doc): the ones that wait, then the slot that is due.
-    fn frames(&mut self) {
+    /// The frames of one round (module doc): the ones that wait, then the slot that is due; whether
+    /// more may wait.
+    fn frames(&mut self) -> bool {
         self.conversion.give_back();
-        for _ in 0..CAPTURE_DEPTH {
-            let Some(arrival) = self.conversion.next_arrival() else { break };
+        let mut taken = 0;
+        while taken < CAPTURE_DEPTH
+            && let Some(arrival) = self.conversion.next_arrival()
+        {
             self.conversion.arrive(arrival, &mut |item| self.encoding.encode(item));
+            taken += 1;
         }
         let now = self.clock.now();
         if self.conversion.next_close().is_some_and(|close| close <= now) {
             self.conversion.tick(now, &mut |item| self.encoding.encode(item));
         }
+        taken == CAPTURE_DEPTH
     }
 }
 
@@ -173,31 +207,4 @@ impl VideoThread {
 fn until(due: Timestamp, now: Timestamp) -> Duration {
     let hns = u64::try_from(due.since(now).as_hns()).unwrap_or(0);
     Duration::from_nanos(hns.saturating_mul(100))
-}
-
-#[cfg(test)]
-mod tests {
-    use bsp_model::settings::SharpRegions;
-
-    use super::*;
-
-    /// A stop or a cut that found no place in the queue was lost once, and the recording ran on:
-    /// commands come here faster than the thread takes them, and it takes every one.
-    #[test]
-    fn no_command_is_lost_when_they_come_faster_than_the_thread_takes_them() {
-        let (commands, receiver) = mpsc::sync_channel(COMMANDS);
-        let (counts, counted) = mpsc::channel();
-        let thread = thread::spawn(move || {
-            counts.send(receiver.iter().count()).unwrap();
-            None
-        });
-        let stage = VideoStage { stop: Arc::default(), thread, commands };
-        for _ in 0..10_000 {
-            assert!(stage.send(EncoderCommand::Regions(SharpRegions::default())));
-        }
-        let VideoStage { thread, commands, .. } = stage;
-        drop(commands);
-        thread.join().unwrap();
-        assert_eq!(counted.recv(), Ok(10_000));
-    }
 }

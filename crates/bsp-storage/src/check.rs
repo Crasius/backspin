@@ -19,9 +19,9 @@ use bsp_cloud::transfer::still_holds;
 use bsp_i18n::{Kept, kept};
 use bsp_ipc::storage::message::{FromStorage, Outcome};
 use bsp_model::addon::AddonId;
-use bsp_store::library::{ClipEntry, CopyPatch};
+use bsp_store::library::ClipEntry;
 
-use crate::library::patch_own_copy;
+use crate::library::unchecked;
 
 /// The answer about `copy`, the copy of `entry` that `addon` recorded on the place `line` as it is
 /// set up now (module doc), with the message for the app when the sidecar changed.
@@ -37,13 +37,7 @@ pub fn check(
         return Ok((Outcome::Nothing, None));
     }
     tracing::warn!("The recorded copy of clip {} is not at its place any more.", entry.id);
-    let target = copy.target.as_str();
-    let mut own = entry.sidecar.copies.iter().filter(|held| held.addon == *addon);
-    let own = own.find(|held| held.target == target);
-    let label = own.map(|own| own.label.clone()).unwrap_or_default();
-    let unchecked = CloudCopy { verified: false, ..copy.clone() };
-    let patch = CopyPatch::Record(unchecked.into_copy_of(addon.clone(), &label));
-    let changed = patch_own_copy(&entry.sidecar_path, entry.id, &patch)
+    let changed = unchecked(entry, addon, copy)
         .map_err(|error| kept!("check.not_written", error = error.to_string()))?;
     Ok((Outcome::NotThere, changed))
 }

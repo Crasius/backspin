@@ -17,8 +17,9 @@
 //! - **Every play** tells the decode thread its start position before the command, so the
 //!   thread never catches up with the position of the play before.
 //! - **The first picture** ([`release`]). A forward play whose first frame the decode thread still
-//!   has to bring holds the position and stays silent until that frame is queued; then the clock
-//!   and the sound start together. Before, both started with the command: the sound of a seek
+//!   has to bring holds the position and stays silent until that frame is on the screen; then the
+//!   clock and the sound start together. When nobody sees the player, it is enough that the frame is
+//!   there. Before, both started with the command: the sound of a seek
 //!   played while the picture's GOP was still read and decoded, and the clock ran away from a
 //!   picture that had to catch up. On a file the wait is a few milliseconds; on a clip read from
 //!   far away it is the fetch, and the user hears nothing ahead of what shows. Its sound is asked
@@ -37,7 +38,7 @@
 
 use bsp_model::time::TimeSpan;
 
-use super::core::Core;
+use super::core::{Core, Held};
 use crate::audio::shared::Device;
 use crate::decode::{Command, SoundFrom};
 use crate::rate::{Rate, Speed};
@@ -87,8 +88,9 @@ pub(super) fn stop(core: &mut Core) {
         return;
     }
     // The frame due at this moment is the one to stop on.
+    let due = core.due_by(position);
     if let Some(decode) = &core.decode {
-        core.frames.advance(position, decode.progress());
+        core.frames.advance(due, decode.progress());
     }
     halt(core, PlayerState::Ready);
 }
@@ -104,7 +106,7 @@ pub(super) fn halt(core: &mut Core, state: PlayerState) {
     }
     core.held = None;
     core.frames.stop_playing();
-    core.cursor = core.frames.shown().unwrap_or(core.cursor);
+    core.cursor = core.frames.chosen().unwrap_or(core.cursor);
     core.asked = None;
     core.generation += 1;
     core.send(Command::Pause);
@@ -167,7 +169,7 @@ fn start_forward(core: &mut Core, rate: Rate, video: &VideoIndex) {
         core.cursor = *video.presented().start();
         core.set_position(TimeSpan::ZERO);
     }
-    if core.frames.shown() != Some(core.cursor)
+    if core.frames.chosen() != Some(core.cursor)
         && let Some(picture) = core.frames.held(core.cursor).cloned()
     {
         core.frames.show(core.cursor, picture);
@@ -204,7 +206,7 @@ fn start_clock(core: &mut Core, rate: Rate, from: usize, video: &VideoIndex) -> 
     }
     let comes = core.decode.is_some() && from <= *video.presented().end();
     if comes && (core.starved || core.frames.upcoming().is_none()) {
-        core.held = Some(rate);
+        core.held = Some(Held { rate, first: None });
         if let Some(audio) = core.audio.as_ref().filter(|_| rate.sounds(core.speed)) {
             audio.hold();
         }
@@ -229,13 +231,31 @@ pub(super) fn starve(core: &mut Core, starved: bool) {
     }
 }
 
-/// The first picture of a held play is queued: the clock and the sound start (module doc). Whether
-/// they did now.
+/// Sends the first picture of a held play to the screen, and starts the clock and the sound once it is
+/// there (module doc). Whether a frame left the queue.
 pub(super) fn release(core: &mut Core) -> bool {
-    let is_due = !core.starved && core.frames.upcoming().is_some();
-    let Some(rate) = core.held.take_if(|_| is_due) else { return false };
-    run_clock(core, rate);
-    true
+    let Some(held) = core.held.filter(|_| !core.starved) else { return false };
+    let at = core.position();
+    let next = core.frames.upcoming();
+    let mut has_left = false;
+    if held.first.is_none()
+        && !core.is_unseen
+        && next.is_some_and(|next| next <= at)
+        && let Some(decode) = &core.decode
+    {
+        has_left = core.frames.advance(at, decode.progress());
+        core.held = Some(Held { first: core.frames.chosen(), ..held });
+    }
+    let is_there = match core.held.and_then(|held| held.first) {
+        Some(first) => core.is_unseen || core.frames.accepted() == Some(first),
+        // The one of the position is on the screen already, or nobody looks.
+        None => next.is_some(),
+    };
+    if is_there {
+        core.held = None;
+        run_clock(core, held.rate);
+    }
+    has_left
 }
 
 /// Runs the timeline at `rate` and the player's speed from the position of now, as segment

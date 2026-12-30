@@ -63,6 +63,8 @@ bsp-games = { workspace = true, features = ["from-crates"] }
 bsp-i18n = { workspace = true, features = ["test-support"] }
 # The session memory measurement waits on the audio queue's pushes (`e2e_memory_tests`).
 bsp-audio = { workspace = true, features = ["test-support"] }
+# Captured buffers that tell when they go back (`frame::capture`).
+bsp-capture = { workspace = true, features = ["test-support"] }
 # The pattern backend and the refusing GPUs of the export's decode tests (`export::frames`).
 bsp-decode = { workspace = true, features = ["test-support"] }
 # The synthetic THE FINALS banner crops of the detector tests.

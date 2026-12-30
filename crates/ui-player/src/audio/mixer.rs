@@ -29,8 +29,8 @@
 //!   marks, restarts the count of frames handed out (`shared` module doc) and fades in. Until the
 //!   callback adopts the segment the UI wants, the old one fades out and then nothing plays.
 //! - **The decode thread's wake.** [`MixFeed::fill`] says when the decode thread has work: a new
-//!   segment was taken on, [`REFILL`] of sound went out since it last said so, a ring ran short, or
-//!   a pause has faded out, after which the device can rest.
+//!   segment was taken on, [`REFILL`] of sound went out since it last said so, a ring ran short,
+//!   a pause has faded out, after which the device can rest, or the sound is drained.
 //!   The output then unparks it (`device`), so that thread needs no timer: a ring gets emptier only
 //!   here.
 
@@ -72,6 +72,8 @@ pub(crate) struct MixFeed {
     /// ([`REFILL`]).
     unfilled: u64,
     refill: u64,
+    /// The last buffer had nothing more to come.
+    is_drained: bool,
     /// The segment's speed in percent; normal speed bypasses the stretch.
     percent: u16,
     stretch: Stretch,
@@ -116,6 +118,7 @@ impl MixFeed {
             handed: 0,
             unfilled: 0,
             refill,
+            is_drained: false,
             percent: Speed::NORMAL.percent(),
             stretch,
             level: 0,
@@ -180,7 +183,9 @@ impl MixFeed {
         }
         self.unfilled += self.handed - before;
         let fell_silent = self.shared.fell_silent(made > 0);
-        let wants_decode = adopted || ran_short || fell_silent || self.unfilled >= self.refill;
+        let has_ended = !std::mem::replace(&mut self.is_drained, drained) && drained;
+        let wants_decode =
+            adopted || ran_short || fell_silent || has_ended || self.unfilled >= self.refill;
         if wants_decode {
             self.unfilled = 0;
         }

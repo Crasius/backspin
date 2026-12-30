@@ -29,11 +29,11 @@ use std::sync::Arc;
 
 use bsp_gpu::{Converter, GpuDevice, GpuError, Lease, OutputFormat, OutputPool, OutputTexture};
 use bsp_model::settings::OutputResolution;
-use bsp_model::time::Timestamp;
+use bsp_model::time::{TimeSpan, Timestamp};
 use bsp_model::units::{FrameRate, FrameSize};
 
 use crate::detect::{GpuRegions, LiveDetector};
-use crate::frame::capture::{Arrival, CaptureHandOff, CaptureLease, Held};
+use crate::frame::capture::{Arrival, CaptureHandOff, CaptureLease, Copies, Held, NewestFrame};
 use crate::frame::content::{ContentCheck, ContentWatch};
 use crate::frame::encode::{DeviceLoss, LossStage};
 use crate::frame::pacing::{Convert, EncodeItem, OutputSize, Pacing, SizeFollow, target_size};
@@ -131,6 +131,8 @@ pub(crate) struct ConvertParts {
     /// What the conversion writes: NV12, or AYUV in a 4:4:4 session.
     pub(crate) format: OutputFormat,
     pub(crate) input: Arc<CaptureHandOff>,
+    /// The newest frame the passes can read (`frame::capture`).
+    pub(crate) newest: Arc<NewestFrame>,
     pub(crate) counters: Arc<StageCounters>,
     pub(crate) loss: Arc<DeviceLoss>,
     /// The session's output size, shared with the encoder.
@@ -148,6 +150,7 @@ pub(crate) type SessionDetector = LiveDetector<GpuRegions>;
 pub(crate) struct Conversion {
     parts: ConvertParts,
     pacing: Pacing<GpuConvert>,
+    copies: Copies,
     content: ContentCheck,
     detector: Option<SessionDetector>,
 }
@@ -177,7 +180,8 @@ impl Conversion {
         let pacing = Pacing::new(parts.rate, convert).ok_or("the frame rate is zero")?;
         let content =
             ContentCheck::new(&parts.device, Arc::clone(&parts.content), Arc::clone(&parts.tone));
-        Ok(Self { parts, pacing, content, detector })
+        let copies = Copies::new(Arc::clone(&parts.device), Arc::clone(&parts.newest));
+        Ok(Self { parts, pacing, copies, content, detector })
     }
 
     /// Makes the calling thread the one each arrival wakes.
@@ -188,6 +192,15 @@ impl Conversion {
     /// Gives back the surfaces the card has read; never waits.
     pub(crate) fn give_back(&mut self) {
         self.pacing.convert_mut().held.give_back();
+    }
+
+    /// The thread is about to sleep at `now`: the card gets what the surfaces that are out wait for
+    /// ([`Held::ask`]). When to look after them again, `None` when there are none. One and a half periods, as
+    /// for a packet (`frame::encode`, Drain): with frames coming the next one's look is in time.
+    pub(crate) fn look_again(&mut self, now: Timestamp) -> Option<Timestamp> {
+        let period = self.parts.rate.frame_duration();
+        let are_out = self.pacing.convert_mut().held.ask();
+        are_out.then(|| now + TimeSpan::from_hns(period.as_hns() * 3 / 2))
     }
 
     /// The last look at the card: every surface goes back, those it still reads once it has.
@@ -205,14 +218,20 @@ impl Conversion {
     /// Hands `arrival` to the checks and the pacer; what that closes goes to `out`.
     pub(crate) fn arrive(
         &mut self,
-        (lease, at): Arrival,
+        arrival: Arrival,
         out: &mut impl FnMut(EncodeItem<OutputLease>),
     ) {
-        if let Err(error) = self.pacing.convert_mut().prepare(lease.size(), at) {
-            self.pacing.convert_mut().log_once("the output pool", &error);
-            StageCounters::bump(&self.parts.counters.dropped);
-            return;
-        }
+        let at = arrival.time();
+        let prepared = self.pacing.convert_mut().prepare(arrival.size(), at);
+        // Behind it: a frame no output takes is read by nothing.
+        let lease = match prepared.and_then(|()| self.copies.lease(arrival)) {
+            Ok(lease) => lease,
+            Err(error) => {
+                self.pacing.convert_mut().log_once("a frame's preparation", &error);
+                StageCounters::bump(&self.parts.counters.dropped);
+                return;
+            }
+        };
         let tone = self.parts.tone.state(at);
         self.pacing.convert_mut().converter.set_tone(tone);
         self.content.set_tone(tone);
@@ -253,8 +272,8 @@ impl Conversion {
 
     /// Drops the arrivals of a lost device, counted (module doc, Device loss).
     pub(crate) fn drop_arrivals(&self) {
-        while let Some((lease, _)) = self.parts.input.pop() {
-            drop(lease);
+        while let Some(arrival) = self.parts.input.pop() {
+            drop(arrival);
             StageCounters::bump(&self.parts.counters.dropped);
         }
     }

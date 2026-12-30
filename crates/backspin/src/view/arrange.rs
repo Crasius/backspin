@@ -18,6 +18,7 @@
 //! - What it puts around one alone, as its heading, is not there while that has nothing to show.
 //! - Whoever is new stands below the rest until it has run again.
 
+use std::borrow::Cow;
 use std::rc::Rc;
 
 use backspin_contract::message::Level;
@@ -194,13 +195,15 @@ impl Part {
         &self.0.addon
     }
 
-    /// Whether it said that it belongs to `group`, or to one below it.
+    /// Whether it said that it belongs to `group`, or to one below it. [`Group::own`] is a group of
+    /// the add-on that asks; the one the add-on `nas` made so is `Group::named("nas/export", ..)`.
     pub fn is_in(&self, group: Group) -> bool {
         let steps = group::Group::from(group).0;
         let own = self.0.group.as_ref().map(|own| own.0.as_slice()).unwrap_or_default();
-        let is_same = |(own, step): (&group::Step, &group::Step)| {
-            (&own.key, own.is_own) == (&step.key, step.is_own)
-        };
+        let its = self.0.name.split_once('/').map_or("", |(addon, _)| addon);
+        let me = run::id();
+        let is_same =
+            |(own, step): (&group::Step, &group::Step)| key_of(own, its) == key_of(step, &me);
         own.len() >= steps.len() && own.iter().zip(&steps).all(is_same)
     }
 
@@ -209,6 +212,11 @@ impl Part {
     pub fn view(&self) -> View {
         View::of(Kind::Guest(self.0.name.clone()))
     }
+}
+
+/// The key of a step of a group as every other add-on says it, where `addon` said it.
+fn key_of<'s>(step: &'s group::Step, addon: &str) -> Cow<'s, str> {
+    if step.is_own { format!("{addon}/{}", step.key).into() } else { step.key.as_str().into() }
 }
 
 /// What [`View::arrange`] takes: a way of [`Arrange`], or a method of the add-on,

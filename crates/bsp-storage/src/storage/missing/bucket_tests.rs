@@ -17,8 +17,8 @@ use bsp_store::library::input::{input_path, remove_input};
 use bsp_store::library::{cut_video, read_listed, rename, update_sidecar};
 
 use super::*;
-use crate::beside::delete_copy;
 use crate::copies::test_support::Uploader;
+use crate::deletes::delete_copy;
 
 const NOW: WallTime = WallTime::from_unix_millis(1_795_000_000_000);
 
@@ -157,6 +157,7 @@ fn restored(paths: &AppPaths, target: &Arc<S3Target>) -> Vec<Step> {
         reach: Reach::Bucket(Arc::clone(target)),
         known: Arc::new(Known::load(paths, &AddonId::cloud_s3())),
         wanted: Wanted::Everything,
+        is_recheck: false,
         now: NOW,
         stop: Arc::default(),
         _alive: std::sync::mpsc::channel().0,

@@ -67,12 +67,17 @@ impl Core {
         let Some(client) = self.behind.map(|click| click.window) else { return };
         let is_recorder = self.clients.get(&client).is_some_and(|own| own.who == Who::Recorder);
         if is_recorder && self.newest(Who::App).is_none() {
-            let language = &self.parts.shared.language;
-            let language = language.read().unwrap_or_else(PoisonError::into_inner);
-            let name = |own: &Own| own.package.in_language(&language).name;
-            let from = self.addons.get(id).map(name).unwrap_or_default();
-            self.send(client, &FromHost::Say { from, text: text.to_owned(), is_warning });
+            let (from, text) = (self.name_of(id), text.to_owned());
+            self.send(client, &FromHost::Say { from, text, is_warning });
         }
+    }
+
+    /// The name the user knows the add-on `id` by.
+    pub(super) fn name_of(&self, id: &str) -> String {
+        let language = &self.parts.shared.language;
+        let language = language.read().unwrap_or_else(PoisonError::into_inner);
+        let name = |own: &Own| own.package.in_language(&language).name;
+        self.addons.get(id).map(name).unwrap_or_default()
     }
 
     /// Asks the user once whether clips may go to a place (`http`, Where clips go).

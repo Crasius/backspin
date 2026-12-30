@@ -47,7 +47,7 @@ fn reader(heard: Sender<Vec<(String, Option<u8>)>>) -> Native {
         }
         ToAddon::Show { view, .. } => {
             let (point, about) = (marks(), Blob(vec![MATCH]));
-            let op = Op::Point { point, about, within: String::new() };
+            let op = Op::Point { point, about, within: None };
             let page: Node = Kind::text("Marks", TextStyle::default()).into();
             vec![shown(view, 1, &Content::View(page)), FromAddon::Do { ticket: READS, op }]
         }
@@ -62,9 +62,9 @@ fn reader(heard: Sender<Vec<(String, Option<u8>)>>) -> Native {
     })
 }
 
-/// Gives a number for each time it was started, and breaks when the clips change; it says so when
-/// nobody wants to know it any more.
-fn giver(started: u8, closed: Sender<ViewId>) -> Native {
+/// Gives a number for each time it was started, once the other end of `held` is gone, and breaks when
+/// the clips change; it says so when nobody wants to know it any more.
+fn giver(started: u8, held: Option<Receiver<()>>, closed: Sender<ViewId>) -> Native {
     Box::new(move |message| match message {
         ToAddon::Setup => {
             let setup = Box::new(setup(Place::Point(marks())));
@@ -72,6 +72,7 @@ fn giver(started: u8, closed: Sender<ViewId>) -> Native {
         }
         ToAddon::Show { view, subject, .. } => {
             assert_eq!(subject, Subject::Own(Blob(vec![MATCH])));
+            let _gone = held.as_ref().map(Receiver::recv);
             vec![shown(view, 1, &Content::Value(Blob(encode(&started))))]
         }
         ToAddon::Hide(view) => {
@@ -102,27 +103,42 @@ struct Running {
     _scratch: Scratch,
 }
 
-/// A host with the two add-ons, both off, and an app at its pipe.
+/// A host with the one that reads and two that give, all off, and an app at its pipe.
 fn running() -> Running {
+    running_but_held(0).1
+}
+
+/// The same where the giver that starts as this one does not answer before the test lets go of the
+/// other end. The reader hears only the last of what came before it looked, so a test that waits for
+/// the time between two answers has to hold the second one.
+fn running_but_held(start: u8) -> (Sender<()>, Running) {
+    let (lets_go, held) = channel();
     let (to_heard, heard) = channel();
     let (to_closed, closed) = channel();
-    let ends = Mutex::new((to_heard, to_closed, 0_u8));
+    let ends = Mutex::new((to_heard, to_closed, 0_u8, Some(held)));
     let native = move |id: &str, _| {
         let mut ends = ends.lock().unwrap();
         if id == "league" {
             return reader(ends.0.clone());
         }
         ends.2 += 1;
-        giver(ends.2, ends.1.clone())
+        let held = if ends.2 == start { ends.3.take() } else { None };
+        giver(ends.2, held, ends.1.clone())
     };
     let scratch = Scratch::new();
     let programs = scratch.0.join("programs");
-    for (id, place) in [("league", Place::Page), ("tips", Place::Point(marks()))] {
+    let gives = || Place::Point(marks());
+    let all = [
+        ("league", "league", Place::Page),
+        ("tips", "tips", gives()),
+        ("notes", "zettel", gives()),
+    ];
+    for (id, name, place) in all {
         let folder = programs.join(SHIPPED_FOLDER).join(id);
         std::fs::create_dir_all(&folder).unwrap();
         let package = Package {
             id: id.to_owned(),
-            name: id.to_owned(),
+            name: name.to_owned(),
             contract: CONTRACT,
             has_code: true,
             setup: setup(place),
@@ -146,7 +162,7 @@ fn running() -> Running {
     let host = host.unwrap();
     let app = HostClient::connect(&pipe, |_| {}).unwrap();
     app.send(&ToHost::Hello { who: Who::App, contract: CONTRACT, speaks: SPEAKS }).unwrap();
-    Running { app, heard, closed, _host: host, _scratch: scratch }
+    (lets_go, Running { app, heard, closed, _host: host, _scratch: scratch })
 }
 
 impl Running {
@@ -169,18 +185,34 @@ impl Running {
         let is_it = |own: &Vec<(String, Option<u8>)>| {
             own.iter().map(|(addon, value)| (addon.as_str(), *value)).eq(gifts.iter().copied())
         };
-        while !is_it(&self.heard.recv().unwrap()) {}
+        while !is_it(&self.next()) {}
+    }
+
+    /// What the reader hears next.
+    fn next(&self) -> Vec<(String, Option<u8>)> {
+        self.heard.recv().unwrap()
+    }
+
+    /// The names of those who give, in the order the reader has them, once both have given.
+    fn both_give(&self) -> Vec<String> {
+        loop {
+            let gifts = self.next();
+            if gifts.len() == 2 && gifts.iter().all(|(_, value)| value.is_some()) {
+                return gifts.into_iter().map(|(addon, _)| addon).collect();
+            }
+        }
     }
 }
 
 #[test]
 fn who_gives_is_started_for_it_and_ends_with_the_page_that_reads_it() {
-    let own = running();
+    let (lets_go, own) = running_but_held(1);
     own.switch("league", true);
     own.opens_the_page();
     own.hears(&[]);
     own.switch("tips", true);
     own.hears(&[("tips", None)]);
+    drop(lets_go);
     own.hears(&[("tips", Some(1))]);
 
     own.switch("tips", false);
@@ -193,17 +225,67 @@ fn who_gives_is_started_for_it_and_ends_with_the_page_that_reads_it() {
 
 #[test]
 fn what_one_that_breaks_gave_goes_and_the_next_start_gives_it_again() {
-    let own = running();
+    let (lets_go, own) = running_but_held(2);
     own.switch("league", true);
     own.switch("tips", true);
     own.opens_the_page();
     own.hears(&[("tips", Some(1))]);
     own.send(&ToHost::Day);
     own.hears(&[("tips", None)]);
+    drop(lets_go);
     own.hears(&[("tips", Some(2))]);
     // The third end by itself is for the user to look at, and its part goes until then.
     own.send(&ToHost::Day);
     own.hears(&[("tips", Some(3))]);
     own.send(&ToHost::Day);
     own.hears(&[]);
+}
+
+/// Regression: they stood by the names the user reads, so another language put them in another order.
+#[test]
+fn who_gives_stands_in_the_users_order() {
+    let own = running();
+    for id in ["league", "tips", "notes"] {
+        own.switch(id, true);
+    }
+    own.opens_the_page();
+    assert_eq!(own.both_give(), ["zettel", "tips"], "by their ids, `notes` and `tips`");
+    own.send(&ToHost::OrderAddons(vec!["tips".to_owned()]));
+    assert_eq!(own.both_give(), ["tips", "zettel"]);
+}
+
+/// Regression: the next version was asked for what the one before it had been asked, and what that had
+/// given stood there until then.
+#[test]
+fn what_a_replaced_one_gave_is_gone_before_the_next_one_answers() {
+    let (lets_go, own) = running_but_held(2);
+    own.switch("league", true);
+    own.switch("tips", true);
+    own.opens_the_page();
+    own.hears(&[("tips", Some(1))]);
+    own.send(&ToHost::Reload { addon: "tips".to_owned() });
+    own.hears(&[("tips", None)]);
+    drop(lets_go);
+    own.hears(&[("tips", Some(2))]);
+}
+
+/// Regression: one the user has to look at counted as somebody who gives, so its part came and went with
+/// every match.
+#[test]
+fn one_that_is_paused_is_nobody_who_gives() {
+    let own = running();
+    own.switch("league", true);
+    own.switch("tips", true);
+    own.opens_the_page();
+    for start in 1..=3 {
+        own.hears(&[("tips", Some(start))]);
+        own.send(&ToHost::Day);
+    }
+    own.hears(&[]);
+    own.send(&ToHost::Hide(ViewId(1)));
+    own.opens_the_page();
+    assert_eq!(own.next(), [], "nobody is on the way");
+    // The user starts it again.
+    own.switch("tips", true);
+    own.hears(&[("tips", Some(4))]);
 }

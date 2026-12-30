@@ -11,6 +11,8 @@
 //! - **A picture nobody made** (a fault of its owner's, or one that got lost with the device) skips
 //!   its mesh and says so once; it never draws with the picture bound before.
 //! - Every frame starts from nothing, whatever its target held, unless only an area of it is drawn anew.
+//! - **Nothing stays bound** after one. Others draw with the device too: a player's thread into the very
+//!   picture of a film that was read last, and a chain that goes needs its buffers back.
 
 use std::collections::HashSet;
 
@@ -88,6 +90,18 @@ impl Painter {
     /// Draws `jobs` with their `films` onto `target`, which is `canvas` large; with an `area` only there,
     /// and the rest stays as the target holds it.
     pub(crate) fn paint(
+        &mut self,
+        target: &ID3D11RenderTargetView,
+        canvas: Canvas,
+        frame: (&[ClippedPrimitive], &Films),
+        area: Option<RECT>,
+    ) -> Result<(), DrawError> {
+        let painted = self.draw(target, canvas, frame, area);
+        pipeline::let_go(&self.card);
+        painted
+    }
+
+    fn draw(
         &mut self,
         target: &ID3D11RenderTargetView,
         canvas: Canvas,
@@ -277,6 +291,34 @@ mod tests {
         assert_eq!([at(8, 8), at(24, 24), at(40, 40)], [RED, NOTHING, RED]);
         assert_eq!(at(56, 56), BLUE, "a picture lives through the frame that frees it");
         assert_eq!(frame(&mut card, (vec![], &[]), &jobs)(56, 56), NOTHING, "and no longer");
+    }
+
+    /// The picture of a hover preview stayed bound to be read while the player's thread drew the next one
+    /// into it.
+    #[test]
+    fn nothing_stays_bound_after_a_frame() {
+        let mut card = Offscreen::new().expect("Windows' software renderer");
+        let set = vec![(id(1), plain(RED, 2))];
+        let at = frame(&mut card, (set, &[]), &[shown(square(0.0, 64.0), id(1))]);
+        assert_eq!(at(9, 9), RED);
+        assert_eq!(card.has_bound(), (false, false));
+    }
+
+    /// The noise is the window's own, so its shader is asked, not the tests'.
+    #[test]
+    fn the_noise_lifts_no_colour_above_its_alpha_and_leaves_one_that_was_there() {
+        let mut card = Offscreen::of_window().expect("Windows' software renderer");
+        // Every value between nothing and white, as at the edge of a glyph.
+        let edge = ColorImage::new([2, 1], vec![Color32::TRANSPARENT, Color32::WHITE]);
+        let set = vec![(id(1), ImageDelta::full(edge, TextureOptions::LINEAR))];
+        let at = frame(&mut card, (set, &[]), &[shown(square(0.0, 64.0), id(1))]);
+        for (x, y) in (0..64).flat_map(|x| (0..64).map(move |y| (x, y))) {
+            let [r, g, b, a] = at(x, y);
+            assert!(r.max(g).max(b) <= a, "at {x}, {y}: {:?}", at(x, y));
+        }
+        let light = vec![(id(1), plain([90, 90, 90, 0], 2))];
+        let at = frame(&mut card, (light, &[]), &[shown(square(0.0, 64.0), id(1))]);
+        assert_eq!(at(9, 9), [90, 90, 90, 0]);
     }
 
     #[test]

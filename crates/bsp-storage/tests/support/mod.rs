@@ -204,6 +204,15 @@ impl Rig {
 
     /// The same for somebody who may `stop` it.
     pub(crate) fn ask_until(&self, op: StorageOp, stop: &Arc<StopSignal>) -> Result<Blob, Fault> {
+        self.asks(op, stop).recv().expect("the storage answers")
+    }
+
+    /// The same, and the answer comes when it does.
+    pub(crate) fn asks(
+        &self,
+        op: StorageOp,
+        stop: &Arc<StopSignal>,
+    ) -> Receiver<Result<Blob, Fault>> {
         let (answer, heard) = mpsc::sync_channel(1);
         let asker = Asked {
             told: Arc::new(|own| {
@@ -213,7 +222,7 @@ impl Rig {
             answer: Box::new(move |result| answer.send(result).expect(OWN)),
         };
         self.storage().ask(op, asker);
-        heard.recv().expect("the storage answers")
+        heard
     }
 
     /// The app at the storage's pipe, and what it hears.

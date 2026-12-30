@@ -237,7 +237,7 @@ fn a_recording_ends_with_the_last_frame_submitted_before_its_stop() {
         video.submitted();
     }
     video.packet(video_at(0), true, &[1; 100]);
-    let (answer, answers) = order::answers();
+    let (answer, answers) = order::awaited();
     video.detach();
     video.cut(answer);
     let (second, mut second_out) = feed(1 << 16);
@@ -248,7 +248,7 @@ fn a_recording_ends_with_the_last_frame_submitted_before_its_stop() {
         }
         video.packet(video_at(n), n == 3, &[1; 100]);
     }
-    assert_eq!(answers.wait(), order::Settled::Whole);
+    assert_eq!(answers.wait(), []);
     let read = |feed: &mut crate::recording::feed::FeedConsumer| {
         std::iter::from_fn(|| feed.next(&mut Vec::new(), |r| r.pts)).collect::<Vec<_>>()
     };

@@ -26,12 +26,6 @@ pub fn entry<T: 'static, M: 'static>(
     Entry { own, handler, ..Entry::default() }
 }
 
-/// An entry that opens more of them.
-pub fn submenu(label: impl Into<String>, entries: impl IntoIterator<Item = Entry>) -> Entry {
-    let own = MenuEntry { label: label.into(), ..MenuEntry::default() };
-    Entry { own, entries: entries.into_iter().collect(), ..Entry::default() }
-}
-
 /// A line between two groups of a menu's entries.
 pub fn separator() -> Entry {
     Entry::default()

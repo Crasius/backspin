@@ -7,19 +7,21 @@
 //!
 //! - **An add-on that has not answered yet** has its line from the start, resting ([`Line::waits`]).
 //!   Its answer comes into that line ([`Line::answered`]): one entry in its place, several beside
-//!   it.
+//!   it. What an entry says of its group is read from where the line stands ([`answer`]): the group
+//!   that is over it already is neither opened once more nor missed.
 //! - **What several add-ons have is merged** ([`bsp_groups`]) as the menu opens; [`stand`] makes
 //!   its rows lines.
-//! - **A pick goes to what the user read** ([`Choice`]): that add-on, that subject, that answer and
-//!   that entry in it. Where that is gone by then nothing runs, and the user is told
-//!   ([`Places::choose`](crate::Places::choose)).
+//! - **A pick goes to what the user read** ([`Choice`]): that package of the add-on ([`Whose`]),
+//!   that subject, that answer and that entry in it. Where that is gone by then nothing runs, and
+//!   the user is told ([`Places::choose`](crate::Places::choose)).
 
 use std::sync::Arc;
 
 use backspin_contract::group::Group;
-use backspin_contract::link::About;
+use backspin_contract::limits::budget::Share;
+pub use backspin_contract::link::Whose;
 use backspin_contract::view::MenuEntry;
-use bsp_groups::{Merged, Own, Row};
+use bsp_groups::{Here, LeftOut, Merged, Own, Row};
 use bsp_i18n::t;
 use egui::{Id, Response, Ui};
 use ui_theme::theme::icons::Icon;
@@ -27,14 +29,6 @@ use ui_widgets::controls::menu::{self, Entry, Menu, Pick};
 
 use crate::look;
 use crate::places::Answer;
-
-/// Something of an add-on, and what it is about.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Whose {
-    pub addon: String,
-    pub contribution: String,
-    pub about: About,
-}
 
 /// What a line of an add-on's does: it runs the contribution, or an entry of what that answered.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,8 +43,10 @@ pub struct Choice {
 pub enum Waits {
     /// What a contribution shows.
     View(Whose),
-    /// What the storage of this add-on offers.
-    Storage(String),
+    /// Whether a storage takes the clips.
+    Upload(String),
+    /// What else a storage offers for them.
+    Stored(String),
 }
 
 /// Whether a line rests, and why.
@@ -136,20 +132,31 @@ impl<P> Line<P> {
         self.pick.is_some() && self.rests == Rests::No
     }
 
-    /// How many entries it is, with those beside it.
-    pub fn size(&self) -> usize {
-        1 + self.beside.iter().map(Self::size).sum::<usize>()
+    /// What it takes of what a menu may hold, with those beside it.
+    pub fn size(&self) -> Share {
+        let because = if let Rests::Because(why) = &self.rests { why.as_str() } else { "" };
+        let [first, second] = &self.columns;
+        let words = [&self.label, &self.alone, &self.key, first, second, &self.note];
+        let bytes = words.map(String::len).iter().sum::<usize>() + because.len();
+        self.beside.iter().map(Self::size).fold(Share::new(1, bytes), Share::and)
     }
 
-    /// The answer it waited for has these lines: one stands in its place, several open beside it,
-    /// and with none it rests.
-    pub fn answered(&mut self, mut lines: Vec<Self>) {
-        lines.retain(|line| !line.is_separator());
+    /// How many menus open in each other from it.
+    pub fn levels(&self) -> usize {
+        self.beside.iter().map(|own| 1 + own.levels()).max().unwrap_or_default()
+    }
+
+    /// The answer it waited for has these `rows`: a single entry stands in its place, anything else
+    /// opens beside it, and with none it rests.
+    pub fn answered(&mut self, rows: Vec<Row<Self>>) {
         self.waits = None;
-        match lines.len() {
-            0 => self.rests = Rests::Because(t!("menu.nothing").to_owned()),
-            1 => *self = lines.remove(0),
-            _ => {
+        let is_one = matches!(&rows[..], [Row::One { .. }]);
+        let mut lines = stand(rows);
+        match lines.pop() {
+            None => self.rests = Rests::Because(t!("menu.nothing").to_owned()),
+            Some(line) if is_one => *self = line,
+            Some(last) => {
+                lines.push(last);
                 self.rests = Rests::No;
                 self.beside = lines;
             }
@@ -232,29 +239,71 @@ pub(crate) fn lines_by<P>(
     entries: &[MenuEntry],
     to: &impl Fn(&MenuEntry) -> Option<P>,
 ) -> Vec<Line<P>> {
-    let own = |(group, entry): (Option<_>, &MenuEntry)| {
-        let what = line_by(entry, to);
-        Own {
-            addon: "",
-            addon_name: "",
-            order: 0,
-            group,
-            can_stand_alone: !what.alone.is_empty(),
-            size: what.size(),
-            what: Some(what),
+    let own = grouped(entries, None).into_iter();
+    stand(merged(own.map(|(group, entry)| of_one("", group, line_by(entry, to)))).rest())
+}
+
+/// `what` in `group`, where only `addon` has something.
+fn of_one<'a, P>(addon: &'a str, group: Option<&'a Group>, what: Line<P>) -> Own<'a, Line<P>> {
+    Own {
+        addon,
+        addon_name: "",
+        order: 0,
+        group,
+        can_stand_alone: !what.alone.is_empty(),
+        size: what.size(),
+        levels: what.levels(),
+        what: Some(what),
+    }
+}
+
+/// The `entries` that `addon` answered for a line that stands `here`, in `group`, since its menu
+/// opened: for [`Line::answered`]. `to` as in [`lines`].
+pub fn answer<P>(
+    entries: &[MenuEntry],
+    (addon, group): (&str, Option<&Group>),
+    here: &mut Here<'_>,
+    to: &impl Fn(u32) -> P,
+) -> Vec<Row<Line<P>>> {
+    let all = grouped(entries, None).into_iter().filter(|(_, entry)| !entry.label.is_empty());
+    came(
+        addon,
+        all.map(|(own, entry)| (own.and_then(|own| own.below(group)), line(entry, to))),
+        here,
+    )
+}
+
+/// What came of `addon` for a line that stands `here`: each with the group it is in from there on.
+pub fn came<P>(
+    addon: &str,
+    all: impl IntoIterator<Item = (Option<Group>, Line<P>)>,
+    here: &mut Here<'_>,
+) -> Vec<Row<Line<P>>> {
+    let (groups, lines): (Vec<_>, Vec<_>) = all.into_iter().unzip();
+    let own = groups.iter().zip(lines).map(|(group, mut line)| {
+        if group.is_none() && !here.is_alone {
+            line.alone.clear();
         }
-    };
-    stand(merged(grouped(entries, None).into_iter().map(own)).rest())
+        of_one(addon, group.as_ref(), line)
+    });
+    let own: Vec<_> = own.collect();
+    let (rows, left_out) = bsp_groups::later(own, here);
+    tell(&left_out);
+    rows
 }
 
 /// What add-ons have for a place, merged by their groups. What cannot stand there is in the log, for
 /// its author.
 pub fn merged<'a, T>(all: impl IntoIterator<Item = Own<'a, T>>) -> Merged<T> {
     let merged = bsp_groups::merge(all);
-    for left in &merged.left_out {
+    tell(&merged.left_out);
+    merged
+}
+
+fn tell(left_out: &[LeftOut]) {
+    for left in left_out {
         tracing::warn!(addon = left.addon, why = left.why, "an entry or its group is left out");
     }
-    merged
 }
 
 /// Each of `entries` with the group it stands in: `group` where it says none itself. One without

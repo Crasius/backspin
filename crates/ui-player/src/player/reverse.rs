@@ -67,7 +67,7 @@ pub(super) fn follow(core: &mut Core, position: TimeSpan) {
     let target = video.sample_at(position);
     core.cursor = target;
     let held = core.frames.held(target).cloned();
-    match want(target, core.frames.shown(), held.is_some(), core.asked, &video) {
+    match want(target, core.frames.chosen(), held.is_some(), core.asked, &video) {
         Want::Wait => {}
         Want::Held => {
             if let Some(picture) = held {

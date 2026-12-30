@@ -4,8 +4,10 @@
 //! that refusal and stays failed, and nothing decodes it in its place.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-use bsp_decode::test_support::refusing;
+use bsp_decode::test_support::{gone_for, refusing};
 use bsp_decode::{DecodeError, Refusal};
 use bsp_media::test_support::{
     NAL_FRAMES, TempDir, frames, write_clip, write_full_chroma_clip, write_nal_clip,
@@ -135,6 +137,25 @@ fn fails_once(path: &Path, error: DecodeError) {
     assert!(rig.player().shown().is_none(), "{error:?}: no picture from anywhere else");
     assert_eq!(rig.painted.lock().unwrap().uploads, [], "{error:?}");
     rig.player().close();
+}
+
+/// The driver is updated while a clip opens: the card is gone for a moment, and no clip is at fault.
+#[test]
+fn a_clip_whose_card_is_gone_for_a_moment_shows_once_it_is_back() {
+    static OPENS: AtomicUsize = AtomicUsize::new(3);
+    let dir = TempDir::new("codecs-gone");
+    let path = dir.join("clip.mp4");
+    write_clip(&path, &[], None);
+    let mut rig = Rig::with_gpu(egui::vec2(320.0, 180.0), gone_for(&OPENS));
+    rig.player().open(&path);
+    // Its open, its first picture and the first try find no card; each frame is a second later.
+    let clock = Arc::clone(&rig.clock);
+    rig.settle("the first picture", |player| {
+        clock.advance(TimeSpan::from_secs(1));
+        player.shown().is_some()
+    });
+    rig.assert_shows(0);
+    assert_eq!(OPENS.load(Ordering::Relaxed), 0);
 }
 
 #[test]

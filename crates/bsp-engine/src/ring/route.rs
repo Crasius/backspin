@@ -9,7 +9,7 @@ use bsp_model::clip::{AudioTrackKind, VideoCodec};
 use bsp_model::time::Timestamp;
 
 use super::SharedRing;
-use super::order::{Answer, Order};
+use super::order::{Answer, Loss, Order};
 use crate::clips::timeline::SessionSpecs;
 use crate::recording::feed::{Cut, FeedProducer, Stream};
 
@@ -173,13 +173,14 @@ impl VideoRoute {
                     self.feed = Some(feed);
                 }
                 VideoStep::Detach => {
-                    if lost > 0 && self.feed.is_some() {
-                        tracing::warn!("the recording's last {lost} frames were lost");
-                    }
                     self.awaiting_key = false;
-                    self.feed = None;
+                    if let Some(feed) = self.feed.take()
+                        && lost > 0
+                    {
+                        feed.cut(Cut::Failed);
+                    }
                 }
-                VideoStep::Cut(answer) => answer.through(lost),
+                VideoStep::Cut(answer) => answer.through((lost > 0).then_some(Loss::Failed(lost))),
                 VideoStep::Format(spec) => self.take_format(spec),
             }
         }
@@ -229,39 +230,61 @@ pub(crate) struct AudioRoute {
     track: AudioTrackKind,
     order: Order<SoundStep>,
     feed: Option<FeedProducer>,
+    /// When the newest chunk the encoder was handed begins.
+    newest: Timestamp,
+    /// Where the pictures of the recording ended before it did ([`Self::end_at`]).
+    pictures_end: Option<Timestamp>,
 }
 
 impl AudioRoute {
     pub(crate) fn new(ring: Arc<SharedRing>, track: AudioTrackKind) -> Self {
-        Self { ring, track, order: Order::new(), feed: None }
+        let newest = Timestamp::default();
+        Self { ring, track, order: Order::new(), feed: None, newest, pictures_end: None }
     }
 
-    /// A step waits for packets the encoder still holds.
+    /// A step waits for packets the encoder still holds, or the recording's end for sound that is
+    /// still to come.
     pub(crate) fn waits(&self) -> bool {
-        self.order.waits()
+        self.order.waits() || self.pictures_end.is_some()
     }
 
     /// A recording starts at once, or behind the end of the one before.
     pub(crate) fn attach(&mut self, feed: FeedProducer) {
         self.order.behind(SoundStep::Attach(feed));
-        self.run_due();
+        self.run_due(Loss::Failed);
     }
 
     /// The recording ends with the last chunk submitted so far.
     pub(crate) fn detach(&mut self) {
+        self.pictures_end = None;
         self.order.then(SoundStep::Detach);
-        self.run_due();
+        self.run_due(Loss::Failed);
+    }
+
+    /// The recording's pictures ended at `at`: it ends with the first chunk that begins after it, or
+    /// with the last one submitted so far if that is later.
+    pub(crate) fn end_at(&mut self, at: Timestamp) {
+        self.pictures_end = Some(at);
+        self.follow_pictures();
+    }
+
+    fn follow_pictures(&mut self) {
+        if self.pictures_end.is_some_and(|at| self.newest > at) {
+            self.detach();
+        }
     }
 
     /// Answers once every chunk submitted so far is in the ring.
     pub(crate) fn cut(&mut self, answer: Answer) {
         self.order.then(SoundStep::Cut(answer));
-        self.run_due();
+        self.run_due(Loss::Failed);
     }
 
-    /// The encoder is handed a chunk.
-    pub(crate) const fn submitted(&mut self) {
+    /// The encoder is handed a chunk that begins at `at`.
+    pub(crate) fn submitted(&mut self, at: Timestamp) {
         self.order.submitted();
+        self.newest = at;
+        self.follow_pictures();
     }
 
     /// The encoder refused the chunk.
@@ -272,13 +295,16 @@ impl AudioRoute {
     /// The encoder ended: what it did not hand out is lost.
     pub(crate) fn lose(&mut self) {
         self.order.lose();
-        self.run_due();
+        self.run_due(Loss::Failed);
     }
 
-    /// Ends the wait of every step; the packets may still come.
+    /// Ends the wait of every step for a track that brings nothing; its packets may still come.
     pub(crate) fn give_up(&mut self) {
+        if self.pictures_end.is_some() {
+            self.detach();
+        }
         self.order.give_up();
-        self.run_due();
+        self.run_due(Loss::Silent);
     }
 
     /// Routes the packet of the oldest chunk submitted.
@@ -290,15 +316,25 @@ impl AudioRoute {
             self.feed = None;
         }
         self.order.settled();
-        self.run_due();
+        self.run_due(Loss::Failed);
     }
 
-    fn run_due(&mut self) {
+    /// Runs the steps whose boundary is through; `why` something they waited for was lost.
+    fn run_due(&mut self, why: impl Fn(u64) -> Loss) {
         while let Some((step, lost)) = self.order.due() {
+            let loss = (lost > 0).then(|| why(lost));
             match step {
                 SoundStep::Attach(feed) => self.feed = Some(feed),
-                SoundStep::Detach => self.feed = None,
-                SoundStep::Cut(answer) => answer.through(lost),
+                SoundStep::Detach => {
+                    if let (Some(feed), Some(loss)) = (self.feed.take(), loss) {
+                        feed.cut(if matches!(loss, Loss::Silent(_)) {
+                            Cut::Silent
+                        } else {
+                            Cut::Failed
+                        });
+                    }
+                }
+                SoundStep::Cut(answer) => answer.through(loss),
             }
         }
     }

@@ -17,6 +17,13 @@
 //! [`CloudCopy`] is the typed view of both parts, made from a sidecar's copy
 //! ([`CloudCopy::of`]) and written back as one ([`CloudCopy::into_copy`]).
 //!
+//! # Its objects
+//! A name says little of what lies under it: two PCs may write to one bucket, and other programs to
+//! one folder. So a copy records what the target said of each object when it was stored, the version
+//! where there is one ([`Objects`]), and only that object is ever deleted
+//! (`crate::target::Target::delete`). A copy from before this was kept has the video's `ETag` and size
+//! alone, which are enough for the video, and nothing of the files beside it.
+//!
 //! A copy is of the video as it was read. A video replaced since (a trim saved over the clip)
 //! differs in size or time from the copy ([`CloudCopy::matches_video`]): nothing removes such a
 //! video on the strength of the old copy, and the plan uploads it again.
@@ -35,6 +42,7 @@ use bsp_model::units::ByteSize;
 use serde::{Deserialize, Serialize};
 
 use crate::settings::TargetId;
+use crate::target::{Recorded, RemoteStat};
 
 /// One finished upload of a clip's video to one target (module doc, A copy).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,6 +59,8 @@ pub struct CloudCopy {
     /// picture and of the input track, the digest of the sidecar (`crate::beside`). Empty for a
     /// copy from before this was kept.
     pub sent: BTreeMap<String, u64>,
+    /// What the target said of its objects (module doc, Its objects).
+    pub objects: Objects,
     /// The length of the file that was read.
     pub size: ByteSize,
     /// The file's modified time when the upload began to read it, to the millisecond.
@@ -68,6 +78,17 @@ pub struct CloudCopy {
     pub verified: bool,
 }
 
+/// What a target said of the objects of a copy when they were stored (module doc, Its objects).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Objects {
+    /// The version the video is, where the target keeps versions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// The objects beside it by their extension.
+    #[serde(default, rename = "objects", skip_serializing_if = "BTreeMap::is_empty")]
+    pub beside: BTreeMap<String, Recorded>,
+}
+
 /// What only this add-on reads of its copy: the copy's `detail`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct S3Detail {
@@ -76,6 +97,8 @@ pub struct S3Detail {
     pub beside: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub sent: BTreeMap<String, u64>,
+    #[serde(flatten)]
+    pub objects: Objects,
     pub etag: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crc64nvme: Option<u64>,
@@ -86,6 +109,27 @@ impl CloudCopy {
     /// Whether the copy is of the video as it is now: the same length and modified time.
     pub fn matches_video(&self, size: ByteSize, modified: WallTime) -> bool {
         self.size == size && self.file_modified == modified
+    }
+
+    /// The video's object as it was stored.
+    pub fn video(&self) -> Recorded {
+        let stat = RemoteStat {
+            size: self.size,
+            etag: self.etag.clone(),
+            crc64nvme: self.crc64nvme,
+            version: self.objects.version.clone(),
+        };
+        Recorded { object: self.object.clone(), stat }
+    }
+
+    /// The object beside the video with `extension` as it was stored. A target that names objects by
+    /// itself gives a name to one object alone, so the name is all there is to know; elsewhere `None`
+    /// is one from before this was kept, or none at all.
+    pub fn stored(&self, extension: &str) -> Option<Recorded> {
+        self.objects.beside.get(extension).cloned().or_else(|| {
+            let object = self.beside.get(extension)?.clone();
+            Some(Recorded { object, stat: RemoteStat::default() })
+        })
     }
 
     /// The object beside the video with `extension` (`jpg` for the picture, `json` for the
@@ -124,6 +168,7 @@ impl CloudCopy {
             object: detail.object,
             beside: detail.beside,
             sent: detail.sent,
+            objects: detail.objects,
             size: copy.size,
             file_modified: copy.file_modified,
             etag: detail.etag,
@@ -165,6 +210,7 @@ impl CloudCopy {
             object: self.object,
             beside: self.beside,
             sent: self.sent,
+            objects: self.objects,
             etag: self.etag,
             crc64nvme: self.crc64nvme,
             verified: self.verified,
@@ -193,6 +239,7 @@ mod tests {
             target: TargetId::new("r2").unwrap(),
             beside: BTreeMap::new(),
             sent: BTreeMap::from([("json".to_owned(), u64::MAX)]),
+            objects: Objects::default(),
             object: "clips/cs2/Counter-Strike 2 2026-11-06 21-30-15 Ace.mp4".to_owned(),
             size: ByteSize::from_mib(300),
             file_modified: WallTime::from_unix_millis(1_794_000_615_250),

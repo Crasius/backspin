@@ -20,9 +20,9 @@ fn a_window_comes_back_with_a_new_device() {
         rig.clock.advance(TimeSpan::from_secs(1));
         rig.window.minimize();
         let starts = rig.until(|pass| pass.is_minimized).starts;
-        rig.clock.advance(if is_given_back { GRACE } else { TimeSpan::from_secs(1) });
+        rig.settle();
+        rig.pass_time(if is_given_back { GRACE } else { TimeSpan::from_secs(1) });
         if is_given_back {
-            rig.ctx.request_repaint();
             rig.until(|pass| pass.starts > starts);
         }
         let asked = watch.now();

@@ -53,12 +53,13 @@ use bsp_store::{AppPaths, library};
 use bsp_wasm::{Limits, thread_time};
 
 use crate::Alive;
-use crate::core::{Event, Guests, STORAGE, Stored, is_for_a_point};
+use crate::core::{Event, Guests, STORAGE, Stored};
 use crate::keep::{self, Keep};
 use crate::library::pictures::Pictures;
 use crate::library::{Clips, Held, Library, clip_of};
 use crate::net::http::Lines;
 use crate::permission;
+use crate::points::is_for_a_point;
 use crate::runner::clicks::{Clicks, Turn};
 use crate::runner::code::{Codes, Kept, Works};
 use crate::runner::input::Inputs;
@@ -69,6 +70,11 @@ use crate::world::World;
 
 /// How many bits of a revision are the add-on's own; the start stands above them.
 const OWN_BITS: u32 = 32;
+
+/// The start whose answer the app knows as `revision`.
+pub(crate) const fn start_of(revision: u64) -> u64 {
+    revision >> OWN_BITS
+}
 
 /// The largest language file that is read; ours have a few KB, and it lies in the add-on's memory.
 const WORDS: u64 = 1 << 20;
@@ -196,7 +202,7 @@ impl Run {
 
     /// The add-on's own revision; `None` for one of another start.
     fn own(&self, told: u64) -> Option<u64> {
-        (told >> OWN_BITS == self.run).then_some(told & ((1 << OWN_BITS) - 1))
+        (start_of(told) == self.run).then_some(told & ((1 << OWN_BITS) - 1))
     }
 
     fn answer(&self, question: Question) -> Answer {

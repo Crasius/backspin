@@ -1,9 +1,9 @@
 //! A multi-selection that mixes clips here and clips only on their copy (both Bring back and the
 //! upload are offered when the selection holds a clip for either), against the add-on in memory:
 //! the menu of any selected clip holds the add-on's upload and its Bring back as soon as one
-//! selected clip offers each; a pick runs for the clips that offer it and for a clip the add-on has
-//! not answered for, which the add-on ends with nothing to say; no clip the entry does not fit gets
-//! a job, a pill or a toast; and Escape closes the menu, not the selection.
+//! selected clip offers each; a pick runs for the clips that offer it and for no other, so no clip
+//! the entry does not fit gets a job, a pill or a toast; and Escape closes the menu, not the
+//! selection.
 
 use std::sync::{Arc, Mutex};
 
@@ -29,11 +29,11 @@ const BACK: &str = "Move back to this PC";
 const REMOVE: &str = "Remove from this PC";
 
 /// Round 1 is here without a copy, Round 2 here and up, Round 3 only on its copy, and Round 4
-/// is here and up like Round 2, but the add-on never answers what it offers for it.
+/// is here and up like Round 2, but the add-on offers nothing for it.
 const HERE: u128 = 1;
 const UP: u128 = 2;
 const AWAY: u128 = 3;
-const SILENT: u128 = 4;
+const BARE: u128 = 4;
 
 fn clip(n: u128) -> String {
     ClipId::from_u128(n).to_string()
@@ -44,13 +44,13 @@ fn entry(id: &str, label: &str) -> Action {
 }
 
 /// What the add-on offers for `clip`, as the S3 add-on does (module doc of the constants).
-fn offered(clip: &str) -> Option<Vec<Action>> {
+fn offered(clip: &str) -> Vec<Action> {
     let delete = || entry(DELETE_REMOTE, "Delete in the cloud storage");
     match clip {
-        clip if clip == self::clip(HERE) => Some(vec![entry(UPLOAD_NOW, UPLOAD)]),
-        clip if clip == self::clip(UP) => Some(vec![entry(REMOVE_FROM_PC, REMOVE), delete()]),
-        clip if clip == self::clip(AWAY) => Some(vec![entry(BRING_BACK, BACK), delete()]),
-        _ => None,
+        clip if clip == self::clip(HERE) => vec![entry(UPLOAD_NOW, UPLOAD)],
+        clip if clip == self::clip(UP) => vec![entry(REMOVE_FROM_PC, REMOVE), delete()],
+        clip if clip == self::clip(AWAY) => vec![entry(BRING_BACK, BACK), delete()],
+        _ => Vec::new(),
     }
 }
 
@@ -62,7 +62,9 @@ fn dial() -> Arc<FakeDial> {
     let queued: Arc<Mutex<Vec<String>>> = Arc::default();
     FakeDial::new(Arc::new(move |message: &ToStorage| match message {
         ToStorage::Hello { .. } => fake::hello(ID),
-        ToStorage::ClipActions { ask, clips, .. } => fake::offers(*ask, clips, offered),
+        ToStorage::ClipActions { ask, clips, .. } => {
+            fake::offers(*ask, clips, |clip| Some(offered(clip)))
+        }
         ToStorage::Invoke { job, action, clip: Some(clip), .. } => {
             let nothing =
                 FromStorage::Done { job: *job, outcome: Outcome::Nothing, sentence: None };
@@ -89,7 +91,7 @@ fn dial() -> Arc<FakeDial> {
 /// The four rounds of the constants, the add-on switched on and ready, every clip selected.
 fn started(name: &str, dial: &Arc<FakeDial>) -> Stage {
     let world = World::new(name);
-    for n in [HERE, UP, AWAY, SILENT] {
+    for n in [HERE, UP, AWAY, BARE] {
         let entry = Clip::new(n).write(&world.scratch.paths());
         if n == HERE {
             continue;
@@ -186,30 +188,29 @@ fn a_mixed_selection_offers_the_upload_and_bring_back_from_any_of_its_clips() {
         stage.harness.key_press(egui::Key::Escape);
         stage.settle();
         assert!(!has(&stage, UPLOAD), "the menu closed");
-        assert!([HERE, UP, AWAY, SILENT].into_iter().all(|n| is_selected(&stage, n)));
+        assert!([HERE, UP, AWAY, BARE].into_iter().all(|n| is_selected(&stage, n)));
     }
 
-    // The upload, picked on the clip that is away: for the clip with a video to send and for
-    // the one the add-on has not answered for, which it ends with nothing to say.
+    // The upload, picked on the clip that is away: for the clip with a video to send.
     open_menu(&mut stage, AWAY);
     stage.harness.get_by_role_and_label(Role::MenuItem, UPLOAD).click();
     stage.settle();
-    assert_eq!(invoked(&dial, UPLOAD_NOW), [HERE, SILENT]);
+    assert_eq!(invoked(&dial, UPLOAD_NOW), [HERE]);
     assert!(spoken(&stage, HERE).contains("queued for"), "{}", spoken(&stage, HERE));
-    for n in [UP, AWAY, SILENT] {
+    for n in [UP, AWAY, BARE] {
         assert!(!spoken(&stage, n).contains("queued"), "round {n}: {}", spoken(&stage, n));
     }
     assert_eq!(toasts(&stage), [""; 0], "nothing to say about the clips it does not fit");
 
     // Bring back, picked on the clip that is here: a job for the clip that is away, which
-    // shows on its card; the unanswered clip's ends at once; none for the other two.
+    // shows on its card; none for the others.
     open_menu(&mut stage, HERE);
     stage.harness.get_by_role_and_label(Role::MenuItem, BACK).click();
     stage.until("the Bring back to run", |app| app.addons.job_on(&clip(AWAY)).is_some());
     stage.settle();
-    assert_eq!(invoked(&dial, BRING_BACK), [AWAY, SILENT]);
+    assert_eq!(invoked(&dial, BRING_BACK), [AWAY]);
     assert!(spoken(&stage, AWAY).contains("bringing back to this pc"), "{}", spoken(&stage, AWAY));
-    for n in [HERE, UP, SILENT] {
+    for n in [HERE, UP, BARE] {
         assert!(stage.harness.state().addons.job_on(&clip(n)).is_none(), "no job on round {n}");
         assert!(!spoken(&stage, n).contains("bringing back"), "round {n}: {}", spoken(&stage, n));
     }
@@ -219,5 +220,5 @@ fn a_mixed_selection_offers_the_upload_and_bring_back_from_any_of_its_clips() {
     open_menu(&mut stage, HERE);
     stage.harness.get_by_role_and_label(Role::MenuItem, BACK).click();
     stage.settle();
-    assert_eq!(invoked(&dial, BRING_BACK), [AWAY, SILENT, SILENT]);
+    assert_eq!(invoked(&dial, BRING_BACK), [AWAY]);
 }

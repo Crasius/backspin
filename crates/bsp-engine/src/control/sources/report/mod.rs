@@ -54,7 +54,7 @@ use crate::detect;
 use crate::stats_files::Arrival;
 
 use self::cut::Tally;
-pub(in crate::control) use self::cut::{buffer_ended, cut_dropped, cut_reported};
+pub(in crate::control) use self::cut::{buffer_ended, cut_dropped, cut_missed, cut_reported};
 use super::integrations;
 use crate::control::{Control, ControlMessage, clips};
 

@@ -16,6 +16,8 @@
 
 use std::rc::Rc;
 
+use backspin_contract::group::Group;
+use backspin_contract::limits::budget::Share;
 use backspin_contract::link::{About, Condition};
 use backspin_contract::place::{Content, Place};
 use bsp_groups::{Own, Row};
@@ -104,14 +106,23 @@ pub fn tabs(app: &mut App, place: &Place) -> Vec<Tab> {
     let all = standing(&app.host, place);
     let own = |added: &'_ Rc<Added>| (Rc::clone(added), added.contribution.group.clone());
     let all: Vec<_> = all.iter().map(own).collect();
+    // The group of a page that is not the only one of its add-on there keeps its word and its switch,
+    // whether another add-on is in it or not.
+    let first = |group: &Option<Group>| group.as_ref()?.0.first().map(|own| own.key.clone());
+    let is_single = |added: &Rc<Added>, group: &Option<Group>| {
+        let is_with = |(other, its): &&(Rc<Added>, Option<Group>)| {
+            other.addon == added.addon && first(its) == first(group)
+        };
+        group.is_none() || all.iter().filter(is_with).count() == 1
+    };
     let rows = ui_view::menu::merged(all.iter().map(|(added, group)| Own {
         addon: &added.addon,
         addon_name: &added.addon_name,
         order: 0,
         group: group.as_ref(),
-        // Every page has words of its own.
-        can_stand_alone: true,
-        size: 1,
+        can_stand_alone: is_single(added, group),
+        size: Share::new(1, added.contribution.title.len()),
+        levels: 0,
         what: Some(added),
     }));
     let current = app.history.current();

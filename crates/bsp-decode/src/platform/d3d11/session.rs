@@ -81,6 +81,11 @@ impl D3d11Session {
         let decoder = video.open(&offer, shown, stream.slots(), held)?;
         Ok(Self { shape, stream, decoder, is_reordered })
     }
+
+    /// Whether the driver took the device away.
+    pub(crate) fn is_lost(&self) -> bool {
+        self.decoder.gpu().removal().is_some()
+    }
 }
 
 impl Session for D3d11Session {

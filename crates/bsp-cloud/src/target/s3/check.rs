@@ -14,10 +14,9 @@
 //!    returns the CRC64NVME of that object too sums up everything by itself, and proves uploads in
 //!    parts by it ([`Proof::Checksum`]); any other gets each part's sums ahead, also when this step
 //!    fails;
-//! 5. it is deleted, every version of it (`versions`): on a bucket that keeps versions a
-//!    delete by name would leave each test's bytes behind. A refusal for lack of rights is no
-//!    failure: the probe records that the key may not delete, and the app then offers only the
-//!    local delete.
+//! 5. what the test wrote is deleted, on a bucket that keeps versions each of them (`versions`). A
+//!    refusal for lack of rights is no failure: the probe records that the key may not delete, and
+//!    the app then offers only the local delete.
 //!
 //! Writing and reading must work; every other failure is the test's failure, in the words of
 //! the call that failed.
@@ -28,7 +27,8 @@ use bsp_i18n::text;
 
 use super::{CHECKSUM_HEADER, S3Target, odd, place, takes_no_header, versions};
 use crate::target::{
-    ByteRange, ObjectPlan, Piece, Probe, Problem, Proof, RemoteRef, Target as _, TargetError,
+    ByteRange, ObjectPlan, Piece, Probe, Problem, Proof, Recorded, RemoteRef, RemoteStat,
+    Target as _, TargetError,
 };
 use crate::verify::{Crc64Nvme, Md5, bare_etag};
 use bsp_model::units::ByteSize;
@@ -44,13 +44,14 @@ const PROBE_RANGE: ByteRange = ByteRange { start: 9, len: 16 };
 pub(super) fn probe(target: &S3Target) -> Result<Probe, TargetError> {
     let object = place::full_name(&target.prefix, PROBE_NAME)?;
     let crc = Crc64Nvme::of(PROBE_BYTES);
-    let (etag, sent_checksum) = match put_probe(target, &object, Some(crc)) {
-        Ok(etag) => (etag, true),
+    let (own, sent_checksum) = match put_probe(target, &object, Some(crc)) {
+        Ok(own) => (own, true),
         Err(error) if takes_no_header(&error) => (put_probe(target, &object, None)?, false),
         Err(error) => return Err(error),
     };
 
-    let remote = RemoteRef { object: object.clone(), etag: Some(etag) };
+    let remote =
+        RemoteRef { etag: Some(own.stat.etag.clone()), ..RemoteRef::named(object.clone()) };
     let mut read = [0_u8; PROBE_BYTES.len()];
     let got = target.get(&remote, PROBE_RANGE, &mut read)?;
     let from = usize::try_from(PROBE_RANGE.start).unwrap_or(usize::MAX);
@@ -70,9 +71,15 @@ pub(super) fn probe(target: &S3Target) -> Result<Probe, TargetError> {
     }
     let stores_crc64nvme = sent_checksum && stat.crc64nvme == Some(crc);
 
-    let proof = if stores_crc64nvme { proof_of_parts(target, &object, crc) } else { Proof::Ahead };
-
-    let can_delete = match versions::delete_all(target, &object, None) {
+    let mut made = vec![own];
+    let mut proof = Proof::Ahead;
+    if stores_crc64nvme && let Some(own) = made_of_parts(target, &object) {
+        if own.stat.crc64nvme == Some(crc) {
+            proof = Proof::Checksum;
+        }
+        made.push(own);
+    }
+    let can_delete = match clear(target, made) {
         Ok(()) => true,
         Err(error) if error.is(Problem::KeysRefused) => false,
         Err(error) => return Err(error),
@@ -83,9 +90,20 @@ pub(super) fn probe(target: &S3Target) -> Result<Probe, TargetError> {
     Ok(Probe { can_delete, stores_crc64nvme, proof })
 }
 
-/// What proves an upload in parts (module doc, step 4). It ends with the object there or not; the
-/// test's own delete follows.
-fn proof_of_parts(target: &S3Target, object: &str, crc: u64) -> Proof {
+/// Deletes the objects the test `made`, one after the other under one name: each where the bucket
+/// keeps versions, else the last one, which took the place of the others.
+fn clear(target: &S3Target, made: Vec<Recorded>) -> Result<(), TargetError> {
+    let last = made.len().saturating_sub(1);
+    let is_there = |(at, own): &(usize, Recorded)| *at == last || own.stat.version.is_some();
+    made.into_iter()
+        .enumerate()
+        .filter(is_there)
+        .try_for_each(|(_, own)| versions::delete(target, &own))
+}
+
+/// The object an upload in parts makes, with the checksum the target has of it by itself (module doc,
+/// step 4); `None` where it takes no such upload.
+fn made_of_parts(target: &S3Target, object: &str) -> Option<Recorded> {
     let size = ByteSize::from_bytes(LEN);
     let plan = ObjectPlan {
         name: object.to_owned(),
@@ -108,23 +126,22 @@ fn proof_of_parts(target: &S3Target, object: &str, crc: u64) -> Proof {
         }
         target.head(object, true)
     });
-    match stored {
-        Ok(stat) if stat.size == size && stat.crc64nvme == Some(crc) => Proof::Checksum,
-        Ok(_) => Proof::Ahead,
-        Err(error) => {
-            tracing::info!("The target did not take the test's upload in parts: {error}");
-            Proof::Ahead
-        }
-    }
+    let failed =
+        |error| tracing::info!("The target did not take the test's upload in parts: {error}");
+    let stat = stored.map_err(failed).ok()?;
+    Some(Recorded { object: object.to_owned(), stat })
 }
 
 fn put_probe(
     target: &S3Target,
     object: &str,
     crc64nvme: Option<u64>,
-) -> Result<String, TargetError> {
+) -> Result<Recorded, TargetError> {
     let mut body = Cursor::new(PROBE_BYTES);
     let piece =
         Piece { number: 1, len: LEN, md5: Some(Md5::of(PROBE_BYTES)), crc64nvme, body: &mut body };
-    target.put(object, None, piece, crc64nvme.is_some()).map(|(etag, _)| etag)
+    let put = target.put(object, None, piece, crc64nvme.is_some())?;
+    let size = ByteSize::from_bytes(LEN);
+    let stat = RemoteStat { size, etag: put.etag, crc64nvme: None, version: put.version };
+    Ok(Recorded { object: object.to_owned(), stat })
 }

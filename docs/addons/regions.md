@@ -112,8 +112,9 @@ region("match").about(&own.id).arrange(Self::two_columns)
 ```
 
 - It runs again when an add-on comes or goes, and when a value it reads changes.
-- `part.addon()`, `part.icon()` and `part.is_in(group::UPLOADS)` say more about a part. What is in it nobody but the app sees.
-- A part you leave out stands behind "More".
+- `part.addon()`, `part.icon()` and `part.is_in(group::UPLOADS)` say more about a part. `Group::own(..)` there is a group of your own add-on; one of another is `Group::named("alpha/numbers", ..)`. What is in it nobody but the app sees.
+- A part you leave out stands behind "More", one you gave yourself too. What is in a line the user closed or behind a tab has its place there.
+- A key works for what the user can see: not in a closed line, not behind a tab.
 - The heading goes with its part: while that has nothing to show, neither is there.
 
 What stands instead of an area can do the same with what others put there. `added()` is where they go, and `.with(..)` adds parts of your own before them:
@@ -177,8 +178,9 @@ fn marks_of_others(&self, id: MatchId) -> View {
 - Nobody waits for anybody. Whoever has not answered yet is there without a value.
 - An add-on that is switched off or stops takes its own values with it, and nothing else.
 - When you change the type, raise the number: `match-marks/2`. Whoever still gives to the old one is left out, and `backspin dev` says so to both of you.
-- 2,000 elements and 256 KB are the most one add-on gives.
-- The method that gives can read other points. Two that read each other would never end, so the second reading is refused.
+- 2,000 elements and 256 KB are the most one add-on gives, all its methods for a point together. Whoever gives more is left out until it fits, and `backspin dev` says so.
+- The method that gives can read other points, and the same one about something else: what lies in a clip may be made of what lies in the clips in it. A reading that leads back to where it began would never end and is refused, and so is a chain of more than eight. `backspin dev` says so.
+- You read as many as 64 at once. What there is no room for comes when you read something else no more.
 
 `addons/examples/match-timeline` is a timeline of this kind, and `match-notes` puts notes on it.
 

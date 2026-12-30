@@ -16,16 +16,18 @@
 //!   supported bitrate nearest to the setting, publishes each track's `AudioSpec`, then pops every
 //!   queue in turn, encodes, and hands each packet to its track's [`AudioRoute`]. With nothing
 //!   queued it parks until a queue wakes it (`bsp_audio` module `queue`, Wake: every second chunk,
-//!   43 ms of a track, and its end) or a command comes. It ends when every capture has stopped and
-//!   its queue is empty, after the encoders' last packets.
+//!   43 ms of a track, and its end) or a command comes. A track ends when its capture has stopped and
+//!   its queue is empty, after its encoder's last packets, and the thread with the last track.
 //! - **Boundaries** (`crate::ring::order`). A clip's cut and a recording's end take effect, on
 //!   each track by itself, behind the last chunk its queue held when the command came. The AAC
 //!   encoder hands a packet out two chunks after it took the sound [measured: Windows 11 build
 //!   26300, chunk `k` out with chunk `k + 2`], so the boundary is through two chunks later, 43 ms
 //!   while a program plays and up to 100 ms while the capture fills in silence; the encoder is
 //!   never ended for it. Meanwhile every chunk wakes the thread. A track that brings none for
-//!   [`SOUND_WAIT`] (its device is being opened again) or whose capture ended holds nothing up any
-//!   longer: the cut is told, and the packets still reach the ring when it goes on.
+//!   [`SOUND_WAIT`] (its device is being opened again) holds nothing up any longer: the cut is told,
+//!   and the packets still reach the ring when it goes on. Pictures that
+//!   end before their recording does ([`AudioCommand::EndFeed`]: another format) end its sound at
+//!   that time, on each track once it has come that far.
 //! - **A feed per track.** Each track writes into its own feed of a recording, so its order in time
 //!   holds whatever the other tracks do (`recording::writer`, Loop).
 //! - **Specs** (`clips::timeline`, One audio spec per kind). A session's audio starts anew at
@@ -41,7 +43,7 @@
 //!   resyncs and device losses (from the control thread's 1 Hz tick) add up to `audio_glitches`.
 
 use std::sync::Arc;
-use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::sync::mpsc::{self, Receiver};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -55,6 +57,7 @@ use bsp_model::units::Bitrate;
 
 use crate::clips::timeline::{AudioPublished, SessionSpecs};
 use crate::clock::SharedClock;
+use crate::frame::outbox::Outbox;
 use crate::recording::AudioFeeds;
 use crate::ring::order::Answer;
 use crate::ring::{AudioRoute, SharedRing};
@@ -62,7 +65,7 @@ use crate::stats::StageCounters;
 
 const PUBLISH_EVERY: TimeSpan = TimeSpan::from_secs(1);
 /// Commands the thread may have waiting: a recording's start and stop and two cuts; every wake
-/// empties the channel, and the control thread waits for a place.
+/// empties the channel, and what finds no place waits before it (`crate::frame::outbox`).
 const COMMANDS: usize = 4;
 /// How long a track may bring nothing while a boundary waits for it (module doc, Boundaries), our
 /// own number: twice the time between two tries to open a lost device, each of which fills the
@@ -75,6 +78,9 @@ pub(crate) enum AudioCommand {
     StartFeed(AudioFeeds),
     /// The recording ends behind the sound that waits now (module doc, Boundaries).
     StopFeed,
+    /// The recording's pictures ended at this time, and its sound ends with them on each track,
+    /// which may still have to come that far (module doc, Boundaries).
+    EndFeed(Timestamp),
     /// Answer once the sound that waits now is in the ring (module doc, Boundaries).
     Cut(Answer),
 }
@@ -100,7 +106,7 @@ pub(crate) struct AudioTracks {
     captures: Vec<AudioCapture>,
     /// The capture glitches already counted, per capture.
     counted: Vec<u64>,
-    commands: Option<SyncSender<AudioCommand>>,
+    commands: Option<Outbox<AudioCommand>>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -151,7 +157,7 @@ impl AudioTracks {
             .name("bsp-engine audio".to_owned())
             .spawn(move || encoder.run(consumers))?;
         self.thread = Some(thread);
-        self.commands = Some(commands);
+        self.commands = Some(Outbox::new(commands));
         Ok(())
     }
 
@@ -159,9 +165,21 @@ impl AudioTracks {
     /// session without sound.
     pub(crate) fn command(&self, command: AudioCommand) -> bool {
         let (Some(commands), Some(thread)) = (&self.commands, &self.thread) else { return false };
-        let sent = commands.send(command).is_ok();
+        let sent = commands.send(command);
         thread.thread().unpark();
         sent
+    }
+
+    /// Hands on the commands that found no place before (`crate::frame::outbox`).
+    pub(crate) fn flush(&self) {
+        if self.commands.as_ref().is_some_and(|commands| !commands.flush()) {
+            tracing::error!("the audio encoder thread is gone with commands that waited for it");
+        }
+    }
+
+    /// Whether a thread encodes a track.
+    pub(crate) const fn encodes(&self) -> bool {
+        self.commands.is_some()
     }
 
     /// Whether the game track records the whole PC sound (module doc, Whole-system fallback).
@@ -185,10 +203,20 @@ impl AudioTracks {
         }
     }
 
-    /// Stops the captures (their queues end), then waits for the encoder's last packets.
-    pub(crate) fn stop(mut self, counters: &StageCounters) {
+    /// Ends the captures: no sound comes after it, and their queues end with what came. The thread
+    /// gets what waits for it before, so that it ends no track ahead of a command.
+    pub(crate) fn end_captures(&mut self, counters: &StageCounters) {
+        if let Some(commands) = &self.commands {
+            commands.finish();
+        }
         self.publish_glitches(counters);
         self.captures.clear();
+        self.counted.clear();
+    }
+
+    /// [`Self::end_captures`], then waits for the encoder's last packets.
+    pub(crate) fn stop(mut self, counters: &StageCounters) {
+        self.end_captures(counters);
         self.commands = None;
         if let Some(thread) = self.thread.take()
             && thread.join().is_err()
@@ -221,11 +249,15 @@ impl EncoderThread {
             track.consumer.wake_this_thread();
         }
         let mut published = self.encoding.clock.now();
-        loop {
+        while !tracks.is_empty() {
             let commanded = self.commands(&mut tracks);
             let worked = encode_waiting(&mut tracks);
-            if tracks.iter().all(|t| t.consumer.is_finished()) {
-                break;
+            if tracks.iter().any(|track| track.consumer.is_finished()) {
+                // What was sent before the capture ended; the look above may have come before both.
+                self.commands(&mut tracks);
+                self.publish(&mut tracks);
+                tracks.extract_if(.., |track| track.consumer.is_finished()).for_each(finish);
+                continue;
             }
             let now = self.encoding.clock.now();
             if now.since(published) >= PUBLISH_EVERY {
@@ -235,19 +267,6 @@ impl EncoderThread {
             if !worked && !commanded {
                 wait_for_sound(&mut tracks, now);
             }
-        }
-        // What was sent before the captures ended; the loop may have looked just before both.
-        self.commands(&mut tracks);
-        self.publish(&mut tracks);
-        for track in tracks {
-            let Track { kind, encoder, mut route, .. } = track;
-            if let Err(error) = encoder.finish(|packet| route.packet(packet.time, packet.data)) {
-                tracing::warn!(
-                    "the {} AAC encoder did not finish cleanly: {error}",
-                    kind.text().source()
-                );
-            }
-            route.lose();
         }
     }
 
@@ -275,10 +294,17 @@ impl EncoderThread {
                         track.route.detach();
                     }
                 }
+                AudioCommand::EndFeed(at) => {
+                    for track in tracks.iter_mut() {
+                        track.route.end_at(at);
+                    }
+                }
                 AudioCommand::Cut(answer) => {
                     for track in tracks.iter_mut() {
                         track.route.cut(answer.clone());
                     }
+                    // The tracks that are over brought all they had.
+                    answer.through(None);
                 }
             }
         }
@@ -323,6 +349,15 @@ impl EncoderThread {
     }
 }
 
+/// Ends a track whose capture ended: everything its encoder still holds goes where it belongs.
+fn finish(track: Track) {
+    let Track { kind, encoder, mut route, .. } = track;
+    if let Err(error) = encoder.finish(|packet| route.packet(packet.time, packet.data)) {
+        tracing::warn!("the {} AAC encoder did not finish cleanly: {error}", kind.text().source());
+    }
+    route.lose();
+}
+
 /// Encodes everything the tracks' queues hold; whether that was something.
 fn encode_waiting(tracks: &mut [Track]) -> bool {
     let mut worked = false;
@@ -342,7 +377,7 @@ fn wait_for_sound(tracks: &mut [Track], now: Timestamp) {
     for track in tracks.iter_mut() {
         let is_silent =
             |silent: &mut Option<Timestamp>| now.since(*silent.get_or_insert(now)) >= SOUND_WAIT;
-        if track.route.waits() && (track.consumer.is_finished() || is_silent(&mut track.silent)) {
+        if track.route.waits() && is_silent(&mut track.silent) {
             tracing::warn!("the {} track brings no sound for a cut", track.kind.text().source());
             track.route.give_up();
             track.silent = None;
@@ -366,7 +401,7 @@ fn encode_next(track: &mut Track) -> bool {
     let popped = consumer.pop(|block| {
         #[cfg(test)]
         let _stage = crate::stages::AUDIO_ENCODE.time();
-        route.submitted();
+        route.submitted(block.time);
         let encoded = encoder.encode(block, |packet| {
             #[cfg(test)]
             let _stage = crate::stages::AUDIO_ROUTE.time();
@@ -383,4 +418,4 @@ fn encode_next(track: &mut Track) -> bool {
 
 #[cfg(test)]
 #[path = "audio_tests.rs"]
-mod tests;
+pub(crate) mod tests;

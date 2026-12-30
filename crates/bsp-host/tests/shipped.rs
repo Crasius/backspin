@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::thread::{self, JoinHandle};
 
 use backspin_contract::clip::ClipId;
-use backspin_contract::link::{About, FromHost, ToHost, Who};
+use backspin_contract::link::{About, FromHost, ToHost, Who, Whose};
 use backspin_contract::op::{Fault, FaultKind, Op};
 use backspin_contract::package::{Package, Permission, Wish};
 use backspin_contract::place::{Content, Place as Where};
@@ -98,7 +98,7 @@ fn a_clip_goes_to_a_channel_after_the_user_said_yes_and_its_card_says_so() {
     assert!(matches!(content, Content::Cards(cards) if cards.is_empty()));
 
     let (addon, contribution) = ("discord".to_owned(), id_at(&package, &Where::ClipMenu));
-    let run = ToHost::Run { addon: addon.clone(), contribution, about };
+    let run = ToHost::Run(Whose { addon: addon.clone(), contribution, about, ..Whose::default() });
     app.send(run.clone());
     // First the address, which goes to Windows' store and never to the add-on.
     let (secret, op) = ask(&app);

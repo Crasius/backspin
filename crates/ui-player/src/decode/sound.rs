@@ -39,6 +39,7 @@ use crate::audio::device::{self, FeedLease, OutputStream};
 use crate::audio::headroom::{CAP, Headroom, LOW_WATER};
 use crate::audio::mixer::MixFeed;
 use crate::audio::shared::{Device, MAX_TRACKS, Shared};
+use crate::clock::AudioReading;
 use crate::seek::{Timing, plan_audio};
 
 /// The output rate and, per audio track in file order, its file index and mixer slot.
@@ -74,6 +75,8 @@ fn frames_in(span: TimeSpan, rate: u32) -> usize {
 struct Segment {
     epoch: u64,
     acked: bool,
+    /// The player knows that its clock goes on without this sound.
+    is_over: bool,
 }
 
 pub(super) struct SoundPart {
@@ -194,13 +197,25 @@ impl SoundPart {
             written.unwrap_or_default(),
             finished.unwrap_or_default(),
         );
-        self.segment = Some(Segment { epoch, acked: false });
+        self.segment = Some(Segment { epoch, acked: false, is_over: false });
         self.starved = self.shared.starved();
     }
 
     /// Reopens a lost stream, lets one rest that nobody hears and tops up the rings; the output
-    /// wakes the thread for the next round (module doc, Refill).
-    pub(super) fn service(&mut self, file: &Mp4File) {
+    /// wakes the thread for the next round (module doc, Refill). Whether the sound of this segment no
+    /// longer leads the clock from now on: it played out, or its device failed.
+    pub(super) fn service(&mut self, file: &Mp4File) -> bool {
+        self.refill(file);
+        let is_failed = self.shared.device() == Device::Failed;
+        let Some(segment) = self.segment.as_mut().filter(|segment| !segment.is_over) else {
+            return false;
+        };
+        let has_ended = |reading: AudioReading| reading.drained && reading.epoch == segment.epoch;
+        segment.is_over = is_failed || self.shared.reading().is_some_and(has_ended);
+        segment.is_over
+    }
+
+    fn refill(&mut self, file: &Mp4File) {
         if self.shared.take_lost() {
             self.replace_stream();
         }

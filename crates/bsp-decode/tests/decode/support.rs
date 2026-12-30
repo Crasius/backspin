@@ -5,8 +5,8 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use bsp_decode::{HostPicture, Room};
 use bsp_decode::test_support::Fixture;
+use bsp_decode::{HostPicture, Room};
 use bsp_media::test_support::{TempDir, write_clip, write_full_chroma_clip, write_nal_clip};
 use bsp_media::{FrameData, Mp4File, VideoConfig};
 use bsp_model::clip::VideoCodec;

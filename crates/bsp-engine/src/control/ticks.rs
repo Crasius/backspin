@@ -76,8 +76,8 @@ use super::live::{self, Live};
 use super::run::front::MAX_RUNS;
 use super::session::Input;
 use super::{
-    Control, DISK_EVERY, clips, effects, games, integrations, late, log_tail, meter, polls, report,
-    settings, sources, stats,
+    Control, DISK_EVERY, clips, cuts, effects, games, integrations, late, log_tail, meter, polls,
+    report, settings, sources, stats,
 };
 
 const HEALTH_EVERY: TimeSpan = TimeSpan::from_secs(1);
@@ -96,6 +96,7 @@ pub(super) fn tick(control: &mut Control) {
     if control.log.retry_due(now) {
         log_tail::follow(control);
     }
+    cuts::follow(control);
     clips::poll_policies(control, now);
     report::tick(control, now);
     effects::release_parked(control, now);
@@ -103,6 +104,7 @@ pub(super) fn tick(control: &mut Control) {
     // holder's encoder runs to refuse a rate control.
     for live in control.runs.iter_mut().filter_map(|run| run.live.as_mut()) {
         live::changes::follow_budget(live, now);
+        live::stages::flush(live);
     }
     let holder = control.holder();
     let live = holder.and_then(|at| control.runs[at].live.as_ref());

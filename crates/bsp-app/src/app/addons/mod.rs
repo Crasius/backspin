@@ -303,12 +303,15 @@ impl Addons {
         })
     }
 
-    /// Ends the app's job on `clip`, if one runs (the clip menu's Stop, `ui::HostCopies`); the
-    /// job's number.
-    pub fn stop_job(&self, clip: &str) -> Option<u64> {
-        let (id, job, _) = self.job_on(clip)?;
-        self.cancel(&id, job);
-        Some(job)
+    /// Ends job `job` of add-on `id` on `clip` (the clip menu's Stop, `ui::HostCopies`), and no
+    /// other: one that began there since is not what the user stopped. Whether it still ran.
+    pub fn stop_job(&self, id: &str, clip: &str, job: u64) -> bool {
+        let is_it = |own: &link::Job| own.number == job && own.clip.as_deref() == Some(clip);
+        let runs = self.link(id).is_some_and(|link| link.board().jobs.iter().any(is_it));
+        if runs {
+            self.cancel(id, job);
+        }
+        runs
     }
 
     /// What the links noted since the last call. A link that became ready is asked to `Watch`

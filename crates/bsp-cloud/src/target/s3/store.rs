@@ -158,7 +158,6 @@ struct Inside {
     /// The versions so far, where they are kept.
     versions: Option<usize>,
     uploads: BTreeMap<String, Upload>,
-    takes_no_condition: bool,
     begun: usize,
     asked: Vec<Asked>,
     /// Connections whose request is held.
@@ -182,25 +181,6 @@ impl Inside {
         }
         under.push(object);
         version
-    }
-
-    /// Whether the condition of a write to `asked` holds; what is said when not.
-    fn refuses(&self, asked: &Asked) -> Option<Reply> {
-        let now = self.objects.get(&asked.object).and_then(|under| under.last());
-        let now = now.filter(|own| own.bytes.is_some());
-        let bare = |etag: &str| etag.trim_matches('"').to_owned();
-        let failed = || Reply::error("412 Precondition Failed", "PreconditionFailed");
-        if self.takes_no_condition {
-            return None;
-        }
-        if asked.header("if-none-match") == Some("*") && now.is_some() {
-            return Some(failed());
-        }
-        let wanted = asked.header("if-match")?;
-        match now {
-            None => Some(Reply::error("404 Not Found", "NoSuchKey")),
-            Some(now) => (bare(wanted) != bare(&now.etag)).then(failed),
-        }
     }
 
     /// The object `asked` is about: the version it names, or what has the name now.
@@ -285,12 +265,6 @@ impl Store {
         self.inside().objects.get(name)?.last()?.bytes.clone()
     }
 
-    /// It knows no condition for a write from now on, as a service that passes over what it does not
-    /// know.
-    pub fn takes_no_condition(&self) {
-        self.inside().takes_no_condition = true;
-    }
-
     /// It keeps every version of an object from now on.
     pub fn keep_versions(&self) {
         self.inside().versions.get_or_insert(0);
@@ -316,7 +290,7 @@ impl Store {
     }
 
     /// Puts a delete marker in front of the versions of `name`.
-    pub fn hide(&self, name: &str) {
+    fn hide(&self, name: &str) {
         let marker = Object { bytes: None, etag: String::new(), crc: None, version: None, at: 0 };
         self.inside().store(name, marker);
     }
@@ -531,16 +505,11 @@ impl Store {
                 None => Reply::error("404 Not Found", "NoSuchUpload"),
             },
             ("PUT", None) => {
-                let refused = self.inside().refuses(&asked);
-                if let Some(refused) = refused {
-                    return refused;
-                }
                 let (etag, version) = self.lay(&asked.object, asked.body);
                 Reply::new("200 OK").header("etag", etag).of_version(version)
             }
             ("DELETE", None) => self.delete(&asked),
             _ if asked.query.contains_key("uploads") => self.uploads(&asked),
-            _ if asked.query.contains_key("versions") => self.list_versions(&asked),
             _ if asked.query.contains_key("list-type") => self.list(&asked),
             _ => self.reads(&asked),
         }
@@ -580,11 +549,6 @@ impl Store {
 
     fn finish(&self, id: &str, asked: &Asked) -> Reply {
         let mut inside = self.inside();
-        if inside.uploads.contains_key(id)
-            && let Some(refused) = inside.refuses(asked)
-        {
-            return refused;
-        }
         let Some(upload) = inside.uploads.remove(id) else {
             return Reply::error("404 Not Found", "NoSuchUpload");
         };
@@ -676,26 +640,6 @@ impl Store {
             .expect(OWN);
         }
         Reply::new("200 OK").with(body + "</ListBucketResult>")
-    }
-
-    /// Every version whose object's name begins as asked, the newest first.
-    fn list_versions(&self, asked: &Asked) -> Reply {
-        let prefix = asked.query.get("prefix").cloned().unwrap_or_default();
-        let mut body = String::from("<ListVersionsResult><IsTruncated>false</IsTruncated>");
-        let inside = self.inside();
-        for (name, under) in inside.objects.iter().filter(|(own, _)| own.starts_with(&prefix)) {
-            for own in under.iter().rev() {
-                let tag = if own.bytes.is_some() { "Version" } else { "DeleteMarker" };
-                let (version, at) = (own.version.as_deref().unwrap_or("null"), own.at);
-                write!(
-                    body,
-                    "<{tag}><Key>{name}</Key><VersionId>{version}</VersionId>\
-                     <LastModified>2026-11-01T00:00:{at:02}.000Z</LastModified></{tag}>"
-                )
-                .expect(OWN);
-            }
-        }
-        Reply::new("200 OK").with(body + "</ListVersionsResult>")
     }
 
     fn reads(&self, asked: &Asked) -> Reply {

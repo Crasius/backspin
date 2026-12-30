@@ -11,7 +11,6 @@
     "read": "Objekt lesen",
     "finish": "Upload abschließen",
     "abort": "Upload abbrechen",
-    "sweep": "Unfertige Uploads abbrechen",
     "unfinished": "Unfertige Uploads auflisten",
     "objects": "Objekte im Bucket auflisten",
     "delete": "Objekt löschen",

@@ -12,7 +12,7 @@ use crate::gate::Sample;
 use crate::pace::Progress;
 use crate::target::fake::{Call, FakeTarget};
 use crate::target::{
-    ByteRange, Guard, ObjectPlan, Piece, PieceDone, Probe as Checked, Problem, Recorded, RemoteRef,
+    ByteRange, ObjectPlan, Piece, PieceDone, Probe as Checked, Problem, Recorded, RemoteRef,
     RemoteStat, Resume, Session, Target, TargetTraits, Unfinished,
 };
 use crate::transfer::Lanes;
@@ -168,8 +168,11 @@ impl Target for Line {
     fn free_name(&self, name: &str) -> Result<String, TargetError> {
         self.target.free_name(name)
     }
-    fn guard(&self) -> Guard {
-        self.target.guard()
+    fn is_once(&self, object: &str) -> bool {
+        self.target.is_once(object)
+    }
+    fn may_go_on(&self, object: &str) -> bool {
+        self.target.may_go_on(object)
     }
     fn hang_up(&self) {
         self.target.hang_up();

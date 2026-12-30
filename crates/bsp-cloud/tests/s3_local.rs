@@ -18,8 +18,8 @@ use bsp_cloud::journal::{self, Journal};
 use bsp_cloud::pace::{Pace, Progress};
 use bsp_cloud::target::s3::S3Target;
 use bsp_cloud::target::{
-    ByteRange, Guard, ObjectPlan, Piece, PieceDone, Probe, Problem, Recorded, RemoteRef,
-    RemoteStat, Resume, Session, Target, TargetError, TargetTraits, Unfinished,
+    ByteRange, ObjectPlan, Piece, PieceDone, Probe, Problem, Recorded, RemoteRef, RemoteStat,
+    Resume, Session, Target, TargetError, TargetTraits, Unfinished,
 };
 use bsp_cloud::transfer::{
     Bringing, ClipUpload, Downloaded, FileUpload, PART_SIZE, Transfer, TransferError, Uploaded,
@@ -236,8 +236,11 @@ impl Target for Counting<'_> {
     fn free_name(&self, name: &str) -> Result<String, TargetError> {
         self.inner.free_name(name)
     }
-    fn guard(&self) -> Guard {
-        self.inner.guard()
+    fn is_once(&self, object: &str) -> bool {
+        self.inner.is_once(object)
+    }
+    fn may_go_on(&self, object: &str) -> bool {
+        self.inner.may_go_on(object)
     }
     fn hang_up(&self) {
         self.inner.hang_up();

@@ -58,7 +58,7 @@ pub use clip::ClipUpload;
 pub use download::{Bringing, Downloaded, forget_download, forget_expired_downloads};
 pub use lanes::{CONNECTIONS, Lane, Lanes};
 pub use later::BesideUpload;
-pub use leftovers::{abort_leftovers, is_over, sweep_leftovers};
+pub use leftovers::{abort_leftovers, sweep_leftovers};
 pub use parts::{PART_SIZE, PartPlan};
 pub use release::{Kept, release_copy, still_holds};
 pub use retry::{Backoff, Next, TRIES};

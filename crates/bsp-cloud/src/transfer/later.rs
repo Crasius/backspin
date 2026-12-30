@@ -3,7 +3,7 @@
 //!
 //! - **Where names are keys** a file keeps the name of the video's object, whatever the clip is
 //!   called here by now and whatever folder of the target new clips go to: it takes the place of
-//!   the one before, and of no other one (`Beside::send`).
+//!   the one before. Where others may have the name, it takes the place of no other one (`Beside::send`).
 //! - **Where the target names objects** the file becomes an object of its own under a label that
 //!   names its video (`crate::beside`, Labels). The one before stays until the caller has recorded
 //!   the new copy and deletes it.
@@ -104,9 +104,10 @@ pub(super) struct Beside<'t, 'a> {
 }
 
 impl Beside<'_, '_> {
-    /// Sends the file at `path` under the name of the video of `copy`, in the place of the one the copy
-    /// records or where nothing is. Another file there is not the clip's, and stays
-    /// ([`Problem::Taken`]). Only a sidecar says itself whose it is ([`whose`]).
+    /// Sends the file at `path` under the name of the video of `copy`. When that was given once, whatever
+    /// lies there is the copy's. Else the file goes in the place of the one the copy records or where
+    /// nothing is. Another file there is not the clip's, and stays ([`Problem::Taken`]). Only a sidecar says
+    /// itself whose it is ([`whose`]).
     pub(super) fn send(
         &self,
         copy: &CloudCopy,
@@ -120,6 +121,9 @@ impl Beside<'_, '_> {
             let place = Place::Name(&name, over);
             Small(self.transfer).file((extension, path), place, self.checksum)
         };
+        if self.transfer.target.is_once(&copy.object) {
+            return put(None);
+        }
         let own = copy.stored(extension);
         let sent = match put(own.as_ref().map(|own| &own.stat)) {
             Err(TransferError::Target(error)) if own.is_some() && error.is(Problem::Missing) => {
@@ -156,7 +160,12 @@ impl Beside<'_, '_> {
         let there =
             self.transfer.attempt_on_lane(&mut self.transfer.backoff(), text!("call.ask"), look)?;
         let same = there.filter(|(_, bytes)| mark.is_some() && digest_of(bytes) == mark);
-        Ok(same.map(|(stat, _)| Sent { own: Recorded { object: name.to_owned(), stat }, mark }))
+        // It was only found there (`super::small`, Under the video's name).
+        let found = |stat| RemoteStat { version: None, ..stat };
+        Ok(same.map(|(stat, _)| Sent {
+            own: Recorded { object: name.to_owned(), stat: found(stat) },
+            mark,
+        }))
     }
 }
 

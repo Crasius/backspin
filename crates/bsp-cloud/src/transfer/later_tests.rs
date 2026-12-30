@@ -7,6 +7,12 @@ use crate::target::fake::{Call, FakeTarget};
 use crate::target::{RemoteRef, Target as _};
 use crate::transfer::test_support::Bench;
 
+/// Where a name may have others: in a folder on a share, and in a bucket under one an earlier build gave.
+fn with_old_names(test: impl Fn(&FakeTarget, fn(&FakeTarget))) {
+    test(&FakeTarget::new(), |_folder| {});
+    test(&FakeTarget::new(), FakeTarget::names_as_a_bucket);
+}
+
 /// A clip on the target and what of it changed since: a new picture and an input track.
 fn clip(bench: &Bench, target: &FakeTarget) -> (CloudCopy, Vec<(&'static str, PathBuf)>) {
     let copy = bench.upload_to(target, &bench.file("cs2/clip.mp4", 1500));
@@ -26,15 +32,27 @@ fn clip(bench: &Bench, target: &FakeTarget) -> (CloudCopy, Vec<(&'static str, Pa
 /// stays as it is.
 #[test]
 fn changed_files_follow_under_the_name_of_the_video() {
+    with_old_names(|target, then| {
+        target.names_as_a_folder();
+        follow_under_the_name_of_the_video(target, then);
+    });
+    follow_under_the_name_of_the_video(&FakeTarget::new(), |_bucket| {});
+}
+
+/// The same for the names `target` gives now and what it is `then`.
+fn follow_under_the_name_of_the_video(target: &FakeTarget, then: fn(&FakeTarget)) {
     let bench = Bench::new("later-names");
-    let target = FakeTarget::new();
-    let (mut copy, files) = clip(&bench, &target);
+    let (mut copy, files) = clip(&bench, target);
+    then(target);
     // The settings name another folder by now.
     for object in target.objects() {
         let moved = object.replace("fake-root", "old folder");
-        target.put_object(&moved, &target.object(&object).unwrap());
+        let moved = target.put_object(&moved, &target.object(&object).unwrap());
+        if let Some(own) = copy.objects.beside.values_mut().find(|own| own.object == object) {
+            *own = moved;
+        }
     }
-    copy.object = "old folder/cs2/clip.mp4".to_owned();
+    copy.object = copy.object.replace("fake-root", "old folder");
     let before = (target.sent_parts().len(), target.object(&copy.object));
     let video = bench.path("cs2/Ace.mp4");
     let upload = BesideUpload {
@@ -45,12 +63,12 @@ fn changed_files_follow_under_the_name_of_the_video() {
         checksum: true,
     };
     let sent = bench.progress.sent();
-    let (now, ended) = bench.with(&target, |transfer| transfer.upload_beside(&upload));
+    let (now, ended) = bench.with(target, |transfer| transfer.upload_beside(&upload));
     ended.unwrap();
     assert_eq!(target.sent_parts().len(), before.0 + 1 + 3 + 1, "the track in three parts");
     assert_eq!(target.object(&copy.object), before.1);
     for (extension, path) in &files {
-        let there = target.object(&format!("old folder/cs2/clip.{extension}"));
+        let there = target.object(&copy.sibling(extension).unwrap());
         assert_eq!(there, Some(fs::read(path).unwrap()), "{extension}");
     }
     let all: u64 = files.iter().map(|(_, path)| fs::metadata(path).unwrap().len()).sum();
@@ -87,8 +105,7 @@ fn a_target_with_names_of_its_own_gets_new_objects() {
     };
     let (now, ended) = send(&files[..2]);
     ended.unwrap();
-    let track = "fake-root/cs2/Ace.id-1.bspinput".to_owned();
-    assert_eq!(now.beside[INPUT], track);
+    assert_eq!(now.beside[INPUT], "fake-root/cs2/Ace.id-1.bspinput");
     assert_eq!((&now.beside[SIDECAR], now.sent.get(PICTURE)), (&"id-2".to_owned(), None));
     files.remove(0);
     files.remove(0);
@@ -126,28 +143,42 @@ fn a_file_takes_the_place_of_the_clips_own_and_of_no_other() {
         }),
     ];
     for (name, goes, bend) in cases {
-        let bench = Bench::new("later-whose");
-        let target = FakeTarget::new();
-        let (mut copy, files) = clip(&bench, &target);
-        bend(&target, &mut copy);
-        let before = target.object(sidecar);
-        let video = bench.path("cs2/Ace.mp4");
-        let files = &files[2..];
-        let upload =
-            BesideUpload { clip: Bench::CLIP, copy: &copy, video: &video, files, checksum: true };
-        let (now, ended) = bench.with(&target, |transfer| transfer.upload_beside(&upload));
-        let there = target.object(sidecar);
-        if goes {
-            ended.unwrap();
-            assert_eq!(there, Some(fs::read(&files[0].1).unwrap()), "{name}");
-            let stat = target.stat(&RemoteRef::named(sidecar.to_owned())).unwrap();
-            assert_eq!(now.stored(SIDECAR).unwrap().stat, RemoteStat { crc64nvme: None, ..stat });
-        } else {
-            let is_taken = |error: &TargetError| error.is(Problem::Taken);
-            assert!(matches!(&ended, Err(TransferError::Target(e)) if is_taken(e)), "{ended:?}");
-            assert_eq!((there, &now.objects), (before, &copy.objects), "{name}");
-        }
+        with_old_names(|target, then| {
+            let bench = Bench::new("later-whose");
+            target.names_as_a_folder();
+            let (mut copy, files) = clip(&bench, target);
+            then(target);
+            bend(target, &mut copy);
+            let before = target.object(sidecar);
+            let (now, ended) = send(&bench, target, (&copy, &files[2..]));
+            let there = target.object(sidecar);
+            if goes {
+                ended.unwrap();
+                assert_eq!(there, Some(fs::read(&files[2].1).unwrap()), "{name}");
+                let stat = target.stat(&RemoteRef::named(sidecar.to_owned())).unwrap();
+                let own = now.stored(SIDECAR).unwrap().stat;
+                assert_eq!(own, RemoteStat { crc64nvme: None, ..stat }, "{name}");
+            } else {
+                assert!(is_taken(&ended), "{name}: {ended:?}");
+                assert_eq!((there, &now.objects), (before, &copy.objects), "{name}");
+            }
+        });
     }
+}
+
+/// Sends `files`, which changed beside the video of `copy`.
+fn send(
+    bench: &Bench,
+    target: &FakeTarget,
+    (copy, files): (&CloudCopy, &[(&'static str, PathBuf)]),
+) -> (CloudCopy, Result<(), TransferError>) {
+    let video = bench.path("cs2/Ace.mp4");
+    let upload = BesideUpload { clip: Bench::CLIP, copy, video: &video, files, checksum: true };
+    bench.with(target, |transfer| transfer.upload_beside(&upload))
+}
+
+fn is_taken(ended: &Result<(), TransferError>) -> bool {
+    matches!(ended, Err(TransferError::Target(error)) if error.is(Problem::Taken))
 }
 
 /// Regression: another program put its own picture in the place of the clip's, and the sidecar beside it
@@ -157,77 +188,95 @@ fn a_file_takes_the_place_of_the_clips_own_and_of_no_other() {
 #[test]
 fn a_file_that_is_not_the_recorded_one_is_not_written_over() {
     for (at, extension) in [(0, PICTURE), (1, INPUT)] {
-        let bench = Bench::new("later-foreign");
-        let target = FakeTarget::new();
-        let (copy, files) = clip(&bench, &target);
-        let video = bench.path("cs2/Ace.mp4");
-        let send = |copy: &CloudCopy| {
-            let files = &files[at..=at];
-            let (clip, video) = (Bench::CLIP, video.as_path());
-            let upload = BesideUpload { clip, copy, video, files, checksum: true };
-            bench.with(&target, |transfer| transfer.upload_beside(&upload))
-        };
-        let (copy, ended) = send(&copy);
-        ended.unwrap();
-        let object = copy.sibling(extension).unwrap();
-        let own = target.object(&object).unwrap();
-        target.put_object(&object, b"a picture of another program");
-        fs::write(&files[at].1, b"the clip's next one").unwrap();
-        let (now, ended) = send(&copy);
-        let is_taken = |error: &TargetError| error.is(Problem::Taken);
-        assert!(matches!(&ended, Err(TransferError::Target(e)) if is_taken(e)), "{ended:?}");
-        assert_eq!(target.object(&object), Some(b"a picture of another program".to_vec()));
-        // Its own record stays, and what is here counts as sent: nothing is to be done.
-        assert_eq!((now.sent[extension], &now.objects), (19, &copy.objects));
+        with_old_names(|target, then| {
+            let bench = Bench::new("later-foreign");
+            target.names_as_a_folder();
+            let (copy, files) = clip(&bench, target);
+            then(target);
+            let send = |copy: &CloudCopy| send(&bench, target, (copy, &files[at..=at]));
+            let (copy, ended) = send(&copy);
+            ended.unwrap();
+            let object = copy.sibling(extension).unwrap();
+            let own = target.object(&object).unwrap();
+            target.put_object(&object, b"a picture of another program");
+            fs::write(&files[at].1, b"the clip's next one").unwrap();
+            let (now, ended) = send(&copy);
+            assert!(is_taken(&ended), "{ended:?}");
+            assert_eq!(target.object(&object), Some(b"a picture of another program".to_vec()));
+            // Its own record stays, and what is here counts as sent: nothing is to be done.
+            assert_eq!((now.sent[extension], &now.objects), (19, &copy.objects));
 
-        let theirs = target.stat(&RemoteRef::named(object.clone())).unwrap();
-        target.delete(&crate::target::Recorded { object: object.clone(), stat: theirs }).unwrap();
-        send(&copy).1.unwrap();
-        assert_eq!(target.object(&object), Some(b"the clip's next one".to_vec()));
-        assert_ne!(target.object(&object), Some(own));
+            let theirs = target.stat(&RemoteRef::named(object.clone())).unwrap();
+            target.delete(&Recorded { object: object.clone(), stat: theirs }).unwrap();
+            send(&copy).1.unwrap();
+            assert_eq!(target.object(&object), Some(b"the clip's next one".to_vec()));
+            assert_ne!(target.object(&object), Some(own));
+        });
     }
 }
 
 /// Another PC writes the sidecar between the look and the write: what it wrote is looked at too.
 #[test]
 fn a_file_another_pc_wrote_in_between_is_looked_at_again() {
-    let bench = Bench::new("later-between");
-    let target = FakeTarget::new();
-    let (copy, files) = clip(&bench, &target);
-    let theirs = Bench::SIDECAR.replace(r#""id":"7""#, r#""id":"8""#).into_bytes();
-    let there = theirs.clone();
-    target.meanwhile(Call::Send, move |target| {
-        target.put_object("fake-root/cs2/clip.json", &there);
+    with_old_names(|target, then| {
+        let bench = Bench::new("later-between");
+        target.names_as_a_folder();
+        let (copy, files) = clip(&bench, target);
+        then(target);
+        let theirs = Bench::SIDECAR.replace(r#""id":"7""#, r#""id":"8""#).into_bytes();
+        let there = theirs.clone();
+        target.meanwhile(Call::Send, move |target| {
+            target.put_object("fake-root/cs2/clip.json", &there);
+        });
+        let (now, ended) = send(&bench, target, (&copy, &files[2..]));
+        assert!(ended.is_err() && now.objects == copy.objects);
+        assert_eq!(target.object("fake-root/cs2/clip.json"), Some(theirs));
     });
-    let video = bench.path("cs2/Ace.mp4");
-    let files = &files[2..];
-    let upload =
-        BesideUpload { clip: Bench::CLIP, copy: &copy, video: &video, files, checksum: true };
-    let (now, ended) = bench.with(&target, |transfer| transfer.upload_beside(&upload));
-    assert!(ended.is_err() && now.objects == copy.objects);
-    assert_eq!(target.object("fake-root/cs2/clip.json"), Some(theirs));
 }
 
 /// Regression: another program's picture in the place of the clip's held up all that came after it, so a
 /// new title never reached the place. Each file goes for itself, and none is written over that the copy has
 /// no record of: a sidecar that names the clip says nothing about a picture beside it. One that holds the
-/// very bytes is the clip's.
+/// very bytes counts as sent, but not as made by this upload: its record has no version.
 #[test]
 fn somebody_elses_file_holds_up_no_other() {
-    let bench = Bench::new("later-each");
+    with_old_names(|target, then| {
+        let bench = Bench::new("later-each");
+        target.keep_versions();
+        target.names_as_a_folder();
+        let (copy, files) = clip(&bench, target);
+        then(target);
+        let there = |extension: &str| target.object(&copy.sibling(extension).unwrap());
+        target.put_object(&copy.sibling(PICTURE).unwrap(), b"theirs");
+        target.put_object(&copy.sibling(INPUT).unwrap(), &fs::read(&files[1].1).unwrap());
+        let (now, ended) = send(&bench, target, (&copy, &files));
+        assert!(is_taken(&ended), "{ended:?}");
+        assert_eq!(there(PICTURE), Some(b"theirs".to_vec()));
+        assert_eq!(there(SIDECAR), Some(fs::read(&files[2].1).unwrap()));
+        assert_eq!(now.stored(PICTURE), None);
+        assert_eq!(now.stored(INPUT).unwrap().stat.version, None, "it was only found there");
+        assert_eq!((now.sent[PICTURE], now.sent[INPUT]), (30, 2500));
+    });
+}
+
+/// Under a name that was given once whatever lies beside the video is the copy's: another PC with the same
+/// copy wrote it, or a try whose answer was lost. The new file goes in its place without a look.
+#[test]
+fn beside_a_name_that_was_given_once_nothing_is_looked_at() {
+    let bench = Bench::new("later-once");
     let target = FakeTarget::new();
     let (copy, files) = clip(&bench, &target);
-    let there = |extension: &str| target.object(&copy.sibling(extension).unwrap());
-    target.put_object(&copy.sibling(PICTURE).unwrap(), b"theirs");
-    target.put_object(&copy.sibling(INPUT).unwrap(), &fs::read(&files[1].1).unwrap());
-    let video = bench.path("cs2/Ace.mp4");
-    let (clip, files) = (Bench::CLIP, files.as_slice());
-    let upload = BesideUpload { clip, copy: &copy, video: &video, files, checksum: true };
-    let (now, ended) = bench.with(&target, |transfer| transfer.upload_beside(&upload));
-    let is_taken = |error: &TargetError| error.is(Problem::Taken);
-    assert!(matches!(&ended, Err(TransferError::Target(e)) if is_taken(e)), "{ended:?}");
-    assert_eq!(there(PICTURE), Some(b"theirs".to_vec()));
-    assert_eq!(there(SIDECAR), Some(fs::read(&files[2].1).unwrap()));
-    assert_eq!((now.stored(PICTURE), now.stored(INPUT).is_some()), (None, true));
-    assert_eq!((now.sent[PICTURE], now.sent[INPUT]), (30, 2500));
+    let looks = |target: &FakeTarget| {
+        let refused = TargetError::new(Problem::Rejected, "nobody asks");
+        target.fail_next(Call::Stat, 1, &refused);
+    };
+    target.put_object(&copy.sibling(PICTURE).unwrap(), b"a picture of the other PC");
+    target.put_object(&copy.sibling(SIDECAR).unwrap(), b"{");
+    looks(&target);
+    let (now, ended) = send(&bench, &target, (&copy, &files));
+    ended.unwrap();
+    for (extension, path) in &files {
+        let own = now.stored(extension).unwrap();
+        assert_eq!(target.object(&own.object), Some(fs::read(path).unwrap()), "{extension}");
+    }
 }

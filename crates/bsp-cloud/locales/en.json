@@ -11,7 +11,6 @@
     "read": "Reading the object",
     "finish": "Finishing the upload",
     "abort": "Aborting the upload",
-    "sweep": "Aborting unfinished uploads",
     "unfinished": "Listing the unfinished uploads",
     "objects": "Listing the objects in the bucket",
     "delete": "Deleting the object",

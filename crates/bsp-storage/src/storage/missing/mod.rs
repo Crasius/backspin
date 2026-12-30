@@ -41,6 +41,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bsp_cloud::beside::{INPUT, PICTURE, SIDECAR, digest};
+use bsp_cloud::target::names::bare;
 use bsp_cloud::verify::bare_etag;
 use bsp_cloud::wait::{StopSignal, Wait as _};
 use bsp_cloud::{CloudCopy, Objects, TargetId};
@@ -370,7 +371,8 @@ impl Batch<'_> {
             let input = files.read(input)?;
             let beside = Beside { picture: picture.as_deref(), input: input.as_deref() };
             let copy = look.copy(clip, sidecar).into_copy_of(look.addon.clone(), &look.label);
-            add_remote(self.paths, json, (stem_of(&clip.video.name), beside), &copy)
+            let name = bare(&clip.video.name);
+            add_remote(self.paths, json, (stem_of(&name), beside), &copy)
                 .map(|entry| entry.id)
                 .map_err(|error| kept!("storage.not_written", error = error.to_string()))
         });

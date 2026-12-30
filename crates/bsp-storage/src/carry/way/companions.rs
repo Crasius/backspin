@@ -127,7 +127,8 @@ impl Way {
                 (own.version, own.copies) = (was.version, was.copies);
                 (own.brought_back, own.moved_from) = (was.brought_back, was.moved_from);
             };
-            update_sidecar(&entry, adopts).map_err(|error| unmarked(&error))?
+            update_sidecar(self.index.library(), &entry, adopts)
+                .map_err(|error| unmarked(&error))?
         } else if of_the_user(&entry.sidecar) == of_the_user(&theirs) {
             entry
         } else {

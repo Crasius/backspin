@@ -8,6 +8,7 @@ use bsp_model::clip::ClipCopy;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::Theme;
 use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::picture::{self, PICTURE_WIDTH, Stamp};
 use bsp_store::library::{self, ClipEntry};
 use egui::accesskit::Role;
@@ -27,7 +28,7 @@ fn id(n: u128) -> ClipId {
 }
 
 /// Gives `entry` a copy on [`LABEL`] that stands for its video.
-fn copy(entry: &ClipEntry) {
+fn copy(paths: &AppPaths, entry: &ClipEntry) {
     let copy = ClipCopy {
         addon: AddonId::cloud_s3(),
         label: LABEL.to_owned(),
@@ -39,19 +40,20 @@ fn copy(entry: &ClipEntry) {
         plays: true,
         detail: serde_json::Value::Null,
     };
-    library::update_sidecar(entry, |sidecar| sidecar.copies.push(copy)).unwrap();
+    library::update_sidecar(&Catalogue::of(paths), entry, |sidecar| sidecar.copies.push(copy))
+        .unwrap();
 }
 
 /// Round 1 only on this PC, Round 2 also on the copy, Round 3 only on the copy.
 fn library(paths: &AppPaths) {
     Clip::new(1).write(paths);
-    copy(&Clip::new(2).write(paths));
+    copy(paths, &Clip::new(2).write(paths));
     let only = Clip::new(3).write(paths);
-    copy(&only);
+    copy(paths, &only);
     // Its picture stays beside its sidecar when the video leaves, as the recorder wrote it.
     let grey = vec![120; usize::try_from(PICTURE_WIDTH * 459 * 4).unwrap()];
     let jpeg = picture::encode(PICTURE_WIDTH, 459, &grey, Stamp::of(&only)).unwrap();
-    picture::write_picture(&only.video_path, &jpeg).unwrap();
+    picture::write_picture(&Catalogue::of(paths), only.id, &only.video_path, &jpeg).unwrap();
     std::fs::remove_file(&only.video_path).unwrap();
 }
 
@@ -194,7 +196,7 @@ fn the_clip_menu_holds_the_add_ons_entries_and_hands_the_pick_to_the_app() {
         clip: id(1),
         addon: AddonId::cloud_s3().as_str().to_owned(),
         action: "upload_now".to_owned(),
-        then_delete: false,
+        then_delete: None,
         job: None,
     };
     assert_eq!(asks, [expected]);
@@ -420,7 +422,8 @@ fn delete_can_take_the_copy_along_and_waits_for_the_add_on_first() {
     let asks = addon_asks(harness.state_mut());
     assert_eq!(asks.len(), 1, "{asks:?}");
     let ask = &asks[0];
-    assert_eq!((ask.clip, ask.action.as_str(), ask.then_delete), (id(2), DELETE_REMOTE, true));
+    assert_eq!((ask.clip, ask.action.as_str()), (id(2), DELETE_REMOTE));
+    assert_eq!(ask.then_delete.as_deref(), harness.state().library.entry(id(2)));
     assert!(harness.state().library.is_here(id(2)), "the clip here waits for the copy's delete");
 }
 
@@ -472,7 +475,7 @@ fn a_delete_of_several_clips_says_what_happens_to_their_copies_and_can_take_them
     settle(&mut harness);
     let mut asks: Vec<_> = addon_asks(harness.state_mut())
         .into_iter()
-        .map(|ask| (ask.clip.as_u128(), ask.action, ask.then_delete))
+        .map(|ask| (ask.clip.as_u128(), ask.action, ask.then_delete.is_some()))
         .collect();
     asks.sort_unstable();
     assert_eq!(asks, [2, 3].map(|clip| (clip, DELETE_REMOTE.to_owned(), true)));

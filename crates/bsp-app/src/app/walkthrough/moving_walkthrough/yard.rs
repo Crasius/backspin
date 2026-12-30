@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use backspin_contract::clip::ClipId;
 use backspin_contract::link::{AddonState, FromHost, ToHost};
@@ -13,6 +13,7 @@ use bsp_ipc::storage::message::{FromStorage, ToStorage};
 use bsp_model::addon::AddonId;
 use bsp_model::clip::ClipCopy;
 use bsp_model::stats::RecorderState;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::{ClipEntry, CopyPatch, patch_copy};
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -54,6 +55,8 @@ pub fn addon(id: &str) -> AddonState {
 /// The clips, and how the storages stand as the app starts.
 #[derive(Default)]
 pub struct Yard {
+    /// The library of the clips, from the first one that is put there.
+    library: OnceLock<Arc<Catalogue>>,
     clips: Mutex<BTreeMap<u128, ClipEntry>>,
     /// The places that are switched off.
     pub off: Mutex<Vec<&'static str>>,
@@ -69,39 +72,41 @@ impl Yard {
 
     /// [`Self::clip`] with another `clip`.
     pub fn put(&self, world: &World, n: u128, clip: &Clip, place: &str, is_here: bool) {
+        self.library.get_or_init(|| world.library());
         let entry = clip.write(&world.scratch.paths());
-        record(&entry, place, true);
+        self.record(&entry, place, true);
         if !is_here {
             std::fs::remove_file(&entry.video_path).unwrap();
         }
         self.clips.lock().unwrap().insert(n, entry);
     }
 
+    /// Records a copy of the video of `entry` at `place` in the clip's files, one that `stands` for the
+    /// video or not.
+    pub fn record(&self, entry: &ClipEntry, place: &str, stands: bool) {
+        self.record_at(entry, (place, "main"), stands);
+    }
+
+    /// The same in the place that is called `target` there.
+    pub fn record_at(&self, entry: &ClipEntry, (place, target): (&str, &str), stands: bool) {
+        let copy = ClipCopy {
+            addon: AddonId::new(place).unwrap(),
+            label: place.to_owned(),
+            target: target.to_owned(),
+            size: entry.size,
+            file_modified: entry.modified,
+            recorded: entry.modified,
+            stands_for_video: stands,
+            plays: true,
+            detail: serde_json::Value::Null,
+        };
+        let library = self.library.get().expect("a clip was put there");
+        patch_copy(library, &entry.sidecar_path, entry.id, &CopyPatch::Record(copy)).unwrap();
+    }
+
     pub fn entry(&self, n: u128) -> ClipEntry {
         self.clips.lock().unwrap()[&n].clone()
     }
-}
-
-/// Records a copy of the video of `entry` at `place` in the clip's files, one that `stands` for the
-/// video or not.
-pub fn record(entry: &ClipEntry, place: &str, stands: bool) {
-    record_at(entry, (place, "main"), stands);
-}
-
-/// The same in the place that is called `target` there.
-pub fn record_at(entry: &ClipEntry, (place, target): (&str, &str), stands: bool) {
-    let copy = ClipCopy {
-        addon: AddonId::new(place).unwrap(),
-        label: place.to_owned(),
-        target: target.to_owned(),
-        size: entry.size,
-        file_modified: entry.modified,
-        recorded: entry.modified,
-        stands_for_video: stands,
-        plays: true,
-        detail: serde_json::Value::Null,
-    };
-    patch_copy(&entry.sidecar_path, entry.id, &CopyPatch::Record(copy)).unwrap();
 }
 
 pub struct Dials(pub Vec<(&'static str, Arc<FakeDial>)>);

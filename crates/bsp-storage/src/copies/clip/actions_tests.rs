@@ -16,6 +16,7 @@ use bsp_model::ids::ClipId;
 use bsp_model::time::{ManualClock, Timestamp, WallTime};
 use bsp_store::AppPaths;
 use bsp_store::library;
+use bsp_store::library::catalogue::Catalogue;
 
 use super::*;
 use crate::copies::front::Facts;
@@ -125,7 +126,8 @@ fn site_with_clip(name: &str) -> (Site, Arc<Bucket>, ClipEntry, PathBuf) {
     .unwrap();
     // An id of this process: the clip's lock is named by it and shared by the whole session.
     sidecar.id = ClipId::from_u128(u128::from(std::process::id()) << 64);
-    let entry = library::write_new(&sidecar, &video).unwrap();
+    let library = Catalogue::of(&paths);
+    let entry = library::write_new(&library, &sidecar, &video).unwrap();
     let place = Arc::new(Bucket {
         target: Arc::new(FakeTarget::new()),
         words: Words::new(Kind::Bucket, "Private Cloud"),
@@ -137,12 +139,18 @@ fn site_with_clip(name: &str) -> (Site, Arc<Bucket>, ClipEntry, PathBuf) {
     });
     let clock = Arc::new(ManualClock::new(Timestamp::from_hns(1), WALL));
     let own = Arc::clone(&place) as Arc<dyn Place>;
-    let site = Site::new(paths, (clock, Timing::real()), own, Arc::new(Facts::default()));
+    let site =
+        Site::new((paths, library), (clock, Timing::real()), own, Arc::new(Facts::default()));
     (site, place, entry, dir)
 }
 
 /// Records a copy of `entry` on the site's target with `etag`; the clip with it.
-fn with_copy_as(entry: &ClipEntry, (etag, objects): (&str, Objects), verified: bool) -> ClipEntry {
+fn with_copy_as(
+    site: &Site,
+    entry: &ClipEntry,
+    (etag, objects): (&str, Objects),
+    verified: bool,
+) -> ClipEntry {
     let copy = CloudCopy {
         beside: BTreeMap::new(),
         sent: BTreeMap::new(),
@@ -157,7 +165,8 @@ fn with_copy_as(entry: &ClipEntry, (etag, objects): (&str, Objects), verified: b
         verified,
         left: Vec::new(),
     };
-    library::update_sidecar(entry, |s| s.copies.push(copy.into_copy("Backblaze B2"))).unwrap()
+    library::update_sidecar(&site.library, entry, |s| s.copies.push(copy.into_copy("Backblaze B2")))
+        .unwrap()
 }
 
 /// What the menu of `clip` alone offers.
@@ -183,7 +192,7 @@ impl Away {
         });
         let etag = bucket.stat(&RemoteRef::named(OBJECT.to_owned())).unwrap().etag;
         let objects = Objects { beside: beside.into(), ..Objects::default() };
-        let entry = with_copy_as(&entry, (&etag, objects), verified);
+        let entry = with_copy_as(&site, &entry, (&etag, objects), verified);
         std::fs::remove_file(&entry.video_path).unwrap();
         let copy = place.copy_of(&entry).unwrap();
         Self { site, place, entry, copy, dir }
@@ -250,7 +259,7 @@ fn a_check_asks_the_bucket_of_the_settings_now() {
     let away = Away::new("check", true);
     let clip = away.entry.id.to_string();
     let ask = |bucket: &FakeTarget| {
-        check(bucket, &AddonId::cloud_s3(), (&away.entry, &away.copy))
+        check((&away.site.library, bucket), &AddonId::cloud_s3(), (&away.entry, &away.copy))
             .map(|ran| ran.0)
             .map_err(|why| why.source())
     };
@@ -422,7 +431,7 @@ fn a_copy_stands_for_nothing_when_the_answer_to_its_delete_was_lost() {
     let now = away.site.entry(&away.entry.id.to_string()).unwrap();
     let copy = away.place.copy_of(&now).unwrap();
     let after = (AfterUpload::Remove, &(|_: &ClipEntry| true) as _);
-    release_copy(away.bucket(), &copy, after, &now, "a test").unwrap_err();
+    release_copy((&away.site.library, away.bucket()), &copy, after, &now, "a test").unwrap_err();
     assert_eq!(away.state(), (true, 1, 3, false), "the video stays on this PC");
     assert_eq!(delete(&away).unwrap().0, Outcome::Changed);
     assert_eq!(away.state(), (true, 0, 0, false));
@@ -447,6 +456,7 @@ fn a_copy_that_was_recorded_meanwhile_is_not_forgotten() {
             away.bucket().delete(&away.copy.video()).unwrap();
         }
         let (entry, target) = (away.entry.clone(), away.copy.target.clone());
+        let own = Arc::clone(&away.site.library);
         away.bucket().meanwhile(call, move |_| {
             let now = library::read_listed(&entry.video_path).unwrap();
             let mut copy = CloudCopy::on(&now.sidecar, &target).unwrap();
@@ -455,7 +465,7 @@ fn a_copy_that_was_recorded_meanwhile_is_not_forgotten() {
                 copy = CloudCopy { object: "the cut.mp4".to_owned(), verified: true, ..copy };
             }
             let patch = CopyPatch::Record(copy.into_copy("Backblaze B2"));
-            library::patch_copy(&entry.sidecar_path, entry.id, &patch).unwrap();
+            library::patch_copy(&own, &entry.sidecar_path, entry.id, &patch).unwrap();
         });
         let clip = away.entry.id.to_string();
         run(&away.site, asked, &clip, (&stop, &|_, _| {})).unwrap();
@@ -488,8 +498,8 @@ fn a_copy_goes_as_the_sidecar_names_it_now() {
         let mut now = away.copy.clone();
         change(&mut now);
         let now = now.into_copy("Backblaze B2");
-        library::patch_copy(&away.entry.sidecar_path, away.entry.id, &CopyPatch::Record(now))
-            .unwrap();
+        let (path, now) = (&away.entry.sidecar_path, CopyPatch::Record(now));
+        library::patch_copy(&away.site.library, path, away.entry.id, &now).unwrap();
     };
     let delete = |away: &Away, copy: &CloudCopy| {
         let came_to = delete_there(&away.site, (&away.entry, copy), away.bucket());
@@ -553,8 +563,10 @@ fn what_stays_at_the_place_is_said() {
             std::fs::write(&away.entry.video_path, b"video").unwrap();
         }
         // A move takes it away: the storage is not to send it there again by itself.
-        library::update_sidecar(&away.entry, |own| own.moved_from = vec![AddonId::cloud_s3()])
-            .unwrap();
+        library::update_sidecar(&away.site.library, &away.entry, |own| {
+            own.moved_from = vec![AddonId::cloud_s3()];
+        })
+        .unwrap();
         away.bucket().meanwhile(Call::Delete, |place| {
             place.meanwhile(Call::Delete, |place| {
                 let busy = TargetError::new(Problem::Busy, "too much to do");
@@ -587,7 +599,7 @@ fn a_bring_back_of_a_clip_that_is_here_is_done_with_nothing_to_say() {
     let stop = StopSignal::new();
     let back = || run(&site, OnCopy::BringBack, &clip, (&stop, &|_, _| {}));
     assert_eq!(back(), Ok((Outcome::Nothing, None, None)), "no copy at all");
-    with_copy_as(&entry, ("e", Objects::default()), true);
+    with_copy_as(&site, &entry, ("e", Objects::default()), true);
     assert_eq!(back(), Ok((Outcome::Nothing, None, None)), "a copy, and the video here");
     assert!(!is_here(&site, &clip), "before the control thread's first read: not known");
     site.facts.set_clips([(entry.id, entry.video_path.clone())].into());

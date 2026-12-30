@@ -146,7 +146,7 @@ impl Crash {
 fn crashes(name: &str, how: (bool, bool), (is_x, hold): (bool, Hold)) {
     let crash = Crash::new(name, how, (is_x, hold));
     let rig = &crash.rig;
-    let file = crash.tools().paths.clip_move_file();
+    let file = crash.tools().library.paths().clip_move_file();
     bsp_store::library::clip_move::order::save(&file, Some(&rig.order())).unwrap();
     let dir = rig.dir.display().to_string();
     let deletes = if crash.many { "many" } else { "one" };

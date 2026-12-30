@@ -151,7 +151,8 @@ fn delete_there(
     let changed = || Kept::from(text!("deletes.changed"));
     let (stands, copy) = own_copy(entry, &addon, copy).ok().flatten().ok_or_else(changed)?;
     let renew = |was: ClipCopy, now: ClipCopy| {
-        patch_copy(&entry.sidecar_path, entry.id, &CopyPatch::Renew { was, now })
+        let renewed = CopyPatch::Renew { was, now };
+        patch_copy(&site.library, &entry.sidecar_path, entry.id, &renewed)
     };
     let mut marked = None;
     if copy.verified && entry.video_path.exists() {
@@ -195,7 +196,7 @@ fn forget_copy(
     if matches!(came_to, Deleted::Video(Some(_))) && entry.video_path.exists() {
         return Ok(Some(FromStorage::ClipChanged { clip: entry.id.to_string() }));
     }
-    patch_own_copy(entry, &addon, copy, |_gone| None)
+    patch_own_copy(&site.library, (entry, &addon), copy, |_gone| None)
 }
 
 /// Downloads the video of `entry` from `copy` on `line` to its place, less what the cache has of it
@@ -226,7 +227,7 @@ fn bring_back(
     (stop, told): (&StopSignal, &dyn Fn(u64, u64)),
 ) -> Ran {
     // First: once the video is here its copy goes, with all that lies beside it.
-    bring(line, copy, entry).map_err(|error| kept!("clip.not_brought_back", error = error.what))?;
+    bring(line, copy, entry).map_err(|error| kept!("clip.not_brought_back", error))?;
     let proven = match download(site, (entry, copy), line, (stop, told)) {
         Ok(proven) => proven,
         Err(TransferError::Stopped) => return Err(STOPPED.into()),
@@ -246,12 +247,13 @@ fn settle(
     let words = site.place.words();
     let changed = Some(FromStorage::ClipChanged { clip: entry.id.to_string() });
     // Marked whether the copy goes or stays: the user wanted this clip here.
-    let marked = mark_brought_back(&entry.sidecar_path, entry.id, true);
+    let mark = |is_back| mark_brought_back(&site.library, &entry.sidecar_path, entry.id, is_back);
+    let marked = mark(true);
     // Whoever takes videos by themselves had the lock before the mark, or leaves this one alone.
     let is_back =
         read_entry(&entry.video_path).is_ok_and(|now| copy.matches_video(now.size, now.modified));
     if !is_back {
-        if let Err(error) = mark_brought_back(&entry.sidecar_path, entry.id, false) {
+        if let Err(error) = mark(false) {
             tracing::warn!("Clip {} stays marked as brought back: {error}", entry.id);
         }
         return Err(kept!("clip.not_brought_back", error = text!("clip.gone_again")));
@@ -303,14 +305,14 @@ fn with_left(
 fn remove_from_pc(site: &Site, (entry, copy): (&ClipEntry, &CloudCopy), line: &dyn Target) -> Ran {
     // The picture and the timeline strip stay on this PC, as after a copy set to remove.
     if site.place.words().kind().makes_pictures() {
-        work::keep_picture(site.clock.as_ref(), entry, "Remove from this PC");
+        work::keep_picture((&site.library, site.clock.as_ref()), entry, "Remove from this PC");
     }
     work::keep_strip(&site.paths, entry);
     let why = "the user removed it from this PC";
-    release_copy(line, copy, (AfterUpload::Remove, &|_| true), entry, why)
+    release_copy((&site.library, line), copy, (AfterUpload::Remove, &|_| true), entry, why)
         .map_err(|stays| kept!("clip.video_stays", why = stays.words()))?;
     // The video is gone either way; a mark that stays holds nothing of a clip only on its copy.
-    if let Err(error) = mark_brought_back(&entry.sidecar_path, entry.id, false) {
+    if let Err(error) = mark_brought_back(&site.library, &entry.sidecar_path, entry.id, false) {
         tracing::warn!("Clip {} stays marked as brought back: {error}", entry.id);
     }
     let sentence = site.place.words().video_left();
@@ -337,7 +339,8 @@ fn check_copy(site: &Site, entry: &ClipEntry) -> Ran {
         return Ok((Outcome::NotThere, None, None));
     };
     let line = site.place.reach(&copy)?;
-    let (outcome, changed) = check(line.as_ref(), &site.place.addon(), (entry, &copy))?;
+    let (outcome, changed) =
+        check((&site.library, line.as_ref()), &site.place.addon(), (entry, &copy))?;
     Ok((outcome, None, changed))
 }
 
@@ -372,7 +375,7 @@ pub(in crate::copies) fn run(
                 return Ok((Outcome::Nothing, Some(here), None));
             }
             let not_fetched = |error| kept!("clip.not_fetched", error);
-            bring(line.as_ref(), &copy, &entry).map_err(|error| not_fetched(error.what))?;
+            bring(line.as_ref(), &copy, &entry).map_err(not_fetched)?;
             download(site, (&entry, &copy), line.as_ref(), (stop, told)).map_err(|error| {
                 let is_stop = matches!(error, TransferError::Stopped);
                 if is_stop { STOPPED.into() } else { not_fetched(error.words()) }

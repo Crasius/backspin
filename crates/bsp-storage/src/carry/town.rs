@@ -17,6 +17,7 @@ use bsp_model::ids::ClipId;
 use bsp_model::time::{Timestamp, WallTime};
 use bsp_model::units::ByteSize;
 use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::clip_move::order::{Goes, Order};
 use bsp_store::library::{ClipEntry, CopyPatch, patch_copy, read_listed};
 
@@ -45,6 +46,7 @@ impl Files {
 pub(crate) struct Town {
     pub(crate) dir: TempDir,
     pub(crate) paths: AppPaths,
+    pub(crate) library: Arc<Catalogue>,
     pub(crate) board: Arc<Board>,
     pub(crate) steps: Arc<Steps>,
     pub(crate) x: Arc<FakeTarget>,
@@ -66,6 +68,7 @@ impl Town {
     pub(crate) fn of(name: &str, count: u32, set_up: fn(&FakeTarget)) -> Self {
         let dir = TempDir::new(name);
         let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
+        let library = Catalogue::of(&paths);
         let (x, y) = (Arc::new(FakeTarget::new()), Arc::new(FakeTarget::new()));
         set_up(&x);
         set_up(&y);
@@ -90,14 +93,15 @@ impl Town {
                 left: Vec::new(),
             };
             let own = copy.into_copy_of(addon("x"), "x");
-            patch_copy(&video.with_extension("json"), id, &CopyPatch::Record(own)).unwrap();
+            let own = CopyPatch::Record(own);
+            patch_copy(&library, &video.with_extension("json"), id, &own).unwrap();
             (id, video)
         });
         let clips = clips.collect();
         let wall = WallTime::from_unix_millis(1_794_600_000_000);
         let steps = Steps::new(Timestamp::from_hns(1), wall);
         let (board, starts_none, changed) = Default::default();
-        let own = Self { dir, paths, board, steps, x, y, clips, starts_none, changed };
+        let own = Self { dir, paths, library, board, steps, x, y, clips, starts_none, changed };
         own.comes("x", &own.x);
         own
     }
@@ -129,7 +133,7 @@ impl Town {
     pub(crate) fn records(&self, at: usize, name: &str, copy: CloudCopy) {
         let own = CopyPatch::Record(copy.into_copy_of(addon(name), name));
         let sidecar = self.clips[at].1.with_extension("json");
-        patch_copy(&sidecar, self.clips[at].0, &own).unwrap();
+        patch_copy(&self.library, &sidecar, self.clips[at].0, &own).unwrap();
     }
 
     /// Puts a file with this `extension` beside the video of the clip `at` in X, as the clip's files say.
@@ -163,7 +167,8 @@ impl Town {
         let (clips, board) = (clips.collect(), Arc::default());
         let (steps, x, y) = (Arc::clone(&self.steps), Arc::clone(&self.x), Arc::clone(&self.y));
         let (starts_none, changed) = Default::default();
-        let own = Self { dir, paths, board, steps, x, y, clips, starts_none, changed };
+        let library = Catalogue::of(&paths);
+        let own = Self { dir, paths, library, board, steps, x, y, clips, starts_none, changed };
         own.comes("x", &own.x);
         own.comes("y", &own.y);
         own
@@ -183,7 +188,7 @@ impl Town {
         let (told, hears) = channel();
         let changed = Arc::clone(&self.changed);
         let tools = Tools {
-            paths: self.paths.clone(),
+            library: Arc::clone(&self.library),
             clock: Arc::clone(&self.steps) as _,
             timing: Pacing::Stepped(Arc::clone(&self.steps)).timing(),
             board: Arc::clone(&self.board),

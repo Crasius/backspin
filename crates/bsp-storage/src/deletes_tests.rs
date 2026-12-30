@@ -369,6 +369,22 @@ fn an_upload_that_is_taken_back_leaves_what_it_only_found() {
     );
 }
 
+/// A copy that was found under a name others may have too is looked at first, also among many: the sidecar there
+/// has to name the clip.
+#[test]
+fn a_found_copy_among_many_goes_only_when_its_sidecar_names_the_clip() {
+    let place = FakeTarget::new();
+    place.takes_many();
+    let found = |name: &str, of| {
+        let mut copy = send_called(&place, name, of);
+        copy.objects.stays = true;
+        (CLIP, copy)
+    };
+    let came_to = leave(&place, &[found("ours", 7), found("theirs", 8)]);
+    assert_eq!(came_to, [Ok(Deleted::Whole), Ok(Deleted::Replaced)]);
+    assert_eq!(place.objects().len(), 5, "all of theirs");
+}
+
 /// The place stops answering once the videos are gone: what lies beside them is asked for once more, all of
 /// it with one call, and what is still there is named. The sidecar stays with it: it says whose that is.
 #[test]

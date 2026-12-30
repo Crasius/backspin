@@ -9,7 +9,8 @@
 //!   and the desktop scales it into its place, so the window's thread alone decides where it stands and
 //!   the player's alone what it shows.
 //! - **[`Place::Within`]**: a picture the interface draws, for a small one that scrolls, is cut off or
-//!   lies between other things. Each new one needs a frame.
+//!   lies between other things. A new one needs the window to draw its moving parts again
+//!   ([`Projected::Again`]) and no pass of the page.
 //! - **Nothing to see** until the projector's first picture, and again from [`Film::clear`] on: the
 //!   pictures of a clip that closed never show in the next one's place, however late its thread is.
 //! - **From clip to clip** it stays on what the last one was shown on, if the size is the same (`spare`).
@@ -32,12 +33,11 @@ use windows::core::Interface as _;
 use crate::error::DrawError;
 use crate::ledger;
 use crate::platform::Card;
-use crate::platform::bell::Bell;
 use crate::platform::chain::{Alpha, Chain, Content, Seen, Shown, When};
 use crate::platform::pipeline::Slot;
 use crate::platform::press::{Press, Sheet};
 
-pub use crate::platform::bell::Rang;
+pub use crate::platform::bell::{Bell, Rang};
 
 pub(crate) mod spare;
 
@@ -233,8 +233,10 @@ enum On {
 /// What became of a picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Projected {
-    /// It shows; the page has to be drawn, because there was none before or the page draws it itself.
+    /// It shows; the page has to be drawn, because there was none before.
     New,
+    /// It shows once the window draws its moving parts again (`crate::live::redraws`).
+    Again,
     /// It shows instead of the one before, without the page.
     Next,
     /// The desktop still works on the one before.
@@ -252,7 +254,7 @@ impl Projector {
 
     /// Sleeps until somebody rings or `most` is over.
     pub fn rest(&self, most: Option<Duration>) {
-        self.bell.listen(None, most);
+        self.bell.rest(most);
     }
 
     /// Sleeps until the next picture may be shown, somebody rings or `most` is over.
@@ -321,8 +323,11 @@ impl Projector {
         if is_new {
             state.showing = Some(screen.showing());
         }
-        let is_new = is_new || self.film.place == Place::Within;
-        Ok(if is_new { Projected::New } else { Projected::Next })
+        Ok(match self.film.place {
+            _ if is_new => Projected::New,
+            Place::Below => Projected::Next,
+            Place::Within => Projected::Again,
+        })
     }
 
     /// How many pictures were on a display so far, as far as the desktop says by now; none when it never did.

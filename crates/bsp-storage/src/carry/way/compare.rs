@@ -39,7 +39,8 @@ impl Way {
         let target = self.takes(end)?.target;
         if self.ask(|| target.hold(&y.video()))?.is_none() {
             // Until the clip is there again nothing counts on this one.
-            patch_own_copy(entry, &end.addon(), &y, |own| Some(own.lost()))
+            let own = (entry, &end.addon());
+            patch_own_copy(self.index.library(), own, &y, |own| Some(own.lost()))
                 .map_err(|error| unmarked(&error))?;
             return Ok(Said::Gone);
         }
@@ -72,7 +73,9 @@ impl Way {
             let _lane = self.lanes.take(&self.stop, false).ok_or(Unable::Stopped)?;
             Ok(holds_video(&x, video, &self.stop).map_err(Unable::from)?)
         };
-        prove_in_folder(&folder.at, (entry, &sidecar), proves).map_err(|why| why.in_folder(folder))
+        let is_on = |_gone: u64| self.is_on();
+        let found = prove_in_folder(&folder.at, (entry, &sidecar), proves, &is_on);
+        found.map_err(|why| why.in_folder(folder))
     }
 
     /// Two videos of the clip are not the same, by what the comparison `said` or by their lengths.

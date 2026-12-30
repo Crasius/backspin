@@ -160,7 +160,7 @@ fn clips_that_come_to_this_pc_stay_there() {
     let now = WallTime::from_unix_millis(1_794_600_000_000);
     assert_eq!(plan(&entries, &full, &limits.usable, now).remove, []);
     // A plan of the time before the move does not take them either.
-    drop(limits.enforce(&entries));
+    drop(limits.enforce(&town.library, &entries));
     for at in 0..4 {
         assert_eq!(fs::read(&town.clips[at].1).unwrap(), bytes(u32::try_from(at).unwrap()));
         let sidecar = town.entry(at).sidecar;

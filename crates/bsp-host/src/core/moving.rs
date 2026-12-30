@@ -29,7 +29,7 @@ impl Core {
         let Some(storages) = &self.parts.storages else { return };
         let (events, librarian) = (self.parts.events.clone(), self.parts.librarian.clone());
         self.carrier = Some(Carrier::new(Tools {
-            paths: self.parts.paths.clone(),
+            library: Arc::clone(&self.parts.catalogue),
             clock: Arc::clone(&storages.clock),
             timing: storages.pacing.timing(),
             board: Arc::clone(&self.board),

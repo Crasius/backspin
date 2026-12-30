@@ -611,6 +611,16 @@ impl TargetError {
     pub fn is(&self, problem: Problem) -> bool {
         self.problem == problem
     }
+
+    /// The same as a matter of one clip where it says that the target refuses: it may refuse a delete and
+    /// take uploads, and a key that may not list a bucket is refused what is not there.
+    #[must_use]
+    pub fn of_one_clip(mut self) -> Self {
+        if self.class() == ErrorClass::Refused {
+            self.problem = Problem::Rejected;
+        }
+        self
+    }
 }
 
 /// What `target` holds under the name `object` now, if anything.

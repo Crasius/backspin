@@ -167,7 +167,7 @@ fn everything_the_page_keeps_in_words_follows_a_switch_and_back() {
     harness.run_settled();
     let page = harness.state_mut().page_mut();
     page.on_notice(&Notice::Integrations(vec![screen_problem("the-finals", "no profile")]));
-    page.messages.refuse(REFUSED, || FieldMessage::error(overlay::ALL_GAMES.get()));
+    page.messages.refuse(REFUSED, || FieldMessage::error(overlay::head::ALL_GAMES.get()));
     page.log(Level::Warning, kept!("folder.no_picker", why = "0x80004005"));
     settle(&mut harness);
     let pages = read(&mut harness);

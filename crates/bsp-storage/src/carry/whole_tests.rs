@@ -13,8 +13,11 @@ use bsp_cloud::target::{Problem, Target, TargetError, names, read_whole};
 use bsp_cloud::{CloudCopy, Objects};
 use bsp_i18n::text;
 use bsp_model::clip::Sidecar;
+use bsp_model::clip::overlay::films::{FilmId, test_support::picture};
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::clip_move::order::{Goes, Order, Out, Stand};
-use bsp_store::library::{CopyPatch, patch_copy, update_sidecar};
+use bsp_store::library::films::film_path;
+use bsp_store::library::{ClipEntry, CopyPatch, patch_copy, update_sidecar};
 
 use super::rig::{Bucket, addon, sidecar};
 use super::town::{Files, Town, bytes, y};
@@ -123,7 +126,7 @@ fn forgets_y(town: &Town) {
     let entry = town.entry(0);
     let was = entry.sidecar.copies.iter().find(|own| own.addon == addon("y")).unwrap();
     let forgets = CopyPatch::Remove { was: was.clone() };
-    patch_copy(&entry.sidecar_path, entry.id, &forgets).unwrap();
+    patch_copy(&town.library, &entry.sidecar_path, entry.id, &forgets).unwrap();
 }
 
 fn goes_on(carrier: &Carrier) -> Shown {
@@ -207,9 +210,10 @@ fn a_title_given_on_the_way_is_in_y_before_the_copy_in_x_goes() {
         let name = format!("here, {place}");
         let (town, at_y) = clip_at_x(&format!("whole-title-here-{place}"), place);
         let (x, pc) = (town.end("x", &town.x), town.reads());
+        let library = Arc::clone(&town.library);
         x.before_delete(move || {
             let gives = |own: &mut Sidecar| own.title = Some("Ace".to_owned());
-            update_sidecar(&pc.entry(0), gives).unwrap();
+            update_sidecar(&library, &pc.entry(0), gives).unwrap();
         });
         town.board.comes(Arc::new(x));
         let shown = runs(&town, town.order(y()));
@@ -305,8 +309,16 @@ fn a_copy_is_done_once_every_file_is_there() {
     }
 }
 
+/// The user lays the film `id` over the clip of `entry`; its file holds its id.
+fn lays_over(library: &Catalogue, entry: &ClipEntry, id: FilmId) {
+    fs::write(film_path(&entry.video_path, id), id.to_string()).unwrap();
+    let film = picture(id, "Logo");
+    let lays = |own: &mut Sidecar| own.overlay.get_or_insert_default().films.add(film);
+    update_sidecar(library, entry, lays).unwrap();
+}
+
 /// What the clip got while it went into a folder is there before X's copy goes, whether the clip stays in
-/// the library or not.
+/// the library or not. So are the films over it, which are only on this PC.
 #[test]
 fn a_folder_has_what_the_clip_got_on_the_way_before_the_copy_in_x_goes() {
     for is_here in [true, false] {
@@ -317,9 +329,12 @@ fn a_folder_has_what_the_clip_got_on_the_way_before_the_copy_in_x_goes() {
         let folder = town.dir.join("disk");
         fs::create_dir_all(&folder).unwrap();
         let (x, pc) = (town.end("x", &town.x), town.reads());
+        let library = Arc::clone(&town.library);
+        lays_over(&library, &pc.entry(0), FilmId::from_u32(1));
         x.before_delete(move || {
             let gives = |own: &mut Sidecar| own.title = Some("Ace".to_owned());
-            update_sidecar(&pc.entry(0), gives).unwrap();
+            update_sidecar(&library, &pc.entry(0), gives).unwrap();
+            lays_over(&library, &pc.entry(0), FilmId::from_u32(2));
         });
         town.board.comes(Arc::new(x));
         let there = folder.join("cs2/clip 0.json");
@@ -332,6 +347,15 @@ fn a_folder_has_what_the_clip_got_on_the_way_before_the_copy_in_x_goes() {
         for (extension, own) in [(PICTURE, &b"picture"[..]), (INPUT, b"keys"), (VIDEO, &bytes(0))] {
             let there = folder.join("cs2/clip 0").with_extension(extension);
             assert_eq!(fs::read(there).unwrap(), own, "{extension}, {is_here}");
+        }
+        for film in [1, 2].map(FilmId::from_u32) {
+            let there = film_path(&folder.join("cs2/clip 0.mp4"), film);
+            assert_eq!(fs::read(there).unwrap(), film.to_string().as_bytes(), "{is_here}");
+            assert_eq!(
+                film_path(&town.clips[0].1, film).exists(),
+                is_here,
+                "it goes with its clip"
+            );
         }
         assert_eq!(town.x.objects().len(), 0);
     }

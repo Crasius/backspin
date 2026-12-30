@@ -288,6 +288,7 @@ pub(crate) mod test_support {
     use bsp_cloud::wait::Timing;
     use bsp_model::time::{ManualClock, Timestamp};
     use bsp_store::library;
+    use bsp_store::library::catalogue::Catalogue;
 
     use super::work::{Bench, Job, Outcome};
     use super::*;
@@ -307,6 +308,7 @@ pub(crate) mod test_support {
         fn run(&self, job: Job) -> Result<(), String> {
             let bench = Bench {
                 paths: self.paths.clone(),
+                library: Catalogue::of(self.paths),
                 files: Files::new(self.paths, &self.addon),
                 clock: Arc::new(ManualClock::new(Timestamp::from_hns(1), self.now)),
                 target: Arc::clone(&self.target),
@@ -346,7 +348,7 @@ pub(crate) mod test_support {
 
         /// The same with what became of each clip.
         pub(crate) fn try_to_follow(&self) -> Vec<Result<(), String>> {
-            let scan = library::scan(self.paths);
+            let scan = library::scan(&Catalogue::of(self.paths));
             let mut behind = Behind::default();
             let of_us = (&self.addon, &self.target_id);
             behind.read((&scan.entries, &scan.remote_only), of_us, self.now, |_| false);

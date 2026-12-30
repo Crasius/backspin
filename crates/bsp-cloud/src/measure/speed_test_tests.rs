@@ -381,6 +381,11 @@ fn a_failure_at_the_target_is_told_and_leaves_nothing_there() {
     let failed = measure_line(&bench.probe(), &mut Adapter::default());
     assert_eq!(failed, Err(MeasureError::Target(busy)));
     assert_eq!(bench.unfinished(), 1);
+    // Regression: where the target refused that, no clip went up any more. It stays, and the test runs.
+    let refused = TargetError::new(Problem::KeysRefused, "the keys are refused");
+    bench.line.target.fail_next(Call::Abort, 1, &refused);
+    assert!(measure_line(&bench.probe(), &mut Adapter::default()).is_ok());
+    assert_eq!(bench.unfinished(), 1);
     assert!(measure_line(&bench.probe(), &mut Adapter::default()).is_ok());
     assert_eq!(bench.unfinished(), 0);
 }

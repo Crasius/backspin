@@ -64,7 +64,7 @@ use bsp_model::addon::AddonId;
 use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock, TimeSpan};
 use bsp_model::units::ByteSize;
-use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::clip_move::order::{Goes, Order, Stand};
 
 use self::crew::Crew;
@@ -118,7 +118,8 @@ pub type Changed = Box<dyn Fn(Vec<ClipId>) + Send + Sync>;
 
 /// What a carrier works with.
 pub struct Tools {
-    pub paths: AppPaths,
+    /// The clips, and where the move is written down.
+    pub library: Arc<Catalogue>,
     pub clock: Arc<dyn Clock>,
     /// Whose time its waits follow.
     pub timing: Timing,

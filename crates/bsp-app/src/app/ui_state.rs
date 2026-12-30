@@ -392,6 +392,7 @@ mod tests {
             let parts = world.parts();
             ui_library::Sources {
                 paths: parts.paths,
+                library: parts.library,
                 clock: parts.clock,
                 utc_offset_minutes: parts.utc_offset_minutes,
                 pictures: parts.pictures,

@@ -107,6 +107,8 @@ pub struct App {
     section: Section,
     /// What the settings sidebar's search holds.
     settings_query: String,
+    /// Where the overlay page's way back leads, once a clip's inspector opened it.
+    visit: Option<actions::Visit>,
     link: Link,
     recorder_exe: PathBuf,
     toasts: Toasts,
@@ -270,12 +272,14 @@ impl App {
         // A clip the window's card refuses decodes on the one that records.
         bsp_decode::select(self.settings.settings().general.gpu.as_ref());
         self.stage.set_labels(self.settings.settings().auto_clips.verdict_labels);
-        self.stage.set_overlay_defaults(&self.settings.settings().overlay);
+        self.stage.set_overlay_defaults(&self.settings);
+        ui_settings::tidy_pictures(&mut self.settings, self.stage.is_open());
         self.stage.set_presets(&self.settings.settings().export.presets);
         self.stage.set_recorded_keys(self.settings.settings());
         let storage = &self.settings.settings().storage;
         let paths = self.paths.clone().with_storage(storage);
         if paths.clips_dir() != self.sources.paths.clips_dir() {
+            self.sources.library.follow(storage);
             self.sources.paths = paths;
             self.library = Library::new(self.sources.clone(), self.library.filter().clone())
                 .with_details_open(self.library.is_details_open())
@@ -291,14 +295,18 @@ impl App {
         if self.library.is_loading() {
             return;
         }
+        for (said, folder) in self.library.take_left_out() {
+            self.settings.log_about(ui_settings::Level::Warning, said, folder);
+        }
         if self.retention.is_pending() {
             let now = self.clock.wall_now();
             let settings = self.settings.settings();
             let addons = self.addons.usable();
             let entries = || self.library.entries_here();
             let storage = (&settings.storage, self.paths.clip_move_file());
-            let (link, background) = (&self.link, &self.background);
-            self.retention.start((entries, &addons), storage, now, link, ctx, background);
+            let library = &self.sources.library;
+            let on = (ctx, &self.background);
+            self.retention.start(library, (entries, &addons), storage, now, &self.link, on);
         }
         let count = self.library.entries().len();
         if self.usage_of != Some(count) {

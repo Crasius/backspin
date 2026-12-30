@@ -118,6 +118,7 @@ pub(super) fn halt(core: &mut Core, state: PlayerState) {
 pub(super) fn seek_playing(core: &mut Core, at: TimeSpan, video: &VideoIndex) {
     let at = at.clamp(TimeSpan::ZERO, core.duration());
     core.generation += 1;
+    core.jumps += 1;
     core.cursor = video.sample_at(at);
     if core.rate.is_backward() {
         core.epoch += 1;

@@ -3,7 +3,7 @@
 
 use backspin::prelude::*;
 
-use crate::{BLUE, GOLD, MatchDay, page};
+use crate::{BLUE, GOLD, page};
 
 // The month is June 2026, which starts on a Monday.
 const DAYS_IN_MONTH: u8 = 30;
@@ -21,17 +21,27 @@ const CLIPS: [SavedClip; 3] = [
     SavedClip { title: "Final push", length: "0:26" },
 ];
 
-impl MatchDay {
-    pub fn calendar(&self) -> View {
+/// The month, and the clips of the day the user picked.
+#[component]
+pub struct ClipCalendar {
+    #[default(1)]
+    picked_day: State<u8>,
+}
+
+impl Component for ClipCalendar {
+    fn view(&self) -> View {
         let month = self.month().grow();
-        let clips = day_card(self.shown_day()).when(wide(760.0), |look| look.stands(Align::Start));
+        let clips =
+            day_card(self.picked_day.get()).when(wide(760.0), |look| look.stands(Align::Start));
         page(
             "June 2026",
             "Clip calendar   ·   Use the arrow keys to move between days",
             column((month, clips)).gap(16.0).when(wide(760.0), Roomed::across),
         )
     }
+}
 
+impl ClipCalendar {
     fn month(&self) -> View {
         let weekdays = WEEKDAYS.map(|weekday| column(small(weekday).muted()).align(Align::Center));
         let days = (1..=DAYS_IN_MONTH).map(|day| self.day_button(day));
@@ -51,24 +61,19 @@ impl MatchDay {
             .gap(5.0)
             .fill(Color::Surface)
             .corners(Corners::Control);
-        pickable(format!("June {day}"), day == self.shown_day(), face)
+        pickable(format!("June {day}"), day == self.picked_day.get(), face)
             .key(day)
             .when(Hover, |look| look.fill(Color::HOVER))
             .when(Checked, |look| look.fill(BLUE.faded(0.2)).edge(1.0, BLUE))
             .on_click(Self::pick_day.with(day))
     }
 
-    /// The day that is picked; the first one before the user picked any.
-    fn shown_day(&self) -> u8 {
-        self.picked_day.get().unwrap_or(1)
-    }
-
     fn pick_day(&self, day: u8) {
-        self.picked_day.set(Some(day));
+        self.picked_day.set(day);
     }
 
     fn move_by_days(&self, days: i8) {
-        let day = self.shown_day().saturating_add_signed(days);
+        let day = self.picked_day.get().saturating_add_signed(days);
         self.pick_day(day.clamp(1, DAYS_IN_MONTH));
     }
 }
@@ -103,6 +108,7 @@ fn clips_of(day: u8) -> &'static [SavedClip] {
 
 #[cfg(test)]
 mod tests {
+    use backspin::contract::place::Place;
     use backspin::prelude::*;
     use backspin::test::TestApp;
 
@@ -121,5 +127,13 @@ mod tests {
         page.click("June 18").focuses("June 18");
         assert!(page.sees("Final push"));
         shots(&mut page, "calendar");
+    }
+
+    #[test]
+    fn the_day_is_still_picked_when_the_user_comes_back_to_the_page() {
+        let mut app = TestApp::<MatchDay>::new();
+        app.page("calendar").click("June 18");
+        app.leaves(&Place::Page);
+        assert!(app.page("calendar").sees("Final push"));
     }
 }

@@ -156,6 +156,8 @@ pub enum Action {
     OpenSupport,
     /// Storage's "Where clips go": a place was picked, or its line's button pressed.
     Place(PlaceAsked),
+    /// The overlay page's way back to the clip that opened it ([`super::super::open_overlay`]).
+    BackToClip,
     /// Open the page with "Move clips": the search found it.
     MoveClips,
     /// General's "Colours": the look at this place of [`super::Looks::names`], or Backspin's own.

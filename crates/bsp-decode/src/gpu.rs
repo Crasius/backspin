@@ -71,6 +71,10 @@ impl Gpu {
 
     /// The process's D3D11 device on the adapter ([`GpuDevice::shared`]).
     pub fn device(&self) -> Result<Arc<GpuDevice>, DecodeError> {
+        #[cfg(any(test, feature = "test-support"))]
+        if self.plan().is_some() {
+            return crate::test_support::software();
+        }
         GpuDevice::shared(self.luid()).map_err(|error| {
             tracing::warn!(%error, gpu = self.name(), "decode: no device on the adapter");
             DecodeError::NoAdapter

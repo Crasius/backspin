@@ -4,6 +4,7 @@ use bsp_cloud::{CloudCopy, journal};
 use bsp_i18n::{Kept, kept, text};
 use bsp_model::clip::Sidecar;
 use bsp_model::ids::ClipId;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::clip_move::step::Goal;
 use bsp_store::library::{ClipEntry, update_sidecar};
 
@@ -59,7 +60,7 @@ impl Way {
         let is_alone = !others.any(|own| own.stands_for_video);
         let is_folders = self.to.goal() == Goal::Folder;
         if self.to.goal() == Goal::ThisPc || is_folders && is_here && is_alone {
-            keep(entry)?;
+            keep(self.index.library(), entry)?;
         }
         self.marks(entry)?;
         let target = self.reach(copy)?;
@@ -90,7 +91,8 @@ impl Way {
         let is_named = matches!(came_to, Deleted::Video(Some(_))) || !before.is_empty();
         let named = CloudCopy { left: before, ..copy.clone() }.lost();
         let now = |_own| is_named.then(|| named.clone());
-        patch_own_copy(entry, &addon, copy, now).map_err(|error| unmarked(&error))?;
+        patch_own_copy(self.index.library(), (entry, &addon), copy, now)
+            .map_err(|error| unmarked(&error))?;
         Ok(Gone::Copy(left))
     }
 
@@ -123,7 +125,7 @@ impl Way {
             return;
         }
         let stays = |sidecar: &mut Sidecar| sidecar.moved_from.retain(|own| *own != addon);
-        if let Err(error) = update_sidecar(&entry, stays) {
+        if let Err(error) = update_sidecar(self.index.library(), &entry, stays) {
             tracing::warn!("Clip {clip} stays marked as one that left {addon}: {error}");
         }
     }
@@ -139,16 +141,16 @@ impl Way {
                 sidecar.moved_from.push(addon.clone());
             }
         };
-        let marked = update_sidecar(entry, leaves);
+        let marked = update_sidecar(self.index.library(), entry, leaves);
         marked.map(|_now| ()).map_err(|error| unmarked(&error))
     }
 }
 
 /// Y does not have the video of the copy that this PC knows there: it counts no more, and the clip goes once
 /// more. What to say of it.
-pub(super) fn lost(end: &dyn End, entry: &ClipEntry) -> Result<Kept, Unable> {
+pub(super) fn lost(library: &Catalogue, end: &dyn End, entry: &ClipEntry) -> Result<Kept, Unable> {
     if let Some(own) = end.copy_of(entry).map_err(Unable::Move)? {
-        patch_own_copy(entry, &end.addon(), &own, |own| Some(own.lost()))
+        patch_own_copy(library, (entry, &end.addon()), &own, |own| Some(own.lost()))
             .map_err(|error| unmarked(&error))?;
     }
     journal::remove(&end.journal(entry.id)).map_err(|error| unsaved(&error))?;

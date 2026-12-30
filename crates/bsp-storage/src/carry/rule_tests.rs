@@ -288,7 +288,7 @@ fn what_another_pc_changed_of_a_clip_is_not_deleted_unread() {
         }
         if let Some(title) = here {
             let title = Some(title.to_owned());
-            update_sidecar(&town.entry(0), |own| own.title = title).unwrap();
+            update_sidecar(&town.library, &town.entry(0), |own| own.title = title).unwrap();
         }
         let before = all(&town.x);
         let shown = moved(&town, town.order(y()));
@@ -327,7 +327,8 @@ fn a_sidecar_nobody_noted_counts_by_the_version_that_sent_it() {
         let mut copy = town.copy(0, "x").unwrap();
         (copy.sent, copy.objects.beside) = (BTreeMap::new(), BTreeMap::new());
         town.records(0, "x", copy);
-        update_sidecar(&town.entry(0), |own| own.title = Some("Here".to_owned())).unwrap();
+        let titled = |own: &mut Sidecar| own.title = Some("Here".to_owned());
+        update_sidecar(&town.library, &town.entry(0), titled).unwrap();
         let before = all(&town.x);
         let shown = moved(&town, town.order(y()));
         assert_eq!(town.entry(0).sidecar.title.as_deref(), Some("Here"), "{name}");
@@ -375,7 +376,7 @@ fn a_clip_that_is_in_its_folder_alone_has_arrived() {
     assert_eq!(moved(&town, Order { delete: false, ..town.order(to()) }).done, 1);
     let entry = town.entry(0);
     let forgets = CopyPatch::Remove { was: entry.sidecar.copies[0].clone() };
-    patch_copy(&entry.sidecar_path, entry.id, &forgets).unwrap();
+    patch_copy(&town.library, &entry.sidecar_path, entry.id, &forgets).unwrap();
     let shown = moved(&town, town.order(to()));
     assert_eq!((shown.done, shown.stand), (1, Stand::Ended), "{:?}", shown.failed);
     assert!(read_listed(&town.clips[0].1).is_err(), "it is no clip of the library any more");

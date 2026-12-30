@@ -7,19 +7,25 @@ use bsp_cloud::CloudCopy;
 use bsp_cloud::transfer::{
     Bringing, Downloaded, HELD, Stored, Transfer, TransferError, holds_video,
 };
-use bsp_cloud::wait::Wait as _;
 use bsp_i18n::{Kept, kept, text};
 use bsp_model::clip::Sidecar;
 use bsp_model::ids::ClipId;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::clip_move::folder::{
-    CopyError, MEMORY, complete_in_folder, copy_video, is_same_video, lies_in_folder, put_in_folder,
+    CopyError, MEMORY, Told, complete_in_folder, copy_video, is_same_video, lies_in_folder,
+    put_in_folder,
 };
-use bsp_store::library::{self, ClipEntry, HeldFile, Trigger, patch_brought_back};
+use bsp_store::library::{
+    self, ClipEntry, HeldClip, HeldFile, KeptReason, Trigger, patch_brought_back,
+};
 
 use super::super::room::{Asked, Taken};
 use super::compare::holds;
 use super::unable::{Unable, is_full, unable, unmarked};
 use super::{Seat, To, Turn, Way};
+
+/// How often a clip that is to leave the library is tried while it changes (our own).
+const TRIES: usize = 3;
 
 /// The folder the clips go to.
 pub(in crate::carry) struct Folder {
@@ -106,7 +112,7 @@ impl Way {
         let folder = entry.video_path.parent().unwrap_or(&entry.video_path);
         let _room = self.makes_room(folder, entry)?;
         let came = self.download((entry.id, stored), &entry.video_path, seat)?;
-        keep(entry)?;
+        keep(self.index.library(), entry)?;
         let held = holds(entry)?;
         let is_it = held.identity().and_then(|own| {
             let found = held.file().metadata()?;
@@ -129,7 +135,7 @@ impl Way {
     ) -> Result<HeldFile, Unable> {
         let _room = self.makes_room(&folder.at, entry)?;
         let sidecar = self.sidecar_there(entry);
-        let is_on = |_gone: u64| !self.stop.stopped();
+        let is_on = |_gone: u64| self.is_on();
         let write = |temp: &Path| -> Result<(), Broken> {
             if let Some(stored) = stored {
                 self.download((entry.id, stored), temp, seat)?;
@@ -155,7 +161,8 @@ impl Way {
             let _held = HELD.take(&self.stop, MEMORY).ok_or(Unable::Stopped)?;
             Ok(is_same_video(&entry.video_path, temp, &is_on)?)
         };
-        let put = put_in_folder(&folder.at, (entry, &sidecar, &folder.own), write, proves);
+        let own = (entry, &sidecar, folder.own.as_str());
+        let put = put_in_folder(&folder.at, own, write, proves, &is_on);
         let put = put.map_err(|why| why.in_folder(folder))?;
         put.ok_or_else(|| {
             if stored.is_none() && x.is_some() {
@@ -179,11 +186,13 @@ impl Way {
 
     /// Has the folder hold what the clip of `entry` has beside its video, as it is here now; those files, held.
     /// Its `video` there is the one of this turn, or, when the program ended since, the one that lies there.
+    /// It goes on while it `is_on`.
     pub(super) fn completes(
         &self,
         folder: &Folder,
         entry: &ClipEntry,
         video: Option<&HeldFile>,
+        is_on: Told<'_>,
     ) -> Result<Vec<HeldFile>, Unable> {
         let failed = |why| unable(&folder.at, why);
         let video = match video {
@@ -192,24 +201,41 @@ impl Way {
         };
         let video = video.ok_or_else(|| self.nowhere())?;
         let sidecar = self.sidecar_there(entry);
-        complete_in_folder(&folder.at, (entry, &sidecar), &video).map_err(failed)
+        complete_in_folder(&folder.at, (entry, &sidecar), &video, is_on).map_err(failed)
     }
 
     /// The clip is in the folder and nowhere else: it leaves the library, with its folder's copy
     /// brought up to date first.
     pub(super) fn leave(&self, entry: &ClipEntry, turn: &Turn) -> Result<(), Unable> {
         let To::Folder(folder) = &self.to else { return Err(self.nowhere()) };
-        let _held = self.completes(folder, entry, turn.rests.as_ref())?;
-        let left = library::delete_clips(std::slice::from_ref(entry), Trigger::MovedOut);
-        let kept = left.kept_reason(entry.id).map(ToString::to_string);
-        kept.map_or(Ok(()), |error| Err(Unable::Clip(kept!("carry.not_left", error))))
+        let library = self.index.library();
+        let mut why = KeptReason::Changed;
+        for _ in 0..TRIES {
+            let now = self.now(entry.id)?;
+            // Nothing stops it any more: X's copy is gone.
+            let _held = self.completes(folder, &now, turn.rests.as_ref(), &|_gone| true)?;
+            let is_that = |seen: &ClipEntry, now: &HeldClip| seen == now.entry();
+            let going = std::slice::from_ref(&now);
+            let left = library::delete_clips_if(library, going, Trigger::MovedOut, &is_that);
+            match left.kept_reason(now.id) {
+                None => return Ok(()),
+                // What the user changed meanwhile goes there too.
+                Some(KeptReason::Changed) => {}
+                Some(other) => {
+                    why = other.clone();
+                    break;
+                }
+            }
+        }
+        Err(Unable::Clip(kept!("carry.not_left", error = why.to_string())))
     }
 }
 
 /// Marks the video of `entry` as one that stays on this PC, and looks whether it is still there
 /// (`super`, The last video).
-pub(super) fn keep(entry: &ClipEntry) -> Result<(), Unable> {
-    patch_brought_back(&entry.sidecar_path, entry.id, true).map_err(|error| unmarked(&error))?;
+pub(super) fn keep(library: &Catalogue, entry: &ClipEntry) -> Result<(), Unable> {
+    patch_brought_back(library, &entry.sidecar_path, entry.id, true)
+        .map_err(|error| unmarked(&error))?;
     let is_there = entry.video_path.exists();
     is_there.then_some(()).ok_or_else(|| Unable::Again(text!("carry.went").into()))
 }

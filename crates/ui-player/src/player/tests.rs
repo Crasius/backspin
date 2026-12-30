@@ -94,6 +94,11 @@ fn normal_play_after_backwards_follows_the_sound_again_from_the_position() {
     assert!(audio.playing());
     clock.advance(ms(200));
     assert_eq!(player.position(), ms(1_500));
+    // The output runs already and hands out silence of the segment before.
+    let silence =
+        AudioReading { epoch: player.epoch - 1, stamp: clock.now(), ..Default::default() };
+    audio.publish(&silence);
+    assert_eq!((player.position(), player.sound_taken_at()), (ms(1_500), None));
     // The callback hands out the segment the play command named: 100 ms, then a buffer heard
     // 4 ms in.
     let reading = AudioReading {
@@ -108,6 +113,7 @@ fn normal_play_after_backwards_follows_the_sound_again_from_the_position() {
         speed: Speed::NORMAL,
     };
     audio.publish(&reading);
+    assert_eq!(player.sound_taken_at(), Some(clock.now()));
     clock.advance(ms(4));
     assert_eq!(player.position(), ms(1_604));
 

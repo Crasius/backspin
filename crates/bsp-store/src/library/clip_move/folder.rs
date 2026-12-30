@@ -1,6 +1,6 @@
 //! A clip copied into a folder outside the library (a disk, a USB drive, a NAS): the video, the
-//! sidecar, the picture and the recorded input, in the layout and with the names a clips folder has
-//! (`<folder>\<game>\<clip>.mp4`), so the folder can be opened as one later.
+//! sidecar, the picture, the recorded input and the films over it, in the layout and with the names a clips
+//! folder has (`<folder>\<game>\<clip>.mp4`), so the folder can be opened as one later.
 //!
 //! - **A clip's name in the folder** is the one it has here, else that name with ` (2)`, ` (3)`,
 //!   ... (`Slot`). A name belongs to the clip when the sidecar there has its id. A name with any
@@ -13,6 +13,8 @@
 //!   sidecar takes that, and the picture and the input track follow. So a video under a clip's name is a
 //!   whole one, whatever cut the copy off, and a copy that starts again goes on under the name it took. No
 //!   name is ever taken from another file.
+//! - **A film may be as large as the video**, so it goes to a temp name before the sidecar takes its own: a
+//!   stop in the middle of one leaves nothing. One that is missing here is missing there.
 //! - **There already** ([`find_in_folder`]): the clip's own sidecar with a video of the same length
 //!   and time. The time tells it from a copy another program did not finish, and may be
 //!   `TIME_SLACK_MS` off, since a FAT drive keeps two seconds. It is what the user is told.
@@ -21,8 +23,7 @@
 //!   belongs to the clip is made complete, and all of it is flushed under its names.
 //! - **Brought up to date** ([`complete_in_folder`]) before the copy it came from goes and before the clip
 //!   leaves the library: the user may have tagged it since the proof. What lies beside the video goes there in
-//!   small pieces, however long an input track is, and is read back from the folder's disk and held as the
-//!   video is.
+//!   small pieces, however long it is, and is read back from the folder's disk and held as the video is.
 //! - **The folder that is away** ([`CopyError::Away`]) is told from a clip that does not go: the
 //!   folder itself is never created.
 
@@ -32,11 +33,13 @@ use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use bsp_model::clip::Sidecar;
+use bsp_model::clip::overlay::films::FilmId;
 use bsp_model::ids::ClipId;
 use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 use serde::Deserialize;
 
+use crate::library::films::{self, film_path};
 use crate::library::input::input_path;
 use crate::library::picture::picture_path;
 use crate::library::{ClipEntry, HeldFile, wall_time};
@@ -45,7 +48,8 @@ use crate::{at_path, atomic};
 
 /// Bytes of a video moved per call: a stop is taken between two calls (our own).
 const STEP: usize = 1 << 22;
-/// The same for what lies beside it, which is short (our own).
+/// The same for a film, and for what else lies beside the video, which is short (our own).
+const FILM_STEP: usize = 1 << 20;
 const SMALL_STEP: usize = 1 << 16;
 /// What the work on a video holds in memory at most.
 pub const MEMORY: u64 = 2 * (STEP as u64) + SECTOR as u64;
@@ -59,7 +63,7 @@ const TIME_SLACK_MS: u64 = 2_000;
 /// Names tried for one clip (our own).
 const MAX_NAMES: u32 = 999;
 
-/// Hears how many bytes went; `false` stops the work.
+/// Hears how many bytes of the file it is about went; `false` stops the work.
 pub type Told<'a> = &'a dyn Fn(u64) -> bool;
 
 /// Why a clip did not go to the folder.
@@ -106,12 +110,14 @@ pub fn lies_in_folder(root: &Path, entry: &ClipEntry) -> Result<Option<PathBuf>,
 
 /// Puts the clip `entry` into the folder `root` with `sidecar` as its sidecar there (module doc). `write`
 /// brings the video's bytes and its time to the path it gets, which is of the move `own` alone, and
-/// `proves` says whether that is the clip's video; if not, nothing stays. The video under its name, held.
+/// `proves` says whether that is the clip's video; if not, nothing stays. `told` hears of the films over it.
+/// The video under its name, held.
 pub fn put_in_folder<E: From<CopyError>>(
     root: &Path,
     (entry, sidecar, own): (&ClipEntry, &Sidecar, &str),
     write: impl FnOnce(&Path) -> Result<(), E>,
     proves: impl FnOnce(&Path) -> Result<bool, E>,
+    told: Told<'_>,
 ) -> Result<Option<HeldFile>, E> {
     reach_folder(root)?;
     let failed = |error| E::from(failed(root, error));
@@ -126,11 +132,19 @@ pub fn put_in_folder<E: From<CopyError>>(
         if !proves(&temp)? {
             return Ok(None);
         }
-        place(root, (entry, sidecar), &mut held).map_err(failed)?;
+        let mut films = films_here(entry, sidecar);
+        films
+            .try_for_each(|(film, here)| stage(&here, &staged(&dir, entry.id, film), told))
+            .and_then(|()| place(root, (entry, sidecar), &mut held, told))
+            .map_err(failed)?;
         Ok(Some(held))
     });
     if !matches!(put, Ok(Some(_))) {
         let _left_behind = fs::remove_file(&temp);
+    }
+    // Those that did not get their names, or were there already.
+    for (film, _) in films_here(entry, sidecar) {
+        let _absent = fs::remove_file(staged(&dir, entry.id, film));
     }
     put
 }
@@ -149,6 +163,7 @@ pub fn prove_in_folder<E: From<CopyError>>(
     root: &Path,
     (entry, sidecar): (&ClipEntry, &Sidecar),
     mut proves: impl FnMut(&Path) -> Result<bool, E>,
+    told: Told<'_>,
 ) -> Result<Option<HeldFile>, E> {
     reach_folder(root)?;
     let failed = |error| E::from(failed(root, error));
@@ -159,21 +174,22 @@ pub fn prove_in_folder<E: From<CopyError>>(
         flush_all(&[&video]).map_err(failed)?;
         let held = HeldFile::open(&video).map_err(|error| failed(at_path(error, &video)))?;
         if proves(&video)? {
-            drop(settle_beside(&video, entry, sidecar).map_err(failed)?);
+            drop(settle_beside(&video, (entry, sidecar), told).map_err(failed)?);
             return Ok(Some(held));
         }
     }
     Ok(None)
 }
 
-/// Writes `sidecar` and what else belongs to the clip `entry` beside its `video` in the folder `root` as
-/// it is here now; those files, held (module doc).
+/// Writes the clip's sidecar and what else belongs to it beside its `video` in the folder `root` as it is here
+/// now; those files, held (module doc).
 pub fn complete_in_folder(
     root: &Path,
-    (entry, sidecar): (&ClipEntry, &Sidecar),
+    clip: (&ClipEntry, &Sidecar),
     video: &Path,
+    told: Told<'_>,
 ) -> Result<Vec<HeldFile>, CopyError> {
-    settle_beside(video, entry, sidecar).map_err(|error| failed(root, error))
+    settle_beside(video, clip, told).map_err(|error| failed(root, error))
 }
 
 /// Copies the video `from` to `temp` with its time, past Windows' cache: a share that goes away takes no
@@ -221,7 +237,10 @@ fn slot(video: &Path, id: ClipId) -> Slot {
         }));
     }
     let beside = [picture_path(video), input_path(video)];
-    let is_taken = video.exists() || sidecar.exists() || beside.iter().any(|path| path.exists());
+    let is_taken = video.exists()
+        || sidecar.exists()
+        || beside.iter().any(|path| path.exists())
+        || films::of(video).is_ok_and(|films| !films.is_empty());
     if is_taken { Slot::Other } else { Slot::Free }
 }
 
@@ -243,6 +262,7 @@ fn place(
     root: &Path,
     (entry, sidecar): (&ClipEntry, &Sidecar),
     held: &mut HeldFile,
+    told: Told<'_>,
 ) -> io::Result<()> {
     for video in names(root, entry) {
         let is_ours = match slot(&video, entry.id) {
@@ -253,7 +273,7 @@ fn place(
         if !is_ours {
             continue;
         }
-        drop(settle_beside(&video, entry, sidecar)?);
+        drop(settle_beside(&video, (entry, sidecar), told)?);
         if fs::metadata(&video).is_ok_and(|found| found.len() == 0) {
             // An earlier version took the name with an empty file.
             fs::remove_file(&video).map_err(|error| at_path(error, &video))?;
@@ -277,57 +297,119 @@ fn takes(path: &Path) -> io::Result<bool> {
 }
 
 /// Writes what belongs to the clip `entry` beside its `video` in the folder, whose name is the
-/// clip's: `sidecar`, the picture and the input track it has here. Each is on the folder's disk then and held.
-fn settle_beside(video: &Path, entry: &ClipEntry, sidecar: &Sidecar) -> io::Result<Vec<HeldFile>> {
+/// clip's: `sidecar`, the picture, the input track and the films it has here. Each is on the folder's disk
+/// then and held. `told` hears of the films alone: the others are short.
+fn settle_beside(
+    video: &Path,
+    (entry, sidecar): (&ClipEntry, &Sidecar),
+    told: Told<'_>,
+) -> io::Result<Vec<HeldFile>> {
     let (path, json) = (video.with_extension("json"), serde_json::to_vec_pretty(sidecar)?);
     let writes = || atomic::write(&path, &json);
-    let mut held = vec![settle(&path, writes, |path| {
-        is_same((json.as_slice(), SMALL_STEP), path, &|_gone| true)
-    })?];
+    let (is_on, small) = (|_gone| true, SMALL_STEP);
+    let is_it = |path: &Path| is_same((json.as_slice(), small), path, &is_on);
+    let mut held = vec![settle(&path, writes, is_it)?];
     for beside in [picture_path, input_path] {
         let (here, there) = (beside(&entry.video_path), beside(video));
         if !fs::exists(&here).map_err(|error| at_path(error, &here))? {
             continue;
         }
-        held.push(settle(
-            &there,
-            || take_the_place(&here, &there),
-            |there| {
-                let here = File::open(&here).map_err(|error| at_path(error, &here))?;
-                is_same((&here, SMALL_STEP), there, &|_gone| true)
-            },
-        )?);
+        let temp = atomic::temp_path(&there)?;
+        let writes = || take_the_place((&here, small), &temp, &there, &is_on);
+        held.push(settle(&there, writes, |there| is_as_here((&here, small), there, &is_on))?);
+    }
+    for (film, here) in films_here(entry, sidecar) {
+        let there = film_path(video, film);
+        let temp = staged(video.parent().unwrap_or(video), entry.id, film);
+        let writes = || take_the_place((&here, FILM_STEP), &temp, &there, told);
+        held.push(settle(&there, writes, |there| is_as_here((&here, FILM_STEP), there, told))?);
     }
     Ok(held)
 }
 
-/// The file at `path`, on its disk and held, once it `is_it`; `write` puts it there where it is not.
+/// The films over the clip `entry` whose files are here, each with where.
+fn films_here(entry: &ClipEntry, sidecar: &Sidecar) -> impl Iterator<Item = (FilmId, PathBuf)> {
+    let films = sidecar.films().ids().map(|film| (film, film_path(&entry.video_path, film)));
+    films.filter(|(_, here)| here.exists())
+}
+
+/// The temp name in the folder `dir` of the film `film` over the clip `clip`.
+fn staged(dir: &Path, clip: ClipId, film: FilmId) -> PathBuf {
+    dir.join(format!(".{clip}.{film}.tmp"))
+}
+
+/// Copies the film `here` to its temp name.
+fn stage(here: &Path, temp: &Path, told: Told<'_>) -> io::Result<()> {
+    write((here, FILM_STEP), temp, told)
+}
+
+/// The file at `path`, on its disk and held, once it `is_it`; `write` puts it there where it is not. One that
+/// was there is read once.
 fn settle(
     path: &Path,
     write: impl Fn() -> io::Result<()>,
     is_it: impl Fn(&Path) -> io::Result<bool>,
 ) -> io::Result<HeldFile> {
-    let is_there = fs::exists(path).map_err(|error| at_path(error, path))?;
-    if !is_there || !is_it(path)? {
-        write()?;
+    for is_written in [false, true] {
+        if is_written {
+            write()?;
+        } else if is_free(path)? {
+            continue;
+        }
+        // Nobody may write to it while it is held, and a flush is a write.
+        flush_all(&[path])?;
+        let held = HeldFile::open(path).map_err(|error| at_path(error, path))?;
+        if is_it(path)? {
+            return Ok(held);
+        }
     }
-    // Nobody may write to it while it is held, and a flush is a write.
-    flush_all(&[path])?;
-    let held = HeldFile::open(path).map_err(|error| at_path(error, path))?;
-    if is_it(path)? { Ok(held) } else { Err(unlike(path)) }
+    Err(unlike(path))
 }
 
-/// Copies `from` into the place of `to`, whole or not at all.
-fn take_the_place(from: &Path, to: &Path) -> io::Result<()> {
-    let temp = atomic::temp_path(to)?;
-    let put = write((from, SMALL_STEP), &temp, &|_gone| true)
-        .and_then(|()| flush_all(&[&temp]))
-        .and_then(|()| fs::rename(&temp, to).map_err(|error| at_path(error, to)));
+/// Whether nothing is at `path` but at most the name taken for it.
+fn is_free(path: &Path) -> io::Result<bool> {
+    match fs::metadata(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
+        found => found.map(|own| own.len() == 0).map_err(|error| at_path(error, path)),
+    }
+}
+
+/// [`is_same`] with the file `here`.
+fn is_as_here((here, step): (&Path, usize), there: &Path, told: Told<'_>) -> io::Result<bool> {
+    let source = File::open(here).map_err(|error| at_path(error, here))?;
+    is_same((&source, step), there, told)
+}
+
+/// Copies `from` into the place of `to` through `temp`, whole or not at all. A whole copy that is at `temp`
+/// already is taken.
+fn take_the_place(
+    (from, step): (&Path, usize),
+    temp: &Path,
+    to: &Path,
+    told: Told<'_>,
+) -> io::Result<()> {
+    let is_staged = looks(from, temp)?;
+    let put = if is_staged { Ok(()) } else { write((from, step), temp, told) }
+        .and_then(|()| flush_all(&[temp]))
+        .and_then(|()| fs::rename(temp, to).map_err(|error| at_path(error, to)));
     if put.is_err() {
         // Every reader skips the name.
-        let _left_behind = fs::remove_file(&temp);
+        let _left_behind = fs::remove_file(temp);
     }
     put
+}
+
+/// Whether the file at `there` has the length and the time of the one at `here`, as a whole copy has.
+fn looks(here: &Path, there: &Path) -> io::Result<bool> {
+    let of = |path: &Path| {
+        let found = fs::metadata(path)?;
+        Ok::<_, io::Error>((found.len(), wall_time(found.modified()?).as_unix_millis()))
+    };
+    let (own, own_time) = of(here).map_err(|error| at_path(error, here))?;
+    match of(there) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        there => there.map(|(len, time)| len == own && time.abs_diff(own_time) <= TIME_SLACK_MS),
+    }
 }
 
 /// Has the folder put those of `files` on its disk that are there.

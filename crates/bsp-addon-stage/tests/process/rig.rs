@@ -43,6 +43,7 @@ use bsp_model::units::Bitrate;
 use bsp_storage::pacing::{Pacing, Steps};
 pub(crate) use bsp_storage::testing::in_game;
 use bsp_storage::testing::{FakeWorker, Recorder, STRIP};
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::input::input_path;
 use bsp_store::packages::{PACKAGE_FILE, SHIPPED_FOLDER, file_name};
 use bsp_store::{AppPaths, library, settings_file};
@@ -283,7 +284,7 @@ impl Rig {
         .expect(OWN);
         sidecar.id = clip_id(id);
         sidecar.created = WallTime::from_unix_millis(created);
-        library::write_new(&sidecar, &video).expect(OWN);
+        library::write_new(&Catalogue::of(&self.paths), &sidecar, &video).expect(OWN);
         video
     }
 
@@ -560,7 +561,7 @@ fn heard(
         }
         FromHost::Draw { ask, clip, file } => {
             // The input overlay, which is what there is to draw: over a clip with recorded input.
-            let found = library::scan(paths);
+            let found = library::scan(&Catalogue::of(paths));
             let mut all = found.entries.iter().chain(&found.remote_only);
             let entry = all.find(|entry| entry.id.as_u128() == clip.0).expect("the clip");
             let is_drawn = input_path(&entry.video_path).is_file();

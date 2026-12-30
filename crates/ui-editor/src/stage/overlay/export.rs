@@ -12,8 +12,8 @@
 //!
 //! - **"Save with overlay"** is always there (UL-08) and adds no row: the section at rest is as high as
 //!   without it, so the side panel still shows the Details. It is greyed while there is nothing
-//!   to export or the export cannot start, and its tooltip says why: the layer is off, no part
-//!   is on, the track is still read, a clip is being exported, the clip is being cut or deleted.
+//!   to export or the export cannot start, and its tooltip says why: the layer is off or no part of it is on,
+//!   and the clip has no film either (`bsp_model::clip::Films`), the track is still read, a clip is being exported, the clip is being cut or deleted.
 //! - **It says that it re-encodes** before it runs (rule `ui`, Player and editor): its tooltip,
 //!   and the line under the bar while it runs.
 //! - **What is exported** is the overlay the clip shows by itself (its own, else its game's,
@@ -35,6 +35,7 @@ use std::sync::Arc;
 use bsp_i18n::{Value, t};
 use bsp_model::ids::ClipId;
 use bsp_model::settings::OverlaySettings;
+use bsp_model::time::TimeSpan;
 use bsp_store::library::ClipEntry;
 use egui::{Context, Rect, Sense, Ui, pos2, vec2};
 use ui_base::platform::open_folder_action;
@@ -201,7 +202,14 @@ impl Exports {
         (defaults, layers): (&OverlaySettings, &Layers),
         now: f64,
     ) -> Option<Row> {
-        let overlay = session.overlay.as_ref().filter(|_| !layers.is_empty())?;
+        let sidecar = &session.entry.sidecar;
+        let whole = [TimeSpan::ZERO, sidecar.duration];
+        let overlay = session.overlay.as_ref()?;
+        let shown = super::home(overlay.own.as_ref(), Whose::Clip, &sidecar.game, defaults);
+        let has_film = shown.films.shown(whole, |addon| layers.hides(addon)).next().is_some();
+        if !has_film && layers.is_empty() {
+            return None;
+        }
         let id = session.entry.id;
         if let Some(running) = self.running.as_ref().filter(|running| running.source.id == id) {
             let (fraction, is_cancelling) =
@@ -209,21 +217,19 @@ impl Exports {
             let blocker = Some(Blocker::Busy);
             return Some(Row { blocker, below: Below::Running { fraction, is_cancelling } });
         }
-        let game = &session.entry.sidecar.game;
-        let shown = super::home(overlay.own.as_ref(), Whose::Clip, game, defaults);
+        let is_drawn = layers.iter().any(|layer| layer.is_on(shown));
         let blocker = if self.running.is_some() {
             Some(Blocker::OtherBusy)
         } else if session.delete == Delete::Writing || session.cut == Cut::Writing {
             Some(Blocker::Changing)
-        } else if !shown.on {
-            Some(Blocker::IsOff)
-        } else if !layers.iter().any(|layer| layer.look(shown).on) {
-            Some(Blocker::NoPart)
+        } else if !is_drawn {
+            let none = if shown.on { Blocker::NoPart } else { Blocker::IsOff };
+            (!has_film).then_some(none)
         } else {
             match overlay.layer.state {
                 State::Loading => Some(Blocker::Loading),
-                State::Unreadable(_) => Some(Blocker::Unreadable),
-                State::Missing(_) | State::Ready(_) => None,
+                State::Unreadable(_) if !has_film => Some(Blocker::Unreadable),
+                State::Unreadable(_) | State::Missing(_) | State::Ready(_) => None,
             }
         };
         let told = self.told.filter(|(told, _, until)| *told == id && now < *until);

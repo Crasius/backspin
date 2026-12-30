@@ -38,6 +38,7 @@ use bsp_model::time::Timestamp;
 use bsp_storage::carry::{Board, Carrier, Shown};
 use bsp_storage::storage::Start;
 use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::packages::{Choice, Found};
 
 use crate::Secrets;
@@ -270,6 +271,7 @@ enum Then {
 /// What the core is made of.
 pub(crate) struct Parts {
     pub(crate) paths: AppPaths,
+    pub(crate) catalogue: Arc<Catalogue>,
     pub(crate) programs: PathBuf,
     pub(crate) shared: Arc<Shared>,
     pub(crate) librarian: Librarian,

@@ -17,6 +17,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use bsp_model::clip::Sidecar;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::{self, ClipEntry};
 use bsp_store::{AppPaths, atomic, json_file};
 use serde::{Deserialize, Serialize};
@@ -48,7 +49,8 @@ pub(crate) fn finished(paths: &AppPaths, video: &Path) -> io::Result<()> {
 }
 
 /// Finishes a recording a crash left behind (module doc); `None` when there is none.
-pub(crate) fn recover(paths: &AppPaths) -> Option<Result<ClipEntry, String>> {
+pub(crate) fn recover(library: &Catalogue) -> Option<Result<ClipEntry, String>> {
+    let paths = library.paths();
     let load = json_file::load_json::<Option<RecordingState>>(&paths.recording_state_file());
     if let Some(note) = load.note {
         tracing::warn!("recording-state.json: {note:?}");
@@ -58,23 +60,27 @@ pub(crate) fn recover(paths: &AppPaths) -> Option<Result<ClipEntry, String>> {
     let result = if sidecar_path.exists() || !state.video_path.exists() {
         None
     } else {
-        Some(finish_from_probe(&state.video_path, state.sidecar))
+        Some(finish_from_probe(library, &state.video_path, state.sidecar))
     };
-    if let Err(error) = clear(paths) {
+    if let Err(error) = clear(&paths) {
         tracing::warn!("recording-state.json not removed: {error}");
     }
     result
 }
 
 /// The sidecar of `video` from its own content and the `draft` written at its start.
-pub(crate) fn finish_from_probe(video: &Path, mut draft: Sidecar) -> Result<ClipEntry, String> {
+pub(crate) fn finish_from_probe(
+    library: &Catalogue,
+    video: &Path,
+    mut draft: Sidecar,
+) -> Result<ClipEntry, String> {
     let probe = bsp_media::probe(video).map_err(|e| e.to_string())?;
     draft.duration = probe.duration;
     if let Some(info) = probe.video {
         draft.video = info;
     }
     draft.audio = probe.audio;
-    library::write_new(&draft, video).map_err(|e| e.to_string())
+    library::write_new(library, &draft, video).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -127,6 +133,7 @@ pub(crate) mod tests {
             copies: Vec::new(),
             brought_back: false,
             moved_from: Vec::new(),
+            interrupted: None,
             input_removed: false,
             ext: std::collections::BTreeMap::new(),
             collections: Vec::new(),
@@ -140,9 +147,9 @@ pub(crate) mod tests {
         let (paths, root) = temp_paths("state");
         let video = paths.clips_dir().join("gone.mp4");
         save(&paths, &RecordingState { video_path: video, sidecar: sidecar() }).unwrap();
-        assert!(recover(&paths).is_none(), "the video is not there");
+        assert!(recover(&Catalogue::of(&paths)).is_none(), "the video is not there");
         assert!(!paths.recording_state_file().exists(), "the state goes either way");
-        assert!(recover(&paths).is_none(), "no state");
+        assert!(recover(&Catalogue::of(&paths)).is_none(), "no state");
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -197,7 +204,7 @@ pub(crate) mod tests {
         let state =
             RecordingState { video_path: video.clone(), sidecar: Sidecar { began, ..sidecar() } };
         save(&paths, &state).unwrap();
-        let entry = recover(&paths).unwrap().unwrap();
+        let entry = recover(&Catalogue::of(&paths)).unwrap().unwrap();
         assert_eq!((entry.video_path, entry.sidecar.began), (video.clone(), began));
         assert_eq!(entry.sidecar.kind, ClipKind::Recording);
         assert_eq!(entry.sidecar.game, GameId::new("cs2"));
@@ -254,7 +261,7 @@ pub(crate) mod tests {
         drop(file);
         save(&paths, &RecordingState { video_path: video.clone(), sidecar: sidecar() }).unwrap();
 
-        let entry = recover(&paths).unwrap().unwrap();
+        let entry = recover(&Catalogue::of(&paths)).unwrap().unwrap();
         assert_eq!(entry.video_path, video);
         assert_eq!(std::fs::metadata(&track_path).unwrap().len(), whole_chunks + 14);
         let (_, track) = read_beside(&entry.video_path);
@@ -273,7 +280,7 @@ pub(crate) mod tests {
         let video = paths.clips_dir().join("cut.mp4");
         std::fs::write(&video, b"not an mp4").unwrap();
         save(&paths, &RecordingState { video_path: video, sidecar: sidecar() }).unwrap();
-        assert!(recover(&paths).is_some_and(|r| r.is_err()));
+        assert!(recover(&Catalogue::of(&paths)).is_some_and(|r| r.is_err()));
         assert!(!paths.recording_state_file().exists());
         std::fs::remove_dir_all(root).unwrap();
     }

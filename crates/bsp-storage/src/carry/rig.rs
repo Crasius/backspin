@@ -26,6 +26,7 @@ use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock, Timestamp, WallTime};
 use bsp_model::units::ByteSize;
 use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::clip_move::order::{Goes, Order, Pin};
 use bsp_store::library::{ClipEntry, CopyPatch, patch_copy};
 
@@ -63,12 +64,14 @@ impl Rig {
         let dir = std::env::temp_dir().join(format!("bsp-carry-{name}-{}", std::process::id()));
         let _left_behind = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("clips/cs2")).unwrap();
+        let library = library_of(&dir);
         // A bucket behind a long line answers to one call at a time slowly.
         let clips = std::thread::scope(|scope| {
-            let (x, dir) = (&x, dir.as_path());
+            let (x, library, dir) = (&x, &*library, dir.as_path());
             let some = |first: usize| {
                 let own = lens.iter().enumerate().skip(first).step_by(LAYERS);
-                own.map(|(at, len)| (at, lay(x, dir, (at, *len, part)))).collect::<Vec<_>>()
+                own.map(|(at, len)| (at, lay(x, (library, dir), (at, *len, part))))
+                    .collect::<Vec<_>>()
             };
             let threads: Vec<_> = (0..LAYERS).map(|own| scope.spawn(move || some(own))).collect();
             let all = threads.into_iter().flat_map(|own| own.join().unwrap());
@@ -89,6 +92,7 @@ impl Rig {
 
     /// X has an input track of every clip, which this PC does not.
     pub(super) fn puts_tracks(&mut self) {
+        let library = library_of(&self.dir);
         for (clip, copy) in &mut self.clips {
             let object = copy.object.replace(".mp4", ".bspinput");
             let (etag, version) = self.x.lay(BUCKET, &object, (5_000, 5_000));
@@ -97,7 +101,7 @@ impl Rig {
             copy.objects.beside.insert(INPUT.to_owned(), Recorded { object, stat });
             let own = CopyPatch::Record(copy.clone().into_copy_of(addon("x"), "x"));
             let video = self.dir.join("clips").join(&copy.object);
-            patch_copy(&video.with_extension("json"), *clip, &own).unwrap();
+            patch_copy(&library, &video.with_extension("json"), *clip, &own).unwrap();
         }
     }
 
@@ -108,7 +112,11 @@ impl Rig {
 }
 
 /// Lays the clip `at` of `len` bytes, sent in parts of `part`, in the bucket and in the library in `dir`.
-fn lay(x: &Apart, dir: &Path, (at, len, part): (usize, u64, u64)) -> (ClipId, CloudCopy) {
+fn lay(
+    x: &Apart,
+    (library, dir): (&Catalogue, &Path),
+    (at, len, part): (usize, u64, u64),
+) -> (ClipId, CloudCopy) {
     let id = new_clip();
     let object = format!("cs2/clip {at}.mp4");
     let (etag, version) = x.lay(BUCKET, &object, (len, part));
@@ -141,7 +149,7 @@ fn lay(x: &Apart, dir: &Path, (at, len, part): (usize, u64, u64)) -> (ClipId, Cl
         left: Vec::new(),
     };
     let own = copy.clone().into_copy_of(addon("x"), "x");
-    patch_copy(&video.with_extension("json"), id, &CopyPatch::Record(own)).unwrap();
+    patch_copy(library, &video.with_extension("json"), id, &CopyPatch::Record(own)).unwrap();
     (id, copy)
 }
 
@@ -195,6 +203,12 @@ pub(super) fn end(
     Bucket::new(name, dir.join("journals").join(name), reach)
 }
 
+/// The library in `dir`.
+pub(super) fn library_of(dir: &Path) -> Arc<Catalogue> {
+    let (config, local) = (dir.join("config"), dir.join("local"));
+    Catalogue::of(&AppPaths::new(config, local, dir.join("clips")))
+}
+
 /// [`tools`] over the buckets `ends`.
 pub(super) fn tools_of(
     dir: &Path,
@@ -205,9 +219,8 @@ pub(super) fn tools_of(
     for end in ends {
         board.comes(Arc::new(end));
     }
-    let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
     Tools {
-        paths,
+        library: library_of(dir),
         clock,
         timing,
         board,

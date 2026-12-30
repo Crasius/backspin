@@ -40,6 +40,8 @@ struct Inside {
     /// How often its files were listed, and whether the next lists wait.
     lists: usize,
     holds_lists: bool,
+    /// The files its lists do not name though it has them.
+    unlisted: Vec<String>,
     /// How many uploads began.
     count: usize,
     /// How many parts came whole.
@@ -125,6 +127,11 @@ impl Cloud {
     /// Its lists do not name the file any more, and it does not give it out.
     pub(crate) fn loses(&self, object: &str) {
         self.inside().held.remove(object).expect("it has the file");
+    }
+
+    /// Its lists do not name the file any more, and it still gives it out.
+    pub(crate) fn does_not_list(&self, object: &str) {
+        self.inside().unlisted.push(object.to_owned());
     }
 
     /// Whoever asks for a list waits until it is let go.
@@ -364,7 +371,8 @@ impl Cloud {
                 encode(&given.collect::<Vec<_>>())
             }
             "list" => {
-                let stored = inside.held.iter().map(|(object, held)| Stored {
+                let listed = inside.held.iter().filter(|own| !inside.unlisted.contains(own.0));
+                let stored = listed.map(|(object, held)| Stored {
                     object: object.clone(),
                     name: inside.begun[object].name.clone(),
                     bytes: len(held),

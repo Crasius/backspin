@@ -87,7 +87,7 @@ pub fn window_states(
     yard.clip(&world, 1, S3, false);
     yard.clip(&world, 2, S3, true);
     yard.clip(&world, 3, CLOUD, true);
-    record(&yard.entry(1), SHARE, true);
+    yard.record(&yard.entry(1), SHARE, true);
     let folder = world.scratch.paths().local_dir().with_file_name("nas-clips");
     std::fs::create_dir_all(&folder).unwrap();
     let asked = AtomicUsize::new(0);

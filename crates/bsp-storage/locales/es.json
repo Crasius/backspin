@@ -102,6 +102,7 @@
     "not_sent": "El archivo del enlace no se subió: {error}.",
     "disk_full": "El disco está lleno, así que no se pudo crear el archivo del enlace.",
     "no_encoder": "Tu tarjeta gráfica no puede crear esta copia ahora.",
+    "film": "La imagen “{title}” sobre el clip ya no está o no se puede leer. Quítala del clip o vuelve a agregarla.",
     "failed": "No se pudo crear el archivo del enlace.",
     "original_instead": "{why} Comparte el clip en calidad original.",
     "watched": "quienes tienen su enlace aún lo ven ahí"

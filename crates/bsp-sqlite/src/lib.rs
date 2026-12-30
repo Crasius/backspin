@@ -93,6 +93,11 @@ impl Error {
         Self::new(CORRUPT, message)
     }
 
+    /// What a caller says that does not take an answer of `SQLite`: `message` says why.
+    pub fn refused(message: impl Into<String>) -> Self {
+        Self::new(0, message)
+    }
+
     fn primary(&self) -> i32 {
         self.code & 0xFF
     }

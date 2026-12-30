@@ -21,6 +21,7 @@ use bsp_model::clip::{ClipCopy, ClipKind};
 use bsp_model::collection::CollectionId;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::Settings;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::picture::{self, PICTURE_WIDTH, Stamp};
 use bsp_store::library::{self, ClipEntry};
 use egui::accesskit::Role;
@@ -53,7 +54,7 @@ fn shelf_world(
     name: &str,
     has_rail: bool,
     settings: &Settings,
-    on_disk: impl Fn(u128, &ClipEntry),
+    on_disk: impl Fn(&Catalogue, u128, &ClipEntry),
 ) -> (World, Vec<Shot>) {
     let mut shots = hybrid();
     for (n, shot) in shots.iter_mut().enumerate() {
@@ -67,9 +68,10 @@ fn shelf_world(
     let world = World::new(name);
     world.write_settings(settings);
     world.write_ui_state(&UiState { library_rail: has_rail, ..UiState::default() });
+    let library = world.library();
     for shot in &shots {
         let entry = shot.clip.write(&world.scratch.paths());
-        on_disk(shot.clip.id, &entry);
+        on_disk(&library, shot.clip.id, &entry);
     }
     world.recorder.serve();
     (world, shots)
@@ -78,7 +80,7 @@ fn shelf_world(
 /// The wall with the shelf of collections, clips in them by hand, the rail open.
 fn shelf_stage(name: &str) -> Stage {
     let entries = Mutex::new(HashMap::new());
-    let (world, shots) = shelf_world(name, true, &Settings::default(), |clip, entry| {
+    let (world, shots) = shelf_world(name, true, &Settings::default(), |_, clip, entry| {
         entries.lock().unwrap().insert(clip, entry.clone());
     });
     let [highlights, clutches, raw, funny] = write_shelf(&world);
@@ -94,7 +96,10 @@ fn shelf_stage(name: &str) -> Stage {
     let entries = entries.into_inner().unwrap();
     for (clip, collection) in by_hand {
         let entry = entries.get(&clip).expect("a shot's clip");
-        library::update_sidecar(entry, |sidecar| sidecar.collections.push(collection)).unwrap();
+        library::update_sidecar(&world.library(), entry, |sidecar| {
+            sidecar.collections.push(collection);
+        })
+        .unwrap();
     }
     open_on(world, &shots)
 }
@@ -172,7 +177,7 @@ fn media_drag_three_clips_onto_a_collection() {
 #[test]
 #[ignore = "shots only: run with BSP_SHOTS set and --ignored (rule ui, Acceptance)"]
 fn media_search_with_results() {
-    let (world, shots) = shelf_world("media2-search", false, &Settings::default(), |_, _| {});
+    let (world, shots) = shelf_world("media2-search", false, &Settings::default(), |_, _, _| {});
     let mut stage = open_on(world, &shots);
     let search = stage
         .harness
@@ -192,7 +197,7 @@ fn media_search_with_results() {
 #[test]
 #[ignore = "shots only: run with BSP_SHOTS set and --ignored (rule ui, Acceptance)"]
 fn media_filter_with_several_filters() {
-    let (world, shots) = shelf_world("media2-filters", false, &Settings::default(), |_, _| {});
+    let (world, shots) = shelf_world("media2-filters", false, &Settings::default(), |_, _, _| {});
     let mut stage = open_on(world, &shots);
     click_button(&mut stage, "Filter");
     click_button(&mut stage, "Game");
@@ -220,7 +225,8 @@ fn media_filter_with_several_filters() {
 #[test]
 #[ignore = "shots only: run with BSP_SHOTS set and --ignored (rule ui, Acceptance)"]
 fn media_favourites() {
-    let (world, shots) = shelf_world("media2-favourites", false, &Settings::default(), |_, _| {});
+    let (world, shots) =
+        shelf_world("media2-favourites", false, &Settings::default(), |_, _, _| {});
     let mut stage = open_on(world, &shots);
     click_button(&mut stage, "Filter");
     let favourites =
@@ -236,7 +242,7 @@ fn media_favourites() {
 #[test]
 #[ignore = "shots only: run with BSP_SHOTS set and --ignored (rule ui, Acceptance)"]
 fn media_tag_for_a_selection() {
-    let (world, shots) = shelf_world("media2-tag", false, &Settings::default(), |_, _| {});
+    let (world, shots) = shelf_world("media2-tag", false, &Settings::default(), |_, _, _| {});
     let mut stage = open_on(world, &shots);
     count_as(&mut stage, &[(7, 16), (6, 23)]);
     pick_tiles(&mut stage, &[101, 102, 106]);
@@ -288,11 +294,11 @@ fn copy_of(entry: &ClipEntry) -> ClipCopy {
 
 /// Round 104 and 107 also in the cloud; [`ONLY_THERE`] only there, its picture kept on this PC
 /// as the recorder leaves it when the video goes.
-fn in_the_cloud(clip: u128, entry: &ClipEntry) {
+fn in_the_cloud(library: &Catalogue, clip: u128, entry: &ClipEntry) {
     if !matches!(clip, 104 | 107 | ONLY_THERE) {
         return;
     }
-    library::update_sidecar(entry, |sidecar| sidecar.copies.push(copy_of(entry))).unwrap();
+    library::update_sidecar(library, entry, |sidecar| sidecar.copies.push(copy_of(entry))).unwrap();
     if clip != ONLY_THERE {
         return;
     }
@@ -306,7 +312,7 @@ fn in_the_cloud(clip: u128, entry: &ClipEntry) {
         None => (PICTURE_WIDTH, 459, vec![96; usize::try_from(PICTURE_WIDTH * 459 * 4).unwrap()]),
     };
     let jpeg = picture::encode(width, height, &pixels, Stamp::of(entry)).unwrap();
-    picture::write_picture(&entry.video_path, &jpeg).unwrap();
+    picture::write_picture(library, entry.id, &entry.video_path, &jpeg).unwrap();
     fs::remove_file(&entry.video_path).unwrap();
 }
 

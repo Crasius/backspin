@@ -38,7 +38,7 @@ use bsp_model::units::ByteSize;
 use bsp_store::library::clip_move::order::{Goes, Order, Stand};
 use bsp_store::library::{CopyPatch, patch_copy, read_listed};
 
-use super::rig::{Bucket, addon, new_clip, sidecar, tools_of};
+use super::rig::{Bucket, addon, library_of, new_clip, sidecar, tools_of};
 use super::{Carrier, Shown};
 
 #[path = "../../../bsp-cloud/tests/live/keys.rs"]
@@ -198,6 +198,7 @@ fn lay(place: &Place, dir: &Path, x: &S3Target) -> Vec<(ClipId, CloudCopy)> {
     transfer.part_size = ByteSize::from_bytes(PART);
     let folder = dir.join("clips/cs2");
     fs::create_dir_all(&folder).unwrap();
+    let library = library_of(dir);
     let lay = |(at, len): (usize, usize)| {
         let (id, video) = (new_clip(), folder.join(format!("Füße & Co {at}.mp4")));
         fs::write(&video, bytes(at, len)).unwrap();
@@ -216,7 +217,8 @@ fn lay(place: &Place, dir: &Path, x: &S3Target) -> Vec<(ClipId, CloudCopy)> {
         assert!(copy.verified);
         journal::remove(&own).unwrap();
         let recorded = copy.clone().into_copy_of(addon("x"), "x");
-        patch_copy(&video.with_extension("json"), id, &CopyPatch::Record(recorded)).unwrap();
+        let recorded = CopyPatch::Record(recorded);
+        patch_copy(&library, &video.with_extension("json"), id, &recorded).unwrap();
         fs::remove_file(&video).unwrap();
         (id, copy)
     };

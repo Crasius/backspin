@@ -14,9 +14,9 @@ use backspin_contract::{Blob, answer};
 use bsp_i18n::t;
 use bsp_model::clip::Sidecar;
 use bsp_model::time::{Clock as _, QpcClock, utc_offset_minutes};
+use bsp_store::AppPaths;
 use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::{self, ClipEntry, ClipName};
-use bsp_store::{AppPaths, settings_file};
 use bsp_studio::worker::Recorder;
 use bsp_studio::{Cancel, Made, Studio};
 
@@ -37,6 +37,7 @@ pub struct StudioWork {
 #[derive(Clone)]
 struct Parts {
     paths: AppPaths,
+    catalogue: Arc<Catalogue>,
     library: Library,
     librarian: Librarian,
     pictures: Pictures,
@@ -62,12 +63,12 @@ impl StudioWork {
 impl MediaWork for StudioWork {
     fn begin(
         &mut self,
-        paths: AppPaths,
+        (paths, catalogue): (AppPaths, Arc<Catalogue>),
         library: Library,
         librarian: Librarian,
         pictures: Pictures,
     ) {
-        self.parts = Some(Parts { paths, library, librarian, pictures });
+        self.parts = Some(Parts { paths, catalogue, library, librarian, pictures });
     }
 
     fn run(&self, op: MediaOp, work: &Work) -> Result<Blob, Fault> {
@@ -122,12 +123,12 @@ impl bsp_studio::Library for Parts {
     }
 
     fn catalogue(&self) -> Arc<Catalogue> {
-        Catalogue::now(&self.paths)
+        self.catalogue.now();
+        Arc::clone(&self.catalogue)
     }
 
     fn place(&self, sidecar: &Sidecar) -> io::Result<ClipName> {
-        let paths = self.paths.clone();
-        let paths = paths.with_storage(&settings_file::load(&self.paths).settings.storage);
+        let paths = self.catalogue.now().paths();
         let local = QpcClock.wall_now().with_offset_minutes(utc_offset_minutes());
         library::new_clip_path(&paths, sidecar, local)
     }

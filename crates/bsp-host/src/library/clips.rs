@@ -10,7 +10,6 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use backspin_contract::clip::{Clip, ClipId, Described};
 use backspin_contract::encode;
 use backspin_contract::op::Query;
-use bsp_store::AppPaths;
 use bsp_store::library::catalogue::Catalogue;
 
 use super::{Work, said};
@@ -130,7 +129,7 @@ struct Shared {
 struct Source {
     /// Who reads the list.
     desk: Weak<Sender<Work>>,
-    paths: AppPaths,
+    catalogue: Arc<Catalogue>,
 }
 
 #[derive(Default)]
@@ -180,9 +179,9 @@ impl Library {
         self.some(&[id]).get(id).cloned()
     }
 
-    /// Who reads the clips at `paths` from now on.
-    pub(super) fn is_read_by(&self, desk: Weak<Sender<Work>>, paths: AppPaths) {
-        let _the_first_one_stays = self.0.source.set(Source { desk, paths });
+    /// Who reads the clips of `catalogue` from now on.
+    pub(super) fn is_read_by(&self, desk: Weak<Sender<Work>>, catalogue: Arc<Catalogue>) {
+        let _the_first_one_stays = self.0.source.set(Source { desk, catalogue });
     }
 
     /// A library of one clip with this video.
@@ -227,7 +226,7 @@ impl Library {
 
 impl Source {
     fn read(&self, ids: &[ClipId]) -> Arc<Clips> {
-        let library = Catalogue::now(&self.paths);
+        let library = self.catalogue.now();
         let read = |id: &ClipId| {
             let own = library.clip(bsp_model::ids::ClipId::from_u128(id.0))?;
             let described = Arc::new(said::described(&own.entry.sidecar));

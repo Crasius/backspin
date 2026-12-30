@@ -106,7 +106,7 @@ fn clips_in_a_bucket_the_storage_left_are_not_counted() {
     let (world, yard) = (world("moving-bucket"), Yard::default());
     yard.clip(&world, 1, S3, true);
     yard.clip(&world, 2, SHARE, true);
-    record_at(&yard.entry(2), (S3, "before"), true);
+    yard.record_at(&yard.entry(2), (S3, "before"), true);
     let (mut stage, dials, _host) = start(world, &yard, &[S3, CLOUD]);
     let leads_to = |target: &str| {
         let target = Some(target.to_owned());

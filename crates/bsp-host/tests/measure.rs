@@ -42,6 +42,7 @@ use bsp_model::addon::AddonId;
 use bsp_model::clip::Sidecar;
 use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::packages::{COMPILED_FILE, Choice, Choices, SHIPPED_FOLDER, name_in_sidecars};
 use bsp_store::{AppPaths, library};
 use bsp_wasm::Engine;
@@ -327,7 +328,8 @@ fn a_clip_changes_in_a_large_library() {
     println!("  the first of the wall {:.1?} after the start", began.elapsed());
     listen(&app, began);
 
-    let entry = library::scan(&paths()).entries.into_iter();
+    let library = Catalogue::of(&paths());
+    let entry = library::scan(&library).entries.into_iter();
     let mut entry = entry.max_by_key(|own| (own.sidecar.game.as_str() == game, own.id)).unwrap();
     // What each add-on worked since its start, in milliseconds.
     let worked = || -> BTreeMap<String, u64> {
@@ -342,7 +344,8 @@ fn a_clip_changes_in_a_large_library() {
     let mut change = |what: &str| {
         let before = worked();
         for _ in 0..5 {
-            entry = library::update_sidecar(&entry, |own| own.favourite = !own.favourite).unwrap();
+            entry = library::update_sidecar(&library, &entry, |own| own.favourite = !own.favourite)
+                .unwrap();
             let began = Instant::now();
             let clip = backspin_contract::clip::ClipId(entry.id.as_u128());
             app.send(ToHost::ClipsChanged(vec![clip]));
@@ -488,6 +491,7 @@ fn fill(paths: &AppPaths, count: u128, storages: [&str; 2]) {
     let folder = paths.clips_dir().join("counter-strike-2");
     std::fs::create_dir_all(&folder).unwrap();
     let written: Sidecar = serde_json::from_str(include_str!("clip.json")).unwrap();
+    let library = Catalogue::of(paths);
     for id in 1..=count {
         let name = format!("Counter-Strike 2 2026-11-06 21-30-{id:05} Ace");
         let video = folder.join(format!("{name}.mp4"));
@@ -535,7 +539,7 @@ fn fill(paths: &AppPaths, count: u128, storages: [&str; 2]) {
             let addon = AddonId::new(name_in_sidecars(addon)).unwrap();
             own.copies.push(copy.into_copy_of(addon, "NAS"));
         }
-        library::write_new(&own, &video).unwrap();
+        library::write_new(&library, &own, &video).unwrap();
     }
 }
 

@@ -168,6 +168,11 @@ impl Way {
         HELD.wake();
     }
 
+    /// Whether nobody stopped the move.
+    fn is_on(&self) -> bool {
+        !self.stop.stopped()
+    }
+
     fn talks(&self, target: Arc<dyn Target>) -> Arc<dyn Target> {
         let mut calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
         calls.retain(|own| own.strong_count() > 0);
@@ -253,7 +258,7 @@ impl Way {
             }
         }
         if matches!(self.to, To::ThisPc) {
-            keep(entry)?;
+            keep(self.index.library(), entry)?;
         }
         Ok(None)
     }

@@ -73,10 +73,12 @@ impl Way {
         x: Option<&CloudCopy>,
     ) -> Result<Found, Unable> {
         let whole = match &self.to {
-            To::Place(end) => match self.finds_in_y(end.as_ref(), entry.id, x)? {
-                Some(whole) => whole,
-                None => return lost(end.as_ref(), entry).map(Found::Lost),
-            },
+            To::Place(end) => {
+                let Some(whole) = self.finds_in_y(end.as_ref(), entry.id, x)? else {
+                    return lost(self.index.library(), end.as_ref(), entry).map(Found::Lost);
+                };
+                whole
+            }
             To::ThisPc => {
                 self.has_here(&self.now(entry.id)?, x)?;
                 Whole::default()
@@ -84,7 +86,9 @@ impl Way {
             To::Folder(folder) => {
                 let entry = self.now(entry.id)?;
                 self.has_here(&entry, x)?;
-                Whole { _in_folder: self.completes(folder, &entry, video)?, ..Whole::default() }
+                let is_on = |_gone: u64| self.is_on();
+                let files = self.completes(folder, &entry, video, &is_on)?;
+                Whole { _in_folder: files, ..Whole::default() }
             }
         };
         Ok(Found::Whole(whole))
@@ -162,6 +166,7 @@ impl Way {
         transfer.part_size = self.part_size;
         let stays_in_use = end.stays_in_use();
         let line = Line {
+            library: self.index.library(),
             addon: &addon,
             transfer: &transfer,
             checksum: takes.checksum,
@@ -187,7 +192,7 @@ impl Way {
     }
 
     /// The clip as its files are now.
-    fn now(&self, clip: ClipId) -> Result<ClipEntry, Unable> {
+    pub(super) fn now(&self, clip: ClipId) -> Result<ClipEntry, Unable> {
         self.index.entry(clip).ok_or_else(|| Unable::Again(text!("carry.went").into()))
     }
 

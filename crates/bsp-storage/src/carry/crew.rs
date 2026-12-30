@@ -93,7 +93,7 @@ pub(super) struct Crew {
 
 impl Crew {
     pub(super) fn new(tools: Tools, lanes: Arc<Lanes>, part_size: ByteSize) -> Self {
-        let file = tools.paths.clip_move_file();
+        let file = tools.library.paths().clip_move_file();
         let (now, wake, next) = (Mutex::default(), Condvar::new(), AtomicI64::new(i64::MIN));
         Self { tools, lanes, part_size, file, now, wake, next }
     }
@@ -121,7 +121,7 @@ impl Crew {
             order.id = ClipId::new(self.tools.clock.as_ref()).to_string();
         }
         if order.list.iter().any(|(_, bytes)| *bytes == 0) {
-            let index = Index::new(self.tools.paths.clone());
+            let index = Index::new(Arc::clone(&self.tools.library));
             for (clip, bytes) in order.list.iter_mut().filter(|(_, bytes)| *bytes == 0) {
                 *bytes = index.entry(*clip).map_or(0, |entry| entry.size.as_bytes());
             }
@@ -406,7 +406,7 @@ impl Crew {
     }
 
     fn way(&self, (from, to): (Arc<dyn End>, To), pins: Pins, delete: bool) -> Arc<Way> {
-        let Tools { paths, clock, timing, free_space, .. } = &self.tools;
+        let Tools { library, clock, timing, free_space, .. } = &self.tools;
         let reserve = if matches!(to, To::ThisPc) { RESERVE } else { 0 };
         Arc::new(Way {
             clock: Arc::clone(clock),
@@ -418,7 +418,7 @@ impl Crew {
             part_size: self.part_size,
             room: Room::new(*free_space, reserve),
             stop: StopSignal::on(timing.clone()),
-            index: Index::new(paths.clone()),
+            index: Index::new(Arc::clone(library)),
             together: Together::default(),
             calls: Mutex::default(),
         })

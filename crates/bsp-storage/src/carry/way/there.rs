@@ -10,6 +10,7 @@ use bsp_cloud::transfer::{ClipUpload, Stored, Transfer};
 use bsp_cloud::{CloudCopy, transfer::TransferError};
 use bsp_i18n::kept;
 use bsp_model::clip::ClipKind;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::{ClipEntry, CopyPatch, patch_copy};
 
 use super::super::ends::{End, Takes};
@@ -80,11 +81,12 @@ impl Way {
         takes: &Takes,
     ) -> Result<(), Unable> {
         let patch = CopyPatch::Record(copy.clone().into_copy_of(end.addon(), &takes.label));
-        let mut recorded = patch_copy(&entry.sidecar_path, entry.id, &patch);
+        let library = self.index.library();
+        let mut recorded = patch_copy(library, &entry.sidecar_path, entry.id, &patch);
         if recorded.is_err()
             && let Some(renamed) = self.index.look_again(entry)
         {
-            recorded = patch_copy(&renamed.sidecar_path, entry.id, &patch);
+            recorded = patch_copy(library, &renamed.sidecar_path, entry.id, &patch);
         }
         let Err(error) = recorded else { return Ok(()) };
         if self.index.entry(entry.id).is_none() {
@@ -112,7 +114,10 @@ impl Way {
         }
         if copy.verified && !copy.left.is_empty() {
             match self.takes(end) {
-                Ok(takes) => tidy((entry, &mut copy), end, (takes.target.as_ref(), &takes.label)),
+                Ok(takes) => {
+                    let there = (takes.target.as_ref(), takes.label.as_str());
+                    tidy(self.index.library(), (entry, &mut copy), end, there);
+                }
                 // The storage's own work ends it.
                 Err(why) => tracing::info!("Clip {} keeps its older copy: {why:?}", entry.id),
             }
@@ -140,6 +145,7 @@ fn begin_journal(before: Option<&CloudCopy>, journal: &Path) -> io::Result<()> {
 /// Deletes what Y had of the clip before (`crate::deletes::delete_left`). What stays is named by the
 /// copy for the next time.
 fn tidy(
+    library: &Catalogue,
     (entry, copy): (&ClipEntry, &mut CloudCopy),
     end: &dyn End,
     (target, label): (&dyn Target, &str),
@@ -149,7 +155,7 @@ fn tidy(
         tracing::warn!("Of the replaced copy of clip {} something stays: {error}", entry.id);
     }
     let patch = CopyPatch::Renew { was, now: copy.clone().into_copy_of(end.addon(), label) };
-    if let Err(error) = patch_copy(&entry.sidecar_path, entry.id, &patch) {
+    if let Err(error) = patch_copy(library, &entry.sidecar_path, entry.id, &patch) {
         tracing::warn!("Clip {} still names its replaced copy: {error}", entry.id);
     }
 }

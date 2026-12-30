@@ -22,6 +22,7 @@
 
 use bsp_i18n::{Text, text};
 use bsp_model::clip::InputOverlay;
+use bsp_model::clip::overlay::films::Film;
 use bsp_model::clip::overlay::{PLACE_UNIT, Place, SIZE_PERCENT, height_at};
 use bsp_model::game::GameId;
 use bsp_model::settings::OverlaySettings;
@@ -96,6 +97,13 @@ impl Extent {
         place.percent_of(self.default.max(1))
     }
 
+    /// The height that is `percent` of its default, within what it can have.
+    fn height(self, percent: i64) -> u16 {
+        let (least, most) = self.heights;
+        let height = (i64::from(self.default) * percent + 50) / 100;
+        u16::try_from(height.clamp(i64::from(least), i64::from(most))).unwrap_or(most)
+    }
+
     fn size(self, unit: f32) -> Vec2 {
         vec2(self.across, self.down) * unit
     }
@@ -109,6 +117,40 @@ pub fn part_rect(place: Place, extent: Extent, picture: Rect) -> Rect {
         picture.top() + share(place.y) * picture.height(),
     );
     Rect::from_center_size(centre, extent.size(unit))
+}
+
+/// The heights a film can have: 5 to 100 % of the picture's (ours).
+const FILM_HEIGHTS: (u16, u16) = (PLACE_UNIT / 20, PLACE_UNIT);
+
+/// The box of `film`, in the proportions of its own picture. Its percent are of the picture's height.
+pub fn film_extent(film: &Film) -> Extent {
+    let [width, height] = film.size.map(|side| u16::try_from(side).unwrap_or(u16::MAX).max(1));
+    Extent {
+        across: f32::from(width) / f32::from(height),
+        down: 1.0,
+        heights: FILM_HEIGHTS,
+        default: PLACE_UNIT,
+    }
+}
+
+/// The part of `place` one `percent` of its default high, around the same centre, as large as the `picture`
+/// has room for and nowhere beside it.
+pub fn scaled(place: Place, extent: Extent, percent: u16, picture: Rect) -> Place {
+    let room = picture.size() / vec2(extent.across, extent.down) / picture.height().max(1.0);
+    let most = extent.heights.1.min(units(room.min_elem())).max(extent.heights.0);
+    let height = extent.height(percent.into()).min(most);
+    let place = Place { height, ..place };
+    put(place, extent, part_rect(place, extent, picture).center(), picture)
+}
+
+/// `film` on `picture` (module doc, Place).
+pub fn film_rect(film: &Film, picture: Rect) -> Rect {
+    part_rect(film.place, film_extent(film), picture)
+}
+
+/// The radius of the corners of `film` at `rect`.
+pub fn film_radius(film: &Film, rect: Rect) -> f32 {
+    f32::from(film.round.min(100)) / 100.0 * rect.size().min_elem() / 2.0
 }
 
 /// The place of a part of `extent` whose unit is `unit` points, centred on `centre` of `picture`.
@@ -240,17 +282,16 @@ pub fn sized(
 
 /// The part of `place` `steps` times [`SIZE_STEP`] percent larger around its centre, by the keys.
 pub fn resized(mut place: Place, extent: Extent, steps: i16) -> Place {
-    let default = u32::from(extent.default.max(1));
-    let percent = (u32::from(place.height) * 100 + default / 2) / default;
-    let percent = i64::from(percent) + i64::from(steps) * i64::from(SIZE_STEP);
-    let (least, most) = (i64::from(SIZE_PERCENT.0), i64::from(SIZE_PERCENT.1));
-    let percent = u32::try_from(percent.clamp(least, most)).unwrap_or(100);
-    place.height = u16::try_from((default * percent + 50) / 100).unwrap_or(extent.default);
+    let percent = i64::from(extent.percent(place)) + i64::from(steps) * i64::from(SIZE_STEP);
+    place.height = extent.height(percent);
     place
 }
 
 #[cfg(test)]
 mod tests {
+    use bsp_model::clip::overlay::films::FilmId;
+    use bsp_model::clip::overlay::films::test_support::picture as picture_of;
+
     use super::*;
     use crate::support::{keys, layers, mouse};
 
@@ -374,6 +415,24 @@ mod tests {
         assert_eq!((percent(1), percent(-2), percent(100), percent(-100)), (105, 90, 250, 50));
         assert_eq!(resized(place, pad(), 1).x, place.x, "around its centre");
         assert_eq!(resized(keys_place(), board(28, 20), 2).percent_of(KEY), 110);
+    }
+
+    /// A film's percent are of the picture's height, so most of them are under the least of a layer's.
+    #[test]
+    fn a_film_has_the_size_the_user_says_as_far_as_the_picture_has_room() {
+        let film = picture_of(FilmId::from_u32(1), "Logo");
+        let extent = film_extent(&film);
+        let to = |percent| scaled(film.place, extent, percent, picture());
+        let rect = |place| part_rect(place, extent, picture());
+        assert_eq!(film.place.height, 2_200);
+        assert_eq!([22, 10, 5, 1].map(|percent| to(percent).height), [2_200, 1_000, 500, 500]);
+        assert_eq!((to(22), to(10).x), (film.place, film.place.x), "around its centre");
+        let large = to(100);
+        // Twice as wide as high, it fills the width before the height.
+        assert_eq!(large.height, 8_889);
+        assert!(picture().expand(0.2).contains_rect(rect(large)), "{:?}", rect(large));
+        let by_keys = |steps| resized(film.place, extent, steps).height;
+        assert_eq!([1, -1, -100, 100].map(by_keys), [2_700, 1_700, 500, 10_000]);
     }
 
     #[test]

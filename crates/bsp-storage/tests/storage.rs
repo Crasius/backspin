@@ -28,14 +28,20 @@ use backspin_contract::storage::{
 };
 use bsp_cloud::wait::StopSignal;
 use bsp_ipc::storage::message::Outcome;
-use bsp_ipc::storage::message::action::{BRING_BACK, CHECK_COPY, DELETE_REMOTE};
+use bsp_ipc::storage::message::action::{BRING_BACK, CHECK_COPY, DELETE_REMOTE, REMOVE_FROM_PC};
 use bsp_ipc::{ExportFailure, VideoAsk};
 use bsp_media::test_support::{write_clip, write_full_chroma_clip};
 use bsp_model::clip::overlay::InputOverlay;
-use bsp_model::clip::{AudioTrackKind, VideoCodec};
+use bsp_model::clip::overlay::films::test_support::picture_named;
+use bsp_model::clip::overlay::films::{Entry, FilmId};
+use bsp_model::clip::{AudioTrackKind, Sidecar, VideoCodec};
+use bsp_model::ids::ClipId;
 use bsp_model::settings::{Limit, OverlaySettings, Picture, Settings};
 use bsp_model::stats::RecorderState;
 use bsp_model::time::TimeSpan;
+use bsp_storage::storage::plays;
+use bsp_store::library::ClipEntry;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::{AppPaths, settings_file};
 
 use self::support::service::Cloud;
@@ -272,6 +278,28 @@ fn net_copies_are_compared_with_the_list_only_when_some_may_be_gone() {
     assert_eq!((rig.copy(), service.lists()), (None, lists + 2), "one look did both");
 }
 
+/// Regression: a list of the service that was behind lacked a file it had, and the clip, which lay only
+/// there, left the library. Such a clip goes when the service says of the file itself that it is gone.
+#[test]
+fn net_a_clip_that_is_only_there_goes_when_its_file_is_gone_and_not_by_a_list() {
+    let (rig, service) = sharing(|video| {
+        write_clip(video, &[AudioTrackKind::Game], None);
+    });
+    rig.ask(StorageOp::Send(vec![rig.clip()])).unwrap();
+    rig.ask(StorageOp::Show).unwrap();
+    rig.until(|state| state.stored == Some(1) && state.going.is_empty());
+    assert_eq!(rig.app_does(REMOVE_FROM_PC), Ok(Outcome::Changed));
+    let copy = rig.copy().expect("the sidecar says where the copy is");
+    let object = copy.detail["object"].as_str().unwrap();
+    service.does_not_list(object);
+    rig.ask(StorageOp::Recheck).unwrap();
+    assert_eq!(rig.copy().as_ref(), Some(&copy));
+
+    service.loses(object);
+    rig.ask(StorageOp::Recheck).unwrap();
+    assert_eq!(rig.copy(), None);
+}
+
 /// The place is open: a folder once its test passed, one that signs its addresses at once.
 fn is_open(state: &StorageState) -> bool {
     state.doing != Doing::NotReady && !matches!(state.check, Check::Due | Check::Running)
@@ -414,4 +442,31 @@ fn net_a_picture_no_browser_shows_is_encoded_again() {
     let paths = AppPaths::new(folder("config"), folder("local"), folder("clips"));
     settings_file::save(&paths, &Settings { overlay, ..Settings::default() }).unwrap();
     assert!(encoded(&rig));
+
+    // A picture of the user's lies over it, whatever the add-ons draw, until its add-on is off.
+    let (rig, _service) = sharing(|video| {
+        write_clip(video, &[AudioTrackKind::Game], None);
+    });
+    let folder = |name: &str| rig.dir.join(name);
+    let paths = AppPaths::new(folder("config"), folder("local"), folder("clips"));
+    let library = Catalogue::of(&paths);
+    let entry = library.find(ClipId::from_u128(rig.clip().0), &rig.video).unwrap().entry;
+    let film = |x| {
+        let mut films = picture_named(FilmId::from_u32(7), "Logo");
+        for own in &mut films.all {
+            let Entry::Film(film) = own else { continue };
+            film.place.x = x;
+        }
+        let look = InputOverlay { films, ..InputOverlay::default() };
+        let set = |sidecar: &mut Sidecar| sidecar.overlay = Some(look.clone());
+        bsp_store::library::update_sidecar(&library, &entry, set).unwrap()
+    };
+    let draws = |entry: &ClipEntry| plays(&paths, entry, ("cloud", "ada")).layers;
+    assert_eq!(draws(&entry), "");
+    let (first, moved) = (draws(&film(8_600)), draws(&film(1_000)));
+    assert!(first != moved && !first.is_empty() && !moved.contains("Logo"), "{first} {moved}");
+    assert!(encoded(&rig));
+    let off = r#"{"addons":{"beside":{"is_on":false}}}"#;
+    fs::write(paths.addon_choices_file(), off).unwrap();
+    assert_eq!(draws(&film(1_000)), "");
 }

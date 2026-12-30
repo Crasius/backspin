@@ -43,7 +43,8 @@ fn a_moved_clip_into_a_folder() {
             copied
         };
         let same = |video: &Path| is_same_video(here, video, &|_| true);
-        let put = put_in_folder(&root, (&entry, &entry.sidecar, "own"), write, same).unwrap();
+        let own = (&entry, &entry.sidecar, "own");
+        let put = put_in_folder(&root, own, write, same, &|_| true).unwrap();
         told(&format!("round {round}, and proven"), len, &began);
         drop(put.unwrap());
         fs::remove_dir_all(&root).unwrap();

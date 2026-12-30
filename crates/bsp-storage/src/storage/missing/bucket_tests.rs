@@ -14,6 +14,7 @@ use bsp_cloud::target::fake::{Call, ROOT};
 use bsp_cloud::target::s3::S3Target;
 use bsp_cloud::verify::Md5;
 use bsp_model::scratch;
+use bsp_store::AppPaths;
 use bsp_store::library::input::{input_path, remove_input};
 use bsp_store::library::{cut_video, read_listed, rename, update_sidecar};
 
@@ -158,10 +159,10 @@ pub(super) fn main_target() -> TargetId {
     TargetId::new("main").unwrap()
 }
 
-/// What a click on the page's button does.
-pub(super) fn restored(paths: &AppPaths, target: &Arc<S3Target>) -> Vec<Step> {
-    let look = Look {
-        paths: paths.clone(),
+/// What a click on the page's button looks for.
+pub(super) fn look_at(paths: &AppPaths, target: &Arc<S3Target>) -> Look {
+    Look {
+        library: Catalogue::of(paths),
         addon: AddonId::cloud_s3(),
         place: main_target(),
         label: "Test".to_owned(),
@@ -172,7 +173,12 @@ pub(super) fn restored(paths: &AppPaths, target: &Arc<S3Target>) -> Vec<Step> {
         now: NOW,
         stop: Arc::default(),
         _alive: std::sync::mpsc::channel().0,
-    };
+    }
+}
+
+/// What that click does.
+pub(super) fn restored(paths: &AppPaths, target: &Arc<S3Target>) -> Vec<Step> {
+    let look = look_at(paths, target);
     let steps = Mutex::new(Vec::new());
     look.run(&|step| steps.lock().unwrap().push(step));
     let mut steps = steps.into_inner().unwrap();
@@ -241,7 +247,7 @@ fn the_library_is_filled_from_the_bucket_and_goes_on_after_a_failure() {
     else {
         panic!("{steps:?}")
     };
-    let found = library::scan(&paths);
+    let found = library::scan(&Catalogue::of(&paths));
     assert!(found.entries.is_empty() && found.notes.is_empty(), "{:?}", found.notes);
     let mut names: Vec<_> = found
         .remote_only
@@ -261,7 +267,7 @@ fn the_library_is_filled_from_the_bucket_and_goes_on_after_a_failure() {
     assert_eq!(added(&steps), Some(1), "{steps:?}");
     let steps = click();
     assert_eq!(added(&steps), Some(0), "{steps:?}");
-    assert_eq!(library::scan(&paths).remote_only.len(), 3);
+    assert_eq!(library::scan(&Catalogue::of(&paths)).remote_only.len(), 3);
     drop(fs::remove_dir_all(&dir));
 }
 
@@ -283,7 +289,7 @@ fn a_clip_from_the_bucket_is_called_as_it_was() {
     }
     let steps = restored(&paths, &target_of(&bucket(&objects), "my"));
     assert_eq!(added(&steps), Some(3), "{steps:?}");
-    let found = library::scan(&paths).remote_only;
+    let found = library::scan(&Catalogue::of(&paths)).remote_only;
     for ((id, name), called) in marks.into_iter().zip(["Ace", "Triple", "Clutch (2)"]) {
         let entry = found.iter().find(|entry| entry.id == ClipId::from_u128(id)).unwrap();
         assert_eq!(entry.video_path.file_stem().unwrap(), called);
@@ -314,7 +320,7 @@ fn a_clip_whose_etag_proves_nothing_stays_in_the_bucket_and_is_told() {
     let steps = restored(&paths, &target_of(&bucket(&objects), "my"));
     let told = Looked { added: 1, missing: 1, unproven: 1, why: None };
     assert!(matches!(steps.last(), Some(Step::Ended(looked)) if *looked == told), "{steps:?}");
-    let found = library::scan(&paths);
+    let found = library::scan(&Catalogue::of(&paths));
     assert_eq!(
         found.remote_only.iter().map(|entry| entry.id).collect::<Vec<_>>(),
         [ClipId::from_u128(1)]
@@ -356,8 +362,11 @@ fn a_clip_comes_back_with_everything_that_belonged_to_it() {
     assert_eq!(of(&target).follow(), 0, "all of it is up");
 
     let entry = library::read_entry(&first).unwrap();
-    let entry = update_sidecar(&entry, |sidecar| sidecar.tags = vec!["clutch".into()]).unwrap();
-    rename(&entry, "Clutch").unwrap();
+    let entry = update_sidecar(&Catalogue::of(&paths), &entry, |sidecar| {
+        sidecar.tags = vec!["clutch".into()];
+    })
+    .unwrap();
+    rename(&Catalogue::of(&paths), &entry, "Clutch").unwrap();
     fs::write(input_path(&second), b"a track").unwrap();
     let elsewhere = target_of(&endpoint, "another folder");
     assert_eq!((of(&elsewhere).follow(), of(&elsewhere).follow()), (2, 0), "each once");
@@ -368,7 +377,7 @@ fn a_clip_comes_back_with_everything_that_belonged_to_it() {
     let uploader = of(&target);
     let steps = restored(&paths, &target);
     assert_eq!(added(&steps), Some(2), "{steps:?}");
-    let found = library::scan(&paths).remote_only;
+    let found = library::scan(&Catalogue::of(&paths)).remote_only;
     let back = found.iter().find(|entry| entry.id == ClipId::from_u128(of_process | 1)).unwrap();
     assert_eq!(fs::read(input_path(&back.video_path)).unwrap(), track);
     assert_eq!(
@@ -386,7 +395,7 @@ fn a_clip_comes_back_with_everything_that_belonged_to_it() {
 
     // Removed for good: it still lies there, and a clip that is here does not take it; then it goes, and
     // the clip stays without one.
-    remove_input(&read_listed(&old.video_path).unwrap()).unwrap();
+    remove_input(&Catalogue::of(&paths), &read_listed(&old.video_path).unwrap()).unwrap();
     let steps = restored(&paths, &target);
     assert_eq!(added(&steps), Some(0), "{steps:?}");
     assert!(
@@ -433,7 +442,8 @@ fn a_new_video_never_gets_the_track_of_the_old_one() {
 
     let new = video.with_file_name("new.tmp");
     fs::write(&new, b"a part").unwrap();
-    cut_video(&library::read_entry(&video).unwrap(), (&new, None), |_| {}).unwrap();
+    let entry = library::read_entry(&video).unwrap();
+    cut_video(&Catalogue::of(&paths), &entry, (&new, None), |_| {}).unwrap();
     let looks = || {
         let steps = restored(&paths, &target);
         assert_eq!(added(&steps), Some(0), "{steps:?}");
@@ -480,7 +490,7 @@ fn a_moved_library_comes_back_from_where_it_went() {
     let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
     let went = restored(&paths, &target_of(&bucket(&objects), ROOT));
     assert_eq!(added(&went), Some(6));
-    let clips = library::scan(&paths).remote_only;
+    let clips = library::scan(&Catalogue::of(&paths)).remote_only;
     assert_eq!(clips.len(), 6);
     for (at, (id, _)) in town.clips.iter().enumerate() {
         let own = clips.iter().find(|own| own.id == *id).unwrap();

@@ -7,6 +7,7 @@
 use std::sync::Arc;
 
 use bsp_model::ids::ClipId;
+use bsp_store::library::ClipEntry;
 use egui::accesskit::Role;
 use egui::{Event, Key};
 use egui_kittest::Harness;
@@ -95,6 +96,14 @@ fn clip_details_show_the_favourite_as_the_star_in_their_head() {
     assert!(star.right() < close.left(), "left of the close button");
 }
 
+/// Takes the first action of the toast that stands, Retry where there is one.
+fn press_first_action(harness: &mut Harness<'_, App>) {
+    let toast = harness.state().toasts.standing().next().map(ui_theme::toasts::Toast::id).unwrap();
+    let retry = harness.state_mut().toasts.take_action(toast, 0).unwrap();
+    retry.run(&harness.ctx).unwrap();
+    harness.run();
+}
+
 #[test]
 fn a_failed_favourite_reverts_with_a_notice_and_retry_lands_it() {
     let (_scratch, writes, mut harness) = held("favourite-fails");
@@ -109,10 +118,7 @@ fn a_failed_favourite_reverts_with_a_notice_and_retry_lands_it() {
         [(notice.to_owned(), vec!["Retry".to_owned(), "Open folder".to_owned()])]
     );
     writes.set_failing(false);
-    let toast = harness.state().toasts.standing().next().map(ui_theme::toasts::Toast::id).unwrap();
-    let retry = harness.state_mut().toasts.take_action(toast, 0).unwrap();
-    retry.run(&harness.ctx).unwrap();
-    harness.run();
+    press_first_action(&mut harness);
     settle(&mut harness);
     assert!(shown(harness.state(), 2).sidecar.favourite, "Retry wrote it");
     assert_eq!(harness.state_mut().take_edits(), [Action::Favourite(id(2), true)]);
@@ -212,6 +218,171 @@ fn a_delete_asks_naming_the_clip_then_dims_and_removes_it() {
     harness.state_mut().refresh();
     settle(&mut harness);
     assert_eq!(support::ids(harness.state()), [1, 3]);
+}
+
+/// Puts another video in the place of the one of `entry`, with its time, as a restore or a sync program
+/// does; whether it is as long as that one.
+fn replaces(entry: &ClipEntry, is_as_long: bool) {
+    let video = entry.video_path.as_path();
+    let time = std::fs::metadata(video).unwrap().modified().unwrap();
+    let mut bytes = std::fs::read(video).unwrap();
+    bytes.extend_from_slice(if is_as_long { b"" } else { b" and more" });
+    std::fs::rename(video, video.with_extension("before")).unwrap();
+    std::fs::write(video, &bytes).unwrap();
+    std::fs::File::options().write(true).open(video).unwrap().set_modified(time).unwrap();
+}
+
+/// Says yes to the delete of clip 2.
+fn deletes(harness: &mut Harness<'_, App>) {
+    choose(harness, 2, "Delete");
+    harness.get_by_role_and_label(Role::Button, "Delete clip").click();
+    harness.run();
+}
+
+const CHANGED: &str = "Could not delete \u{201c}Round 2\u{201d}: Its video changed after you chose to delete it, so the file stays.";
+
+/// Regression (Astra, 30 December): a delete that waited for its turn named only the clip. It took whatever
+/// video the clip had then, one that the library had read meanwhile or one that looked like the old one.
+/// There is no Retry: another file needs another yes, and then it goes.
+#[test]
+fn a_clip_that_changed_after_its_delete_was_chosen_stays_until_the_user_says_yes_again() {
+    for is_as_long in [true, false] {
+        let (_scratch, writes, mut harness) = held("delete-changed");
+        let entry = shown(harness.state(), 2);
+        // Another write is at it first.
+        star(&mut harness, 3);
+        deletes(&mut harness);
+        replaces(&entry, is_as_long);
+        harness.state_mut().refresh();
+        settle_until(&mut harness, |app| is_as_long || shown(app, 2).files != entry.files);
+        writes.gate.open();
+        settle(&mut harness);
+        assert!(entry.video_path.exists());
+        assert_eq!(errors(harness.state()), [(CHANGED.to_owned(), vec!["Open folder".to_owned()])]);
+        assert_eq!(support::ids(harness.state()), [1, 2, 3]);
+        deletes(&mut harness);
+        settle(&mut harness);
+        assert!(!entry.video_path.exists());
+    }
+}
+
+/// Regression (Astra, 30 December): Retry on a delete that had failed chose the file anew, so it took one
+/// that came into the clip's place since. It takes the clip the user said yes to, or none.
+#[test]
+fn retry_deletes_the_file_the_user_saw_and_no_other() {
+    for replaced in [None, Some(true), Some(false)] {
+        let (_scratch, writes, mut harness) = held("delete-retry");
+        writes.gate.open();
+        writes.hold(2);
+        let entry = shown(harness.state(), 2);
+        deletes(&mut harness);
+        settle(&mut harness);
+        assert_eq!(errors(harness.state()).len(), 1);
+        if let Some(is_as_long) = replaced {
+            replaces(&entry, is_as_long);
+            harness.state_mut().refresh();
+            settle(&mut harness);
+        }
+        writes.let_go();
+        press_first_action(&mut harness);
+        settle(&mut harness);
+        assert_eq!(entry.video_path.exists(), replaced.is_some());
+        let changed = errors(harness.state()).into_iter().filter(|(said, _)| said == CHANGED);
+        assert_eq!(changed.count(), usize::from(replaced.is_some()));
+    }
+}
+
+/// The question of a delete is about the clip as it is when it comes, and so is the yes.
+#[test]
+fn a_yes_is_for_the_clip_as_it_was_when_the_question_came() {
+    let (_scratch, writes, mut harness) = held("delete-asked");
+    writes.gate.open();
+    let entry = shown(harness.state(), 2);
+    choose(&mut harness, 2, "Delete");
+    replaces(&entry, false);
+    harness.state_mut().refresh();
+    settle(&mut harness);
+    assert_ne!(shown(harness.state(), 2).files, entry.files);
+    harness.get_by_role_and_label(Role::Button, "Delete clip").click();
+    harness.run();
+    settle(&mut harness);
+    assert!(entry.video_path.exists());
+    assert_eq!(errors(harness.state()).len(), 1);
+}
+
+/// Regression (Astra, 30 December): as long as a write of the clip was under way, the question took the clip as
+/// it was after that, and with it a video that had come into its place meanwhile. Their own new name for it is
+/// no other clip.
+#[test]
+fn a_write_under_way_when_the_question_came_does_not_change_what_goes() {
+    for (is_renamed, is_replaced) in [(false, true), (true, false), (true, true)] {
+        let (_scratch, writes, mut harness) = held("delete-asked-pending");
+        let entry = shown(harness.state(), 2);
+        if is_renamed {
+            choose(&mut harness, 2, "Rename");
+            harness.event(Event::Text("Mirage".to_owned()));
+            harness.run();
+            harness.key_press(Key::Enter);
+            harness.run();
+        } else {
+            star(&mut harness, 2);
+        }
+        assert!(harness.state().library.is_pending(entry.id));
+        let title = if is_renamed { "Mirage" } else { "Round 2" };
+        harness.get_by_label_contains(&format!("{title},")).click_secondary();
+        harness.run();
+        // The menu's own Delete rests meanwhile, and the one of a selection does not.
+        harness.get_by_role_and_label(Role::MenuItem, "Select").click();
+        harness.run();
+        harness.get_by_role_and_label(Role::Button, "Delete the 1 clip selected").click();
+        harness.run();
+        if is_replaced {
+            replaces(&entry, false);
+            harness.state_mut().refresh();
+            settle_until(&mut harness, |app| shown(app, 2).files != entry.files);
+        }
+        writes.gate.open();
+        settle(&mut harness);
+        let now = shown(harness.state(), 2);
+        assert_eq!(now.video_path != entry.video_path, is_renamed);
+        harness.get_by_role_and_label(Role::Button, "Delete clip").click();
+        harness.run();
+        settle(&mut harness);
+        assert_eq!(now.video_path.exists(), is_replaced, "{is_renamed}");
+        assert_eq!(errors(harness.state()).len(), usize::from(is_replaced));
+        assert_eq!(support::ids(harness.state()).len(), if is_replaced { 3 } else { 2 });
+    }
+}
+
+/// Backspin died while it changed a clip, and both versions are clips now: the one beside says in its title
+/// which one it is and in its details why it is there, until it has a name of the user's.
+#[test]
+fn one_of_two_versions_of_a_clip_says_so() {
+    let scratch = Scratch::new("both-versions");
+    Clip::new(1).write(&scratch.paths());
+    Clip::new(2).old_version().write(&scratch.paths());
+    let mut harness = support::harness(App::new(&scratch, HeldWrites::open()), WINDOW);
+    settle(&mut harness);
+    choose(&mut harness, 1, "Rename");
+    let why = "Backspin was interrupted while it changed the clip, so both versions are kept. Delete the one you do not want.";
+    assert!(harness.query_by_label(why).is_none());
+    let title = "Old version of \u{201c}Round 2\u{201d}";
+    harness.get_by_label_contains(&format!("{title},")).click_secondary();
+    harness.run();
+    harness.get_by_role_and_label(Role::MenuItem, "Rename").click();
+    harness.run();
+    assert!(harness.query_by_label(why).is_some());
+    let field = harness.get_by_role_and_label(Role::TextInput, "Clip name");
+    assert_eq!(field.value().as_deref(), Some(title));
+    harness.event(Event::Text("Before the cut".to_owned()));
+    harness.run();
+    harness.key_press(Key::Enter);
+    harness.run();
+    settle(&mut harness);
+    assert_eq!(errors(harness.state()), []);
+    let renamed = shown(harness.state(), 2);
+    assert_eq!(renamed.sidecar.shown_title(), "Before the cut");
+    assert!(harness.query_by_label(why).is_none());
 }
 
 /// Regression (30 December): with the panel open already, Rename on another clip left its field without

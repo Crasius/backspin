@@ -18,7 +18,8 @@
 //! # Somebody else's file under the name
 //! It stays, and stops no other file of the clip. The caller hears of it once: the copy notes what
 //! there is of the file here as if it went ([`CloudCopy::sent`]), so it is tried again only when the
-//! file here changes.
+//! file here changes. What a target refuses to say of it is a matter of this clip alone
+//! ([`TargetError::of_one_clip`]).
 
 use std::path::Path;
 
@@ -151,9 +152,7 @@ impl Beside<'_, '_> {
             return put(None);
         }
         let video = copy.video();
-        let look = || whose(target, self.clip, (copy, Some(&video)));
-        let whose_is_it =
-            || self.transfer.attempt_on_lane(&mut self.transfer.backoff(), text!("call.ask"), look);
+        let whose_is_it = || self.asks(|| whose(target, self.clip, (copy, Some(&video))));
         let taken = || Err(TargetError::taken(text!("call.file")).into());
         let put_new = || {
             if target.may_go_on(&copy.object) {
@@ -193,14 +192,18 @@ impl Beside<'_, '_> {
         }
     }
 
+    /// What `look` finds at the target (module doc, Somebody else's file under the name).
+    fn asks<T>(&self, look: impl Fn() -> Result<T, TargetError>) -> Result<T, TransferError> {
+        let look = || look().map_err(TargetError::of_one_clip);
+        self.transfer.attempt_on_lane(&mut self.transfer.backoff(), text!("call.ask"), look)
+    }
+
     /// The sidecar `name` at the target when it says what `content` does: nothing has to go. An
     /// earlier build recorded none of its sidecars, and whose each of them is takes a look at its video,
     /// which on a share is read whole.
     fn says_the_same(&self, name: &str, content: &Content) -> Result<Option<Sent>, TransferError> {
         let mark = content.mark(SIDECAR);
-        let look = || read_named(self.transfer.target, name, LARGEST_SIDECAR);
-        let there =
-            self.transfer.attempt_on_lane(&mut self.transfer.backoff(), text!("call.ask"), look)?;
+        let there = self.asks(|| read_named(self.transfer.target, name, LARGEST_SIDECAR))?;
         let same = there.filter(|(_, bytes)| mark.is_some() && digest_of(bytes) == mark);
         // It was only found there (`super::small`, Under the video's name).
         let found = |stat| RemoteStat { version: None, ..stat };

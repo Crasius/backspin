@@ -27,7 +27,9 @@ impl Rig {
 
     /// Changes the open clip's file, as before the stage read it.
     fn rewrite(&mut self, change: impl FnOnce(&mut Sidecar)) {
-        let entry = library::update_sidecar(self.shell().editor().clip().unwrap(), change);
+        let library = fixture::library(self.dir.path());
+        let clip = self.shell().editor().clip().unwrap();
+        let entry = library::update_sidecar(&library, clip, change);
         self.editor().follow(&entry.unwrap());
     }
 }
@@ -53,7 +55,10 @@ pub fn with_organization(rig: &mut Rig) {
     tree.get_mut(auto).set_filter(ClipFilter { games: vec![game], ..ClipFilter::default() });
     let other = fixture::clip_entry(rig.dir.path(), "Another round", 0x77);
     let tags = ["clutch", "headshot", "entry"].map(str::to_owned);
-    library::update_sidecar(&other, |sidecar| sidecar.tags = tags.into()).unwrap();
+    library::update_sidecar(&fixture::library(rig.dir.path()), &other, |sidecar| {
+        sidecar.tags = tags.into();
+    })
+    .unwrap();
     rig.rewrite(|sidecar| sidecar.collections.push(highlights));
     rig.organise(&tree);
     rig.harness.run_steps(3);

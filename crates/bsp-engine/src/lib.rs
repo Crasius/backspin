@@ -37,8 +37,8 @@
 //! |---|---|---|---|---|
 //! | control channel | API, GSI listener, poll, stats and log threads, detector, writers, to control | 64 messages | a command fails with `CommandFailed`; a GSI payload, a poll, stats or log update or a detector event is dropped (newest); the disk and recording writers wait for room (they are not pipeline threads); settings go to a latest-value slot instead and are never lost | the log; `detector_results_lost` for detector events |
 //! | detector read-backs | GPU to video | 3 staging buffers (`bsp_gpu::READBACK_SLOTS`) | the oldest unread pass is overwritten | `detector_results_lost` |
-//! | video commands | control to video | 8 | the control thread waits for room | none |
-//! | audio commands | control to audio encoder | 4 | the control thread waits for room | none |
+//! | video commands | control to video | 8 | the next ones wait at the control thread, in order, which goes on (`frame::outbox`) | none |
+//! | audio commands | control to audio encoder | 4 | as the video commands | none |
 //! | capture surfaces | WGC to video | WGC's 7 buffers: 1 WGC composes into, the others in the hand-off (at most 4), in the pacer (at most 2) or read by the card | WGC composes no frame until one is back | none; the pacer repeats the last frame (`frames_duplicated`) |
 //! | capture hand-off | WGC callback to video | 4 frames | the oldest frame is dropped | `frames_dropped` |
 //! | pacer | video | 1 pending arrival and the last frame | the newest arrival per slot wins; a late one is dropped | `frames_paced_out`, `frames_duplicated` |
@@ -49,6 +49,7 @@
 //! | recording video feed | video to recording writer | 4 s of the bitrate, 32 to 256 MiB | the recording stops cleanly (finished file, `CommandFailed`) | the log |
 //! | recording audio feed, one per track | audio encoder to recording writer | 512 KiB (21 s at 192 kbit/s) | as the video feed | the log |
 //! | disk jobs | control to disk | 12 jobs: every group the trigger policy of each of the 2 runs holds (`bsp_policy::MAX_GROUPS`) and a manual clip with its second part (`clips::disk`, The queue) | the clip fails with `CommandFailed` | the log |
+//! | clips that wait for their last moment | control (`control::clips::cuts`) | as many as the disk jobs, 4 s each | the clip fails with `CommandFailed` | the log |
 //! | recent events | control | 256 events (manual-clip markers) | the oldest is dropped | none |
 //! | recording markers | control to recording writer | 4096 events | the newest is dropped | the log |
 //!

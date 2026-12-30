@@ -9,8 +9,8 @@
 //!   start, whatever still waits.
 //! - **An event of the detector** that is later than something of its game that waits comes after it:
 //!   the match's mode and rounds are known then as they were ([`must_wait`]).
-//! - **A manual clip** is cut from the buffer at once, and only its markers, its title and its facets
-//!   wait ([`Clip`]).
+//! - **A manual clip** is cut from the buffer once its last moment is there ([`cuts`]), and only its
+//!   markers, its title and its facets wait here ([`Clip`]).
 //! - **A recording ends at its stop**, and its pictures and sound with it: only its writer waits with
 //!   the sidecar ([`ends`]), so the last of what was said before the stop still marks it. The start of
 //!   a recording waits for nothing.
@@ -28,7 +28,7 @@ use bsp_model::event::Event;
 use bsp_model::game::GameId;
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
 
-use super::{Control, ControlMessage, clips, effects, ticks};
+use super::{Control, ControlMessage, cuts, effects, ticks};
 use crate::clips::disk::ClipJob;
 use crate::holds::Holds;
 use crate::recording::{OpenMarks, RecordingRun};
@@ -253,7 +253,7 @@ fn go_on(control: &mut Control, Waiting { game, item, .. }: Waiting, now: Timest
         }
         Item::Recording(ended) => drop(ended),
         Item::Gone(event) => ticks::follow_watcher(control, event, now),
-        Item::Clip(clip) => clips::submit_late(control, &game, *clip),
+        Item::Clip(clip) => cuts::submit_late(control, &game, *clip),
     }
 }
 

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 
 use bsp_capture::{CaptureOptions, CaptureSession, CaptureTarget, CapturedFrame, TargetVisibility};
-use bsp_model::time::{Clock, QpcClock, Timestamp};
+use bsp_model::time::Timestamp;
 use bsp_model::units::FrameRate;
 use bsp_testkit::gpu::DedicatedMemory;
 use bsp_testkit::pattern::{
@@ -198,10 +198,10 @@ fn a_new_mode_is_followed_within_the_frames_it_must_hold() {
     let window = PatternWindow::open((1920, 1080), fps).unwrap();
     let device = display_device().unwrap();
     let (session, frames) = to_this_thread(&device, &window, CaptureOptions::for_rate(fps));
-    drop(frames.recv().unwrap());
+    let mut newest = frames.recv().unwrap().time;
     let modes = [(2560, 1440), (1920, 1080), (1920, 1017), (2560, 1440), (1280, 747)];
     for (n, mode) in modes.into_iter().enumerate() {
-        let (before, at) = (session.stats(), QpcClock.now());
+        let before = session.stats();
         window.resize(mode).unwrap();
         let mut cut = 0;
         let first = loop {
@@ -209,13 +209,13 @@ fn a_new_mode_is_followed_within_the_frames_it_must_hold() {
             if surface(&frame) == mode {
                 break frame;
             }
-            cut += 1;
+            (cut, newest) = (cut + 1, frame.time);
         };
         let after = session.stats();
         let (took, unseen) =
-            (first.time.since(at).as_secs_f64() * 1e3, after.withheld - before.withheld);
+            (first.time.since(newest).as_secs_f64() * 1e3, after.withheld - before.withheld);
         println!(
-            "{mode:?} after {took:.0} ms: {cut} pictures on the old surfaces, {unseen} unseen"
+            "{mode:?}: {cut} pictures on the old surfaces, {unseen} unseen, {took:.0} ms without one"
         );
         assert_eq!((picture(&first), after.recreations), (mode, n as u64 + 1));
         // One or two were on their way before the window had the size.

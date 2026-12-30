@@ -6,6 +6,7 @@
     "drive_behind": "La unidad del replay buffer no da abasto; inténtalo de nuevo en un momento",
     "drive_lost": "Falta ese momento: la unidad del replay buffer no daba abasto entonces",
     "waiting": "Aún se están escribiendo clips anteriores; vuelve a intentarlo",
+    "end_missing": "El clip se guardó, pero su final está incompleto: {reason}",
     "failed_check": "El clip guardado no pasó la verificación: {flaw}. Su archivo se queda en {path}.",
     "flaw": {
       "unreadable": "no se puede volver a leer ({error})",
@@ -55,6 +56,12 @@
     "failed": "{why}. Esa partida no generó clips automáticos.",
     "not_aligned": "Los datos de la partida de {provider} no coincidieron con la grabación. Esa partida no generó clips automáticos.",
     "missed": "{missed, plural, one {# ronda de la última partida ya no estaba} many {# rondas de la última partida ya no estaban} other {# rondas de la última partida ya no estaban}} en el replay buffer."
+  },
+  "lost": {
+    "failed": "el encoder falló",
+    "silent": "un dispositivo de audio dejó de responder",
+    "gone": "el encoder ya se había detenido",
+    "late": "el encoder tardó demasiado"
   },
   "recording": {
     "stopped_early": "La grabación se detuvo antes de tiempo: {reason}",

@@ -20,7 +20,7 @@
 
 use bsp_model::time::TimeSpan;
 
-use super::Player;
+use super::core::Core;
 use crate::decode::Command;
 use crate::seek::VideoIndex;
 
@@ -62,22 +62,22 @@ fn want(
 }
 
 /// Puts the frame at `position` on screen, or asks for it (module doc).
-pub(super) fn follow(player: &mut Player, position: TimeSpan) {
-    let Some(video) = player.video() else { return };
+pub(super) fn follow(core: &mut Core, position: TimeSpan) {
+    let Some(video) = core.video() else { return };
     let target = video.sample_at(position);
-    player.cursor = target;
-    let held = player.frames.held(target).cloned();
-    match want(target, player.frames.shown(), held.is_some(), player.asked, &video) {
+    core.cursor = target;
+    let held = core.frames.held(target).cloned();
+    match want(target, core.frames.shown(), held.is_some(), core.asked, &video) {
         Want::Wait => {}
         Want::Held => {
             if let Some(picture) = held {
-                player.frames.show(target, picture);
+                core.frames.show(target, picture);
             }
         }
         Want::Ask { target, exact } => {
-            player.generation += 1;
-            player.asked = Some(target);
-            player.send(Command::Show { generation: player.generation, target, exact });
+            core.generation += 1;
+            core.asked = Some(target);
+            core.send(Command::Show { generation: core.generation, target, exact });
         }
     }
 }

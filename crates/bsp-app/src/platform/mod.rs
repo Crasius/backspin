@@ -8,7 +8,7 @@
 //! to take the foreground: the recorder never shows a window on its own (UI-11). It outlives the
 //! app; nothing waits for it.
 //!
-//! The window's `HWND` ([`window_handle`]) is read from eframe's frame each pass: the library's
+//! The window's `HWND` ([`window_handle`]) is read from the frame each pass: the library's
 //! Copy file puts files on the clipboard, which needs the window that owns it.
 
 pub mod event;

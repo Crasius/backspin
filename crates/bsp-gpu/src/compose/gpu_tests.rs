@@ -158,7 +158,7 @@ impl Planes {
             bytes[(high + y) * wide..][..width].copy_from_slice(&self.chroma[y * width..][..width]);
         }
         array.upload(1, &bytes, stored.width);
-        array.take(1).unwrap()
+        array.take(1).unwrap().unwrap()
     }
 }
 
@@ -328,7 +328,7 @@ fn a_full_chroma_picture_takes_the_mean_of_each_block() {
         PictureLayout { format, stored: size, shown: size, origin: [0; 2], slots: 1, leases: 1 };
     let array = PictureArray::new(Arc::clone(&device), layout).unwrap();
     array.upload(0, &packed, 128 * 4);
-    let source = array.take(0).unwrap();
+    let source = array.take(0).unwrap().unwrap();
     let whole = Composition::whole(size, size, ColourRange::Limited);
     let mut composer = Composer::new(&device, whole).unwrap();
     let made = made(&device, &mut composer, Some(&source), None);

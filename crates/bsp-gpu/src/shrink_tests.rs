@@ -65,7 +65,7 @@ fn picture(device: &Arc<GpuDevice>, format: PictureFormat) -> PictureLease {
         }
     };
     array.upload(1, &bytes, pitch);
-    array.take(1).unwrap()
+    array.take(1).unwrap().unwrap()
 }
 
 /// The small picture by the rules of the module doc.
@@ -170,7 +170,9 @@ fn one_pixel_of_a_large_picture_in_ten_bits_is_its_mean() {
     let bytes: Vec<u8> = std::iter::repeat_n([0, 0x80], samples).flatten().collect();
     array.upload(0, &bytes, size.width * 2);
     let mut shrinker = Shrinker::new(&device).unwrap();
-    shrinker.submit(&device, &array.take(0).unwrap(), FrameSize::new(1, 1), BT709).unwrap();
+    shrinker
+        .submit(&device, &array.take(0).unwrap().unwrap(), FrameSize::new(1, 1), BT709)
+        .unwrap();
     let (_, pixel) = shrinker.take(&device).unwrap().unwrap();
     // Luma 512 of 1024 in the limited range: (128 - 16) / 219 of white.
     assert_eq!(pixel, [130, 130, 130, 255]);

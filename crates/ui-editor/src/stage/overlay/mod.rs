@@ -57,7 +57,7 @@ use egui::{Context, Rect, Ui};
 use ui_overlay::canvas::Ground;
 use ui_overlay::drawn::LayerShown;
 use ui_overlay::frames::{Moment, Runs, Steps};
-use ui_overlay::layers::Layers;
+use ui_overlay::layers::{LayerOf, Layers};
 use ui_overlay::rules::{self, Whose};
 use ui_overlay::{Ctx, Editing, Source, Target};
 use ui_player::{Player, PlayerState, fit};
@@ -509,6 +509,17 @@ pub(super) fn escape(session: &mut Session, defaults: &mut OverlaySettings) -> b
         return true;
     }
     back_to_details(session)
+}
+
+/// Whether a layer stands over the open clip's picture, which is drawn with every picture then.
+pub(super) fn stands_over(editor: &Editor) -> bool {
+    let Some(session) = editor.session.as_ref().filter(|own| own.shows != Shows::Nothing) else {
+        return false;
+    };
+    let Some(Overlay { own, scope, edit, .. }) = session.overlay.as_ref() else { return false };
+    let shows = home(own.as_ref(), *scope, &session.entry.sidecar.game, &editor.overlay_defaults);
+    let is_seen = |layer| edit.selected.is_some() || (shows.on && LayerOf::look(layer, shows).on);
+    editor.layers.iter().any(is_seen)
 }
 
 /// The time on screen: the frame shown, else the player's position.

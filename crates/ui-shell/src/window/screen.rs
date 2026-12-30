@@ -1,0 +1,172 @@
+//! The device with all that hangs on it ([`Screen`]): the painter, the chain it draws into and the
+//! tree the desktop takes it from. It is made and dropped as one.
+
+use std::fmt;
+use std::sync::Arc;
+use std::time::Duration;
+
+use bsp_gpu::GpuDevice;
+use windows::Win32::Foundation::HWND;
+
+use super::page::Drawn;
+use crate::canvas::Canvas;
+use crate::error::DrawError;
+use crate::films::Films;
+use crate::painter::Painter;
+use crate::platform::Card;
+use crate::platform::chain::{Alpha, Chain, Shown, When, Woke};
+use crate::platform::tree::{Standing, Tree};
+
+/// What draws the window's pictures.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CardInfo {
+    pub name: String,
+    /// Its number while Windows runs (`bsp_gpu::AdapterInfo::luid`).
+    pub luid: u64,
+    /// Windows' software renderer, for want of a graphics card.
+    pub is_software: bool,
+}
+
+impl fmt::Display for CardInfo {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let by = if self.is_software { " (software)" } else { "" };
+        write!(f, "Direct3D 11, {}{by}", self.name)
+    }
+}
+
+/// What can draw the window, made on a thread of its own (`super::make`).
+pub(crate) struct Drawer {
+    gpu: Arc<GpuDevice>,
+    painter: Painter,
+    info: CardInfo,
+}
+
+impl Drawer {
+    pub(crate) fn new(gpu: Arc<GpuDevice>, is_software: bool) -> Result<Self, DrawError> {
+        let painter = Painter::new(Card::of(&gpu))?;
+        let info = CardInfo { name: gpu.adapter_name().to_owned(), luid: gpu.luid(), is_software };
+        Ok(Self { gpu, painter, info })
+    }
+
+    pub(crate) fn luid(&self) -> u64 {
+        self.gpu.luid()
+    }
+}
+
+pub(crate) struct Screen {
+    drawer: Drawer,
+    card: Card,
+    chain: Chain,
+    alpha: Alpha,
+    /// The films below the frame drawn last.
+    films: Vec<Standing>,
+    /// The interface has a chain the desktop does not know yet.
+    is_new_chain: bool,
+    tree: Tree,
+}
+
+/// The largest side of a picture (Direct3D 11's own limit for feature level 11,
+/// `D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION`), which every device of ours has.
+pub(crate) const LARGEST: usize = 16_384;
+
+impl Screen {
+    /// The screen of `window`, which shows nothing until the first frame.
+    pub(crate) fn new(drawer: Drawer, window: HWND, size: [u32; 2]) -> Result<Self, DrawError> {
+        let card = Card::of(&drawer.gpu);
+        let alpha = Alpha::Opaque;
+        let chain = Chain::new(&card, size, alpha)?;
+        let tree = Tree::new(&card, window, &chain)?;
+        Ok(Self { drawer, card, chain, alpha, films: Vec::new(), is_new_chain: false, tree })
+    }
+
+    pub(crate) fn info(&self) -> &CardInfo {
+        &self.drawer.info
+    }
+
+    pub(crate) fn luid(&self) -> u64 {
+        self.drawer.luid()
+    }
+
+    /// The size of the last frame drawn.
+    pub(crate) fn size(&self) -> [u32; 2] {
+        self.chain.size()
+    }
+
+    /// Whether the driver took the device away.
+    pub(crate) fn is_lost(&self) -> bool {
+        self.drawer.gpu.removal().is_some()
+    }
+
+    /// Waits for a slot or a message (`crate::platform::chain`).
+    pub(crate) fn wait(&mut self, most: Option<Duration>) -> Woke {
+        self.chain.wait(most)
+    }
+
+    pub(crate) fn has_slot_within(&mut self, most: Duration) -> bool {
+        self.chain.has_slot_within(most)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn stall(&mut self) {
+        self.chain.stall();
+    }
+
+    /// Draws a frame of `size` pixels, for [`Self::show`].
+    pub(crate) fn draw(&mut self, drawn: &Drawn, size: [u32; 2]) -> Result<(), DrawError> {
+        let canvas = Canvas { size, pixels_per_point: drawn.pixels_per_point };
+        // Whoever else draws with the device waits until the pass is whole.
+        let _held = self.drawer.gpu.hold();
+        let painter = &mut self.drawer.painter;
+        painter.take(&drawn.pictures)?;
+        let mut films = Films::of(&self.card, canvas, &drawn.jobs);
+        let alpha = if films.below.is_empty() { Alpha::Opaque } else { Alpha::Premultiplied };
+        if alpha != self.alpha {
+            // A chain keeps its alpha for life. The new one gets this frame, and the desktop takes it
+            // with the films (`Self::show`).
+            self.chain = Chain::new(&self.card, size, alpha)?;
+            self.chain.has_slot_within(Duration::ZERO);
+            self.tree.change_interface(&self.chain)?;
+            self.alpha = alpha;
+            self.is_new_chain = true;
+        }
+        let target = self.chain.target(&self.card, size)?;
+        painter.paint(&target, canvas, (&drawn.jobs, &films))?;
+        painter.free(&drawn.pictures);
+        self.films = std::mem::take(&mut films.below);
+        Ok(())
+    }
+
+    /// Whether a frame since the last call lacked a picture (`Painter::missed_one`).
+    pub(crate) fn missed_one(&mut self) -> bool {
+        self.drawer.painter.missed_one()
+    }
+
+    /// Takes the pictures of a pass nobody sees.
+    pub(crate) fn take(&mut self, drawn: &Drawn) -> Result<(), DrawError> {
+        let _held = self.drawer.gpu.hold();
+        self.drawer.painter.take(&drawn.pictures)?;
+        self.drawer.painter.free(&drawn.pictures);
+        Ok(())
+    }
+
+    /// Shows the frame drawn last, and the films below it where it left them room.
+    ///
+    /// A film that comes stands there before the interface has its hole, and one that goes stays until the
+    /// interface has closed it, so nobody looks through the window. A frame at once and the tree reach the
+    /// desktop together, in this order (`crate::platform::edge`).
+    pub(crate) fn show(&mut self, when: When) -> Result<Shown, DrawError> {
+        let when = if std::mem::take(&mut self.is_new_chain) { When::AtOnce } else { when };
+        let is_leaving = self.films.len() < self.tree.films();
+        if !is_leaving && self.tree.stand(&self.films)? && when == When::NextRefresh {
+            self.tree.commit()?;
+        }
+        let held = self.drawer.gpu.hold();
+        let shown = self.chain.show(when)?;
+        drop(held);
+        let has_left = is_leaving && self.tree.stand(&self.films)?;
+        if when == When::AtOnce || has_left {
+            self.tree.commit()?;
+        }
+        Ok(shown)
+    }
+}

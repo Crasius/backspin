@@ -133,9 +133,6 @@ pub(in crate::stage) fn show(
         areas::scoped(ui, PLAYER, |ui| own.player(ui, stage, whole));
     }
     cut::actions(ui, stage, places.around.hint);
-    if drawn.picture.get().is_none() {
-        stage.player.update();
-    }
     drawn.found(&mut places);
     places
 }

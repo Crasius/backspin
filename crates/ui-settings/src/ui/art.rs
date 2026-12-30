@@ -257,6 +257,13 @@ impl Art {
         self.epoch += 1;
     }
 
+    /// Lets every texture go; what is drawn next is read anew, and reads still running are stale.
+    pub(crate) fn forget_all(&mut self) {
+        self.shown.clear();
+        self.icons.clear();
+        self.epoch += 1;
+    }
+
     /// The sentences of the changes that failed since the last call, each naming its game.
     pub(crate) fn take_failures(&mut self, ctx: &Context) -> Vec<Kept> {
         self.take(ctx);

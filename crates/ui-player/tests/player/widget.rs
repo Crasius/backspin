@@ -1,8 +1,6 @@
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use bsp_media::test_support::{TempDir, frames, write_clip};
+use bsp_media::test_support::{TempDir, write_clip};
 use bsp_model::clip::AudioTrackKind;
 use bsp_model::time::TimeSpan;
 use egui::ViewportId;
@@ -53,15 +51,6 @@ fn the_widget_repaints_only_while_playing_and_shows_the_frame_in_the_clips_aspec
     rig.harness.step();
     assert!(asked_from(&rig.harness.ctx, VIEW), "{:?}", repaint_sources(&rig.harness.ctx));
     assert!(delay > Duration::ZERO && delay <= Duration::from_micros(33_334), "{delay:?}");
-    // A slower display sets the longest wait: 20 Hz. Whether frame 2 is queued yet depends on the
-    // decode thread: queued, the wait ends when it is due (33 ms on); not yet, it is one 20 Hz
-    // refresh.
-    ui_player::set_display_hz(&rig.harness.ctx, 20.0);
-    rig.clock.advance(frames(1));
-    rig.settle_on(1);
-    rig.harness.step();
-    let delay = repaint_delay(&rig);
-    assert!(delay > Duration::ZERO && delay <= Duration::from_millis(50), "{delay:?}");
 
     // Paused again: quiet once more, whatever the clock does.
     rig.player().pause();
@@ -70,53 +59,9 @@ fn the_widget_repaints_only_while_playing_and_shows_the_frame_in_the_clips_aspec
     rig.harness.step();
     assert!(!asked_from(&rig.harness.ctx, VIEW), "{:?}", repaint_sources(&rig.harness.ctx));
 
-    // Closing releases the surface at the next paint.
+    // Closing takes the picture away at once.
+    let clears = |rig: &Rig| rig.painted.lock().unwrap().clears;
+    assert_eq!(clears(&rig), 0);
     rig.player().close();
-    rig.harness.step();
-    assert_eq!(rig.painted.lock().unwrap().releases, 1);
-}
-
-/// The releases the surface was asked for, and those it was asked for again.
-fn releases(rig: &Rig) -> (usize, usize) {
-    let painted = rig.painted.lock().unwrap();
-    (painted.releases, painted.repeats)
-}
-
-/// Regression: egui drops the shapes of a pass it discards and runs the UI again. The player handed
-/// its release to the discarded pass and forgot it, so the renderer, its GL interop and NVDEC's
-/// CUDA context stayed until the next clip was drawn and closed. The pass that follows in the same
-/// frame asks again, whether the discard was asked for before the player was shown (a height above
-/// it that starts to ease) or after it.
-#[test]
-fn a_release_handed_to_a_discarded_pass_is_asked_for_again_in_the_painted_one() {
-    let dir = TempDir::new("discarded-release");
-    let path = dir.join("clip.mp4");
-    write_clip(&path, &[AudioTrackKind::Game], None);
-    let mut rig = Rig::open(&path);
-    let (early, late) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
-    let discard_once = |flag: &Arc<AtomicBool>| -> egui::plugin::ContextCallback {
-        let flag = Arc::clone(flag);
-        Arc::new(move |ui: &mut egui::Ui| {
-            if flag.swap(false, Ordering::SeqCst) {
-                ui.ctx().request_discard("the test discards this pass");
-            }
-        })
-    };
-    rig.harness.ctx.on_begin_pass("discard before the player", discard_once(&early));
-    rig.harness.ctx.on_end_pass("discard after the player", discard_once(&late));
-    for (flag, when) in [(&early, "before"), (&late, "after")] {
-        let (released, repeated) = releases(&rig);
-        // The recording surface keeps its picture, so every close owes a release.
-        rig.player().close();
-        flag.store(true, Ordering::SeqCst);
-        rig.harness.step();
-        let asked = (released + 1, repeated + 1);
-        assert_eq!(releases(&rig), asked, "a discard asked for {when} the player was shown");
-        rig.harness.step();
-        assert_eq!(releases(&rig), asked, "the next frame asks for nothing more");
-    }
-    let (released, repeated) = releases(&rig);
-    rig.player().close();
-    rig.harness.step();
-    assert_eq!(releases(&rig), (released + 1, repeated), "a painted pass is asked once");
+    assert_eq!(clears(&rig), 1);
 }

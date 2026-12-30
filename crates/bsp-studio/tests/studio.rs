@@ -363,38 +363,40 @@ fn what_was_made_while_another_clip_took_the_name_is_no_clip() {
     let video = clips[0].sidecar.video;
     let swap = move || {
         let away = own.with_file_name("away.mp4");
-        fs::rename(&own, &away)?;
-        fs::rename(&sidecar, away.with_extension("json"))?;
-        fs::write(&own, "another video")?;
-        let other = fs::read_to_string(away.with_extension("json"))?;
-        fs::write(&sidecar, other.replace(&format!("{:032x}", 1), &format!("{:032x}", 9)))
+        fs::rename(&own, &away).unwrap();
+        fs::rename(&sidecar, away.with_extension("json")).unwrap();
+        fs::write(&own, "another video").unwrap();
+        let other = fs::read_to_string(away.with_extension("json")).unwrap();
+        let other = other.replace(&format!("{:032x}", 1), &format!("{:032x}", 9));
+        fs::write(&sidecar, other).unwrap();
     };
     let swap = Mutex::new(Some(swap));
-    let act = move |arg: &str, file: &Path| {
-        let text = fs::read_to_string(file)?;
+    let act = move |job, side: &mut Side| {
         // The second time the name is another clip's already.
         if let Some(swap) = swap.lock().unwrap().take() {
-            swap()?;
+            swap();
         }
-        if arg == "--export" {
-            fs::write(ExportJob::from_json(&text)?.destination, "small")?;
-            let (duration, elapsed) = (hns(3_000), hns(10));
-            let bytes = ByteSize::from_bytes(5);
-            let done = ExportNotice::Done { frames: 90, duration, elapsed, bytes, passes: 1 };
-            return Ok(said(&[done.to_line()?]));
+        match job {
+            ToWorker::Export(job) => {
+                fs::write(&job.destination, "small").unwrap();
+                let (duration, elapsed) = (hns(3_000), hns(10));
+                let bytes = ByteSize::from_bytes(5);
+                side.tell(&ExportNotice::Done { frames: 90, duration, elapsed, bytes, passes: 1 });
+            }
+            ToWorker::Media(MediaJob::Compose(job)) => {
+                fs::write(&job.destination, "a video").unwrap();
+                side.tell(&MediaNotice::Made(MediaMade {
+                    duration: hns(1_000),
+                    bytes: ByteSize::from_bytes(7),
+                    video,
+                    tracks: Vec::new(),
+                    parts: vec![Some(PlacedPart { at: hns(0), from: hns(0), to: hns(1_000) })],
+                }));
+            }
+            other => panic!("{other:?}"),
         }
-        let MediaJob::Compose(job) = MediaJob::from_json(&text)? else { panic!("{text}") };
-        fs::write(&job.destination, "a video")?;
-        let made = MediaMade {
-            duration: hns(1_000),
-            bytes: ByteSize::from_bytes(7),
-            video,
-            tracks: Vec::new(),
-            parts: vec![Some(PlacedPart { at: hns(0), from: hns(0), to: hns(1_000) })],
-        };
-        Ok(said(&[MediaNotice::Made(made).to_line()?]))
     };
-    let (studio, library) = studio(&dir, &clips, Box::new(act));
+    let (studio, library) = studio(&dir, &clips, acting(act));
     let compose = Compose {
         title: "Highlights".to_owned(),
         parts: vec![part(&clips[0], 0, 1_000)],

@@ -86,6 +86,7 @@ pub use self::grid::DrawnCard;
 pub(crate) use self::grid::Hand;
 pub use self::grid::rail::RailDrawn;
 pub use self::head::HEAD_DRAG_ROOM;
+pub use self::hover::overlay::CORNERS as HOVER_CORNERS;
 
 /// The settings the page links to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -156,17 +156,20 @@ pub(super) fn ask_to_play(editor: &Editor, ctx: &Context) {
 }
 
 /// The kept part's end while playing (module doc): stop on its last frame, or with Trim's Loop go
-/// round to its start. A frame that finds the player past the end, or at the file's end, puts it
-/// back on the kept part's last frame.
+/// round to its start. The player ends the play there by itself, whether or not the page draws then,
+/// and wakes the page; a frame that finds it past the end puts it back on the kept part's last frame.
 pub(super) fn bounds(editor: &mut Editor, now: f64) {
+    let Some(Playing { range, .. }) = Playing::of(editor) else { return };
     let Some(session) = editor.session.as_ref() else { return };
+    let end = range.kept_end(&session.grid);
+    let is_dragging = session.drag.is_some();
+    editor.player.set_stop((!is_dragging).then_some(end));
     let state = editor.player.state();
-    if !matches!(state, PlayerState::Playing | PlayerState::Ended) || session.drag.is_some() {
+    if !matches!(state, PlayerState::Playing | PlayerState::Ended) || is_dragging {
         return;
     }
-    let Some(Playing { range, .. }) = Playing::of(editor) else { return };
-    let grid = session.grid;
-    let is_past = state == PlayerState::Ended || editor.player.position() >= range.kept_end(&grid);
+    let Some(session) = editor.session.as_ref() else { return };
+    let is_past = state == PlayerState::Ended || editor.player.position() >= end;
     if !is_past {
         return;
     }

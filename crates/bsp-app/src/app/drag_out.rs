@@ -7,7 +7,7 @@
 //! and the window does not redraw meanwhile. That loop takes the button's release, so neither winit
 //! nor egui sees it. After the drag the page's drag payload goes at once, and the next pass's raw
 //! input gets the release at the pointer's last place and the pointer's leave ([`release`] through
-//! [`after`], from `eframe::App::raw_input_hook`; the place waits in egui's temporary data): no
+//! [`after`], from `ui_shell::App::raw_input_hook`; the place waits in egui's temporary data): no
 //! press, drag or hover stays behind. The files Windows hands to this window when the user drops
 //! them back on it (winit's drop target) go there too: a drop on Backspin imports nothing.
 //!

@@ -15,17 +15,23 @@ use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_SA
 use windows::Win32::Graphics::Dxgi::IDXGIAdapter;
 
 use super::Card;
+use crate::canvas::Canvas;
 use crate::error::{CallContext as _, DrawError, created};
-use crate::painter::{Canvas, Painter};
+use crate::films::Films;
+use crate::painter::Painter;
 
-pub struct Offscreen {
+pub(crate) struct Offscreen {
     card: Card,
     painter: Painter,
 }
 
 impl Offscreen {
-    pub fn new() -> Result<Self, DrawError> {
-        let card = software()?;
+    pub(crate) fn new() -> Result<Self, DrawError> {
+        Self::on(software()?)
+    }
+
+    /// On a device that others draw with too: a film's.
+    pub(crate) fn on(card: Card) -> Result<Self, DrawError> {
         let painter = Painter::exact(card.clone())?;
         Ok(Self { card, painter })
     }
@@ -33,7 +39,7 @@ impl Offscreen {
     /// Draws a frame as a window does: takes the pictures of `delta`, paints `jobs`, lets go of what
     /// `delta` frees. The rows of the picture from the top, four bytes a pixel, red first, with
     /// premultiplied alpha.
-    pub fn frame(
+    pub(crate) fn frame(
         &mut self,
         delta: &mut TexturesDelta,
         canvas: Canvas,
@@ -70,7 +76,8 @@ impl Offscreen {
         unsafe { self.card.device.CreateRenderTargetView(&drawn, None, Some(&raw mut target)) }
             .context("CreateRenderTargetView(offscreen)")?;
         let target = created("CreateRenderTargetView(offscreen)", target)?;
-        self.painter.paint(&target, canvas, jobs)?;
+        let films = Films::of(&self.card, canvas, jobs);
+        self.painter.paint(&target, canvas, (jobs, &films))?;
         // SAFETY: two textures of this device with the same size and format.
         unsafe { self.card.context.CopyResource(&read, &drawn) };
         self.rows(&read, canvas.size)

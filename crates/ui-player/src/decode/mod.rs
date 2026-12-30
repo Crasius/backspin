@@ -42,7 +42,7 @@ mod worker;
 
 use std::io;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::Thread;
 
@@ -55,6 +55,11 @@ use crate::state::{ClipInfo, FailReason};
 
 /// Frames decoded ahead of the UI's due queue while playing. Our budget: four frames hide the
 /// decoder's jitter and cost 22 MB at 1440p.
+///
+/// The thread wakes for each frame that leaves the queue. Four at a wake cost less of the processor, 15.5
+/// in place of 21.5 ms a second at AV1 1440p144. But a card runs what one device asks for in order: the
+/// frames' copies wait for their decoding, and behind them the picture that is due and the page. So 53 of
+/// 3,371 pictures came late, and a page that draws without a pause got 200 frames a second in place of 233.
 pub(crate) const LEAD: usize = 4;
 /// Frames before a paused exact seek's target kept for stepping back. Our budget.
 pub(crate) const BEHIND: usize = 6;
@@ -64,10 +69,13 @@ pub(crate) const AHEAD: usize = 3;
 pub(crate) const RING: usize = BEHIND + AHEAD + 1;
 /// Outputs in flight to the UI: one paused seek's target and neighbours fit with room to spare.
 const OUTPUTS: usize = 16;
-/// Frames of a clip's decoder held at once: everything the player can hold (the output channel,
-/// the step ring, the due queue's lead) and room for the frames of one step on this thread. It
-/// bounds NVDEC's pool in video memory (`bsp_decode::Decoder::open`).
-pub(crate) const POOL_FRAMES: usize = OUTPUTS + RING + LEAD + 4;
+/// Frames of a clip's decoder held at once at most: a full output channel, the step ring, one frame
+/// each on this thread, on its way to the film and there, and one to spare. A play holds fewer: its
+/// lead, the ring's three later frames and those on their way. It bounds the textures the decoder makes
+/// as they are needed (`bsp_gpu::PictureArray`), 166 MB at 1440p; a play from the start makes nine.
+pub(crate) const POOL_FRAMES: usize = OUTPUTS + RING + 4;
+// No clip opens with more.
+const _: () = assert!(POOL_FRAMES <= bsp_gpu::MAX_SLOTS);
 
 /// How the clip's sound reaches the user.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,6 +104,8 @@ pub(crate) enum Command {
     Play { generation: u64, from: usize, sound: Option<SoundFrom> },
     /// Stop decoding ahead; the frames in flight come back as neighbours.
     Pause { generation: u64 },
+    /// Let go of the decoder and its graphics device until the next show or play.
+    Rest,
 }
 
 /// Where the sound of a play starts: at `at`, as segment `epoch`.
@@ -142,6 +152,8 @@ pub(crate) struct Progress {
     position_hns: AtomicI64,
     /// Play frames sent and not yet off the UI's due queue.
     pending: AtomicUsize,
+    /// No played frame waits for its time: the next one is waited for.
+    is_hungry: AtomicBool,
 }
 
 impl Progress {
@@ -151,6 +163,16 @@ impl Progress {
 
     pub(crate) fn position(&self) -> TimeSpan {
         TimeSpan::from_hns(self.position_hns.load(Ordering::Relaxed))
+    }
+
+    /// Says whether a played frame is waited for. It is before the last look into the channel and until
+    /// one is queued, so none slips past a player that goes to sleep.
+    pub(crate) fn set_hungry(&self, is_hungry: bool) {
+        self.is_hungry.store(is_hungry, Ordering::SeqCst);
+    }
+
+    fn is_hungry(&self) -> bool {
+        self.is_hungry.load(Ordering::SeqCst)
     }
 
     pub(crate) fn pending(&self) -> usize {

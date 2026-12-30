@@ -41,7 +41,6 @@ use crate::logic::games::is_offered;
 use crate::logic::integrations::ModeOffNews;
 use crate::logic::lists::Choices;
 use crate::logic::live::Live;
-use crate::playback::PlaybackCheck;
 use crate::save::{Saver, When};
 use crate::texts::{Inputs, Sheet, Texts};
 use crate::ui::View;
@@ -125,9 +124,6 @@ pub struct SettingsPage {
     pub(crate) free: FreeSpaceReader,
     /// Whether the replay buffer's drive is an SSD, for its "Keep it in" row (`crate::drive`).
     pub(crate) ssd: SsdCheck,
-    /// What the player's hardware decoder plays in 4:4:4, for the 4:4:4 row
-    /// (`crate::playback`).
-    playback: PlaybackCheck,
     /// The build, the licences and the notices About shows (`crate::about`).
     pub(crate) about: crate::About,
     pub(crate) utc_offset_minutes: i32,
@@ -156,7 +152,6 @@ impl SettingsPage {
             about,
             free_space,
             buffer_drive,
-            playback,
             frames,
             backdrops,
         } = setup;
@@ -199,7 +194,6 @@ impl SettingsPage {
             backdrop: Loader::new(frames, spawner.clone(), backdrops),
             free: FreeSpaceReader::new(free_space, spawner.clone()),
             ssd: SsdCheck::new(buffer_drive, spawner.clone()),
-            playback: PlaybackCheck::new(playback, spawner.clone()),
             saver: Saver::new(spawner),
             revision: 0,
             last_field: None,
@@ -321,15 +315,6 @@ impl SettingsPage {
         self.free.take();
         self.view.export.folder.take();
         self.ssd.poll(&self.paths);
-        if let Some(answer) = self.playback.poll(&self.draft, self.gpus.as_deref()) {
-            // One answer per GPU: a new driver's replaces the old one's.
-            self.draft.playback.retain(|known| known.gpu != answer.gpu);
-            self.draft.playback.push(answer);
-            self.revision += 1;
-            // No field of a game: it holds nothing back and restarts nothing (`logic::live`).
-            self.live.changed(&self.draft);
-            self.saver.schedule(When::Now, ctx.input(|input| input.time));
-        }
         if let Some(outcome) = self.saver.poll(ctx, (&self.paths, self.live.to_write()), link) {
             saved::tell(outcome, self.last_field, &mut self.messages, &mut self.activity);
         }

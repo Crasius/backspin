@@ -1,13 +1,10 @@
-//! Walkthroughs of the 4:4:4 row: it is there only where the GPU records 4:4:4 and the player's
-//! hardware decoder plays it, the decoder is asked once and its answer kept in the settings, a
-//! codec without 4:4:4 turns the switch off where the user sees it, and a game's page has the row
-//! too.
+//! Walkthroughs of the 4:4:4 row: it is there only where the recorder names a GPU that records and
+//! plays 4:4:4, a codec without it turns the switch off where the user sees it, and a game's page has
+//! the row too.
 
 use bsp_ipc::Notice;
 use bsp_model::clip::VideoCodec;
-use bsp_model::control::{
-    AskedDecoder, CodecSupport, EncodeSupport, FullChroma, GpuInfo, PlaybackSupport,
-};
+use bsp_model::control::{CodecSupport, EncodeSupport, FullChroma, GpuInfo};
 use bsp_model::settings::{GameField, Settings};
 use bsp_model::units::ByteSize;
 use egui::accesskit::{Role, Toggled};
@@ -18,69 +15,36 @@ use ui_theme::test_support::shots;
 
 use super::Settle as _;
 use super::own::{cs2, open_tab, second, set, settings as with_cs2};
-use super::{
-    Scratch, State, build, choose, draw, harness, rect_of, saved, search, settle, show_page,
-    writes_end,
-};
+use super::{Scratch, State, choose, harness, rect_of, saved, search, settle, show_page};
 use crate::Page;
 
 const AREA: Vec2 = vec2(1228.0, 916.0);
 const ROW: &str = "4:4:4 colour";
 const HINT: &str = "Sharper coloured text. Plays in Backspin and in few other players.";
 const ONLY_HEVC: &str = "Only with HEVC on this graphics card.";
-const GPU: &str = "NVIDIA GeForce RTX 5090";
-const DRIVER: u64 = 0x0020_0000_0010_0835;
 const HEVC_ONLY: FullChroma =
     FullChroma { av1: CodecSupport::No, hevc: CodecSupport::TenBit, h264: CodecSupport::No };
 
-/// A GPU whose encoder takes 4:4:4 for HEVC and H.264 and not for AV1.
-fn gpu() -> Notice {
+/// A GPU that records and plays `full_chroma`.
+fn gpu(full_chroma: FullChroma) -> Notice {
     Notice::Gpus(vec![GpuInfo {
         luid: 1,
-        name: GPU.to_owned(),
+        name: "NVIDIA GeForce RTX 5090".to_owned(),
         dedicated_memory: ByteSize::from_gib(32),
-        driver: DRIVER,
         is_default: true,
         encode: EncodeSupport {
             av1: CodecSupport::TenBit,
             hevc: CodecSupport::TenBit,
             h264: CodecSupport::EightBit,
-            full_chroma: FullChroma {
-                av1: CodecSupport::No,
-                hevc: CodecSupport::TenBit,
-                h264: CodecSupport::EightBit,
-            },
+            full_chroma,
             ..EncodeSupport::default()
         },
     }])
 }
 
-/// The answer of a decoder that plays HEVC 4:4:4, as the settings keep it.
-fn plays_hevc() -> PlaybackSupport {
-    let asked = AskedDecoder::Windows;
-    PlaybackSupport { gpu: GPU.to_owned(), driver: DRIVER, asked, full_chroma: HEVC_ONLY }
-}
-
-/// The page with a decoder that answers `probe` when it is asked.
-fn page_with(
-    scratch: &Scratch,
-    settings: Settings,
-    probe: crate::PlaybackProbe,
-) -> Harness<'static, State> {
-    let frame = move |ui: &mut egui::Ui, state: &mut State| {
-        state.playback = probe;
-        draw(ui, state);
-    };
-    let mut harness = build(Harness::builder(), scratch, settings, AREA, frame);
-    harness.run_settled();
-    harness
-}
-
-/// Names the GPU and runs frames until the decoder's answer, asked on a worker, is taken.
-fn name_gpu(harness: &mut Harness<'_, State>) {
-    harness.state_mut().page_mut().on_notice(&gpu());
-    harness.run_settled();
-    writes_end(harness);
+/// The recorder names the GPU.
+fn name_gpu(harness: &mut Harness<'_, State>, full_chroma: FullChroma) {
+    harness.state_mut().page_mut().on_notice(&gpu(full_chroma));
     harness.run_settled();
 }
 
@@ -106,13 +70,11 @@ fn the_row_shows_where_the_gpu_records_and_plays_it_and_a_codec_without_it_turns
     let scratch = Scratch::new("chroma-offered");
     let mut settings = Settings::default();
     settings.recording.codec = VideoCodec::Hevc;
-    let mut harness = page_with(&scratch, settings, || Ok((GPU.to_owned(), HEVC_ONLY)));
+    let mut harness = harness(&scratch, settings, AREA);
     // No recorder named the GPU yet: nothing is offered on a guess.
     assert!(!has_row(&harness));
-    name_gpu(&mut harness);
-    // The decoder answered: the answer is kept, and the row is the Video card's last.
-    settle(&mut harness);
-    assert_eq!(saved(&scratch).playback, [plays_hevc()], "kept for the recorder");
+    name_gpu(&mut harness, HEVC_ONLY);
+    // The row is the Video card's last.
     assert_eq!(switch(&harness), (false, false), "offered, off until the user turns it on");
     let quality = rect_of(&harness, Role::Label, "Quality");
     let row = rect_of(&harness, Role::Label, ROW);
@@ -134,7 +96,7 @@ fn the_row_shows_where_the_gpu_records_and_plays_it_and_a_codec_without_it_turns
     assert_eq!(switch(&harness), (false, true), "off and not to be turned on");
     assert_eq!(second(&harness, ROW).as_deref(), Some(ONLY_HEVC));
     shot(&mut harness, "chroma-codec-off");
-    // H.264 is encoded in 4:4:4 here but not played in hardware: the same.
+    // H.264 is encoded in 4:4:4 here but not played: the same.
     choose(&mut harness, "Codec", "H.264");
     assert_eq!(switch(&harness), (false, true), "what would not play is not offered");
     // Back on HEVC the switch is free again and stays off: the user turns it on.
@@ -148,18 +110,14 @@ fn the_row_shows_where_the_gpu_records_and_plays_it_and_a_codec_without_it_turns
 }
 
 #[test]
-fn the_row_is_not_there_where_the_decoder_does_not_play_it() {
+fn the_row_is_not_there_where_the_gpu_does_not_have_it() {
     let scratch = Scratch::new("chroma-not-offered");
     // A stored 4:4:4, as a settings file from another computer holds it.
     let mut settings = Settings::default();
     settings.recording.codec = VideoCodec::Hevc;
     settings.recording.full_chroma = true;
-    let none = FullChroma::default();
-    let mut harness = page_with(&scratch, settings, || Ok((GPU.to_owned(), FullChroma::default())));
-    name_gpu(&mut harness);
-    settle(&mut harness);
-    let kept = PlaybackSupport { full_chroma: none, ..plays_hevc() };
-    assert_eq!(saved(&scratch).playback, [kept], "the no is kept too: asked once");
+    let mut harness = harness(&scratch, settings, AREA);
+    name_gpu(&mut harness, FullChroma::default());
     assert!(!has_row(&harness), "not offered: not there, not greyed");
     assert!(harness.query_by_label(ROW).is_none());
     search(&mut harness, "4:4:4");
@@ -169,38 +127,13 @@ fn the_row_is_not_there_where_the_decoder_does_not_play_it() {
 }
 
 #[test]
-fn a_decoder_that_cannot_be_asked_and_a_stored_answer_need_no_question() {
-    // No driver: nothing is kept and nothing is offered.
-    let scratch = Scratch::new("chroma-no-decoder");
-    let mut harness =
-        page_with(&scratch, Settings::default(), || Err("no graphics card".to_owned()));
-    name_gpu(&mut harness);
-    assert!(!has_row(&harness));
-    assert_eq!(harness.state().page().settings().playback, []);
-
-    // An answer for this GPU and driver from an earlier run: the row is there with the GPU's
-    // name, and the decoder, which would now say no, is not asked.
-    let scratch = Scratch::new("chroma-stored");
-    let mut settings = Settings::default();
-    settings.recording.codec = VideoCodec::Hevc;
-    settings.playback = vec![plays_hevc()];
-    let mut harness = page_with(&scratch, settings, || Ok((GPU.to_owned(), FullChroma::default())));
-    assert!(!has_row(&harness), "no GPU named yet");
-    name_gpu(&mut harness);
-    assert_eq!(switch(&harness), (false, false));
-    assert_eq!(harness.state().page().settings().playback, [plays_hevc()]);
-}
-
-#[test]
 fn a_games_recording_tab_has_the_row_and_its_own_codec_turns_it_off_for_that_game() {
     let scratch = Scratch::new("chroma-game");
     let mut settings = with_cs2();
     settings.recording.codec = VideoCodec::Hevc;
     settings.recording.full_chroma = true;
-    settings.playback = vec![plays_hevc()];
     let mut harness = harness(&scratch, settings, AREA);
-    harness.state_mut().page_mut().on_notice(&gpu());
-    harness.run_settled();
+    name_gpu(&mut harness, HEVC_ONLY);
     open_tab(&mut harness, "Counter-Strike 2", "Recording");
     assert_eq!(switch(&harness), (true, false), "the default's 4:4:4");
     shot(&mut harness, "chroma-game");
@@ -216,20 +149,7 @@ fn a_games_recording_tab_has_the_row_and_its_own_codec_turns_it_off_for_that_gam
     shot(&mut harness, "chroma-game-codec-off");
     // Without an offer the game's page has no row either.
     show_page(&mut harness, Page::Recording);
-    let older = Notice::Gpus(vec![GpuInfo {
-        luid: 1,
-        name: "NVIDIA GeForce RTX 3070".to_owned(),
-        dedicated_memory: ByteSize::from_gib(8),
-        driver: 1,
-        is_default: true,
-        encode: EncodeSupport {
-            hevc: CodecSupport::TenBit,
-            h264: CodecSupport::EightBit,
-            ..EncodeSupport::default()
-        },
-    }]);
-    harness.state_mut().page_mut().on_notice(&older);
-    harness.run_settled();
+    name_gpu(&mut harness, FullChroma::default());
     assert!(!has_row(&harness));
     open_tab(&mut harness, "Counter-Strike 2", "Recording");
     assert!(!has_row(&harness));

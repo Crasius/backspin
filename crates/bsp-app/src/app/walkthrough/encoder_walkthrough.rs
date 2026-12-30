@@ -30,7 +30,6 @@ fn gpu(vendor: &str, backend: EncoderBackend) -> GpuInfo {
         luid: 7,
         name: format!("{vendor} Graphics"),
         dedicated_memory: ByteSize::from_gib(8),
-        driver: 0,
         encode,
         is_default: true,
     }

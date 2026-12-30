@@ -252,7 +252,7 @@ fn video_level(path: &Path) -> (VideoSpec, StreamLevel) {
 /// The level and tier NVENC picks itself for a fresh open of `codec` at `size` with
 /// `recording`'s frame rate, rate control and chroma.
 fn fresh_level(recording: &RecordingSettings, codec: VideoCodec, size: FrameSize) -> StreamLevel {
-    let device = GpuDevice::new(crate::e2e_gpu::adapter()).unwrap();
+    let device = Arc::new(GpuDevice::new(crate::e2e_gpu::adapter()).unwrap());
     let recording = RecordingSettings { codec, ..*recording };
     let backend = crate::devices::asked_of(&device).unwrap().backend;
     let config = EncoderConfig::from_settings(&recording, backend, size.width, size.height);

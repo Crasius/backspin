@@ -35,7 +35,6 @@
     "regions": "Diese Grafikkarte schärft in {codec} keine Bereiche; Aufnahme gleichmäßig",
     "chroma": {
       "codec": "Aufnahme in 4:2:0 statt 4:4:4: {codec} hat kein 4:4:4, das diese Grafikkarte auch abspielt",
-      "playback": "Aufnahme in 4:2:0 statt 4:4:4: öffne Backspin einmal, um die Wiedergabe zu prüfen",
       "conversion": "Aufnahme in 4:2:0 statt 4:4:4: diese Grafikkarte kann nicht umwandeln"
     },
     "clips_folder": "Clip-Ordner nicht erreichbar; Clips landen in {folder}"

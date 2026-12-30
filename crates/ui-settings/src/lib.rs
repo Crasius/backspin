@@ -149,7 +149,6 @@ mod language;
 mod link;
 pub mod logic;
 mod page;
-mod playback;
 mod save;
 #[cfg(test)]
 mod tests;
@@ -166,7 +165,6 @@ pub use logic::fields::{Field, FieldMessage, Fix, Remedy, Tone};
 pub use page::{Action, METER_RENEWAL, Page, SCREEN, Section, SettingsPage, Setup, quick};
 pub use page::{Added, AddonKey, GamePart, Looks};
 pub use page::{Place, PlaceAsked, PlaceFix, PlaceState, PlaceTone, Standing};
-pub use playback::PlaybackProbe;
 pub use save::SAVE_DELAY;
 pub use ui::art::GamePicture;
 pub use ui::bind::backdrop::Frames;

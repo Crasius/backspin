@@ -2,21 +2,22 @@
 //! `BSP_SHOTS` set they are pictures.
 
 use backspin::test::TestApp;
-use backspin::view::kit::{ALL, Gallery};
 use backspin_contract::place::Place;
 use backspin_contract::view::Node;
 use bsp_model::settings::Theme;
 use egui::vec2;
+use gallery::{Alone, CHAPTERS};
 use ui_theme::test_support::shots;
 
 use crate::tests::bench::Bench;
 
 fn page(name: &str) -> Node {
-    TestApp::<Gallery>::new().page(name).tree().clone()
+    TestApp::<Alone>::new().page(name).tree().clone()
 }
 
 /// Where the pointer is on those that show something for it.
-const POINTED: &[(&str, (f32, f32))] = &[("chart", (300.0, 160.0)), ("bars", (163.0, 200.0))];
+const POINTED: &[(&str, (f32, f32))] =
+    &[("kit-chart", (300.0, 100.0)), ("kit-bars", (163.0, 100.0))];
 
 fn shoot(name: &str, (theme, look): (Theme, &str), (width, room): (f32, &str)) {
     let mut harness = Bench::harness(page(name), Place::Page, theme, vec2(width, 520.0));
@@ -24,13 +25,14 @@ fn shoot(name: &str, (theme, look): (Theme, &str), (width, room): (f32, &str)) {
         harness.hover_at(at.into());
         harness.run();
     }
-    shots::save(&harness, &format!("kit-{name}-{room}-{look}")).expect("the shot is written");
+    shots::save(&harness, &format!("{name}-{room}-{look}")).expect("the shot is written");
 }
 
 /// One look at a time, each a test of its own: they are drawn beside each other.
 fn draws(theme: (Theme, &str), room: (f32, &str)) {
-    for (name, _) in ALL {
-        shoot(name, theme, room);
+    let kit = CHAPTERS.iter().find(|own| own.id == "kit").expect("it is a chapter");
+    for own in kit.all {
+        shoot(&own.id(kit), theme, room);
     }
 }
 

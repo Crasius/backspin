@@ -33,7 +33,7 @@ pub enum Known {
     About,
     /// Where a copy of a clip can go.
     Uploads,
-    /// Where an export can go, beside the presets under Export.
+    /// Where an export can go, beside the presets under Export: in a clip's menu and in the player.
     Export,
     /// The matches of the games.
     Matches,

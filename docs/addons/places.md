@@ -83,7 +83,7 @@ app.clip_menu("Send to Discord", Self::send).group(group::SHARE);
 | `group::MAKE` | makes something new from it | after Export and Re-encode |
 | `group::ABOUT` | shows what the clip belongs to: its match, its run | above Delete, between two lines |
 | `group::UPLOADS` | copies it to another place | one line "Uploads" below what makes something new, which opens them |
-| `group::EXPORT` | is a way for an export | under the presets of Export |
+| `group::EXPORT` | is a way for an export | under the presets of Export, also in the player and the trim, where it gets the whole clip too |
 
 An entry without a group stands above Delete. The entries of the first four stand in the menu itself, yours below each other in the order you add them. Where several add-ons have some, they fold into one line with the group's word. A key works for an entry that is folded away too. These menus show words alone, so an entry needs no icon.
 
@@ -266,7 +266,7 @@ fn paint(&self, _: &Clip, frame: &Frame) -> Drawing {
 | Line | What the user sees | Your method |
 |---|---|---|
 | `app.settings::<Prefs>()` | A page made from a struct | none: `#[derive(Settings)]` |
-| `app.settings_page("Title", Self::page)` | A page you build yourself | `fn page(&self) -> View` |
+| `app.settings_page("Title", Self::page)` | A page you build yourself; only while `.when(Self::is_there)` says so | `fn page(&self) -> View` |
 | `app.game_settings("Title", Self::part)` | A part of a game's page | `fn part(&self, game: &str) -> View` |
 | `app.quick("Title", Self::row)` | A row of the quick settings | `fn row(&self) -> View` |
 | `app.tray("Title", Self::run)` | An entry in the tray's menu | `fn run(&self)` |

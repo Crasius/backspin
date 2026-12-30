@@ -91,7 +91,7 @@ fn net_the_plan_stands_on_the_page_from_the_start() {
     running.stop();
 
     rig.service.set(|state| {
-        state.once = vec![("GET", "/api/v1/account", 502, problem("store-refused")); 2];
+        state.refuses = Some(("GET", "/api/v1/account", 502, problem("store-refused")));
     });
     let running = rig.run(Some(in_game()));
     let page = running.until(|page| page.trouble.is_some());
@@ -114,11 +114,12 @@ fn net_the_account_is_read_again_when_the_service_says() {
     ready(&running);
     running.settle();
     rig.service.set(|state| {
-        state.once = vec![("GET", "/api/v1/account", 503, problem("unavailable"))];
+        state.refuses = Some(("GET", "/api/v1/account", 503, problem("unavailable")));
         state.retry_after = 120;
     });
     running.ask(&Ask::Opened);
     running.until(|page| page.trouble.is_some());
+    rig.service.set(|state| state.refuses = None);
     running.settle();
     running.pass(100);
     running.settle();
@@ -169,18 +170,13 @@ fn net_another_account_never_takes_the_copies_of_the_one_before() {
     running.open_the_gate();
     running.until(|page| matches!(page.stand, Stand::Running { .. }));
     upload(&running);
-    // The read that follows an upload is over first: a late one would take an answer meant for the
-    // next account.
-    running.until(|page| matches!(page.stand, Stand::Running { used, .. } if used > 0));
     running.ask(&Ask::SignOut);
     running.until(|page| page.stand == Stand::Out);
 
     rig.service.set(|state| {
         state.email = "bob@example.org";
         state.objects.clear();
-        for _read in 0..2 {
-            state.once.push(("GET", "/api/v1/account", 502, problem("store-refused")));
-        }
+        state.refuses = Some(("GET", "/api/v1/account", 502, problem("store-refused")));
     });
     let back = start(&running, &rig);
     assert!(visit(&back).expect("the redirect is taken").contains("You are signed in"));
@@ -188,6 +184,7 @@ fn net_another_account_never_takes_the_copies_of_the_one_before() {
     // Whose clip it is, is unknown: nothing can be done with its copy.
     assert!(running.done(running.invoke(DELETE_REMOTE, 1)).is_err());
     assert!(Rig::copy(&video).is_some());
+    rig.service.set(|state| state.refuses = None);
     running.pass(61);
     let page = running.until(|page| matches!(page.stand, Stand::Running { .. }));
     assert_eq!(page.email.as_deref(), Some("bob@example.org"));
@@ -210,16 +207,20 @@ fn net_a_token_is_renewed_and_an_ended_sign_in_signs_out() {
     });
     let first = rig.stored_token();
     assert_ne!(first.as_deref(), Some("hush-refresh-1"), "the first refresh spent it");
+    // Who comes back from the account's page has the account read and nothing else. A page that
+    // opens looks at the clips too, and that look may still be on its way when the sign-in ended.
+    running.ask(&Ask::Presses("Open account"));
+    assert!(running.browses().ends_with("/account"));
     rig.service.end_access();
     rig.service.set(|state| state.limit = GB);
-    running.ask(&Ask::Opened);
+    running.ask(&Ask::Back);
     running.pass(1);
     // Only a read made with a new token brings the new limit.
     running.until(|page| matches!(page.stand, Stand::Running { limit: GB, .. }));
     assert_ne!(rig.stored_token(), first, "the new one is kept");
 
     rig.service.end_sign_ins();
-    running.ask(&Ask::Opened);
+    running.ask(&Ask::Back);
     running.pass(1);
     // The tokens go a moment before the word on why comes.
     let page = running.until(|page| page.stand == Stand::Out && page.note.is_some());

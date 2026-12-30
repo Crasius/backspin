@@ -79,7 +79,7 @@ pub(in crate::ui) fn run(page: &Page<'_>, added: &Added) {
 }
 
 /// What the wall shows, as add-ons hear of it.
-fn wall(page: &Page<'_>) -> ShownWall {
+pub(in crate::ui) fn wall(page: &Page<'_>) -> ShownWall {
     let own = page.filter.own.as_ref().filter(|own| !own.key.is_empty());
     let shown = own.map(|own| own.key.clone());
     ShownWall {

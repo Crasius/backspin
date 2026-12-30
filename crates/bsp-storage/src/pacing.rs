@@ -37,8 +37,17 @@
 //! such an answer is on its way can step past every round that needed it, as fast as the machine
 //! steps. So the mailbox counts those answers too ([`Steps::answered`]), and
 //! a test that needs one waits for the rest after it ([`Steps::wait_answers`]) instead of
-//! stepping.
+//! stepping. What the storage posts to itself, a page's ask or the end of its own work, has a count
+//! of its own ([`Steps::took_own`], [`Steps::wait_own`]): what is planned from such an end on is
+//! planned from a later moment when the test stepped the clock before it.
+//!
+//! # A test that stands for ever
+//! Whoever waits for something that happens only at a later moment waits for good, because nobody
+//! steps the clock any more: every thread sleeps, and none of them says why. So the storage and the
+//! host say what they sleep for ([`Steps::due`]), and the last such line in the log of a test the
+//! runner ended names the moment it never reached.
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -108,9 +117,18 @@ struct State {
     heard: u64,
     /// How long the mailbox would sleep now without a message.
     sleep: Option<TimeSpan>,
+    /// The mail of the storage to itself it took in so far.
+    own: u64,
     /// The control thread ended: it rests for good.
     ended: bool,
+    /// What each sleeper waits for on the clock, and when that is.
+    due: BTreeMap<&'static str, Vec<Due>>,
+    /// What was said of it last ([`standing`]).
+    standing: String,
 }
+
+/// Something that happens at a moment of the clock.
+pub type Due = (Timestamp, String);
 
 impl State {
     /// The storage has worked off everything that was sent to it, and `wanted` holds of the rest.
@@ -196,6 +214,20 @@ impl Steps {
         state.sleep = sleep;
         drop(state);
         self.changed.notify_all();
+        let next = sleep.map(|sleep| (self.now() + sleep, "its next look".to_owned()));
+        self.due("the storage", next.into_iter().collect());
+    }
+
+    /// `who` sleeps now until something comes or one of `all` is due (module doc, A test that stands
+    /// for ever).
+    pub fn due(&self, who: &'static str, all: Vec<Due>) {
+        let mut state = self.state();
+        state.due.insert(who, all);
+        let says = standing(self.now(), &state.due);
+        if state.standing != says {
+            tracing::info!("{says}");
+            state.standing = says;
+        }
     }
 
     /// How long the storage that rests would sleep in the product; `None` until a message comes.
@@ -238,6 +270,14 @@ impl Steps {
         state.resting = false;
     }
 
+    /// The storage's mailbox: it handed out mail the storage posted to itself (module doc, Answers of
+    /// the storage's own threads).
+    pub fn took_own(&self) {
+        let mut state = self.state();
+        state.own += 1;
+        state.resting = false;
+    }
+
     /// The storage's mailbox: its control thread ended, so it rests for good and every
     /// [`Steps::wait_rest`] returns.
     pub fn ended(&self) {
@@ -248,6 +288,11 @@ impl Steps {
     /// The answers of the storage's own threads it took in so far.
     pub fn answers(&self) -> u64 {
         self.state().answers
+    }
+
+    /// The mail of the storage to itself it took in so far.
+    pub fn own(&self) -> u64 {
+        self.state().own
     }
 
     /// Whether a [`Steps::wait_rest`] would return at once.
@@ -286,6 +331,26 @@ impl Steps {
             state = self.changed.wait(state).unwrap_or_else(PoisonError::into_inner);
         }
     }
+
+    /// Blocks until the storage rests having taken in at least `own` mail to itself and every step
+    /// (module doc, Answers of the storage's own threads).
+    pub fn wait_own(&self, own: u64) {
+        let mut state = self.state();
+        while !state.is_at_rest(|state| state.own >= own) {
+            state = self.changed.wait(state).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
+
+/// What is due while the clock stands at `now`.
+fn standing(now: Timestamp, due: &BTreeMap<&'static str, Vec<Due>>) -> String {
+    let all = due.iter().flat_map(|(who, all)| all.iter().map(move |(at, what)| (at, who, what)));
+    let mut all: Vec<_> = all.collect();
+    all.sort();
+    let each = all.iter().map(|(at, who, what)| {
+        format!(" In {} ms: {who}, {what}.", at.since(now).as_millis().max(0))
+    });
+    format!("The clock stands.{}", each.collect::<String>())
 }
 
 impl Clock for Steps {
@@ -312,5 +377,24 @@ mod tests {
     fn a_fast_pacing_waits_a_share_of_the_time() {
         let fast = Pacing::Speed(20).real_wait(TimeSpan::from_secs(10));
         assert_eq!(fast, Some(Duration::from_millis(500)));
+    }
+
+    #[test]
+    fn a_clock_that_stands_says_what_is_due_on_it_and_when() {
+        let steps = Steps::new(Timestamp::from_hns(0), WallTime::from_unix_millis(0));
+        let says = || steps.state().standing.clone();
+        let at = |seconds| steps.now() + TimeSpan::from_secs(seconds);
+        steps
+            .due("the host", vec![(at(5), "the read".to_owned()), (at(900), "a round".to_owned())]);
+        steps.advance(TimeSpan::from_secs(1));
+        steps.resting(0, 0, Some(TimeSpan::from_secs(29)));
+        assert_eq!(
+            says(),
+            "The clock stands. In 4000 ms: the host, the read. \
+             In 29000 ms: the storage, its next look. In 899000 ms: the host, a round."
+        );
+        steps.due("the host", Vec::new());
+        steps.resting(0, 0, None);
+        assert_eq!(says(), "The clock stands.");
     }
 }

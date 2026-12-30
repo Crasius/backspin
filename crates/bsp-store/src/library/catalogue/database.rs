@@ -128,7 +128,7 @@ fn mutex_name(path: &Path) -> String {
 
 /// The catalogue at `path` as the session's names say it: the same in every process and in
 /// whatever case its path is written.
-pub(super) fn key(path: &Path) -> u64 {
+pub(in crate::library) fn key(path: &Path) -> u64 {
     // FNV-1a, 64 bit: the standard library's hashers promise the same number in one process only.
     path.to_string_lossy().to_lowercase().bytes().fold(0xCBF2_9CE4_8422_2325, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01B3)

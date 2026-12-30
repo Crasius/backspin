@@ -2,7 +2,6 @@ use backspin_contract::drawing::{Color, Drawing};
 use backspin_contract::view::{Align, Corners, Space, Tone};
 
 use super::spark::{ends, line, place, shade, under};
-use super::{Example, example};
 use crate::action::Action;
 use crate::view::live::picks;
 use crate::view::{
@@ -223,21 +222,4 @@ impl IntoView for Chart {
         let plot = row((sides, column((plot, foot)).gap(4.0).grow())).align(Align::Start);
         column((keys, plot)).gap(Space::Small)
     }
-}
-
-pub(super) fn examples() -> Vec<Example> {
-    let days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-    let kills = [14.0, 9.0, 21.0, 16.0, 11.0, 27.0, 19.0];
-    let both = chart("Kills and deaths").names(days).line("Kills", kills);
-    vec![
-        example(
-            "one line",
-            chart("Clips a day").names(days).line("Clips", [3.0, 8.0, 5.0, 9.0, 12.0, 7.0, 14.0]),
-        ),
-        example(
-            "two lines",
-            both.line_in(Tone::Bad, "Deaths", [8.0, 11.0, 6.0, 12.0, 10.0, 9.0, 13.0]),
-        ),
-        example("one step", chart("Wins").line("Wins", [3.0])),
-    ]
 }

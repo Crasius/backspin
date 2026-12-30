@@ -187,6 +187,11 @@ impl<M: Send + 'static> Mailbox<M> {
                     steps.answered();
                 }
             }
+            Mail::Own(_) => {
+                if let Some(steps) = self.pacing.steps() {
+                    steps.took_own();
+                }
+            }
             _ => {}
         }
         mail

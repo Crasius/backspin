@@ -10,7 +10,7 @@ use backspin_contract::link::{About, AddonState, Condition, FromHost, ToHost};
 use backspin_contract::message::ViewId;
 use backspin_contract::package::{Package, Setup};
 use backspin_contract::place::{Content, Contribution, Place, Stands};
-use backspin_contract::view::{Kind, Node, On, TextStyle, Weight};
+use backspin_contract::view::{Kind, Node, On, TextStyle, Value, Weight};
 use bsp_model::settings::Theme;
 use egui::accesskit::Role;
 use egui::{Context, Rect, Sense, Ui, WidgetInfo, pos2, vec2};
@@ -304,6 +304,16 @@ impl Town {
             _ => None,
         });
         acts.collect()
+    }
+
+    /// The texts the user's actions in views brought.
+    pub fn texts(&self) -> Vec<String> {
+        let said = self.host.said.borrow();
+        let texts = said.iter().filter_map(|message| match message {
+            ToHost::Act { value: Value::Text(own), .. } => Some(own.clone()),
+            _ => None,
+        });
+        texts.collect()
     }
 
     /// Where the page drew its own `area`, once at most.

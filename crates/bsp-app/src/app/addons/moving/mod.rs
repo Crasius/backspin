@@ -624,6 +624,10 @@ fn act(app: &mut App, ctx: &Context, step: Step, entry: Option<&ClipEntry>) {
         Step::Delete => ask(app, ctx, DELETE_REMOTE, step),
         Step::Remove(_) => ask(app, ctx, REMOVE_FROM_PC, step),
         Step::Done => done(app, ctx, entry.size),
+        Step::Differs if goal == Goal::Place => {
+            let (from, to) = (place_name(app, Place::X), place_name(app, Place::Y));
+            fail(app, ctx, kept!("moves.two_versions", from = from, to = to));
+        }
         Step::Differs => {
             let name = place_name(app, Place::X);
             fail(app, ctx, kept!("moves.differs", name = name));

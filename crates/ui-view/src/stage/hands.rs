@@ -10,13 +10,16 @@ use bsp_view::{Event, Is, Pos, Reach};
 use egui::accesskit::{Action, Role, Toggled};
 use egui::{
     Context, CursorIcon, EventFilter, Id, Key, Modifiers, MouseWheelUnit, PointerButton, Rect,
-    Response, Sense, Ui, WidgetInfo,
+    Response, Sense, Ui, WidgetInfo, vec2,
 };
 use ui_theme::theme::style::WHEEL_LINE;
 use ui_widgets::focus;
 
 use crate::stage::rect;
 
+/// How much of its neighbours comes into view with a clip the keyboard is on, at most: a line of
+/// theirs, or what a head that stays covers.
+const NEXT: f32 = 48.0;
 /// Lines of a page of the wheel.
 const PAGE: f32 = 3.0;
 
@@ -171,7 +174,7 @@ pub(crate) fn touch(ui: &Ui, reach: &Reach<'_>, id: Id) -> Response {
     // Whoever has a hand of its own takes the pointer from what lies under it.
     let has_hands = !reach.look.hands.is_empty() || reach.look.does.is_some();
     let mut sense = if is_pressed || has_hands { Sense::click() } else { Sense::hover() };
-    if reach.look.drags.is_some() || has_hands {
+    if reach.look.drags.is_some() || reach.look.clip.is_some() || has_hands {
         sense |= Sense::drag();
     }
     sense.set(Sense::FOCUSABLE, reach.is_stop);
@@ -196,13 +199,34 @@ pub(crate) fn touch(ui: &Ui, reach: &Reach<'_>, id: Id) -> Response {
     if reach.is_clickable || reach.is_stop {
         say(ui, reach, &response);
     }
+    if reach.look.clip.is_some() {
+        ui.ctx().accesskit_node_builder(id, |own| own.set_selected(reach.is_selected));
+        follow(ui, &response);
+    }
     response
+}
+
+/// Brings a clip into view as the keyboard comes to it, with some of the next one: a list has only
+/// the clips that are seen, and so the keyboard goes on.
+pub(crate) fn follow(ui: &Ui, response: &Response) {
+    if !response.has_focus() || !focus::is_visible(ui.ctx()) {
+        return;
+    }
+    // egui says that a widget gained the focus only where it did so while that was drawn.
+    let last = Id::unique("ui-view the clip with the keyboard");
+    let before = ui.data(|data| data.get_temp::<Id>(last));
+    if before != Some(response.id) {
+        ui.data_mut(|data| data.insert_temp(last, response.id));
+        let next = vec2(0.0, response.rect.height().min(NEXT));
+        ui.scroll_to_rect(response.rect.expand2(next), None);
+    }
 }
 
 /// What a screen reader hears of it.
 fn say(ui: &Ui, reach: &Reach<'_>, response: &Response) {
     let (name, is_on) = (reach.name.as_ref(), response.enabled());
     response.widget_info(|| match &reach.is {
+        Is::Button if reach.look.clip.is_some() => WidgetInfo::labeled(Role::Button, is_on, name),
         Is::Button => WidgetInfo::selected(Role::Button, is_on, reach.is_selected, name),
         Is::Link => WidgetInfo::labeled(Role::Link, is_on, name),
         Is::Switch(own) => WidgetInfo::selected(Role::Switch, is_on, *own == Some(true), name),

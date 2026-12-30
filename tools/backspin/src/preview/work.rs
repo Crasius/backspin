@@ -10,6 +10,7 @@ use std::sync::mpsc::Sender;
 
 use bsp_model::time::Timestamp;
 
+use super::gallery;
 use crate::project::Project;
 use crate::saves::{Save, Saves, Watched};
 use crate::shot::{self, View};
@@ -19,8 +20,8 @@ use crate::{Result, build};
 #[derive(Clone, Debug)]
 pub(super) enum News {
     Builds,
-    /// What the tests of one add-on show now, by its place among them; or the kit's, of the SDK
-    /// that was just built.
+    /// What the tests of one add-on show now, by its place among them; or those of the gallery, with
+    /// the SDK that was just built.
     Built {
         of: Of,
         views: Vec<View>,
@@ -36,7 +37,7 @@ pub(super) enum News {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Of {
     Addon(usize),
-    Kit,
+    Gallery,
 }
 
 /// A crate whose tests hand over views.
@@ -49,8 +50,8 @@ struct Source {
     folder: PathBuf,
 }
 
-/// The test of the SDK that hands over the kit.
-const KIT: &str = "the_kit_is_handed_over";
+/// The test of the gallery that hands over all of it.
+const ALL: &str = "every_specimen_is_handed_over";
 
 impl Source {
     fn builds(&self) -> (Vec<View>, Option<String>) {
@@ -64,11 +65,17 @@ impl Source {
     }
 }
 
+/// The folder of the gallery, where the SDK at `manifest` is in the repository of Backspin.
+pub(super) fn gallery_of(manifest: &Path) -> Option<PathBuf> {
+    let own = manifest.ancestors().nth(3)?.join("addons").join("examples").join(gallery::ID);
+    own.join("Cargo.toml").is_file().then_some(own)
+}
+
 /// All that is built, and what is watched for it.
 pub(super) struct Work {
     sources: Vec<Source>,
-    /// The SDK's crates, where they are folders beside the add-on.
-    sdk: Option<PathBuf>,
+    /// What the gallery is made of, the SDK's crates and its own, where they are folders here.
+    sdk: Vec<PathBuf>,
     saves: Saves,
 }
 
@@ -88,12 +95,15 @@ impl Work {
                 watched.push(own.watched());
             }
         }
+        let mut made_of = Vec::new();
         // The crates of the SDK lie beside each other.
-        let crates = sdk.and_then(|own| own.parent()?.parent()).map(Path::to_owned);
-        if let (Some(manifest), Some(crates)) = (sdk, &crates) {
-            let folder = std::env::temp_dir().join("backspin-preview").join("kit");
-            let (manifest, only) = (manifest.to_owned(), Some(KIT));
-            sources.push(Source { of: Of::Kit, manifest, only, folder });
+        let crates = sdk.and_then(|own| own.parent()?.parent());
+        if let Some((gallery, crates)) = sdk.and_then(gallery_of).zip(crates) {
+            let folder = std::env::temp_dir().join("backspin-preview").join("gallery");
+            let (manifest, only) = (gallery.join("Cargo.toml"), Some(ALL));
+            sources.push(Source { of: Of::Gallery, manifest, only, folder });
+            made_of = vec![crates.to_owned(), gallery.clone()];
+            watched.push(Watched { target: gallery.join("target"), root: gallery });
             for own in fs::read_dir(crates).into_iter().flatten().flatten() {
                 // What an add-on is built from; the app's other crates change none of its views.
                 if own.file_name().to_string_lossy().starts_with("backspin") {
@@ -102,7 +112,7 @@ impl Work {
                 }
             }
         }
-        Ok(Self { sources, sdk: crates, saves: Saves::of(&watched)? })
+        Ok(Self { sources, sdk: made_of, saves: Saves::of(&watched)? })
     }
 
     /// Builds, and again after every save, for as long as somebody listens; `wakes` them.
@@ -132,14 +142,14 @@ impl Work {
         }
     }
 
-    /// Whether a save may have changed it. The kit is in this program already, so it is built only
-    /// once somebody works on the SDK.
+    /// Whether a save may have changed it. The gallery is in this program already, so it is built only
+    /// once somebody works on it or on the SDK.
     fn is_new(&self, of: Of, save: Option<&Save>) -> bool {
-        let is_sdk = |file: &PathBuf| self.sdk.as_ref().is_some_and(|own| file.starts_with(own));
+        let is_sdk = |file: &PathBuf| self.sdk.iter().any(|own| file.starts_with(own));
         match (of, save) {
             (Of::Addon(_), _) => true,
-            (Of::Kit, None) => false,
-            (Of::Kit, Some(save)) => save.files.iter().any(is_sdk),
+            (Of::Gallery, None) => false,
+            (Of::Gallery, Some(save)) => save.files.iter().any(is_sdk),
         }
     }
 }

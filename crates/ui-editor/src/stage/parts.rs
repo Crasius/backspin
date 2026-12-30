@@ -16,8 +16,6 @@ use ui_theme::theme::{self, icons};
 use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::tabs;
 
-use super::layout::Places;
-
 /// A section head's room: 16 above, the 16 px line, 8 below (`.sh`); a head straight after a
 /// field drops the room above (`padding-top: 0`).
 pub(super) const SECTION: f32 = 40.0;
@@ -41,14 +39,11 @@ pub fn play_disc_id() -> Id {
 pub(super) const SAVE_NEW_TIP: Text = text!("save.new_tip");
 pub(super) const CUT_TIP: Text = text!("save.cut_tip");
 
-/// The panels' grounds and edges (the head draws its own line, `super::head`).
-pub(super) fn panels(ui: &Ui, places: &Places) {
+/// A panel's ground and edge (the head draws its own line, `super::head`).
+pub(super) fn panel(ui: &Ui, rect: Rect) {
     let palette = theme::palette(ui.ctx());
-    let painter = ui.painter();
     let line = Stroke::new(1.0, palette.line);
-    for rect in [places.picture, places.aside, places.bottom] {
-        painter.rect(rect, tokens::RADIUS_MEDIUM, palette.panel, line, StrokeKind::Inside);
-    }
+    ui.painter().rect(rect, tokens::RADIUS_MEDIUM, palette.panel, line, StrokeKind::Inside);
 }
 
 /// Rounds the picture to the corners of its `panel` (`.pn` with `overflow: hidden`: 10 outside,

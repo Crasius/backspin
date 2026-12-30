@@ -110,6 +110,12 @@ impl<T: Addon> Shown<'_, T> {
         named(self.tree(), name).unwrap_or_else(|| panic!("nothing is called `{name}`"))
     }
 
+    /// The clip that what is called so is to the app (`.clip(..)`). As with a hand, a word on a row
+    /// stands for the row.
+    pub fn clip_of(&self, name: &str) -> Option<ClipId> {
+        around(self.tree(), name, &|own: &Node| own.look.clip.is_some())?.look.clip
+    }
+
     /// Clicks what is called so, a button, a line, an entry.
     ///
     /// # Panics
@@ -408,21 +414,4 @@ pub(super) fn entry(entries: &[MenuEntry], name: &str) -> Option<u32> {
 
 pub(super) fn first(node: &Node, on: On) -> Option<u32> {
     node.action(on).or_else(|| node.children.iter().find_map(|child| first(child, on)))
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::test::TestApp;
-    use crate::view::kit::{ALL, Gallery};
-
-    /// `backspin preview` runs this one after a save in the SDK, so the kit it shows is the new one.
-    #[test]
-    fn the_kit_is_handed_over() {
-        let mut app = TestApp::<Gallery>::new();
-        for (name, _) in ALL {
-            let page = app.page(name);
-            page.shot(name);
-            assert!(!page.text().is_empty(), "`{name}` shows nothing");
-        }
-    }
 }

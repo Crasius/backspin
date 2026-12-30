@@ -74,6 +74,11 @@ impl Due {
         asked.at.take()
     }
 
+    /// When the frame that is due next was asked for.
+    pub(crate) fn asked_at(&self) -> Option<Timestamp> {
+        self.lock().at
+    }
+
     /// The last frame begins once more, or nobody can see it.
     pub(crate) fn begin_again(&self) {
         self.lock().again = false;

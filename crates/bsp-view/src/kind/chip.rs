@@ -36,7 +36,8 @@ impl Widget for Chip<'_> {
     fn nature(&self, node: &Node) -> Nature {
         let is_control = pill(node).is_some();
         let stands = if is_control { Stands::Control } else { Stands::Bare };
-        Nature { is_block: false, is_exact: is_control, stands, ..Nature::BLOCK }
+        let hugs = is_control;
+        Nature { is_block: false, is_exact: is_control, hugs, stands, ..Nature::BLOCK }
     }
 
     fn wide<'d, S: Stage<'d>>(

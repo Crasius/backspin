@@ -225,6 +225,12 @@ pub struct Look {
     /// The clips a click puts on the wall.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shows: Option<Shows>,
+    /// It is this clip to the app, whatever it looks like: a click opens it, and in the library its
+    /// menu, its keys, the selection and a drag are those of the app's own picture of the clip.
+    /// What it has of its own, a [`Self::menu`] or something it carries ([`Self::drags`]), stands in
+    /// place of the clip's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clip: Option<ClipId>,
     /// Its own menu, on a right click.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub menu: Vec<MenuEntry>,

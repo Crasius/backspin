@@ -1,9 +1,8 @@
 use backspin_contract::drawing::Color;
 use backspin_contract::view::{Corners, Icon, Space, Tone};
 
-use super::{Example, example};
 use crate::view::{
-    Alive, Children, Painted, Roomed, View, button, column, icon, label, narrow, row, small,
+    Alive, Children, Painted, Roomed, View, column, icon, label, narrow, row, small,
 };
 
 /// Something the user should know, across the top of a page, with what can be done about it:
@@ -33,15 +32,4 @@ pub fn banner(
         .corners(Corners::Card)
         .fill([Color::Surface, color.faded(0.12)])
         .edge(1.0, color.faded(0.4))
-}
-
-pub(super) fn examples() -> Vec<Example> {
-    let free = button("Free some").on_click(|| ());
-    vec![
-        example(
-            "with a button",
-            banner(Tone::Warning, "The disk is nearly full", "12 GB are left.", free),
-        ),
-        example("only words", banner(Tone::Good, "All clips are safe", "Copied just now.", ())),
-    ]
 }

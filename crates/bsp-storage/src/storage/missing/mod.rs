@@ -53,6 +53,7 @@ use bsp_store::{AppPaths, settings_file};
 
 use self::known::Memory;
 use self::lying::{Files, Lying};
+use super::Alive;
 use super::place::Reach;
 use crate::library::patch_own_copy;
 use crate::restore::{in_lanes, stem_of};
@@ -120,6 +121,7 @@ pub(super) struct Look {
     pub(super) wanted: Wanted,
     pub(super) now: WallTime,
     pub(super) stop: Arc<StopSignal>,
+    pub(super) _alive: Alive,
 }
 
 impl Look {

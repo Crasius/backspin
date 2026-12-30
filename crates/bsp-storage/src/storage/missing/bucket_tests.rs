@@ -159,6 +159,7 @@ fn restored(paths: &AppPaths, target: &Arc<S3Target>) -> Vec<Step> {
         wanted: Wanted::Everything,
         now: NOW,
         stop: Arc::default(),
+        _alive: std::sync::mpsc::channel().0,
     };
     let steps = Mutex::new(Vec::new());
     look.run(&|step| steps.lock().unwrap().push(step));

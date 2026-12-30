@@ -40,6 +40,7 @@ mod signed;
 mod speed_test;
 
 use std::cell::Cell;
+use std::convert::Infallible;
 use std::io;
 use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender, channel, sync_channel};
@@ -89,6 +90,10 @@ pub struct Start(u64);
 /// Hears how the storage goes, and of which start that is.
 pub type Tells = Arc<dyn Fn(Start, Option<StorageState>) + Send + Sync>;
 
+/// Every thread that may have a file of this PC open has one, and lets go of it last. So the other end
+/// hears when nobody has one any more.
+pub type Alive = Sender<Infallible>;
+
 /// Who asks for something ([`Storage::ask`]).
 pub struct Asked {
     /// Hears how far the files of a link are.
@@ -132,6 +137,9 @@ pub struct Ground {
     pub tell: Tells,
     /// Hears of a clip whose sidecar changed: its copy was recorded, its video left or came back.
     pub changed: Arc<dyn Fn(ClipId) + Send + Sync>,
+    /// For whoever needs to know that the last thread is over. The end of a storage does not wait for
+    /// all of them: a look at a folder in the network, or a test of it, may hang for minutes.
+    pub alive: Alive,
 }
 
 /// Asks Windows for the connection, or answers for a test.

@@ -112,6 +112,7 @@ impl Rig {
                     let _test_gone = tell.send((start, state.unwrap_or_default()));
                 }),
                 changed: Arc::new(|_clip| {}),
+                alive: mpsc::channel().0,
             };
             Storage::new(ground).expect(OWN)
         });

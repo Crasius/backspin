@@ -244,6 +244,7 @@ impl Rig {
                 let _test_gone = tell.send(state);
             }),
             changed: Arc::new(|_clip| {}),
+            alive: mpsc::channel().0,
         }
     }
 

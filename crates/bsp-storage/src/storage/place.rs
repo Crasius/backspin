@@ -31,7 +31,7 @@ use super::desk::Mail;
 use super::memory::Standing;
 use super::missing::Known;
 use super::signed::{Shared, SignedTarget};
-use super::{Ground, Secrets};
+use super::{Alive, Ground, Secrets};
 use crate::copies::{Files, Kind, Place, Words, run};
 use crate::uploads::line::Address;
 
@@ -80,6 +80,7 @@ pub(super) struct Way {
     lines: Arc<Mutex<Option<(said::Target, Lines)>>>,
     /// The user's, on everything that goes over the line.
     pub(super) limits: Limits,
+    pub(super) alive: Alive,
 }
 
 impl Way {
@@ -97,8 +98,8 @@ impl Way {
         let clock = Arc::clone(&own.clock);
         let signed = Shared::new(signs, clock, notes, (Arc::clone(&known), gone));
         let (id, secret) = (ground.id.clone(), Arc::clone(&ground.secret));
-        let limits = ground.limits.clone();
-        let way = Self { id, standing, secret, signed, known, lines: Arc::default(), limits };
+        let (limits, alive, lines) = (ground.limits.clone(), ground.alive.clone(), Arc::default());
+        let way = Self { id, standing, secret, signed, known, lines, limits, alive };
         way.look_for_secrets();
         way
     }
@@ -431,6 +432,7 @@ mod tests {
             known,
             lines: Arc::default(),
             limits: Limits::default(),
+            alive: std::sync::mpsc::channel().0,
         };
         let (keys, share) = (KeyStore::in_memory(), TargetId::new("share").unwrap());
         way.login(&own).unwrap().expect("the user signs in").store(&keys, &share).unwrap();

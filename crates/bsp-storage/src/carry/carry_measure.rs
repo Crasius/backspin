@@ -6,7 +6,8 @@
 //! `BSP_LINE=<Mbit/s of all>,<of one connection>,<round trip in ms>,<thinks in ms>` (that of one
 //! connection as `<slowest>-<fastest>` too) or `BSP_LINE=none`,
 //! `BSP_SET=owner|<MB of each clip>`, `BSP_CLIPS=<n>`, `BSP_FAILS=<every so many requests>`,
-//! `BSP_DELETES=many` for a service that is known to delete many objects with one call.
+//! `BSP_DELETES=many` for a service that is known to delete many objects with one call, `BSP_SHARE=<folder>`
+//! for a move into a folder as a share is one, which is read back before the copies go.
 
 use std::fs;
 use std::sync::Arc;
@@ -14,6 +15,7 @@ use std::sync::mpsc::{channel, sync_channel};
 
 use bsp_cloud::pace::{Pace, Progress};
 use bsp_cloud::target::s3::hollow::{Counts, Line, Setup};
+use bsp_cloud::target::share::ShareTarget;
 use bsp_cloud::target::{RemoteRef, Target as _};
 use bsp_cloud::transfer::{Bringing, ClipUpload, Lanes, PART_SIZE, Transfer};
 use bsp_cloud::wait::{StopSignal, Timing};
@@ -23,7 +25,7 @@ use bsp_store::library::clip_move::order::Stand;
 use bsp_testkit::cpu::{mark, report};
 
 use super::Carrier;
-use super::rig::{Rig, bucket};
+use super::rig::{Bucket, Rig, bucket, end, tools_of};
 use crate::deletes::delete_copy;
 
 const MB: u64 = 1_000_000;
@@ -102,6 +104,9 @@ fn measured(rig: &Rig, what: &str, moves: impl FnOnce(&Rig)) {
 /// How full the line was in each second of the run.
 fn steady(y: &Counts, from: usize) {
     let slots = y.came.get(from.saturating_sub(1)..).unwrap_or_default();
+    if slots.is_empty() {
+        return;
+    }
     let first = slots.iter().position(|own| *own > 0).unwrap_or(0);
     let last = slots.iter().rposition(|own| *own > 0).unwrap_or(0);
     let seconds: Vec<u64> =
@@ -131,7 +136,17 @@ fn carried() {
     let time = (Arc::new(QpcClock) as _, Timing::real());
     let told = Box::new(move |shown| drop(told.send(shown)));
     let takes_many = said("BSP_DELETES").is_some_and(|own| own == "many");
-    let carrier = Carrier::new(rig.tools(takes_many, (time, told)));
+    let tools = match said("BSP_SHARE") {
+        Some(folder) => {
+            let share = Arc::new(ShareTarget::new(&folder, None).unwrap());
+            let journals = rig.dir.join("journals/y");
+            let y = Bucket::new("y", journals, Box::new(move || Arc::clone(&share) as _));
+            let x = end((&rig.dir, takes_many), "x", rig.x.endpoint());
+            tools_of(&rig.dir, [x, y], (time, told))
+        }
+        None => rig.tools(takes_many, (time, told)),
+    };
+    let carrier = Carrier::new(tools);
     measured(&rig, &format!("carried, {what}"), |rig| {
         carrier.start(rig.order()).unwrap();
         carrier.rest();

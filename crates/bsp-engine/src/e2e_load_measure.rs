@@ -144,7 +144,12 @@ impl Part {
         let input = path
             .as_ref()
             .map_or_else(|| Arc::new(CaptureHandOff::new()), |path| Arc::clone(&path.input));
-        let mut sink = CaptureSink::new(Arc::clone(&device), Arc::clone(&input), Arc::default());
+        let mut sink = CaptureSink::new(
+            Arc::clone(&device),
+            Arc::clone(&input),
+            Arc::default(),
+            Arc::default(),
+        );
         let started = match self {
             Self::Parked | Self::Callback => {
                 CaptureSession::start(device.device(), target, &options, |_| {})
@@ -168,11 +173,15 @@ impl Part {
 }
 
 impl Running {
-    fn stop(self) {
-        self.session.stop().unwrap();
+    /// The frames by how many of the capture's buffers were out (`CaptureStats::lent`).
+    fn stop(mut self) -> [u64; bsp_capture::session::MOST_BUFFERS] {
+        self.session.park();
         if let Some(mut path) = self.path {
             path.stop();
         }
+        let stats = self.session.stop().unwrap();
+        assert_eq!(stats.overdue, 0);
+        stats.lent
     }
 }
 
@@ -191,21 +200,25 @@ fn e2e_each_part_prints_what_it_costs_a_load() {
     // The clocks settle under the load.
     rate_over(PART_SPAN);
     let mut lost = PARTS.map(|_| Vec::with_capacity(ROUNDS));
+    let mut out = PARTS.map(|_| [0_u64; bsp_capture::session::MOST_BUFFERS]);
     let mut before = rate_over(PART_SPAN);
     for _ in 0..ROUNDS {
-        for (part, lost) in PARTS.iter().zip(&mut lost).filter(|(part, _)| wanted(**part)) {
+        let parts = PARTS.iter().zip(lost.iter_mut().zip(&mut out));
+        for (part, (lost, out)) in parts.filter(|(part, _)| wanted(**part)) {
             let running = part.start(&window, part_recording());
             rate_over(Duration::from_secs(1));
             let beside = rate_over(PART_SPAN);
-            running.stop();
+            for (sum, frames) in out.iter_mut().zip(running.stop()) {
+                *sum += frames;
+            }
             let after = rate_over(PART_SPAN);
             lost.push(100.0 * (1.0 - beside / f64::midpoint(before, after)));
             before = after;
         }
     }
-    for (part, lost) in PARTS.iter().zip(&lost).filter(|(part, _)| wanted(**part)) {
+    for ((part, lost), out) in PARTS.iter().zip(&lost).zip(out).filter(|((p, _), _)| wanted(**p)) {
         let mean = lost.iter().sum::<f64>() / f64::from(u32::try_from(lost.len()).unwrap());
-        println!("up to {part:?}: the load loses {mean:.2} % ({lost:.2?})");
+        println!("up to {part:?}: the load loses {mean:.2} % ({lost:.2?}); buffers out {out:?}");
     }
     load.stop().unwrap();
     window.close().unwrap();
@@ -231,7 +244,7 @@ fn e2e_each_part_prints_what_it_submits() {
         #[expect(clippy::disallowed_methods, reason = "the part settles")]
         std::thread::sleep(Duration::from_secs(1));
         measured(&format!("up to {part:?}"));
-        running.stop();
+        println!("frames with one, two and more buffers out: {:?}", running.stop());
     }
     window.close().unwrap();
 }

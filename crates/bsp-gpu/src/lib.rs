@@ -1,8 +1,8 @@
 //! Everything the recording pipeline does on the GPU besides capture and encode (PL-06): the
 //! D3D11 device on the game's adapter, the texture pools, the conversion of a BGRA8 or, tone-mapped
 //! to SDR, an FP16 capture to NV12 (or, for 4:4:4, AYUV) with scaling, the HUD region statistics
-//! for the detectors, and GPU timers. And what a new video or a still is made with on the card out of
-//! decoded pictures (see Decoded pictures below).
+//! for the detectors, and GPU timers. And what a new video or a still is made with on the card out
+//! of decoded pictures (see Decoded pictures below).
 //!
 //! # Flow per frame
 //!
@@ -17,8 +17,8 @@
 //! - **`bsp-capture`** creates its WGC frame pool on [`GpuDevice::device`]; the device comes from
 //!   [`GpuDevice::new`] with [`AdapterChoice::of_setting`] (the settings' GPU, else the
 //!   high-performance adapter), never "adapter 0". The frame callback hands the surface on as a
-//!   [`CaptureTexture::of_surface`]; the surface goes back to WGC once the passes over it are
-//!   queued.
+//!   [`CaptureTexture::of_surface`]; the surface goes back to WGC once the card ran the passes
+//!   over it ([`Reads`]).
 //! - **`bsp-engine`** owns an `Arc<GpuDevice>`, the pools, one [`Converter`] and one
 //!   [`RegionStats`] on its video thread. It sizes the output with [`output_size`] from the
 //!   content size and the setting, builds the pools with [`TexturePool::new`] and calls
@@ -44,9 +44,10 @@
 //!   thread's work do not mix; only the video thread binds compute state.
 //! - Leases move between threads; a slot returns on the thread that drops it.
 //! - Nothing the pipeline uses waits for the GPU: maps use `DO_NOT_WAIT`, queries `DONOTFLUSH`,
-//!   and both report "not yet" as `None` (PL-01). The only read-backs are the region masks (a few KB per tick),
-//!   the thumbnails of the black-capture check (BGRA, at most 160 pixels a side, at most twice a
-//!   second; see Thumbnails below) and timer queries; no full frame leaves the GPU (PL-06).
+//!   and both report "not yet" as `None` (PL-01). The only read-backs are the region masks (a few
+//!   KB per tick), the thumbnails of the black-capture check (BGRA, at most 160 pixels a side, at
+//!   most twice a second; see Thumbnails below) and timer queries; no full frame leaves the GPU
+//!   (PL-06).
 //! - After setup, acquire, copy, convert, submit and poll allocate nothing (RS-ENG-02; the GPU test
 //!   `convert_submit_and_poll_allocate_nothing_in_steady_state` proves it).
 //!
@@ -67,12 +68,12 @@
 //!
 //! # Decoded pictures
 //!
-//! - **`bsp-decode`** makes one [`PictureArray`] per decoder and hands a frame that is used out as a
-//!   [`PictureLease`]: a copy on the card in a texture a shader reads, from a bounded pool.
+//! - **`bsp-decode`** makes one [`PictureArray`] per decoder and hands a frame that is used out as
+//!   a [`PictureLease`]: a copy on the card in a texture a shader reads, from a bounded pool.
 //! - **An export** in the worker process makes each frame of a new video from it with a
 //!   [`Composer`]: layers, size, bars, fade, in one pass into the encoder's input.
-//! - **A still** is averaged and converted by a [`Shrinker`]; only the small RGBA picture comes back.
-//!   [`Shrinker::take`] is the one call here that waits for the GPU, on an event and without
+//! - **A still** is averaged and converted by a [`Shrinker`]; only the small RGBA picture comes
+//!   back. [`Shrinker::take`] is the one call here that waits for the GPU, on an event and without
 //!   holding the device: the thread that makes stills has nothing else to do. None of this runs in
 //!   the recorder's pipeline.
 //! - **One device, several users** (a player, the stills, the window): what a pass binds and draws
@@ -84,6 +85,7 @@ mod error;
 mod pending;
 mod platform;
 mod pool;
+mod reads;
 mod regions;
 mod shaders;
 mod shrink;
@@ -100,12 +102,14 @@ mod measure_tests;
 pub use compose::{ColourRange, Composer, Composition, Layer, MAX_LAYERS};
 pub use convert::Converter;
 pub use error::GpuError;
+pub use platform::texture::surface_size;
 pub use platform::{
     Adapter, AdapterChoice, AdapterInfo, CaptureTexture, DeviceRemoval, GPU_CLASS, GpuClass,
     GpuDevice, Hold, OutputFormat, OutputTexture, PictureArray, PictureFormat, PictureLayout,
     PictureLease, Topology, gpu_class, list_adapters,
 };
 pub use pool::{Lease, MAX_SLOTS, PoolTexture, TexturePool};
+pub use reads::Reads;
 pub use regions::{MAX_REGIONS, READBACK_SLOTS, RegionStats};
 pub use shrink::{Colours, IN_FLIGHT, Shrinker};
 pub use size::{MAX_DIMENSION, MAX_TAPS, ScalePlan, output_size};

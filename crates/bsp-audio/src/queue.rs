@@ -17,10 +17,12 @@
 //!   without a timeout while nothing waits; the producer unparks it once [`WAKE_CHUNKS`] chunks
 //!   came since the last wake, when one was lost, and at the end of the capture. So the encoder
 //!   thread wakes about 23 times a second a track instead of looking 100 times, and a packet
-//!   reaches the replay ring at most one chunk (21 ms) later. An unpark takes no lock and
-//!   allocates nothing, and one that comes before the park makes it return at once.
+//!   reaches the replay ring at most one chunk (21 ms) later. While something waits for the
+//!   next chunk ([`AudioConsumer::wake_for_each`]: a clip that is cut), each one wakes it. An
+//!   unpark takes no lock and allocates nothing, and one that comes before the park makes it
+//!   return at once.
 
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread::Thread;
 
@@ -52,6 +54,8 @@ struct Counters {
     max_depth: AtomicUsize,
     /// The consumer's thread, once it registered (module doc, Wake).
     consumer: OnceLock<Thread>,
+    /// The next chunk wakes the consumer, however few came.
+    urgent: AtomicBool,
     /// Rung after each push, for the device tests' wait ([`AudioConsumer::await_chunk`]).
     #[cfg(any(test, feature = "test-support"))]
     pushed: (std::sync::Mutex<()>, std::sync::Condvar),
@@ -159,7 +163,7 @@ impl AudioProducer {
             self.counters.lost_frames.fetch_add(frames as u64, Ordering::Relaxed);
             self.unannounced = WAKE_CHUNKS;
         }
-        if self.unannounced >= WAKE_CHUNKS {
+        if self.unannounced >= WAKE_CHUNKS || self.counters.urgent.load(Ordering::Acquire) {
             self.unannounced = 0;
             self.waker.wake();
         }
@@ -205,6 +209,12 @@ impl AudioConsumer {
     pub fn wake_this_thread(&self) {
         // Each queue has one consumer thread, which registers once; a second call keeps it.
         let _registered = self.counters.consumer.set(std::thread::current());
+    }
+
+    /// Whether each chunk wakes this end from now on (module doc, Wake). A look at the queue after
+    /// the call finds what came before it.
+    pub fn wake_for_each(&self, each: bool) {
+        self.counters.urgent.store(each, Ordering::Release);
     }
 
     /// Calls `f` with the next block and returns `true`, or returns `false` when nothing waits.
@@ -345,6 +355,25 @@ mod tests {
             drop(producer);
             assert_eq!(reader.join().unwrap(), frames);
         }
+    }
+
+    /// A cut waits for the next chunk, whichever it is: one wakes the consumer then, where two are
+    /// needed otherwise.
+    #[test]
+    fn a_single_chunk_wakes_a_consumer_that_asked_for_each() {
+        let (mut producer, mut consumer) = audio_queue(AudioTrackKind::Game, 8);
+        let (parks, parked) = std::sync::mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            consumer.wake_this_thread();
+            consumer.wake_for_each(true);
+            parks.send(()).unwrap();
+            while drain(&mut consumer).is_empty() {
+                std::thread::park();
+            }
+        });
+        parked.recv().unwrap();
+        feed(&mut producer, 0, CHUNK_FRAMES, 480);
+        reader.join().unwrap();
     }
 
     #[test]

@@ -77,7 +77,11 @@ impl TimerQueries {
 }
 
 /// Reads one query's result into `out`; `false` while it is not ready.
-fn get_data<T>(device: &GpuDevice, query: &ID3D11Query, out: &mut T) -> Result<bool, GpuError> {
+pub(super) fn get_data<T>(
+    device: &GpuDevice,
+    query: &ID3D11Query,
+    out: &mut T,
+) -> Result<bool, GpuError> {
     let context = device.context();
     // SAFETY: the vtable entry is GetData of this valid context, called with a query of the same
     // device and an out pointer and size describing `out`, the query type's data struct.
@@ -93,11 +97,11 @@ fn get_data<T>(device: &GpuDevice, query: &ID3D11Query, out: &mut T) -> Result<b
     if status == NOT_READY {
         return Ok(false);
     }
-    status.ok().context("GetData(timer)")?;
+    status.ok().context("GetData")?;
     Ok(true)
 }
 
-fn create_query(device: &GpuDevice, kind: D3D11_QUERY) -> Result<ID3D11Query, GpuError> {
+pub(super) fn create_query(device: &GpuDevice, kind: D3D11_QUERY) -> Result<ID3D11Query, GpuError> {
     let desc = D3D11_QUERY_DESC { Query: kind, MiscFlags: 0 };
     let mut query = None;
     // SAFETY: the desc is a valid local; the out pointer is a valid local.

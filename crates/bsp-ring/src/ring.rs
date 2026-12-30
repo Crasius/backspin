@@ -517,6 +517,12 @@ impl ReplayRing {
         Some(self.arena.newest_of(VIDEO)).filter(|newest| *newest != NEVER)
     }
 
+    /// The pts of the newest packet of `track`; `None` before its first.
+    pub fn newest_audio(&self, track: AudioTrackKind) -> Option<Timestamp> {
+        let newest = self.arena.newest_of(PacketKind::Audio(track).stream());
+        Some(newest).filter(|newest| *newest != NEVER)
+    }
+
     fn is_storable(&self, data: &[u8]) -> bool {
         u32::try_from(data.len()).is_ok_and(|len| u64::from(len) <= self.budget)
     }

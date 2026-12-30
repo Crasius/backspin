@@ -5,12 +5,13 @@
 //! `tmp/save-io-measure/`. The save writes no picture: the recorder decodes no
 //! video.
 //!
-//! `cargo test --release -p bsp-engine --lib save_measure -- --ignored --nocapture --test-threads=1`
+//! `cargo test --release -p bsp-engine --lib save_measure -- --ignored --nocapture
+//! --test-threads=1`
 //!
 //! - **Packets.** 144 fps with a keyframe each second. A keyframe is ffmpeg's `testsrc2` frame
 //!   padded by a padding OBU to three average frames, a delta frame a temporal delimiter and a
-//!   padding OBU, so the bytes are those of 100 Mbit/s and the file is a valid stream. AAC packets of
-//!   512 bytes, 1024 samples at 48 kHz (192 kbit/s).
+//!   padding OBU, so the bytes are those of 100 Mbit/s and the file is a valid stream. AAC packets
+//!   of 512 bytes, 1024 samples at 48 kHz (192 kbit/s).
 //! - **The ring** holds them as the session's does (`crate::ring`, Packet bytes), in each storage
 //!   mode (`BSP_SAVE_IO_RING=memory` or `ssd` for one of them): in SSD mode its file lies
 //!   in the measurement's local folder, and the fill runs at four times real time so the spill
@@ -541,7 +542,7 @@ fn record_in_real_time(stream: &Stream1440, paths: &AppPaths, mode: Mode) -> Str
     draft.kind = ClipKind::Recording;
     let parts = WriterParts {
         video: video_out,
-        audio: audio_out,
+        audio: vec![audio_out],
         specs: Arc::new(specs),
         draft,
         paths: paths.clone(),

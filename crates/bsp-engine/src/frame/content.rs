@@ -157,12 +157,19 @@ impl ContentCheck {
 
     /// Reads the thumbnails that are done, then submits `texture` (the copy of the frame stamped
     /// `at`) when a check is due. Never waits.
-    pub(crate) fn on_frame(&mut self, device: &GpuDevice, texture: &CaptureTexture, at: Timestamp) {
-        if let Err(error) = self.step(device, texture, at) {
+    /// `true` when a pass over `texture` was queued.
+    pub(crate) fn on_frame(
+        &mut self,
+        device: &GpuDevice,
+        texture: &CaptureTexture,
+        at: Timestamp,
+    ) -> bool {
+        self.step(device, texture, at).unwrap_or_else(|error| {
             tracing::warn!("the black-capture check is off for this session: {error}");
             self.pass = None;
             self.watch.publish(None);
-        }
+            false
+        })
     }
 
     fn step(
@@ -170,9 +177,9 @@ impl ContentCheck {
         device: &GpuDevice,
         texture: &CaptureTexture,
         at: Timestamp,
-    ) -> Result<(), GpuError> {
+    ) -> Result<bool, GpuError> {
         let Self { pass, next, run, watch, tone, checks } = self;
-        let Some(pass) = pass.as_mut() else { return Ok(()) };
+        let Some(pass) = pass.as_mut() else { return Ok(false) };
         // A result is a frame or two old; only a colour-follow rebuild changes the format between.
         let hdr = matches!(texture.format(), CaptureFormat::Rgba16Float(_));
         let read = |view: FrameView<'_>| (Spread::of(view), Highlights::of(view));
@@ -180,12 +187,13 @@ impl ContentCheck {
             watch.publish(run.observe(time, spread.is_some_and(Spread::one_colour)));
             tone.observe(time, hdr, highlights);
         }
-        if next.is_none_or(|due| at >= due) {
+        let is_due = next.is_none_or(|due| at >= due);
+        if is_due {
             *next = Some(at + CHECK_EVERY);
             pass.submit(device, texture, at)?;
             *checks += 1;
         }
-        Ok(())
+        Ok(is_due)
     }
 }
 

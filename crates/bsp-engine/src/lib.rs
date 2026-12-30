@@ -16,7 +16,7 @@
 //! | WGC callback | session (bsp-capture's frame pool thread) | capture lease, `copy_from_surface`, push to the capture hand-off, wake the video thread | nothing |
 //! | video (`bsp-engine video`) | session | `FramePacer`, output lease, `Converter::convert`; the black-capture check (`frame::content`); the HUD detector (below); NVENC open (lazily, at the first frame's size), `register`, `submit`, `drain`, `push_video` into the ring, the recording's video feed | its input, until the pacer's next slot closes or the statistics are due; after a repeat, before a cut and at a recording's end NVENC's frames in flight, each at most one frame period |
 //! | audio capture (`bsp-audio <track>`, up to 3) | session (bsp-audio) | WASAPI process loopback of the game tree and of all but it, the microphone; the audio queues | the WASAPI event |
-//! | audio encoder (`bsp-engine audio`) | session | pops every track's queue, `AacEncoder::encode`, `push_audio` into the ring, the recording's audio feed | its input, at most 10 ms |
+//! | audio encoder (`bsp-engine audio`) | session | pops every track's queue, `AacEncoder::encode`, `push_audio` into the ring, the recording's audio feed | its input: a queue's second chunk or end, or a command |
 //! | disk (`bsp-engine disk`) | engine | clip files (`ClipWriter`), their input tracks and sidecars, recovery of a recording a crash left behind, today's auto-clip bytes | its job channel |
 //! | recording writer (`bsp-engine recording`) | one recording | `FragmentWriter`, `recording-state.json`, the input track, the sidecar | its feeds |
 //! | GSI listener (`gsi-listener`) | while `integrations.installed` lists an API (bsp-events) | loopback HTTP from every push game (CS2, Dota 2) | `WSAPoll` |

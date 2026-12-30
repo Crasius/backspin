@@ -92,7 +92,7 @@ use bsp_model::time::{Clock, TimeSpan, Timestamp};
 use bsp_model::units::ByteSize;
 use bsp_store::AppPaths;
 
-use crate::audio::{AudioStart, AudioTracks};
+use crate::audio::{AudioEncoding, AudioStart, AudioTracks};
 use crate::clips::timeline::SessionSpecs;
 use crate::clock::SharedClock;
 use crate::config;
@@ -296,11 +296,13 @@ impl Live {
     fn start_audio(&mut self, start: LiveStart<'_>) -> Vec<(AudioTrackKind, String)> {
         let (audio, failed) = AudioTracks::start(AudioStart {
             sources: config::audio_sources(&start.settings.audio, start.sighting.pid),
-            bitrate: start.settings.audio.bitrate,
-            clock: start.clock.clone(),
-            ring: Arc::clone(&self.ring),
-            specs: Arc::clone(&self.specs),
-            counters: Arc::clone(start.counters),
+            encoding: AudioEncoding {
+                bitrate: start.settings.audio.bitrate,
+                clock: start.clock.clone(),
+                ring: Arc::clone(&self.ring),
+                specs: Arc::clone(&self.specs),
+                counters: Arc::clone(start.counters),
+            },
         });
         self.audio = Some(audio);
         failed

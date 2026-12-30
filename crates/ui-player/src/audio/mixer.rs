@@ -29,7 +29,8 @@
 //!   marks, restarts the count of frames handed out (`shared` module doc) and fades in. Until the
 //!   callback adopts the segment the UI wants, the old one fades out and then nothing plays.
 //! - **The decode thread's wake.** [`MixFeed::fill`] says when the decode thread has work: a new
-//!   segment was taken on, [`REFILL`] of sound went out since it last said so, or a ring ran short.
+//!   segment was taken on, [`REFILL`] of sound went out since it last said so, a ring ran short, or
+//!   a pause has faded out, after which the device can rest.
 //!   The output then unparks it (`device`), so that thread needs no timer: a ring gets emptier only
 //!   here.
 
@@ -178,7 +179,8 @@ impl MixFeed {
             self.shared.add_starved(short);
         }
         self.unfilled += self.handed - before;
-        let wants_decode = adopted || ran_short || self.unfilled >= self.refill;
+        let fell_silent = made == 0 && !self.shared.playing() && self.shared.fell_silent();
+        let wants_decode = adopted || ran_short || fell_silent || self.unfilled >= self.refill;
         if wants_decode {
             self.unfilled = 0;
         }

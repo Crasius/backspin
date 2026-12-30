@@ -8,6 +8,11 @@
 //! top-left rule on an edge function that is exact in both directions), so a translucent shape
 //! shows no seam and no gap.
 //!
+//! A large triangle of one colour, a plate's, is filled row by row in whole numbers. The result is
+//! the same: what a pixel takes is a whole number of 255ths, so it never lies on a half, and the
+//! way over fractions misses it by far less than its distance from the next half
+//! ([`FLAT_AREA`]).
+//!
 //! The canvas holds premultiplied RGBA: what "over" blending onto video needs. A part is at
 //! most a few hundred pixels a side and is drawn once per exported frame; nothing here runs
 //! while a game is recorded.
@@ -37,22 +42,52 @@ struct Corner {
     colour: [f32; 4],
 }
 
-/// The edge function of the line from `a` to `b` at `p`: positive on one side, negative on the
-/// other. The two points are taken in one fixed order, so the value for `b` to `a` is exactly
-/// the negative.
-fn edge(a: [f32; 2], b: [f32; 2], p: [f32; 2]) -> f32 {
-    let raw =
-        |a: [f32; 2], b: [f32; 2]| (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
-    if (a[0], a[1]) <= (b[0], b[1]) { raw(a, b) } else { -raw(b, a) }
+/// Twice the area in pixels from which a triangle of one colour is filled in whole numbers. The
+/// weights of a smaller one add up to its area less exactly, and its colour then comes out a
+/// little beside its own.
+const FLAT_AREA: f32 = 128.0;
+
+/// The edge function of the line from one point to another: positive on one side of it, negative on
+/// the other. The two points are taken in one fixed order, so the value of the line back is
+/// exactly the negative.
+#[derive(Clone, Copy)]
+struct Edge {
+    at: [f32; 2],
+    across: f32,
+    down: f32,
+    /// -1 where the points were turned.
+    sign: f32,
+    /// Whether a pixel centre exactly on the line belongs to the triangle whose inside the function
+    /// calls positive: on its top edge (level, the inside below it) and on a left edge (running
+    /// up, the inside right of it) it does.
+    owns: bool,
 }
 
-/// Whether a pixel centre exactly on the edge from `a` to `b` belongs to the triangle whose
-/// inside the edge function calls positive: on its top edge (level, the inside below it) and
-/// on a left edge (running up, the inside right of it) it does.
-fn owns(a: [f32; 2], b: [f32; 2]) -> bool {
-    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-    (dy == 0.0 && dx > 0.0) || dy < 0.0
+impl Edge {
+    fn new(from: [f32; 2], to: [f32; 2]) -> Self {
+        let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
+        let owns = (dy == 0.0 && dx > 0.0) || dy < 0.0;
+        let is_turned = (from[0], from[1]) > (to[0], to[1]);
+        let (at, end, sign) = if is_turned { (to, from, -1.0) } else { (from, to, 1.0) };
+        Self { at, across: end[0] - at[0], down: end[1] - at[1], sign, owns }
+    }
+
+    /// Its part that is the same for a whole row of pixels.
+    fn row(&self, y: f32) -> f32 {
+        self.across * (y - self.at[1])
+    }
+
+    fn value(&self, row: f32, x: f32) -> f32 {
+        (row - self.down * (x - self.at[0])) * self.sign
+    }
+
+    fn has(&self, value: f32) -> bool {
+        value > 0.0 || (value == 0.0 && self.owns)
+    }
 }
+
+/// So few columns are looked at one by one: asking which of them a triangle can have costs more.
+const FEW_COLUMNS: usize = 4;
 
 /// The pixels of row `y` a triangle can have among `columns`: a little more than it has, for whether
 /// one is in it the edge functions say. A long thin one has few in its box.
@@ -138,24 +173,19 @@ impl Canvas {
         bytes.and_then(|bytes| <[u8; 4]>::try_from(bytes).ok()).unwrap_or([0; 4])
     }
 
-    /// Blends a straight colour over the pixel at `x`, `y`.
+    /// The pixels of row `y` in `columns`, which lie on the canvas.
+    fn row(&mut self, y: u32, columns: Range<u32>) -> &mut [[u8; 4]] {
+        let start = y as usize * self.width as usize;
+        let row = start + columns.start as usize..start + columns.end as usize;
+        self.pixels.as_chunks_mut::<4>().0.get_mut(row).unwrap_or_default()
+    }
+
+    /// Blends a straight colour over the pixel at `x`, `y`; nothing outside the canvas.
     fn blend(&mut self, x: u32, y: u32, colour: [f32; 4]) {
-        let alpha = (colour[3] / 255.0).clamp(0.0, 1.0);
-        if alpha <= 0.0 || x >= self.width || y >= self.height {
-            return;
-        }
-        let at = (y as usize * self.width as usize + x as usize) * 4;
-        let Some(pixel) = self.pixels.get_mut(at..at + 4) else { return };
-        let over = [colour[0] * alpha, colour[1] * alpha, colour[2] * alpha, colour[3]];
-        for (under, over) in pixel.iter_mut().zip(over) {
-            let blended = over + f32::from(*under) * (1.0 - alpha);
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "clamped to 0..=255 before the cast"
-            )]
-            let byte = blended.round().clamp(0.0, 255.0) as u8;
-            *under = byte;
+        if x < self.width
+            && let Some(pixel) = self.row(y, x..x + 1).first_mut()
+        {
+            blend(pixel, colour);
         }
     }
 
@@ -177,16 +207,22 @@ impl Canvas {
                 colour: colour.map(f32::from),
             })
         };
+        let colour = |index: &u32| mesh.vertices.get(*index as usize).map(|own| own.colour);
         for triangle in mesh.indices.get(part).unwrap_or(&[]).as_chunks::<3>().0 {
             let mut corners = triangle.iter().filter_map(corner);
+            let mut colours = triangle.iter().filter_map(colour);
             if let (Some(a), Some(b), Some(c)) = (corners.next(), corners.next(), corners.next()) {
-                self.triangle(a, b, c);
+                let first = colours.next();
+                let flat = first.filter(|first| colours.all(|other| other == *first));
+                self.triangle(a, (b, c), flat);
             }
         }
     }
 
-    fn triangle(&mut self, a: Corner, mut b: Corner, mut c: Corner) {
-        let mut area = edge(a.pos, b.pos, c.pos);
+    /// Draws one triangle; `flat` is its colour when its corners have the same.
+    fn triangle(&mut self, a: Corner, (mut b, mut c): (Corner, Corner), flat: Option<[u8; 4]>) {
+        let base = Edge::new(a.pos, b.pos);
+        let mut area = base.value(base.row(c.pos[1]), c.pos[0]);
         if area < 0.0 {
             (b, c) = (c, b);
             area = -area;
@@ -195,40 +231,110 @@ impl Canvas {
             return;
         }
         let bound = |axis: usize, limit: u32| {
-            let values = [a.pos[axis], b.pos[axis], c.pos[axis]];
-            let low = values.iter().copied().fold(f32::INFINITY, f32::min).floor().max(0.0);
-            let high = values.iter().copied().fold(f32::NEG_INFINITY, f32::max).ceil();
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                clippy::cast_precision_loss,
-                reason = "clamped to the canvas, which is at most u32 wide"
-            )]
-            let range = (low as u32).min(limit)..(high.clamp(0.0, limit as f32) as u32).min(limit);
-            range
+            let (a, b, c) = (a.pos[axis], b.pos[axis], c.pos[axis]);
+            pixels_of(a.min(b).min(c), a.max(b).max(c), limit)
         };
         let (columns, rows) = (bound(0, self.width), bound(1, self.height));
-        let sides = [(b, c), (c, a), (a, b)];
+        let flat = flat.filter(|_| area >= FLAT_AREA);
+        let sides = [(b, c), (c, a), (a, b)].map(|(from, to)| Edge::new(from.pos, to.pos));
+        #[expect(clippy::cast_precision_loss, reason = "pixel coordinates of a small canvas")]
+        let centre = |at: u32| at as f32 + 0.5;
         for y in rows {
-            for x in within([a.pos, b.pos, c.pos], y, columns.clone()) {
-                #[expect(
-                    clippy::cast_precision_loss,
-                    reason = "pixel coordinates of a small canvas"
-                )]
-                let centre = [x as f32 + 0.5, y as f32 + 0.5];
-                let weights = sides.map(|(from, to)| {
-                    let weight = edge(from.pos, to.pos, centre);
-                    (weight > 0.0 || (weight == 0.0 && owns(from.pos, to.pos))).then_some(weight)
-                });
-                let [Some(wa), Some(wb), Some(wc)] = weights else { continue };
-                let colour = std::array::from_fn(|channel| {
-                    (a.colour[channel] * wa + b.colour[channel] * wb + c.colour[channel] * wc)
-                        / area
-                });
-                self.blend(x, y, colour);
+            let row = sides.map(|side| side.row(centre(y)));
+            let columns = if columns.len() > FEW_COLUMNS {
+                within([a.pos, b.pos, c.pos], y, columns.clone())
+            } else {
+                columns.clone()
+            };
+            let weights = |x: u32| -> [f32; 3] {
+                let x = centre(x);
+                std::array::from_fn(|at| sides[at].value(row[at], x))
+            };
+            let has = |weights: [f32; 3]| {
+                sides.iter().zip(weights).all(|(side, weight)| side.has(weight))
+            };
+            if let Some(colour) = flat {
+                // Each edge function only grows or only falls along a row, so what lies in the
+                // triangle is one run.
+                let mut columns = columns;
+                let start = columns.find(|x| has(weights(*x)));
+                let end = columns.rfind(|x| has(weights(*x))).or(start);
+                if let (Some(start), Some(end)) = (start, end) {
+                    fill(self.row(y, start..end + 1), colour);
+                }
+                continue;
+            }
+            for (x, pixel) in columns.clone().zip(self.row(y, columns)) {
+                let weights = weights(x);
+                if !has(weights) {
+                    continue;
+                }
+                let [wa, wb, wc] = weights;
+                blend(
+                    pixel,
+                    std::array::from_fn(|channel| {
+                        (a.colour[channel] * wa + b.colour[channel] * wb + c.colour[channel] * wc)
+                            / area
+                    }),
+                );
             }
         }
     }
+}
+
+/// The pixels from `low` to `high` that lie before `limit`.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    reason = "a cast ends at the type's bounds, and the limit follows"
+)]
+fn pixels_of(low: f32, high: f32, limit: u32) -> Range<u32> {
+    // `f32::floor` and `f32::ceil` are calls on a processor that is only known to be 64 bit.
+    let whole = high as u32;
+    let end = whole.saturating_add(u32::from(high > whole as f32));
+    (low as u32).min(limit)..end.min(limit)
+}
+
+/// Blends the straight colour `colour` over `pixels` (module doc).
+fn fill(pixels: &mut [[u8; 4]], colour: [u8; 4]) {
+    let alpha = u32::from(colour[3]);
+    let left = 255 - alpha;
+    let mut over = colour.map(|channel| u32::from(channel) * alpha);
+    over[3] = alpha * 255;
+    for pixel in pixels {
+        *pixel = std::array::from_fn(|at| nearest(over[at] + u32::from(pixel[at]) * left));
+    }
+}
+
+/// `of` 255ths of 255 as the nearest byte, for up to 255 times 255.
+const fn nearest(of: u32) -> u8 {
+    #[expect(clippy::cast_possible_truncation, reason = "at most 255")]
+    let byte = (((of + 128) * 257) >> 16) as u8;
+    byte
+}
+
+/// Blends a straight colour over `pixel`.
+fn blend(pixel: &mut [u8; 4], colour: [f32; 4]) {
+    let alpha = (colour[3] / 255.0).clamp(0.0, 1.0);
+    if alpha <= 0.0 {
+        return;
+    }
+    let over = [colour[0] * alpha, colour[1] * alpha, colour[2] * alpha, colour[3]];
+    *pixel = std::array::from_fn(|at| to_byte(over[at] + f32::from(pixel[at]) * (1.0 - alpha)));
+}
+
+/// The nearest whole number, a half up, within a byte. `f32::round` is a call on a processor that
+/// is only known to be 64 bit.
+fn to_byte(value: f32) -> u8 {
+    let value = value.clamp(0.0, 255.0);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "clamped to 0..=255 before the cast"
+    )]
+    let whole = value as u8;
+    whole + u8::from(value - f32::from(whole) >= 0.5)
 }
 
 #[cfg(test)]

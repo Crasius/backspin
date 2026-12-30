@@ -480,7 +480,9 @@ fn host(output: Option<Output>) -> (i64, Vec<u8>) {
             let data = planes.iter().flat_map(|&p| frame.plane(p).unwrap().data.to_vec()).collect();
             (frame.pts(), data)
         }
-        Some(Decoded::Video { .. }) => panic!("oneVPL hands out frames in system memory"),
+        Some(Decoded::Video { .. } | Decoded::Texture { .. }) => {
+            panic!("oneVPL hands out frames in system memory")
+        }
         None => panic!("no frame"),
     }
 }

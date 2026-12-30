@@ -4,8 +4,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::CloudCopy;
-use bsp_model::time::{Clock as _, TimeSpan};
-use bsp_model::units::{Bitrate, ByteSize};
+use bsp_model::units::ByteSize;
 
 use super::test_support::{Bench, bytes};
 use super::{Downloaded, TransferError, file_stamp};
@@ -21,7 +20,7 @@ fn download(
     target: &FakeTarget,
     copy: &CloudCopy,
 ) -> Result<Downloaded, TransferError> {
-    bench.with(target, None, |transfer| transfer.download(copy, &bench.path(BACK)))
+    bench.with(target, |transfer| transfer.download(copy, &bench.path(BACK)))
 }
 
 /// The files in the folder of `path`.
@@ -60,7 +59,7 @@ fn a_download_tells_how_far_it_is_up_to_the_copys_size() {
     let heard = std::cell::RefCell::new(Vec::new());
     let told = |done: u64, total: u64| heard.borrow_mut().push((done, total));
     let back = bench.path(BACK);
-    bench.with(&target, None, |transfer| transfer.download_told(&copy, &back, &told)).unwrap();
+    bench.with(&target, |transfer| transfer.download_told(&copy, &back, &told)).unwrap();
     let heard = heard.into_inner();
     assert_eq!((heard.first(), heard.last()), (Some(&(0, 3500)), Some(&(3500, 3500))));
     assert!(heard.len() > 2, "between the start and the end too: {heard:?}");
@@ -143,23 +142,14 @@ fn a_failed_read_is_tried_again_and_a_missing_object_is_not() {
 }
 
 #[test]
-fn a_download_keeps_to_the_rate_and_ends_at_a_stop() {
-    let bench = Bench::new("paced");
+fn a_download_that_is_stopped_leaves_no_file() {
+    let bench = Bench::new("stopped-download");
     let target = FakeTarget::new();
     let video = bench.file(VIDEO, 3500);
     let copy = bench.upload_to(&target, &video);
     let back = bench.path(BACK);
-    let before = bench.clock.now();
-    // 8 kbit/s is 1000 bytes a second: 3500 bytes take 3.5 s on the clock.
-    let rate = Some(Bitrate::from_kbps(8));
-    let paced = bench.with(&target, rate, |transfer| transfer.download(&copy, &back));
-    assert!(paced.unwrap().proven);
-    let took = bench.clock.now().since(before);
-    assert!(took >= TimeSpan::from_millis(3400) && took <= TimeSpan::from_millis(3600), "{took}");
-
-    fs::remove_file(&back).unwrap();
     bench.wait.stop();
-    let stopped = bench.with(&target, rate, |transfer| transfer.download(&copy, &back));
+    let stopped = bench.with(&target, |transfer| transfer.download(&copy, &back));
     assert!(matches!(stopped, Err(TransferError::Stopped)), "{stopped:?}");
     assert!(beside(&back).is_empty(), "no temp file stays");
 }

@@ -29,8 +29,8 @@ use crate::platform::worker;
 
 /// All of an export, in the parts its progress counts.
 pub const WHOLE: u64 = 1000;
-/// Where the picture's and the file's shares begin (our own: the picture takes nearly all of it).
-const PICTURE_FROM: u64 = 50;
+/// Where the file's share begins (our own: the frames, or the sound of a job that keeps the
+/// picture, take nearly all of it).
 const FILE_FROM: u64 = 950;
 
 /// Starts export workers (module doc).
@@ -146,8 +146,7 @@ fn follow(output: impl Read, told: &dyn Fn(u64, u64)) -> Option<Result<(), Expor
         match ExportNotice::from_line(&line) {
             Some(ExportNotice::Progress { step, frames_done, frames, .. }) => {
                 let (from, to) = match step {
-                    ExportStep::Reading => (0, PICTURE_FROM),
-                    ExportStep::Encoding => (PICTURE_FROM, FILE_FROM),
+                    ExportStep::Reading | ExportStep::Encoding => (0, FILE_FROM),
                     ExportStep::Writing => (FILE_FROM, WHOLE),
                 };
                 let part = (to - from) * frames_done.min(frames) / frames.max(1);

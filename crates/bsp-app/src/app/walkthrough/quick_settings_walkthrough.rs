@@ -380,7 +380,7 @@ fn the_recording_card_starts_and_stops_a_long_recording_and_goes_back_when_refus
     assert_eq!(record_card(&stage, STOP_RECORDING.get()), running, "the running card says so");
     assert!(stage.harness.query_by_role_and_label(Role::Button, START_RECORDING.get()).is_none());
     assert!(is_open(&stage), "the card keeps the popover open");
-    shots::save(&mut stage.harness, "quick-settings-recording").unwrap();
+    shots::save(&stage.harness, "quick-settings-recording").unwrap();
     stage.check_frame();
     stage.world.recorder.refuse_toggle("the disk is full");
     click_on(&mut stage, Role::Button, STOP_RECORDING.get());
@@ -653,7 +653,7 @@ fn the_quick_settings_shots() {
             open(&mut stage);
             stage.harness.hover_at(Pos2::new(40.0, 700.0));
             stage.settle();
-            shots::save(&mut stage.harness, &format!("quick-settings-{look}-{count}")).unwrap();
+            shots::save(&stage.harness, &format!("quick-settings-{look}-{count}")).unwrap();
         }
         let mut stage = started(&format!("quick-shot-{look}-held"), Some(&[]));
         ui_theme::theme::activate(&stage.harness.ctx, theme);
@@ -661,6 +661,6 @@ fn the_quick_settings_shots() {
         click_on(&mut stage, Role::RadioButton, "60");
         stage.harness.hover_at(Pos2::new(40.0, 700.0));
         stage.settle();
-        shots::save(&mut stage.harness, &format!("quick-settings-{look}-apply-bar")).unwrap();
+        shots::save(&stage.harness, &format!("quick-settings-{look}-apply-bar")).unwrap();
     }
 }

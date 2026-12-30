@@ -14,7 +14,9 @@
 
 use bsp_i18n::t;
 use egui::accesskit::Role;
-use egui::{Popup, Rect, Response, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
+use egui::epaint::RectShape;
+use egui::layers::ShapeIdx;
+use egui::{Popup, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
 use ui_theme::text;
 use ui_theme::theme::fonts::TextWeight;
 use ui_theme::theme::tokens::{self, TypeRole, viewer};
@@ -60,36 +62,58 @@ enum Hint {
     Key(&'static str),
 }
 
-/// The scrim over `places.around.scrim` and its click (module doc); the card's and the details
-/// card's grounds over it, which keep their clicks.
-pub(in super::super) fn ground(ui: &mut Ui, stage: &mut Stage<'_>, places: &Places) {
-    let palette = theme::palette(ui.ctx());
-    let around = places.around;
-    ui.painter().rect_filled(around.scrim, 0, palette.viewer_scrim);
+/// The scrim over `rect` and its click (module doc).
+pub(super) fn scrim(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
+    ui.painter().rect_filled(rect, 0, theme::palette(ui.ctx()).viewer_scrim);
     let popup_was_open = Popup::is_any_open(ui.ctx());
-    let scrim = ui.interact(around.scrim, ui.scope_id().with("viewer scrim"), Sense::click());
+    let scrim = ui.interact(rect, ui.scope_id().with("viewer scrim"), Sense::click());
     if scrim.clicked() && !popup_was_open {
         stage.intents.push(Intent::Back);
     }
-    let shadow = style::popup_shadow(&palette);
-    let radius = viewer::CARD_RADIUS;
-    let edge = Stroke::new(1.0, palette.line);
-    for (rect, id) in [(around.card, "viewer card"), (places.aside, "viewer panel")] {
-        ui.painter().add(shadow.as_shape(rect, radius));
-        ui.painter().rect(rect, radius, palette.panel, edge, StrokeKind::Outside);
+}
+
+/// The card's and the details card's grounds, which keep their clicks.
+pub(super) fn cards(ui: &Ui, places: &Places) {
+    for (rect, id) in [(places.around.card, "viewer card"), (places.aside, "viewer panel")] {
+        ui.painter().extend(card(ui, rect));
         ui.interact(rect, ui.scope_id().with(id), Sense::click());
     }
-    ui.painter().rect(
-        places.picture,
-        tokens::RADIUS_MEDIUM,
-        palette.frame,
-        edge,
-        StrokeKind::Inside,
-    );
+}
+
+fn card(ui: &Ui, rect: Rect) -> [Shape; 2] {
+    let palette = theme::palette(ui.ctx());
+    let shadow = style::popup_shadow(&palette);
+    let (radius, edge) = (viewer::CARD_RADIUS, Stroke::new(1.0, palette.line));
+    let ground = RectShape::new(rect, radius, palette.panel, edge, StrokeKind::Outside);
+    [shadow.as_shape(rect, radius).into(), ground.into()]
+}
+
+/// The ground of what add-ons have around or instead of the player. It keeps the clicks at once
+/// and is painted, under all of it, once it is known what is there.
+pub(super) struct Ground([ShapeIdx; 2]);
+
+impl Ground {
+    pub fn new(ui: &Ui, rect: Rect) -> Self {
+        ui.interact(rect, ui.scope_id().with("viewer ground"), Sense::click());
+        Self([Shape::Noop, Shape::Noop].map(|shape| ui.painter().add(shape)))
+    }
+
+    pub fn paint(self, ui: &Ui, rect: Rect) {
+        for (at, shape) in self.0.into_iter().zip(card(ui, rect)) {
+            ui.painter().set(at, shape);
+        }
+    }
+}
+
+/// The ground of the picture.
+pub(super) fn frame(ui: &Ui, rect: Rect) {
+    let palette = theme::palette(ui.ctx());
+    let edge = Stroke::new(1.0, palette.line);
+    ui.painter().rect(rect, tokens::RADIUS_MEDIUM, palette.frame, edge, StrokeKind::Inside);
 }
 
 /// The chevron to `step`'s clip in `rect` (module doc).
-pub(in super::super) fn chevron(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect, step: Step) {
+pub(super) fn chevron(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect, step: Step) {
     let tip = stage.session.neighbour_tips[step.slot()].clone();
     let has = stage.session.neighbours[step.slot()].is_some();
     let icon = match step {
@@ -137,7 +161,7 @@ fn paint_chevron(ui: &Ui, response: &Response, rect: Rect, (icon, has): (icons::
 }
 
 /// The key hint line in `rect`, centred (module doc); nothing in a narrow window.
-pub(in super::super) fn hint(ui: &mut Ui, rect: Rect, editing: bool) {
+pub(super) fn hint(ui: &mut Ui, rect: Rect, editing: bool) {
     if !rect.is_positive() {
         return;
     }

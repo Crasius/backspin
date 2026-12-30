@@ -1,7 +1,6 @@
 //! The settings pages as offscreen shots: each page at 1440 by 900 (the page's top is the window's
 //! title bar) on fixed sample data (`board_settings`), written only with `BSP_SHOTS` set
-//! (`ui_theme::test_support::shots`; run them one at a time, `--test-threads=1`: two harnesses
-//! rendering at once crashed wgpu here). Each test also pins the main rects to fixed values, so the
+//! (`ui_theme::test_support::shots`). Each test also pins the main rects to fixed values, so the
 //! geometry holds without the pictures.
 //!
 //! The games' pictures are plain JPEGs of one colour each, written at test time into a Steam folder
@@ -172,7 +171,7 @@ fn start(name: &str) -> Stage {
 fn shoot(stage: &mut Stage, board: &str) {
     stage.until("the pictures and the free space", |app| !app.settings.is_loading());
     stage.harness.run();
-    if let Some(path) = shots::save(&mut stage.harness, board).unwrap() {
+    if let Some(path) = shots::save(&stage.harness, board).unwrap() {
         assert!(path.is_file(), "{}", path.display());
     }
 }

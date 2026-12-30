@@ -733,10 +733,12 @@ fn store(state: &mut State, call: &Call, path: &str) -> Reply {
             let (from, to) = range.and_then(|range| range.split_once('-')).unwrap_or(("0", ""));
             let from: usize = from.parse().unwrap_or(0);
             let to = to.parse::<usize>().map_or(object.bytes.len(), |to| to + 1);
-            let Some(bytes) = object.bytes.get(from..to.min(object.bytes.len())) else {
+            let (to, total) = (to.min(object.bytes.len()), object.bytes.len());
+            let Some(bytes) = object.bytes.get(from..to).filter(|bytes| !bytes.is_empty()) else {
                 return reply(416, &Value::Null);
             };
-            Reply { status: 206, headers: Vec::new(), body: bytes.to_vec() }
+            let held = format!("bytes {from}-{}/{total}", to - 1);
+            Reply { status: 206, headers: vec![("content-range", held)], body: bytes.to_vec() }
         }
         _ => missing(),
     }

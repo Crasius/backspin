@@ -369,22 +369,24 @@ impl Widget for Player {
     }
 }
 
-/// What other add-ons show in a place this one opens.
-pub(crate) struct Region;
+/// A place whose content is somebody else's: a region with what other add-ons have in it, an area of
+/// the app, or what stood there before an add-on wrapped or replaced it. Its children are what
+/// stands there while nobody replaces it.
+pub(crate) struct Area;
 
-impl Widget for Region {
+impl Widget for Area {
     fn nature(&self, _: &Node) -> Nature {
-        Nature::BLOCK
+        Nature { gives: Gives::AsItIs, ..Nature::BLOCK }
     }
 
     fn wide<'d, S: Stage<'d>>(
         &self,
-        _: &mut View<'d, S>,
-        _: &S::Floor,
-        _: (&'d Node, Id),
+        view: &mut View<'d, S>,
+        on: &S::Floor,
+        (node, id): (&'d Node, Id),
         _: bool,
     ) -> f32 {
-        APP_PART
+        S::own_wide(view, on, node, id)
     }
 
     fn least<'d, S: Stage<'d>>(
@@ -393,6 +395,9 @@ impl Widget for Region {
         on: &S::Floor,
         at: (&'d Node, Id),
     ) -> f32 {
+        if at.0.children.is_empty() {
+            return view.wide(on, at.0, at.1).min(LEAST_BLOCK);
+        }
         least_of_widest(view, on, at)
     }
 
@@ -410,7 +415,8 @@ impl Widget for Region {
         S::own(view, on, here.node, here.id, here.rect);
     }
 
-    fn plain(&self, _: &mut Look, _: Parts<'_>) -> Option<(Kind, Vec<Node>)> {
-        None
+    fn plain(&self, _: &mut Look, parts: Parts<'_>) -> Option<(Kind, Vec<Node>)> {
+        let own = parts.read();
+        (!own.is_empty()).then_some((Kind::Column, own))
     }
 }

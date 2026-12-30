@@ -26,7 +26,7 @@ pub struct Job {
     pub range: Option<Trim>,
     pub video: Video,
     pub sound: Sound,
-    /// The layers add-ons draw over the clip, to burn in (`super::picture::layers`).
+    /// The layers add-ons draw over the clip, to burn in (`super::pass::layers`).
     pub layers: Option<PathBuf>,
     /// The settings' GPU; `None` takes the high-performance one.
     pub adapter: Option<GpuChoice>,
@@ -61,9 +61,9 @@ pub enum Sound {
 /// What an export is doing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
-    /// Reading and mixing the sound; only a job with a mixed track has this step.
+    /// Reading and mixing the sound; only a job that keeps the clip's picture has this step.
     Reading,
-    /// Decoding, scaling and encoding the frames.
+    /// Decoding and encoding the frames; the sound is mixed beside it.
     Encoding,
     /// Writing the file.
     Writing,
@@ -94,16 +94,16 @@ pub enum Event {
 /// Where the time of an export went, summed over its frames and its passes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Timings {
-    /// Reading and decoding the clip's samples and copying each frame out, on the decoder's
-    /// thread.
+    /// Waiting for the card's turn and opening its decoder, its encoder and the pass between them.
+    pub open: TimeSpan,
+    /// Reading the clip's samples, giving them to the card's decoder and the changed layers to its
+    /// memory, and waiting for either.
     pub decode: TimeSpan,
-    /// Drawing the layers and blending them.
+    /// Drawing the layers, on a thread beside it.
     pub paint: TimeSpan,
-    /// The smaller picture.
-    pub scale: TimeSpan,
-    /// The upload, the submit and the waits for the encoder.
+    /// Giving the card the new pictures and the encoder its frames, and the waits for the encoder.
     pub encode: TimeSpan,
-    /// Decoding, mixing and encoding the sound.
+    /// Decoding, mixing and encoding the sound, on a thread beside it.
     pub mix: TimeSpan,
     /// Writing the file from the spool and the sound.
     pub write: TimeSpan,
@@ -174,6 +174,13 @@ pub enum ExportError {
     Write(#[source] io::Error),
     #[error("the graphics card: {0}")]
     Gpu(String),
+    /// The graphics card was reset or taken away while the export was on it, twice
+    /// (`super::control`).
+    #[error("the graphics card went away: {0}")]
+    CardLost(String),
+    /// The wait for the card's turn among other exports failed.
+    #[error("the wait for the graphics card: {0}")]
+    Wait(#[source] io::Error),
     /// The graphics card's encoder does not make the job's codec.
     #[error("the graphics card does not encode {}", .0.label())]
     NoCodec(VideoCodec),
@@ -185,8 +192,9 @@ pub enum ExportError {
     /// The mixed track's AAC encoder failed.
     #[error("the mixed sound track: {0}")]
     Mix(String),
-    /// The decoder's thread did not start, or ended without its result.
-    #[error("the decoder's thread: {0}")]
+    /// A thread beside the pictures, the layers' or the sound's, did not start or ended without its
+    /// result.
+    #[error("a thread of the export: {0}")]
     Thread(String),
     /// The decoder ended with fewer frames than the part has.
     #[error("the decoder gave {decoded} of the part's {wanted} frames")]
@@ -216,6 +224,12 @@ pub enum Cause {
     Other,
 }
 
+impl From<bsp_gpu::GpuError> for ExportError {
+    fn from(error: bsp_gpu::GpuError) -> Self {
+        Self::Gpu(error.to_string())
+    }
+}
+
 impl ExportError {
     pub fn cause(&self) -> Cause {
         // ERROR_HANDLE_DISK_FULL and ERROR_DISK_FULL.
@@ -243,6 +257,8 @@ impl ExportError {
             Self::Write(_)
             | Self::Layers(_)
             | Self::Gpu(_)
+            | Self::CardLost(_)
+            | Self::Wait(_)
             | Self::Encoder(_)
             | Self::Mix(_)
             | Self::Thread(_)

@@ -4,8 +4,8 @@
 //! One [`Lanes`] is shared by every upload of a process. A call on the target that belongs to
 //! an upload holds a [`Lane`] while it runs, so at most [`Lanes::cap`] such calls are open at
 //! any moment, whatever the number of clips in flight and of parts each of them has left. A
-//! part's bytes are read from the disk only once its lane is taken, and dropped before the lane
-//! is free again, so the lanes bound the memory too: lanes times the part size.
+//! part's bytes are read from the disk as they go out, so the lanes bound the memory too: lanes times
+//! the buffers of a connection.
 //!
 //! # The numbers (our own)
 //! - [`CONNECTIONS`] = 16 lanes. One connection carried 121 Mbit/s to a bucket \[measured\], so a
@@ -15,7 +15,6 @@
 //!   measured here\]; 1 Gbit/s then takes 14. Sixteen cover both.
 //! - One file alone may take every lane: its parts in flight are bounded by the lanes, not by
 //!   a number of their own.
-//! - Memory: 16 lanes x 16 MiB parts = 256 MiB at most, for files below 160 GiB.
 //!
 //! # First
 //! A taker that says `first` (an upload the user started by hand) gets the next free lane

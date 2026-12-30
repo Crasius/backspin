@@ -5,6 +5,8 @@
 //! Each module is `#[cfg(test)]` so the test exemptions in `clippy.toml` cover its helpers too.
 
 #[cfg(test)]
+mod d3d11;
+#[cfg(test)]
 mod gpu;
 #[cfg(test)]
 mod measure;

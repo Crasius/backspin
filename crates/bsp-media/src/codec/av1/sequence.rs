@@ -1,6 +1,6 @@
-//! The AV1 sequence header (AV1 spec 5.5) up to the end of `color_config()`: the fields that
-//! fill the `av1C` record and the `av01` sample entry, and the colour description the
-//! thumbnail converter needs.
+//! The AV1 sequence header (AV1 spec 5.5): the fields that fill the `av1C` record and the `av01`
+//! sample entry, the colour description the thumbnail converter needs, and what the frame headers
+//! after it are read with (`super::frame`).
 //!
 //! Written from the spec and checked field by field against rav1d's `parse_seq_hdr`
 //! (`rav1d-1.1.0/src/obu.rs`) while rav1d was the crate's decoder; it left with every CPU video
@@ -8,6 +8,7 @@
 
 #![warn(clippy::string_slice, clippy::indexing_slicing)]
 
+use crate::codec::bits::Bits;
 use crate::error::{MediaError, Result};
 
 /// Chroma layout of the coded pictures.
@@ -45,94 +46,252 @@ pub struct SequenceInfo {
     pub reduced_still_picture_header: bool,
 }
 
-/// Parses `sequence_header_obu()` (AV1 spec 5.5) up to the end of `color_config()`.
-pub(super) fn parse_sequence_header(payload: &[u8]) -> Result<SequenceInfo> {
-    let mut b = BitReader::new(payload);
-    let profile = u8::try_from(b.bits(3)?).unwrap_or(u8::MAX);
-    if profile > 2 {
-        return Err(MediaError::Unsupported("AV1 profile"));
-    }
-    let _still_picture = b.bit()?;
-    let reduced_still_picture_header = b.bit()?;
-    let (level, tier) =
-        if reduced_still_picture_header { (b.bits(5)?, 0) } else { operating_points(&mut b)? };
-    let width_bits = b.bits(4)? + 1;
-    let height_bits = b.bits(4)? + 1;
-    let max_width = b.bits(width_bits)? + 1;
-    let max_height = b.bits(height_bits)? + 1;
-    if !reduced_still_picture_header && b.bit()? {
-        b.bits(4)?; // delta_frame_id_length_minus_2
-        b.bits(3)?; // additional_frame_id_length_minus_1
-    }
-    b.bits(3)?; // use_128x128_superblock, enable_filter_intra, enable_intra_edge_filter
-    if !reduced_still_picture_header {
-        b.bits(4)?; // interintra, masked compound, warped motion, dual filter
-        let order_hint = b.bit()?;
-        if order_hint {
-            b.bits(2)?; // enable_jnt_comp, enable_ref_frame_mvs
-        }
-        let choose_screen_content_tools = b.bit()?;
-        let screen_content_tools = choose_screen_content_tools || b.bit()?;
-        if screen_content_tools && !b.bit()? {
-            b.bit()?; // seq_force_integer_mv
-        }
-        if order_hint {
-            b.bits(3)?; // order_hint_bits_minus_1
-        }
-    }
-    b.bits(3)?; // enable_superres, enable_cdef, enable_restoration
-    let color = color_config(&mut b, profile)?;
-    Ok(SequenceInfo {
-        profile,
-        level: u8::try_from(level).unwrap_or(u8::MAX),
-        tier: u8::try_from(tier).unwrap_or(0),
-        bit_depth: color.bit_depth,
-        chroma: color.chroma,
-        chroma_sample_position: color.chroma_sample_position,
-        max_width,
-        max_height,
-        color: color.description,
-        full_range: color.full_range,
-        reduced_still_picture_header,
-    })
+/// `seq_force_screen_content_tools` and `seq_force_integer_mv` when each frame says it.
+pub(super) const SELECT: u8 = 2;
+
+/// One operating point: the layers it is made of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OperatingPoint {
+    pub idc: u32,
+    /// `decoder_model_present_for_this_op`.
+    pub has_decoder_model: bool,
 }
 
-/// Timing, decoder model and operating points; returns `seq_level_idx[0]` and `seq_tier[0]`.
-fn operating_points(b: &mut BitReader<'_>) -> Result<(u32, u32)> {
-    let mut decoder_model_info_present = false;
-    let mut buffer_delay_length = 0;
-    if b.bit()? {
-        // timing_info()
-        b.bits(32)?; // num_units_in_display_tick
-        b.bits(32)?; // time_scale
-        if b.bit()? {
-            b.uvlc()?; // num_ticks_per_picture_minus_1
+impl OperatingPoint {
+    /// Whether it holds the OBUs of a temporal and spatial layer; without layers it holds all.
+    pub fn holds(self, (temporal, spatial): (u32, u32)) -> bool {
+        self.idc == 0 || (self.idc >> temporal & 1 == 1 && self.idc >> (spatial + 8) & 1 == 1)
+    }
+}
+
+/// The whole sequence header: what the container uses, and what the frames are read and decoded
+/// with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(clippy::struct_excessive_bools, reason = "the flags of the spec's syntax")]
+pub struct Sequence {
+    pub info: SequenceInfo,
+    pub operating_points: Vec<OperatingPoint>,
+    /// `decoder_model_info_present_flag`, with the lengths of the times the frame headers hold.
+    pub has_decoder_model: bool,
+    pub equal_picture_interval: bool,
+    pub buffer_removal_time_bits: u32,
+    pub presentation_time_bits: u32,
+    pub width_bits: u32,
+    pub height_bits: u32,
+    pub has_frame_ids: bool,
+    pub frame_id_bits: u32,
+    pub delta_frame_id_bits: u32,
+    pub use_128x128_superblock: bool,
+    pub has_filter_intra: bool,
+    pub has_intra_edge_filter: bool,
+    pub has_interintra_compound: bool,
+    pub has_masked_compound: bool,
+    pub has_warped_motion: bool,
+    pub has_dual_filter: bool,
+    /// 0 without order hints.
+    pub order_hint_bits: u32,
+    pub has_jnt_comp: bool,
+    pub has_ref_frame_mvs: bool,
+    /// 0 or 1 for every frame, 2 when each frame says it.
+    pub force_screen_content_tools: u8,
+    pub force_integer_mv: u8,
+    pub has_superres: bool,
+    pub has_cdef: bool,
+    pub has_restoration: bool,
+    pub separate_uv_delta_q: bool,
+    pub has_film_grain: bool,
+}
+
+impl Sequence {
+    /// Reads `sequence_header_obu()` (AV1 spec 5.5).
+    pub fn read(payload: &[u8]) -> Result<Self> {
+        let mut b = Bits::new(payload);
+        let profile = b.small(3)?;
+        if profile > 2 {
+            return Err(MediaError::Unsupported("AV1 profile"));
         }
-        decoder_model_info_present = b.bit()?;
-        if decoder_model_info_present {
-            buffer_delay_length = b.bits(5)? + 1;
-            b.bits(32)?; // num_units_in_decoding_tick
-            b.bits(10)?; // buffer_removal_time_length_minus_1, frame_presentation_time_length_minus_1
+        let _still_picture = b.flag()?;
+        let reduced = b.flag()?;
+        let points = if reduced { Points::still(b.small(5)?) } else { Points::read(&mut b)? };
+        let width_bits = b.bits(4)? + 1;
+        let height_bits = b.bits(4)? + 1;
+        let max_width = b.bits(width_bits)? + 1;
+        let max_height = b.bits(height_bits)? + 1;
+        let has_frame_ids = !reduced && b.flag()?;
+        let (mut delta_frame_id_bits, mut frame_id_bits) = (0, 0);
+        if has_frame_ids {
+            delta_frame_id_bits = b.bits(4)? + 2;
+            frame_id_bits = b.bits(3)? + delta_frame_id_bits + 1;
+        }
+        let use_128x128_superblock = b.flag()?;
+        let (has_filter_intra, has_intra_edge_filter) = (b.flag()?, b.flag()?);
+        let tools = if reduced { Tools::STILL } else { Tools::read(&mut b)? };
+        let (has_superres, has_cdef, has_restoration) = (b.flag()?, b.flag()?, b.flag()?);
+        let color = color_config(&mut b, profile)?;
+        let has_film_grain = b.flag()?;
+        let info = SequenceInfo {
+            profile,
+            level: points.level,
+            tier: points.tier,
+            bit_depth: color.bit_depth,
+            chroma: color.chroma,
+            chroma_sample_position: color.chroma_sample_position,
+            max_width,
+            max_height,
+            color: color.description,
+            full_range: color.full_range,
+            reduced_still_picture_header: reduced,
+        };
+        Ok(Self {
+            info,
+            operating_points: points.all,
+            has_decoder_model: points.has_decoder_model,
+            equal_picture_interval: points.equal_picture_interval,
+            buffer_removal_time_bits: points.buffer_removal_time_bits,
+            presentation_time_bits: points.presentation_time_bits,
+            width_bits,
+            height_bits,
+            has_frame_ids,
+            frame_id_bits,
+            delta_frame_id_bits,
+            use_128x128_superblock,
+            has_filter_intra,
+            has_intra_edge_filter,
+            has_interintra_compound: tools.interintra_compound,
+            has_masked_compound: tools.masked_compound,
+            has_warped_motion: tools.warped_motion,
+            has_dual_filter: tools.dual_filter,
+            order_hint_bits: tools.order_hint_bits,
+            has_jnt_comp: tools.jnt_comp,
+            has_ref_frame_mvs: tools.ref_frame_mvs,
+            force_screen_content_tools: tools.screen_content,
+            force_integer_mv: tools.integer_mv,
+            has_superres,
+            has_cdef,
+            has_restoration,
+            separate_uv_delta_q: color.separate_uv_delta_q,
+            has_film_grain,
+        })
+    }
+}
+
+/// The tools a still picture's header leaves out.
+#[expect(clippy::struct_excessive_bools, reason = "the flags of the spec's syntax")]
+struct Tools {
+    interintra_compound: bool,
+    masked_compound: bool,
+    warped_motion: bool,
+    dual_filter: bool,
+    order_hint_bits: u32,
+    jnt_comp: bool,
+    ref_frame_mvs: bool,
+    /// `seq_force_screen_content_tools` and `seq_force_integer_mv`.
+    screen_content: u8,
+    integer_mv: u8,
+}
+
+impl Tools {
+    const STILL: Self = Self {
+        interintra_compound: false,
+        masked_compound: false,
+        warped_motion: false,
+        dual_filter: false,
+        order_hint_bits: 0,
+        jnt_comp: false,
+        ref_frame_mvs: false,
+        screen_content: SELECT,
+        integer_mv: SELECT,
+    };
+
+    fn read(b: &mut Bits<'_>) -> Result<Self> {
+        let (interintra_compound, masked_compound) = (b.flag()?, b.flag()?);
+        let (warped_motion, dual_filter) = (b.flag()?, b.flag()?);
+        let order_hint = b.flag()?;
+        let jnt_comp = order_hint && b.flag()?;
+        let ref_frame_mvs = order_hint && b.flag()?;
+        let screen_content = if b.flag()? { SELECT } else { b.small(1)? };
+        let integer_mv = if screen_content == 0 || b.flag()? { SELECT } else { b.small(1)? };
+        let order_hint_bits = if order_hint { b.bits(3)? + 1 } else { 0 };
+        Ok(Self {
+            interintra_compound,
+            masked_compound,
+            warped_motion,
+            dual_filter,
+            order_hint_bits,
+            jnt_comp,
+            ref_frame_mvs,
+            screen_content,
+            integer_mv,
+        })
+    }
+}
+
+/// Timing, decoder model and operating points.
+struct Points {
+    /// `seq_level_idx[0]` and `seq_tier[0]`.
+    level: u8,
+    tier: u8,
+    all: Vec<OperatingPoint>,
+    has_decoder_model: bool,
+    equal_picture_interval: bool,
+    buffer_removal_time_bits: u32,
+    presentation_time_bits: u32,
+}
+
+impl Points {
+    fn still(level: u8) -> Self {
+        Self {
+            level,
+            tier: 0,
+            all: vec![OperatingPoint { idc: 0, has_decoder_model: false }],
+            has_decoder_model: false,
+            equal_picture_interval: false,
+            buffer_removal_time_bits: 0,
+            presentation_time_bits: 0,
         }
     }
-    let initial_display_delay_present = b.bit()?;
-    let count = b.bits(5)? + 1;
-    let mut first = None;
-    for _ in 0..count {
-        b.bits(12)?; // operating_point_idc
-        let level = b.bits(5)?;
-        let tier = if level > 7 { b.bits(1)? } else { 0 };
-        if decoder_model_info_present && b.bit()? {
-            b.bits(buffer_delay_length)?; // decoder_buffer_delay
-            b.bits(buffer_delay_length)?; // encoder_buffer_delay
-            b.bit()?; // low_delay_mode_flag
+
+    fn read(b: &mut Bits<'_>) -> Result<Self> {
+        let mut points = Self::still(0);
+        points.all.clear();
+        let mut buffer_delay_length = 0;
+        if b.flag()? {
+            // timing_info()
+            b.bits(32)?; // num_units_in_display_tick
+            b.bits(32)?; // time_scale
+            points.equal_picture_interval = b.flag()?;
+            if points.equal_picture_interval {
+                b.uvlc()?; // num_ticks_per_picture_minus_1
+            }
+            points.has_decoder_model = b.flag()?;
+            if points.has_decoder_model {
+                buffer_delay_length = b.bits(5)? + 1;
+                b.bits(32)?; // num_units_in_decoding_tick
+                points.buffer_removal_time_bits = b.bits(5)? + 1;
+                points.presentation_time_bits = b.bits(5)? + 1;
+            }
         }
-        if initial_display_delay_present && b.bit()? {
-            b.bits(4)?;
+        let initial_display_delay_present = b.flag()?;
+        for at in 0..=b.bits(5)? {
+            let idc = b.bits(12)?;
+            let level = b.small(5)?;
+            let tier = if level > 7 { b.small(1)? } else { 0 };
+            let has_decoder_model = points.has_decoder_model && b.flag()?;
+            if has_decoder_model {
+                b.bits(buffer_delay_length)?; // decoder_buffer_delay
+                b.bits(buffer_delay_length)?; // encoder_buffer_delay
+                b.flag()?; // low_delay_mode_flag
+            }
+            if initial_display_delay_present && b.flag()? {
+                b.bits(4)?;
+            }
+            if at == 0 {
+                (points.level, points.tier) = (level, tier);
+            }
+            points.all.push(OperatingPoint { idc, has_decoder_model });
         }
-        first.get_or_insert((level, tier));
+        Ok(points)
     }
-    first.ok_or(MediaError::Malformed("AV1 operating points"))
 }
 
 struct ColorConfig {
@@ -141,12 +300,13 @@ struct ColorConfig {
     chroma_sample_position: u8,
     description: Option<ColorDescription>,
     full_range: bool,
+    separate_uv_delta_q: bool,
 }
 
 /// `color_config()` (AV1 spec 5.5.2).
-fn color_config(b: &mut BitReader<'_>, profile: u8) -> Result<ColorConfig> {
-    let high_bitdepth = b.bit()?;
-    let twelve_bit = profile == 2 && high_bitdepth && b.bit()?;
+fn color_config(b: &mut Bits<'_>, profile: u8) -> Result<ColorConfig> {
+    let high_bitdepth = b.flag()?;
+    let twelve_bit = profile == 2 && high_bitdepth && b.flag()?;
     let bit_depth = if twelve_bit {
         12
     } else if high_bitdepth {
@@ -154,12 +314,9 @@ fn color_config(b: &mut BitReader<'_>, profile: u8) -> Result<ColorConfig> {
     } else {
         8
     };
-    let mono = profile != 1 && b.bit()?;
-    let description = if b.bit()? {
-        let primaries = u8::try_from(b.bits(8)?).unwrap_or(2);
-        let transfer = u8::try_from(b.bits(8)?).unwrap_or(2);
-        let matrix = u8::try_from(b.bits(8)?).unwrap_or(2);
-        Some(ColorDescription { primaries, transfer, matrix })
+    let mono = profile != 1 && b.flag()?;
+    let description = if b.flag()? {
+        Some(ColorDescription { primaries: b.byte()?, transfer: b.byte()?, matrix: b.byte()? })
     } else {
         None
     };
@@ -169,9 +326,10 @@ fn color_config(b: &mut BitReader<'_>, profile: u8) -> Result<ColorConfig> {
         chroma_sample_position: 0,
         description,
         full_range: false,
+        separate_uv_delta_q: false,
     };
     if mono {
-        config.full_range = b.bit()?;
+        config.full_range = b.flag()?;
         config.chroma = Chroma::Mono;
         return Ok(config);
     }
@@ -180,13 +338,13 @@ fn color_config(b: &mut BitReader<'_>, profile: u8) -> Result<ColorConfig> {
         config.full_range = true;
         config.chroma = Chroma::Yuv444;
     } else {
-        config.full_range = b.bit()?;
+        config.full_range = b.flag()?;
         let (ss_x, ss_y) = match profile {
             0 => (true, true),
             1 => (false, false),
             _ if bit_depth == 12 => {
-                let ss_x = b.bit()?;
-                (ss_x, ss_x && b.bit()?)
+                let ss_x = b.flag()?;
+                (ss_x, ss_x && b.flag()?)
             }
             _ => (true, false),
         };
@@ -196,50 +354,9 @@ fn color_config(b: &mut BitReader<'_>, profile: u8) -> Result<ColorConfig> {
             _ => Chroma::Yuv444,
         };
         if ss_x && ss_y {
-            config.chroma_sample_position = u8::try_from(b.bits(2)?).unwrap_or(0);
+            config.chroma_sample_position = b.small(2)?;
         }
     }
-    b.bit()?; // separate_uv_delta_q
+    config.separate_uv_delta_q = b.flag()?;
     Ok(config)
-}
-
-/// MSB-first bit reader over an OBU payload.
-pub(super) struct BitReader<'a> {
-    data: &'a [u8],
-    bit: usize,
-}
-
-impl<'a> BitReader<'a> {
-    pub(super) fn new(data: &'a [u8]) -> Self {
-        Self { data, bit: 0 }
-    }
-
-    pub(super) fn bit(&mut self) -> Result<bool> {
-        let byte = *self.data.get(self.bit / 8).ok_or(MediaError::Truncated("AV1 header"))?;
-        let value = (byte >> (7 - self.bit % 8)) & 1;
-        self.bit += 1;
-        Ok(value == 1)
-    }
-
-    /// `f(n)` for `n` up to 32.
-    pub(super) fn bits(&mut self, n: u32) -> Result<u32> {
-        let mut value: u32 = 0;
-        for _ in 0..n.min(32) {
-            value = (value << 1) | u32::from(self.bit()?);
-        }
-        Ok(value)
-    }
-
-    /// `uvlc()` (AV1 spec 4.10.3).
-    fn uvlc(&mut self) -> Result<u32> {
-        let mut leading_zeros = 0;
-        while !self.bit()? {
-            leading_zeros += 1;
-            if leading_zeros >= 32 {
-                return Ok(u32::MAX);
-            }
-        }
-        let value = self.bits(leading_zeros)?;
-        Ok(value.saturating_add((1 << leading_zeros) - 1))
-    }
 }

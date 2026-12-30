@@ -3,10 +3,10 @@
 //! or loads the compiler (`d3dcompiler_47.dll`). They are not compiled by the build: a release is
 //! built on Linux, where the compiler does not exist (`ci/build-release.sh`).
 //!
-//! - **What stands for what** (`SOURCES` in the tests). Each bytecode is made of the tone map's
-//!   source and the pass's own, with the compiler's float rules of that pass. `made_of.txt` holds a
-//!   hash of both per shader; a test compares it with the sources of today, on any system, so a
-//!   changed source without its bytecode fails.
+//! - **What stands for what** (`SOURCES` in the tests). Each bytecode is made of the pass's source,
+//!   behind the tone map's where it reads a capture, with the compiler's float rules of that pass.
+//!   `made_of.txt` holds a hash of both per shader; a test compares it with the sources of today, on
+//!   any system, so a changed source without its bytecode fails.
 //! - **After a change of a source**, on Windows:
 //!   `cargo test -p bsp-gpu --lib write_the_bytecode -- --ignored`, then the GPU tests of the
 //!   crate, which hold every pass against the CPU's own math.
@@ -32,6 +32,12 @@ pub(crate) const REGIONS: Shader =
 /// The black-capture check's thumbnail (`thumbnail`).
 pub(crate) const THUMBNAIL: Shader =
     Shader { name: "thumbnail", code: include_bytes!("shaders/bytecode/thumbnail.cso") };
+/// The picture of a new video (`compose`).
+pub(crate) const COMPOSE: Shader =
+    Shader { name: "compose", code: include_bytes!("shaders/bytecode/compose.cso") };
+/// The small picture of a still (`shrink`).
+pub(crate) const SHRINK: Shader =
+    Shader { name: "shrink", code: include_bytes!("shaders/bytecode/shrink.cso") };
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -47,7 +53,7 @@ pub(crate) mod tests {
     const FULL_CHROMA: &str = "#define FULL_CHROMA 1\n";
 
     /// Every shader with the parts of its source in order and its float rules.
-    pub(crate) const SOURCES: [(Shader, &[&str], FloatRules); 4] = [
+    pub(crate) const SOURCES: [(Shader, &[&str], FloatRules); 6] = [
         (CONVERT, &[TONE_MAP, include_str!("shaders/convert.hlsl")], FloatRules::Fast),
         (
             CONVERT_444,
@@ -56,6 +62,8 @@ pub(crate) mod tests {
         ),
         (REGIONS, &[TONE_MAP, include_str!("shaders/regions.hlsl")], FloatRules::Ieee),
         (THUMBNAIL, &[TONE_MAP, include_str!("shaders/thumbnail.hlsl")], FloatRules::Fast),
+        (COMPOSE, &[include_str!("shaders/compose.hlsl")], FloatRules::Ieee),
+        (SHRINK, &[include_str!("shaders/shrink.hlsl")], FloatRules::Ieee),
     ];
 
     /// `made_of.txt` for the sources of today: a line per shader with the FNV-1a hash of its float

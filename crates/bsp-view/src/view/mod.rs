@@ -10,7 +10,7 @@
 //!   A row that is too narrow even for that goes on in the next line, unless it stands in columns
 //!   (`kind::table`).
 //! - **Down.** Children are as high as they are. In a room of a fixed height those that grow take
-//!   what is left, and those that scroll give way ([`gives_way`]).
+//!   what is left, and those that scroll give way ([`View::gives_way`]).
 //! - **On one baseline** ([`Align::Baseline`]) a row is a line of words: it never goes on, and what
 //!   has no room is cut from its end.
 //! - In a column, blocks (a text, a card, a list) are as wide as it, and controls as wide as they
@@ -162,7 +162,7 @@ impl Own {
 /// The children that take room, each with its id.
 pub fn children(node: &Node, id: Id) -> impl DoubleEndedIterator<Item = (&Node, Id)> {
     let all = node.children.iter().enumerate();
-    all.filter(|(_, child)| !matches!(child.kind, Kind::Nothing))
+    all.filter(|(_, child)| !child.kind.is_nothing())
         .map(move |(index, child)| (child, child_id((node, id), child, index)))
 }
 
@@ -191,17 +191,6 @@ pub(crate) fn before_each(there: impl IntoIterator<Item = f32>) -> Vec<f32> {
 
 pub(crate) fn address(node: &Node) -> usize {
     std::ptr::from_ref(node).addr()
-}
-
-/// Whether `node` scrolls in a room that is lower than it, so that it can fill one.
-pub fn gives_way(node: &Node) -> bool {
-    let has_height = node.look.room.as_deref().is_some_and(|own| own.height.is_some());
-    node.look.height.is_none()
-        && !has_height
-        && match nature(node).gives {
-            Gives::Way => true,
-            Gives::WithParts => node.children.iter().any(gives_way),
-        }
 }
 
 /// Whether a node is one of the app's controls, which stands as it is in a line of words, a
@@ -376,6 +365,18 @@ impl<'d, S: Stage<'d>> View<'d, S> {
     /// The width `node` names in points.
     pub(crate) fn said_width(&mut self, node: &Node) -> f32 {
         self.own(node).fixed().unwrap_or_default()
+    }
+
+    /// Whether `node` scrolls in a room that is lower than it, so that it can fill one.
+    pub fn gives_way(&mut self, on: &S::Floor, node: &'d Node) -> bool {
+        let has_height = node.look.room.as_deref().is_some_and(|own| own.height.is_some());
+        node.look.height.is_none()
+            && !has_height
+            && match nature(node).gives {
+                Gives::Way => true,
+                Gives::WithParts => node.children.iter().any(|own| self.gives_way(on, own)),
+                Gives::AsItIs => S::own_gives_way(self, on, node),
+            }
     }
 
     /// Its share of the room left over.

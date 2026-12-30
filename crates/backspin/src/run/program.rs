@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use backspin_contract::Blob;
 use backspin_contract::package;
-use backspin_contract::place::{Content, Contribution, Does, Place, Subject};
+use backspin_contract::place::{Content, Contribution, Does, Place, Stands, Subject};
 use backspin_contract::view::Node;
 
 use crate::Addon;
@@ -60,6 +60,15 @@ impl<T: Addon> Program for Runs<T> {
     fn method(&self, contribution: &str) -> Option<String> {
         let added = self.setup.added.iter().find(|added| added.contribution.id == contribution)?;
         Some(added.method.clone())
+    }
+
+    fn area(&self, contribution: &str) -> Option<String> {
+        let mut added = self.setup.added.iter().map(|added| &added.contribution);
+        let own = added.find(|own| own.id == contribution)?;
+        match &own.place {
+            Place::Region(name) if own.stands != Stands::Beside => Some(name.clone()),
+            _ => None,
+        }
     }
 
     fn draw(&self, contribution: &str) -> Option<Draw> {

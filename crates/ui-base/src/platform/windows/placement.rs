@@ -28,7 +28,7 @@
 
 use std::cell::Cell;
 
-use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute};
 use windows_sys::Win32::Graphics::Gdi::{
@@ -178,9 +178,9 @@ pub struct PlacedWindow {
 }
 
 impl PlacedWindow {
-    /// The Win32 window of `creation`; `None` in tests, which have no real window.
-    pub fn of(creation: &eframe::CreationContext<'_>) -> Option<Self> {
-        let RawWindowHandle::Win32(handle) = creation.window_handle().ok()?.as_raw() else {
+    /// The Win32 window behind `window`; `None` in tests, which have no real window.
+    pub fn of(window: &impl HasWindowHandle) -> Option<Self> {
+        let RawWindowHandle::Win32(handle) = window.window_handle().ok()?.as_raw() else {
             return None;
         };
         Some(Self::new(handle.hwnd.get() as HWND))

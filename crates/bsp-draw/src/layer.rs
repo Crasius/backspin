@@ -39,6 +39,8 @@ pub struct Painted<'a> {
     pub size: [u32; 2],
     /// Premultiplied red, green, blue and alpha, rows from the top.
     pub pixels: &'a [u8],
+    /// The number of the painter's picture: the same for as long as the layer looks the same.
+    pub number: u64,
 }
 
 struct NoPictures;
@@ -133,7 +135,8 @@ impl Painter {
             self.shown = Some((drawing.clone(), stands, frame));
         }
         let placed = self.placed?;
-        Some(Painted { origin: placed.origin, size: placed.canvas, pixels: self.canvas.pixels() })
+        let (origin, size, number) = (placed.origin, placed.canvas, self.count);
+        Some(Painted { origin, size, pixels: self.canvas.pixels(), number })
     }
 
     /// How many pictures were painted, those that stayed the same not among them.

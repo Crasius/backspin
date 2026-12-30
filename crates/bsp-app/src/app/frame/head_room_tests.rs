@@ -198,7 +198,7 @@ fn click_on(stage: &mut Stage, role: Role, name: &str) {
 }
 
 fn shoot(stage: &mut Stage, name: &str) {
-    shots::save(&mut stage.harness, name).unwrap();
+    shots::save(&stage.harness, name).unwrap();
 }
 
 /// The filter's shots: the head at rest, the open filter with a game and its sub-filters, the

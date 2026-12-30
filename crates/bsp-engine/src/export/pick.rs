@@ -4,7 +4,7 @@
 //! time: the last one that starts at or before the tick. 120 to 60 is every second frame;
 //! 144 to 60 is five of twelve, in steps of two and three frames. Nothing is blended: a blend
 //! smears a shooter. Every frame is still decoded, since frames predict each other; the frames
-//! not picked are dropped before they are copied, painted, scaled or encoded.
+//! not picked never leave the decoder.
 //!
 //! A frame that lasts longer than one tick of the new rate (a hole in the clip's own timing) is
 //! shown once per tick it covers, so the new file's frame times stay constant.

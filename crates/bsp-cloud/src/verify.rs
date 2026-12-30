@@ -2,8 +2,9 @@
 //! keep or remove).
 //!
 //! # The proof
-//! Every part is hashed with MD5 while it is read ([`PartHasher`]) and sent with `Content-MD5`, so
-//! the target refuses a part that arrived damaged. From the MD5s that were sent follows the `ETag`
+//! What proves the parts of a file is the target's to show ([`crate::target::Proof`]). One that keeps
+//! the CRC64NVME of every object is asked for it, and no MD5 is made. For any other every part is
+//! hashed with MD5 and sent with `Content-MD5`, so the target refuses a part that arrived damaged. From the MD5s that were sent follows the `ETag`
 //! an S3 target must report ([`expected_etag`]): the MD5 itself for one `PutObject`, the MD5 of the
 //! parts' binary MD5s, a dash and the part count for a multipart upload \[docs\]. A copy is
 //! **verified** when the target reports the file's size and that `ETag`, and, for a target whose
@@ -114,6 +115,12 @@ impl<'de> Deserialize<'de> for Md5 {
     }
 }
 
+/// The `ETag` of the parts' own MD5s, for an object of several; `None` when one has none.
+pub fn etag_of_parts(parts: &[Option<Md5>], single: bool) -> Option<String> {
+    let parts: Option<Vec<Md5>> = parts.iter().copied().collect();
+    parts.map(|parts| expected_etag(&parts, single))
+}
+
 /// The MD5 of a part while it is read.
 #[derive(Default)]
 pub struct PartHasher(Md5State);
@@ -173,8 +180,8 @@ fn md5_kind(bare: &str) -> bool {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sent {
     pub size: ByteSize,
-    /// [`expected_etag`] of the parts.
-    pub etag: String,
+    /// [`expected_etag`] of the parts; none where the checksum is the proof.
+    pub etag: Option<String>,
     /// The full-object CRC64NVME, when the target stores one.
     pub crc64nvme: Option<u64>,
 }
@@ -222,7 +229,9 @@ pub fn judge(sent: &Sent, stat: &RemoteStat) -> Verdict {
         return Verdict::Wrong(Mismatch::Size);
     }
     let reported = bare_etag(&stat.etag);
-    if reported != bare_etag(&sent.etag) {
+    if let Some(etag) = &sent.etag
+        && reported != bare_etag(etag)
+    {
         let kind = if md5_kind(&reported) {
             Verdict::Wrong(Mismatch::Etag)
         } else {
@@ -233,6 +242,8 @@ pub fn judge(sent: &Sent, stat: &RemoteStat) -> Verdict {
     match (sent.crc64nvme, stat.crc64nvme) {
         (Some(sent), Some(stored)) if sent != stored => Verdict::Wrong(Mismatch::Checksum),
         (Some(_), None) => Verdict::Unverified(Doubt::ChecksumMissing),
+        // Neither an `ETag` nor a checksum to hold it against.
+        (None, _) if sent.etag.is_none() => Verdict::Unverified(Doubt::ChecksumMissing),
         _ => Verdict::Verified,
     }
 }

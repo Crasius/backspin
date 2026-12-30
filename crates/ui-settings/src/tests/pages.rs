@@ -154,7 +154,7 @@ fn keep_it_in_shows_on_an_ssd_and_puts_the_replay_buffer_there() {
     let keep = rect_of(&harness, Role::Label, "Keep it in");
     assert!(keep.top() >= short.bottom(), "{keep:?} under {short:?}");
     assert!(shows(&harness, "SSD leaves the RAM to the game."));
-    let picture = ui_theme::test_support::shots::save(&mut harness, "settings-keep-it-in");
+    let picture = ui_theme::test_support::shots::save(&harness, "settings-keep-it-in");
     assert!(picture.is_ok(), "{picture:?}");
     press(&mut harness, Role::RadioButton, "SSD");
     settle(&mut harness);

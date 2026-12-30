@@ -139,6 +139,9 @@ fn rest_and_leave(stage: &mut Stage, curve: &mut Curve) {
         is_ahead && is_previewed
     });
     curve.measure(stage, "a rest on a card");
+    let editor = stage.harness.state().stage.editor();
+    let asked = (editor.held_strips(), editor.asked_first_frames());
+    assert_eq!(asked, (1, 0), "its own strip, and nothing of the clips beside it (US-02)");
     stage.harness.event(Event::PointerGone);
     stage.settle();
     let app = stage.harness.state();

@@ -11,12 +11,13 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use backspin_contract::storage as said;
 use bsp_cloud::http::Lines;
+use bsp_cloud::limit::Limits;
 use bsp_cloud::secret::S3Keys;
 use bsp_cloud::settings::{Addressing, CloudPlayback, S3Provider, S3Target as S3Settings};
 use bsp_cloud::target::s3::endpoint::{region_in_host, with_scheme};
 use bsp_cloud::target::s3::{self, S3Target};
 use bsp_cloud::target::share::{ShareLogin, ShareTarget};
-use bsp_cloud::target::{Problem, Target, TargetError};
+use bsp_cloud::target::{Problem, Proof, Target, TargetError};
 use bsp_cloud::{CloudCopy, TargetId};
 use bsp_i18n::{Kept, Text, text};
 use bsp_model::addon::AddonId;
@@ -69,6 +70,8 @@ pub(super) struct Way {
     /// The clips of the place this PC has known.
     pub(super) known: Arc<Known>,
     lines: Arc<Mutex<Option<(said::Target, Lines)>>>,
+    /// The user's, on everything that goes over the line.
+    pub(super) limits: Limits,
 }
 
 impl Way {
@@ -86,7 +89,8 @@ impl Way {
         let clock = Arc::clone(&own.clock);
         let signed = Shared::new(signs, clock, notes, (Arc::clone(&known), gone));
         let (id, secret) = (ground.id.clone(), Arc::clone(&ground.secret));
-        let way = Self { id, standing, secret, signed, known, lines: Arc::default() };
+        let limits = ground.limits.clone();
+        let way = Self { id, standing, secret, signed, known, lines: Arc::default(), limits };
         way.look_for_secrets();
         way
     }
@@ -106,7 +110,7 @@ impl Way {
         }
         // Whether an address may be plain `http` is decided where it is read (`bsp_cloud`'s
         // `place`, `SignedTarget::checked`): only a test's store on this PC.
-        let lines = Lines::new(false, s3::LINES);
+        let lines = Lines::new(false, s3::LINES, &self.limits);
         *held = Some((target.clone(), lines.clone()));
         lines
     }
@@ -161,7 +165,9 @@ impl Way {
         Ok(match &target {
             said::Target::S3(own) => {
                 let stores = check.is_some_and(|check| check.stores_crc64nvme);
-                Reach::Bucket(Arc::new(self.bucket(own, stores)?.over(&self.lines(&target))))
+                let proof = check.map_or(Proof::Ahead, |check| check.proof);
+                let bucket = self.bucket(own, stores)?.proving(proof);
+                Reach::Bucket(Arc::new(bucket.over(&self.lines(&target))))
             }
             said::Target::Folder(own) => Reach::Folder(Arc::new(self.folder(own)?)),
             said::Target::Signed(_) => {
@@ -180,7 +186,8 @@ impl Way {
     }
 
     fn folder(&self, own: &said::Folder) -> Result<ShareTarget, Kept> {
-        ShareTarget::new(&own.path, self.login(own)?).map_err(|error| error.what)
+        let folder = ShareTarget::new(&own.path, self.login(own)?).map_err(|error| error.what)?;
+        Ok(folder.held_to(&self.limits))
     }
 
     /// Who signs in to the folder; none for whoever Windows knows.
@@ -204,7 +211,7 @@ impl Way {
         // A folder's checksum is read from the file itself.
         let stores_crc64nvme = probe.stores_crc64nvme || folder.is_some();
         let free = folder.and_then(|own| self.folder(&own).ok()?.free_space().ok());
-        Ok(Found { can_delete: probe.can_delete, stores_crc64nvme, free })
+        Ok(Found { can_delete: probe.can_delete, stores_crc64nvme, proof: probe.proof, free })
     }
 
     /// Whether a clip did not fit since this was asked last.
@@ -235,6 +242,7 @@ impl Way {
 pub(super) struct Found {
     pub(super) can_delete: bool,
     pub(super) stores_crc64nvme: bool,
+    pub(super) proof: Proof,
     pub(super) free: Option<ByteSize>,
 }
 
@@ -414,6 +422,7 @@ mod tests {
             signed: Shared::new(Arc::new(NoSigns), Arc::new(clock), notes, gone),
             known,
             lines: Arc::default(),
+            limits: Limits::default(),
         };
         let (keys, share) = (KeyStore::in_memory(), TargetId::new("share").unwrap());
         way.login(&own).unwrap().expect("the user signs in").store(&keys, &share).unwrap();

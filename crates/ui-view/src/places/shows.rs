@@ -5,7 +5,7 @@ use std::rc::Rc;
 use backspin_contract::decode;
 use backspin_contract::link::{About, ToHost};
 use backspin_contract::message::ViewId;
-use backspin_contract::place::{Content, Does, Place};
+use backspin_contract::place::{Content, Does, Place, Stands};
 use backspin_contract::view::Value;
 
 use super::open::{Key, Open, kept_name, subject};
@@ -94,7 +94,8 @@ impl Places {
         }
         let content = match (is_refused, content) {
             (None, content) => content,
-            (Some(why), Content::View(_)) => {
+            // In an area what was there before stands then.
+            (Some(why), Content::View(_)) if !self.replaces_something(key) => {
                 tracing::warn!(addon = key.0, contribution = key.1, %why, "a view is not shown");
                 limits::refused(&why, &self.name_of(&key.0))
             }
@@ -105,6 +106,14 @@ impl Places {
         };
         open.content = Some(Rc::new(content));
         true
+    }
+
+    /// Whether the view of `key` stands around or instead of something.
+    fn replaces_something(&self, (addon, contribution, _): &Key) -> bool {
+        self.added.borrow().iter().any(|own| {
+            (&own.addon, &own.contribution.id) == (addon, contribution)
+                && own.contribution.stands != Stands::Beside
+        })
     }
 
     /// What a view showed when the app ran last. One that does not read or is too large is thrown

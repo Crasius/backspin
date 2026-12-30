@@ -214,7 +214,7 @@ fn job_line(rig: &mut Rig, id: bsp_model::ids::ClipId, theme: &str) {
             .is_disabled();
         let done = matches!(state, JobState::Done { .. });
         assert_eq!(rests, !done, "{name}: one job a clip");
-        shots::save(&mut rig.harness, &format!("CopyTrim-{name}-{theme}")).unwrap();
+        shots::save(&rig.harness, &format!("CopyTrim-{name}-{theme}")).unwrap();
     }
     let failed = CopyJob { words: lost.to_owned(), fraction: None, state: JobState::Failed };
     rig.editor().set_copy_job(Some(failed));
@@ -288,14 +288,14 @@ fn the_buffered_band_shows_on_the_viewers_strip_and_on_trims() {
         let strip = rig.places().strip;
         assert_eq!(band_foot(&rig), Some(strip.bottom()), "the Viewer: along the strip's foot");
         let theme = if is_light { "light" } else { "dark" };
-        shots::save(&mut rig.harness, &format!("Band-viewer-{theme}")).unwrap();
+        shots::save(&rig.harness, &format!("Band-viewer-{theme}")).unwrap();
         rig.press(Key::E);
         assert_eq!(rig.shell().editor().mode(), Mode::Trim);
         rig.harness.step();
         let strip = rig.places().strip;
         let border = ui_theme::theme::tokens::KEPT_BORDER;
         assert_eq!(band_foot(&rig), Some(strip.bottom() - border), "Trim: on the kept border");
-        shots::save(&mut rig.harness, &format!("Band-trim-{theme}")).unwrap();
+        shots::save(&rig.harness, &format!("Band-trim-{theme}")).unwrap();
     }
 }
 
@@ -375,7 +375,7 @@ fn a_lost_copy_shows_one_message_and_one_try_again() {
             assert_eq!(in_picture, 0, "{name}: \"Show in folder\" is a file's way out");
             let file = "Windows could not read the clip file. Check the drive and try again.";
             assert!(!shows(&rig, file), "{name}: no second layer");
-            shots::save(&mut rig.harness, &format!("Lost-{name}-{theme}")).unwrap();
+            shots::save(&rig.harness, &format!("Lost-{name}-{theme}")).unwrap();
         }
         *fare.lock().unwrap() = Fare::Ready;
         rig.harness.get_by_role_and_label(Role::Button, "Try again").click();

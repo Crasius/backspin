@@ -14,7 +14,7 @@ use bsp_model::settings::RateControl;
 use bsp_model::time::TimeSpan;
 use bsp_model::units::{Bitrate, FrameRate, FrameSize};
 
-use crate::export::encode::Stream;
+use crate::export::pass::encode::Stream;
 use crate::export::source::Clip;
 
 /// The shape of the new video (module doc).

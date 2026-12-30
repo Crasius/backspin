@@ -383,12 +383,16 @@ pub enum Kind {
         in_one_line: bool,
     },
     Player(ClipId),
-    /// A place this add-on opens to others ([`crate::place::Place::Region`]).
+    /// A place for others ([`crate::place::Place::Region`]): one this add-on opens, whose children
+    /// stand there while nobody replaces them; or, in what stands around or instead of an area, one
+    /// that lies in that area, where the app says itself what it is about.
     Region {
         name: String,
         #[serde(default)]
         subject: crate::Blob,
     },
+    /// What stood in the region before the add-on whose view this is stood around or instead of it.
+    Original,
 
     /// Parts the user moves and sizes: the app does the dragging, the lines they land on and the
     /// keys, and says where a part ends ([`On::Change`] with [`Value::Placed`]).
@@ -408,9 +412,17 @@ pub enum Kind {
         #[serde(default, skip_serializing_if = "is_default")]
         may_overlap: bool,
     },
+    /// Something this version does not know yet: it draws nothing and takes no room.
+    #[serde(other)]
+    Newer,
 }
 
 impl Kind {
+    /// Whether it takes no room and no gap.
+    pub const fn is_nothing(&self) -> bool {
+        matches!(self, Self::Nothing | Self::Newer)
+    }
+
     /// So many rows, all of them as high, of which the node holds those from `first` on.
     pub const fn list(count: u32, row_height: f32, first: u32) -> Self {
         let heights = Vec::new();

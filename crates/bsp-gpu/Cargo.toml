@@ -18,6 +18,8 @@ tracing.workspace = true
 # HMONITOR in the output desc.
 # Wdk_Graphics_Direct3D for an adapter's type (src/platform/adapter_type.rs) and, with Threading, the
 # process's GPU class (D3DKMT thunks on the pseudo handle of this process, src/platform/priority.rs).
+# Security for the SECURITY_ATTRIBUTES parameter of CreateEventW, the wait for a small picture
+# (src/platform/fence.rs).
 windows = { workspace = true, features = [
     "Wdk_Graphics_Direct3D",
     "Win32_Foundation",
@@ -26,11 +28,11 @@ windows = { workspace = true, features = [
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
+    "Win32_Security",
     "Win32_System_Threading",
 ] }
 
 [dev-dependencies]
 bsp-testkit.workspace = true
-# The SECURITY_ATTRIBUTES parameter of CreateEventW, the tests' wait for the GPU
-# (src/platform/finish.rs), and the compiler that writes the shaders' bytecode (src/shaders.rs).
-windows = { workspace = true, features = ["Win32_Graphics_Direct3D_Fxc", "Win32_Security"] }
+# The compiler that writes the shaders' bytecode (src/shaders.rs).
+windows = { workspace = true, features = ["Win32_Graphics_Direct3D_Fxc"] }

@@ -19,6 +19,7 @@ use bsp_model::time::{Clock, QpcClock, TimeSpan, Timestamp};
 use ureq::Agent;
 
 use super::{KEPT_FOR, Timeouts, agent};
+use crate::limit::Limits;
 use crate::wait::Timing;
 
 /// The kept connections of one place (module doc); cheap to clone.
@@ -96,9 +97,10 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Lines {
-    /// Keeps at most `most` lines.
-    pub fn new(https_only: bool, most: usize) -> Self {
-        Self::made(move || agent(https_only, Timeouts::PRODUCT), most)
+    /// Keeps at most `most` lines, all held to `limits`.
+    pub fn new(https_only: bool, most: usize, limits: &Limits) -> Self {
+        let limits = limits.clone();
+        Self::made(move || agent(https_only, Timeouts::PRODUCT, &limits), most)
     }
 
     /// The same of the agents `make` makes, each with one connection.
@@ -257,7 +259,7 @@ mod tests {
     fn a_connection_nobody_uses_is_closed_after_its_time_and_the_one_used_since_stays() {
         let clock = StepClock::new();
         let time = (Arc::new(clock.clone()) as Arc<dyn Clock>, clock.timing());
-        let lines = Lines::on(|| agent(false, Timeouts::PRODUCT), 4, time);
+        let lines = Lines::on(|| agent(false, Timeouts::PRODUCT, &Limits::default()), 4, time);
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let at = format!("http://{}/", listener.local_addr().unwrap());
         let (tell, closed) = mpsc::channel();

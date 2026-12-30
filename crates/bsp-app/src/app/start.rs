@@ -5,8 +5,9 @@ use std::sync::Arc;
 use bsp_i18n::set_language;
 use bsp_model::time::Clock;
 use bsp_store::json_file::LoadNote;
+use raw_window_handle::HasWindowHandle;
 use ui_base::frame_stats::FrameStats;
-use ui_base::platform::{self, PlacedWindow};
+use ui_base::platform::{self, PlacedWindow, gl::Renderer};
 use ui_base::runtime::Background;
 use ui_library::Sources;
 use ui_settings::{Frames, Level, SettingsPage, Setup};
@@ -27,23 +28,27 @@ use super::ui_state::{StateFile, WindowWatch};
 use super::words::Words;
 use super::{App, Parts, addons, exports, host, quick, recodes, split, stage, ui_state};
 
-/// The add-ons as the user left them.
+/// The add-ons as the user left them, and who has which area of the app.
 fn host_of(parts: &mut Parts, ctx: &egui::Context) -> Host {
     let state = &parts.ui_state.value;
     let line = std::mem::replace(&mut parts.host, host::HostParts::none());
     let mut host = Host::new(line, ctx, !state.setup_seen);
     host.looks = Looks::new(state.look.clone());
+    host.places.set_picks(state.areas.clone());
     host
 }
 
-/// The app before its first frame.
-pub fn start(cc: &eframe::CreationContext<'_>, mut parts: Parts) -> App {
-    let ctx = &cc.egui_ctx;
+/// The app before its first frame, in `window`, drawn by `renderer`.
+pub fn start(
+    (ctx, window): (&egui::Context, &impl HasWindowHandle),
+    renderer: Renderer,
+    mut parts: Parts,
+) -> App {
     // Before the first word.
     set_language(parts.settings.settings.general.language.over(parts.language));
     let moves = addons::moving::Moves::new(&mut parts);
     let host = host_of(&mut parts, ctx);
-    let (is_caption, placed) = dress_window(cc, &parts, &host.looks);
+    let (is_caption, placed) = dress_window((ctx, window), &parts, &host.looks);
     let Parts { paths, settings, ui_state, clock, utc_offset_minutes, pictures, recorder, .. } =
         parts;
     let background = Background::new(ctx.clone());
@@ -104,7 +109,7 @@ pub fn start(cc: &eframe::CreationContext<'_>, mut parts: Parts) -> App {
         link: Link::start(recorder, ctx),
         toasts: Toasts::default(),
         zoom: Zoom::default(),
-        frame_stats: FrameStats::new(renderer(cc)),
+        frame_stats: FrameStats::new(renderer),
         ui_state: ui_state.value,
         window: WindowWatch::new(placed),
         retention: Retention::new(parts.delete),
@@ -127,24 +132,19 @@ pub fn start(cc: &eframe::CreationContext<'_>, mut parts: Parts) -> App {
 /// add-on changes of the look. The caption goes first: putting the window back afterwards keeps its
 /// saved height. Whether the caption is the window's, and the placed window to watch.
 fn dress_window(
-    cc: &eframe::CreationContext<'_>,
+    (ctx, window): (&egui::Context, &impl HasWindowHandle),
     parts: &Parts,
     looks: &Looks,
 ) -> (bool, Option<PlacedWindow>) {
-    theme::install(&cc.egui_ctx, parts.settings.settings.general.theme, parts.reduced_motion);
-    ui_widgets::install(&cc.egui_ctx);
-    let is_caption = platform::integrate_caption(cc);
-    let placed = PlacedWindow::of(cc);
-    if let Some(window) = &placed {
-        window.restore(parts.ui_state.value.window);
+    theme::install(ctx, parts.settings.settings.general.theme, parts.reduced_motion);
+    ui_widgets::install(ctx);
+    let is_caption = platform::integrate_caption(window, ctx);
+    let placed = PlacedWindow::of(window);
+    if let Some(placed) = &placed {
+        placed.restore(parts.ui_state.value.window);
     }
-    theme::look::wear(&cc.egui_ctx, looks.worn());
+    theme::look::wear(ctx, looks.worn());
     (is_caption, placed)
-}
-
-/// The GL renderer the frame statistics name; the default without GL (tests).
-fn renderer(cc: &eframe::CreationContext<'_>) -> platform::gl::Renderer {
-    cc.gl.as_deref().map(platform::gl::renderer).unwrap_or_default()
 }
 
 /// The settings page on `setup`, its activity log naming a UI state file that could not be read.

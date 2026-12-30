@@ -1,6 +1,6 @@
 # Places
 
-Everything an add-on adds is one line in `setup`. Type `app.` and the editor lists the places below.
+Everything an add-on adds is one line in `setup`. Type `app.` and the editor lists the places below. The parts of Backspin itself, to add to, wrap or replace, have a page of their own: [regions.md](regions.md).
 
 ```rust
 fn setup(app: &mut Setup<Self>) {
@@ -233,6 +233,8 @@ app.region("league-of-legends/match", Self::tips);
 ```rust
 fn tips(&self, id: MatchId) -> View {
 ```
+
+It can be wrapped and replaced as well, as every part of Backspin can: [regions.md](regions.md).
 
 ## Without a place
 

@@ -217,6 +217,7 @@ mod tests {
             name: name.to_owned(),
             luid: 7,
             vendor: 0x10de,
+            device: 0x2b85,
             dedicated_memory: ByteSize::from_gib(8),
             driver,
         }

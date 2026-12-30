@@ -136,10 +136,10 @@ struct Upload {
 }
 
 impl Recodes {
-    /// No batch; the runs keep their job files in `job_dir`.
-    pub fn new(job_dir: &std::path::Path) -> Self {
+    /// No batch.
+    pub fn new() -> Self {
         let (tell, told) = mpsc::channel();
-        let runs = Box::new(Processes { job_dir: job_dir.to_path_buf() });
+        let runs = Box::new(Processes::default());
         Self { asking: None, batch: None, tell, told, runs, count: 0, quiet: Vec::new() }
     }
 
@@ -154,6 +154,11 @@ impl Recodes {
         };
         at.and_then(|at| batch.clips.get(at)).is_some_and(|item| item.clip == clip)
             || batch.uploads.iter().any(|upload| upload.clip == clip)
+    }
+
+    /// Whether a clip is being encoded now.
+    fn encodes(&self) -> bool {
+        self.batch.as_ref().is_some_and(|batch| matches!(batch.step, Step::Encoding { .. }))
     }
 
     /// Whether a batch runs or waits.
@@ -299,11 +304,16 @@ pub fn every_pass(app: &mut App, ctx: &Context) {
         return;
     }
     follow_front(app);
+    let mut has_ended = false;
     while let Ok((run, told)) = app.recodes.told.try_recv() {
+        has_ended |= !matches!(told, Told::Progress(_));
         on_told(app, ctx, run, told);
     }
     follow_uploads(app, ctx);
     next(app, ctx);
+    if has_ended && !app.recodes.encodes() {
+        app.recodes.runs.rest();
+    }
     end_when_done(app, ctx);
     app.exports.recode_card = card(app);
     if app.recodes.is_running() {

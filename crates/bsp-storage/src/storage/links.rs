@@ -316,7 +316,7 @@ impl Maker<'_> {
             layers,
         };
         let hears = (self.hands.stop, told.as_ref() as &dyn Fn(u64, u64));
-        export((self.exporter, self.hands.in_front()), &work.0, &job, hears)
+        export((self.exporter, self.hands.in_front()), job, hears)
             .map_err(|why| not_made(why, quality))?;
         let file = Mp4File::open(&destination)
             .map_err(|error| kept!("links.not_read", error = error.to_string()))?;

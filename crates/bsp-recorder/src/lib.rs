@@ -5,9 +5,9 @@
 //! [`bsp_model::control::Pipeline`], so it builds and tests against a fake. The binary's `main`
 //! calls [`run`](fn@run).
 //!
-//! The same binary is also the export worker: started with `--export <job file>` it runs one
-//! "Export with overlay" and ends, without any of the parts below ([`worker::export`]). Started with
-//! `--check-codec` it tries one codec and ends ([`control::codecs::check`]).
+//! The same binary is also the export worker: started with `--worker` it makes the exports it is asked
+//! for and ends, without any of the parts below ([`worker`]). Started with `--check-codec` it tries one
+//! codec and ends ([`control::codecs::check`]).
 //!
 //! # Threads
 //! - **Control thread**, the thread that calls [`run`](fn@run): owns the pipeline, the settings and the

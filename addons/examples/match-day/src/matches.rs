@@ -4,7 +4,7 @@
 
 use backspin::prelude::*;
 
-use crate::{BLUE, GOLD, MatchDay, page};
+use crate::{BLUE, GOLD, page};
 
 struct PlayedMatch {
     hero: &'static str,
@@ -24,16 +24,28 @@ const MATCHES: [PlayedMatch; 5] = [
 /// The width of a full damage bar.
 const MOST_DAMAGE: f32 = 3200.0;
 
-impl MatchDay {
-    pub fn matches(&self) -> View {
-        match self.opened_match.get() {
+/// The wall of matches, or the one the user opened.
+#[component]
+pub struct Matches {
+    /// The user wants to see a round in this arena.
+    on_replay: Output<&'static str>,
+    /// A match is known by its place in the data.
+    picked: State<Vec<usize>>,
+    opened: State<Option<usize>>,
+}
+
+impl Component for Matches {
+    fn view(&self) -> View {
+        match self.opened.get() {
             Some(match_index) => opened_match_page(match_index),
             None => self.match_wall(),
         }
     }
+}
 
+impl Matches {
     fn match_wall(&self) -> View {
-        let picked_count = self.picked_matches.get().len();
+        let picked_count = self.picked.get().len();
         let rows = (0..MATCHES.len()).map(|match_index| self.match_row(match_index));
         page(
             "Matches",
@@ -50,7 +62,7 @@ impl MatchDay {
         let play = button("Play")
             .icon(Icon::PLAY)
             .quiet()
-            .on_click(Self::play_replay.with(arena))
+            .on_click(Self::replay.with(arena))
             .hidden()
             .when(within(hero, Hover | FocusWithin), Painted::shown);
         let items_and_play = row((loadout(match_index), spacer(), play));
@@ -62,7 +74,7 @@ impl MatchDay {
             .pad(12.0)
             .corners(Corners::Card)
             .fill(Color::Surface)
-            .selected(self.picked_matches.get().contains(&match_index))
+            .selected(self.picked.get().contains(&match_index))
             .when(Selected, |look| look.edge(2.0, BLUE))
             .when(Hover, |look| look.fill([Color::Surface, Color::HOVER]))
             .on(Click.ctrl(), Self::toggle_match.with(match_index))
@@ -71,7 +83,7 @@ impl MatchDay {
     }
 
     fn toggle_match(&self, match_index: usize) {
-        self.picked_matches.update(|picked| {
+        self.picked.update(|picked| {
             if picked.contains(&match_index) {
                 picked.retain(|picked_index| *picked_index != match_index);
             } else {
@@ -81,17 +93,15 @@ impl MatchDay {
     }
 
     fn open_match(&self, match_index: usize) {
-        self.opened_match.set(Some(match_index));
+        self.opened.set(Some(match_index));
     }
 
     fn close_match(&self) {
-        self.opened_match.set(None);
+        self.opened.set(None);
     }
 
-    fn play_replay(&self, arena: &'static str) {
-        self.replayed_arena.set(Some(arena));
-        self.is_round_playing.set(true);
-        app::open_page("radar");
+    fn replay(&self, arena: &'static str) {
+        self.on_replay.send(arena);
     }
 }
 
@@ -128,7 +138,7 @@ fn opened_match_page(match_index: usize) -> View {
     let kiln = ["Nox", "Elm", "Vega", "Fern", "Iris"];
     let teams =
         [team_card("Tide", tide, BLUE, match_index), team_card("Kiln", kiln, GOLD, match_index)];
-    let back = button("Matches").icon(Icon::ARROW_LEFT).quiet().on_click(MatchDay::close_match);
+    let back = button("Matches").icon(Icon::ARROW_LEFT).quiet().on_click(Matches::close_match);
     page(
         arena,
         format!("Tide   {rounds_won} – {rounds_lost}   Kiln"),

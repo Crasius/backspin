@@ -16,6 +16,7 @@ What changed for players in each release of Backspin. The newest release is on t
 - **More clips from other programs play in Backspin,** and they keep their colours when you export or re-encode them.
 - **A game window you resize keeps its proportions in the recording.** The free space beside it is black, and after a change of the resolution the full picture is back within a few frames.
 - **A long fight keeps all its kills.** When it becomes several clips, the next one starts a few seconds before the last one ends. The kills in those seconds are now marked and counted in both.
+- **Kills in quick succession each keep their sign on the timeline.** They share one plate. When more than five moments share it, it shows each sign once with its number.
 - **Moving a clip between two storages keeps both versions of it.** When one storage has your cut and the other one still has the whole clip, both stay and Backspin tells you.
 - What you type in another window stays out of the key overlay, also when your PC stutters at that moment.
 - When Backspin or your PC stops in the middle of an export, no half-finished video stays in your clips folder.

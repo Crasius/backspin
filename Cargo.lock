@@ -743,6 +743,7 @@ dependencies = [
  "ui-overlay",
  "ui-player",
  "ui-settings",
+ "ui-shell",
  "ui-theme",
  "ui-view",
  "ui-widgets",
@@ -5839,6 +5840,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ui-shell"
+version = "0.7.3"
+dependencies = [
+ "egui",
+ "egui_kittest",
+ "raw-window-handle",
+ "thiserror 2.0.21",
+ "tracing",
+ "windows",
+]
+
+[[package]]
 name = "ui-theme"
 version = "0.7.3"
 dependencies = [
@@ -5846,7 +5859,9 @@ dependencies = [
  "bsp-model",
  "egui",
  "egui_kittest",
+ "image",
  "resvg",
+ "ui-shell",
 ]
 
 [[package]]

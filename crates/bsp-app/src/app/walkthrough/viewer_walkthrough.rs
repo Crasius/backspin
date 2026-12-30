@@ -271,7 +271,7 @@ fn the_overlay_is_shot_in_both_themes_at_a_large_and_the_smallest_window() {
             ui_theme::theme::activate(&stage.harness.ctx, theme);
             stage.settle();
             let name = format!("viewer-overlay-{size_name}-{theme_name}");
-            if let Some(path) = shots::save(&mut stage.harness, &name).unwrap() {
+            if let Some(path) = shots::save(&stage.harness, &name).unwrap() {
                 assert!(path.is_file(), "{}", path.display());
             }
         }
@@ -363,7 +363,7 @@ fn c_in_the_viewer_adds_the_open_clip_and_its_row_takes_it_out() {
         collections_of(app, clip) == [(funny, "Funny".to_owned())]
     });
     stage.settle();
-    if let Some(path) = shots::save(&mut stage.harness, "collections-04-viewer").unwrap() {
+    if let Some(path) = shots::save(&stage.harness, "collections-04-viewer").unwrap() {
         assert!(path.is_file(), "{}", path.display());
     }
     stage.harness.key_press(Key::Escape);

@@ -175,7 +175,7 @@ fn every_screen_holds_in_german() {
     for (screens, windows) in [(&SCREENS[..], &WINDOWS[..]), (&OPENED[..], &OPENED_AT[..])] {
         for (name, scene) in screens {
             let (mut harness, _scratch) = staged(*scene);
-            shots::save(&mut harness, &format!("library-de-{name}")).unwrap();
+            shots::save(&harness, &format!("library-de-{name}")).unwrap();
             findings.extend(clip_audit::audit(&mut harness, name, windows));
         }
     }

@@ -119,7 +119,7 @@ fn shoot(rig: &mut Rig, place: &str) {
 
 /// Saves the shot `name`, if shots are on.
 fn save(rig: &mut Rig, name: &str) {
-    if let Some(path) = ui_theme::test_support::shots::save(&mut rig.harness, name).unwrap() {
+    if let Some(path) = ui_theme::test_support::shots::save(&rig.harness, name).unwrap() {
         println!("shot {}", path.display());
     }
 }

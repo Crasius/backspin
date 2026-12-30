@@ -118,9 +118,9 @@ fn every_board_of_v1_rail_in_both_themes_at_two_windows() {
     for (board, scene) in SCENES {
         for (theme, look) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
             for (size, window) in [(BOARD, "1440"), (SMALLEST, "960")] {
-                let (mut harness, _scratch) = staged(theme, size, scene);
+                let (harness, _scratch) = staged(theme, size, scene);
                 let name = format!("collections-{board}-{look}-{window}");
-                shots::save(&mut harness, &name).unwrap();
+                shots::save(&harness, &name).unwrap();
             }
         }
     }

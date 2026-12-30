@@ -198,7 +198,7 @@ fn fifteen_add_ons_fit_one_page_and_name_their_servers() {
 fn shot(stage: &mut Stage, theme: Theme, name: &str) {
     ui_theme::theme::activate(&stage.harness.ctx, theme);
     stage.settle();
-    if let Some(path) = shots::save(&mut stage.harness, name).unwrap() {
+    if let Some(path) = shots::save(&stage.harness, name).unwrap() {
         assert!(path.is_file(), "{}", path.display());
     }
 }

@@ -678,7 +678,7 @@ fn draw((theme, look): (Theme, &str), (size, window): (Vec2, &str)) {
         let (mut harness, _host, _scratch) =
             stage_of(added, game.map(only).unwrap_or_default(), theme, size);
         set_up(&mut harness);
-        shots::save(&mut harness, &format!("wall-{scene}-{look}-{window}")).unwrap();
+        shots::save(&harness, &format!("wall-{scene}-{look}-{window}")).unwrap();
     }
 }
 

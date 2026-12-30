@@ -187,7 +187,7 @@ fn add_a_game_lists_the_programs_that_draw_now_and_adds_one_through_the_recorder
     let also = stage.harness.get_by_label("Also running").rect();
     assert!(top("Add Fortnite") < also.top() && also.bottom() <= top("Add Photos"));
     assert!(stage.harness.query_by_label("viewer.exe").is_some(), "the other's file name");
-    if let Some(path) = shots::save(&mut stage.harness, "add-game-running-now").unwrap() {
+    if let Some(path) = shots::save(&stage.harness, "add-game-running-now").unwrap() {
         assert!(path.is_file(), "{}", path.display());
     }
     stage.check_frame();

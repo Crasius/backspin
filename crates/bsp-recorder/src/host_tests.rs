@@ -378,6 +378,8 @@ fn an_add_on_that_works_in_the_background_gets_its_host_back_after_the_pause() {
     drop(host);
     assert_eq!(stage.engine.recv().unwrap(), FromHost::Silent(String::new()));
     stage.link.needs(parser());
+    // The line has done with that end before the time goes on, or the pause is over at once.
+    stage.look();
     clock.advance(LIVES);
     stage.look();
     assert_eq!(stage.starts.try_iter().count(), 0, "nobody wants it any more");

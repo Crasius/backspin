@@ -13,10 +13,14 @@
 //! - **Alpha.** The interface has it only while a film stands below it: the desktop puts an opaque
 //!   layer on the screen without mixing it with anything.
 //! - The slot's handle belongs to the chain and is closed with it.
+//! - **The desktop may wait for whoever makes one, gives it another size or lets go of it**, so each does it
+//!   before all others get a turn (`crate::leaving`).
 #![expect(unsafe_code, reason = "DXGI swap chain calls and the wait for its slot")]
 
+use std::sync::Arc;
 use std::time::Duration;
 
+use bsp_gpu::Turn;
 use windows::Win32::Foundation::{HANDLE, RECT, WAIT_OBJECT_0};
 use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11RenderTargetView, ID3D11Texture2D};
 use windows::Win32::Graphics::Dxgi::Common::{
@@ -40,6 +44,7 @@ use super::bell::{Bell, Rang, Woke};
 #[cfg(test)]
 use super::stuck::{self, Stuck};
 use crate::error::{CallContext as _, DrawError, created};
+use crate::leaving::Swift;
 
 /// How many buffers a chain has. The desktop reads one while the next is drawn, and each keeps what was
 /// drawn into it last.
@@ -64,7 +69,7 @@ pub(crate) enum Alpha {
 /// What a visual shows of a chain, and how large its pictures are.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Content {
-    pub(crate) chain: IDXGISwapChain2,
+    pub(crate) chain: Arc<Swift<IDXGISwapChain2>>,
     pub(crate) size: [u32; 2],
 }
 
@@ -92,12 +97,15 @@ pub(crate) struct Seen {
 }
 
 pub(crate) struct Chain {
-    buffers: IDXGISwapChain2,
+    buffers: Arc<Swift<IDXGISwapChain2>>,
     slot: Owned<HANDLE>,
     has_slot: bool,
     size: [u32; 2],
     /// The view of the buffer the next frame is drawn into, made once for a size.
     target: Option<ID3D11RenderTargetView>,
+    /// A test has the slots ([`Self::stall`]).
+    #[cfg(test)]
+    is_stalled: bool,
 }
 
 // SAFETY: one thread at a time has the chain, and calls it while it holds the device
@@ -124,6 +132,7 @@ impl Chain {
             ..DXGI_SWAP_CHAIN_DESC1::default()
         };
         let factory = factory(&card.device)?;
+        let _turn = Turn::before_others();
         // SAFETY: a live device and a valid desc; no output restricts the chain.
         let chain = unsafe {
             factory.CreateSwapChainForComposition(
@@ -144,7 +153,15 @@ impl Chain {
         // SAFETY: the call gives the caller a handle of its own to close.
         let slot = unsafe { Owned::new(slot) };
         #[cfg_attr(not(test), expect(unused_mut, reason = "a test takes its slot"))]
-        let mut chain = Self { buffers: chain, slot, has_slot: false, size, target: None };
+        let mut chain = Self {
+            buffers: Arc::new(Swift::new(chain)),
+            slot,
+            has_slot: false,
+            size,
+            target: None,
+            #[cfg(test)]
+            is_stalled: false,
+        };
         #[cfg(test)]
         if stuck::is(Stuck::Slotless) {
             chain.stall();
@@ -154,7 +171,7 @@ impl Chain {
 
     /// The chain as a visual's content.
     pub(crate) fn content(&self) -> Content {
-        Content { chain: self.buffers.clone(), size: self.size }
+        Content { chain: Arc::clone(&self.buffers), size: self.size }
     }
 
     /// What is signalled when a frame may be drawn, for a sleep that ends with it; whoever's did calls
@@ -220,7 +237,12 @@ impl Chain {
         let never = unsafe { CreateEventW(None, false, false, None) }.expect("an event");
         // SAFETY: as above.
         self.slot = unsafe { Owned::new(never) };
-        self.has_slot = false;
+        (self.has_slot, self.is_stalled) = (false, true);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_stalled(&self) -> bool {
+        self.is_stalled
     }
 
     /// One more slot for a chain that is stalled; any other gets its own from the desktop.
@@ -258,6 +280,7 @@ impl Chain {
     fn resize(&mut self, size: [u32; 2]) -> Result<(), DrawError> {
         // Nothing may hold a buffer that goes, and nobody leaves one bound (`super::pipeline::let_go`).
         self.target = None;
+        let _turn = Turn::before_others();
         // SAFETY: no reference to a buffer is left (above); 0 and UNKNOWN keep their count and format.
         unsafe { self.buffers.ResizeBuffers(0, size[0], size[1], DXGI_FORMAT_UNKNOWN, FLAGS) }
             .context("IDXGISwapChain::ResizeBuffers")?;

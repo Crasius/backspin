@@ -8,7 +8,6 @@
 //! - System settings: [`prefers_reduced_motion`], [`text_scale`], [`monitor_refresh_hz`],
 //!   [`utc_offset_minutes`].
 //! - Memory: [`heap`], the counting global allocator.
-//! - Renderer: [`gl`], the OpenGL driver's strings for the frame stats overlay.
 //! - Explorer: [`open_folder`], [`show_in_folder`], [`show_selected`], through the shell's own
 //!   calls; [`open_folder_action`], a toast's Open folder.
 //! - Threads: [`lower_thread_priority`], [`work_in_background`]. The base runs no network thread: a

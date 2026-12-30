@@ -44,6 +44,7 @@ use super::make::Ahead;
 use super::pace::Pace;
 use super::page::{Drawn, Facts, Page, Unseen};
 use super::screen::{LARGEST, Screen, Turn};
+use crate::ledger::{self, Step, Story};
 use crate::platform::bell::{Bell, Rang, Woke};
 use crate::platform::chain::{Shown, When};
 use crate::platform::edge::{self, Edge};
@@ -109,6 +110,10 @@ pub(crate) struct Open {
     /// What the window had shown when nobody needed its device any more (`Screen::counts`).
     counts: Option<Vec<u32>>,
     cover: Cover<Box<Kept>>,
+    /// How the time of the frame drawn last went.
+    story: Story,
+    /// When a frame waited for the desktop below other windows, since the last one it took.
+    covered_at: Option<Timestamp>,
 }
 
 /// Whether anybody can see the window.
@@ -137,6 +142,7 @@ impl Open {
     pub(crate) fn new(parts: Parts) -> Result<Self, Problem> {
         let Parts { window, page, edge, ahead, due, bell, clock, tell } = parts;
         let handle = handle_of(&window).ok_or(Problem::Handle)?;
+        let story = Story::begin(&clock, None, None);
         let mut open = Self {
             page,
             screen: None,
@@ -162,6 +168,8 @@ impl Open {
             moving: None,
             counts: None,
             cover: Cover::default(),
+            story,
+            covered_at: None,
         };
         open.stand();
         let first = open.life.open();
@@ -216,7 +224,7 @@ impl Open {
                 self.due.begin_again();
                 return Ok(());
             }
-            Next::Frame | Next::Again => Some(LATE),
+            Next::Frame | Next::Again => (!has_time(screen)).then_some(LATE),
             Next::Rest(at) if self.owes_frame => at.map(|at| length(at - now)),
             Next::Rest(at) => {
                 device::doze(self, now);
@@ -224,7 +232,11 @@ impl Open {
                 return Ok(());
             }
         };
-        match screen.chain().wait(&self.bell, most) {
+        let woke = screen.chain().wait(&self.bell, most);
+        if woke != Woke::Rang(Rang::Slot) {
+            self.look_up();
+        }
+        match woke {
             Woke::Rang(Rang::Slot) if next == Next::Again => self.draw_again()?,
             Woke::Rang(Rang::Slot) => {
                 self.draw(self.size(), Some(events))?;
@@ -233,7 +245,7 @@ impl Open {
             Woke::Rang(Rang::Late) if next == Next::Again => self.owes_frame = true,
             Woke::Rang(Rang::Late) if next == Next::Frame => {
                 self.owes_frame = true;
-                self.due.begin();
+                let _nobody_takes_one = self.due.begin();
                 self.page.tick(&self.window, Unseen::Late);
             }
             Woke::Rang(_) | Woke::Message => {}
@@ -286,7 +298,7 @@ impl Open {
         match self.due.next(self.ticked_at.map(|at| at + TICK)) {
             Next::Frame => {
                 self.ticked_at = Some(now);
-                self.due.begin();
+                let _nobody_sees_it = self.due.begin();
                 if self.page.is_wanted() {
                     self.pass_unseen(events)?;
                 } else {
@@ -484,14 +496,16 @@ impl Open {
         if std::mem::take(&mut self.is_missing_pictures) {
             self.page.start_over();
         }
-        self.due.begin();
+        let asked = self.due.begin();
         self.owes_frame = false;
         self.life.needed();
         self.calm.drew();
         self.cover.lift();
         let began = self.clock.now();
+        self.story = Story::begin(&self.clock, asked, self.pace.floor());
         let mut drawn = self.page.draw(&self.window, events, facts(size, self.cpu, Some(screen)));
-        let result = screen.draw(&drawn, size, Turn::New);
+        self.story.end(Step::Page);
+        let result = screen.draw(&drawn, size, (Turn::New, &mut self.story));
         self.brought_pictures = !drawn.pictures.set.is_empty();
         drawn.pictures.clear();
         self.moving = drawn.moves().then_some(drawn);
@@ -515,7 +529,8 @@ impl Open {
             self.due.ask(Duration::ZERO);
             return Ok(());
         }
-        match screen.draw(last, size, Turn::Again) {
+        self.story = Story::begin(&self.clock, None, None);
+        match screen.draw(last, size, (Turn::Again, &mut self.story)) {
             Ok(()) => self.show(When::NextRefresh),
             Err(why) => device::lose(self, &why),
         }
@@ -526,7 +541,7 @@ impl Open {
         let Some(screen) = &mut self.screen else { return Ok(()) };
         // Only a frame at once reaches a window that shows nothing yet.
         let when = if self.sight == Sight::NotYet { When::AtOnce } else { when };
-        match screen.show(when) {
+        match screen.show(when, &mut self.story) {
             Ok(Shown::Yes) => {
                 let is_loading = self.brought_pictures || screen.lacks_film();
                 let is_whole = !is_loading && self.page.is_whole();
@@ -545,8 +560,31 @@ impl Open {
         if self.sight == Sight::NotYet {
             self.sight = Sight::There;
             self.window.set_visible(true);
+        } else {
+            // The first frame waited for nothing anybody saw.
+            let was_covered = self.covered_at.take().is_some();
+            let is_covered = || was_covered || edge::is_covered(self.handle);
+            ledger::with(|ledger| ledger.frame(&self.story, self.pace.period(), is_covered));
         }
+        self.tell_log();
         Ok(())
+    }
+
+    /// The desktop gives no slot yet for the frame that is due. When that one is late by now, notices
+    /// whether others lie over the window: it may lie on top again when the slot comes.
+    fn look_up(&mut self) {
+        let (now, period) = (self.clock.now(), self.pace.period());
+        let is_late = self.due.asked_at().is_some_and(|at| now - at > period + period);
+        if is_late && self.covered_at.is_none() && edge::is_covered(self.handle) {
+            self.covered_at = Some(now);
+        }
+    }
+
+    /// The line that is due, if one is (`crate::ledger`).
+    fn tell_log(&self) {
+        if let Some(line) = ledger::with(|ledger| ledger.line(self.clock.now())) {
+            tracing::info!("{line}");
+        }
     }
 
     /// [`Screen::shown`].
@@ -559,6 +597,11 @@ impl Open {
     #[cfg(test)]
     pub(crate) fn has(&self) -> (bool, bool) {
         (self.screen.is_some(), self.cover.is_there())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn alpha(&self) -> crate::platform::chain::Alpha {
+        self.screen.as_ref().expect("the window has its device").last(self.handle).alpha
     }
 
     #[cfg(test)]
@@ -584,17 +627,27 @@ impl Open {
         self.screen.as_ref().expect("the window has its device").has()
     }
 
+    /// Asks for a frame.
+    #[cfg(test)]
+    pub(crate) fn ask(&self) {
+        self.due.ask(Duration::ZERO);
+    }
+
     /// Nothing is due (`device::doze`).
     #[cfg(test)]
     pub(crate) fn doze(&mut self) {
         device::doze(self, self.clock.now());
     }
 
-    /// Whether nobody waits for a pass, and whether the desktop has the last frame.
+    /// What the next turn does, and whether the desktop has the last frame.
     #[cfg(test)]
-    pub(crate) fn rests(&self) -> (bool, bool) {
+    pub(crate) fn rests(&self) -> (Next, bool) {
+        let floor = match self.sight {
+            Sight::Minimized => self.ticked_at.map(|at| at + TICK),
+            Sight::NotYet | Sight::There => self.pace.floor(),
+        };
         let is_refused = self.screen.as_ref().is_some_and(Screen::is_refused);
-        (self.due.next(None) == Next::Rest(None), !self.owes_frame && !is_refused)
+        (self.due.next(floor), !self.owes_frame && !is_refused)
     }
 
     fn size(&self) -> [u32; 2] {
@@ -605,6 +658,18 @@ impl Open {
 
 fn facts(size: [u32; 2], cpu: Option<Duration>, screen: Option<&Screen>) -> Facts<'_> {
     Facts { size, cpu, card: screen.map(Screen::info), largest: LARGEST }
+}
+
+/// Whether a due frame waits for a slot of `screen` for as long as it takes, and not for [`LATE`].
+#[cfg(not(test))]
+fn has_time(_screen: &mut Screen) -> bool {
+    false
+}
+
+/// A test's does, on a busy PC too, unless the test keeps the slots from it.
+#[cfg(test)]
+fn has_time(screen: &mut Screen) -> bool {
+    !screen.chain().is_stalled()
 }
 
 /// `span` as the standard library's; nothing for one that is over.

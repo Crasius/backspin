@@ -11,7 +11,7 @@
 //! ```
 //!
 //! - **Asking is showing.** The first [`Places::show`] of a view tells the host to show it; a
-//!   view nobody asked for in [`KEEP_FRAMES`] frames is hidden again, and those of a page the user
+//!   view nobody asked for in `KEEP_FRAMES` frames is hidden again, and those of a page the user
 //!   left at once ([`Places::left`]). No page opens or closes
 //!   anything. A clip's menu that opens again before that is asked for again: the add-on hears of
 //!   every opening, and what it said last stands meanwhile.
@@ -28,12 +28,12 @@
 //!   moment's.
 //! - **What the user switches is shown at once** ([`Places::switch`], [`Places::allow`],
 //!   [`Places::save_settings`]) and stands until the host's own list says otherwise. A list the
-//!   host sent before it heard of a switch does not turn it back ([`Places::set_addons`]).
+//!   host sent before it heard of a switch does not turn it back (`Places::set_addons`).
 //! - **A new host is a new beginning.** What the one before asked, and the jobs it ran, end with it
 //!   ([`Places::take_host_gone`]); an answer to one of its questions goes nowhere.
-//! - **A frame takes a bounded part** of what the host sent ([`MOST_MESSAGES`], [`MOST_BYTES`]);
+//! - **A frame takes a bounded part** of what the host sent (`MOST_MESSAGES`, `MOST_BYTES`);
 //!   the rest is there in the next one.
-//! - A view that is too large is not shown ([`crate::limits`]), and one that was kept is thrown
+//! - A view that is too large is not shown (`crate::limits`), and one that was kept is thrown
 //!   away.
 //! - **Regions and areas** ([`Pick`]): who stands beside, around and instead of what is there.
 //! - **A pick in a menu goes to what stood there** when the menu opened ([`Places::choose`]).
@@ -302,7 +302,7 @@ impl Places {
         }
         self.is_known.set(true);
         self.set_addons(addons);
-        self.drop_old_picks();
+        self.settle_picks();
         // Switched on before the app knew them, as at the end of an installation.
         for id in new {
             self.takes_free_areas(&id);
@@ -319,6 +319,7 @@ impl Places {
             }
         }
         self.set_addons(addons);
+        self.settle_picks();
     }
 
     /// Takes the host's word whether `addon` is on; a switch it has not heard of yet still counts.
@@ -348,7 +349,8 @@ impl Places {
         }
     }
 
-    /// Switches an add-on on or off. One that comes on gets the areas nobody has ([`Pick`]).
+    /// Switches an add-on on or off. One that comes on gets the areas nobody has, and those of one that
+    /// goes off go to the next one that waits for them ([`Pick`]).
     pub fn switch(&self, id: &str, is_on: bool) {
         self.switched.borrow_mut().insert(id.to_owned(), is_on);
         self.change(id, |addon| addon.is_on = is_on);

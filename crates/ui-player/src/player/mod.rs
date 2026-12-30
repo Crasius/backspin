@@ -10,7 +10,7 @@
 //! - **News** (`core`). The interface is woken for another state and for the first picture, and while the
 //!   clip plays as often as it says ([`Player::watch`]). What changed since its frame began counts,
 //!   commands too: what the frame drew before them is old.
-//! - **By hand** ([`Player::with_surface`]): under a test's clock no thread runs. The interface moves the
+//! - **By hand** (`Player::with_surface`): under a test's clock no thread runs. The interface moves the
 //!   same `core` on and asks for the frame at which the next picture is due.
 
 mod core;

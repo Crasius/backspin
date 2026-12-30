@@ -87,6 +87,7 @@ fn a_video_leaves_this_pc_only_when_every_condition_of_the_removal_holds() {
         crc64nvme: Some(9),
         uploaded: modified,
         verified: true,
+        left: Vec::new(),
     };
     let file = FileStamp { size: copy.size, modified };
     let held = stat(10, "900150983CD24FB0D6963F7D28E17F72", Some(9));

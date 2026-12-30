@@ -58,7 +58,7 @@ use ui_base::runtime::Spawner;
 
 use crate::firsts::FirstKey;
 use crate::input;
-use crate::logic::export::{CutPlan, ExportPlan, OverlayExportPlan, take_others};
+use crate::logic::export::{CutPlan, ExportPlan, OverlayExportPlan, take_others, written};
 use crate::overlay_export::{ExportFailure, ExportWatch, Exporter, OverlayExport};
 use crate::strips::{StripImage, StripKey};
 
@@ -496,7 +496,7 @@ fn run_save(source: &mut Source, plan: ExportPlan) -> Result<ClipEntry, Kept> {
         input::cut_sentence(&error)
     })?;
     let mut sidecar = plan.sidecar;
-    sidecar.duration = report.duration;
+    written(&mut sidecar, &report);
     let input = (&mut source.input.source, part);
     let entry = library::input::write_new_with(sidecar, dst, input).map_err(|error| {
         tracing::warn!(%error, "editor: the trimmed clip's sidecar was not written");
@@ -518,7 +518,7 @@ fn run_cut(paths: &AppPaths, entry: &ClipEntry, plan: &CutPlan) -> Result<ClipEn
             let part = input::Carried::of(Catalogue::now(paths), entry.id, source)
                 .cut(&kept, plan.in_at, report.duration)
                 .map_err(|error| input::cut_sentence(&error))?;
-            let change = |sidecar: &mut Sidecar| plan.apply(sidecar, report.duration);
+            let change = |sidecar: &mut Sidecar| plan.apply(sidecar, &report);
             library::cut_video(entry, (&kept, part), change).map_err(|error| cut_sentence(&error))
         });
     if cut.is_err() {

@@ -2,8 +2,8 @@
 //! made of. The clips stay as they are.
 //!
 //! - **Parts of any clips.** Clips differ in size, frame rate and codec, and a file has one of
-//!   each. The new video takes the picture and the frame rate most of its time has ([`shape`]);
-//!   a part of another size is fitted into it whole, with black beside it ([`picture`]), one of
+//!   each. The new video takes the picture and the frame rate most of its time has (`shape`);
+//!   a part of another size is fitted into it whole, with black beside it (`picture`), one of
 //!   another rate shows the frame of each tick (`super::pick`).
 //! - **To the frame.** Everything is decoded and encoded again, so a part starts at the frame it
 //!   names. Copying the pictures as bytes would keep them as they are, but only from a keyframe
@@ -11,7 +11,7 @@
 //!   with a cover before them.
 //! - **The cover** is a real first part: its picture stands for its length, in silence, so every
 //!   player and every site shows it.
-//! - **The sound** ([`sound`]): one track per kept kind. A clip without that track is silent
+//! - **The sound** (`sound`): one track per kept kind. A clip without that track is silent
 //!   there. Each part's sound is placed by the frames before it, so nothing drifts.
 //! - **The end.** With a fade, the last frames and the sound under them go out together.
 //! - **On the card** as every export (`super::pass`): decoded, fitted, put out and encoded there,

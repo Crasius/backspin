@@ -5,7 +5,7 @@
 //!   settings and add-ons are not its business.
 //! - **The videos** are drawn by the program `sample-clips` from a plan this one writes: which
 //!   game, how long, and when something happens.
-//! - **The data** is a table ([`clips::ALL`], `clips.json`): two weeks of evenings nobody played,
+//! - **The data** is a table (`clips::ALL`, `clips.json`): two weeks of evenings nobody played,
 //!   written as the recorder writes a clip; [`input`] adds what mouse and keyboard did.
 //! - **Collections** are written as Backspin kept them before it had add-ons
 //!   (`collections.json`), so the first start takes them over like those of a user.

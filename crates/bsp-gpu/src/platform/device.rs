@@ -30,8 +30,12 @@
 //! the window.
 #![expect(unsafe_code, reason = "DXGI and D3D11 calls to pick the adapter and create the device")]
 
-use std::marker::PhantomData;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+mod hold;
+#[cfg(test)]
+mod measure_tests;
+mod turn;
+
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use bsp_model::settings::GpuChoice;
@@ -61,8 +65,12 @@ use windows::Win32::Graphics::Dxgi::{
 };
 use windows::core::{HRESULT, Interface};
 
+pub use hold::Hold;
+pub use turn::Turn;
+
 use super::adapter_type::is_display_only;
 use super::byte_size_of;
+use super::picture::spare::Decoders;
 use super::priority::{GpuClass, set_gpu_class};
 use crate::error::{CallContext, GpuError, created};
 
@@ -125,22 +133,7 @@ pub struct GpuDevice {
     exact_rows: AtomicBool,
     /// How often what was queued was sent to the card ([`GpuDevice::sent`]).
     sent: AtomicU64,
-    /// The decoders with pictures here ([`GpuDevice::tidy`]).
-    decoders: AtomicUsize,
-    /// One of them went, and the driver may keep its memory.
-    has_spare: AtomicBool,
-}
-
-/// The device's immediate context held by one thread, for calls that belong together
-/// ([`GpuDevice::hold`]).
-pub struct Hold<'a>(&'a ID3D11Multithread, PhantomData<*const ()>);
-
-impl Drop for Hold<'_> {
-    fn drop(&mut self) {
-        // SAFETY: `GpuDevice::hold` entered the section on this thread, which a `Hold` does not
-        // leave: it is not `Send`.
-        unsafe { self.0.Leave() };
-    }
+    decoders: Decoders,
 }
 
 /// A hardware adapter picked by an [`AdapterChoice`], without a device: its facts and its DXGI
@@ -240,8 +233,7 @@ impl GpuDevice {
             adapter: info,
             exact_rows,
             sent: AtomicU64::new(0),
-            decoders: AtomicUsize::new(0),
-            has_spare: AtomicBool::new(false),
+            decoders: Decoders::default(),
         })
     }
 
@@ -278,11 +270,10 @@ impl GpuDevice {
     /// Keeps the other threads off the immediate context until the answer drops. Each call is
     /// protected alone; a pass, which binds what it uses and then draws, holds the context over all
     /// of it, or another thread's pass changes the bindings between the two. Nothing under it may
-    /// wait. The same thread may hold it again.
+    /// wait. The same thread may hold it again, and runs at normal priority at least while it does
+    /// ([`Hold`]).
     pub fn hold(&self) -> Hold<'_> {
-        // SAFETY: a valid interface; `Hold` leaves the section once, on this thread.
-        unsafe { self.multithread.Enter() };
-        Hold(&self.multithread, PhantomData)
+        Hold::of(&self.multithread)
     }
 
     pub(crate) fn device3(&self) -> &ID3D11Device3 {
@@ -333,32 +324,24 @@ impl GpuDevice {
         unsafe { self.context.Flush() };
     }
 
-    /// Has the driver give back the memory it keeps for the next video, once the last decoder with
-    /// pictures on this device is gone; whether there was one. NVIDIA's keeps 200 MB of a clip in 1440p
-    /// for half a minute or for good, and gives them back within 14 to 17 ms, in which nobody else can use
-    /// the device \[measured\]. The next pictures are made anew, so it is for a pause
+    /// The decoders with pictures here, and those kept for the next clip.
+    pub fn decoders(&self) -> &Decoders {
+        &self.decoders
+    }
+
+    /// For a pause: lets go of the decoders kept for the next clip, and has the driver give back the memory
+    /// it keeps for one, once the last decoder with pictures here is gone; whether there was one. NVIDIA's
+    /// keeps 200 MB of a clip in 1440p for half a minute or for good, and gives them back within 14 to
+    /// 17 ms, in which nobody else can use the device \[measured\]. The next pictures are made anew
     /// (`IDXGIDevice3::Trim` \[docs\]).
     pub fn tidy(&self) -> Result<bool, GpuError> {
-        if self.decoders.load(Ordering::Acquire) > 0
-            || !self.has_spare.swap(false, Ordering::AcqRel)
-        {
+        if !self.decoders.clear() {
             return Ok(false);
         }
         let device: IDXGIDevice3 = self.device.cast().context("QueryInterface(IDXGIDevice3)")?;
         // SAFETY: a live device; the call changes nothing of its state.
         unsafe { device.Trim() };
         Ok(true)
-    }
-
-    /// A decoder has its pictures here from now on.
-    pub(super) fn decoder_came(&self) {
-        self.decoders.fetch_add(1, Ordering::AcqRel);
-    }
-
-    /// All its pictures are gone.
-    pub(super) fn decoder_went(&self) {
-        self.has_spare.store(true, Ordering::Release);
-        self.decoders.fetch_sub(1, Ordering::AcqRel);
     }
 
     /// How often what was queued was sent to the card, as far as the callers told: something queued

@@ -17,7 +17,7 @@ use bsp_ipc::storage::message::status::Activity;
 use bsp_ipc::storage::message::{FromStorage, ToStorage};
 use bsp_model::stats::RecorderState;
 
-use crate::support::{NoSigns, OWN, Rig, in_game};
+use crate::support::{NoSigns, OWN, Rig, in_game, videos_in};
 
 /// The share is a tested temp folder, and a week-old clip is due by its age; a game runs.
 fn rig() -> (Rig, PathBuf) {
@@ -106,6 +106,48 @@ fn net_in_a_game_a_clip_sent_by_hand_is_copied_once() {
     after.extend(events.try_iter());
     assert_eq!(after.iter().filter(|event| is_copied(event, &clip)).count(), 0, "copied again");
     assert_eq!(doing, Activity::Waiting, "nothing starts again");
+}
+
+/// The video of a clip was cut anew, and it goes again: under a name of its own, so the copy before
+/// is whole until the new one is proven and recorded, and then that one goes. Another PC's file that
+/// has the first name since stays, and the user reads that once the storage has sent what is left to send.
+#[test]
+fn a_new_version_of_a_clip_has_a_name_of_its_own_and_the_old_one_goes() {
+    for is_taken in [false, true] {
+        let (mut rig, share) = rig();
+        let (app, events) = rig.app();
+        let clip = clip_of(&rig);
+        let upload = || {
+            let action = UPLOAD_NOW.to_owned();
+            app.send(&ToStorage::Invoke { job: 1, action, clip: Some(clip.clone()) }).unwrap();
+            until_copied(&events, &clip);
+        };
+        upload();
+        let first = videos_in(&share).remove(0);
+        let name = |file: &str| first.with_file_name(file);
+        assert_eq!((fs::read(&first).unwrap(), &first), (rig.bytes.clone(), &name("clip.mp4")));
+        if is_taken {
+            fs::write(name("clip.mp4"), b"theirs").unwrap();
+        }
+        rig.recut(b"cut anew");
+        upload();
+        let mut videos = videos_in(&share);
+        videos.sort();
+        assert_eq!(fs::read(name("clip (2).mp4")).unwrap(), b"cut anew");
+        assert_eq!(videos.len(), if is_taken { 2 } else { 1 }, "{videos:?}");
+        assert_eq!(name("clip.json").exists(), is_taken, "what is beside theirs stays too");
+        assert!(name("clip (2).json").exists());
+        let copy = rig.copy().unwrap();
+        assert_eq!(copy.detail.get("left").is_some(), is_taken, "{:?}", copy.detail);
+        if is_taken {
+            rig.recorder.walk(&rig.clock, &RecorderState::WaitingForGame, 61);
+            let state = rig.until(|state| state.failed.is_some());
+            assert!(state.failed.unwrap().because.contains("earlier version of this clip"));
+            assert!(rig.copy().unwrap().detail.get("left").is_none(), "and never again");
+        }
+        assert!(rig.copy().unwrap().stands_for_video);
+        rig.stop();
+    }
 }
 
 /// The app switches its language while a clip waits: the status that stands says its reason in the

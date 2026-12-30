@@ -13,9 +13,9 @@
 //!   addresses physical-sector aligned \[docs: File Buffering\]. Windows' sectors are 512 or 4096
 //!   bytes; every write here starts and ends on [`ALIGN`] bytes, a multiple of both, so no sector
 //!   size is queried. The last write is padded with zeros to [`ALIGN`] and the file is cut back to
-//!   its length after it (`SetEndOfFile` through [`File::set_len`]).
+//!   its length after it (`SetEndOfFile` through `File::set_len`).
 //! - **Durability.** The data reaches the disk with each write; [`DirectFile::finish`] still calls
-//!   `FlushFileBuffers` ([`File::sync_all`]), which writes the cached metadata and the drive's
+//!   `FlushFileBuffers` (`File::sync_all`), which writes the cached metadata and the drive's
 //!   cache \[docs: File Caching\], as the buffered writer did. A test build leaves that call out
 //!   in a process that declared its files scratch (`bsp_model::scratch`); a shipped build has no
 //!   such branch.

@@ -8,7 +8,7 @@
 //! whose handler failed.
 //!
 //! **Bound**: one entry per control the user is changing, with the changes on their way, at most
-//! [`MOST`]; at idle none. The painter keeps them ([`Stage::keep`]).
+//! `MOST`; at idle none. The painter keeps them ([`Stage::keep`]).
 
 use std::any::Any;
 

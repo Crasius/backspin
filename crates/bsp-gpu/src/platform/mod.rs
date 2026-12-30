@@ -20,11 +20,12 @@ pub(crate) mod texture;
 pub(crate) mod timer;
 
 pub use device::{
-    Adapter, AdapterChoice, AdapterInfo, DeviceRemoval, GPU_CLASS, GpuDevice, Hold, Topology,
+    Adapter, AdapterChoice, AdapterInfo, DeviceRemoval, GPU_CLASS, GpuDevice, Hold, Topology, Turn,
     list_adapters,
 };
 pub use display::{card_of_display, software_device};
 pub use fence::Fence;
+pub use picture::spare::{DecoderShape, Decoders, SpareDecoder};
 pub use picture::{PictureArray, PictureFormat, PictureLayout, PictureLease};
 pub use priority::{GpuClass, gpu_class};
 pub use texture::{CaptureTexture, OutputFormat, OutputTexture};

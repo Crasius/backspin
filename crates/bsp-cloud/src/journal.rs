@@ -1,7 +1,7 @@
 //! The state of a running upload on disk (`docs/architecture.md`, Cloud, The upload, safe
 //! against a crash).
 //!
-//! One file per clip whose video is on its way, `<local folder>\cloud\uploads\<clip id>.json`
+//! One file per clip that is on its way, `<local folder>\cloud\uploads\<clip id>.json`
 //! (`crate::files::journal_file`): the target, the object, the upload id, the
 //! part size, the file's length and modified time when reading began, and each finished part
 //! with its number, length, the sums its proof asks for ([`crate::target::Proof`]), and the `ETag`
@@ -29,6 +29,11 @@
 //! reached the parts and landed none ([`Journal::stalled`]); a landed part sets it back to
 //! zero. A journal of an earlier build has no count and starts at zero.
 //!
+//! # What it leaves
+//! A journal never deletes an object that is whole, not even one its own upload made: another PC with
+//! the same clip may have found it there since, taken it for its copy and let its video go. So an upload
+//! that is given up leaves it, and the log names it ([`Journal::say_left`]).
+//!
 //! A journal that cannot be read (a damaged file, another version) is no journal: the upload
 //! starts over, and the upload the lost journal named is aborted by the sweep of unfinished
 //! uploads (`crate::transfer::leftovers`).
@@ -46,7 +51,7 @@ use crate::TargetId;
 use bsp_model::ids::ClipId;
 use bsp_model::time::{TimeSpan, WallTime};
 
-use crate::target::{HeldPiece, PieceDone, Proof, Session};
+use crate::target::{HeldPiece, PieceDone, Proof, Recorded, Session};
 use crate::verify::{FileStamp, bare_etag};
 
 /// The version this build writes and reads.
@@ -93,6 +98,9 @@ pub struct Journal {
     /// objects by itself (`crate::CloudCopy::beside`): the next try stores no second one.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub beside: BTreeMap<String, String>,
+    /// The same on any other target, as it said of each (`crate::Objects::beside`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub objects: BTreeMap<String, Recorded>,
     /// What of the files here they hold (`crate::CloudCopy::sent`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub sent: BTreeMap<String, u64>,
@@ -132,6 +140,7 @@ impl Journal {
             parts: Vec::new(),
             stalled: 0,
             beside: BTreeMap::new(),
+            objects: BTreeMap::new(),
             sent: BTreeMap::new(),
         }
     }
@@ -215,6 +224,19 @@ impl Journal {
         holds(&self.parts, number)
     }
 
+    /// Names in the log what the upload may leave at the target when nobody goes on with it (module
+    /// doc, What it leaves).
+    pub fn say_left(&self) {
+        if self.bytes_done() == self.file_size && !self.parts.is_empty() {
+            let beside: Vec<&str> = self.objects.values().map(|own| own.object.as_str()).collect();
+            tracing::warn!(
+                "Clip {}: {} stays at the target if its upload made it, with {beside:?} beside it.",
+                self.clip,
+                self.object
+            );
+        }
+    }
+
     /// Bytes of the finished parts.
     pub fn bytes_done(&self) -> u64 {
         self.parts.iter().fold(0, |sum, part| sum.saturating_add(part.len))
@@ -259,13 +281,19 @@ pub fn remove_expired(dir: &Path, now: WallTime) -> Vec<Session> {
     let mut removed = Vec::new();
     for (path, journal) in journals(dir).filter(|(_, journal)| journal.expired(now)) {
         match remove(&path) {
-            Ok(()) => removed.push(Session {
-                object: journal.object,
-                upload_id: journal.upload_id,
-                held: Vec::new(),
-                checksum: false,
-                clip: None,
-            }),
+            Ok(()) => {
+                journal.say_left();
+                // One piece leaves no upload behind.
+                if journal.upload_id.is_some() {
+                    removed.push(Session {
+                        object: journal.object,
+                        upload_id: journal.upload_id,
+                        held: Vec::new(),
+                        checksum: false,
+                        over: None,
+                    });
+                }
+            }
             Err(error) => {
                 tracing::warn!("The expired journal of clip {} stays: {error}", journal.clip);
             }

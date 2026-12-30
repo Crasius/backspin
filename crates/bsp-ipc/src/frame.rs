@@ -6,7 +6,7 @@
 //! with its health list or a device list, is a few KB, so a larger length means a broken or
 //! hostile peer. The host's pipe carries whole views and takes more ([`Body::most`]). The decoder
 //! buffers at most one frame, so a peer that announces a large frame and trickles it in cannot
-//! grow our memory beyond that; at rest it keeps no more than [`KEPT`].
+//! grow our memory beyond that; at rest it keeps no more than `KEPT`.
 //!
 //! Errors are typed: [`FrameError::Oversize`] breaks the stream (nothing after it can be trusted
 //! to start at a frame boundary), so the connection closes; [`FrameError::Garbage`] is one

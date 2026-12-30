@@ -240,6 +240,7 @@ fn with_copy_of(rig: &Rig, video: &Path, now: &dyn Clock, file_modified: WallTim
         crc64nvme: None,
         uploaded: now.wall_now(),
         verified: true,
+        left: Vec::new(),
     };
     sidecar.copies.push(copy.into_copy("Test"));
     let json = serde_json::to_vec(&sidecar).expect("a sidecar is JSON");

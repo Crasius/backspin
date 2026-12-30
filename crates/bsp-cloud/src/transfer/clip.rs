@@ -1,9 +1,11 @@
 //! The upload of one clip: the video as `super::upload` sends a file, and what lies beside it.
 //!
 //! [`Transfer::upload_clip`] sends the video, then the picture, the input track and the sidecar,
-//! under `<game folder>/<file name>`, the names they have in the clips folder. It returns the
-//! [`CloudCopy`] of the video, with what the target has of the files beside it
-//! ([`CloudCopy::sent`]) and their objects when it named them itself ([`CloudCopy::beside`]).
+//! under `<game folder>/<file name>`, the names they have in the clips folder, or the first that is
+//! free there (`crate::target`, A name that is taken); what lies beside the video has the video's.
+//! When somebody else takes one of these names meanwhile, all of it goes under another one, and what
+//! went before stays there (`crate::journal`, What it leaves). It returns
+//! the [`CloudCopy`] of the video, with what the target has of the files beside it.
 //!
 //! A long recording that went up verified gets its layout object right after the video
 //! (`crate::source::layout`), so the app opens it from the cloud without reading a fragment.
@@ -18,15 +20,19 @@ use std::path::Path;
 use bsp_i18n::text;
 use bsp_model::ids::ClipId;
 
-use super::small::{Name, Sent, Small};
+use super::later::Beside;
+use super::small::{Place, Sent, Small};
 use super::upload::{FileUpload, Uploading};
 use super::{Transfer, TransferError};
 use crate::beside::{INPUT, PICTURE, SIDECAR};
-use crate::journal::Journal;
+use crate::journal::{self, Journal};
 use crate::source::{LAYOUT_EXTENSION, layout_to_store};
-use crate::target::{Problem, Recorded, TargetError};
+use crate::target::{Problem, TargetError};
 use crate::verify::Verdict;
 use crate::{CloudCopy, Objects, TargetId};
+
+/// How often a clip starts over because its name was taken meanwhile (our own).
+const NAMES: u32 = 3;
 
 /// A clip on its way to a target.
 #[derive(Clone, Copy, Debug)]
@@ -60,12 +66,25 @@ impl UploadingClip<'_, '_> {
     /// Uploads a clip: its video, then its picture, its input track and its sidecar (module doc).
     /// The copy is the caller's to record in the sidecar; the journal goes after that.
     pub(super) fn upload_clip(&self, clip: &ClipUpload<'_>) -> Result<CloudCopy, TransferError> {
-        let video = object_name(clip.video)?;
+        let mut left = NAMES;
+        loop {
+            match self.once(clip) {
+                Err(TransferError::Target(error)) if error.is(Problem::Taken) && left > 0 => {
+                    tracing::info!("Clip {} goes under another name: {error}", clip.clip);
+                    left -= 1;
+                }
+                ended => return ended,
+            }
+        }
+    }
+
+    /// The same under one name; [`Problem::Taken`] when somebody else took it for one of the files.
+    fn once(&self, clip: &ClipUpload<'_>) -> Result<CloudCopy, TransferError> {
         let uploaded = self.0.upload_file(&FileUpload {
             clip: clip.clip,
             target: clip.target,
             path: clip.video,
-            name: &video,
+            name: &object_name(clip.video)?,
             journal: clip.journal,
             checksum: clip.checksum,
         })?;
@@ -81,30 +100,44 @@ impl UploadingClip<'_, '_> {
             crc64nvme: uploaded.crc64nvme,
             uploaded: self.pace.clock.wall_now(),
             verified: uploaded.verdict == Verdict::Verified,
+            left: Vec::new(),
         };
-        // A target that names objects by itself: their names are recorded, and an object an
-        // earlier try stored is not stored again under another one.
-        let by_itself = !copy.object.ends_with(&video);
-        if by_itself && let Some(journal) = Journal::load(clip.journal) {
+        // What an earlier try stored beside the video is not stored again.
+        if let Some(journal) = Journal::load(clip.journal) {
             (copy.beside, copy.sent) = (journal.beside, journal.sent);
+            copy.objects.beside = journal.objects;
         }
-        let held = |copy: &CloudCopy, extension: &str| copy.beside.contains_key(extension);
+        let ended = self.beside(clip, &mut copy);
+        if let Err(TransferError::Target(error)) = &ended
+            && error.is(Problem::Taken)
+        {
+            forget(clip);
+        }
+        ended.map(|()| copy)
+    }
+
+    /// Sends what lies beside the video of `copy` and records it there.
+    fn beside(&self, clip: &ClipUpload<'_>, copy: &mut CloudCopy) -> Result<(), TransferError> {
         if clip.recording
             && copy.verified
-            && !held(&copy, LAYOUT_EXTENSION)
-            && let Some(layout) = self.upload_layout(clip, &copy)?
+            && copy.stored(LAYOUT_EXTENSION).is_none()
+            && let Some(layout) = self.upload_layout(clip, copy)?
         {
-            note_beside(clip, &mut copy, (LAYOUT_EXTENSION, layout, by_itself));
+            self.note(clip, copy, (LAYOUT_EXTENSION, layout));
         }
         let files = [(PICTURE, clip.picture), (INPUT, clip.input), (SIDECAR, Some(clip.sidecar))];
         for (extension, file) in files {
             // A sidecar tells other PCs that there is a copy to rely on.
-            let goes = !held(&copy, extension) && (copy.verified || extension != SIDECAR);
+            let goes = copy.stored(extension).is_none() && (copy.verified || extension != SIDECAR);
             let Some(file) = file.filter(|_| goes) else { continue };
-            let name = object_name(file)?;
-            let sent =
-                Small(&self.0, clip.clip).file((extension, file), Name::New(&name), clip.checksum);
-            let Sent { own, mark } = match sent {
+            let sent = if self.target.names_objects() {
+                let label = object_name(file)?;
+                Small(&self.0).file((extension, file), Place::Label(&label), clip.checksum)
+            } else {
+                Beside { transfer: &self.0, clip: clip.clip, checksum: clip.checksum }
+                    .send(copy, (extension, file))
+            };
+            let sent = match sent {
                 // The user removed the input data while the video went.
                 Err(TransferError::File { source, .. })
                     if extension == INPUT && source.kind() == io::ErrorKind::NotFound =>
@@ -113,12 +146,12 @@ impl UploadingClip<'_, '_> {
                 }
                 sent => sent?,
             };
-            if let Some(mark) = mark {
+            if let Some(mark) = sent.mark {
                 copy.sent.insert(extension.to_owned(), mark);
             }
-            note_beside(clip, &mut copy, (extension, own, by_itself));
+            self.note(clip, copy, (extension, sent));
         }
-        Ok(copy)
+        Ok(())
     }
 
     /// Stores the layout object of a recording's verified `copy` (module doc). A
@@ -128,39 +161,47 @@ impl UploadingClip<'_, '_> {
         &self,
         clip: &ClipUpload<'_>,
         copy: &CloudCopy,
-    ) -> Result<Option<Recorded>, TransferError> {
-        // Named as the picture and the sidecar are, from the file's place in the clips folder:
-        // the target puts its own folder before it, and `layout_object` names the result.
-        let name = object_name(&clip.video.with_extension(LAYOUT_EXTENSION))?;
-        match layout_to_store(clip.video, copy) {
-            Ok(bytes) => {
-                Small(&self.0, clip.clip).bytes(bytes, Name::New(&name), clip.checksum).map(Some)
-            }
+    ) -> Result<Option<Sent>, TransferError> {
+        let bytes = match layout_to_store(clip.video, copy) {
+            Ok(bytes) => bytes,
             Err(error) => {
                 tracing::warn!("cloud: no layout object for clip {}: {error}", clip.clip);
-                Ok(None)
+                return Ok(None);
             }
+        };
+        let label = object_name(&clip.video.with_extension(LAYOUT_EXTENSION))?;
+        let name = copy.sibling(LAYOUT_EXTENSION).filter(|_| !self.target.names_objects());
+        let place = name.as_deref().map_or(Place::Label(&label), |name| Place::Name(name, None));
+        Small(&self.0).bytes(bytes, place, clip.checksum).map(Some)
+    }
+
+    /// Records in `copy` what `went` up beside the video under `extension`, and in the clip's journal
+    /// for the next try.
+    fn note(&self, clip: &ClipUpload<'_>, copy: &mut CloudCopy, (extension, went): (&str, Sent)) {
+        let own = went.own;
+        if self.target.names_objects() {
+            copy.beside.insert(extension.to_owned(), own.object);
+        } else {
+            copy.objects.beside.insert(extension.to_owned(), own);
+        }
+        let Some(mut journal) = Journal::load(clip.journal) else { return };
+        journal.beside.clone_from(&copy.beside);
+        journal.objects.clone_from(&copy.objects.beside);
+        journal.sent.clone_from(&copy.sent);
+        if let Err(error) = journal.save(clip.journal) {
+            tracing::warn!("The journal of clip {} could not be written: {error}", clip.clip);
         }
     }
 }
 
-/// Records in `copy` that `own` went up beside the video under `extension`. Where the target names
-/// objects `by_itself`, the clip's journal hears of it too, for the next try.
-fn note_beside(
-    clip: &ClipUpload<'_>,
-    copy: &mut CloudCopy,
-    (extension, own, by_itself): (&str, Recorded, bool),
-) {
-    if !by_itself {
-        copy.objects.beside.insert(extension.to_owned(), own);
-        return;
+/// Removes the journal of `clip`, which is not whole and gets another name. What is there of it stays
+/// (`crate::journal`, What it leaves).
+fn forget(clip: &ClipUpload<'_>) {
+    if let Some(journal) = Journal::load(clip.journal) {
+        journal.say_left();
     }
-    copy.beside.insert(extension.to_owned(), own.object);
-    let Some(mut journal) = Journal::load(clip.journal) else { return };
-    journal.beside.clone_from(&copy.beside);
-    journal.sent.clone_from(&copy.sent);
-    if let Err(error) = journal.save(clip.journal) {
-        tracing::warn!("The journal of clip {} could not be written: {error}", clip.clip);
+    if let Err(error) = journal::remove(clip.journal) {
+        tracing::warn!("The journal of clip {} could not be removed: {error}", clip.clip);
     }
 }
 

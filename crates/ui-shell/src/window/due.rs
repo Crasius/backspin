@@ -66,10 +66,17 @@ impl Due {
         asked.wake_up();
     }
 
-    /// A frame begins; whoever wants another after it asks while it is drawn or later.
-    pub(crate) fn begin(&self) {
+    /// A frame begins; whoever wants another after it asks while it is drawn or later. When this one was
+    /// asked for, if it was.
+    pub(crate) fn begin(&self) -> Option<Timestamp> {
         let mut asked = self.lock();
-        (asked.at, asked.again) = (None, false);
+        asked.again = false;
+        asked.at.take()
+    }
+
+    /// When the frame that is due next was asked for.
+    pub(crate) fn asked_at(&self) -> Option<Timestamp> {
+        self.lock().at
     }
 
     /// The last frame begins once more, or nobody can see it.

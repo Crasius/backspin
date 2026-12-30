@@ -32,7 +32,8 @@ pub struct Setting {
 }
 
 impl Setting {
-    /// Whether what stands in it is the user's own and may be an address ([`Permission::Entered`]).
+    /// Whether what stands in it is the user's own and may be an address
+    /// ([`Permission::Entered`](super::Permission::Entered)).
     pub(super) fn holds_an_address(&self) -> bool {
         let is_empty = matches!(&self.default, SettingValue::Text(own) if own.is_empty());
         let is_text = matches!(self.kind, SettingKind::Text { .. }) && is_empty;

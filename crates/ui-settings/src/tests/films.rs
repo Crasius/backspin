@@ -29,7 +29,7 @@ use crate::{Action, open_overlay};
 
 const AREA: Vec2 = vec2(1440.0, 900.0);
 const LOGO: FilmId = FilmId::from_u32(1);
-const KEYS: &str = "keyboard-overlay/keys";
+const MOUSE: &str = "mouse-overlay/pad";
 
 /// Draws frames until `done`, each after the jobs of the one before.
 fn until(harness: &mut Harness<'_, State>, done: impl Fn(&Harness<'_, State>) -> bool) {
@@ -165,14 +165,16 @@ fn the_page_opened_from_a_clip_shows_its_layer_and_leads_back() {
     let scratch = Scratch::new("films-from-a-clip");
     Shelf::of(&scratch.paths()).put(LOGO, b"no picture").unwrap();
     let mut settings = with_cs2();
-    let look = InputOverlay { films: picture_named(LOGO, "Logo"), ..InputOverlay::default() };
-    settings.overlay.set_for_game(&cs2(), look);
+    // Neither of the layers asked for is the topmost one, which the page picks by itself.
+    let mut films = picture_named(LOGO, "Logo");
+    films.add(picture(FilmId::from_u32(2), "Team"));
+    settings.overlay.set_for_game(&cs2(), InputOverlay { films, ..InputOverlay::default() });
     let mut harness = harness(&scratch, settings, AREA);
     harness.run_settled();
     let went_back = |harness: &Harness<'_, State>| {
         harness.state().actions.iter().filter(|own| matches!(own, Action::BackToClip)).count()
     };
-    let ways = [(Some(cs2()), Part::of_film(LOGO), "Logo"), (None, Part::of(KEYS), "Keys")];
+    let ways = [(Some(cs2()), Part::of_film(LOGO), "Logo"), (None, Part::of(MOUSE), "Mouse")];
     for (count, (game, part, title)) in (1..).zip(ways) {
         let which = open_overlay(harness.state_mut().page_mut(), game.clone(), part);
         harness.state_mut().which = which;

@@ -65,6 +65,49 @@ impl<T> Merged<T> {
     pub fn rest(self) -> Vec<Row<T>> {
         self.parts.into_iter().flat_map(|(_, rows)| rows).collect()
     }
+
+    /// Every entry, for what changes in one while it stands.
+    pub fn each_mut(&mut self, on: &mut impl FnMut(&mut T)) {
+        for row in self.parts.iter_mut().flat_map(|(_, rows)| rows) {
+            row.each_mut(on);
+        }
+    }
+}
+
+impl<T> Row<T> {
+    /// The row with its entries as `to` says them.
+    pub fn map<U>(self, to: &impl Fn(T) -> U) -> Row<U> {
+        match self {
+            Self::One { what, is_alone } => Row::One { what: to(what), is_alone },
+            Self::Group { key, word, icon, rows } => {
+                let rows = rows.into_iter().map(|row| row.map(to)).collect();
+                Row::Group { key, word, icon, rows }
+            }
+        }
+    }
+
+    /// Every entry in it, in order.
+    pub fn each(self, on: &mut impl FnMut(T)) {
+        match self {
+            Self::One { what, .. } => on(what),
+            Self::Group { rows, .. } => {
+                for row in rows {
+                    row.each(on);
+                }
+            }
+        }
+    }
+
+    fn each_mut(&mut self, on: &mut impl FnMut(&mut T)) {
+        match self {
+            Self::One { what, .. } => on(what),
+            Self::Group { rows, .. } => {
+                for row in rows {
+                    row.each_mut(on);
+                }
+            }
+        }
+    }
 }
 
 /// Merges what add-ons have for a place, in the user's order of them (crate doc).

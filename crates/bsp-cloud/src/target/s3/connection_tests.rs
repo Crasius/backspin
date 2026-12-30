@@ -236,6 +236,63 @@ fn every_answer_that_holds_the_bytes_from_the_asked_place_on_is_read() {
     assert_eq!(target.read(&remote, ByteRange { start: end, len: 10 }, &mut into).unwrap(), 0);
 }
 
+/// What a range brings as it comes, in rooms of 700 bytes.
+#[derive(Default)]
+struct Gathered {
+    room: Vec<u8>,
+    all: Vec<u8>,
+}
+
+impl Sink for Gathered {
+    fn room(&mut self) -> &mut [u8] {
+        self.room.resize(700, 0);
+        &mut self.room
+    }
+
+    fn came(&mut self, count: usize) -> std::io::Result<()> {
+        self.all.extend_from_slice(&self.room[..count]);
+        Ok(())
+    }
+}
+
+/// A range that is handed on as it comes goes by the same rules as one that is read at once: what the
+/// answer holds from the asked place on, no byte of another place, and no quiet end in the middle.
+#[test]
+fn a_range_handed_on_as_it_comes_holds_only_the_bytes_that_were_asked_for() {
+    let (store, lines, clip, remote) = store_with_a_clip();
+    let target = job(&store, &lines);
+    let range = ByteRange { start: 100, len: 1_000_000 };
+    let fetch = || {
+        let mut into = Gathered::default();
+        (target.fetch(&remote, range, &mut into), into.all)
+    };
+    for _ in 0..3 {
+        assert_eq!(fetch(), (Ok(1_000_000), clip[100..1_000_100].to_vec()));
+    }
+    assert_eq!(store.connections(), (1, 0), "each answer was read to its end");
+
+    let part = "206 Partial Content";
+    let other = Err(Problem::Unsupported);
+    let cases = [
+        ("fewer at once", part, "bytes 100-1099/*", 100..1100, Ok(1000), 1000),
+        ("more than asked", part, "bytes 100-3145734/*", 100..clip.len(), Ok(1_000_000), 1_000_000),
+        ("an end before", part, "bytes 100-1099/*", 100..600, Err(Problem::Unreachable), 500),
+        ("another place", part, "bytes 0-999999/*", 0..1_000_000, other, 0),
+        ("no place", part, "", 0..1_000_000, other, 0),
+        ("the whole object", "200 OK", "", 0..clip.len(), other, 0),
+    ];
+    for (name, status, held, bytes, ends, count) in cases {
+        let (etag, bytes) = (remote.etag.clone().unwrap(), clip[bytes].to_vec());
+        store.meets(move |_| {
+            let reply = Reply::new(status).header("etag", etag.clone()).with(bytes.clone());
+            Act::Answer(if held.is_empty() { reply } else { reply.header("content-range", held) })
+        });
+        let (ended, came) = fetch();
+        assert_eq!(ended.map_err(|error| error.problem), ends, "{name}");
+        assert!(came == clip[100..100 + count], "{name}: {} bytes", came.len());
+    }
+}
+
 /// A service or a proxy that answers a range with other bytes would put them into the clip.
 #[test]
 fn a_range_with_other_bytes_than_were_asked_for_is_refused() {

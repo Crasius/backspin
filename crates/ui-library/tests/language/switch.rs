@@ -1,11 +1,14 @@
 //! A switch to German and back while the page stands: the words follow, nothing else moves.
 
+use backspin_contract::group::{Group, Known, Step};
+use backspin_contract::place::{Contribution, Place};
 use egui::accesskit::Role;
 use egui::{Key, MouseWheelUnit, pos2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 
 use crate::German;
+use crate::host::{Host, adds};
 use crate::support::{self, App, Clip, HeldWrites, Scratch, WINDOW, cards, settle, wheel};
 
 /// The day headings on screen ("Today, 3 clips").
@@ -87,4 +90,35 @@ fn the_filters_chips_and_the_open_details_follow_a_switch() {
     German::speak_english();
     settle(&mut harness);
     assert!(harness.query_by_label("Remove filter Favourites").is_some());
+}
+
+/// The word over what several add-ons have together is Backspin's, in the language in use: none of
+/// them says it.
+#[test]
+fn the_word_of_a_group_follows_a_switch() {
+    let _turn = German::turn();
+    let scratch = Scratch::new("language-groups");
+    Clip::new(1).write(&scratch.paths());
+    let share = Step { key: Known::Share.key().to_owned(), ..Step::default() };
+    let entry = |id: &str| Contribution {
+        group: Some(Group(vec![share.clone()])),
+        ..adds(id, Place::ClipMenu, id, None)
+    };
+    let host = Host::default();
+    let places = host.places(&[("discord", vec![entry("Discord")]), ("mail", vec![entry("Mail")])]);
+    let app = App::new(&scratch, HeldWrites::open()).with_added(&host, places);
+    let mut harness = support::harness(app, WINDOW);
+    settle(&mut harness);
+    let shows = |harness: &mut Harness<'_, App>, word: &str| {
+        harness.get_by_label_contains("Round 1,").click_secondary();
+        harness.run();
+        let shows = harness.query_by_role_and_label(Role::MenuItem, word).is_some();
+        harness.key_press(Key::Escape);
+        harness.run();
+        shows
+    };
+    assert!(shows(&mut harness, "Share"));
+    German::speak();
+    harness.run();
+    assert!(shows(&mut harness, "Teilen"));
 }

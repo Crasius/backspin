@@ -30,6 +30,12 @@ pub(super) fn crop_units(chroma: Chroma) -> (u32, u32) {
     }
 }
 
+/// The first shown sample of a picture cropped by `left` and `top` units.
+pub(super) fn origin(chroma: Chroma, fields: u32, left: u32, top: u32) -> (u32, u32) {
+    let (x, y) = crop_units(chroma);
+    (left.saturating_mul(x), top.saturating_mul(y * fields))
+}
+
 pub(super) fn depth_of(minus8: u32) -> Result<u8> {
     match minus8 {
         0..=8 => Ok(u8::try_from(minus8 + 8).unwrap_or(8)),

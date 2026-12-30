@@ -14,9 +14,10 @@ use bsp_model::time::Timestamp;
 use bsp_model::units::{CaptureFormat, FrameSize, HdrLevels};
 use bsp_testkit::count_allocations;
 
+use crate::platform::fence::PATIENCE;
 use crate::{
     Adapter, AdapterChoice, CaptureTexture, Converter, GpuDevice, MAX_REGIONS, OutputFormat,
-    OutputPool, RegionStats, ToneState,
+    OutputPool, Reads, RegionStats, ToneState,
 };
 
 pub(super) fn device() -> GpuDevice {
@@ -34,6 +35,44 @@ fn the_app_has_one_device_on_a_card_for_as_long_as_anybody_uses_it() {
     drop((window, player));
     assert!(gone.upgrade().is_none(), "a device nobody uses stayed");
     assert_eq!(GpuDevice::shared(luid).unwrap().luid(), luid);
+}
+
+/// Regression: a captured surface went back to Windows when the pass over it was queued, before the
+/// card had read it.
+#[test]
+#[ignore = "gpu: a D3D11 device on the high-performance adapter"]
+fn a_thing_the_card_reads_is_kept_until_the_card_is_past_the_pass() {
+    let device = device();
+    let (size, dst) = (FrameSize::new(640, 360), FrameSize::new(640, 360));
+    let pool = OutputPool::new(&device, dst, OutputFormat::Nv12, 1).unwrap();
+    let mut converter = Converter::new(&device, OutputFormat::Nv12).unwrap();
+    let source = capture_texture(&device, size, &frame(size, pattern));
+    let (first, second, third) = (Arc::new(()), Arc::new(()), Arc::new(()));
+    let is_out = |thing: &Arc<()>| Arc::strong_count(thing) == 2;
+    let mut reads = Reads::new(&device, 2).unwrap();
+    let target = pool.acquire().unwrap();
+    let mut read = |reads: &mut Reads<Arc<()>>, thing: &Arc<()>| {
+        converter.convert(&device, &source, target.texture()).unwrap();
+        reads.hold(&device, Arc::clone(thing));
+    };
+    // Nothing is sent to the card before its flush, so it has read none of them.
+    for thing in [&first, &second, &third] {
+        read(&mut reads, thing);
+    }
+    reads.give_back(&device);
+    assert!(is_out(&first) && is_out(&second) && is_out(&third));
+    let settle = || device.catch_up(PATIENCE).unwrap();
+    settle();
+    reads.give_back(&device);
+    assert!(!is_out(&first) && !is_out(&second), "the card is past them");
+    assert!(is_out(&third), "one more than its bound shares the next one's query");
+    read(&mut reads, &first);
+    settle();
+    reads.give_back(&device);
+    assert!(reads.is_empty(), "the third and the one after it");
+    read(&mut reads, &second);
+    reads.finish(&device).unwrap();
+    assert!(reads.is_empty() && !is_out(&second), "the end waits for the card");
 }
 
 /// A frame of tightly packed BGRA8 bytes, each pixel from `rgb`.

@@ -1,14 +1,18 @@
 //! The AV1 side of `super`: frames, tiles and the eight reference slots of the stream.
 
 use bsp_media::MediaError;
-use bsp_media::codec::av1::frame::{FrameHeader, FrameHeaders, Header, SLOTS, Tiles};
+use bsp_media::codec::av1::frame::{FilmGrain, FrameHeader, FrameHeaders, Header, SLOTS, Tiles};
 use bsp_media::codec::av1::{
     Chroma, OBU_FRAME, OBU_FRAME_HEADER, OBU_SEQUENCE_HEADER, OBU_TILE_GROUP, Obu, Sequence, obus,
 };
 use bsp_media::codec::bits::Bits;
 
-use super::{Parameters, Picture, Slice, Step, byte, flags, free_slot, range_in, short};
-use crate::platform::d3d11::dxva::{Av1Parameters, Av1Reference, Plain};
+use super::{
+    Parameters, Picture, Slice, Step, StreamError, byte, flags, free_slot, range_in, represented,
+    short,
+};
+use crate::error::Refusal;
+use crate::platform::d3d11::dxva::{Av1Grain, Av1Parameters, Av1Reference, Plain};
 
 /// No picture (`RefFrameMapTextureIndex`, `Index`).
 const NONE: u8 = 0xff;
@@ -40,8 +44,10 @@ fn sequence(header: &[u8]) -> Result<Sequence, MediaError> {
 }
 
 impl Av1Stream {
-    pub(super) fn new(header: &[u8]) -> Result<Self, MediaError> {
+    pub(super) fn new(header: &[u8]) -> Result<Self, StreamError> {
         let headers = FrameHeaders::new(sequence(header)?);
+        let info = &headers.sequence().info;
+        represented(info.chroma, (info.bit_depth, info.bit_depth))?;
         Ok(Self { headers, references: [None; SLOTS], open: None })
     }
 
@@ -61,10 +67,9 @@ impl Av1Stream {
         self.open = None;
     }
 
-    pub(super) fn read(&mut self, sample: &[u8]) -> Result<Vec<Step>, MediaError> {
+    pub(super) fn read(&mut self, sample: &[u8]) -> Result<Vec<Step>, StreamError> {
         self.open = None;
         let mut steps = Vec::new();
-        let mut shown = None;
         for obu in obus(sample) {
             let obu = obu?;
             if !self.is_decoded(&obu) {
@@ -72,24 +77,32 @@ impl Av1Stream {
             }
             match obu.kind {
                 OBU_SEQUENCE_HEADER => self.change_sequence(obu.payload)?,
+                // Between a header and its last tile it is a copy of that header.
                 OBU_FRAME_HEADER if self.open.is_none() => {
-                    shown = self.header(&obu, shown)?.0.or(shown);
+                    steps.extend(self.header(&obu)?.0.map(Step::Show));
                 }
-                OBU_FRAME => {
-                    let (_, rest) = self.header(&obu, shown)?;
+                OBU_FRAME if self.open.is_none() => {
+                    let (_, rest) = self.header(&obu)?;
                     self.tiles(sample, rest)?;
                 }
+                OBU_FRAME => return Err(MediaError::Malformed("AV1 frame inside another").into()),
                 OBU_TILE_GROUP => self.tiles(sample, obu.payload)?,
                 _ => {}
             }
             if let Some(open) = self.take_whole() {
-                if open.header.show_frame {
-                    shown = Some(open.slot);
-                }
+                // Shown before the next one is decoded: nothing may refer to it, and then its slot is
+                // the next one's.
+                let shown = open.header.show_frame.then_some(Step::Show(open.slot));
                 steps.push(Step::Decode(Box::new(self.close(open))));
+                steps.extend(shown);
             }
         }
-        steps.extend(shown.map(Step::Show));
+        if self.open.is_some() {
+            return Err(MediaError::Truncated("AV1 frame without all its tiles").into());
+        }
+        if steps.iter().filter(|step| matches!(step, Step::Show(_))).count() != 1 {
+            return Err(MediaError::Malformed("AV1 sample without its one picture").into());
+        }
         Ok(steps)
     }
 
@@ -102,28 +115,27 @@ impl Av1Stream {
             || point.is_none_or(|point| point.holds(obu.layer()))
     }
 
-    /// A sequence header inside the stream: the same pictures, or the clip is not what its
-    /// configuration says.
-    fn change_sequence(&mut self, payload: &[u8]) -> Result<(), MediaError> {
+    /// A sequence header inside the stream, of the same pictures.
+    fn change_sequence(&mut self, payload: &[u8]) -> Result<(), StreamError> {
         let sequence = Sequence::read(payload)?;
         let (new, old) = (&sequence.info, &self.headers.sequence().info);
         let is_same = (new.max_width, new.max_height, new.bit_depth, new.chroma)
             == (old.max_width, old.max_height, old.bit_depth, old.chroma);
         if !is_same {
-            return Err(MediaError::Malformed("AV1 stream that changes its pictures"));
+            return Err(Refusal::Changes.into());
         }
         self.headers.set_sequence(sequence);
         Ok(())
     }
 
     /// Reads the frame header of `obu`: opens its frame, or answers the picture an existing one
-    /// shows again. What follows the header comes with it. The picture `shown` stays untouched.
-    fn header<'a>(
-        &mut self,
-        obu: &Obu<'a>,
-        shown: Option<u8>,
-    ) -> Result<(Option<u8>, &'a [u8]), MediaError> {
+    /// shows again. What follows the header comes with it.
+    fn header<'a>(&mut self, obu: &Obu<'a>) -> Result<(Option<u8>, &'a [u8]), StreamError> {
         let (header, bits) = self.headers.read(obu.payload, obu.layer())?;
+        for (at, reference) in self.references.iter_mut().enumerate() {
+            // The header may have found the frame in it to be another one (`FrameHeaders`).
+            reference.take_if(|_| self.headers.is_empty(at));
+        }
         let rest = obu.payload.get(bits.div_ceil(8)..).unwrap_or_default();
         match header {
             Header::ShowExisting(at) => {
@@ -136,12 +148,31 @@ impl Av1Stream {
                 Ok((Some(existing.0), rest))
             }
             Header::Frame(header) => {
+                self.check(&header)?;
                 let used = self.references.iter().flatten().map(|(slot, _)| *slot);
-                let slot = free_slot(Self::slots(), used.chain(shown))?;
+                let slot = free_slot(Self::slots(), used)?;
                 self.open = Some(Open { header: *header, slot, slices: Vec::new() });
                 Ok((None, rest))
             }
         }
+    }
+
+    /// Whether the picture of `header` is what the card writes: as large as the sequence says and shown at
+    /// that size.
+    fn check(&self, header: &FrameHeader) -> Result<(), Refusal> {
+        let own = (header.size.upscaled_width, header.size.height);
+        if own != self.coded_size() {
+            return Err(Refusal::Changes);
+        }
+        if header.render_size != own {
+            return Err(Refusal::Crop);
+        }
+        if header.size.superres_denom != 8 {
+            // Coded narrower than it is shown: NVIDIA's driver (32.0.16.2101 on an RTX 5090) shows the
+            // picture before it once more and says nothing, for FFmpeg's decoder as for this one.
+            return Err(Refusal::Kind);
+        }
+        Ok(())
     }
 
     /// Reads a tile group (AV1 spec 5.11.1) of the open frame.
@@ -170,6 +201,9 @@ impl Av1Stream {
                 rest = tail;
                 bytes
             };
+            if bytes.is_empty() {
+                return Err(MediaError::Truncated("AV1 tile"));
+            }
             let place = (short(tile / u32::from(cols)), short(tile % u32::from(cols)));
             open.slices.push(Slice { bytes: range_in(sample, bytes), tile: place });
         }
@@ -229,6 +263,9 @@ impl Av1Stream {
         p.segmentation_flags =
             byte(flags(&[seg.enabled, seg.update_map, seg.update_data, seg.temporal_update]));
         (p.feature_mask, p.feature_data) = (seg.features, seg.data);
+        if let Some(grain) = &h.film_grain {
+            p.film_grain = film_grain(s, grain);
+        }
         p
     }
 
@@ -265,8 +302,7 @@ fn coding_tools(s: &Sequence, h: &FrameHeader) -> u32 {
         h.force_integer_mv,
         s.has_cdef,
         s.has_restoration,
-        // Film grain: the pictures come without it (`frame`, module doc).
-        false,
+        s.has_film_grain,
         h.allow_intrabc,
         h.allow_high_precision_mv,
         h.is_motion_mode_switchable,
@@ -276,7 +312,8 @@ fn coding_tools(s: &Sequence, h: &FrameHeader) -> u32 {
         h.reference_select,
         h.skip_mode_present,
         h.reduced_tx_set,
-        h.size.superres_denom != 8,
+        // Super-resolution: a frame that asks for it is refused (`Av1Stream::check`).
+        false,
     ]);
     // reference_frame_update: a frame that is decoded always ends with it.
     let high = flags(&[h.use_ref_frame_mvs, s.has_ref_frame_mvs, true]);
@@ -294,6 +331,27 @@ fn format(s: &Sequence, h: &FrameHeader) -> u8 {
         chroma == Chroma::Mono,
     ]);
     h.frame_type as u8 | byte(rest) << 2
+}
+
+/// The grain, which the card adds to the picture it writes and leaves out of the references it keeps.
+fn film_grain(s: &Sequence, g: &FilmGrain) -> Av1Grain {
+    let is_identity = s.info.color.is_some_and(|colour| colour.matrix == 0);
+    let low = u32::from(g.scaling_minus_8) << 1
+        | u32::from(g.chroma_from_luma) << 3
+        | u32::from(g.ar_coeff_lag) << 4
+        | u32::from(g.ar_coeff_shift_minus_6) << 6
+        | u32::from(g.scale_shift) << 8;
+    let mut p = Av1Grain::zeroed();
+    p.flags = short(1 | low | flags(&[g.has_overlap, g.is_clipped, is_identity]) << 10);
+    p.seed = g.seed;
+    (p.points_y, p.num_y_points) = (g.points_y, g.num_y_points);
+    (p.points_cb, p.num_cb_points) = (g.points_cb, g.num_cb_points);
+    (p.points_cr, p.num_cr_points) = (g.points_cr, g.num_cr_points);
+    (p.ar_coeffs_y, p.ar_coeffs_cb) = (g.ar_coeffs_y, g.ar_coeffs_cb);
+    p.ar_coeffs_cr = g.ar_coeffs_cr;
+    (p.cb_mult, p.cb_luma_mult, p.cb_offset) = (g.cb.mult, g.cb.luma_mult, g.cb.offset);
+    (p.cr_mult, p.cr_luma_mult, p.cr_offset) = (g.cr.mult, g.cr.luma_mult, g.cr.offset);
+    p
 }
 
 fn loop_filter(p: &mut Av1Parameters, h: &FrameHeader) {

@@ -69,10 +69,8 @@ mod write;
 use bsp_model::time::{Clock, TimeSpan};
 
 use fit::{Made, Target};
-use pass::layers::Layers;
 use pass::{Passes, Pipeline};
 use source::Clip;
-use spool::Spool;
 use write::{Encoded, NewFile, Sounds, Tracks};
 
 /// What a [`Cause::Undecodable`] carries, for the worker that words it (`bsp-recorder`).
@@ -100,14 +98,22 @@ pub fn run(
     let started = clock.now();
     let clip = Clip::open(&job.source, job.range)?;
     let target = Target::resolve(&job.video, &job.sound, &clip)?;
-    let mut layers = job.layers.as_deref().map(Layers::open).transpose()?;
+    job.layers.as_deref().map(pass::layers::readable).transpose()?;
     if let Some(folder) = job.destination.parent() {
         std::fs::create_dir_all(folder).map_err(ExportError::Destination)?;
+        spool::has_room(&target, bsp_store::free_space(folder))?;
     }
     let mut timings = Timings::default();
-    let passes = Passes { clip: &clip, target: &target, adapter: job.adapter.as_ref(), clock };
-    let made = pictures(job, &passes, control, layers.as_mut(), (&mut timings, told))?;
-    let Pictures { encoded, tracks, passes, pass_bytes } = made;
+    let passes = Passes {
+        clip: &clip,
+        target: &target,
+        layers: job.layers.as_deref(),
+        destination: &job.destination,
+        adapter: job.adapter.as_ref(),
+        clock,
+    };
+    let made = pictures(&job.sound, passes, control, (&mut timings, told))?;
+    let Pictures { encoded, tracks, passes, pass_bytes, rasters } = made;
     let frames = target.pick.frames() as u64;
     let before = clock.now();
     let progress = Progress { step: Step::Writing, pass: passes, frames_done: 0, frames };
@@ -125,7 +131,7 @@ pub fn run(
         passes,
         plan: target.plan,
         pass_bytes,
-        rasters: layers.as_ref().map_or(0, Layers::rasters),
+        rasters,
         timings,
     })
 }
@@ -136,31 +142,32 @@ struct Pictures {
     tracks: Tracks,
     passes: u8,
     pass_bytes: [u64; fit::MAX_PASSES as usize],
+    rasters: u64,
 }
 
-/// Encodes the pictures of `job` until they fit, with the sound read beside them (module doc). The
+/// Encodes the pictures of an export until they fit, with `sound` read beside them (module doc). The
 /// card is free again when this returns.
 fn pictures(
-    job: &Job,
-    passes: &Passes<'_>,
+    sound: &Sound,
+    passes: Passes<'_>,
     control: &Control,
-    mut layers: Option<&mut Layers>,
     (timings, told): (&mut Timings, &mut dyn FnMut(Event)),
 ) -> Result<Pictures, ExportError> {
-    let Passes { clip, target, clock, .. } = *passes;
+    let Passes { clip, target, clock, .. } = passes;
+    let mut rasters = 0;
     let mut pass_bytes = [0u64; fit::MAX_PASSES as usize];
     // The card between two passes: a pause there gives it back too.
     let mut kept = None::<Pipeline>;
-    let ((encoded, passes), (tracks, mixed)) = std::thread::scope(|scope| {
+    let ((encoded, number), (tracks, mixed)) = std::thread::scope(|scope| {
         let mut sounds = Sounds::default();
         let mut is_told = false;
         let fitted = fit::fit(target.limit, target.plan.video_bitrate, |number, bitrate| {
-            let encoded = control.on_the_card(&mut kept, |turn, kept| {
+            let encoded = control.on_the_card(&mut kept, |files, turn, kept| {
                 let mut pipeline = if let Some(pipeline) = kept.take() {
                     pipeline
                 } else {
                     let before = clock.now();
-                    let opened = Pipeline::open(passes, bitrate, turn)?;
+                    let opened = Pipeline::open(&passes, bitrate, turn)?;
                     timings.open = timings.open + clock.now().since(before);
                     opened
                 };
@@ -168,19 +175,14 @@ fn pictures(
                     let frames = target.pick.frames() as u64;
                     told(Event::Started { plan: target.plan, frames });
                 }
-                sounds.start(scope, (&job.sound, clip), (clock, control))?;
-                let spool = Spool::create(&job.destination, target.codec, target.pick.frames())
-                    .map_err(ExportError::Write)?;
-                let (spec, reader) = pipeline.pass(
-                    passes,
-                    (number, bitrate),
-                    layers.as_deref_mut(),
-                    spool,
-                    turn,
-                    (&mut *timings, &mut *told),
-                )?;
+                sounds.start(scope, (sound, clip), (clock, control))?;
+                let on = (files, turn);
+                let made =
+                    pipeline.pass(passes, (number, bitrate), on, (&mut *timings, &mut *told))?;
                 *kept = Some(pipeline);
-                Ok(Encoded { spec, reader })
+                timings.paint = timings.paint + made.painted.worked;
+                rasters += made.painted.rasters;
+                Ok(Encoded { spec: made.spec, reader: made.reader })
             })?;
             let video = encoded.reader.bytes();
             if let Some(slot) = pass_bytes.get_mut(usize::from(number) - 1) {
@@ -199,7 +201,7 @@ fn pictures(
         Ok::<_, ExportError>((fitted, sounds.finish()?))
     })?;
     timings.mix = mixed;
-    Ok(Pictures { encoded, tracks, passes, pass_bytes })
+    Ok(Pictures { encoded, tracks, passes: number, pass_bytes, rasters })
 }
 
 /// The most the file holds beside its video: the sound and the container.

@@ -8,6 +8,9 @@
 //! - **What is missing** is a clip whose video no sidecar here names and whose id no clip here has.
 //!   Only its sidecar tells the id, so the sidecars of unknown videos are read once and remembered
 //!   ([`Known`]).
+//! - **What does not come** is a clip whose video the place cannot prove ([`Reach::proves`]): a clip
+//!   that is only at a place is as good as its copy there. It is counted and told
+//!   ([`Looked::unproven`]), and stays where it is.
 //! - **What comes back by itself** ([`Wanted::Unknown`], for a place the storage signs in to) is what
 //!   this PC never knew. A clip it knew and that is gone was deleted here while its copy stayed, so
 //!   it is only counted, and the user's word ([`Wanted::Everything`]) brings it back too. On a PC
@@ -90,8 +93,19 @@ pub(super) struct Looked {
     pub(super) added: usize,
     /// Clips at the place that the library does not have.
     pub(super) missing: usize,
+    /// Those of them the place cannot prove (module doc, What does not come).
+    pub(super) unproven: usize,
     /// Why it did not get to the end.
     pub(super) why: Option<Kept>,
+}
+
+impl Looked {
+    /// What came of a batch, whose clips count as missing already.
+    fn count(&mut self, came: &Came) {
+        self.missing -= came.settled + came.added.len();
+        self.unproven += came.unproven;
+        self.added += came.added.len();
+    }
 }
 
 /// One look (module doc).
@@ -187,14 +201,13 @@ impl Look {
             };
             let mut batch =
                 Batch { look: self, paths: &paths, here: &mut here, clips: batch, told: &tell };
-            let (settled, added, failed) = batch.run(adds)?;
-            looked.missing -= settled;
-            looked.added += added.len();
+            let came = batch.run(adds)?;
+            looked.count(&came);
             done += batch.clips.len();
             if adds {
-                told(Step::Adding { done, total, added: added.last().copied() });
+                told(Step::Adding { done, total, added: came.added.last().copied() });
             }
-            if let Some(why) = failed {
+            if let Some(why) = came.failed {
                 looked.missing += total - done;
                 return Err(why);
             }
@@ -230,9 +243,9 @@ impl Look {
         recorded.filter(is_gone).filter_map(forget).collect()
     }
 
-    /// The copy of `clip` as the library records it. Its sidecar went up after the place had taken
-    /// the whole video, so what lies there stands for it. When the file was last written nobody
-    /// noted; a video that is brought back gets the clip's time.
+    /// The copy of `clip`, which the place can prove, as the library records it. Its sidecar went up
+    /// after the place had taken the whole video, so what lies there stands for it. When the file
+    /// was last written nobody noted; a video that is brought back gets the clip's time.
     fn copy(&self, clip: &Lying, sidecar: &Sidecar) -> CloudCopy {
         let mut beside = std::collections::BTreeMap::new();
         if matches!(self.reach, Reach::Signed(_)) {
@@ -272,11 +285,21 @@ struct Batch<'a> {
     told: &'a (dyn Fn() + Sync),
 }
 
+/// What came of the clips of a batch.
+struct Came {
+    /// How many are in the library already or never will be (a sidecar that does not read).
+    settled: usize,
+    /// How many are not there because the place cannot prove them.
+    unproven: usize,
+    /// Those it added.
+    added: Vec<ClipId>,
+    /// Why it cannot go on.
+    failed: Option<Kept>,
+}
+
 impl Batch<'_> {
-    /// Reads the sidecars and, when it `adds`, puts the clips into the library: how many are there
-    /// now or never will be (a sidecar that does not read), those it added, and why it cannot go
-    /// on.
-    fn run(&mut self, adds: bool) -> Result<(usize, Vec<ClipId>, Option<Kept>), Kept> {
+    /// Reads the sidecars and, when it `adds`, puts the clips into the library.
+    fn run(&mut self, adds: bool) -> Result<Came, Kept> {
         let look = self.look;
         let wanted: &[&str] = if adds { &[SIDECAR, PICTURE, INPUT] } else { &[SIDECAR] };
         let stored = self
@@ -285,7 +308,7 @@ impl Batch<'_> {
             .flat_map(|clip| wanted.iter().filter_map(|extension| clip.beside.get(*extension)));
         let files = Files::of(&look.reach, stored)?;
         let sidecars = in_lanes(self.clips, |clip| files.read(clip.beside.get(SIDECAR)));
-        let (mut settled, mut failed) = (0, None);
+        let (mut settled, mut unproven, mut failed) = (0, 0, None);
         let mut wanted = Vec::new();
         let mut read = Vec::new();
         for (clip, json) in self.clips.iter().zip(sidecars) {
@@ -313,6 +336,8 @@ impl Batch<'_> {
             // The newest of two uploads of one clip is the clip; the older one is settled with it.
             if self.here.contains(&sidecar.id) {
                 settled += 1;
+            } else if !look.reach.proves(&clip.video.etag) {
+                unproven += 1;
             } else if adds {
                 self.here.insert(sidecar.id);
                 wanted.push((*clip, sidecar, json));
@@ -342,6 +367,6 @@ impl Batch<'_> {
             }
         }
         look.known.read(&look.place, read);
-        Ok((settled + added.len(), added, failed))
+        Ok(Came { settled, unproven, added, failed })
     }
 }

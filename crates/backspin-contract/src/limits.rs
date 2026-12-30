@@ -17,6 +17,10 @@ pub const NODES: usize = 10_000;
 const WORDS: usize = 64;
 /// What a player, a region and an original count for beside themselves.
 const PART: usize = 50;
+/// The answers of a view in which what the user does still finds what it meant (our own number). A
+/// view that reads its storage or a state is drawn several times in a row when a clip is through,
+/// before the app has shown one of them.
+pub const ANSWERS: usize = 8;
 /// How deep nodes may lie in each other.
 pub const LEVELS: usize = 64;
 /// The most points of a filled outline. Cutting one into triangles takes the square of its points,
@@ -412,6 +416,7 @@ fn entries(all: &[MenuEntry], level: usize, size: &mut Size) {
     size.nodes += all.len();
     size.levels = size.levels.max(level);
     for entry in all {
+        size.nodes += entry.group.as_ref().map_or(0, |group| group.0.len());
         entries(&entry.entries, level + 1, size);
     }
 }

@@ -14,6 +14,7 @@
 //!   vendor and leaves a frame that is used on it, in a D3D11 texture a shader reads
 //!   (`bsp_gpu::PictureLease`): the player and the stills run on it ([`open`]).
 //! - **Stills** ([`stills`]) take bsp-media's choice of the frame; the card makes the small picture.
+//! - **A clip that would be shown wrong** ([`check`]) is refused before anything opens for it.
 //! - **A driver known to crash or to draw wrong pictures** (`drivers`) is refused before a decoder
 //!   is made.
 //! - **No decoder on the CPU**, not as a fallback and not in tests: a clip the GPU does
@@ -28,6 +29,7 @@
 
 bsp_i18n::catalog!("en", "de", "es");
 
+mod contract;
 mod decoder;
 mod drivers;
 mod error;
@@ -42,6 +44,7 @@ mod stream;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 
+pub use contract::{FirstSample, check, check_plain};
 pub use decoder::{Decoded, Decoder, EVERY, Output, Wanted};
 pub use error::{DecodeError, Refusal, RuntimeState};
 pub use gpu::{Backend, Gpu, draw_with, full_chroma, open, process, recording, select};

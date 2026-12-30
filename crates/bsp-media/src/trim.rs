@@ -114,6 +114,11 @@ fn cut(
     if out_at < in_at {
         return Err(MediaError::InvalidInput("the out point lies before the in point"));
     }
+    if video.is_reordered() {
+        return Err(MediaError::Unsupported(
+            "a cut of frames that are not stored as they are shown",
+        ));
+    }
     let (presented_start, presented_end) = trimmer.presented(video_index);
     let span = VideoSpan::find(video, (presented_start, presented_end), in_at, out_at)?;
     let shift = video.shift();

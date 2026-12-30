@@ -24,27 +24,34 @@
 //!   one still says of itself after it was replaced is about nobody.
 //! - **What waits for a host** ([`Kept`]). A clip that was saved, a game that began or ended, and an
 //!   entry of the tray menu the user picked are said once, so they are kept for whoever listens
-//!   and go out in their order, each after the games that ran then. A clip is kept until the host
-//!   says that it told everybody ([`FromHost::Took`]), and goes to the next one when it ended
-//!   before that. Bound (our own): [`MOST_KEPT`], the oldest goes first, and [`MOST_TRIES`] hosts
-//!   that end on one clip.
+//!   and go out in their order, each after the games that ran then. A clip is kept, with the games
+//!   of then, until the host says that everybody has heard of it ([`FromHost::Took`]), and goes to
+//!   the next one when it ended before that. Bound (our own): [`MOST_KEPT`], the oldest goes first,
+//!   and [`MOST_TRIES`] hosts that end on one clip.
+//! - **The clips outlive the recorder** ([`Keeper::write_untold`]): those nobody took when it ends
+//!   are written down by their ids and go to the first host after its next start. The file stays
+//!   until they were taken.
 //! - **The host always hears last which games run now** ([`Keeper::pass_on`]), after whatever was
-//!   kept from before.
+//!   kept from before, and also that none does: it may know of some from the recorder before.
 
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::io;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use backspin_contract::CONTRACT;
+use backspin_contract::clip::ClipId;
 use backspin_contract::link::{FromHost, SPEAKS, ToHost, Who};
 use backspin_contract::message::GameRun;
 use bsp_games::Needs;
 use bsp_integration::GameAnswer;
 use bsp_ipc::{ClientId, DisconnectReason, HostClient, HostEvent, IpcError};
+use bsp_model::ids;
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
+use bsp_store::json_file;
 
 use super::{Do, Line, StartHost};
 
@@ -71,7 +78,8 @@ pub(super) fn spawn(
     (name, start): (String, StartHost),
     line: Arc<Line>,
     (clock, does): (Arc<dyn Clock>, Receiver<Do>),
-) -> io::Result<()> {
+    untold: PathBuf,
+) -> io::Result<JoinHandle<()>> {
     let keeper = Keeper {
         name,
         start,
@@ -88,10 +96,12 @@ pub(super) fn spawn(
         does,
         later: VecDeque::new(),
         kept: VecDeque::new(),
+        untold,
+        is_written: false,
         is_due: false,
+        is_ending: false,
     };
-    thread::Builder::new().name("bsp-host-link".into()).spawn(move || keeper.run())?;
-    Ok(())
+    thread::Builder::new().name("bsp-host-link".into()).spawn(move || keeper.run())
 }
 
 /// A question without an answer yet ([`super`], A question outlives the host).
@@ -104,18 +114,26 @@ struct Open {
 /// Something that is said once (module doc, What waits for a host).
 struct Kept {
     message: ToHost,
-    /// The games that ran before it. None once a host heard it: the next one hears of those that
-    /// run by then.
-    games: Option<Vec<GameRun>>,
+    /// The games that ran before it.
+    games: Vec<GameRun>,
     /// The host there is has it.
     is_sent: bool,
     /// How many hosts ended on it.
     ended: u32,
+    /// It is from the recorder before.
+    is_written: bool,
 }
 
 impl Kept {
-    fn is_clip(&self) -> bool {
-        matches!(self.message, ToHost::Saved { .. })
+    const fn new(message: ToHost, games: Vec<GameRun>) -> Self {
+        Self { message, games, is_sent: false, ended: 0, is_written: false }
+    }
+
+    fn clip(&self) -> Option<ClipId> {
+        match self.message {
+            ToHost::Saved { clip, .. } => Some(clip),
+            _ => None,
+        }
     }
 }
 
@@ -129,8 +147,8 @@ struct There {
     was_up: bool,
     /// The host reads what comes (module doc).
     is_welcome: bool,
-    /// The games it knows of: a new one knows of none.
-    told: Vec<GameRun>,
+    /// The games it heard of last; `None` until it heard which run.
+    told: Option<Vec<GameRun>>,
 }
 
 impl There {
@@ -143,9 +161,9 @@ impl There {
 
     /// Hears which games run, unless it was the last it heard of them.
     fn runs(&mut self, games: &[GameRun]) -> Result<(), IpcError> {
-        if self.told != games {
+        if self.told.as_deref() != Some(games) {
             self.client.send(&ToHost::Running(games.to_vec()))?;
-            self.told = games.to_vec();
+            self.told = Some(games.to_vec());
         }
         Ok(())
     }
@@ -174,12 +192,18 @@ struct Keeper {
     /// What came while the host was looked for.
     later: VecDeque<Do>,
     kept: VecDeque<Kept>,
+    /// The file for the clips nobody took (module doc), and whether there is one.
+    untold: PathBuf,
+    is_written: bool,
     /// The end of the pause is a deadline: something still needs a host that is not there.
     is_due: bool,
+    /// The recorder ends; what came before that is still taken in.
+    is_ending: bool,
 }
 
 impl Keeper {
     fn run(mut self) {
+        self.read_untold();
         loop {
             let next = match (self.later.pop_front(), self.deadline()) {
                 (Some(next), _) => Ok(next),
@@ -193,10 +217,7 @@ impl Keeper {
                 Ok(Do::Settled(ask)) => drop(self.open.remove(&ask)),
                 Ok(Do::Again(ask, why)) => self.again(ask, &why),
                 Ok(Do::Welcome(number)) => self.welcome(number),
-                Ok(Do::Took(clip)) => {
-                    let is_it = |own: &ToHost| matches!(own, ToHost::Saved { clip: own, .. } if *own == clip);
-                    self.kept.retain(|own| !is_it(&own.message));
-                }
+                Ok(Do::Took(clip)) => self.kept.retain(|own| own.clip() != Some(clip)),
                 Ok(Do::Ended(number, why)) => self.ended(number, &why),
                 #[cfg(test)]
                 Ok(Do::Look(done)) => {
@@ -209,9 +230,48 @@ impl Keeper {
                 Ok(Do::Close) | Err(RecvTimeoutError::Disconnected) => {
                     let _ended = self.let_go();
                     self.nobody("the recorder ends");
+                    self.write_untold();
                     return;
                 }
             }
+            if self.is_written && !self.kept.iter().any(|own| own.is_written) {
+                self.forget_untold();
+            }
+        }
+    }
+
+    /// Takes in the clips the recorder before could tell nobody of.
+    fn read_untold(&mut self) {
+        let read = json_file::load_json::<Vec<ids::ClipId>>(&self.untold);
+        if let Some(note) = read.note {
+            tracing::warn!("the clips no add-on heard of were not read: {note:?}");
+        }
+        self.is_written = !read.value.is_empty();
+        // Where each lies is in the library; it may have another name by now.
+        let said =
+            |id: ids::ClipId| ToHost::Saved { clip: ClipId(id.as_u128()), video: String::new() };
+        let kept = read.value.into_iter().take(MOST_KEPT).map(said);
+        self.kept =
+            kept.map(|own| Kept { is_written: true, ..Kept::new(own, Vec::new()) }).collect();
+    }
+
+    /// Writes down the clips nobody took, for the next start of the recorder.
+    fn write_untold(&mut self) {
+        let clips = self.kept.iter().filter_map(Kept::clip);
+        let clips: Vec<_> = clips.map(|clip| ids::ClipId::from_u128(clip.0)).collect();
+        if clips.is_empty() {
+            return self.forget_untold();
+        }
+        if let Err(error) = json_file::save_json(&self.untold, &clips) {
+            tracing::warn!("no add-on will hear of {} clips: {error}", clips.len());
+        }
+    }
+
+    fn forget_untold(&mut self) {
+        if std::mem::take(&mut self.is_written)
+            && let Err(error) = std::fs::remove_file(&self.untold)
+        {
+            tracing::warn!("add-ons may hear of the same clips once more: {error}");
         }
     }
 
@@ -257,7 +317,7 @@ impl Keeper {
     /// Has the line that is needed now (module doc, When there is a host): the one there is, a host
     /// for what needs one, else the one that runs for an app.
     fn follow(&mut self) {
-        if self.there.is_some() {
+        if self.there.is_some() || self.is_ending {
             return;
         }
         if self.is_missed() {
@@ -286,8 +346,7 @@ impl Keeper {
     /// What waits only for the host there was goes with it.
     fn forget_unawaited(&mut self) {
         let kept = std::mem::take(&mut self.kept).into_iter();
-        let awaited =
-            |own: &Kept| self.is_awaited(&own.message, own.games.as_deref().unwrap_or(&[]));
+        let awaited = |own: &Kept| self.is_awaited(&own.message, &own.games);
         self.kept = kept.filter(awaited).collect();
     }
 
@@ -338,7 +397,7 @@ impl Keeper {
     }
 
     fn keep(&mut self, message: ToHost, before: Vec<GameRun>) {
-        self.kept.push_back(Kept { message, games: Some(before), is_sent: false, ended: 0 });
+        self.kept.push_back(Kept::new(message, before));
         if self.kept.len() > MOST_KEPT {
             tracing::warn!("no add-on host for long: the oldest of what it should hear is dropped");
             self.kept.pop_front();
@@ -351,9 +410,9 @@ impl Keeper {
         let running = &self.running;
         let mut tell = || {
             for own in self.kept.iter_mut().filter(|own| !own.is_sent) {
-                there.runs(own.games.as_ref().unwrap_or(running))?;
+                there.runs(&own.games)?;
                 there.hears(&own.message)?;
-                (own.is_sent, own.games) = (true, None);
+                own.is_sent = true;
             }
             there.runs(running)
         };
@@ -361,7 +420,7 @@ impl Keeper {
             // The line is about to be told that this one ended.
             tracing::debug!("the add-on host was not told: {error}");
         }
-        self.kept.retain(|own| !own.is_sent || own.is_clip());
+        self.kept.retain(|own| !own.is_sent || own.clip().is_some());
     }
 
     /// The host of the connection `number` reads what comes: it hears everything that waited.
@@ -467,26 +526,22 @@ impl Keeper {
         };
         client.send(&ToHost::Hello { who: Who::Recorder, contract: CONTRACT, speaks: SPEAKS })?;
         let (number, since) = (self.made, self.clock.now());
-        self.there = Some(There {
-            client,
-            number,
-            since,
-            was_up: was_there,
-            is_welcome: false,
-            told: Vec::new(),
-        });
+        self.there =
+            Some(There { client, number, since, was_up: was_there, is_welcome: false, told: None });
         (self.tried, self.is_due) = (None, false);
         Ok(())
     }
 
-    /// Waits; what comes meanwhile is done later. Fails when the recorder ends.
+    /// Waits; what comes meanwhile is done later. Fails when the recorder ends, whose last clips came
+    /// before that.
     fn pause(&mut self, pause: Duration) -> io::Result<()> {
         let began = self.clock.now();
         loop {
             let waited = u64::try_from(self.clock.now().since(began).as_millis()).unwrap_or(0);
             match self.does.recv_timeout(pause.saturating_sub(Duration::from_millis(waited))) {
                 Ok(Do::Close) | Err(RecvTimeoutError::Disconnected) => {
-                    self.later.push_front(Do::Close);
+                    self.is_ending = true;
+                    self.later.push_back(Do::Close);
                     return Err(io::Error::other("the recorder ends"));
                 }
                 Ok(next) => self.later.push_back(next),

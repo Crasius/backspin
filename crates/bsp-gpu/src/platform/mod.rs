@@ -9,6 +9,7 @@ pub(crate) mod compile;
 pub(crate) mod compute;
 pub(crate) mod device;
 mod display;
+pub(crate) mod event;
 pub(crate) mod fence;
 #[cfg(test)]
 mod finish;

@@ -40,7 +40,6 @@ impl Source {
     }
 
     /// The same of a file this transfer writes meanwhile.
-    #[cfg(test)]
     pub(super) fn beside(path: &Path, is_direct: bool) -> io::Result<Self> {
         use windows::Win32::Storage::FileSystem::FILE_SHARE_WRITE;
         Self::shared(path, is_direct, FILE_SHARE_WRITE.0)

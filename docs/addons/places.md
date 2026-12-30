@@ -61,17 +61,21 @@ The points of a drawing begin at its top left, and the clips come newest first. 
 Say what an entry belongs to, and it stands where Backspin would have it:
 
 ```rust
-app.clip_menu("Send to Discord", Self::send).group(Topic::Share);
+app.clip_menu("Send to Discord", Self::send).group(group::SHARE);
 ```
 
 | Group | For an entry that | Stands |
 |---|---|---|
-| `Topic::Share` | gives it to somebody or to another device | right under Play, with a line below |
-| `Topic::Organise` | sorts the clip | after Rename; in `clip_details` between the name and the facts |
-| `Topic::Make` | makes something new from it | after Export and Re-encode |
-| `Topic::About` | shows what the clip belongs to: its match, its run | above Delete, between two lines |
+| `group::SHARE` | gives it to somebody or to another device | right under Play, with a line below |
+| `group::ORGANISE` | sorts the clip | after Rename; in `clip_details` between the name and the facts |
+| `group::MAKE` | makes something new from it | after Export and Re-encode |
+| `group::ABOUT` | shows what the clip belongs to: its match, its run | above Delete, between two lines |
+| `group::UPLOADS` | copies it to another place | one line "Uploads" below what makes something new, which opens them |
+| `group::EXPORT` | is a way for an export | under the presets of Export |
 
-Your entries of one group stand below each other in the order you add them. Where several add-ons have entries of one group, they fold into one line with the group's word. A key works for an entry that is folded away too. An entry without a group stands above Delete. These menus show words alone, so an entry needs no icon.
+An entry without a group stands above Delete. The entries of the first four stand in the menu itself, yours below each other in the order you add them. Where several add-ons have some, they fold into one line with the group's word. A key works for an entry that is folded away too. These menus show words alone, so an entry needs no icon.
+
+[Groups of your own](#what-belongs-together) work here as well, and everywhere else where several add-ons meet.
 
 An entry can say more about itself:
 
@@ -79,7 +83,7 @@ An entry can say more about itself:
 app.clip_menu("Add to collection", Self::collect)
     .key("C")
     .icon(Icon::STACK)
-    .group(Topic::Organise)
+    .group(group::ORGANISE)
     .changes_clip()
     .for_many(|count| format!("Add {count} clips to collection"))
     .on_selection("Collect", "Add to a collection (C)", |count| {
@@ -109,6 +113,51 @@ fn links(&self, _: &[Clip]) -> Vec<Entry> {
 What an entry opens with `sheet::popup` stands at the clip it was picked on, and the clip gets the keyboard back when it closes. `app::open_details(clip)` opens the panel with a clip's details; a field in your part of it takes the keyboard when it is `.focused()`.
 
 `clips::tag` and the others that change clips leave it to the app to say when one does not take it. To say it yourself, change them with `clips::change(op).await`: the clips that could take it have it, and `app::tell_failed(words, Some(Target::Folder(clip)), true).await` gives the line a button that opens the clip's folder and one that says `true` when the user wants it tried again.
+
+## What belongs together
+
+A group has a name, and everybody who says it is in it. Nobody makes a menu for the others to join, and nobody needs to know who else is there:
+
+```rust
+app.clip_menu("NAS", Self::upload).group(group::UPLOADS).alone("Upload to the NAS");
+```
+
+With another storage on, the clip's menu has one line "Uploads" with "NAS" and "S3" in it. While yours is the only one, the line is "Upload to the NAS". It stays so for every clip: an add-on counts while it is on, whether it takes this clip or not.
+
+Make one yourself where Backspin has none:
+
+```rust
+let backups = group::UPLOADS.sub("backups", "Backups");
+let export = Group::own("export", "Tables").icon(Icon::STACK);
+let friends = Group::named("friends", "Friends");
+```
+
+| | Who is in it |
+|---|---|
+| `Group::own("export", ..)` | your add-on alone, whatever others call theirs |
+| `Group::named("friends", ..)` | every add-on that says `friends` |
+| `group::UPLOADS.sub("backups", ..)` | every add-on that says `backups` below Uploads |
+
+The key decides, never the word: you can translate it. Entries that you make anew for each clip say their group too:
+
+```rust
+fn ways(&self, _: &[Clip]) -> Vec<Entry> {
+    let backups = group::UPLOADS.sub("backups", "Backups");
+    let daily = entry("Every day", Self::plan.with(1));
+    vec![backups.of([daily, entry("Every week", Self::plan.with(7))])]
+}
+```
+
+The place decides how a group looks:
+
+| Place | A group is |
+|---|---|
+| `clip_menu`, `clip_entries`, `group_menu`, the menus in your own views | a line that opens its entries |
+| `page` | one entry of the navigation, with a switch between the pages on top. The matches of the games are one: `.group(group::MATCHES)` |
+| `settings_page` | one item of the sidebar, with the switch in its head |
+| `wall_tool`, `on_selection` | one button that opens its entries, so the group needs an icon |
+
+The user's order of add-ons is the order in a group, then your `.order(..)`, then the order you add them in.
 
 ## The player
 
@@ -208,7 +257,8 @@ fn paint(&self, _: &Clip, frame: &Frame) -> Drawing {
 | `app.tray("Title", Self::run)` | An entry in the tray's menu | `fn run(&self)` |
 
 The tray's menu is there while no window of Backspin is open. What your method tells the user then,
-and what fails in it, comes up at the tray's icon.
+and what fails in it, comes up at the tray's icon. With a `.group(..)` it stands with those of other
+add-ons behind one line, which opens in the menu's place.
 
 ## A place of another add-on
 

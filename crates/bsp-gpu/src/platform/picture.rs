@@ -86,6 +86,7 @@ pub struct PictureArray {
     slots: u8,
     taken: TexturePool<Taken>,
     shown: FrameSize,
+    origin: [u32; 2],
 }
 
 /// How large and how many the pictures of a decoder are.
@@ -94,8 +95,9 @@ pub struct PictureLayout {
     pub format: PictureFormat,
     /// The size the decoder writes, both sides even.
     pub stored: FrameSize,
-    /// The video's own size: the top left part of what is stored.
+    /// The video's own size, and where in what is stored it begins, even in 4:2:0.
     pub shown: FrameSize,
+    pub origin: [u32; 2],
     /// The pictures the decoder has.
     pub slots: u8,
     /// The most leases at once, 1 to 32.
@@ -104,15 +106,22 @@ pub struct PictureLayout {
 
 impl PictureArray {
     pub fn new(device: Arc<GpuDevice>, layout: PictureLayout) -> Result<Self, GpuError> {
-        let PictureLayout { format, stored, shown, slots, leases } = layout;
+        let PictureLayout { format, stored, shown, origin, slots, leases } = layout;
         // 4:2:0 textures have even sides.
         let own = FrameSize::new(shown.width.next_multiple_of(2), shown.height.next_multiple_of(2));
-        if own.width > stored.width || own.height > stored.height {
+        let sides = [(origin[0], own.width, stored.width), (origin[1], own.height, stored.height)];
+        let is_inside = |(from, side, whole): (u32, u32, u32)| {
+            from.checked_add(side).is_some_and(|end| end <= whole)
+        };
+        if !sides.into_iter().all(is_inside) {
             return Err(GpuError::SizeMismatch { expected: stored, actual: own });
+        }
+        if !format.is_full_chroma() && origin.iter().any(|side| side % 2 != 0) {
+            return Err(GpuError::Unsupported("a picture between two chroma samples"));
         }
         let texture = create_texture(&device, format, stored, slots, D3D11_BIND_DECODER.0)?;
         let taken = TexturePool::new(&device, own, format, leases)?;
-        Ok(Self { device, texture, slots, taken, shown })
+        Ok(Self { device, texture, slots, taken, shown, origin })
     }
 
     /// The texture array, for the decoder's own views.
@@ -150,10 +159,13 @@ impl PictureArray {
         let size = self.taken.size();
         let picture = place.texture().made(&self.device, size, self.taken.format())?;
         let FrameSize { width, height } = size;
-        let region = D3D11_BOX { left: 0, top: 0, front: 0, right: width, bottom: height, back: 1 };
+        let [left, top] = self.origin;
+        let (right, bottom) = (left + width, top + height);
+        let region = D3D11_BOX { left, top, front: 0, right, bottom, back: 1 };
         let target = &picture.texture;
-        // SAFETY: two textures of this device in one format; the box is the target's size, even, and
-        // lies inside the array's (`new`); `slot` is one of its slices, checked above, and a slice's
+        // SAFETY: two textures of this device in one format; the box is the target's size, begins and
+        // ends at even samples in 4:2:0 and lies inside the array's (`new`); `slot` is one of its
+        // slices, checked above, and a slice's
         // number is its subresource (one mip level).
         unsafe {
             let (slot, region) = (u32::from(slot), Some(&raw const region));

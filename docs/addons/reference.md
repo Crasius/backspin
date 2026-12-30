@@ -269,9 +269,9 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.game(game: &str)` | Only for this game: its clips, its page in the settings. |
 | `.key(key: &str)` | Its key, `Ctrl+Shift+M`. |
 | `.action(name: &str)` | What it does, by a name that stays. |
-| `.group(topic: Topic)` | What an entry of a menu belongs to, so it stands with what is alike, of the app and of other add-ons: `.group(Topic::Share)`; `Topic` says where. |
+| `.group(group: Group)` | What it belongs to, so it stands with what is alike, of the app and of other add-ons: `.group(group::UPLOADS)`. |
+| `.alone(words: impl Into<String>)` | Its words while no other add-on is in its group, where no word of the group stands over it: "NAS" under Uploads, `.alone("Upload to the NAS")` in the menu itself. |
 | `.on_close(action: impl Action<T,(), M>)` | What happens when the user left the place, as when they close the player: what is to start anew when they come back is put away here. |
-| `.submenu(name: &str)` | The submenu it stands in; entries of several add-ons can share one. |
 | `.order(order: i32)` | Before others when lower; zero says nothing. |
 | `.layer(layer: Layer)` | What the app's editor knows of a layer: where it stands until the user moves it, the values of its look and its pieces (`layer`). |
 | `.needs_video()` | Only for clips whose video lies on this PC. |
@@ -287,7 +287,8 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | | |
 |---|---|
 | `.icon(icon: Icon)` | One of the app's icons. |
-| `.group(topic: Topic)` | Which pages are one to the user, by the name they share, also over several add-ons: `.group(Topic::Named("matches".into()))`. |
+| `.group(group: Group)` | Which pages are one entry in the navigation, with a tab for each, also of several add-ons: `.group(group::MATCHES)`. |
+| `.alone(words: impl Into<String>)` | Its words in the navigation while no other page is in its group; its title without them. |
 | `.key(key: &str)` | Opens it from every page: `Ctrl+Shift+A`. |
 | `.order(order: i32)` | Before others when lower; zero says nothing. |
 | `.when(stands: impl Fn(&T) -> bool + 'static)` | Only in the navigation while this is so, for a page that has nothing to show at first. |
@@ -1022,6 +1023,8 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 
 | | |
 |---|---|
+| `.group(group: Group)` | What it belongs to, so it stands with what is alike in the menu, of other add-ons too: `.group(group::SHARE)` (`mod@crate::group`). |
+| `.alone(words: impl Into<String>)` | Its words while no other add-on is in its group (`More::alone`). |
 | `.variants(entries: impl IntoIterator<Item = Entry>)` | The other ways to do what the entry does by itself, beside it: the one it runs as is `Entry::checked`. |
 | `.detail(detail: impl Into<String>)` | A quiet word at its end: what it comes to, `1080p60 · 12 MB`. |
 | `.note(note: impl Into<String>)` | A quiet line below the entries beside it. |
@@ -1173,9 +1176,9 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.game_ends(game: &str)` | The end of a game is told: of the run that closed before (`TestApp::game_closes`), else of the one that runs, which closes with this. |
 | `.addon(use_it: impl FnOnce(&T) -> R) -> R` | Does something with the add-on itself that no place leads to, or looks at what it holds: `app.addon(\|own\| own.count.get())`. |
 | `.game_starts(game: &str)` |  |
-| `.pick(title: &str, clips: impl IntoIterator<Item = ClipId>)` | Picks an entry of a clip's menu, a command, a tool, by its title. |
+| `.pick(title: &str, clips: impl IntoIterator<Item = ClipId>)` | Picks an entry of a clip's menu, a command, a tool, by its title or its words for standing alone. |
 | `.pick_entry(label: &str, clips: impl IntoIterator<Item = ClipId>)` | Picks an entry from a menu the add-on makes for these clips (`clip_entries`). |
-| `.entries(clips: impl IntoIterator<Item = ClipId>) -> Vec<String>` | The words of the menu the add-on makes for these clips; a submenu says its own. |
+| `.entries(clips: impl IntoIterator<Item = ClipId>) -> Vec<String>` | The words of the menu the add-on makes for these clips; a submenu says its own, a group (`Group::of`) those of its entries. |
 | `.pick_in_group(game: &str, key: &str, label: &str)` | Picks an entry from the menu of a group on the wall. |
 | `.use_tool(title: &str, filter: WallFilter, clips: impl IntoIterator<Item = ClipId>)` | Uses a button above the wall while it shows these clips, narrowed so. |
 | `.clip(mut clip: Clip) -> ClipId` | Puts a clip into the library. |

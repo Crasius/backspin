@@ -146,7 +146,8 @@ impl Planes {
         let (width, height) = sides(self.size);
         let stored = FrameSize::new(self.size.width.next_multiple_of(128), self.size.height + 16);
         let format = PictureFormat::Nv12;
-        let layout = PictureLayout { format, stored, shown: self.size, slots: 3, leases: 1 };
+        let layout =
+            PictureLayout { format, stored, shown: self.size, origin: [0; 2], slots: 3, leases: 1 };
         let array = PictureArray::new(Arc::clone(device), layout).unwrap();
         let (wide, high) = sides(stored);
         let mut bytes = vec![77; wide * high * 3 / 2];
@@ -238,6 +239,39 @@ fn a_picture_of_another_shape_stands_in_black_and_goes_out_with_the_fade() {
     assert!(made(&device, &mut composer, None, None) == Planes::black(to), "no picture");
 }
 
+/// The encoders name the limited range, so black has to be 16 and white 235 also where the clip said
+/// otherwise, from the first frame of the fade to its last.
+#[test]
+#[ignore = "gpu: needs a D3D11 device"]
+fn a_full_range_picture_goes_out_in_the_limited_one() {
+    let device = Arc::new(device());
+    let mut picture = Planes::noise(FROM, 0xC2B2_AE3D_27D4_EB4F);
+    picture.luma[..3].copy_from_slice(&[0, 255, 128]);
+    picture.chroma[..3].copy_from_slice(&[0, 255, 128]);
+    let limited = |plane: &[u8], (low, middle, span): (f32, f32, f32)| -> Vec<u8> {
+        let code = |v: &u8| byte((f32::from(*v) - middle).mul_add(span / 255.0, low));
+        plane.iter().map(code).collect()
+    };
+    let expected = Planes {
+        size: FROM,
+        luma: limited(&picture.luma, (16.0, 0.0, 219.0)),
+        chroma: limited(&picture.chroma, (128.0, 128.0, 224.0)),
+    };
+    assert_eq!((&expected.luma[..2], &expected.chroma[..3]), (&[16, 235][..], &[16, 240, 128][..]));
+    let whole = Composition::whole(FROM, FROM, ColourRange::Full);
+    let mut composer = Composer::new(&device, whole).unwrap();
+    let source = picture.on(&device);
+    for kept in [None, Some(1.0), Some(0.5), Some(0.0)] {
+        let faded = |plane: &[u8], black: f32| -> Vec<u8> {
+            let kept = kept.unwrap_or(1.0);
+            plane.iter().map(|v| byte((f32::from(*v) - black).mul_add(kept, black))).collect()
+        };
+        let (luma, chroma) = (faded(&expected.luma, 16.0), faded(&expected.chroma, 128.0));
+        let made = made(&device, &mut composer, Some(&source), kept);
+        assert!(made == Planes { size: FROM, luma, chroma }, "{kept:?}");
+    }
+}
+
 /// Two layers over one another, one that moves, grows and goes: within one code of the CPU where a
 /// layer stands, every other byte the decoder's.
 #[test]
@@ -290,7 +324,8 @@ fn a_full_chroma_picture_takes_the_mean_of_each_block() {
     let size = FrameSize::new(128, 64);
     let packed = noise.bytes(128 * 64 * 4);
     let format = PictureFormat::Ayuv;
-    let layout = PictureLayout { format, stored: size, shown: size, slots: 1, leases: 1 };
+    let layout =
+        PictureLayout { format, stored: size, shown: size, origin: [0; 2], slots: 1, leases: 1 };
     let array = PictureArray::new(Arc::clone(&device), layout).unwrap();
     array.upload(0, &packed, 128 * 4);
     let source = array.take(0).unwrap().unwrap();

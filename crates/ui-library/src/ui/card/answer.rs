@@ -1,10 +1,10 @@
 //! What the user asked of a card (`super`), carried out: an action for the app, a change for the
 //! page, the details panel, the selection, the delete dialog, or an add-on's entry.
 //!
-//! A menu that opens asks the add-ons what they offer: for its clip, and with a clip of the
+//! A menu that is about to open asks the storages what they offer: for its clip, and with a clip of the
 //! multi-selection for every selected clip too ([`selected`]; `crate::ui::menu`, The menu of a
 //! selected clip). An entry for the selection then runs for every selected clip that takes it
-//! (`crate::ui::menu::takes`).
+//! ([`takes`]).
 //!
 //! An ask on a clip of a multi-selection of two or more acts on every selected clip where it can
 //! (`crate::ui::menu`, The menu of a selected clip): one handler per ask, for which one clip is the
@@ -16,13 +16,15 @@ use backspin_contract::place::Place;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::{ExportPreset, Taken, Template, clip_facts};
 use bsp_store::library::ClipEntry;
-use egui::{Context, Pos2, Rect};
+use egui::{Context, PointerButton, Pos2, Rect};
 
+use super::Offer;
 use crate::ui::added::menu::{self, Target};
 use crate::ui::dialog::Confirming;
 use crate::ui::grid::{clip_at, reading_order};
 use crate::ui::layout::Layout;
-use crate::ui::menu::{Export, Many, Recordings, in_menu, takes};
+use crate::ui::menu::stored::takes;
+use crate::ui::menu::{Export, Many, Recordings};
 use crate::ui::tile::{self, Ask, Step};
 use crate::ui::{Action, AddonAsk, Page, SettingsSection, View};
 
@@ -39,24 +41,29 @@ pub(in crate::ui) fn respond(
     if out.is_dragged {
         drag(ctx, page, clip);
     }
-    if out.may_open {
-        let clips = chosen_with(page, clip);
-        if let Some(target) = target(page, clip, &clips) {
-            menu::ask(&target);
-        }
+    // The hover overlay over the tile may be what is pressed.
+    let is_pressed = ctx.input(|input| {
+        let button = PointerButton::Secondary;
+        input.pointer.button_down(button) || input.pointer.button_released(button)
+    });
+    if out.may_open || out.is_menu_open {
+        opens(page, view, clip);
+    } else if page.state.grid.asked == Some(clip) && !is_pressed {
+        page.state.grid.asked = None;
     }
-    if out.has_opened {
-        opened(page, view, clip);
-    }
-    if let Some(ask) = out.ask {
+    if let Some(ask) = &out.ask {
         answer(ctx, page, view, (clip, place), ask, layout);
     }
 }
 
-/// What the menu of `clip` needs to know as it opens, on its tile or on the hover overlay: the
-/// storages' entries.
-pub(in crate::ui) fn opened(page: &Page<'_>, view: &mut View<'_>, clip: ClipId) {
-    if view.copies.is_some() {
+/// The menu of `clip` is about to open or open, on its tile or on the hover overlay: the add-ons
+/// that decide per clip are asked, and the storages, these once.
+pub(in crate::ui) fn opens(page: &mut Page<'_>, view: &mut View<'_>, clip: ClipId) {
+    let clips = chosen_with(page, clip);
+    if let Some(target) = target(page, clip, &clips) {
+        menu::ask(&target);
+    }
+    if view.copies.is_some() && page.state.grid.asked.replace(clip) != Some(clip) {
         // The clicked clip first, wherever it stands in the selection (`AskOffers`).
         let mut asked = joined_of(page, clip);
         asked.retain(|joined| *joined != clip);
@@ -137,7 +144,7 @@ pub(in crate::ui) fn answer(
     page: &mut Page<'_>,
     view: &mut View<'_>,
     (clip, place): (ClipId, usize),
-    ask: Ask,
+    ask: &Ask,
     layout: &Layout,
 ) {
     let Some(entry) = page.model.entry(clip) else {
@@ -147,10 +154,10 @@ pub(in crate::ui) fn answer(
         Ask::Toggle => page.state.selection.toggle(clip),
         Ask::Range { is_added } => {
             let order = reading_order(page, layout);
-            page.state.selection.range(&order, clip, is_added);
+            page.state.selection.range(&order, clip, *is_added);
         }
         Ask::Extend(step) => {
-            let to = neighbour(layout, place, step).and_then(|to| clip_at(page, to));
+            let to = neighbour(layout, place, *step).and_then(|to| clip_at(page, to));
             if let Some(to) = to {
                 let order = reading_order(page, layout);
                 page.state.selection.extend(&order, clip, to);
@@ -173,7 +180,7 @@ pub(in crate::ui) fn answer(
         Ask::Reveal => view.actions.push(Action::RevealInFolder(videos(page, clip))),
         Ask::CopyFile => view.actions.push(Action::CopyFiles(videos(page, clip))),
         Ask::Export(at) => {
-            if let Some(preset) = view.exports.get(at) {
+            if let Some(preset) = view.exports.get(*at) {
                 let clips: Vec<ClipId> = chosen_with(page, clip)
                     .into_iter()
                     .filter(|&id| page.model.is_here(id))
@@ -183,14 +190,14 @@ pub(in crate::ui) fn answer(
         }
         Ask::EditPresets => view.actions.push(Action::EditPresets),
         Ask::Recode(at) => {
-            if let Some(template) = Template::ALL.get(at) {
+            if let Some(template) = Template::ALL.get(*at) {
                 let clips = chosen_with(page, clip);
                 view.actions.push(Action::Recode { clips, template: *template });
             }
         }
         Ask::Favourite(is_favourite) => {
             let clips = chosen_with(page, clip);
-            crate::ui::select::favourite(page, &clips, is_favourite);
+            crate::ui::select::favourite(page, &clips, *is_favourite);
         }
         Ask::Delete => {
             let clips = chosen_with(page, clip);
@@ -198,8 +205,12 @@ pub(in crate::ui) fn answer(
         }
         Ask::Blocked => view.actions.push(Action::OpenSettings(SettingsSection::Addons)),
         Ask::Retry => retry(view, clip),
-        Ask::Addon(index) => addon(page, view, clip, index),
-        Ask::Added(index, sub) => added(ctx, page, clip, (index, sub)),
+        Ask::Addon(offer) => addon(page, view, clip, offer),
+        Ask::Added(choice) => {
+            if let Some(places) = page.places {
+                menu::choose(places, choice, menu::tile_of(ctx, clip));
+            }
+        }
     }
     ctx.request_repaint();
 }
@@ -230,30 +241,19 @@ pub(in crate::ui) fn drag(ctx: &Context, page: &Page<'_>, clip: ClipId) {
     crate::ui::drag_out::carry(ctx, &clips);
 }
 
-/// The add-on entry at `index` of the menu of `clip` runs, an entry for the selection for every
-/// selected clip that takes it, each on its own (module doc).
-fn addon(page: &mut Page<'_>, view: &mut View<'_>, clip: ClipId, index: usize) {
+/// What a storage offered in the menu of `clip` runs, an entry for the selection for every selected
+/// clip that takes it, each on its own (module doc).
+fn addon(page: &mut Page<'_>, view: &mut View<'_>, clip: ClipId, offer: &Offer) {
     let Some(copies) = view.copies else { return };
-    let joined = joined_of(page, clip);
-    let Some(offer) = in_menu(copies, clip, &joined).into_iter().nth(index) else { return };
     let chosen = if offer.for_selection && page.state.selection.contains(clip) {
         let order = page.order();
         let selected = page.state.selection.in_order(&order);
-        selected.filter(|&id| takes(copies, id, &offer)).collect()
+        selected.filter(|&id| takes(copies, id, offer)).collect()
     } else {
         vec![clip]
     };
-    let asks = chosen.into_iter().map(|id| AddonAsk::of(id, &offer));
+    let asks = chosen.into_iter().map(|id| AddonAsk::of(id, offer));
     view.actions.extend(asks.map(Action::Addon));
-}
-
-/// The entry at `at` of those add-ons put into the menu of `clip` (`crate::ui::added::menu`), for
-/// the clip or the selection it is in.
-fn added(ctx: &Context, page: &Page<'_>, clip: ClipId, at: (usize, Option<usize>)) {
-    let clips = chosen_with(page, clip);
-    if let Some(target) = target(page, clip, &clips) {
-        menu::pick(&target, menu::tile_of(ctx, clip), at);
-    }
 }
 
 /// What the add-ons' part of the menu of `clip` is about, on `clips`.

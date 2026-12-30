@@ -342,6 +342,47 @@ fn a_menu_runs_what_is_picked_and_its_keys_work_while_its_view_has_the_focus() {
     assert_eq!(done(&harness), [(5, Value::None)]);
 }
 
+/// The pointer is on its way to an entry while the view behind the menu changes: the entry stays under
+/// it, and does what it said.
+#[test]
+fn an_open_menu_stands_as_it_opened_while_its_view_shows_others() {
+    let mut harness = bench(menu());
+    let open = |harness: &mut Harness<'_, Bench>| {
+        harness.get_by_label("More").click();
+        harness.run();
+    };
+    open(&mut harness);
+    let copy = harness.get_by_label("Copy").rect();
+    let one =
+        |label: &str| MenuEntry { label: label.into(), action: Some(9), ..MenuEntry::default() };
+    let entries = vec![one("Play"), one("Copy")];
+    let other = node(Kind::Menu { label: "More".into(), icon: None, entries }, Vec::new());
+    harness.state_mut().show(other);
+    harness.run();
+    assert_eq!(harness.get_by_label("Copy").rect(), copy, "in its place");
+    assert!(harness.query_by_label("Play").is_none(), "nothing comes into it");
+    harness.get_by_label("Copy").click();
+    harness.run();
+    assert_eq!(done(&harness), [(5, Value::None)], "what it said as it opened");
+    open(&mut harness);
+    assert!(harness.query_by_label("Play").is_some(), "the next one is as it is by then");
+    assert!(harness.query_by_label("Rename").is_none());
+}
+
+#[test]
+fn an_entry_below_another_is_picked_beside_it() {
+    let mut harness = bench(menu());
+    harness.set_size(vec2(900.0, 400.0));
+    harness.get_by_label("More").click();
+    harness.run();
+    assert!(harness.query_by_label("Aces").is_none());
+    harness.get_by_label("Move to").hover();
+    harness.run();
+    harness.get_by_label("Aces").click();
+    harness.run();
+    assert_eq!(done(&harness), [(3, Value::None)]);
+}
+
 #[test]
 fn a_menu_in_the_head_of_the_window_takes_no_key() {
     let mut harness = Bench::harness(menu(), Place::Status, Theme::Dark, SMALL);

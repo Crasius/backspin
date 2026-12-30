@@ -214,7 +214,14 @@ fn missing_files_come_back_and_a_deleted_copy_takes_all_of_them() {
     assert_eq!(fs::read(input::input_path(video)).unwrap(), b"bspinput");
     assert_eq!(fs::read(video.with_extension("jpg")).unwrap(), b"own");
 
-    delete_copy(&shelf.place, &copy).unwrap();
+    // Another PC's upload took the video's place, and its files the others'.
+    let there = shelf.place.objects();
+    delete_copy(&shelf.place, shelf.entry.id, &copy).unwrap();
+    assert_eq!(shelf.place.objects(), there, "not ours any more");
+
+    let etag = shelf.place.stat(&RemoteRef::named(copy.object.clone())).unwrap().etag;
+    let ours = CloudCopy { etag, ..copy };
+    delete_copy(&shelf.place, shelf.entry.id, &ours).unwrap();
     assert_eq!(shelf.place.objects(), Vec::<String>::new());
 }
 

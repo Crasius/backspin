@@ -3,6 +3,8 @@
 
 use std::sync::Arc;
 
+use bsp_model::time::{ManualClock, Timestamp, WallTime};
+
 use super::*;
 use crate::gpu_tests::device;
 use crate::platform::{PictureArray, PictureLayout};
@@ -19,7 +21,8 @@ fn value(x: usize, y: usize, channel: usize, bits: u32) -> u32 {
 
 /// The test's picture on the card in `format`.
 fn picture(device: &Arc<GpuDevice>, format: PictureFormat) -> PictureLease {
-    let layout = PictureLayout { format, stored: SIZE, shown: SIZE, slots: 2, leases: 1 };
+    let layout =
+        PictureLayout { format, stored: SIZE, shown: SIZE, origin: [0; 2], slots: 2, leases: 1 };
     let array = PictureArray::new(Arc::clone(device), layout).unwrap();
     let (width, height) = (SIZE.width as usize, SIZE.height as usize);
     let bits = u32::from(format.bit_depth());
@@ -140,11 +143,62 @@ fn pictures_in_flight_come_out_in_their_order_and_no_more_than_fit() {
         shrinker.submit(&device, &source, size, BT709).unwrap();
     }
     assert_eq!(shrinker.waiting(), IN_FLIGHT);
+    assert!(!shrinker.has_room(sizes[1]));
     assert!(shrinker.submit(&device, &source, sizes[1], BT709).is_err(), "one too many");
     for size in sizes {
         let (own, pixels) = shrinker.take(&device).unwrap().unwrap();
         assert_eq!((own, pixels), (size, expected_of(&device, &source, size)));
     }
+    shrinker.submit(&device, &source, sizes[3], BT709).unwrap();
+    assert!(shrinker.has_room(sizes[0]), "as large as the largest so far");
+    assert!(!shrinker.has_room(SIZE), "larger ones wait for the others to leave");
+    shrinker.take(&device).unwrap();
+    assert!(shrinker.has_room(SIZE));
+}
+
+/// The sum of a 4K picture in ten bits does not fit one word of the shader.
+#[test]
+#[ignore = "gpu: needs a D3D11 device"]
+fn one_pixel_of_a_large_picture_in_ten_bits_is_its_mean() {
+    let device = Arc::new(device());
+    let size = FrameSize::new(3840, 2160);
+    let format = PictureFormat::P010;
+    let layout =
+        PictureLayout { format, stored: size, shown: size, origin: [0; 2], slots: 1, leases: 1 };
+    let array = PictureArray::new(Arc::clone(&device), layout).unwrap();
+    let samples = 3840 * 2160 * 3 / 2;
+    let bytes: Vec<u8> = std::iter::repeat_n([0, 0x80], samples).flatten().collect();
+    array.upload(0, &bytes, size.width * 2);
+    let mut shrinker = Shrinker::new(&device).unwrap();
+    shrinker
+        .submit(&device, &array.take(0).unwrap().unwrap(), FrameSize::new(1, 1), BT709)
+        .unwrap();
+    let (_, pixel) = shrinker.take(&device).unwrap().unwrap();
+    // Luma 512 of 1024 in the limited range: (128 - 16) / 219 of white.
+    assert_eq!(pixel, [130, 130, 130, 255]);
+}
+
+/// A copy the driver still needs a moment for is asked for again behind another wait for the card, and
+/// not for ever. No card.
+#[test]
+fn a_picture_that_is_not_there_yet_is_waited_for_outside_the_context_and_for_a_time() {
+    let clock = ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(0));
+    let waits = std::cell::Cell::new(0);
+    let catch_up = |by: TimeSpan| {
+        let (clock, waits) = (&clock, &waits);
+        move |left: TimeSpan| {
+            waits.set(waits.get() + 1);
+            clock.advance(by.min(left));
+            Ok(())
+        }
+    };
+    let mut answers = [None, None, Some(7)].into_iter();
+    let read = || Ok(answers.next().unwrap());
+    assert_eq!(patiently(&clock, catch_up(TimeSpan::from_secs(1)), read).unwrap(), 7);
+    assert_eq!(waits.replace(0), 3, "one before each look");
+    let never = || Ok(None::<u8>);
+    assert!(patiently(&clock, catch_up(TimeSpan::from_secs(4)), never).is_err());
+    assert_eq!(waits.get(), 3, "4, 4 and the last 2 of 10 seconds");
 }
 
 /// The small picture made alone.

@@ -80,7 +80,7 @@ use crate::logic::{Change, Model};
 use crate::thumbs::ThumbStore;
 
 pub use self::added::Choices;
-pub use self::card::{Copies, DELETE_REMOTE, Live, Offer, Upload, icon_of as upload_icon};
+pub use self::card::{Copies, DELETE_REMOTE, Live, Offer, Storage, Upload, icon_of as upload_icon};
 pub use self::grid::DrawnCard;
 pub(crate) use self::grid::Hand;
 pub use self::grid::rail::RailDrawn;

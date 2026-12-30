@@ -19,10 +19,11 @@ use bsp_cloud::pace::{Pace, Progress};
 use bsp_cloud::target::s3::S3Target;
 use bsp_cloud::target::{
     ByteRange, ObjectPlan, Piece, PieceDone, Probe, Problem, RemoteRef, RemoteStat, Resume,
-    Session, Target, TargetError, TargetTraits,
+    Session, Target, TargetError, TargetTraits, Unfinished,
 };
 use bsp_cloud::transfer::{
-    ClipUpload, FileUpload, PART_SIZE, Transfer, TransferError, Uploaded, abort_leftovers,
+    Bringing, ClipUpload, Downloaded, FileUpload, PART_SIZE, Transfer, TransferError, Uploaded,
+    abort_leftovers,
 };
 use bsp_cloud::verify::{Crc64Nvme, Md5, Verdict, bare_etag, expected_etag};
 use bsp_cloud::wait::StopSignal;
@@ -119,6 +120,18 @@ impl Rig {
         work(&transfer)
     }
 
+    /// Brings the video of `copy` to `dest`.
+    fn back(
+        &self,
+        target: &S3Target,
+        copy: &CloudCopy,
+        dest: &Path,
+    ) -> Result<Downloaded, TransferError> {
+        self.transfer(target, PART_SIZE, |transfer| {
+            transfer.download(Bringing { copy, dest, map: None }, &|_, _| {})
+        })
+    }
+
     fn upload(
         &self,
         target: &dyn Target,
@@ -203,7 +216,7 @@ impl Target for Counting<'_> {
     fn abort(&self, session: &Session) -> Result<(), TargetError> {
         self.inner.abort(session)
     }
-    fn unfinished(&self, object: Option<&str>) -> Result<Vec<Session>, TargetError> {
+    fn unfinished(&self, object: Option<&str>) -> Result<Vec<Unfinished>, TargetError> {
         self.inner.unfinished(object)
     }
     fn stat(&self, remote: &RemoteRef) -> Result<RemoteStat, TargetError> {
@@ -255,8 +268,8 @@ fn lists(target: &S3Target, stored: &[String], copy: &CloudCopy) {
     assert!(found.modified.ends_with('Z'), "{}", found.modified);
 }
 
-fn ids(uploads: &[Session]) -> BTreeSet<String> {
-    uploads.iter().filter_map(|upload| upload.upload_id.clone()).collect()
+fn ids(uploads: &[Unfinished]) -> BTreeSet<String> {
+    uploads.iter().filter_map(|upload| upload.session.upload_id.clone()).collect()
 }
 
 #[test]
@@ -326,7 +339,7 @@ fn net_a_clip_goes_up_verified_and_reads_back_in_ranges() {
 
         // The whole video comes back as it was, with its time.
         let back = rig.dir.join(format!("back/cs2/{name}.mp4"));
-        let downloaded = rig.transfer(&target, PART_SIZE, |t| t.download(&copy, &back));
+        let downloaded = rig.back(&target, &copy, &back);
         assert!(downloaded.unwrap().proven, "{name}");
         assert!(fs::read(&back).unwrap() == bytes, "{name}: the download is the file");
         let stamp = bsp_cloud::transfer::file_stamp(&back).unwrap();
@@ -347,7 +360,7 @@ fn net_a_clip_goes_up_verified_and_reads_back_in_ranges() {
         target.read(&RemoteRef::of_copy(old), ByteRange { start: 0, len: 1000 }, &mut into);
     assert_eq!(replaced.unwrap_err().problem, Problem::Replaced, "If-Match on a replaced object");
     let back = rig.dir.join("back/cs2/replaced.mp4");
-    let failed = rig.transfer(&target, PART_SIZE, |t| t.download(old, &back));
+    let failed = rig.back(&target, old, &back);
     assert!(matches!(failed, Err(TransferError::Target(_))) && !back.exists(), "{failed:?}");
 
     remove(&target, &stored);
@@ -442,19 +455,21 @@ fn net_unfinished_uploads_no_journal_names_are_aborted() {
     println!("unfinished uploads listed under the prefix: {} of 3", under_root.len());
     assert!(under_root.is_empty() || under_root == all, "{under_root:?}");
 
-    // The sweep by object keeps what a journal names.
+    // The sweep by object takes only what it is told to.
     let keep = BTreeSet::from([id(&second)]);
-    assert_eq!(abort_leftovers(&target, of_stray, &keep).unwrap(), 1);
+    let goes = |upload: &Unfinished| upload.session.upload_id == stray.upload_id;
+    assert_eq!(abort_leftovers(&target, of_stray, &goes).unwrap(), 1);
     assert_eq!(ids(&target.unfinished(of_stray).unwrap()), keep);
     let resume = Resume { upload_id: id(&stray) };
     let gone = target.begin(&plan("stray"), Some(&resume)).unwrap_err();
     assert_eq!(gone.problem, Problem::Missing, "an aborted upload cannot be resumed");
 
-    // An upload that starts fresh aborts what is unfinished of its object, and only that.
+    // An upload that starts fresh leaves a young one of its object alone: another PC may send it.
     let video = rig.file("cs2/stray.mp4", usize::try_from(SMALL_PART).unwrap() + 5);
     let uploaded = rig.upload(&target, &video, SMALL_PART).unwrap();
     assert_eq!(uploaded.verdict, Verdict::Verified);
-    assert!(target.unfinished(of_stray).unwrap().is_empty(), "the leftover is gone");
+    assert_eq!(ids(&target.unfinished(of_stray).unwrap()), keep);
+    target.abort(&second).unwrap();
     assert_eq!(ids(&target.unfinished(of_kept).unwrap()), BTreeSet::from([id(&kept)]));
     target.abort(&kept).unwrap();
     assert_eq!(target.unfinished(of_kept).unwrap(), [], "nothing is left");

@@ -57,6 +57,10 @@
 //! is. The log says what was in front and whether the flyout showed when the menu opened and when
 //! it closed (submodule `front`).
 //!
+//! **What a group opens** takes the menu's place in this one window ([`MenuWindow::turn`]), so the
+//! activation, the announcement and the generation stay as they are. The page is placed for the
+//! same click and is at least as large as the menu itself, so the way back lands where it was.
+//!
 //! **Look**: Windows 11's round corner preference and the class's drop shadow (`CS_DROPSHADOW`,
 //! as Windows' own menus have) give the window the system's rounded outline and shadow, the
 //! outline in the menu's line colour; Windows 10 keeps square corners. The class's background
@@ -85,15 +89,16 @@ use windows::Win32::UI::Accessibility::NotifyWinEvent;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME,
-    VK_MENU, VK_RETURN, VK_SPACE, VK_UP,
+    VK_LEFT, VK_MENU, VK_RETURN, VK_RIGHT, VK_SPACE, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CHILDID_SELF, CS_DROPSHADOW, CreateWindowExW, DefWindowProcW, DestroyWindow,
     EVENT_SYSTEM_MENUPOPUPEND, EVENT_SYSTEM_MENUPOPUPSTART, GWLP_USERDATA, GetWindowLongPtrW,
     IDC_ARROW, LoadCursorW, MA_NOACTIVATE, OBJID_CLIENT, RegisterClassExW, SW_HIDE, SW_SHOWNA,
-    SetForegroundWindow, SetWindowLongPtrW, ShowWindow, UnregisterClassW, WA_INACTIVE, WM_ACTIVATE,
-    WM_CLOSE, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONUP,
-    WM_SYSKEYDOWN, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    SWP_NOACTIVATE, SWP_NOCOPYBITS, SWP_NOZORDER, SetForegroundWindow, SetWindowLongPtrW,
+    SetWindowPos, ShowWindow, UnregisterClassW, WA_INACTIVE, WM_ACTIVATE, WM_CLOSE, WM_KEYDOWN,
+    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONUP, WM_SYSKEYDOWN,
+    WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::PCWSTR;
 
@@ -136,6 +141,31 @@ pub(crate) struct MenuWindow {
     _class: MenuClass,
     painter: Painter,
     generation: u32,
+    spot: Spot,
+    /// The size of the menu itself, which no page of it goes below.
+    own: (i32, i32),
+}
+
+/// Where the user clicked, and the monitor there.
+struct Spot {
+    at: (i32, i32),
+    work: Rect,
+    scale: f32,
+}
+
+impl Spot {
+    /// `entries` laid out for this monitor, at `least` this large, with their icons drawn.
+    fn lay_out(
+        &self,
+        entries: &[MenuEntry],
+        least: (i32, i32),
+        painter: &mut Painter,
+    ) -> io::Result<Menu> {
+        let measure = |text: &str, style| painter.measure(text, style);
+        let menu = Menu::new(entries, self.scale, least, measure)?;
+        painter.prepare(&menu)?;
+        Ok(menu)
+    }
 }
 
 impl MenuWindow {
@@ -151,11 +181,12 @@ impl MenuWindow {
         let before = Front::now();
         let (dpi, work) = monitor_at(x, y)?;
         let scale = f32::from(u16::try_from(dpi).unwrap_or(96)) / BASE_DPI;
+        let spot = Spot { at: (x, y), work, scale };
         let mut painter = Painter::new(scale)?;
-        let menu = Menu::new(entries, scale, |text, style| painter.measure(text, style))?;
-        painter.prepare(&menu)?;
-        let (width, height) = menu.size();
-        let (left, top) = place((x, y), (width, height), work);
+        let menu = spot.lay_out(entries, (0, 0), &mut painter)?;
+        let own = menu.size();
+        let (width, height) = own;
+        let (left, top) = place(spot.at, own, work);
         let class = MenuClass::register()?;
         let title = wide(TITLE);
         // SAFETY: the class was registered above; class name and title outlive the call; no
@@ -197,7 +228,21 @@ impl MenuWindow {
             );
         }
         tracing::info!("the tray menu opened: before it {before}; now {}", Front::now());
-        Ok((Self { _announced: announced, window, _class: class, painter, generation }, menu))
+        let window =
+            Self { _announced: announced, window, _class: class, painter, generation, spot, own };
+        Ok((window, menu))
+    }
+
+    /// Puts the page of `entries` in the menu's place (module doc) and returns its layout.
+    pub(crate) fn turn(&mut self, entries: &[MenuEntry]) -> io::Result<Menu> {
+        let menu = self.spot.lay_out(entries, self.own, &mut self.painter)?;
+        let (width, height) = menu.size();
+        let (left, top) = place(self.spot.at, (width, height), self.spot.work);
+        let flags = SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOCOPYBITS;
+        // SAFETY: the window is live and this thread's; no pointer is passed.
+        unsafe { SetWindowPos(self.window.0, None, left, top, width, height, flags) }
+            .map_err(|e| to_io(&e))?;
+        Ok(menu)
     }
 
     /// The generation its window's inputs carry (`WindowEvent::Menu`).
@@ -411,7 +456,10 @@ fn key(wparam: WPARAM) -> Option<MenuKey> {
         VK_HOME => Some(MenuKey::Home),
         VK_END => Some(MenuKey::End),
         VK_RETURN | VK_SPACE => Some(MenuKey::Choose),
-        VK_ESCAPE | VK_MENU => Some(MenuKey::Close),
+        VK_RIGHT => Some(MenuKey::Open),
+        VK_LEFT => Some(MenuKey::Back),
+        VK_ESCAPE => Some(MenuKey::Escape),
+        VK_MENU => Some(MenuKey::Close),
         _ => None,
     }
 }
@@ -542,7 +590,9 @@ mod tests {
         assert_eq!(key(VK_END), Some(MenuInput::Key(MenuKey::End)));
         assert_eq!(key(VK_RETURN), Some(MenuInput::Key(MenuKey::Choose)));
         assert_eq!(key(VK_SPACE), Some(MenuInput::Key(MenuKey::Choose)));
-        assert_eq!(key(VK_ESCAPE), Some(MenuInput::Key(MenuKey::Close)));
+        assert_eq!(key(VK_RIGHT), Some(MenuInput::Key(MenuKey::Open)));
+        assert_eq!(key(VK_LEFT), Some(MenuInput::Key(MenuKey::Back)));
+        assert_eq!(key(VK_ESCAPE), Some(MenuInput::Key(MenuKey::Escape)));
         assert_eq!(key(VIRTUAL_KEY(0x41)), None, "A");
         let alt = owner(WM_SYSKEYDOWN, usize::from(VK_MENU.0));
         assert_eq!(alt, Some(MenuInput::Key(MenuKey::Close)));
@@ -551,7 +601,7 @@ mod tests {
         OPEN.set(0);
         assert_eq!(owner_event(WM_KEYDOWN, escape), None, "no menu open");
         OPEN.set(7);
-        let close = WindowEvent::Menu { menu: 7, input: MenuInput::Key(MenuKey::Close) };
+        let close = WindowEvent::Menu { menu: 7, input: MenuInput::Key(MenuKey::Escape) };
         assert_eq!(owner_event(WM_KEYDOWN, escape), Some(close));
         OPEN.set(0);
     }

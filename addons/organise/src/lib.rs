@@ -75,18 +75,18 @@ impl Addon for Organise {
         let tag = app
             .clip_menu(t!("menu.tag"), Self::pick_tags)
             .key("T")
-            .group(Topic::Organise)
+            .group(group::ORGANISE)
             .changes_clip();
         tag.for_many(|count| t!("menu.many.tag", count));
         let collect =
             app.clip_menu(t!("menu.collect"), Self::pick_collections).key("C").changes_clip();
-        let collect = collect.icon(Icon::STACK).group(Topic::Organise);
+        let collect = collect.icon(Icon::STACK).group(group::ORGANISE);
         collect.for_many(|count| t!("menu.many.collect", count)).on_selection(
             t!("select.collect"),
             t!("select.collect_tip"),
             |count| t!("select.collect_name", count),
         );
-        app.clip_details(t!("details.tags"), Self::tags).group(Topic::Organise);
+        app.clip_details(t!("details.tags"), Self::tags).group(group::ORGANISE);
         app.player_details(t!("organize.tags"), Self::viewer_tags).on_close(Self::leave_viewer);
         app.player_details(t!("organize.collections"), Self::viewer_collections);
         app.wall_tool(t!("filters.save"), Self::save_filter).needs_filter();

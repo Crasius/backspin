@@ -36,11 +36,13 @@
 //! - A view that is too large is not shown ([`crate::limits`]), and one that was kept is thrown
 //!   away.
 //! - **Regions and areas** ([`Pick`]): who stands beside, around and instead of what is there.
+//! - **A pick in a menu goes to what stood there** when the menu opened ([`Places::choose`]).
 //! - **Where something was picked is kept** until the next pick ([`Places::picked_at`]): a small
 //!   dialog the add-on opens for it comes some frames later and stands there.
 //! - The pipe is behind [`Link`], so a test plays the host.
 
 mod areas;
+mod choices;
 mod edge;
 mod open;
 mod shows;
@@ -64,6 +66,7 @@ use ui_theme::theme::look::Look;
 
 pub(crate) use areas::{Here, STANDS, Seen, Standing};
 pub use areas::{Pick, Taken};
+pub use choices::Answer;
 pub use edge::{Added, Asked, For, Kept, Link, Picked, Wanted};
 use open::{Key, Open};
 
@@ -118,13 +121,10 @@ pub struct Places {
     picks: RefCell<Rc<Vec<Pick>>>,
     /// The picks each switch took that the host has not confirmed.
     taken_by: RefCell<HashMap<String, Vec<Pick>>>,
-    /// What the areas are composed of in this frame, each by its place.
-    composed: RefCell<HashMap<bsp_view::Id, Rc<Composition>>>,
+    /// What the areas are composed of in this frame, each by its place and its width.
+    composed: RefCell<HashMap<(bsp_view::Id, u32), Rc<Composition>>>,
     /// What each contribution showed at its place in the last frame, and in this one so far.
     last: RefCell<HashMap<bsp_view::Id, areas::Last>>,
-    /// The views in areas whose keys work now, and those that stand in this frame so far.
-    stood: RefCell<Vec<areas::Stood>>,
-    stands: RefCell<Vec<areas::Stood>>,
     /// The keys the app gave pieces, by `add-on/piece` ([`Places::set_keys`]).
     shortcuts: RefCell<HashMap<String, Option<String>>>,
     /// The looks of the add-ons' own surfaces ([`crate::looks`]).
@@ -175,8 +175,6 @@ impl Places {
             taken_by: RefCell::default(),
             composed: RefCell::default(),
             last: RefCell::default(),
-            stood: RefCell::default(),
-            stands: RefCell::default(),
             shortcuts: RefCell::default(),
             looks: RefCell::default(),
             picked: Cell::new(None),
@@ -544,6 +542,7 @@ impl Places {
         self.waiting.borrow_mut().clear();
         self.cancelled.borrow_mut().clear();
         self.jobs.borrow_mut().clear();
+        self.forgets_last(|_| true);
         self.is_host_gone.set(true);
     }
 
@@ -628,6 +627,7 @@ mod tests {
 
     use super::*;
     use crate::limits;
+    use crate::menu::{Choice, Whose};
 
     /// A host the test plays by hand.
     #[derive(Clone, Default)]
@@ -827,6 +827,56 @@ mod tests {
         let act =
             ToHost::Act { view, revision: 2, action: 7, value: Value::None, by_itself: false };
         assert_eq!(host.said.borrow().last(), Some(&act));
+    }
+
+    /// What is gone by the time the user picks it does nothing, and they are told.
+    #[test]
+    fn a_pick_in_a_menu_goes_to_the_answer_the_user_read_or_nowhere() {
+        let (host, places, _, view) = page();
+        let (addon, contribution) = ("matches".to_owned(), "page".to_owned());
+        let whose = Whose { addon, contribution, about: About::None };
+        assert!(places.answer_of(&whose).is_none(), "nothing is said yet");
+        let answers = |revisions: std::ops::RangeInclusive<u64>| {
+            for revision in revisions {
+                host.shows(view, revision, words(&format!("The {revision}.")));
+            }
+            places.begin_frame();
+            places.answer_of(&whose).unwrap()
+        };
+        let picks = |choice: &Choice| {
+            places.choose(choice);
+            let said = host.said.borrow_mut().pop();
+            let was_sent = match said {
+                Some(ToHost::Act { revision, action: 7, .. }) => Some(revision),
+                Some(ToHost::Run { .. }) => Some(0),
+                _ => None,
+            };
+            (was_sent, places.take_failed().len())
+        };
+        let of = |answer| Choice { whose: whose.clone(), entry: Some((answer, 7)) };
+        let (content, first) = answers(1..=1);
+        assert_eq!(title(&content), "The 1.");
+        answers(2..=8);
+        assert_eq!(picks(&of(first)), (Some(1), 0), "what was read, not what came later");
+        answers(9..=9);
+        assert_eq!(picks(&of(first)), (None, 1), "the add-on knows no more what it meant");
+
+        let (_, last) = answers(10..=10);
+        let mut addons = places.addons().to_vec();
+        addons[0].condition = Condition::Stopped("it broke".to_owned());
+        host.next.borrow_mut().push_back(FromHost::Addons(addons.clone()));
+        places.begin_frame();
+        assert_eq!(picks(&of(last)), (None, 1), "it broke while the menu stood open");
+        addons[0].condition = Condition::Working;
+        host.next.borrow_mut().push_back(FromHost::Addons(addons));
+        let (_, now) = answers(11..=11);
+        assert_eq!(picks(&of(last)), (None, 1), "it runs again and is another one");
+        assert_eq!(picks(&of(now)), (Some(11), 0));
+
+        let runs = Choice { whose: whose.clone(), entry: None };
+        assert_eq!(picks(&runs), (Some(0), 0));
+        places.switch("matches", false);
+        assert_eq!((picks(&runs), picks(&of(now))), ((None, 1), (None, 1)), "it is off");
     }
 
     #[test]

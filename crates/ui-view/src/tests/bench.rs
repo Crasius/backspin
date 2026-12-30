@@ -283,7 +283,7 @@ impl Bench {
             painter.view(ui, &self.added, &self.about);
         }
         if self.added.contribution.place == Place::Rail {
-            painter.keys(ui, &self.added, &self.about);
+            painter.keys(ui, &self.added, &self.about, ui.available_width());
         }
         self.answer_beside(ui.ctx());
     }

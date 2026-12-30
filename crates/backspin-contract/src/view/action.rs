@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Effect, HandAt, Icon};
 use crate::clip::ClipId;
+use crate::group::Group;
 use crate::is_default;
 
 /// Clips a node puts on the wall when it is clicked, without asking the add-on.
@@ -149,6 +150,14 @@ pub enum Spot {
 #[serde(default)]
 pub struct MenuEntry {
     pub label: String,
+    /// The group it stands in, where the menu holds what several add-ons have
+    /// ([`crate::group`]); one without words has nothing itself and puts its `entries` there.
+    /// Without a group it stands in that of its contribution.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<Group>,
+    /// What it says while no other add-on is in its group ([`crate::place::Contribution::alone`]).
+    #[serde(skip_serializing_if = "is_default")]
+    pub alone: String,
     /// A quiet word at its end: what it comes to, `1080p60 · 12 MB`.
     #[serde(skip_serializing_if = "is_default")]
     pub detail: String,

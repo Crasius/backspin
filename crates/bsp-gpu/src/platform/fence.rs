@@ -3,6 +3,7 @@
 //! device, until the card is done.
 #![expect(unsafe_code, reason = "a D3D11 fence and the Win32 event it sets")]
 
+use bsp_model::time::TimeSpan;
 use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_FENCE_FLAG_NONE, ID3D11Device5, ID3D11DeviceContext4, ID3D11Fence,
@@ -13,9 +14,9 @@ use windows::core::{Interface, Owned, PCWSTR};
 use super::device::GpuDevice;
 use crate::error::{CallContext, GpuError, created};
 
-/// How long the card may take for what was queued, in ms. Ours: Windows itself takes a card away that
-/// does not answer for two seconds (`TdrDelay`), and a small picture is a matter of one.
-const PATIENCE: u32 = 10_000;
+/// How long the card may take for what was queued. Ours: Windows itself takes a card away that does not
+/// answer for two seconds (`TdrDelay`), and a small picture is a matter of one.
+pub(crate) const PATIENCE: TimeSpan = TimeSpan::from_secs(10);
 
 /// A count the card raises as it gets there (module doc).
 pub(crate) struct Fence {
@@ -52,16 +53,16 @@ impl Fence {
     }
 
     /// Sets a mark behind everything queued so far, and sends all of it to the card.
-    pub(crate) fn mark(&mut self, device: &GpuDevice) -> Result<(), GpuError> {
+    pub(crate) fn mark(&mut self, device: &GpuDevice) -> Result<u64, GpuError> {
         self.marks += 1;
         // SAFETY: a fence of this context's device; the values only grow.
         unsafe { self.context.Signal(&self.count, self.marks) }.context("Signal")?;
         device.flush();
-        Ok(())
+        Ok(self.marks)
     }
 
-    /// Waits until the card is past `mark`.
-    pub(crate) fn wait(&self, mark: u64) -> Result<(), GpuError> {
+    /// Waits until the card is past `mark`, for `patience` at most.
+    pub(crate) fn wait(&self, mark: u64, patience: TimeSpan) -> Result<(), GpuError> {
         // SAFETY: a valid fence; the call only reads it.
         if unsafe { self.count.GetCompletedValue() } >= mark {
             return Ok(());
@@ -70,8 +71,9 @@ impl Fence {
         // after the wait gave up sets it early for the next one, which looks at the count again.
         unsafe { self.count.SetEventOnCompletion(mark, *self.reached) }
             .context("SetEventOnCompletion")?;
+        let patience = u32::try_from(patience.as_millis().max(1)).unwrap_or(u32::MAX - 1);
         // SAFETY: a live event owned by `self`.
-        let waited = unsafe { WaitForSingleObject(*self.reached, PATIENCE) };
+        let waited = unsafe { WaitForSingleObject(*self.reached, patience) };
         if waited == WAIT_OBJECT_0 { Ok(()) } else { Err(GpuError::Missing("the card's answer")) }
     }
 }

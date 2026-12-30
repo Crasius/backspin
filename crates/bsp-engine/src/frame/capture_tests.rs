@@ -1,6 +1,6 @@
-//! The WGC callback's hand-over (`super`): the frames' formats and sizes reach the video thread,
-//! and the views are kept for the surfaces that come again and no others. It needs a D3D11 device,
-//! so the default test run skips it; run it when no game runs:
+//! The WGC callback's hand-over (`super`): the frames' formats and sizes reach the video thread, a
+//! surface no shader may read as a copy, and one nobody can read is no newest frame. It needs a
+//! D3D11 device, so the default test run skips it; run it when no game runs:
 //! `cargo test -p bsp-engine -- --ignored captured_surfaces --nocapture`.
 
 use std::sync::atomic::Ordering;
@@ -9,12 +9,13 @@ use bsp_model::units::{CaptureFormat, HdrLevels};
 use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 
 use super::*;
-use crate::platform::surface::{bgra_surface, scrgb_surface};
+use crate::platform::surface::{bgra_surface, copy_only_surface, read_bgra, scrgb_surface};
 
 /// The callback with the hand-off's other end; its frames are stamped 1, 2, 3 and so on.
 struct Callback {
     device: Arc<GpuDevice>,
     out: Arc<CaptureHandOff>,
+    newest: Arc<NewestFrame>,
     counters: Arc<StageCounters>,
     sink: CaptureSink,
     frames: i64,
@@ -24,8 +25,14 @@ impl Callback {
     fn new() -> Self {
         let device = Arc::new(GpuDevice::new(crate::e2e_gpu::adapter()).expect("a D3D11 device"));
         let (out, counters) = (Arc::new(CaptureHandOff::new()), Arc::new(StageCounters::default()));
-        let sink = CaptureSink::new(Arc::clone(&device), Arc::clone(&out), Arc::clone(&counters));
-        Self { device, out, counters, sink, frames: 0 }
+        let newest = Arc::new(NewestFrame::default());
+        let sink = CaptureSink::new(
+            Arc::clone(&device),
+            Arc::clone(&out),
+            Arc::clone(&newest),
+            Arc::clone(&counters),
+        );
+        Self { device, out, newest, counters, sink, frames: 0 }
     }
 
     fn deliver(&mut self, texture: &ID3D11Texture2D, size: FrameSize, format: CaptureFormat) {
@@ -69,26 +76,46 @@ fn captured_surfaces_arrive_in_the_size_and_format_of_their_frame() {
     assert_eq!((read(&callback.counters.captured), read(&callback.counters.dropped)), (5, 0));
 }
 
-/// WGC hands out the surfaces of its pool in turn, and those of a new pool after a rebuild.
+/// Regression: the frame was lost, and every one after it, when a pool's surfaces were not made for
+/// a shader. The copies are as many as are out at once, and a readable pool after it needs none.
 #[test]
 #[ignore = "gpu: a D3D11 device on the high-performance adapter"]
-fn captured_surfaces_get_one_view_each_and_old_pools_leave_none() {
+fn captured_surfaces_no_shader_may_read_arrive_as_copies() {
     let mut callback = Callback::new();
     let size = FrameSize::new(64, 32);
-    let pool = |device: &GpuDevice| -> Vec<_> {
-        (0..BUFFERS).map(|_| bgra_surface(device, size, &vec![0; 64 * 32 * 4])).collect()
-    };
-    for _ in 0..2 {
-        let surfaces = pool(&callback.device);
-        let mut round = || -> Vec<_> {
-            let views = surfaces.iter().map(|surface| {
-                callback.deliver(surface, size, CaptureFormat::Bgra8);
-                Arc::clone(&callback.arrived().view)
-            });
-            views.collect()
-        };
-        let (first, second) = (round(), round());
-        assert!(first.iter().zip(&second).all(|(a, b)| Arc::ptr_eq(a, b)), "kept for each");
-        assert_eq!(callback.sink.views.len(), BUFFERS, "and for no surface of the pool before");
+    let picture = |shade: u8| vec![shade; 64 * 32 * 4];
+    let mut out = std::collections::VecDeque::new();
+    for shade in 1..=9 {
+        let surface = copy_only_surface(&callback.device, size, &picture(shade));
+        callback.deliver(&surface, size, CaptureFormat::Bgra8);
+        let lease = callback.arrived();
+        assert_ne!(lease.texture().texture(), &surface);
+        out.push_back((lease, shade));
+        if out.len() == 3 {
+            let (oldest, shade) = out.pop_front().expect("three are out");
+            let texture = oldest.texture().texture();
+            assert_eq!(read_bgra(&callback.device, texture, size), picture(shade), "its own copy");
+        }
     }
+    assert_eq!(callback.sink.copies.len(), 3);
+    let readable = bgra_surface(&callback.device, FrameSize::new(48, 32), &vec![0; 48 * 32 * 4]);
+    callback.deliver(&readable, FrameSize::new(48, 32), CaptureFormat::Bgra8);
+    assert_eq!(callback.arrived().texture().texture(), &readable);
+    assert!(callback.sink.copies.is_empty());
+}
+
+/// Regression: the stuck check saw frames nobody could read and left the capture as it was.
+#[test]
+#[ignore = "gpu: a D3D11 device on the high-performance adapter"]
+fn captured_surfaces_nobody_can_read_are_not_the_newest_frame() {
+    let mut callback = Callback::new();
+    let size = FrameSize::new(64, 32);
+    let surface = bgra_surface(&callback.device, size, &vec![0; 64 * 32 * 4]);
+    let hdr = CaptureFormat::Rgba16Float(HdrLevels { sdr_white_nits: 200, peak_nits: 1000 });
+    callback.deliver(&surface, size, hdr);
+    assert!(callback.out.pop().is_none());
+    assert_eq!(callback.newest.get(), None);
+    assert_eq!(callback.counters.dropped.load(Ordering::Relaxed), 1, "it is counted");
+    callback.deliver(&surface, size, CaptureFormat::Bgra8);
+    assert_eq!(callback.newest.get(), Some(Timestamp::from_hns(2)));
 }

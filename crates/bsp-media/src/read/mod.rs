@@ -51,9 +51,12 @@ use bsp_model::time::TimeSpan;
 
 use crate::edit::Edit;
 use crate::track::{MediaTime, TrackSpec};
+use file::order::Order;
 
 /// One sample in the file: where its bytes are and when it plays, in track ticks on the media
-/// timeline (0 = the track's first decode time).
+/// timeline (0 = the track's first decode time). A video whose file stores its frames in another order
+/// than they are shown in has them in the order shown (`file::order`); then the keyframes are those a
+/// decoder can start at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SampleInfo {
     pub offset: u64,
@@ -70,6 +73,8 @@ pub struct Track {
     pub spec: TrackSpec,
     pub edit: Edit,
     pub samples: Vec<SampleInfo>,
+    /// How the samples of a video lie in the file when that is not the order shown.
+    order: Option<Order>,
     movie_timescale: u32,
     /// Which file of a joined clip its samples are read from ([`Mp4File::join`]): 0, or 1 for
     /// the second.
@@ -79,6 +84,12 @@ pub struct Track {
 impl Track {
     pub fn timescale(&self) -> u32 {
         self.spec.timescale()
+    }
+
+    /// Whether its samples are stored in another order than they are shown in: the bytes that
+    /// [`Mp4File::read_sample`] gives for one are then no sample of a new file.
+    pub fn is_reordered(&self) -> bool {
+        self.order.is_some()
     }
 
     /// The end of the last sample in media ticks.

@@ -14,9 +14,9 @@ use bsp_model::time::{Clock as _, QpcClock};
 use bsp_model::units::{Bitrate, FrameRate, FrameSize};
 
 use super::{NewFile, Reel, facts_of, sound::Writer};
+use crate::export::pass::beside::Packets;
 use crate::export::pass::card::Card;
 use crate::export::pass::encode::{Stage, Stream};
-use crate::export::spool::Spool;
 use crate::export::{Control, ExportError};
 
 /// The video to make.
@@ -60,17 +60,17 @@ pub fn run(
         sounds.push(writer.finish()?);
     }
     let whole = |pixels: &Vec<u8>| pixels.len() == width as usize * height as usize * 4;
-    let (spec, reader) = control.on_the_card(&mut None::<()>, |turn, _| {
+    let (spec, reader) = control.on_the_card(&mut None::<()>, |files, turn, _| {
         let card = Card::take(None, turn)?;
         let stage = Stage::open(stream, card.device())?;
         let spec =
             VideoSpec::from_encoder(video.codec, &stage.sequence_header()?, video.frame_rate)?;
-        let spool = Spool::create(video.destination, video.codec, video.frames);
+        let new = (video.destination.to_path_buf(), video.codec, video.frames);
         let own = Composition::whole(video.size, video.size, ColourRange::Limited);
         let mut composer = Composer::new(card.device(), own)?;
         let mut reel = Reel {
             stage,
-            spool: spool.map_err(ExportError::Write)?,
+            packets: Packets::into_spool(new, files, turn)?,
             fade: 0,
             done: 0,
             total: video.frames,

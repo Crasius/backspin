@@ -20,9 +20,10 @@
 //! - **Bringing them back** ([`bring`]) fills in what is missing here and leaves every file that is
 //!   here. A file the storage does not have is no failure, and a removed input track stays out, also
 //!   while it still lies there.
-//! - **Deleting a copy** ([`delete_copy`]) takes all of it. A video that went up anew without an
-//!   input track, after a trim, leaves none of the old one's there ([`drop_old_input`]): it goes
-//!   before the copy is recorded, which names it as long as it could not.
+//! - **Deleting a copy** ([`delete_copy`]) takes all of it, and nothing another PC put in its
+//!   place. A video that went up anew without an input track, after a trim, leaves none of the old
+//!   one's there ([`drop_old_input`]): it goes before the copy is recorded, which names it as long
+//!   as it could not.
 
 use std::path::{Path, PathBuf};
 
@@ -251,11 +252,23 @@ fn delete(line: &dyn Target, object: &str) -> Result<(), TargetError> {
 
 /// Deletes the objects of `copy` on `line`: sidecar, picture, input track, layout, then the video,
 /// so a delete that fails halfway leaves a clip that still plays from the copy. One that was never
-/// uploaded or is gone already counts as deleted.
-pub fn delete_copy(line: &dyn Target, copy: &CloudCopy) -> Result<(), TargetError> {
+/// uploaded or is gone already counts as deleted. Another PC may have put its own copy, or another
+/// clip, where this one was: that is left alone, with all that lies beside it.
+pub fn delete_copy(line: &dyn Target, clip: ClipId, copy: &CloudCopy) -> Result<(), TargetError> {
+    let etag = Some(copy.etag.clone()).filter(|etag| !etag.is_empty());
+    let video = RemoteRef { object: copy.object.clone(), etag };
+    if line.is_replaced(&video, clip)? {
+        tracing::info!("The copy of clip {clip} was replaced at its place; what is there stays.");
+        return Ok(());
+    }
     let beside = [SIDECAR, PICTURE, INPUT].map(|extension| copy.sibling(extension));
-    let all = beside.into_iter().chain([layout_object(copy), Some(copy.object.clone())]);
-    all.flatten().try_for_each(|object| delete(line, &object))
+    let beside = beside.into_iter().chain([layout_object(copy)]);
+    beside.flatten().try_for_each(|object| delete(line, &object))?;
+    match line.delete(&video) {
+        // Gone, or replaced since the look.
+        Err(error) if !matches!(error.problem, Problem::Missing | Problem::Replaced) => Err(error),
+        _ => Ok(()),
+    }
 }
 
 /// The video of the clip of `entry` went up as `now`, which is not recorded yet, maybe in the place

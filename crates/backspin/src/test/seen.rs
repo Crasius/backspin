@@ -359,7 +359,8 @@ fn meets(node: &Node, name: &str, hand: (&Gesture, Keys)) -> Found {
 /// The entry of a menu that is called so.
 fn entry<'a>(mut all: impl Iterator<Item = &'a MenuEntry>, name: &str) -> Option<Answer> {
     all.find_map(|own| {
-        let is_it = own.label == name && (own.action.is_some() || !own.does.is_empty());
+        let is_it = (own.label == name || own.alone == name)
+            && (own.action.is_some() || !own.does.is_empty());
         if is_it { Some((own.action, own.does.clone())) } else { entry(own.entries.iter(), name) }
     })
 }

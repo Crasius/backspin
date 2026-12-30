@@ -18,9 +18,11 @@ use ureq::http::{HeaderMap, Request, StatusCode};
 use ureq::{Body, SendBody};
 
 use super::answer::{describe, error_in, problem_of};
-use crate::http::{Calls, Line, Lines, read_range, read_text, retry_after, transport_error};
+use crate::http::{
+    Calls, Line, Lines, fetch_range, read_range, read_text, retry_after, transport_error,
+};
 use crate::secret::S3Keys;
-use crate::target::{Problem, TargetError};
+use crate::target::{ByteRange, Problem, Sink, TargetError};
 
 /// What a request sends after its head.
 pub(super) enum Payload<'a> {
@@ -66,6 +68,19 @@ impl Answer {
         let read = read_range(what, (status, &headers), body, (start, into));
         drop(line);
         read
+    }
+
+    /// Hands the object's bytes of `range` to `into` as they come.
+    pub fn fetch_range(
+        self,
+        what: Text,
+        range: ByteRange,
+        into: &mut dyn Sink,
+    ) -> Result<u64, TargetError> {
+        let Self { status, headers, body, line } = self;
+        let fetched = fetch_range(what, (status, &headers), body, (range, into));
+        drop(line);
+        fetched
     }
 }
 

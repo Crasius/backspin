@@ -27,7 +27,7 @@ fn cs2_buffering() -> Vec<MenuEntry> {
 }
 
 fn laid_out(entries: &[MenuEntry], scale: f32) -> Menu {
-    let Ok(menu) = Menu::new(entries, scale, measure(scale));
+    let Ok(menu) = Menu::new(entries, scale, (0, 0), measure(scale));
     menu
 }
 
@@ -233,6 +233,67 @@ fn dimmed_rows_are_faint() {
         replay.switch_paint(replay.switch.unwrap()),
         (colours::SWITCH_OFF, colours::DIMMED_SWITCH)
     );
+}
+
+/// A line of a page.
+fn line(does: Does, label: &str) -> MenuEntry {
+    let (label, icon) = (label.to_owned(), MenuIcon::Added);
+    MenuEntry::Item(MenuItem {
+        does,
+        label,
+        icon,
+        key: None,
+        switch: None,
+        enabled: true,
+        primary: false,
+    })
+}
+
+/// A page behind the line of a group: the arrow says so, the page is no smaller than the menu, and
+/// the keys go in and out as in Windows' menus. The highlight goes along and comes back.
+#[test]
+fn a_line_that_opens_a_page_leads_there_and_back() {
+    let own = [
+        line(Does::Runs(MenuCommand::OpenApp), "Open Backspin"),
+        line(Does::Opens(1), "Uploads"),
+        line(Does::Runs(MenuCommand::Quit), "Quit"),
+    ];
+    let page = [
+        line(Does::Back(0), "Uploads"),
+        MenuEntry::Separator,
+        line(Does::Runs(MenuCommand::Added(0)), "Backblaze"),
+    ];
+    let key = |menu: &mut Menu, key| menu.handle(MenuInput::Key(key));
+    let mut menu = laid_out(&own, 1.0);
+    let group = item(&menu, 1);
+    assert_eq!(group.opens, Some(Rect { left: 269, top: 56, right: 283, bottom: 70 }));
+    assert_eq!(group.text.right, 269 - 12, "the words end before the arrow");
+    assert_eq!(group.icons().map(|(icon, ..)| icon).last(), Some(MenuIcon::Opens));
+    assert_eq!(item(&menu, 0).opens, None);
+
+    assert_eq!(key(&mut menu, MenuKey::Open), MenuOutcome::Unchanged, "nothing highlighted");
+    key(&mut menu, MenuKey::Down);
+    assert_eq!(key(&mut menu, MenuKey::Open), MenuOutcome::Unchanged, "it runs, it opens nothing");
+    assert_eq!(key(&mut menu, MenuKey::Back), MenuOutcome::Unchanged, "the menu itself");
+    key(&mut menu, MenuKey::Down);
+    assert_eq!(key(&mut menu, MenuKey::Open), MenuOutcome::Turn(1));
+    assert_eq!(key(&mut menu, MenuKey::Choose), MenuOutcome::Turn(1));
+    let (x, y) = centre(item(&menu, 1).rect);
+    assert_eq!(menu.handle(MenuInput::Release { x, y }), MenuOutcome::Turn(1));
+
+    let Ok(mut inside) = Menu::new(&page, 1.0, menu.size(), measure(1.0));
+    assert_eq!(inside.size(), menu.size(), "no smaller than the menu");
+    inside.go_on(0);
+    assert_eq!(inside.highlight(), Some(2), "the first line below the way back");
+    for back in [MenuKey::Back, MenuKey::Escape] {
+        assert_eq!(key(&mut inside, back), MenuOutcome::Turn(0));
+    }
+    assert_eq!(key(&mut inside, MenuKey::Close), MenuOutcome::Close);
+    assert_eq!(key(&mut inside, MenuKey::Choose), MenuOutcome::Chosen(MenuCommand::Added(0)));
+
+    menu.go_on(1);
+    assert_eq!(menu.highlight(), Some(1), "back on the line that opened it");
+    assert_eq!(key(&mut menu, MenuKey::Escape), MenuOutcome::Close);
 }
 
 /// The menu opens like `TrackPopupMenu` with `TPM_BOTTOMALIGN`, inside the work area.

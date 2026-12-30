@@ -1,0 +1,34 @@
+#format: frame checksums
+#version: 2
+#hash: MD5
+#software: Lavf61.7.100
+#tb 0: 1/30
+#media_type 0: video
+#codec_id 0: rawvideo
+#dimensions 0: 320x180
+#sar 0: 1/1
+#stream#, dts,        pts, duration,     size, hash
+0,          0,          0,        1,    86400, f960d2d0a3ec58ce9f2a9661f43cf6b6
+0,          1,          1,        1,    86400, aefca1d6660d4a7e35f0dc60cc970327
+0,          2,          2,        1,    86400, ee865de2415fee437b5c4d49356c7caa
+0,          3,          3,        1,    86400, 546568d6f1a6478f1e7295a1510a2782
+0,          4,          4,        1,    86400, 6287a655f7c068e733a266378fec7c40
+0,          5,          5,        1,    86400, f800a5fb6726d573f65b88301647b25e
+0,          6,          6,        1,    86400, 450be7d7e956c135e6037bfd0e52dc1a
+0,          7,          7,        1,    86400, a9042cbb21758be1f4a1cd5a847307b4
+0,          8,          8,        1,    86400, 4db09f0d65ff54cf0e19a6160eb30c02
+0,          9,          9,        1,    86400, 51ce11f0c82440ac16cd675f4d9e20d3
+0,         10,         10,        1,    86400, e34c2b86554ecd3c59dd268ddfc47fa7
+0,         11,         11,        1,    86400, d1208afdb74b3907b2ba7fdcd6dc456d
+0,         12,         12,        1,    86400, 75a17ea8735ed6d200449a3f7d4c67f0
+0,         13,         13,        1,    86400, 98dc1bee4b2b1ed18763690c10eea97b
+0,         14,         14,        1,    86400, f9d72be2b773f456955ae80eef973baa
+0,         15,         15,        1,    86400, e171b03bd6890ed4033bcf03fdf3d1cf
+0,         16,         16,        1,    86400, c879a48c9e9977ec0950703c56043165
+0,         17,         17,        1,    86400, 9810ecd5bc3a3c40f9ec9c40eb9f1935
+0,         18,         18,        1,    86400, 4d244be571a85a946d4961de75f6a634
+0,         19,         19,        1,    86400, 6c14f2746b62aae6accd54f0d5116f75
+0,         20,         20,        1,    86400, 0e4b293f2e7e70ba3dca0451b9ca41bc
+0,         21,         21,        1,    86400, 19317c51b605fe8f77c0ea573061545b
+0,         22,         22,        1,    86400, 2f3710f547ad7842be506a0a42da4b60
+0,         23,         23,        1,    86400, 814e3b8056a5e2a5b279bb533d2b76b3

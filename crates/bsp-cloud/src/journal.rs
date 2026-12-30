@@ -46,7 +46,7 @@ use crate::TargetId;
 use bsp_model::ids::ClipId;
 use bsp_model::time::{TimeSpan, WallTime};
 
-use crate::target::{HeldPiece, PieceDone, Proof};
+use crate::target::{HeldPiece, PieceDone, Proof, Session};
 use crate::verify::{FileStamp, bare_etag};
 
 /// The version this build writes and reads.
@@ -253,13 +253,19 @@ pub fn upload_ids(dir: &Path) -> BTreeSet<String> {
 }
 
 /// Deletes the journals in `dir` that are [`Journal::expired`] at `now`: no upload resumes from
-/// one, so the sweep may abort the upload it names (`crate::transfer::leftovers`). How many
-/// went; one that could not be deleted is logged and stays.
-pub fn remove_expired(dir: &Path, now: WallTime) -> u32 {
-    let mut removed = 0_u32;
+/// one, so the sweep may abort the uploads they name (`crate::transfer::leftovers`), which are
+/// returned. One that could not be deleted is logged and stays.
+pub fn remove_expired(dir: &Path, now: WallTime) -> Vec<Session> {
+    let mut removed = Vec::new();
     for (path, journal) in journals(dir).filter(|(_, journal)| journal.expired(now)) {
         match remove(&path) {
-            Ok(()) => removed += 1,
+            Ok(()) => removed.push(Session {
+                object: journal.object,
+                upload_id: journal.upload_id,
+                held: Vec::new(),
+                checksum: false,
+                clip: None,
+            }),
             Err(error) => {
                 tracing::warn!("The expired journal of clip {} stays: {error}", journal.clip);
             }

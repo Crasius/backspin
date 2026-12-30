@@ -106,6 +106,9 @@ pub(crate) struct GridState {
     view: f32,
     /// A tile's menu stood open last frame: Escape is the menu's, not the selection's.
     pub has_menu: bool,
+    /// The clip whose menu is about to open or open, for which the storages were asked
+    /// (`super::card::answer::opens`).
+    pub asked: Option<ClipId>,
     /// Ctrl+wheel not yet a whole tile size step (`super::tile_size`).
     resize: tile_size::Pending,
     /// The tile under the pointer last frame, and whether the wall scrolled.

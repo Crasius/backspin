@@ -17,6 +17,9 @@
 //! - **Where a frame lies** ([`Decoded`]): NVDEC's in video memory, which the player's renderer
 //!   takes without a copy through the GL interop (`GlInterop`); AMF's and oneVPL's, and the
 //!   pattern backend's, in system memory.
+//! - **Several samples at each wake.** A caller that plays sends a few and then sleeps: at 1440p144 the
+//!   decoder of [`Decoder::on`] takes 156 million cycles a second with one frame at each
+//!   wake, 88 with four, and eight save nothing more (measured on an RTX 5090; `tests/decode/measure`).
 //! - **The backend** is a private session per vendor with a `match` per call, as bsp-encode's
 //!   encoders: no trait object, no generic leaks out.
 

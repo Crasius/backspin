@@ -19,11 +19,13 @@
 //! - **What cannot stand is left out and named** ([`Merged::left_out`]): more than a menu may hold
 //!   all in all. An entry of a group that can be none stands as if it had named none.
 
+mod hints;
 mod known;
 mod merge;
 #[cfg(test)]
 mod tests;
 
+pub use hints::hints;
 pub use known::{icon, word};
 pub use merge::{LeftOut, Merged, Own, Row, merge};
 

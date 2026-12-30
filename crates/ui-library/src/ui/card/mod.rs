@@ -76,6 +76,17 @@ pub struct Offer {
     pub for_selection: bool,
 }
 
+/// A storage that is on.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Storage {
+    /// What its offers and the copies of clips name it by.
+    pub id: String,
+    /// The id of its add-on.
+    pub addon: String,
+    /// The short name the user knows it by: "NAS".
+    pub name: String,
+}
+
 /// The well-known action that deletes a clip's copy: the delete dialog's "also there" choice,
 /// never a menu entry (`bsp_ipc::storage::message::action::DELETE_REMOTE`).
 pub const DELETE_REMOTE: &str = "delete_remote";
@@ -93,6 +104,8 @@ pub trait Copies {
     /// Whether the add-on `addon` answered what it offers for `clip` since the page last asked:
     /// only then does a missing entry say that the add-on has nothing to do for the clip.
     fn answered(&self, addon: &str, clip: ClipId) -> bool;
+    /// The storages that are on, in the user's order.
+    fn storages(&self) -> Vec<Storage>;
 }
 
 /// What stands at the picture's top left (module doc).

@@ -205,12 +205,12 @@ impl Library {
         Wall { id: walls.len() as u64, filter, count, all }
     }
 
-    fn on_wall(&self, wall: u64, first: usize, count: usize) -> Vec<Clip> {
+    fn on_wall(&self, wall: u64, first: usize, count: usize) -> Vec<Option<Clip>> {
         let walls = self.walls.borrow();
         let own = usize::try_from(wall).ok().and_then(|own| walls.get(own.checked_sub(1)?));
         let ids = own.into_iter().flatten().skip(first).take(count);
         let clips = self.world.clips.borrow();
-        ids.filter_map(|id| clips.iter().find(|clip| clip.id == *id)).cloned().collect()
+        ids.map(|id| clips.iter().find(|clip| clip.id == *id).cloned()).collect()
     }
 
     pub(super) fn find(&self, query: &Query) -> Vec<Clip> {

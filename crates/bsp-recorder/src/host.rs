@@ -19,9 +19,11 @@ mod keeper;
 
 use std::collections::{HashMap, HashSet};
 use std::io;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 use backspin_contract::clip::ClipId;
@@ -58,6 +60,7 @@ struct Line {
     asked: AtomicU64,
     heard: Mutex<Option<Heard>>,
     told: Mutex<Option<Told>>,
+    keeper: Mutex<Option<JoinHandle<()>>>,
 }
 
 enum Do {
@@ -83,8 +86,14 @@ enum Do {
 }
 
 impl HostLink {
-    /// The line to the host at the pipe `name`, which `start` starts; nothing starts yet.
-    pub fn new(name: String, start: StartHost, clock: Arc<dyn Clock>) -> io::Result<Self> {
+    /// The line to the host at the pipe `name`, which `start` starts; nothing starts yet. In the file
+    /// `untold` stand the clips the last recorder could tell nobody of.
+    pub fn new(
+        name: String,
+        start: StartHost,
+        clock: Arc<dyn Clock>,
+        untold: PathBuf,
+    ) -> io::Result<Self> {
         let (to, does) = mpsc::channel();
         let line = Arc::new(Line {
             to,
@@ -92,8 +101,10 @@ impl HostLink {
             asked: AtomicU64::new(0),
             heard: Mutex::default(),
             told: Mutex::default(),
+            keeper: Mutex::default(),
         });
-        keeper::spawn((name, start), Arc::clone(&line), (clock, does))?;
+        let keeper = keeper::spawn((name, start), Arc::clone(&line), (clock, does), untold)?;
+        *line.keeper() = Some(keeper);
         Ok(Self(line))
     }
 
@@ -134,9 +145,13 @@ impl HostLink {
         })
     }
 
-    /// Ends the line; whoever waits for an answer hears that nobody is there.
+    /// Ends the line; whoever waits for an answer hears that nobody is there. The clips it still has
+    /// to tell of are written down when this returns.
     pub fn close(&self) {
         self.0.does(Do::Close);
+        let keeper = self.0.keeper().take();
+        // One that panicked said so already.
+        let _panicked = keeper.map(JoinHandle::join);
     }
 }
 
@@ -144,6 +159,10 @@ impl Line {
     fn does(&self, next: Do) {
         // The thread ends with the recorder.
         let _ended = self.to.send(next);
+    }
+
+    fn keeper(&self) -> MutexGuard<'_, Option<JoinHandle<()>>> {
+        self.keeper.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn answer(&self, ask: u64, answer: GameAnswer) {

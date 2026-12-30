@@ -81,5 +81,5 @@ pub use page::Library;
 pub use sources::{DiskWrites, PictureSource, Sources, Unplayable, Writes};
 pub use ui::{
     Action, AddonAsk, Choices, Copies, DELETE_REMOTE, DrawnCard, HEAD_DRAG_ROOM, HOVER_CORNERS,
-    HoverPreview, Live, Offer, RailDrawn, SettingsSection, Upload, View, upload_icon,
+    HoverPreview, Live, Offer, RailDrawn, SettingsSection, Storage, Upload, View, upload_icon,
 };

@@ -1,14 +1,15 @@
 //! What stands beside what is in an area: above it, below it, or at the end of its line.
 //!
 //! What was there keeps the height it needs, and those beside it share the rest: where that is less
-//! than they are high, each scrolls in its part. Where what was there takes any room there is, and at
-//! the end of a line, they have at most half of it.
+//! than they are high, each scrolls in its part. Where hardly anything is left for them, all of the
+//! area scrolls, so that nothing in it is out of reach. Where what was there takes any room there is,
+//! and at the end of a line, they have at most half of it.
 
 use backspin_contract::area::Side;
 use backspin_contract::view::Node;
 use bsp_view::Id;
 use egui::accesskit::Role;
-use egui::{Rect, Ui, pos2, vec2};
+use egui::{Pos2, Rect, Ui, Vec2, pos2, vec2};
 use ui_theme::text;
 use ui_theme::theme::tokens::TypeRole;
 
@@ -22,6 +23,8 @@ use crate::painter::{Drawer, Painter};
 const LINE: f32 = 20.0;
 /// The most of an area that all of them take together.
 const MOST: f32 = 0.5;
+/// Less than this is no room for them to scroll in: two lines and a control.
+const LEAST: f32 = 72.0;
 
 /// How much each takes of the area: of its width at the end of a line, else of its height.
 pub(super) struct Sizes {
@@ -82,29 +85,48 @@ pub(super) fn sizes(
     own
 }
 
-/// The room of `rect` that is left for what is in the area, and that of each beside it.
+/// Where everything in an area stands.
+pub(super) struct Split {
+    /// How high all of it is: more than its room where it scrolls.
+    pub high: f32,
+    /// What is in the area, and each that stands beside it.
+    pub own: Rect,
+    pub beside: Vec<Rect>,
+}
+
+impl Split {
+    pub fn moved(&self, by: Vec2) -> Self {
+        let beside = self.beside.iter().map(|own| own.translate(by)).collect();
+        Self { high: self.high, own: self.own.translate(by), beside }
+    }
+}
+
+/// How `rect` is shared.
 pub(super) fn split(
     ui: &Ui,
     painter: &mut Painter<'_>,
     stand: &mut Stand<'_>,
     rect: Rect,
-) -> (Rect, Vec<Rect>) {
+) -> Split {
     let (at, composed) = (stand.at, stand.own);
+    let most = rect.height();
     if composed.beside.is_empty() {
-        return (rect, Vec::new());
+        return Split { high: most, own: rect, beside: Vec::new() };
     }
     let sizes = sizes(ui, painter, (at, composed), rect.width());
     if sizes.side == Side::InLine {
-        return in_line(&sizes, rect);
+        let (own, beside) = in_line(&sizes, rect);
+        return Split { high: most, own, beside };
     }
     // What was there has no more than it needs either, so they follow right below it.
-    let most = rect.height();
     let (own, room) = if at.fills {
         let room = sizes.all().min(most * MOST);
         (most - room, room)
     } else {
-        let own = stand.inmost_high(ui, painter, rect.width()).min(most);
-        (own, sizes.all().min(most - own))
+        let own = stand.inmost_high(ui, painter, rect.width());
+        let room = sizes.all().min((most - own).max(0.0));
+        let is_out_of_reach = room < sizes.all().min(LEAST);
+        (own, if is_out_of_reach { sizes.all() } else { room })
     };
     let part = room / sizes.all();
     let high = own + room;
@@ -114,15 +136,29 @@ pub(super) fn split(
         }
         Side::Below | Side::InLine => (rect.with_max_y(rect.top() + own), rect.top() + own),
     };
-    let mut places = Vec::with_capacity(sizes.each.len());
+    let mut beside = Vec::with_capacity(sizes.each.len());
     for height in &sizes.each {
         let (height, gap) = (height * part, sizes.gap * part);
         let before = if sizes.side == Side::Above { 0.0 } else { gap };
-        let own = Rect::from_x_y_ranges(rect.x_range(), top + before..=top + before + height);
-        places.push(own);
+        beside.push(Rect::from_x_y_ranges(rect.x_range(), top + before..=top + before + height));
         top += height + gap;
     }
-    (whole, places)
+    Split { high, own: whole, beside }
+}
+
+/// How wide what is in an area is that is `width` wide, and each beside it.
+pub(super) fn widths(
+    ui: &Ui,
+    painter: &mut Painter<'_>,
+    (at, composed): (&At<'_>, &Composition),
+    width: f32,
+) -> (f32, Vec<f32>) {
+    if at.side != Side::InLine || composed.beside.is_empty() {
+        return (width, vec![width; composed.beside.len()]);
+    }
+    let sizes = sizes(ui, painter, (at, composed), width);
+    let (own, beside) = in_line(&sizes, Rect::from_min_size(Pos2::ZERO, vec2(width, 0.0)));
+    (own.width(), beside.iter().map(Rect::width).collect())
 }
 
 /// The same at the end of a line.

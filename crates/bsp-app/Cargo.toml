@@ -35,6 +35,8 @@ bsp-media.workspace = true
 # What add-ons show and ask, from the add-on host (src/app/host/).
 backspin-contract.workspace = true
 ui-view.workspace = true
+# The add-ons' pages that are one entry.
+bsp-groups.workspace = true
 # The GPU the app decodes on follows the settings.
 bsp-decode.workspace = true
 ui-theme.workspace = true

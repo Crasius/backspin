@@ -32,6 +32,22 @@ offset DXVA_PicParams_AV1 segmentation.ControlFlags 606
 offset DXVA_PicParams_AV1 segmentation.feature_mask 610
 offset DXVA_PicParams_AV1 segmentation.feature_data 618
 offset DXVA_PicParams_AV1 film_grain.ControlFlags 746
+offset DXVA_PicParams_AV1 film_grain.grain_seed 748
+offset DXVA_PicParams_AV1 film_grain.scaling_points_y 750
+offset DXVA_PicParams_AV1 film_grain.num_y_points 778
+offset DXVA_PicParams_AV1 film_grain.scaling_points_cb 779
+offset DXVA_PicParams_AV1 film_grain.num_cb_points 799
+offset DXVA_PicParams_AV1 film_grain.scaling_points_cr 800
+offset DXVA_PicParams_AV1 film_grain.num_cr_points 820
+offset DXVA_PicParams_AV1 film_grain.ar_coeffs_y 821
+offset DXVA_PicParams_AV1 film_grain.ar_coeffs_cb 845
+offset DXVA_PicParams_AV1 film_grain.ar_coeffs_cr 870
+offset DXVA_PicParams_AV1 film_grain.cb_mult 895
+offset DXVA_PicParams_AV1 film_grain.cb_luma_mult 896
+offset DXVA_PicParams_AV1 film_grain.cr_mult 897
+offset DXVA_PicParams_AV1 film_grain.cr_luma_mult 898
+offset DXVA_PicParams_AV1 film_grain.cb_offset 900
+offset DXVA_PicParams_AV1 film_grain.cr_offset 902
 offset DXVA_PicParams_AV1 StatusReportFeedbackNumber 908
 size DXVA_Tile_AV1 16
 offset DXVA_Tile_AV1 DataSize 4

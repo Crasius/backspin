@@ -184,14 +184,14 @@ impl Parts {
         let export =
             super::exports::overlay::exporter(paths.local_dir().to_path_buf(), layers.clone());
         Self {
-            paths,
+            paths: paths.clone(),
             settings,
             ui_state,
             clock,
             utc_offset_minutes: ui_base::platform::utc_offset_minutes,
             pictures: Arc::new(still_picture),
             writes: disk.writes,
-            editor_files: Arc::new(DiskFiles { export }),
+            editor_files: Arc::new(DiskFiles { paths, export }),
             layers,
             delete: retention::delete_for_good,
             addons: AddonParts::none(),

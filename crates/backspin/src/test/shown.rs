@@ -400,7 +400,8 @@ fn rows(node: &Node) -> Vec<&PickRow> {
 
 pub(super) fn entry(entries: &[MenuEntry], name: &str) -> Option<u32> {
     let of = |own: &MenuEntry| {
-        if own.label == name { own.action } else { entry(&own.entries, name) }
+        let is_it = own.label == name || own.alone == name;
+        if is_it { own.action } else { entry(&own.entries, name) }
     };
     entries.iter().find_map(of)
 }

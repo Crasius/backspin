@@ -22,7 +22,8 @@ The layer table. A crate depends only on the crates its row allows (normal, opti
 | 0 | `bsp-model` | Time base (QPC ticks, the injectable clock), ids, clip, bookmark and event types (the event definitions games declare), the game catalog's types and match modes (`ModeDef`), settings schema, the add-on ids and switches, a clip's copies | none |
 | 1 | `bsp-testkit` | Test support: `assert_hermetic`, the counting allocator, the pattern-window source, synthetic media fixtures | model |
 | 1 | `bsp-ring` | The replay buffer: GOP-aligned packet ring with a byte budget | model |
-| 1 | `bsp-store` | Data folders (`AppPaths`), settings, the clip library index, the clip's lock, the packages of add-ons, retention | model, integration, backspin-contract |
+| 0 | `bsp-sqlite` | The SQLite of Windows (`winsqlite3.dll`) behind safe calls: a database, its statements, their rows | none |
+| 1 | `bsp-store` | Data folders (`AppPaths`), settings, the clip library and its catalogue, the clip's lock, the packages of add-ons, retention | model, integration, sqlite, backspin-contract |
 | 1 | `bsp-input` | The recorded mouse and key input: the log, the typing guard, the companion file, the track add-ons get | model, backspin-contract |
 | 1 | `bsp-ipc` | Recorder and UI protocol over a named pipe; the host's pipe, the storages' pipes and messages and the data pipe's framing | model, backspin-contract |
 | 1 | `bsp-integration` | The contract of a game integration: `Game` as data with its declared event kinds and its sources' definitions, the tracker traits and their erased forms, the check of a game's description, and the questions the recorder asks a game's code (`GameAsk`, `GameAnswer`) | model |
@@ -39,7 +40,7 @@ The layer table. A crate depends only on the crates its row allows (normal, opti
 | 3 | `bsp-audio` | WASAPI loopback, process loopback and microphone capture, QPC stamps, resampling | model |
 | 3 | `bsp-media` | Containers: MP4 and fragmented MP4 writing and reading, clip remux with edit lists, probing, the codec configurations, the decoded picture in memory and the still recipe (which frames, scaling, RGBA), AAC decode; no video decoder | model |
 | 2 | `bsp-policy` | The clip trigger policy, generic over the games: pre and post roll, one clip per fight or round, streaks, cooldown, the replay buffer's limit; the split of a long recording by the same rules | model |
-| 3 | `bsp-events` | Event sources, generic over the games: the GSI listener and config install, the poll threads and the loopback client, the stats-files watch, the match report's fetch and replay through the policy | model, integration, policy; games only as a dev-dependency |
+| 3 | `bsp-events` | Event sources, generic over the games: the GSI listener and config install, the poll threads and the loopback client, the stats-files watch, the match report's fetch and replay through the policy | model, integration, policy, sqlite; games only as a dev-dependency |
 | 3 | `bsp-detect` | Frame and audio detectors without machine learning: colour, layout and text-mask rules on the class masks of `bsp-gpu`'s region pass, audio cue matching, fusion, the profile loader | model, integration; games only as a dev-dependency |
 | 3 | `bsp-sdk` | What the hardware encoder and decoder share of a GPU vendor's runtime: AMF's and oneVPL's loaders, FFI declarations, objects and status names; NVIDIA's loaders stay with their one user each | model |
 | 4 | `bsp-capture` | Windows.Graphics.Capture sessions, frame pacing, game window discovery | model, gpu; games only as a dev-dependency |

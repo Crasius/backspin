@@ -619,6 +619,10 @@ impl Target for S3Target {
         }
     }
 
+    fn is_once(&self, object: &str) -> bool {
+        names::is_once(object)
+    }
+
     fn hang_up(&self) {
         self.wire.hang_up();
     }

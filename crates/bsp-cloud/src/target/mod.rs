@@ -21,6 +21,19 @@
 //! [`Target::delete`] take. What goes beside a video that is there already is named in full
 //! ([`ObjectPlan::is_full_name`]): the root may be another one by now.
 //!
+//! # A name that is given once
+//! A bucket keeps an object by its name alone, and two PCs, other programs and earlier builds write to one
+//! bucket. A name that can have first this and then that video makes every delete and every resume guess
+//! whose write lies there now. So [`names::once`] gives a name nobody ever had and nobody will have: the
+//! one the clip has, and behind it 64 bits of the system's random numbers.
+//!
+//! **Which write a [`Recorded`] object is** follows from it, and there is no other rule:
+//! - under a name that was given once ([`Target::is_once`]) the name says it, whatever the size, the sums,
+//!   the version and the clocks say: nobody else writes there;
+//! - under any other name its version does, where the target recorded one;
+//! - with neither, nothing does. Size, `ETag`, checksum and time ([`RemoteStat`]) say that two objects
+//!   hold the same bytes, and another PC with the same clip writes the same bytes.
+//!
 //! # A name that is taken
 //! Nothing is written over something that is there. Two PCs write to one place, other programs put
 //! files into a folder, and what lies under a name may be the only copy of a clip.
@@ -143,6 +156,11 @@ pub trait Target: Send + Sync {
     /// Whether it names its objects by itself and takes a name for a label.
     fn names_objects(&self) -> bool {
         false
+    }
+    /// Whether the name `object` was given to one upload alone, ever (module doc, A name that is given
+    /// once). What lies under it, and beside it, is that upload's.
+    fn is_once(&self, _object: &str) -> bool {
+        self.names_objects()
     }
     /// Whether what lies under the name of `video` and beside it says that it is `clip`'s; asked before
     /// that video is deleted. Only a place where other programs put clips too has to look.

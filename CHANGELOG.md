@@ -8,7 +8,7 @@ What changed for players in each release of Backspin. The newest release is on t
 - **Exports and re-encodes are about three to five times as fast.** On a PC with an RTX 5090, 24 seconds in 1440p for YouTube are ready in 8 seconds. In 0.7.3 it took 26. With several clips in a row, the next one starts right away.
 - **A big library feels like a small one.** With 20,000 clips the wall scrolls as smoothly as with 100, and Backspin comes to rest much sooner after its start.
 - **Big clips use your whole line** when they upload or download. Your speed limit in the settings still counts.
-- **An upload never replaces another clip.** When a name is taken on your own S3 storage or your network share, the new clip gets a number, for example `clip (2).mp4`.
+- **An upload no longer replaces another clip.** When a name is taken on your own S3 storage or your network share, the new clip gets a number, for example `clip (2).mp4`.
 - **Recording takes less from your game.** This helps most in AV1 at 1440p when the game already keeps your graphics card busy.
 - **Every game, input overlay and storage is an add-on now.** Settings, Add-ons shows them by group, games with their picture, and you can switch off what you do not need. Your settings, keys, sign-ins and clips stay as they are.
 - **More clips from other programs play in Backspin,** and they keep their colours when you export or re-encode them.

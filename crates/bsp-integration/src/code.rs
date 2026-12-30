@@ -8,7 +8,9 @@
 //!   the code itself ([`Native`]).
 //! - **It never waits.** An answer comes at once. A round or a fetch that needs a body it was not
 //!   given names it ([`GameAnswer::Get`], [`GameAnswer::Reach`]); the machinery gets it and asks
-//!   again with every body so far. The code runs from its start each time.
+//!   again with every body so far. The code runs from its start each time. What the round before
+//!   read comes with the first question already ([`PollMemory::reads`]), so a match costs one
+//!   question a round.
 //! - **It holds nothing between two asks.** What a tracker has to know the next time goes back to
 //!   the machinery with the answer ([`Memory`]) and comes again with the next ask. So a question
 //!   that was lost with a host that died is asked again and means the same, and no moment of a match
@@ -308,18 +310,21 @@ fn round(
     memory: PollMemory,
 ) -> GameAnswer {
     let (mut round, mut tracker) = def.recall(&memory);
-    let mut api = Bodies { got, wants: None };
+    let mut api = Bodies { got, reads: Vec::new(), wants: None };
     let snapshot = round.read(&mut api);
     if let Some(path) = api.wants {
         return GameAnswer::Get(path);
     }
+    let reads = api.reads;
     match snapshot {
-        Err(error) => GameAnswer::NoRound(error, PollMemory { round: round.memory(), ..memory }),
+        Err(error) => {
+            GameAnswer::NoRound(error, PollMemory { round: round.memory(), reads, ..memory })
+        }
         Ok(snapshot) => {
             let mut said = Said::default();
             tracker.feed(&snapshot, at, &mut |event| said.events.push(event.into()));
             said.facets = facets(|kind| tracker.facet(kind));
-            let memory = PollMemory { round: round.memory(), tracker: tracker.memory() };
+            let memory = PollMemory { round: round.memory(), tracker: tracker.memory(), reads };
             GameAnswer::Said(said, memory)
         }
     }
@@ -352,11 +357,16 @@ fn facets<'a>(facet: impl Fn(FacetKind) -> Option<&'a str>) -> Vec<(FacetKind, S
 /// The bodies a round has; the first it lacks is what it wants.
 struct Bodies<'a> {
     got: &'a [(String, Result<String, RoundError>)],
+    /// What it read, each once.
+    reads: Vec<String>,
     wants: Option<String>,
 }
 
 impl LoopbackGet for Bodies<'_> {
     fn get(&mut self, path: &str) -> Result<&[u8], RoundError> {
+        if !self.reads.iter().any(|own| own == path) {
+            self.reads.push(path.to_owned());
+        }
         match self.got.iter().find(|(own, _)| own == path) {
             Some((_, Ok(body))) => Ok(body.as_bytes()),
             Some((_, Err(error))) => Err(error.clone()),

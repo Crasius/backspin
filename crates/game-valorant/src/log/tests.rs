@@ -1,12 +1,12 @@
 //! The log reader on synthetic lines in the masked shapes of a real log (module doc of
 //! `log`): no line of a real log is in this file. The match id and the address are made up.
 
-use bsp_integration::{LogFact, LogMatch, LogTracker};
+use bsp_integration::{LogFact, LogMatch, LogTracker, Memory};
 use bsp_model::clip::{Facet, FacetKind};
 use bsp_model::event::RoundState;
 use bsp_model::time::WallTime;
 
-use super::{RiotMatch, ValorantLog};
+use super::{RiotMatch, TEXTS, ValorantLog};
 
 /// A made-up match id in the log's form.
 const MATCH: &str = "0a1b2c3d-0000-4000-8000-00000000000f";
@@ -93,9 +93,18 @@ fn start() -> Vec<String> {
     ]
 }
 
-/// Every fact `lines` state, in order.
+/// Every fact `lines` state, in order. A line that is not one of [`TEXTS`] never reaches the
+/// reader, so none of these may change anything: neither a fact nor what a later line or the query
+/// needs.
 fn facts(log: &mut ValorantLog, lines: &[String]) -> Vec<LogFact> {
-    lines.iter().flat_map(|text| log.feed(text).collect::<Vec<_>>()).collect()
+    let read = |text: &String| {
+        let before = Memory::keep(log);
+        let facts: Vec<LogFact> = log.feed(text).collect();
+        let is_told = TEXTS.iter().any(|own| text.contains(own));
+        assert!(is_told || (facts.is_empty() && Memory::keep(log) == before), "{text}");
+        facts
+    };
+    lines.iter().flat_map(read).collect()
 }
 
 fn stated(fact: &LogFact) -> Option<&LogMatch> {

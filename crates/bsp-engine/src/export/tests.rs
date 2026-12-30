@@ -85,7 +85,8 @@ const KEY: Area = [204, 70, 244, 110];
 fn layers(dir: &TempDir) -> PathBuf {
     let path = dir.join("layers.bin");
     let file = std::fs::File::create(&path).unwrap();
-    let reel = Reel { size: [320.0, 180.0], rate: [test_support::FPS, 1], layers: 2 };
+    let reel =
+        Reel { size: [320.0, 180.0], rate: [test_support::FPS, 1], layers: 2, films: vec![] };
     let mut writer = Writer::new(file, &reel).unwrap();
     let plate = |side, fill| Drawing::new(side, side).rect([0.0; 2], [side; 2], 4.0, fill);
     let pad = (0..120).map(|_| plate(72.0, DARK)).collect();
@@ -191,6 +192,16 @@ impl Shown {
         let luma = areas(&self.luma, (self.width, 1), (width, height));
         let chroma = areas(&self.chroma, (self.width, 2), (width / 2, height / 2));
         Self { width, luma, chroma }
+    }
+
+    /// What stands at `area`.
+    fn part(&self, [left, top, right, bottom]: Area) -> Self {
+        let cut = |plane: &[u8], (top, bottom): (usize, usize)| {
+            let rows = plane.chunks_exact(self.width).take(bottom).skip(top);
+            rows.flat_map(|row| row[left..right].to_vec()).collect()
+        };
+        let luma = cut(&self.luma, (top, bottom));
+        Self { width: right - left, luma, chroma: cut(&self.chroma, (top / 2, bottom / 2)) }
     }
 
     /// Lays `layer` over the luma.
@@ -845,6 +856,7 @@ fn a_card_that_goes_between_two_passes_is_lost_and_not_an_encoder_that_fails() {
         clip: &clip,
         target,
         layers: None,
+        films: &[],
         destination: &destination,
         adapter: None,
         clock: &clock,
@@ -1286,6 +1298,10 @@ fn an_exported_part_of_a_reordered_clip_holds_its_frames_to_the_frame() {
         assert_part(&job.destination, 10..20, &plain);
     }
 }
+
+/// The films over a clip.
+#[path = "films_tests.rs"]
+mod films;
 
 /// The export's speed.
 #[path = "speed_measure.rs"]

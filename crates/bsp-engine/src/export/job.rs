@@ -26,7 +26,8 @@ pub struct Job {
     pub range: Option<Trim>,
     pub video: Video,
     pub sound: Sound,
-    /// The layers add-ons draw over the clip, to burn in (`super::pass::layers`).
+    /// What lies over the clip, to burn in: what add-ons draw there (`super::pass::layers`) and the films
+    /// the user laid over it (`super::source::films`).
     pub layers: Option<PathBuf>,
     /// The settings' GPU; `None` takes the high-performance one.
     pub adapter: Option<GpuChoice>,
@@ -159,6 +160,16 @@ pub enum ExportError {
     /// The file with the layers of add-ons could not be read.
     #[error("the layers of the add-ons: {0}")]
     Layers(#[source] io::Error),
+    /// A film the user laid over the clip is gone or does not read, or the graphics card does not decode it.
+    #[error("the film {title}: {source}")]
+    Film {
+        title: String,
+        #[source]
+        source: Box<ExportError>,
+    },
+    /// The file of a still picture among the films.
+    #[error("a still picture: {0}")]
+    Still(#[source] io::Error),
     /// The destination's folder is not there and could not be made.
     #[error("the destination's folder cannot be made: {0}")]
     Destination(#[source] io::Error),
@@ -231,6 +242,14 @@ impl From<bsp_gpu::GpuError> for ExportError {
 }
 
 impl ExportError {
+    /// The same of the film the user calls `title`. An export that was cancelled there was cancelled.
+    pub(crate) fn of_film(self, title: &str) -> Self {
+        match self {
+            Self::Cancelled => Self::Cancelled,
+            error => Self::Film { title: title.to_owned(), source: Box::new(error) },
+        }
+    }
+
     pub fn cause(&self) -> Cause {
         // ERROR_HANDLE_DISK_FULL and ERROR_DISK_FULL.
         let is_full = |error: &io::Error| {
@@ -257,6 +276,8 @@ impl ExportError {
             Self::Media(_) | Self::Picture(_) | Self::Sound(_) => Cause::Source,
             Self::Write(_)
             | Self::Layers(_)
+            | Self::Film { .. }
+            | Self::Still(_)
             | Self::Gpu(_)
             | Self::CardLost(_)
             | Self::Wait(_)

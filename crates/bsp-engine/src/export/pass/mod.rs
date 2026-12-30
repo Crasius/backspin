@@ -1,9 +1,10 @@
 //! One encode pass of an export: every frame of the part from the decoder to the spool.
 //!
 //! - **All on the card.** The clip is decoded by Windows' decoder interface
-//!   (`bsp_decode::Decoder::on`), a compute pass lays the layers over the picture, scales it and
-//!   writes it into the encoder's input (`bsp_gpu::Composer`), and the encoder reads it there. The
-//!   three share one device ([`Pipeline`]), and no picture leaves the card.
+//!   (`bsp_decode::Decoder::on`), a compute pass lays what add-ons drew (`layers`) and the user's films
+//!   (`films`) over the picture, scales it and writes it into the encoder's input
+//!   (`bsp_gpu::Composer`), and the encoder reads it there. The three share one device ([`Pipeline`]),
+//!   and no picture leaves the card.
 //! - **One thread** gives the card its work. Nothing in it waits for a picture to be done: the card
 //!   keeps the order of what it is given, and the encoder's queue holds the thread back when it is a
 //!   few frames ahead (`encode`). Whatever reads or writes a file has a thread beside it (`beside`): the
@@ -22,6 +23,7 @@
 pub(super) mod beside;
 pub(super) mod card;
 pub(super) mod encode;
+mod films;
 pub(super) mod layers;
 
 use std::path::Path;
@@ -38,11 +40,13 @@ use super::control::Turn;
 use super::fit::Target;
 use super::pick::Pick;
 use super::source::Clip;
+use super::source::films::Film;
 use super::spool::SpoolReader;
 use super::{Event, ExportError, Progress, Step, TOLD_EVERY, Timings};
 use beside::{Packets, Samples};
 use card::{Card, IdleCard};
 use encode::Stage;
+use films::Films;
 use layers::{Ahead, Painted};
 
 /// Decoded pictures held at once beside those the stream refers to: the one that is made into a new
@@ -55,6 +59,8 @@ pub(crate) struct Pipeline {
     /// Whether a pass used the decoder: the next one starts it again.
     is_used: bool,
     composer: Composer,
+    /// What the films over the clip have on the card, in their order.
+    over: Vec<films::OnCard>,
     /// The first pass's encoder, opened with the rest.
     stage: Option<Stage>,
     pub(super) card: Card,
@@ -73,6 +79,8 @@ pub(crate) struct Passes<'a> {
     pub target: &'a Target,
     /// The file of the layers to lay over the clip.
     pub layers: Option<&'a Path>,
+    /// The films that lie between them.
+    pub films: &'a [Film],
     pub destination: &'a Path,
     pub adapter: Option<&'a GpuChoice>,
     pub clock: &'a dyn Clock,
@@ -107,7 +115,7 @@ impl Pipeline {
     /// Takes the card, with the device of `idle` if that is one of it, and opens the encoder of a pass at
     /// `bitrate`, the decoder and the pass between them (module doc).
     pub(crate) fn open(
-        Passes { clip, target, adapter, .. }: &Passes<'_>,
+        Passes { clip, target, films, adapter, .. }: &Passes<'_>,
         bitrate: Bitrate,
         (turn, idle): (&Turn<'_>, IdleCard),
     ) -> Result<Self, ExportError> {
@@ -115,17 +123,18 @@ impl Pipeline {
         let opened = || {
             let stage = Stage::open(target.stream(bitrate), card.device())?;
             let decoder = decoder_on(&card, clip)?;
+            let over = films::OnCard::all(films, &card)?;
             let whole = Composition::whole(clip.size(), target.plan.size, clip.colour());
-            Ok((stage, decoder, Composer::new(card.device(), whole)?))
+            Ok((stage, decoder, over, Composer::new(card.device(), whole)?))
         };
-        let (stage, decoder, composer) = opened().map_err(|error| card.cause(error))?;
-        Ok(Self { decoder, is_used: false, composer, stage: Some(stage), card })
+        let (stage, decoder, over, composer) = opened().map_err(|error| card.cause(error))?;
+        Ok(Self { decoder, is_used: false, composer, over, stage: Some(stage), card })
     }
 
     /// Closes everything but the device.
     pub(crate) fn idle(self) -> IdleCard {
-        let Self { decoder, composer, stage, card, .. } = self;
-        drop((decoder, composer, stage));
+        let Self { decoder, composer, over, stage, card, .. } = self;
+        drop((decoder, composer, over, stage));
         card.idle()
     }
 
@@ -180,7 +189,7 @@ impl<'scope> Run<'scope, '_> {
         let Self { passes, number, turn, timings, told } = self;
         let spec = track_of(&stage, &passes)?;
         let Passes { clip, target, clock, .. } = passes;
-        let Pipeline { decoder, is_used, composer, card, .. } = pipeline;
+        let Pipeline { decoder, is_used, composer, over, card, .. } = pipeline;
         let pick = &target.pick;
         let new = (passes.destination.to_path_buf(), target.codec, pick.frames());
         let packets = Packets::into_spool(new, files, turn)?;
@@ -198,22 +207,26 @@ impl<'scope> Run<'scope, '_> {
             Event::Progress(Progress { step, pass: number, frames_done, frames: wanted })
         };
         let again = std::mem::replace(is_used, true);
+        let mut over = Films::start((passes.films, over), again, (files, turn))?;
         decode((clip, again), pick, decoder, (files, turn), &mut |presented, decoded| {
             let picture = on_card(decoded)?;
             if let Some(ahead) = &mut ahead {
                 ahead.show(card.device(), composer)?;
             }
-            let before = clock.now();
+            let mut now = clock.now();
             for _ in 0..pick.shows(presented) {
+                // A film goes by the new video's time, also where the clip's frame shows again.
+                over.show(done.shown(), (card.device(), turn), composer)?;
+                let before = clock.now();
                 stage.encode(
                     |device, target| composer.compose(device, Some(&picture), None, target),
                     &packets,
                     (clock, turn),
                 )?;
                 done.frames += 1;
+                now = clock.now();
+                done.encoding = done.encoding + now.since(before);
             }
-            let now = clock.now();
-            done.encoding = done.encoding + now.since(before);
             if now.since(done.last_told) >= TOLD_EVERY {
                 done.last_told = now;
                 told(progress(done.frames));
@@ -239,6 +252,13 @@ struct Done {
     last_told: Timestamp,
     /// The time spent on the new pictures and in the encoder.
     encoding: TimeSpan,
+}
+
+impl Done {
+    /// The number of the next frame of the new video.
+    fn shown(&self) -> usize {
+        usize::try_from(self.frames).unwrap_or(usize::MAX)
+    }
 }
 
 /// The picture of a decoded frame, which lies on the card: the export opens no other decoder.

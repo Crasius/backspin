@@ -437,7 +437,7 @@ fn begin(app: &App, wanted: Wanted) -> Result<Run, Fed> {
         .collect();
     let steps = Steps::every(video.frame_rate);
     let count = u32::try_from(layers.len()).ok().filter(|count| *count > 0).ok_or(Fed::End)?;
-    let reel = Reel { size: size.into(), rate: steps.rate(), layers: count };
+    let reel = Reel { size: size.into(), rate: steps.rate(), layers: count, films: Vec::new() };
     to.send(Fed::Reel(reel)).map_err(|_| Fed::Stop)?;
     let stretch = |at| steps.at(at) / u64::from(steps.stretch());
     Ok(Run {

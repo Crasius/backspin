@@ -895,6 +895,7 @@ dependencies = [
  "bsp-ring",
  "bsp-store",
  "bsp-testkit",
+ "png",
  "rtrb",
  "serde",
  "thiserror 2.0.21",

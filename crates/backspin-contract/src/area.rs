@@ -207,6 +207,7 @@ pub const ALL: &[AppArea] = &[
     settings("backspin/settings/about", "the settings page About"),
     // After a clip was saved.
     AppArea::new("backspin/saved", "the note about a saved clip", Gives::Clip)
+        .drawn()
         .beside(Side::Below)
         .never_replaced(),
 ];

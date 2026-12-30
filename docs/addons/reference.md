@@ -1340,7 +1340,7 @@ What `app.beside(..)`, `app.wrap(..)` and `app.replace(..)` take first: [regions
 | `SETTINGS_EXPORT` | `backspin/settings/export` |  | below | yes |  |
 | `SETTINGS_GENERAL` | `backspin/settings/general` |  | below | yes |  |
 | `SETTINGS_ABOUT` | `backspin/settings/about` |  | below | yes |  |
-| `SAVED` | `backspin/saved` | `&Clip` | below |  | in a later version |
+| `SAVED` | `backspin/saved` | `&Clip` | below |  |  |
 
 ## Icons
 

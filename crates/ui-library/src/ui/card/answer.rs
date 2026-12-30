@@ -326,7 +326,7 @@ pub(in crate::ui) fn answer(
         }
         Ask::Delete => {
             let clips = chosen_with(page, clip);
-            page.state.confirming = Some(Confirming::new(clips));
+            page.state.confirming = Some(Confirming::new(clips, page.model));
         }
         Ask::Blocked => view.actions.push(Action::OpenSettings(SettingsSection::Addons)),
         Ask::Retry => retry(view, clip),

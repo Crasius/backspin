@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use bsp_sqlite::{Database, Error, Row};
 
 use super::super::{ScanNote, ScanProblem};
-use super::disk::{self, OnDisk};
+use super::disk::OnDisk;
 use super::listing::{self, Files, Folder, Found};
 use super::names::Root;
 use super::rows::{self, Seen, State};
@@ -134,7 +134,7 @@ fn read_again(
         match &own.disk {
             OnDisk::Clip(_) | OnDisk::Foreign { .. } => look.parsed += 1,
             OnDisk::Unreadable(why) => look.notes.push(ScanNote {
-                path: disk::sidecar_path(video),
+                path: video.with_file_name(&own.name),
                 problem: ScanProblem::Unreadable(why.clone()),
             }),
             OnDisk::Nothing => {}
@@ -181,11 +181,11 @@ fn differing(
     let mut differ = Vec::new();
     let (both, new) = both(database, roots, (volume, folders))?;
     let mut find = database.prepare(
-        "SELECT key, stem, sidecar_len, sidecar_time, video_len, video_time,
+        "SELECT key, name, sidecar_len, sidecar_time, video_len, video_time,
                 picture_len, picture_time, input_len, input_time, id
          FROM files WHERE folder = ?1",
     )?;
-    let video = |folder: &PathBuf, stem: &str| folder.join(format!("{stem}.mp4"));
+    let video = |folder: &PathBuf, name: &str| folder.join(name).with_extension("mp4");
     for (own, listed) in both {
         // Not listed any more: each of its clips is looked for by itself.
         let path = listed.map_or(&own.path, |listed| &listed.path);
@@ -196,16 +196,16 @@ fn differing(
         find.rows(&[own.row.into()], |row| {
             match left.remove(row.text(0)) {
                 Some(files) if is_spelled_so && is_same(row, files) => {}
-                Some(files) => differ.push(video(path, &files.stem)),
+                Some(files) => differ.push(video(path, &files.name)),
                 None if is_whole => differ.push(video(path, row.text(1))),
                 None => {}
             }
             Ok::<(), Error>(())
         })?;
-        differ.extend(left.into_values().map(|files| video(path, &files.stem)));
+        differ.extend(left.into_values().map(|files| video(path, &files.name)));
     }
     for folder in new {
-        differ.extend(clips_of(folder).into_values().map(|own| video(&folder.path, &own.stem)));
+        differ.extend(clips_of(folder).into_values().map(|own| video(&folder.path, &own.name)));
     }
     Ok(differ)
 }
@@ -219,7 +219,7 @@ fn clips_of(folder: &Folder) -> HashMap<&str, &Files> {
 /// Whether the folder lists what the row of [`differing`] says. What lies beside a file of a sidecar's name
 /// that is none does not count.
 fn is_same(row: &Row<'_>, listed: &Files) -> bool {
-    row.text(1) == listed.stem
+    row.text(1) == listed.name
         && rows::stamp(row, 2) == listed.sidecar
         && (row.is_null(10)
             || [4, 6, 8].map(|at| rows::stamp(row, at))

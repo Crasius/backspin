@@ -147,6 +147,20 @@ fn a_rename_of_0_8_0_is_not_ended_on_another_disk() {
     assert_eq!((folder(&entry), file.exists()), (whole("b"), false));
 }
 
+/// Regression (Astra, 30 December): the clip had its new name but for its picture, and another clip came back
+/// under the old one. Its picture went to the first.
+#[test]
+fn a_rename_of_0_8_0_takes_no_picture_of_a_clip_that_has_the_name_since() {
+    let scratch = Scratch::new("before-picture");
+    let (entry, file) = dies_in_a_rename(&scratch, 3);
+    write_clip(&scratch.paths(), "a", &sidecar(7, "cs2", ClipKind::Auto, 0), b"another's");
+    let picture = entry.video_path.with_extension("jpg");
+    fs::write(&picture, b"another's").unwrap();
+    scan(&Catalogue::of(&scratch.paths()));
+    assert_eq!(fs::read(&picture).unwrap(), b"another's");
+    assert!(!picture.with_file_name("b.jpg").exists() && !file.exists());
+}
+
 /// Regression (Astra, 30 December): a clip that was only on a copy had its new name, and the recorder
 /// was writing a new one under the old name. It has no sidecar yet, so its video went to the other clip.
 /// The same for one that writes under the new name.

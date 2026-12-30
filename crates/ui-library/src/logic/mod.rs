@@ -174,7 +174,12 @@ struct Edit {
 
 enum State {
     Waiting,
-    Settled { tick: u64, written: Written },
+    /// `was` is the clip before it.
+    Settled {
+        tick: u64,
+        was: Option<Arc<ClipEntry>>,
+        written: Written,
+    },
 }
 
 /// A clip written or removed elsewhere (module doc, Clips from elsewhere).
@@ -321,10 +326,19 @@ impl Model {
         match result {
             Ok(written) => {
                 self.tick += 1;
-                self.renamed(at, &written);
+                let id = self.edits.get(at)?.id;
+                let was = self.base.iter().find(|own| own.id == id).cloned();
+                apply_written(&mut self.base, id, &written);
+                // A delete they chose before it was through goes along with it.
+                for edit in &mut self.edits {
+                    if let Change::Delete(seen) = &mut edit.change
+                        && let Some(now) = renamed(seen, was.as_deref(), &written)
+                    {
+                        *seen = now;
+                    }
+                }
                 let edit = self.edits.get_mut(at)?;
-                apply_written(&mut self.base, edit.id, &written);
-                edit.state = State::Settled { tick: self.tick, written };
+                edit.state = State::Settled { tick: self.tick, was, written };
                 self.recompute();
                 None
             }
@@ -341,19 +355,12 @@ impl Model {
         }
     }
 
-    /// The user's own write, the edit `at`, may have given the clip another name: a delete they chose
-    /// before it was through goes along with it.
-    fn renamed(&mut self, at: usize, written: &Written) {
-        let (Written::Entry(now), Some(edit)) = (written, self.edits.get(at)) else { return };
-        let Some(was) = self.base.iter().find(|e| e.id == edit.id) else { return };
-        for edit in &mut self.edits {
-            if let Change::Delete(seen) = &mut edit.change
-                && seen.id == was.id
-                && (&seen.video_path, seen.files) == (&was.video_path, now.files)
-            {
-                *seen = Arc::new(ClipEntry::clone(now));
-            }
-        }
+    /// The clip that the user saw as `seen`, when a write of their own gave it another name since.
+    pub fn renamed(&self, seen: &ClipEntry) -> Option<Arc<ClipEntry>> {
+        self.edits.iter().find_map(|edit| match &edit.state {
+            State::Settled { was, written, .. } => renamed(seen, was.as_deref(), written),
+            State::Waiting => None,
+        })
     }
 
     /// A clip written (`Written::Entry`) or removed (`Written::Deleted`) elsewhere: it is the
@@ -392,7 +399,7 @@ impl Model {
         self.landed.retain(|landed| landed.tick > started);
         // What the scan may have missed, in the order it landed.
         let settled = self.edits.iter().filter_map(|edit| match &edit.state {
-            State::Settled { tick, written } => Some((*tick, edit.id, written)),
+            State::Settled { tick, written, .. } => Some((*tick, edit.id, written)),
             State::Waiting => None,
         });
         let landed = self.landed.iter().map(|landed| (landed.tick, landed.id, &landed.written));
@@ -433,6 +440,16 @@ impl Model {
             self.pending = pending;
         }
     }
+}
+
+/// The clip `seen` under the name that the write from `was` to `written` gave it; `None` when it gave it none, and
+/// when its files are others now.
+fn renamed(seen: &ClipEntry, was: Option<&ClipEntry>, written: &Written) -> Option<Arc<ClipEntry>> {
+    let (Some(was), Written::Entry(now)) = (was, written) else { return None };
+    let is_it = (was.id, &was.video_path) == (seen.id, &seen.video_path)
+        && was.video_path != now.video_path
+        && seen.files == now.files;
+    is_it.then(|| Arc::new(ClipEntry::clone(now)))
 }
 
 fn apply_written(base: &mut Vec<Arc<ClipEntry>>, id: ClipId, written: &Written) {

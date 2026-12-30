@@ -9,12 +9,13 @@
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Read as _};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use bsp_model::clip::Sidecar;
 
 use super::super::ClipFiles;
 use super::super::picture::{self, Stamp};
+use super::super::proven::sidecar_by;
 use super::listing::FileStamp;
 use super::names;
 #[cfg(test)]
@@ -33,8 +34,8 @@ pub(super) struct Read {
     pub disk: OnDisk,
     /// The volume that said it; `None` when nobody can tell, and then it says nothing.
     pub volume: Option<u32>,
-    /// The clip's stem and its folder's name as the disk spells them.
-    pub stem: String,
+    /// The sidecar's name and its folder's as the disk spells them.
+    pub name: String,
     pub folder: String,
 }
 
@@ -114,20 +115,15 @@ impl<'r> Under<'r> {
     }
 }
 
-/// The sidecar of the clip whose video is, or was, at `video`.
-pub(super) fn sidecar_path(video: &Path) -> PathBuf {
-    video.with_extension("json")
-}
-
 /// Reads the clip whose video is, or was, at `video`, in or under the folder `under`.
 pub(super) fn read(video: &Path, under: &Under<'_>) -> Read {
-    let path = sidecar_path(video);
+    let (path, opened) = sidecar_by(video, open);
     let name = |path: Option<&OsStr>| path.unwrap_or_default().to_string_lossy().into_owned();
     let given = |disk, volume| {
         let folder = video.parent().and_then(Path::file_name);
-        Read { disk, volume, stem: name(video.file_stem()), folder: name(folder) }
+        Read { disk, volume, name: name(path.file_name()), folder: name(folder) }
     };
-    let (file, facts) = match open(&path) {
+    let (file, facts) = match opened {
         Ok(own) => own,
         Err(error) if is_gone(&error) => {
             return given(OnDisk::Nothing, under.volume_without(&path));
@@ -143,7 +139,7 @@ pub(super) fn read(video: &Path, under: &Under<'_>) -> Read {
                 if names::key(&spelled) == names::key(&of) { spelled } else { of }
             };
             Read {
-                stem: spelled(own.stem, path.file_stem()),
+                name: spelled(own.name, path.file_name()),
                 folder: spelled(own.folder, path.parent().and_then(Path::file_name)),
                 ..own
             }

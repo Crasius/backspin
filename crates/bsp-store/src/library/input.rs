@@ -41,7 +41,9 @@ use super::catalogue;
 use super::catalogue::Catalogue;
 use super::lock::{self, ClipLock};
 use super::ops::file_name;
-use super::proven::{self, FileIdentity, HeldClip, HeldFile, Noted, UnderWay, held, read_own};
+use super::proven::{
+    self, FileIdentity, HeldClip, HeldFile, KnownFile, Noted, UnderWay, held, read_own,
+};
 use super::{ClipEntry, ClipFiles, scan};
 use crate::{at_path, atomic};
 
@@ -167,7 +169,7 @@ impl Source {
 /// knows, which goes with this unless the new clip got it.
 #[derive(Debug)]
 pub struct Part {
-    /// `None` once the clip has it.
+    /// `None` once it is the clip's.
     held: Option<HeldFile>,
 }
 
@@ -191,12 +193,12 @@ impl Part {
         self.held().path()
     }
 
-    /// It as it is written down, once it is whole.
-    fn noted(&self) -> io::Result<Noted> {
+    /// Which file it is, once it is whole.
+    fn known(&self) -> io::Result<KnownFile> {
         // The time of a file that is still open for a write is not told for good yet, unless
         // somebody sets it \[docs: `GetFileTime`, `SetFileTime`\].
         self.file().set_modified(self.file().metadata()?.modified()?)?;
-        Noted::of(self.file())
+        KnownFile::of(self.file())
     }
 
     /// Gives it the name `to`, where no file may be. It still goes with this ([`Self::stays`]).
@@ -205,7 +207,7 @@ impl Part {
         held.rename(to).map_err(|error| at_path(error, to))
     }
 
-    /// Its clip has it.
+    /// It is its clip's.
     fn stays(mut self) {
         self.held = None;
     }
@@ -244,7 +246,8 @@ fn is_a_writers(written: &str) -> bool {
 /// has the track ([`Source`]), and what was drawn of a track goes where there is none; an overlay that
 /// is off stays so, or the clip would follow its game's. No one can remove the track until the new
 /// clip stands with it, and nobody changes the new clip until its own track stands: both locks are
-/// held, the one of the clip that nobody knows yet last.
+/// held, the one of the clip that nobody knows yet last. An error says that there is no new clip: whoever
+/// made its video takes that away then. So nothing is one once its sidecar stands.
 pub fn write_new_with(
     mut sidecar: Sidecar,
     video: &Path,
@@ -261,29 +264,27 @@ pub fn write_new_with(
     };
     // Only a look can have it, for a moment.
     let _own = ClipLock::take_within(sidecar.id, None)?;
-    let clip = scan::with_video(sidecar, video)?;
+    let mut clip = scan::with_video(sidecar, (video, video.with_extension("json")))?;
+    let track = part.known()?;
     // The sidecar first: when the program dies in between, the next look gives the clip its track.
     let under_way = UnderWay::track(clip.id, video, part.path())?;
-    let published = atomic::write_new_json(&clip.sidecar_path, &clip.sidecar).and_then(|()| {
-        #[cfg(test)]
-        catalogue::seams::at(catalogue::seams::Moment::Published);
-        part.rename(&input_path(video)).inspect_err(|_| withdraw(&clip))?;
-        part.stays();
-        Ok(())
-    });
-    under_way.over();
-    published?;
-    source.library.step(&[video]);
-    Ok(ClipEntry { files: ClipFiles::at(video)?, ..clip })
-}
-
-/// Takes the sidecar of a new clip back that did not get all of its files: without it, it is none.
-/// The caller holds the clip's lock.
-fn withdraw(entry: &ClipEntry) {
-    let own = proven::held_sidecar(entry.id, &entry.video_path).map_err(io::Error::from);
-    if let Err(error) = own.and_then(|(own, _)| own.delete()) {
-        tracing::warn!("The sidecar of a clip that was not made stays: {error}");
+    if let Err(error) = atomic::write_new_json(&clip.sidecar_path, &clip.sidecar) {
+        under_way.over();
+        return Err(error);
     }
+    #[cfg(test)]
+    catalogue::seams::at(catalogue::seams::Moment::Published);
+    match part.rename(&input_path(video)) {
+        Ok(()) => {
+            clip.files.input = Some(track);
+            under_way.over();
+        }
+        // It stays written down, so the next look tries again.
+        Err(error) => tracing::warn!("The input track of a new clip waits: {error}"),
+    }
+    part.stays();
+    source.library.step(&[video]);
+    Ok(clip)
 }
 
 /// Puts the track `bytes` a copy had back beside the video of `entry`; whether it went there. The
@@ -343,7 +344,8 @@ impl InputSwap {
             .old
             .as_ref()
             .map(|(old, aside)| Ok::<_, io::Error>((&**aside, Noted::of(old.file())?)));
-        let new = self.new.as_ref().map(|(new, from)| Ok::<_, io::Error>((&**from, new.noted()?)));
+        let new =
+            self.new.as_ref().map(|(new, from)| Ok::<_, io::Error>((&**from, new.known()?.noted)));
         Ok([old.transpose()?, new.transpose()?])
     }
 

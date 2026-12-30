@@ -35,29 +35,23 @@ use crate::logic::{Change, Model, words};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Confirming {
     pub ids: Vec<ClipId>,
-    /// The clips as they were when the question came, or once a rename of the user's own was through.
+    /// The clips as they were when the question came, under the names the user gives them.
     seen: HashMap<ClipId, Arc<ClipEntry>>,
     is_new: bool,
     ticks: Ticks,
 }
 
 impl Confirming {
-    pub fn new(ids: Vec<ClipId>) -> Self {
-        Self { ids, seen: HashMap::new(), is_new: true, ticks: Ticks::new() }
-    }
-
-    fn see(&mut self, model: &Model) {
-        for id in self.ids.iter().filter(|id| !model.is_pending(**id)) {
-            if let Some(entry) = model.shared(*id).filter(|_| !self.seen.contains_key(id)) {
-                self.seen.insert(*id, Arc::clone(entry));
-            }
-        }
+    /// The question for the clips `ids` as `model` has them now.
+    pub fn new(ids: Vec<ClipId>, model: &Model) -> Self {
+        let seen = ids.iter().filter_map(|id| Some((*id, Arc::clone(model.shared(*id)?))));
+        Self { seen: seen.collect(), ids, is_new: true, ticks: Ticks::new() }
     }
 
     /// The clips that are still in the library.
-    fn entries<'e>(&'e self, model: &'e Model) -> Vec<&'e Arc<ClipEntry>> {
-        let entry = |id: &ClipId| model.shared(*id).map(|now| self.seen.get(id).unwrap_or(now));
-        self.ids.iter().filter_map(entry).collect()
+    fn entries(&self, model: &Model) -> Vec<&Arc<ClipEntry>> {
+        let there = self.ids.iter().filter(|id| model.shared(**id).is_some());
+        there.filter_map(|id| self.seen.get(id)).collect()
     }
 }
 
@@ -104,7 +98,12 @@ pub(super) fn show(ui: &Ui, page: &mut Page<'_>, view: &mut View<'_>) {
     let Some(mut confirming) = page.state.confirming.take() else {
         return;
     };
-    confirming.see(page.model);
+    // A rename that was still under way when the question came.
+    for seen in confirming.seen.values_mut() {
+        if let Some(now) = page.model.renamed(seen) {
+            *seen = now;
+        }
+    }
     let mut ticks = std::mem::take(&mut confirming.ticks);
     let entries = confirming.entries(page.model);
     let places = copies::places(page, view, &entries);

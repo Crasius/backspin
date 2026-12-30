@@ -32,7 +32,7 @@ use super::rows;
 use crate::platform::{HeldMutex, volume_serial};
 
 /// The layout of the tables; rises with every change of them or of what a column holds.
-pub(crate) const LAYOUT: i64 = 4;
+pub(crate) const LAYOUT: i64 = 5;
 /// What the file was called in 0.8.0.
 const BEFORE: &str = "library-1.db";
 /// How long a step or a read waits for another process's transaction (our own bound: one is over
@@ -48,7 +48,7 @@ const PAGE_CACHE_KIB: u32 = 1024;
 /// is `looked` at once every clip under it has its row, and has another `epoch`, one no root had
 /// before, each time which rows are a library's changes with it. A folder is one of a volume, by its own
 /// key and the one of the folder `above` it: whose library it is in is asked of the roots. A file's
-/// `seq` is the step of its last news and `written` the step that wrote its row last: another picture is
+/// `name` is its sidecar's as the folder spells it, `seq` is the step of its last news and `written` the step that wrote its row last: another picture is
 /// no news. `left_behind` names a clip one of whose files went, or became another clip's, with the
 /// step that did it. `video_file` and `input_file` say which files they are (`KnownFile::to_bytes`).
 const TABLES: &str = "
@@ -63,7 +63,7 @@ CREATE TABLE folders(
     name TEXT NOT NULL, UNIQUE(key, volume));
 CREATE INDEX folders_above ON folders(above);
 CREATE TABLE files(
-    file INTEGER PRIMARY KEY, folder INTEGER NOT NULL, key TEXT NOT NULL, stem TEXT NOT NULL,
+    file INTEGER PRIMARY KEY, folder INTEGER NOT NULL, key TEXT NOT NULL, name TEXT NOT NULL,
     seq INTEGER NOT NULL,
     sidecar_len INTEGER NOT NULL, sidecar_time INTEGER NOT NULL,
     video_len INTEGER, video_time INTEGER, video_file BLOB,

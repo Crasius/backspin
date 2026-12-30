@@ -116,7 +116,7 @@ fn replace_held(
     let video = video.ok_or_else(|| io::Error::other(VideoChanged))?;
     // It is written anew.
     drop(sidecar);
-    let mut held = Held::read(&entry.sidecar_path, entry.id)?;
+    let mut held = Held::read(&now.sidecar_path, entry.id)?;
     held.change(change)?;
     let input = swap_input(&entry.video_path, track, &mut held.sidecar)?;
     let video_path = entry.video_path.as_path();
@@ -130,7 +130,7 @@ fn replace_held(
             return Err(error);
         }
     };
-    let written = swap.begin().and_then(|()| held.write(&entry.sidecar_path));
+    let written = swap.begin().and_then(|()| held.write(&now.sidecar_path));
     #[cfg(test)]
     seams::at(seams::Moment::Moved);
     if written.is_ok() {
@@ -142,7 +142,7 @@ fn replace_held(
     library.step(&[video_path]);
     written?;
     tracing::info!("Trimmed clip {} in place.", file_name(video_path));
-    scan::with_video(held.sidecar, video_path)
+    scan::with_video(held.sidecar, (video_path, now.sidecar_path))
 }
 
 /// The input track of the clip at `video` for step 2 (module doc); its `sidecar` learns when it will

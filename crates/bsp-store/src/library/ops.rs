@@ -96,7 +96,8 @@ pub fn write_new(
     sidecar: &Sidecar,
     video_path: &Path,
 ) -> io::Result<ClipEntry> {
-    let entry = scan::with_video(sidecar.clone(), video_path)?;
+    let beside = video_path.with_extension("json");
+    let entry = scan::with_video(sidecar.clone(), (video_path, beside))?;
     atomic::write_new_json(&entry.sidecar_path, sidecar)?;
     library.step(&[video_path]);
     Ok(entry)

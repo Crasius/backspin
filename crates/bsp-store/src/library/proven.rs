@@ -326,8 +326,7 @@ impl HeldClip {
     pub fn of(clip: ClipId, video: &Path) -> Result<Self, NotProven> {
         let lock = ClipLock::take(clip).map_err(NotProven::CannotTell)?;
         end_of(clip, video).map_err(NotProven::CannotTell)?;
-        let sidecar_path = video.with_extension("json");
-        let (sidecar, own) = held_sidecar(clip, video)?;
+        let (sidecar, own) = own_sidecar(clip, video, HeldFile::open, HeldFile::file)?;
         let held = match HeldFile::open(video) {
             Ok(held) => Some(held),
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
@@ -339,7 +338,8 @@ impl HeldClip {
             (None, None) => (ByteSize::ZERO, WallTime::default()),
         };
         let files = ClipFiles::at(video).map_err(NotProven::CannotTell)?;
-        let entry = scan::listed(own, (video.to_owned(), sidecar_path), (size, modified, files));
+        let paths = (video.to_owned(), sidecar.path().to_owned());
+        let entry = scan::listed(own, paths, (size, modified, files));
         Ok(Self { video: held, sidecar, entry, lock })
     }
 
@@ -365,40 +365,69 @@ impl From<NotProven> for io::Error {
     }
 }
 
+/// What `open` makes of the sidecar beside `video`, and where that is. A folder that tells the case of names
+/// apart has it under one spelling of its ending only, and another program may have chosen that. One that is
+/// not there would be the usual one.
+pub(super) fn sidecar_by<T>(
+    video: &Path,
+    open: impl Fn(&Path) -> io::Result<T>,
+) -> (PathBuf, io::Result<T>) {
+    let usual = video.with_extension("json");
+    let opened = open(&usual);
+    if !opened.as_ref().is_err_and(is_gone) {
+        return (usual, opened);
+    }
+    // Each bit is a letter in capitals.
+    let others = (1..1 << "json".len()).map(|capitals: u32| {
+        let own = (0..)
+            .zip("json".chars())
+            .map(|(at, own)| if capitals >> at & 1 == 1 { own.to_ascii_uppercase() } else { own });
+        let path = video.with_extension(own.collect::<String>());
+        let opened = open(&path);
+        (path, opened)
+    });
+    let mut others = others.filter(|(_, opened)| !opened.as_ref().is_err_and(is_gone));
+    others.next().unwrap_or((usual, opened))
+}
+
+/// Where the sidecar beside `video` is, or would be.
+pub(super) fn sidecar_of(video: &Path) -> PathBuf {
+    sidecar_by(video, |path| fs::symlink_metadata(path)).0
+}
+
 /// The sidecar of the clip `clip`, whose video is, or was, at `video`, for a caller that has the
 /// clip's lock and changes no file of it by this alone.
 pub(super) fn read_own(clip: ClipId, video: &Path) -> Result<Sidecar, NotProven> {
-    let opened = File::open(video.with_extension("json"));
-    own_sidecar(clip, video, opened, |own| own).map(|(_file, own)| own)
+    own_sidecar(clip, video, |path| File::open(path), |own| own).map(|(_file, own)| own)
 }
 
 /// Whose the sidecar beside `video` is; `None` when there is none.
 pub(super) fn owner(video: &Path) -> io::Result<Option<ClipId>> {
+    match sidecar_by(video, id_in).1 {
+        Err(error) if is_gone(&error) => Ok(None),
+        own => own.map(Some),
+    }
+}
+
+/// The id in the sidecar at `path`.
+fn id_in(path: &Path) -> io::Result<ClipId> {
     #[derive(Deserialize)]
     struct Own {
         id: ClipId,
     }
-    let path = video.with_extension("json");
-    let read = match fs::read(&path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        read => read.and_then(|bytes| Ok(serde_json::from_slice::<Own>(&bytes)?.id)),
-    };
-    read.map(Some).map_err(|error| at_path(error, &path))
+    let read = fs::read(path).and_then(|bytes| Ok(serde_json::from_slice::<Own>(&bytes)?.id));
+    read.map_err(|error| at_path(error, path))
 }
 
-/// [`read_own`], and the sidecar is held.
-pub(super) fn held_sidecar(clip: ClipId, video: &Path) -> Result<(HeldFile, Sidecar), NotProven> {
-    own_sidecar(clip, video, HeldFile::open(&video.with_extension("json")), HeldFile::file)
-}
-
-/// The one place that says whose the files under a name are: `opened` is the sidecar beside
+/// The one place that says whose the files under a name are: `open` opens the sidecar beside
 /// `video`, which `file` reads.
 fn own_sidecar<T>(
     clip: ClipId,
     video: &Path,
-    opened: io::Result<T>,
+    open: impl Fn(&Path) -> io::Result<T>,
     file: impl Fn(&T) -> &File,
 ) -> Result<(T, Sidecar), NotProven> {
+    let (path, opened) = sidecar_by(video, open);
     let opened = match opened {
         Ok(opened) => opened,
         Err(error) if is_gone(&error) => {
@@ -413,7 +442,7 @@ fn own_sidecar<T>(
     file(&opened).read_to_end(&mut bytes).map_err(NotProven::CannotTell)?;
     let own: Sidecar = serde_json::from_slice(&bytes).map_err(|error| {
         let error = io::Error::new(io::ErrorKind::InvalidData, error);
-        NotProven::CannotTell(at_path(error, &video.with_extension("json")))
+        NotProven::CannotTell(at_path(error, &path))
     })?;
     if own.id == clip { Ok((opened, own)) } else { Err(NotProven::Anothers) }
 }

@@ -36,8 +36,9 @@
 //! - **Another video in the place of a clip's own** ([`UnderWay::replace`], [`swap`]): the sidecar says
 //!   which of the two the clip is. The other one becomes a clip beside it.
 //!
-//! **A video that was never written to its end** goes when nobody has it open ([`end_parts`]): nothing
-//! plays it, and it never was a clip's.
+//! **A video that never got its name** ([`end_parts`]) goes when it was not written to its end and nobody has
+//! it open: nothing plays it, and it never was a clip's. One that was written to its end may be all there is of
+//! a moment, so it gets a name the user sees.
 //!
 //! **What 0.8.0 left** is ended as it would have ended it. It wrote its renames into its catalogue
 //! ([`end_rename_of`]) and nothing of a track or of another video.
@@ -50,6 +51,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use bsp_model::ids::ClipId;
+use bsp_model::unfinished;
 use serde::{Deserialize, Serialize};
 
 use super::{FileIdentity, HeldFile, NotProven, Noted, held, owner, read_own};
@@ -390,8 +392,11 @@ pub(in crate::library) fn end_rename_of(
         return Ok(false);
     };
     if has_sidecar(clip, becomes)? {
-        let [from, to] = [was, becomes].map(|own| own.with_extension(picture::EXTENSION));
-        picture_follows(&from, &to, None);
+        // Where another clip has the old name by now, the picture is its.
+        if matches!(owner(was), Ok(None)) {
+            let [from, to] = [was, becomes].map(|own| own.with_extension(picture::EXTENSION));
+            picture_follows(&from, &to, None);
+        }
         return Ok(true);
     }
     if !has_sidecar(clip, was)? {
@@ -479,7 +484,7 @@ fn end_parts(paths: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
         let video = input::part_of(&name).map(|stem| video_in(&folder, stem));
         let ended = match &video {
             Some(video) => end_unnoted(part, video),
-            None => part.delete(),
+            None => end_video(part, &folder, &name),
         };
         match ended {
             Ok(()) => videos.extend(video),
@@ -487,6 +492,18 @@ fn end_parts(paths: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
         }
     }
     Ok(videos)
+}
+
+/// Ends the video `own` in `folder` that never got its name; `name` is its hidden one. One that was written to its
+/// end gets a name the user sees.
+fn end_video(mut own: HeldFile, folder: &Path, name: &str) -> io::Result<()> {
+    if !unfinished::is_whole(own.file())? {
+        return own.delete();
+    }
+    let free = free_name(folder, unfinished::clip_of(name), "Clip")?;
+    own.rename(free.video()).map_err(|error| at_path(error, free.video()))?;
+    tracing::warn!("A program died before its video {} was a clip.", file_name(free.video()));
+    Ok(())
 }
 
 /// Ends the track `part` for the clip at `video`. 0.8.0 wrote no note: when it died, a clip made of

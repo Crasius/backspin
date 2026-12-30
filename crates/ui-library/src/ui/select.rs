@@ -119,7 +119,7 @@ pub(super) fn bar(ui: &mut Ui, row: Rect, page: &mut Page<'_>) {
         favourite(page, chosen, !is_all_starred);
     }
     if delete && !chosen.is_empty() {
-        page.state.confirming = Some(Confirming::new(chosen.clone()));
+        page.state.confirming = Some(Confirming::new(chosen.clone(), page.model));
     }
     if clear {
         page.state.selection.clear();

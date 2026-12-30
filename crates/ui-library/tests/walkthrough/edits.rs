@@ -310,6 +310,50 @@ fn a_yes_is_for_the_clip_as_it_was_when_the_question_came() {
     assert_eq!(errors(harness.state()).len(), 1);
 }
 
+/// Regression (Astra, 30 December): as long as a write of the clip was under way, the question took the clip as
+/// it was after that, and with it a video that had come into its place meanwhile. Their own new name for it is
+/// no other clip.
+#[test]
+fn a_write_under_way_when_the_question_came_does_not_change_what_goes() {
+    for (is_renamed, is_replaced) in [(false, true), (true, false), (true, true)] {
+        let (_scratch, writes, mut harness) = held("delete-asked-pending");
+        let entry = shown(harness.state(), 2);
+        if is_renamed {
+            choose(&mut harness, 2, "Rename");
+            harness.event(Event::Text("Mirage".to_owned()));
+            harness.run();
+            harness.key_press(Key::Enter);
+            harness.run();
+        } else {
+            star(&mut harness, 2);
+        }
+        assert!(harness.state().library.is_pending(entry.id));
+        let title = if is_renamed { "Mirage" } else { "Round 2" };
+        harness.get_by_label_contains(&format!("{title},")).click_secondary();
+        harness.run();
+        // The menu's own Delete rests meanwhile, and the one of a selection does not.
+        harness.get_by_role_and_label(Role::MenuItem, "Select").click();
+        harness.run();
+        harness.get_by_role_and_label(Role::Button, "Delete the 1 clip selected").click();
+        harness.run();
+        if is_replaced {
+            replaces(&entry, false);
+            harness.state_mut().refresh();
+            settle_until(&mut harness, |app| shown(app, 2).files != entry.files);
+        }
+        writes.gate.open();
+        settle(&mut harness);
+        let now = shown(harness.state(), 2);
+        assert_eq!(now.video_path != entry.video_path, is_renamed);
+        harness.get_by_role_and_label(Role::Button, "Delete clip").click();
+        harness.run();
+        settle(&mut harness);
+        assert_eq!(now.video_path.exists(), is_replaced, "{is_renamed}");
+        assert_eq!(errors(harness.state()).len(), usize::from(is_replaced));
+        assert_eq!(support::ids(harness.state()).len(), if is_replaced { 3 } else { 2 });
+    }
+}
+
 /// Backspin died while it changed a clip, and both versions are clips now: the one beside says in its title
 /// which one it is and in its details why it is there, until it has a name of the user's.
 #[test]

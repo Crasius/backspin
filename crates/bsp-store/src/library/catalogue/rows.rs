@@ -13,7 +13,7 @@ use bsp_sqlite::{Database, Error, Row, Statement, Value};
 
 use super::super::proven::KnownFile;
 use super::super::{ClipFiles, ScanNote, ScanProblem};
-use super::disk::{self, OnDisk};
+use super::disk::{OnDisk, Read};
 use super::listing::FileStamp;
 use super::names::Root;
 
@@ -168,6 +168,7 @@ pub(super) fn id(row: &Row<'_>, at: i32) -> Option<ClipId> {
 pub(super) struct Stored {
     /// Where the clip's video is, or was.
     pub video_path: PathBuf,
+    pub sidecar_path: PathBuf,
     pub files: ClipFiles,
     pub needs_picture: bool,
     /// The clip, or why its sidecar is none.
@@ -175,25 +176,21 @@ pub(super) struct Stored {
 }
 
 impl Stored {
-    /// What the file of the clip at `video_path` says itself, as `disk`; none for a clip that is not there or
-    /// did not read, which `notes` then hold.
-    pub fn of_file(video_path: PathBuf, disk: OnDisk, notes: &mut Vec<ScanNote>) -> Option<Self> {
-        match disk {
-            OnDisk::Nothing => None,
+    /// What the files of the clip at `video_path` said, as they were `read`; none for a clip that is not there
+    /// or did not read, which `notes` then hold.
+    pub fn of_file(video_path: PathBuf, read: Read, notes: &mut Vec<ScanNote>) -> Option<Self> {
+        let sidecar_path = video_path.with_file_name(read.name);
+        let (files, needs_picture, sidecar) = match read.disk {
+            OnDisk::Nothing => return None,
             OnDisk::Unreadable(why) => {
-                let path = disk::sidecar_path(&video_path);
-                notes.push(ScanNote { path, problem: ScanProblem::Unreadable(why) });
-                None
+                let problem = ScanProblem::Unreadable(why);
+                notes.push(ScanNote { path: sidecar_path, problem });
+                return None;
             }
-            OnDisk::Foreign { why, .. } => {
-                let files = ClipFiles::default();
-                Some(Self { video_path, files, needs_picture: false, sidecar: Err(why) })
-            }
-            OnDisk::Clip(clip) => {
-                let (files, needs_picture) = (clip.files, clip.needs_picture());
-                Some(Self { video_path, files, needs_picture, sidecar: Ok(clip.sidecar) })
-            }
-        }
+            OnDisk::Foreign { why, .. } => (ClipFiles::default(), false, Err(why)),
+            OnDisk::Clip(clip) => (clip.files, clip.needs_picture(), Ok(clip.sidecar)),
+        };
+        Some(Self { video_path, sidecar_path, files, needs_picture, sidecar })
     }
 }
 
@@ -202,7 +199,7 @@ impl Stored {
 /// changes with Windows (3.53 read the ids of all clips for the news of one).
 fn stored_rows(by: &str) -> String {
     format!(
-        "SELECT folder, stem, video_len, video_time, words, problem, needs_picture, video_file,
+        "SELECT folder, name, video_len, video_time, words, problem, needs_picture, video_file,
                 input_len, input_time, input_file
          FROM files {by} LEFT JOIN sidecars USING(file)"
     )
@@ -305,7 +302,8 @@ fn stored(row: &Row<'_>, folder: &Path) -> Result<Stored, Error> {
     } else {
         Err(row.text(5).to_owned())
     };
-    let video_path = folder.join(format!("{}.mp4", row.text(1)));
+    let sidecar_path = folder.join(row.text(1));
+    let video_path = sidecar_path.with_extension("mp4");
     let files = ClipFiles { video: known(row, (2, 7))?, input: known(row, (8, 10))? };
-    Ok(Stored { video_path, files, needs_picture: row.integer(6) != 0, sidecar })
+    Ok(Stored { video_path, sidecar_path, files, needs_picture: row.integer(6) != 0, sidecar })
 }

@@ -62,12 +62,12 @@ impl<'d> Step<'d> {
     pub fn begin(database: &'d Database) -> Result<Self, Error> {
         let find = database.prepare(
             "SELECT file, seq, id, sidecar_len, sidecar_time, video_len, video_time,
-                    picture_len, picture_time, needs_picture, words, problem, written, stem,
+                    picture_len, picture_time, needs_picture, words, problem, written, name,
                     video_file, input_len, input_time, input_file
              FROM files LEFT JOIN sidecars USING(file) WHERE folder = ?1 AND key = ?2",
         )?;
         let write_file = database.prepare(
-            "INSERT OR REPLACE INTO files(file, folder, key, stem, seq, sidecar_len, sidecar_time,
+            "INSERT OR REPLACE INTO files(file, folder, key, name, seq, sidecar_len, sidecar_time,
                  video_len, video_time, picture_len, picture_time, needs_picture,
                  id, created, kind, game, problem, written,
                  video_file, input_len, input_time, input_file)
@@ -116,7 +116,7 @@ impl<'d> Step<'d> {
             OnDisk::Foreign { sidecar, .. } => (None, *sidecar),
             OnDisk::Clip(clip) => (Some(blob(clip.sidecar.id)), clip.sidecar_stamp),
         };
-        let place = (folder, name.stem.as_str(), read.stem.as_str());
+        let place = (folder, name.stem.as_str(), read.name.as_str());
         if let Some(known) = known.as_ref().filter(|known| known.is_same_clip) {
             if known.is_same_picture {
                 // Who read the clip's files before this did reads them again (`super`, Steps).
@@ -216,7 +216,7 @@ impl<'d> Step<'d> {
     fn write(
         &mut self,
         (file, seq): (Option<i64>, i64),
-        (folder, key, stem): (i64, &str, &str),
+        (folder, key, name): (i64, &str, &str),
         (sidecar, id): (FileStamp, Option<[u8; 16]>),
         disk: &OnDisk,
     ) -> Result<(), Error> {
@@ -237,7 +237,7 @@ impl<'d> Step<'d> {
             file.into(),
             folder.into(),
             key.into(),
-            stem.into(),
+            name.into(),
             seq.into(),
             whole(sidecar.len).into(),
             whole(sidecar.ticks).into(),
@@ -268,7 +268,7 @@ fn known(row: &Row<'_>, read: &Read) -> Known {
     // One that does not read is written anew.
     let file = |at| rows::known(row, at).unwrap_or_default();
     let (sidecar, files) = (stamp(row, 3), [file((5, 14)), file((15, 17))]);
-    let is_spelled_so = row.text(13) == read.stem;
+    let is_spelled_so = row.text(13) == read.name;
     let (is_same_clip, is_same_picture) = match &read.disk {
         OnDisk::Clip(clip) => (
             is_spelled_so

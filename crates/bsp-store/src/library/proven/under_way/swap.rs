@@ -38,7 +38,7 @@ use bsp_model::time::QpcClock;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Ended, HeldFile, NotProven, Noted, Stuck, has_sidecar, held, name_of, owner, read_own, stem_of,
+    Ended, HeldFile, NotProven, Noted, Stuck, has_sidecar, held, name_of, read_own, stem_of,
     track_aside, track_to, video_in,
 };
 #[cfg(test)]
@@ -46,6 +46,7 @@ use crate::library::catalogue::seams;
 use crate::library::input::input_path;
 use crate::library::lock;
 use crate::library::ops::{ClipName, file_name};
+use crate::library::proven::{id_in, is_gone, sidecar_of};
 use crate::{at_path, atomic};
 
 /// A file as it was noted, and the hidden name it has while the other version is in the place.
@@ -150,8 +151,7 @@ impl Swap {
         let is_kept = sidecar.as_ref().is_none_or(|own| own.brought_back);
         let is_marked = video.is_some() && !is_its && !is_kept;
         if is_marked {
-            let own = place.with_extension("json");
-            lock::change_file(&own, clip, |own| own.brought_back = true)?;
+            lock::change_file(&sidecar_of(place), clip, |own| own.brought_back = true)?;
         }
         // The one that is not away has the place, also when somebody wrote into it since.
         if here.video.is_some() && !other.is_away() {
@@ -222,7 +222,7 @@ impl<'s> Found<'s> {
         let folder = place.parent().unwrap_or(place);
         let [stem, id] = found.stems(place)?;
         let names = ClipName::all(folder, &stem).chain(ClipName::all(folder, &id));
-        found.beside = among(of.own, names)?;
+        found.beside = among(of.own, names.map(|own| own.with_extension("json")))?;
         Ok(found)
     }
 
@@ -304,15 +304,17 @@ impl<'s> Found<'s> {
 fn named(clip: ClipId, folder: &Path) -> io::Result<Option<PathBuf>> {
     let files = fs::read_dir(folder)?.map(|own| own.map(|own| own.path()));
     let files = files.collect::<io::Result<Vec<_>>>()?.into_iter();
-    let sidecars = files.filter(|own| own.extension().is_some_and(|own| own == "json"));
-    among(clip, sidecars.map(|own| own.with_extension("mp4")))
+    let is_a_sidecar =
+        |own: &PathBuf| own.extension().is_some_and(|own| own.eq_ignore_ascii_case("json"));
+    among(clip, files.filter(is_a_sidecar))
 }
 
-/// The one of `videos` whose sidecar is that of `clip`.
-fn among(clip: ClipId, videos: impl Iterator<Item = PathBuf>) -> io::Result<Option<PathBuf>> {
-    for video in videos {
-        match owner(&video) {
-            Ok(Some(own)) if own == clip => return Ok(Some(video)),
+/// The video of the one of `sidecars` that is the clip `clip`'s.
+fn among(clip: ClipId, sidecars: impl Iterator<Item = PathBuf>) -> io::Result<Option<PathBuf>> {
+    for sidecar in sidecars {
+        match id_in(&sidecar) {
+            Ok(own) if own == clip => return Ok(Some(sidecar.with_extension("mp4"))),
+            Err(error) if is_gone(&error) => {}
             // Somebody's file that is no sidecar.
             Err(error) if error.kind() == io::ErrorKind::InvalidData => {}
             own => drop(own?),

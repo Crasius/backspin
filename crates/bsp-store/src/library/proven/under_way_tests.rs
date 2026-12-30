@@ -371,6 +371,44 @@ fn a_part_that_was_published_after_it_was_listed_becomes_its_clips() {
     }
 }
 
+/// An MP4 as the recorder writes it, its index first, with `payload` in it.
+fn mp4(payload: &[u8]) -> Vec<u8> {
+    let part = |kind: &[u8], body: &[u8]| {
+        let len = u32::try_from(8 + body.len()).unwrap();
+        [&len.to_be_bytes(), kind, body].concat()
+    };
+    [part(b"ftyp", b"isom"), part(b"moov", b"index"), part(b"mdat", payload)].concat()
+}
+
+/// Regression (Astra, 30 December): a program wrote a video to its end and died just before it had its
+/// name. The next look took it for a half one and deleted it, maybe the only one of that moment.
+#[test]
+fn a_video_that_was_written_to_its_end_is_there_for_the_user() {
+    let scratch = Scratch::new("under-way-written");
+    let paths = scratch.paths();
+    let folder = paths.game_dir(&GameId::new("cs2")).unwrap();
+    // It has room for all of it from the start, in whole blocks.
+    let half = |own: &[u8]| [&mp4(own)[..], &[0; 99]].concat();
+    for (name, own) in [
+        (".Ace.mp4.4711-2.part", mp4(b"the moment")),
+        ("..Ace.mp4.4711-2.tmp.4712-0.part", mp4(b"cut")),
+        (".Half.mp4.4711-3.part", half(b"a half")),
+        (".Half.mp4.4711-2.tmp.part", mp4(b"a half")[..30].to_vec()),
+        ("..Half.mp4.4711-2.tmp.4712-0.tmp", b"no video at all".to_vec()),
+    ] {
+        fs::write(folder.join(name), own).unwrap();
+    }
+    scan(&Catalogue::of(&paths));
+    let names = fs::read_dir(&folder).unwrap().map(|own| own.unwrap().file_name());
+    let mut names: Vec<_> = names.map(|own| own.into_string().unwrap()).collect();
+    names.sort();
+    assert_eq!(names, ["Ace (2).mp4", "Ace.mp4"]);
+    let kept = names.iter().map(|own| fs::read(folder.join(own)).unwrap());
+    let mut kept: Vec<_> = kept.collect();
+    kept.sort();
+    assert_eq!(kept, [mp4(b"cut"), mp4(b"the moment")]);
+}
+
 /// Regression (review of 30 December): a part was given to whatever clip has the name, when that was
 /// made of another one too. So one clip got the keys of another.
 #[test]

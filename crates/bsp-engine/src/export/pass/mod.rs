@@ -1,4 +1,4 @@
-//! One encode pass of an export: every frame of the part from the decoder into the spool.
+//! One encode pass of an export: every frame of the part from the decoder to the spool.
 //!
 //! - **All on the card.** The clip is decoded by Windows' decoder interface
 //!   (`bsp_decode::Decoder::on`), a compute pass lays the layers over the picture, scales it and
@@ -6,7 +6,8 @@
 //!   three share one device ([`Pipeline`]), and no picture leaves the card.
 //! - **One thread** gives the card its work. Nothing in it waits for a picture to be done: the card
 //!   keeps the order of what it is given, and the encoder's queue holds the thread back when it is a
-//!   few frames ahead (`encode`). The layers are painted beside it (`layers`).
+//!   few frames ahead (`encode`). Whatever reads or writes a file has a thread beside it (`beside`): the
+//!   clip's samples, the layers, which are also painted there (`layers`), and the new packets.
 //! - **The cut.** Every frame from the keyframe before the part is decoded, since frames predict each
 //!   other; one that the target's pick does not show (`super::pick`) never leaves the decoder.
 //! - **Opened before anything is read** ([`Pipeline::open`]), so a card that does not decode the clip
@@ -14,16 +15,20 @@
 //!   the first starts the decoder again from its keyframe (a flush and the stream's header).
 //! - **Order.** The layers stand on the picture at its own size, so they are where the editor shows
 //!   them at any size.
-//! - **Pause, cancel and a lost card** end the pass ([`Turn`]); `super::control` says what follows.
+//! - **Pause, cancel and a lost card** end the pass ([`Turn`]); `super::control` says what follows. All
+//!   that a pass does counts as work on the card, its set-up included: whatever fails while the card is
+//!   gone is the card's loss ([`Card::cause`]).
 
+pub(super) mod beside;
 pub(super) mod card;
 pub(super) mod encode;
 pub(super) mod layers;
 
+use std::path::Path;
 use std::thread::Scope;
 
 use bsp_decode::{DecodeError, Decoded, Decoder, Output, Wanted};
-use bsp_gpu::{ColourRange, Composer, Composition, PictureLease};
+use bsp_gpu::{Composer, Composition, PictureLease};
 use bsp_media::{TrackSpec, VideoSpec};
 use bsp_model::settings::GpuChoice;
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
@@ -33,11 +38,12 @@ use super::control::Turn;
 use super::fit::Target;
 use super::pick::Pick;
 use super::source::Clip;
-use super::spool::{Spool, SpoolReader};
+use super::spool::SpoolReader;
 use super::{Event, ExportError, Progress, Step, TOLD_EVERY, Timings};
+use beside::{Packets, Samples};
 use card::Card;
 use encode::Stage;
-use layers::Layers;
+use layers::{Ahead, Painted};
 
 /// Decoded pictures held at once beside those the stream refers to: the one that is made into a new
 /// one, and one more a sample may show.
@@ -51,15 +57,26 @@ pub(crate) struct Pipeline {
     composer: Composer,
     /// The first pass's encoder, opened with the rest.
     stage: Option<Stage>,
-    card: Card,
+    pub(super) card: Card,
 }
 
 /// What the passes of one export have in common.
+#[derive(Clone, Copy)]
 pub(crate) struct Passes<'a> {
     pub clip: &'a Clip,
     pub target: &'a Target,
+    /// The file of the layers to lay over the clip.
+    pub layers: Option<&'a Path>,
+    pub destination: &'a Path,
     pub adapter: Option<&'a GpuChoice>,
     pub clock: &'a dyn Clock,
+}
+
+/// What a pass made: the new video's track, its packets, and what its layers took.
+pub(crate) struct Made {
+    pub spec: TrackSpec,
+    pub reader: SpoolReader,
+    pub painted: Painted,
 }
 
 /// `decoder`, or why the graphics card does not decode the clip.
@@ -87,37 +104,32 @@ impl Pipeline {
         let opened = || {
             let stage = Stage::open(target.stream(bitrate), card.device())?;
             let decoder = decoder_on(&card, clip)?;
-            let range = if clip.spec.config.info().full_range {
-                ColourRange::Full
-            } else {
-                ColourRange::Limited
-            };
-            let whole = Composition::whole(clip.size(), target.plan.size, range);
+            let whole = Composition::whole(clip.size(), target.plan.size, clip.range());
             Ok((stage, decoder, Composer::new(card.device(), whole)?))
         };
         let (stage, decoder, composer) = opened().map_err(|error| card.cause(error))?;
         Ok(Self { decoder, is_used: false, composer, stage: Some(stage), card })
     }
 
-    /// Encodes every frame the target's pick shows into `spool`: pass `number`, from 1, at `bitrate`
-    /// (module doc). The new video's track comes back with its packets.
-    pub(crate) fn pass(
+    /// Encodes every frame the target's pick shows: pass `number`, from 1, at `bitrate` (module doc). Its
+    /// files are read and written on threads of `files`.
+    pub(crate) fn pass<'scope>(
         &mut self,
-        passes: &Passes<'_>,
+        passes: Passes<'scope>,
         (number, bitrate): (u8, Bitrate),
-        layers: Option<&mut Layers>,
-        spool: Spool,
-        turn: &Turn<'_>,
+        (files, turn): (&'scope Scope<'scope, '_>, &Turn<'_>),
         (timings, told): (&mut Timings, &mut dyn FnMut(Event)),
-    ) -> Result<(TrackSpec, SpoolReader), ExportError> {
-        let stage = match self.stage.take() {
-            Some(stage) => stage,
-            None => Stage::open(passes.target.stream(bitrate), self.card.device())?,
+    ) -> Result<Made, ExportError> {
+        let mut all = || {
+            let stage = match self.stage.take() {
+                Some(stage) => stage,
+                None => Stage::open(passes.target.stream(bitrate), self.card.device())?,
+            };
+            let run = Run { passes, number, turn, timings: &mut *timings, told: &mut *told };
+            run.all(self, stage, files)
         };
-        let spec = track_of(&stage, passes)?;
-        let run = Run { passes, number, stage, spool, turn, timings, told };
-        let made = std::thread::scope(|scope| run.all(self, layers, scope));
-        Ok((spec, made.map_err(|error| self.card.cause(error))?))
+        let made = all();
+        made.map_err(|error| self.card.cause(error))
     }
 }
 
@@ -132,34 +144,32 @@ fn track_of(stage: &Stage, passes: &Passes<'_>) -> Result<TrackSpec, ExportError
 }
 
 /// One pass while it runs.
-struct Run<'a> {
-    passes: &'a Passes<'a>,
+struct Run<'scope, 'a> {
+    passes: Passes<'scope>,
     number: u8,
-    stage: Stage,
-    spool: Spool,
     turn: &'a Turn<'a>,
     timings: &'a mut Timings,
     told: &'a mut dyn FnMut(Event),
 }
 
-impl<'a> Run<'a> {
-    fn all<'scope, 'env>(
+impl<'scope> Run<'scope, '_> {
+    fn all(
         self,
         pipeline: &mut Pipeline,
-        layers: Option<&'env mut Layers>,
-        scope: &'scope Scope<'scope, 'env>,
-    ) -> Result<SpoolReader, ExportError>
-    where
-        'a: 'env,
-    {
-        let Self { passes, number, mut stage, mut spool, turn, timings, told } = self;
-        let Passes { clip, target, clock, .. } = *passes;
+        mut stage: Stage,
+        files: &'scope Scope<'scope, '_>,
+    ) -> Result<Made, ExportError> {
+        let Self { passes, number, turn, timings, told } = self;
+        let spec = track_of(&stage, &passes)?;
+        let Passes { clip, target, clock, .. } = passes;
         let Pipeline { decoder, is_used, composer, card, .. } = pipeline;
         let pick = &target.pick;
-        let ahead = layers.map(|layers| {
+        let new = (passes.destination.to_path_buf(), target.codec, pick.frames());
+        let packets = Packets::into_spool(new, files, turn)?;
+        let ahead = passes.layers.map(|layers| {
             let shown = (0..clip.frames()).filter(|frame| pick.shows(*frame) > 0);
             let times = shown.map(|frame| clip.presented_at(clip.first + frame)).collect();
-            layers.ahead(scope, times, clip.size(), clock)
+            Ahead::start((layers.to_path_buf(), times, clip.size()), clock, files, turn)
         });
         let mut ahead = ahead.transpose()?;
         let started = clock.now();
@@ -170,7 +180,7 @@ impl<'a> Run<'a> {
             Event::Progress(Progress { step, pass: number, frames_done, frames: wanted })
         };
         let again = std::mem::replace(is_used, true);
-        decode((clip, again), pick, decoder, turn, &mut |presented, decoded| {
+        decode((clip, again), pick, decoder, (files, turn), &mut |presented, decoded| {
             let picture = on_card(decoded)?;
             if let Some(ahead) = &mut ahead {
                 ahead.show(card.device(), composer)?;
@@ -179,7 +189,7 @@ impl<'a> Run<'a> {
             for _ in 0..pick.shows(presented) {
                 stage.encode(
                     |device, target| composer.compose(device, Some(&picture), None, target),
-                    &mut spool,
+                    &packets,
                     (clock, turn),
                 )?;
                 done.frames += 1;
@@ -196,14 +206,12 @@ impl<'a> Run<'a> {
             return Err(ExportError::Frames { decoded: done.frames, wanted });
         }
         let decoded = clock.now();
-        stage.finish(&mut spool)?;
+        stage.finish(&packets, turn)?;
         timings.decode = timings.decode + decoded.since(started) - done.encoding;
         timings.encode = timings.encode + done.encoding + clock.now().since(decoded);
-        if let Some(ahead) = ahead {
-            timings.paint = timings.paint + ahead.finish()?;
-        }
+        let painted = ahead.map(Ahead::finish).transpose()?.unwrap_or_default();
         told(progress(done.frames));
-        spool.finish().map_err(ExportError::Write)
+        Ok(Made { spec, reader: packets.finish()?, painted })
     }
 }
 
@@ -225,11 +233,11 @@ pub(crate) fn on_card(decoded: Decoded) -> Result<PictureLease, ExportError> {
 
 /// Decodes `clip`'s part from the keyframe before its first frame and hands each frame `pick`
 /// shows to `take`, in order, with its number in the part; `again` when `decoder` was used before.
-pub(crate) fn decode(
-    (clip, again): (&Clip, bool),
+pub(crate) fn decode<'scope>(
+    (clip, again): (&'scope Clip, bool),
     pick: &Pick,
     decoder: &mut Decoder,
-    turn: &Turn<'_>,
+    (files, turn): (&'scope Scope<'scope, '_>, &Turn<'_>),
     take: &mut dyn FnMut(usize, Decoded) -> Result<(), ExportError>,
 ) -> Result<(), ExportError> {
     if again {
@@ -247,11 +255,13 @@ pub(crate) fn decode(
         Some((presented, frame)) => take(presented, frame),
         None => Ok(()),
     };
-    let mut sample = Vec::new();
+    let samples = Samples::of(clip, files, turn)?;
     for index in clip.key..=clip.last {
+        let mut sample = samples.next()?;
+        // After the wait: nothing more goes to the card once the try is over.
         turn.check()?;
-        clip.file.read_sample(clip.video, index, &mut sample)?;
         decoder.send(&mut sample, i64::try_from(index).unwrap_or(i64::MAX), wanted)?;
+        samples.give_back(sample);
         while let Some(output) = decoder.receive(wanted)? {
             hand_on(output)?;
         }

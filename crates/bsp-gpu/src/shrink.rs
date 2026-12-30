@@ -9,15 +9,17 @@
 //!   queues one, [`Shrinker::take`] gives them in the same order. The caller of a single still takes
 //!   it right away; one that makes many keeps the card busy.
 //! - **It waits.** `take` waits for the card, the one call of this crate that does: a still is made on
-//!   a worker thread, never on a pipeline's. The device is free meanwhile (`platform::fence`).
+//!   a worker thread, never on a pipeline's. The device is free meanwhile (`platform::fence`), also
+//!   while a driver whose card is done still needs a moment for the copy ([`patiently`]).
 
+use bsp_model::time::{Clock, QpcClock, TimeSpan};
 use bsp_model::units::FrameSize;
 use windows::Win32::Graphics::Direct3D11::ID3D11ShaderResourceView;
 
 use crate::error::GpuError;
 use crate::pending::PendingRing;
 use crate::platform::compute::{ComputeShader, ConstantBuffer, Pass, dispatch};
-use crate::platform::fence::Fence;
+use crate::platform::fence::{Fence, PATIENCE};
 use crate::platform::masks::MaskBuffers;
 use crate::platform::{GpuDevice, PictureFormat, PictureLease};
 use crate::shaders;
@@ -66,8 +68,18 @@ impl Shrinker {
         self.waiting.len()
     }
 
-    /// Queues `source` at `size`, no side of it zero. A size larger than any before needs an empty
-    /// queue, and no call may come with [`IN_FLIGHT`] pictures waiting.
+    /// Whether a picture of `size` can be queued behind the ones that wait: fewer than [`IN_FLIGHT`],
+    /// and none when it is larger than any before.
+    pub fn has_room(&self, size: FrameSize) -> bool {
+        self.waiting.len() == 0 || (self.waiting.len() < IN_FLIGHT && self.holds(words_of(size)))
+    }
+
+    /// Whether the buffers are large enough for a picture of `words`.
+    fn holds(&self, words: usize) -> bool {
+        words <= self.buffers.words() && self.buffers.slots() > 0
+    }
+
+    /// Queues `source` at `size`, no side of it zero, when there [is room](Self::has_room).
     pub fn submit(
         &mut self,
         device: &GpuDevice,
@@ -78,16 +90,12 @@ impl Shrinker {
         if size.width == 0 || size.height == 0 {
             return Err(GpuError::InvalidSize { size, why: "a picture has pixels" });
         }
-        let words = u64::from(size.width) * u64::from(size.height);
-        let words = usize::try_from(words).unwrap_or(usize::MAX);
-        if words > self.buffers.words() || self.buffers.slots() == 0 {
-            if self.waiting.len() > 0 {
-                return Err(GpuError::Unsupported("a larger picture behind waiting ones"));
-            }
-            self.buffers = MaskBuffers::new(device, words, IN_FLIGHT)?;
+        if !self.has_room(size) {
+            return Err(GpuError::Unsupported("a small picture without room"));
         }
-        if self.waiting.len() == IN_FLIGHT {
-            return Err(GpuError::Unsupported("more small pictures at once"));
+        let words = words_of(size);
+        if !self.holds(words) {
+            self.buffers = MaskBuffers::new(device, words, IN_FLIGHT)?;
         }
         let constants = constants(source, size, colours);
         if self.held != Some(constants) {
@@ -106,22 +114,50 @@ impl Shrinker {
         dispatch(device, &pass, groups);
         let slot = self.waiting.push((size, self.fence.next()));
         self.buffers.copy_to_staging(device, slot);
-        self.fence.mark(device).inspect_err(|_| self.waiting.complete(slot))
+        self.fence.mark(device).map(drop).inspect_err(|_| self.waiting.complete(slot))
     }
 
     /// The picture that was queued first and its size, waiting for the card; `None` when none is
     /// queued. Rows from the top, without padding.
     pub fn take(&mut self, device: &GpuDevice) -> Result<Option<(FrameSize, Vec<u8>)>, GpuError> {
         let Some((slot, (size, mark))) = self.waiting.oldest() else { return Ok(None) };
-        let count = usize::try_from(u64::from(size.width) * u64::from(size.height)).unwrap_or(0);
-        let read = |words: &[u32]| {
-            let words = words.get(..count).unwrap_or_default();
+        let bytes = |words: &[u32]| {
+            let words = words.get(..words_of(size)).unwrap_or_default();
             words.iter().flat_map(|word| word.to_le_bytes()).collect()
         };
-        let reached = self.fence.wait(mark);
-        let pixels = reached.and_then(|()| self.buffers.wait(device, slot, read));
+        let (fence, buffers) = (&mut self.fence, &self.buffers);
+        let mut own = Some(mark);
+        let catch_up = |patience| {
+            let mark = own.take().map_or_else(|| fence.mark(device), Ok)?;
+            fence.wait(mark, patience)
+        };
+        let pixels = patiently(&QpcClock, catch_up, || buffers.read(device, slot, bytes));
         self.waiting.complete(slot);
         Ok(Some((size, pixels?)))
+    }
+}
+
+fn words_of(size: FrameSize) -> usize {
+    usize::try_from(u64::from(size.width) * u64::from(size.height)).unwrap_or(usize::MAX)
+}
+
+/// What `read` gives once it gives something: `catch_up` waits for the card before each try, for
+/// [`PATIENCE`] in all.
+fn patiently<R>(
+    clock: &dyn Clock,
+    mut catch_up: impl FnMut(TimeSpan) -> Result<(), GpuError>,
+    mut read: impl FnMut() -> Result<Option<R>, GpuError>,
+) -> Result<R, GpuError> {
+    let started = clock.now();
+    loop {
+        let left = PATIENCE - clock.now().since(started);
+        if left <= TimeSpan::ZERO {
+            return Err(GpuError::Missing("the card's answer"));
+        }
+        catch_up(left)?;
+        if let Some(read) = read()? {
+            return Ok(read);
+        }
     }
 }
 

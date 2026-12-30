@@ -1,5 +1,12 @@
 //! The H.264 side of `super`: the parameter sets, the picture order (ITU-T H.264, 8.2.1) and the
 //! marking of the reference pictures (8.2.5), for streams of whole frames.
+//!
+//! - **A start that is no IDR picture** (an open group, `x264 --open-gop`): the pictures that lead it
+//!   were left out, and the frame numbers go on behind them. Up to the next IDR picture a gap in the
+//!   numbers is therefore no loss, and a picture shown before that start is an error: it needs the group
+//!   before.
+//! - **Frames that were left out** (8.2.5.2, `gaps_in_frame_num`): each takes its place among the references,
+//!   marked as one that does not exist. No picture refers to it, but the others keep their numbers.
 
 use std::collections::BTreeMap;
 
@@ -7,7 +14,11 @@ use bsp_media::MediaError;
 use bsp_media::codec::nal::h264::{self, Marking, PictureOrder, Pps, References, SliceHeader, Sps};
 use bsp_media::codec::nal::{annex_b_units, sample_units};
 
-use super::{Matrices, Parameters, Picture, Slice, Step, flags, free_slot, range_in, short};
+use super::{
+    Matrices, Parameters, Picture, Slice, Step, StreamError, Waiting, flags, free_slot, range_in,
+    represented, short,
+};
+use crate::error::Refusal;
 use crate::platform::d3d11::dxva::{H264Matrices, H264Parameters, Plain};
 
 const SLICE: u8 = 1;
@@ -21,9 +32,20 @@ pub(crate) struct H264Stream {
     sps: BTreeMap<u8, Sps>,
     pps: BTreeMap<u8, Pps>,
     references: Vec<Reference>,
+    waiting: Waiting,
     order: Order,
     slots: u8,
     status: u32,
+}
+
+/// A picture while its slices come in.
+struct Open {
+    picture: Picture,
+    last: SliceHeader,
+    /// The `seq_parameter_set_id` it is read with.
+    sequence: u8,
+    /// Nothing before it is there to refer to.
+    is_start: bool,
 }
 
 /// A frame later ones may refer to.
@@ -35,6 +57,8 @@ struct Reference {
     slot: u8,
     /// `LongTermFrameIdx`.
     long: Option<u32>,
+    /// A frame that was left out (module doc): its slot is another one's.
+    is_missing: bool,
 }
 
 /// What the picture order and the frame numbers of the next picture start from.
@@ -42,6 +66,8 @@ struct Reference {
 struct Order {
     /// A picture was decoded since the open or the last flush.
     started: bool,
+    /// The picture order of the start when that was no IDR picture, until one comes (module doc).
+    led: Option<i32>,
     /// `PrevRefFrameNum`.
     reference_frame_num: u32,
     /// `prevFrameNum` and `prevFrameNumOffset`.
@@ -61,11 +87,12 @@ struct Counts {
 }
 
 impl H264Stream {
-    pub(super) fn new(header: &[u8]) -> Result<Self, MediaError> {
+    pub(super) fn new(header: &[u8]) -> Result<Self, StreamError> {
         let mut stream = Self {
             sps: BTreeMap::new(),
             pps: BTreeMap::new(),
             references: Vec::new(),
+            waiting: Waiting::default(),
             order: Order::default(),
             slots: 0,
             status: 0,
@@ -75,7 +102,7 @@ impl H264Stream {
         }
         let first = stream.sps.values().next();
         let first = first.ok_or(MediaError::Malformed("H.264 without its parameter sets"))?;
-        stream.slots = first.max_num_ref_frames.max(1) + 1;
+        stream.slots = slots(first);
         Ok(stream)
     }
 
@@ -88,27 +115,31 @@ impl H264Stream {
         self.sps.values().next().map_or((0, 0), size)
     }
 
+    pub(super) fn origin(&self) -> (u32, u32) {
+        self.sps.values().next().map_or((0, 0), |sps| sps.origin)
+    }
+
     pub(super) fn flush(&mut self) {
         self.references.clear();
+        self.waiting = Waiting::default();
         self.order = Order::default();
     }
 
     /// Keeps a parameter set; anything else is passed over.
-    fn set(&mut self, nal: &[u8]) -> Result<(), MediaError> {
+    fn set(&mut self, nal: &[u8]) -> Result<(), StreamError> {
         match nal.first().map(|first| first & 0x1f) {
             Some(SPS) => {
                 let sps = h264::sps(nal)?;
-                let is_other = self.sps.values().next().is_some_and(|old| {
-                    (old.width_mbs, old.height_mbs, old.chroma_format_idc, old.info.bit_depth)
-                        != (
-                            sps.width_mbs,
-                            sps.height_mbs,
-                            sps.chroma_format_idc,
-                            sps.info.bit_depth,
-                        )
-                });
-                if is_other {
-                    return Err(MediaError::Malformed("H.264 stream that changes its pictures"));
+                check(&sps)?;
+                let shape = |sps: &Sps| {
+                    let info = &sps.info;
+                    let size = (sps.width_mbs, sps.height_mbs, info.width, info.height);
+                    (size, sps.origin, info.chroma, info.bit_depth)
+                };
+                let is_other =
+                    self.sps.values().next().is_some_and(|old| shape(old) != shape(&sps));
+                if is_other || (self.slots > 0 && slots(&sps) > self.slots) {
+                    return Err(Refusal::Changes.into());
                 }
                 self.sps.insert(sps.id, sps);
             }
@@ -121,13 +152,16 @@ impl H264Stream {
         Ok(())
     }
 
-    pub(super) fn read(&mut self, sample: &[u8]) -> Result<Vec<Step>, MediaError> {
-        let mut picture: Option<Picture> = None;
+    pub(super) fn read(&mut self, sample: &[u8]) -> Result<Vec<Step>, StreamError> {
+        let mut steps = Vec::new();
+        let mut open: Option<Open> = None;
         for nal in sample_units(sample) {
             let nal = nal?;
             match nal.first().map(|first| first & 0x1f) {
                 Some(SLICE | IDR_SLICE) => {}
-                Some(2..=4) => return Err(MediaError::Unsupported("H.264 data partitions")),
+                Some(2..=4) => {
+                    return Err(MediaError::Unsupported("H.264 data partitions").into());
+                }
                 _ => {
                     self.set(nal)?;
                     continue;
@@ -135,24 +169,38 @@ impl H264Stream {
             }
             let slice = Slice { bytes: range_in(sample, nal), tile: (0, 0) };
             let (sps, pps) = self.sets(h264::slice_pps_id(nal)?)?;
-            let header = h264::slice(nal, sps, pps)?;
-            match &mut picture {
-                Some(picture) if header.first_mb > 0 => {
-                    if let Parameters::H264(p) = &mut picture.parameters
-                        && !header.is_intra
-                    {
-                        // IntraPicFlag: only while every slice is.
-                        p.bit_fields &= !(1 << 15);
+            let (header, sequence) = (h264::slice(nal, sps, pps)?, sps.id);
+            match &mut open {
+                Some(open) if open.sequence == sequence && is_same_picture(&open.last, &header) => {
+                    if !header.is_intra {
+                        if open.is_start {
+                            return Err(no_keyframe().into());
+                        }
+                        if let Parameters::H264(p) = &mut open.picture.parameters {
+                            // IntraPicFlag: only while every slice is.
+                            p.bit_fields &= !(1 << 15);
+                        }
                     }
-                    picture.slices.push(slice);
+                    open.picture.slices.push(slice);
+                    open.last = header;
                 }
-                None if header.first_mb == 0 => picture = Some(self.begin(&header, slice)?),
-                _ => return Err(MediaError::Malformed("H.264 sample of more than one picture")),
+                _ if header.first_mb == 0 => {
+                    let is_start = header.is_idr || !self.order.started;
+                    if is_start && !header.is_intra {
+                        return Err(no_keyframe().into());
+                    }
+                    let picture = self.begin(&header, slice)?;
+                    let next = Open { picture, last: header, sequence, is_start };
+                    let whole = open.replace(next);
+                    steps.extend(whole.map(|open| Step::Decode(Box::new(open.picture))));
+                }
+                _ => return Err(MediaError::Malformed("H.264 slice of no picture").into()),
             }
         }
-        let picture = picture.ok_or(MediaError::Malformed("H.264 sample without a picture"))?;
-        let slot = picture.slot;
-        Ok(vec![Step::Decode(Box::new(picture)), Step::Show(slot)])
+        steps.extend(open.map(|open| Step::Decode(Box::new(open.picture))));
+        let most = self.sps.values().next().map_or(0, |sps| sps.buffering().reordered);
+        steps.push(self.waiting.show(most)?);
+        Ok(steps)
     }
 
     fn sets(&self, id: u8) -> Result<(&Sps, &Pps), MediaError> {
@@ -162,24 +210,33 @@ impl H264Stream {
     }
 
     /// The picture that starts with `header`, and what it leaves for the next one.
-    fn begin(&mut self, header: &SliceHeader, slice: Slice) -> Result<Picture, MediaError> {
-        let (sps, pps) = self.sets(header.pps_id)?;
+    fn begin(&mut self, header: &SliceHeader, slice: Slice) -> Result<Picture, StreamError> {
+        let (sps, _) = self.sets(header.pps_id)?;
         let max_frame_num = 1 << sps.log2_max_frame_num;
-        if !header.is_idr {
-            if !self.order.started {
-                return Err(MediaError::Malformed("H.264 stream that starts without a keyframe"));
+        let limit = (usize::from(sps.max_num_ref_frames.max(1)), max_frame_num);
+        let is_start = header.is_idr || !self.order.started;
+        let led = self.order.led.filter(|_| !header.is_idr);
+        let mut references = if is_start { Vec::new() } else { self.references.clone() };
+        let last = self.order.reference_frame_num;
+        if !is_start && header.frame_num != last && header.frame_num != (last + 1) % max_frame_num {
+            if !sps.gaps_in_frame_num && led.is_none() {
+                return Err(MediaError::Malformed("H.264 frame number after a lost frame").into());
             }
-            let last = self.order.reference_frame_num;
-            if header.frame_num != last && header.frame_num != (last + 1) % max_frame_num {
-                return Err(MediaError::Malformed("H.264 frame number after a lost frame"));
-            }
+            fill(&mut references, (last, header.frame_num), limit)?;
         }
-        // A copy: a picture that fails leaves the stream's own references as they are.
-        let mut references = if header.is_idr { Vec::new() } else { self.references.clone() };
-        let slot = free_slot(self.slots, references.iter().map(|reference| reference.slot));
+        if is_start {
+            self.waiting.restart();
+        }
+        let (sps, pps) = self.sets(header.pps_id)?;
+        let kept = references.iter().map(|reference| reference.slot);
+        let slot = free_slot(self.slots, kept.chain(self.waiting.slots()))?;
         let counts = self.counts(header, sps);
+        let shown_at = counts.orders[0].min(counts.orders[1]);
+        if led.is_some_and(|start| shown_at < start) {
+            let why = "H.264 picture that needs those before the keyframe it leads";
+            return Err(MediaError::Malformed(why).into());
+        }
         let status = self.status.wrapping_add(1).max(1);
-        let slot = slot?;
         let mut p = sets(sps, pps);
         p.curr_pic = slot;
         p.curr_field_order_cnt = counts.orders;
@@ -190,15 +247,20 @@ impl H264Stream {
         let matrices = H264Matrices { four: pps.lists.four, eight: pps.lists.eight };
         let mut order = Order {
             started: true,
+            led: if is_start && !header.is_idr { Some(shown_at) } else { led },
             frame_num: header.frame_num,
             frame_num_offset: counts.frame_num_offset,
             ..self.order
         };
+        let mut own = Reference {
+            frame_num: header.frame_num,
+            orders: counts.orders,
+            slot,
+            long: None,
+            is_missing: false,
+        };
         if header.is_reference {
-            let mut own =
-                Reference { frame_num: header.frame_num, orders: counts.orders, slot, long: None };
-            let limit = usize::from(sps.max_num_ref_frames.max(1));
-            let is_cleared = mark(&mut references, &mut own, header, (limit, max_frame_num))?;
+            let is_cleared = mark(&mut references, &mut own, &header.references, limit)?;
             order.reference_frame_num = own.frame_num;
             (order.msb, order.lsb) =
                 (counts.msb, i32::try_from(header.pic_order_cnt_lsb).unwrap_or(0));
@@ -206,9 +268,12 @@ impl H264Stream {
                 // memory_management_control_operation 5 (8.2.1): as after an IDR picture.
                 (order.msb, order.lsb) = (0, own.orders[0]);
                 (order.frame_num, order.frame_num_offset) = (0, 0);
+                order.led = None;
+                self.waiting.restart();
             }
             references.push(own);
         }
+        self.waiting.put(own.orders[0].min(own.orders[1]), slot);
         self.references = references;
         self.order = order;
         self.status = status;
@@ -237,8 +302,13 @@ impl H264Stream {
         let whole = |orders| Counts { orders, msb: 0, frame_num_offset };
         match &sps.order {
             PictureOrder::Lsb { log2_max } => {
-                let (high, low) = if header.is_idr { (0, 0) } else { (last.msb, last.lsb) };
                 let lsb = i32::try_from(header.pic_order_cnt_lsb).unwrap_or(0);
+                let (high, low) = match (header.is_idr, last.started) {
+                    (true, _) => (0, 0),
+                    // The count of a stream that starts here begins with its first picture.
+                    (false, false) => (0, lsb),
+                    (false, true) => (last.msb, last.lsb),
+                };
                 let cycle = 1 << log2_max;
                 let msb = if lsb < low && low - lsb >= cycle / 2 {
                     high.wrapping_add(cycle)
@@ -278,12 +348,58 @@ impl H264Stream {
     }
 }
 
-/// The decoded reference picture marking (8.2.5) with the picture `own` and its `header`; `true`
-/// when it cleared every reference and counter (operation 5).
+/// The pictures `sps` asks for: what a decoder keeps and the one that is decoded.
+fn slots(sps: &Sps) -> u8 {
+    sps.buffering().frames.max(1) + 1
+}
+
+fn no_keyframe() -> MediaError {
+    MediaError::Malformed("H.264 stream that starts without a keyframe")
+}
+
+/// Whether two slices belong to one picture (7.4.1.2.4), read with the same sequence.
+fn is_same_picture(first: &SliceHeader, next: &SliceHeader) -> bool {
+    let key = |header: &SliceHeader| {
+        let SliceHeader { frame_num, is_idr, is_reference, .. } = *header;
+        let orders = (header.pic_order_cnt_lsb, header.delta_pic_order_cnt_bottom);
+        (frame_num, is_idr, is_reference, orders, header.delta_pic_order_cnt)
+    };
+    key(first) == key(next) && next.first_mb > first.first_mb
+}
+
+/// Whether the parameters of a picture can say all that `sps` asks for (`super`, module doc).
+fn check(sps: &Sps) -> Result<(), Refusal> {
+    represented(sps.info.chroma, (sps.info.bit_depth, sps.bit_depth_chroma))?;
+    if !sps.frame_mbs_only || sps.transform_bypass || sps.separate_colour_plane {
+        return Err(Refusal::Kind);
+    }
+    Ok(())
+}
+
+/// Puts the frames that were left out between the numbers `last` and `next` among the references (module
+/// doc), as many as stay there.
+fn fill(
+    references: &mut Vec<Reference>,
+    (last, next): (u32, u32),
+    (limit, max_frame_num): (usize, u32),
+) -> Result<(), MediaError> {
+    let missing = (next + max_frame_num - last - 1) % max_frame_num;
+    let slot = references.last().map_or(0, |reference| reference.slot);
+    for back in (1..=missing.min(u32::try_from(limit).unwrap_or(16))).rev() {
+        let frame_num = (next + max_frame_num - back) % max_frame_num;
+        let mut own = Reference { frame_num, orders: [0; 2], slot, long: None, is_missing: true };
+        mark(references, &mut own, &References::Sliding, (limit, max_frame_num))?;
+        references.push(own);
+    }
+    Ok(())
+}
+
+/// The decoded reference picture marking (8.2.5) with the picture `own` and what its header `says`;
+/// `true` when it cleared every reference and counter (operation 5).
 fn mark(
     references: &mut Vec<Reference>,
     own: &mut Reference,
-    header: &SliceHeader,
+    says: &References,
     (limit, max_frame_num): (usize, u32),
 ) -> Result<bool, MediaError> {
     // PicNum: a frame number above the current one is from the cycle before.
@@ -293,7 +409,7 @@ fn mark(
         if number > current { number - i64::from(max_frame_num) } else { number }
     };
     let mut is_cleared = false;
-    match &header.references {
+    match says {
         References::Idr { long } => own.long = long.then_some(0),
         References::Sliding => {
             if references.len() >= limit {
@@ -348,11 +464,12 @@ fn mark(
 fn name_references(p: &mut H264Parameters, references: &[Reference]) {
     let mut frames = [NONE; 16];
     let mut counts = [[0; 2]; 16];
-    let mut numbers = [0; 16];
+    let (mut numbers, mut missing) = ([0; 16], 0);
     let short_first = references.iter().filter(|r| r.long.is_none());
     let ordered = short_first.chain(references.iter().filter(|r| r.long.is_some()));
     let places = frames.iter_mut().zip(&mut counts).zip(&mut numbers);
-    for (((frame, count), frame_num), reference) in places.zip(ordered) {
+    for (at, (((frame, count), frame_num), reference)) in places.zip(ordered).enumerate() {
+        missing |= u16::from(reference.is_missing) << at;
         *frame = reference.slot | u8::from(reference.long.is_some()) << 7;
         *count = reference.orders;
         *frame_num = short(reference.long.unwrap_or(reference.frame_num));
@@ -360,6 +477,7 @@ fn name_references(p: &mut H264Parameters, references: &[Reference]) {
     // Both fields of every frame in the list.
     let named = u32::try_from(references.len().min(16)).unwrap_or(0);
     p.used_for_reference_flags = u32::MAX.checked_shr(32 - 2 * named).unwrap_or(0);
+    p.non_existing_frame_flags = missing;
     (p.ref_frames, p.field_order_cnts, p.frame_nums) = (frames, counts, numbers);
 }
 

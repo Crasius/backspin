@@ -12,14 +12,15 @@
 //!   worker opens one when its queue has work and drops it when the queue is empty. Nothing is kept
 //!   behind the owner's back.
 //! - **Many at once** ([`Maker::many`]). The stills of a queue overlap: while the card makes one, the
-//!   next file is read. At most `bsp_gpu::IN_FLIGHT` wait for the card.
+//!   next file is read. At most `bsp_gpu::IN_FLIGHT` wait for the card, under their names (`queue`).
 //! - **Every clip, every chroma.** 4:2:0 and 4:4:4 decode the same way; there is no other decoder.
 //! - **A refusal** comes back as [`StillError::Decode`] with its sentence, so the card says why
 //!   ("Can't play" and the sentence); nothing falls back.
 //!
 //! Call them off the UI thread: a still waits for the card.
 
-use std::collections::VecDeque;
+mod queue;
+
 use std::path::Path;
 use std::sync::Arc;
 
@@ -30,9 +31,11 @@ use bsp_media::{MediaError, Mp4File, VideoConfig};
 use bsp_model::time::TimeSpan;
 use bsp_model::units::FrameSize;
 
+use crate::contract::check;
 use crate::decoder::{Decoded, Decoder};
 use crate::error::DecodeError;
 use crate::gpu::{Backend, Gpu, process};
+use queue::{Made as Heard, Press, Queue};
 
 /// Pictures a still holds at once beside the decoder's own: the one the card averages, for each still
 /// in flight.
@@ -138,10 +141,17 @@ fn no_picture(error: &GpuError) -> DecodeError {
     DecodeError::Failed { backend: Backend::D3d11, call: "the small picture", code }
 }
 
-/// A still on its way: made already, or the next one the card hands back.
-enum Made {
-    Now(RgbaImage),
-    OnTheCard,
+/// A frame on the card and the small picture it is to become.
+struct Piece {
+    picture: PictureLease,
+    size: FrameSize,
+    colours: Colours,
+}
+
+/// What a still's frame came as: on the card, or in memory and made small there already.
+enum Found {
+    OnTheCard(Piece),
+    Made(RgbaImage),
 }
 
 impl Maker {
@@ -162,7 +172,7 @@ impl Maker {
     pub fn many<'a, T>(
         &mut self,
         stills: impl IntoIterator<Item = (T, Still<'a>)>,
-        made: &mut dyn FnMut(T, Result<RgbaImage, StillError>),
+        made: Heard<'_, T>,
     ) {
         let stills = stills.into_iter();
         let begin = |still: Still<'a>| move |maker: &mut Self| maker.begin(&still);
@@ -182,9 +192,7 @@ impl Maker {
         keys.dedup();
         let mut pictures = Vec::with_capacity(keys.len());
         let begin = |key: usize| {
-            move |maker: &mut Self| {
-                maker.queue(file, Shown { key, frame: key }, Fit::Height(height))
-            }
+            move |maker: &mut Self| maker.find(file, Shown { key, frame: key }, Fit::Height(height))
         };
         let jobs = keys.iter().map(|key| ((), begin(*key)));
         self.run(jobs, &mut |(), made| pictures.push(made));
@@ -193,50 +201,35 @@ impl Maker {
         Ok(cells.iter().filter_map(|cell| pictures.get(of(cell)?).cloned()).collect())
     }
 
-    /// Begins each job and hands the pictures on in the jobs' order, with at most
-    /// [`IN_FLIGHT`] on the card.
-    fn run<T, F>(
-        &mut self,
-        jobs: impl Iterator<Item = (T, F)>,
-        made: &mut dyn FnMut(T, Result<RgbaImage, StillError>),
-    ) where
-        F: FnOnce(&mut Self) -> Result<Made, StillError>,
+    /// Decodes each job's frame and hands the pictures on in the jobs' order, several of them on the
+    /// card at once.
+    fn run<T, F>(&mut self, jobs: impl Iterator<Item = (T, F)>, made: Heard<'_, T>)
+    where
+        F: FnOnce(&mut Self) -> Result<Found, StillError>,
     {
-        let mut waiting = VecDeque::with_capacity(IN_FLIGHT);
+        let mut queue = Queue::new(made);
         for (name, begin) in jobs {
-            if waiting.len() == IN_FLIGHT {
-                self.hand_on(&mut waiting, made);
+            match begin(self) {
+                Ok(Found::OnTheCard(piece)) => queue.put(self, name, piece),
+                Ok(Found::Made(picture)) => queue.pass(self, name, Ok(picture)),
+                Err(error) => queue.pass(self, name, Err(error)),
             }
-            let ready = match begin(self) {
-                Ok(Made::OnTheCard) => {
-                    waiting.push_back(name);
-                    continue;
-                }
-                Ok(Made::Now(picture)) => Ok(picture),
-                Err(error) => Err(error),
-            };
-            // One that needs no card, or failed, comes after those before it.
-            while !waiting.is_empty() {
-                self.hand_on(&mut waiting, made);
-            }
-            made(name, ready);
         }
-        while !waiting.is_empty() {
-            self.hand_on(&mut waiting, made);
-        }
+        queue.finish(self);
     }
 
     /// Starts one still.
-    fn begin(&mut self, still: &Still<'_>) -> Result<Made, StillError> {
+    fn begin(&mut self, still: &Still<'_>) -> Result<Found, StillError> {
         let file = Mp4File::open(still.path)?;
         let shown = still::shown(&file, still.at, still.earliest)?;
-        self.queue(&file, shown, Fit::Width(still.width))
+        self.find(&file, shown, Fit::Width(still.width))
     }
 
-    /// Decodes the frame `shown` of `file` and has the card make its small picture.
-    fn queue(&mut self, file: &Mp4File, shown: Shown, fit: Fit) -> Result<Made, StillError> {
+    /// Decodes the frame `shown` of `file` for a small picture of the size `fit`.
+    fn find(&mut self, file: &Mp4File, shown: Shown, fit: Fit) -> Result<Found, StillError> {
         let (index, track) = still::video(file)?;
         let config = &track.spec.as_video().ok_or(MediaError::NoVideo)?.config;
+        check(file, index)?;
         let decoded = self.decode(file, index, config, shown)?;
         let info = config.info();
         match decoded {
@@ -244,55 +237,11 @@ impl Maker {
                 let (width, height) = fit.of((picture.shown().width, picture.shown().height));
                 let (kr, kb) = still::matrix(&info);
                 let colours = Colours { kr, kb, full_range: info.full_range };
-                self.shrink(&picture, FrameSize::new(width, height), colours)?;
-                Ok(Made::OnTheCard)
+                let size = FrameSize::new(width, height);
+                Ok(Found::OnTheCard(Piece { picture, size, colours }))
             }
-            other => Ok(Made::Now(still::to_rgba(&other.into_host()?, fit, &info))),
+            other => Ok(Found::Made(still::to_rgba(&other.into_host()?, fit, &info))),
         }
-    }
-
-    fn shrink(
-        &mut self,
-        picture: &PictureLease,
-        size: FrameSize,
-        colours: Colours,
-    ) -> Result<(), DecodeError> {
-        let device = picture.device();
-        let made = match self.card.take() {
-            Some(card) if Arc::ptr_eq(&card.device, device) => Ok(card),
-            _ => {
-                Shrinker::new(device).map(|shrinker| Card { device: Arc::clone(device), shrinker })
-            }
-        };
-        let card = self.card.insert(made.map_err(|error| no_picture(&error))?);
-        let queued = card.shrinker.submit(&card.device, picture, size, colours);
-        queued.map_err(|error| no_picture(&error))
-    }
-
-    /// The oldest still on the card, handed to `made`.
-    fn hand_on<T>(
-        &mut self,
-        waiting: &mut VecDeque<T>,
-        made: &mut dyn FnMut(T, Result<RgbaImage, StillError>),
-    ) {
-        let Some(name) = waiting.pop_front() else { return };
-        let taken = match &mut self.card {
-            Some(card) => card.shrinker.take(&card.device).map_err(|error| no_picture(&error)),
-            None => Ok(None),
-        };
-        let lost =
-            DecodeError::Failed { backend: Backend::D3d11, call: "a queued picture", code: 0 };
-        let picture = taken.and_then(|taken| taken.ok_or(lost)).map(|(size, pixels)| RgbaImage {
-            width: size.width,
-            height: size.height,
-            pixels,
-        });
-        if picture.is_err() {
-            // A card that was reset fails the stills that were on it and no later one: the next opens
-            // the device anew.
-            (self.decoder, self.card) = (None, None);
-        }
-        made(name, picture.map_err(StillError::Decode));
     }
 
     /// The frame `shown` of the track: from its keyframe on, only that one taken out. A decoder that
@@ -316,7 +265,11 @@ impl Maker {
         let is_wanted = |pts| pts == wanted;
         let (mut sample, mut found) = (Vec::new(), None);
         for at in shown.key..=shown.frame {
-            file.read_sample(index, at, &mut sample)?;
+            if at == shown.key {
+                file.read_start(index, at, &mut sample)?;
+            } else {
+                file.read_sample(index, at, &mut sample)?;
+            }
             decoder.send(&mut sample, i64::try_from(at).unwrap_or(i64::MAX), &is_wanted)?;
             while let Some(output) = decoder.receive(&is_wanted)? {
                 found = found.or(output.frame);
@@ -329,5 +282,44 @@ impl Maker {
         self.decoder = Some((config.clone(), decoder));
         let call = "the requested frame";
         Ok(found.ok_or(DecodeError::Failed { backend: self.gpu.backend(), call, code: 0 })?)
+    }
+}
+
+impl Press for Maker {
+    type Piece = Piece;
+
+    /// The card's buffers lie on one device: a picture on another waits for all of them to leave.
+    fn has_room(&self, piece: &Piece) -> bool {
+        self.card.as_ref().is_none_or(|card| {
+            Arc::ptr_eq(&card.device, piece.picture.device()) && card.shrinker.has_room(piece.size)
+        })
+    }
+
+    fn put(&mut self, Piece { picture, size, colours }: Piece) -> Result<(), DecodeError> {
+        let device = picture.device();
+        let made = match self.card.take() {
+            Some(card) if Arc::ptr_eq(&card.device, device) => Ok(card),
+            _ => {
+                Shrinker::new(device).map(|shrinker| Card { device: Arc::clone(device), shrinker })
+            }
+        };
+        let card = self.card.insert(made.map_err(|error| no_picture(&error))?);
+        let queued = card.shrinker.submit(&card.device, &picture, size, colours);
+        queued.map_err(|error| no_picture(&error))
+    }
+
+    fn take(&mut self) -> Result<RgbaImage, DecodeError> {
+        let lost =
+            DecodeError::Failed { backend: Backend::D3d11, call: "a queued picture", code: 0 };
+        let card = self.card.as_mut().ok_or(lost)?;
+        let taken = card.shrinker.take(&card.device).map_err(|error| no_picture(&error))?;
+        let (FrameSize { width, height }, pixels) = taken.ok_or(lost)?;
+        Ok(RgbaImage { width, height, pixels })
+    }
+
+    /// A card that was reset fails the stills that were on it and no later one: the next opens the
+    /// device anew.
+    fn clear(&mut self) {
+        (self.decoder, self.card) = (None, None);
     }
 }

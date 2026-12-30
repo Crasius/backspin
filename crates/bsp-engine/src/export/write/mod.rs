@@ -225,6 +225,10 @@ impl NewFile<'_> {
         told: &mut dyn FnMut(Event),
     ) -> Result<ClipSummary, ExportError> {
         let track = &self.clip.track;
+        if track.is_reordered() {
+            let why = "a copy of frames that are not stored as they are shown";
+            return Err(MediaError::Unsupported(why).into());
+        }
         let kept = track.samples.get(self.clip.key..=self.clip.last).unwrap_or(&[]);
         let origin = track.samples.get(self.clip.first).map_or(0, |sample| sample.pts);
         let video: Vec<SampleMeta> = kept

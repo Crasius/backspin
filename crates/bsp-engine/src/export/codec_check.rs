@@ -16,9 +16,10 @@ use bsp_model::settings::{GpuChoice, RateControl};
 use bsp_model::time::Clock;
 use bsp_model::units::{Bitrate, FrameRate, FrameSize};
 
+use super::pass::beside::Packets;
 use super::pass::card::Card;
 use super::pass::encode::{Stage, Stream};
-use super::spool::{Spool, SpoolReader};
+use super::spool::SpoolReader;
 use super::{Control, ExportError};
 
 const WIDTH: u32 = 1920;
@@ -73,12 +74,12 @@ fn record(
         frame_rate: FrameRate::fps(60),
         rate: RateControl::Bitrate(Bitrate::from_mbps(20)),
     };
-    Control::new().on_the_card(&mut None::<()>, |turn, _| {
+    Control::new().on_the_card(&mut None::<()>, |files, turn, _| {
         let card = Card::take(adapter, turn)?;
         let mut stage = Stage::open(stream, card.device())?;
         let config = VideoConfig::from_encoder(codec, &stage.sequence_header()?)?;
         let file = folder.join(format!("codec-check-{}", std::process::id()));
-        let mut spool = Spool::create(&file, codec, FRAMES).map_err(ExportError::Write)?;
+        let packets = Packets::into_spool((file, codec, FRAMES), files, turn)?;
         let size = FrameSize::new(WIDTH, HEIGHT);
         let whole = Composition::whole(size, size, ColourRange::Limited);
         let mut composer = Composer::new(card.device(), whole)?;
@@ -86,12 +87,12 @@ fn record(
             paint(card.device(), &mut composer, frame)?;
             stage.encode(
                 |device, target| composer.compose(device, None, None, target),
-                &mut spool,
+                &packets,
                 (clock, turn),
             )?;
         }
-        stage.finish(&mut spool)?;
-        Ok((config, spool.finish().map_err(ExportError::Write)?))
+        stage.finish(&packets, turn)?;
+        Ok((config, packets.finish()?))
     })
 }
 

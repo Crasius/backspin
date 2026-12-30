@@ -26,7 +26,9 @@
 //! - [`a_full_chroma_clip_exports_with_a_preset_as_420`]: a 4:4:4 clip through a preset in every
 //!   codec, `ffprobe` reading 4:2:0, its first frame's luma and chroma held against the clip's.
 //! - [`an_exported_part_holds_its_frames_to_the_frame`]: a part of the clip, each frame of the
-//!   result nearest to the clip's frame at its place, not to a neighbour.
+//!   result nearest to the clip's frame at its place, not to a neighbour. The same of clips that are
+//!   stored in another order than they are shown in
+//!   ([`an_exported_part_of_a_reordered_clip_holds_its_frames_to_the_frame`]).
 //!
 //! The export's speed is measured in `speed_measure`.
 
@@ -48,14 +50,15 @@ use bsp_media::{
 use bsp_model::clip::{AudioTrackKind, Trim, VideoCodec};
 use bsp_model::settings::{ExportPreset, Limit, Plan, RateControl};
 use bsp_model::time::{ManualClock, Timestamp, WallTime};
-use bsp_model::units::{Bitrate, FrameRate, FrameSize};
+use bsp_model::units::{Bitrate, ByteSize, FrameRate, FrameSize};
 
+use super::pass::beside::Packets;
 use super::pass::card::{Card, line_of};
 use super::pass::encode::{Stage, Stream};
 use super::pass::{decode, opened};
 use super::pick::Pick;
 use super::platform::{Event as Ended, Line};
-use super::spool::SpoolReader;
+use super::spool::{Spool, SpoolReader};
 use super::*;
 
 const WHITE: Color = Color::Rgba(255, 255, 255, 255);
@@ -203,9 +206,9 @@ fn decoded(path: &Path, wanted: &[usize]) -> Vec<Shown> {
     let clip = Clip { last: last.min(clip.last), ..clip };
     let mut pictures: Vec<Option<Shown>> = wanted.iter().map(|_| None).collect();
     let control = Control::new();
-    let played = control.on_the_card(&mut None::<()>, |turn, _| {
+    let played = control.on_the_card(&mut None::<()>, |files, turn, _| {
         let pick = Pick::every(clip.frames());
-        decode((&clip, false), &pick, &mut decoder, turn, &mut |number, frame| {
+        decode((&clip, false), &pick, &mut decoder, (files, turn), &mut |number, frame| {
             if let Some(slot) = wanted.iter().position(|wanted| *wanted == number) {
                 pictures[slot] = Some(Shown::of(&frame.into_host()?));
             }
@@ -247,8 +250,8 @@ fn the_decode_hands_on_each_frame_the_pick_shows_from_the_keyframe_before_the_pa
     for again in [false, true] {
         let mut got = Vec::new();
         let control = Control::new();
-        let done = control.on_the_card(&mut None::<()>, |turn, _| {
-            decode((&clip, again), &pick, &mut decoder, turn, &mut |number, frame| {
+        let done = control.on_the_card(&mut None::<()>, |files, turn, _| {
+            decode((&clip, again), &pick, &mut decoder, (files, turn), &mut |number, frame| {
                 got.push((number, frame.into_host()?));
                 Ok(())
             })
@@ -432,6 +435,22 @@ fn a_mixed_track_holds_each_kept_track_at_its_gain_from_the_parts_first_sample()
     let rate = Bitrate::from_kbps(128);
     let ended = mix::mix(&clip, &[], rate, (&still(), &cancelled), &mut |_, _| {});
     assert!(matches!(ended, Err(ExportError::Cancelled)));
+}
+
+#[test]
+fn a_drive_without_room_for_the_file_and_its_spool_is_full_before_the_work_begins() {
+    let dir = TempDir::new("export-room");
+    let clip = Clip::open(&pattern_clip(&dir, &[]), None).unwrap();
+    let target = Target::resolve(&Video::AsSource, &Sound::Copy { keep: Vec::new() }, &clip);
+    let target = target.unwrap();
+    let needed = target.plan.bytes.as_bytes() * 2;
+    let ask = |target: &Target, free| spool::has_room(target, Ok(ByteSize::from_bytes(free)));
+    assert!(ask(&target, needed).is_ok());
+    let full = ask(&target, needed - 1).unwrap_err();
+    assert_eq!(full.cause(), Cause::DiskFull);
+    let quality = Target { quality: Some(30), ..target.clone() };
+    assert!(ask(&quality, 0).is_ok(), "its size is not known before");
+    assert!(spool::has_room(&target, Err(std::io::ErrorKind::Unsupported.into())).is_ok());
 }
 
 /// A pass's encoded video without an encoder: the fixture's own AV1 frames `taken`, as the
@@ -663,6 +682,19 @@ fn a_cancelled_export_and_one_with_nothing_to_draw_leave_no_file() {
     });
     assert!(matches!(late, Err(ExportError::Cancelled)), "{late:?}");
     assert_eq!(files_in(&dir), kept);
+    // Cancelled with every frame given and some of them still in the encoder.
+    let control = Control::new();
+    let last = run(&job, &Stepping(still()), &control, &mut |event| {
+        let Event::Progress(Progress { step: Step::Encoding, frames_done, frames, .. }) = event
+        else {
+            return;
+        };
+        if frames_done == frames {
+            control.cancel();
+        }
+    });
+    assert!(matches!(last, Err(ExportError::Cancelled)), "{last:?}");
+    assert_eq!(files_in(&dir), kept);
     // Paused after its first frames: the card is free for another export before it is resumed, and it
     // ends with every frame.
     let control = &Control::new();
@@ -696,6 +728,52 @@ fn a_cancelled_export_and_one_with_nothing_to_draw_leave_no_file() {
     let bare = run(&job, &still(), &Control::new(), &mut |_| {});
     assert!(matches!(bare, Err(ExportError::Layers(_))), "{bare:?}");
     assert_eq!(files_in(&dir), ["clip.mp4"]);
+}
+
+/// The second pass opens an encoder of its own: when the card is gone by then, that failure is the
+/// card's loss, which gets a new device, and not the encoder's.
+#[test]
+#[ignore = "gpu: a D3D11 device on the high-performance adapter and its hardware encoder"]
+fn a_card_that_goes_between_two_passes_is_lost_and_not_an_encoder_that_fails() {
+    let dir = TempDir::new("export-card-goes");
+    let source = pattern_clip(&dir, &[]);
+    let clip = Clip::open(&source, None).unwrap();
+    let target = Target::resolve(&Video::AsSource, &Sound::Copy { keep: Vec::new() }, &clip);
+    let target = target.unwrap();
+    // No encoder takes a picture of no width.
+    let plan = Plan { size: FrameSize::new(0, 180), ..target.plan };
+    let impossible = Target { plan, ..target.clone() };
+    let (destination, clock) = (dir.join("out.mp4"), still());
+    let passes = |target| Passes {
+        clip: &clip,
+        target,
+        layers: None,
+        destination: &destination,
+        adapter: None,
+        clock: &clock,
+    };
+    let (passes, second) = (passes(&target), passes(&impossible));
+    let mut seen = Vec::new();
+    for is_gone in [false, true] {
+        let made = Control::new().on_the_card(&mut None::<()>, |files, turn, _| {
+            let mut pipeline = Pipeline::open(&passes, Bitrate::from_mbps(4), turn)?;
+            let pass = |pipeline: &mut Pipeline, passes, number| {
+                let (on, timings) = ((files, turn), &mut Timings::default());
+                let at = (number, Bitrate::from_mbps(4));
+                pipeline.pass(passes, at, on, (timings, &mut |_| {})).map(drop)
+            };
+            pass(&mut pipeline, passes, 1)?;
+            if is_gone {
+                pipeline.card.goes();
+            }
+            pass(&mut pipeline, second, 2)
+        });
+        seen.push(made.unwrap_err());
+    }
+    let [ExportError::Encoder(_) | ExportError::NoEncoder(_), ExportError::CardLost(_)] = &seen[..]
+    else {
+        panic!("{seen:?}");
+    };
 }
 
 /// A moving pattern with fine detail, so the decoder and the encoder have work: a tile of
@@ -749,11 +827,11 @@ fn write_pattern_clip(path: &Path, clip: PatternClip) {
         .collect();
     let size = FrameSize::new(stream.width, stream.height);
     let mut pixels = vec![0; width * height * 4];
-    let made = Control::new().on_the_card(&mut None::<()>, |turn, _| {
+    let made = Control::new().on_the_card(&mut None::<()>, |files, turn, _| {
         let card = Card::take(None, turn)?;
         let mut stage = Stage::open(stream, card.device())?;
         let header = stage.sequence_header()?;
-        let mut spool = Spool::create(path, stream.codec, frames).map_err(ExportError::Write)?;
+        let packets = Packets::into_spool((path.to_path_buf(), stream.codec, frames), files, turn)?;
         let whole = Composition::whole(size, size, ColourRange::Limited);
         let mut composer = Composer::new(card.device(), whole)?;
         for frame in 0..frames {
@@ -762,12 +840,12 @@ fn write_pattern_clip(path: &Path, clip: PatternClip) {
             composer.set_layer(card.device(), 0, Some(layer))?;
             stage.encode(
                 |device, target| composer.compose(device, None, None, target),
-                &mut spool,
+                &packets,
                 (&still(), turn),
             )?;
         }
-        stage.finish(&mut spool)?;
-        Ok((header, spool.finish().map_err(ExportError::Write)?))
+        stage.finish(&packets, turn)?;
+        Ok((header, packets.finish()?))
     });
     let (header, mut reader) = made.unwrap();
     let spec = VideoSpec::from_encoder(stream.codec, &header, stream.frame_rate).unwrap();
@@ -1074,17 +1152,40 @@ fn an_exported_part_holds_its_frames_to_the_frame() {
     let report = run(&job, &still(), &Control::new(), &mut |_| {}).expect("the export runs");
     assert_eq!(report.frames, 30);
     let all: Vec<usize> = (0..test_support::FRAMES).collect();
-    let clip = decoded(&source, &all);
-    let part = decoded(&destination, &(0..30).collect::<Vec<_>>());
-    for (number, exported) in part.iter().enumerate() {
-        let at = 30 + number;
-        let off = |frame: usize| luma_difference(exported, &clip[frame], &[], false);
+    assert_part(&destination, 30..60, &decoded(&source, &all));
+}
+
+/// The file at `part` holds the frames `of` of `clip`, each one nearer to its own than to those beside it.
+fn assert_part(part: &Path, of: std::ops::Range<usize>, clip: &[Shown]) {
+    let numbers: Vec<usize> = (0..of.len()).collect();
+    for (at, exported) in of.zip(decoded(part, &numbers)) {
+        let off = |frame: usize| luma_difference(&exported, &clip[frame], &[], false);
         let (own, before, after) = (off(at), off(at - 1), off(at + 1));
         assert!(
             own < before && own < after,
-            "frame {number} of the part is the clip's {at}: off by {own:.2}, its neighbours \
-             {before:.2} and {after:.2}"
+            "{}: the clip's frame {at}: off by {own:.2}, its neighbours {before:.2} and {after:.2}",
+            part.display()
         );
+    }
+}
+
+/// Clips other programs wrote (`bsp-decode/tests/fixtures/README.md`, The foreign clips), which are stored in
+/// another order than they are shown in. The part begins among the pictures that are shown before a
+/// keyframe and stored behind it.
+#[test]
+#[ignore = "gpu: a D3D11 device on the high-performance adapter, its hardware encoder and decoder"]
+fn an_exported_part_of_a_reordered_clip_holds_its_frames_to_the_frame() {
+    let dir = TempDir::new("export-reordered");
+    let tested = std::env::var_os("CARGO_MANIFEST_DIR").unwrap();
+    let clips = Path::new(&tested).join("../bsp-decode/tests/fixtures/foreign");
+    let plain = decoded(&clips.join("h264-plain.mp4"), &(0..24).collect::<Vec<_>>());
+    for name in ["h264-open.mp4", "hevc-open.mp4", "hevc-b.mp4"] {
+        let whole = overlay_job(&clips.join(name), dir.join(name), layers(&dir));
+        let range = Some(Trim { start: frames(10), end: frames(19) });
+        let job = Job { range, layers: None, ..whole };
+        let report = run(&job, &still(), &Control::new(), &mut |_| {}).expect("the export runs");
+        assert_eq!(report.frames, 10, "{name}");
+        assert_part(&job.destination, 10..20, &plain);
     }
 }
 

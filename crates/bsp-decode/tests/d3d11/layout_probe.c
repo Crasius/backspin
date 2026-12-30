@@ -55,6 +55,22 @@ int main(void)
     OFF(DXVA_PicParams_AV1, segmentation.feature_mask);
     OFF(DXVA_PicParams_AV1, segmentation.feature_data);
     OFF(DXVA_PicParams_AV1, film_grain.ControlFlags);
+    OFF(DXVA_PicParams_AV1, film_grain.grain_seed);
+    OFF(DXVA_PicParams_AV1, film_grain.scaling_points_y);
+    OFF(DXVA_PicParams_AV1, film_grain.num_y_points);
+    OFF(DXVA_PicParams_AV1, film_grain.scaling_points_cb);
+    OFF(DXVA_PicParams_AV1, film_grain.num_cb_points);
+    OFF(DXVA_PicParams_AV1, film_grain.scaling_points_cr);
+    OFF(DXVA_PicParams_AV1, film_grain.num_cr_points);
+    OFF(DXVA_PicParams_AV1, film_grain.ar_coeffs_y);
+    OFF(DXVA_PicParams_AV1, film_grain.ar_coeffs_cb);
+    OFF(DXVA_PicParams_AV1, film_grain.ar_coeffs_cr);
+    OFF(DXVA_PicParams_AV1, film_grain.cb_mult);
+    OFF(DXVA_PicParams_AV1, film_grain.cb_luma_mult);
+    OFF(DXVA_PicParams_AV1, film_grain.cr_mult);
+    OFF(DXVA_PicParams_AV1, film_grain.cr_luma_mult);
+    OFF(DXVA_PicParams_AV1, film_grain.cb_offset);
+    OFF(DXVA_PicParams_AV1, film_grain.cr_offset);
     OFF(DXVA_PicParams_AV1, StatusReportFeedbackNumber);
 
     SIZE(DXVA_Tile_AV1);

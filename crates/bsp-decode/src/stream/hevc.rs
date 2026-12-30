@@ -4,10 +4,14 @@
 use std::collections::BTreeMap;
 
 use bsp_media::MediaError;
-use bsp_media::codec::nal::hevc::{self, Pps, ScalingLists, SliceHeader, Sps};
+use bsp_media::codec::nal::hevc::{self, Pps, PpsRange, ScalingLists, SliceHeader, Sps};
 use bsp_media::codec::nal::{annex_b_units, sample_units};
 
-use super::{Matrices, Parameters, Picture, Slice, Step, byte, flags, free_slot, range_in, short};
+use super::{
+    Matrices, Parameters, Picture, Slice, Step, StreamError, Waiting, byte, flags, free_slot,
+    range_in, represented, short,
+};
+use crate::error::Refusal;
 use crate::platform::d3d11::dxva::{HevcMatrices, HevcParameters, HevcRangeParameters, Plain};
 
 const VPS: u8 = 32;
@@ -22,10 +26,38 @@ pub(crate) struct HevcStream {
     sps: BTreeMap<u8, Sps>,
     pps: BTreeMap<u8, Pps>,
     references: Vec<Reference>,
+    waiting: Waiting,
     /// `prevTid0Pic`'s picture order; `None` before the first picture and after a flush.
     previous: Option<i32>,
+    /// The stream starts with the last keyframe: what leads it (RASL) refers to what is not there.
+    is_led: bool,
     slots: u8,
     status: u32,
+}
+
+/// A picture while its slices come in.
+struct Open {
+    picture: Picture,
+    /// Its sequence and the low bits of its picture order.
+    key: (u8, u32),
+    /// Where its last slice segment starts.
+    last: u32,
+    /// Whether all slices so far are intra.
+    is_intra: bool,
+}
+
+impl Open {
+    fn whole(self) -> Step {
+        let Self { mut picture, is_intra, .. } = self;
+        // IntraPicFlag: every slice is.
+        let flag = u32::from(is_intra) << 18;
+        match &mut picture.parameters {
+            Parameters::Hevc(p) => p.picture_flags |= flag,
+            Parameters::HevcRange(p) => p.params.picture_flags |= flag,
+            Parameters::Av1(_) | Parameters::H264(_) => {}
+        }
+        Step::Decode(Box::new(picture))
+    }
 }
 
 /// A picture later ones may refer to.
@@ -46,12 +78,14 @@ struct Used {
 }
 
 impl HevcStream {
-    pub(super) fn new(header: &[u8]) -> Result<Self, MediaError> {
+    pub(super) fn new(header: &[u8]) -> Result<Self, StreamError> {
         let mut stream = Self {
             sps: BTreeMap::new(),
             pps: BTreeMap::new(),
             references: Vec::new(),
+            waiting: Waiting::default(),
             previous: None,
+            is_led: false,
             slots: 0,
             status: 0,
         };
@@ -60,8 +94,7 @@ impl HevcStream {
         }
         let first = stream.sps.values().next();
         let first = first.ok_or(MediaError::Malformed("HEVC without its parameter sets"))?;
-        // The buffer the set asks for holds the picture that is decoded, too (7.4.3.2.1).
-        stream.slots = (first.max_dec_pic_buffering_minus1 + 1).max(2);
+        stream.slots = slots(first);
         Ok(stream)
     }
 
@@ -73,23 +106,30 @@ impl HevcStream {
         self.sps.values().next().map_or((0, 0), |sps| sps.coded)
     }
 
+    pub(super) fn origin(&self) -> (u32, u32) {
+        self.sps.values().next().map_or((0, 0), |sps| sps.origin)
+    }
+
     pub(super) fn flush(&mut self) {
         self.references.clear();
+        self.waiting = Waiting::default();
         self.previous = None;
     }
 
     /// Keeps a parameter set; anything else is passed over.
-    fn set(&mut self, nal: &[u8]) -> Result<(), MediaError> {
+    fn set(&mut self, nal: &[u8]) -> Result<(), StreamError> {
         match hevc::unit_type(nal).0 {
             SPS => {
                 let sps = hevc::sps(nal)?;
-                let is_other = self.sps.values().next().is_some_and(|old| {
-                    old.coded != sps.coded
-                        || old.info.bit_depth != sps.info.bit_depth
-                        || old.chroma_format_idc != sps.chroma_format_idc
-                });
-                if is_other {
-                    return Err(MediaError::Malformed("HEVC stream that changes its pictures"));
+                check(&sps)?;
+                let shape = |sps: &Sps| {
+                    let info = &sps.info;
+                    (sps.coded, info.width, info.height, sps.origin, info.chroma, info.bit_depth)
+                };
+                let is_other =
+                    self.sps.values().next().is_some_and(|old| shape(old) != shape(&sps));
+                if is_other || (self.slots > 0 && slots(&sps) > self.slots) {
+                    return Err(Refusal::Changes.into());
                 }
                 self.sps.insert(sps.id, sps);
             }
@@ -102,8 +142,9 @@ impl HevcStream {
         Ok(())
     }
 
-    pub(super) fn read(&mut self, sample: &[u8]) -> Result<Vec<Step>, MediaError> {
-        let mut picture: Option<Picture> = None;
+    pub(super) fn read(&mut self, sample: &[u8]) -> Result<Vec<Step>, StreamError> {
+        let mut steps = Vec::new();
+        let mut open: Option<Open> = None;
         for nal in sample_units(sample) {
             let nal = nal?;
             let (kind, layer) = hevc::unit_type(nal);
@@ -115,17 +156,32 @@ impl HevcStream {
             }
             let slice = Slice { bytes: range_in(sample, nal), tile: (0, 0) };
             let header = hevc::slice(nal, |id| self.sets(id))?;
-            match &mut picture {
-                Some(picture) if !header.is_first => picture.slices.push(slice),
-                None if header.is_first => {
-                    picture = Some(self.begin((kind, layer), &header, slice)?);
+            let sequence = self.sets(header.pps_id).map_or(0, |(sps, _)| sps.id);
+            let key = (sequence, header.pic_order_cnt_lsb);
+            match &mut open {
+                // A dependent segment names the sequence alone.
+                Some(open)
+                    if header.address > open.last
+                        && (key == open.key
+                            || header.is_intra.is_none() && sequence == open.key.0) =>
+                {
+                    open.picture.slices.push(slice);
+                    open.last = header.address;
+                    open.is_intra &= header.is_intra.unwrap_or(true);
                 }
-                _ => return Err(MediaError::Malformed("HEVC sample of more than one picture")),
+                _ if header.is_first => {
+                    let picture = self.begin((kind, layer), &header, slice)?;
+                    let is_intra = header.is_intra.unwrap_or(false);
+                    let whole = open.replace(Open { picture, key, last: 0, is_intra });
+                    steps.extend(whole.map(Open::whole));
+                }
+                _ => return Err(MediaError::Malformed("HEVC slice of no picture").into()),
             }
         }
-        let picture = picture.ok_or(MediaError::Malformed("HEVC sample without a picture"))?;
-        let slot = picture.slot;
-        Ok(vec![Step::Decode(Box::new(picture)), Step::Show(slot)])
+        steps.extend(open.map(Open::whole));
+        let most = self.sps.values().next().map_or(0, |sps| sps.max_num_reorder);
+        steps.push(self.waiting.show(most)?);
+        Ok(steps)
     }
 
     fn sets(&self, id: u8) -> Option<(&Sps, &Pps)> {
@@ -139,14 +195,27 @@ impl HevcStream {
         (kind, layer): (u8, u8),
         header: &SliceHeader,
         slice: Slice,
-    ) -> Result<Picture, MediaError> {
-        let missing = MediaError::Malformed("HEVC slice without its parameter sets");
-        let (sps, pps) = self.sets(header.pps_id).ok_or(missing)?;
+    ) -> Result<Picture, StreamError> {
+        let missing = || MediaError::Malformed("HEVC slice without its parameter sets");
+        let (sps, pps) = self.sets(header.pps_id).ok_or(missing())?;
+        if !header.is_output {
+            return Err(Refusal::Order.into());
+        }
+        let is_plain = is_plain(sps);
+        if is_plain && (sps.range != 0 || pps.range != PpsRange::default()) {
+            // The card's plain profiles know none of the range extension's tools.
+            return Err(Refusal::Kind.into());
+        }
         let irap = hevc::is_irap(kind);
         // NoRaslOutputFlag: an IDR, a BLA, or the first picture after the open or a flush.
         let fresh = irap && (kind < 21 || self.previous.is_none());
         if self.previous.is_none() && !irap {
-            return Err(MediaError::Malformed("HEVC stream that starts without a keyframe"));
+            let why = "HEVC stream that starts without a keyframe";
+            return Err(MediaError::Malformed(why).into());
+        }
+        if matches!(kind, 8 | 9) && self.is_led {
+            let why = "HEVC picture that needs those before the keyframe it leads";
+            return Err(MediaError::Malformed(why).into());
         }
         let order = picture_order(
             header.pic_order_cnt_lsb,
@@ -160,7 +229,15 @@ impl HevcStream {
         } else {
             keep(&mut references, header, order, 1 << sps.log2_max_poc_lsb)?
         };
-        let slot = free_slot(self.slots, references.iter().map(|reference| reference.slot))?;
+        if fresh {
+            self.waiting.restart();
+        }
+        if irap {
+            self.is_led = fresh;
+        }
+        let (sps, pps) = self.sets(header.pps_id).ok_or(missing())?;
+        let kept = references.iter().map(|reference| reference.slot);
+        let slot = free_slot(self.slots, kept.chain(self.waiting.slots()))?;
         let status = self.status.wrapping_add(1).max(1);
         let mut p = sets(sps, pps);
         p.curr_pic = slot;
@@ -168,13 +245,11 @@ impl HevcStream {
         if let Some((pictures, bits)) = header.short_term_in_slice {
             (p.num_delta_pocs_of_ref_rps, p.num_bits_for_short_term_set) = (pictures, bits);
         }
-        p.picture_flags |= flags(&[irap, hevc::is_idr(kind), irap]) << 16;
+        p.picture_flags |= flags(&[irap, hevc::is_idr(kind)]) << 16;
         name_references(&mut p, &references, &used);
         p.status_report_feedback_number = status;
-        let parameters = match (sps.range, &pps.range) {
-            _ if sps.chroma_format_idc == 1 && sps.info.bit_depth <= 10 => Parameters::Hevc(p),
-            _ => Parameters::HevcRange(range(p, sps, pps)),
-        };
+        let parameters =
+            if is_plain { Parameters::Hevc(p) } else { Parameters::HevcRange(range(p, sps, pps)) };
         let lists = sps.scaling.as_ref().map(|lists| pps.scaling.as_ref().unwrap_or(lists));
         let matrices = lists.map(|lists| Matrices::Hevc(matrices(lists)));
         // prevTid0Pic leaves out the pictures of higher layers and those no other one of their
@@ -184,10 +259,27 @@ impl HevcStream {
             self.previous = Some(order);
         }
         references.push(Reference { order, slot, is_long: false });
+        self.waiting.put(order, slot);
         self.references = references;
         self.status = status;
         Ok(Picture { parameters, matrices, slices: vec![slice], slot })
     }
+}
+
+/// The pictures `sps` asks for; the one that is decoded is among them (7.4.3.2.1).
+fn slots(sps: &Sps) -> u8 {
+    (sps.max_dec_pic_buffering_minus1 + 1).max(2)
+}
+
+/// Whether the parameters of a picture can say all that `sps` asks for (`super`, module doc).
+fn check(sps: &Sps) -> Result<(), Refusal> {
+    represented(sps.info.chroma, (sps.info.bit_depth, sps.bit_depth_chroma))?;
+    if sps.separate_colour_plane { Err(Refusal::Kind) } else { Ok(()) }
+}
+
+/// Whether the pictures are those of the profiles Main and Main 10.
+fn is_plain(sps: &Sps) -> bool {
+    sps.chroma_format_idc == 1 && sps.info.bit_depth <= 10
 }
 
 /// `PicOrderCntVal` (8.3.1) from its low bits; `previous` is that of `prevTid0Pic`, `None` for a

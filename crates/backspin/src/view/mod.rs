@@ -56,7 +56,7 @@ pub use live::{
     pointer, scope, value,
 };
 pub(crate) use menu::entries;
-pub use menu::{Entry, entry, separator, submenu};
+pub use menu::{Entry, entry, separator};
 pub use rich::{IntoPiece, Piece, Words, piece};
 pub use style::{Fills, Painted, Paints, Roomed, Style, share};
 pub use when::{

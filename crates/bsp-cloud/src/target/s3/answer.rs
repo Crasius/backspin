@@ -61,7 +61,9 @@ pub(super) fn problem_of(status: u16, code: Option<&str>) -> Problem {
         | "AuthorizationHeaderMalformed"
         | "IllegalLocationConstraintException" => Some(Problem::NoBucket),
         "NoSuchKey" | "NoSuchUpload" | "NoSuchVersion" => Some(Problem::Missing),
-        "PreconditionFailed" => Some(Problem::Replaced),
+        // The second: somebody else writes the name at this very moment. The parts are gone then, and
+        // the upload has to begin again [docs: Amazon S3, CompleteMultipartUpload].
+        "PreconditionFailed" | "ConditionalRequestConflict" => Some(Problem::Replaced),
         "InvalidRange" => Some(Problem::PastEnd),
         "NotImplemented" | "MethodNotAllowed" => Some(Problem::Unsupported),
         _ => None,

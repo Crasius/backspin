@@ -38,7 +38,8 @@
 //!
 //! **A video that never got its name** ([`end_parts`]) goes when it was not written to its end and nobody has
 //! it open: nothing plays it, and it never was a clip's. One that was written to its end may be all there is of
-//! a moment, so it gets a name the user sees.
+//! a moment, so it gets a name the user sees. The recorder has its own on record and makes clips of them at
+//! its next start (`bsp-engine`, module `recording::state`).
 //!
 //! **What 0.8.0 left** is ended as it would have ended it. It wrote its renames into its catalogue
 //! ([`end_rename_of`]) and nothing of a track or of another video.

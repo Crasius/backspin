@@ -8,6 +8,7 @@
 //!   and engine stop announces a clip whose report came just before.
 //! - A drive that hangs (`clips::disk`, A drive that hangs): engine stop leaves the clip and the
 //!   recording it holds, and the next engine tells once what came of each.
+//! - A program that dies while it writes a clip (`recording::state`): the clip is one at the next start.
 //! - The disk queue (`clips::disk`, The queue): a cut of every pending auto clip fits beside a
 //!   manual clip while the disk thread writes another one.
 //! - Auto clips per day (`clips::budget`): a game at its limit drops its due clip, and saves the
@@ -47,6 +48,7 @@ use super::super::detect_tests::{
 use super::super::session::Input;
 use super::super::{Control, Scope, effects, games};
 use crate::clips::disk::writes::Writes;
+use crate::recording::state;
 use crate::recording::writer::{RecordingOutcome, WriterParts};
 use crate::recording::{Feeds, RecordingRun};
 use crate::ring::SharedRing;
@@ -376,6 +378,42 @@ fn what_a_drive_holds_past_a_stop_is_told_once_by_the_next_engine() {
         let failed = failures(&events);
         assert_eq!(failed.len(), 1 + usize::from(is_full), "each once: {failed:?}");
     }
+}
+
+/// Regression (30 December): a program that died after a clip's last byte and before its sidecar left a
+/// video that the library does not know.
+#[test]
+fn a_clip_whose_program_dies_before_its_sidecar_is_one_at_the_next_start() {
+    let mut harness = Harness::session("died-saving", "the-finals", settings());
+    let drive = Arc::new(HangingDrive::default());
+    harness.control.holder_run_mut().live = Some(live_on(Arc::new(drive.ring())));
+    kill(&mut harness, 20);
+    harness.run_to(at(30));
+    super::save_manual(&mut harness.control, None, at(30)).unwrap();
+    drive.await_read();
+    let paths = harness.control.paths.clone();
+    let on_record = paths.clip_state_file();
+    let left = fs::read(&on_record).expect("a clip that is being written is on record");
+    drive.let_go(false);
+    let saved = harness.clips(ClipKind::Manual, 1).remove(0);
+    let video = harness.saved_files().remove(0);
+    assert!(!on_record.exists(), "it has its sidecar");
+    assert_eq!(saved.markers.len(), 1);
+
+    let name = video.file_name().unwrap().to_str().unwrap().to_owned();
+    let hidden = format!(".{name}.4711-0.part");
+    for left_as in [name, hidden] {
+        fs::remove_file(video.with_extension("json")).unwrap();
+        fs::rename(&video, video.with_file_name(&left_as)).unwrap();
+        fs::write(&on_record, &left).unwrap();
+        let clip = state::recover(&Catalogue::of(&paths)).remove(0).unwrap();
+        assert_eq!(clip.video_path, video, "{left_as}");
+        let own = clip.sidecar;
+        assert_eq!((own.id, own.kind, &own.markers), (saved.id, saved.kind, &saved.markers));
+        assert!(near(own.duration, saved.duration), "{left_as}: {}", own.duration);
+        assert!(!on_record.exists());
+    }
+    harness.end();
 }
 
 /// Regression: while the disk was busy the clips that waited for it were not counted, and a game got

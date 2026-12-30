@@ -412,13 +412,13 @@ pub(super) fn disk_report(control: &mut Control, report: DiskReport) {
         }
         DiskReport::Recovered(Ok(entry)) => {
             tracing::info!(
-                "a recording a crash left behind was recovered: {}",
+                "what a crash left behind was recovered: {}",
                 entry.video_path.display()
             );
-            saved(control, &entry, ClipKind::Recording);
+            saved(control, &entry, entry.sidecar.kind);
         }
         DiskReport::Recovered(Err(reason)) => {
-            tracing::warn!("a recording a crash left behind was not recovered: {reason}");
+            tracing::warn!("what a crash left behind was not recovered: {reason}");
         }
         DiskReport::Today { day, held } => {
             let local_now = control.local_now();

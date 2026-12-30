@@ -184,6 +184,12 @@ impl AppPaths {
         self.local.join("recording-state.json")
     }
 
+    /// The clip the recorder is just writing, so one that a crash cuts off before its sidecar is a clip
+    /// at the next start.
+    pub fn clip_state_file(&self) -> PathBuf {
+        self.local.join("clip-state.json")
+    }
+
     /// The clips no add-on had heard of when the recorder ended, by their ids. The recorder is its
     /// only reader and writer.
     pub fn untold_clips_file(&self) -> PathBuf {

@@ -496,7 +496,7 @@ impl Library {
     /// Takes the saved clips that were read; one that could not be read asks for a scan.
     fn poll_reads(&mut self, background: &Background) {
         let mut unread = false;
-        let (model, thumbs) = (&mut self.model, &self.thumbs);
+        let (model, thumbs) = (&mut self.model, &mut self.thumbs);
         self.reads.retain_mut(|read| match read.poll() {
             TaskPoll::Pending => true,
             TaskPoll::Done(Ok(entry)) => {

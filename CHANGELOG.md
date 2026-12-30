@@ -20,6 +20,7 @@ What changed for players in each release of Backspin. The newest release is on t
 - **Moving a clip between two storages keeps both versions of it.** When one storage has your cut and the other one still has the whole clip, both stay and Backspin tells you.
 - What you type in another window stays out of the key overlay, also when your PC stutters at that moment.
 - When Backspin or your PC stops in the middle of an export, no half-finished video stays in your clips folder.
+- When Backspin or your PC stops just after a clip was written, the clip is in your library after the next start.
 - A clip whose name starts with a dot no longer disappears from your library.
 - Backspin closes right away, also when a storage does not answer.
 - When you cut a clip that an older version uploaded, the storage keeps the uncut one too. It goes when you delete the clip there.

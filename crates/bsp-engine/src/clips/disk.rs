@@ -1,11 +1,12 @@
 //! The disk thread (crate doc, Threads): writes clips, reads each back ([`check`]), writes its
-//! input track ([`input`]) and its sidecar, recovers a recording a crash left behind, and sums
-//! today's auto clips in the library for the auto clips per day: at the engine's start, and
-//! before an auto clip of a game whose count is used up, which it then writes or drops
-//! (`crate::clips::budget`). It writes no picture of a clip: the recorder decodes no video, and
-//! the app makes the picture on the GPU at the card's first view. One thread for the program's
-//! life, fed by a bounded job channel. Each job's result goes back through the report callback, the
-//! last one [`DiskReport::Done`]; who keeps the thread and the results is [`writes`].
+//! input track ([`input`]) and its sidecar, recovers what a crash left behind, a recording or the
+//! clip that was being written (`crate::recording::state`), and sums today's auto clips in the
+//! library for the auto clips per day: at the engine's start, and before an auto clip of a game
+//! whose count is used up, which it then writes or drops (`crate::clips::budget`). It writes no
+//! picture of a clip: the recorder decodes no video, and the app makes the picture on the GPU at
+//! the card's first view. One thread for the program's life, fed by a bounded job channel. Each
+//! job's result goes back through the report callback, the last one [`DiskReport::Done`]; who
+//! keeps the thread and the results is [`writes`].
 //!
 //! # A drive that hangs
 //! A read or a write takes as long as its drive does, and a read of the ring file stands behind a
@@ -85,7 +86,7 @@ use crate::clips::sidecar::{self, Draft, Written};
 use crate::clips::timeline::{ClipSamples, Tracks, clip_samples};
 use crate::clips::window::{Label, markers};
 use crate::clips::{check, input};
-use crate::recording::state;
+use crate::recording::state::{self, UnderWay};
 use crate::ring::order::Loss;
 
 /// Room for a manual clip and its second part beside a cut of every pending auto clip (module
@@ -135,8 +136,8 @@ pub(crate) enum DiskJob {
     /// An auto clip of a game whose count of auto clips per day is used up: written unless the
     /// library holds the limit (`crate::clips::budget`, The library decides).
     Limited(Box<ClipJob>, DayLimit),
-    /// The engine started: recover a crashed recording if it `recovers`, then sum the auto clips of
-    /// the local day of `local_now`.
+    /// The engine started: recover what a crash left behind if it `recovers`, then sum the auto clips
+    /// of the local day of `local_now`.
     Startup {
         recovers: bool,
         library: Arc<Catalogue>,
@@ -229,8 +230,8 @@ fn run(job: DiskJob, steps: &Progress, report: &impl Fn(DiskReport)) {
             }
         }
         DiskJob::Startup { recovers, library, local_now, utc_offset_minutes } => {
-            if let Some(recovered) = recovers.then(|| state::recover(&library)).flatten() {
-                report(DiskReport::Recovered(recovered));
+            if recovers {
+                state::recover(&library).into_iter().map(DiskReport::Recovered).for_each(report);
             }
             let day = local_day(local_now);
             report(DiskReport::Today { day, held: held_today(&library, day, utc_offset_minutes) });
@@ -256,7 +257,8 @@ fn held_today(library: &Catalogue, day: i64, utc_offset_minutes: i32) -> Vec<(Ga
 
 /// Writes the clip file (into the fallback folder while the clips folder cannot be made), checks
 /// it and writes its input track and its sidecar (module doc of `crate::clips`). A file that
-/// fails its check stays without a sidecar, and the error names it.
+/// fails its check stays without a sidecar, and the error names it. Until then the clip is on
+/// record (`crate::recording::state`).
 fn write_clip(job: &mut ClipJob, steps: &Progress) -> Result<SavedClip, String> {
     let samples = clip_samples(&job.snapshot, &job.tracks);
     let first = job.snapshot.start();
@@ -269,9 +271,9 @@ fn write_clip(job: &mut ClipJob, steps: &Progress) -> Result<SavedClip, String> 
     sidecar::mark(&mut sidecar, &job.draft, &marked, &job.labels);
     let local = job.draft.created.with_offset_minutes(job.utc_offset_minutes);
     // The name is held until the clip stands there with its sidecar.
+    let paths = job.library.paths();
     let NewClipPath { name, fell_back } =
-        library::new_clip_path_or_fallback(&job.library.paths(), &sidecar, local)
-            .map_err(|e| e.to_string())?;
+        library::new_clip_path_or_fallback(&paths, &sidecar, local).map_err(|e| e.to_string())?;
     let path = name.video();
     if let Some(fell_back) = &fell_back {
         tracing::warn!(
@@ -281,6 +283,9 @@ fn write_clip(job: &mut ClipJob, steps: &Progress) -> Result<SavedClip, String> 
             fell_back.fallback_dir.display()
         );
     }
+    let on_record = paths.clip_state_file();
+    let under_way = UnderWay { video_path: path.to_owned(), sidecar: sidecar.clone() };
+    state::begin(&on_record, &under_way);
     let specs = job.tracks.all();
     let (tracks, mut source) = sourced(&specs, &samples, &job.snapshot);
     source.steps = steps.clone();
@@ -289,6 +294,7 @@ fn write_clip(job: &mut ClipJob, steps: &Progress) -> Result<SavedClip, String> 
     steps.step();
     if let Err(flaw) = check::check(path, summary.duration) {
         tracing::warn!("{} failed its check: {flaw:?}; the file stays", path.display());
+        state::over(&on_record, path);
         return Err(t!(
             "clip.failed_check",
             flaw = flaw.to_string(),
@@ -305,6 +311,7 @@ fn write_clip(job: &mut ClipJob, steps: &Progress) -> Result<SavedClip, String> 
     let written = Written { duration: summary.duration, bytes: summary.bytes, samples: &counts };
     sidecar::complete(&mut sidecar, &job.tracks, &written, job.draft.bitrate.is_none());
     let entry = library::write_new(&job.library, &sidecar, path).map_err(|e| e.to_string())?;
+    state::over(&on_record, path);
     Ok(SavedClip { entry, fell_back, end_missing: job.end_missing })
 }
 

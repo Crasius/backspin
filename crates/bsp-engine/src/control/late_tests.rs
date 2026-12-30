@@ -71,6 +71,31 @@ impl Shaky {
         self.run_to(secs);
         self.harness.control.arrive(ControlMessage::Command(command));
     }
+
+    /// The recording key at `secs`.
+    fn record_key(&mut self, secs: i64) {
+        self.command(PipelineCommand::ToggleRecording { at: at(secs) }, secs);
+    }
+
+    /// The frames of the running recording from one second to another; whether it took them.
+    fn frames(&mut self, seconds: std::ops::Range<i64>) -> bool {
+        let live = self.harness.control.holder_run_mut().live.as_mut().unwrap();
+        let first = at(seconds.start).as_hns() * 60 / 10_000_000;
+        let count = (seconds.end - seconds.start) * 60;
+        (0..count)
+            .all(|n| live.record(Timestamp::from_hns((first + n) * 10_000_000 / 60), n % 60 == 0))
+    }
+
+    fn is_recording(&self) -> bool {
+        self.harness.control.recording.is_some()
+    }
+
+    /// The length and the markers of the first `n` recordings.
+    fn recordings(&mut self, n: usize) -> Vec<(i64, Vec<i64>)> {
+        let clips = self.harness.clips(ClipKind::Recording, n);
+        let marked = |clip: &Sidecar| clip.markers.iter().map(|own| own.at.as_millis()).collect();
+        clips.iter().map(|clip| (clip.duration.as_millis(), marked(clip))).collect()
+    }
 }
 
 /// What a player sees of a clip: its span, its markers, what it is filed under, its title.
@@ -151,8 +176,8 @@ fn a_clip_is_cut_before_the_buffer_loses_its_start_whatever_waits() {
 }
 
 /// A manual clip is cut at the key and gets the markers and the facets of what was said before it,
-/// although the add-on answers later; a recording that is stopped keeps the last kill, and one that
-/// starts meanwhile does not get what was said before it.
+/// although the add-on answers later; a recording ends at the key and keeps the last kill before it,
+/// and one that starts meanwhile does not get what was said before it.
 #[test]
 fn a_manual_clip_and_a_recording_keep_what_was_said_before_the_key() {
     let play = |name: &str, gone: &[(i64, i64)]| {
@@ -167,26 +192,62 @@ fn a_manual_clip_and_a_recording_keep_what_was_said_before_the_key() {
         assert_eq!(markers(&clips[0]).len(), 1, "{name}");
 
         stage.post(cs2("live", 2), 30);
-        stage.command(PipelineCommand::ToggleRecording { at: at(31) }, 31);
-        stage.run_to(34);
-        let marked = |stage: &Shaky| {
-            let recording = stage.harness.control.recording.as_ref();
-            recording.map(|(_, own)| own.markers().iter().map(|event| event.time).collect())
-        };
-        assert_eq!(marked(&stage), Some(Vec::new()), "{name}: not the kill before its start");
+        stage.record_key(31);
+        assert!(stage.frames(31..41));
         stage.post(cs2("live", 3), 40);
-        let kept = stage.harness.control.recording.as_ref().unwrap().1.marks_of();
-        stage.command(PipelineCommand::ToggleRecording { at: at(41) }, 41);
+        stage.record_key(41);
+        assert!(!stage.is_recording(), "{name}: it ends at the key");
+        assert!(!stage.frames(41..42), "{name}: and takes nothing more");
         stage.run_to(45);
-        assert_eq!(marked(&stage), None, "{name}: it ended");
-        let times: Vec<Timestamp> =
-            kept.lock().unwrap().events.iter().map(|event| event.time).collect();
-        assert_eq!(times, [at(40)], "{name}: the kill just before the stop");
+        // The kill just before the stop, not the one before the start.
+        assert_eq!(stage.recordings(1), [(10_000, vec![9_000])], "{name}");
         stage.harness.end();
         shown
     };
     let prompt = play("late-keys-prompt", &[]);
     assert_eq!(play("late-keys", &[(20, 23), (30, 33), (40, 43)]), prompt);
+}
+
+/// A recording that waits for its last marks holds up nothing: the next one runs meanwhile and
+/// gets nothing of before its start.
+#[test]
+fn a_recording_starts_while_the_last_one_waits_for_its_marks() {
+    let mut stage = Shaky::new("late-again", "cs2", installed(&["cs2"]), &[(40, 45)]);
+    stage.post(cs2("live", 0), 10);
+    stage.record_key(31);
+    assert!(stage.frames(31..41));
+    stage.post(cs2("live", 1), 40);
+    stage.record_key(41);
+    stage.record_key(42);
+    assert!(stage.is_recording(), "the next one");
+    assert!(stage.frames(42..50));
+    stage.post(cs2("live", 2), 43);
+    stage.run_to(46);
+    assert_eq!(stage.recordings(1), [(10_000, vec![9_000])]);
+    stage.record_key(50);
+    assert_eq!(stage.recordings(2), [(10_000, vec![9_000]), (8_000, vec![1_000])]);
+    stage.run_to(80);
+    assert!(stage.harness.saved().is_empty(), "no kill of a recording makes a clip");
+    stage.harness.end();
+}
+
+/// The recording of a game that is closed ends then, although the game's end waits for what it said
+/// last.
+#[test]
+fn the_recording_of_a_closed_game_ends_at_once_and_keeps_its_last_kill() {
+    let mut stage = Shaky::new("late-closed", "cs2", installed(&["cs2"]), &[(40, 43)]);
+    stage.post(cs2("live", 0), 10);
+    stage.record_key(31);
+    assert!(stage.frames(31..41));
+    stage.post(cs2("live", 1), 40);
+    stage.run_to(41);
+    let ended = WatchEvent::GameGone { game: GameId::new("cs2"), pid: 0 };
+    watched(&mut stage.harness.control, ended, at(41));
+    assert!(!stage.is_recording() && stage.harness.control.runs.len() == 1);
+    stage.run_to(44);
+    assert!(stage.harness.control.runs.is_empty());
+    assert_eq!(stage.recordings(1), [(10_000, vec![9_000])]);
+    stage.harness.end();
 }
 
 /// What a game says last counts although it is closed before the answer is there.

@@ -98,7 +98,7 @@ fn the_thread_reports_the_runs_written_into_its_folder() {
         game.clone(),
         parts(&GAME),
         place,
-        move |update| sink.send(update).unwrap(),
+        (|| (), move |update, _: Option<&()>| sink.send(update).unwrap()),
         move || {
             moved.recv().expect("only the missing folder needs a retry");
             Duration::ZERO
@@ -209,8 +209,8 @@ fn an_aim_lab_run_is_judged_by_the_games_history() {
 
     let id = game.game_id();
     let (sink, updates) = mpsc::channel();
-    let send = move |update| sink.send(update).unwrap();
-    let thread = StatsThread::start(id.clone(), parts(game), place, send).unwrap();
+    let send = move |update, _: Option<&()>| sink.send(update).unwrap();
+    let thread = StatsThread::start(id.clone(), parts(game), place, || (), send).unwrap();
     assert_eq!(next(&updates), StatsUpdate::Watching(id.clone()));
     let history = folder.join("play-2.json");
     let put_later = |name: &str, text: &str, secs| {

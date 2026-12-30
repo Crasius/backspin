@@ -2,7 +2,8 @@
 //! leaves a record of what to finish (PL-08).
 //!
 //! - **Write.** The recording writer writes it (atomically) once the file exists, with the
-//!   sidecar drafted for it, and removes it after the sidecar is written.
+//!   sidecar drafted for it, and removes it after the sidecar is written, unless it is by then
+//!   the record of a recording that began since ([`finished`]).
 //! - **Recovery.** At the engine's start the disk thread reads it. A video whose sidecar is
 //!   missing was cut by a crash: its fragmented MP4 is playable to the last whole fragment, so
 //!   `bsp_media::probe` gives its duration, video and audio tracks, and the drafted sidecar with
@@ -29,10 +30,19 @@ pub(crate) fn save(paths: &AppPaths, state: &RecordingState) -> io::Result<()> {
     atomic::write_json(&paths.recording_state_file(), state)
 }
 
-pub(crate) fn clear(paths: &AppPaths) -> io::Result<()> {
+fn clear(paths: &AppPaths) -> io::Result<()> {
     match std::fs::remove_file(paths.recording_state_file()) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
         _ => Ok(()),
+    }
+}
+
+/// The recording `video` has its sidecar: its record goes (module doc, Write).
+pub(crate) fn finished(paths: &AppPaths, video: &Path) -> io::Result<()> {
+    let held = json_file::load_json::<Option<RecordingState>>(&paths.recording_state_file());
+    match held.value {
+        Some(state) if state.video_path != video => Ok(()),
+        _ => clear(paths),
     }
 }
 
@@ -131,6 +141,20 @@ pub(crate) mod tests {
         assert!(recover(&paths).is_none(), "the video is not there");
         assert!(!paths.recording_state_file().exists(), "the state goes either way");
         assert!(recover(&paths).is_none(), "no state");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A recording's sidecar may wait while the next one runs: the record is the next one's then.
+    #[test]
+    fn a_finished_recording_takes_only_its_own_record_away() {
+        let (paths, root) = temp_paths("state-own");
+        let (one, next) = (paths.clips_dir().join("one.mp4"), paths.clips_dir().join("next.mp4"));
+        let state = RecordingState { video_path: next.clone(), sidecar: sidecar() };
+        save(&paths, &state).unwrap();
+        finished(&paths, &one).unwrap();
+        assert!(paths.recording_state_file().exists(), "the one that runs");
+        finished(&paths, &next).unwrap();
+        assert!(!paths.recording_state_file().exists());
         std::fs::remove_dir_all(root).unwrap();
     }
 

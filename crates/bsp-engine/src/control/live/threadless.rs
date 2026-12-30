@@ -12,7 +12,7 @@ use crate::frame::content::ContentWatch;
 use crate::frame::encode::{DeviceLoss, EncoderHealth};
 use crate::frame::pacing::OutputSize;
 use crate::frame::tone::ToneLatch;
-use crate::recording::feed::FeedProducer;
+use crate::recording::feed::{FeedProducer, Stream};
 use crate::ring::SharedRing;
 
 /// The feeds a test's buffer without threads took ([`Live::without_threads`]), held as its encoder
@@ -71,6 +71,13 @@ impl Live {
             encode: None,
             audio: None,
         }
+    }
+
+    /// A frame at `at` for the recording that runs, as the encoder hands it on; `false` when none
+    /// takes it.
+    pub(crate) fn record(&mut self, at: Timestamp, keyframe: bool) -> bool {
+        let feed = self.threadless.as_mut().and_then(|took| took.video.as_mut());
+        feed.is_some_and(|video| video.push(Stream::Video, at, keyframe, &[7; 64]))
     }
 
     /// The next `tries` resume tries of a buffer without threads fail as the device rebuild's

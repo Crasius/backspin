@@ -20,8 +20,8 @@
 //!   background the line is always there: that is how such an add-on runs from the sign-in on.
 //! - **A host that ends** takes along what its add-ons said ([`FromHost::Silent`] of all of them).
 //!   While a line is wanted it is started again at once, unless it did not live [`LIVES`]: then
-//!   the next thing to say tries again, at most every [`LIVES`], and the end of that pause does while
-//!   a question is open.
+//!   the end of that pause tries again, and so on every [`LIVES`], while a line is wanted or a
+//!   question is open.
 //! - **A host on its way out** still answers for a moment: its pipe has a place for each of its
 //!   clients, and they go one after the other. A line it took although nobody started it, and that
 //!   ends soon, says nothing of the next host, so that is started at once and no question counts it
@@ -312,7 +312,8 @@ struct Keeper {
     later: VecDeque<Do>,
     /// What waits for a host, after the games that ran before it (module doc).
     kept: VecDeque<ToHost>,
-    /// The end of the pause is a deadline: something was kept since the last try.
+    /// The end of the pause is a deadline: a line is wanted, a question is open, or something was kept
+    /// since the last try.
     is_due: bool,
 }
 
@@ -366,20 +367,27 @@ impl Keeper {
         self.tried.map_or(TimeSpan::ZERO, |tried| LIVES - self.clock.now().since(tried))
     }
 
-    /// Goes back to the host for what waits, when the pause is over.
+    /// Goes back to the host when the pause is over, for what is still wanted of it.
     fn look(&mut self) {
         if self.is_due && self.left() <= TimeSpan::ZERO {
             self.is_due = false;
-            self.back();
+            if self.is_missed() {
+                self.back();
+            }
         }
     }
 
-    /// The line again, where there is none; without one the end of the pause tries again while a
-    /// question is open.
+    /// Whether anything waits for a host that is not there.
+    fn is_missed(&self) -> bool {
+        self.is_wanted() || !self.open.is_empty() || !self.kept.is_empty()
+    }
+
+    /// The line again, where there is none; without one the end of the pause tries again while it is
+    /// wanted or a question is open.
     fn back(&mut self) {
         if let Err(why) = self.reach() {
             tracing::debug!("there is no line to the add-on host: {why}");
-            self.is_due |= !self.open.is_empty();
+            self.is_due |= self.is_wanted() || !self.open.is_empty();
         }
     }
 
@@ -589,7 +597,7 @@ impl Keeper {
         }
         self.line.hear(FromHost::Silent(String::new()));
         self.tried = (is_young && !was_leaving).then_some(now);
-        if self.is_wanted() || self.is_due || !self.open.is_empty() {
+        if self.is_missed() {
             self.back();
         }
     }

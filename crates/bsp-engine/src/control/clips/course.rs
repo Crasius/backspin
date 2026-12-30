@@ -7,9 +7,8 @@ use bsp_model::event::RoundState;
 use bsp_model::game::GameId;
 use bsp_model::time::Timestamp;
 
-use super::super::Control;
+use super::super::{Control, late};
 use super::decide;
-use crate::recording::RecordingRun;
 
 /// A finished run of `game` stated `facets` from `span.0` to `span.1` (module doc, Facets).
 pub(in crate::control) fn run_played(
@@ -18,10 +17,8 @@ pub(in crate::control) fn run_played(
     span: (Timestamp, Timestamp),
     facets: Vec<Facet>,
 ) {
-    let holder = control.front.holder().cloned();
-    let Control { facets: log, recording, .. } = control;
-    let held = log.held(game, span, facets);
-    tell_recording(recording.as_ref(), holder.as_ref(), (game, span.0), held);
+    let held = control.facets.held(game, span, facets).map(<[Facet]>::to_vec);
+    tell_recording(control, (game, span.0), held);
     if let Some(run) = control.run_of(game) {
         control.addons.played(control.runs[run].told.id);
     }
@@ -35,11 +32,9 @@ pub(in crate::control) fn match_stated(
     at: Timestamp,
     stated: &[Facet],
 ) {
-    let holder = control.front.holder().cloned();
-    let Control { facets, recording, .. } = control;
     let value = |kind| stated.iter().find(|facet| facet.kind == kind).map(|f| f.value.as_str());
-    let began = facets.follow(game, at, value);
-    tell_recording(recording.as_ref(), holder.as_ref(), (game, at), began);
+    let began = control.facets.follow(game, at, value).map(<[Facet]>::to_vec);
+    tell_recording(control, (game, at), began);
     follow_opening(control, game, at);
 }
 
@@ -53,28 +48,24 @@ pub(in crate::control) fn follow_opening(control: &Control, game: &GameId, at: T
 
 /// A stretch of `game`'s facets `began` at `at`: a running recording of that game, the
 /// holder's, is filed under it from now on (`crate::clips::facets`, A recording's facets) and
-/// logs it as a match of its course.
+/// logs it as a match of its course, and so does one that ended after `at` (`late::told`).
 pub(in crate::control) fn tell_recording(
-    recording: Option<&(u64, RecordingRun)>,
-    holder: Option<&GameId>,
+    control: &Control,
     (game, at): (&GameId, Timestamp),
-    began: Option<&[Facet]>,
+    began: Option<Vec<Facet>>,
 ) {
-    if let (Some((_, recording)), Some(facets)) = (recording, began)
-        && holder == Some(game)
-    {
-        recording.set_facets(facets);
-        recording.mark_match(facets, at);
+    let Some(facets) = began else { return };
+    for recording in late::told(control, game, at) {
+        recording.set_facets(&facets);
+        recording.mark_match(&facets, at);
     }
 }
 
 /// A round state of the run at `run` at `at`: to its policy, and to the holder's running
-/// recording's course (module doc, Rounds).
+/// recording's course, or that of one that ended after `at` (module doc, Rounds).
 pub(super) fn on_round(control: &mut Control, run: usize, state: RoundState, at: Timestamp) {
     decide(control, run, |policy| policy.on_round(state, at));
-    if control.holder() == Some(run)
-        && let Some((_, recording)) = control.recording.as_ref()
-    {
+    for recording in late::told(control, control.runs[run].game(), at) {
         recording.mark_round(state, at);
     }
 }

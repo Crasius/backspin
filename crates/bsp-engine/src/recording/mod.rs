@@ -7,7 +7,10 @@
 //! end: the control thread tells both threads to drop them, the writer reads what is left,
 //! finishes and reports through the callback, and the control thread joins it when the report
 //! arrives. A writer that panics reports a failed recording, so whoever waits for the report
-//! gets one. Events during the recording go to [`RecordingRun::mark`], the game's round states
+//! gets one. What the game said before the stop may reach the control thread after it
+//! (`crate::control::late`): until then the control thread keeps the marks open
+//! ([`RecordingRun::keep_open`]), and the writer, whose file is finished by then, waits with the
+//! sidecar. Events during the recording go to [`RecordingRun::mark`], the game's round states
 //! to [`RecordingRun::mark_round`] (only a change) and the start of each match with its facets to
 //! [`RecordingRun::mark_match`] (the recording's course; `bsp_model::clip::course`): at
 //! most [`MAX_MARKERS`] of each, later ones are dropped and logged. The facets the file is filed under are
@@ -26,7 +29,7 @@ pub(crate) mod writer;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::thread::{self, JoinHandle};
+use std::thread::{self, JoinHandle, Thread};
 
 use bsp_i18n::t;
 use bsp_model::clip::Facet;
@@ -49,6 +52,37 @@ pub(crate) struct Marks {
     pub(crate) labels: Vec<Label>,
     pub(crate) rounds: Vec<(Timestamp, RoundState)>,
     pub(crate) matches: Vec<(Timestamp, Vec<Facet>)>,
+    /// Something of before the stop may still come ([`OpenMarks`]).
+    is_open: bool,
+}
+
+/// What is said of a recording may still change, so its writer waits with the sidecar, until this is
+/// dropped (module doc).
+pub(crate) struct OpenMarks {
+    markers: Arc<Mutex<Marks>>,
+    writer: Option<Thread>,
+}
+
+impl Drop for OpenMarks {
+    fn drop(&mut self) {
+        self.markers.lock().unwrap_or_else(PoisonError::into_inner).is_open = false;
+        if let Some(writer) = &self.writer {
+            writer.unpark();
+        }
+    }
+}
+
+/// Takes the marks once nothing more comes (module doc); on the writer thread.
+fn take_closed(markers: &Mutex<Marks>) -> Marks {
+    loop {
+        {
+            let mut marks = markers.lock().unwrap_or_else(PoisonError::into_inner);
+            if !marks.is_open {
+                return std::mem::take(&mut *marks);
+            }
+        }
+        thread::park();
+    }
 }
 
 /// Appends `item` to `list` while it holds fewer than [`MAX_MARKERS`] (module doc).
@@ -120,6 +154,13 @@ impl RecordingRun {
         self.rate_changed.store(true, Ordering::Relaxed);
     }
 
+    /// Keeps the marks open past the recording's end (module doc); called before its feeds end.
+    pub(crate) fn keep_open(&self) -> OpenMarks {
+        self.marks().is_open = true;
+        let writer = self.thread.as_ref().map(|thread| thread.thread().clone());
+        OpenMarks { markers: Arc::clone(&self.markers), writer }
+    }
+
     /// Files the recording under `facets` from now on (module doc).
     pub(crate) fn set_facets(&self, facets: &[Facet]) {
         let mut slot = self.facets.lock().unwrap_or_else(PoisonError::into_inner);
@@ -161,12 +202,6 @@ impl RecordingRun {
     #[cfg(test)]
     pub(crate) fn matches(&self) -> Vec<(Timestamp, Vec<Facet>)> {
         self.marks().matches.clone()
-    }
-
-    /// What is marked, also after its end.
-    #[cfg(test)]
-    pub(crate) fn marks_of(&self) -> Arc<Mutex<Marks>> {
-        Arc::clone(&self.markers)
     }
 
     fn marks(&self) -> std::sync::MutexGuard<'_, Marks> {

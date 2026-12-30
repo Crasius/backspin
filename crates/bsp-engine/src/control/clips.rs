@@ -125,7 +125,7 @@ mod facts;
 
 use bsp_i18n::{Text, t, text};
 use bsp_integration::Said;
-use bsp_model::clip::ClipKind;
+use bsp_model::clip::{ClipKind, Facet};
 use bsp_model::control::PipelineEvent;
 use bsp_model::event::{BOOKMARK, Event, EventSource};
 use bsp_model::game::{GameId, GameSource};
@@ -235,10 +235,9 @@ pub(super) fn gsi_said(control: &mut Control, game: &GameId, said: Said, at: Tim
     let (round, step) = (said.round, said.step);
     let mut events = Vec::new();
     control.gsi.feed(game, said, at, |event| events.push(event));
-    let holder = control.front.holder().cloned();
-    let Control { facets, gsi, recording, .. } = control;
-    let began = facets.follow(game, at, |kind| gsi.facet(game, kind));
-    tell_recording(recording.as_ref(), holder.as_ref(), (game, at), began);
+    let Control { facets, gsi, .. } = control;
+    let began = facets.follow(game, at, |kind| gsi.facet(game, kind)).map(<[Facet]>::to_vec);
+    tell_recording(control, (game, at), began);
     follow_opening(control, game, at);
     let Some(run) = routed else { return };
     if !control.gsi.admits(game, &control.runs[run].settings.integrations) {
@@ -302,10 +301,8 @@ fn on_event(control: &mut Control, run: usize, event: Event) {
     advance_rounds(control, run, event.time);
     control.runs[run].events.push(event);
     control.known.saw(control.runs[run].game(), event);
-    let recording = control.recording.as_ref();
-    let recording = recording.filter(|_| control.holder() == Some(run) && late::marks(control));
-    match recording {
-        Some((_, recording)) => recording.mark(event),
+    match late::marked(control, control.runs[run].game()) {
+        Some(recording) => recording.mark(event),
         None => decide(control, run, |policy| policy.on_event(&event)),
     }
 }

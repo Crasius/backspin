@@ -213,10 +213,10 @@ fn an_add_on_that_works_in_the_background_has_a_host_before_any_game_runs() {
     assert_eq!(next(&heard).1, ToHost::Running(Vec::new()));
 }
 
-/// A host that dies young is not started again at once; the next clip brings it back for an add-on
-/// that works in the background, and is told to it.
+/// A host that dies young is not started again at once; the end of the pause brings it back for an
+/// add-on that works in the background, although nothing is said, and not once that is switched off.
 #[test]
-fn the_next_clip_brings_back_a_host_that_died_young() {
+fn an_add_on_that_works_in_the_background_gets_its_host_back_after_the_pause() {
     let clock = manual();
     let (serves, up) = mpsc::channel();
     let own = Arc::clone(&clock) as Arc<dyn Clock>;
@@ -229,13 +229,22 @@ fn the_next_clip_brings_back_a_host_that_died_young() {
     stage.look();
     assert_eq!(stage.starts.try_iter().count(), 1);
 
-    clock.advance(LIVES);
-    let saved = ToHost::Saved("clip.mp4".to_owned());
-    stage.link.tell(saved.clone());
-    let (_host, heard) = up.recv().unwrap();
+    clock.advance(LIVES - TimeSpan::from_millis(1));
+    stage.look();
+    assert_eq!(stage.starts.try_iter().count(), 0, "not before the pause is over");
+    clock.advance(TimeSpan::from_millis(1));
+    stage.look();
+    assert_eq!(stage.starts.try_iter().count(), 1);
+    let (host, heard) = up.recv().unwrap();
     assert!(matches!(next(&heard).1, ToHost::Hello { .. }));
     assert_eq!(next(&heard).1, ToHost::Running(Vec::new()));
-    assert_eq!(next(&heard).1, saved);
+
+    drop(host);
+    assert_eq!(stage.engine.recv().unwrap(), FromHost::Silent(String::new()));
+    stage.link.needs(Needs::Games);
+    clock.advance(LIVES);
+    stage.look();
+    assert_eq!(stage.starts.try_iter().count(), 0, "nobody wants it any more");
 }
 
 /// A host that is about to end takes a line once more. It is no host that died young: the next one is

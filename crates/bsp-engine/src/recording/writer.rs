@@ -20,7 +20,8 @@
 //!   overflowed, a video feed its producer cut (`recording::feed`, End), or a write error. After a
 //!   cut the audio is taken up to the last video frame and the rest dropped, so the file does not
 //!   go on without a picture (audio written before the cut showed may pass that frame by the
-//!   video's latency behind the audio, tens of milliseconds). The writer finishes the file; if finishing fails, the sidecar
+//!   video's latency behind the audio, tens of milliseconds). The writer finishes the file, waits
+//!   while its marks are open (`crate::recording`), then writes the sidecar; if finishing fails, the sidecar
 //!   comes from the file's own content as in crash recovery (`recording::state`). Markers are the
 //!   events the control thread logged during the recording, its course the round states and
 //!   matches it logged ([`keep_course`]), and the facets are the ones its slot
@@ -57,10 +58,10 @@ use crate::clips::platform;
 use crate::clips::sidecar::{self, Draft, Written};
 use crate::clips::timeline::{SessionSpecs, TrackTimeline, Tracks, sample_duration};
 use crate::clips::window::markers;
-use crate::recording::Marks;
 use crate::recording::feed::{FeedConsumer, Record, Stream};
 use crate::recording::input::InputFile;
 use crate::recording::state::{self, RecordingState};
+use crate::recording::{Marks, take_closed};
 
 /// How a recording ended.
 #[derive(Debug)]
@@ -299,9 +300,6 @@ fn follow_input(open: &mut Open, video_at: bsp_model::time::Timestamp) {
 
 fn finish(open: Open, parts: &WriterParts) -> Result<ClipEntry, String> {
     let Open { writer, tracks, mut sidecar, path, origin, last_video, input, .. } = open;
-    let marks = std::mem::take(&mut *parts.markers.lock().unwrap_or_else(PoisonError::into_inner));
-    sidecar.facets.clone_from(&parts.facets.lock().unwrap_or_else(PoisonError::into_inner));
-    sidecar.ext.clone_from(&parts.known.lock().unwrap_or_else(PoisonError::into_inner));
     let finished = writer.finish();
     // The feeds are read to their end: the rest yields to the game (module doc, Priority).
     if let Err(error) = platform::begin_background_mode() {
@@ -314,6 +312,9 @@ fn finish(open: Open, parts: &WriterParts) -> Result<ClipEntry, String> {
     {
         tracing::warn!("the recording's input track misses its end: {error}");
     }
+    let marks = take_closed(&parts.markers);
+    sidecar.facets.clone_from(&parts.facets.lock().unwrap_or_else(PoisonError::into_inner));
+    sidecar.ext.clone_from(&parts.known.lock().unwrap_or_else(PoisonError::into_inner));
     let entry = match finished {
         Ok(summary) => {
             let end = origin + summary.duration;
@@ -336,7 +337,7 @@ fn finish(open: Open, parts: &WriterParts) -> Result<ClipEntry, String> {
         }
     };
     if entry.is_ok()
-        && let Err(error) = state::clear(&parts.paths)
+        && let Err(error) = state::finished(&parts.paths, &path)
     {
         tracing::warn!("recording-state.json not removed: {error}");
     }

@@ -4,7 +4,8 @@
 //!
 //! **Each add-on is taken over once** (`Choices::taken_over`). One whose old files or secrets did
 //! not read, or whose new ones were not written, is tried again at every start, until it worked or
-//! the user has set it up anew: what they typed since counts.
+//! the user has set it up anew: what they typed since counts. So every old file is read before
+//! anything is written, and one that is there and does not read is none that is missing.
 //!
 //! | Add-on | Its settings lay in | Its secret, in the user's own store |
 //! |---|---|---|
@@ -34,7 +35,7 @@ use backspin_contract::storage::{
     Age, AgeUnit, Days, Folder, Hours, Line, Published, Quality, Rules, S3, Signed, Target,
 };
 use backspin_contract::{Blob, encode};
-use bsp_cloud::files::load_settings;
+use bsp_cloud::files::read_settings;
 use bsp_cloud::settings::{
     self as old, Addressing, AfterUpload, CloudSettings, NetworkLimits, S3Provider, TargetCheck,
     TargetId, TargetKind, UploadAge, UploadKinds,
@@ -44,8 +45,9 @@ use bsp_model::clip::InputOverlay;
 use bsp_model::ids::ClipId;
 use bsp_model::units::Bitrate;
 use bsp_storage::storage::{Before, keep_link_files};
+use bsp_store::json_file::{LoadNote, read_json};
 use bsp_store::packages::name_in_sidecars;
-use bsp_store::{AppPaths, json_file, settings_file};
+use bsp_store::{AppPaths, settings_file};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -238,14 +240,29 @@ impl From<Played> for Published {
 /// Gives the add-on `id` what the program before it knew: whether that was switched on, or `None`
 /// when there was none.
 pub(crate) fn take_over(id: &str, paths: &AppPaths, keep: &Keep) -> io::Result<Option<bool>> {
+    let is_on = is_on(id, paths)?;
     let was_there = match id {
         "s3-storage" => bucket(paths, keep)?,
         "network-share" => folder(paths, keep)?,
         "backspin-cloud" => cloud(paths, keep)?,
         _ => false,
     };
-    let is_on = || settings_file::load(paths).settings.addons.enabled(name_in_sidecars(id));
-    Ok(was_there.then(is_on))
+    Ok(was_there.then_some(is_on))
+}
+
+/// Whether the program before the add-on `id` was switched on, in the base's settings.
+fn is_on(id: &str, paths: &AppPaths) -> io::Result<bool> {
+    // The load would move a file that is none of JSON aside.
+    read_json::<serde_json::Map<String, Value>>(&paths.settings_file())?;
+    let loaded = settings_file::load(paths);
+    let is_lost = match &loaded.note {
+        Some(LoadNote::Repaired { sections, .. }) => sections.iter().any(|own| own == "addons"),
+        note => note.is_some(),
+    };
+    if is_lost {
+        return Err(io::Error::other(format!("the switches did not read: {:?}", loaded.note)));
+    }
+    Ok(loaded.settings.addons.enabled(name_in_sidecars(id)))
 }
 
 /// Whether the add-on `id` has a place already: what is taken over is written last, so the user set
@@ -263,7 +280,7 @@ fn save(keep: &Keep, name: &str, value: &impl Serialize) -> io::Result<()> {
 }
 
 fn bucket(paths: &AppPaths, keep: &Keep) -> io::Result<bool> {
-    let old = load_settings(paths).settings;
+    let old = read_settings(paths)?.unwrap_or_default();
     if old == CloudSettings::default() {
         return Ok(false);
     }
@@ -314,7 +331,7 @@ fn bucket(paths: &AppPaths, keep: &Keep) -> io::Result<bool> {
 
 fn folder(paths: &AppPaths, keep: &Keep) -> io::Result<bool> {
     let id = AddonId::new(SHARE).ok_or(io::ErrorKind::InvalidInput)?;
-    let Some(old) = load(paths, &id) else { return Ok(false) };
+    let Some(old) = load(paths, &id)? else { return Ok(false) };
     let after = old.place.as_ref().map(|own| own.after_upload).unwrap_or_default();
     let rules = rules(old.upload_after, old.kinds, after);
     save(keep, CHOSEN, &Chosen { rules, line: Line::default() })?;
@@ -337,15 +354,18 @@ fn folder(paths: &AppPaths, keep: &Keep) -> io::Result<bool> {
 
 fn cloud(paths: &AppPaths, keep: &Keep) -> io::Result<bool> {
     let id = AddonId::new("backspin-cloud").ok_or(io::ErrorKind::InvalidInput)?;
-    let Some(old) = load(paths, &id) else { return Ok(false) };
+    let Some(old) = load(paths, &id)? else { return Ok(false) };
+    // What the service said last, so the page and the menus know the plan before its next word.
+    let seen = read_json::<Value>(&paths.addon_dir(&id).join("account.json"))?;
+    let shares = read_json::<Shares>(&paths.addon_dir(&id).join("shares.json"))?;
     let rules = rules(old.upload_after, old.kinds, old.after_upload);
     save(keep, CHOSEN, &Chosen { rules, line: line(&old.network) })?;
     save(keep, SHARING, &json!({ "quality": Quality::from(old.link_quality) }))?;
-    links(paths, &id, keep)?;
+    // An attempt before this one may have got as far as here, and the user made links since.
+    if let Some(shares) = shares.filter(|_| keep.saved(LINKS).is_none()) {
+        links(paths, &id, keep, shares)?;
+    }
     if let Some(account) = old.account.filter(TargetId::is_valid) {
-        // What the service said last, so the page and the menus know the plan before its next word.
-        let file = paths.addon_dir(&id).join("account.json");
-        let seen = json_file::load_json::<Option<Value>>(&file).value;
         save(keep, KNOWN, &json!({ "account": account.as_str(), "seen": seen }))?;
         let place = Target::Signed(Signed { account: account.as_str().to_owned() });
         let before = Before { measured: old.network.measured, ..Before::default() };
@@ -358,13 +378,8 @@ fn cloud(paths: &AppPaths, keep: &Keep) -> io::Result<bool> {
 }
 
 /// The public links (module doc).
-fn links(paths: &AppPaths, id: &AddonId, keep: &Keep) -> io::Result<()> {
-    let file = paths.addon_dir(id).join("shares.json");
-    // An attempt before this one may have got as far as here, and the user made links since.
-    if !file.exists() || keep.saved(LINKS).is_some() {
-        return Ok(());
-    }
-    let Shares { links, leftovers } = json_file::load_json::<Shares>(&file).value;
+fn links(paths: &AppPaths, id: &AddonId, keep: &Keep, shares: Shares) -> io::Result<()> {
+    let Shares { links, leftovers } = shares;
     let mut files: Vec<_> = leftovers.into_iter().map(|own| (own.account, own.object)).collect();
     let mut own = Vec::new();
     for old in links {
@@ -403,9 +418,8 @@ fn sign_in() -> SignIn {
 }
 
 /// The old settings of the program `id`, when it had any.
-fn load(paths: &AppPaths, id: &AddonId) -> Option<Old> {
-    let file = paths.addon_dir(id).join("settings.json");
-    file.exists().then(|| json_file::load_json::<Old>(&file).value)
+fn load(paths: &AppPaths, id: &AddonId) -> io::Result<Option<Old>> {
+    read_json(&paths.addon_dir(id).join("settings.json"))
 }
 
 fn rules(age: UploadAge, kinds: UploadKinds, after: AfterUpload) -> Rules {

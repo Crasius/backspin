@@ -13,6 +13,7 @@ use std::sync::mpsc::{SyncSender, TrySendError};
 
 use bsp_events::poll::{PollThread, PollUpdate};
 use bsp_integration::Game;
+use bsp_model::clip::Facet;
 use bsp_model::game::{GameId, GameSource};
 use bsp_model::time::{Clock, Timestamp};
 
@@ -28,11 +29,10 @@ pub(in crate::control) fn update(control: &mut Control, update: &PollUpdate, at:
     let mut failure = None;
     let fail = |what: &str, reason| failure = Some((what.to_owned(), reason));
     control.polls.take(update, at, |event| events.push(event), fail);
-    let holder = control.front.holder().cloned();
-    let Control { facets, polls, recording, .. } = control;
+    let Control { facets, polls, .. } = control;
     let game = update.game();
-    let began = facets.follow(game, at, |kind| polls.facet(game, kind));
-    clips::tell_recording(recording.as_ref(), holder.as_ref(), (game, at), began);
+    let began = facets.follow(game, at, |kind| polls.facet(game, kind)).map(<[Facet]>::to_vec);
+    clips::tell_recording(control, (game, at), began);
     // An API that is silent states nothing: the match may go on.
     if matches!(update, PollUpdate::Said(..)) {
         clips::follow_opening(control, game, at);

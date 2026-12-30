@@ -123,6 +123,17 @@ impl Watcher {
         !self.pending.is_empty() || self.is_gone
     }
 
+    /// Whether a scan of `listing` has something to read: a new file, or one that waits to be read
+    /// again.
+    pub(super) fn finds(&self, listing: &[Entry]) -> bool {
+        listing.iter().any(|entry| self.is_new(entry))
+    }
+
+    fn is_new(&self, entry: &Entry) -> bool {
+        self.pending.iter().any(|pending| pending.name == entry.name)
+            || self.seen.is_some_and(|seen| entry.written > seen)
+    }
+
     /// Takes a listing of the folder: the first is the baseline; of each later one the new run
     /// files, read through `reads`, which also ends the scan (module doc, Stop).
     pub(super) fn scan(&mut self, listing: &[Entry], reads: &mut dyn Reads) -> Vec<Found> {
@@ -133,9 +144,7 @@ impl Watcher {
         };
         // A pending file that is gone was deleted; nothing is left to read.
         self.pending.retain(|pending| listing.iter().any(|entry| entry.name == pending.name));
-        let is_pending = |entry: &Entry| self.pending.iter().any(|p| p.name == entry.name);
-        let mut new: Vec<&Entry> =
-            listing.iter().filter(|entry| is_pending(entry) || entry.written > seen).collect();
+        let mut new: Vec<&Entry> = listing.iter().filter(|entry| self.is_new(entry)).collect();
         let Ok(series) = self.series(new.iter().map(|entry| entry.name.clone()).collect()) else {
             self.is_gone = true;
             return Vec::new();

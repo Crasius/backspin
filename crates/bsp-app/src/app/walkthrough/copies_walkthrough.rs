@@ -177,6 +177,35 @@ fn a_running_bring_back_stops_from_the_clips_menu() {
     assert!(!menu_has(&mut stage, "Stop bringing back"), "the entry goes with the job");
 }
 
+/// Regression: "Stop bringing back" stood in the open menu while that job ended and another one began
+/// on the clip, and a click on it stopped the new one.
+#[test]
+fn stop_in_a_menu_that_stands_open_stops_no_job_that_came_later() {
+    let world = World::new("copies-stop-late");
+    let entry = with_copy(&world);
+    std::fs::remove_file(&entry.video_path).unwrap();
+    let dial = bringing_dial();
+    let mut stage = ready_with(world, &dial);
+    let clip = ClipId::from_u128(2).to_string();
+    pick(&mut stage, "Bring back to this PC");
+    stage.until("the job to run", |app| app.addons.job_on(&clip).is_some());
+    let (_, first, _) = stage.harness.state().addons.job_on(&clip).unwrap();
+    stage.harness.get_by_label_contains("Round 2,").click_secondary();
+    stage.settle();
+    dial.push(FromStorage::Done { job: first, outcome: Outcome::Nothing, sentence: None });
+    stage.until("the job to end", |app| app.addons.job_on(&clip).is_none());
+    let addons = &mut stage.harness.state_mut().addons;
+    let second = addons.start(ID, BRING_BACK, Some(clip.clone())).unwrap();
+    stage.settle();
+    stage.harness.get_by_role_and_label(Role::MenuItem, "Stop bringing back").click();
+    stage.settle();
+    let cancelled = |job: u64| dial.sent().contains(&ToStorage::Cancel { job });
+    assert!(!cancelled(first) && !cancelled(second), "it is another one by now");
+    assert!(stage.harness.state().toasts.standing().next().is_some(), "and the user hears so");
+    pick(&mut stage, "Stop bringing back");
+    assert!(cancelled(second));
+}
+
 /// What clip 2's card says to a screen reader: its name, its place and what runs on it.
 fn card_says(stage: &Stage) -> String {
     let card = stage.harness.get_by_label_contains("Round 2,");

@@ -313,7 +313,7 @@ pub(super) fn sheet(ui: &Ui, stage: &mut Stage<'_>) {
     let ctx = ui.ctx().clone();
     let screen = ctx.content_rect();
     let column = (sizes::SHEET_WIDTH - 2.0 * SHEET_PAD.1 - 2.0 * sizes::SHEET_COLUMN_GAP) / 3.0;
-    let own = listed(stage.here);
+    let own = listed(ui, stage);
     let added = |group: usize| if group == sheet::ADDED_TO { own.as_slice() } else { &[] };
     let groups = sheet::SHEET.iter().enumerate();
     let rows = groups.map(|(at, group)| group.rows.len() + added(at).len()).max().unwrap_or(0);
@@ -385,7 +385,7 @@ pub(super) fn sheet(ui: &Ui, stage: &mut Stage<'_>) {
 
 /// One column of the sheet: its title over its line, then its rows, with the keys of add-ons `added`
 /// (what each does, and the key) before the last.
-fn key_group(ui: &Ui, group: &sheet::Group, added: &[(&str, &str)], head: Rect) {
+fn key_group(ui: &Ui, group: &sheet::Group, added: &[(String, String)], head: Rect) {
     let title = text::line(
         ui,
         group.title.get(),

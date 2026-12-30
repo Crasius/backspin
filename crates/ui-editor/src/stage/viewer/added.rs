@@ -5,19 +5,22 @@
 //!   (`Look::is_alone`) has the whole room between the facts and the foot until it says otherwise;
 //!   its list scrolls in it. The details come back where they were scrolled to.
 //! - **Its tools** stand in the panel's head before the star, while there is room ([`tools`]).
-//! - **Its keys** ([`take_keys`]) work in the whole Viewer while nobody types. One that opens a list
-//!   leaves full screen, where there is no panel. Those with words of their own stand in the keys'
-//!   sheet ([`listed`]).
+//! - **Its keys** ([`take_keys`]) work in the whole Viewer while nobody types, as far as the user sees
+//!   what has them: not while another page of the panel or a layer's settings stand there. In full
+//!   screen, where there is no panel, they are those the details have, and one that opens a list
+//!   leaves it. Those with words of their own stand in the keys' sheet ([`listed`]).
 //! - **No jump.** While the answer about the next clip is on its way a part keeps the height it had.
 
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use backspin_contract::link::About;
 use backspin_contract::place::Content;
 use backspin_contract::view::{Kind, Node, On, Value};
-use egui::{Context, Event, Modifiers, Rect, Sense, Ui, vec2};
-use ui_theme::theme::{icons, tokens};
-use ui_view::{Added, Places};
+use egui::{Event, Modifiers, Rect, Sense, Ui, Vec2, vec2};
+use ui_theme::theme::icons;
+use ui_theme::theme::tokens::{self, viewer};
+use ui_view::{Added, Painter, Places};
 use ui_widgets::controls::buttons::Button;
 
 use super::super::adds::{self, Here, Name, Stands};
@@ -30,6 +33,8 @@ use crate::logic::keys::Focus;
 pub(in crate::stage) struct Parts {
     /// The height each had last.
     heights: HashMap<Name, f32>,
+    /// The scope they were drawn in last, on which the lines hang that the user opened.
+    scope: Option<egui::Id>,
     /// What closes the list of the part that stands alone now, and whether Escape asked for it.
     leaves: Option<(Rc<Added>, u32)>,
     is_left: bool,
@@ -98,6 +103,7 @@ pub(super) fn alone(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) -> bool {
     let about = adds::about(stage.session.entry.id);
     let room = rect.shrink2(vec2(SIDE_PAD, 0.0));
     ui_widgets::within(ui, room.with_min_y(rect.top() + tokens::SPACE_M), |ui| {
+        stage.details.scope = Some(ui.scope_id());
         painter.node(ui, added, &about, node);
     });
     true
@@ -114,19 +120,35 @@ pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>) {
             ui.add_space(tokens::SPACE_M);
         }
         let name = adds::name_of(&part.added);
-        let wide = width - 2.0 * SIDE_PAD;
-        let (height, node) = match node_of(part) {
-            Some(node) => (painter.height(ui, (&part.added, &about), node, wide), Some(node)),
-            None => (stage.details.heights.get(&name).copied().unwrap_or_default(), None),
-        };
-        let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-        if let Some(node) = node {
+        if let Some(node) = node_of(part) {
+            let own = (&*part.added, &about, node);
+            let (height, scope) = under(ui, painter, own, (width, vec2(SIDE_PAD, 0.0)));
             stage.details.heights.insert(name, height);
-            ui_widgets::within(ui, rect.shrink2(vec2(SIDE_PAD, 0.0)), |ui| {
-                painter.node(ui, &part.added, &about, node);
-            });
+            stage.details.scope = Some(scope);
+        } else {
+            let height = stage.details.heights.get(&name).copied().unwrap_or_default();
+            ui.allocate_exact_size(vec2(width, height), Sense::hover());
         }
     }
+}
+
+/// Draws a view under what stands in `ui`, `width` wide with `pad` around it and as high as it
+/// likes; that height, and the scope it was drawn in.
+pub(super) fn under(
+    ui: &mut Ui,
+    painter: &mut Painter<'_>,
+    (added, about, node): (&Added, &About, &Node),
+    (width, pad): (f32, Vec2),
+) -> (f32, egui::Id) {
+    let room = Rect::from_min_size(ui.cursor().min, vec2(width, ui.available_height()));
+    // Where it is drawn: only that scope knows the lines the user opened.
+    let (height, scope) = ui_widgets::within(ui, room, |ui| {
+        let own = (added, about);
+        (painter.height(ui, own, node, width - 2.0 * pad.x), ui.scope_id())
+    });
+    let (whole, _) = ui.allocate_exact_size(vec2(width, height + 2.0 * pad.y), Sense::hover());
+    ui_widgets::within(ui, whole.shrink2(pad), |ui| painter.node(ui, added, about, node));
+    (height, scope)
 }
 
 /// The icon buttons the parts have for the head, in their order.
@@ -155,24 +177,39 @@ fn key_of(node: &Node) -> &str {
     }
 }
 
-/// Every node of `node` that has a key.
-fn with_key<'a>(node: &'a Node, found: &mut Vec<&'a Node>) {
-    if !key_of(node).is_empty() {
-        found.push(node);
-    }
-    for child in node.children.iter().chain(&node.tools) {
-        with_key(child, found);
+/// Calls `look` with every node of the parts that has a key and is there where they are `width` wide,
+/// and whose it is.
+fn with_key(
+    at: (&Ui, egui::Id),
+    painter: &mut Painter<'_>,
+    (here, width): (&Here, f32),
+    look: &mut dyn FnMut(&Added, &About, &Node),
+) {
+    let mut look = |added: &Added, about: &About, node: &Node| {
+        let own = std::iter::once(node).chain(&node.tools);
+        for node in own.filter(|own| !key_of(own).is_empty()) {
+            look(added, about, node);
+        }
+    };
+    for (added, root) in shown(here) {
+        painter.each_seen(at, (added, &here.about), (root, width), &mut look);
     }
 }
 
+/// How wide the parts are in full screen, where nobody sees them: as in the panel.
+const UNSEEN: f32 = viewer::PANEL - 2.0 * SIDE_PAD;
+
 /// The parts' keys for the sheet of all keys: what each does, and the key.
-pub(in crate::stage) fn listed(here: &Here) -> Vec<(&str, &str)> {
+pub(in crate::stage) fn listed(ui: &Ui, stage: &mut Stage<'_>) -> Vec<(String, String)> {
+    let Some(painter) = &mut stage.painter else { return Vec::new() };
     let mut found = Vec::new();
-    for (_, node) in shown(here) {
-        with_key(node, &mut found);
-    }
-    found.retain(|node| !node.look.key_does.is_empty());
-    found.into_iter().map(|node| (node.look.key_does.as_str(), key_of(node))).collect()
+    let at = (ui, stage.details.scope.unwrap_or(ui.scope_id()));
+    with_key(at, painter, (stage.here, UNSEEN), &mut |_, _, node| {
+        if !node.look.key_does.is_empty() {
+            found.push((node.look.key_does.clone(), key_of(node).to_owned()));
+        }
+    });
+    found
 }
 
 /// Whether `event` is the press of `key`. A sign that needs Shift on some keyboards comes as text.
@@ -189,36 +226,44 @@ fn is_press(event: &Event, key: &str) -> bool {
     }
 }
 
-/// Takes the presses that are the parts' (module doc, Its keys), while the Viewer `has_details`.
+/// Takes the presses that are the parts' (module doc, Its keys), where the Viewer has the `details`
+/// so wide.
 pub(in crate::stage) fn take_keys(
     editor: &mut Editor,
-    ctx: &Context,
-    (here, has_details): (&Here, bool),
-    places: &Places,
+    ui: &Ui,
+    (here, details): (&Here, Option<f32>),
+    painter: &mut Painter<'_>,
 ) {
-    let is_there = editor.fullscreen.is_on || has_details;
+    let (ctx, places) = (ui.ctx(), painter.places);
     let is_typing = act::focus(editor, ctx).is_none_or(|own| own == Focus::Text);
-    if editor.mode != Mode::Viewer || !is_there || is_typing {
-        return;
-    }
-    let Some(session) = &editor.session else { return };
-    let about = adds::about(session.entry.id);
+    let width = if editor.fullscreen.is_on {
+        Some(UNSEEN)
+    } else {
+        details.filter(|_| !is_covered(editor, here))
+    };
+    let Some(width) = width.filter(|_| editor.mode == Mode::Viewer && !is_typing) else { return };
     let mut opens = false;
-    for (added, root) in shown(here) {
-        let mut found = Vec::new();
-        with_key(root, &mut found);
-        for node in found {
-            let Some(action) = node.action(On::Click) else { continue };
-            let is_taken = ctx.input_mut(|input| {
-                let before = input.events.len();
-                input.events.retain(|event| !is_press(event, key_of(node)));
-                input.events.len() < before
-            });
-            if is_taken {
-                places.act(added, &about, action, Value::None);
-                opens |= matches!(node.kind, Kind::Opener { .. });
-            }
+    let at = (ui, editor.adds.details.scope.unwrap_or(ui.scope_id()));
+    with_key(at, painter, (here, width), &mut |added, about, node| {
+        let Some(action) = node.action(On::Click) else { return };
+        let is_taken = ctx.input_mut(|input| {
+            let before = input.events.len();
+            input.events.retain(|event| !is_press(event, key_of(node)));
+            input.events.len() < before
+        });
+        if is_taken {
+            places.act(added, about, action, Value::None);
+            opens |= matches!(node.kind, Kind::Opener { .. });
         }
-    }
+    });
     editor.adds.details.has_opened = opens;
+}
+
+/// Whether something else stands where the parts do: the settings of a layer, or the panel of an
+/// add-on.
+fn is_covered(editor: &Editor, here: &Here) -> bool {
+    let overlay = editor.session.as_ref().and_then(|own| own.overlay.as_ref());
+    let layer = overlay.and_then(|own| editor.layers.get(own.edit.selected?));
+    let is_picked = |own: &Stands| editor.adds.panel.as_ref() == Some(&adds::name_of(&own.added));
+    layer.is_some() || here.panels.iter().any(is_picked)
 }

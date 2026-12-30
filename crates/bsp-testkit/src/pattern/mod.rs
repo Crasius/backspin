@@ -22,7 +22,8 @@
 //! - **Resize** ([`PatternWindow::resize`]). The render thread gives the window and its swap
 //!   chain a new size between two frames, its top-left corner, z-order and focus unchanged, as a
 //!   game does when it changes its window mode or resolution; the call returns once both have it,
-//!   so the next frame is painted at the new size. The capture's resize check drives it.
+//!   so the next frame is painted at the new size. [`PatternWindow::resize_for`] returns some
+//!   frames later instead: one after the other they drag the window's edge.
 //! - **GPU.** [`display_device`] creates a D3D11 device on the adapter that drives the primary
 //!   monitor (the machine may also have an iGPU and virtual display adapters, so the default
 //!   adapter is not it), with BGRA support and multithread protection, for the window and for the
@@ -34,5 +35,5 @@ mod code;
 mod platform;
 
 pub use code::{CODE_BITS, MIN_BLOCK, block_side, decode_counter, paint_pattern};
-pub use platform::gpu::{Readback, display_device, primary_monitor};
+pub use platform::gpu::{Readback, display_device, primary_monitor, texture_size};
 pub use platform::window::{OnScreen, PatternWindow, Phase, Present};

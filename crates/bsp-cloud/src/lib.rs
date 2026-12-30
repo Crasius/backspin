@@ -76,7 +76,7 @@ pub mod wait;
 
 bsp_i18n::catalog!("en", "de", "es");
 
-pub use copy::CloudCopy;
+pub use copy::{CloudCopy, Objects};
 pub use platform::KeyStore;
 pub use platform::{LineCounters, connection};
 pub use settings::{CloudSettings, TargetId};

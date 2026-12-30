@@ -23,8 +23,19 @@
 //! may have put one under the very name an upload wants. A rename would replace it without a word,
 //! and it may be the only copy. So the sidecar beside the place is read before the first byte and
 //! again before the rename: one that names another clip refuses the upload ([`Problem::Rejected`]),
-//! for the video and for everything beside it, and its files stay when our copy is deleted. The clip's
-//! own files are replaced.
+//! for the video and for everything beside it. The clip's own files are replaced.
+//!
+//! # Deleting
+//! From the look at a file to its end nobody can write to it or put another one in its place: it is
+//! held open for that long and deleted through the same handle ([`HeldFile`]). It has to be the file
+//! that was recorded:
+//! - by which file it is, how long, and when it was changed last (`files::version_of`), which was
+//!   recorded as its version; or
+//! - where that differs, for a backup or a move to another disk changes it too, by all of its bytes,
+//!   read back and held against the recorded sum.
+//!
+//! A video goes only where the sidecar beside it names its clip ([`Target::names`]): without one, or
+//! with one that does not read, it is somebody else's.
 //!
 //! # Proof
 //! The CRC64NVME of what is written follows from its parts' own, and no MD5 is made
@@ -83,10 +94,11 @@ use std::time::SystemTime;
 use bsp_i18n::{Kept, kept, text};
 use bsp_model::ids::ClipId;
 use bsp_model::units::ByteSize;
+use bsp_store::library::HeldFile;
 use serde::Deserialize;
 
 use super::{
-    ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, RemoteRef,
+    ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, Recorded, RemoteRef,
     RemoteStat, Resume, Session, Sink, Target, TargetError, TargetTraits, Unfinished,
 };
 use crate::limit::Limits;
@@ -97,10 +109,15 @@ use files::Going;
 
 /// A file as it was written (module doc, Proof).
 struct Made {
-    object: String,
-    stat: RemoteStat,
+    own: Recorded,
     /// When the share says it was written last.
     modified: SystemTime,
+}
+
+/// Whose clip a sidecar is.
+#[derive(Deserialize)]
+struct Named {
+    id: ClipId,
 }
 
 /// A folder on a share (module doc).
@@ -226,10 +243,6 @@ impl ShareTarget {
     /// Refuses the file `place` for an object of `clip` when it belongs to another one (module doc,
     /// Another clip's files).
     fn is_ours(&self, place: &Path, clip: Option<ClipId>) -> Result<(), TargetError> {
-        #[derive(Deserialize)]
-        struct Named {
-            id: ClipId,
-        }
         let Some(clip) = clip else { return Ok(()) };
         let bytes = match std::fs::read(place.with_extension("json")) {
             Ok(bytes) => bytes,
@@ -243,6 +256,29 @@ impl ShareTarget {
             }
             _ => Ok(()),
         }
+    }
+
+    /// What the file at `path` holds, all of it read back past Windows' cache (module doc, Proof),
+    /// named the way `etag` is.
+    fn read_back(&self, path: &Path, etag: Option<&str>) -> Result<RemoteStat, TargetError> {
+        let failed = |error| self.failed(&error, text!("share.read_back"));
+        let going = Going { limit: &self.limits.down, is_hung_up: &self.hung_up() };
+        let file = File::open(path).map_err(failed)?;
+        let version = files::version_of(&file);
+        // A copy of an earlier build is named by the MD5s of its parts.
+        let is_by_md5 = etag.is_some_and(|etag| md5_kind(&bare_etag(etag)));
+        let size = ByteSize::from_bytes(file.metadata().map_err(failed)?.len());
+        let plan = PartPlan::cut(size, self.part_size);
+        let cut = is_by_md5.then(|| plan.part_size().as_bytes());
+        let back = files::read_back(path, cut, &going)
+            .map_err(|error| self.stepped(&error, text!("share.read_back")))?;
+        let etag = if is_by_md5 {
+            expected_etag(&back.parts, plan.is_single())
+        } else {
+            mark_of(back.crc64nvme)
+        };
+        let size = ByteSize::from_bytes(back.size);
+        Ok(RemoteStat { size, etag, crc64nvme: Some(back.crc64nvme), version })
     }
 
     /// Whether the target hung up since now.
@@ -459,6 +495,7 @@ impl Target for ShareTarget {
             md5: piece.md5,
             etag: mark_of(crc),
             crc64nvme: Some(crc),
+            version: None,
         })
     }
 
@@ -487,14 +524,16 @@ impl Target for ShareTarget {
         let md5s: Vec<_> = pieces.iter().map(|piece| piece.md5).collect();
         let etag = etag_of_parts(&md5s, session.upload_id.is_none()).or(crc64nvme.map(mark_of));
         let object = session.object.clone();
-        let modified = std::fs::metadata(&place).and_then(|own| own.modified());
-        let modified = modified.map_err(|error| self.failed(&error, text!("share.finish")))?;
-        *self.made() = etag.clone().map(|etag| Made {
-            object: object.clone(),
-            stat: RemoteStat { size: ByteSize::from_bytes(sent), etag, crc64nvme },
-            modified,
+        let failed = |error| self.failed(&error, text!("share.finish"));
+        let file = File::open(&place).map_err(failed)?;
+        let modified = file.metadata().and_then(|own| own.modified()).map_err(failed)?;
+        let version = files::version_of(&file);
+        *self.made() = etag.clone().map(|etag| {
+            let size = ByteSize::from_bytes(sent);
+            let stat = RemoteStat { size, etag, crc64nvme, version: version.clone() };
+            Made { own: Recorded { object: object.clone(), stat }, modified }
         });
-        Ok(RemoteRef { object, etag })
+        Ok(RemoteRef { object, etag, version })
     }
 
     fn abort(&self, session: &Session) -> Result<(), TargetError> {
@@ -553,30 +592,17 @@ impl Target for ShareTarget {
     fn stat(&self, remote: &RemoteRef) -> Result<RemoteStat, TargetError> {
         self.connect()?;
         let path = self.path_of(&remote.object)?;
-        let going = Going { limit: &self.limits.down, is_hung_up: &self.hung_up() };
         let found = std::fs::metadata(&path);
         let found = found.map_err(|error| self.failed(&error, text!("share.read")))?;
-        let made = self.made().take_if(|made| made.object == remote.object);
+        let made = self.made().take_if(|made| made.own.object == remote.object);
         let is_as_made = |made: &Made| {
-            made.stat.size.as_bytes() == found.len()
+            made.own.stat.size.as_bytes() == found.len()
                 && found.modified().is_ok_and(|now| now == made.modified)
         };
         if let Some(made) = made.filter(is_as_made) {
-            return Ok(made.stat);
+            return Ok(made.own.stat);
         }
-        // A copy of an earlier build is named by the MD5s of its parts.
-        let is_by_md5 = remote.etag.as_ref().is_some_and(|etag| md5_kind(&bare_etag(etag)));
-        let plan = PartPlan::cut(ByteSize::from_bytes(found.len()), self.part_size);
-        let cut = is_by_md5.then(|| plan.part_size().as_bytes());
-        let back = files::read_back(&path, cut, &going)
-            .map_err(|error| self.stepped(&error, text!("share.read_back")))?;
-        let etag = if is_by_md5 {
-            expected_etag(&back.parts, plan.is_single())
-        } else {
-            mark_of(back.crc64nvme)
-        };
-        let size = ByteSize::from_bytes(back.size);
-        Ok(RemoteStat { size, etag, crc64nvme: Some(back.crc64nvme) })
+        self.read_back(&path, remote.etag.as_deref())
     }
 
     fn read(
@@ -625,21 +651,36 @@ impl Target for ShareTarget {
         Ok(at - range.start)
     }
 
-    /// By the sidecar beside it (module doc, Another clip's files): a look at the bytes would read
-    /// all of them over the network.
-    fn is_replaced(&self, remote: &RemoteRef, clip: ClipId) -> Result<bool, TargetError> {
+    /// By the sidecar beside it (module doc, Deleting). A video that is gone is nobody's.
+    fn names(&self, video: &str, clip: ClipId) -> Result<bool, TargetError> {
         self.connect()?;
-        match self.is_ours(&self.path_of(&remote.object)?, Some(clip)) {
-            Ok(()) => Ok(false),
-            Err(error) if error.is(Problem::Rejected) => Ok(true),
-            Err(error) => Err(error),
+        let video = self.path_of(video)?;
+        let failed = |error| self.failed(&error, text!("share.read"));
+        match std::fs::read(video.with_extension("json")) {
+            Ok(own) if serde_json::from_slice(&own).is_ok_and(|own: Named| own.id == clip) => {
+                Ok(true)
+            }
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(failed(error)),
+            _ => Ok(!video.try_exists().map_err(failed)?),
         }
     }
 
-    fn delete(&self, remote: &RemoteRef) -> Result<(), TargetError> {
+    fn delete(&self, own: &Recorded) -> Result<(), TargetError> {
         self.connect()?;
-        let path = self.path_of(&remote.object)?;
-        std::fs::remove_file(&path).map_err(|error| self.failed(&error, text!("share.delete")))
+        let path = self.path_of(&own.object)?;
+        let failed = |error| self.failed(&error, text!("share.delete"));
+        let held = HeldFile::open(&path).map_err(failed)?;
+        let len = held.file().metadata().map_err(failed)?.len();
+        let is_as_long = len == own.stat.size.as_bytes();
+        let version = files::version_of(held.file()).filter(|_| is_as_long);
+        let is_known = version.is_some() && version == own.stat.version;
+        let is_it = is_known
+            || is_as_long && own.stat.matches(&self.read_back(&path, Some(&own.stat.etag))?);
+        if !is_it {
+            let what = text!("share.delete");
+            return Err(TargetError::of_call(Problem::Replaced, what, text!("s3.replaced")));
+        }
+        held.delete().map_err(failed)
     }
 
     fn hang_up(&self) {

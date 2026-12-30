@@ -35,6 +35,7 @@ fn host_of(parts: &mut Parts, ctx: &egui::Context) -> Host {
     let mut host = Host::new(line, ctx, !state.setup_seen);
     host.looks = Looks::new(state.look.clone());
     host.places.set_picks(state.areas.in_force.clone());
+    host.places.set_tabs(state.tabs.clone());
     host
 }
 

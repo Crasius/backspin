@@ -10,6 +10,7 @@ pub(crate) mod convert;
 pub(crate) mod encode;
 pub(crate) mod handoff;
 pub(crate) mod inputs;
+pub(crate) mod outbox;
 pub(crate) mod pacing;
 pub(crate) mod tone;
 #[cfg(test)]

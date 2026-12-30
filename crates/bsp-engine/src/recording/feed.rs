@@ -10,9 +10,10 @@
 //! - **End.** The writer ends when the producer is gone and every record is read. A producer
 //!   that ends the video before the recording stops says why ([`FeedProducer::cut`]): the device
 //!   did not come back (`control::live`, Device loss), the capture of a parked buffer the
-//!   recording waited for did not come back (`control::live`, A recording waits) or the video's
-//!   format changed under the recording (`crate::ring`, Generations). The writer then ends the
-//!   file at the video's end.
+//!   recording waited for did not come back (`control::live`, A recording waits), the video's
+//!   format changed under the recording (`crate::ring`, Generations) or its last frames failed in
+//!   the encoder. The writer then ends the file at the video's end. A sound track says so too when
+//!   its last chunks are missing, which the recording's result names.
 //! - **Wake.** The producer owns the writer's thread ([`FeedProducer::wakes`]) and unparks it when
 //!   there is work worth a wake: after a video keyframe, which closes the fragment before it, once
 //!   a quarter of the feed came since the last wake, after an overflow and when it goes, cut or
@@ -66,6 +67,10 @@ pub(crate) enum Cut {
     /// The recording waited for its parked buffer's resume, and the resume's tries are spent
     /// (`control::live`, A recording waits).
     CaptureLost,
+    /// The encoder failed with the last of the stream, which the recording ends without.
+    Failed,
+    /// The track brought no sound any more, and its encoder kept the last of it.
+    Silent,
 }
 
 impl Cut {
@@ -75,6 +80,8 @@ impl Cut {
             Self::DeviceLost => t!("recording.device_lost"),
             Self::FormatChanged => t!("recording.format_changed"),
             Self::CaptureLost => t!("recording.capture_lost"),
+            Self::Failed => t!("lost.failed"),
+            Self::Silent => t!("lost.silent"),
         }
     }
 
@@ -83,6 +90,8 @@ impl Cut {
             Self::DeviceLost => 1,
             Self::FormatChanged => 2,
             Self::CaptureLost => 3,
+            Self::Failed => 4,
+            Self::Silent => 5,
         }
     }
 
@@ -91,6 +100,8 @@ impl Cut {
             1 => Some(Self::DeviceLost),
             2 => Some(Self::FormatChanged),
             3 => Some(Self::CaptureLost),
+            4 => Some(Self::Failed),
+            5 => Some(Self::Silent),
             _ => None,
         }
     }
@@ -258,6 +269,11 @@ impl FeedConsumer {
         let taken = take(Record { stream, pts, keyframe, data });
         chunk.commit_all();
         Some(taken)
+    }
+
+    /// The producer is gone.
+    pub(crate) fn is_abandoned(&self) -> bool {
+        self.ring.is_abandoned()
     }
 
     /// The producer is gone and every record was read.

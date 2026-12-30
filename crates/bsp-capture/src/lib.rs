@@ -37,6 +37,7 @@ pub mod programs;
 pub mod proof;
 mod running;
 pub mod session;
+mod size;
 pub mod watcher;
 
 pub use display::{ColourDue, ColourWatch};

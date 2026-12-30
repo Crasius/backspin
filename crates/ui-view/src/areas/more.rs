@@ -1,8 +1,11 @@
 //! "More" at the end of a replaced area: what other add-ons have in parts of it that the
-//! replacement put nowhere. A menu lists it by its titles, and the one that is picked opens over
-//! the button as it was found out with the area ([`super::composed`]): its view, or for what is no
-//! view of its own the part of the app it stands in. Rows that read the same say whose they are, and
-//! those of one add-on where they stand.
+//! replacement shows nowhere, and parts of its own that it left out. A menu lists it by its titles,
+//! and the one that is picked opens over the button as it was found out with the area
+//! ([`super::composed`]): its view, or for what is no view of its own the part of the app it stands
+//! in. One there is no room for rests, and says so. Rows that read the same say whose they are, and
+//! those of one add-on where they stand. The menu holds its rows as every other does
+//! ([`crate::menu`]): who answers while it is open moves nothing in it, and what is gone by the
+//! time it is picked opens nothing else.
 //!
 //! It belongs to the replacement: while that is only painted, the button rests and nothing is open.
 
@@ -11,10 +14,12 @@ use egui::{Align, Id, Layout, Rect, Response, Ui, UiBuilder, vec2};
 use ui_theme::theme::icons;
 use ui_theme::theme::tokens;
 use ui_widgets::controls::buttons::Button;
-use ui_widgets::controls::menu::{self, Entry};
+use ui_widgets::controls::menu::toggle_below;
 
-use super::composed::{LeftOut, Opens};
-use super::{Stand, Walk, ask_view, draw_view};
+use super::composed::{LeftOut, Level, Opens};
+use super::{At, Next, Stand, Walk, ask_view, draw_view};
+use crate::limits::{self, Refused};
+use crate::menu::{self, Line, Whose};
 use crate::painter::{Painter, Paints};
 use crate::popup;
 use crate::stage::eid;
@@ -24,8 +29,14 @@ pub(super) const HEIGHT: f32 = tokens::SPACE_XS + tokens::CONTROL_HEIGHT_SMALL;
 /// How wide a part of the app stands in the popover, where the window has room for it.
 const PART: f32 = 640.0;
 
-/// What is open: the add-on, its contribution, and the area that stands in.
-type Opened = Option<[String; 3]>;
+/// One of them, with the area it stands in and which part it is there, as a row of the menu says it.
+type Name = (Whose, Where);
+type Where = (String, Option<usize>);
+
+/// What is open: the add-on, its contribution and where that stands. It stays open while what it is
+/// about becomes something else.
+type Place = ([String; 2], Where);
+type Opened = Option<Place>;
 
 /// How wide a part of the app stands in the popover now.
 pub(super) fn width(ui: &Ui) -> f32 {
@@ -36,8 +47,22 @@ fn id(stand: &Stand<'_>) -> Id {
     eid(stand.at.id).with("more")
 }
 
-fn name_of(own: &LeftOut) -> [String; 3] {
-    [&own.added.addon, &own.added.contribution.id, &own.area].map(Clone::clone)
+fn name_of(own: &LeftOut) -> Name {
+    (own.added.whose(own.about.clone()), (own.area.clone(), own.part))
+}
+
+fn place_of(own: &LeftOut) -> Place {
+    let whose = [&own.added.addon, &own.added.contribution.id].map(Clone::clone);
+    (whose, (own.area.clone(), own.part))
+}
+
+/// Its row in the menu.
+fn row(own: &LeftOut, all: &[LeftOut]) -> Line<Name> {
+    let line = Line::new(title(own, all), name_of(own));
+    match own.opens {
+        Opens::Refused => line.because(&limits::words(&Refused::Large, &own.added.addon_name)),
+        _ => line,
+    }
 }
 
 /// Draws the button at the end of `rect`, and what it opens.
@@ -62,16 +87,19 @@ pub(super) fn show(
         return;
     }
     if response.clicked() {
-        menu::toggle_below(ui, &response);
+        toggle_below(ui, &response);
     }
-    let titles: Vec<String> = left_out.iter().map(|own| title(own, left_out)).collect();
-    let entries: Vec<Entry<'_>> = titles.iter().map(|own| Entry::item(own)).collect();
+    let row = |own| row(own, left_out);
+    let held = menu::held(ui, &response, || [left_out.iter().map(row).collect::<Vec<_>>()]);
+    let picked = held.and_then(|held| menu::show(ui, &response, &*held.what));
     let mut opened: Opened = ui.data(|data| data.get_temp(id)).flatten();
-    if let Some(own) = menu::context_menu(ui, &response, entries).and_then(|at| left_out.get(at)) {
-        opened = Some(name_of(own));
+    if let Some(name) = picked {
+        match left_out.iter().find(|own| name_of(own) == name) {
+            Some(own) => opened = Some(place_of(own)),
+            None => painter.places.says_gone(&name.0.addon),
+        }
     }
-    let shown = left_out.iter().zip(&titles);
-    let shown = shown.into_iter().find(|(own, _)| opened.as_ref() == Some(&name_of(own)));
+    let shown = left_out.iter().find(|own| opened.as_ref() == Some(&place_of(own)));
     if shown.is_none_or(|own| over(ui, painter, stand, own, &response)) {
         if shown.is_some() {
             ui.memory_mut(|memory| memory.request_focus(response.id));
@@ -85,8 +113,8 @@ pub(super) fn show(
 pub(super) fn go(ui: &Ui, painter: &mut Painter<'_>, stand: &mut Stand<'_>, walk: &mut Walk<'_>) {
     let opened: Opened = ui.data(|data| data.get_temp(id(stand))).flatten();
     let Some(opened) = opened else { return };
-    let Some(own) = stand.own.left_out.iter().find(|own| name_of(own) == opened) else { return };
-    let at = stand.at.leaves_out(&own.area, &own.about);
+    let Some(own) = stand.own.left_out.iter().find(|own| place_of(own) == opened) else { return };
+    let at = at(stand.at, own);
     match &own.opens {
         Opens::Itself(level) => {
             let look = (at.now.palette, at.id_of(level));
@@ -95,24 +123,39 @@ pub(super) fn go(ui: &Ui, painter: &mut Painter<'_>, stand: &mut Stand<'_>, walk
                 walk.view(ui, d, (node, id), width);
             });
         }
+        Opens::Part(level) => {
+            let mut stand = Stand { at: &at, ..stand.then(Next::Surface) };
+            stand.walk_view(ui, painter, (level, part_wide(ui, level)), walk);
+        }
         Opens::Area(own) => {
             Stand::new(&mut *stand.surface, &at, own).walk(ui, painter, width(ui), walk);
         }
-        Opens::Apps => {}
+        Opens::Apps | Opens::Refused => {}
     }
 }
 
+/// Where it stands in the popover. A part of the replacement is a view of its own there.
+fn at<'s>(at: &'s At<'_>, own: &'s LeftOut) -> At<'s> {
+    let at = at.leaves_out(&own.area, &own.about);
+    let id = own.part.map_or(at.id, |part| at.id.with(("part", part)));
+    At { id, ..at }
+}
+
 /// How wide a view is in the popover.
-fn wide(level: &super::Level) -> f32 {
+fn wide(level: &Level) -> f32 {
     level.node().and_then(|node| node.look.width).unwrap_or(popup::WIDTH)
+}
+
+/// The same for a part of the replacement, which may be all the app has there.
+fn part_wide(ui: &Ui, level: &Level) -> f32 {
+    if level.has_original { width(ui) } else { wide(level) }
 }
 
 /// What the user knows it by: its title, with the add-on's name where another one reads the same and
 /// the area it stands in where that is of the same add-on.
 fn title(own: &LeftOut, all: &[LeftOut]) -> String {
-    let name = own.added.addon_name.as_str();
-    let title = own.added.contribution.title.as_str();
-    let is_same = |other: &&LeftOut| other.added.contribution.title == title;
+    let (name, title) = (own.added.addon_name.as_str(), own.title.as_str());
+    let is_same = |other: &&LeftOut| other.title == title;
     let of_it = all.iter().filter(is_same).filter(|other| other.added.addon == own.added.addon);
     let mut words = vec![title];
     if title.is_empty() || all.iter().filter(is_same).count() > 1 {
@@ -130,6 +173,7 @@ fn title(own: &LeftOut, all: &[LeftOut]) -> String {
 pub(super) fn area(name: &str) -> String {
     let last = name.rsplit('/').next().unwrap_or(name);
     let words = match name {
+        "backspin/player" => t!("areas.player"),
         "backspin/player/picture" => t!("areas.picture"),
         "backspin/player/timeline" => t!("areas.timeline"),
         "backspin/player/controls" => t!("areas.controls"),
@@ -145,14 +189,15 @@ fn over(
     ui: &Ui,
     painter: &mut Painter<'_>,
     stand: &mut Stand<'_>,
-    (own, title): (&LeftOut, &String),
+    own: &LeftOut,
     button: &Response,
 ) -> bool {
     let ctx = ui.ctx();
-    let id = button.id.with(("over", name_of(own)));
-    let frame = popup::Frame { id, title, anchor: button.rect };
+    let title = title(own, &stand.own.left_out);
+    let id = button.id.with(("over", place_of(own)));
+    let frame = popup::Frame { id, title: &title, anchor: button.rect };
     let measuring = frame.measuring(ctx);
-    let at = stand.at.leaves_out(&own.area, &own.about);
+    let at = at(stand.at, own);
     // As high as it is, or as the window lets it be.
     let room = |ui: &Ui, high: f32| {
         let rect = ui.available_rect_before_wrap();
@@ -169,6 +214,16 @@ fn over(
                 draw_view(ui, &mut painter, (level, &at), room(ui, high));
             })
         }
+        Opens::Part(level) => {
+            let width = part_wide(ui, level);
+            let mut stand = Stand { at: &at, ..stand.then(Next::Surface) };
+            let high = stand.view_high(&measuring, painter, level, width);
+            frame.show(ctx, vec2(width, high), |ui| {
+                stand.view(ui, painter, level, room(ui, high));
+            })
+        }
+        // Its row opens nothing.
+        Opens::Refused => true,
         Opens::Area(own) => {
             let mut own = Stand::new(&mut *stand.surface, &at, own);
             let high = own.high(&measuring, painter, width(ui));

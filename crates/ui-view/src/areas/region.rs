@@ -286,20 +286,29 @@ pub(super) fn walk<'d>(
             d.begin(ui, node, id, width);
             walk.tree(ui, d, once((node, id)), width);
         }),
-        Is::One(Leaf::Its) => walk.tree(ui, d, bsp_view::children(node, id), width),
-        Is::One(Leaf::View(level, at)) => {
-            one(d, ui, (level, at), width, |d, node, id| walk.view(ui, d, (node, id), width));
-        }
-        Is::One(Leaf::Line(_)) => walk.by.reads(),
-        Is::Nothing if d.stage.painter.stand.is_none() => {
-            walk.by.stops_at(node);
-            if node.kind == Kind::Added {
-                walk.tree(ui, d, bsp_view::children(node, id), width);
+        Is::One(leaf) => {
+            passes(d, node);
+            match leaf {
+                Leaf::Its => walk.tree(ui, d, bsp_view::children(node, id), width),
+                Leaf::View(level, at) if walk.by.asks_guests() => {
+                    one(d, ui, (level, at), width, |d, node, id| {
+                        walk.view(ui, d, (node, id), width);
+                    });
+                }
+                Leaf::View(..) | Leaf::Line(_) => walk.by.reads(),
             }
         }
+        Is::Nothing if d.stage.painter.stand.is_none() => walk.by.stops_at(node, width),
         Is::Nothing => {}
     }
     false
+}
+
+/// The user finds those of an arrangement that are in `node`.
+pub(super) fn passes(d: &Drawer<'_, '_>, node: &Node) {
+    if let Some(guests) = d.stage.painter.guests {
+        guests.finds(node);
+    }
 }
 
 /// The painter of a view for something in it, and what the view stands around.

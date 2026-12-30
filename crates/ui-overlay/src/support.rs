@@ -40,7 +40,8 @@ pub fn keys() -> Part {
 fn added(addon: &str, id: &str, title: &str, layer: Layer) -> Rc<Added> {
     let mut contribution = Contribution::new(id, Place::Overlay, title);
     contribution.layer = Some(Box::new(layer));
-    Rc::new(Added { addon: addon.to_owned(), addon_name: title.to_owned(), contribution })
+    let (addon, addon_name) = (addon.to_owned(), title.to_owned());
+    Rc::new(Added { addon, addon_name, stamp: 0, contribution })
 }
 
 /// The mouse pad and the keyboard.

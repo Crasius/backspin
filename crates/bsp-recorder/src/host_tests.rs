@@ -6,7 +6,7 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::mpsc::Receiver;
 use std::thread;
 
-use backspin_contract::link::{About, Who};
+use backspin_contract::link::{Who, Whose};
 use backspin_contract::message::{GameRun, topic};
 use backspin_contract::op::{Fault, FaultKind, RecorderOp};
 use backspin_contract::package::{Package, Setup};
@@ -190,7 +190,7 @@ fn saved(clip: u128) -> ToHost {
 /// The entry of an add-on in the tray menu.
 fn picked() -> ToHost {
     let (addon, contribution) = ("lamp".to_owned(), "on".to_owned());
-    ToHost::Run { addon, contribution, about: About::None }
+    ToHost::Run(Whose { addon, contribution, ..Whose::default() })
 }
 
 /// The first word starts the host; it hears who is there and which game runs, answers a question,
@@ -760,7 +760,7 @@ fn an_entry_of_the_tray_menu_starts_the_host_and_its_word_comes_back() {
     stage.starts.recv().unwrap();
     let (host, heard) = up.recv().unwrap();
     let client = loop {
-        if let (client, message @ ToHost::Run { .. }) = next(&heard) {
+        if let (client, message @ ToHost::Run(_)) = next(&heard) {
             assert_eq!(message, picked());
             break client;
         }

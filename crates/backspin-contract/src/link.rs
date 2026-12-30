@@ -85,6 +85,27 @@ pub struct ShownWall {
     pub all: u32,
 }
 
+/// Something of an add-on as the user read it, for whoever carries out a pick of it later: a line
+/// of a menu that was open meanwhile, a button in a bar, an entry of the tray. It names all that was
+/// read, so either exactly that is still there or nothing is done.
+///
+/// The package says where it stands: a contribution has one place.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Whose {
+    pub addon: String,
+    /// The package it is of ([`AddonState::stamp`]); zero for a tool that does not know.
+    #[serde(skip_serializing_if = "is_default")]
+    pub stamp: u64,
+    /// Its contribution, or the action of a storage.
+    pub contribution: String,
+    /// What it is about; clips are those it was offered for.
+    pub about: About,
+    /// The work it is about, for one that stops that.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub job: Option<u64>,
+}
+
 /// Who opened the pipe.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Who {
@@ -121,11 +142,9 @@ pub enum ToHost {
         /// click stands behind what the add-on does then.
         by_itself: bool,
     },
-    Run {
-        addon: String,
-        contribution: String,
-        about: About,
-    },
+    /// The user picked something that runs. Where it is gone by now, or another one, nothing runs
+    /// and whoever sent this hears so.
+    Run(Whose),
     /// The answer to a [`FromHost::Ask`].
     Answer {
         ask: u64,
@@ -151,6 +170,15 @@ pub enum ToHost {
         permission: crate::package::Permission,
         is_allowed: bool,
     },
+    /// The user does not want to see a piece of the add-on, or does again: a contribution by its id,
+    /// or its look (`:look`). It stands nowhere then.
+    HidePiece {
+        addon: String,
+        piece: String,
+        is_hidden: bool,
+    },
+    /// The user put the add-ons in this order, by their ids. Those it does not name come after them.
+    OrderAddons(Vec<String>),
     /// Changed values of the add-on's settings, as an encoded map from key to value; a null takes
     /// one back. They are for all or for a game.
     SaveSettings {
@@ -335,6 +363,9 @@ pub struct Answered {
 #[serde(default)]
 pub struct AddonState {
     pub package: Package,
+    /// What tells this package from every other one of its id that was here before or comes after.
+    #[serde(skip_serializing_if = "is_default")]
+    pub stamp: u64,
     /// Its folder.
     pub folder: String,
     pub is_on: bool,
@@ -342,6 +373,9 @@ pub struct AddonState {
     /// The permissions the user took back.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub refused: Vec<crate::package::Permission>,
+    /// The pieces the user does not want to see ([`ToHost::HidePiece`]).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hidden: Vec<String>,
     /// Its settings now, an encoded map from key to value.
     pub settings: Blob,
     /// What the user set for a game alone, by game, each an encoded map as well.

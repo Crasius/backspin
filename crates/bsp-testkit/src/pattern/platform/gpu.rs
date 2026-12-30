@@ -157,3 +157,11 @@ impl Readback {
         Ok(texture)
     }
 }
+
+/// The size of `texture` as (width, height), of which a captured picture may be a part.
+pub fn texture_size(texture: &ID3D11Texture2D) -> (u32, u32) {
+    let mut described = D3D11_TEXTURE2D_DESC::default();
+    // SAFETY: a plain call on a live texture; `described` is a valid local.
+    unsafe { texture.GetDesc(&raw mut described) };
+    (described.Width, described.Height)
+}

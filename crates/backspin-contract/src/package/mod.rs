@@ -38,6 +38,9 @@ pub const CODE_FILE: &str = "addon.wasm";
 
 pub const COMPILED_FILE: &str = "addon.cwasm";
 
+/// The most things a package adds (our own bound): every place goes through those of all add-ons.
+pub const CONTRIBUTIONS: usize = 256;
+
 /// Whether `id` can name an add-on: words of small letters and digits with `-` between them, at
 /// most 48 characters, no name Windows keeps for a device, and not the app's own
 /// ([`area::OWNER`]). It is then safe as a folder, a file and a part of a name.
@@ -265,6 +268,10 @@ impl Setup {
     /// What is wrong with it, a sentence for each. `pack` and a test refuse it with these, and so
     /// does whoever reads a package: nobody has to have made it with `pack`.
     pub fn problems(&self) -> Vec<String> {
+        let count = self.contributions.len();
+        if count > CONTRIBUTIONS {
+            return vec![format!("it adds {count} things, and {CONTRIBUTIONS} are the most")];
+        }
         let mut problems = Vec::new();
         let mut ids = std::collections::BTreeSet::new();
         for own in &self.contributions {
@@ -501,6 +508,18 @@ mod tests {
         let reason = "to notice kills".to_owned();
         own.permissions.push(Wish { permission: Permission::Game, reason });
         assert_eq!(own.problems(), [""; 0]);
+    }
+
+    /// Regression: a package could add as many things as it liked, which every place it adds to went
+    /// through.
+    #[test]
+    fn an_add_on_adds_so_many_things_and_no_more() {
+        let own = |count: usize| {
+            let own = |at: usize| Contribution::new(format!("t{at}"), Place::Tray, "Entry");
+            Setup { contributions: (0..count).map(own).collect(), ..Setup::default() }.problems()
+        };
+        assert_eq!(own(CONTRIBUTIONS), [""; 0]);
+        assert_eq!(own(CONTRIBUTIONS + 1), ["it adds 257 things, and 256 are the most"]);
     }
 
     #[test]

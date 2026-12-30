@@ -24,7 +24,7 @@ use crate::runner::walls::Wall;
 use crate::world::World;
 use crate::{runner, takeover};
 
-pub use crate::points::{Asked, Points, Step};
+pub use crate::points::{Asked, Points, Step, is_for_a_point};
 
 /// What a test puts in the place of the world outside the host.
 #[derive(Default)]
@@ -75,7 +75,7 @@ impl Clips {
     pub fn read(paths: AppPaths) -> Self {
         let library = Library::default();
         let mut desk = Desk::new(paths, None, library.clone(), Box::new(|_| {}));
-        desk.load();
+        desk.load_clips();
         Self { library, desk, wall: Wall::default() }
     }
 

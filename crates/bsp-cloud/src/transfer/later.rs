@@ -52,11 +52,14 @@ pub(super) fn upload_beside(
         });
         match sent {
             Ok((sent, is_label)) => {
+                let extension = (*extension).to_owned();
                 if is_label {
-                    copy.beside.insert((*extension).to_owned(), sent.object);
+                    copy.beside.insert(extension.clone(), sent.own.object);
+                } else {
+                    copy.objects.beside.insert(extension.clone(), sent.own);
                 }
                 if let Some(mark) = sent.mark {
-                    copy.sent.insert((*extension).to_owned(), mark);
+                    copy.sent.insert(extension, mark);
                 }
             }
             // It went since the look: what the target has of it stays.

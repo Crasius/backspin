@@ -108,11 +108,14 @@ pub struct AddonAsk {
     /// The delete dialog's "also there": once the copy is deleted, the app deletes the clip
     /// here too ([`crate::Library::delete_here`]).
     pub then_delete: bool,
+    /// The job it stops ([`Offer::job`]).
+    pub job: Option<u64>,
 }
 
 impl AddonAsk {
     pub fn of(clip: ClipId, offer: &Offer) -> Self {
-        Self { clip, addon: offer.addon.clone(), action: offer.action.clone(), then_delete: false }
+        let Offer { addon, action, job, .. } = offer.clone();
+        Self { clip, addon, action, then_delete: false, job }
     }
 }
 
@@ -392,7 +395,7 @@ fn side(points: f32) -> i8 {
 /// Draws the head's controls into `ui` (module doc, `head`).
 pub(crate) fn show_head(ui: &mut Ui, page: &mut Page<'_>) {
     page.is_covered = page.state.is_covered;
-    added::menu::keys(ui, page, ui_view::KeyTurn::First);
+    added::keys::take(ui, page, ui_view::KeyTurn::First);
     head::show(ui, page);
 }
 
@@ -437,7 +440,7 @@ pub(crate) fn show(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) {
     page.keep_selection();
     select::keys(ui, page, &page.order());
     added::rail::keys(ui, page, view);
-    added::menu::keys(ui, page, ui_view::KeyTurn::Last);
+    added::keys::take(ui, page, ui_view::KeyTurn::Last);
     let panel_width = if page.state.details.is_open() { tokens::DETAILS_WIDTH } else { 0.0 };
     let (rail, full_rest) = added::rail::split(full, page, panel_width);
     if let Some(rail) = rail {

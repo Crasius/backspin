@@ -37,6 +37,7 @@ mod platform;
 pub mod beside;
 pub mod check;
 pub mod copies;
+pub mod deletes;
 pub mod export;
 pub mod language;
 pub mod library;

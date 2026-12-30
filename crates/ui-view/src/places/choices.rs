@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use backspin_contract::link::{About, ToHost};
+use backspin_contract::link::{About, Condition, ToHost};
 use backspin_contract::message::ViewId;
 use backspin_contract::place::Content;
 use backspin_contract::view::Value;
@@ -45,13 +45,18 @@ impl Places {
         let Choice { whose, entry } = choice;
         let is_there = match entry {
             None => self.named(whose).map(|added| self.run(&added, whose.about.clone())).is_some(),
-            Some((answer, action)) => self.act_on(*answer, *action),
+            // An answer is of one start of one package: it says all but what the user hid.
+            Some((answer, action)) => !self.is_hidden(whose) && self.act_on(*answer, *action),
         };
         if !is_there {
-            tracing::info!(addon = whose.addon, "what was picked in a menu is gone");
-            let line = t!("menu.gone").to_owned();
-            self.failed.borrow_mut().push((whose.addon.clone(), line));
+            self.says_gone(&whose.addon);
         }
+    }
+
+    /// The user picked something of `addon` in a menu that is not there any more: they are told.
+    pub fn says_gone(&self, addon: &str) {
+        tracing::info!(addon, "what was picked in a menu is gone");
+        self.failed.borrow_mut().push((addon.to_owned(), t!("menu.gone").to_owned()));
     }
 
     /// Has the add-on do `action` as it stood in `answer`; whether it still knows that one.
@@ -67,12 +72,27 @@ impl Places {
         true
     }
 
-    /// What an add-on that is on has under these names.
-    fn named(&self, whose: &Whose) -> Option<Rc<Added>> {
-        let added = self.added.borrow();
+    /// What `whose` names, while the user can have it: its add-on is on, is still that package and
+    /// can run, and they have not hidden it.
+    pub fn named(&self, whose: &Whose) -> Option<Rc<Added>> {
+        if self.is_hidden(whose) || !self.can_run(&whose.addon) {
+            return None;
+        }
         let is_it = |own: &&Rc<Added>| {
-            own.addon == whose.addon && own.contribution.id == whose.contribution
+            (&own.addon, own.stamp, &own.contribution.id)
+                == (&whose.addon, whose.stamp, &whose.contribution)
         };
-        added.iter().find(is_it).cloned()
+        self.added.borrow().iter().find(is_it).cloned()
+    }
+
+    fn is_hidden(&self, whose: &Whose) -> bool {
+        self.hidden.borrow().contains(&format!("{}/{}", whose.addon, whose.contribution))
+    }
+
+    /// Whether the add-on would be started for something the user does: one that only crashed is.
+    fn can_run(&self, addon: &str) -> bool {
+        let addons = self.addons.borrow();
+        let own = addons.iter().find(|own| own.package.id == addon);
+        own.is_some_and(|own| !matches!(own.condition, Condition::Paused(_) | Condition::Cannot(_)))
     }
 }

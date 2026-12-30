@@ -48,7 +48,8 @@ use bsp_store::library::{self, ClipEntry, CopyPatch, input, picture, strip};
 
 use super::mailbox::{Mail, Post};
 use super::{Files, Sweep, Words};
-use crate::beside::{self, Sender, StaysInUse, delete_copy, drop_old_input};
+use crate::beside::{self, Sender, StaysInUse, drop_old_input};
+use crate::deletes::{Deleted, delete_copy};
 use crate::library::leaves_after_upload;
 use crate::uploads::jobs::Seat;
 use crate::uploads::line::Address;
@@ -243,10 +244,12 @@ fn copy(bench: &Bench, entry: &ClipEntry) -> Result<Stored, Failure> {
     if let Err(error) = journal::remove(&journal) {
         tracing::warn!("The journal of clip {} stays: {error}", entry.id);
     }
-    if let Some(before) = before.filter(|before| verified && is_left_over(before, &copy))
-        && let Err(error) = delete_copy(bench.target.as_ref(), entry.id, &before)
-    {
-        tracing::warn!("The replaced copy of clip {} stays: {error}", entry.id);
+    if let Some(before) = before.filter(|before| verified && is_left_over(before, &copy)) {
+        match delete_copy(bench.target.as_ref(), entry.id, &before) {
+            Ok(Deleted::Whole) => {}
+            Ok(left) => tracing::warn!("Of the replaced copy of clip {}: {left:?}", entry.id),
+            Err(error) => tracing::warn!("The replaced copy of clip {} stays: {error}", entry.id),
+        }
     }
     let removed = verified && release(bench, &recorded, &copy);
     Ok(Stored { verified, removed })

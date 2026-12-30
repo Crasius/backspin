@@ -112,23 +112,23 @@ pub struct Places {
     failed: RefCell<Vec<(String, String)>>,
     /// How often each add-on failed at something.
     failures: RefCell<HashMap<String, u64>>,
-    /// What the user hid, by `<add-on>/<contribution>`.
+    /// What the user hid, by `<add-on>/<piece>`, as the host said last.
     hidden: RefCell<Vec<String>>,
     /// Who stands in each region somebody stands in ([`Places::here`]).
     regions: RefCell<HashMap<String, Rc<Here>>>,
     /// The same by every name such a region is or lies in ([`Places::taken`]).
     within: RefCell<HashMap<String, areas::Within>>,
     picks: RefCell<Rc<Vec<Pick>>>,
+    /// Whose tab the user picked in each area and region ([`Places::tabs`]).
+    tabs: RefCell<Rc<BTreeMap<String, String>>>,
     /// The picks each switch took that the host has not confirmed.
     taken_by: RefCell<HashMap<String, Vec<Pick>>>,
     /// What the areas are composed of in this frame, each by its place and its width.
     composed: RefCell<HashMap<(bsp_view::Id, u32), Rc<Composition>>>,
     /// What each contribution showed at its place in the last frame, and in this one so far.
     last: RefCell<HashMap<bsp_view::Id, areas::Last>>,
-    /// The areas whose older parts stand elsewhere, each with the frame that found it out.
-    moved: RefCell<HashMap<String, u64>>,
-    /// What each contribution that decides whether it is there said last ([`Places::stands`]).
-    stood: RefCell<HashMap<(String, String), bool>>,
+    /// Whether the older parts of an area stand elsewhere, with the frame that found it out.
+    moved: RefCell<HashMap<String, (u64, bool)>>,
     /// The keys the app gave pieces, by `add-on/piece` ([`Places::set_keys`]).
     shortcuts: RefCell<HashMap<String, Option<String>>>,
     /// The looks of the add-ons' own surfaces ([`crate::looks`]).
@@ -176,11 +176,11 @@ impl Places {
             regions: RefCell::default(),
             within: RefCell::default(),
             picks: RefCell::default(),
+            tabs: RefCell::default(),
             taken_by: RefCell::default(),
             composed: RefCell::default(),
             last: RefCell::default(),
             moved: RefCell::default(),
-            stood: RefCell::default(),
             shortcuts: RefCell::default(),
             looks: RefCell::default(),
             picked: Cell::new(None),
@@ -435,6 +435,7 @@ impl Places {
                 Rc::new(Added {
                     addon: addon.package.id.clone(),
                     addon_name: addon.package.name.clone(),
+                    stamp: addon.stamp,
                     contribution,
                 })
             }));
@@ -452,10 +453,8 @@ impl Places {
             self.close(&key);
         }
         self.end_runs(&addons);
-        self.stood
-            .borrow_mut()
-            .retain(|(addon, _), _| addons.iter().any(|own| own.is_on && own.package.id == *addon));
         *self.added.borrow_mut() = added;
+        *self.hidden.borrow_mut() = hidden(&addons);
         self.settle_areas();
         let looks = looks::own(&addons, &self.looks.borrow());
         *self.looks.borrow_mut() = looks;
@@ -604,10 +603,17 @@ impl Places {
         (!self.hidden.borrow().iter().any(is_off)).then(|| Arc::clone(&own.look))
     }
 
-    /// What the user hid, by `<add-on>/<contribution>`.
-    pub fn set_hidden(&self, hidden: Vec<String>) {
-        *self.hidden.borrow_mut() = hidden;
-        self.settle_areas();
+    /// The user does not want to see a piece of an add-on, or does again: a contribution by its id, or
+    /// its look ([`looks::OWN`]). It holds once the host has kept it, for the recorder too.
+    pub fn hide(&self, addon: &str, piece: &str, is_hidden: bool) {
+        let (addon, piece) = (addon.to_owned(), piece.to_owned());
+        self.link.send(ToHost::HidePiece { addon, piece, is_hidden });
+    }
+
+    /// The user puts the add-ons in this order, by their ids; so stands what they have for one
+    /// place. The host answers with its list.
+    pub fn put_in_order(&self, order: Vec<String>) {
+        self.link.send(ToHost::OrderAddons(order));
     }
 
     /// The keys pieces have instead of the ones their add-ons ask for, by `add-on/piece`; one
@@ -623,6 +629,15 @@ impl Places {
     }
 }
 
+/// What the user hid of these, by `<add-on>/<piece>`.
+fn hidden(addons: &[AddonState]) -> Vec<String> {
+    let of = |own: &AddonState| {
+        let id = own.package.id.clone();
+        own.hidden.clone().into_iter().map(move |piece| format!("{id}/{piece}"))
+    };
+    addons.iter().flat_map(of).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
@@ -636,7 +651,7 @@ mod tests {
 
     use super::*;
     use crate::limits;
-    use crate::menu::{Choice, Whose};
+    use crate::menu::Choice;
 
     /// A host the test plays by hand.
     #[derive(Clone, Default)]
@@ -819,7 +834,7 @@ mod tests {
             let places = Places::new(Box::new(ByHand::default()), Box::new(kept.clone()));
             let contribution = Contribution::new("page", Place::Page, "Matches");
             let (addon, addon_name) = ("matches".to_owned(), "Matches".to_owned());
-            let added = Added { addon, addon_name, contribution };
+            let added = Added { addon, addon_name, stamp: 0, contribution };
             assert_eq!(places.show(&added, About::None), None);
             assert_eq!(kept.load("matches/page/").as_deref(), Some([].as_slice()));
         }
@@ -832,7 +847,7 @@ mod tests {
         let places = |host: &ByHand| Places::new(Box::new(host.clone()), Box::new(kept.clone()));
         let contribution = Contribution::new("page", Place::Rail, "Matches");
         let (addon, addon_name) = ("matches".to_owned(), "Matches".to_owned());
-        let added = Added { addon, addon_name, contribution };
+        let added = Added { addon, addon_name, stamp: 0, contribution };
         let line = |key: &str| About::Shown(key.to_owned());
         let clips = |key: &str| Content::Clips { key: key.to_owned(), clips: vec![ClipId(1)] };
         let running = places(&host);
@@ -866,9 +881,8 @@ mod tests {
     /// What is gone by the time the user picks it does nothing, and they are told.
     #[test]
     fn a_pick_in_a_menu_goes_to_the_answer_the_user_read_or_nowhere() {
-        let (host, places, _, view) = page();
-        let (addon, contribution) = ("matches".to_owned(), "page".to_owned());
-        let whose = Whose { addon, contribution, about: About::None };
+        let (host, places, added, view) = page();
+        let whose = added.whose(About::None);
         assert!(places.answer_of(&whose).is_none(), "nothing is said yet");
         let answers = |revisions: std::ops::RangeInclusive<u64>| {
             for revision in revisions {
@@ -882,7 +896,7 @@ mod tests {
             let said = host.said.borrow_mut().pop();
             let was_sent = match said {
                 Some(ToHost::Act { revision, action: 7, .. }) => Some(revision),
-                Some(ToHost::Run { .. }) => Some(0),
+                Some(ToHost::Run(_)) => Some(0),
                 _ => None,
             };
             (was_sent, places.take_failed().len())
@@ -909,6 +923,21 @@ mod tests {
 
         let runs = Choice { whose: whose.clone(), entry: None };
         assert_eq!(picks(&runs), (Some(0), 0));
+        let told = |change: &dyn Fn(&mut AddonState)| {
+            let mut addons = places.addons().to_vec();
+            change(&mut addons[0]);
+            host.next.borrow_mut().push_back(FromHost::Addons(addons));
+            places.begin_frame();
+        };
+        told(&|own| own.hidden = vec!["page".to_owned()]);
+        assert_eq!(picks(&runs), (None, 1), "the user hid it");
+        told(&|own| own.hidden = Vec::new());
+        told(&|own| own.condition = Condition::Paused("too often".to_owned()));
+        assert_eq!(picks(&runs), (None, 1), "it would not start");
+        told(&|own| (own.condition, own.stamp) = (Condition::Working, 2));
+        let read =
+            Choice { whose: places.at(&Place::Page, None)[0].whose(About::None), entry: None };
+        assert_eq!((picks(&runs), picks(&read)), ((None, 1), (Some(0), 0)), "another package");
         places.switch("matches", false);
         assert_eq!((picks(&runs), picks(&of(now))), ((None, 1), (None, 1)), "it is off");
     }

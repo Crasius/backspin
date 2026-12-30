@@ -18,8 +18,8 @@ use bsp_cloud::journal::{self, Journal};
 use bsp_cloud::pace::{Pace, Progress};
 use bsp_cloud::target::s3::S3Target;
 use bsp_cloud::target::{
-    ByteRange, ObjectPlan, Piece, PieceDone, Probe, Problem, RemoteRef, RemoteStat, Resume,
-    Session, Target, TargetError, TargetTraits, Unfinished,
+    ByteRange, ObjectPlan, Piece, PieceDone, Probe, Problem, Recorded, RemoteRef, RemoteStat,
+    Resume, Session, Target, TargetError, TargetTraits, Unfinished,
 };
 use bsp_cloud::transfer::{
     Bringing, ClipUpload, Downloaded, FileUpload, PART_SIZE, Transfer, TransferError, Uploaded,
@@ -230,8 +230,8 @@ impl Target for Counting<'_> {
     ) -> Result<usize, TargetError> {
         self.inner.read(remote, range, into)
     }
-    fn delete(&self, remote: &RemoteRef) -> Result<(), TargetError> {
-        self.inner.delete(remote)
+    fn delete(&self, own: &Recorded) -> Result<(), TargetError> {
+        self.inner.delete(own)
     }
     fn hang_up(&self) {
         self.inner.hang_up();
@@ -250,9 +250,9 @@ fn etag_of(bytes: &[u8], part_size: u64) -> String {
 
 fn remove(target: &S3Target, objects: &[String]) {
     for object in objects {
-        target
-            .delete(&RemoteRef::named(object.clone()))
-            .expect("the test's own files and names are sound");
+        let sound = "the test's own files and names are sound";
+        let stat = target.stat(&RemoteRef::named(object.clone())).expect(sound);
+        target.delete(&Recorded { object: object.clone(), stat }).expect(sound);
     }
 }
 

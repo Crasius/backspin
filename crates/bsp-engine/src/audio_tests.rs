@@ -6,14 +6,14 @@ use bsp_model::time::{ManualClock, WallTime};
 use bsp_model::units::{ByteSize, TimeBase};
 
 use super::*;
-use crate::recording::feed::{FeedConsumer, feed};
-use crate::ring::order::{self, Settled};
+use crate::recording::feed::{Cut, FeedConsumer, feed};
+use crate::ring::order::{self, Loss};
 
 /// The frames of one chunk of the queue.
-const CHUNK: u32 = AAC_FRAME;
+pub(crate) const CHUNK: u32 = AAC_FRAME;
 
 /// What an encoder thread works with, on a clock that stands still.
-fn encoding() -> AudioEncoding {
+pub(crate) fn encoding() -> AudioEncoding {
     AudioEncoding {
         bitrate: Bitrate::from_kbps(160),
         clock: SharedClock::new(Arc::new(ManualClock::new(
@@ -33,7 +33,7 @@ fn running() -> (AudioTracks, AudioProducer, Arc<StageCounters>) {
 }
 
 /// [`running`] on `encoding`, which comes back for the test's own look.
-fn running_on(encoding: AudioEncoding) -> (AudioTracks, AudioProducer, AudioEncoding) {
+pub(crate) fn running_on(encoding: AudioEncoding) -> (AudioTracks, AudioProducer, AudioEncoding) {
     let (producer, consumer) = audio_queue(AudioTrackKind::Game, QUEUE_CHUNKS);
     let mut tracks =
         AudioTracks { captures: Vec::new(), counted: Vec::new(), commands: None, thread: None };
@@ -49,13 +49,13 @@ fn running_on(encoding: AudioEncoding) -> (AudioTracks, AudioProducer, AudioEnco
 }
 
 /// The time of frame `frame` of the tests' sound.
-fn time_of(frame: u32) -> Timestamp {
+pub(crate) fn time_of(frame: u32) -> Timestamp {
     let at = TimeBase::new(1, SAMPLE_RATE).span_of(i64::from(frame)).unwrap();
     Timestamp::from_hns(10_000_000) + at
 }
 
 /// The chunks `numbers` of a steady sound, as a capture hands them on.
-fn play(producer: &mut AudioProducer, numbers: std::ops::Range<u32>) {
+pub(crate) fn play(producer: &mut AudioProducer, numbers: std::ops::Range<u32>) {
     for n in numbers {
         let samples = vec![0.25; usize::try_from(CHUNK).unwrap() * CHANNELS];
         let track = AudioTrackKind::Game;
@@ -63,12 +63,13 @@ fn play(producer: &mut AudioProducer, numbers: std::ops::Range<u32>) {
     }
 }
 
-/// Returns once the encoder thread is done with every command before this one: with one more than
-/// the channel holds after it, the thread took the first of them.
-fn until_commands_are_done(tracks: &AudioTracks) {
-    for _ in 0..=COMMANDS + 1 {
-        assert!(tracks.command(AudioCommand::StartFeed(Vec::new())));
-    }
+/// Returns once the encoder thread is done with every command before this one: it drops the feed of
+/// a track that does not run at once.
+pub(crate) fn until_commands_are_done(tracks: &AudioTracks) {
+    let (mut nobodys, out) = feed(64);
+    nobodys.wakes(thread::current());
+    assert!(tracks.command(AudioCommand::StartFeed(vec![(AudioTrackKind::Microphone, nobodys)])));
+    until_released(&out);
 }
 
 /// The times of the packets a recording's feed holds.
@@ -134,11 +135,11 @@ fn a_cut_holds_the_odd_chunk_that_waited_in_the_queue() {
     for chunks in [1, 2, 7] {
         let (tracks, mut producer, encoding) = running_on(encoding());
         play(&mut producer, 0..chunks);
-        let (answer, answers) = order::answers();
+        let (answer, answers) = order::awaited();
         assert!(tracks.command(AudioCommand::Cut(answer)));
         until_commands_are_done(&tracks);
         play(&mut producer, chunks..chunks + 2);
-        assert_eq!(answers.wait(), Settled::Whole);
+        assert_eq!(answers.wait(), []);
         let newest = encoding.ring.newest_sound(AudioTrackKind::Game);
         assert_eq!(newest, Some(time_of((chunks - 1) * CHUNK)), "{chunks} chunks");
         drop(producer);
@@ -170,23 +171,81 @@ fn a_live_stop_ends_the_feed_behind_the_sound_of_before_it() {
     assert!(first_out.is_finished() && second_out.is_finished());
 }
 
-/// A track whose device is gone brings no chunk that would push the last packets out: the cut
-/// waits [`SOUND_WAIT`] on the clock, then goes on without them.
+/// A recording whose pictures ended ends each track with the first chunk that begins after the last
+/// picture (`recording::writer`, End), whether that one came already or not.
 #[test]
-fn a_track_that_brings_nothing_more_ends_the_cuts_wait() {
+fn a_track_ends_where_the_pictures_ended() {
+    for played in [5, 9] {
+        let (tracks, mut producer, counters) = running();
+        let (recording, mut out) = feed(1 << 16);
+        assert!(tracks.command(AudioCommand::StartFeed(vec![(AudioTrackKind::Game, recording)])));
+        play(&mut producer, 0..played);
+        until_commands_are_done(&tracks);
+        assert!(tracks.command(AudioCommand::EndFeed(time_of(6 * CHUNK))));
+        until_commands_are_done(&tracks);
+        assert!(!out.is_finished(), "its last chunks are still to come");
+        play(&mut producer, played..12);
+        producer.finish();
+        drop(producer);
+        tracks.stop(&counters);
+        let last = played.max(8);
+        let held = (0..last).map(|n| time_of(n * CHUNK)).collect::<Vec<_>>();
+        assert_eq!(recorded(&mut out), held, "{played} chunks played before the end");
+        assert_eq!(out.cut(), None);
+    }
+}
+
+/// Regression: a track whose capture ended before the others' lost the two chunks its encoder held
+/// for the recording that ended with it.
+#[test]
+fn a_track_that_ends_before_the_others_brings_its_last_packets_out() {
+    let (mut producer, consumer) = audio_queue(AudioTrackKind::Game, QUEUE_CHUNKS);
+    let (goes_on, other) = audio_queue(AudioTrackKind::Microphone, QUEUE_CHUNKS);
+    let mut tracks =
+        AudioTracks { captures: Vec::new(), counted: Vec::new(), commands: None, thread: None };
+    let both = vec![(AudioTrackKind::Game, consumer), (AudioTrackKind::Microphone, other)];
+    tracks.encode(both, encoding()).unwrap();
+    let (mut recording, mut out) = feed(1 << 16);
+    recording.wakes(thread::current());
+    assert!(tracks.command(AudioCommand::StartFeed(vec![(AudioTrackKind::Game, recording)])));
+    play(&mut producer, 0..3);
+    assert!(tracks.command(AudioCommand::StopFeed));
+    producer.finish();
+    drop(producer);
+    let mut held = recorded(&mut out);
+    while !out.is_finished() {
+        thread::park();
+        held.append(&mut recorded(&mut out));
+    }
+    assert_eq!(held, (0..3).map(|n| time_of(n * CHUNK)).collect::<Vec<_>>());
+    assert_eq!(out.cut(), None, "nothing is missing");
+    drop(goes_on);
+    tracks.stop(&StageCounters::default());
+}
+
+/// A track whose device is gone brings no chunk that would push the last packets out: the cut
+/// waits [`SOUND_WAIT`] on the clock, then goes on without them, and a recording whose pictures
+/// ended ends with what is there.
+#[test]
+fn a_track_that_brings_nothing_more_ends_the_wait_for_it() {
     let (mut producer, consumer) = audio_queue(AudioTrackKind::Game, QUEUE_CHUNKS);
     let (_commands, receiver) = mpsc::sync_channel(COMMANDS);
     let thread = EncoderThread { encoding: encoding(), commands: receiver };
     let mut tracks = [thread.track(AudioTrackKind::Game, consumer).unwrap()];
     play(&mut producer, 0..1);
-    let (answer, answers) = order::answers();
+    let (answer, answers) = order::awaited();
+    let (recording, out) = feed(1 << 16);
+    tracks[0].route.attach(recording);
     assert!(encode_waiting(&mut tracks));
     tracks[0].route.cut(answer);
+    tracks[0].route.end_at(time_of(5 * CHUNK));
     for (after, waits) in [(TimeSpan::ZERO, true), (SOUND_WAIT, false)] {
         // The wake that is already there ends the park at once.
         thread::current().unpark();
         wait_for_sound(&mut tracks, time_of(0) + after);
         assert_eq!(tracks[0].route.waits(), waits);
     }
-    assert_eq!(answers.wait(), Settled::Lost(1));
+    assert_eq!(answers.wait(), [Loss::Silent(1)]);
+    assert!(out.is_finished());
+    assert_eq!(out.cut(), Some(Cut::Silent));
 }

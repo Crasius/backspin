@@ -141,17 +141,14 @@ fn an_open_menu_stays_where_it_is_whatever_its_words_become() {
     let (mut harness, told) = opened();
     harness.get_by_role_and_label(Role::MenuItem, "Uploads").hover();
     harness.run();
-    let at = |harness: &Harness<'_>| (row(harness, "Play"), row(harness, "NAS").min);
+    let at = |harness: &Harness<'_>| (row(harness, "Play"), row(harness, "NAS"));
     let first = at(&harness);
     let long = "Upload the clip to the storage in the cellar, which was asleep until now";
-    told.late.replace(long.to_owned());
-    harness.run();
-    let grown = at(&harness);
-    assert_eq!((grown.0.min, grown.1), (first.0.min, first.1), "every row where it was");
-    assert!(row(&harness, long).width() > first.0.width() + 100.0, "with room for the words");
-    told.late.replace("NAS is off".to_owned());
-    harness.run();
-    assert_eq!(at(&harness), grown, "it does not shrink under the pointer either");
+    for words in [long, "NAS is off"] {
+        told.late.replace(words.to_owned());
+        harness.run();
+        assert_eq!(at(&harness), first, "every row where it was and as wide: {words}");
+    }
 }
 
 /// The menu comes up under the pointer: it did not choose the row that happens to be there.

@@ -139,7 +139,11 @@ pub fn write_package(folder: &Path, id: &str, wasm: &[u8], setup: Setup) -> Pack
 
 impl Drop for Place {
     fn drop(&mut self) {
-        let _left = fs::remove_dir_all(&self.root);
+        let gone = fs::remove_dir_all(&self.root);
+        // A test that fails says that, and not what it left.
+        if !std::thread::panicking() {
+            gone.expect("the test ended everything that has a file of its folder open");
+        }
     }
 }
 

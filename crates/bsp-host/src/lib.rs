@@ -49,6 +49,7 @@ pub mod testing;
 mod work;
 mod world;
 
+use std::convert::Infallible;
 use std::io;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -75,6 +76,7 @@ use crate::runner::Shared;
 use crate::runner::code::Codes;
 use crate::runner::window::Windows;
 use crate::world::World;
+pub(crate) use bsp_storage::storage::Alive;
 
 bsp_i18n::catalog!("en", "de", "es");
 
@@ -123,6 +125,7 @@ impl Launch {
 pub struct Host {
     events: Sender<Event>,
     core: Option<JoinHandle<()>>,
+    gone: Receiver<Infallible>,
     _server: HostServer,
 }
 
@@ -131,6 +134,8 @@ struct Made {
     core: Core,
     events: Sender<Event>,
     arrived: Receiver<Event>,
+    /// Hears that the last [`Alive`] is gone.
+    gone: Receiver<Infallible>,
     server: HostServer,
 }
 
@@ -157,9 +162,10 @@ impl Made {
             let _ending = heard.send(Event::Client(client, message));
         })?;
         let library = Library::default();
-        let heard = events.clone();
+        let (alive, gone) = channel();
+        let (heard, folders) = (events.clone(), (paths.clone(), programs.clone()));
         let librarian =
-            Librarian::start(paths.clone(), programs.clone(), library.clone(), move |changed| {
+            Librarian::start(folders, library.clone(), Alive::clone(&alive), move |changed| {
                 let _ending = heard.send(Event::Clips(changed));
             })?;
         let pictures = Pictures::new(paths.clone(), library.clone());
@@ -179,6 +185,7 @@ impl Made {
             world,
             #[cfg(feature = "test-support")]
             native: seams.in_test.native,
+            alive,
         });
         let core = Core::new(Parts {
             paths,
@@ -193,35 +200,39 @@ impl Made {
             rests_after,
             stays,
         });
-        Ok(Self { core, events, arrived, server })
+        Ok(Self { core, events, arrived, gone, server })
     }
 }
 
 impl Host {
     pub fn start(launch: Launch) -> Result<Self, IpcError> {
-        let Made { core, events, arrived, server } = Made::of(launch)?;
+        let Made { core, events, arrived, gone, server } = Made::of(launch)?;
         let core =
             thread::Builder::new().name("bsp-host".into()).spawn(move || core.run(&arrived))?;
-        Ok(Self { events, core: Some(core), _server: server })
+        Ok(Self { events, core: Some(core), gone, _server: server })
     }
 
-    /// Waits until the host has nothing left to do for anybody.
+    /// Waits until the host has nothing left to do for anybody. What an add-on is in the middle of
+    /// then ends with the program.
     pub fn wait(mut self) {
-        self.join();
-    }
-
-    fn join(&mut self) {
-        if let Some(core) = self.core.take()
-            && core.join().is_err()
-        {
-            tracing::error!("the host's own thread died");
+        if let Some(core) = self.core.take() {
+            joined(core);
         }
+    }
+}
+
+fn joined(core: JoinHandle<()>) {
+    if core.join().is_err() {
+        tracing::error!("the host's own thread died");
     }
 }
 
 impl Drop for Host {
     fn drop(&mut self) {
+        let Some(core) = self.core.take() else { return };
         let _ended = self.events.send(Event::Stop);
-        self.join();
+        joined(core);
+        // Whoever drops it goes on after it: no file of it is open any more when this returns.
+        let _nobody = self.gone.recv();
     }
 }

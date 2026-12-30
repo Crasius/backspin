@@ -10,6 +10,8 @@
 //!   how many there are at most, and one is made when a picture first needs it: a player may hold thirty
 //!   and plays with nine, which is 50 MB in place of 166 at 1440p. The copy, whoever reads it and the
 //!   next copy into the same texture go through the one immediate context, which keeps their order.
+//! - **The end.** The device counts the decoders with pictures, until the last picture of each went
+//!   ([`Counted`]): then the driver is asked for what it keeps (`GpuDevice::tidy`).
 //! - **The views** give a value as a fraction of its format's largest code (`UNORM`), so one pass can
 //!   filter while another gets the exact code back by rounding.
 #![expect(unsafe_code, reason = "D3D11 texture and view creation and the copy between them")]
@@ -87,6 +89,24 @@ pub struct PictureArray {
     taken: TexturePool<Taken>,
     shown: FrameSize,
     origin: [u32; 2],
+    /// Behind the textures.
+    counted: Arc<Counted>,
+}
+
+/// A decoder with pictures. Held by all who have one of them, and dropped behind it (module doc, The end).
+struct Counted(Arc<GpuDevice>);
+
+impl Counted {
+    fn on(device: &Arc<GpuDevice>) -> Arc<Self> {
+        device.decoder_came();
+        Arc::new(Self(Arc::clone(device)))
+    }
+}
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        self.0.decoder_went();
+    }
 }
 
 /// How large and how many the pictures of a decoder are.
@@ -121,7 +141,8 @@ impl PictureArray {
         }
         let texture = create_texture(&device, format, stored, slots, D3D11_BIND_DECODER.0)?;
         let taken = TexturePool::new(&device, own, format, leases)?;
-        Ok(Self { device, texture, slots, taken, shown, origin })
+        let counted = Counted::on(&device);
+        Ok(Self { device, texture, slots, taken, shown, origin, counted })
     }
 
     /// The texture array, for the decoder's own views.
@@ -180,8 +201,14 @@ impl PictureArray {
             let context = self.device.context();
             context.CopySubresourceRegion(target, 0, 0, 0, 0, &self.texture, slot, region);
         };
-        let device = Arc::clone(&self.device);
-        Ok(Some(PictureLease { device, picture, shown: self.shown, _place: place }))
+        let (device, counted) = (Arc::clone(&self.device), Arc::clone(&self.counted));
+        Ok(Some(PictureLease {
+            device,
+            picture,
+            shown: self.shown,
+            _place: place,
+            _counted: counted,
+        }))
     }
 }
 
@@ -246,6 +273,8 @@ pub struct PictureLease {
     shown: FrameSize,
     /// Keeps the texture its own until this drops.
     _place: Lease<Taken>,
+    /// Behind the texture.
+    _counted: Arc<Counted>,
 }
 
 impl PictureLease {
@@ -255,7 +284,7 @@ impl PictureLease {
     /// # Errors
     ///
     /// There are not as many samples as the picture has, or the card has no such texture.
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn of_samples(
         device: &Arc<GpuDevice>,
         format: PictureFormat,
@@ -276,7 +305,8 @@ impl PictureLease {
         let (texture, from) = (&picture.texture, samples.as_ptr().cast());
         // SAFETY: the samples hold every row of the texture (above), and the call copies them.
         unsafe { device.context().UpdateSubresource(texture, 0, None, from, pitch, 0) };
-        Ok(Self { device: Arc::clone(device), picture, shown, _place: place })
+        let counted = Counted::on(device);
+        Ok(Self { device: Arc::clone(device), picture, shown, _place: place, _counted: counted })
     }
 
     /// The device the picture lies on.
@@ -359,4 +389,27 @@ fn plane_view(
     }
     .context("CreateShaderResourceView1(picture)")?;
     Ok(created("CreateShaderResourceView1(picture)", view)?.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::platform::display::software_device;
+
+    #[test]
+    fn the_device_is_tidied_once_when_the_last_picture_of_every_decoder_went() {
+        let device = software_device().expect("Windows' software renderer");
+        let picture = || {
+            let size = FrameSize::new(64, 64);
+            PictureLease::of_samples(&device, PictureFormat::Nv12, size, &[0; 64 * 96])
+                .expect("a picture")
+        };
+        let tidied = || device.tidy().expect("the driver is asked");
+        assert!(!tidied(), "nothing was decoded");
+        let (first, second) = (picture(), picture());
+        drop(first);
+        assert!(!tidied(), "another one shows its pictures");
+        drop(second);
+        assert!(tidied() && !tidied());
+    }
 }

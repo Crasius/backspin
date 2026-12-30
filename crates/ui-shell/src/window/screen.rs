@@ -135,10 +135,22 @@ impl Screen {
         self.drawer.gpu.removal().is_some() || self.tree.is_lost()
     }
 
+    #[cfg(test)]
+    pub(crate) fn gpu(&self) -> &Arc<GpuDevice> {
+        &self.drawer.gpu
+    }
+
     /// Takes the tree away, as the desktop does.
     #[cfg(test)]
     pub(crate) fn take_tree(&mut self) {
         self.tree.take();
+    }
+
+    /// Gives back what the driver keeps of videos that are gone.
+    pub(crate) fn tidy(&self) {
+        if let Err(why) = self.drawer.gpu.tidy() {
+            tracing::debug!("the driver keeps its memory: {why}");
+        }
     }
 
     pub(crate) fn lacks_film(&self) -> bool {

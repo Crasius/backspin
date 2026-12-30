@@ -188,7 +188,7 @@ impl<'a> VideoDevice<'a> {
             empty("CreateFence")
         })?;
         let (gpu, fence) = (Arc::clone(self.gpu), RefCell::new(fence));
-        Ok(VideoDecoder { gpu, context, decoder, pictures, views, fence })
+        Ok(VideoDecoder { gpu, context, decoder, views, fence, pictures })
     }
 
     fn view(
@@ -229,10 +229,11 @@ pub(super) struct VideoDecoder {
     gpu: Arc<GpuDevice>,
     context: ID3D11VideoContext,
     decoder: ID3D11VideoDecoder,
-    pictures: PictureArray,
     views: Vec<ID3D11VideoDecoderOutputView>,
     /// For the waits for room (`super::submit`).
     fence: RefCell<Fence>,
+    /// Dropped last: the end of the pictures frees all that the decoder had on the card.
+    pictures: PictureArray,
 }
 
 impl VideoDecoder {

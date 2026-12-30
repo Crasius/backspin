@@ -445,6 +445,28 @@ fn a_window_minimized_for_the_grace_comes_back_with_a_new_device_and_its_picture
     rig.close();
 }
 
+/// Regression: the driver kept the memory of a closed player, 200 MB, for as long as the page stood still.
+#[test]
+fn a_window_that_rests_gives_back_what_a_video_left_behind_but_not_at_once() {
+    let rig = Rig::open();
+    rig.settle();
+    let (tell, told) = channel();
+    for (rest, is_left) in [(calm::LONG - TimeSpan::from_millis(1), true), (calm::LONG, false)] {
+        rig.ask();
+        rig.until(|pass| pass.page.is_some());
+        rig.settle();
+        rig.meddle(|open| drop(films::tests::picture(open.gpu(), [128; 3])));
+        rig.pass_time(rest);
+        let tell = tell.clone();
+        rig.meddle(move |open| {
+            open.doze();
+            tell.send(open.gpu().tidy().expect("the driver is asked")).expect("the test waits");
+        });
+        assert_eq!(told.recv(), Ok(is_left), "after {rest:?}");
+    }
+    rig.close();
+}
+
 /// The page of a window without focus stands still on another display, or behind a game.
 #[test]
 fn a_window_nobody_uses_sleeps_as_a_picture_and_wakes_for_whatever_wants_a_frame() {

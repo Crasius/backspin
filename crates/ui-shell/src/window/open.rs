@@ -35,6 +35,7 @@ use winit::platform::windows::MonitorHandleExtWindows as _;
 use winit::window::Window;
 
 use super::Event;
+use super::calm::Calm;
 use super::cover::Cover;
 use super::due::{Due, Next};
 use super::icon;
@@ -82,6 +83,7 @@ pub(crate) struct Open {
     handle: HWND,
     window: Window,
     life: Life,
+    calm: Calm,
     ahead: Ahead,
     pace: Pace,
     due: Arc<Due>,
@@ -142,6 +144,7 @@ impl Open {
             handle,
             window,
             life: Life::default(),
+            calm: Calm::default(),
             ahead,
             pace: Pace::default(),
             due,
@@ -217,7 +220,7 @@ impl Open {
             Next::Rest(at) if self.owes_frame => at.map(|at| length(at - now)),
             Next::Rest(at) => {
                 device::doze(self, now);
-                self.rest(now, at);
+                self.rest(now, [at, self.calm.ends_at()].into_iter().flatten().min());
                 return Ok(());
             }
         };
@@ -484,6 +487,7 @@ impl Open {
         self.due.begin();
         self.owes_frame = false;
         self.life.needed();
+        self.calm.drew();
         self.cover.lift();
         let began = self.clock.now();
         let mut drawn = self.page.draw(&self.window, events, facts(size, self.cpu, Some(screen)));
@@ -504,6 +508,7 @@ impl Open {
     fn draw_again(&mut self) -> Result<(), Problem> {
         self.due.begin_again();
         self.life.needed();
+        self.calm.drew();
         let size = self.size();
         let (Some(screen), Some(last)) = (&mut self.screen, &self.moving) else { return Ok(()) };
         if self.is_missing_pictures || screen.size() != size {
@@ -554,6 +559,11 @@ impl Open {
     #[cfg(test)]
     pub(crate) fn has(&self) -> (bool, bool) {
         (self.screen.is_some(), self.cover.is_there())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn gpu(&self) -> &Arc<bsp_gpu::GpuDevice> {
+        self.screen.as_ref().expect("the window has its device").gpu()
     }
 
     /// The desktop takes away what it shows of the window.

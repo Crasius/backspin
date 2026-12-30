@@ -26,6 +26,11 @@ const SLEEPS_IN_SIGHT: bool = cfg!(test);
 
 /// Nothing is due: from now on nobody needs the device, unless the window has the focus.
 pub(super) fn doze(open: &mut Open, now: Timestamp) {
+    if open.calm.rests(now)
+        && let Some(screen) = &open.screen
+    {
+        screen.tidy();
+    }
     if !SLEEPS_IN_SIGHT || open.window.has_focus() {
         open.life.needed();
     } else if open.life.spare(now) {

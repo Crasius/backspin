@@ -91,21 +91,20 @@ pub(in crate::ui) fn show<'a, A: Clone>(
         }
         rows.extend(block);
     }
-    let beside: Vec<Vec<Entry<'a>>> =
-        rows.iter().map(|row| row.beside.iter().map(|(entry, _)| *entry).collect()).collect();
-    let menus = rows.iter().zip(&beside);
-    let menus: Vec<Menu<'_>> =
-        menus.map(|(row, entries)| Menu { note: row.note, ..Menu::new(entries) }).collect();
-    let shown = rows.iter().zip(&menus).map(|(row, menu)| match row.pick {
-        _ if menu.entries.is_empty() => row.entry,
-        Some(_) => row.entry.variants(menu),
-        None => row.entry.submenu(menu),
+    let shown = rows.iter().map(|row| {
+        let beside: Vec<Entry<'a>> = row.beside.iter().map(|(entry, _)| entry.clone()).collect();
+        let entry = row.entry.clone();
+        if beside.is_empty() {
+            return entry;
+        }
+        let menu = Menu { note: row.note, ..Menu::new(beside) };
+        if row.pick.is_some() { entry.variants(menu) } else { entry.submenu(menu) }
     });
-    let shown: Vec<Entry<'_>> = shown.collect();
-    let picked = menu::show(ui, owner, &Menu::new(&shown))?;
-    let row = rows.get(picked.entry)?;
-    match picked.sub {
-        Some(sub) => row.beside.get(sub)?.1.clone(),
+    let picked = menu::show(ui, owner, &Menu::new(shown.collect::<Vec<_>>()))?;
+    let (at, below) = picked.split()?;
+    let row = rows.get(at)?;
+    match below.first() {
+        Some(sub) => row.beside.get(*sub)?.1.clone(),
         None => row.pick.clone(),
     }
 }

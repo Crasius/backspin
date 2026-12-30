@@ -226,6 +226,27 @@ pub(super) fn place_sub(parent: Rect, row: Rect, size: Vec2, window: Rect) -> Re
     inside(Rect::from_min_size(pos2(x, row.top() - MENU_PADDING), size), room)
 }
 
+/// The rect of a menu that stood at `rect` and needs `size` by now: its corner stays, and it only
+/// grows.
+pub(super) fn grown(rect: Rect, size: Vec2, window: Rect) -> Rect {
+    let size = rect.size().max(size);
+    inside(Rect::from_min_size(rect.min, size), window.shrink(WINDOW_MARGIN))
+}
+
+/// Whether a pointer that left an item at `from` is on its way to `sub`, the menu that item opened:
+/// it is inside the triangle between them.
+pub(super) fn is_on_the_way(from: Pos2, now: Pos2, sub: Rect) -> bool {
+    let near = if from.x < sub.left() { sub.left() } else { sub.right() };
+    let far = near - from.x;
+    let part = (now.x - from.x) / far;
+    // One that opened over its own item has no way to it.
+    if sub.x_range().contains(from.x) || !(0.0..=1.0).contains(&part) || part == 0.0 {
+        return false;
+    }
+    let edge = |y: f32| from.y + (y - from.y) * part;
+    (edge(sub.top())..=edge(sub.bottom())).contains(&now.y)
+}
+
 fn inside(rect: Rect, room: Rect) -> Rect {
     let x = rect.left().min(room.right() - rect.width()).max(room.left());
     let y = rect.top().min(room.bottom() - rect.height()).max(room.top());

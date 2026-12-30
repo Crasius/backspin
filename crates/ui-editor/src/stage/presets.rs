@@ -108,7 +108,7 @@ pub(super) fn list(ui: &Ui, stage: &mut Stage<'_>, owner: &Response, clicked: bo
         })
         .chain([Entry::Separator, Entry::item(t!("export.edit_presets"))])
         .collect();
-    let shown = Menu::new(&entries).head(&left, &right).note(NOTE.get());
+    let shown = Menu::new(entries).head(&left, &right).note(NOTE.get());
     if clicked {
         menu::toggle_below(ui, owner);
     } else if asked {
@@ -117,12 +117,9 @@ pub(super) fn list(ui: &Ui, stage: &mut Stage<'_>, owner: &Response, clicked: bo
     }
     let pick = menu::show(ui, owner, &shown);
     stage.list.is_open = menu::is_open(ui, owner);
-    match pick {
-        Some(Pick { entry, sub: None }) if entry < choices.len() => {
-            stage.intents.push(Intent::Export(entry));
-        }
-        Some(Pick { sub: None, .. }) => stage.intents.push(Intent::EditPresets),
-        Some(Pick { sub: Some(_), .. }) | None => {}
+    if let Some((entry, _)) = pick.as_ref().and_then(Pick::split) {
+        let is_preset = entry < choices.len();
+        stage.intents.push(if is_preset { Intent::Export(entry) } else { Intent::EditPresets });
     }
 }
 

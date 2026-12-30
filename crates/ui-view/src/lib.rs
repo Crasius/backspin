@@ -8,6 +8,7 @@
 //! - [`drawing`]: free shapes, in a view or over the player's picture.
 //! - [`looks`]: the colours add-ons bring, for the app or for their own pages.
 //! - [`form`]: an add-on's settings.
+//! - [`menu`]: what add-ons have in a menu, as it stood when that opened.
 //! - [`parts`]: what a view needs of the app: its pictures and its own big parts.
 #![forbid(unsafe_code)]
 
@@ -18,6 +19,7 @@ pub mod form;
 mod limits;
 mod look;
 pub mod looks;
+pub mod menu;
 mod nodes;
 pub mod painter;
 pub mod parts;

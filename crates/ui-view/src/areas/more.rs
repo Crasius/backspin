@@ -38,7 +38,7 @@ pub(super) fn show(ui: &mut Ui, painter: &mut Painter<'_>, stand: &mut Stand<'_>
         menu::toggle_below(ui, &response);
     }
     let mut opened: Opened = ui.data(|data| data.get_temp(id)).flatten();
-    if let Some(own) = menu::context_menu(ui, &response, &entries).and_then(|at| left_out.get(at)) {
+    if let Some(own) = menu::context_menu(ui, &response, entries).and_then(|at| left_out.get(at)) {
         opened = Some((own.added.addon.clone(), own.added.contribution.id.clone()));
     }
     let is_it = |(own, _): &(&LeftOut, &String)| {

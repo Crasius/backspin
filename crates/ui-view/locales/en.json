@@ -7,6 +7,10 @@
     "size": "Size {part}",
     "taken": "That room is taken"
   },
+  "menu": {
+    "nothing": "Nothing here for this one",
+    "gone": "The menu had changed. Open it again to pick."
+  },
   "number": {
     "less": "Lower {name}",
     "more": "Raise {name}"

@@ -5787,6 +5787,7 @@ dependencies = [
 name = "ui-library"
 version = "0.8.0"
 dependencies = [
+ "backspin",
  "backspin-contract",
  "bsp-addon-stage",
  "bsp-decode",

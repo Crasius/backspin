@@ -2,46 +2,57 @@
 //! there, drawn as one.
 //!
 //! The app draws a part of itself through [`show`] and says with a [`Surface`] how high it likes to
-//! be and how it is drawn. Nobody stands in most areas: then the surface draws at once, into the
-//! same `Ui`, and all it cost is one look into a map. Else, from the outside in:
+//! be and how it is drawn. Nobody stands in most areas: then the surface draws at once, and all it
+//! cost is one look into a map. Else, from the outside in:
 //!
 //! ```text
 //! what stands around it, the last add-on's outermost
 //!   the replacement the user picked, else the surface     | what stands beside it
 //! ```
 //!
+//! - **One answer in a frame.** Who stands there and what each shows is found out once a frame for
+//!   each place an area stands in ([`composed`]). A page that lays itself out by it asks before it
+//!   draws ([`resolve`]) and gets the same.
 //! - **A step at a time.** The tree of an add-on is walked as every view is; when the walk reaches
 //!   its `original()`, the next step inward is drawn there. So what a tree draws after its original
 //!   lies over it, for the eye and for the pointer.
 //! - **There is always something.** A step whose add-on has not answered, stopped, or shows nothing
 //!   that can be drawn is not there in that frame ([`Places::stands_now`]). One that stands around
-//!   something without holding it would make it disappear, which only the user decides: it is not
-//!   there either.
+//!   something in which that is not there would make it disappear, which only the user decides: it
+//!   is not there either.
+//! - **Only painted** is a view about the clip before, for the moment until its add-on has answered
+//!   about this one, and everything in it, the app's own parts too: it takes no hand, no key and no
+//!   focus.
 //! - **The areas inside** ([`area`](backspin_contract::area)): a view around or instead of an area
-//!   can put those that lie in it anywhere, once each. They are drawn by the same rules.
+//!   can put those that lie in it anywhere, once each. They are drawn by the same rules. A name the
+//!   app does not know draws nothing.
 //! - **What a replacement leaves out** and other add-ons stand in is found behind a quiet button at
 //!   its end ([`more`]).
 //! - A region an add-on opens is the same, with that add-on's own tree as the surface ([`region`]).
 
 mod besides;
-mod levels;
+mod composed;
 mod more;
 pub(crate) mod nest;
 pub(crate) mod region;
 #[cfg(test)]
 mod tests;
 
+use std::ops::Deref;
+
 use backspin_contract::area::{self, Side};
 use backspin_contract::link::About;
 use backspin_contract::view::Node;
 use bsp_view::{Id, Size};
-use egui::{Rect, Ui, Vec2};
+use egui::{Rect, Ui, UiBuilder, Vec2};
 use ui_theme::theme::tokens;
 use ui_theme::theme::{self, Palette};
 
+pub(crate) use composed::{Composition, Level, is_for};
+pub use composed::{Held, SeenIn};
+
 use crate::painter::{Drawer, Hand, OneView, Painter, Room, seen};
-use crate::places::{Added, Here};
-use levels::{Level, Levels, is_for};
+use crate::places::Here;
 use nest::Nest;
 
 /// What the app draws in its areas itself.
@@ -58,9 +69,25 @@ pub trait Surface {
         area::named(area).is_some_and(|own| own.fills)
     }
 
+    /// Whether it draws `area`: what an add-on puts somewhere can be from another Backspin.
+    fn knows(&self, area: &str) -> bool {
+        area::named(area).is_some_and(|own| own.is_drawn)
+    }
+
+    /// The areas that lie in `area` and that it draws.
+    fn areas(&self, area: &str) -> Vec<String> {
+        let inside = area::named(area).into_iter().flat_map(area::AppArea::inside);
+        inside.filter(|own| own.is_drawn).map(|own| own.name.to_owned()).collect()
+    }
+
     /// What `area`, which lies in this one, is about, where that is something else.
     fn about(&self, _area: &str) -> Option<About> {
         None
+    }
+
+    /// What add-ons have in `area` now by an older way than an area ([`Held`]).
+    fn held(&self, _area: &str) -> Vec<Held> {
+        Vec::new()
     }
 }
 
@@ -91,10 +118,12 @@ pub fn show(
     rect: Rect,
 ) {
     match painter.places.here(spot.area) {
-        None => surface.draw(ui, painter, spot.area, rect),
+        None => scoped(ui, spot.area, |ui| surface.draw(ui, painter, spot.area, rect)),
         Some(here) => {
             let at = At::of_the_app(ui, painter, spot);
-            at.stands(painter, surface, &here, |mut own, painter| own.draw(ui, painter, rect));
+            at.stands(ui, painter, surface, (&here, rect.width()), |ui, mut own, painter| {
+                own.draw(ui, painter, rect);
+            });
         }
     }
 }
@@ -111,39 +140,60 @@ pub fn high(
         None => surface.high(ui, painter, spot.area, width),
         Some(here) => {
             let at = At::of_the_app(ui, painter, spot);
-            at.stands(painter, surface, &here, |mut own, painter| own.high(ui, painter, width))
+            at.stands(ui, painter, surface, (&here, width), |ui, mut own, painter| {
+                own.high(ui, painter, width)
+            })
         }
     }
 }
 
-/// The areas somebody stands in, among `area` and those in it: a page with many of them asks once
-/// and draws the others itself.
-pub fn taken(painter: &Painter<'_>, area: &str) -> Vec<String> {
-    painter.places.taken(area)
+/// Does `then` in the scope all of the app's own `area` is drawn in. It is the same whoever stands
+/// around the area, so what the user is in the middle of in it goes on when an add-on comes or goes.
+/// A page that draws an area nobody stands in without [`show`] draws it in this.
+pub fn scoped<R>(ui: &mut Ui, area: &str, then: impl FnOnce(&mut Ui) -> R) -> R {
+    let id = egui::Id::unique(("area of the app", area));
+    let own = UiBuilder::new().scope_id(id).max_rect(ui.max_rect());
+    then(&mut ui.new_child(own))
 }
 
-/// Whether the replacement the user picked stands in an area now, for a page that draws something
-/// else around it then.
-pub fn is_replaced(ui: &Ui, painter: &Painter<'_>, spot: Spot<'_>) -> bool {
-    let (places, now) = (painter.places, ui.input(|input| input.time));
-    let is_there = |added: &Added| {
-        let seen = places.stands_now(added, spot.about, now).filter(|_| is_for(added, spot.game));
-        seen.is_some_and(|seen| levels::view(&seen.content).is_some())
-    };
-    places.here(spot.area).is_some_and(|here| here.instead.iter().any(|added| is_there(added)))
+/// Who stands in an area now, as it is drawn in this frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stood {
+    pub is_replaced: bool,
+    pub is_wrapped: bool,
+    pub has_beside: bool,
 }
 
-/// The keys of the views that stand in an area and in what lies in it: they work in the whole
-/// area. Called before the app takes its own.
-pub fn keys(ui: &Ui, painter: &mut Painter<'_>, spot: Spot<'_>) {
-    let places = painter.places;
-    let inside = places.inside(spot.area).into_iter().map(|(_, here)| here);
-    let all: Vec<_> = places.here(spot.area).into_iter().chain(inside).collect();
-    for here in all {
-        let drawn = here.around.iter().chain(&here.instead).chain(&here.beside);
-        for added in drawn.filter(|added| is_for(added, spot.game)) {
-            painter.keys(ui, added, spot.about);
-        }
+impl Stood {
+    pub const fn is_any(self) -> bool {
+        self.is_replaced || self.is_wrapped || self.has_beside
+    }
+}
+
+/// Who stands in an area in this frame, for a page that draws something else around it then. It is
+/// laid out as for a room of `width` when nobody asked before.
+pub fn resolve(
+    ui: &Ui,
+    painter: &mut Painter<'_>,
+    surface: &mut dyn Surface,
+    spot: Spot<'_>,
+    width: f32,
+) -> Stood {
+    let Some(here) = painter.places.here(spot.area) else { return Stood::default() };
+    let at = At::of_the_app(ui, painter, spot);
+    let own = Composition::of(ui, painter, &*surface, (&at, &here), width);
+    Stood {
+        is_replaced: own.instead.is_some(),
+        is_wrapped: !own.around.is_empty(),
+        has_beside: !own.beside.is_empty(),
+    }
+}
+
+/// The keys of the views that stood in an area and in what lies in it in the last frame, about what
+/// it is about now: they work in the whole area. Called before the app takes its own.
+pub fn keys(ui: &Ui, painter: &mut Painter<'_>, area: &str, about: &About) {
+    for own in painter.places.stood(area, about) {
+        painter.keys(ui, &own.added, &own.about);
     }
 }
 
@@ -178,7 +228,17 @@ pub(crate) struct At<'a> {
 
 impl<'a> At<'a> {
     fn of_the_app(ui: &Ui, painter: &Painter<'_>, spot: Spot<'a>) -> Self {
-        Self::inside(Now::of(ui), spot, Nest::new(painter.levels))
+        let nest = painter.nest.clone().unwrap_or_default();
+        Self::inside(Now::of(ui), spot, nest.rooted(spot))
+    }
+
+    /// The area at `spot` where a view that stands at `outer` puts it.
+    fn lies_in(outer: &At<'_>, spot: Spot<'a>) -> Self {
+        let at = Self::inside(outer.now, spot, outer.nest.clone());
+        // An area of the app is the same place whoever puts it somewhere. A region of an add-on may
+        // stand on the page once for each match.
+        let id = if area::is_the_apps(spot.area) { at.id } else { outer.id.with(spot.area) };
+        Self { id, ..at }
     }
 
     /// An area of the app with `nest` around it.
@@ -194,16 +254,18 @@ impl<'a> At<'a> {
         Self { spot, id, nest, now, side, gap, fills: false }
     }
 
-    /// Does `then` at the outermost step of the area.
-    fn stands<R>(
+    /// Does `then` at the outermost step of the area, which is laid out for `width` when nobody
+    /// asked before.
+    fn stands<U: Deref<Target = Ui>, R>(
         &self,
+        ui: U,
         painter: &mut Painter<'_>,
         surface: &mut dyn Surface,
-        here: &Here,
-        then: impl FnOnce(Stand<'_>, &mut Painter<'_>) -> R,
+        (here, width): (&Here, f32),
+        then: impl FnOnce(U, Stand<'_>, &mut Painter<'_>) -> R,
     ) -> R {
-        let levels = Levels::of(painter.places, surface, self, here);
-        then(Stand { surface, at: self, levels: &levels, next: Next::Around(0) }, painter)
+        let own = Composition::of(&ui, painter, surface, (self, here), width);
+        then(ui, Stand { surface, at: self, own: &own, next: Next::Around(0) }, painter)
     }
 
     fn id_of(&self, level: &Level) -> Id {
@@ -216,7 +278,7 @@ impl<'a> At<'a> {
 pub(crate) struct Stand<'a> {
     surface: &'a mut dyn Surface,
     at: &'a At<'a>,
-    levels: &'a Levels,
+    own: &'a Composition,
     next: Next,
 }
 
@@ -236,34 +298,34 @@ impl Stand<'_> {
     }
 
     fn then(&mut self, next: Next) -> Stand<'_> {
-        Stand { surface: &mut *self.surface, at: self.at, levels: self.levels, next }
+        Stand { surface: &mut *self.surface, at: self.at, own: self.own, next }
     }
 
     pub fn draw(&mut self, ui: &mut Ui, painter: &mut Painter<'_>, rect: Rect) {
-        let levels = self.levels;
+        let own = self.own;
         match self.next {
-            Next::Around(step) => match levels.around.get(step) {
+            Next::Around(step) => match own.around.get(step) {
                 Some(level) => self.then(Next::Around(step + 1)).view(ui, painter, level, rect),
                 None => self.middle(ui, painter, rect),
             },
             Next::Surface => {
-                let mut painter = painter.deep(levels.depth);
-                self.surface.draw(ui, &mut painter, self.at.spot.area, rect);
+                let (area, mut painter) = (self.at.spot.area, painter.inside(&own.nest));
+                scoped(ui, area, |ui| self.surface.draw(ui, &mut painter, area, rect));
             }
         }
     }
 
     pub fn high(&mut self, ui: &Ui, painter: &mut Painter<'_>, width: f32) -> f32 {
-        let levels = self.levels;
+        let own = self.own;
         match self.next {
-            Next::Around(step) => match levels.around.get(step) {
+            Next::Around(step) => own.height(step, width, || match own.around.get(step) {
                 Some(level) => {
                     self.then(Next::Around(step + 1)).view_high(ui, painter, level, width)
                 }
                 None => self.middle_high(ui, painter, width),
-            },
+            }),
             Next::Surface => {
-                let mut painter = painter.deep(levels.depth);
+                let mut painter = painter.inside(&own.nest);
                 self.surface.high(ui, &mut painter, self.at.spot.area, width)
             }
         }
@@ -271,30 +333,30 @@ impl Stand<'_> {
 
     /// Whether this step takes the room there is.
     pub fn fills(&mut self, ui: &Ui, painter: &mut Painter<'_>) -> bool {
-        let levels = self.levels;
+        let own = self.own;
         let (level, next) = match self.next {
-            Next::Around(step) => match levels.around.get(step) {
+            Next::Around(step) => match own.around.get(step) {
                 Some(level) => (Some(level), Next::Around(step + 1)),
-                None => (levels.instead.as_ref(), Next::Surface),
+                None => (own.instead.as_ref(), Next::Surface),
             },
             Next::Surface => (None, Next::Surface),
         };
         let mut then = self.then(next);
         match level {
             Some(level) => then.ask(ui, painter, (level, 0.0), |d, node, _| d.gives_way(ui, node)),
-            None => then.surface.fills(ui, &mut painter.deep(levels.depth), then.at.spot.area),
+            None => then.surface.fills(ui, &mut painter.inside(&own.nest), then.at.spot.area),
         }
     }
 
     /// What all that is around stands around: the replacement or the surface, and what stands
     /// beside it.
     fn middle(&mut self, ui: &mut Ui, painter: &mut Painter<'_>, rect: Rect) {
-        let (own, beside) = besides::split(ui, painter, (self.at, self.levels), rect);
-        let levels = self.levels;
-        match &levels.instead {
+        let composed = self.own;
+        let (own, beside) = besides::split(ui, painter, self, rect);
+        match &composed.instead {
             Some(level) => {
-                let more = if levels.left_out.is_empty() { 0.0 } else { more::HEIGHT };
-                let top = own.with_max_y(own.bottom() - more);
+                let more = if composed.left_out.is_empty() { 0.0 } else { more::HEIGHT };
+                let top = own.with_max_y((own.bottom() - more).max(own.top()));
                 self.then(Next::Surface).view(ui, painter, level, top);
                 if more > 0.0 {
                     more::show(ui, painter, self, own.with_min_y(top.bottom()));
@@ -302,27 +364,31 @@ impl Stand<'_> {
             }
             None => self.then(Next::Surface).draw(ui, painter, own),
         }
-        besides::draw(ui, painter, (self.at, self.levels), &beside);
+        besides::draw(ui, painter, (self.at, composed), &beside);
     }
 
     fn middle_high(&mut self, ui: &Ui, painter: &mut Painter<'_>, width: f32) -> f32 {
-        let levels = self.levels;
-        let beside = besides::sizes(ui, painter, (self.at, levels), width);
-        let width = beside.left(width);
-        let own = match &levels.instead {
+        let beside = besides::sizes(ui, painter, (self.at, self.own), width);
+        let own = self.inmost_high(ui, painter, beside.left(width));
+        beside.high(own)
+    }
+
+    /// The height of what others stand beside: the replacement with its "More", or the surface.
+    fn inmost_high(&mut self, ui: &Ui, painter: &mut Painter<'_>, width: f32) -> f32 {
+        let composed = self.own;
+        match &composed.instead {
             Some(level) => {
-                let more = if levels.left_out.is_empty() { 0.0 } else { more::HEIGHT };
+                let more = if composed.left_out.is_empty() { 0.0 } else { more::HEIGHT };
                 self.then(Next::Surface).view_high(ui, painter, level, width) + more
             }
             None => self.then(Next::Surface).high(ui, painter, width),
-        };
-        beside.high(own)
+        }
     }
 
     /// Draws the view of `level`, whose original this step is.
     fn view(&mut self, ui: &mut Ui, painter: &mut Painter<'_>, level: &Level, rect: Rect) {
-        let id = self.at.id_of(level);
-        draw_view(ui, &mut painter.standing(Some(self.again())), (level, id), rect);
+        let at = self.at;
+        draw_view(ui, &mut painter.standing(Some(self.again())), (level, at), rect);
     }
 
     fn view_high(&mut self, ui: &Ui, painter: &mut Painter<'_>, level: &Level, width: f32) -> f32 {
@@ -343,13 +409,15 @@ impl Stand<'_> {
 }
 
 /// Draws a view in the whole of `rect`; one that is higher and does not scroll in itself scrolls.
-fn draw_view(ui: &mut Ui, painter: &mut Painter<'_>, (level, id): (&Level, Id), rect: Rect) {
+fn draw_view(ui: &mut Ui, painter: &mut Painter<'_>, (level, at): (&Level, &At<'_>), rect: Rect) {
     let Some(node) = level.node() else { return };
     let (added, about, nest) = (&*level.added, level.about(), level.nest.clone());
-    let is_resting = level.is_resting();
-    if is_resting {
+    let is_resting = level.is_resting() || painter.is_painted_only;
+    painter.places.was_drawn(at.id, level, is_resting);
+    if level.is_resting() {
         ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(crate::places::STANDS));
     }
+    let id = at.id_of(level);
     ui_widgets::within(ui, rect, |ui| {
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         let own = OneView { added, about, node, nest, id, room: Room::Given, is_resting };

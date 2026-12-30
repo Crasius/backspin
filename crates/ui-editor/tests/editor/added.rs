@@ -37,6 +37,8 @@ pub struct Told {
     paints: Vec<(String, Paint)>,
     queue: VecDeque<FromHost>,
     sent: Vec<ToHost>,
+    /// How often one answered anew.
+    answers: u64,
 }
 
 /// Paints a layer of a size at a time.
@@ -101,6 +103,21 @@ impl Host {
         host.0.borrow_mut().shows = shows;
         host.say(vec![AddonState { package, is_on: true, ..AddonState::default() }]);
         host
+    }
+
+    /// The add-on answers anew: `id`, wherever it was asked for last, shows this from now on.
+    pub fn now_shows(&self, id: &str, content: Content) {
+        let mut told = self.0.borrow_mut();
+        let asked = told.sent.iter().rev().find_map(|message| match message {
+            ToHost::Show { view, contribution, .. } if contribution == id => Some(*view),
+            _ => None,
+        });
+        let view = asked.expect("it was asked");
+        told.answers += 1;
+        let (revision, blob) = (1 + told.answers, Blob(encode(&content)));
+        told.queue.push_back(FromHost::Shown { view, revision, content: blob });
+        told.shows.retain(|(own, _)| own != id);
+        told.shows.push((id.to_owned(), content));
     }
 
     pub fn say(&self, addons: Vec<AddonState>) {

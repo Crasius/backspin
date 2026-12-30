@@ -1,7 +1,7 @@
 //! The same for a region an add-on opens in its own view.
 
 use backspin_contract::Blob;
-use backspin_contract::link::Condition;
+use backspin_contract::link::{About, Condition};
 use backspin_contract::place::Stands;
 use backspin_contract::view::{Kind, Node};
 use egui_kittest::kittest::Queryable;
@@ -76,4 +76,73 @@ fn nobody_stands_in_themselves() {
     page.state().shows("loop", column(vec![words("Loop"), region(MATCH)]));
     page.step();
     assert!(says(&page, "Loop") && !says(&page, "Scoreboard"));
+}
+
+/// Two that open a region of their own each stand in the other's: the circle ends where it closes.
+#[test]
+fn two_that_open_regions_in_each_other_end_in_a_line_that_says_so() {
+    const TABLE: &str = "cups/table";
+    let mut cups = who("cups", Stands::Beside, MATCH);
+    cups.opens = vec![TABLE];
+    let mut page = league(vec![cups, who("again", Stands::Beside, TABLE)]);
+    page.state().shows("cups", column(vec![words("Cups"), with(TABLE, vec![words("Table")])]));
+    page.step();
+    assert!(says(&page, "Table"));
+    // `again` opens the table of the cups once more, as only a broken module can.
+    let own = with(TABLE, vec![words("Again")]);
+    page.state().shows("again", column(vec![words("Round"), own]));
+    page.step();
+    assert!(says(&page, "Round") && !says(&page, "Again"), "a region is in no other add-on's view");
+}
+
+/// A match in which somebody stands beside a part of it, shown by another one: they are there once,
+/// and the part takes the room it has.
+#[test]
+fn who_stands_in_a_part_of_a_region_is_there_once_wherever_that_is_put() {
+    let mut page =
+        league(vec![who("bracket", Stands::Instead, MATCH), who("notes", Stands::Beside, BELOW)]);
+    page.state().shows("notes", words("Notes"));
+    page.state().shows("bracket", column(vec![words("Bracket"), region(BELOW), words("Foot")]));
+    page.step();
+    assert_eq!(page.query_all_by_label("Notes").count(), 1);
+    let tops = ["Bracket", "Runes", "Notes", "Foot"].map(|words| at(&page, words).top());
+    assert!(tops.is_sorted_by(|one, other| one < other), "{tops:?}");
+}
+
+/// A region that has room to spare: who stands beside follows right below what is in it.
+#[test]
+fn who_stands_beside_follows_what_is_there_and_not_the_end_of_the_room() {
+    let mut page = page();
+    let league = owner("league", &[MATCH]);
+    page.state_mut().page = Some(league.added());
+    page.state().there_are(vec![league, who("tips", Stands::Beside, MATCH)]);
+    page.step();
+    let mut own = with(MATCH, vec![words("Scoreboard")]);
+    own.look.height = Some(300.0);
+    page.state().shows("league", column(vec![own]));
+    page.step();
+    page.state().shows("tips", words("Tips"));
+    page.step();
+    let (own, tips) = (at(&page, "Scoreboard"), at(&page, "Tips"));
+    assert!(tips.top() >= own.bottom() && tips.top() < own.bottom() + 40.0, "{own:?} {tips:?}");
+}
+
+/// The same region for two matches, one of which its guest knows nothing about yet.
+#[test]
+fn one_match_never_shows_what_was_said_of_another() {
+    let mut page = league(vec![who("tips", Stands::Beside, MATCH)]);
+    let of = |id: u8| {
+        let mut own = with(MATCH, vec![words(&format!("Match {id}"))]);
+        if let Kind::Region { subject, .. } = &mut own.kind {
+            *subject = Blob(vec![id]);
+        }
+        own
+    };
+    page.state().shows("league", column(vec![of(1), of(2)]));
+    page.step();
+    let about = |id: u8| About::Own(Blob(vec![id]));
+    page.state().shows_about("tips", &about(1), words("Tips of the first"));
+    page.step();
+    page.step();
+    assert_eq!(page.query_all_by_label("Tips of the first").count(), 1);
 }

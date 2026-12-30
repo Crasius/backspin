@@ -43,10 +43,7 @@
     "no_answer": "{name} no respondió.",
     "too_slow": "{name} no abrió el clip a tiempo.",
     "malformed": "{name} describió mal el clip.",
-    "unread": "No se pudo leer {name}: {error}.",
     "no_layout": "No se pudo leer la estructura del clip: {what}.",
-    "long_block": "un bloque demasiado largo",
-    "bad_id": "su id",
     "no_addon": "Aquí no corre ningún add-on."
   },
   "copies": {

@@ -1,4 +1,4 @@
-//! The app's storages against the in-memory one and the tests' data pipes. What they hold: only a
+//! The app's storages against the in-memory one and the tests' files. What they hold: only a
 //! storage that is on is reached, and one of another version is refused; jobs end with their
 //! outcome or with the storage; a clip only on a copy plays through its storage, a replaced one
 //! fails with the storage's sentence, a killed one fails the player and never hangs it; a clip
@@ -11,7 +11,8 @@ use std::sync::{Arc, Mutex};
 
 use bsp_ipc::storage::VERSION;
 use bsp_ipc::storage::message::action::REMOVE_FROM_PC;
-use bsp_ipc::storage::message::{FromStorage, Outcome, ToStorage, Track};
+use bsp_ipc::storage::message::{FromStorage, Outcome, ToStorage};
+use bsp_media::held::HeldState;
 use bsp_model::addon::AddonId;
 use bsp_model::clip::ClipCopy;
 use bsp_model::time::{Clock, ManualClock, TimeSpan, Timestamp, WallTime};
@@ -23,9 +24,8 @@ use serde_json::Value;
 use ui_player::{ClipSource, Env, Picture, Player, PlayerState, Sound, Surface};
 use ui_theme::test_support::wait::{Wake, Wakes};
 
-use super::fake::{self, FakeDial, Serve};
+use super::fake::{self, FakeDial, Serve, Shelf};
 use super::link::{LinkState, Note};
-use super::stream::PipeState;
 use super::{Addons, Standing, Storage};
 use crate::app::walkthrough::clips::Clip;
 
@@ -225,23 +225,21 @@ fn play(clip: ClipSource) -> (Player, PlayerState) {
     (player, state)
 }
 
-/// The in-memory add-on that serves `video` on two pipes per stream, or fails a stream with the
+/// The in-memory add-on that has all of `video` in files of `temp`, or fails a stream with the
 /// sentence `replaced` holds.
-fn serving(video: &Path, replaced: Arc<Mutex<Option<String>>>) -> Arc<FakeDial> {
-    let bytes: Arc<[u8]> = std::fs::read(video).unwrap().into();
+fn serving(temp: &Temp, video: &Path, replaced: Arc<Mutex<Option<String>>>) -> Arc<FakeDial> {
+    let bytes = std::fs::read(video).unwrap();
+    let shelf = Shelf::new(&temp.0.join("held"), &bytes, None, Serve::Held);
     FakeDial::new(Arc::new(move |message| match message {
         ToStorage::Hello { .. } => fake::hello(ID),
         ToStorage::OpenStream { stream, .. } => {
             if let Some(sentence) = replaced.lock().unwrap().clone() {
                 return vec![FromStorage::StreamFailed { stream: *stream, sentence, retry: false }];
             }
-            let pipes = vec![fake::pipe_name("now"), fake::pipe_name("ahead")];
-            for pipe in &pipes {
-                fake::serve_track(pipe, Arc::clone(&bytes), Serve::Blocks);
-            }
-            let len = u64::try_from(bytes.len()).unwrap();
-            let track = Track { len, identity: "\"etag\"".to_owned(), pipes, layout_pipe: None };
-            vec![FromStorage::Opened { stream: *stream, tracks: vec![track] }]
+            vec![FromStorage::Opened { stream: *stream, tracks: vec![shelf.track()] }]
+        }
+        ToStorage::ReadStream { stream, track, want } => {
+            shelf.told((*stream, *track), *want).into_iter().collect()
         }
         _ => Vec::new(),
     }))
@@ -258,7 +256,7 @@ fn the_strip_of_a_clip_only_on_a_copy_reads_the_players_stream_and_opens_no_seco
 
     let temp = Temp::new("one-stream");
     let entry = copied(&Clip::new(1).real().write(&temp.paths()), ID);
-    let dial = serving(&entry.video_path, Arc::new(Mutex::new(None)));
+    let dial = serving(&temp, &entry.video_path, Arc::new(Mutex::new(None)));
     let mut addons = host(Arc::clone(&dial));
     addons.follow(vec![cloud()]);
     let game = Arc::new(AtomicBool::new(true));
@@ -280,7 +278,7 @@ fn the_strip_of_a_clip_only_on_a_copy_reads_the_players_stream_and_opens_no_seco
     let opens =
         dial.sent().iter().filter(|sent| matches!(sent, ToStorage::OpenStream { .. })).count();
     assert_eq!(opens, 1, "the player and the strip share one stream");
-    assert_eq!(prepared.stream.state(), PipeState::Ready, "the player's stream still reads");
+    assert_eq!(prepared.stream.state(), HeldState::Ready, "the player's stream still reads");
 
     drop(player);
     prepared.stream.close();
@@ -296,39 +294,27 @@ fn the_strip_of_a_clip_only_on_a_copy_reads_the_players_stream_and_opens_no_seco
     assert_eq!(nears.collect::<Vec<_>>(), [false, true]);
 }
 
-/// The strip of a clip only on a copy waits until the add-on holds the whole clip: its map pipe
-/// says half first, and the strip reads only after the map that says all.
+/// The strip of a clip only on a copy waits until the whole clip is here: the storage says half
+/// first, and the strip reads only after the word that says all.
 #[test]
-fn a_strip_waits_until_the_addon_holds_the_whole_clip() {
+fn a_strip_waits_until_the_whole_clip_is_here() {
     use std::sync::atomic::AtomicBool;
-    use std::sync::mpsc;
-
-    use bsp_ipc::held::HeldMap;
 
     use super::stream::strip::Viewed;
 
     let temp = Temp::new("strip-held");
     let entry = copied(&Clip::new(1).real().write(&temp.paths()), ID);
-    let bytes: Arc<[u8]> = std::fs::read(&entry.video_path).unwrap().into();
-    let len = u64::try_from(bytes.len()).unwrap();
-    let (asked, asks) = mpsc::channel();
-    let (maps, answers) = mpsc::channel::<HeldMap>();
-    let answers = Arc::new(Mutex::new(Some(answers)));
+    let bytes = std::fs::read(&entry.video_path).unwrap();
+    let shelf = Shelf::new(&temp.0.join("held"), &bytes, None, Serve::Held);
+    let (none, whole) = (shelf.map(0), shelf.map(u64::MAX));
     let dial = FakeDial::new(Arc::new(move |message| match message {
         ToStorage::Hello { .. } => fake::hello(ID),
         ToStorage::OpenStream { stream, .. } => {
-            let pipes = ["now", "ahead", "held"].map(fake::pipe_name).to_vec();
-            for pipe in &pipes[..2] {
-                fake::serve_track(pipe, Arc::clone(&bytes), Serve::Blocks);
-            }
-            fake::serve_maps(&pipes[2], asked.clone(), answers.lock().unwrap().take().unwrap());
-            let track = Track { len, identity: "\"etag\"".to_owned(), pipes, layout_pipe: None };
-            vec![FromStorage::Opened { stream: *stream, tracks: vec![track] }]
+            vec![FromStorage::Opened { stream: *stream, tracks: vec![shelf.track()] }]
         }
         _ => Vec::new(),
     }));
-    let clock = ManualClock::new(Timestamp::from_hns(1), WallTime::from_unix_millis(1));
-    let mut addons = host_on(Arc::clone(&dial), Arc::new(clock.clone()));
+    let mut addons = host(Arc::clone(&dial));
     addons.follow(vec![cloud()]);
     let game = Arc::new(AtomicBool::new(false));
     let viewed = Arc::new(Viewed::new(Some(addons.streamer()), entry, game));
@@ -341,28 +327,29 @@ fn a_strip_waits_until_the_addon_holds_the_whole_clip() {
             (is_whole.load(Ordering::SeqCst), cells)
         })
     };
-    let map = |version, bits| HeldMap { version, len, piece: len.div_ceil(2), bits: vec![bits] };
-    assert_eq!(asks.recv(), Ok(0), "the app holds no map yet");
-    // The watcher's rest after this ask is over once it has the answer.
-    clock.advance(TimeSpan::from_secs(1));
-    maps.send(map(1, 0b01)).unwrap();
-    assert_eq!(asks.recv(), Ok(1), "it took the half and asks for the next");
+    let stream = dial.sent().into_iter().find_map(|sent| match sent {
+        ToStorage::OpenStream { stream, .. } => Some(stream),
+        _ => None,
+    });
+    let held = |map| FromStorage::Held { stream: stream.unwrap(), track: 0, map };
+    dial.push(held(none));
     is_whole.store(true, Ordering::SeqCst);
-    maps.send(map(2, 0b11)).unwrap();
+    dial.push(held(whole));
     let (was_whole, cells) = job.join().unwrap();
     assert_eq!(cells.unwrap().len(), 4);
-    assert!(was_whole, "no picture was read while the add-on held half");
+    assert!(was_whole, "no picture was read before the clip was here");
+    assert_eq!(prepared.stream.tracks()[0].waits(), 0, "and none asked for a part");
     prepared.stream.close();
 }
 
 /// Replaces the flaky `app::cloud` test of the in-process stream (it left with `app/cloud/`): the
-/// same clip plays through the add-on's pipes, deterministically.
+/// same clip plays from the add-on's files, deterministically.
 #[test]
 fn a_clip_only_on_a_copy_plays_through_its_addon_and_a_replaced_one_fails_with_its_message() {
     let temp = Temp::new("plays");
     let entry = copied(&Clip::new(1).real().write(&temp.paths()), ID);
     let replaced = Arc::new(Mutex::new(None));
-    let dial = serving(&entry.video_path, Arc::clone(&replaced));
+    let dial = serving(&temp, &entry.video_path, Arc::clone(&replaced));
     let mut addons = host(Arc::clone(&dial));
     addons.follow(vec![cloud()]);
     let streamer = addons.streamer();
@@ -371,8 +358,8 @@ fn a_clip_only_on_a_copy_plays_through_its_addon_and_a_replaced_one_fails_with_i
     let (player, state) = play(prepared.clip);
     assert_eq!(state, PlayerState::Ready, "the first frame is decoded");
     assert_eq!(player.clip().unwrap().width, 320);
-    assert_eq!(prepared.stream.state(), PipeState::Ready);
-    assert!(prepared.stream.tracks()[0].stats().fetched >= 1);
+    assert_eq!(prepared.stream.state(), HeldState::Ready);
+    assert!(prepared.stream.tracks()[0].waits() >= 1);
     drop(player);
     prepared.stream.close();
     assert!(dial.sent().iter().any(|sent| matches!(sent, ToStorage::CloseStream { .. })));
@@ -380,7 +367,7 @@ fn a_clip_only_on_a_copy_plays_through_its_addon_and_a_replaced_one_fails_with_i
     // The add-on ends while a clip is open: the player fails, it never hangs.
     let prepared = streamer.open(&entry).unwrap();
     dial.kill();
-    assert_eq!(prepared.stream.state(), PipeState::Lost);
+    assert_eq!(prepared.stream.state(), HeldState::Lost);
     let (_, state) = play(prepared.clip);
     assert!(matches!(state, PlayerState::Failed(_)), "{state:?}");
 
@@ -402,7 +389,7 @@ fn a_stream_its_addon_lost_says_the_addons_reason() {
 
     let temp = Temp::new("lost-why");
     let entry = copied(&Clip::new(1).real().write(&temp.paths()), ID);
-    let dial = serving(&entry.video_path, Arc::new(Mutex::new(None)));
+    let dial = serving(&temp, &entry.video_path, Arc::new(Mutex::new(None)));
     let mut addons = host(Arc::clone(&dial));
     addons.follow(vec![cloud()]);
     let streamer = addons.streamer();

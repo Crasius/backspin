@@ -24,7 +24,6 @@ pub mod move_window;
 pub mod places;
 pub mod storage;
 
-use super::stream::PipeState;
 use super::stream::open::Streamed;
 use bsp_i18n::{Text, t, text};
 use ui_editor::{Buffered, CopyLine, Fare, RemoteStream};
@@ -33,6 +32,7 @@ use bsp_ipc::storage::message::action::{
     Action, BRING_BACK, DELETE_REMOTE, FETCH_VIDEO, REMOVE_FROM_PC, UPLOAD_NOW,
 };
 use bsp_ipc::storage::message::slot::{Phase, Tone};
+use bsp_media::held::HeldState;
 use bsp_model::addon::AddonId;
 use bsp_model::ids::ClipId;
 use bsp_store::library::ClipEntry;
@@ -77,11 +77,11 @@ impl Streaming {
 impl RemoteStream for Streaming {
     fn fare(&self) -> Fare {
         match self.0.as_ref().map(Streamed::state) {
-            Some(PipeState::Ready) => Fare::Ready,
-            Some(PipeState::Buffering) => Fare::Buffering,
+            Some(HeldState::Ready) => Fare::Ready,
+            Some(HeldState::Buffering) => Fare::Buffering,
             // The add-on's own sentence (the storage refused, cannot be reached, the clip
             // is gone there); ours only when it went without a word.
-            Some(PipeState::Lost) | None => Fare::Lost(
+            Some(HeldState::Lost) | None => Fare::Lost(
                 self.0
                     .as_ref()
                     .and_then(Streamed::why_lost)

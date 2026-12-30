@@ -44,7 +44,7 @@
 //! # Repaints
 //! A wait asks for no frame of its own; what ends it wakes the UI: the opener's thread once the
 //! copy opened or did not ([`open_on_thread`]), the stream when its held map changed
-//! (`addons::stream::held`, at most every 150 ms) or its link ended, the player's decode thread
+//! (`bsp_media::held`, a few times a second) or its link ended, the player's decode thread
 //! with a picture. The slides ask for a frame per cell. A play asks for the player's frames alone.
 //!
 //! The shell ends every drawn frame with [`PlayerPreview::end_frame`]: a clip the overlay did not

@@ -7,6 +7,7 @@
 use std::sync::Arc;
 
 use bsp_model::ids::ClipId;
+use bsp_store::library::ClipEntry;
 use egui::accesskit::Role;
 use egui::{Event, Key};
 use egui_kittest::Harness;
@@ -95,6 +96,14 @@ fn clip_details_show_the_favourite_as_the_star_in_their_head() {
     assert!(star.right() < close.left(), "left of the close button");
 }
 
+/// Takes the first action of the toast that stands, Retry where there is one.
+fn press_first_action(harness: &mut Harness<'_, App>) {
+    let toast = harness.state().toasts.standing().next().map(ui_theme::toasts::Toast::id).unwrap();
+    let retry = harness.state_mut().toasts.take_action(toast, 0).unwrap();
+    retry.run(&harness.ctx).unwrap();
+    harness.run();
+}
+
 #[test]
 fn a_failed_favourite_reverts_with_a_notice_and_retry_lands_it() {
     let (_scratch, writes, mut harness) = held("favourite-fails");
@@ -109,10 +118,7 @@ fn a_failed_favourite_reverts_with_a_notice_and_retry_lands_it() {
         [(notice.to_owned(), vec!["Retry".to_owned(), "Open folder".to_owned()])]
     );
     writes.set_failing(false);
-    let toast = harness.state().toasts.standing().next().map(ui_theme::toasts::Toast::id).unwrap();
-    let retry = harness.state_mut().toasts.take_action(toast, 0).unwrap();
-    retry.run(&harness.ctx).unwrap();
-    harness.run();
+    press_first_action(&mut harness);
     settle(&mut harness);
     assert!(shown(harness.state(), 2).sidecar.favourite, "Retry wrote it");
     assert_eq!(harness.state_mut().take_edits(), [Action::Favourite(id(2), true)]);
@@ -214,27 +220,94 @@ fn a_delete_asks_naming_the_clip_then_dims_and_removes_it() {
     assert_eq!(support::ids(harness.state()), [1, 3]);
 }
 
-/// Regression (Astra, 30 December): a delete that waited for its turn named only the clip. The library read
-/// its folders meanwhile, and the delete took whatever video the clip had then.
-#[test]
-fn a_clip_that_changed_after_its_delete_was_chosen_stays_and_the_user_hears_why() {
-    let (_scratch, writes, mut harness) = held("delete-changed");
-    let entry = shown(harness.state(), 2);
-    // Another write is at it first.
-    star(&mut harness, 3);
-    choose(&mut harness, 2, "Delete");
+/// Puts another video in the place of the one of `entry`, with its time, as a restore or a sync program
+/// does; whether it is as long as that one.
+fn replaces(entry: &ClipEntry, is_as_long: bool) {
+    let video = entry.video_path.as_path();
+    let time = std::fs::metadata(video).unwrap().modified().unwrap();
+    let mut bytes = std::fs::read(video).unwrap();
+    bytes.extend_from_slice(if is_as_long { b"" } else { b" and more" });
+    std::fs::rename(video, video.with_extension("before")).unwrap();
+    std::fs::write(video, &bytes).unwrap();
+    std::fs::File::options().write(true).open(video).unwrap().set_modified(time).unwrap();
+}
+
+/// Says yes to the delete of clip 2.
+fn deletes(harness: &mut Harness<'_, App>) {
+    choose(harness, 2, "Delete");
     harness.get_by_role_and_label(Role::Button, "Delete clip").click();
     harness.run();
-    std::fs::write(&entry.video_path, b"the clip as it was cut since").unwrap();
-    harness.state_mut().refresh();
-    settle_until(&mut harness, |app| shown(app, 2).size != entry.size);
+}
+
+const CHANGED: &str = "Could not delete \u{201c}Round 2\u{201d}: Its video changed after you chose to delete it, so the file stays.";
+
+/// Regression (Astra, 30 December): a delete that waited for its turn named only the clip. It took whatever
+/// video the clip had then, one that the library had read meanwhile or one that looked like the old one.
+/// There is no Retry: another file needs another yes, and then it goes.
+#[test]
+fn a_clip_that_changed_after_its_delete_was_chosen_stays_until_the_user_says_yes_again() {
+    for is_as_long in [true, false] {
+        let (_scratch, writes, mut harness) = held("delete-changed");
+        let entry = shown(harness.state(), 2);
+        // Another write is at it first.
+        star(&mut harness, 3);
+        deletes(&mut harness);
+        replaces(&entry, is_as_long);
+        harness.state_mut().refresh();
+        settle_until(&mut harness, |app| is_as_long || shown(app, 2).files != entry.files);
+        writes.gate.open();
+        settle(&mut harness);
+        assert!(entry.video_path.exists());
+        assert_eq!(errors(harness.state()), [(CHANGED.to_owned(), vec!["Open folder".to_owned()])]);
+        assert_eq!(support::ids(harness.state()), [1, 2, 3]);
+        deletes(&mut harness);
+        settle(&mut harness);
+        assert!(!entry.video_path.exists());
+    }
+}
+
+/// Regression (Astra, 30 December): Retry on a delete that had failed chose the file anew, so it took one
+/// that came into the clip's place since. It takes the clip the user said yes to, or none.
+#[test]
+fn retry_deletes_the_file_the_user_saw_and_no_other() {
+    for replaced in [None, Some(true), Some(false)] {
+        let (_scratch, writes, mut harness) = held("delete-retry");
+        writes.gate.open();
+        writes.hold(2);
+        let entry = shown(harness.state(), 2);
+        deletes(&mut harness);
+        settle(&mut harness);
+        assert_eq!(errors(harness.state()).len(), 1);
+        if let Some(is_as_long) = replaced {
+            replaces(&entry, is_as_long);
+            harness.state_mut().refresh();
+            settle(&mut harness);
+        }
+        writes.let_go();
+        press_first_action(&mut harness);
+        settle(&mut harness);
+        assert_eq!(entry.video_path.exists(), replaced.is_some());
+        let changed = errors(harness.state()).into_iter().filter(|(said, _)| said == CHANGED);
+        assert_eq!(changed.count(), usize::from(replaced.is_some()));
+    }
+}
+
+/// The question of a delete is about the clip as it is when it comes, and so is the yes.
+#[test]
+fn a_yes_is_for_the_clip_as_it_was_when_the_question_came() {
+    let (_scratch, writes, mut harness) = held("delete-asked");
     writes.gate.open();
+    let entry = shown(harness.state(), 2);
+    choose(&mut harness, 2, "Delete");
+    replaces(&entry, false);
+    harness.state_mut().refresh();
     settle(&mut harness);
-    assert_eq!(std::fs::read(&entry.video_path).unwrap(), b"the clip as it was cut since");
-    let notice = "Could not delete \u{201c}Round 2\u{201d}: Its video changed after you chose to delete it, so the file stays.";
-    let ways = vec!["Retry".to_owned(), "Open folder".to_owned()];
-    assert_eq!(errors(harness.state()), [(notice.to_owned(), ways)]);
-    assert_eq!(support::ids(harness.state()), [1, 2, 3]);
+    assert_ne!(shown(harness.state(), 2).files, entry.files);
+    harness.get_by_role_and_label(Role::Button, "Delete clip").click();
+    harness.run();
+    settle(&mut harness);
+    assert!(entry.video_path.exists());
+    assert_eq!(errors(harness.state()).len(), 1);
 }
 
 /// Backspin died while it changed a clip, and both versions are clips now: the one beside says in its title

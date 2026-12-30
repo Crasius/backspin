@@ -28,9 +28,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
-use bsp_i18n::t;
+use bsp_i18n::{Kept, t};
 use bsp_model::ids::ClipId;
-use bsp_store::library::{self, Chosen, ClipEntry, KeptReason, ScanNote, Trigger};
+use bsp_store::library::{self, ClipEntry, KeptReason, Trigger};
 use egui::{Context, Id, Ui};
 use ui_base::platform::open_folder_action;
 use ui_base::runtime::{Background, LOST, Task, TaskPoll};
@@ -66,7 +66,7 @@ pub struct Library {
     /// The saved clips being read, oldest first.
     reads: Vec<Task<io::Result<ClipEntry>>>,
     /// The writes issued and not started yet, oldest first.
-    queue: VecDeque<Queued>,
+    queue: VecDeque<Epoch>,
     write: Option<Writing>,
     /// The changes the standing error toasts offer to try again.
     retries: VecDeque<Retry>,
@@ -83,14 +83,6 @@ pub struct Library {
 struct Scan {
     task: Task<Found>,
     started: u64,
-}
-
-/// A write that waits for its turn.
-struct Queued {
-    epoch: Epoch,
-    /// What the user chose to delete, once a worker has asked the file who it is: the library may read
-    /// its folders before the delete has its turn, and must not change what is meant.
-    chosen: Option<Receiver<Chosen>>,
 }
 
 struct Writing {
@@ -185,10 +177,11 @@ impl Library {
         self.model.landed(id, Written::Deleted);
     }
 
-    /// Deletes `id` here as the user's delete does, with the next frame: the delete dialog's "also
-    /// there" once the add-on deleted the copy ([`crate::AddonAsk::then_delete`]).
-    pub fn delete_here(&mut self, id: ClipId) {
-        self.head_changes.push((id, Change::Delete));
+    /// Deletes the clip here as the user's delete does, with the next frame, by the files `seen` had when
+    /// they were asked: the delete dialog's "also there" once the add-on deleted the copy
+    /// ([`crate::AddonAsk::then_delete`]).
+    pub fn delete_here(&mut self, seen: Arc<ClipEntry>) {
+        self.head_changes.push((seen.id, Change::Delete(seen)));
     }
 
     /// The clip `id` stays although a delete asked for it: its copy could not be deleted, and the
@@ -239,6 +232,11 @@ impl Library {
         self.model.entry(id)
     }
 
+    /// The entry of the clip `id` for whoever keeps it as it is now, such as a question about it.
+    pub fn shared(&self, id: ClipId) -> Option<&Arc<ClipEntry>> {
+        self.model.shared(id)
+    }
+
     /// The clips before and after `id` in the page's order: the editor's previous and next.
     pub fn neighbours(&self, id: ClipId) -> (Option<ClipId>, Option<ClipId>) {
         self.derived.neighbours(id)
@@ -250,9 +248,10 @@ impl Library {
         Some((self.derived.place(id)? + 1, self.derived.order().len()))
     }
 
-    /// The files the last scan skipped, for the app's activity log.
-    pub fn notes(&self) -> &[ScanNote] {
-        self.model.notes()
+    /// The files the scans left out since the last call, for the app's activity log: a sentence for each
+    /// folder, with the folder.
+    pub fn take_left_out(&mut self) -> Vec<(Kept, PathBuf)> {
+        words::left_out(&self.model.take_left_out())
     }
 
     /// Whether the first scan is still running.
@@ -456,27 +455,11 @@ impl Library {
         ctx: &Context,
     ) {
         if !changes.is_empty() {
-            let mut choices = Vec::new();
             for (clip, change) in changes {
-                let entry = self.model.entry(clip).filter(|_| change == Change::Delete).cloned();
-                let Some(epoch) = self.model.issue(clip, change) else {
-                    self.batch.settle(clip, false, (&mut *view.toasts, now));
-                    continue;
-                };
-                let chosen = entry.map(|entry| {
-                    let (sender, chosen) = mpsc::sync_channel(1);
-                    choices.push((entry, sender));
-                    chosen
-                });
-                self.queue.push_back(Queued { epoch, chosen });
-            }
-            if !choices.is_empty() {
-                view.background.spawner().spawn_kept(move || {
-                    for (entry, sender) in choices {
-                        // Fails only when the page closed: nothing is deleted then.
-                        let _page_closed = sender.try_send(Chosen::now(entry));
-                    }
-                });
+                match self.model.issue(clip, change) {
+                    Some(epoch) => self.queue.push_back(epoch),
+                    None => self.batch.settle(clip, false, (&mut *view.toasts, now)),
+                }
             }
             // The next frame shows the edits, dimmed while they are written.
             ctx.request_repaint();
@@ -560,9 +543,9 @@ impl Library {
             return;
         };
         let title = self.model.entry(clip).map(|entry| words::title(&entry.sidecar));
-        let is_batched = change == Change::Delete && self.batch.holds(clip);
+        let is_batched = matches!(change, Change::Delete(_)) && self.batch.holds(clip);
         let done = match (&result, change) {
-            (Err(_), _) | (Ok(Written::Entry(_)), Change::Delete) => None,
+            (Err(_), _) | (Ok(Written::Entry(_)), Change::Delete(_)) => None,
             (Ok(Written::Deleted), _) => Some(Action::Delete(clip)),
             (Ok(Written::Entry(_)), Change::Favourite(is_favourite)) => {
                 Some(Action::Favourite(clip, is_favourite))
@@ -571,6 +554,10 @@ impl Library {
                 Some(Action::Rename(clip, renamed.trim().to_owned()))
             }
         };
+        if result == Err(Failure::Kept(KeptReason::Changed)) {
+            // The next yes is for the clip as it is now.
+            self.refresh(view.background);
+        }
         if let Some(notice) = self.model.settle(epoch, result) {
             self.fail(view, now, notice);
         }
@@ -588,7 +575,7 @@ impl Library {
     /// settles as gone at once.
     fn start_write(&mut self, view: &mut View<'_>, now: f64) {
         while self.write.is_none() {
-            let Some(Queued { epoch, chosen }) = self.queue.pop_front() else {
+            let Some(epoch) = self.queue.pop_front() else {
                 return;
             };
             let Some(job) = self.model.job(epoch) else {
@@ -608,7 +595,7 @@ impl Library {
                 if self.batch.holds(clip) { Trigger::OwnerSelection } else { Trigger::Owner };
             view.background.spawner().spawn_kept(move || {
                 // Fails only when the page closed; the write itself has landed then.
-                let _page_closed = sender.try_send(run(writes.as_ref(), &job, (chosen, trigger)));
+                let _page_closed = sender.try_send(run(writes.as_ref(), &job, trigger));
             });
             self.write = Some(Writing { epoch, clip, change, result });
         }
@@ -635,12 +622,8 @@ impl Library {
     }
 }
 
-/// One write on a worker. What the user chose to delete comes from the worker's job before it.
-fn run(
-    writes: &dyn Writes,
-    job: &WriteJob,
-    (chosen, trigger): (Option<Receiver<Chosen>>, Trigger<'_>),
-) -> Result<Written, Failure> {
+/// One write on a worker.
+fn run(writes: &dyn Writes, job: &WriteJob, trigger: Trigger<'_>) -> Result<Written, Failure> {
     let entry = &job.entry;
     let failure = |error: std::io::Error| Failure::of(&error);
     let written = |entry: ClipEntry| Written::Entry(Box::new(entry));
@@ -649,9 +632,8 @@ fn run(
             writes.set_favourite(entry, *is_favourite).map(written).map_err(failure)
         }
         Change::Title(title) => writes.rename(entry, title).map(written).map_err(failure),
-        Change::Delete => {
-            let chosen = chosen.and_then(|own| own.recv().ok()).ok_or(Failure::Lost)?;
-            let outcome = writes.delete(&chosen, trigger).map_err(failure)?;
+        Change::Delete(_) => {
+            let outcome = writes.delete(entry, trigger).map_err(failure)?;
             if outcome.deleted.contains(&entry.id) {
                 return Ok(Written::Deleted);
             }

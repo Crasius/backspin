@@ -17,7 +17,7 @@ use bsp_model::settings::{
 };
 use bsp_model::time::TimeSpan;
 use bsp_store::library::ClipEntry;
-use bsp_store::library::input::input_path;
+use bsp_store::library::input::track_of;
 use bsp_store::packages::Choices;
 use bsp_store::{AppPaths, settings_file};
 
@@ -131,7 +131,7 @@ pub fn plays(paths: &AppPaths, entry: &ClipEntry, (addon, account): (&str, &str)
     let settings = settings_file::load(paths).settings;
     let layers = settings.overlay.of_clip(&entry.sidecar);
     let shows = layers.on && layers.layers.values().any(|layer| layer.on);
-    let is_drawn = shows && input_path(&entry.video_path).is_file();
+    let is_drawn = shows && track_of(entry).is_some_and(|track| track.is_file());
     let mut name = String::new();
     if is_drawn {
         // Without the films' titles, which are nobody's to read.

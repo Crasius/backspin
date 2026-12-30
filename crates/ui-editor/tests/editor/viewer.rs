@@ -473,6 +473,7 @@ fn the_panels_buttons_mark_the_favourite_copy_show_and_delete_the_clip() {
 }
 
 /// Regression (Astra, 30 December): the file at the clip's place is another one by the time of the delete.
+/// The editor has it then, and the next yes is for that one.
 #[test]
 fn a_clip_that_is_another_file_by_now_stays_and_the_user_hears_why() {
     let mut rig = Rig::open("viewer-delete-changed", Labels::Off);
@@ -489,6 +490,13 @@ fn a_clip_that_is_another_file_by_now_stays_and_the_user_hears_why() {
     assert!(rig.harness.query_by_label_contains(why).is_some());
     assert_eq!(std::fs::read(&video).unwrap(), b"what another program put there");
     assert!(video.with_extension("json").exists());
+    rig.harness.get_by_role_and_label(Role::Button, "Delete").click();
+    rig.harness.run_steps(3);
+    rig.harness.get_by_role_and_label(Role::Button, "Delete clip").click();
+    rig.settle("the delete", |shell| {
+        shell.actions.iter().any(|own| matches!(own, EditorAction::Deleted(_)))
+    });
+    assert!(!video.exists());
 }
 
 #[test]

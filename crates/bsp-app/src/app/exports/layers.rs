@@ -456,13 +456,14 @@ fn begin(app: &App, wanted: Wanted) -> Result<Run, Fed> {
     let laid: Vec<FilmId> = laid.collect();
     let is_on = |layer: &&LayerOf| overlay.on && layer.look(&overlay).on;
     let mut on: Vec<_> = shown.iter().filter(is_on).collect();
+    let input = input.as_ref().filter(|_| !sidecar.input_removed);
     let can_draw = |added: &Added| input.is_some() || !added.contribution.needs_input;
     if laid.is_empty() && !on.is_empty() && !on.iter().any(|layer| can_draw(&layer.added)) {
         return Err(Fed::NoInput);
     }
     on.retain(|layer| can_draw(&layer.added));
     let nothing = Input::default();
-    let about = input.as_ref().unwrap_or(&nothing);
+    let about = input.unwrap_or(&nothing);
     let names: Vec<&str> = on.iter().map(|layer| layer.name.as_str()).collect();
     let (mut layers, mut under) = (Vec::new(), Vec::new());
     let shelf = Shelf::of(&app.paths);

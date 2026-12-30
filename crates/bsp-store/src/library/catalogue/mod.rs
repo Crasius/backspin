@@ -88,11 +88,15 @@ use bsp_sqlite::{Database, Error};
 use super::lock::ClipLock;
 use super::view::sort_newest_first;
 use super::{ClipEntry, LibraryScan, ScanNote, ScanProblem, scan};
+#[cfg(not(test))]
+use crate::platform::volume_serial;
 use crate::{AppPaths, settings_file};
 use disk::{OnDisk, Read, Under};
-use listing::Found;
+use listing::{FileStamp, Found};
 use names::{Name, Root};
 use rows::{Clips, Shelf, State, Stored};
+#[cfg(test)]
+use seams::volume_serial;
 use step::{Put, Step};
 
 pub use bell::{Bell, Reader};
@@ -320,6 +324,17 @@ impl Catalogue {
         held.ok().and_then(|(_lock, found)| found).or_else(|| self.clip(id))
     }
 
+    /// Whether somebody could see a clip at `video` now, whose files were on `volume`: a drive that is out,
+    /// or another one under its letter, says nothing of the files that are not on it.
+    pub(super) fn reaches(&self, video: &Path, volume: Option<u32>) -> bool {
+        let roots = self.roots();
+        let Some(name) = Name::of(video) else { return false };
+        let Some(root) = roots.iter().find(|root| name.is_in(root)) else { return false };
+        // A game's folder that is gone was one of the clips folder's, if it did not lead elsewhere.
+        let mut now = [video.parent(), Some(&root.path)].into_iter().flatten().map(volume_serial);
+        now.find_map(Result::ok).is_some_and(|now| volume.is_none_or(|was| was == now))
+    }
+
     /// [`Self::find`] with the clip's lock, so what its files say holds while the caller has it. Only
     /// they count here. The look, which may read a whole library, runs without the lock: others
     /// write to the clip meanwhile, so its files are read again after it.
@@ -395,7 +410,7 @@ impl Catalogue {
                 for files in folder.clips.values().filter(|files| files.sidecar.is_some()) {
                     let video = folder.path.join(format!("{}.mp4", files.stem));
                     let disk = disk::read(&video, &under).disk;
-                    stored.extend(Stored::of_file((video, files.has_input), disk, notes));
+                    stored.extend(Stored::of_file(video, disk, notes));
                 }
             }
         }
@@ -580,7 +595,8 @@ fn pictureless(
 /// needs a picture.
 fn settle(mut stored: Vec<Stored>, notes: &mut Vec<ScanNote>) -> Vec<(Listed, bool)> {
     stored.sort_by(|a, b| {
-        a.video.is_none().cmp(&b.video.is_none()).then_with(|| a.video_path.cmp(&b.video_path))
+        let is_away = |own: &Stored| own.files.video.is_none();
+        is_away(a).cmp(&is_away(b)).then_with(|| a.video_path.cmp(&b.video_path))
     });
     let mut seen = HashSet::with_capacity(stored.len());
     let mut clips = Vec::with_capacity(stored.len());
@@ -594,9 +610,10 @@ fn settle(mut stored: Vec<Stored>, notes: &mut Vec<ScanNote>) -> Vec<(Listed, bo
                 continue;
             }
         };
-        let placed = match (own.video, sidecar.standing_copy()) {
-            (Some(video), _) => (video.size(), video.modified()),
-            (None, Some(copy)) => (copy.size, copy.file_modified),
+        let video = own.files.video.map(FileStamp::of_known);
+        let placed = match (video, sidecar.standing_copy()) {
+            (Some(video), _) => (video.size(), video.modified(), own.files),
+            (None, Some(copy)) => (copy.size, copy.file_modified, own.files),
             (None, None) => {
                 left_out(sidecar_path, ScanProblem::VideoMissing);
                 continue;
@@ -607,7 +624,7 @@ fn settle(mut stored: Vec<Stored>, notes: &mut Vec<ScanNote>) -> Vec<(Listed, bo
             continue;
         }
         let entry = scan::listed(sidecar, (own.video_path, sidecar_path), placed);
-        clips.push((Listed { entry, is_here: own.video.is_some() }, own.needs_picture));
+        clips.push((Listed { entry, is_here: video.is_some() }, own.needs_picture));
     }
     clips
 }

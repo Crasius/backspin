@@ -236,6 +236,7 @@
     "input_removed": "{open, select, true {Removed the input data of “{title}”.} other {Removed the input data of the clip.}}",
     "deleted": "{open, select, true {Deleted “{title}” permanently.} other {Deleted the clip permanently.}}",
     "stayed": "{open, select, true {“{title}” changed after you chose to delete it, so its file stays.} other {The clip changed after you chose to delete it, so its file stays.}}",
+    "away": "{open, select, true {The folder of “{title}” cannot be reached right now, so nothing was deleted.} other {The clip's folder cannot be reached right now, so nothing was deleted.}}",
     "kept": "{open, select, true {Windows kept “{title}”. Another program may have its files open.} other {Windows kept the clip. Another program may have its files open.}}"
   },
   "not_changed": {

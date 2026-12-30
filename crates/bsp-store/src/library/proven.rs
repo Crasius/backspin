@@ -4,7 +4,10 @@
 //!
 //! - **A file that was proven** stays what it is while it is held ([`HeldFile`]): others read it,
 //!   nobody writes it, replaces it or takes its name. What is found out of it, a sum or an id, is
-//!   true until it is let go, and it gets another name or goes through the same hold.
+//!   true until it is let go, and it gets another name or goes through the same hold. What only leads to
+//!   another file, a symbolic link, is never held: deleting it would take that one.
+//! - **The file the user saw** is known by its number and by what was in it ([`KnownFile`]). Each clip that
+//!   is read says which files it was read with ([`ClipFiles`]).
 //! - **Whose the files under a name are** ([`HeldClip`]) is decided under the clip's lock from what
 //!   the disk says now: the id in the sidecar. There are three answers, yes, no and "cannot tell"
 //!   ([`NotProven`]), and only a yes lets anybody touch a file. A sidecar that somebody has open, or
@@ -31,8 +34,9 @@ use windows::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE};
 use windows::Win32::Storage::FileSystem::{DELETE, FILE_SHARE_READ};
 
 use super::ClipEntry;
+use super::input::input_path;
 use super::lock::ClipLock;
-use super::scan::of_video;
+use super::scan::{self, of_video};
 use crate::{at_path, platform};
 
 pub(super) use under_way::{
@@ -51,12 +55,22 @@ pub enum FileIdentity {
 
 impl FileIdentity {
     pub fn of(file: &File) -> io::Result<Self> {
-        let platform::FileFacts { volume, number, len, created, written } =
-            platform::file_facts(file)?;
-        Ok(match number.filter(|_| platform::has_lasting_numbers(file)) {
+        Ok(Self::from(file, &platform::file_facts(file)?))
+    }
+
+    fn from(file: &File, facts: &platform::FileFacts) -> Self {
+        let platform::FileFacts { volume, number, len, created, written } = *facts;
+        match number.filter(|_| platform::has_lasting_numbers(file)) {
             Some(number) => Self::Number { volume, number },
             None => Self::Looks { volume, len, created, written },
-        })
+        }
+    }
+
+    /// Its volume.
+    const fn volume(self) -> u32 {
+        match self {
+            Self::Number { volume, .. } | Self::Looks { volume, .. } => volume,
+        }
     }
 
     /// The one of the file at `path`, which stands in nobody's way for it.
@@ -70,8 +84,8 @@ impl FileIdentity {
 /// changes them, and then nobody knows whether it is still what was noted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Noted {
-    len: u64,
-    written: u64,
+    pub len: u64,
+    pub written: u64,
 }
 
 impl Noted {
@@ -87,6 +101,85 @@ impl Noted {
             opened => opened.and_then(|own| Self::of(&own)).map(Some),
         }
         .map_err(|error| at_path(error, path))
+    }
+}
+
+/// A file as somebody read it: which one it is, and what was in it. Another one in its place is not it,
+/// however alike, and neither is this one once somebody wrote into it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KnownFile {
+    identity: FileIdentity,
+    pub(super) noted: Noted,
+}
+
+impl KnownFile {
+    pub(super) fn of(file: &File) -> io::Result<Self> {
+        let facts = platform::file_facts(file)?;
+        let noted = Noted { len: facts.len, written: facts.written };
+        Ok(Self { identity: FileIdentity::from(file, &facts), noted })
+    }
+
+    /// The file at `path`, which stands in nobody's way for it; `None` when none is there.
+    pub(super) fn at(path: &Path) -> io::Result<Option<Self>> {
+        let ask = || -> io::Result<Option<Self>> {
+            let own = platform::open_to_ask(path)?;
+            own.metadata()?.is_file().then(|| Self::of(&own)).transpose()
+        };
+        match ask() {
+            Err(error) if is_gone(&error) => Ok(None),
+            known => known.map_err(|error| at_path(error, path)),
+        }
+    }
+
+    /// The volume it is on.
+    pub(super) const fn volume(self) -> u32 {
+        self.identity.volume()
+    }
+
+    /// Its identity as the catalogue keeps it beside its length and its time.
+    pub(super) fn to_bytes(self) -> Vec<u8> {
+        let (volume, own) = match self.identity {
+            FileIdentity::Number { volume, number } => (volume, vec![number]),
+            FileIdentity::Looks { volume, len, created, written } => {
+                (volume, vec![len, created, written])
+            }
+        };
+        let own = own.into_iter().flat_map(u64::to_le_bytes);
+        volume.to_le_bytes().into_iter().chain(own).collect()
+    }
+
+    /// The one whose length and time are `len` and `written` and whose [`Self::to_bytes`] are `bytes`.
+    pub(super) fn from_bytes(bytes: &[u8], (len, written): (u64, u64)) -> Option<Self> {
+        let (volume, own) = bytes.split_first_chunk()?;
+        let volume = u32::from_le_bytes(*volume);
+        let (own, []) = own.as_chunks() else { return None };
+        let identity = match own {
+            [number] => FileIdentity::Number { volume, number: u64::from_le_bytes(*number) },
+            [len, created, written] => {
+                let [len, created, written] =
+                    [len, created, written].map(|own| u64::from_le_bytes(*own));
+                FileIdentity::Looks { volume, len, created, written }
+            }
+            _ => return None,
+        };
+        Some(Self { identity, noted: Noted { len, written } })
+    }
+}
+
+/// The files of a clip that have no id of their own, as they were when the clip was read: what a delete of
+/// the user takes, and nothing that came into their places since.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ClipFiles {
+    /// `None` for a clip that is only on a copy.
+    pub(super) video: Option<KnownFile>,
+    /// The input track, also one that was removed for good and is still there.
+    pub(super) input: Option<KnownFile>,
+}
+
+impl ClipFiles {
+    /// The ones of the clip whose video is at `video`, or was.
+    pub(super) fn at(video: &Path) -> io::Result<Self> {
+        Ok(Self { video: KnownFile::at(video)?, input: KnownFile::at(&input_path(video))? })
     }
 }
 
@@ -113,6 +206,9 @@ impl HeldFile {
     }
 
     fn held(path: &Path, options: &mut OpenOptions) -> io::Result<Self> {
+        if fs::symlink_metadata(path).is_ok_and(|own| own.is_symlink()) {
+            return Err(io::Error::other("it only leads to another file"));
+        }
         let file = options.share_mode(FILE_SHARE_READ.0).open(path)?;
         Ok(Self { file, path: path.to_owned() })
     }
@@ -183,6 +279,11 @@ pub(super) fn held(path: &Path) -> io::Result<Option<HeldFile>> {
     }
 }
 
+/// The file is not there, or its folder is not.
+fn is_gone(error: &io::Error) -> bool {
+    matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory)
+}
+
 /// Why nobody may touch the files under a clip's name (module doc).
 #[derive(Debug)]
 pub enum NotProven {
@@ -237,8 +338,8 @@ impl HeldClip {
             (None, Some(copy)) => (copy.size, copy.file_modified),
             (None, None) => (ByteSize::ZERO, WallTime::default()),
         };
-        let video_path = video.to_owned();
-        let entry = ClipEntry { id: clip, sidecar: own, video_path, sidecar_path, size, modified };
+        let files = ClipFiles::at(video).map_err(NotProven::CannotTell)?;
+        let entry = scan::listed(own, (video.to_owned(), sidecar_path), (size, modified, files));
         Ok(Self { video: held, sidecar, entry, lock })
     }
 
@@ -298,9 +399,6 @@ fn own_sidecar<T>(
     opened: io::Result<T>,
     file: impl Fn(&T) -> &File,
 ) -> Result<(T, Sidecar), NotProven> {
-    let is_gone = |error: &io::Error| {
-        matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory)
-    };
     let opened = match opened {
         Ok(opened) => opened,
         Err(error) if is_gone(&error) => {

@@ -224,6 +224,7 @@
     "by": "By"
   },
   "activity": {
+    "open_folder": "Open folder",
     "info": "Info",
     "warning": "Warning",
     "error": "Error",

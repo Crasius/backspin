@@ -21,7 +21,7 @@
 //!   the clip's video, [`check_cut`] reads it back, and `bsp_store::library::cut_video` puts it
 //!   in the video's place with the cut of the clip's input track and rewrites the sidecar, all of
 //!   it or nothing; then the picture is made again and the file of a film goes of which nothing is left. A
-//!   failure before the swap removes the temp file and leaves the clip as it was.
+//!   failure removes the temp file and leaves the clip as it was.
 //!
 //! - **The export with the overlay** ([`export`]; `crate::overlay_export`): the app's
 //!   exporter writes the new video under the first free name, then the sidecar and the picture
@@ -54,7 +54,7 @@ use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::films::shelf::Shelf;
 use bsp_store::library::films::{self, Origin};
 use bsp_store::library::picture::{self, Moment, PICTURE_WIDTH, Stamp};
-use bsp_store::library::{self, Chosen, ClipEntry, ClipName, DeleteOutcome, Trigger};
+use bsp_store::library::{self, ClipEntry, ClipName, DeleteOutcome, Trigger};
 use ui_base::runtime::Spawner;
 
 use crate::firsts::FirstKey;
@@ -76,8 +76,9 @@ pub trait ClipFiles: Send + Sync {
         change: &mut dyn FnMut(&mut Sidecar),
     ) -> io::Result<ClipEntry>;
     fn rename(&self, entry: &ClipEntry, title: &str) -> io::Result<ClipEntry>;
-    /// Deletes the files of the clip the user chose for good (`bsp_store::library::delete_clips`).
-    fn delete(&self, chosen: &Chosen, trigger: Trigger<'_>) -> io::Result<DeleteOutcome>;
+    /// Deletes the files the clip of `entry` had when the user saw it for good
+    /// (`bsp_store::library::delete_clips`).
+    fn delete(&self, entry: &ClipEntry, trigger: Trigger<'_>) -> io::Result<DeleteOutcome>;
     /// Writes the trimmed clip of `plan` from `source` beside it, with its sidecar and picture; the
     /// user's sentence when it fails (UW-03).
     fn save_trimmed(&self, plan: ExportPlan, source: &Path) -> Result<ClipEntry, Kept>;
@@ -143,8 +144,8 @@ impl ClipFiles for DiskFiles {
         library::rename(&self.library, entry, title)
     }
 
-    fn delete(&self, chosen: &Chosen, trigger: Trigger<'_>) -> io::Result<DeleteOutcome> {
-        Ok(library::delete_clips(&self.library, std::slice::from_ref(chosen), trigger))
+    fn delete(&self, entry: &ClipEntry, trigger: Trigger<'_>) -> io::Result<DeleteOutcome> {
+        Ok(library::delete_clips(&self.library, std::slice::from_ref(entry), trigger))
     }
 
     fn save_trimmed(&self, plan: ExportPlan, source: &Path) -> Result<ClipEntry, Kept> {
@@ -429,15 +430,14 @@ fn run_cut(library: &Arc<Catalogue>, entry: &ClipEntry, plan: &CutPlan) -> Resul
             let part = input::Carried::of(Arc::clone(library), entry.id, source)
                 .cut(&kept, plan.in_at, report.duration)
                 .map_err(|error| input::cut_sentence(&error))?;
-            let change = |sidecar: &mut Sidecar| plan.apply(sidecar, &report);
-            library::cut_video(library, entry, (&kept, part), change)
-                .map_err(|error| cut_sentence(&error))
+            Ok((report, part))
         });
-    if cut.is_err() {
-        remove_temp(&kept);
-    }
     let films: Vec<_> = entry.sidecar.films().ids().collect();
-    let entry = cut?;
+    let (report, part) = cut.inspect_err(|_| remove_temp(&kept))?;
+    // The kept part is the library's from here on.
+    let change = |sidecar: &mut Sidecar| plan.apply(sidecar, &report);
+    let entry = library::cut_video(library, entry, (&kept, part), change)
+        .map_err(|error| cut_sentence(&error))?;
     films::remove(library, &entry, &films);
     save_picture(library, &entry);
     Ok(entry)
@@ -477,9 +477,9 @@ fn check_cut(kept: &Path, report: &bsp_media::TrimReport) -> Result<(), Kept> {
 /// The plain reason the swap of a cut failed (UW-03).
 fn cut_sentence(error: &io::Error) -> Kept {
     tracing::warn!(%error, "editor: the clip's video was not replaced");
-    // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION and ERROR_UNABLE_TO_REMOVE_REPLACED, which
-    // `ReplaceFileW` gives for a video held open without the share to delete it.
-    let is_held = matches!(error.raw_os_error(), Some(32 | 33 | 1175));
+    // ERROR_SHARING_VIOLATION and ERROR_LOCK_VIOLATION: a video held open without the share to
+    // delete it.
+    let is_held = matches!(error.raw_os_error(), Some(32 | 33));
     if is_held {
         Kept::from(text!("write.held"))
     } else if library::VideoChanged::is(error) {

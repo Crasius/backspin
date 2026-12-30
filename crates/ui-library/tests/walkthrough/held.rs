@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use bsp_model::ids::ClipId;
 use bsp_store::library::catalogue::Catalogue;
-use bsp_store::library::{Chosen, ClipEntry, DeleteOutcome, Trigger};
+use bsp_store::library::{ClipEntry, DeleteOutcome, Trigger};
 use ui_library::{DiskWrites, Writes};
 
 use crate::support::Gate;
@@ -49,6 +49,11 @@ impl HeldWrites {
             .push(ClipId::from_u128(clip));
     }
 
+    /// Nobody holds a file any more.
+    pub fn let_go(&self) {
+        self.held_clips.lock().unwrap_or_else(PoisonError::into_inner).clear();
+    }
+
     fn pass(&self) -> io::Result<()> {
         self.gate.pass();
         if self.fails.load(Ordering::SeqCst) {
@@ -69,13 +74,12 @@ impl Writes for HeldWrites {
         self.disk().rename(entry, title)
     }
 
-    fn delete(&self, chosen: &Chosen, trigger: Trigger<'_>) -> io::Result<DeleteOutcome> {
+    fn delete(&self, entry: &ClipEntry, trigger: Trigger<'_>) -> io::Result<DeleteOutcome> {
         self.pass()?;
-        let id = chosen.entry().id;
-        if self.held_clips.lock().unwrap_or_else(PoisonError::into_inner).contains(&id) {
+        if self.held_clips.lock().unwrap_or_else(PoisonError::into_inner).contains(&entry.id) {
             return Err(io::Error::from(io::ErrorKind::PermissionDenied));
         }
-        self.disk().delete(chosen, trigger)
+        self.disk().delete(entry, trigger)
     }
 
     /// Never held: a held write stands for the user's, and a picture is no choice of theirs.

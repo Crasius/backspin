@@ -3,13 +3,44 @@
 //! clip count and a tile's meta line, in the language in use. Pure, so the rules are tested here; the derived view
 //! ([`super::derived::ClipTexts`]) builds them once per change at most, never per frame (UR-02).
 
-use bsp_i18n::t;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use bsp_i18n::{Kept, kept, t};
 use bsp_model::clip::Sidecar;
 use bsp_model::time::{TimeSpan, WallTime};
+use bsp_store::library::{ScanNote, ScanProblem};
 
 /// The clip's title as every program of Backspin says it ([`Sidecar::shown_title`]).
 pub fn title(sidecar: &Sidecar) -> String {
     sidecar.shown_title()
+}
+
+/// The files the library left out by their folder, a sentence for each: what is the matter with a single
+/// one, or how many there are.
+pub fn left_out(notes: &[ScanNote]) -> Vec<(Kept, PathBuf)> {
+    let mut folders: BTreeMap<&Path, Vec<&ScanNote>> = BTreeMap::new();
+    for note in notes {
+        folders.entry(note.path.parent().unwrap_or(&note.path)).or_default().push(note);
+    }
+    let named = |path: &Path| path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let said = |(folder, notes): (&Path, Vec<&ScanNote>)| {
+        let name = notes.first().map(|own| named(&own.path)).unwrap_or_default();
+        let said = match notes.as_slice() {
+            [ScanNote { problem, .. }] => match problem {
+                ScanProblem::Unreadable(_) => kept!("left_out.unreadable", name),
+                ScanProblem::NotASidecar(_) => kept!("left_out.damaged", name),
+                ScanProblem::VideoMissing => kept!("left_out.no_video", name),
+                ScanProblem::DuplicateId(_) => kept!("left_out.twice", name),
+                ScanProblem::SameName => kept!("left_out.same_name", name),
+            },
+            several => {
+                kept!("left_out.several", count = several.len(), folder = named(folder), name)
+            }
+        };
+        (said, folder.to_owned())
+    };
+    folders.into_iter().map(said).collect()
 }
 
 /// A local calendar day.

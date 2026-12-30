@@ -15,6 +15,20 @@ pub(super) struct Wire {
     pub(super) is_online: bool,
 }
 
+/// Asks the recorder for its lists while they are wanted.
+pub(super) fn ask_for_lists(page: &mut SettingsPage, link: &dyn RecorderLink) {
+    if page.wire.lists_wanted {
+        let lists = [
+            Command::ListAudioDevices,
+            Command::ListGpus,
+            Command::ListDetectedGames,
+            Command::ListIntegrations,
+        ];
+        // A failed send asks again in the next frame the app draws; no frame is requested.
+        page.wire.lists_wanted = !lists.iter().all(|command| link.send(command).is_ok());
+    }
+}
+
 /// Sends what the pages queued; a program file the recorder did not get fails its dialog.
 pub(super) fn send_queued(page: &mut SettingsPage, link: &dyn RecorderLink) {
     for command in std::mem::take(&mut page.wire.outbox) {

@@ -4,6 +4,7 @@ use bsp_cloud::target::TargetError;
 use bsp_cloud::target::fake::{Call, FakeTarget};
 use bsp_model::clip::Sidecar;
 use bsp_model::units::ByteSize;
+use bsp_store::library::ClipFiles;
 
 use super::quality::comes_to;
 use super::*;
@@ -24,6 +25,7 @@ fn each_quality_says_the_picture_and_the_size_of_its_file() {
         size: ByteSize::from_bytes(9),
         modified: sidecar.created,
         sidecar,
+        files: ClipFiles::default(),
     };
     let all = [Quality::Original, Quality::High, Quality::Balanced, Quality::Small];
     let said = all.map(|quality| comes_to(quality, &entry).replace('\u{a0}', " "));

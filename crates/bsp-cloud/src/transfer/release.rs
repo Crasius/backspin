@@ -89,7 +89,9 @@ pub fn release_copy(
         // for the video.
         Some(KeptReason::NoStandingCopy) => Err(Kept::Rule(Keep::NotVerified)),
         Some(KeptReason::Changed) => Err(Kept::Rule(Keep::FileChanged)),
-        Some(KeptReason::Failed(message)) => Err(Kept::File(io::Error::other(message))),
+        Some(why @ (KeptReason::Failed(_) | KeptReason::Away)) => {
+            Err(Kept::File(io::Error::other(why.to_string())))
+        }
     }
 }
 
@@ -106,6 +108,7 @@ pub fn still_holds(target: &dyn Target, copy: &CloudCopy) -> Result<bool, Target
 #[cfg(test)]
 mod tests {
     use bsp_model::clip::Sidecar;
+    use bsp_store::library::ClipFiles;
 
     use super::*;
     use crate::target::fake::{Call, FakeTarget};
@@ -124,6 +127,7 @@ mod tests {
             video_path: video.to_owned(),
             size: stamp.size,
             modified: stamp.modified,
+            files: ClipFiles::default(),
         }
     }
 

@@ -134,11 +134,21 @@ fn wrote(
             }
             editor.actions.push(EditorAction::Deleted(id));
         }
+        Ok(Written::Changed(entry)) => {
+            let text = t!("changed.stayed", open = is_open, title = &title);
+            toasts.error(now, text, WaysOut::new(open_folder_action(folder)));
+            if is_open {
+                opening::again(editor, ClipEntry::clone(&entry));
+            }
+            editor.actions.push(EditorAction::Updated(*entry));
+        }
         Ok(Written::Deleted(outcome)) => {
-            let text = if outcome.kept_reason(id) == Some(&KeptReason::Changed) {
-                t!("changed.stayed", open = is_open, title = &title)
-            } else {
-                t!("changed.kept", open = is_open, title = &title)
+            let text = match outcome.kept_reason(id) {
+                Some(KeptReason::Changed) => {
+                    t!("changed.stayed", open = is_open, title = &title)
+                }
+                Some(KeptReason::Away) => t!("changed.away", open = is_open, title = &title),
+                _ => t!("changed.kept", open = is_open, title = &title),
             };
             toasts.error(now, text, WaysOut::new(open_folder_action(folder)));
             reopen_unchanged(editor, is_open);

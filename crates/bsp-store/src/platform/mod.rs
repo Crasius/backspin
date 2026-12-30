@@ -41,7 +41,7 @@ pub(crate) use jpeg::{
 };
 pub(crate) use known_folder::{KnownFolder, known_folder};
 pub(crate) use registry::steam_path;
-pub(crate) use replace::{rename_new, replace_file};
+pub(crate) use replace::rename_new;
 pub use volume::free_space;
 pub use volume::is_on_ssd;
 pub(crate) use volume::ssd_check;

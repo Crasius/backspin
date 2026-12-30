@@ -146,19 +146,31 @@ fn what_a_clip_was_in_the_middle_of_a_change_is_not_written_after_it_was_taken_b
     says_what_the_disk_says(&library);
 }
 
-/// Regression: what a program that died left of an input the user removed stayed on the disk as long as
-/// no catalogue opened.
+/// Regression (Astra, 30 December): the user removed the clip's input track and put another one there by
+/// hand. The next look deleted it, because the sidecar still said that the clip has none. It stays, and
+/// nobody shows it.
 #[test]
-fn a_removal_that_died_is_finished_without_a_catalogue() {
+fn a_look_deletes_no_track_that_somebody_put_there() {
     let scratch = Scratch::new("moment-removal");
     let paths = scratch.paths();
-    std::fs::create_dir_all(paths.catalogue_file()).unwrap();
     let entry = clip_one(&paths);
     let track = input::input_path(&entry.video_path);
     std::fs::write(&track, b"keys").unwrap();
-    update_sidecar(&Catalogue::of(&paths), &entry, |own| own.input_removed = true).unwrap();
-    assert_eq!(scan(&Catalogue::of(&paths)).entries.len(), 1);
+    let removed = input::remove_input(&Catalogue::of(&paths), &entry).unwrap();
     assert!(!track.exists());
+    std::fs::write(&track, b"put there").unwrap();
+    for has_catalogue in [true, false] {
+        if !has_catalogue {
+            std::fs::remove_file(paths.catalogue_file()).unwrap();
+            std::fs::create_dir_all(paths.catalogue_file()).unwrap();
+        }
+        let entries = scan(&Catalogue::of(&paths)).entries;
+        assert_eq!((entries.len(), input::track_of(&entries[0])), (1, None));
+        assert_eq!(
+            (std::fs::read(&track).unwrap(), &entries[0].id),
+            (b"put there".into(), &removed.id)
+        );
+    }
 }
 
 /// Regression: a clips folder that was moved up by one kept its game's rows under the folder it was

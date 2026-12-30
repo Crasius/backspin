@@ -27,11 +27,12 @@ use bsp_model::ids::ClipId;
 use bsp_sqlite::{Access, Database, Error, Row};
 
 use super::super::{ScanNote, ScanProblem, proven};
-use super::{names, rows};
-use crate::platform::HeldMutex;
+use super::names::{self, Name, Root};
+use super::rows;
+use crate::platform::{HeldMutex, volume_serial};
 
 /// The layout of the tables; rises with every change of them or of what a column holds.
-pub(crate) const LAYOUT: i64 = 3;
+pub(crate) const LAYOUT: i64 = 4;
 /// What the file was called in 0.8.0.
 const BEFORE: &str = "library-1.db";
 /// How long a step or a read waits for another process's transaction (our own bound: one is over
@@ -49,7 +50,7 @@ const PAGE_CACHE_KIB: u32 = 1024;
 /// key and the one of the folder `above` it: whose library it is in is asked of the roots. A file's
 /// `seq` is the step of its last news and `written` the step that wrote its row last: another picture is
 /// no news. `left_behind` names a clip one of whose files went, or became another clip's, with the
-/// step that did it.
+/// step that did it. `video_file` and `input_file` say which files they are (`KnownFile::to_bytes`).
 const TABLES: &str = "
 CREATE TABLE library(
     generation INTEGER NOT NULL, seq INTEGER NOT NULL, floor INTEGER NOT NULL,
@@ -65,16 +66,16 @@ CREATE TABLE files(
     file INTEGER PRIMARY KEY, folder INTEGER NOT NULL, key TEXT NOT NULL, stem TEXT NOT NULL,
     seq INTEGER NOT NULL,
     sidecar_len INTEGER NOT NULL, sidecar_time INTEGER NOT NULL,
-    video_len INTEGER, video_time INTEGER,
+    video_len INTEGER, video_time INTEGER, video_file BLOB,
     picture_len INTEGER, picture_time INTEGER,
-    needs_picture INTEGER NOT NULL, input_removed INTEGER NOT NULL,
+    input_len INTEGER, input_time INTEGER, input_file BLOB,
+    needs_picture INTEGER NOT NULL,
     id BLOB, created INTEGER, kind TEXT, game TEXT, problem TEXT, written INTEGER NOT NULL,
     UNIQUE(folder, key));
 CREATE INDEX files_by_seq ON files(seq);
 CREATE INDEX files_by_id ON files(id);
 CREATE INDEX files_by_day ON files(created);
 CREATE INDEX files_without_picture ON files(created, id) WHERE needs_picture;
-CREATE INDEX files_without_input ON files(folder) WHERE input_removed;
 CREATE TABLE sidecars(file INTEGER PRIMARY KEY, words BLOB NOT NULL);
 CREATE TABLE left_behind(id BLOB PRIMARY KEY, seq INTEGER NOT NULL) WITHOUT ROWID;
 CREATE INDEX left_by_seq ON left_behind(seq);
@@ -182,9 +183,23 @@ fn end_renames_in(path: &Path) -> Result<Vec<ScanNote>, Error> {
         under_way.extend(rows::id(row, 0).map(|clip| (clip, path(1), path(2))));
         Ok::<(), Error>(())
     })?;
+    let mut roots: Vec<(Root, i64)> = Vec::new();
+    database.prepare("SELECT path, volume FROM roots")?.rows(&[], |row| {
+        roots.push((Root::of(Path::new(row.text(0))), row.integer(1)));
+        Ok::<(), Error>(())
+    })?;
+    // Another disk under the letter says nothing of the clip.
+    let is_there = |video: &Path| {
+        let name = Name::of(video);
+        let mut over =
+            roots.iter().filter(|(own, _)| name.as_ref().is_some_and(|name| name.is_in(own)));
+        over.all(|(own, was)| volume_serial(&own.path).is_ok_and(|now| i64::from(now) == *was))
+    };
     let mut left = Vec::new();
     for (clip, was, becomes) in under_way {
-        let why = match proven::end_rename_of(clip, &was, &becomes) {
+        let ended =
+            if is_there(&was) { proven::end_rename_of(clip, &was, &becomes) } else { Ok(false) };
+        let why = match ended {
             Ok(true) => {
                 let own = "DELETE FROM renames WHERE id = ?1";
                 database.prepare(own)?.run(&[rows::blob(clip).as_slice().into()])?;

@@ -11,7 +11,8 @@ use bsp_model::ids::ClipId;
 use bsp_model::time::WallTime;
 use bsp_sqlite::{Database, Error, Row, Statement, Value};
 
-use super::super::{ScanNote, ScanProblem, input};
+use super::super::proven::KnownFile;
+use super::super::{ClipFiles, ScanNote, ScanProblem};
 use super::disk::{self, OnDisk};
 use super::listing::FileStamp;
 use super::names::Root;
@@ -144,6 +145,14 @@ pub(super) fn stamp(row: &Row<'_>, at: i32) -> Option<FileStamp> {
     (!row.is_null(at)).then(|| FileStamp { len: own(at), ticks: own(at + 1) })
 }
 
+/// The file whose stamp is in the columns `at` and whose identity is in the column `file`; none when they are
+/// `NULL`.
+pub(super) fn known(row: &Row<'_>, (at, file): (i32, i32)) -> Result<Option<KnownFile>, Error> {
+    let Some(FileStamp { len, ticks }) = stamp(row, at) else { return Ok(None) };
+    let own = KnownFile::from_bytes(row.bytes(file), (len, ticks));
+    own.map(Some).ok_or_else(|| Error::damaged("a file in it has no identity"))
+}
+
 pub(super) fn blob(id: ClipId) -> [u8; 16] {
     id.as_u128().to_be_bytes()
 }
@@ -159,20 +168,16 @@ pub(super) fn id(row: &Row<'_>, at: i32) -> Option<ClipId> {
 pub(super) struct Stored {
     /// Where the clip's video is, or was.
     pub video_path: PathBuf,
-    pub video: Option<FileStamp>,
+    pub files: ClipFiles,
     pub needs_picture: bool,
     /// The clip, or why its sidecar is none.
     pub sidecar: Result<Sidecar, String>,
 }
 
 impl Stored {
-    /// What the file of the clip at `video` says itself, as `disk`; none for a clip that is not there or did
-    /// not read, which `notes` then hold. An input track whose removal died goes.
-    pub fn of_file(
-        (video_path, has_input): (PathBuf, bool),
-        disk: OnDisk,
-        notes: &mut Vec<ScanNote>,
-    ) -> Option<Self> {
+    /// What the file of the clip at `video_path` says itself, as `disk`; none for a clip that is not there or
+    /// did not read, which `notes` then hold.
+    pub fn of_file(video_path: PathBuf, disk: OnDisk, notes: &mut Vec<ScanNote>) -> Option<Self> {
         match disk {
             OnDisk::Nothing => None,
             OnDisk::Unreadable(why) => {
@@ -181,14 +186,12 @@ impl Stored {
                 None
             }
             OnDisk::Foreign { why, .. } => {
-                Some(Self { video_path, video: None, needs_picture: false, sidecar: Err(why) })
+                let files = ClipFiles::default();
+                Some(Self { video_path, files, needs_picture: false, sidecar: Err(why) })
             }
             OnDisk::Clip(clip) => {
-                if clip.sidecar.input_removed && has_input {
-                    input::finish_removal(clip.sidecar.id, &video_path);
-                }
-                let (video, needs_picture) = (clip.video, clip.needs_picture());
-                Some(Self { video_path, video, needs_picture, sidecar: Ok(clip.sidecar) })
+                let (files, needs_picture) = (clip.files, clip.needs_picture());
+                Some(Self { video_path, files, needs_picture, sidecar: Ok(clip.sidecar) })
             }
         }
     }
@@ -199,7 +202,8 @@ impl Stored {
 /// changes with Windows (3.53 read the ids of all clips for the news of one).
 fn stored_rows(by: &str) -> String {
     format!(
-        "SELECT folder, stem, video_len, video_time, words, problem, needs_picture
+        "SELECT folder, stem, video_len, video_time, words, problem, needs_picture, video_file,
+                input_len, input_time, input_file
          FROM files {by} LEFT JOIN sidecars USING(file)"
     )
 }
@@ -302,5 +306,6 @@ fn stored(row: &Row<'_>, folder: &Path) -> Result<Stored, Error> {
         Err(row.text(5).to_owned())
     };
     let video_path = folder.join(format!("{}.mp4", row.text(1)));
-    Ok(Stored { video_path, video: stamp(row, 2), needs_picture: row.integer(6) != 0, sidecar })
+    let files = ClipFiles { video: known(row, (2, 7))?, input: known(row, (8, 10))? };
+    Ok(Stored { video_path, files, needs_picture: row.integer(6) != 0, sidecar })
 }

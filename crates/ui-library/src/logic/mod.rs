@@ -51,7 +51,7 @@ pub mod words;
 
 use std::collections::{HashMap, HashSet};
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use bsp_i18n::t;
@@ -69,7 +69,9 @@ pub struct Epoch(u64);
 pub enum Change {
     Favourite(bool),
     Title(String),
-    Delete,
+    /// The clip as the user saw it when they were asked: its files go and no others, however long this
+    /// waits and whatever the library has read since (`bsp_store::library::delete_clips`).
+    Delete(Arc<ClipEntry>),
 }
 
 /// What a write left on disk.
@@ -126,18 +128,20 @@ impl Failure {
             Self::Kept(KeptReason::NoStandingCopy) => t!("why.no_copy").to_owned(),
             Self::Kept(KeptReason::Failed(_)) => t!("why.kept").to_owned(),
             Self::Kept(KeptReason::Changed) => t!("why.changed").to_owned(),
+            Self::Kept(KeptReason::Away) => t!("why.away").to_owned(),
             Self::Busy(why) => why.clone(),
             Self::Lost => t!("why.lost").to_owned(),
             Self::Other(detail) => t!("why.other", detail),
         }
     }
 
-    /// Whether the same write can succeed later without the user changing anything.
+    /// Whether the same write can succeed later without the user changing anything. A delete of a clip
+    /// that changed needs a new yes.
     pub fn can_retry(&self) -> bool {
         matches!(
             self,
             Self::Denied
-                | Self::Kept(KeptReason::Failed(_) | KeptReason::Changed)
+                | Self::Kept(KeptReason::Failed(_) | KeptReason::Away)
                 | Self::Lost
                 | Self::Other(_)
         )
@@ -153,11 +157,11 @@ pub struct Notice {
     pub retry: Option<(ClipId, Change)>,
 }
 
-/// A write to run: the clip as the disk holds it when the write starts.
+/// A write to run: the clip as the disk holds it when the write starts, or for a delete as the user saw it.
 #[derive(Clone, Debug)]
 pub struct WriteJob {
     pub epoch: Epoch,
-    pub entry: ClipEntry,
+    pub entry: Arc<ClipEntry>,
     pub change: Change,
 }
 
@@ -219,7 +223,9 @@ pub struct Model {
     pending: HashSet<ClipId>,
     /// The clips of `base` whose video is not on this PC (module doc, Clips only on a copy).
     remote: HashSet<ClipId>,
+    /// The files the last scan left out, and those of them nobody was told of yet.
     notes: Vec<ScanNote>,
+    left_out: Vec<ScanNote>,
     version: u64,
     tick: u64,
     next_epoch: u64,
@@ -233,7 +239,12 @@ impl Model {
     }
 
     pub fn entry(&self, id: ClipId) -> Option<&ClipEntry> {
-        self.shown.get(*self.places.get(&id)?).map(AsRef::as_ref)
+        self.shared(id).map(AsRef::as_ref)
+    }
+
+    /// The entry of the clip `id` for whoever keeps it as it is now.
+    pub fn shared(&self, id: ClipId) -> Option<&Arc<ClipEntry>> {
+        self.shown.get(*self.places.get(&id)?)
     }
 
     /// Rises whenever [`Self::shown`] or the pending set changes.
@@ -261,9 +272,9 @@ impl Model {
         ClipPlace::of(self.is_here(entry.id), &entry.sidecar.copies)
     }
 
-    /// The files the last scan skipped.
-    pub fn notes(&self) -> &[ScanNote] {
-        &self.notes
+    /// The files the scans left out, each once as long as it stays so.
+    pub fn take_left_out(&mut self) -> Vec<ScanNote> {
+        std::mem::take(&mut self.left_out)
     }
 
     /// Whether a write of the clip still runs.
@@ -277,7 +288,8 @@ impl Model {
         let is_deleting = self
             .edits
             .iter()
-            .any(|e| e.id == id && e.change == Change::Delete && matches!(e.state, State::Waiting));
+            .filter(|e| e.id == id && matches!(e.state, State::Waiting))
+            .any(|e| matches!(e.change, Change::Delete(_)));
         if is_deleting || self.entry(id).is_none() {
             return None;
         }
@@ -292,8 +304,9 @@ impl Model {
     /// or the clip left the disk meanwhile.
     pub fn job(&self, epoch: Epoch) -> Option<WriteJob> {
         let edit = self.edits.iter().find(|e| e.epoch == epoch)?;
-        let entry = self.base.iter().find(|e| e.id == edit.id)?;
-        Some(WriteJob { epoch, entry: ClipEntry::clone(entry), change: edit.change.clone() })
+        let known = self.base.iter().find(|e| e.id == edit.id)?;
+        let entry = if let Change::Delete(seen) = &edit.change { seen } else { known };
+        Some(WriteJob { epoch, entry: Arc::clone(entry), change: edit.change.clone() })
     }
 
     /// The clip the edit of `epoch` changes, while it is known.
@@ -308,6 +321,7 @@ impl Model {
         match result {
             Ok(written) => {
                 self.tick += 1;
+                self.renamed(at, &written);
                 let edit = self.edits.get_mut(at)?;
                 apply_written(&mut self.base, edit.id, &written);
                 edit.state = State::Settled { tick: self.tick, written };
@@ -323,6 +337,21 @@ impl Model {
                 let retry = failure.can_retry().then_some((edit.id, edit.change));
                 self.recompute();
                 Some(Notice { text, folder, retry })
+            }
+        }
+    }
+
+    /// The user's own write, the edit `at`, may have given the clip another name: a delete they chose
+    /// before it was through goes along with it.
+    fn renamed(&mut self, at: usize, written: &Written) {
+        let (Written::Entry(now), Some(edit)) = (written, self.edits.get(at)) else { return };
+        let Some(was) = self.base.iter().find(|e| e.id == edit.id) else { return };
+        for edit in &mut self.edits {
+            if let Change::Delete(seen) = &mut edit.change
+                && seen.id == was.id
+                && (&seen.video_path, seen.files) == (&was.video_path, now.files)
+            {
+                *seen = Arc::new(ClipEntry::clone(now));
             }
         }
     }
@@ -351,6 +380,9 @@ impl Model {
     pub fn apply_scan(&mut self, found: Found, started: u64) {
         self.remote = found.remote;
         self.base = found.entries;
+        let known: HashSet<&Path> = self.notes.iter().map(|own| own.path.as_path()).collect();
+        let new = found.notes.iter().filter(|own| !known.contains(own.path.as_path()));
+        self.left_out = new.cloned().collect();
         self.notes = found.notes;
         self.is_scanned = true;
         self.edits.retain(|edit| match edit.state {
@@ -390,7 +422,7 @@ impl Model {
                     sidecar.title = Some(title.trim().to_owned());
                     sidecar.interrupted = None;
                 }
-                Change::Delete => {}
+                Change::Delete(_) => {}
             }
             pending.insert(edit.id);
         }
@@ -426,7 +458,7 @@ fn failed(change: &Change, title: Option<String>, reason: &str) -> String {
         Change::Favourite(true) => t!("fail.star", named, title, reason),
         Change::Favourite(false) => t!("fail.unstar", named, title, reason),
         Change::Title(_) => t!("fail.rename", named, title, reason),
-        Change::Delete => t!("fail.delete", named, title, reason),
+        Change::Delete(_) => t!("fail.delete", named, title, reason),
     }
 }
 
@@ -446,7 +478,9 @@ pub(crate) mod tests {
     use bsp_model::ids::ClipId;
     use bsp_model::time::{TimeSpan, WallTime};
     use bsp_model::units::{Bitrate, ByteSize, FrameRate};
-    use bsp_store::library::{ClipEntry, KeptReason, LibraryScan};
+    use bsp_store::library::{
+        ClipEntry, ClipFiles, KeptReason, LibraryScan, ScanNote, ScanProblem,
+    };
 
     use super::{Change, Failure, Found, Model, Written};
 
@@ -511,6 +545,7 @@ pub(crate) mod tests {
             sidecar_path: stem.with_extension("json"),
             size: ByteSize::from_mib(20),
             modified: created,
+            files: ClipFiles::default(),
         }
     }
 
@@ -589,7 +624,7 @@ pub(crate) mod tests {
         assert_eq!(shown_title(&model, 1).as_deref(), Some("Ancient overtime"), "shown at once");
         assert!(model.is_pending(old.id), "dimmed while the write runs");
         let job = model.job(epoch).unwrap();
-        assert_eq!(job.entry, old, "the write starts from the disk state");
+        assert_eq!(*job.entry, old, "the write starts from the disk state");
         let renamed = titled(&old, "Ancient overtime");
         assert_eq!(model.settle(epoch, Ok(Written::Entry(Box::new(renamed.clone())))), None);
         assert!(!model.is_pending(old.id));
@@ -631,13 +666,68 @@ pub(crate) mod tests {
         let entries = [clip(1, "cs2", ClipKind::Auto, &[]), clip(2, "cs2", ClipKind::Manual, &[])];
         let mut model = loaded(&entries);
         let stale_started = model.scan_started();
-        let epoch = model.issue(entries[0].id, Change::Delete).unwrap();
+        let epoch = model.issue(entries[0].id, delete(&entries[0])).unwrap();
         assert!(model.is_pending(entries[0].id) && model.entry(entries[0].id).is_some());
         assert_eq!(model.issue(entries[0].id, Change::Favourite(true)), None, "being deleted");
         model.settle(epoch, Ok(Written::Deleted));
         model.apply_scan(scan(&entries), stale_started);
         let ids: Vec<_> = model.shown().iter().map(|e| e.id.as_u128()).collect();
         assert_eq!(ids, [2]);
+    }
+
+    fn delete(seen: &ClipEntry) -> Change {
+        Change::Delete(Arc::new(seen.clone()))
+    }
+
+    /// A delete is for the clip as the user saw it, whatever a scan finds under its id by then. A rename
+    /// of their own that was still on its way is no other clip.
+    #[test]
+    fn a_delete_keeps_to_the_clip_the_user_saw_through_scans_and_their_own_rename() {
+        let entry = clip(1, "cs2", ClipKind::Auto, &[]);
+        let other = ClipEntry { video_path: "D:\\Clips\\other.mp4".into(), ..entry.clone() };
+        let mut model = loaded(std::slice::from_ref(&entry));
+        let epoch = model.issue(entry.id, delete(&entry)).unwrap();
+        let started = model.scan_started();
+        model.apply_scan(scan(std::slice::from_ref(&other)), started);
+        assert_eq!(*model.job(epoch).unwrap().entry, entry);
+        let notice = model.settle(epoch, Err(Failure::Denied)).unwrap();
+        assert_eq!(notice.retry, Some((entry.id, delete(&entry))));
+
+        for (was, is_theirs) in [(&entry, true), (&other, false)] {
+            let mut model = loaded(std::slice::from_ref(was));
+            let rename = model.issue(entry.id, Change::Title("B site".to_owned())).unwrap();
+            let epoch = model.issue(entry.id, delete(&entry)).unwrap();
+            let now = ClipEntry { video_path: "D:\\Clips\\B site.mp4".into(), ..entry.clone() };
+            model.settle(rename, Ok(Written::Entry(Box::new(now.clone()))));
+            let seen = if is_theirs { &now } else { &entry };
+            assert_eq!(&*model.job(epoch).unwrap().entry, seen);
+        }
+    }
+
+    /// Each file a scan leaves out is told once, for as long as it stays so.
+    #[test]
+    fn a_file_the_scans_leave_out_is_told_once() {
+        let mut model = Model::default();
+        let mut told = |names: &[&str]| {
+            let note = |name: &&str| ScanNote {
+                path: PathBuf::from("D:\\Clips\\cs2").join(name),
+                problem: ScanProblem::VideoMissing,
+            };
+            let notes = names.iter().map(note).collect();
+            let started = model.scan_started();
+            model.apply_scan(Found { notes, ..Found::default() }, started);
+            let left_out = super::words::left_out(&model.take_left_out());
+            left_out.into_iter().map(|(said, folder)| (said.said(), folder)).collect::<Vec<_>>()
+        };
+        let said = |words: &str| vec![(words.to_owned(), PathBuf::from("D:\\Clips\\cs2"))];
+        let one =
+            "The video of \u{201c}a.json\u{201d} is missing, so the library leaves the clip out.";
+        assert_eq!(told(&["a.json"]), said(one));
+        assert_eq!(told(&["a.json"]), []);
+        let two = "The library leaves out 2 files in \u{201c}cs2\u{201d}, the first is \u{201c}b.json\u{201d}.";
+        assert_eq!(told(&["a.json", "b.json", "c.json"]), said(two));
+        assert_eq!(told(&[]), []);
+        assert_eq!(told(&["a.json"]), said(one));
     }
 
     #[test]
@@ -653,7 +743,7 @@ pub(crate) mod tests {
         let mut kept = entry.clone();
         kept.sidecar.favourite = true;
         model.settle(favourite, Ok(Written::Entry(Box::new(kept.clone()))));
-        assert_eq!(model.job(rename).map(|job| job.entry), Some(kept), "after the favourite");
+        assert_eq!(*model.job(rename).unwrap().entry, kept, "after the favourite");
         assert!(model.is_pending(entry.id), "the rename still runs");
     }
 
@@ -709,7 +799,8 @@ pub(crate) mod tests {
         let version = model.version();
         model.recompute();
         assert_eq!(model.version(), version);
-        assert_eq!(model.issue(ClipId::from_u128(9), Change::Delete), None, "not in the library");
+        let gone = clip(9, "cs2", ClipKind::Auto, &[]);
+        assert_eq!(model.issue(gone.id, delete(&gone)), None, "not in the library");
         assert_eq!(model.version(), version);
     }
 
@@ -755,5 +846,7 @@ pub(crate) mod tests {
         assert!(!unbacked.can_retry(), "no copy comes by waiting");
         let held = Failure::Kept(KeptReason::Failed("in use".to_owned()));
         assert!(held.can_retry());
+        assert!(Failure::Kept(KeptReason::Away).can_retry(), "the drive comes back");
+        assert!(!Failure::Kept(KeptReason::Changed).can_retry(), "that needs a new yes");
     }
 }

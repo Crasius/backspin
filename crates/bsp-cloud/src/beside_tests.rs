@@ -3,6 +3,7 @@ use std::fs;
 
 use bsp_model::time::{TimeSpan, WallTime};
 use bsp_model::units::ByteSize;
+use bsp_store::library::ClipFiles;
 
 use super::*;
 use crate::Objects;
@@ -45,8 +46,9 @@ fn only_what_is_here_and_changed_is_behind() {
     let size = ByteSize::from_bytes(100);
     let own = sidecar();
     let mark = digest(&own);
+    let files = ClipFiles::default();
     let mut entry =
-        ClipEntry { id: own.id, sidecar: own, video_path, sidecar_path, size, modified };
+        ClipEntry { id: own.id, sidecar: own, video_path, sidecar_path, size, modified, files };
     let mut copy = CloudCopy {
         target: TargetId::new("r2").unwrap(),
         object: "cs2/clip.mp4".to_owned(),

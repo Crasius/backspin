@@ -17,6 +17,8 @@ mod wire;
 pub use self::addons::{Added, AddonKey, GamePart, Looks};
 pub use self::addons::{Place, PlaceAsked, PlaceFix, PlaceState, PlaceTone, Standing};
 pub use self::kinds::{Action, Page, Section, Setup};
+use std::path::PathBuf;
+
 use self::wire::Wire;
 
 use std::sync::Arc;
@@ -311,16 +313,7 @@ impl SettingsPage {
     /// while another page shows, so a change reaches the recorder after the user left the page.
     pub fn poll(&mut self, ctx: &Context, link: &dyn RecorderLink) {
         crate::language::follow(self);
-        if self.wire.lists_wanted {
-            let lists = [
-                Command::ListAudioDevices,
-                Command::ListGpus,
-                Command::ListDetectedGames,
-                Command::ListIntegrations,
-            ];
-            // A failed send asks again in the next frame the app draws; no frame is requested.
-            self.wire.lists_wanted = !lists.iter().all(|command| link.send(command).is_ok());
-        }
+        wire::ask_for_lists(self, link);
         wire::send_queued(self, link);
         if std::mem::take(&mut self.save_wanted) {
             self.saver.schedule(When::Now, ctx.input(|input| input.time));
@@ -539,6 +532,11 @@ impl SettingsPage {
     /// Adds a background event to the activity log.
     pub fn log(&mut self, level: Level, said: impl Into<Kept>) {
         self.activity.push(level, said);
+    }
+
+    /// [`Self::log`] about the files in `folder`, which the entry opens.
+    pub fn log_about(&mut self, level: Level, said: impl Into<Kept>, folder: PathBuf) {
+        self.activity.push_about(level, said, Some(folder));
     }
 
     /// The settings as the page shows them (normalized; saved or about to be).

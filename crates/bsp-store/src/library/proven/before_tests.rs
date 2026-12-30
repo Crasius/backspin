@@ -6,10 +6,10 @@ use bsp_model::time::TimeSpan;
 use bsp_sqlite::{Access, Database};
 
 use super::*;
-use crate::AppPaths;
 use crate::library::catalogue::Catalogue;
 use crate::library::{ClipEntry, read_entry, rename, scan};
 use crate::scratch::{Scratch, sidecar, write_clip};
+use crate::{AppPaths, platform};
 
 /// The tables of its catalogue, and the layout's number.
 const TABLES: &str = "
@@ -49,6 +49,12 @@ fn catalogue(paths: &AppPaths, entry: &ClipEntry, becomes: &Path) -> PathBuf {
     let own = Database::open(&file, Access::Write, Duration::ZERO).unwrap();
     own.run("PRAGMA cache_size=-1024; PRAGMA journal_mode=WAL").unwrap();
     own.run(TABLES).unwrap();
+    let clips = paths.clips_dir();
+    let volume = i64::from(platform::volume_serial(clips).unwrap());
+    own.prepare("INSERT INTO roots(path, volume, away, looked) VALUES (?1, ?2, 0, 1)")
+        .unwrap()
+        .run(&[clips.to_str().into(), volume.into()])
+        .unwrap();
     let id = entry.id.as_u128().to_be_bytes();
     own.prepare("INSERT OR REPLACE INTO renames(id, was, becomes) VALUES (?1, ?2, ?3)")
         .unwrap()
@@ -125,6 +131,22 @@ fn a_rename_of_0_8_0_is_ended_wherever_it_stood() {
     }
 }
 
+/// Regression (Astra, 30 December): another disk had the letter, with an old copy of the clip on it, whole
+/// under its old name. The rename was taken for ended, and the clip on the right disk lay in two halves.
+#[test]
+fn a_rename_of_0_8_0_is_not_ended_on_another_disk() {
+    let scratch = Scratch::new("before-disk");
+    let (entry, file) = dies_in_a_rename(&scratch, KINDS.len());
+    let says =
+        |sql| Database::open(&file, Access::Write, Duration::ZERO).unwrap().run(sql).unwrap();
+    says("UPDATE roots SET volume=volume+1");
+    scan(&Catalogue::of(&scratch.paths()));
+    assert!(file.exists(), "it waits for its disk");
+    says("UPDATE roots SET volume=volume-1");
+    scan(&Catalogue::of(&scratch.paths()));
+    assert_eq!((folder(&entry), file.exists()), (whole("b"), false));
+}
+
 /// Regression (Astra, 30 December): a clip that was only on a copy had its new name, and the recorder
 /// was writing a new one under the old name. It has no sidecar yet, so its video went to the other clip.
 /// The same for one that writes under the new name.
@@ -167,7 +189,7 @@ fn a_catalogue_of_0_8_0_that_is_damaged_stays() {
 
 /// 0.8.0 wrote nothing of a cut in the clip's own file. Wherever it died in one, the clip opens with the
 /// video that is in its place, and each other video and track is where it was. Only the piece of a track
-/// that never came to its place goes, as it did there: the whole one is beside it.
+/// that never came to its place gets a name the user sees.
 #[test]
 fn a_cut_of_0_8_0_that_died_costs_no_file() {
     let [new, old] = [".a.mp4.4711-0.tmp", ".a.mp4.4711-3.tmp"];
@@ -197,7 +219,10 @@ fn a_cut_of_0_8_0_that_died_costs_no_file() {
         ];
         steps.iter().take(step).for_each(|own| own());
         let mut files = folder(&entry);
-        files.retain(|(name, _)| name != piece);
+        for (name, _) in files.iter_mut().filter(|(name, _)| name == piece) {
+            "Input track of a.bspinput".clone_into(name);
+        }
+        files.sort();
 
         let library = Catalogue::of(&scratch.paths());
         for _ in 0..2 {

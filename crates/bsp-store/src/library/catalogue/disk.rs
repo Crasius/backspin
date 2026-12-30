@@ -7,12 +7,13 @@
 //! the name the clips folder has for it.
 
 use std::ffi::OsStr;
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
 use bsp_model::clip::Sidecar;
 
+use super::super::ClipFiles;
 use super::super::picture::{self, Stamp};
 use super::listing::FileStamp;
 use super::names;
@@ -59,8 +60,8 @@ pub(super) struct Clip {
     pub sidecar: Sidecar,
     /// The sidecar's own words without the space between them.
     pub words: Vec<u8>,
-    /// `None` when the video is not here.
-    pub video: Option<FileStamp>,
+    /// Its video, `None` when that is not here, and its input track.
+    pub files: ClipFiles,
     pub picture: Option<Pictured>,
 }
 
@@ -75,8 +76,9 @@ pub(super) struct Pictured {
 impl Clip {
     /// The clip's video is here, and beside it no picture of the video as it is now.
     pub fn needs_picture(&self) -> bool {
-        self.video.is_some_and(|video| {
-            let right = Stamp { moment: picture::moment(&self.sidecar), video_bytes: video.len };
+        self.files.video.is_some_and(|video| {
+            let video_bytes = video.noted.len;
+            let right = Stamp { moment: picture::moment(&self.sidecar), video_bytes };
             self.picture.and_then(|own| own.made_for) != Some(right)
         })
     }
@@ -163,9 +165,8 @@ fn read_opened(video: &Path, (file, sidecar_stamp): (&File, FileStamp)) -> OnDis
             return OnDisk::Foreign { sidecar: sidecar_stamp, why: error.to_string() };
         }
     };
-    let here = match fs::metadata(video) {
-        Ok(video) => Some(video).filter(fs::Metadata::is_file),
-        Err(error) if is_gone(&error) => None,
+    let files = match ClipFiles::at(video) {
+        Ok(files) => files,
         Err(error) => return OnDisk::Unreadable(error.to_string()),
     };
     let picture = open(&picture::picture_path(video)).and_then(|(file, facts)| {
@@ -176,7 +177,7 @@ fn read_opened(video: &Path, (file, sidecar_stamp): (&File, FileStamp)) -> OnDis
         sidecar_stamp,
         sidecar,
         words: without_space(&bytes),
-        video: here.as_ref().map(FileStamp::of_listed),
+        files,
         picture: picture.ok(),
     }))
 }

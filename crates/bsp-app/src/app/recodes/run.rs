@@ -22,7 +22,9 @@ use std::sync::Arc;
 
 use bsp_i18n::{Kept, kept, text};
 use bsp_ipc::{ExportFailure, ExportJob, ExportNotice, SoundAsk, VideoAsk};
+use bsp_model::clip::VideoInfo;
 use bsp_model::settings::Recode;
+use bsp_model::time::TimeSpan;
 use bsp_model::units::ByteSize;
 use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::{ClipEntry, VideoChanged, read_entry, replace_video};
@@ -130,15 +132,16 @@ fn run(
         sound: SoundAsk::copy_all(),
         layers: None,
     };
-    let told = match encode(job, (kept, said), tell) {
-        Ok(_) if said.is_cancelled() => Told::Cancelled,
-        Ok(bytes) => swap(library, entry, (&temp, bytes)),
-        Err(told) => told,
-    };
-    if !matches!(told, Told::Replaced(..)) {
-        remove(&temp);
+    let made = encode(job, (kept, said), tell).and_then(|bytes| {
+        if said.is_cancelled() { Err(Told::Cancelled) } else { check(entry, (&temp, bytes)) }
+    });
+    match made {
+        Ok(facts) => swap(library, entry, (&temp, facts)),
+        Err(told) => {
+            remove(&temp);
+            told
+        }
     }
-    told
 }
 
 /// Has the worker do `job`; the new file's size, or the run's last word.
@@ -175,25 +178,34 @@ fn encode(
     last
 }
 
-/// Weighs, checks and swaps in the new video at `temp` of `bytes` (module doc, steps 2 to 4).
-fn swap(library: &Catalogue, entry: &ClipEntry, (temp, bytes): (&Path, ByteSize)) -> Told {
+/// Weighs and checks the new video at `temp` of `bytes` (module doc, steps 2 and 3); what is in it.
+fn check(
+    entry: &ClipEntry,
+    (temp, bytes): (&Path, ByteSize),
+) -> Result<(VideoInfo, TimeSpan), Told> {
     if bytes >= entry.size {
-        return Told::NotSmaller;
+        return Err(Told::NotSmaller);
     }
-    let probe = match bsp_media::probe(temp) {
-        Ok(probe) => probe,
-        Err(error) => return unreadable(&error.to_string()),
-    };
-    let Some(video) = probe.video.filter(|_| !probe.truncated && probe.frames > 0) else {
-        return unreadable("no complete video");
-    };
-    if probe.audio.len() != entry.sidecar.audio.len() {
-        return unreadable("the sound tracks");
+    let probe = bsp_media::probe(temp).map_err(|error| unreadable(&error.to_string()))?;
+    let video = probe.video.filter(|_| !probe.truncated && probe.frames > 0);
+    let video = video.ok_or_else(|| unreadable("no complete video"))?;
+    if probe.audio.len() == entry.sidecar.audio.len() {
+        Ok((video, probe.duration))
+    } else {
+        Err(unreadable("the sound tracks"))
     }
+}
+
+/// Swaps in the new video at `temp` (module doc, step 4), which is the library's from here on.
+fn swap(
+    library: &Catalogue,
+    entry: &ClipEntry,
+    (temp, (video, duration)): (&Path, (VideoInfo, TimeSpan)),
+) -> Told {
     let replaced = replace_video(library, entry, temp, |sidecar| {
-        sidecar.video = bsp_model::clip::VideoInfo { hdr: sidecar.video.hdr, ..video };
+        sidecar.video = VideoInfo { hdr: sidecar.video.hdr, ..video };
         // Every frame keeps its time, so the markers and a kept trim stay as they are.
-        sidecar.duration = probe.duration;
+        sidecar.duration = duration;
     });
     match replaced {
         Ok(new) => Told::Replaced(Box::new(new), entry.size),
@@ -208,9 +220,9 @@ fn unreadable(what: &str) -> Told {
 
 /// The plain reason the swap failed (UW-03), as the editor's cut words it.
 fn swap_sentence(error: &io::Error) -> Kept {
-    // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION and ERROR_UNABLE_TO_REMOVE_REPLACED: a
-    // program holds the video without the share to delete it.
-    if matches!(error.raw_os_error(), Some(32 | 33 | 1175)) {
+    // ERROR_SHARING_VIOLATION and ERROR_LOCK_VIOLATION: a program holds the video without the
+    // share to delete it.
+    if matches!(error.raw_os_error(), Some(32 | 33)) {
         text!("recode.clip_open").into()
     } else if VideoChanged::is(error) {
         text!("recode.clip_changed").into()
@@ -307,6 +319,12 @@ mod tests {
         temp
     }
 
+    /// Steps 2 to 4 for the new video at `temp` of `bytes`.
+    fn taken(dir: &TempDir, entry: &ClipEntry, (temp, bytes): (&Path, ByteSize)) -> Told {
+        check(entry, (temp, bytes))
+            .map_or_else(|told| told, |facts| swap(&library(dir), entry, (temp, facts)))
+    }
+
     /// Regression: the clip's input track was copied beside the new video and put in with it. A
     /// program that died meanwhile left the user's keys in a hidden file nobody looked at again.
     #[test]
@@ -319,7 +337,7 @@ mod tests {
         // Others may read it, and nobody may rename it, write it or delete it.
         let video = entry.video_path.clone();
         let track = std::fs::OpenOptions::new().read(true).share_mode(1).open(input_path(&video));
-        let Told::Replaced(new, before) = swap(&library(&dir), &entry, (&temp, smaller)) else {
+        let Told::Replaced(new, before) = taken(&dir, &entry, (&temp, smaller)) else {
             panic!("replaced");
         };
         drop(track.unwrap());
@@ -343,7 +361,7 @@ mod tests {
         let kinds = [AudioTrackKind::Game];
         let entry = clip(&dir, &kinds);
         let temp = made(&entry, &kinds);
-        assert!(matches!(swap(&library(&dir), &entry, (&temp, entry.size)), Told::NotSmaller));
+        assert!(matches!(taken(&dir, &entry, (&temp, entry.size)), Told::NotSmaller));
         let read = clips::read_entry(&entry.video_path).unwrap();
         assert_eq!(read.sidecar, entry.sidecar, "the sidecar is as it was");
     }
@@ -354,7 +372,7 @@ mod tests {
         let entry = clip(&dir, &[AudioTrackKind::Game, AudioTrackKind::System]);
         let temp = made(&entry, &[AudioTrackKind::Game]);
         let smaller = ByteSize::from_bytes(1);
-        assert!(matches!(swap(&library(&dir), &entry, (&temp, smaller)), Told::Failed(_)));
+        assert!(matches!(taken(&dir, &entry, (&temp, smaller)), Told::Failed(_)));
         let read = clips::read_entry(&entry.video_path).unwrap();
         assert_eq!(read.sidecar, entry.sidecar);
         assert_eq!(read.size, entry.size, "the clip's own video");
@@ -370,7 +388,7 @@ mod tests {
         let temp = made(&entry, &kinds);
         std::fs::write(&entry.video_path, b"cut meanwhile").unwrap();
         let smaller = ByteSize::from_bytes(1);
-        let Told::Failed(sentence) = swap(&library(&dir), &entry, (&temp, smaller)) else {
+        let Told::Failed(sentence) = taken(&dir, &entry, (&temp, smaller)) else {
             panic!("refused")
         };
         assert!(sentence.said().contains("changed while it was re-encoded"), "{sentence:?}");

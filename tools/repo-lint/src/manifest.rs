@@ -245,6 +245,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     (
         "ui-settings",
         &[
+            "backspin-contract",
             "bsp-model",
             "bsp-store",
             "bsp-ipc",

@@ -348,7 +348,7 @@ impl ui_shell::App for App {
         title_bar::begin(&ctx, self.is_caption && !is_full);
         let mut out = page::show(self, ui);
         // Over the head's lower edge, the popover is a hole in the caption too.
-        let quick = quick::show(self, &ctx, out.state.take().as_ref());
+        let quick = quick::show(self, ui, out.state.take().as_ref());
         title_bar::end(ui);
         self.after_library(&ctx);
         if let Some(choice) = out.nav {

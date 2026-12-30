@@ -1329,15 +1329,15 @@ What `app.beside(..)`, `app.wrap(..)` and `app.replace(..)` take first: [regions
 | `LIBRARY_EMPTY` | `backspin/library/empty` |  | below | yes | in a later version |
 | `LIBRARY_FILTERS` | `backspin/library/filters` | `&OnWall` | in its row |  | in a later version |
 | `LIBRARY_SELECTION` | `backspin/library/selection` | `&[Clip]` | in its row |  | in a later version |
-| `QUICK` | `backspin/quick` |  |  | yes | in a later version |
-| `SETTINGS_RECORDING` | `backspin/settings/recording` |  | below | yes | in a later version |
-| `SETTINGS_AUDIO` | `backspin/settings/audio` |  | below | yes | in a later version |
-| `SETTINGS_KEYS` | `backspin/settings/keys` |  | below | yes | in a later version |
-| `SETTINGS_GAMES` | `backspin/settings/games` | `&str` | below | yes | in a later version |
-| `SETTINGS_STORAGE` | `backspin/settings/storage` |  | below | yes | in a later version |
-| `SETTINGS_EXPORT` | `backspin/settings/export` |  | below | yes | in a later version |
-| `SETTINGS_GENERAL` | `backspin/settings/general` |  | below | yes | in a later version |
-| `SETTINGS_ABOUT` | `backspin/settings/about` |  | below | yes | in a later version |
+| `QUICK` | `backspin/quick` |  |  | yes |  |
+| `SETTINGS_RECORDING` | `backspin/settings/recording` |  | below | yes |  |
+| `SETTINGS_AUDIO` | `backspin/settings/audio` |  | below | yes |  |
+| `SETTINGS_KEYS` | `backspin/settings/keys` |  | below | yes |  |
+| `SETTINGS_GAMES` | `backspin/settings/games` | `&str` | below | yes |  |
+| `SETTINGS_STORAGE` | `backspin/settings/storage` |  | below | yes |  |
+| `SETTINGS_EXPORT` | `backspin/settings/export` |  | below | yes |  |
+| `SETTINGS_GENERAL` | `backspin/settings/general` |  | below | yes |  |
+| `SETTINGS_ABOUT` | `backspin/settings/about` |  | below | yes |  |
 | `SAVED` | `backspin/saved` | `&Clip` | below |  | in a later version |
 
 ## Icons

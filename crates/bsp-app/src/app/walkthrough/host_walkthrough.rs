@@ -332,7 +332,7 @@ fn looks(recorder: &FakeRecorder) -> usize {
 }
 
 /// Opens the page of `game` in the settings.
-fn of_game(stage: &mut Stage, game: &str) {
+pub(super) fn of_game(stage: &mut Stage, game: &str) {
     let settings = &mut stage.harness.state_mut().settings;
     ui_settings::quick::open_game(settings, &GameId::new(game), GameTab::Recording);
     stage.settle();

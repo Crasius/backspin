@@ -64,6 +64,15 @@ impl FakeHost {
         self
     }
 
+    /// The piece `<add-on>/<contribution>`, which is on the screen, shows `node` from now on.
+    pub fn now_shows(&self, piece: &str, node: Node) {
+        self.0.views.borrow_mut().insert(piece.to_owned(), Content::View(node));
+        let shown = self.0.shown.borrow();
+        for (view, _) in shown.iter().filter(|(_, own)| own == piece) {
+            self.show(*view, piece);
+        }
+    }
+
     /// The piece `<add-on>/<contribution>` is a layer over the picture that shows `drawing` on
     /// each of the `count` frames it is asked for at once.
     pub fn with_layer(self, piece: &str, drawing: &Drawing, count: usize) -> Self {

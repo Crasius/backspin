@@ -17,7 +17,7 @@ pub(in crate::library) enum Moment {
     Written,
     /// A root was listed, its game folders were not.
     RootListed,
-    /// A file of a rename has its new name, the others have the old one.
+    /// A step of a rename or of a cut is done, the next one is not.
     Moved,
     /// The sidecar of a new clip stands, its input track has not its name.
     Published,

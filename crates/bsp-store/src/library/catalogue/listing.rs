@@ -12,7 +12,9 @@
 //! the names are of. A subfolder that fails midway keeps what is known of it ([`Folder::is_whole`]).
 //!
 //! **What dead programs left** is ended here (`super::super::proven`, Work under way), from the
-//! files alone: whoever lists the folders does it, with a catalogue or without one.
+//! files alone: whoever lists the folders does it, with a catalogue or without one. A half file that
+//! was to become a clip's goes, too, unless somebody has it open: a part of an input track
+//! (`super::super::input`), and a video that was written (`bsp_model::unfinished`).
 
 use std::collections::HashMap;
 use std::fs::{self, Metadata};
@@ -21,6 +23,7 @@ use std::os::windows::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
 use bsp_model::time::WallTime;
+use bsp_model::unfinished;
 use bsp_model::units::ByteSize;
 
 use super::super::{ScanNote, ScanProblem, input, picture, proven};
@@ -80,7 +83,8 @@ pub(super) struct Folder {
     pub key: String,
     /// By the key of the files' stem ([`names`]): Windows finds a clip's files in any case.
     pub clips: HashMap<String, Files>,
-    /// Parts of input tracks on their way to a clip, and the notes of work under way.
+    /// Files that may never become a clip's, parts of input tracks and videos that somebody writes, and
+    /// the notes of work under way.
     parts: Vec<PathBuf>,
     notes: Vec<PathBuf>,
     /// The listing came to its end: a name that is not in it is not in the folder.
@@ -180,7 +184,7 @@ fn list(path: &Path, mut subfolders: Option<&mut Vec<PathBuf>>) -> io::Result<Fo
             // A name that is no Unicode is none a program of Windows writes, and no message to another
             // process could say it.
             let Some(name) = name.to_str() else { continue };
-            if input::is_part(name) {
+            if input::is_part(name) || unfinished::is_one(name) {
                 folder.parts.push(item.path());
             } else if proven::is_note(name) {
                 folder.notes.push(item.path());

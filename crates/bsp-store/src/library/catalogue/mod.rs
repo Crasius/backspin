@@ -94,7 +94,7 @@ use rows::{Clips, Shelf, State, Stored};
 use step::{Put, Step};
 
 pub use bell::{Bell, Reader};
-pub(crate) use database::LAYOUT;
+pub(crate) use database::{LAYOUT, file_name};
 pub use rows::Mark;
 
 /// How often what others wrote meanwhile is read again before a step or a look gives up. Each time

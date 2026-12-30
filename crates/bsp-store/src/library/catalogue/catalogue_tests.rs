@@ -711,6 +711,22 @@ fn a_damaged_catalogue_is_made_anew_once_nobody_has_it_open() {
     assert_eq!(anew.clips.len(), 1);
 }
 
+/// The file of a layout before this one is of no use to anybody after an update.
+#[test]
+fn a_new_catalogue_takes_the_ones_before_it_away() {
+    let scratch = Scratch::new("catalogue-before");
+    let paths = scratch.paths();
+    let folder = paths.catalogue_file().parent().unwrap().to_owned();
+    fs::create_dir_all(&folder).unwrap();
+    let left = ["library-1.db", "library-1.db-wal", "library-2.db"].map(|own| folder.join(own));
+    for own in &left {
+        fs::write(own, b"rows").unwrap();
+    }
+    Catalogue::of(&paths).look();
+    assert!(paths.catalogue_file().exists());
+    assert!(!left.iter().any(|own| own.exists()));
+}
+
 /// Who is further behind than the clips that left are remembered reads the library anew.
 #[test]
 fn a_reader_too_far_behind_reads_anew() {

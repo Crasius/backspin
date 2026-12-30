@@ -34,7 +34,7 @@ use super::lock::ClipLock;
 use super::scan::of_video;
 use crate::{at_path, platform};
 
-pub(super) use under_way::{UnderWay, end_all, is_note};
+pub(super) use under_way::{Change, Swapped, UnderWay, end_all, end_of, is_note};
 
 /// Which file one is, whatever it is called: two of these are equal only when they are of one file.
 /// It can be written down and compared after a program died.
@@ -55,6 +55,18 @@ impl FileIdentity {
             Some(number) => Self::Number { volume, number },
             None => Self::Looks { volume, len, created, written },
         })
+    }
+
+    /// Whether it is the file that was `noted` before it took another one's place. Windows gives it that
+    /// one's time of creation there \[docs: `ReplaceFileW`\].
+    pub(super) fn is_replacing(self, noted: Self) -> bool {
+        match (self, noted) {
+            (
+                Self::Looks { volume, len, created: _, written },
+                Self::Looks { volume: its_volume, len: its_len, created: _, written: its_written },
+            ) => (volume, len, written) == (its_volume, its_len, its_written),
+            _ => self == noted,
+        }
     }
 
     /// The one of the file at `path`, which stands in nobody's way for it.
@@ -148,6 +160,19 @@ impl HeldFile {
     }
 }
 
+/// The file `own` at `path`, held; `None` when none is there. Another one there is an error.
+pub(super) fn held_as(path: &Path, own: FileIdentity) -> io::Result<Option<HeldFile>> {
+    let held = match HeldFile::open(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        held => held.map_err(|error| at_path(error, path))?,
+    };
+    if held.identity()?.is_replacing(own) {
+        Ok(Some(held))
+    } else {
+        Err(at_path(io::Error::other("it is another file now"), path))
+    }
+}
+
 /// Why nobody may touch the files under a clip's name (module doc).
 #[derive(Debug)]
 pub enum NotProven {
@@ -185,12 +210,13 @@ pub struct HeldClip {
 
 impl HeldClip {
     /// The clip `clip`, whose video is, or was, at `video`; waits for another writer of the clip as
-    /// every write does ([`super::lock`]).
+    /// every write does ([`super::lock`]). What a program that died left of the clip is ended first: its
+    /// files are not all in their places before, and work on them would mix with it.
     pub fn of(clip: ClipId, video: &Path) -> Result<Self, NotProven> {
         let lock = ClipLock::take(clip).map_err(NotProven::CannotTell)?;
+        end_of(clip, video).map_err(NotProven::CannotTell)?;
         let sidecar_path = video.with_extension("json");
-        let opened = HeldFile::open(&sidecar_path);
-        let (sidecar, own) = own_sidecar(clip, video, opened, HeldFile::file)?;
+        let (sidecar, own) = held_sidecar(clip, video)?;
         let held = match HeldFile::open(video) {
             Ok(held) => Some(held),
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
@@ -233,6 +259,11 @@ impl From<NotProven> for io::Error {
 pub(super) fn read_own(clip: ClipId, video: &Path) -> Result<Sidecar, NotProven> {
     let opened = File::open(video.with_extension("json"));
     own_sidecar(clip, video, opened, |own| own).map(|(_file, own)| own)
+}
+
+/// [`read_own`], and the sidecar is held.
+pub(super) fn held_sidecar(clip: ClipId, video: &Path) -> Result<(HeldFile, Sidecar), NotProven> {
+    own_sidecar(clip, video, HeldFile::open(&video.with_extension("json")), HeldFile::file)
 }
 
 /// The one place that says whose the files under a name are: `opened` is the sidecar beside

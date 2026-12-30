@@ -261,7 +261,7 @@ fn a_rename_that_is_through_leaves_no_note_and_a_held_file_stops_it_first() {
     let renamed = rename(&Catalogue::of(&scratch.paths()), &entry, "b").unwrap();
     assert_eq!((of(&renamed.video_path), notes(&entry)), (whole(), 0));
 
-    let own = format!(".{}.12-3.unfinished", entry.id);
-    let others = [".b.12-3.unfinished", ".12-3.unfinished", "b.unfinished", ".b.mp4.12-3.tmp"];
+    let own = format!(".{}.unfinished", entry.id);
+    let others = [".b.unfinished", ".unfinished", "b.unfinished", ".b.mp4.12-3.tmp"];
     assert!(is_note(&own) && !others.into_iter().any(is_note));
 }

@@ -110,7 +110,6 @@ fn claim(video: &Path) -> io::Result<Option<File>> {
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::io::{BufRead as _, BufReader, Read as _};
     use std::os::windows::process::CommandExt as _;
     use std::process::Command;
     use std::sync::{Arc, Barrier};
@@ -159,51 +158,24 @@ mod tests {
         }
     }
 
-    /// The program that asked for a clip, in a process of its own: it takes the name, starts what
-    /// writes the clip, and waits. The writer is one that ends with its input.
-    #[test]
-    #[ignore = "a part of the test after it, which starts it"]
-    fn asks_a_writer() {
-        let name = ClipName::take(Path::new(&std::env::var("BSP_TEST_DIR").unwrap()), "Ace");
-        let name = name.unwrap();
-        let mut writer = Command::new("findstr");
-        writer.arg("x").stderr(name.for_the_writer().unwrap()).creation_flags(NO_WINDOW);
-        let mut writer = writer.spawn().unwrap();
-        println!("it writes");
-        writer.wait().unwrap();
-    }
-
     /// Regression: only the program that asked for the clip had its name. When it died, the name was
-    /// free although the worker still wrote, and the next writer wrote into the same file.
+    /// free although the worker still wrote, and the next writer wrote into the same file. This test is
+    /// who asked; it lets go of all it has, as a program that dies does. The writer is one that ends
+    /// with its input.
     #[test]
-    fn a_name_is_its_writers_after_the_program_that_asked_died() {
+    fn a_name_is_its_writers_after_the_one_that_asked_is_gone() {
         let scratch = Scratch::new("clip-name-writer");
-        let dir = scratch.path();
-        let mut asks = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "library::ops::name::tests::asks_a_writer", "--ignored"])
-            .arg("--nocapture")
-            .env("BSP_TEST_DIR", dir)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .creation_flags(NO_WINDOW)
-            .spawn()
-            .unwrap();
-        let (input, output) = (asks.stdin.take(), asks.stdout.take().unwrap());
-        let mut output = BufReader::new(output);
-        let mut line = String::new();
-        while !line.contains("it writes") {
-            line.clear();
-            assert_ne!(output.read_line(&mut line).unwrap(), 0, "it takes the name");
-        }
-
-        asks.kill().unwrap();
-        asks.wait().unwrap();
-        let ace = || ClipName::exactly(dir.join("Ace.mp4")).unwrap();
+        let ace = || ClipName::exactly(scratch.path().join("Ace.mp4")).unwrap();
+        let mut writer = {
+            let asked = ace().unwrap();
+            let mut writer = Command::new("findstr");
+            writer.arg("x").stdin(Stdio::piped()).stdout(Stdio::null());
+            writer.stderr(asked.for_the_writer().unwrap()).creation_flags(NO_WINDOW);
+            writer.spawn().unwrap()
+        };
         assert!(ace().is_none(), "the writer still has it");
-
-        // The writer ends, and with it the last who has the output.
-        drop(input);
-        output.read_to_end(&mut Vec::new()).unwrap();
+        // It closes the input first. A program's end is told when its last handle is closed.
+        writer.wait().unwrap();
         assert!(ace().is_some());
     }
 

@@ -42,7 +42,7 @@ use super::catalogue;
 use super::catalogue::Catalogue;
 use super::lock::{self, ClipLock};
 use super::ops::{self, file_name};
-use super::proven::{FileIdentity, HeldClip, HeldFile, UnderWay, read_own};
+use super::proven::{self, FileIdentity, HeldClip, HeldFile, Swapped, UnderWay, read_own};
 use super::{ClipEntry, NotProven};
 use crate::{at_path, atomic};
 
@@ -187,23 +187,23 @@ impl Part {
         self.held().path()
     }
 
-    /// The part for the clip that is about to have it.
-    fn into_held(mut self) -> HeldFile {
-        self.held.take().expect("a part is held until its clip has it")
+    /// Gives it the name `to`, where no file may be. It still goes with this ([`Self::stays`]).
+    fn rename(&mut self, to: &Path) -> io::Result<()> {
+        let held = self.held.as_mut().expect("a part is held until its clip has it");
+        held.rename(to).map_err(|error| at_path(error, to))
     }
 
-    /// Makes it the track at `track`, where none may be.
-    fn becomes(mut self, track: &Path) -> io::Result<()> {
-        let held = self.held.as_mut().expect("a part is held until its clip has it");
-        held.rename(track).map_err(|error| at_path(error, track))?;
+    /// Its clip has it.
+    fn stays(mut self) {
         self.held = None;
-        Ok(())
     }
 }
 
 impl Drop for Part {
     fn drop(&mut self) {
-        self.held.take().map(discard);
+        if let Some(Err(error)) = self.held.take().map(HeldFile::delete) {
+            tracing::warn!("A part of an input track stays in its clip's folder: {error}");
+        }
     }
 }
 
@@ -225,7 +225,7 @@ pub(super) fn is_part(name: &str) -> bool {
 }
 
 /// Whether `written` is `<process>-<number>` as a hidden name of ours says who made it.
-pub(super) fn is_a_writers(written: &str) -> bool {
+fn is_a_writers(written: &str) -> bool {
     let is_ours = |own: &str| own.parse::<u64>().is_ok_and(|number| number.to_string() == own);
     written.split_once('-').is_some_and(|(process, number)| is_ours(process) && is_ours(number))
 }
@@ -242,7 +242,7 @@ pub fn write_new_with(
 ) -> io::Result<ClipEntry> {
     let _source = source.ask()?;
     let part = part.filter(|_| matches!(source.track, Track::Open(_)));
-    let Some(part) = part else {
+    let Some(mut part) = part else {
         if !matches!(source.track, Track::None) {
             tracing::info!("{} gets no input track: its clip has none.", file_name(video));
             sidecar.overlay = None;
@@ -256,7 +256,8 @@ pub fn write_new_with(
     let published = ops::publish(&sidecar, video).and_then(|entry| {
         #[cfg(test)]
         catalogue::seams::at(catalogue::seams::Moment::Published);
-        part.becomes(&input_path(video)).inspect_err(|_| withdraw(&entry))?;
+        part.rename(&input_path(video)).inspect_err(|_| withdraw(&entry))?;
+        part.stays();
         Ok(entry)
     });
     under_way.over();
@@ -268,8 +269,8 @@ pub fn write_new_with(
 /// Takes the sidecar of a new clip back that did not get all of its files: without it, it is none.
 /// The caller holds the clip's lock.
 fn withdraw(entry: &ClipEntry) {
-    let clip = HeldClip::of(entry.id, &entry.video_path).map_err(io::Error::from);
-    if let Err(error) = clip.and_then(|clip| clip.sidecar.delete()) {
+    let own = proven::held_sidecar(entry.id, &entry.video_path).map_err(io::Error::from);
+    if let Err(error) = own.and_then(|(own, _)| own.delete()) {
         tracing::warn!("The sidecar of a clip that was not made stays: {error}");
     }
 }
@@ -297,6 +298,8 @@ pub(super) fn finish_removal(clip: ClipId, video: &Path) {
 /// (module doc, Removed for good), and one that has its track keeps it.
 pub fn put_back(entry: &ClipEntry, bytes: &[u8]) -> io::Result<bool> {
     let _lock = ClipLock::take(entry.id)?;
+    // The track may wait under a hidden name.
+    proven::end_of(entry.id, &entry.video_path)?;
     if read_own(entry.id, &entry.video_path)?.input_removed {
         return Ok(false);
     }
@@ -314,48 +317,32 @@ fn held(path: &Path) -> io::Result<Option<HeldFile>> {
     }
 }
 
-/// Deletes the part of a track that no clip got.
-fn discard(part: HeldFile) {
-    if let Err(error) = part.delete() {
-        tracing::warn!("A part of an input track stays in its clip's folder: {error}");
-    }
-}
-
 /// A clip's companion while its video is cut (`super::replace`): the cut companion in the old one's
 /// place, the old one kept beside it until the replace is through. Both are held all the time.
 pub(super) struct InputSwap {
     /// The clip's companion.
     path: PathBuf,
-    /// The companion before the swap, under a temp name.
-    old: Option<HeldFile>,
-    /// The cut one under the clip's name, and the name it had.
-    new: Option<(HeldFile, PathBuf)>,
+    /// The one before the swap, and the hidden name it waits under.
+    old: Option<(HeldFile, PathBuf)>,
+    /// The cut one, and the hidden name it comes from. It goes with this until the swap is through.
+    new: Option<(Part, PathBuf)>,
 }
 
 impl InputSwap {
-    /// Moves the clip's companion aside and `cut` into its place. Without one the clip has none any
-    /// more: the old track is of the old video. On an error the clip's companion is where it was, and
-    /// the cut one goes.
-    pub(super) fn begin(video_path: &Path, cut: Option<Part>) -> io::Result<Self> {
+    /// Holds the companion of the clip at `video_path` and `cut`, which is to take its place. Without
+    /// one the clip will have none: the old track is of the old video. Nothing has moved yet.
+    pub(super) fn of(video_path: &Path, cut: Option<Part>) -> io::Result<Self> {
         let path = input_path(video_path);
-        let old = held(&path)?;
-        let mut swap = Self { path, old, new: None };
-        if let Some(old) = &mut swap.old {
-            old.rename(&atomic::temp_path(&swap.path)?).map_err(|e| at_path(e, &swap.path))?;
-        }
-        if let Some(mut cut) = cut.map(Part::into_held) {
-            let was = cut.path().to_owned();
-            if let Err(error) = cut.rename(&swap.path) {
-                discard(cut);
-                swap.undo();
-                return Err(at_path(error, &was));
-            }
-            swap.new = Some((cut, was));
-        }
-        Ok(swap)
+        let aside = atomic::temp_path(&path)?;
+        let old = held(&path)?.map(|old| (old, aside));
+        let new = cut.map(|cut| {
+            let from = cut.path().to_owned();
+            (cut, from)
+        });
+        Ok(Self { path, old, new })
     }
 
-    /// Whether the clip has a companion now.
+    /// Whether the clip will have a companion.
     pub(super) const fn has_track(&self) -> bool {
         self.new.is_some()
     }
@@ -365,31 +352,64 @@ impl InputSwap {
         self.old.is_some()
     }
 
-    /// Puts the clip's companion back where it was before [`InputSwap::begin`]. The cut one goes
-    /// under its own name: it is still open, and on some drives its place would not be free yet.
-    pub(super) fn undo(self) {
-        if let Some((mut new, was)) = self.new {
-            if let Err(error) = new.rename(&was) {
-                tracing::warn!("{} stays in the clip's place: {error}", was.display());
-            }
-            discard(new);
+    /// Both as they are written down before they move.
+    pub(super) fn noted(&self) -> io::Result<Swapped> {
+        let old =
+            self.old.as_ref().map(|(old, aside)| Ok::<_, io::Error>((&**aside, old.identity()?)));
+        let new = self
+            .new
+            .as_ref()
+            .map(|(new, from)| Ok::<_, io::Error>((&**from, new.held().identity()?)));
+        Swapped::new(old.transpose()?, new.transpose()?)
+    }
+
+    /// Moves the clip's companion aside and the cut one into its place; the caller ends a failure with
+    /// [`Self::undo`].
+    pub(super) fn swap(&mut self) -> io::Result<()> {
+        if let Some((old, aside)) = &mut self.old {
+            old.rename(aside).map_err(|error| at_path(error, &self.path))?;
+            #[cfg(test)]
+            catalogue::seams::at(catalogue::seams::Moment::Moved);
         }
-        if let Some(mut old) = self.old
-            && let Err(error) = old.rename(&self.path)
+        if let Some((new, _)) = &mut self.new {
+            new.rename(&self.path)?;
+            #[cfg(test)]
+            catalogue::seams::at(catalogue::seams::Moment::Moved);
+        }
+        Ok(())
+    }
+
+    /// Puts the clip's companion back where it was; whether it is there. The cut one goes, under its
+    /// own name: it is still open, and on some drives its place would not be free yet.
+    pub(super) fn undo(self) -> bool {
+        if let Some((mut new, from)) = self.new
+            && new.path() == self.path
+            && let Err(error) = new.rename(&from)
         {
+            tracing::warn!("{} stays in the clip's place: {error}", from.display());
+        }
+        let Some((mut old, aside)) = self.old.filter(|(old, _)| old.path() != self.path) else {
+            return true;
+        };
+        let back = old.rename(&self.path);
+        if let Err(error) = &back {
             tracing::error!(
                 "The clip's input track before the trim is {} and could not take its name back: \
                  {error}",
-                old.path().display()
+                aside.display()
             );
         }
+        back.is_ok()
     }
 
-    /// The replace is through: the companion before it goes.
-    pub(super) fn finish(self) {
-        if let Some(Err(error)) = self.old.map(HeldFile::delete) {
+    /// The replace is through: the companion before it goes. Whether it did.
+    pub(super) fn finish(self) -> bool {
+        self.new.into_iter().for_each(|(new, _)| new.stays());
+        let gone = self.old.map_or(Ok(()), |(old, _)| old.delete());
+        if let Err(error) = &gone {
             tracing::warn!("The input track before the trim stays under a hidden name: {error}");
         }
+        gone.is_ok()
     }
 }
 

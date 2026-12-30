@@ -8,7 +8,8 @@
 //!   no process opens what another one is about to take away.
 //! - **Another layout** is another file: [`LAYOUT`] is part of the name
 //!   (`crate::AppPaths::catalogue_file`), so a program of an older version that still runs keeps
-//!   its own and neither misreads the other's.
+//!   its own and neither misreads the other's. Whoever makes the file of a layout takes those of the
+//!   ones before away.
 //! - **A damaged file**, or one that is no catalogue, is deleted and made anew, both under the mutex.
 //!   Windows refuses the delete while any process has it open. Then this process does without a
 //!   catalogue for this question ([`super::Catalogue`], Without a catalogue), and whoever asks next
@@ -72,6 +73,11 @@ CREATE TABLE sidecars(file INTEGER PRIMARY KEY, words BLOB NOT NULL);
 CREATE TABLE left_behind(id BLOB PRIMARY KEY, seq INTEGER NOT NULL) WITHOUT ROWID;
 CREATE INDEX left_by_seq ON left_behind(seq);
 ";
+
+/// What the catalogue's file is called in `layout`.
+pub(crate) fn file_name(layout: i64) -> String {
+    format!("library-{layout}.db")
+}
 
 /// Opens the catalogue at `path`, making it when it is missing or anew when it is damaged.
 pub(super) fn open(path: &Path) -> io::Result<Database> {
@@ -141,8 +147,11 @@ fn open_whole(path: &Path) -> Result<Database, Error> {
             }
             Error::damaged(format!("no tables can be made in it: {error}"))
         })?;
-        // What a Backspin before the catalogue kept in its place.
+        // What a Backspin before the catalogue kept in its place, and the catalogues before this one.
         let _none_there = fs::remove_file(path.with_file_name("library-index.json"));
+        for before in 1..LAYOUT {
+            let _in_use = remove(&path.with_file_name(file_name(before)));
+        }
     }
     Ok(database)
 }

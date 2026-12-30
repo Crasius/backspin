@@ -24,6 +24,13 @@
     "details": "Details zu {name}",
     "uninstall": "Deinstallieren",
     "title": "Add-ons",
+    "groups": {
+      "games": "Spiele",
+      "overlays": "Overlays",
+      "storages": "Speicherorte",
+      "library": "Bibliothek",
+      "more": "Weitere"
+    },
     "none": "Keine Add-ons installiert. Jedes Add-on ist ein eigener Ordner im Ordner „addons“ neben Backspin.",
     "version": "Version {version}",
     "version_by": "Version {version} von {author}",

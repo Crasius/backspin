@@ -4,6 +4,7 @@
 pub(crate) mod service;
 
 use std::cell::Cell;
+use std::convert::Infallible;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -23,7 +24,7 @@ use bsp_model::clip::{ClipCopy, Sidecar};
 use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock, TimeSpan, Timestamp, WallTime};
 use bsp_storage::pacing::{Pacing, Steps};
-use bsp_storage::storage::{Asked, Ground, Signs, Start, Storage};
+use bsp_storage::storage::{Alive, Asked, Ground, Signs, Start, Storage};
 pub(crate) use bsp_storage::testing::{FakeWorker, Recorder, STRIP, Work, await_files, in_game};
 use bsp_store::{AppPaths, library};
 
@@ -37,7 +38,7 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-type Starts = Box<dyn Fn(&Arc<Steps>, Sender<(Start, StorageState)>) -> Storage>;
+type Starts = Box<dyn Fn(&Arc<Steps>, Sender<(Start, StorageState)>, &Alive) -> Storage>;
 
 /// The PC (module doc). A game runs at first.
 pub(crate) struct Rig {
@@ -56,6 +57,9 @@ pub(crate) struct Rig {
     states: Receiver<(Start, StorageState)>,
     /// Starts the storage on a clock and with what hears its states.
     starts: Starts,
+    /// The storages' threads have it, and the other end hears that all of them are over.
+    alive: Option<Alive>,
+    gone: Receiver<Infallible>,
     pipe: String,
     addon: AddonId,
 }
@@ -88,7 +92,7 @@ impl Rig {
         let pipe = format!(r"\\.\pipe\Backspin.test.storage.{unique}");
         let addon = AddonId::new(bsp_store::packages::name_in_sidecars(addon)).expect(OWN);
         let (id_of, app_pipe, exporter) = (addon.clone(), pipe.clone(), Arc::clone(&worker));
-        let starts = Box::new(move |clock: &Arc<Steps>, tell: Sender<(Start, StorageState)>| {
+        let starts: Starts = Box::new(move |clock, tell, alive| {
             let ground = Ground {
                 id: id_of.clone(),
                 paths: paths.clone(),
@@ -111,12 +115,12 @@ impl Rig {
                     let _test_gone = tell.send((start, state.unwrap_or_default()));
                 }),
                 changed: Arc::new(|_clip| {}),
-                alive: mpsc::channel().0,
+                alive: Alive::clone(alive),
             };
             Storage::new(ground).expect(OWN)
         });
-        let (tell, states) = mpsc::channel();
-        let storage = Some(starts(&clock, tell));
+        let ((tell, states), (alive, gone)) = (mpsc::channel(), mpsc::channel());
+        let storage = Some(starts(&clock, tell, &alive));
         Self {
             dir,
             video,
@@ -129,6 +133,8 @@ impl Rig {
             speaks: Cell::default(),
             states,
             starts,
+            alive: Some(alive),
+            gone,
             pipe,
             addon,
         }
@@ -141,7 +147,8 @@ impl Rig {
         self.clock = Steps::new(self.clock.now(), self.clock.wall_now());
         let (tell, states) = mpsc::channel();
         self.states = states;
-        self.storage = Some((self.starts)(&self.clock, tell));
+        let alive = self.alive.as_ref().expect(OWN);
+        self.storage = Some((self.starts)(&self.clock, tell, alive));
     }
 
     /// Waits until the journal of the clip's upload names a part: the store has one a moment
@@ -253,7 +260,16 @@ impl Rig {
 impl Drop for Rig {
     fn drop(&mut self) {
         self.storage = None;
-        let _in_use = fs::remove_dir_all(&self.dir);
+        self.alive = None;
+        // A test that fails says that, and not what it left.
+        if std::thread::panicking() {
+            let _in_use = fs::remove_dir_all(&self.dir);
+            return;
+        }
+        // What was at its place when the storage ended goes on for a moment.
+        let _nobody = self.gone.recv();
+        let gone = fs::remove_dir_all(&self.dir);
+        gone.expect("the test ended everything that has a file of its folder open");
     }
 }
 

@@ -184,8 +184,7 @@
       "replaced": "se reemplazó",
       "ends_before": "termina antes de ese punto",
       "busy": "el almacenamiento no puede hacerlo ahora",
-      "refused": "el almacenamiento lo rechazó",
-      "whole_file": "el almacenamiento envió el clip entero en vez de una parte"
+      "refused": "el almacenamiento lo rechazó"
     },
     "not_written": "No se pudo escribir en la carpeta de los clips ({error}).",
     "not_looked": "No se pudo iniciar la búsqueda de clips: {error}."

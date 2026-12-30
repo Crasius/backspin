@@ -184,8 +184,7 @@
       "replaced": "wurde ersetzt",
       "ends_before": "endet vor dieser Stelle",
       "busy": "der Speicher kann das gerade nicht",
-      "refused": "der Speicher hat es abgelehnt",
-      "whole_file": "der Speicher hat statt eines Teils den ganzen Clip gesendet"
+      "refused": "der Speicher hat es abgelehnt"
     },
     "not_written": "Der Clips-Ordner ließ sich nicht beschreiben ({error}).",
     "not_looked": "Die Suche nach Clips ließ sich nicht starten: {error}."

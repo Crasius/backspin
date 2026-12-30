@@ -32,22 +32,23 @@
 //! - A body tells how far it is, from 0 to 1.
 //!
 //! The rules of the connection (timeouts, certificates, no proxy, IPv4 first) are
-//! `bsp_cloud::http`'s. A [`Line`] serves one request at a time, so a cancelled request is hung up
-//! alone; at most [`KEPT_LINES`] wait with their open connections for the next one.
+//! `bsp_cloud::http`'s. A cancelled request is hung up alone; at most [`KEPT_LINES`] connections stay
+//! open for the next requests, those that change something included: whether the server closed one
+//! is looked at right before it is used, and a request that broke off is never sent again by itself.
 
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, Cursor, ErrorKind, Read};
 use std::net::Shutdown;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use backspin_contract::clip::ClipId;
 use backspin_contract::op::{Body, Fault, FaultKind, FormFile, HttpReply, HttpRequest, Media};
 use backspin_contract::package::is_this_pc;
 use backspin_contract::{Blob, answer};
-use bsp_cloud::http::{Line, PER_IO, Shut, Timeouts};
+use bsp_cloud::http::{self, PER_IO, Shut};
 use bsp_cloud::secret::Secret;
 use bsp_events::poll::GetError;
 use bsp_i18n::t;
@@ -127,31 +128,15 @@ impl Own {
     }
 }
 
-/// The lines nobody uses at the moment (module doc).
-#[derive(Default)]
+/// The connections of all add-ons (module doc).
 pub(crate) struct Lines {
-    unused: Mutex<Vec<Arc<Line>>>,
+    kept: http::Lines,
     world: World,
 }
 
 impl Lines {
     pub(crate) fn new(world: World) -> Self {
-        Self { unused: Mutex::default(), world }
-    }
-
-    /// A kept connection may have been closed by the other side. A question can be asked
-    /// again; what changes something goes out on a new one.
-    fn take(&self, may_be_used: bool) -> Arc<Line> {
-        let kept =
-            may_be_used.then(|| self.unused.lock().unwrap_or_else(PoisonError::into_inner).pop());
-        kept.flatten().unwrap_or_else(|| Arc::new(Line::new(false, Timeouts::PRODUCT)))
-    }
-
-    fn give_back(&self, line: Arc<Line>) {
-        let mut lines = self.unused.lock().unwrap_or_else(PoisonError::into_inner);
-        if lines.len() < KEPT_LINES {
-            lines.push(line);
-        }
+        Self { kept: http::Lines::new(false, KEPT_LINES), world }
     }
 }
 
@@ -523,11 +508,11 @@ fn once(
     work: &Work,
 ) -> Result<HttpReply, Fault> {
     let changes = !matches!(filled.method.as_str(), "GET" | "HEAD" | "OPTIONS");
-    let line = lines.take(!changes);
-    let hung = Arc::clone(&line);
-    work.on_cancel(move || hung.hang_up());
-    let mut head = Request::builder().method(filled.method.as_str());
-    head = head.uri(lines.world.dialled(&address.uri));
+    let dialled = lines.world.dialled(&address.uri);
+    let calls = Arc::new(lines.kept.calls());
+    let line = calls.line(dialled.authority().map_or("", |own| own.as_str()));
+    work.on_cancel(move || calls.hang_up());
+    let mut head = Request::builder().method(filled.method.as_str()).uri(dialled);
     let names_itself = filled.headers.iter().any(|own| own.0.eq_ignore_ascii_case("user-agent"));
     if !names_itself {
         head = head.header("user-agent", USER_AGENT);
@@ -540,7 +525,8 @@ fn once(
     }
     let bad = |_| fault(FaultKind::Failed, "The request has a header that is none");
     let agent = line.agent();
-    if !content.pieces.is_empty() {
+    // Also of a request that could have a body and has none: `ureq` would send one of no pieces.
+    if !content.pieces.is_empty() || matches!(filled.method.as_str(), "POST" | "PUT" | "PATCH") {
         head = head.header("content-length", content.length);
     }
     let head = agent.configure_request(head.body(()).map_err(bad)?);
@@ -567,12 +553,7 @@ fn once(
     });
     let (status, headers) = (head.status.as_u16(), headers.collect());
     match body.into_with_config().limit(MOST_BYTES).read_to_vec() {
-        Ok(body) => {
-            if !work.is_cancelled() {
-                lines.give_back(line);
-            }
-            Ok(HttpReply { status, headers, body: Blob(body) })
-        }
+        Ok(body) => Ok(HttpReply { status, headers, body: Blob(body) }),
         Err(ureq::Error::BodyExceedsLimit(_)) => {
             Err(fault(FaultKind::Failed, format!("{} answered with more than 32 MB", address.host)))
         }

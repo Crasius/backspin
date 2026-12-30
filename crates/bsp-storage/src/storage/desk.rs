@@ -470,6 +470,7 @@ impl Desk for PlaceDesk {
             Mail::Declared(storage) => self.declared(*storage, moves),
             Mail::SecretsChanged => {
                 let had_secrets = self.way.standing().has_secrets;
+                self.way.forget_lines();
                 self.way.look_for_secrets();
                 let standing = self.way.standing();
                 // One given in the place of another is proven anew.

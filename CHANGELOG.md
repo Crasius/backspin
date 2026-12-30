@@ -2,6 +2,18 @@
 
 What changed for players in each release of Backspin. The newest release is on top; `ci/release-notes.sh` publishes a release's section as its notes.
 
+## v0.8.0
+
+- **Playing a clip takes far less of your PC.** A clip in 1440p at 144 fps needs about a fifth of the processor time it needed in 0.7.3, and a quarter of the memory.
+- **Exports and re-encodes are about three to five times as fast.** On a PC with an RTX 5090, 24 seconds in 1440p for YouTube are ready in 8 seconds. In 0.7.3 it took 26. With several clips in a row, the next one starts right away.
+- **A big library feels like a small one.** With 20,000 clips the wall scrolls as smoothly as with 100, and Backspin comes to rest much sooner after its start.
+- **Uploads and downloads use your whole line,** also for a single clip. Your speed limit in the settings still counts.
+- **Recording takes less from your game.** This helps most in AV1 at 1440p when the game already keeps your graphics card busy.
+- **Every game, input overlay and storage is an add-on now.** Settings, Add-ons lists all of them, and you can switch off what you do not need. Your settings, keys, sign-ins and clips stay as they are.
+- **More clips from other programs play in Backspin,** and they keep their colours when you export or re-encode them.
+- When Backspin or your PC stops in the middle of an export, no half-finished video stays in your clips folder.
+- Do several PCs use the same network share for their clips? Update Backspin on all of them. 0.7.3 plays clips that 0.8.0 put on a share, but it cannot bring them back to the PC.
+
 ## v0.7.3
 
 - **Backspin in German.** The whole app, the setup and the add-ons now speak English and German. Backspin follows the language of Windows. You can pick the other one in Settings, General, and it changes at once.

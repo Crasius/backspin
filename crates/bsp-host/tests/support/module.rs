@@ -87,6 +87,9 @@ impl Module {
               (func $answer (param $at i32) (param $length i32) (result i64)
                 (i64.or (i64.shl (i64.extend_i32_u (local.get $at)) (i64.const 32))
                         (i64.extend_i32_u (local.get $length))))
+              ;; It has nothing to say, which is an answer too.
+              (func $nothing (result i64)
+                (call $answer (i32.const {nothing_at}) (i32.const {nothing_length})))
               {looks}
               ;; Puts the number at `from`, of one, two or three bytes, into the two at `to`.
               (func $number (param $from i32) (param $to i32) (local $first i32)
@@ -106,7 +109,7 @@ impl Module {
                   (then
                     (return (call $answer (i32.const {setup_at}) (i32.const {setup_length})))))
                 {react}
-                (call $answer (i32.const {nothing_at}) (i32.const {nothing_length}))))"#,
+                (call $nothing)))"#,
             name = room + 2,
             looks = looks(room),
             setup_at = setup.0,

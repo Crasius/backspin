@@ -196,7 +196,7 @@ fn a_strangers_storage_is_asked_about_by_its_host_and_after_a_no_only_by_a_click
     // Not whenever its storage does something else: no number may be used twice.
     let unless = format!(
         "(if (i32.eqz (call $names (i64.const {})))
-           (then (return (call $answer (i32.const 0) (i32.const 0)))))",
+           (then (return (call $nothing))))",
         i64::from_le_bytes(*b"Language")
     );
     let setup = may(
@@ -422,7 +422,7 @@ fn an_add_on_that_was_loaded_again_hears_how_its_storage_goes() {
     let (question, one) = (number(&encode(&Question::Storage)), number(b"stored\x01"));
     let unless = format!(
         "(if (i32.eqz (call $says (i64.const {question}) (i64.const {one})))
-           (then (return (call $answer (i32.const 0) (i32.const 0)))))"
+           (then (return (call $nothing))))"
     );
     let [what, text, detail] = ["stored", "One clip is there", ""].map(str::to_owned);
     let module = Module::new(setup()).on("Show", "", vec![to_folder(&nas)]).on(

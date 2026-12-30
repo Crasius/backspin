@@ -30,7 +30,10 @@
 //! the window.
 #![expect(unsafe_code, reason = "DXGI and D3D11 calls to pick the adapter and create the device")]
 
-use std::marker::PhantomData;
+mod hold;
+#[cfg(test)]
+mod measure_tests;
+
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
@@ -60,6 +63,8 @@ use windows::Win32::Graphics::Dxgi::{
     IDXGIDevice3, IDXGIFactory1, IDXGIFactory4, IDXGIFactory6,
 };
 use windows::core::{HRESULT, Interface};
+
+pub use hold::Hold;
 
 use super::adapter_type::is_display_only;
 use super::byte_size_of;
@@ -127,18 +132,6 @@ pub struct GpuDevice {
     /// How often what was queued was sent to the card ([`GpuDevice::sent`]).
     sent: AtomicU64,
     decoders: Decoders,
-}
-
-/// The device's immediate context held by one thread, for calls that belong together
-/// ([`GpuDevice::hold`]).
-pub struct Hold<'a>(&'a ID3D11Multithread, PhantomData<*const ()>);
-
-impl Drop for Hold<'_> {
-    fn drop(&mut self) {
-        // SAFETY: `GpuDevice::hold` entered the section on this thread, which a `Hold` does not
-        // leave: it is not `Send`.
-        unsafe { self.0.Leave() };
-    }
 }
 
 /// A hardware adapter picked by an [`AdapterChoice`], without a device: its facts and its DXGI
@@ -275,11 +268,10 @@ impl GpuDevice {
     /// Keeps the other threads off the immediate context until the answer drops. Each call is
     /// protected alone; a pass, which binds what it uses and then draws, holds the context over all
     /// of it, or another thread's pass changes the bindings between the two. Nothing under it may
-    /// wait. The same thread may hold it again.
+    /// wait. The same thread may hold it again, and runs at normal priority at least while it does
+    /// ([`Hold`]).
     pub fn hold(&self) -> Hold<'_> {
-        // SAFETY: a valid interface; `Hold` leaves the section once, on this thread.
-        unsafe { self.multithread.Enter() };
-        Hold(&self.multithread, PhantomData)
+        Hold::of(&self.multithread)
     }
 
     pub(crate) fn device3(&self) -> &ID3D11Device3 {

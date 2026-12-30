@@ -198,7 +198,7 @@ fn table(&self, wall: &OnWall) -> View {
 `.clip(clip.id)` makes a line, or anything else you draw, that clip to the app. A click opens it, a right click brings its menu with what other add-ons have there, and its keys work on it. Ctrl and Shift pick it with others, and it is dragged onto a collection or out of the window. You write nothing for any of that.
 
 - A picked line is lit. To show that your own way, ask for it: `.when(Selected, ..)`.
-- Shift picks all clips from one to the other in the order of the wall, and Ctrl+A every clip on it.
+- Shift picks every clip between the two lines as they stand on the screen, in whatever order you sort them, and Ctrl+A every clip you show.
 - With a `.menu(..)` of its own, a line has that one in place of the clip's.
 - `clip_grid(..)` shows the app's own pictures, and each of them is its clip in the same way.
 - On a page of your own a click opens the clip too.

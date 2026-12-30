@@ -29,6 +29,7 @@ use ui_view::menu::Whose;
 use ui_view::menu::clips::{self, Clips, Target};
 
 use crate::logic::Model;
+use crate::logic::selection::Selection;
 use crate::ui::added::menu;
 use crate::ui::card::rows;
 use crate::ui::dialog::Confirming;
@@ -44,16 +45,21 @@ use crate::ui::{Action, AddonAsk, Page, SettingsSection, View};
 pub(in crate::ui) enum Stands<'l> {
     /// Its tile, at this place of the wall.
     Tile(usize, &'l Layout),
-    /// What an add-on draws ([`rows`]), as egui knows it.
-    Row(Id),
+    /// What an add-on draws ([`rows`]), as egui knows it, and the view it is in.
+    Row { id: Id, view: Id },
 }
 
 impl Stands<'_> {
     fn id(self, clip: ClipId) -> Id {
         match self {
             Self::Tile(..) => tile::tile_id(clip),
-            Self::Row(id) => id,
+            Self::Row { id, .. } => id,
         }
+    }
+
+    /// The add-on's view it is in.
+    fn view(self) -> Option<Id> {
+        if let Self::Row { view, .. } = self { Some(view) } else { None }
     }
 }
 
@@ -258,22 +264,28 @@ pub(in crate::ui) fn answer(
         return;
     };
     match ask {
-        Ask::Toggle => page.state.selection.toggle(clip),
+        Ask::Toggle => {
+            page.state.selection.toggle(clip);
+            page.state.grid.range_from = stands.view();
+        }
         Ask::Range { is_added } => {
-            let order = order(page, stands);
-            page.state.selection.range(&order, clip, *is_added);
+            let order = order(page, stands, (None, clip));
+            range(page, stands, |selection| selection.range(&order, clip, *is_added));
         }
         Ask::Extend(step) => {
             let to = match stands {
                 Stands::Tile(place, layout) => {
-                    neighbour(layout, place, *step).and_then(|to| clip_at(page, to))
+                    let to = neighbour(layout, place, *step).and_then(|to| clip_at(page, to));
+                    to.map(|to| (to, tile::tile_id(to)))
                 }
-                Stands::Row(id) => rows::beside(&page.state.grid.rows, id, *step),
+                Stands::Row { id, .. } => {
+                    let to = rows::beside(&page.state.grid.rows, id, *step);
+                    to.map(|to| (to.clip, to.id))
+                }
             };
-            if let Some(to) = to {
-                let order = order(page, stands);
-                page.state.selection.extend(&order, clip, to);
-                let id = page.state.grid.id_of(to);
+            if let Some((to, id)) = to {
+                let order = order(page, stands, (Some(clip), to));
+                range(page, stands, |selection| selection.extend(&order, clip, to));
                 ctx.memory_mut(|memory| memory.request_focus(id));
             }
         }
@@ -329,11 +341,21 @@ pub(in crate::ui) fn answer(
     ctx.request_repaint();
 }
 
-/// The order a range runs in: the wall's as it is read, or as it is where no tile stands.
-fn order(page: &Page<'_>, stands: Stands<'_>) -> Rc<[ClipId]> {
+/// The order a range runs in that ends at `ends.1`: the wall's as it is read, or that of an add-on's
+/// view ([`rows::order`]).
+fn order(page: &Page<'_>, stands: Stands<'_>, ends: (Option<ClipId>, ClipId)) -> Vec<ClipId> {
     match stands {
-        Stands::Tile(_, layout) => reading_order(page, layout).into(),
-        Stands::Row(_) => page.order(),
+        Stands::Tile(_, layout) => reading_order(page, layout),
+        Stands::Row { view, .. } => rows::order(page, view, ends),
+    }
+}
+
+/// Selects a range with `pick`. Where it has a new start, that is where `stands` is.
+fn range(page: &mut Page<'_>, stands: Stands<'_>, pick: impl FnOnce(&mut Selection)) {
+    let start = page.state.selection.anchor();
+    pick(&mut page.state.selection);
+    if page.state.selection.anchor() != start {
+        page.state.grid.range_from = stands.view();
     }
 }
 

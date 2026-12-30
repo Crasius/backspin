@@ -16,7 +16,7 @@ use egui::{
 use egui_kittest::Harness;
 use ui_theme::test_support;
 
-use crate::{Added, Everything, Kept, Link, Own, Painter, Parts, Pictures, Places, Shown};
+use crate::{Added, Everything, Kept, Link, Order, Own, Painter, Parts, Pictures, Places, Shown};
 
 /// The host's side of the pipe.
 #[derive(Clone, Default)]
@@ -115,6 +115,8 @@ pub(crate) struct Stage {
     pub opened: Vec<ClipId>,
     pub menus: Vec<ClipId>,
     pub carried: Vec<ClipId>,
+    /// How they stood in the view last.
+    pub order: Order,
 }
 
 impl Parts for Stage {
@@ -132,6 +134,10 @@ impl Parts for Stage {
         if response.drag_started() && !own.is_carried {
             self.carried.push(clip);
         }
+    }
+
+    fn stand(&mut self, _: egui::Id, order: Order) {
+        self.order = order;
     }
 
     fn is_picked(&self, clip: ClipId) -> bool {

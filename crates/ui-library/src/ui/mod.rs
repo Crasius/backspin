@@ -69,7 +69,7 @@ use bsp_model::settings::{
 };
 use bsp_model::time::TimeSpan;
 use bsp_store::library::ClipEntry;
-use egui::{Rect, Ui};
+use egui::{Id, Rect, Ui};
 use ui_base::runtime::Background;
 use ui_theme::toasts::Toasts;
 use ui_view::places::Taken;
@@ -391,8 +391,10 @@ pub(crate) struct Page<'p> {
     pub hovered: Option<ClipId>,
     /// The wall was drawn in this frame.
     pub has_wall: bool,
-    /// The clips add-ons drew their own way in this frame (`card::rows`).
+    /// The clips add-ons drew their own way in this frame (`card::rows`), and how they stand in each
+    /// view.
     pub rows: Vec<card::rows::Drawn>,
+    pub lines: Vec<(Id, ui_view::Order)>,
 }
 
 impl<'p> Page<'p> {

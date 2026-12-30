@@ -51,7 +51,7 @@ fn row(children: Vec<Node>) -> Node {
     node
 }
 
-fn grows(mut node: Node) -> Node {
+pub(super) fn grows(mut node: Node) -> Node {
     node.look.grow = 1.0;
     node
 }

@@ -9,6 +9,8 @@
 //! [`Kind::Player`]: backspin_contract::view::Kind::Player
 //! [`Parts::touched`]: crate::Parts::touched
 
+pub(crate) mod order;
+
 use std::ops::Range;
 
 use backspin_contract::clip::ClipId;
@@ -84,6 +86,9 @@ pub(crate) fn draw(
     let (columns, size) = grid(rect.width());
     let step = size + Vec2::splat(GAP);
     let shown = if in_one_line { columns.min(there.len()) } else { there.len() };
+    if shown < there.len() {
+        hand.shown.push((id, shown));
+    }
     let seen = seen(ui.clip_rect(), rect.top(), step.y);
     for row in seen.start..seen.end.min(rows(shown, columns, in_one_line)) {
         for column in 0..columns {
@@ -124,7 +129,9 @@ fn one(
     ui.ctx().accesskit_node_builder(id, |own| own.set_selected(is_picked));
     hands::follow(ui, &response);
     if !hand.is_resting() {
-        hand.painter.parts.touched(clip, &response, Own::default());
+        hand.has_clips = true;
+        let own = Own { view: eid(hand.id), has_menu: false, is_carried: false };
+        hand.painter.parts.touched(clip, &response, own);
     }
     if !ui.is_rect_visible(rect) {
         return;

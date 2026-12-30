@@ -35,6 +35,7 @@ pub mod choices;
 pub mod derived;
 pub mod filter;
 pub mod groups;
+pub mod lines;
 pub mod moment;
 pub mod place;
 pub mod selection;

@@ -517,7 +517,10 @@ pub(crate) fn attend<'d>(
         drag::drags(hand, &response, look);
     }
     if let Some(clip) = look.clip.filter(|_| !hand.is_resting()) {
-        let own = Own { has_menu: !look.menu.is_empty(), is_carried: look.drags.is_some() };
+        let view = eid(hand.id);
+        let (has_menu, is_carried) = (!look.menu.is_empty(), look.drags.is_some());
+        let own = Own { view, has_menu, is_carried };
+        hand.has_clips = true;
         hand.painter.parts.touched(clip, &response, own);
     }
     if let Some(because) = &look.disabled_because {

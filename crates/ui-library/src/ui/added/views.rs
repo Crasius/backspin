@@ -17,7 +17,7 @@ use bsp_i18n::t;
 use bsp_model::ids;
 use egui::{Id, Rect, Response, Ui, UiBuilder, pos2};
 use ui_theme::theme::tokens;
-use ui_view::{self as view, Added, Everything, Painter, Parts};
+use ui_view::{self as view, Added, Everything, Order, Painter, Parts};
 
 use super::scope;
 use crate::logic::filter::Own;
@@ -33,8 +33,9 @@ const GAP: f32 = tokens::SPACE_M;
 pub(in crate::ui) struct Wall<'p> {
     model: &'p Model,
     picked: Rc<Picked>,
-    /// The clips in the view.
+    /// The clips in the view, and how they stand.
     rows: Vec<Drawn>,
+    lines: Vec<(Id, Order)>,
     /// The clips it is to show, and whose view says so.
     shows: Option<(String, Shows)>,
     /// The line that is lit, and of which add-on.
@@ -52,6 +53,7 @@ impl<'p> Wall<'p> {
             model: page.model,
             picked: answer::picked(page),
             rows: Vec::new(),
+            lines: Vec::new(),
             shows: None,
             own: page.state.added.lists.lit(page.filter).cloned(),
             count: page.derived.order().len(),
@@ -63,6 +65,7 @@ impl<'p> Wall<'p> {
     /// Does what they asked for, if anything.
     pub fn settle(self, page: &mut Page<'_>) -> bool {
         page.rows.extend(self.rows);
+        page.lines.extend(self.lines);
         let is_asked = self.shows.is_some() || self.shows_everything;
         if let Some((addon, shows)) = self.shows {
             scope::show_on_wall(page, &addon, &shows);
@@ -80,6 +83,10 @@ impl Parts for Wall<'_> {
 
     fn touched(&mut self, clip: ClipId, response: &Response, own: view::Own) {
         self.rows.push(Drawn { clip: own_id(clip), response: response.clone(), own });
+    }
+
+    fn stand(&mut self, view: Id, order: Order) {
+        self.lines.push((view, order));
     }
 
     fn is_picked(&self, clip: ClipId) -> bool {

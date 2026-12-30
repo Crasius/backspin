@@ -369,6 +369,7 @@ impl Library {
             hovered: None,
             has_wall: false,
             rows: Vec::new(),
+            lines: Vec::new(),
             is_covered: false,
         }
     }

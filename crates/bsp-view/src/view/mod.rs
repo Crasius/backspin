@@ -28,7 +28,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::BuildHasherDefault;
 use std::rc::Rc;
 
-use backspin_contract::view::{Align, Axis, Kind, Letters, Node, On, Room, Value};
+use backspin_contract::view::{Align, Around, Axis, Kind, Letters, Node, On, Room, Value};
 
 use crate::alive::Alive;
 use crate::geometry::{Inset, Rect};
@@ -421,6 +421,20 @@ impl<'d, S: Stage<'d>> View<'d, S> {
             self.each_there(child, id, look);
         }
         self.given = before;
+    }
+
+    /// Whether `node`, which [`Self::each_there`] looks at, is hidden: it keeps its room.
+    pub fn is_hidden(&self, node: &Node) -> bool {
+        let look = &node.look;
+        let is_first = look.paint.as_deref().and_then(|own| own.is_hidden).unwrap_or_default();
+        if !is_first && !look.when.iter().any(|own| own.paint.is_hidden == Some(true)) {
+            return false;
+        }
+        let now = |at| {
+            let hidden = |eyes: &dyn Around| look.now(eyes, true).0.is_hidden.unwrap_or_default();
+            self.alive.ask(at, self.given.width, hidden)
+        };
+        self.alive.find(node).map_or(is_first, now)
     }
 
     /// The room a condition of the node that is looked at asks for: as wide as it can be at most.

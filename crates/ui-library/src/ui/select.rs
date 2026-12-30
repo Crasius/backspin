@@ -2,8 +2,9 @@
 //! grid, and the selection bar that stands in the head while any clip is selected.
 //!
 //! - **Keys**, outside a text field and while no dialog or rename is open: Ctrl+A selects every
-//!   clip shown, while the wall is there or an add-on shows its clips another way, Escape clears the selection. While a tile's menu is open Escape closes that
-//!   menu and the selection stays: the menu of a selected clip acts on the selection.
+//!   clip shown, on the wall or by an add-on that has its place ([`rows::all`]), Escape clears the
+//!   selection. While a tile's menu is open Escape closes that menu and the selection stays: the menu
+//!   of a selected clip acts on the selection.
 //! - **The bar** takes the head's row: the count ("3 clips selected") at the left where the title
 //!   stood, and at the right the add-ons' buttons (Add to collection), the favourite star, Delete
 //!   and Clear selection
@@ -30,6 +31,7 @@ use ui_widgets::elide;
 
 use super::Page;
 use super::added::{buttons as own, menu};
+use super::card::rows;
 use super::dialog::Confirming;
 use crate::logic::Change;
 
@@ -51,7 +53,8 @@ pub(super) fn keys(ui: &Ui, page: &mut Page<'_>, order: &[ClipId]) {
         (all, has_selection && input.consume_key(Modifiers::NONE, Key::Escape))
     });
     if all {
-        page.state.selection.all(order);
+        let all = rows::all(page, order);
+        page.state.selection.all(&all);
     }
     if escape {
         page.state.selection.clear();

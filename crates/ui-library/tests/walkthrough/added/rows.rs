@@ -3,7 +3,7 @@
 
 use backspin_contract::clip::ClipId as Id;
 use backspin_contract::link::About;
-use backspin_contract::place::Stands;
+use backspin_contract::place::{Content, Stands};
 use backspin_contract::view::{Kind, MenuEntry, Node, Picture};
 use bsp_model::ids::ClipId;
 use egui::accesskit::Role;
@@ -15,9 +15,9 @@ use ui_library::logic::filter::Filter;
 use ui_theme::test_support::shots;
 use ui_view::Carried;
 
-use super::areas::{Shows, column, says, stands, text, with};
+use super::areas::{OWN, Shows, column, grows, says, stands, text, with};
 use super::{LEAGUE, only};
-use crate::support::{App, Clip, cards, settle};
+use crate::support::{App, Clip, cards, settle, wheel};
 
 /// The clips in the wall's order, as far as these tests go.
 const FIRST: [u128; 6] = [1, 2, 3, 4, 5, 6];
@@ -132,9 +132,85 @@ fn rows_are_picked_as_tiles_are() {
     press(&mut harness, Modifiers::SHIFT, Key::ArrowDown);
     assert_eq!(picked(&harness), [3, 4, 5]);
     assert!(row(&harness, 5).is_focused());
-    press(&mut harness, Modifiers::COMMAND, Key::A);
-    let all = harness.state().library.entries().len();
-    assert!(says(&harness, &format!("Delete the {all} clips selected")), "all of the wall");
+}
+
+/// Whoever sorts by kills and picks from one line to another one means the lines between them.
+#[test]
+fn a_range_runs_as_the_lines_stand_whatever_order_the_wall_has() {
+    let sorted = [5, 2, 6, 1, 3, 4];
+    let (mut harness, _host, _scratch) = with(wall(table(sorted)), Filter::default(), false);
+    let picked = |harness: &Harness<'_, App>| selected(harness, &sorted);
+    click(&mut harness, 2, Modifiers::COMMAND);
+    click(&mut harness, 3, Modifiers::SHIFT);
+    assert_eq!(picked(&harness), [2, 6, 1, 3]);
+    assert!(says(&harness, "Delete the 4 clips selected"), "and nothing that is not there");
+    click(&mut harness, 5, Modifiers::SHIFT);
+    assert_eq!(picked(&harness), [5, 2], "from where it began");
+    press(&mut harness, Modifiers::NONE, Key::Escape);
+
+    row(&harness, 6).focus();
+    settle(&mut harness);
+    press(&mut harness, Modifiers::SHIFT, Key::ArrowDown);
+    press(&mut harness, Modifiers::SHIFT, Key::ArrowDown);
+    assert_eq!(picked(&harness), [6, 1, 3]);
+    press(&mut harness, Modifiers::SHIFT, Key::ArrowUp);
+    assert_eq!(picked(&harness), [6, 1]);
+}
+
+#[test]
+fn a_range_from_a_tile_to_a_line_runs_in_the_walls_order() {
+    let view = column(vec![table([4, 2, 1]), grows(Kind::Original.into())]);
+    let around = vec![stands(Stands::Around, "/clips", About::Wall, view)];
+    let (mut harness, _host, _scratch) = with(around, Filter::default(), false);
+    harness.get_by_label_contains("Round 1,").click_modifiers(Modifiers::COMMAND);
+    settle(&mut harness);
+    assert_eq!(selected(&harness, &[4, 2, 1]), [1]);
+    click(&mut harness, 4, Modifiers::SHIFT);
+    assert!(says(&harness, "Delete the 4 clips selected"), "1 to 4 of the wall");
+    press(&mut harness, Modifiers::NONE, Key::Escape);
+    click(&mut harness, 1, Modifiers::COMMAND);
+    click(&mut harness, 4, Modifiers::SHIFT);
+    assert!(says(&harness, "Delete the 3 clips selected"), "all three lines");
+}
+
+/// The add-on makes the rows near the ones that are seen; those it made before count too, those the
+/// user never came to do not.
+#[test]
+fn a_range_runs_over_rows_that_were_scrolled_away_and_over_none_that_never_came() {
+    let sorted = [5, 2, 6, 1, 3, 4, 12, 11, 10, 9, 8, 7_u128];
+    let made = |rows: std::ops::Range<usize>| {
+        let mut own = list(12, 200.0, sorted[rows.clone()].iter().copied());
+        let Kind::List { first, .. } = &mut own.kind else { unreachable!() };
+        *first = u32::try_from(rows.start).unwrap();
+        own
+    };
+    for (then, said) in
+        [(4..12, "Delete the 9 clips selected"), (7..12, "Delete the 1 clip selected")]
+    {
+        let (mut harness, host, _scratch) = with(wall(made(0..6)), Filter::default(), false);
+        click(&mut harness, 2, Modifiers::COMMAND);
+        harness.hover_at(row(&harness, 2).rect().center());
+        wheel(&mut harness, egui::MouseWheelUnit::Point, 4_000.0);
+        host.show(OWN, "My clips", About::Wall, Content::View(made(then)));
+        settle(&mut harness);
+        click(&mut harness, 9, Modifiers::SHIFT);
+        assert!(says(&harness, said), "{said}");
+    }
+}
+
+#[test]
+fn ctrl_a_picks_the_lines_that_stand_in_place_of_the_wall() {
+    let all = |view| {
+        let (mut harness, _host, _scratch) = with(wall(view), Filter::default(), false);
+        press(&mut harness, Modifiers::COMMAND, Key::A);
+        let count = harness.state().library.entries().len();
+        (2..=count).find(|own| says(&harness, &format!("Delete the {own} clips selected")))
+    };
+    let count =
+        with(wall(table(FIRST)), Filter::default(), false).0.state().library.entries().len();
+    assert_eq!(all(table([5, 2, 6])), Some(3), "it shows no others");
+    let sorted = list(count as u128, 200.0, [5, 2, 6]);
+    assert_eq!(all(sorted), Some(count), "it has a line for each");
 }
 
 #[test]

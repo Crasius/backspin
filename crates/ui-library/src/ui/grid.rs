@@ -65,6 +65,7 @@ use crate::logic::Model;
 use crate::logic::derived::{ClipTexts, Derived, Hold};
 use crate::logic::filter::Filter;
 use crate::logic::groups::Over;
+use crate::logic::lines::Lines;
 use crate::logic::words::Day;
 use crate::thumbs::Thumb;
 
@@ -99,6 +100,10 @@ pub(crate) struct GridState {
     pub drawn: Vec<DrawnCard>,
     /// The clips add-ons drew their own way last frame (`super::card::rows`).
     pub rows: Vec<Row>,
+    /// How they stand in each view, and the one a range of the selection starts in; none where that
+    /// is the wall.
+    pub lines: Vec<(Id, Lines)>,
+    pub range_from: Option<Id>,
     /// An offset the rail, Back to today or the panel's steps asked for.
     jump: Option<f32>,
     /// A clip to bring into view (the panel's Previous and Next).

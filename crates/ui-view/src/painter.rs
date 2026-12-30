@@ -28,6 +28,7 @@ use crate::areas::{Guests, Keys, Seen, Stand, Walk, region};
 use crate::controls::drag;
 use crate::controls::menus::{self, Picked};
 use crate::limits;
+use crate::nodes::clips::order;
 use crate::nodes::items::{self, Line};
 use crate::parts::{Parts, Pictures};
 use crate::places::{Added, Places};
@@ -110,6 +111,10 @@ pub(crate) struct Hand<'d, 'a> {
     pub place: bsp_view::Size,
     /// What the user picked in its menus, until it is drawn ([`menus::picked`]).
     pub picked: Vec<Picked>,
+    /// Whether a clip was drawn in it, and how many of those in one line there was room for, by the
+    /// node.
+    pub has_clips: bool,
+    pub shown: Vec<(Id, usize)>,
     /// The ids egui has for the app's own controls ([`Self::knows`]).
     controls: HashMap<Id, egui::Id>,
 }
@@ -394,6 +399,10 @@ impl<'d> PutDown<'d> for Drawer<'d, '_> {
 
 /// The view is drawn: what the hands did in it happens.
 pub(crate) fn done(d: &mut Drawer<'_, '_>, ui: &mut Ui) {
+    if d.stage.has_clips {
+        let order = order::of(d, ui);
+        d.stage.painter.parts.stand(eid(d.stage.id), order);
+    }
     menus::picked(d);
     d.finish(ui);
     items::keys(d, ui);
@@ -433,6 +442,8 @@ impl<'d, 'a> Hand<'d, 'a> {
             lines: Vec::new(),
             place: bsp_view::Size::default(),
             picked: Vec::new(),
+            has_clips: false,
+            shown: Vec::new(),
             controls: HashMap::new(),
         };
         View::new(hand, answers, heard).watched(probe)
@@ -481,6 +492,11 @@ impl<'d, 'a> Hand<'d, 'a> {
     pub fn asked_at(&self, node: &Node) -> Option<f32> {
         let node = std::ptr::from_ref(node).addr();
         self.asked.iter().find(|(own, _)| *own == node).map(|(_, width)| *width)
+    }
+
+    /// How many of the clips of `node` had room in its one line, where that was not all.
+    pub fn shown_of(&self, node: Id) -> Option<usize> {
+        self.shown.iter().find(|(own, _)| *own == node).map(|(_, shown)| *shown)
     }
 
     /// The view stands in `room`.

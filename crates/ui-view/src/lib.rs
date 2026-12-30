@@ -33,6 +33,7 @@ pub use bsp_view::Carried;
 pub use controls::drag::carry;
 pub use controls::menus::{KeyTurn, shortcut};
 pub use looks::Looks;
+pub use nodes::clips::order::{At, Order};
 pub use painter::Painter;
 pub use parts::{Everything, NoParts, NoPictures, Own, Parts, Pictures, Shown};
 pub use places::{Added, Around, Asked, For, Kept, Link, Pick, Picked, Places};

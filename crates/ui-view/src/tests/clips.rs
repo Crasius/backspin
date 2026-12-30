@@ -102,3 +102,53 @@ fn pictures_of_clips_leave_out_what_is_gone_and_say_which_are_selected() {
     harness.run();
     assert_eq!(of(&harness, "Clip 1"), [vec![4], vec![3], vec![]]);
 }
+
+/// What a range of the selection runs over: every clip as it stands, also past what is seen, and none
+/// that is folded, left out or gone.
+#[test]
+fn the_page_is_told_how_the_clips_stand() {
+    let folded = Kind::Item {
+        label: "Older".into(),
+        icon: None,
+        trailing: String::new(),
+        starts_closed: true,
+    };
+    let mut hidden = card(9);
+    hidden.look.paint = Some(Box::new(Paint { is_hidden: Some(true), ..Paint::default() }));
+    let two = node(Kind::Row, vec![card(6), card(7)]);
+    let words = text(TextStyle::Label, "Yesterday");
+    let list = node(Kind::list(40, 400.0, 4), vec![words, card(5), two]);
+    let clips = Kind::Clips { clips: vec![ClipId(2), ClipId(3)], in_one_line: false };
+    let parts = vec![
+        card(1),
+        hidden,
+        node(clips, Vec::new()),
+        node(folded, vec![card(8)]),
+        node(Kind::Player(ClipId(10)), Vec::new()),
+        list,
+    ];
+    let mut harness = bench(node(Kind::Column, parts));
+    harness.state_mut().stage.gone = vec![ClipId(3)];
+    harness.run();
+    let order = &harness.state().stage.order;
+    let clip = |at, clip| (at, Some(ClipId(clip)));
+    let all = [
+        clip([0, 0, 0], 1),
+        clip([1, 0, 0], 2),
+        clip([2, 0, 0], 10),
+        ([3, 4, 0], None),
+        clip([3, 5, 0], 5),
+        clip([3, 6, 0], 6),
+        clip([3, 6, 1], 7),
+    ];
+    assert_eq!((&*order.clips, &*order.lists), (&all[..], &[(3, 40)][..]));
+}
+
+#[test]
+fn what_has_no_room_in_one_line_does_not_stand_there() {
+    let clips = Kind::Clips { clips: (1..=40).map(ClipId).collect(), in_one_line: true };
+    let harness = bench(node(clips, Vec::new()));
+    let seen = harness.get_all_by_role(Role::Button).count();
+    assert!((1..40).contains(&seen));
+    assert_eq!(harness.state().stage.order.clips.len(), seen);
+}

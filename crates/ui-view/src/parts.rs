@@ -3,7 +3,9 @@
 
 use backspin_contract::clip::ClipId;
 use backspin_contract::view::{Picture, Shows};
-use egui::{Context, Response, TextureId, Vec2};
+use egui::{Context, Id, Response, TextureId, Vec2};
+
+use crate::nodes::clips::order::Order;
 
 /// How a picture stands this frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -36,9 +38,12 @@ pub struct Everything {
     pub takes_focus: bool,
 }
 
-/// What a node that is a clip has of its own, in place of what the app does with a clip.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// Whose a node is that is a clip, and what it has of its own, in place of what the app does with a
+/// clip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Own {
+    /// The view it is in ([`Parts::stand`]).
+    pub view: Id,
     pub has_menu: bool,
     /// It carries something of the add-on's away when it is dragged.
     pub is_carried: bool,
@@ -55,6 +60,10 @@ pub trait Parts {
     ///
     /// [`Look::clip`]: backspin_contract::view::Look::clip
     fn touched(&mut self, clip: ClipId, response: &Response, own: Own);
+
+    /// A view with clips was drawn, and this is how they stand in it. `view` is the same in every
+    /// frame.
+    fn stand(&mut self, _view: Id, _: Order) {}
 
     /// Whether the user selected `clip`.
     fn is_picked(&self, _: ClipId) -> bool {

@@ -20,13 +20,12 @@ use std::time::{Duration, Instant};
 use backspin_contract::encode;
 use backspin_contract::link::ToHost;
 use backspin_contract::message::{GameRun, RunId};
-use bsp_games::Needs;
 use bsp_integration::{GameAnswer, GameAsk, GameCode, Native};
 use bsp_ipc::host_pipe_name;
 use bsp_model::time::QpcClock;
 use bsp_recorder::host::HostLink;
 
-use super::{Line, plays};
+use super::{Line, needs, plays};
 
 /// How often a play is asked: enough questions for a median that stands.
 const ROUNDS: usize = 40;
@@ -35,7 +34,26 @@ const ROUNDS: usize = 40;
 struct Cost {
     ask: usize,
     answer: usize,
+    /// What of both is the tracker's memory, on its way back and forth.
+    memory: usize,
     took: Duration,
+}
+
+/// The bytes of the memory a question brings, and of the one its answer has.
+fn memory_of(ask: &GameAsk) -> usize {
+    match ask {
+        GameAsk::Push { memory, .. } | GameAsk::Log { memory, .. } => encode(memory).len(),
+        GameAsk::Round { memory, .. } => encode(memory).len(),
+        _ => 0,
+    }
+}
+
+fn memory_in(answer: &GameAnswer) -> usize {
+    match answer {
+        GameAnswer::Pushed(_, memory) | GameAnswer::Log(_, memory) => encode(memory).len(),
+        GameAnswer::Said(_, memory) | GameAnswer::NoRound(_, memory) => encode(memory).len(),
+        _ => 0,
+    }
 }
 
 /// The code of a game with a watch beside it.
@@ -46,11 +64,12 @@ struct Watched<'a> {
 
 impl GameCode for Watched<'_> {
     fn ask(&self, ask: GameAsk) -> GameAnswer {
-        let bytes = encode(&ask).len();
+        let (bytes, brought) = (encode(&ask).len(), memory_of(&ask));
         let began = Instant::now();
         let answer = self.code.ask(ask);
         let took = began.elapsed();
-        let cost = Cost { ask: bytes, answer: encode(&answer).len(), took };
+        let memory = brought + memory_in(&answer);
+        let cost = Cost { ask: bytes, answer: encode(&answer).len(), memory, took };
         self.costs.lock().unwrap().push(cost);
         answer
     }
@@ -65,11 +84,12 @@ fn say(what: &str, mut costs: Vec<Cost>) {
     let count = costs.len();
     let mean = |own: fn(&Cost) -> usize| costs.iter().map(own).sum::<usize>() / count;
     let (ask, answer) = (mean(|own| own.ask), mean(|own| own.answer));
+    let memory = mean(|own| own.memory);
     let all: Duration = costs.iter().map(|own| own.took).sum();
     costs.sort_by_key(|own| own.took);
     println!(
-        "  {what}: {count} questions of {ask} B, answers of {answer} B, p50 {:.1?}, p99 {:.1?}, \
-         max {:.1?}, together {all:.1?}",
+        "  {what}: {count} questions of {ask} B, answers of {answer} B, {memory} B of both the \
+         tracker's memory, p50 {:.1?}, p99 {:.1?}, max {:.1?}, together {all:.1?}",
         costs[count / 2].took,
         costs[count * 99 / 100].took,
         costs[count - 1].took,
@@ -134,7 +154,8 @@ impl Drop for Process {
 #[test]
 #[ignore = "measure: the host's program beside a game; a profile, the program and its packages"]
 fn measure_the_host_beside_a_game() {
-    assert_eq!(bsp_model::profile::profile(), Some("measure"), "it has a profile of its own");
+    let profile = bsp_model::profile::profile();
+    assert!(profile.is_some_and(|own| own.starts_with("measure")), "it has a profile of its own");
     let program = PathBuf::from(std::env::var_os("BSP_HOST_EXE").expect("BSP_HOST_EXE is not set"));
     let play = plays::cs2();
     let host: Arc<Mutex<Option<Process>>> = Arc::default();
@@ -146,7 +167,7 @@ fn measure_the_host_beside_a_game() {
     let link = HostLink::new(host_pipe_name().unwrap(), Box::new(start), Arc::new(QpcClock));
     let link = link.unwrap();
     link.listen(|_| 1);
-    link.needs(Needs::Games);
+    link.needs(needs(&[play.game.id]));
     let run = GameRun { id: RunId(1), game: play.game.id.to_owned(), ..GameRun::default() };
     link.tell(ToHost::Running(vec![run]));
     let code = link.code(play.game);

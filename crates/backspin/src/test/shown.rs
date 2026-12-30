@@ -11,7 +11,7 @@ use backspin_contract::view::{
 };
 
 use super::seen::{Eyes, words};
-use super::{Place, SHOTS, TestApp};
+use super::{Around, Place, SHOTS, TestApp};
 use crate::Addon;
 use crate::action::Carried;
 
@@ -20,7 +20,7 @@ pub(super) static NOTHING: LazyLock<Node> = LazyLock::new(Node::default);
 
 /// A view that is open.
 pub struct Shown<'a, T> {
-    pub(super) app: &'a mut TestApp<T>,
+    pub(super) app: Around<'a, T>,
     pub(super) view: ViewId,
 }
 
@@ -92,7 +92,7 @@ impl<T: Addon> Shown<'_, T> {
 
     /// Something happens elsewhere while the view stays open.
     pub fn outside(&mut self, happens: impl FnOnce(&mut TestApp<T>)) -> &mut Self {
-        happens(self.app);
+        happens(&mut self.app);
         self
     }
 

@@ -14,17 +14,17 @@ pub fn rating(name: impl Into<String>, value: &impl Bind<f64>, most: u16) -> Vie
         let star = |place: u16| {
             let lit = f32::from(place);
             // Each grows as the hand comes over it, without an answer of the add-on.
-            let [seen, large] = [0.0, 0.6].map(|own| at.along([(lit - 1.0, own), (lit, 1.0)]));
+            let [seen, large] = [0.0, 0.6].map(|least| at.along([(lit - 1.0, least), (lit, 1.0)]));
             drawing(Drawing::new(24.0, 24.0))
-                .area("empty", |own| own.polygon(corners()).fill(Color::Line))
-                .area("full", |own| {
-                    own.polygon(corners()).fill(Tone::Warning).opacity(seen).scale(large)
+                .area("empty", |area| area.polygon(corners()).fill(Color::Line))
+                .area("full", |area| {
+                    area.polygon(corners()).fill(Tone::Warning).opacity(seen).scale(large)
                 })
                 .size(22.0)
         };
         row((1..=most).map(star).collect::<Vec<_>>())
             .gap(4.0)
-            .when(Disabled, |own| own.opacity(0.5))
+            .when(Disabled, |look| look.opacity(0.5))
     })
 }
 

@@ -168,7 +168,7 @@ impl TagSeveral {
     }
 }
 
-impl Sheet for TagSeveral {
+impl Component for TagSeveral {
     fn view(&self) -> View {
         let clips: Vec<Clip> = self.clip_ids.iter().filter_map(|id| clips::get(*id)).collect();
         let index = inject::<Organise>().index();
@@ -184,6 +184,8 @@ impl Sheet for TagSeveral {
         column((field, options(rows).on_pick(Self::add_picked))).gap(Space::Tiny)
     }
 }
+
+impl Sheet for TagSeveral {}
 
 /// `None` for a tag that all of the clips have.
 fn tag_row(tag: &str, clips: &[Clip]) -> Option<PickRow> {

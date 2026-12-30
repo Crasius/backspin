@@ -127,6 +127,23 @@ def functions(lines):
     return all
 
 
+def types(lines):
+    """Every struct of a file by its name, with the `impl`s of it: their lines, first and last. The
+    functions in them belong to it and not to the chapter."""
+    all, at = {}, 0
+    while at < len(lines):
+        begins = re.match(r"(?:pub(?:\(crate\))? )?(?:struct|impl(?: \w+ for)?) (\w+)", lines[at])
+        if begins and begins[1] != "Gallery":
+            last = at if lines[at].endswith(("}", ";")) else lines.index("}", at)
+            first = at
+            while re.match(r"///|#\[", lines[first - 1]):
+                first -= 1
+            all.setdefault(begins[1], []).append((first, last))
+            at = last
+        at += 1
+    return all
+
+
 def fields():
     """What the gallery holds, by its name: the line that declares it."""
     source = (GALLERY / "src/lib.rs").read_text(encoding="utf-8")
@@ -138,7 +155,9 @@ def read_chapter(name):
     path = GALLERY / "src" / f"{name}.rs"
     source = path.read_text(encoding="utf-8")
     lines = source.splitlines()
-    here = functions(lines)
+    here, structs = functions(lines), types(lines)
+    of_structs = {line for blocks in structs.values() for first, last in blocks for line in range(first, last)}
+    here = {name: lasts for name, lasts in here.items() if lasts[0] not in of_structs}
     held = fields()
     table = source[source.index("ALL:"):source.index("];")]
     all = []
@@ -161,6 +180,12 @@ def read_chapter(name):
                 if called in here and called not in seen and is_called(called, text):
                     seen.add(called)
                     part = dedent(lines[here[called][0]:here[called][1] + 1])
+                    parts.append(part)
+                    waiting.append(part)
+            for struct, blocks in structs.items():
+                if struct not in seen and re.search(rf"\b{struct}\b", text):
+                    seen.add(struct)
+                    part = "\n\n".join("\n".join(lines[begins:ends + 1]) for begins, ends in blocks)
                     parts.append(part)
                     waiting.append(part)
         constants = [line for line in lines if (word := re.match(r"const (\w+)", line)) and
@@ -217,6 +242,8 @@ class Reference:
         for line in text.splitlines():
             if line.startswith("## "):
                 section = line[3:]
+            if about := re.match(r"`(\w+)`: (.+)", line):
+                self.rows.setdefault(about[1], (about[1], about[2]))
             row = re.match(r"\| `(.+?)` \| (.*) \|$", line)
             if not row:
                 continue

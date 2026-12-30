@@ -1,5 +1,7 @@
 //! Every specimen stands where it belongs, and is handed over for a picture.
 
+use backspin::contract::op::Op;
+use backspin::contract::place::Place;
 use backspin::contract::view::{Behaviour, Kind, On};
 use backspin::prelude::*;
 use backspin::test::{Shown, TestApp};
@@ -18,6 +20,8 @@ const POSED: &[(&str, &str, Pose)] = &[
     ("widget-select", "open", |page| _ = page.in_picture("Device", Click)),
     ("widget-list", "hover", |page| _ = page.in_picture("Match 9999", PointerOver)),
     ("widget-item", "hover", |page| _ = page.in_picture("Aces", PointerOver)),
+    ("component-note-rows", "open", |page| _ = page.click("Edit")),
+    ("component-note-in-a-dialog", "open", |page| _ = page.click("Open the note")),
     ("kit-chart", "hover", |page| _ = page.hovers_at("Clips a day", [0.66, 0.4])),
     ("kit-chart-lines", "hover", |page| _ = page.hovers_at("Kills and deaths", [0.4, 0.4])),
     ("kit-bars", "hover", |page| _ = page.in_picture("Tue", PointerOver)),
@@ -72,9 +76,16 @@ fn every_specimen_is_handed_over() {
             let [width, height] = specimen.room;
             app.page(&id).sized(width, height).shot(&id);
             for (_, what, does) in POSED.iter().filter(|pose| pose.0 == id) {
+                // The user comes back to it, so nothing is open from the picture before.
+                app.leaves(&Place::Page);
                 let mut page = app.page(&id);
                 does(page.sized(width, height));
                 page.shot(&format!("{id}--{what}"));
+                if app.holds(|op| matches!(op, Op::Sheet { .. })) {
+                    // The picture is of the dialog the hand opened.
+                    app.sheet().sized(width, height).shot(&format!("{id}--{what}"));
+                    app.close_sheet();
+                }
                 posed += 1;
             }
         }

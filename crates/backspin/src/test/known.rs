@@ -48,8 +48,8 @@ impl<T: Addon> TestApp<T> {
 
     /// The words of the clips' moments and sessions ([`crate::clips::described`]); a kind that is
     /// not among them reads as its moments do.
-    pub fn described(&mut self, own: Described) {
-        self.library.world.described.replace(own);
+    pub fn described(&mut self, described: Described) {
+        self.library.world.described.replace(described);
         self.tell(ToAddon::Changed(Changed::Clips(Vec::new())));
     }
 

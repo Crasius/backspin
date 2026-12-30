@@ -41,9 +41,12 @@ What follows a dot changes one thing about it: `.muted()`, `.strong()`, `.tone(T
 | Type | Lives | For |
 |---|---|---|
 | `State<T>` | while the user looks at the add-on, or it works | what is typed, picked, just loaded |
+| `State<T>` in a [component](design.md#components) | while the component is shown | what one row or one card remembers |
 | `Saved<T>` | for good | one value of the add-on |
 | `SavedMap<T>` | for good | values by a key; a change draws only the views that read that key |
 | A `#[fact]` struct | with the clip | what the add-on knows about a clip; it moves with the clip |
+
+A component in a view forgets with the view, a page that is a component with the add-on, a `Saved` never. So what is half typed is still there when the user comes back to a page: `app.page("calendar", "Calendar", Calendar::new)`.
 
 All of them change through `&self`: `self.goal.set(..)`, `self.goal.update(|goal| goal.clips += 1)`. A `SavedMap` takes the key first: `self.notes.set(&id, note)`, `self.notes.update(&id, |note| note.stars += 1)`, `self.notes.get(&id)`.
 

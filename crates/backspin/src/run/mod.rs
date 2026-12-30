@@ -6,6 +6,7 @@
 //! runtime of its own, which is current while that add-on works ([`enter`]).
 
 mod ask;
+mod components;
 mod held;
 mod notes;
 mod points;
@@ -41,16 +42,19 @@ use crate::view::Draft;
 use crate::words::Learned;
 pub use ask::Ask;
 pub(crate) use ask::{call, work, work_only};
+pub(crate) use components::{Owned, Owners, appear, nearest, owned, owners, stand, stand_in_place};
 pub(crate) use held::{
     close_sheet, injected, keep_instance, live, local, name_here, only_reads, open_sheet,
     rows_handler, rows_of, scoped,
 };
 pub(crate) use notes::{log, misused, out_of_place, say_once, warn_once};
 pub(crate) use points::gifts;
+pub(crate) use subject::is_about_the_same;
+use tasks::is_at_work;
 use tasks::{Awake, Job, Waiting, done, poll, progress};
 pub(crate) use tasks::{cancel, spawn, watch};
 use views::{Live, act, draw, hide, show};
-pub(crate) use views::{owner_of_drawn, redraw_lines, stands_beside};
+pub(crate) use views::{redraw_lines, stands_beside};
 pub(crate) use words::words;
 
 /// Draws a place for its subject; the handlers of what it drew go into the list.
@@ -59,7 +63,6 @@ pub(crate) type Draw = Rc<dyn Fn(&Subject, &mut Vec<Handler>) -> Content>;
 /// The add-on with its type put away.
 pub(crate) trait Program {
     fn setup(&self) -> backspin_contract::package::Setup;
-    fn owner(&self) -> Rc<dyn Any>;
     /// Its method as the author wrote it, `Glow::details`; empty for a closure.
     fn method(&self, contribution: &str) -> Option<String>;
     /// The area it stands around or instead of, and which of the two.
@@ -125,6 +128,11 @@ pub(crate) struct Runtime {
     /// The values in the app that the view being drawn has named, and the room its names stand in.
     lives: RefCell<Vec<Rc<RefCell<Draft>>>>,
     scope: RefCell<String>,
+    lines: RefCell<components::Lines>,
+    /// The component a place shows, by the place's name, while it is not open.
+    put_away: RefCell<BTreeMap<String, components::PutAway>>,
+    /// Whose handler runs or whose view is drawn, besides the add-on itself.
+    owners: RefCell<Option<Owners>>,
     stale: RefCell<BTreeSet<ViewId>>,
     readers: RefCell<BTreeMap<Outside, BTreeSet<ViewId>>>,
     readings: RefCell<Vec<points::Reading>>,
@@ -295,7 +303,7 @@ pub(crate) fn tell_own<E: Event>(program: &Rc<dyn Program>, event: E) {
 }
 
 /// Runs `work` as a part of the contribution or the sheet `name`.
-fn working_at<R>(name: &str, work: impl FnOnce() -> R) -> R {
+pub(crate) fn working_at<R>(name: &str, work: impl FnOnce() -> R) -> R {
     let before = with(|own| own.at_work.replace(name.to_owned()));
     let result = work();
     with(|own| own.at_work.replace(before));

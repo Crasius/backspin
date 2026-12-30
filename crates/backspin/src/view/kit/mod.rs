@@ -1,6 +1,7 @@
 //! Components made of the building blocks alone: `kit::knob(..)`, `kit::rating(..)`, `kit::foldout(..)`.
 //!
 //! Nothing here can do more than your own code can: read a file as an example, copy it, change it.
+//! Most are functions that return a view. What has handlers of its own is a component: [`Chart`].
 //!
 //! # A new one
 //!

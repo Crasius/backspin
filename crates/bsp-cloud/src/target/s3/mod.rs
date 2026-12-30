@@ -64,6 +64,7 @@ mod versions;
 mod wire;
 
 use std::fmt;
+use std::io::Read;
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -527,6 +528,14 @@ impl Target for S3Target {
         self.range_of(remote, range)?.fetch_range(text!("call.read"), range, into)
     }
 
+    fn open<'a>(
+        &'a self,
+        remote: &'a RemoteRef,
+        range: ByteRange,
+    ) -> Result<Box<dyn Read + Send + 'a>, TargetError> {
+        Ok(Box::new(self.range_of(remote, range)?.opened(text!("call.read"), range)?))
+    }
+
     fn delete(&self, own: &Recorded) -> Result<(), TargetError> {
         versions::delete(self, own)
     }
@@ -540,6 +549,8 @@ impl Target for S3Target {
 mod connection_measure;
 #[cfg(test)]
 mod connection_tests;
+#[cfg(any(test, feature = "test-support"))]
+pub mod hollow;
 #[cfg(test)]
 mod limit_measure;
 #[cfg(any(test, feature = "test-support"))]

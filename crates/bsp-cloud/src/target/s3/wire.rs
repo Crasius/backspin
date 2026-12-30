@@ -19,7 +19,7 @@ use ureq::{Body, SendBody};
 
 use super::answer::{describe, error_in, problem_of};
 use crate::http::{
-    Calls, Line, Lines, fetch_range, read_range, read_text, retry_after, transport_error,
+    Calls, Line, Lines, Ranged, fetch_range, read_range, read_text, retry_after, transport_error,
 };
 use crate::secret::S3Keys;
 use crate::target::{ByteRange, Problem, Sink, TargetError};
@@ -81,6 +81,25 @@ impl Answer {
         let fetched = fetch_range(what, (status, &headers), body, (range, into));
         drop(line);
         fetched
+    }
+
+    /// The object's bytes of `range`, read as they are wanted.
+    pub fn opened(self, what: Text, range: ByteRange) -> Result<Opened, TargetError> {
+        let Self { status, headers, body, line } = self;
+        let bytes = Ranged::new(what, (status, &headers), (body, range))?;
+        Ok(Opened { bytes, _line: line })
+    }
+}
+
+/// Bytes that are being read. The line goes back after them.
+pub(super) struct Opened {
+    bytes: Ranged,
+    _line: Line,
+}
+
+impl Read for Opened {
+    fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+        self.bytes.read(into)
     }
 }
 

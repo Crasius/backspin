@@ -644,7 +644,7 @@ impl Store {
 }
 
 /// What the head of a request says; its first folder is the bucket.
-fn asked_in(head: &str, connection: usize) -> Asked {
+pub(super) fn asked_in(head: &str, connection: usize) -> Asked {
     let mut lines = head.lines();
     let mut first = lines.next().unwrap_or_default().split(' ');
     let method = first.next().unwrap_or_default().to_owned();

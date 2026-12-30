@@ -1162,6 +1162,7 @@ dependencies = [
  "bsp-process",
  "bsp-storage",
  "bsp-store",
+ "bsp-testkit",
  "ring",
  "serde",
  "serde_json",

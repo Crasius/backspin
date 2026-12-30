@@ -68,5 +68,7 @@ bsp-model = { workspace = true, features = ["test-support"] }
 # The strip tests: a fixture clip, decoded on the pattern backend.
 bsp-media = { workspace = true, features = ["test-support"] }
 bsp-decode = { workspace = true, features = ["test-support"] }
+# The processor time of a move (src/carry/).
+bsp-testkit.workspace = true
 # What the engine writes into a log (tests/rules).
 tracing-subscriber.workspace = true

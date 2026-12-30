@@ -34,6 +34,7 @@
 //! right before and has to be the recorded one in everything the target says of it. One that is not
 //! is [`Problem::Replaced`], and one that is gone [`Problem::Missing`]: nothing is asked for then.
 
+mod blocks;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fake;
 pub mod s3;
@@ -50,6 +51,7 @@ use bsp_model::time::TimeSpan;
 use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
+pub use self::blocks::failure_of;
 use crate::verify::{Md5, bare_etag};
 
 /// Bytes of one ranged read of [`read_whole`] (our own).
@@ -108,6 +110,15 @@ pub trait Target: Send + Sync {
         let read = self.read(remote, ByteRange { len, ..range }, room)?;
         into.came(read).map_err(|_told_by_the_sink| TargetError::stopped(text!("call.read")))?;
         Ok(u64::try_from(read).unwrap_or(0))
+    }
+    /// The same for whoever reads them at a pace of their own: another target's upload. They end early
+    /// only with an error ([`failure_of`]).
+    fn open<'a>(
+        &'a self,
+        remote: &'a RemoteRef,
+        range: ByteRange,
+    ) -> Result<Box<dyn Read + Send + 'a>, TargetError> {
+        Ok(Box::new(blocks::Blocks::new(self, remote, range)))
     }
     /// Whether what lies under the name of `video` and beside it says that it is `clip`'s; asked before
     /// that video is deleted. Only a place where other programs put clips too has to look.

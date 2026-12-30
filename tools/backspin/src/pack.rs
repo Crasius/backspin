@@ -5,7 +5,6 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use backspin_contract::area;
 use backspin_contract::group::Group;
 use backspin_contract::name_of;
 use backspin_contract::op::Words;
@@ -259,25 +258,16 @@ impl Made {
     }
 }
 
-/// A line for each thing that is no mistake and may not be what its author means: one in an area this
-/// Backspin does not draw yet, a group that only looks like one of Backspin's, words for standing
-/// alone in no group, and pages of one group nobody can tell apart.
+/// A line for each thing that is no mistake and may not be what its author means: a group that only
+/// looks like one of Backspin's, words for standing alone in no group, and pages of one group nobody
+/// can tell apart.
 pub(crate) fn hints(setup: &Setup) -> Vec<String> {
-    let is_drawn = |name: &str| area::named(name).is_none_or(|own| own.is_drawn);
-    let lines = setup.contributions.iter().filter_map(|own| match &own.place {
-        Place::Region(name) if !is_drawn(name) => Some(format!(
-            "  later `{}`: `{name}` is no area of this Backspin yet; nothing is shown there until \
-             one has it",
-            own.id
-        )),
-        _ => None,
-    });
     let groups = setup.contributions.iter().filter_map(|own| Some((own, own.group.as_ref()?)));
     let groups = groups.flat_map(|(own, group)| {
         let hints = bsp_groups::hints(group).into_iter();
         hints.map(|hint| format!("  look  `{}`: {hint}", own.id))
     });
-    lines.chain(groups).chain(alone(setup)).chain(same_pages(setup)).collect()
+    groups.chain(alone(setup)).chain(same_pages(setup)).collect()
 }
 
 /// Those with `.alone(..)` and no group: it takes the place of the title, which nobody sees then.
@@ -433,17 +423,15 @@ mod tests {
     }
 
     #[test]
-    fn an_area_backspin_does_not_draw_yet_is_told() {
+    fn who_stands_in_an_area_is_told_with_how_it_stands_there() {
         let own = |area: &str| {
             let place = Place::Region(area.to_owned());
             let own = Contribution::new("mine", place, "Mine");
             Contribution { stands: Stands::Instead, ..own }
         };
-        let contributions = ["backspin/player", "backspin/trim", "league/match"].map(own);
+        let contributions = ["backspin/player", "league/match"].map(own);
         let setup = Setup { contributions: contributions.into(), ..Setup::default() };
-        let said = hints(&setup);
-        assert_eq!(said.len(), 1, "{said:?}");
-        assert!(said[0].starts_with("  later `mine`: `backspin/trim` is no area"), "{said:?}");
+        assert_eq!(hints(&setup), [""; 0], "nothing to look at");
         assert_eq!(adds(&setup)[0], "instead of backspin/player: Mine  [mine]");
     }
 

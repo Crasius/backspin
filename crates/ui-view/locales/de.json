@@ -8,7 +8,13 @@
     "timeline": "Zeitleiste",
     "controls": "Steuerung",
     "details": "Details",
-    "actions": "Knöpfe"
+    "actions": "Knöpfe",
+    "trim": "Zuschneiden",
+    "clips": "Clips",
+    "rail": "Liste",
+    "empty": "Leere Bibliothek",
+    "filters": "Filter",
+    "selection": "Auswahl"
   },
   "board": {
     "size": "Größe von {part}",

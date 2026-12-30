@@ -87,6 +87,8 @@ mod overlay_keys;
 #[cfg(test)]
 mod overlays;
 #[cfg(test)]
+mod pages;
+#[cfg(test)]
 mod remote;
 #[cfg(test)]
 mod rig;

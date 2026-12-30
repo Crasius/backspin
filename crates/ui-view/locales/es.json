@@ -8,7 +8,13 @@
     "timeline": "Línea de tiempo",
     "controls": "Controles",
     "details": "Detalles",
-    "actions": "Botones"
+    "actions": "Botones",
+    "trim": "Recortar",
+    "clips": "Clips",
+    "rail": "Lista",
+    "empty": "Biblioteca vacía",
+    "filters": "Filtros",
+    "selection": "Selección"
   },
   "board": {
     "size": "Tamaño de {part}",

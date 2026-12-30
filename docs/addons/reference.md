@@ -1308,41 +1308,41 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 
 ## The areas of the app
 
-What `app.beside(..)`, `app.wrap(..)` and `app.replace(..)` take first: [regions.md](regions.md). Every one can be wrapped. One of a later version can be named already; until Backspin has it, nothing is shown there.
+What `app.beside(..)`, `app.wrap(..)` and `app.replace(..)` take first: [regions.md](regions.md). Every one can be wrapped.
 
-| `area::` | Name | About | Beside | Instead | |
-|---|---|---|---|---|---|
-| `PLAYER` | `backspin/player` | `&Clip` |  | yes |  |
-| `PLAYER_PICTURE` | `backspin/player/picture` | `&Clip` |  |  |  |
-| `PLAYER_TIMELINE` | `backspin/player/timeline` | `&Clip` | below | yes |  |
-| `PLAYER_CONTROLS` | `backspin/player/controls` | `&Clip` | in its row | yes |  |
-| `PLAYER_DETAILS` | `backspin/player/details` | `&Clip` | below | yes |  |
-| `PLAYER_ACTIONS` | `backspin/player/actions` | `&Clip` | in its row |  |  |
-| `TRIM` | `backspin/trim` | `&Clip` |  | yes | in a later version |
-| `TRIM_PICTURE` | `backspin/trim/picture` | `&Clip` |  |  | in a later version |
-| `TRIM_TIMELINE` | `backspin/trim/timeline` | `&Clip` | below | yes | in a later version |
-| `TRIM_CONTROLS` | `backspin/trim/controls` | `&Clip` | in its row | yes | in a later version |
-| `TRIM_DETAILS` | `backspin/trim/details` | `&Clip` | below | yes | in a later version |
-| `FULL_SCREEN_CONTROLS` | `backspin/full-screen/controls` | `&Clip` | in its row |  | in a later version |
-| `FULL_SCREEN_TITLE` | `backspin/full-screen/title` | `&Clip` | in its row |  | in a later version |
-| `FULL_SCREEN_END` | `backspin/full-screen/end` | `&Clip` | below | yes | in a later version |
-| `LIBRARY` | `backspin/library` | `&OnWall` |  | yes |  |
-| `LIBRARY_CLIPS` | `backspin/library/clips` | `&OnWall` | above | yes |  |
-| `LIBRARY_RAIL` | `backspin/library/rail` | `&OnWall` | below | yes |  |
-| `LIBRARY_DETAILS` | `backspin/library/details` | `&Clip` | below | yes |  |
-| `LIBRARY_EMPTY` | `backspin/library/empty` |  | below | yes |  |
-| `LIBRARY_FILTERS` | `backspin/library/filters` | `&OnWall` | in its row |  |  |
-| `LIBRARY_SELECTION` | `backspin/library/selection` | `&[Clip]` | in its row |  |  |
-| `QUICK` | `backspin/quick` |  |  | yes |  |
-| `SETTINGS_RECORDING` | `backspin/settings/recording` |  | below | yes |  |
-| `SETTINGS_AUDIO` | `backspin/settings/audio` |  | below | yes |  |
-| `SETTINGS_KEYS` | `backspin/settings/keys` |  | below | yes |  |
-| `SETTINGS_GAMES` | `backspin/settings/games` | `&str` | below | yes |  |
-| `SETTINGS_STORAGE` | `backspin/settings/storage` |  | below | yes |  |
-| `SETTINGS_EXPORT` | `backspin/settings/export` |  | below | yes |  |
-| `SETTINGS_GENERAL` | `backspin/settings/general` |  | below | yes |  |
-| `SETTINGS_ABOUT` | `backspin/settings/about` |  | below | yes |  |
-| `SAVED` | `backspin/saved` | `&Clip` | below |  |  |
+| `area::` | Name | About | Beside | Instead |
+|---|---|---|---|---|
+| `PLAYER` | `backspin/player` | `&Clip` |  | yes |
+| `PLAYER_PICTURE` | `backspin/player/picture` | `&Clip` |  |  |
+| `PLAYER_TIMELINE` | `backspin/player/timeline` | `&Clip` | below | yes |
+| `PLAYER_CONTROLS` | `backspin/player/controls` | `&Clip` | in its row | yes |
+| `PLAYER_DETAILS` | `backspin/player/details` | `&Clip` | below | yes |
+| `PLAYER_ACTIONS` | `backspin/player/actions` | `&Clip` | in its row |  |
+| `TRIM` | `backspin/trim` | `&Clip` |  | yes |
+| `TRIM_PICTURE` | `backspin/trim/picture` | `&Clip` |  |  |
+| `TRIM_TIMELINE` | `backspin/trim/timeline` | `&Clip` | below | yes |
+| `TRIM_CONTROLS` | `backspin/trim/controls` | `&Clip` | in its row | yes |
+| `TRIM_DETAILS` | `backspin/trim/details` | `&Clip` | below | yes |
+| `FULL_SCREEN_CONTROLS` | `backspin/full-screen/controls` | `&Clip` | in its row |  |
+| `FULL_SCREEN_TITLE` | `backspin/full-screen/title` | `&Clip` | in its row |  |
+| `FULL_SCREEN_END` | `backspin/full-screen/end` | `&Clip` | below | yes |
+| `LIBRARY` | `backspin/library` | `&OnWall` |  | yes |
+| `LIBRARY_CLIPS` | `backspin/library/clips` | `&OnWall` | above | yes |
+| `LIBRARY_RAIL` | `backspin/library/rail` | `&OnWall` | below | yes |
+| `LIBRARY_DETAILS` | `backspin/library/details` | `&Clip` | below | yes |
+| `LIBRARY_EMPTY` | `backspin/library/empty` |  | below | yes |
+| `LIBRARY_FILTERS` | `backspin/library/filters` | `&OnWall` | in its row |  |
+| `LIBRARY_SELECTION` | `backspin/library/selection` | `&[Clip]` | in its row |  |
+| `QUICK` | `backspin/quick` |  |  | yes |
+| `SETTINGS_RECORDING` | `backspin/settings/recording` |  | below | yes |
+| `SETTINGS_AUDIO` | `backspin/settings/audio` |  | below | yes |
+| `SETTINGS_KEYS` | `backspin/settings/keys` |  | below | yes |
+| `SETTINGS_GAMES` | `backspin/settings/games` | `&str` | below | yes |
+| `SETTINGS_STORAGE` | `backspin/settings/storage` |  | below | yes |
+| `SETTINGS_EXPORT` | `backspin/settings/export` |  | below | yes |
+| `SETTINGS_GENERAL` | `backspin/settings/general` |  | below | yes |
+| `SETTINGS_ABOUT` | `backspin/settings/about` |  | below | yes |
+| `SAVED` | `backspin/saved` | `&Clip` | below |  |
 
 ## Icons
 

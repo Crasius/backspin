@@ -99,7 +99,7 @@ const AREAS: &str = "\
 ## The areas of the app
 
 What `app.beside(..)`, `app.wrap(..)` and `app.replace(..)` take first: [regions.md](regions.md). \
-Every one can be wrapped. One of a later version can be named already; until Backspin has it, nothing is shown there.";
+Every one can be wrapped.";
 
 #[test]
 fn the_reference_says_what_the_code_says() {
@@ -160,7 +160,7 @@ fn areas(root: &Path) -> String {
     let consts: Vec<(String, String)> = consts.collect();
     assert_eq!(consts.len(), ALL.len(), "each area has a constant");
     let mut page =
-        "| `area::` | Name | About | Beside | Instead | |\n|---|---|---|---|---|---|\n".to_owned();
+        "| `area::` | Name | About | Beside | Instead |\n|---|---|---|---|---|\n".to_owned();
     for own in ALL {
         let name = own.name.trim_start_matches("backspin/").to_uppercase().replace(['/', '-'], "_");
         assert!(consts.iter().any(|(own, _)| *own == name), "`area::{name}` is missing");
@@ -178,9 +178,7 @@ fn areas(root: &Path) -> String {
             Some(Side::InLine) => "in its row",
         };
         let instead = if own.is_replaced { "yes" } else { "" };
-        let later = if own.is_drawn { "" } else { "in a later version" };
-        writeln!(page, "| `{name}` | `{}` | {about} | {beside} | {instead} | {later} |", own.name)
-            .unwrap();
+        writeln!(page, "| `{name}` | `{}` | {about} | {beside} | {instead} |", own.name).unwrap();
     }
     page.trim_end().to_owned()
 }

@@ -94,13 +94,13 @@ pub trait Surface {
 
     /// Whether it draws `area`: what an add-on puts somewhere can be from another Backspin.
     fn knows(&self, area: &str) -> bool {
-        area::named(area).is_some_and(|own| own.is_drawn)
+        area::named(area).is_some()
     }
 
     /// The areas that lie in `area` and that it draws.
     fn areas(&self, area: &str) -> Vec<String> {
         let inside = area::named(area).into_iter().flat_map(area::AppArea::inside);
-        inside.filter(|own| own.is_drawn).map(|own| own.name.to_owned()).collect()
+        inside.map(|own| own.name.to_owned()).collect()
     }
 
     /// What `area`, which lies in this one, is about, where that is something else.

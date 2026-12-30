@@ -45,6 +45,7 @@
 mod act;
 mod adds;
 mod ahead;
+mod areas;
 mod details;
 mod dialog;
 mod files;
@@ -94,13 +95,14 @@ use crate::firsts::{FirstFrames, FirstKey};
 use crate::logic::export::{Labels, take_others};
 use crate::strips::{self, Strips};
 use act::Intent;
-pub use adds::{ADDED, PLAYER};
+pub use adds::{ADDED, PAGES};
+use adds::{PLAYER, TRIM};
 use frame::Stage;
 pub use jobs::{ClipFiles, DiskFiles};
 use jobs::{Done, Writes};
 use kept::TrimSwitches;
 pub use kept::{Playback, TrackLevel};
-use layout::{Lanes, More, Places};
+use layout::{Lanes, More, Places, Rows};
 use mode::Fullscreen;
 pub use mode::{Mode, Shows};
 pub use on_copy::{CopyJob, CopySave, JobState};
@@ -364,9 +366,8 @@ impl Editor {
             }
             _ => adds::Here::default(),
         };
-        if self.mode == Mode::Viewer {
-            painter = painter.map(|own| own.of_area(PLAYER));
-        }
+        let page = if self.mode == Mode::Viewer { PLAYER } else { TRIM };
+        painter = painter.map(|own| own.of_area(page));
         match (&painter, &self.session) {
             (Some(painter), Some(session)) => {
                 let game = Some(session.entry.sidecar.game.as_str());
@@ -379,7 +380,7 @@ impl Editor {
             added: u8::try_from(here.lanes.len()).unwrap_or(u8::MAX),
         };
         let mut places = if self.fullscreen.is_on {
-            Places::full_screen(ui.max_rect())
+            Places::full_screen(ui.max_rect(), Rows::OWN)
         } else if self.mode == Mode::Viewer {
             Places::overlay(ui.max_rect(), lanes, More::default())
         } else {
@@ -391,8 +392,8 @@ impl Editor {
             act::bounds(self, tick.now);
             self.settle_aside(&here);
             let at_host = painter.as_ref().map(|painter| painter.places);
-            // What add-ons have in the player is laid out and takes its keys first, then their parts
-            // of the details, then the app its own.
+            // What add-ons have in the page is laid out and takes its keys first, then their parts of
+            // the details, then the app its own.
             let laid = self.lay_out(ui, (&places, lanes), tick, (&here, painter.as_mut()));
             if let Some(painter) = painter.as_mut() {
                 viewer::added::take_keys(self, ui, (&here, laid.details), painter);
@@ -602,21 +603,28 @@ impl Editor {
         }
     }
 
-    /// The Viewer in this frame, in `places` as long as nobody stands in it.
+    /// The page in this frame, in `places` as long as nobody stands in it.
     fn lay_out(
         &mut self,
         ui: &Ui,
         (places, lanes): (&Places, Lanes),
         tick: Tick,
         (here, painter): (&adds::Here, Option<&mut Painter<'_>>),
-    ) -> viewer::Laid {
-        let is_taken = |own: &&mut Painter<'_>| own.places.taken(PLAYER).is_any(Some(&here.game));
-        let painter = painter.filter(|_| self.is_viewer()).filter(is_taken);
-        let laid = painter.and_then(|painter| {
-            self.on_stage(tick, (here, Some(painter.borrowed())), |stage| {
-                viewer::Laid::of(ui, stage, places, lanes)
+    ) -> areas::Laid {
+        let (is_full, mode) = (self.fullscreen.is_on, self.mode);
+        let page = match mode {
+            _ if is_full => full::areas::FULL,
+            Mode::Viewer => PLAYER,
+            Mode::Trim => TRIM,
+        };
+        let is_taken = |own: &&mut Painter<'_>| own.places.taken(page).is_any(Some(&here.game));
+        let laid = painter.filter(is_taken).and_then(|painter| {
+            self.on_stage(tick, (here, Some(painter.borrowed())), |stage| match mode {
+                _ if is_full => full::areas::lay_out(ui, stage, places),
+                Mode::Viewer => viewer::areas::lay_out(ui, stage, places, lanes),
+                Mode::Trim => trim::areas::lay_out(ui, stage, places, lanes),
             })
         });
-        laid.unwrap_or_else(|| viewer::Laid::plain(*places))
+        laid.unwrap_or_else(|| viewer::areas::plain(*places))
     }
 }

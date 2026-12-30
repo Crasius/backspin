@@ -2,7 +2,7 @@
 //! tell), lanes under the filmstrip ([`super::lanes`]), panels beside the player and parts of the
 //! clip's details there ([`super::viewer`]). Their layers over the picture are the input overlay's
 //! parts ([`super::overlay`]). What stands around and instead of the player's own parts is the
-//! areas' ([`super::viewer::areas`]).
+//! areas' ([`super::areas`]).
 //!
 //! The stage asks for all of it in every frame it draws, which is what keeps it open at the host
 //! (`ui_view::places`, Asking is showing). Nothing here waits, and nothing makes room for a thing
@@ -87,8 +87,12 @@ pub const ADDED: [Place; 4] =
     [Place::Moments, Place::Lane, Place::PlayerPanel, Place::PlayerDetails];
 
 /// The Viewer as an area add-ons stand in ([`super::viewer::areas`]), and the details in it.
-pub const PLAYER: &str = "backspin/player";
+pub(super) const PLAYER: &str = "backspin/player";
 pub(super) const DETAILS: &str = "backspin/player/details";
+/// Trim as one ([`super::trim::areas`]).
+pub(super) const TRIM: &str = "backspin/trim";
+/// Both. What stands in full screen is closed with the page it covers.
+pub const PAGES: [&str; 2] = [PLAYER, TRIM];
 
 impl Adds {
     /// Asks for everything add-ons add to the clip of `session` on `mode`'s page.

@@ -206,6 +206,14 @@ fn table(&self, wall: &OnWall) -> View {
 
 `addons/examples/clip-table` is a wall of this kind.
 
+## In full screen
+
+`area::FULL_SCREEN_TITLE` and `area::FULL_SCREEN_CONTROLS` are the two rows over a clip in full screen. They come with the pointer and go while the clip plays, and yours goes with them; its keys work on.
+
+- Everything there is dark, in the light theme too, and so are the colours of your view.
+- A row grows into the picture with what you put around it, up to a third of the screen.
+- `area::FULL_SCREEN_END` is what stands there when the clip is over. Replace it, and the next clip does not open by itself.
+
 ## In a test
 
 ```rust

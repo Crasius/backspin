@@ -9,6 +9,7 @@
 //!
 //! It belongs to the replacement: while that is only painted, the button rests and nothing is open.
 
+use backspin_contract::area::is_the_apps;
 use bsp_i18n::t;
 use egui::{Align, Id, Layout, Rect, Response, Ui, UiBuilder, vec2};
 use ui_theme::theme::icons;
@@ -173,13 +174,22 @@ fn title(own: &LeftOut, all: &[LeftOut]) -> String {
 /// What the user calls the area `name`. One of an add-on has no words but its name.
 pub(super) fn area(name: &str) -> String {
     let last = name.rsplit('/').next().unwrap_or(name);
-    let words = match name {
-        "backspin/player" => t!("areas.player"),
-        "backspin/player/picture" => t!("areas.picture"),
-        "backspin/player/timeline" => t!("areas.timeline"),
-        "backspin/player/controls" => t!("areas.controls"),
-        "backspin/player/details" => t!("areas.details"),
-        "backspin/player/actions" => t!("areas.actions"),
+    if !is_the_apps(name) {
+        return last.to_owned();
+    }
+    let words = match last {
+        "player" => t!("areas.player"),
+        "trim" => t!("areas.trim"),
+        "picture" => t!("areas.picture"),
+        "timeline" => t!("areas.timeline"),
+        "controls" => t!("areas.controls"),
+        "details" => t!("areas.details"),
+        "actions" => t!("areas.actions"),
+        "clips" => t!("areas.clips"),
+        "rail" => t!("areas.rail"),
+        "empty" => t!("areas.empty"),
+        "filters" => t!("areas.filters"),
+        "selection" => t!("areas.selection"),
         _ => last,
     };
     words.to_owned()

@@ -332,10 +332,10 @@ impl Places {
         }
     }
 
-    /// Whether there is such an area now: one the app draws, or one an add-on that is on opens.
+    /// Whether there is such an area now: one of the app, or one an add-on that is on opens.
     fn is_open(&self, name: &str) -> bool {
         if area::is_the_apps(name) {
-            return area::named(name).is_some_and(|own| own.is_drawn);
+            return area::named(name).is_some();
         }
         let addons = self.addons();
         let mut opened =

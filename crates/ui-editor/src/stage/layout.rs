@@ -16,6 +16,11 @@
 //! it in the same height each ([`Lanes`]), as many as leave the picture its least height. Full
 //! screen has no lane.
 //!
+//! What add-ons put around a page's timeline and its controls makes the bottom panel higher
+//! ([`More`]), which the picture gives up where the window has no room left over; in a view of an
+//! add-on the same panels stand in the room it leaves them ([`Places::page_in`]). In full screen the
+//! title row grows down and the control row up, with the strip above it ([`Rows`]).
+//!
 //! The Viewer floats two cards clear of the caption. The player reserves the same space for
 //! the timeline and for its hint or cut actions throughout a drag. A narrow player borrows
 //! the space under the second card for those actions. What add-ons put around its timeline and its
@@ -43,6 +48,8 @@ const STRIP_GAP: f32 = tokens::SPACE_S;
 pub const CONTROLS: f32 = 44.0;
 /// The Viewer's timeline without lanes: what is left of [`BOTTOM`] over the controls.
 const TIMELINE: f32 = BOTTOM - CONTROLS;
+/// The share of a window's height a row of full screen takes at most (our own number).
+const ROW_SHARE: f32 = 0.3;
 /// The least width of the player's inside: the Viewer's control row without
 /// its speeds (our own number).
 const CARD_LEAST: f32 = 560.0;
@@ -76,14 +83,19 @@ impl Lanes {
         own
     }
 
+    /// How high a page's timeline is with them.
+    pub fn page_timeline(self) -> f32 {
+        tokens::FILMSTRIP_HEIGHT + self.room()
+    }
+
     /// How high the Viewer's timeline is with them, down to the controls.
     pub fn timeline(self) -> f32 {
         TIMELINE + self.room()
     }
 }
 
-/// How much higher the Viewer's timeline and its controls are than the app's own, with what
-/// add-ons put around or instead of them.
+/// How much higher the timeline and the controls are than the app's own, with what add-ons put
+/// around or instead of them.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct More {
     pub timeline: f32,
@@ -98,10 +110,32 @@ impl More {
     }
 }
 
-/// The parts of the Viewer's timeline.
+/// How high the title row and the control row of full screen are, with what add-ons put around them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rows {
+    pub title: f32,
+    pub controls: f32,
+}
+
+impl Rows {
+    /// The app's own.
+    pub const OWN: Self = Self { title: full::TITLE_HEIGHT, controls: full::CONTROLS };
+
+    /// No lower than the app's own, and no higher than leaves the most of the picture of a window
+    /// `high` free.
+    fn within(self, high: f32) -> Self {
+        let most = |own: f32| (high * ROW_SHARE).max(own);
+        Self {
+            title: self.title.clamp(Self::OWN.title, most(Self::OWN.title)),
+            controls: self.controls.clamp(Self::OWN.controls, most(Self::OWN.controls)),
+        }
+    }
+}
+
+/// The parts of a timeline.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Timeline {
-    /// The row with the start, the end and the length.
+    /// The row with the start, the end and the length; [`Rect::NOTHING`] on a page.
     pub times: Rect,
     pub strip: Rect,
     pub lane: Rect,
@@ -109,7 +143,15 @@ pub struct Timeline {
 }
 
 impl Timeline {
-    /// Its parts in `rect`, with as many of `lanes` as it holds.
+    /// The parts of a page's in `rect`, with as many of `lanes` as it holds.
+    pub fn of_page(rect: Rect, lanes: Lanes) -> Self {
+        let strip = Rect::from_min_size(rect.min, vec2(rect.width(), tokens::FILMSTRIP_HEIGHT));
+        let lanes = lanes.within(rect.height() - strip.height() + 0.5);
+        let (lane, added) = lane_parts(strip, tokens::INPUT_LANE_GAP, lanes);
+        Self { times: Rect::NOTHING, strip, lane, added }
+    }
+
+    /// The parts of the Viewer's in `rect`, with as many of `lanes` as it holds.
     pub fn of(rect: Rect, lanes: Lanes) -> Self {
         let times = Rect::from_min_size(rect.min, vec2(rect.width(), tokens::ROW_CONTROL));
         let side = tokens::HANDLE_WIDTH;
@@ -135,7 +177,8 @@ pub struct Places {
     pub aside: Rect,
     /// The bottom panel.
     pub bottom: Rect,
-    /// The Viewer's timeline in it, down to the controls; [`Rect::NOTHING`] on a page.
+    /// The timeline in it: the strip and the lanes, in the Viewer down to the controls.
+    /// [`Rect::NOTHING`] in full screen.
     pub timeline: Rect,
     /// The filmstrip inside the bottom panel.
     pub strip: Rect,
@@ -189,10 +232,16 @@ impl Places {
         let head = Rect::from_min_size(rect.min, vec2(rect.width(), tokens::HEADER_HEIGHT));
         let body =
             Rect::from_min_max(pos2(rect.left(), head.bottom()), rect.max).shrink(tokens::PAGE_PAD);
+        Self { head, ..Self::page_in(body, lanes, More::default()) }
+    }
+
+    /// The parts of a page below its head in `body` (module doc).
+    pub fn page_in(body: Rect, lanes: Lanes, more: More) -> Self {
         let picture_width = (body.width() - GAP - ASIDE).max(0.0);
         let room = body.height() - GAP - BOTTOM;
         let lanes = lanes.fitting(room);
-        let room = (room - lanes.room()).max(0.0);
+        let more = more.at_most(room - lanes.room() - viewer::MIN_PICTURE);
+        let room = (room - lanes.room() - more.timeline - more.controls).max(0.0);
         let top = (picture_width * 9.0 / 16.0).floor().min(room);
         let picture = Rect::from_min_size(body.min, vec2(picture_width, top));
         let aside = Rect::from_min_max(
@@ -200,9 +249,9 @@ impl Places {
             pos2(body.right(), picture.bottom()),
         );
         let bottom = Rect::from_min_max(pos2(body.left(), picture.bottom() + GAP), body.max);
-        let (strip, controls) = bottom_parts(bottom, lanes);
-        let (lane, added) = lane_parts(strip, tokens::INPUT_LANE_GAP, lanes);
-        let (timeline, toasts, around) = (Rect::NOTHING, picture, Around::NONE);
+        let (timeline, controls) = bottom_parts(bottom, lanes, more);
+        let Timeline { strip, lane, added, .. } = Timeline::of_page(timeline, lanes);
+        let (head, toasts, around) = (Rect::NOTHING, picture, Around::NONE);
         Self {
             head,
             picture,
@@ -279,6 +328,11 @@ impl Places {
         Self { aside: Rect::NOTHING, around, ..*self }
     }
 
+    /// The room of a page below its head.
+    pub fn page(&self) -> Rect {
+        Rect::from_min_max(self.picture.min, self.bottom.max)
+    }
+
     /// The room of the Viewer's player: both cards.
     pub fn player(&self) -> Rect {
         self.around.card.union(self.aside)
@@ -335,15 +389,16 @@ impl Places {
     /// the sides: the title row 24 from the top, the control row ending 32 above the foot and the
     /// filmstrip 12 above it ([`Self::bottom`] is the dock from the plates down). The toasts stand
     /// in the picture's room between the title row and the dock (UL-14).
-    pub fn full_screen(rect: Rect) -> Self {
+    pub fn full_screen(rect: Rect, rows: Rows) -> Self {
+        let rows = rows.within(rect.height());
         let inner = rect.shrink2(vec2(full::EDGE, 0.0));
         let head = Rect::from_min_size(
             pos2(inner.left(), rect.top() + full::TITLE_TOP),
-            vec2(inner.width(), full::TITLE_HEIGHT),
+            vec2(inner.width(), rows.title),
         );
         let controls = Rect::from_min_size(
-            pos2(inner.left(), rect.bottom() - full::EDGE - full::CONTROLS),
-            vec2(inner.width(), full::CONTROLS),
+            pos2(inner.left(), rect.bottom() - full::EDGE - rows.controls),
+            vec2(inner.width(), rows.controls),
         );
         let strip = Rect::from_min_size(
             pos2(inner.left(), controls.top() - full::DOCK_GAP - full::STRIP),
@@ -371,6 +426,11 @@ impl Places {
     }
 }
 
+/// How high a page below its head likes to be at `width`: with a 16:9 picture.
+pub fn page_height(width: f32, lanes: Lanes) -> f32 {
+    (width - GAP - ASIDE).max(0.0) * 9.0 / 16.0 + GAP + BOTTOM + lanes.room()
+}
+
 /// The Input lane and the room of the add-ons' lanes under `strip`, the first `gap` below it.
 fn lane_parts(strip: Rect, gap: f32, lanes: Lanes) -> (Rect, Rect) {
     let at = |top: f32, count: u8| {
@@ -385,15 +445,15 @@ fn lane_parts(strip: Rect, gap: f32, lanes: Lanes) -> (Rect, Rect) {
     (input, at(first + if lanes.input { LANE } else { 0.0 }, lanes.added))
 }
 
-/// The filmstrip and the control row inside the bottom panel `bottom`, with `lanes` between them.
-fn bottom_parts(bottom: Rect, lanes: Lanes) -> (Rect, Rect) {
+/// The timeline with its `lanes` and the control row inside the bottom panel `bottom`.
+fn bottom_parts(bottom: Rect, lanes: Lanes, more: More) -> (Rect, Rect) {
     let inner = bottom.shrink(1.0).shrink2(vec2(BOTTOM_PAD.0, BOTTOM_PAD.1));
-    let strip = Rect::from_min_size(inner.min, vec2(inner.width(), tokens::FILMSTRIP_HEIGHT));
-    let controls_top = strip.bottom() + lanes.room() + STRIP_GAP;
-    let controls_height = CONTROLS.min((inner.bottom() - controls_top).max(0.0));
-    let controls =
-        Rect::from_min_size(pos2(inner.left(), controls_top), vec2(inner.width(), controls_height));
-    (strip, controls)
+    let high = lanes.page_timeline() + more.timeline;
+    let timeline = Rect::from_min_size(inner.min, vec2(inner.width(), high));
+    let controls_top = timeline.bottom() + STRIP_GAP;
+    let high = (CONTROLS + more.controls).min((inner.bottom() - controls_top).max(0.0));
+    let controls = Rect::from_min_size(pos2(inner.left(), controls_top), vec2(inner.width(), high));
+    (timeline, controls)
 }
 
 #[cfg(test)]
@@ -428,6 +488,38 @@ mod tests {
         let low = Places::overlay(window(500.0), lanes, More::default());
         assert!(low.added.height() < LANE, "no room for the second: {low:?}");
         assert!(low.picture.height() >= viewer::MIN_PICTURE);
+    }
+
+    #[test]
+    fn what_stands_around_a_pages_parts_takes_the_room_left_over_and_then_the_pictures() {
+        let window = |height| Rect::from_min_size(pos2(0.0, 0.0), vec2(1440.0, height));
+        let more = More { timeline: 30.0, controls: 20.0 };
+        let in_page = |own: &Places, more| Places::page_in(own.page(), INPUT, more);
+        for (height, gives) in [(900.0, 50.0), (1200.0, 0.0)] {
+            let own = Places::laned(window(height), INPUT);
+            assert_eq!(Places { head: own.head, ..in_page(&own, More::default()) }, own);
+            let higher = in_page(&own, more);
+            assert_eq!(own.picture.height() - higher.picture.height(), gives, "{height}");
+            assert_eq!(higher.timeline.height(), own.timeline.height() + 30.0);
+            assert!(higher.controls.top() >= higher.timeline.bottom());
+            assert!(higher.bottom.contains_rect(higher.controls));
+            assert_eq!((higher.strip.height(), higher.lane.height()), (86.0, own.lane.height()));
+        }
+        let tall = More { timeline: 9_000.0, controls: 9_000.0 };
+        let tall = in_page(&Places::laned(window(720.0), INPUT), tall);
+        assert!(tall.picture.height() >= viewer::MIN_PICTURE && tall.controls.is_positive());
+    }
+
+    #[test]
+    fn the_rows_of_full_screen_grow_into_the_picture_and_leave_it_the_most() {
+        let window = Rect::from_min_size(pos2(0.0, 0.0), vec2(1920.0, 1080.0));
+        let own = Places::full_screen(window, Rows::OWN);
+        let higher = Places::full_screen(window, Rows { title: 68.0, controls: 78.0 });
+        assert_eq!(higher.head.bottom(), own.head.bottom() + 20.0);
+        assert_eq!(higher.controls.bottom(), own.controls.bottom());
+        assert_eq!(higher.strip.top(), own.strip.top() - 30.0);
+        let tall = Places::full_screen(window, Rows { title: 9_000.0, controls: 9_000.0 });
+        assert!(tall.toasts.height() > 200.0, "{:?}", tall.toasts);
     }
 
     #[test]

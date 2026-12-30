@@ -48,17 +48,15 @@ pub struct AppArea {
     pub is_replaced: bool,
     /// Whether it takes the room there is, as a picture does. The others are as high as they are.
     pub fills: bool,
-    /// Whether this Backspin draws it. What stands in one it does not draw yet is not shown.
-    pub is_drawn: bool,
     /// The places of the app that lie in it: who adds to one of them stands in this area.
     pub holds: &'static [Place],
 }
 
 impl AppArea {
     const fn new(name: &'static str, said: &'static str, gives: Gives) -> Self {
-        let (is_replaced, fills, is_drawn) = (true, false, false);
+        let (is_replaced, fills) = (true, false);
         let (beside, holds) = (None, &[] as &[Place]);
-        Self { name, said, gives, beside, is_replaced, fills, is_drawn, holds }
+        Self { name, said, gives, beside, is_replaced, fills, holds }
     }
 
     const fn beside(mut self, side: Side) -> Self {
@@ -78,11 +76,6 @@ impl AppArea {
 
     const fn holds(mut self, places: &'static [Place]) -> Self {
         self.holds = places;
-        self
-    }
-
-    const fn drawn(mut self) -> Self {
-        self.is_drawn = true;
         self
     }
 
@@ -121,28 +114,23 @@ pub fn is_the_apps(name: &str) -> bool {
 /// Every area of the app: each before those that lie in it.
 pub const ALL: &[AppArea] = &[
     // The player.
-    AppArea::new("backspin/player", "the player", Gives::Clip).fills().drawn(),
+    AppArea::new("backspin/player", "the player", Gives::Clip).fills(),
     AppArea::new("backspin/player/picture", "the player's picture", Gives::Clip)
         .never_replaced()
         .fills()
-        .holds(&[Place::Overlay])
-        .drawn(),
+        .holds(&[Place::Overlay]),
     AppArea::new("backspin/player/timeline", "the player's timeline", Gives::Clip)
         .beside(Side::Below)
-        .holds(&[Place::Moments, Place::Lane])
-        .drawn(),
+        .holds(&[Place::Moments, Place::Lane]),
     AppArea::new("backspin/player/controls", "the player's controls", Gives::Clip)
-        .beside(Side::InLine)
-        .drawn(),
+        .beside(Side::InLine),
     AppArea::new("backspin/player/details", "the details beside the player", Gives::Clip)
         .beside(Side::Below)
         .fills()
-        .holds(&[Place::PlayerDetails, Place::PlayerPanel])
-        .drawn(),
+        .holds(&[Place::PlayerDetails, Place::PlayerPanel]),
     AppArea::new("backspin/player/actions", "the buttons below the details", Gives::Clip)
         .beside(Side::InLine)
-        .never_replaced()
-        .drawn(),
+        .never_replaced(),
     // Trim.
     AppArea::new("backspin/trim", "the Trim page", Gives::Clip).fills(),
     AppArea::new("backspin/trim/picture", "the picture on the Trim page", Gives::Clip)
@@ -167,62 +155,49 @@ pub const ALL: &[AppArea] = &[
     AppArea::new("backspin/full-screen/end", "the end of a clip in full screen", Gives::Clip)
         .beside(Side::Below),
     // The library.
-    AppArea::new("backspin/library", "the library", Gives::Wall)
-        .fills()
-        .holds(&[Place::ShownHead])
-        .drawn(),
+    AppArea::new("backspin/library", "the library", Gives::Wall).fills().holds(&[Place::ShownHead]),
     AppArea::new("backspin/library/clips", "the clips of the library", Gives::Wall)
         .beside(Side::Above)
         .fills()
-        .holds(&[Place::WallHead])
-        .drawn(),
+        .holds(&[Place::WallHead]),
     AppArea::new("backspin/library/rail", "the list beside the library", Gives::Wall)
         .beside(Side::Below)
         .fills()
-        .holds(&[Place::Rail])
-        .drawn(),
+        .holds(&[Place::Rail]),
     AppArea::new("backspin/library/details", "the details beside the library", Gives::Clip)
         .beside(Side::Below)
         .fills()
-        .holds(&[Place::Details])
-        .drawn(),
+        .holds(&[Place::Details]),
     AppArea::new("backspin/library/empty", "the empty library", Gives::Nothing)
         .beside(Side::Below)
-        .fills()
-        .drawn(),
+        .fills(),
     AppArea::new("backspin/library/filters", "the filters of the library", Gives::Wall)
         .beside(Side::InLine)
         .holds(&[Place::WallTool])
-        .never_replaced()
-        .drawn(),
+        .never_replaced(),
     AppArea::new("backspin/library/selection", "the bar for selected clips", Gives::Clips)
         .beside(Side::InLine)
-        .never_replaced()
-        .drawn(),
+        .never_replaced(),
     // Settings.
-    AppArea::new("backspin/quick", "the quick settings", Gives::Nothing)
-        .holds(&[Place::Quick])
-        .drawn(),
+    AppArea::new("backspin/quick", "the quick settings", Gives::Nothing).holds(&[Place::Quick]),
     settings("backspin/settings/recording", "the settings page Recording"),
     settings("backspin/settings/audio", "the settings page Audio"),
     settings("backspin/settings/keys", "the settings page Keys"),
     AppArea::new("backspin/settings/games", "the settings page of a game", Gives::Game)
         .beside(Side::Below)
-        .holds(&[Place::GameSettings])
-        .drawn(),
+        .holds(&[Place::GameSettings]),
     settings("backspin/settings/storage", "the settings page Storage"),
     settings("backspin/settings/export", "the settings page Export"),
     settings("backspin/settings/general", "the settings page General"),
     settings("backspin/settings/about", "the settings page About"),
     // After a clip was saved.
     AppArea::new("backspin/saved", "the note about a saved clip", Gives::Clip)
-        .drawn()
         .beside(Side::Below)
         .never_replaced(),
 ];
 
 const fn settings(name: &'static str, said: &'static str) -> AppArea {
-    AppArea::new(name, said, Gives::Nothing).beside(Side::Below).drawn()
+    AppArea::new(name, said, Gives::Nothing).beside(Side::Below)
 }
 
 /// Whether this version has what `own` stands in and knows how it stands there. A newer one may have

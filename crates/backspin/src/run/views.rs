@@ -154,6 +154,36 @@ fn gripped(live: &mut Live, (revision, action): (u64, u32), value: &Value) -> Op
     Some(handler)
 }
 
+/// The struct the view that is being drawn belongs to.
+pub(crate) fn owner_of_drawn() -> Option<Rc<dyn Any>> {
+    with(|own| own.views.borrow().get(&own.drawing.get()?).map(|own| Rc::clone(&own.owner)))
+}
+
+/// The views of the contribution that is being drawn, but this one, that `are_it`.
+fn others(are_it: impl Fn(&Live) -> bool) -> Vec<ViewId> {
+    with(|own| {
+        let (views, drawing) = (own.views.borrow(), own.drawing.get());
+        let Some(name) = drawing.and_then(|own| Some(&views.get(&own)?.name)) else {
+            return Vec::new();
+        };
+        let is_other = |(view, live): &(&ViewId, &Live)| {
+            Some(**view) != drawing && live.name == *name && are_it(live)
+        };
+        views.iter().filter(is_other).map(|(view, _)| *view).collect()
+    })
+}
+
+/// The rail that is being drawn has other lines now, maybe: whoever shows the clips of one is
+/// drawn again.
+pub(crate) fn redraw_lines() {
+    super::redraw(others(|own| matches!(*own.subject, Subject::Shown(_))));
+}
+
+/// Whether the rail stands open beside the view of one line of it that is being drawn.
+pub(crate) fn stands_beside() -> bool {
+    !others(|own| *own.subject == Subject::None && own.revision > 0).is_empty()
+}
+
 pub(super) fn draw(view: ViewId) {
     let found = with(|own| {
         let views = own.views.borrow();

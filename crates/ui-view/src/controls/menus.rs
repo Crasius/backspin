@@ -2,14 +2,53 @@
 //!
 //! What stands in one is what the view showed as it opened, and a pick is for that
 //! ([`crate::menu`]). The keys of its entries are always for what the view shows now.
+//!
+//! **An entry does what a hand on a button does**, in the same order: first what happens in the app
+//! ([`MenuEntry::does`]), then the add-on hears of it. The app's menus know the view only by its
+//! painter's hand, so what was picked waits there until the view is drawn ([`picked`]).
 
-use backspin_contract::view::{Kind, MenuEntry, Node, On, Value};
+use backspin_contract::view::{Effect, Kind, MenuEntry, Node, On, Value};
 use bsp_view::Stage as _;
-use egui::{Context, Event, Key, KeyboardShortcut, Modifiers, Response, Ui};
+use egui::{Context, Event, Key, KeyboardShortcut, Modifiers, Rect, Response, Ui};
 use ui_widgets::controls::menu;
 
-use crate::menu::{Choice, Line, Rests, Whose, held, lines, show as shown};
+use crate::menu::{Choice, Line, Rests, Whose, held, lines_by, show as shown};
 use crate::painter::{Drawer, Hand};
+
+/// What a pick of an entry does.
+#[derive(Clone, Debug)]
+pub(crate) struct Picked {
+    does: Vec<Effect>,
+    then: Then,
+}
+
+/// What the add-on hears of a pick.
+#[derive(Clone, Debug)]
+enum Then {
+    Nothing,
+    /// The entry as the menu said it when it opened; what opens in answer stands under this.
+    Runs(Choice, Option<(Rect, egui::Id)>),
+    /// An entry of what the view shows now.
+    Acts(u32),
+}
+
+/// What the user picked in the menus of the view happens, once the view is drawn.
+pub(crate) fn picked(d: &mut Drawer<'_, '_>) {
+    for Picked { does, then } in std::mem::take(&mut d.stage.picked) {
+        d.does(&does);
+        match then {
+            Then::Nothing => {}
+            Then::Runs(choice, under) => {
+                let places = d.stage.painter.places;
+                places.choose(&choice);
+                if let Some((rect, id)) = under {
+                    places.picked_at(rect, Some(id));
+                }
+            }
+            Then::Acts(action) => d.stage.send(action, Value::None, false),
+        }
+    }
+}
 
 /// Draws the menu of `owner` while it is open and runs what the user picks.
 pub(crate) fn show(hand: &mut Hand<'_, '_>, ui: &Ui, owner: &Response, entries: &[MenuEntry]) {
@@ -17,17 +56,18 @@ pub(crate) fn show(hand: &mut Hand<'_, '_>, ui: &Ui, owner: &Response, entries: 
     if !(owner.secondary_clicked() || owner.has_focus() || menu::is_open(ui, owner)) {
         return;
     }
-    let places = hand.painter.places;
     let Some(stands) = held(ui, owner, || [opened(hand, entries)]) else { return };
-    if let Some(choice) = shown(ui, owner, &*stands.what) {
-        places.choose(&choice);
-        places.picked_at(owner.rect, Some(owner.id));
+    if let Some(mut own) = shown(ui, owner, &*stands.what) {
+        if let Then::Runs(_, under) = &mut own.then {
+            *under = Some((owner.rect, owner.id));
+        }
+        hand.picked.push(own);
     }
 }
 
 /// `entries` as they stand in the view now. While that is not about what the user sees, or from
 /// before the add-on answered, nothing in them can be picked.
-fn opened(hand: &Hand<'_, '_>, entries: &[MenuEntry]) -> Vec<Line<Choice>> {
+fn opened(hand: &Hand<'_, '_>, entries: &[MenuEntry]) -> Vec<Line<Picked>> {
     let Hand { added, about, painter, .. } = hand;
     let answer = painter.places.answer_in(added, about).filter(|_| hand.is_heard());
     let whose = || Whose {
@@ -36,7 +76,8 @@ fn opened(hand: &Hand<'_, '_>, entries: &[MenuEntry]) -> Vec<Line<Choice>> {
         about: (*about).clone(),
     };
     let choice = |action| Choice { whose: whose(), entry: answer.map(|answer| (answer, action)) };
-    let mut all = lines(entries, &choice);
+    let runs = |action| Then::Runs(choice(action), None);
+    let mut all = lines_by(entries, &|own| pick(own, runs));
     if answer.is_none() {
         for line in all.iter_mut().filter(|line| !line.is_separator()) {
             line.rests = Rests::Silent;
@@ -45,19 +86,27 @@ fn opened(hand: &Hand<'_, '_>, entries: &[MenuEntry]) -> Vec<Line<Choice>> {
     all
 }
 
+/// What a pick of `entry` does, where it does anything; `then` is what its action comes to.
+fn pick(entry: &MenuEntry, then: impl FnOnce(u32) -> Then) -> Option<Picked> {
+    let is_something = entry.action.is_some() || !entry.does.is_empty();
+    let then = entry.action.map_or(Then::Nothing, then);
+    is_something.then(|| Picked { does: entry.does.clone(), then })
+}
+
 /// Runs the entry whose key is pressed, while `is_listening`.
 pub(crate) fn keys(hand: &mut Hand<'_, '_>, ui: &Ui, entries: &[MenuEntry], is_listening: bool) {
-    if !is_listening {
+    if !is_listening || hand.is_resting() {
         return;
     }
     for entry in entries {
         keys(hand, ui, &entry.entries, true);
         let is_free = !entry.key.is_empty() && entry.disabled_because.is_none();
-        if let Some(action) = entry.action.filter(|_| is_free)
+        if is_free
+            && let Some(own) = pick(entry, Then::Acts)
             && let Some(key) = shortcut(&entry.key)
             && is_pressed(ui.ctx(), key)
         {
-            hand.send(action, Value::None, false);
+            hand.picked.push(own);
         }
     }
 }
@@ -74,10 +123,11 @@ pub(crate) fn page_keys<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node) {
         for entry in &node.look.menu {
             let is_held = |key: &KeyboardShortcut| key.modifiers.command;
             let key = shortcut(&entry.key).filter(is_held);
-            if let Some(action) = entry.action.filter(|_| entry.disabled_because.is_none())
+            if entry.disabled_because.is_none()
+                && let Some(own) = pick(entry, Then::Acts)
                 && key.is_some_and(|key| is_pressed(ui.ctx(), key))
             {
-                d.stage.send(action, Value::None, false);
+                d.stage.picked.push(own);
             }
         }
     }

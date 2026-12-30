@@ -202,6 +202,15 @@ impl<T: Addon> TestApp<T> {
         Subject::Library { game: game.to_owned(), clips }
     }
 
+    /// The clips a line of the rail puts on the wall, by its key in
+    /// [`shows`](crate::view::View::shows).
+    pub fn rail_clips(&mut self, key: impl ToString) -> Vec<ClipId> {
+        match self.look(&Place::Rail, Subject::Shown(key.to_string())) {
+            Content::Clips { clips, .. } => clips,
+            _ => Vec::new(),
+        }
+    }
+
     /// What the add-on says on a clip's card.
     pub fn card(&mut self, clip: ClipId) -> Option<Card> {
         let subject = Subject::Clips(vec![self.clip_now(clip)]);
@@ -235,5 +244,60 @@ impl<T: Addon> TestApp<T> {
             Content::Frames(frames) => frames,
             _ => Vec::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+    use crate::setup::Setup;
+    use crate::state::State;
+    use crate::view::{View, item};
+
+    thread_local! {
+        /// How often the rail was drawn.
+        static DRAWN: Cell<u32> = const { Cell::new(0) };
+    }
+
+    /// One line whose clips the rail itself says, by what stands in it when it is drawn.
+    #[derive(Default)]
+    struct Lines {
+        first: State<u32>,
+    }
+
+    impl Addon for Lines {
+        fn setup(app: &mut Setup<Self>) {
+            app.rail("Lines", Self::rail);
+        }
+    }
+
+    impl Lines {
+        fn rail(&self) -> View {
+            DRAWN.set(DRAWN.get() + 1);
+            let first = ClipId(self.first.get().into());
+            item("Best", ()).shows("best", "Best", move || [first])
+        }
+
+        fn next(&self) {
+            self.first.update(|own| *own += 1);
+        }
+    }
+
+    #[test]
+    fn a_line_on_the_wall_follows_its_rail_and_draws_it_no_second_time() {
+        let mut app = TestApp::<Lines>::new();
+        let line = || Subject::Shown("best".to_owned());
+        let clips = |first| Content::Clips { key: "best".to_owned(), clips: vec![ClipId(first)] };
+        let alone = app.place(&Place::Rail, line()).view;
+        assert_eq!((&app.shown[&alone].1, DRAWN.get()), (&clips(0), 1), "without a rail");
+        app.leaves(&Place::Rail);
+
+        app.place(&Place::Rail, Subject::None);
+        let line = app.place(&Place::Rail, line()).view;
+        assert_eq!((&app.shown[&line].1, DRAWN.get()), (&clips(0), 2));
+        app.addon(Lines::next);
+        assert_eq!((&app.shown[&line].1, DRAWN.get()), (&clips(1), 3));
     }
 }

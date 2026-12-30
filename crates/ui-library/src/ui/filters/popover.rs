@@ -433,7 +433,11 @@ fn value_rows(ui: &mut Ui, shown: &Shown<'_>, open: &mut Open, drawn: &mut Drawn
         let rect = next(ui);
         let response = row(ui, (id().with(("value", place)), rect), &look, shown);
         response.widget_info(|| {
-            let name = format!("{}, {}", choice.label, words::clips(choice.count));
+            // An add-on's line can end with words instead of a number.
+            let is_words = choice.count == 0 && choice.count_text != "0";
+            let count =
+                if is_words { choice.count_text.clone() } else { words::clips(choice.count) };
+            let name = format!("{}, {count}", choice.label);
             WidgetInfo::selected(Role::MenuItemCheckBox, true, is_on, name)
         });
         drawn.stop(open, &response, false);

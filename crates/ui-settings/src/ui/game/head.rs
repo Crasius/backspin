@@ -65,6 +65,11 @@ pub(crate) fn show(
     }
 }
 
+/// The row of a page an add-on has in the place of the game's: the way back.
+pub(crate) fn back_alone(ui: &Ui, page: &mut SettingsPage) {
+    back_link(ui, page, ui.max_rect());
+}
+
 /// The tabs at the top of the page while the head has no room for them (module doc); true when
 /// they stand there.
 pub(crate) fn tabs_below(ui: &mut Ui, page: &mut SettingsPage, (tabs, tab): (&[Tab], Tab)) -> bool {

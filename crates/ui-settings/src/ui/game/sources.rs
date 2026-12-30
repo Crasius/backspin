@@ -25,7 +25,7 @@ use ui_widgets::focus;
 
 use crate::logic::integrations::sources::{Source, State};
 use crate::texts::GameText;
-use crate::ui::{controls, wrap};
+use crate::ui::controls;
 
 /// A chip's height (our own number: the banner's 28 px buttons, 2 less so they read as chips).
 const CHIP: f32 = 26.0;
@@ -258,7 +258,7 @@ fn head(ui: &mut Ui, source: &Source) {
 /// `words` wrapped in `ink` from `indent` to the list's inset at the right.
 fn paragraph(ui: &mut Ui, words: &str, ink: Color32, indent: f32) {
     let room = (ui.available_width() - indent - INSET).max(1.0);
-    let body = wrap::wrapped(ui, words, TypeRole::Small.font(), ink, room);
+    let body = controls::wrapped(ui, words, TypeRole::Small.font(), ink, room);
     let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), body.size().y), Sense::hover());
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, words));

@@ -42,7 +42,6 @@ use ui_widgets::focus;
 use super::art::{self, Kind, Shown};
 use super::controls;
 use super::game::Tab;
-use super::wrap;
 use crate::logic::fields::Field;
 use crate::page::{Action, Section, SettingsPage};
 use crate::save::When;
@@ -139,7 +138,7 @@ fn tip_note(ui: &mut Ui, page: &mut SettingsPage, at: Pos2, width: f32) -> f32 {
     let font = TypeRole::Body.font();
     let ink = palette.text_secondary;
     let room = width.min(TIP_MEASURE);
-    let note = wrap::wrapped(ui, TIP_NOTE.get(), font.clone(), ink, room);
+    let note = controls::wrapped(ui, TIP_NOTE.get(), font.clone(), ink, room);
     let link_size = text::line(ui, TIP_LINK.get(), font.clone(), ink, room).size();
     let last = note.rows.last().map_or(Rect::ZERO, egui::epaint::text::PlacedRow::rect);
     let tip_min = if last.right() + tokens::SPACE_XS + link_size.x <= room {

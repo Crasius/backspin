@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
+use bsp_model::time::TimeSpan;
 use egui::Key;
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -120,6 +121,22 @@ fn a_failed_open_says_why_and_try_again_opens_anew() {
     rig.harness.get_by_role_and_label(Role::Button, "Try again").click();
     rig.harness.step();
     rig.settle("a second open", |_| copy.opens.load(Ordering::SeqCst) == 2);
+}
+
+/// An add-on's `open_clip_at` on a clip that is only on a copy: it is asked for long before the copy
+/// is open.
+#[test]
+fn a_time_said_while_the_copy_connects_is_where_the_clip_stands() {
+    let mut rig = Rig::new("remote-at", BOARD, Setup::labels(Labels::Off));
+    let (let_through, gate) = mpsc::channel();
+    let copy = Copy { gate: Some(Arc::new(Mutex::new(gate))), ..copy() };
+    open(&mut rig, &copy);
+    rig.settle_on_label(&format!("Connecting to {PLACE}\u{2026}"));
+    let at = TimeSpan::from_millis(400);
+    rig.editor().seek(at);
+    let_through.send(()).unwrap();
+    rig.settle("the copy's frame", |shell| shell.editor().player().shown().is_some());
+    assert_eq!(rig.editor().player().position(), at);
 }
 
 fn click(rig: &mut Rig, label: &str) {

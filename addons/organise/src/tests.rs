@@ -39,15 +39,19 @@ fn head(app: &mut App, id: Id) -> Shown<'_, Organise> {
     app.place(&Place::ShownHead, Subject::Shown(id.to_string()))
 }
 
+/// The clips a click on a line shows.
+fn clips_of(app: &mut App, name: &str) -> Vec<ClipId> {
+    let shows = rail(app).node(name).look.shows.clone().expect("the line shows clips");
+    app.rail_clips(shows.key)
+}
+
 /// The number at the end of a line, and how many clips a click on it shows.
 fn count(app: &mut App, name: &str) -> (String, usize) {
-    let rail = rail(app);
-    let node = rail.node(name);
-    let shown = node.look.shows.as_ref().map_or(0, |shows| shows.clips.len());
-    match &node.kind {
-        Kind::Item { trailing, .. } => (trailing.clone(), shown),
+    let trailing = match &rail(app).node(name).kind {
+        Kind::Item { trailing, .. } => trailing.clone(),
         other => panic!("{other:?} is no line"),
-    }
+    };
+    (trailing, clips_of(app, name).len())
 }
 
 fn both(count: usize) -> (String, usize) {
@@ -84,8 +88,8 @@ fn what_the_user_had_is_there_from_the_first_start_on() {
         assert_eq!(count(&mut app, "Highlights"), both(2), "its own and those of Aces");
         assert_eq!(count(&mut app, "Aces"), both(1));
         assert_eq!(count(&mut app, "Funny"), both(1));
-        let shows = rail(&mut app).node("Highlights").look.shows.clone().unwrap();
-        assert!(shows.clips.contains(&by_rule) && shows.clips.contains(&by_hand));
+        let clips = clips_of(&mut app, "Highlights");
+        assert!(clips.contains(&by_rule) && clips.contains(&by_hand));
         assert!(app.failed().is_empty(), "{:?}", app.failed());
         // The clips themselves were not written.
         assert!(!app.did().iter().any(|op| matches!(op, Op::Clips(_) | Op::Save { .. })));

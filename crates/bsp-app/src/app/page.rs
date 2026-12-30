@@ -8,7 +8,7 @@ use egui::{CentralPanel, Frame, Rect, Ui, UiBuilder, Vec2, pos2};
 use ui_editor::EditorAction;
 use ui_library::View;
 use ui_theme::theme::{self, tokens};
-use ui_view::{NoParts, Painter};
+use ui_view::Painter;
 use ui_widgets::layout::{self, settle};
 
 use super::nav::{Move, Page, Section};
@@ -54,6 +54,9 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) -> PageOut {
             // (UL-10); under the Viewer it takes neither the pointer nor the keys.
             let is_over = app.stage.stands_over();
             let page = app.history.current();
+            if !matches!(page, Page::Settings(_)) {
+                app.settings.left(&app.host.places);
+            }
             if !is_open || reveal < 1.0 || is_over {
                 let mut under = ui.new_child(UiBuilder::new().id_salt("page under the stage"));
                 if is_open {
@@ -201,11 +204,13 @@ fn show_settings(app: &mut App, ui: &mut Ui, rect: Rect, current: Page, out: &mu
     match current {
         Page::Settings(section) => {
             host::games::follow(app);
-            let mut parts = NoParts;
+            let mut parts = host::parts::AppParts::new(&app.library, &app.pictures);
             let mut painter = Painter::new(&app.host.places, &mut app.pictures, &mut parts);
             let (settings, link) = (&mut app.settings, &app.link);
             out.settings =
                 settings.show(&mut page, section, &app.settings_query, link, &mut painter);
+            let done = parts.done();
+            host::parts::run(app, ui.ctx(), done);
             host::games::show(app, &mut page);
             host::keys::take(app);
         }

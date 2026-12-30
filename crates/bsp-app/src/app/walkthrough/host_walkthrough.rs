@@ -5,6 +5,7 @@
 
 use std::cell::{Cell, RefCell};
 
+use backspin_contract::clip::Span;
 use backspin_contract::drawing::{Color, Drawing, Shape};
 use backspin_contract::layer::Layer;
 use backspin_contract::link::{AddonState, FromHost, JobState, ToHost};
@@ -25,6 +26,7 @@ use ui_settings::GameTab;
 use ui_theme::test_support::shots;
 use ui_view::{Pictures, Shown, form};
 
+use super::viewer_walkthrough::viewer_shown;
 use super::{Clip, FakeRecorder, Stage, World, shots_on};
 use crate::app::exports::layers::{ForClip, NoLayers};
 use crate::app::host::fake::{self, FakeHost};
@@ -330,7 +332,7 @@ fn looks(recorder: &FakeRecorder) -> usize {
 }
 
 /// Opens the page of `game` in the settings.
-fn of_game(stage: &mut Stage, game: &str) {
+pub(super) fn of_game(stage: &mut Stage, game: &str) {
     let settings = &mut stage.harness.state_mut().settings;
     ui_settings::quick::open_game(settings, &GameId::new(game), GameTab::Recording);
     stage.settle();
@@ -593,6 +595,25 @@ fn a_clip_an_add_on_changed_is_read_again_and_not_the_library() {
     stage.until("the new tag", |app| app.library.entry(clip).unwrap().sidecar.tags == ["ace"]);
     stage.settle();
     assert_eq!(stage.harness.state().library.entries().len(), 3, "the folder was left alone");
+}
+
+/// Regression: an add-on's `open_clip_at` opened the clip at its start.
+#[test]
+fn a_clip_an_add_on_opens_at_a_time_stands_there() {
+    let host = host();
+    let clips = [Clip::new(1).real()];
+    let mut stage = start_with("host-clip-at", &host, &UiState::default(), &clips);
+    let clip = host::contract_id(ClipId::from_u128(1));
+    let open = |at| {
+        let op = Op::Open(Target::Clip { clip, at: Some(Span(at)) });
+        host.say(FromHost::Ask { ask: 3, addon: "matches".to_owned(), op });
+    };
+    open(400);
+    viewer_shown(&mut stage);
+    let at = |app: &App| app.stage.editor().player().position().as_millis();
+    assert_eq!(at(stage.harness.state()), 400);
+    open(200);
+    stage.until("the clip, which is open, to go there", |app| at(app) == 200);
 }
 
 #[test]

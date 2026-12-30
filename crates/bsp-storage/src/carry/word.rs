@@ -1,4 +1,4 @@
-//! What the user's PCs tell each other of their moves (`bsp_cloud::word`): one small file for each move, at the
+//! What the user's PCs tell each other of their moves (`bsp_cloud::target::word`): one small file for each move, at the
 //! place its clips leave and at the one they go to. It is a courtesy, so that two moves do not do the same
 //! work or run past each other. No clip's safety rests on it (`super::way`, The rule).
 //!
@@ -14,8 +14,8 @@
 
 use std::sync::Arc;
 
+use bsp_cloud::target::word::{self, Word};
 use bsp_cloud::target::{Problem, Recorded, RemoteRef, Target, TargetError};
-use bsp_cloud::word::{self, Word};
 use bsp_i18n::{Kept, kept};
 use bsp_model::time::TimeSpan;
 

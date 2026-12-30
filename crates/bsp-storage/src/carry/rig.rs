@@ -158,11 +158,7 @@ pub(super) fn tools(
 }
 
 /// The bucket at `endpoint` as the end `name` of a move.
-pub(super) fn end(
-    (dir, takes_many): (&Path, bool),
-    name: &'static str,
-    endpoint: &str,
-) -> Bucket {
+pub(super) fn end((dir, takes_many): (&Path, bool), name: &'static str, endpoint: &str) -> Bucket {
     let (endpoint, limits) = (endpoint.to_owned(), Limits::default());
     let lines = Lines::new(false, s3::LINES, &limits);
     let reach = Box::new(move || {

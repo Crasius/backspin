@@ -113,9 +113,9 @@ use super::{
     names,
 };
 use crate::limit::Limits;
+use crate::target::word::Word;
 use crate::transfer::{PART_SIZE, PartPlan};
 use crate::verify::Crc64Nvme;
-use crate::word::Word;
 use errors::of_io;
 use files::Named;
 use publish::Made;

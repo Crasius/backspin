@@ -25,8 +25,8 @@ use super::{
     ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, Recorded, RemoteRef,
     RemoteStat, Resume, Session, Target, TargetError, TargetTraits, Unfinished, names,
 };
+use crate::target::word::Word;
 use crate::verify::{Crc64Nvme, Md5, bare_etag, expected_etag};
-use crate::word::Word;
 
 /// The calls a test can make fail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

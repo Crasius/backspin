@@ -18,8 +18,8 @@ use super::unfinished;
 use crate::limit::Limit;
 use crate::pages::{PAGE, Pages};
 use crate::target::Recorded;
+use crate::target::word::Word;
 use crate::verify::{Crc64Nvme, Md5, PartHasher};
-use crate::word::Word;
 
 /// Bytes moved per call (our own): small enough that a hang-up ends a call within one such
 /// step, large enough that a LAN copy is not held up by calls.

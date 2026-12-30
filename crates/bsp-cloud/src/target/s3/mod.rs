@@ -86,8 +86,8 @@ use super::{
 use crate::http::Lines;
 use crate::limit::Limits;
 use crate::secret::S3Keys;
+use crate::target::word::Word;
 use crate::verify::{Md5, bare_etag, crc64_from_base64, crc64_to_base64};
-use crate::word::Word;
 
 /// How long a signed URL is taken (our own; module doc).
 const SIGNED_FOR: Duration = Duration::from_secs(3600);

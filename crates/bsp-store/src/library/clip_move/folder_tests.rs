@@ -203,11 +203,15 @@ fn a_video_that_was_put_there_or_proven_is_held() {
 #[test]
 fn a_move_touches_no_temp_file_of_another_one() {
     let (_scratch, entry, root) = world("folder-two");
-    let theirs = root.join("cs2").join(format!(".{}.theirs.tmp", entry.id));
+    let theirs = ["theirs.tmp", "tmp"].map(|own| root.join(format!("cs2/.{}.{own}", entry.id)));
     fs::create_dir_all(root.join("cs2")).unwrap();
-    fs::write(&theirs, b"half").unwrap();
+    for own in &theirs {
+        fs::write(own, b"half").unwrap();
+    }
     copy(&root, (&entry, &entry.sidecar), &on).unwrap();
-    assert_eq!(fs::read(&theirs).unwrap(), b"half");
+    for own in &theirs {
+        assert_eq!(fs::read(own).unwrap(), b"half", "{}", own.display());
+    }
 }
 
 /// What is not the clip's video gets no name and stays nowhere.

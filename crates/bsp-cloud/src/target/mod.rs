@@ -75,6 +75,7 @@ pub mod fake;
 pub mod names;
 pub mod s3;
 pub mod share;
+pub mod word;
 
 use std::io::{self, Read};
 use std::path::Path;
@@ -83,7 +84,6 @@ use bsp_i18n::{Kept, kept, text};
 use serde::{Deserialize, Serialize};
 
 use crate::CloudCopy;
-use crate::word::Word;
 use bsp_model::ids::ClipId;
 use bsp_model::time::TimeSpan;
 use bsp_model::time::WallTime;
@@ -92,6 +92,7 @@ use bsp_store::library::HeldFile;
 
 pub use self::blocks::failure_of;
 pub use self::names::{Whose, whose};
+use self::word::Word;
 use crate::verify::{Md5, bare_etag};
 
 /// Bytes of one ranged read of [`read_whole`] (our own).
@@ -218,7 +219,7 @@ pub trait Target: Send + Sync {
         Ok(false)
     }
     /// The words that lie right under the target's folder and whose names begin with `start`
-    /// ([`crate::word`]); none where it has none to show.
+    /// ([`word`]); none where it has none to show.
     fn words(&self, _start: &str) -> Result<Vec<Word>, TargetError> {
         Ok(Vec::new())
     }

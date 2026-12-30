@@ -70,23 +70,48 @@ impl Drop for Holding<'_> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, mpsc};
+    use std::sync::mpsc::{self, Sender};
+    use std::sync::{Arc, Mutex};
+
+    use bsp_model::time::{TimeSpan, Timestamp};
 
     use super::*;
     use crate::wait::StopSignal;
 
+    /// A stop that tells when it was looked at: by one that is about to wait, or that is through.
+    struct Looks(StopSignal, Mutex<Option<Sender<()>>>);
+
+    impl Wait for Looks {
+        fn wait(&self, from: Timestamp, span: TimeSpan) -> bool {
+            self.0.wait(from, span)
+        }
+
+        fn stopped(&self) -> bool {
+            if let Some(tells) = self.1.lock().unwrap().take() {
+                tells.send(()).unwrap();
+            }
+            self.0.stopped()
+        }
+    }
+
     /// Regression: a hundred clips with a long input track each were in memory at once.
     #[test]
     fn no_more_is_held_than_there_is_and_a_large_one_goes_alone() {
-        let (memory, stop) = (Arc::new(Memory::of(100)), Arc::new(StopSignal::new()));
+        let memory = Arc::new(Memory::of(100));
+        let stop = Arc::new(Looks(StopSignal::new(), Mutex::default()));
         let first = memory.take(&*stop, 60).unwrap();
         let (tells, told) = mpsc::channel();
+        // Comes back once the thread looked, so what it wants was held against what is free.
         let take = |len: u64| {
+            let (looks, looked) = mpsc::channel();
+            *stop.1.lock().unwrap() = Some(looks);
             let (memory, stop, tells) = (Arc::clone(&memory), Arc::clone(&stop), tells.clone());
-            std::thread::spawn(move || {
+            let thread = std::thread::spawn(move || {
                 let held = memory.take(&*stop, len);
                 tells.send(held.map(|_held| *memory.taken())).unwrap();
-            })
+            });
+            looked.recv().unwrap();
+            thread
         };
         let large = take(1_000);
         drop(first);
@@ -94,7 +119,7 @@ mod tests {
         large.join().unwrap();
         let all = memory.take(&*stop, 100).unwrap();
         let waits = take(1);
-        stop.stop();
+        stop.0.stop();
         memory.wake();
         assert_eq!(told.recv().unwrap(), None, "a stop ends the wait");
         waits.join().unwrap();

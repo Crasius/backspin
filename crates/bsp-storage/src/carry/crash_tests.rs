@@ -12,6 +12,7 @@ use std::process::{Command, Stdio};
 use bsp_cloud::CloudCopy;
 use bsp_cloud::target::names;
 use bsp_cloud::target::s3::hollow::{Hold, Setup};
+use bsp_cloud::verify::bare_etag;
 use bsp_model::units::ByteSize;
 use bsp_store::library::clip_move::on_the_way;
 use bsp_store::library::clip_move::order::Stand;
@@ -41,10 +42,31 @@ fn carries_until_it_is_ended() {
     Carrier::cut_in(tools, ByteSize::from_bytes(PART)).rest();
 }
 
-/// The objects of the bucket at `endpoint`, each with its length.
-fn there(endpoint: &str) -> BTreeMap<String, u64> {
+/// Files of somebody else at both places: under the names of the clip 3 and of what it once left beside
+/// its video, and one with a name like those a move gives.
+const THEIRS: [&str; 4] = [
+    "cs2/clip 3.leaving",
+    "cs2/clip 3.txt",
+    "cs2/clip 300.mp4",
+    "cs2/clip 4 (x00000000000000ff).mp4",
+];
+
+/// The objects of the bucket at `endpoint` but [`THEIRS`], each with its length and the sum of its bytes.
+/// Theirs are all there, as they were.
+fn there(endpoint: &str) -> BTreeMap<String, (u64, String)> {
     let objects = bucket(endpoint).objects().unwrap();
-    objects.into_iter().map(|own| (own.object, own.size.as_bytes())).collect()
+    let all =
+        objects.into_iter().map(|own| (own.object, (own.size.as_bytes(), bare_etag(&own.etag))));
+    let (theirs, own): (BTreeMap<_, _>, _) = all.partition(|(name, _)| THEIRS.contains(&&**name));
+    let lens: Vec<_> = theirs.iter().map(|(name, (len, _))| (name.as_str(), *len)).collect();
+    let as_laid: Vec<_> = (0..).zip(THEIRS).map(|(at, name)| (name, their_len(at))).collect();
+    assert_eq!(lens, as_laid, "what is not the move's own stays");
+    own
+}
+
+/// The length of [`THEIRS`]' file `at`.
+const fn their_len(at: u64) -> u64 {
+    100 + at
 }
 
 /// Ends the program at the request `hold` of the bucket X or Y, which deletes `many` objects with one
@@ -56,6 +78,11 @@ fn crashes(name: &str, many: bool, (is_x, hold): (bool, Hold)) {
     let lens: Vec<u64> = (0..CLIPS).map(len_of).collect();
     let rig = Rig::new(name, setups, (&lens, PART));
     let how = || (still(), Box::new(|_shown| {}) as _);
+    for place in [&rig.x, &rig.y] {
+        for (at, name) in (0..).zip(THEIRS) {
+            place.lay("clips", name, (their_len(at), PART));
+        }
+    }
     let file = rig.tools(many, how()).paths.clip_move_file();
     bsp_store::library::clip_move::order::save(&file, Some(&rig.order())).unwrap();
     let mut program = Command::new(std::env::current_exe().unwrap())
@@ -80,8 +107,9 @@ fn crashes(name: &str, many: bool, (is_x, hold): (bool, Hold)) {
 
     let (x, y) = (there(rig.x.endpoint()), there(rig.y.endpoint()));
     for (_, copy) in &rig.clips {
-        let len = copy.size.as_bytes();
-        let is_whole = x.get(&copy.object) == Some(&len) || y.values().any(|own| *own == len);
+        // X's cut goes on in Y, so the same bytes have the same sum there.
+        let video = (copy.size.as_bytes(), bare_etag(&copy.etag));
+        let is_whole = x.get(&copy.object) == Some(&video) || y.values().any(|own| *own == video);
         assert!(is_whole, "{name}: {} is lost", copy.object);
     }
     assert!(!on_the_way(&file).is_empty(), "{name}: the move is not over");
@@ -114,7 +142,9 @@ fn is_moved(rig: &Rig, name: &str) {
     for (id, copy) in &rig.clips {
         let sidecar = read_listed(&rig.video(copy)).unwrap().sidecar;
         let new = sidecar.copies.iter().find_map(|own| CloudCopy::of_addon(own, "y")).unwrap();
-        assert_eq!(y.get(&new.object), Some(&copy.size.as_bytes()), "{name}: {id}");
+        let video = (copy.size.as_bytes(), bare_etag(&copy.etag));
+        assert_eq!(y.get(&new.object), Some(&video), "{name}: {id}");
+        assert_eq!(bare_etag(&new.etag), video.1, "{name}: {id}");
         let held: Vec<_> =
             sidecar.copies.iter().map(|own| (own.addon.as_str(), own.stands_for_video)).collect();
         assert_eq!(held, [("y", true)], "{name}: {id}");

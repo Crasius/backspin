@@ -384,7 +384,7 @@ impl Shared {
                 self.inside().uploads.remove(id.unwrap_or_default());
                 Reply::new("204 No Content")
             }
-            "put" => self.put(asked, body),
+            "put" | "lay" => self.put(asked, body),
             "delete" => {
                 let version = asked.query.get("versionId").cloned();
                 self.inside().goes(&asked.object, version.as_ref());
@@ -564,6 +564,7 @@ fn kind(asked: &Asked) -> &'static str {
         "POST" if has("delete") => "deletes",
         "POST" => "begin",
         "PUT" if has("uploadId") => "part",
+        "PUT" if asked.header(LENGTH).is_some() => "lay",
         "PUT" => "put",
         "DELETE" if has("uploadId") => "abort",
         "DELETE" => "delete",

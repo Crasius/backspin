@@ -8,7 +8,7 @@
 use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
-use crate::target::{ObjectPlan, Piece, Problem, Recorded, RemoteStat, Target, TargetError};
+use super::{ObjectPlan, Piece, Problem, Recorded, RemoteStat, Target, TargetError};
 use crate::verify::Md5;
 
 /// A word that lies at a place.

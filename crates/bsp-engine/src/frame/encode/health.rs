@@ -6,10 +6,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use bsp_model::clip::VideoCodec;
-use bsp_model::control::{EncodeSupport, EncoderBackend, PlaybackSupport};
+use bsp_model::control::{EncoderBackend, PlaybackSupport};
 use bsp_model::stats::FullChromaBlock;
 
 use super::chroma::{self, ChromaGpu};
+use crate::devices::Asked;
 
 /// The encoder's state for health and the GPU list.
 #[derive(Debug, Default)]
@@ -27,7 +28,7 @@ pub(crate) struct EncoderHealth {
 /// Codec).
 #[derive(Clone, Copy, Debug, Default)]
 struct Codecs {
-    support: EncodeSupport,
+    asked: Asked,
     fallback: Option<Fallback>,
     /// Why the session records 4:2:0 although the settings ask for 4:4:4 (`super`, module doc,
     /// 4:4:4).
@@ -49,8 +50,9 @@ impl EncoderHealth {
     }
 
     /// The control thread, before the video thread starts: the codec the session records for
-    /// the settings' `wanted`, given what its GPU encodes (`super`, module doc, Codec).
-    pub(crate) fn choose(&self, wanted: VideoCodec, support: EncodeSupport) -> VideoCodec {
+    /// the settings' `wanted`, given what its GPU answered (`super`, module doc, Codec).
+    pub(crate) fn choose(&self, wanted: VideoCodec, asked: Asked) -> VideoCodec {
+        let support = asked.encode;
         let used = support.resolve(wanted).unwrap_or(wanted);
         let is_broken = support.encodes(wanted);
         let fallback = (used != wanted).then_some(Fallback { wanted, used, is_broken });
@@ -63,7 +65,7 @@ impl EncoderHealth {
             );
         }
         *self.codecs.lock().unwrap_or_else(PoisonError::into_inner) =
-            Codecs { support, fallback, chroma_block: None };
+            Codecs { asked, fallback, chroma_block: None };
         used
     }
 
@@ -78,7 +80,7 @@ impl EncoderHealth {
         playback: &[PlaybackSupport],
     ) -> bool {
         let mut codecs = self.codecs.lock().unwrap_or_else(PoisonError::into_inner);
-        codecs.chroma_block = chroma::block(wanted, codec, gpu, playback, codecs.support);
+        codecs.chroma_block = chroma::block(wanted, codec, gpu, playback, codecs.asked.encode);
         wanted && codecs.chroma_block.is_none()
     }
 
@@ -87,14 +89,14 @@ impl EncoderHealth {
         self.codecs.lock().unwrap_or_else(PoisonError::into_inner).chroma_block
     }
 
-    /// What the session's GPU encodes, as asked at its start.
-    pub(crate) fn support(&self) -> EncodeSupport {
-        self.codecs.lock().unwrap_or_else(PoisonError::into_inner).support
+    /// What the session's GPU encodes, as asked when its codec was decided, and which it is.
+    pub(crate) fn asked(&self) -> Asked {
+        self.codecs.lock().unwrap_or_else(PoisonError::into_inner).asked
     }
 
     /// The backend the session's encoder opens, as the start's query named it.
     pub(crate) fn backend(&self) -> EncoderBackend {
-        self.support().backend
+        self.asked().encode.backend
     }
 
     /// The fallback the session records in, if it does.

@@ -333,7 +333,7 @@ fn start_pipeline(control: &mut Control, at: usize) -> Result<(), String> {
     for (track, reason) in failed {
         control.fail(BUFFER.get(), t!("session.audio", track = track.label(), reason));
     }
-    control.shared.devices.set_active(Some((live.luid(), Arc::clone(live.encoder_health()))));
+    control.shared.devices.set_active(Some(Arc::clone(live.encoder_health())));
     control.runs[at].live = Some(live);
     Ok(())
 }
@@ -361,9 +361,8 @@ pub(super) fn follow_device(control: &mut Control) {
     let Some(mut live) = control.runs[at].live.take() else { return };
     let parked = live.parked_since().is_some();
     let began = control.clock.now();
-    let luid = live.follow_device(live_start(control, &control.runs[at]));
-    if let Some(luid) = luid {
-        control.shared.devices.set_active(Some((luid, Arc::clone(live.encoder_health()))));
+    if live.follow_device(live_start(control, &control.runs[at])) {
+        control.shared.devices.set_active(Some(Arc::clone(live.encoder_health())));
         if parked {
             let took = control.clock.now().since(began);
             let game = control.runs[at].game().as_str();

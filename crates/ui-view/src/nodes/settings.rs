@@ -75,7 +75,14 @@ pub(crate) fn high<'d>(
     width: f32,
 ) -> f32 {
     let inner = width - 2.0 * EDGE;
-    rows.iter().map(|row| row_height(d, ui, *row, inner)).sum::<f32>() + 2.0 * EDGE
+    lead(rows) + rows.iter().map(|row| row_height(d, ui, *row, inner)).sum::<f32>() + 2.0 * EDGE
+}
+
+/// The room above the first row: a bar has none of its own, as it follows what it belongs to.
+fn lead(rows: &[(&Node, Id)]) -> f32 {
+    let is_bar =
+        |node: &Node| matches!(node.kind, Kind::Meter { .. } | Kind::Level(_) | Kind::Progress(_));
+    if rows.first().is_some_and(|(node, _)| is_bar(node)) { tokens::SPACE_M } else { 0.0 }
 }
 
 /// The card of `rows` in `rect`: settings, and what stands between them ([`card`]).
@@ -84,6 +91,7 @@ pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, rows: &[(&'d Node, I
     let builder = UiBuilder::new().scope_id(eid(first.with("settings card"))).max_rect(rect);
     let mut ui = ui.new_child(builder);
     panel::card(&mut ui, None, |ui, card| {
+        ui.add_space(lead(rows));
         for (node, id) in rows {
             if !matches!(node.kind, Kind::Setting { .. }) {
                 card::draw(d, ui, card, node, *id);

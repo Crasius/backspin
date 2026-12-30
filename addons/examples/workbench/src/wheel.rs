@@ -3,270 +3,283 @@
 
 use backspin::prelude::*;
 
-use crate::Workbench;
+use crate::{Workbench, page_intro};
 
-pub fn hsv_to_rgb(hue: f64, saturation: f64, brightness: f64) -> [u8; 3] {
-    let hue = hue.rem_euclid(360.0);
-    let chroma = brightness * saturation;
-    let second = chroma * (1.0 - ((hue / 60.0) % 2.0 - 1.0).abs());
-    let floor = brightness - chroma;
-    let parts = match hue {
-        h if h < 60.0 => [chroma, second, 0.0],
-        h if h < 120.0 => [second, chroma, 0.0],
-        h if h < 180.0 => [0.0, chroma, second],
-        h if h < 240.0 => [0.0, second, chroma],
-        h if h < 300.0 => [second, 0.0, chroma],
-        _ => [chroma, 0.0, second],
-    };
-    parts.map(|part| byte(part + floor))
+struct Preset {
+    name: &'static str,
+    hex: &'static str,
+    color: Color,
 }
 
-/// A share of the way as a colour's byte.
-fn byte(share: f64) -> u8 {
-    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "held to a byte")]
-    let byte = (share.clamp(0.0, 1.0) * 255.0).round() as u8;
-    byte
-}
-
-/// The hue, the saturation and the brightness of a colour.
-pub fn rgb_to_hsv(rgb: [u8; 3]) -> (f64, f64, f64) {
-    let [red, green, blue] = rgb.map(|part| f64::from(part) / 255.0);
-    let most = red.max(green).max(blue);
-    let span = most - red.min(green).min(blue);
-    let hue = if span < 1e-6 {
-        0.0
-    } else if (most - red).abs() < 1e-6 {
-        60.0 * (((green - blue) / span).rem_euclid(6.0))
-    } else if (most - green).abs() < 1e-6 {
-        60.0 * (((blue - red) / span) + 2.0)
-    } else {
-        60.0 * (((red - green) / span) + 4.0)
-    };
-    let saturation = if most < 1e-6 { 0.0 } else { span / most };
-    (hue, saturation, most)
-}
-
-pub fn format_hex([r, g, b]: [u8; 3]) -> String {
-    format!("#{r:02X}{g:02X}{b:02X}")
-}
-
-pub fn parse_hex(raw: &str) -> Option<[u8; 3]> {
-    let hex = raw.trim().strip_prefix('#').unwrap_or(raw.trim());
-    if hex.len() != 6 {
-        return None;
-    }
-    let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
-    let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
-    let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
-    Some([r, g, b])
-}
-
-const PRESETS: [(&str, &str, Color); 5] = [
-    ("Sky", "#3B82F6", Color::Rgba(59, 130, 246, 255)),
-    ("Mint", "#22C55E", Color::Rgba(34, 197, 94, 255)),
-    ("Amber", "#F59E0B", Color::Rgba(245, 158, 11, 255)),
-    ("Coral", "#EF4444", Color::Rgba(239, 68, 68, 255)),
-    ("Violet", "#A855F7", Color::Rgba(168, 85, 247, 255)),
+const PRESETS: [Preset; 5] = [
+    Preset { name: "Sky", hex: "#3B82F6", color: Color::Rgba(59, 130, 246, 255) },
+    Preset { name: "Mint", hex: "#22C55E", color: Color::Rgba(34, 197, 94, 255) },
+    Preset { name: "Amber", hex: "#F59E0B", color: Color::Rgba(245, 158, 11, 255) },
+    Preset { name: "Coral", hex: "#EF4444", color: Color::Rgba(239, 68, 68, 255) },
+    Preset { name: "Violet", hex: "#A855F7", color: Color::Rgba(168, 85, 247, 255) },
 ];
 
-/// A patch of the colour that is picked: the hue, white over it and black over that. It
-/// follows both hands at once.
-fn sample(pure: &Fill, tone: &Position, across: f32, high: f32) -> View {
-    let all = |own: View| own.width(share(1.0)).height(share(1.0));
-    stack((
-        all(column(())).fill(pure.clone()),
-        all(column(())).fill(Color::Rgba(255, 255, 255, 255)).opacity(tone.x().over(1.0, 0.0)),
-        all(column(())).fill(Color::Rgba(0, 0, 0, 255)).opacity(tone.y().over(0.0, 1.0)),
-    ))
-    .width(across)
-    .height(high)
-    .edge(1.0, Color::EDGE)
-    .cuts()
-}
+const WHITE: Color = Color::Rgba(255, 255, 255, 255);
+const BLACK: Color = Color::Rgba(0, 0, 0, 255);
 
-/// The ring of all hues with a needle on the one that is picked.
-fn hue_ring(hue: &Number) -> View<f64> {
-    range("Hue ring", hue, 0.0..=360.0).step(5.0).unit("°").by(Turn::Around(0.0, 360.0)).face(
-        |at| {
-            let mut wheel = drawing(Drawing::new(280.0, 280.0));
-            for step in 0..36_u8 {
-                let from = f32::from(step) * 10.0;
-                let [r, g, b] = hsv_to_rgb(f64::from(from), 1.0, 1.0);
-                wheel = wheel.area(format!("hue-{step}"), |own| {
-                    own.ring([140.0, 140.0], (112.0, 134.0), (from, from + 11.0))
-                        .fill(Color::Rgba(r, g, b, 255))
-                });
-            }
-            wheel = wheel.area("hue-needle", |own| {
-                own.circle([140.0, 17.0], 8.0)
-                    .around([140.0, 140.0])
-                    .turn(at.over(0.0, 360.0))
-                    .fill(Color::ON_PICTURE)
-                    .edge(2.5, Color::Rgba(18, 18, 22, 230))
-            });
-            wheel.size(280.0)
-        },
-    )
-}
-
-/// The square inside the ring: saturation across, lightness down.
-fn square(pure: &Fill, tone: &Position) -> View<[f64; 2]> {
-    point("Saturation and lightness", tone, [0.0..=1.0, 0.0..=1.0]).step([0.05, 0.05]).face(
-        |sx, sy| {
-            let white = Fill::along(
-                0.0,
-                [(0.0, Color::Rgba(255, 255, 255, 255)), (1.0, Color::Rgba(255, 255, 255, 0))],
-            );
-            let black = Fill::along(
-                90.0,
-                [(0.0, Color::Rgba(0, 0, 0, 0)), (1.0, Color::Rgba(0, 0, 0, 255))],
-            );
-            stack((
-                column(()).width(share(1.0)).height(share(1.0)).fill([pure.clone(), white, black]),
-                sample(pure, tone, 16.0, 16.0)
-                    .corners(Corners::Round)
-                    .edge(2.5, Color::ON_PICTURE)
-                    .raised()
-                    .at(sx.over(0.0, 1.0), sy.over(0.0, 1.0)),
-            ))
-            .size(124.0)
-            .corners(Corners::Control)
-            .edge(1.0, Color::EDGE)
-            .cuts()
-        },
-    )
-}
+const WHEEL_SIZE: f32 = 280.0;
+const WHEEL_CENTER: [f32; 2] = [140.0, 140.0];
 
 impl Workbench {
     pub fn wheel_page(&self) -> View {
-        let hue_deg = self.wheel_hue.get();
-        let [sat, val_inv] = self.wheel_sv.get();
-
-        let hue_live = value("wheel-hue", hue_deg, 0.0..=360.0).on_change(Self::wheel_set_hue);
-        let tone = place("wheel-tone", [sat, val_inv], [0.0..=1.0, 0.0..=1.0])
-            .on_change(Self::wheel_set_sv);
-        let pure = hue_live.colors((0..=6_u16).map(|sixth| {
+        let intro = page_intro(
+            "Accent Colour Wheel",
+            "Drag the hue ring or square, nudge with arrow keys, or type a hex code.",
+        );
+        // Both live in the app, so all that shows the colour follows the hand at once.
+        let hue = value("wheel-hue", self.wheel_hue.get(), 0.0..=360.0).on_change(Self::set_hue);
+        let tone = place("wheel-tone", self.wheel_tone.get(), [0.0..=1.0, 0.0..=1.0])
+            .on_change(Self::set_tone);
+        let hue_fill = hue.colors((0..=6_u8).map(|sixth| {
             let degrees = f32::from(sixth) * 60.0;
-            let [r, g, b] = hsv_to_rgb(f64::from(degrees), 1.0, 1.0);
-            (degrees, Color::Rgba(r, g, b, 255))
+            (degrees, pure_color(degrees))
         }));
 
-        let wheel_cluster = column((
-            stack((hue_ring(&hue_live), square(&pure, &tone).at(0.5, 0.5)))
-                .width(280.0)
-                .height(280.0),
-            small(hue_live.says("Hue {}° · drag or use arrow keys")).muted().number(),
-        ))
-        .gap(Space::Small)
-        .align(Align::Center);
-
-        let controls = self.wheel_controls(sample(&pure, &tone, 56.0, 56.0));
-        let intro = column((
-            title("Accent Colour Wheel"),
-            small("Drag the hue ring or square, nudge with arrow keys, or type a hex code.")
-                .muted(),
-        ))
-        .gap(2.0);
-        scroll(
-            column((
-                intro,
-                column((wheel_cluster, controls))
-                    .gap(Space::Large)
-                    .when(wide(660.0), Roomed::across),
-            ))
+        let wheel = stack((hue_ring(&hue), tone_square(&hue_fill, &tone).at(0.5, 0.5)))
+            .width(WHEEL_SIZE)
+            .height(WHEEL_SIZE);
+        let caption = small(hue.says("Hue {}° · drag or use arrow keys")).muted().number();
+        let wheel_and_caption = column((wheel, caption)).gap(Space::Small).align(Align::Center);
+        let color_card = self.color_card(live_sample(&hue_fill, &tone, 56.0));
+        let content = column((wheel_and_caption, color_card))
             .gap(Space::Large)
-            .pad(Space::Large),
-        )
+            .when(wide(660.0), Roomed::across);
+        scroll(column((intro, content)).gap(Space::Large).pad(Space::Large))
     }
 
     /// The colour in numbers, a field to type it in and a few to pick.
-    fn wheel_controls(&self, patch: View) -> View {
-        let hue = self.wheel_hue.get();
-        let [sat, val_inv] = self.wheel_sv.get();
-        let val = 1.0 - val_inv;
-        let rgb = hsv_to_rgb(hue, sat, val);
+    fn color_card(&self, sample: View) -> View {
+        let color = self.picked_color();
+        let rgb = color.rgb();
+        let [red, green, blue] = rgb;
         let numbers = format!(
-            "RGB {}, {}, {} · H {hue:.0}° S {:.0}% V {:.0}%",
-            rgb[0],
-            rgb[1],
-            rgb[2],
-            sat * 100.0,
-            val * 100.0
+            "RGB {red}, {green}, {blue} · H {:.0}° S {:.0}% V {:.0}%",
+            color.hue,
+            color.saturation * 100.0,
+            color.brightness * 100.0
         );
-        let readout = column((label(format_hex(rgb)).number(), small(numbers).muted().number()))
-            .gap(4.0)
-            .grow();
+        let readout =
+            column((label(hex_code(rgb)).number(), small(numbers).muted().number())).gap(4.0);
         card((
             heading("Selected colour"),
-            row((patch.corners(Corners::Card), readout)).gap(Space::Medium).align(Align::Center),
+            row((sample.corners(Corners::Card), readout.grow()))
+                .gap(Space::Medium)
+                .align(Align::Center),
             column((small("Hex value").muted(), self.hex_field())).gap(4.0),
-            column((small("Quick presets").muted(), self.presets())).gap(6.0),
+            column((small("Quick presets").muted(), self.preset_dots())).gap(6.0),
         ))
         .gap(Space::Medium)
         .grow()
     }
 
     fn hex_field(&self) -> View<String> {
-        let own = field(&self.wheel_hex)
+        let hex_field = field(&self.wheel_hex)
             .named("Hex colour")
             .placeholder("#3B82F6")
-            .on_change(Self::wheel_type_hex)
-            .on_submit(Self::wheel_type_hex);
-        if parse_hex(&self.wheel_hex.get()).is_none() {
-            own.invalid("Enter a 6-digit hex colour such as #3B82F6")
+            .on_change(Self::type_hex)
+            .on_submit(Self::type_hex);
+        if parse_hex(&self.wheel_hex.get()).is_some() {
+            hex_field
         } else {
-            own
+            hex_field.invalid("Enter a 6-digit hex colour such as #3B82F6")
         }
     }
 
-    fn presets(&self) -> View {
-        let dots = PRESETS
-            .into_iter()
-            .enumerate()
-            .map(|(at, (name, hex, color))| {
-                let dot = column(()).size(22.0).corners(Corners::Round).fill(color);
-                let face = column(dot).pad(4.0).corners(Corners::Round);
-                pickable(name, self.wheel_preset.get() == at, face)
-                    .when(Hover, |own| own.edge(2.0, Color::EDGE))
-                    .when(Checked, |own| own.edge(2.0, Tone::Accent))
-                    .eases(120)
-                    .hint(name)
-                    .key(at)
-                    .on_click(Self::wheel_pick_preset.with((at, hex)))
-            })
-            .collect::<Vec<_>>();
+    fn preset_dots(&self) -> View {
+        let picked_index = self.wheel_preset.get();
+        let dots = PRESETS.iter().enumerate().map(|(index, preset)| {
+            let dot = column(()).size(22.0).corners(Corners::Round).fill(preset.color);
+            let face = column(dot).pad(4.0).corners(Corners::Round);
+            pickable(preset.name, index == picked_index, face)
+                .when(Hover, |look| look.edge(2.0, Color::EDGE))
+                .when(Checked, |look| look.edge(2.0, Tone::Accent))
+                .eases(120)
+                .hint(preset.name)
+                .key(index)
+                .on_click(Self::pick_preset.with(index))
+        });
         walk(Walk::Across, dots).gap(Space::Tiny)
     }
 
-    fn wheel_set_hue(&self, h: f64) {
-        self.wheel_hue.set(h.rem_euclid(360.0));
-        self.wheel_sync_hex();
+    fn picked_color(&self) -> HueColor {
+        let [saturation, darkness] = self.wheel_tone.get();
+        HueColor { hue: self.wheel_hue.get(), saturation, brightness: 1.0 - darkness }
     }
 
-    fn wheel_set_sv(&self, sv: [f64; 2]) {
-        self.wheel_sv.set([sv[0].clamp(0.0, 1.0), sv[1].clamp(0.0, 1.0)]);
-        self.wheel_sync_hex();
+    fn set_hue(&self, hue: f64) {
+        self.wheel_hue.set(hue.rem_euclid(360.0));
+        self.show_picked_hex();
     }
 
-    fn wheel_sync_hex(&self) {
-        let [s, v_inv] = self.wheel_sv.get();
-        let rgb = hsv_to_rgb(self.wheel_hue.get(), s, 1.0 - v_inv);
-        self.wheel_hex.set(format_hex(rgb));
+    fn set_tone(&self, tone: [f64; 2]) {
+        self.wheel_tone.set(tone.map(|share| share.clamp(0.0, 1.0)));
+        self.show_picked_hex();
     }
 
-    fn wheel_pick_preset(&self, (idx, hex): (usize, &'static str)) {
-        self.wheel_preset.set(idx);
-        self.wheel_type_hex(hex.to_owned());
+    fn show_picked_hex(&self) {
+        self.wheel_hex.set(hex_code(self.picked_color().rgb()));
     }
 
-    fn wheel_type_hex(&self, text: String) {
-        self.wheel_hex.set(text.clone());
-        if let Some(rgb) = parse_hex(&text) {
-            let (h, s, v) = rgb_to_hsv(rgb);
-            self.wheel_hue.set(h);
-            self.wheel_sv.set([s, 1.0 - v]);
+    fn pick_preset(&self, index: usize) {
+        self.wheel_preset.set(index);
+        self.type_hex(PRESETS[index].hex.to_owned());
+    }
+
+    fn type_hex(&self, typed: String) {
+        if let Some(rgb) = parse_hex(&typed) {
+            let color = HueColor::from_rgb(rgb);
+            self.wheel_hue.set(color.hue);
+            self.wheel_tone.set([color.saturation, 1.0 - color.brightness]);
         }
+        self.wheel_hex.set(typed);
     }
+}
+
+/// The ring of all hues with a needle on the one that is picked.
+fn hue_ring(hue: &Number) -> View<f64> {
+    let mut ring = drawing(Drawing::new(WHEEL_SIZE, WHEEL_SIZE));
+    for step in 0..36_u8 {
+        let start = f32::from(step) * 10.0;
+        // A degree more than its share, so that no gap shows between two.
+        let end = start + 11.0;
+        ring = ring.area(format!("hue-{step}"), |area| {
+            area.ring(WHEEL_CENTER, (112.0, 134.0), (start, end)).fill(pure_color(start))
+        });
+    }
+    range("Hue ring", hue, 0.0..=360.0).step(5.0).unit("°").by(Turn::Around(0.0, 360.0)).face(
+        |hue| {
+            ring.area("hue-needle", |area| {
+                area.circle([140.0, 17.0], 8.0)
+                    .around(WHEEL_CENTER)
+                    .turn(hue.over(0.0, 360.0))
+                    .fill(Color::ON_PICTURE)
+                    .edge(2.5, Color::Rgba(18, 18, 22, 230))
+            })
+            .size(WHEEL_SIZE)
+        },
+    )
+}
+
+/// The square inside the ring: saturation across, darkness down.
+fn tone_square(hue_fill: &Fill, tone: &Position) -> View<[f64; 2]> {
+    let white_from_left = Fill::along(0.0, [(0.0, WHITE), (1.0, WHITE.faded(0.0))]);
+    let black_from_below = Fill::along(90.0, [(0.0, BLACK.faded(0.0)), (1.0, BLACK)]);
+    let ground = column(()).width(share(1.0)).height(share(1.0)).fill([
+        hue_fill.clone(),
+        white_from_left,
+        black_from_below,
+    ]);
+    let thumb = live_sample(hue_fill, tone, 16.0)
+        .corners(Corners::Round)
+        .edge(2.5, Color::ON_PICTURE)
+        .raised();
+    point("Saturation and lightness", tone, [0.0..=1.0, 0.0..=1.0]).step([0.05, 0.05]).face(
+        |saturation, darkness| {
+            let thumb = thumb.at(saturation.over(0.0, 1.0), darkness.over(0.0, 1.0));
+            stack((ground, thumb))
+                .size(124.0)
+                .corners(Corners::Control)
+                .edge(1.0, Color::EDGE)
+                .cuts()
+        },
+    )
+}
+
+/// A patch of the picked colour: the hue, white over it and black over that. It follows the hand
+/// on the ring and on the square at once.
+fn live_sample(hue_fill: &Fill, tone: &Position, size: f32) -> View {
+    let layer = || column(()).width(share(1.0)).height(share(1.0));
+    stack((
+        layer().fill(hue_fill.clone()),
+        layer().fill(WHITE).opacity(tone.x().over(1.0, 0.0)),
+        layer().fill(BLACK).opacity(tone.y().over(0.0, 1.0)),
+    ))
+    .width(size)
+    .height(size)
+    .edge(1.0, Color::EDGE)
+    .cuts()
+}
+
+/// A colour as the wheel shows it: the hue in degrees, the others from 0 to 1.
+struct HueColor {
+    hue: f64,
+    saturation: f64,
+    brightness: f64,
+}
+
+impl HueColor {
+    fn rgb(&self) -> [u8; 3] {
+        let hue = self.hue.rem_euclid(360.0);
+        let strongest = self.brightness * self.saturation;
+        let second = strongest * (1.0 - ((hue / 60.0) % 2.0 - 1.0).abs());
+        let parts = if hue < 60.0 {
+            [strongest, second, 0.0]
+        } else if hue < 120.0 {
+            [second, strongest, 0.0]
+        } else if hue < 180.0 {
+            [0.0, strongest, second]
+        } else if hue < 240.0 {
+            [0.0, second, strongest]
+        } else if hue < 300.0 {
+            [second, 0.0, strongest]
+        } else {
+            [strongest, 0.0, second]
+        };
+        let white_in_it = self.brightness - strongest;
+        parts.map(|part| color_byte(part + white_in_it))
+    }
+
+    fn from_rgb(rgb: [u8; 3]) -> Self {
+        const NOTHING: f64 = 1e-6;
+        let [red, green, blue] = rgb.map(|part| f64::from(part) / 255.0);
+        let brightness = red.max(green).max(blue);
+        let spread = brightness - red.min(green).min(blue);
+        let hue = if spread < NOTHING {
+            0.0
+        } else if (brightness - red).abs() < NOTHING {
+            60.0 * ((green - blue) / spread).rem_euclid(6.0)
+        } else if (brightness - green).abs() < NOTHING {
+            60.0 * ((blue - red) / spread + 2.0)
+        } else {
+            60.0 * ((red - green) / spread + 4.0)
+        };
+        let saturation = if brightness < NOTHING { 0.0 } else { spread / brightness };
+        Self { hue, saturation, brightness }
+    }
+}
+
+/// A hue at its full strength.
+fn pure_color(hue: f32) -> Color {
+    let color = HueColor { hue: f64::from(hue), saturation: 1.0, brightness: 1.0 };
+    let [red, green, blue] = color.rgb();
+    Color::Rgba(red, green, blue, 255)
+}
+
+/// A share from 0 to 1 as one of a colour's bytes.
+fn color_byte(share: f64) -> u8 {
+    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "held to a byte")]
+    let byte = (share.clamp(0.0, 1.0) * 255.0).round() as u8;
+    byte
+}
+
+fn hex_code([red, green, blue]: [u8; 3]) -> String {
+    format!("#{red:02X}{green:02X}{blue:02X}")
+}
+
+/// The colour in `#3B82F6`, with or without the `#`; `None` for anything else.
+fn parse_hex(typed: &str) -> Option<[u8; 3]> {
+    let typed = typed.trim();
+    let digits = typed.strip_prefix('#').unwrap_or(typed);
+    if digits.len() != 6 {
+        return None;
+    }
+    let byte_at = |start: usize| u8::from_str_radix(digits.get(start..start + 2)?, 16).ok();
+    Some([byte_at(0)?, byte_at(2)?, byte_at(4)?])
 }
 
 #[cfg(test)]

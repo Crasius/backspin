@@ -33,5 +33,6 @@ bsp-i18n = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }
 bsp-view-walks.workspace = true
 egui_kittest.workspace = true
+gallery.workspace = true
 serde_json.workspace = true
 ui-theme = { workspace = true, features = ["test-support"] }

@@ -22,13 +22,13 @@ use crate::rig::{Rig, Setup};
 const SCREEN: Vec2 = Vec2::new(1920.0, 1080.0);
 
 /// A rig at that screen.
-fn screen(name: &str) -> Rig {
+pub fn screen(name: &str) -> Rig {
     Rig::new(name, SCREEN, Setup::labels(Labels::Off))
 }
 
 /// Opens `entry` in the Viewer with `next` after it, waits for its frame, its strip and the next
 /// clip's first frame, and enters full screen with the Viewer's button.
-fn enter(rig: &mut Rig, entry: ClipEntry, next: Option<Neighbour>) {
+pub fn enter(rig: &mut Rig, entry: ClipEntry, next: Option<Neighbour>) {
     let wants_first = next.is_some();
     rig.editor().enter(Mode::Viewer);
     let title = "Mirage".to_owned();
@@ -46,12 +46,12 @@ fn enter(rig: &mut Rig, entry: ClipEntry, next: Option<Neighbour>) {
 }
 
 /// "Round 4", the clip after the open one.
-fn round_four(rig: &Rig) -> Neighbour {
+pub fn round_four(rig: &Rig) -> Neighbour {
     let entry = fixture::clip_entry(rig.dir.path(), "Round 4", 8);
     Neighbour { entry, here: true, title: "Round 4".to_owned() }
 }
 
-fn has_button(rig: &Rig, name: &str) -> bool {
+pub fn has_button(rig: &Rig, name: &str) -> bool {
     rig.harness.query_by_role_and_label(Role::Button, name).is_some()
 }
 
@@ -87,7 +87,7 @@ fn rest_on_picture(rig: &mut Rig) {
 }
 
 /// Plays the open clip to the kept part's end: the Viewer stops on its last frame.
-fn play_to_end(rig: &mut Rig) {
+pub fn play_to_end(rig: &mut Rig) {
     rig.press(Key::Space);
     run_to_end(rig);
 }

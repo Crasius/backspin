@@ -59,7 +59,7 @@ impl Spool {
             codec,
             samples: Vec::with_capacity(frames),
             bytes: 0,
-            units: Units::new(),
+            units: Units::default(),
         })
     }
 

@@ -185,6 +185,12 @@ impl Cues {
         }
     }
 
+    /// Whether the last marker lies further than `lookback` before `now`: it is no banner's any
+    /// more.
+    pub(crate) fn are_past(&self, now: Timestamp, lookback: TimeSpan) -> bool {
+        self.last.is_none_or(|(last, _)| now.since(last) > lookback)
+    }
+
     /// The marker of the banner first seen at `banner` (type doc), spent with this call.
     pub fn claim(&mut self, banner: Timestamp, lookback: TimeSpan) -> Option<Timestamp> {
         let seen = self.times.get(..self.len)?;

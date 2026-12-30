@@ -452,6 +452,21 @@ fn a_window_minimized_for_the_grace_comes_back_with_a_new_device_and_its_picture
     rig.close();
 }
 
+/// Regression: the log blamed the app for frames the desktop took late from a window that lay below others.
+#[test]
+fn a_frame_that_waits_for_the_desktop_where_nobody_sees_the_window_is_not_late() {
+    let rig = Rig::open();
+    let clock = rig.clock.clone();
+    rig.meddle(move |open| {
+        open.ask();
+        clock.advance(TimeSpan::from_secs(1));
+    });
+    rig.until(|pass| pass.page.is_some());
+    rig.settle();
+    assert_eq!(crate::ledger::with(|ledger| ledger.late()), 0, "it lies beyond every display");
+    rig.close();
+}
+
 /// Regression: the driver kept the memory of a closed player, 200 MB, for as long as the page stood still.
 #[test]
 fn a_window_that_rests_gives_back_what_a_video_left_behind_but_not_at_once() {

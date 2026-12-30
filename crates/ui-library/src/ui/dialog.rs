@@ -17,6 +17,7 @@
 mod copies;
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use bsp_i18n::t;
 use bsp_model::ids::ClipId;
@@ -35,7 +36,7 @@ use crate::logic::{Change, Model, words};
 pub(crate) struct Confirming {
     pub ids: Vec<ClipId>,
     /// The clips as they were when the question came, or once a rename of the user's own was through.
-    seen: HashMap<ClipId, ClipEntry>,
+    seen: HashMap<ClipId, Arc<ClipEntry>>,
     is_new: bool,
     ticks: Ticks,
 }
@@ -47,15 +48,15 @@ impl Confirming {
 
     fn see(&mut self, model: &Model) {
         for id in self.ids.iter().filter(|id| !model.is_pending(**id)) {
-            if let Some(entry) = model.entry(*id).filter(|_| !self.seen.contains_key(id)) {
-                self.seen.insert(*id, entry.clone());
+            if let Some(entry) = model.shared(*id).filter(|_| !self.seen.contains_key(id)) {
+                self.seen.insert(*id, Arc::clone(entry));
             }
         }
     }
 
     /// The clips that are still in the library.
-    fn entries<'e>(&'e self, model: &'e Model) -> Vec<&'e ClipEntry> {
-        let entry = |id: &ClipId| model.entry(*id).map(|now| self.seen.get(id).unwrap_or(now));
+    fn entries<'e>(&'e self, model: &'e Model) -> Vec<&'e Arc<ClipEntry>> {
+        let entry = |id: &ClipId| model.shared(*id).map(|now| self.seen.get(id).unwrap_or(now));
         self.ids.iter().filter_map(entry).collect()
     }
 }
@@ -69,7 +70,7 @@ struct Said {
 
 /// One clip by its title; several by their count and, of those here, their size together. What
 /// goes is said of this PC as soon as a copy is elsewhere.
-fn said(page: &Page<'_>, entries: &[&ClipEntry], places: &[Place<'_>]) -> Option<Said> {
+fn said(page: &Page<'_>, entries: &[&Arc<ClipEntry>], places: &[Place<'_>]) -> Option<Said> {
     match entries {
         [] => None,
         [entry] => Some(Said {
@@ -135,7 +136,7 @@ pub(super) fn show(ui: &Ui, page: &mut Page<'_>, view: &mut View<'_>) {
         let first: HashSet<ClipId> = asks.iter().map(|ask| ask.clip).collect();
         view.actions.extend(asks.into_iter().map(Action::Addon));
         let now = entries.iter().filter(|entry| !first.contains(&entry.id));
-        page.changes.extend(now.map(|&seen| (seen.id, Change::Delete(Box::new(seen.clone())))));
+        page.changes.extend(now.map(|&seen| (seen.id, Change::Delete(Arc::clone(seen)))));
         if ids.len() > 1 {
             page.state.selection.clear();
             page.batch = ids;

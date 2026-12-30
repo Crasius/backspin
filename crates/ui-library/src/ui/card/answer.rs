@@ -11,27 +11,57 @@
 //! selection of one ([`chosen_with`]).
 
 use std::borrow::Cow;
+use std::cmp::Ordering;
+use std::collections::HashSet;
 use std::iter;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use backspin_contract::link::About;
 use backspin_contract::place::Place;
+use bsp_model::clip::ClipKind;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::{ExportPreset, Taken, Template, clip_facts};
 use bsp_store::library::ClipEntry;
-use egui::{Context, PointerButton, Pos2, Rect};
+use egui::{Context, Id, PointerButton, Pos2, Rect};
 use ui_view::Places;
 use ui_view::menu::Whose;
+use ui_view::menu::clips::{self, Clips, Target};
 
 use crate::logic::Model;
-use crate::ui::added::menu::{self, Common, Target};
+use crate::logic::selection::Selection;
+use crate::ui::added::menu;
+use crate::ui::card::rows;
 use crate::ui::dialog::Confirming;
 use crate::ui::grid::{clip_at, reading_order};
 use crate::ui::layout::Layout;
 use crate::ui::menu::stored::takes;
-use crate::ui::menu::{Export, Many, Recordings};
+use crate::ui::menu::{Added, Export, Facts, Many, Recordings};
 use crate::ui::tile::{self, Ask, Step};
 use crate::ui::{Action, AddonAsk, Page, SettingsSection, View};
+
+/// What stands for the clip that is asked something of.
+#[derive(Clone, Copy)]
+pub(in crate::ui) enum Stands<'l> {
+    /// Its tile, at this place of the wall.
+    Tile(usize, &'l Layout),
+    /// What an add-on draws ([`rows`]), as egui knows it, and the view it is in.
+    Row { id: Id, view: Id },
+}
+
+impl Stands<'_> {
+    fn id(self, clip: ClipId) -> Id {
+        match self {
+            Self::Tile(..) => tile::tile_id(clip),
+            Self::Row { id, .. } => id,
+        }
+    }
+
+    /// The add-on's view it is in.
+    fn view(self) -> Option<Id> {
+        if let Self::Row { view, .. } = self { Some(view) } else { None }
+    }
+}
 
 /// What a tile's frame asked (`out`): the add-ons' entries when its menu opened, and its ask.
 /// Notes an open menu for the selection's Escape (`crate::ui::select`).
@@ -39,8 +69,8 @@ pub(in crate::ui) fn respond(
     ctx: &Context,
     page: &mut Page<'_>,
     view: &mut View<'_>,
-    (clip, place): (ClipId, usize),
-    (out, layout): (&tile::Out, &Layout),
+    clip: ClipId,
+    (out, stands): (&tile::Out, Stands<'_>),
 ) {
     page.state.grid.has_menu |= out.is_menu_open;
     if out.is_dragged {
@@ -51,24 +81,25 @@ pub(in crate::ui) fn respond(
         let button = PointerButton::Secondary;
         input.pointer.button_down(button) || input.pointer.button_released(button)
     });
+    let id = stands.id(clip);
     if out.may_open || out.is_menu_open {
-        opens(page, view, clip);
-    } else if page.state.grid.asked == Some(clip) && !is_pressed {
+        opens(page, view, (clip, id));
+    } else if page.state.grid.asked == Some(id) && !is_pressed {
         page.state.grid.asked = None;
     }
     if let Some(ask) = &out.ask {
-        answer(ctx, page, view, (clip, place), ask, layout);
+        answer(ctx, page, view, (clip, stands), ask);
     }
 }
 
-/// The menu of `clip` is about to open or open, on its tile or on the hover overlay: the add-ons
-/// that decide per clip are asked, and the storages, these once.
-pub(in crate::ui) fn opens(page: &mut Page<'_>, view: &mut View<'_>, clip: ClipId) {
+/// The menu of `clip` is about to open or open, on `id` (its tile or what an add-on draws for it) or
+/// on the hover overlay: the add-ons that decide per clip are asked, and the storages, these once.
+pub(in crate::ui) fn opens(page: &mut Page<'_>, view: &mut View<'_>, (clip, id): (ClipId, Id)) {
     let picked = picked(page);
     if let Some(places) = page.places {
-        menu::ask(&picked.around(places, page.model, &[clip]));
+        clips::ask(&picked.around(places, page.model, clip));
     }
-    if view.copies.is_some() && page.state.grid.asked.replace(clip) != Some(clip) {
+    if view.copies.is_some() && page.state.grid.asked.replace(id) != Some(id) {
         // The clicked clip first, wherever it stands in the selection (`AskOffers`).
         let joined = joined(page, clip, &picked.clips).iter().copied();
         let asked = iter::once(clip).chain(joined.filter(|joined| *joined != clip)).collect();
@@ -84,7 +115,10 @@ pub(in crate::ui) struct Picked {
     /// (module doc).
     pub clips: Vec<ClipId>,
     pub said: Many,
-    common: Common,
+    /// They, for whoever asks for one of them.
+    set: HashSet<ClipId>,
+    /// They, as the add-ons' entries in their menus go by them.
+    known: Clips,
     /// The game all of them are of; none where they are of several.
     game: Option<String>,
 }
@@ -96,31 +130,33 @@ impl Picked {
         (self.clips.len() >= 2).then_some(self.said)
     }
 
-    /// What the menu of the clip in `own` is about: the selection it is in, or that clip.
-    pub fn around<'a>(
-        &'a self,
-        places: &'a Places,
-        model: &'a Model,
-        own: &'a [ClipId; 1],
-    ) -> Target<'a> {
-        let [clip] = *own;
-        if self.clips.contains(&clip) {
-            self.target(places, model, Some(clip))
+    pub fn has(&self, clip: ClipId) -> bool {
+        self.set.contains(&clip)
+    }
+
+    /// What the menu of `clip` is about: the selection it is in, or that clip.
+    pub fn around<'a>(&'a self, places: &'a Places, model: &'a Model, clip: ClipId) -> Target<'a> {
+        if self.has(clip) {
+            let at = Some(menu::known_of(model, &[clip]));
+            Target { at, ..self.target(places) }
         } else {
-            Target::of((places, Place::ClipMenu), model, own, Some(clip))
+            menu::target_of((places, Place::ClipMenu), model, &[clip], None)
         }
     }
 
-    /// The selection as the menu of `at` in it, or its bar, is about it.
-    pub fn target<'a>(
-        &'a self,
-        places: &'a Places,
-        model: &'a Model,
-        at: Option<ClipId>,
-    ) -> Target<'a> {
-        let (place, clips) = (Place::ClipMenu, self.clips.as_slice());
-        let (game, common) = (self.game.as_deref(), Cow::Borrowed(&self.common));
-        Target { places, place, model, clips, at, game, common }
+    /// What a view that stands at the bar is about.
+    pub fn about(&self) -> About {
+        self.known.about()
+    }
+
+    pub fn game(&self) -> Option<&str> {
+        self.game.as_deref()
+    }
+
+    /// The selection as its bar is about it.
+    pub fn target<'a>(&'a self, places: &'a Places) -> Target<'a> {
+        let (clips, game) = (Cow::Borrowed(&self.known), self.game.as_deref());
+        Target { places, place: Place::ClipMenu, clips, at: None, game }
     }
 }
 
@@ -137,17 +173,18 @@ pub(in crate::ui) fn picked(page: &mut Page<'_>) -> Rc<Picked> {
 fn put_together(page: &Page<'_>, of: (u64, u64, u64)) -> Picked {
     let (model, clips) = (page.model, joined_in_order(page));
     let entries: Vec<&ClipEntry> = clips.iter().filter_map(|&id| model.entry(id)).collect();
-    let common = Common::of(model, &clips);
+    let known = menu::known_of(model, &clips);
     let folder = entries.first().and_then(|entry| entry.video_path.parent());
     let said = Many {
         count: entries.len(),
         is_all_starred: !entries.is_empty() && entries.iter().all(|entry| entry.sidecar.favourite),
-        is_any_pending: common.is_saving,
-        is_all_here: common.is_here,
+        is_any_pending: known.is_saving,
+        is_all_here: known.is_here,
         is_one_folder: entries.iter().all(|entry| entry.video_path.parent() == folder),
     };
     let game = menu::game_of(entries).map(str::to_owned);
-    Picked { of, clips, said, common, game }
+    let set = clips.iter().copied().collect();
+    Picked { of, clips, said, set, known, game }
 }
 
 /// The selected clips in the wall's order.
@@ -189,31 +226,67 @@ pub(in crate::ui) fn export_of<'p>(
     Export { presets, taken, recordings, game }
 }
 
+/// What the menu and the keys of `entry` go by, which plays from this PC when it `is_here`.
+pub(in crate::ui) fn facts<'a>(
+    page: &'a Page<'_>,
+    view: &'a View<'_>,
+    (entry, (is_here, is_blocked)): (&'a ClipEntry, (bool, bool)),
+    picked: &'a Picked,
+) -> Facts<'a> {
+    let clip = entry.id;
+    let many = many_of(page, clip, picked.many());
+    Facts {
+        clip,
+        is_favourite: entry.sidecar.favourite,
+        is_pending: page.model.is_pending(clip),
+        is_here,
+        is_blocked,
+        is_recording: entry.sidecar.kind == ClipKind::Recording,
+        is_selected: page.state.selection.contains(clip),
+        many,
+        copies: view.copies,
+        joined: joined(page, clip, &picked.clips),
+        export: export_of((view.exports, view.recordings), entry, many),
+        added: page.places.map(|places| Added { places, model: page.model }),
+    }
+}
+
 /// Carries out what the user asked of a tile: an action for the app, a change for the page, the
 /// panel, the menu or the delete dialog. Each wakes the next frame once, which shows the outcome.
 pub(in crate::ui) fn answer(
     ctx: &Context,
     page: &mut Page<'_>,
     view: &mut View<'_>,
-    (clip, place): (ClipId, usize),
+    (clip, stands): (ClipId, Stands<'_>),
     ask: &Ask,
-    layout: &Layout,
 ) {
     let Some(entry) = page.model.entry(clip) else {
         return;
     };
     match ask {
-        Ask::Toggle => page.state.selection.toggle(clip),
+        Ask::Toggle => {
+            page.state.selection.toggle(clip);
+            page.state.grid.range_from = stands.view();
+        }
         Ask::Range { is_added } => {
-            let order = reading_order(page, layout);
-            page.state.selection.range(&order, clip, *is_added);
+            let order = order(page, stands, (None, clip));
+            range(page, stands, |selection| selection.range(&order, clip, *is_added));
         }
         Ask::Extend(step) => {
-            let to = neighbour(layout, place, *step).and_then(|to| clip_at(page, to));
-            if let Some(to) = to {
-                let order = reading_order(page, layout);
-                page.state.selection.extend(&order, clip, to);
-                ctx.memory_mut(|memory| memory.request_focus(tile::tile_id(to)));
+            let to = match stands {
+                Stands::Tile(place, layout) => {
+                    let to = neighbour(layout, place, *step).and_then(|to| clip_at(page, to));
+                    to.map(|to| (to, tile::tile_id(to)))
+                }
+                Stands::Row { id, .. } => {
+                    let to = rows::beside(&page.state.grid.rows, id, *step);
+                    to.map(|to| (to.clip, to.id))
+                }
+            };
+            if let Some((to, id)) = to {
+                let order = order(page, stands, (Some(clip), to));
+                range(page, stands, |selection| selection.extend(&order, clip, to));
+                ctx.memory_mut(|memory| memory.request_focus(id));
             }
         }
         Ask::Open => {
@@ -260,11 +333,30 @@ pub(in crate::ui) fn answer(
         Ask::Stored(whose) => stored(page, view, whose),
         Ask::Added(choice) => {
             if let Some(places) = page.places {
-                menu::choose((places, page.model), choice, menu::tile_of(ctx, clip));
+                let owner = menu::stands_at(ctx, stands.id(clip));
+                menu::choose((places, page.model), choice, owner);
             }
         }
     }
     ctx.request_repaint();
+}
+
+/// The order a range runs in that ends at `ends.1`: the wall's as it is read, or that of an add-on's
+/// view ([`rows::order`]).
+fn order(page: &Page<'_>, stands: Stands<'_>, ends: (Option<ClipId>, ClipId)) -> Vec<ClipId> {
+    match stands {
+        Stands::Tile(_, layout) => reading_order(page, layout),
+        Stands::Row { view, .. } => rows::order(page, view, ends),
+    }
+}
+
+/// Selects a range with `pick`. Where it has a new start, that is where `stands` is.
+fn range(page: &mut Page<'_>, stands: Stands<'_>, pick: impl FnOnce(&mut Selection)) {
+    let start = page.state.selection.anchor();
+    pick(&mut page.state.selection);
+    if page.state.selection.anchor() != start {
+        page.state.grid.range_from = stands.view();
+    }
 }
 
 /// The videos of [`chosen_with`]: what Show in folder and Copy file hand over.
@@ -329,18 +421,19 @@ fn neighbour(layout: &Layout, place: usize, step: Step) -> Option<usize> {
         Step::Left => layout.read_beside(place, false),
         Step::Right => layout.read_beside(place, true),
         Step::Up | Step::Down => {
-            let is_beyond = |y: f32| if step == Step::Up { y < at.y - 1.0 } else { y > at.y + 1.0 };
-            layout
-                .places()
-                .filter_map(|other| Some((other, layout.tile_rect(other, Pos2::ZERO)?.0)))
-                .filter(|(_, rect)| is_beyond(rect.center().y))
-                .min_by(|(_, a), (_, b)| {
-                    let key = |rect: &Rect| {
-                        ((rect.center().y - at.y).abs(), (rect.center().x - at.x).abs())
-                    };
-                    key(a).partial_cmp(&key(b)).unwrap_or(std::cmp::Ordering::Equal)
-                })
-                .map(|(other, _)| other)
+            let rect = |other| Some((other, layout.tile_rect(other, Pos2::ZERO)?.0));
+            nearest(at, step == Step::Up, layout.places().filter_map(rect))
         }
     }
+}
+
+/// Which of `all` stands in the row above `at` (`is_up`) or below it, nearest in its column.
+pub(super) fn nearest<T>(at: Pos2, is_up: bool, all: impl Iterator<Item = (T, Rect)>) -> Option<T> {
+    let is_beyond = |y: f32| if is_up { y < at.y - 1.0 } else { y > at.y + 1.0 };
+    let beyond = all.filter(|(_, rect)| is_beyond(rect.center().y));
+    let nearest = beyond.min_by(|(_, a), (_, b)| {
+        let key = |rect: &Rect| ((rect.center().y - at.y).abs(), (rect.center().x - at.x).abs());
+        key(a).partial_cmp(&key(b)).unwrap_or(Ordering::Equal)
+    });
+    nearest.map(|(own, _)| own)
 }

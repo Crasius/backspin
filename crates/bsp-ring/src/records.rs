@@ -10,6 +10,9 @@
 //!   begins after it, and waits for the next: as many are kept as the ring ever filled, so a push
 //!   takes one from the allocator only while the ring reaches back over more packets than ever
 //!   before.
+//! - **Replacements.** A chunk that a snapshot still reads when the ring has passed it does not
+//!   come back. So the cut brings one for each it shares, [`REPLACED`] at most, and they stay for
+//!   the next cut.
 //! - **RAM.** They stay in RAM when the bytes go to the drive (`crate::spill`), so a clip knows
 //!   its window without reading one.
 //! - **Shared** ([`Log::share`]). A snapshot takes a reference to each chunk its blocks reach
@@ -26,6 +29,10 @@ use crate::snapshot::PacketKind;
 /// The records of a chunk, 16 KiB: 3.6 s at 144 fps with three tracks. Our own number.
 const CHUNK: u64 = 1024;
 const CHUNK_LEN: usize = 1024;
+
+/// The chunks a cut brings at most (module doc, Replacements), 512 KiB: the ring passes that many
+/// in 1.5 min, in which a drive writes the 24 GB of a clip of 75 min. Our own number.
+const REPLACED: usize = 32;
 
 /// One packet of a block. Its pts counts from the block's base, which 32 bits hold for 214
 /// seconds either way: a packet further away starts the next block.
@@ -50,6 +57,10 @@ pub(crate) struct Run {
 }
 
 type Chunk = Arc<Vec<Record>>;
+
+fn empty_chunk() -> Chunk {
+    Arc::new(Vec::with_capacity(CHUNK_LEN))
+}
 
 /// Neighbouring chunks of the log.
 #[derive(Clone, Debug, Default)]
@@ -105,9 +116,7 @@ impl Log {
 
     pub(crate) fn push(&mut self, record: Record) {
         if self.next.is_multiple_of(CHUNK) {
-            let chunk = self.spare.pop();
-            let chunk = chunk.unwrap_or_else(|| Arc::new(Vec::with_capacity(CHUNK_LEN)));
-            self.chunks.list.push_back(chunk);
+            self.chunks.list.push_back(self.spare.pop().unwrap_or_else(empty_chunk));
         }
         let head = self.chunks.list.back_mut().and_then(Arc::get_mut);
         head.expect("the chunk being filled belongs to the ring alone").push(record);
@@ -129,8 +138,8 @@ impl Log {
     }
 
     /// The chunks that hold the records from number `first` up to `end`, for a snapshot (module
-    /// doc, Shared).
-    pub(crate) fn share(&self, first: u64, end: u64) -> Chunks {
+    /// doc, Shared and Replacements).
+    pub(crate) fn share(&mut self, first: u64, end: u64) -> Chunks {
         let front = first / CHUNK;
         let skip = usize::try_from(front - self.chunks.front).unwrap_or(usize::MAX);
         let filling = self.next / CHUNK;
@@ -138,7 +147,10 @@ impl Log {
         let share = |(number, chunk): (u64, &Chunk)| {
             if number == filling { Arc::new(Vec::clone(chunk)) } else { Arc::clone(chunk) }
         };
-        Chunks { list: numbered.map(share).collect(), front }
+        let list: VecDeque<_> = numbered.map(share).collect();
+        let replaced = list.len().min(REPLACED);
+        self.spare.extend((self.spare.len()..replaced).map(|_| empty_chunk()));
+        Chunks { list, front }
     }
 }
 

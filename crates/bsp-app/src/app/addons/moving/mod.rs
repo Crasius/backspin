@@ -289,7 +289,7 @@ impl Moves {
 
     /// The clips of `entries` that are not on their way: a video the move fetched is no clip that
     /// got old here.
-    pub fn others(&self, mut entries: Vec<ClipEntry>) -> Vec<ClipEntry> {
+    pub fn others(&self, mut entries: Vec<Arc<ClipEntry>>) -> Vec<Arc<ClipEntry>> {
         if let Some(run) = &self.run {
             entries.retain(|e| run.current != Some(e.id) && !run.fetched.contains(&e.id));
         }
@@ -630,6 +630,10 @@ fn act(app: &mut App, ctx: &Context, step: Step, entry: Option<&ClipEntry>) {
         Step::Delete => ask(app, ctx, DELETE_REMOTE, step),
         Step::Remove(_) => ask(app, ctx, REMOVE_FROM_PC, step),
         Step::Done => done(app, ctx, entry.size),
+        Step::Differs if goal == Goal::Place => {
+            let (from, to) = (place_name(app, Place::X), place_name(app, Place::Y));
+            fail(app, ctx, kept!("moves.two_versions", from = from, to = to));
+        }
         Step::Differs => {
             let name = place_name(app, Place::X);
             fail(app, ctx, kept!("moves.differs", name = name));

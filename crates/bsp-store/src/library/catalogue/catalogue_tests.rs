@@ -193,7 +193,6 @@ impl Second {
             .args(["--exact", "library::catalogue::tests::child", "--nocapture"])
             .env(PART_ENV, format!("{part:?}"))
             .env(ROOT_ENV, scratch.path())
-            .env(lock::tests::SCOPE_ENV, lock::tests::scope())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()

@@ -38,6 +38,8 @@ use crate::units::ByteSize;
 
 /// The id of version 2's one streak: the kind its tiers and its least kills belong to.
 pub(super) const MULTI_KILL: &str = "multi_kill";
+/// Version 2 listed the clutch and no source sent one (`super::file`, The step from version 2).
+pub(super) const CLUTCH: &str = "clutch";
 const KILL: &str = "kill";
 const HEADSHOT: &str = "headshot";
 
@@ -71,7 +73,7 @@ const SHIPPED: [(&str, Rule); 12] = [
     ("revive", Rule::new(false, 8, 3)),
     ("death", Rule::new(false, 10, 3)),
     (MULTI_KILL, Rule::new(true, 12, 4)),
-    ("clutch", Rule::new(true, 30, 4)),
+    (CLUTCH, Rule::new(true, 30, 4)),
     ("round_win", Rule::new(false, 15, 4)),
     ("match_win", Rule::new(false, 20, 5)),
     ("highscore", Rule::new(true, 5, 6)),
@@ -101,9 +103,10 @@ fn version_1_rules() -> BTreeMap<String, Rule> {
 /// The target the kind `id` shipped with in version 2, in the form a kind declares its own
 /// (`EventDef::clip`); `None` for a kind version 2 did not know. The games' declarations are
 /// held to it (`bsp-games`), so a game that follows them clips as it did under version 2's
-/// shipped rule set and the step to version 3 changes no rule.
+/// shipped rule set and the step to version 3 changes no rule. `None` for the clutch, too: no
+/// source sent one then, so its rule clipped nothing and holds nobody (`super::file`).
 pub fn shipped_target(id: &str) -> Option<ClipDefault> {
-    let (_, rule) = SHIPPED.iter().find(|(shipped, _)| *shipped == id)?;
+    let (_, rule) = SHIPPED.iter().find(|(shipped, _)| *shipped == id && id != CLUTCH)?;
     Some(ClipDefault { enabled: rule.enabled, pre_roll: rule.pre_roll, post_roll: rule.post_roll })
 }
 

@@ -20,40 +20,45 @@ impl Addon for Coach {
 
 impl Coach {
     fn player(&self, clip: &Clip) -> View {
-        let notes = column((
+        let notes_side = column((
             heading(t!("notes")),
             region("notes").about(&clip.id).or(self.notes(clip)).grow(),
             region(area::PLAYER_ACTIONS),
         ));
-        let clip = column((
+        let clip_side = column((
             region(area::PLAYER_PICTURE).grow(),
             region(area::PLAYER_TIMELINE),
             region(area::PLAYER_CONTROLS),
         ));
-        row((notes.width(300.0), clip.grow())).gap(Space::Large)
+        row((notes_side.width(300.0), clip_side.grow())).gap(Space::Large)
     }
 
     fn notes(&self, clip: &Clip) -> View {
         let notes = self.notes.get(clip.id.to_string()).unwrap_or_default();
-        let line = |(at, note): (usize, String)| {
-            let gone = button("").icon(Icon::X).named(t!("remove")).quiet();
-            row((text(note).grow(), gone.on_click(Self::remove.with((clip.id, at)))))
-        };
-        let lines: Vec<View> = notes.into_iter().enumerate().map(line).collect();
-        let new = text_field("").placeholder(t!("new")).on_submit(Self::add.with(clip.id));
-        column((scroll(lines).grow(), new))
+        let note_lines: Vec<View> = notes
+            .into_iter()
+            .enumerate()
+            .map(|(index, note)| {
+                let remove = button("").icon(Icon::X).named(t!("remove")).quiet();
+                let remove = remove.on_click(Self::remove_note.with((clip.id, index)));
+                row((text(note).grow(), remove))
+            })
+            .collect();
+        let new_note =
+            text_field("").placeholder(t!("new")).on_submit(Self::add_note.with(clip.id));
+        column((scroll(note_lines).grow(), new_note))
     }
 
-    fn add(&self, clip: ClipId, note: String) {
+    fn add_note(&self, clip: ClipId, note: String) {
         if !note.trim().is_empty() {
             self.notes.update(clip.to_string(), |notes| notes.push(note));
         }
     }
 
-    fn remove(&self, (clip, at): (ClipId, usize)) {
+    fn remove_note(&self, (clip, index): (ClipId, usize)) {
         self.notes.update(clip.to_string(), |notes| {
-            if at < notes.len() {
-                notes.remove(at);
+            if index < notes.len() {
+                notes.remove(index);
             }
         });
     }

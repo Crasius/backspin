@@ -63,9 +63,10 @@ fn stands_in(own: &Contribution) -> Option<&str> {
     }
 }
 
-/// Whether a place that shows views lies in `area`.
+/// Whether a place that shows views lies in `area`. What an add-on has on a timeline, over the picture
+/// or among the app's buttons is none: the app draws it in its own part, wherever that stands.
 fn shows_there(area: &AppArea, place: &Place) -> bool {
-    matches!(place, Place::Details | Place::PlayerPanel | Place::PlayerDetails)
+    !matches!(place, Place::Moments | Place::Lane | Place::Overlay | Place::WallTool)
         && area.holds.contains(place)
 }
 
@@ -92,7 +93,14 @@ mod tests {
         let all = guests(&[
             package("Notes", vec![beside("b", "league/match", 2), beside("a", "league/match", 1)]),
             package("Coach", vec![own(Stands::Instead), own(Stands::Around)]),
-            package("Tags", vec![Contribution::new("tags", Place::PlayerDetails, "Tags")]),
+            package(
+                "Tags",
+                vec![
+                    Contribution::new("tags", Place::PlayerDetails, "Tags"),
+                    Contribution::new("lane", Place::Lane, "Lane"),
+                    Contribution::new("quick", Place::Quick, "Tag the next clip"),
+                ],
+            ),
             package("Tips", vec![beside("tips", "league/match", 0), beside("more", DETAILS, 0)]),
         ]);
         let names = |region: &str| -> Vec<&str> {
@@ -100,7 +108,8 @@ mod tests {
         };
         assert_eq!(names("league/match"), ["notes/a", "notes/b", "tips/tips"]);
         assert_eq!(names(DETAILS), ["tags/tags", "tips/more"]);
-        assert_eq!(all.len(), 2);
+        assert_eq!(names("backspin/quick"), ["tags/quick"]);
+        assert_eq!(all.len(), 3, "a lane is no view of its own");
         let tags = &all[DETAILS][0];
         assert_eq!((tags.title.as_str(), tags.addon.as_str()), ("Tags", "Tags"));
     }

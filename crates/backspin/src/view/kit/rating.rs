@@ -1,9 +1,8 @@
 use backspin_contract::drawing::{Color, Drawing};
 use backspin_contract::view::{Tone, Turn};
 
-use super::{Example, example};
 use crate::state::Bind;
-use crate::view::{Alive, Disabled, Painted, Read, View, drawing, local, range, row};
+use crate::view::{Alive, Disabled, Painted, Read, View, drawing, range, row};
 
 /// How many of a few stars: `rating("How good was it?", &self.stars, 5)`. A click and a drag over
 /// them set it, the arrows step, and Home takes them all back.
@@ -37,12 +36,4 @@ fn corners() -> Vec<[f32; 2]> {
         [reach.mul_add(across, 12.0), reach.mul_add(-up, 13.0)]
     };
     (0..10).map(corner).collect()
-}
-
-pub(super) fn examples() -> Vec<Example> {
-    let stars = local("stars", 3.0);
-    vec![
-        example("three of five", rating("How good was it?", &stars, 5)),
-        example("cannot be used", rating("How good was it?", &4.0, 5).disabled("Already sent")),
-    ]
 }

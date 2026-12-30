@@ -37,8 +37,10 @@
 //!   player's side, and **match win** once when `map.phase` turns `gameover` with the player's side
 //!   ahead. The side comes from the player's last own payload, so a round won while the player is
 //!   dead still counts, and a match the player only watches never does.
-//! - **Clutch** cannot be derived: the player's own feed (no `allplayers_*`, which the game sends
-//!   only to observers) does not say how many teammates are alive. The tracker never emits it.
+//! - **Clutch** (module `clutch`): the payloads do not say how many teammates are alive (the game
+//!   sends `allplayers_*` only to observers), so the tracker asks for the numbers the picture
+//!   shows ([`GsiTracker::wants_counts`]) while the player lives in a round that is played, and
+//!   sends the clutch with the payload that decides the round.
 //! - **The round's state** (played or decided, whoever won) is no event: the trigger policy reads
 //!   it from each payload (`Cs2Payload::round_state`, `TriggerPolicy::on_round`) and keeps the
 //!   kills of one round in one clip; a kill while the round is decided (`over`) joins that
@@ -51,10 +53,12 @@ use std::vec::Drain;
 
 use bsp_integration::{GsiTracker, MatchInfo};
 use bsp_model::clip::FacetKind;
+use bsp_model::detect::Counts;
 use bsp_model::event::{Event, EventDef, EventSource, RoundState};
 use bsp_model::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
+use crate::clutch::{Bomb, ClutchWatch};
 use crate::events::{DEATH, HEADSHOT, KILL, MATCH_WIN, ONE_TAP, ROUND_WIN};
 use crate::mode::Cs2Mode;
 use crate::one_tap::OneTapWatch;
@@ -76,6 +80,9 @@ pub struct Cs2Tracker {
     shots: OneTapWatch,
     #[serde(skip)]
     events: Vec<Event>,
+    /// Lines for the recorder's log (`GsiTracker::take_notes`).
+    #[serde(skip)]
+    notes: Vec<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -92,6 +99,17 @@ struct MatchState {
     round_settled: bool,
     /// The match result was decided for the current `gameover` phase.
     match_settled: bool,
+    /// The phase of the round; `None` while no round counts (warm-up, half time).
+    round: Option<RoundPhase>,
+    /// What the round has shown of a clutch (module `clutch`); a new one with each round.
+    clutch: ClutchWatch,
+}
+
+impl MatchState {
+    /// Whether the round is played: neither freeze time nor decided.
+    fn is_played(&self) -> bool {
+        self.round == Some(RoundPhase::Live)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
@@ -142,6 +160,24 @@ impl GsiTracker for Cs2Tracker {
         };
         Some(stated).filter(|stated| !stated.trim().is_empty())
     }
+
+    /// While the player lives in a round that is played (module doc, Clutch).
+    fn wants_counts(&self) -> bool {
+        let is_alive = self.owner.and_then(|own| own.health).is_some_and(|health| health > 0);
+        let game = self.game.as_ref().filter(|game| game.is_played() && game.side.is_some());
+        is_alive && game.is_some_and(|game| game.clutch.is_open())
+    }
+
+    fn seen(&mut self, counts: &Counts) -> Option<Event> {
+        let game = self.game.as_mut()?;
+        let clutch = game.clutch.seen(counts, game.side?)?;
+        self.notes.push(format!("round won, {}", game.clutch.verdict(clutch.time)));
+        Some(clutch)
+    }
+
+    fn take_notes(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.notes)
+    }
 }
 
 impl Cs2Tracker {
@@ -172,6 +208,8 @@ impl Cs2Tracker {
                 weapons_said: false,
                 round_settled: false,
                 match_settled: false,
+                round: None,
+                clutch: ClutchWatch::default(),
             });
             self.owner = None;
             self.shots = OneTapWatch::default();
@@ -197,7 +235,22 @@ impl Cs2Tracker {
                 self.owner = Some(current);
             }
         }
+        let phase = payload.round.as_ref().and_then(|round| round.phase);
+        if let Some(game) = self.game.as_mut() {
+            game.round = phase.filter(|_| counts);
+            if phase == Some(RoundPhase::Freezetime) {
+                game.clutch = ClutchWatch::default();
+            }
+        }
         self.outcomes(payload, map, counts, now);
+        // After the outcome: who falls with the round's last shot lived in it.
+        let health = own.and(self.owner).and_then(|own| own.health);
+        if let Some(game) = self.game.as_mut().filter(|game| game.is_played())
+            && payload.player.is_some()
+            && health.is_none_or(|health| health <= 0)
+        {
+            game.clutch.out(now);
+        }
     }
 
     /// Logs once per match that the game sends the player's weapons (module doc, Weapons).
@@ -205,9 +258,7 @@ impl Cs2Tracker {
         let armed = player.and_then(|p| p.weapons.as_ref()).is_some_and(|w| !w.is_empty());
         if let Some(game) = self.game.as_mut().filter(|game| armed && !game.weapons_said) {
             game.weapons_said = true;
-            tracing::info!(
-                "Counter-Strike 2 integration: the player's weapons arrive in this match"
-            );
+            self.notes.push("the player's weapons arrive in this match".to_owned());
         }
     }
 
@@ -233,6 +284,9 @@ impl Cs2Tracker {
                 };
                 self.push(kind, now);
             }
+            if let Some(game) = self.game.as_mut() {
+                (0..kills).for_each(|_| game.clutch.kill(now));
+            }
         }
         let died = previous.health.is_some_and(|h| h > 0) && current.health.is_some_and(|h| h <= 0);
         if died {
@@ -246,13 +300,22 @@ impl Cs2Tracker {
         let over = round.and_then(|r| r.phase) == Some(RoundPhase::Over);
         let winner = round.and_then(|r| r.win_team);
         let gameover = map.phase == Some(MapPhase::Gameover);
+        let bomb = match round.and_then(|r| r.bomb.as_deref()) {
+            Some("defused") => Bomb::Defused,
+            Some("exploded") => Bomb::Exploded,
+            _ => Bomb::Neither,
+        };
         let mut won: Vec<&'static EventDef> = Vec::new();
+        let mut clutch = None;
         if let Some(side) = game.side.filter(|_| counts) {
             if over && !game.round_settled && winner.is_some() {
                 game.round_settled = true;
                 if winner == Some(side) {
                     won.push(&ROUND_WIN);
+                    clutch = game.clutch.won(now, bomb);
                 }
+                let how = if winner == Some(side) { "won" } else { "lost" };
+                self.notes.push(format!("round {how}, {}", game.clutch.verdict(now)));
             }
             if gameover && !game.match_settled {
                 game.match_settled = true;
@@ -270,6 +333,7 @@ impl Cs2Tracker {
         for kind in won {
             self.push(kind, now);
         }
+        self.events.extend(clutch);
     }
 
     fn push(&mut self, kind: &'static EventDef, now: Timestamp) {

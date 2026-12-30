@@ -30,17 +30,19 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use bsp_i18n::{Kept, t};
 use bsp_model::ids::ClipId;
-use bsp_store::library::{self, ClipEntry, KeptReason, LibraryScan, Trigger};
+use bsp_store::library::{self, ClipEntry, KeptReason, Trigger};
 use egui::{Context, Id, Ui};
 use ui_base::platform::open_folder_action;
 use ui_base::runtime::{Background, LOST, Task, TaskPoll};
 use ui_theme::toasts::{MAX_VISIBLE, ToastAction, Toasts, WaysOut, take_retry};
+use ui_view::places::Taken;
+use ui_view::{Painter, Places};
 
 use self::batch::Batch;
 use crate::logic::derived::Derived;
 use crate::logic::filter::Filter;
 use crate::logic::words::{self, Day};
-use crate::logic::{Change, Epoch, Failure, Model, Notice, WriteJob, Written};
+use crate::logic::{Change, Epoch, Failure, Found, Model, Notice, WriteJob, Written};
 use crate::sources::{Sources, Writes};
 use crate::thumbs::ThumbStore;
 use crate::ui::{self, Action, DrawnCard, Page, View, ViewState};
@@ -79,7 +81,7 @@ pub struct Library {
 }
 
 struct Scan {
-    task: Task<LibraryScan>,
+    task: Task<Found>,
     started: u64,
 }
 
@@ -134,8 +136,9 @@ impl Library {
             return;
         }
         let started = self.model.scan_started();
-        let own = Arc::clone(&self.sources.library);
-        self.scan = Some(Scan { task: background.spawn(move || library::scan(&own)), started });
+        let (own, known) = (Arc::clone(&self.sources.library), self.model.known());
+        let task = background.spawn(move || Found::of(library::scan(&own), &known));
+        self.scan = Some(Scan { task, started });
     }
 
     /// A clip the recorder saved after the last scan (`ClipSaved`): read on a worker, it joins
@@ -177,8 +180,8 @@ impl Library {
     /// Deletes the clip here as the user's delete does, with the next frame, by the files `seen` had when
     /// they were asked: the delete dialog's "also there" once the add-on deleted the copy
     /// ([`crate::AddonAsk::then_delete`]).
-    pub fn delete_here(&mut self, seen: ClipEntry) {
-        self.head_changes.push((seen.id, Change::Delete(Box::new(seen))));
+    pub fn delete_here(&mut self, seen: Arc<ClipEntry>) {
+        self.head_changes.push((seen.id, Change::Delete(seen)));
     }
 
     /// The clip `id` stays although a delete asked for it: its copy could not be deleted, and the
@@ -194,7 +197,7 @@ impl Library {
 
     /// The clips whose video is on this PC, newest first: what retention plans with and the
     /// storage figures count (a clip only on a copy is neither).
-    pub fn entries_here(&self) -> Vec<ClipEntry> {
+    pub fn entries_here(&self) -> Vec<Arc<ClipEntry>> {
         let model = &self.model;
         model.shown().iter().filter(|entry| model.is_here(entry.id)).cloned().collect()
     }
@@ -221,12 +224,17 @@ impl Library {
     }
 
     /// The clips as shown, the user's waiting edits included, newest first.
-    pub fn entries(&self) -> &[ClipEntry] {
+    pub fn entries(&self) -> &[Arc<ClipEntry>] {
         self.model.shown()
     }
 
     pub fn entry(&self, id: ClipId) -> Option<&ClipEntry> {
         self.model.entry(id)
+    }
+
+    /// The entry of the clip `id` for whoever keeps it as it is now, such as a question about it.
+    pub fn shared(&self, id: ClipId) -> Option<&Arc<ClipEntry>> {
+        self.model.shared(id)
     }
 
     /// The clips before and after `id` in the page's order: the editor's previous and next.
@@ -324,18 +332,22 @@ impl Library {
         self.thumbs.fill(false, &background.spawner());
     }
 
+    /// The app shows another page: what add-ons have open in this one is closed.
+    pub fn left(&mut self, places: &Places) {
+        ui::left(&mut self.state, places);
+    }
+
     /// The cards the last frame drew, in drawing order, with their rects.
     pub fn drawn_cards(&self) -> &[DrawnCard] {
         &self.state.grid.drawn
     }
 
     /// Draws the head's controls (the search and the filter, or the selection bar) into `ui`
-    /// from its cursor: the app's head calls it between its name and its status. `places` has the
-    /// add-ons' buttons for the selection.
-    pub fn show_head(&mut self, ui: &mut Ui, places: Option<&ui_view::Places>) {
-        let mut page = self.page();
-        page.places = places;
-        ui::show_head(ui, &mut page);
+    /// from its cursor: the app's head calls it between its name and its status. `painter` draws what
+    /// the add-ons have for the selection.
+    pub fn show_head(&mut self, ui: &mut Ui, painter: Option<Painter<'_>>) {
+        let mut page = self.page().with_places(painter.as_ref().map(|painter| painter.places));
+        ui::show_head(ui, &mut page, painter);
         let mut changes = std::mem::take(&mut page.changes);
         self.head_changes.append(&mut changes);
     }
@@ -360,7 +372,12 @@ impl Library {
             changes: Vec::new(),
             batch: Vec::new(),
             places: None,
+            taken: Taken::default(),
             hand: ui::Hand::Free,
+            hovered: None,
+            has_wall: false,
+            rows: Vec::new(),
+            lines: Vec::new(),
             is_covered: false,
         }
     }
@@ -414,8 +431,8 @@ impl Library {
         let mut changes = self.take_retries(&ctx, view.background);
         changes.append(&mut self.head_changes);
         self.thumbs.receive(pass, now);
-        let mut page = self.page();
-        page.places = view.places;
+        let places = view.painter.as_ref().map(|painter| painter.places);
+        let mut page = self.page().with_places(places);
         ui::show(ui, &mut page, view);
         changes.append(&mut page.changes);
         let batch = std::mem::take(&mut page.batch);

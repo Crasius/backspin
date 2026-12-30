@@ -4,9 +4,10 @@
 //! was asked ([`StandIn::calls`]).
 //!
 //! It is strict where the real one is: a part with another length than signed, without its
-//! `Content-MD5`, or with an `x-amz-` header is refused, and a call without the last access token
-//! gets 401. The refresh token spent last is taken once more, for an answer that was lost; any other
-//! spent one ends the sign-in.
+//! `Content-MD5`, or with an `x-amz-` header is refused, and a call without an access token that
+//! holds gets 401. One holds until it runs out ([`StandIn::end_access`]), also when a newer one was
+//! given meanwhile: two calls refused at the same time may bring one each. The refresh token spent
+//! last is taken once more, for an answer that was lost; any other spent one ends the sign-in.
 //!
 //! Every run of the add-on gets a port of its own ([`StandIn::next_door`]), and the stand-in hears
 //! nothing more on the one before. A run ends inside the test's process, so a thread of it can
@@ -45,6 +46,10 @@ pub struct Object {
     pub etag: String,
 }
 
+/// An answer in place of the real one: the method of the call, a part of its path, the status and the
+/// body.
+pub type Refusal = (&'static str, &'static str, u16, Value);
+
 /// Answers the stand-in keeps after it did what was asked.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Holds {
@@ -78,11 +83,13 @@ pub struct State {
     pub uploads: BTreeMap<String, Upload>,
     pub objects: BTreeMap<String, Object>,
     ids: u32,
-    /// The tokens that hold now, and how many were given out.
+    /// The refresh token that holds.
     refresh: Option<String>,
     /// The refresh token spent last, until it is taken once more.
     spent: Option<String>,
-    access: Option<String>,
+    /// The access tokens that still hold.
+    access: Vec<String>,
+    /// How many of each were given out.
     given: u32,
     pub revoked: u32,
     /// The code and the challenge of the browser's part.
@@ -91,8 +98,12 @@ pub struct State {
     pub signed: u32,
     pub signed_from: u32,
     pub ran_out: Option<u16>,
-    /// Answers to give once in place of the real one, by the method and a part of the path.
-    pub once: Vec<(&'static str, &'static str, u16, Value)>,
+    /// Answers to give once in place of the real one. Only for a call that one part of the app alone
+    /// makes: the account is read for the page, for the list of the clips and after an upload, and the
+    /// one a test means may come second.
+    pub once: Vec<Refusal>,
+    /// The answer to every such call until this is none again.
+    pub refuses: Option<Refusal>,
     /// The seconds those answers name until the next try.
     pub retry_after: u32,
     /// The host its signed addresses name in place of its own.
@@ -149,7 +160,7 @@ impl State {
         let (refresh, access) =
             (format!("hush-refresh-{}", self.given), format!("hush-access-{}", self.given));
         self.refresh = Some(refresh.clone());
-        self.access = Some(access.clone());
+        self.access.push(access.clone());
         json!({ "access_token": access, "token_type": "Bearer", "expires_in": 3600,
                 "refresh_token": refresh })
     }
@@ -281,12 +292,12 @@ impl StandIn {
 
     /// The service ends every sign-in.
     pub fn end_sign_ins(&self) {
-        self.set(|state| (state.refresh, state.access) = (None, None));
+        self.set(|state| (state.refresh, state.access) = (None, Vec::new()));
     }
 
-    /// The access token runs out.
+    /// The access tokens run out.
     pub fn end_access(&self) {
-        self.set(|state| state.access = None);
+        self.set(|state| state.access.clear());
     }
 
     /// The browser's part up to the redirect: checks what the app asked for in `address` and
@@ -410,12 +421,10 @@ impl StandIn {
 }
 
 fn answer(state: &mut State, call: &Call) -> Reply {
-    let once = state
-        .once
-        .iter()
-        .position(|(method, path, ..)| *method == call.method && call.path.contains(path));
-    if let Some(at) = once {
-        let (_, _, status, body) = state.once.remove(at);
+    let is_it = |(method, path, ..): &Refusal| *method == call.method && call.path.contains(path);
+    let once = state.once.iter().position(is_it).map(|at| state.once.remove(at));
+    let refused = once.or_else(|| state.refuses.clone().filter(is_it));
+    if let Some((_, _, status, body)) = refused {
         let mut reply = reply(status, &body);
         reply.headers.push(("retry-after", state.retry_after.to_string()));
         return reply;
@@ -430,8 +439,8 @@ fn answer(state: &mut State, call: &Call) -> Reply {
     if agent != concat!("Backspin/", env!("CARGO_PKG_VERSION")) {
         state.problems.push(format!("the app calls itself {agent:?}"));
     }
-    let held = state.access.as_ref().map(|access| format!("Bearer {access}"));
-    if held.is_none() || call.headers.get("authorization") != held.as_ref() {
+    let token = call.headers.get("authorization").and_then(|own| own.strip_prefix("Bearer "));
+    if !token.is_some_and(|token| state.access.iter().any(|held| held == token)) {
         return reply(401, &json!({ "title": "Unauthorized" }));
     }
     api(state, call)
@@ -468,7 +477,7 @@ fn connect(state: &mut State, call: &Call) -> Reply {
         }
         _ => {
             // A spent token ends the whole sign-in.
-            (state.refresh, state.access) = (None, None);
+            (state.refresh, state.access) = (None, Vec::new());
             refused
         }
     }

@@ -22,7 +22,7 @@ Take the first line that fits. Most wishes end at the first.
 
 | You want to add | It goes into | The rest follows |
 |---|---|---|
-| A component: a gauge, a badge, a calendar | One file in `crates/backspin/src/view/kit` with the function, its words and its `examples()`, and one line in `ALL` | Gallery, `backspin preview`, reference, the pictures of `ui-view`, and the tests that a screen reader can name it and the keyboard can use it |
+| A component: a gauge, a badge, a calendar | One file in `crates/backspin/src/view/kit` with the function and its words, and a specimen of it in the example add-on `gallery` | `backspin preview`, reference, the documentation's pictures, and the tests that a screen reader can name it and the keyboard can use it |
 | A word for a look: a blur, a second shadow | `Paint` or `Room` in the contract's `view/style.rs`, a method in the SDK's `style.rs`, its meaning in the core's `paint/` | Every state, `within`, easing and areas of a drawing have it at once. A painter is touched only for pixels it cannot make yet |
 | A state | `State` in the contract's `view/when.rs`, a line in `states!`, its answer in the core's `alive.rs` | The compiler names the last two |
 | A gesture | `Gesture` in the contract's `view/hands.rs`, a word in the SDK's `hands.rs`, how it is told apart in the core's `hands/gestures.rs` | Both painters, as they only bring the pointer and the keys |
@@ -38,16 +38,29 @@ Two questions before the second half of the table: can a component do it? And is
 crates/backspin/src/view/kit/ring.rs
     /// How far something is, from 0 to 1, as a ring around its number: `ring("Uploaded", 0.72)`.
     pub fn ring(name: impl Into<String>, part: f32) -> View { .. }
-    pub(super) fn examples() -> Vec<Example> { .. }
 
-crates/backspin/src/view/kit/mod.rs
-    ("ring", ring::examples),
+addons/examples/gallery/src/kit.rs
+    specimen!(ring, "Ring"),
+
+    fn ring(&self) -> View {
+        kit::ring("Uploaded", 0.72)
+    }
 ```
 
 - The name comes first when nothing in it can be read aloud.
 - What the user changes is `&impl Bind<T>`, so a `State`, a `Saved` and a plain value all fit.
 - Everything the pointer shows is a `when`. A handler is for what the add-on has to know.
-- The examples are the states worth looking at: usual, narrow, empty, very long, not usable.
+- A specimen is the shortest code that makes its picture, with words somebody could have written. Its states (hover, pressed, focus, not usable) are drawn by themselves; what a hand opens or drags is a line in `POSED` of the gallery's tests.
+
+## The catalogue
+
+`addons/examples/gallery` has one specimen for every building block, not only for the kit: a function whose body is the code the documentation shows. `backspin preview gallery` shows them all, and
+
+```
+python scripts/catalog.py <folder> --released <tag> [--sheet <folder>]
+```
+
+draws each in both themes and every state, puts the code beside it and writes `catalog.json`, which the documentation is built from. Run it again after a change of the SDK. `--check` alone names what the SDK has and no specimen shows.
 
 ## What a change must not break
 
@@ -73,7 +86,7 @@ The longest part is words with several looks in one line; the rest is a few hund
 
 | It says | Do |
 |---|---|
-| ``` `x` is missing in `ALL` ``` | Add the component's line |
+| ``` the gallery shows no `x` ``` | Add its specimen to `addons/examples/gallery/src/kit.rs` |
 | `has no words for a screen reader` | Give what can be clicked a name: `pressable("..", face)`, `.named("..")`, `.hint("..")` |
 | `answers a hand and no key` | Use a control with a face, or add a `Key` |
 | `the contract changed` | Is it meant? Then write it anew, and say in the commit why it is safe |

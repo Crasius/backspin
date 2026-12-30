@@ -89,7 +89,7 @@ impl Heights {
 
 /// What tells the child at `index` of `node` apart from the others: the number of the row in a long
 /// list, whatever window of the rows is made, and its place in any other node.
-pub(crate) fn number(node: &Node, index: usize) -> usize {
+pub fn number(node: &Node, index: usize) -> usize {
     let Kind::List { first, heads, has_head, .. } = &node.kind else { return index };
     match index.checked_sub(usize::from(*has_head)) {
         Some(at) => *first as usize + at,

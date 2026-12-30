@@ -56,6 +56,8 @@
     "missing": "{path} was not found. Pick the game's own .exe file in its install folder.",
     "own": "{name} is Backspin itself. Pick the game's own .exe file in its install folder.",
     "unnamed": "Game",
+    "new_rules": "Reading the new rules of {game}",
+    "old_rules": "{why}. Backspin goes on with the ones before.",
     "not_written": "games.json was not written ({error}); the change holds until the recorder exits"
   },
   "codecs": {

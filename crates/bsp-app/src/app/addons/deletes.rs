@@ -89,7 +89,7 @@ pub fn on_note(app: &mut App, ctx: &Context, note: &Note) -> bool {
     if result.is_err() {
         stays(app, ctx, clip);
     } else if let Some(seen) = then_delete.filter(|_| is_last) {
-        app.library.delete_here(*seen);
+        app.library.delete_here(seen);
     }
     start(app, ctx);
     is_one_of_many

@@ -311,12 +311,8 @@
     },
     "why": {
       "small_already": "Der Clip ist schon so klein.",
-      "no_track": "Der Clip hat diese Tonspur nicht.",
-      "not_here": "Das Video ist nicht auf diesem PC.",
       "one_at_a_time": "Nur mit einem einzelnen Clip.",
-      "not_all_here": "Das Video eines ausgewählten Clips ist nicht auf diesem PC.",
-      "apart": "Die ausgewählten Clips liegen in verschiedenen Ordnern.",
-      "saving": "Eine Änderung an einem ausgewählten Clip wird noch gespeichert."
+      "apart": "Die ausgewählten Clips liegen in verschiedenen Ordnern."
     }
   }
 }

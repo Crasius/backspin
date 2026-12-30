@@ -3,9 +3,9 @@
 
 use backspin::prelude::*;
 
-use crate::Workbench;
+use crate::{Workbench, page_intro};
 
-struct CommandItem {
+struct Command {
     id: &'static str,
     group: &'static str,
     label: &'static str,
@@ -13,43 +13,43 @@ struct CommandItem {
     icon: Icon,
 }
 
-const COMMANDS: &[CommandItem] = &[
-    CommandItem {
+const COMMANDS: &[Command] = &[
+    Command {
         id: "save-clip",
         group: "Recording",
         label: "Save last 30 seconds",
         shortcut: "Ctrl+Shift+S",
         icon: Icon::RECORD,
     },
-    CommandItem {
+    Command {
         id: "bookmark",
         group: "Recording",
         label: "Drop timeline bookmark",
         shortcut: "F9",
         icon: Icon::BOOKMARK_SIMPLE,
     },
-    CommandItem {
+    Command {
         id: "trim-clip",
         group: "Clips",
         label: "Open trim editor",
         shortcut: "T",
         icon: Icon::SCISSORS,
     },
-    CommandItem {
+    Command {
         id: "export-phone",
         group: "Clips",
         label: "Export portable copy for phone",
         shortcut: "Ctrl+E",
         icon: Icon::EXPORT,
     },
-    CommandItem {
+    Command {
         id: "mute-mic",
         group: "Audio",
         label: "Toggle microphone track",
         shortcut: "Ctrl+M",
         icon: Icon::MICROPHONE_SLASH,
     },
-    CommandItem {
+    Command {
         id: "audio-mix",
         group: "Audio",
         label: "Adjust game and voice mix",
@@ -58,148 +58,24 @@ const COMMANDS: &[CommandItem] = &[
     },
 ];
 
-fn matches_query(label: &str, query: &str) -> bool {
-    let q = query.trim().to_lowercase();
-    if q.is_empty() {
-        return true;
-    }
-    let lower = label.to_lowercase();
-    if lower.contains(&q) {
-        return true;
-    }
-    let mut chars = q.chars();
-    let mut want = chars.next();
-    for ch in lower.chars() {
-        if Some(ch) == want {
-            want = chars.next();
-            if want.is_none() {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-fn highlighted_pieces(label: &str, query: &str) -> Vec<Piece> {
-    let q: Vec<char> = query.trim().to_lowercase().chars().collect();
-    if q.is_empty() {
-        return vec![piece(label)];
-    }
-    let mut out = Vec::new();
-    let mut qi = 0;
-    let mut plain = String::new();
-    let mut marked = String::new();
-    let flush_plain = |buf: &mut String, out: &mut Vec<Piece>| {
-        if !buf.is_empty() {
-            out.push(piece(std::mem::take(buf)));
-        }
-    };
-    let flush_marked = |buf: &mut String, out: &mut Vec<Piece>| {
-        if !buf.is_empty() {
-            out.push(
-                piece(std::mem::take(buf))
-                    .strong()
-                    .ink(Tone::Accent)
-                    .fill(Color::Tone(Tone::Accent).faded(0.18)),
-            );
-        }
-    };
-    for ch in label.chars() {
-        let lower = ch.to_lowercase().next().unwrap_or(ch);
-        if qi < q.len() && lower == q[qi] {
-            flush_plain(&mut plain, &mut out);
-            marked.push(ch);
-            qi += 1;
-        } else {
-            flush_marked(&mut marked, &mut out);
-            plain.push(ch);
-        }
-    }
-    flush_plain(&mut plain, &mut out);
-    flush_marked(&mut marked, &mut out);
-    out
-}
+const PALETTE_WIDTH: f32 = 640.0;
 
 impl Workbench {
     pub fn palette_page(&self) -> View {
-        let query = self.palette_query.get();
-        let filtered: Vec<&CommandItem> =
-            COMMANDS.iter().filter(|own| matches_query(own.label, &query)).collect();
-        let last_run = self.palette_ran.get();
-
-        let body = if filtered.is_empty() {
-            vec![empty(
-                Icon::MAGNIFYING_GLASS,
-                "No commands found",
-                "Try another word such as clip, bookmark, export or mic.",
-            )]
-        } else {
-            let mut rows = Vec::new();
-            let mut current_group = "";
-            for cmd in &filtered {
-                if cmd.group != current_group {
-                    current_group = cmd.group;
-                    rows.push(
-                        small(cmd.group.to_uppercase())
-                            .muted()
-                            .strong()
-                            .pad(Pads::each([8.0, 10.0, 2.0, 10.0])),
-                    );
-                }
-                let line = pressable(
-                    cmd.label,
-                    row((
-                        icon(cmd.icon.clone()).size(16.0).ink(Color::Muted),
-                        text(highlighted_pieces(cmd.label, &query)).grow(),
-                        kit::keycaps(cmd.shortcut),
-                    ))
-                    .gap(Space::Medium)
-                    .align(Align::Center)
-                    .pad(Pads::of(10.0, 8.0)),
-                )
-                .on_click(Self::palette_run_id.with(cmd.id))
-                .key(cmd.id);
-                rows.push(line);
-            }
-            rows
-        };
-
+        let intro = page_intro(
+            "Command Palette",
+            "Filter commands by name, walk results with arrows while typing, press Enter to run.",
+        );
         // The arrows walk the lines while the user types, and Enter runs the marked one.
-        let palette_box = card(
-            finder(&self.palette_query, body)
-                .placeholder("Type a command...")
-                .named("Command search")
-                .focused(),
-        )
-        .max_width(640.0)
-        .width(share(1.0))
-        .stands(Align::Center);
-
-        let ran_banner = last_run.map(|name| {
-            row((
-                icon(Icon::CHECK_CIRCLE).size(16.0).ink(Tone::Good),
-                small(format!("Ran command: {name}")),
-            ))
-            .gap(Space::Small)
-            .pad(Pads::of(12.0, 6.0))
-            .corners(Corners::Control)
-            .fill(Color::Tone(Tone::Good).faded(0.12))
-            .max_width(640.0)
-            .stands(Align::Center)
-        });
-
+        let palette = finder(&self.palette_query, self.palette_lines())
+            .placeholder("Type a command...")
+            .named("Command search")
+            .focused();
         scroll(
             column((
-                column((
-                    title("Command Palette"),
-                    small("Filter commands by name, walk results with arrows while typing, press Enter to run.")
-                        .muted(),
-                ))
-                .gap(2.0)
-                .max_width(640.0)
-                .stands(Align::Center),
-                palette_box,
-                ran_banner,
+                intro.max_width(PALETTE_WIDTH).stands(Align::Center),
+                card(palette).max_width(PALETTE_WIDTH).width(share(1.0)).stands(Align::Center),
+                self.palette_last_command.get().map(ran_banner),
             ))
             .gap(Space::Medium)
             .pad(Space::Large)
@@ -207,11 +83,93 @@ impl Workbench {
         )
     }
 
-    fn palette_run_id(&self, id: &'static str) {
-        if let Some(cmd) = COMMANDS.iter().find(|own| own.id == id) {
-            self.palette_ran.set(Some(cmd.label.to_owned()));
+    fn palette_lines(&self) -> Vec<View> {
+        let query = self.palette_query.get();
+        let found: Vec<&Command> =
+            COMMANDS.iter().filter(|command| matches_query(command.label, &query)).collect();
+        if found.is_empty() {
+            return vec![empty(
+                Icon::MAGNIFYING_GLASS,
+                "No commands found",
+                "Try another word such as clip, bookmark, export or mic.",
+            )];
         }
+        let mut lines = Vec::new();
+        for group in found.chunk_by(|command, next| command.group == next.group) {
+            lines.push(group_title(group[0].group));
+            lines.extend(group.iter().map(|command| command_line(command, &query)));
+        }
+        lines
     }
+
+    fn run_command(&self, id: &'static str) {
+        let command = COMMANDS.iter().find(|command| command.id == id);
+        self.palette_last_command.set(command.map(|command| command.label));
+    }
+}
+
+fn ran_banner(command_label: &str) -> View {
+    row((
+        icon(Icon::CHECK_CIRCLE).size(16.0).ink(Tone::Good),
+        small(format!("Ran command: {command_label}")),
+    ))
+    .gap(Space::Small)
+    .pad(Pads::of(12.0, 6.0))
+    .corners(Corners::Control)
+    .fill(Color::Tone(Tone::Good).faded(0.12))
+    .max_width(PALETTE_WIDTH)
+    .stands(Align::Center)
+}
+
+fn group_title(group: &str) -> View {
+    small(group.to_uppercase()).muted().strong().pad(Pads::each([8.0, 10.0, 2.0, 10.0]))
+}
+
+fn command_line(command: &Command, query: &str) -> View {
+    let face = row((
+        icon(command.icon.clone()).size(16.0).ink(Color::Muted),
+        text(highlighted(command.label, query)).grow(),
+        kit::keycaps(command.shortcut),
+    ))
+    .gap(Space::Medium)
+    .align(Align::Center)
+    .pad(Pads::of(10.0, 8.0));
+    pressable(command.label, face).on_click(Workbench::run_command.with(command.id)).key(command.id)
+}
+
+/// Whether the letters of the query stand in the label in this order, others between them or not.
+fn matches_query(label: &str, query: &str) -> bool {
+    let label = label.to_lowercase();
+    let mut label_letters = label.chars();
+    let query = query.trim().to_lowercase();
+    query.chars().all(|wanted| label_letters.any(|letter| letter == wanted))
+}
+
+/// The label in pieces, those that matched the query lit up.
+fn highlighted(label: &str, query: &str) -> Vec<Piece> {
+    let query = query.trim().to_lowercase();
+    let mut wanted_letters = query.chars().peekable();
+    let mut pieces = Vec::new();
+    let mut letters = String::new();
+    let mut are_matched = false;
+    for letter in label.chars() {
+        let lowercase = letter.to_lowercase().next().unwrap_or(letter);
+        let is_match = wanted_letters.next_if_eq(&lowercase).is_some();
+        if is_match != are_matched && !letters.is_empty() {
+            pieces.push(label_piece(std::mem::take(&mut letters), are_matched));
+        }
+        letters.push(letter);
+        are_matched = is_match;
+    }
+    pieces.push(label_piece(letters, are_matched));
+    pieces
+}
+
+fn label_piece(letters: String, are_matched: bool) -> Piece {
+    if !are_matched {
+        return piece(letters);
+    }
+    piece(letters).strong().ink(Tone::Accent).fill(Color::Tone(Tone::Accent).faded(0.18))
 }
 
 #[cfg(test)]

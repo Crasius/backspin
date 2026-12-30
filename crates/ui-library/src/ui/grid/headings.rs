@@ -70,7 +70,7 @@ pub(super) fn show(
         ui.painter().hline(rect.left()..=rect.left() + width, y, line);
     }
     let id = Id::unique(("library group", added::walls::name_of(group), section.day));
-    let shown = added::heading::show(ui, (id, rect), &words, view.pictures.as_deref_mut());
+    let shown = added::heading::show(ui, (id, rect), &words, view.pictures());
     if let Some(more) = shown.1.filter(Response::clicked) {
         let below = Response { rect: more.rect, ..shown.0.clone() };
         ui_widgets::controls::menu::toggle_below(ui, &below);
@@ -130,8 +130,8 @@ fn heading_menu(
     }
     let clips: Vec<ClipId> =
         section.range.clone().filter_map(|place| clip_at(page, place)).collect();
-    let target = added::menu::Target::of((places, Place::GroupMenu), page.model, &clips, None);
-    added::menu::heading(ui, owner, group, &target)
+    let target = added::menu::target_of((places, Place::GroupMenu), page.model, &clips, None);
+    added::menu::heading(ui, owner, group, (&target, page.model))
 }
 
 /// A day's heading: its name in 15/600 and its count in 13 px secondary, on one baseline 10

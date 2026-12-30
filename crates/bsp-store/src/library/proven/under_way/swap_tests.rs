@@ -270,7 +270,6 @@ mod os_bound {
 
     use super::*;
     use crate::library::input::Part;
-    use crate::library::lock::tests::{SCOPE_ENV, scope};
     use crate::scratch::paths_in;
 
     /// The step of the cut at which the program dies.
@@ -306,7 +305,7 @@ mod os_bound {
         let test =
             "library::proven::under_way::swap::tests::os_bound::cuts_a_clip_until_it_is_killed";
         let mut part = part(test, scratch.path());
-        part.env(STEP, step.to_string()).env(SCOPE_ENV, scope());
+        part.env(STEP, step.to_string());
         killed_at_work(&mut part, || {
             // It is at work, so nobody ends it.
             let before = folder(&entry);

@@ -101,6 +101,8 @@ use step::{Put, Step};
 
 pub use bell::{Bell, Reader};
 pub(crate) use database::LAYOUT;
+#[cfg(any(test, feature = "test-support"))]
+pub(super) use database::key;
 pub use rows::Mark;
 
 /// How often what others wrote meanwhile is read again before a step or a look gives up. Each time

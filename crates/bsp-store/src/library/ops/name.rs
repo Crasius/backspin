@@ -25,6 +25,8 @@ use crate::library::{input, picture};
 
 /// `<stem> (2)` up to `<stem> (99)` before a new clip path gives up.
 const MAX_SUFFIX: u32 = 99;
+/// How often a name is tried that is denied with no writer's file there ([`claim`]; ours).
+const MAX_TRIES: u32 = 100;
 
 /// The video path of a new clip, which no other writer gets while this lives (module doc).
 #[derive(Debug)]
@@ -96,21 +98,26 @@ pub(in crate::library) fn claim(video: &Path) -> io::Result<Option<File>> {
             .custom_flags(FILE_FLAG_DELETE_ON_CLOSE.0)
             .open(&file)
     };
-    let is_held = |error: &io::Error| {
-        error.raw_os_error().map(i32::cast_unsigned) == Some(ERROR_SHARING_VIOLATION.0)
-            // On its way out: it is in the folder until its last handle is closed.
-            || error.kind() == io::ErrorKind::PermissionDenied
-                && Path::new(&file).try_exists().unwrap_or(false)
-    };
-    let held = open().or_else(|error| {
-        let is_denied = error.kind() == io::ErrorKind::PermissionDenied && !is_held(&error);
-        // It went since, or the folder takes no file, which the second try says.
-        if is_denied { open() } else { Err(error) }
-    });
-    match held {
-        Ok(held) => Ok(Some(held)),
-        Err(error) if is_held(&error) => Ok(None),
-        Err(error) => Err(error),
+    let mut tries = MAX_TRIES;
+    loop {
+        let error = match open() {
+            Ok(held) => return Ok(Some(held)),
+            Err(error) => error,
+        };
+        if error.raw_os_error().map(i32::cast_unsigned) == Some(ERROR_SHARING_VIOLATION.0) {
+            return Ok(None);
+        }
+        let is_denied = error.kind() == io::ErrorKind::PermissionDenied;
+        // On its way out: it is in the folder until its last handle is closed.
+        if is_denied && Path::new(&file).try_exists().unwrap_or(false) {
+            return Ok(None);
+        }
+        // It went since, and the next try may meet the file of yet another writer that goes; or the
+        // folder takes no file, and none of them does.
+        tries -= 1;
+        if !is_denied || tries == 0 {
+            return Err(error);
+        }
     }
 }
 

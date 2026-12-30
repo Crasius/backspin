@@ -3,17 +3,16 @@
 //! today's auto clips in the library for the auto clips per day: at the engine's start, and
 //! before an auto clip of a game whose count is used up, which it then writes or drops
 //! (`crate::clips::budget`). It writes no picture of a clip: the recorder decodes no video, and
-//! the app makes the picture on the GPU at the card's first view. One thread for the engine's life,
-//! fed by a bounded job channel. Each job's result goes back through the report callback, and
-//! its last report is [`DiskReport::Ended`], also when a job panicked: engine stop waits for it,
-//! unless the thread stands still.
+//! the app makes the picture on the GPU at the card's first view. One thread for the program's
+//! life, fed by a bounded job channel. Each job's result goes back through the report callback, the
+//! last one [`DiskReport::Done`]; who keeps the thread and the results is [`writes`].
 //!
 //! # A drive that hangs
 //! A read or a write takes as long as its drive does, and a read of the ring file stands behind a
 //! write of it that hangs. The engine stops when the computer goes to sleep, and starts again when
-//! it wakes, so it does not wait for that: a thread that made no step ([`Progress`]) for a whole
-//! wait is left to its end ([`DiskThread::leave`]). Its clip lands in the library when the drive
-//! comes back, without a word; when the program ends first, it is lost, as with any hanging drive.
+//! it wakes, so it waits [`HANGS_AFTER`] from the stop's beginning and no longer. What is under way
+//! then goes on, and the next engine hears of it. Only at the end of the program is it lost, once the
+//! thread made no step ([`Progress`]) for a whole wait, as with any hanging drive.
 //!
 //! # Reading the ring
 //! A clip's samples are laid out from the snapshot's packet records (`clips::timeline`,
@@ -29,9 +28,8 @@
 //! release and a game's end may flush two runs back to back. A manual clip with its second part,
 //! the previous holder's, also fits beside them. A full channel refuses
 //! the job, and the clip fails with `CommandFailed`; that takes clips of earlier moments still
-//! waiting on top of such a burst. The control thread does not wait for room: the disk thread
-//! hands each report to the control channel and waits for room there (crate doc, Queues), so a
-//! control thread waiting for the disk queue could wait for itself. Each waiting job keeps its
+//! waiting on top of such a burst. The control thread does not wait for room: a drive that hangs
+//! would hold it up. Each waiting job keeps its
 //! snapshot's ring blocks alive (`bsp_ring`, Why blocks are reference counted), so the bound also
 //! caps what the queue holds beyond the ring's budget.
 //!
@@ -61,12 +59,13 @@
 //! snapshot's blocks when the save ends. A disk thread preempted inside the heap's lock would hold
 //! such an allocation up. The measurements did not show it \[untested\].
 
-use std::cell::RefCell;
+pub(crate) mod writes;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, SyncSender};
-use std::thread::{self, JoinHandle};
+use std::thread;
 
 use bsp_i18n::t;
 use bsp_media::{MediaError, SampleSource, SourcedClip, SourcedTrack, TrackSpec};
@@ -74,7 +73,7 @@ use bsp_model::clip::ClipKind;
 use bsp_model::event::Event;
 use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
-use bsp_model::time::WallTime;
+use bsp_model::time::{TimeSpan, WallTime};
 use bsp_model::units::ByteSize;
 use bsp_ring::{PacketReader, Snapshot, SnapshotPacket};
 use bsp_store::library::catalogue::Catalogue;
@@ -94,6 +93,10 @@ use crate::ring::order::Loss;
 const MANUAL_ROOM: usize = 2;
 /// The job channel's bound (module doc, The queue).
 pub(crate) const DISK_JOBS: usize = crate::control::MAX_RUNS * bsp_policy::MAX_GROUPS + MANUAL_ROOM;
+/// How long a stop waits for what is being written, and the program's end for a step of it, before
+/// they take its drive for one that hangs (module doc), our own: far above a write beside a reader
+/// that never lets the drive idle.
+pub(crate) const HANGS_AFTER: TimeSpan = TimeSpan::from_secs(10);
 
 /// The steps the disk thread made (module doc, A drive that hangs): each sample it read, and each
 /// part of its work it ended.
@@ -103,6 +106,10 @@ pub(crate) struct Progress(Arc<AtomicU64>);
 impl Progress {
     fn step(&self) {
         self.0.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn steps(&self) -> u64 {
+        self.0.load(Ordering::Relaxed)
     }
 }
 
@@ -128,9 +135,10 @@ pub(crate) enum DiskJob {
     /// An auto clip of a game whose count of auto clips per day is used up: written unless the
     /// library holds the limit (`crate::clips::budget`, The library decides).
     Limited(Box<ClipJob>, DayLimit),
-    /// The engine started: recover a crashed recording, then sum the auto clips of the local
-    /// day of `local_now`.
+    /// The engine started: recover a crashed recording if it `recovers`, then sum the auto clips of
+    /// the local day of `local_now`.
     Startup {
+        recovers: bool,
         library: Arc<Catalogue>,
         local_now: WallTime,
         utc_offset_minutes: i32,
@@ -169,149 +177,38 @@ pub(crate) enum DiskReport {
         held: ByteSize,
         limit: ByteSize,
     },
-    /// The thread ends; no report follows.
-    Ended,
+    /// The job ran; its other reports came before.
+    Done,
 }
 
-/// Reports [`DiskReport::Ended`] when dropped, so a job's panic reports it too.
-struct End<'a, F: Fn(DiskReport)>(&'a F);
-
-impl<F: Fn(DiskReport)> Drop for End<'_, F> {
-    fn drop(&mut self) {
-        (self.0)(DiskReport::Ended);
-    }
-}
-
-pub(crate) struct DiskThread {
-    jobs: Option<SyncSender<DiskJob>>,
-    thread: Option<JoinHandle<()>>,
-    /// Its [`DiskReport::Ended`] arrived ([`DiskThread::take_end`]).
-    ended: bool,
-    /// The clips queued and not yet reported ([`DiskThread::reported`]), with their game; at most
-    /// [`DISK_JOBS`] and the one in work.
-    writes: RefCell<Vec<(ClipId, GameId)>>,
-    progress: Progress,
-    /// How many steps it had made at the last look ([`DiskThread::stands_still`]).
-    seen: Option<u64>,
-    /// The jobs queued and not yet reported, for the tests' wait ([`DiskThread::await_idle`]).
-    #[cfg(test)]
-    pending: std::sync::Arc<tests::Pending>,
-}
+/// The way to the thread, which ends after the queued jobs once this is dropped. Nobody joins it: a
+/// drive that hangs would hold them up.
+pub(crate) struct DiskThread(SyncSender<DiskJob>);
 
 impl DiskThread {
-    pub(crate) fn spawn(report: impl Fn(DiskReport) + Send + 'static) -> std::io::Result<Self> {
+    /// Starts it; it counts its steps in `steps`.
+    pub(crate) fn spawn(
+        report: impl Fn(DiskReport) + Send + 'static,
+        steps: Progress,
+    ) -> std::io::Result<Self> {
         let (jobs, receiver) = mpsc::sync_channel::<DiskJob>(DISK_JOBS);
-        #[cfg(test)]
-        let pending = std::sync::Arc::new(tests::Pending::default());
-        #[cfg(test)]
-        let done = std::sync::Arc::clone(&pending);
-        let progress = Progress::default();
-        let steps = progress.clone();
-        let thread =
+        let _left_to_its_end =
             thread::Builder::new().name("bsp-engine disk".to_owned()).spawn(move || {
-                let _end = End(&report);
                 if let Err(error) = platform::begin_background_mode() {
                     tracing::warn!("the disk thread stays at normal priority: {error}");
                 }
                 while let Ok(job) = receiver.recv() {
                     run(job, &steps, &report);
                     steps.step();
-                    #[cfg(test)]
-                    done.finished();
+                    report(DiskReport::Done);
                 }
             })?;
-        Ok(Self {
-            jobs: Some(jobs),
-            thread: Some(thread),
-            ended: false,
-            writes: RefCell::default(),
-            progress,
-            seen: None,
-            #[cfg(test)]
-            pending,
-        })
+        Ok(Self(jobs))
     }
 
-    /// Queues `job`; `false` when the queue is full or closed (the job is dropped).
+    /// Queues `job`; `false` when the queue is full (the job is dropped).
     pub(crate) fn submit(&self, job: DiskJob) -> bool {
-        let clip = match &job {
-            DiskJob::Clip(clip) | DiskJob::Limited(clip, _) => {
-                Some((clip.draft.id, clip.draft.game.clone()))
-            }
-            DiskJob::Startup { .. } => None,
-        };
-        #[cfg(test)]
-        self.pending.queued();
-        let queued = self.jobs.as_ref().is_some_and(|jobs| jobs.try_send(job).is_ok());
-        #[cfg(test)]
-        if !queued {
-            self.pending.finished();
-        }
-        self.writes.borrow_mut().extend(clip.filter(|_| queued));
-        queued
-    }
-
-    /// Blocks until every job queued so far ran and its reports were handed to the report
-    /// callback (a test seam: the control tests' harness takes the reports at a fixed tick of
-    /// its manual clock).
-    #[cfg(test)]
-    pub(crate) fn await_idle(&self) {
-        self.pending.await_none();
-    }
-
-    /// The report of the clip `id` arrived.
-    pub(crate) fn reported(&self, id: ClipId) {
-        self.writes.borrow_mut().retain(|(own, _)| *own != id);
-    }
-
-    /// Whether a clip of `game` waits for the disk.
-    pub(crate) fn writes(&self, game: &GameId) -> bool {
-        self.writes.borrow().iter().any(|(_, own)| own == game)
-    }
-
-    /// Closes the queue and waits until the thread ended, keeping `self` (a test seam: its last
-    /// reports then wait in the control channel).
-    #[cfg(test)]
-    pub(crate) fn await_end(&mut self) {
-        self.close();
-        if let Some(thread) = self.thread.take() {
-            thread.join().expect("the disk thread ends without a panic");
-        }
-    }
-
-    /// No more jobs: the thread ends after the queued ones.
-    pub(crate) fn close(&mut self) {
-        self.jobs = None;
-    }
-
-    /// The thread's [`DiskReport::Ended`] arrived.
-    pub(crate) fn take_end(&mut self) {
-        self.ended = true;
-    }
-
-    pub(crate) fn has_ended(&self) -> bool {
-        self.ended
-    }
-
-    /// Whether it made no step since the last look; the first look finds none that stands still.
-    pub(crate) fn stands_still(&mut self) -> bool {
-        let steps = self.progress.0.load(Ordering::Relaxed);
-        self.seen.replace(steps) == Some(steps)
-    }
-
-    /// Leaves the thread to its end (module doc, A drive that hangs).
-    pub(crate) fn leave(&mut self) {
-        self.close();
-        drop(self.thread.take());
-    }
-
-    pub(crate) fn join(mut self) {
-        self.close();
-        if let Some(thread) = self.thread.take()
-            && thread.join().is_err()
-        {
-            tracing::error!("the disk thread panicked");
-        }
+        self.0.try_send(job).is_ok()
     }
 }
 
@@ -331,8 +228,8 @@ fn run(job: DiskJob, steps: &Progress, report: &impl Fn(DiskReport)) {
                 report_clip(&mut job, steps, report);
             }
         }
-        DiskJob::Startup { library, local_now, utc_offset_minutes } => {
-            if let Some(recovered) = state::recover(&library) {
+        DiskJob::Startup { recovers, library, local_now, utc_offset_minutes } => {
+            if let Some(recovered) = recovers.then(|| state::recover(&library)).flatten() {
                 report(DiskReport::Recovered(recovered));
             }
             let day = local_day(local_now);
@@ -450,68 +347,14 @@ impl SampleSource for RingSource<'_> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Condvar, Mutex, PoisonError, mpsc};
+    use std::sync::mpsc;
 
     use bsp_model::time::WallTime;
     use bsp_store::AppPaths;
     use bsp_store::library::catalogue::Catalogue;
 
-    use super::{DiskJob, DiskReport, DiskThread};
+    use super::{DiskJob, DiskThread, Progress};
     use crate::clips::platform::probes::thread_priorities;
-
-    /// The count of jobs queued and not yet reported, and its change.
-    #[derive(Default)]
-    pub(super) struct Pending {
-        count: Mutex<usize>,
-        changed: Condvar,
-    }
-
-    impl Pending {
-        pub(super) fn queued(&self) {
-            *self.count.lock().unwrap_or_else(PoisonError::into_inner) += 1;
-        }
-
-        pub(super) fn finished(&self) {
-            let mut count = self.count.lock().unwrap_or_else(PoisonError::into_inner);
-            *count = count.saturating_sub(1);
-            self.changed.notify_all();
-        }
-
-        pub(super) fn await_none(&self) {
-            let count = self.count.lock().unwrap_or_else(PoisonError::into_inner);
-            let _none = self
-                .changed
-                .wait_while(count, |count| *count > 0)
-                .unwrap_or_else(PoisonError::into_inner);
-        }
-    }
-
-    /// Engine stop waits for the thread's last report without a bound, so a job that panics must
-    /// not end the thread without it.
-    #[test]
-    fn a_disk_thread_reports_its_end_after_its_jobs_and_after_a_panic() {
-        for panics in [false, true] {
-            let root = std::env::temp_dir()
-                .join(format!("bsp-engine-disk-end-{panics}-{}", std::process::id()));
-            let paths = AppPaths::new(root.join("config"), root.join("local"), root.join("clips"));
-            let (sender, reports) = mpsc::channel();
-            let disk = DiskThread::spawn(move |report| {
-                let is_end = matches!(report, DiskReport::Ended);
-                sender.send(is_end).unwrap();
-                assert!(is_end || !panics, "the panic this test wants");
-            })
-            .unwrap();
-            let local_now = WallTime::from_unix_millis(1_700_000_000_000);
-            assert!(disk.submit(DiskJob::Startup {
-                library: Catalogue::of(&paths),
-                local_now,
-                utc_offset_minutes: 0,
-            }));
-            disk.join();
-            assert_eq!(reports.iter().collect::<Vec<_>>(), [false, true], "panics: {panics}");
-            let _absent = std::fs::remove_dir_all(root);
-        }
-    }
 
     #[test]
     fn the_disk_thread_works_in_background_mode() {
@@ -519,18 +362,18 @@ mod tests {
             std::env::temp_dir().join(format!("bsp-engine-disk-mode-{}", std::process::id()));
         let paths = AppPaths::new(root.join("config"), root.join("local"), root.join("clips"));
         let (sender, priorities) = mpsc::channel();
-        let disk = DiskThread::spawn(move |_report| {
-            sender.send(thread_priorities()).unwrap();
-        })
-        .unwrap();
+        let report = move |_report| sender.send(thread_priorities()).unwrap();
+        let disk = DiskThread::spawn(report, Progress::default()).unwrap();
         let local_now = WallTime::from_unix_millis(1_700_000_000_000);
         assert!(disk.submit(DiskJob::Startup {
+            recovers: true,
             library: Catalogue::of(&paths),
             local_now,
-            utc_offset_minutes: 0,
+            utc_offset_minutes: 0
         }));
-        let (_, memory) = priorities.recv().unwrap();
-        disk.join();
+        drop(disk);
+        // Its end closes the channel.
+        let (_, memory) = priorities.iter().last().unwrap();
         // Background mode lowers the memory priority to very low (module doc, Priority).
         assert_eq!(memory, 1);
         let _absent = std::fs::remove_dir_all(root);

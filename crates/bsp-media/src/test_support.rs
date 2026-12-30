@@ -20,7 +20,7 @@ use bsp_model::time::TimeSpan;
 use bsp_model::units::FrameRate;
 
 use crate::codec::av1::{OBU_SEQUENCE_HEADER, OBU_TEMPORAL_DELIMITER, is_sync_sample, obus};
-use crate::codec::{nal, sample_of};
+use crate::codec::{Units, nal, sample_of};
 use crate::{
     AudioSpec, ClipSummary, ClipTrack, ClipWriter, Durability, FragmentWriter, RecordingSummary,
     Sample, TrackSpec, VideoSpec, Window,
@@ -156,7 +156,7 @@ impl NalFixture {
     /// The MP4 sample of every frame.
     pub fn samples(&self) -> Vec<Vec<u8>> {
         let codec = self.video.as_video().unwrap().config.codec();
-        let sample = |frame: &Vec<u8>| sample_of(codec, frame, &mut Vec::new()).to_vec();
+        let sample = |frame: &Vec<u8>| sample_of(codec, frame, &mut Units::default()).to_vec();
         self.frames.iter().map(sample).collect()
     }
 }

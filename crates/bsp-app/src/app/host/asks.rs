@@ -20,6 +20,7 @@
 //! what a host asked goes with it ([`Asks::forget`]).
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use backspin_contract::encode;
@@ -57,7 +58,7 @@ pub struct Asks {
     /// The question that stood last frame: a new one takes the focus.
     stood: Option<u64>,
     /// The clips it wants to delete, as they were when it came.
-    seen: Vec<ClipEntry>,
+    seen: Vec<Arc<ClipEntry>>,
     /// The secret being typed.
     secret: String,
     sheets: Vec<Sheet>,
@@ -453,7 +454,7 @@ fn delete(
 ) -> Answer {
     let mut clips = std::mem::take(&mut app.host.asks.seen);
     if is_new {
-        let entry = |clip: &_| library_id(*clip).and_then(|clip| app.library.entry(clip));
+        let entry = |clip: &_| library_id(*clip).and_then(|clip| app.library.shared(clip));
         clips = asked.iter().filter_map(entry).cloned().collect();
     }
     clips.retain(|clip| app.library.entry(clip.id).is_some());
@@ -560,7 +561,7 @@ fn show_sheet(app: &mut App, ctx: &Context) {
     let has_question = !app.host.asks.questions.is_empty();
     let Some(sheet) = app.host.asks.sheets.last() else { return };
     let from = from(app, &sheet.added.addon);
-    let mut parts = AppParts::new(&app.library, &app.pictures);
+    let mut parts = AppParts::new(&app.library);
     let mut painter = Painter::new(&app.host.places, &mut app.pictures, &mut parts);
     let tallest = (ctx.content_rect().height() - 2.0 * tokens::SPACE_3XL).max(1.0);
     let (places, addon) = (&app.host.places, sheet.added.addon.as_str());

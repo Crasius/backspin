@@ -73,4 +73,6 @@ pub enum HudPart {
     Discs,
     /// The dead state's checks (`dead`).
     Dead,
+    /// Two numbers beside the picture's middle, which the game's code asks for (`counts`).
+    Counts,
 }

@@ -1,7 +1,7 @@
 {
   "addon": {
     "name": "Counter-Strike 2",
-    "description": "Auto clips of your multi-kills."
+    "description": "Auto clips of your multi-kills and clutches."
   },
   "may": {
     "game": "to notice kills and other moments"

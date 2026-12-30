@@ -18,7 +18,7 @@
 use std::time::Duration;
 
 use egui::epaint::Primitive;
-use egui::{RawInput, ViewportCommand, ViewportEvent, ViewportId, ViewportInfo};
+use egui::{Context, RawInput, ViewportCommand, ViewportEvent, ViewportId, ViewportInfo};
 use egui_winit::{ActionRequested, accesskit_winit};
 use winit::event::WindowEvent;
 use winit::event_loop::ActiveEventLoop;
@@ -30,7 +30,7 @@ use crate::{App, Frame};
 
 pub(crate) struct Page {
     app: Box<dyn App>,
-    ctx: egui::Context,
+    ctx: Context,
     state: egui_winit::State,
     info: ViewportInfo,
     /// The scale `info` was read on; none when something else may have changed since.
@@ -158,7 +158,7 @@ impl Page {
         self.is_wanted = false;
         let mut raw = self.input(window);
         raw.max_texture_side = Some(facts.largest - self.starts % 2);
-        raw.screen_rect = Some(whole(facts.size, self.ctx.pixels_per_point()));
+        fill(&self.ctx, &mut raw, facts.size);
         let is_close = raw.viewport().close_requested();
         let (app, frame) = (&mut self.app, Frame::new(window, facts.cpu).on(facts.card));
         let mut full = self.ctx.run_ui(raw, |ui| {
@@ -275,11 +275,13 @@ impl Page {
     }
 }
 
-/// The whole window in egui's points.
+/// Has the page of the pass that takes `raw` fill a window of that many pixels. The scale is the one `raw`
+/// brings: until that pass, `ctx` has the one of the pass before, and none before the first.
 #[expect(clippy::cast_precision_loss, reason = "a window has at most 16384 pixels a side")]
-fn whole([width, height]: [u32; 2], pixels_per_point: f32) -> egui::Rect {
-    let size = egui::vec2(width as f32, height as f32) / pixels_per_point;
-    egui::Rect::from_min_size(egui::Pos2::ZERO, size)
+fn fill(ctx: &Context, raw: &mut RawInput, [width, height]: [u32; 2]) {
+    let scale = ctx.zoom_factor() * raw.viewport().native_pixels_per_point.unwrap_or(1.0);
+    let size = egui::vec2(width as f32, height as f32) / scale;
+    raw.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size));
 }
 
 /// Whether an event only ends something: held back until a drawn pass, it does no harm, and dropped,
@@ -293,5 +295,31 @@ fn lets_go(event: &egui::Event) -> bool {
             matches!(phase, egui::TouchPhase::End | egui::TouchPhase::Cancel)
         }
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Regression: the first page of a start, and the first one on another display, was laid out for the
+    /// scale before it. On a display at 150 % a third of it lay beyond the window's edge.
+    #[test]
+    fn a_page_fills_the_window_from_its_first_pass_on_a_display_of_any_scale() {
+        let ctx = Context::default();
+        for scale in [1.5, 1.0, 2.0, 1.25] {
+            for pass in ["first", "second"] {
+                let mut raw = RawInput::default();
+                raw.viewports.entry(ViewportId::ROOT).or_default().native_pixels_per_point =
+                    Some(scale);
+                fill(&ctx, &mut raw, [1800, 1200]);
+                let mut page = egui::Vec2::ZERO;
+                let mut drawn = ctx.run_ui(raw, |ui| {
+                    page = ui.max_rect().size() * ui.ctx().pixels_per_point();
+                });
+                drawn.textures_delta.clear();
+                assert_eq!(page, egui::vec2(1800.0, 1200.0), "the {pass} pass at {scale}");
+            }
+        }
     }
 }

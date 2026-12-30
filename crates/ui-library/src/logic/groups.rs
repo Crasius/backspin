@@ -15,6 +15,7 @@
 //! - **A single clip is no group**: it stands among the others, and the group's words go onto its
 //!   card ([`Arranged::singles`]). A wall without one heading is the plain wall by day.
 
+use std::borrow::Borrow;
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -155,13 +156,15 @@ struct Block {
 
 /// Puts the clips `order` of `shown`, the newest first, into the wall's order (module doc).
 /// `day_of` says the local day of a clip.
-pub fn arrange(
-    (shown, order): (&[ClipEntry], &[usize]),
+pub fn arrange<E: Borrow<ClipEntry>>(
+    (shown, order): (&[E], &[usize]),
     groups: &Groups,
     is_one_game: bool,
     day_of: impl Fn(usize) -> Day,
 ) -> Arranged {
-    let of = |index: usize| shown.get(index).and_then(|entry| groups.of.get(&entry.id)).copied();
+    let of = |index: usize| {
+        shown.get(index).and_then(|entry| groups.of.get(&entry.borrow().id)).copied()
+    };
     let mut own: Vec<Vec<usize>> = vec![Vec::new(); groups.all.len()];
     let mut rest: Vec<usize> = Vec::new();
     for &index in order {
@@ -194,7 +197,9 @@ pub fn arrange(
     blocks.extend(rest.into_iter().map(loose));
     // A wall without a heading knows only clips: those of one moment stand as they always did.
     if has_heading {
-        blocks.sort_by_cached_key(|block| place_of(shown, groups, block));
+        blocks.sort_by_cached_key(|block| {
+            place_of(shown.get(block.newest).map(Borrow::borrow), groups, block)
+        });
     } else {
         blocks.sort_by_key(|block| block.newest);
     }
@@ -202,14 +207,13 @@ pub fn arrange(
     arranged
 }
 
-/// Where a block stands among those of other games: the newest first, then by game, add-on, key
-/// and clip.
+/// Where a block, whose newest clip is `entry`, stands among those of other games: the newest first,
+/// then by game, add-on, key and clip.
 fn place_of(
-    shown: &[ClipEntry],
+    entry: Option<&ClipEntry>,
     groups: &Groups,
     block: &Block,
 ) -> (Reverse<i64>, String, String, String, u128) {
-    let entry = shown.get(block.newest);
     let at = entry.map_or(0, |entry| entry.sidecar.created.as_unix_millis());
     let id = entry.map_or(0, |entry| entry.id.as_u128());
     let game = || entry.map(|entry| entry.sidecar.game.as_str().to_owned()).unwrap_or_default();
@@ -230,8 +234,9 @@ fn is_headed(block: &Block, groups: &Groups, is_one_game: bool) -> bool {
 }
 
 /// `clips` of one group, the newest first, cut where two are further apart than [`SITTING`].
-fn sittings(shown: &[ClipEntry], clips: Vec<usize>) -> Vec<Vec<usize>> {
-    let at = |index: usize| shown.get(index).map(|entry| entry.sidecar.created.as_unix_millis());
+fn sittings<E: Borrow<ClipEntry>>(shown: &[E], clips: Vec<usize>) -> Vec<Vec<usize>> {
+    let made = |entry: &ClipEntry| entry.sidecar.created.as_unix_millis();
+    let at = |index: usize| shown.get(index).map(|entry| made(entry.borrow()));
     let mut cut: Vec<Vec<usize>> = Vec::new();
     let mut before = None;
     for index in clips {

@@ -5,14 +5,15 @@
 //! - **Output size** (`frame::pacing`, Output size). Each arrival's content size gives the target
 //!   size; the first sets the output, a larger one that holds is proposed to the encoder,
 //!   and once it takes it the output pool is recreated at that size on the next arrival. Every
-//!   other content size is scaled into the current output, whose aspect ratio may then differ
-//!   \[untested\].
+//!   other content size is scaled to fit the current output, with bars where its shape is another
+//!   (`bsp_gpu`'s `size`, Another shape).
 //! - **Black capture** (`frame::content`): each arrival's capture texture goes to the check
 //!   first, which reads the thumbnails that are done and, at most twice a second, submits this
 //!   one.
 //! - **Detector** (`crate::detect`): each arrival's capture texture goes to the session's
 //!   detector, if it has one, before the lease moves into the pacer: the region pass at the
-//!   detector rate, the poll and the tick, none of which waits.
+//!   detector rate, the poll and the tick, none of which waits. One with new rules takes over with
+//!   the statistics (`crate::detect::renew`).
 //! - **Tone map** (`frame::tone`): before the check, each arrival reads the run's latch
 //!   at its frame time and hands the one state to the converter, the check's thumbnails and the
 //!   detector's region pass; a state that did not change rewrites no constant buffer.
@@ -32,7 +33,8 @@ use bsp_model::settings::OutputResolution;
 use bsp_model::time::{TimeSpan, Timestamp};
 use bsp_model::units::{FrameRate, FrameSize};
 
-use crate::detect::{GpuRegions, LiveDetector};
+use crate::detect::GpuRegions;
+use crate::detect::renew::Detecting;
 use crate::frame::capture::{Arrival, CaptureHandOff, CaptureLease, Copies, Held, NewestFrame};
 use crate::frame::content::{ContentCheck, ContentWatch};
 use crate::frame::encode::{DeviceLoss, LossStage};
@@ -64,8 +66,14 @@ pub(crate) struct GpuConvert {
 
 impl GpuConvert {
     /// Sizes the output for content of `content` arriving at `at` (module doc, Output size):
-    /// the pool at the current output size, a larger size proposed once it held.
-    fn prepare(&mut self, content: FrameSize, at: Timestamp) -> Result<(), GpuError> {
+    /// the pool at the current output size, a larger size proposed once it held. The first pool's
+    /// texture goes to `out` before a picture goes into one, for the encoder to say whether it takes
+    /// such (`frame::inputs`, Spare rows).
+    fn prepare(
+        &mut self,
+        (content, at): (FrameSize, Timestamp),
+        out: &mut impl FnMut(EncodeItem<OutputLease>),
+    ) -> Result<(), GpuError> {
         let target = target_size(content, self.resolution, self.size.max(), self.width_step)?;
         let current = self.size.start(target);
         let grow = self.follow.grow(target, current, at);
@@ -73,12 +81,17 @@ impl GpuConvert {
             self.size.propose(grow);
             self.proposing = grow.is_some();
         }
-        if let Some(pool) = self.pool.as_mut() {
-            if pool.resize(&self.device, current)? {
-                tracing::info!("the output pool is now {current}");
-            }
+        let pool = if let Some(pool) = self.pool.take() {
+            self.pool.insert(pool)
         } else {
-            self.pool = Some(OutputPool::new(&self.device, current, self.format, OUTPUT_POOL)?);
+            let pool = OutputPool::new(&self.device, current, self.format, OUTPUT_POOL)?;
+            if let Some(target) = pool.acquire() {
+                out(EncodeItem::Ask { target });
+            }
+            self.pool.insert(pool)
+        };
+        if pool.resize(&self.device, current)? {
+            tracing::info!("the output pool is now {current}");
         }
         Ok(())
     }
@@ -143,24 +156,21 @@ pub(crate) struct ConvertParts {
     pub(crate) tone: Arc<ToneLatch>,
 }
 
-/// The session's detector on the video thread.
-pub(crate) type SessionDetector = LiveDetector<GpuRegions>;
-
 /// The conversion half of the video thread (module doc).
 pub(crate) struct Conversion {
     parts: ConvertParts,
     pacing: Pacing<GpuConvert>,
     copies: Copies,
     content: ContentCheck,
-    detector: Option<SessionDetector>,
+    detector: Detecting<GpuRegions>,
 }
 
 impl Conversion {
-    /// The conversion with the session's detector, if any. Made on the control thread, so a GPU
-    /// without the shader support fails there.
+    /// The conversion with the session's detector. Made on the control thread, so a GPU without the
+    /// shader support fails there.
     pub(crate) fn new(
         parts: ConvertParts,
-        detector: Option<SessionDetector>,
+        detector: Detecting<GpuRegions>,
     ) -> Result<Self, String> {
         let converter = Converter::new(&parts.device, parts.format).map_err(|e| e.to_string())?;
         let convert = GpuConvert {
@@ -222,7 +232,7 @@ impl Conversion {
         out: &mut impl FnMut(EncodeItem<OutputLease>),
     ) {
         let at = arrival.time();
-        let prepared = self.pacing.convert_mut().prepare(arrival.size(), at);
+        let prepared = self.pacing.convert_mut().prepare((arrival.size(), at), out);
         // Behind it: a frame no output takes is read by nothing.
         let lease = match prepared.and_then(|()| self.copies.lease(arrival)) {
             Ok(lease) => lease,
@@ -235,18 +245,16 @@ impl Conversion {
         let tone = self.parts.tone.state(at);
         self.pacing.convert_mut().converter.set_tone(tone);
         self.content.set_tone(tone);
-        if let Some(detector) = self.detector.as_mut() {
-            detector.set_tone(tone);
-        }
+        self.detector.set_tone(tone);
         let mut is_read = {
             #[cfg(test)]
             let _stage = crate::stages::CONVERT_CONTENT.time();
             self.content.on_frame(&self.parts.device, lease.texture(), at)
         };
-        if let Some(detector) = self.detector.as_mut() {
+        {
             #[cfg(test)]
             let _stage = crate::stages::CONVERT_DETECTOR.time();
-            is_read |= detector.on_frame(lease.texture(), at);
+            is_read |= self.detector.on_frame(lease.texture(), at);
         }
         #[cfg(test)]
         let _stage = crate::stages::CONVERT_ARRIVE.time();
@@ -278,16 +286,14 @@ impl Conversion {
         }
     }
 
-    /// The statistics of the time since the last call (module doc, Statistics) and the
+    /// The statistics at `now` of the time since the last call (module doc, Statistics) and the
     /// capture's check (module doc, Device loss).
-    pub(crate) fn publish(&mut self) {
+    pub(crate) fn publish(&mut self, now: Timestamp) {
         self.pacing.publish(&self.parts.counters);
         if let Some(us) = self.pacing.convert_mut().converter.take_mean_gpu_us() {
             StageCounters::set(&self.parts.counters.convert_gpu_us, us);
         }
-        if let Some(detector) = self.detector.as_mut() {
-            detector.publish();
-        }
+        self.detector.publish(now);
         self.parts.loss.lost(&self.parts.device, LossStage::Capture, true);
     }
 }

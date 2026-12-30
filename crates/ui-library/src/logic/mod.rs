@@ -29,12 +29,20 @@
 //! [`Model::landed`] without a scan of the folder. It takes a tick like a settled write and is
 //! laid over a scan that started before it, so a scan that ran meanwhile neither hides a new
 //! clip nor brings a deleted one back.
+//!
+//! # One entry of each clip
+//!
+//! A library holds thousands of clips, and a frame that copies or compares all of them comes late. The
+//! model, its views and the app share each [`ClipEntry`], so a list of all clips costs a pointer each,
+//! and only a clip that changes is copied. What a scan needs each clip for it does on its worker
+//! ([`Found::of`]): the clips it found as they were stay the entries they were.
 
 pub mod best;
 pub mod choices;
 pub mod derived;
 pub mod filter;
 pub mod groups;
+pub mod lines;
 pub mod moment;
 pub mod place;
 pub mod selection;
@@ -44,6 +52,7 @@ pub mod words;
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use bsp_i18n::t;
 use bsp_model::clip::ClipPlace;
@@ -62,7 +71,7 @@ pub enum Change {
     Title(String),
     /// The clip as the user saw it when they were asked: its files go and no others, however long this
     /// waits and whatever the library has read since (`bsp_store::library::delete_clips`).
-    Delete(Box<ClipEntry>),
+    Delete(Arc<ClipEntry>),
 }
 
 /// What a write left on disk.
@@ -152,7 +161,7 @@ pub struct Notice {
 #[derive(Clone, Debug)]
 pub struct WriteJob {
     pub epoch: Epoch,
-    pub entry: ClipEntry,
+    pub entry: Arc<ClipEntry>,
     pub change: Change,
 }
 
@@ -175,15 +184,41 @@ struct Landed {
     written: Written,
 }
 
+/// What a scan found, as the model takes it (module doc, One entry of each clip).
+#[derive(Clone, Debug, Default)]
+pub struct Found {
+    /// Newest first.
+    entries: Vec<Arc<ClipEntry>>,
+    remote: HashSet<ClipId>,
+    notes: Vec<ScanNote>,
+}
+
+impl Found {
+    /// What `scan` found, where the model has `known` ([`Model::known`]).
+    pub fn of(scan: LibraryScan, known: &[Arc<ClipEntry>]) -> Self {
+        let remote = scan.remote_only.iter().map(|entry| entry.id).collect();
+        let known: HashMap<ClipId, &Arc<ClipEntry>> =
+            known.iter().map(|entry| (entry.id, entry)).collect();
+        let shared = |entry: ClipEntry| match known.get(&entry.id) {
+            Some(same) if ***same == entry => Arc::clone(same),
+            _ => Arc::new(entry),
+        };
+        let mut entries: Vec<_> =
+            scan.entries.into_iter().chain(scan.remote_only).map(shared).collect();
+        sort_newest_first(&mut entries);
+        Self { entries, remote, notes: scan.notes }
+    }
+}
+
 /// The library as the page knows it.
 #[derive(Default)]
 pub struct Model {
     /// The disk as known: the last scan with the writes it may have missed.
-    base: Vec<ClipEntry>,
+    base: Vec<Arc<ClipEntry>>,
     edits: Vec<Edit>,
     landed: Vec<Landed>,
     /// `base` with the waiting edits applied, newest first, and the place of each clip in it.
-    shown: Vec<ClipEntry>,
+    shown: Vec<Arc<ClipEntry>>,
     places: HashMap<ClipId, usize>,
     pending: HashSet<ClipId>,
     /// The clips of `base` whose video is not on this PC (module doc, Clips only on a copy).
@@ -199,11 +234,16 @@ pub struct Model {
 
 impl Model {
     /// The clips to show, newest first.
-    pub fn shown(&self) -> &[ClipEntry] {
+    pub fn shown(&self) -> &[Arc<ClipEntry>] {
         &self.shown
     }
 
     pub fn entry(&self, id: ClipId) -> Option<&ClipEntry> {
+        self.shared(id).map(AsRef::as_ref)
+    }
+
+    /// The entry of the clip `id` for whoever keeps it as it is now.
+    pub fn shared(&self, id: ClipId) -> Option<&Arc<ClipEntry>> {
         self.shown.get(*self.places.get(&id)?)
     }
 
@@ -265,8 +305,8 @@ impl Model {
     pub fn job(&self, epoch: Epoch) -> Option<WriteJob> {
         let edit = self.edits.iter().find(|e| e.epoch == epoch)?;
         let known = self.base.iter().find(|e| e.id == edit.id)?;
-        let entry = if let Change::Delete(seen) = &edit.change { seen.as_ref() } else { known };
-        Some(WriteJob { epoch, entry: entry.clone(), change: edit.change.clone() })
+        let entry = if let Change::Delete(seen) = &edit.change { seen } else { known };
+        Some(WriteJob { epoch, entry: Arc::clone(entry), change: edit.change.clone() })
     }
 
     /// The clip the edit of `epoch` changes, while it is known.
@@ -311,7 +351,7 @@ impl Model {
                 && seen.id == was.id
                 && (&seen.video_path, seen.files) == (&was.video_path, now.files)
             {
-                seen.clone_from(now);
+                *seen = Arc::new(ClipEntry::clone(now));
             }
         }
     }
@@ -331,16 +371,19 @@ impl Model {
         self.tick
     }
 
+    /// The clips a scan that starts now is held against ([`Found::of`]).
+    pub fn known(&self) -> Vec<Arc<ClipEntry>> {
+        self.base.clone()
+    }
+
     /// The scan that started at tick `started` arrived.
-    pub fn apply_scan(&mut self, scan: LibraryScan, started: u64) {
-        self.remote = scan.remote_only.iter().map(|entry| entry.id).collect();
-        self.base = scan.entries;
-        self.base.extend(scan.remote_only);
-        sort_newest_first(&mut self.base);
+    pub fn apply_scan(&mut self, found: Found, started: u64) {
+        self.remote = found.remote;
+        self.base = found.entries;
         let known: HashSet<&Path> = self.notes.iter().map(|own| own.path.as_path()).collect();
-        let new = scan.notes.iter().filter(|own| !known.contains(own.path.as_path()));
+        let new = found.notes.iter().filter(|own| !known.contains(own.path.as_path()));
         self.left_out = new.cloned().collect();
-        self.notes = scan.notes;
+        self.notes = found.notes;
         self.is_scanned = true;
         self.edits.retain(|edit| match edit.state {
             State::Waiting => true,
@@ -371,10 +414,13 @@ impl Model {
                 continue;
             };
             match &edit.change {
-                Change::Favourite(is_favourite) => entry.sidecar.favourite = *is_favourite,
+                Change::Favourite(is_favourite) => {
+                    Arc::make_mut(entry).sidecar.favourite = *is_favourite;
+                }
                 Change::Title(title) => {
-                    entry.sidecar.title = Some(title.trim().to_owned());
-                    entry.sidecar.interrupted = None;
+                    let sidecar = &mut Arc::make_mut(entry).sidecar;
+                    sidecar.title = Some(title.trim().to_owned());
+                    sidecar.interrupted = None;
                 }
                 Change::Delete(_) => {}
             }
@@ -389,13 +435,14 @@ impl Model {
     }
 }
 
-fn apply_written(base: &mut Vec<ClipEntry>, id: ClipId, written: &Written) {
+fn apply_written(base: &mut Vec<Arc<ClipEntry>>, id: ClipId, written: &Written) {
     match written {
         Written::Entry(entry) => {
+            let entry = Arc::new(ClipEntry::clone(entry));
             if let Some(known) = base.iter_mut().find(|known| known.id == id) {
-                known.clone_from(entry);
+                *known = entry;
             } else {
-                base.push(ClipEntry::clone(entry));
+                base.push(entry);
                 sort_newest_first(base);
             }
         }
@@ -419,6 +466,7 @@ fn failed(change: &Change, title: Option<String>, reason: &str) -> String {
 pub(crate) mod tests {
     use std::io;
     use std::path::PathBuf;
+    use std::sync::Arc;
 
     use bsp_model::addon::AddonId;
     use bsp_model::clip::kinds::MarkerKind;
@@ -434,7 +482,7 @@ pub(crate) mod tests {
         ClipEntry, ClipFiles, KeptReason, LibraryScan, ScanNote, ScanProblem,
     };
 
-    use super::{Change, Failure, Model, Written};
+    use super::{Change, Failure, Found, Model, Written};
 
     /// 2026-11-06 21:30 UTC.
     pub(crate) const NEWEST_MS: i64 = 1_794_000_600_000;
@@ -544,8 +592,8 @@ pub(crate) mod tests {
         clip(1, "cs2", ClipKind::Auto, markers).sidecar.kinds
     }
 
-    fn scan(entries: &[ClipEntry]) -> LibraryScan {
-        LibraryScan { entries: entries.to_vec(), ..LibraryScan::default() }
+    fn scan(entries: &[ClipEntry]) -> Found {
+        Found::of(LibraryScan { entries: entries.to_vec(), ..LibraryScan::default() }, &[])
     }
 
     fn titled(entry: &ClipEntry, title: &str) -> ClipEntry {
@@ -576,7 +624,7 @@ pub(crate) mod tests {
         assert_eq!(shown_title(&model, 1).as_deref(), Some("Ancient overtime"), "shown at once");
         assert!(model.is_pending(old.id), "dimmed while the write runs");
         let job = model.job(epoch).unwrap();
-        assert_eq!(job.entry, old, "the write starts from the disk state");
+        assert_eq!(*job.entry, old, "the write starts from the disk state");
         let renamed = titled(&old, "Ancient overtime");
         assert_eq!(model.settle(epoch, Ok(Written::Entry(Box::new(renamed.clone())))), None);
         assert!(!model.is_pending(old.id));
@@ -628,7 +676,7 @@ pub(crate) mod tests {
     }
 
     fn delete(seen: &ClipEntry) -> Change {
-        Change::Delete(Box::new(seen.clone()))
+        Change::Delete(Arc::new(seen.clone()))
     }
 
     /// A delete is for the clip as the user saw it, whatever a scan finds under its id by then. A rename
@@ -641,7 +689,7 @@ pub(crate) mod tests {
         let epoch = model.issue(entry.id, delete(&entry)).unwrap();
         let started = model.scan_started();
         model.apply_scan(scan(std::slice::from_ref(&other)), started);
-        assert_eq!(model.job(epoch).unwrap().entry, entry);
+        assert_eq!(*model.job(epoch).unwrap().entry, entry);
         let notice = model.settle(epoch, Err(Failure::Denied)).unwrap();
         assert_eq!(notice.retry, Some((entry.id, delete(&entry))));
 
@@ -652,7 +700,7 @@ pub(crate) mod tests {
             let now = ClipEntry { video_path: "D:\\Clips\\B site.mp4".into(), ..entry.clone() };
             model.settle(rename, Ok(Written::Entry(Box::new(now.clone()))));
             let seen = if is_theirs { &now } else { &entry };
-            assert_eq!(&model.job(epoch).unwrap().entry, seen);
+            assert_eq!(&*model.job(epoch).unwrap().entry, seen);
         }
     }
 
@@ -667,7 +715,7 @@ pub(crate) mod tests {
             };
             let notes = names.iter().map(note).collect();
             let started = model.scan_started();
-            model.apply_scan(LibraryScan { notes, ..LibraryScan::default() }, started);
+            model.apply_scan(Found { notes, ..Found::default() }, started);
             let left_out = super::words::left_out(&model.take_left_out());
             left_out.into_iter().map(|(said, folder)| (said.said(), folder)).collect::<Vec<_>>()
         };
@@ -695,7 +743,7 @@ pub(crate) mod tests {
         let mut kept = entry.clone();
         kept.sidecar.favourite = true;
         model.settle(favourite, Ok(Written::Entry(Box::new(kept.clone()))));
-        assert_eq!(model.job(rename).map(|job| job.entry), Some(kept), "after the favourite");
+        assert_eq!(*model.job(rename).unwrap().entry, kept, "after the favourite");
         assert!(model.is_pending(entry.id), "the rename still runs");
     }
 
@@ -730,7 +778,7 @@ pub(crate) mod tests {
             remote_only: remote.to_vec(),
             ..LibraryScan::default()
         };
-        model.apply_scan(scan_of(std::slice::from_ref(&away)), started);
+        model.apply_scan(Found::of(scan_of(std::slice::from_ref(&away)), &[]), started);
         let ids: Vec<_> = model.shown().iter().map(|e| e.id.as_u128()).collect();
         assert_eq!(ids, [1, 2], "newest first, the remote clip among them");
         assert!(model.is_here(here.id) && !model.is_here(away.id));
@@ -740,7 +788,7 @@ pub(crate) mod tests {
         let started = model.scan_started();
         let mut back = scan_of(&[]);
         back.entries.push(away.clone());
-        model.apply_scan(back, started);
+        model.apply_scan(Found::of(back, &model.known()), started);
         assert!(model.is_here(away.id) && model.version() > version, "brought back");
     }
 
@@ -754,6 +802,28 @@ pub(crate) mod tests {
         let gone = clip(9, "cs2", ClipKind::Auto, &[]);
         assert_eq!(model.issue(gone.id, delete(&gone)), None, "not in the library");
         assert_eq!(model.version(), version);
+    }
+
+    /// Regression: a library of 5,000 clips was copied whole with each change, and the frame came late.
+    #[test]
+    fn only_a_clip_that_changed_is_another_entry() {
+        let entries = [clip(1, "cs2", ClipKind::Auto, &[]), clip(2, "cs2", ClipKind::Manual, &[])];
+        let mut model = loaded(&entries);
+        let before = model.shown().to_vec();
+        let same = |model: &Model| {
+            let pairs = before.iter().zip(model.shown());
+            pairs.map(|(old, new)| Arc::ptr_eq(old, new)).collect::<Vec<_>>()
+        };
+        model.issue(entries[0].id, Change::Favourite(true)).unwrap();
+        assert_eq!(same(&model), [false, true], "the user's star");
+        let mut model = loaded(&[]);
+        model.apply_scan(Found { entries: before.clone(), ..Found::default() }, 0);
+        let started = model.scan_started();
+        let renamed = [entries[0].clone(), titled(&entries[1], "Mirage")];
+        let scan = LibraryScan { entries: renamed.to_vec(), ..LibraryScan::default() };
+        model.apply_scan(Found::of(scan, &model.known()), started);
+        assert_eq!(same(&model), [true, false], "a scan after a rename elsewhere");
+        assert_eq!(shown_title(&model, 2).as_deref(), Some("Mirage"));
     }
 
     #[test]

@@ -1,7 +1,6 @@
 use backspin_contract::drawing::{Color, Drawing};
 use backspin_contract::view::{Fill, Tone};
 
-use super::{Example, example};
 use crate::view::{Painted, Path, View, drawing, path};
 
 /// The run of a few numbers without a word, as wide as its room: `spark([3.0, 8.0, 5.0])`. For
@@ -73,13 +72,6 @@ pub(super) fn under(points: &[f32], ends: [f32; 2]) -> Path {
 
 pub(super) fn shade(color: Color) -> Fill {
     Fill::along(90.0, [(0.0, color.faded(0.28)), (1.0, color.faded(0.0))])
-}
-
-pub(super) fn examples() -> Vec<Example> {
-    vec![
-        example("a week", spark([3.0, 8.0, 5.0, 9.0, 12.0, 7.0, 14.0])),
-        example("always the same", spark([4.0, 4.0, 4.0]).ink(Tone::Neutral)),
-    ]
 }
 
 #[cfg(test)]

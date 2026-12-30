@@ -11,10 +11,15 @@
 //!   longest near both ends: at 60 frames a second a drag over 200 pixels in 4 s has steps of 8
 //!   frames there and none of 15, so the whole drag costs one pool \[computed for a minimum-jerk
 //!   movement of 50 to 800 pixels in 0.5 to 4 s\]. A hand that rests longer has chosen a size as far
-//!   as anyone can tell. A change of the display mode so waits a quarter of a second at 60 frames a
-//!   second, and the output takes a larger size a second later still (`bsp-engine`'s
+//!   as anyone can tell. The output takes a larger size a second later still (`bsp-engine`'s
 //!   `frame::pacing`, Output size). Frames are counted and no clock is read: a game at half the
 //!   rate waits twice as long, for as many pictures.
+//! - **A jump is a mode.** A window that goes from one frame to the next by an eighth of the pool's
+//!   width or height or more, our own number, was set to its size: another resolution, a small
+//!   window that goes to full screen, one snapped to a half. The fastest hand above moves the edge
+//!   by 50 pixels a frame. Such a size is followed after [`HELD_SET`] frames, 67 ms at 60 a second.
+//!   Not at once: a program that stood still while it was dragged jumps too, and goes on with the
+//!   next frame. A window that only gets or loses its title bar waits like a dragged one.
 //! - **Meanwhile no picture changes its shape** ([`shown`]), since the consumer scales each into
 //!   an output of one shape. Content that covers the surface is cut to it, 1:1 from its top-left
 //!   corner. Smaller content of the same shape lies on the surface whole and goes on whole. Of any
@@ -33,6 +38,10 @@ use bsp_model::units::FrameSize;
 /// The frames in a row that must have a new size before the pool follows (module doc, A size that
 /// held).
 const HELD: u32 = 15;
+/// The same for a size that came with a jump (module doc, A jump is a mode).
+const HELD_SET: u32 = 4;
+/// The part of the pool's width or height that is a jump.
+const JUMP: u32 = 8;
 /// Content of a new size that drew nothing for this long stands still (module doc, A window that
 /// draws nothing): our own, what [`HELD`] frames take at 60 frames a second.
 pub(crate) const STILL: TimeSpan = TimeSpan::from_millis(250);
@@ -40,8 +49,8 @@ pub(crate) const STILL: TimeSpan = TimeSpan::from_millis(250);
 /// Counts the frames of a new size (module doc, A size that held).
 #[derive(Debug, Default)]
 pub(crate) struct SizeWatch {
-    /// The newest size that is not the pool's, and its frames in a row.
-    waiting: Option<(FrameSize, u32)>,
+    /// The newest size that is not the pool's, its frames in a row, and how many it needs.
+    waiting: Option<(FrameSize, u32, u32)>,
 }
 
 impl SizeWatch {
@@ -52,17 +61,20 @@ impl SizeWatch {
             self.waiting = None;
             return false;
         }
-        let held = match self.waiting {
-            Some((size, held)) if size == content => held + 1,
-            _ => 1,
+        let (held, needed) = match self.waiting {
+            Some((size, held, needed)) if size == content => (held + 1, needed),
+            former => {
+                let from = former.map_or(pool, |(size, ..)| size);
+                (1, if jumps(from, content, pool) { HELD_SET } else { HELD })
+            }
         };
-        self.waiting = Some((content, held));
-        held >= HELD
+        self.waiting = Some((content, held, needed));
+        held >= needed
     }
 
     /// The size that does not yet hold.
     pub(crate) fn waiting(&self) -> Option<FrameSize> {
-        self.waiting.map(|(size, _)| size)
+        self.waiting.map(|(size, ..)| size)
     }
 }
 
@@ -79,6 +91,13 @@ pub(crate) fn shown(content: FrameSize, surface: FrameSize, pool: FrameSize) -> 
     } else {
         (fits && (content == pool || same_shape(content, pool))).then_some(content)
     }
+}
+
+/// Whether a window whose surfaces are `pool` was set from `from` to `to` (module doc, A jump is a
+/// mode).
+fn jumps(from: FrameSize, to: FrameSize, pool: FrameSize) -> bool {
+    let is_far = |from: u32, to: u32, side: u32| from.abs_diff(to) >= side.div_ceil(JUMP);
+    is_far(from.width, to.width, pool.width) || is_far(from.height, to.height, pool.height)
 }
 
 fn is_nothing(content: FrameSize) -> bool {
@@ -140,9 +159,39 @@ mod tests {
             assert_eq!(follows(width, HELD - 1), None, "{width}");
         }
         assert_eq!(follows(1500, HELD), Some(15), "the size it was left at");
-        assert_eq!(follows(1300, HELD - 1), None);
+        assert_eq!(follows(1450, HELD - 1), None);
         assert_eq!(follows(1280, 1), None, "back at the pool's own size");
         assert_eq!(follows(1300, HELD - 1), None, "and it counts from the start");
         assert_eq!(follows(0, HELD), None, "a minimised window");
+    }
+
+    /// A new mode kept a cut picture for a quarter of a second, as long as a hand that drags may
+    /// rest.
+    #[test]
+    fn a_size_that_was_set_is_followed_after_a_few_frames_and_a_dragged_one_is_not() {
+        let pool = size((1280, 720));
+        let after = |sizes: &[(u32, u32)]| {
+            let mut watch = SizeWatch::default();
+            let last = *sizes.last().unwrap();
+            for passed in &sizes[..sizes.len() - 1] {
+                assert!(!watch.follows(size(*passed), pool), "{passed:?} of {sizes:?}");
+            }
+            (1..=HELD).find(|_| watch.follows(size(last), pool))
+        };
+        for set in [(1920, 1080), (2560, 720), (1280, 1440), (1440, 720), (1120, 720), (1280, 630)]
+        {
+            assert_eq!(after(&[set]), Some(4), "{set:?}");
+        }
+        assert_eq!(after(&[(1439, 720)]), Some(15), "a pixel less than an eighth");
+        assert_eq!(after(&[(1500, 720), (1900, 720)]), Some(4), "from one mode to the next");
+        // A game that stood still during the drag: the jump is passed through, and the hand's own
+        // steps wait as before.
+        let dragged = [(1300, 720), (1500, 720), (1500, 720), (1500, 720), (1510, 720)];
+        assert_eq!(after(&dragged), Some(15));
+        assert_eq!(
+            after(&[(1500, 720), (1280, 720), (1300, 720)]),
+            Some(15),
+            "and from the pool's"
+        );
     }
 }

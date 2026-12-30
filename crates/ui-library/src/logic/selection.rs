@@ -4,9 +4,10 @@
 //! - **Toggle** (Ctrl+click, the card's check, Space) adds or drops one clip and makes it the
 //!   anchor.
 //! - **Range** (Shift+click, Shift+arrows) selects every clip from the anchor to the clip in the
-//!   order the wall reads: the grid's sort and filter, each day's best clip first where it
-//!   stands big (the wall's `Layout::reading_order`); it replaces the selection, or adds to it
-//!   with Ctrl. The anchor stays, so a second Shift+click moves the range's far end.
+//!   order the user sees: that of the wall, which is the grid's sort and filter, each day's best clip
+//!   first where it stands big (the wall's `Layout::reading_order`), or that of the lines an add-on
+//!   shows ([`super::lines`]); it replaces the selection, or adds to it with Ctrl. The anchor stays,
+//!   so a second Shift+click moves the range's far end.
 //! - **What is shown decides:** [`Selection::keep_shown`] drops each clip the order no longer holds
 //!   (deleted, gone from the disk, filtered out), so an action never reaches a clip the user cannot
 //!   see. Clips that stay shown stay selected through a scroll, a refresh or a filter change.
@@ -33,6 +34,11 @@ impl Selection {
 
     pub fn contains(&self, clip: ClipId) -> bool {
         self.chosen.contains(&clip)
+    }
+
+    /// The clip a range starts from.
+    pub fn anchor(&self) -> Option<ClipId> {
+        self.anchor
     }
 
     /// Rises with every change of the chosen clips.

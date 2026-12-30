@@ -3,6 +3,7 @@
 //! why, and how many clips are only there.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use bsp_i18n::t;
 use bsp_store::library::ClipEntry;
@@ -23,7 +24,7 @@ pub struct Place<'e> {
     addon: String,
     name: String,
     /// The clips whose copies its add-on deletes when asked.
-    can_go: Vec<(&'e ClipEntry, Offer)>,
+    can_go: Vec<(&'e Arc<ClipEntry>, Offer)>,
     /// The copies it does not, and the first reason.
     stays: usize,
     why: Option<String>,
@@ -34,7 +35,11 @@ pub struct Place<'e> {
 }
 
 /// The places that keep a copy of `entries`, in the order the clips name them.
-pub fn places<'e>(page: &Page<'_>, view: &View<'_>, entries: &[&'e ClipEntry]) -> Vec<Place<'e>> {
+pub fn places<'e>(
+    page: &Page<'_>,
+    view: &View<'_>,
+    entries: &[&'e Arc<ClipEntry>],
+) -> Vec<Place<'e>> {
     let mut places: Vec<Place<'_>> = Vec::new();
     for entry in entries {
         let is_here = page.model.is_here(entry.id);
@@ -77,7 +82,12 @@ impl<'e> Place<'e> {
     }
 
     /// Counts the copy of `clip`, whose delete is the add-on's `offer`.
-    fn add(&mut self, clip: &'e ClipEntry, offer: Option<&Offer>, copies: Option<&dyn Copies>) {
+    fn add(
+        &mut self,
+        clip: &'e Arc<ClipEntry>,
+        offer: Option<&Offer>,
+        copies: Option<&dyn Copies>,
+    ) {
         match offer {
             Some(offer) if offer.disabled.is_none() => self.can_go.push((clip, offer.clone())),
             Some(offer) => self.keep(offer.disabled.clone()),
@@ -133,8 +143,8 @@ impl<'e> Place<'e> {
         if ticks.get(&self.addon) != Some(&true) {
             return Vec::new();
         }
-        let ask = |(clip, offer): &(&ClipEntry, Offer)| AddonAsk {
-            then_delete: Some(Box::new(ClipEntry::clone(clip))),
+        let ask = |(clip, offer): &(&Arc<ClipEntry>, Offer)| AddonAsk {
+            then_delete: Some(Arc::clone(clip)),
             ..AddonAsk::of(clip.id, offer)
         };
         self.can_go.iter().map(ask).collect()

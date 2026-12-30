@@ -196,7 +196,7 @@ fn a_strangers_storage_is_asked_about_by_its_host_and_after_a_no_only_by_a_click
     // Not whenever its storage does something else: no number may be used twice.
     let unless = format!(
         "(if (i32.eqz (call $names (i64.const {})))
-           (then (return (call $answer (i32.const 0) (i32.const 0)))))",
+           (then (return (call $nothing))))",
         i64::from_le_bytes(*b"Language")
     );
     let setup = may(
@@ -272,7 +272,9 @@ fn a_yes_to_a_strangers_storage_ends_when_it_may_reach_another_host() {
     let app = place.app(Who::App);
     let to = app.until(|notice| match notice {
         FromHost::AskToSend { to, .. } => Some(to),
-        FromHost::Addons(own) | FromHost::Welcome { addons: own, .. } => {
+        // Its engine runs before the yes too, closed, so the welcome may name it; what waited for a
+        // window is asked right after that.
+        FromHost::Addons(own) => {
             assert!(own.iter().all(|own| own.storage.is_none()), "it goes on without a question");
             None
         }
@@ -422,7 +424,7 @@ fn an_add_on_that_was_loaded_again_hears_how_its_storage_goes() {
     let (question, one) = (number(&encode(&Question::Storage)), number(b"stored\x01"));
     let unless = format!(
         "(if (i32.eqz (call $says (i64.const {question}) (i64.const {one})))
-           (then (return (call $answer (i32.const 0) (i32.const 0)))))"
+           (then (return (call $nothing))))"
     );
     let [what, text, detail] = ["stored", "One clip is there", ""].map(str::to_owned);
     let module = Module::new(setup()).on("Show", "", vec![to_folder(&nas)]).on(

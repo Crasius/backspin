@@ -164,7 +164,7 @@ impl Retention {
     pub fn start(
         &mut self,
         library: &Arc<Catalogue>,
-        (entries, addons): (impl FnOnce() -> Vec<ClipEntry>, &UsableAddons),
+        (entries, addons): (impl FnOnce() -> Vec<Arc<ClipEntry>>, &UsableAddons),
         (storage, moving): (&StorageSettings, PathBuf),
         now: WallTime,
         link: &Link,
@@ -191,7 +191,7 @@ impl Retention {
     fn remove(
         &mut self,
         library: &Arc<Catalogue>,
-        (entries, addons): (&[ClipEntry], &UsableAddons),
+        (entries, addons): (&[Arc<ClipEntry>], &UsableAddons),
         (storage, moving): (&StorageSettings, PathBuf),
         now: WallTime,
         background: &Background,
@@ -202,8 +202,8 @@ impl Retention {
             return;
         }
         let chosen: HashSet<ClipId> = plan.remove.iter().map(|removal| removal.id).collect();
-        let going: Vec<ClipEntry> =
-            entries.iter().filter(|entry| chosen.contains(&entry.id)).cloned().collect();
+        let going = entries.iter().filter(|entry| chosen.contains(&entry.id));
+        let going: Vec<ClipEntry> = going.map(|entry| ClipEntry::clone(entry)).collect();
         let (delete, library) = (self.delete, Arc::clone(library));
         let rule = rule(&plan, storage.max_age_days);
         let limits = Limits { usable: addons.clone(), moving, rule };

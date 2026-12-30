@@ -4,13 +4,13 @@ use backspin::contract::clip::{Described, MomentKind};
 
 use super::*;
 use crate::rules::{Created, Facet, Kept, Length, MomentRule, SavedAs, TagRule};
-use crate::sentence::{Part, Switch};
+use crate::sentence::{Part, RuleValue};
 
 const DAY: i64 = 86_400_000;
 const NOW: Time = Time(1_794_000_000_000);
 
 fn moment(kind: &str, counts_as: &[&str], count: u32) -> Moment {
-    let counts_as = counts_as.iter().map(|own| (*own).to_owned()).collect();
+    let counts_as = counts_as.iter().map(|kind| (*kind).to_owned()).collect();
     Moment { kind: kind.to_owned(), counts_as, count, ..Moment::default() }
 }
 
@@ -24,7 +24,8 @@ fn saved(id: u128, game: &str, origin: Origin, days_ago: i64) -> Clip {
 }
 
 fn on(mut clip: Clip, session: &[(&str, &str)]) -> Clip {
-    clip.session = session.iter().map(|(a, b)| ((*a).to_owned(), (*b).to_owned())).collect();
+    clip.session =
+        session.iter().map(|(kind, value)| ((*kind).to_owned(), (*value).to_owned())).collect();
     clip
 }
 
@@ -33,35 +34,35 @@ fn on(mut clip: Clip, session: &[(&str, &str)]) -> Clip {
 /// 3: a CS2 recording of forty days ago on `de_dust2`, only in the cloud.
 /// 4: a CS2 clip of two days ago with a round win, Wingman on `de_mirage`.
 fn library() -> Vec<Clip> {
-    let one = Clip {
+    let headshot = Clip {
         favourite: true,
         tags: tags(&["clutch", "funny"]),
         title: "Through the smoke".to_owned(),
         moments: vec![moment("headshot", &["kill"], 0), moment("kill", &[], 0)],
         ..on(saved(1, "cs2", Origin::Auto, 0), &[("map", "de_mirage")])
     };
-    let two = Clip {
+    let streak = Clip {
         tags: tags(&["funny"]),
         moments: vec![moment("multi_kill", &["kill"], 3)],
         has_copy: true,
         ..saved(2, "the-finals", Origin::Hotkey, 10)
     };
-    let two = Clip { created: two.ends() - secs(90), length: secs(90), ..two };
-    let three = Clip {
+    let streak = Clip { created: streak.ends() - secs(90), length: secs(90), ..streak };
+    let recording = Clip {
         length: secs(600),
         has_copy: true,
         is_here: false,
         ..on(saved(3, "cs2", Origin::Recording, 40), &[("map", "de_dust2")])
     };
-    let four = Clip {
+    let round_win = Clip {
         moments: vec![moment("round_win", &[], 0)],
         ..on(saved(4, "cs2", Origin::Hotkey, 2), &[("mode", "Wingman"), ("map", "de_mirage")])
     };
-    vec![one, two, three, four]
+    vec![headshot, streak, recording, round_win]
 }
 
-fn tags(own: &[&str]) -> Vec<String> {
-    own.iter().map(|tag| (*tag).to_owned()).collect()
+fn tags(words: &[&str]) -> Vec<String> {
+    words.iter().map(|tag| (*tag).to_owned()).collect()
 }
 
 fn rule(kind: &str, at_least: u32) -> MomentRule {
@@ -87,51 +88,73 @@ fn check(cases: Vec<(&str, Rules, Vec<u128>)>) {
 
 #[test]
 fn every_field_narrows_by_itself_and_a_field_with_several_values_takes_any() {
-    let r = Rules::default;
-    let any = |own: &[&str]| TagRule::new(tags(own), false);
-    let all = |own: &[&str]| TagRule::new(tags(own), true);
+    let no_rules = Rules::default;
+    let any = |words: &[&str]| TagRule::new(tags(words), false);
+    let all = |words: &[&str]| TagRule::new(tags(words), true);
     check(vec![
-        ("nothing", r(), vec![1, 2, 3, 4]),
-        ("a game", Rules { games: tags(&["the-finals"]), ..r() }, vec![2]),
-        ("two games", Rules { games: tags(&["the-finals", "cs2"]), ..r() }, vec![1, 2, 3, 4]),
-        ("kills, a headshot counts", Rules { events: vec![rule("kill", 2)], ..r() }, vec![1, 2]),
-        ("3 kills, a streak counts", Rules { events: vec![rule("kill", 3)], ..r() }, vec![2]),
-        ("a streak is no moment", Rules { events: vec![rule("multi_kill", 1)], ..r() }, vec![]),
-        ("0 reads as 1", Rules { events: vec![rule("headshot", 0)], ..r() }, vec![1]),
+        ("nothing", no_rules(), vec![1, 2, 3, 4]),
+        ("a game", Rules { games: tags(&["the-finals"]), ..no_rules() }, vec![2]),
+        (
+            "two games",
+            Rules { games: tags(&["the-finals", "cs2"]), ..no_rules() },
+            vec![1, 2, 3, 4],
+        ),
+        (
+            "kills, a headshot counts",
+            Rules { events: vec![rule("kill", 2)], ..no_rules() },
+            vec![1, 2],
+        ),
+        (
+            "3 kills, a streak counts",
+            Rules { events: vec![rule("kill", 3)], ..no_rules() },
+            vec![2],
+        ),
+        (
+            "a streak is no moment",
+            Rules { events: vec![rule("multi_kill", 1)], ..no_rules() },
+            vec![],
+        ),
+        ("0 reads as 1", Rules { events: vec![rule("headshot", 0)], ..no_rules() }, vec![1]),
         (
             "either event",
-            Rules { events: vec![rule("kill", 3), rule("round_win", 1)], ..r() },
+            Rules { events: vec![rule("kill", 3), rule("round_win", 1)], ..no_rules() },
             vec![2, 4],
         ),
-        ("any tag", Rules { tags: any(&["clutch", "Funny"]), ..r() }, vec![1, 2]),
-        ("all tags", Rules { tags: all(&["clutch", " FUNNY "]), ..r() }, vec![1]),
+        ("any tag", Rules { tags: any(&["clutch", "Funny"]), ..no_rules() }, vec![1, 2]),
+        ("all tags", Rules { tags: all(&["clutch", " FUNNY "]), ..no_rules() }, vec![1]),
         (
             "saved as",
-            Rules { saved_as: vec![SavedAs::Auto, SavedAs::Manual], ..r() },
+            Rules { saved_as: vec![SavedAs::Auto, SavedAs::Manual], ..no_rules() },
             vec![1, 2, 4],
         ),
-        ("starred", Rules { favourite: Some(true), ..r() }, vec![1]),
-        ("not starred", Rules { favourite: Some(false), ..r() }, vec![2, 3, 4]),
+        ("starred", Rules { favourite: Some(true), ..no_rules() }, vec![1]),
+        ("not starred", Rules { favourite: Some(false), ..no_rules() }, vec![2, 3, 4]),
     ]);
 }
 
 #[test]
 fn the_session_the_time_the_length_the_title_and_the_place_narrow_too() {
-    let r = Rules::default;
+    let no_rules = Rules::default;
     let days_ago = |days: i64| Some(NOW - Span(days * DAY));
-    let created = |own| Rules { created: Some(own), ..r() };
+    let created = |rule| Rules { created: Some(rule), ..no_rules() };
     let ticks = |secs: i64| Some(secs * 10_000_000);
-    let long = |min, max| Rules { duration: Some(Length { min, max }), ..r() };
-    let kept = |places| Rules { places, ..r() };
+    let long = |min, max| Rules { duration: Some(Length { min, max }), ..no_rules() };
+    let kept = |places| Rules { places, ..no_rules() };
     check(vec![
         (
             "either map",
-            Rules { facets: vec![facet("map", "de_mirage"), facet("map", "de_dust2")], ..r() },
+            Rules {
+                facets: vec![facet("map", "de_mirage"), facet("map", "de_dust2")],
+                ..no_rules()
+            },
             vec![1, 3, 4],
         ),
         (
             "a map and a mode",
-            Rules { facets: vec![facet("map", "de_mirage"), facet("mode", "Wingman")], ..r() },
+            Rules {
+                facets: vec![facet("map", "de_mirage"), facet("mode", "Wingman")],
+                ..no_rules()
+            },
             vec![4],
         ),
         ("last 7 days", created(Created::LastDays(7)), vec![1, 4]),
@@ -145,7 +168,7 @@ fn the_session_the_time_the_length_the_title_and_the_place_narrow_too() {
         ("at least a minute", long(ticks(60), None), vec![2, 3]),
         ("one to two minutes", long(ticks(60), ticks(120)), vec![2]),
         ("both ends are in", long(ticks(30), ticks(30)), vec![1, 4]),
-        ("title text", Rules { title: Some(" SMOKE ".to_owned()), ..r() }, vec![1]),
+        ("title text", Rules { title: Some(" SMOKE ".to_owned()), ..no_rules() }, vec![1]),
         ("only in the cloud", kept(vec![Kept::OnlyCopy]), vec![3]),
         ("only here", kept(vec![Kept::ThisPcOnly]), vec![1, 4]),
         ("copied", kept(vec![Kept::AlsoCopied, Kept::OnlyCopy]), vec![2, 3]),
@@ -184,31 +207,31 @@ fn a_collection_shows_its_own_its_matches_and_unless_switched_off_those_of_the_o
     let gone = tree.create(None, "Gone").unwrap();
     tree.delete(gone).unwrap();
     let mut clips = library();
-    let mut put = |at: usize, collections: Vec<Id>| {
+    let mut put = |place: usize, collections: Vec<Id>| {
         let fact = Blob(backspin::contract::encode(&Filed { collections }));
-        clips[at].facts.insert(format!("test/{}", <Filed as Fact>::NAME), fact);
+        clips[place].facts.insert(format!("test/{}", <Filed as Fact>::NAME), fact);
     };
     put(0, vec![child, gone]);
     put(3, vec![grandchild, other, grandchild]);
     let mut app = App::new();
     let index = app.addon(move |_: &Organise| Index::new(&tree, &clips, Described::default(), NOW));
-    let shown = |with_inside| {
+    let clips_shown = |with_inside| {
         let ids = |id| index.clips(id, with_inside).iter().map(|clip| clip.0).collect::<Vec<_>>();
         [root, child, grandchild, other, gone].map(ids)
     };
-    assert_eq!(shown(true), [vec![1, 2, 4], vec![1, 4], vec![1, 4], vec![4], vec![]]);
+    assert_eq!(clips_shown(true), [vec![1, 2, 4], vec![1, 4], vec![1, 4], vec![4], vec![]]);
     assert_eq!(
-        shown(false),
+        clips_shown(false),
         [vec![2], vec![1], vec![1, 4], vec![4], vec![]],
         "the deleted id is passed over"
     );
 }
 
 fn index(app: &mut App) -> std::rc::Rc<Index> {
-    let kind = |id: &str, one: &str, many: &str| MomentKind {
+    let kind = |id: &str, singular: &str, plural: &str| MomentKind {
         id: id.into(),
-        one: one.into(),
-        many: many.into(),
+        one: singular.into(),
+        many: plural.into(),
         is_sum: false,
     };
     app.described(Described {
@@ -229,10 +252,12 @@ fn the_line_reads_as_one_sentence() {
         created: Some(Created::LastDays(90)),
         ..Rules::default()
     };
-    assert!(Part::of(&rules).eq([Part::Games, Part::Moments, Part::Created]));
-    let read = |rules: &Rules| Part::of(rules).map(|p| p.value(rules, &index)).collect::<Vec<_>>();
+    assert!(Part::set_in(&rules).eq([Part::Games, Part::Moments, Part::Created]));
+    let read = |rules: &Rules| {
+        Part::set_in(rules).map(|part| part.value(rules, &index)).collect::<Vec<_>>()
+    };
     assert_eq!(read(&rules), ["Counter-Strike 2", "an ace", "last 90 days"]);
-    rules.switch(Switch::Moment("kill".into()));
+    rules.toggle(RuleValue::Moment("kill".into()));
     rules.set_at_least("kill", 3);
     assert_eq!(Part::Moments.value(&rules, &index), "an ace or 3 kills");
     rules.duration = Some(Length { min: Some(100_000_000), max: None });
@@ -242,16 +267,16 @@ fn the_line_reads_as_one_sentence() {
 #[test]
 fn a_switch_takes_a_value_back_and_a_cleared_rule_is_gone() {
     let mut rules = Rules::default();
-    let game = || Switch::Game("cs2".into());
-    rules.switch(game());
+    let game = || RuleValue::Game("cs2".into());
+    rules.toggle(game());
     assert_eq!(rules.games, ["cs2"]);
     let mut back = rules.clone();
-    back.switch(game());
+    back.toggle(game());
     assert!(back.is_empty(), "the second click takes it back");
-    rules.switch(Switch::SavedAs(SavedAs::Auto));
-    rules.switch(Switch::Place(Kept::OnlyCopy));
+    rules.toggle(RuleValue::SavedAs(SavedAs::Auto));
+    rules.toggle(RuleValue::Place(Kept::OnlyCopy));
     Part::Games.clear(&mut rules);
-    assert!(Part::of(&rules).eq([Part::SavedAs, Part::Places]));
+    assert!(Part::set_in(&rules).eq([Part::SavedAs, Part::Places]));
 }
 
 #[test]

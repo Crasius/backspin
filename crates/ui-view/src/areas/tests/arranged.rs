@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use backspin_contract::link::Condition;
 use backspin_contract::place::{Content, Does, Stands};
-use backspin_contract::view::{Arrange, Arranged, Kind, MenuEntry, Node};
+use backspin_contract::view::{Arrange, Arranged, Kind, MenuEntry, Node, On};
 use egui::{Event, Key, Modifiers};
 use egui_kittest::kittest::Queryable;
 
@@ -13,7 +13,7 @@ use super::town::{
     PLAYER, Page, Who, at, button, column, original, owner, page, page_with, says, who, with, words,
 };
 use crate::limits::{self, Refused};
-use crate::tests::bench::node;
+use crate::tests::bench::{node, on};
 
 const MATCH: &str = "league/match";
 /// More frames than a view stays open that nobody asks for.
@@ -140,6 +140,40 @@ fn the_pick_of_a_tab_holds_for_the_next_place_and_after_a_restart() {
     assert!(says(&page, "Ward the river"));
 }
 
+/// As where a layer that is picked in the picture opens its tab.
+#[test]
+fn the_add_on_opens_a_tab_and_hears_which_one_the_user_picks() {
+    let opens = |whose: &str| {
+        let open = Some(whose.to_owned()).filter(|own| !own.is_empty());
+        let how = Arranged { how: Arrange::Tabs, open, ..Arranged::default() };
+        on(said(how, Vec::new()), On::Change, 9)
+    };
+    let others = vec![beside("tips"), beside("notes"), beside("rank")];
+    let mut page = league(page(), others, opens(""));
+    assert!(page.state().is_asked("tips") && !page.state().is_asked("notes"), "the first one");
+    shows(&mut page, opens("notes/own"));
+    page.step();
+    assert!(page.state().is_asked("notes"), "the add-on opened it");
+    page.state().shows("notes", words("Ward the river"));
+    page.step();
+    assert!(says(&page, "Ward the river"));
+
+    click(&mut page, "The rank");
+    assert_eq!(page.state().texts(), ["rank/own"], "it hears whose it is");
+    page.state().shows("rank", words("Gold"));
+    page.step();
+    assert!(says(&page, "Gold"), "at once, before the add-on follows");
+    shows(&mut page, opens("rank/own"));
+    page.step();
+    assert!(says(&page, "Gold"), "it follows");
+    shows(&mut page, opens("notes/own"));
+    page.step();
+    assert!(says(&page, "Ward the river"), "and opens another one");
+    shows(&mut page, opens("nobody/own"));
+    page.step();
+    assert!(says(&page, "Gold"), "the user's last one, where nobody is called so");
+}
+
 #[test]
 fn a_tab_is_there_for_whoever_says_so_and_for_nobody_that_crashed() {
     let others = vec![beside("tips"), beside("rank"), that_says("notes")];
@@ -226,7 +260,7 @@ fn a_fold_asks_when_it_is_opened() {
 
 #[test]
 fn columns_stand_beside_each_other_and_a_title_over_each() {
-    let how = Arranged { how: Arrange::Grid(2), is_titled: true, known: Vec::new() };
+    let how = Arranged { how: Arrange::Grid(2), is_titled: true, ..Arranged::default() };
     let others = vec![beside("tips"), beside("notes"), beside("rank")];
     let mut page = league(page(), others, said(how, Vec::new()));
     page.state().shows("tips", words("Buy boots"));

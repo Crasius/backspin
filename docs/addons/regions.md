@@ -113,6 +113,7 @@ region("match").about(&own.id).arrange(Self::two_columns)
 
 - It runs again when an add-on comes or goes, and when a value it reads changes.
 - `part.addon()`, `part.icon()` and `part.is_in(group::UPLOADS)` say more about a part. `Group::own(..)` there is a group of your own add-on; one of another is `Group::named("alpha/numbers", ..)`. What is in it nobody but the app sees.
+- Which tab stands open is the user's to pick. `.tab(&self.tab)` lets you open one too: a `State<String>` with the `part.id()` it is of, which follows what the user picks.
 - A part you leave out stands behind "More", one you gave yourself too. What is in a line the user closed or behind a tab has its place there.
 - A key works for what the user can see: not in a closed line, not behind a tab.
 - The heading goes with its part: while that has nothing to show, neither is there.
@@ -190,9 +191,28 @@ An area of the library is about the wall: how the user narrowed it, how many cli
 
 ```rust
 fn table(&self, wall: &OnWall) -> View {
-    list(wall.count, 32.0, |at| wall.clip(at).map(|clip| self.line(&clip)))
+    list(wall.count, 32.0, |at| wall.clip(at).map(|clip| self.line(&clip).clip(clip.id)))
 }
 ```
+
+`.clip(clip.id)` makes a line, or anything else you draw, that clip to the app. A click opens it, a right click brings its menu with what other add-ons have there, and its keys work on it. Ctrl and Shift pick it with others, and it is dragged onto a collection or out of the window. You write nothing for any of that.
+
+- A picked line is lit. To show that your own way, ask for it: `.when(Selected, ..)`.
+- Shift picks every clip between the two lines as they stand on the screen, in whatever order you sort them, and Ctrl+A every clip you show.
+- With a `.menu(..)` of its own, a line has that one in place of the clip's.
+- `clip_grid(..)` shows the app's own pictures, and each of them is its clip in the same way.
+- On a page of your own a click opens the clip too.
+- While the wall has no clip, the app says so in its place, with the way on. Your view needs no line for that.
+
+`addons/examples/clip-table` is a wall of this kind.
+
+## In full screen
+
+`area::FULL_SCREEN_TITLE` and `area::FULL_SCREEN_CONTROLS` are the two rows over a clip in full screen. They come with the pointer and go while the clip plays, and yours goes with them; its keys work on.
+
+- Everything there is dark, in the light theme too, and so are the colours of your view.
+- A row grows into the picture with what you put around it, up to a third of the screen.
+- `area::FULL_SCREEN_END` is what stands there when the clip is over. Replace it, and the next clip does not open by itself.
 
 ## In a test
 

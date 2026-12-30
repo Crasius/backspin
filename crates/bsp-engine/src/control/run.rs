@@ -26,6 +26,7 @@ pub(super) mod front;
 
 use backspin_contract::message::GameRun;
 use bsp_capture::GameSighting;
+use bsp_model::event::EventDef;
 use bsp_model::game::GameId;
 use bsp_model::settings::Settings;
 use bsp_model::time::Timestamp;
@@ -52,6 +53,9 @@ pub(super) struct Run {
     /// The settings it runs on (module doc).
     pub(super) settings: Settings,
     pub(super) policy: TriggerPolicy,
+    /// The kinds its game declares, and behind them those it declared earlier in this run and no more:
+    /// what still reads by the rules before may tell one (`super::games`, New rules).
+    pub(super) kinds: Vec<&'static EventDef>,
     pub(super) events: EventLog,
     /// What its sources state of its match (module doc).
     pub(super) facts: MatchFacts,
@@ -79,6 +83,7 @@ impl Run {
             session: Session::default(),
             settings,
             policy,
+            kinds: Vec::new(),
             events: EventLog::default(),
             facts: MatchFacts::default(),
             report: RunReport::default(),

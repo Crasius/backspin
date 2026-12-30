@@ -30,7 +30,7 @@ use ui_widgets::controls::field;
 use ui_widgets::layout::panel;
 
 use super::added::views;
-use super::{Page, View, picture};
+use super::{Page, View, areas, picture};
 use crate::logic::{Change, words};
 
 /// The panel's width, its left line, its padding and the gap between its blocks (`width: 360px;
@@ -62,6 +62,8 @@ pub(crate) enum Focus {
 #[derive(Default)]
 pub(crate) struct Details {
     is_open: bool,
+    /// What is in it stands somewhere else on the page, without the panel (`super::areas`).
+    is_placed: bool,
     clip: Option<ClipId>,
     name: String,
     /// The tag of the language [`Self::name`] was taken in: a clip without a title of the user's
@@ -79,9 +81,18 @@ impl Details {
         self.is_open = is_open;
     }
 
-    /// The clip the panel shows while open.
+    pub fn set_placed(&mut self, is_placed: bool) {
+        self.is_placed = is_placed;
+    }
+
+    /// Whether the details of a clip are there, so that a click on a tile shows that clip's.
+    pub fn is_there(&self) -> bool {
+        self.is_open || self.is_placed
+    }
+
+    /// The clip whose details are there.
     pub fn shown(&self) -> Option<ClipId> {
-        self.clip.filter(|_| self.is_open)
+        self.clip.filter(|_| self.is_there())
     }
 
     /// Shows `entry` (a click on its tile while the panel is open, Previous, Next).
@@ -114,27 +125,50 @@ pub(super) fn split(full: Rect, is_open: bool) -> (Rect, Option<Rect>) {
     (full.with_max_x(left), Some(full.with_min_x(left)))
 }
 
+/// What is in the panel at `rect`.
+pub(super) fn inner(rect: Rect) -> Rect {
+    rect.shrink(PAD).with_min_x(rect.left() + BORDER + PAD)
+}
+
+/// The clip the panel shows: the one it was opened on, while the wall has that.
+pub(super) fn current<'p>(page: &Page<'p>) -> Option<&'p ClipEntry> {
+    let own = page.state.details.clip.filter(|clip| page.derived.place(*clip).is_some());
+    let clip = own.or_else(|| page.derived.clips().first().copied())?;
+    page.model.entry(clip)
+}
+
 /// Draws the panel into `rect`.
 pub(super) fn show(ui: &mut Ui, rect: Rect, page: &mut Page<'_>, view: &mut View<'_>) {
     let palette = theme::palette(ui.ctx());
     ui.painter().rect_filled(rect, 0, palette.panel);
     ui.painter().vline(rect.left() + 0.5, rect.y_range(), Stroke::new(1.0, palette.line));
-    let clip = page.state.details.clip.filter(|clip| page.derived.place(*clip).is_some());
-    let clip = clip.or_else(|| page.derived.clips().first().copied());
-    let inner = rect.shrink(PAD).with_min_x(rect.left() + BORDER + PAD);
-    let entry = clip.and_then(|clip| page.model.entry(clip)).cloned();
-    head(ui, Rect::from_min_size(inner.min, vec2(inner.width(), HEAD)), page, entry.as_ref());
+    let inner = inner(rect);
+    let entry = current(page);
+    head(ui, Rect::from_min_size(inner.min, vec2(inner.width(), HEAD)), page, entry);
     let Some(entry) = entry else {
         return;
     };
-    page.state.details.show_clip(&entry);
+    page.state.details.show_clip(entry);
     let below = inner.with_min_y(inner.top() + HEAD + GAP);
-    let end = inner.bottom() - tokens::BAR_CONTROL;
-    let mut ui = ui.new_child(UiBuilder::new().id_salt("library details").max_rect(below));
-    let (sorts, more) = said(page, &entry);
+    let below = below.with_max_y(inner.bottom() - tokens::BAR_CONTROL - GAP);
+    areas::show(ui, (page, view), areas::DETAILS, below);
+    let beside = page.derived.neighbours(entry.id);
+    footer(ui, inner, page, beside);
+    steps(ui, page, beside);
+}
+
+/// What the app says of the clip, in `rect`.
+pub(super) fn blocks(ui: &mut Ui, rect: Rect, page: &mut Page<'_>, view: &mut View<'_>) {
+    let Some(entry) = current(page) else { return };
+    // Not every page with them has the panel.
+    page.state.details.show_clip(entry);
+    let mut ui = ui.new_child(UiBuilder::new().id_salt("library details").max_rect(rect));
+    let has_moved = view.has_moved(areas::DETAILS);
+    let (sorts, more) = if has_moved { Default::default() } else { said(page, entry) };
+    let is_taken = areas::is_taken(page, areas::DETAILS);
     let mut blocks = |ui: &mut Ui, end: f32| {
         ui.spacing_mut().item_spacing = vec2(0.0, GAP);
-        picture_block(ui, page, &entry);
+        picture_block(ui, page, entry);
         if entry.sidecar.interrupted.is_some() {
             ui.label(
                 egui::RichText::new(t!("details.both_versions"))
@@ -142,20 +176,19 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, page: &mut Page<'_>, view: &mut View
                     .color(theme::palette(ui.ctx()).text_secondary),
             );
         }
-        name_block(ui, page, &entry);
-        added(ui, (page, view), &entry, &sorts);
-        facts(ui, end, &entry, (page.offset_minutes, page.today));
-        added(ui, (page, view), &entry, &more);
+        name_block(ui, page, entry);
+        added(ui, (page, view), entry, &sorts);
+        facts(ui, end, entry, (page.offset_minutes, page.today));
+        added(ui, (page, view), entry, &more);
     };
-    if more.is_empty() {
-        blocks(&mut ui, end);
+    // Whoever stands there takes some of the room.
+    if more.is_empty() && !is_taken {
+        // The last row may end at the footer.
+        blocks(&mut ui, rect.bottom() + GAP);
     } else {
-        ui.set_max_height(end - GAP - below.top());
+        ui.set_max_height(rect.height());
         ScrollArea::vertical().auto_shrink(false).show(&mut ui, |ui| blocks(ui, f32::INFINITY));
     }
-    let beside = page.derived.neighbours(entry.id);
-    footer(&mut ui, inner, page, beside);
-    steps(&ui, page, beside);
 }
 
 /// "Clip details", the panel's heading for a screen reader too, the clip's favourite star and the
@@ -198,11 +231,14 @@ fn head(ui: &mut Ui, row: Rect, page: &mut Page<'_>, entry: Option<&ClipEntry>) 
     }
 }
 
-/// The clip's picture, 320 by 180 with a 1 px ring. It is 1 wider than the panel's 319 of content
-/// (`width: 320px`), so it takes only the content's width: the controls below keep theirs.
+/// The clip's picture, 320 by 180 with a 1 px ring, and smaller where somebody left it less room. It
+/// is 1 wider than the panel's 319 of content (`width: 320px`), so it takes only the content's
+/// width: the controls below keep theirs.
 fn picture_block(ui: &mut Ui, page: &mut Page<'_>, entry: &ClipEntry) {
-    let (slot, _) = ui.allocate_exact_size(vec2(ui.available_width(), PICTURE.y), Sense::hover());
-    let rect = Rect::from_min_size(slot.min, PICTURE);
+    let room = ui.available_width();
+    let size = PICTURE * ((room + BORDER) / PICTURE.x).min(1.0);
+    let (slot, _) = ui.allocate_exact_size(vec2(room, size.y), Sense::hover());
+    let rect = Rect::from_min_size(slot.min, size);
     let ctx = ui.ctx().clone();
     let (pass, now) = (ctx.cumulative_pass_nr(), ctx.input(|input| input.time));
     let here = page.model.is_here(entry.id);
@@ -267,8 +303,9 @@ fn name_block(ui: &mut Ui, page: &mut Page<'_>, entry: &ClipEntry) {
         });
         let escaped = entered && escaped;
         if entered && keyed {
-            // Enter and Escape hand the keyboard back to the tile.
-            ui.memory_mut(|memory| memory.request_focus(super::tile::tile_id(entry.id)));
+            // Enter and Escape hand the keyboard back to the clip on the wall.
+            let id = page.state.grid.id_of(entry.id);
+            ui.memory_mut(|memory| memory.request_focus(id));
         }
         let current = words::title(&entry.sidecar);
         if escaped {
@@ -287,7 +324,7 @@ fn name_block(ui: &mut Ui, page: &mut Page<'_>, entry: &ClipEntry) {
 /// A part of an add-on and what it says about the clip.
 type Said = (Rc<Added>, Rc<Content>);
 
-fn about(entry: &ClipEntry) -> About {
+pub(super) fn about(entry: &ClipEntry) -> About {
     About::Clip(backspin_contract::clip::ClipId(entry.id.as_u128()))
 }
 
@@ -301,6 +338,13 @@ fn said(page: &Page<'_>, entry: &ClipEntry) -> (Vec<Said>, Vec<Said>) {
     });
     // The only group a part of the details can say (`Place::takes_group`).
     shown.partition(|(added, _)| added.contribution.group.is_some())
+}
+
+/// The parts of add-ons about the clip.
+pub(super) fn held(page: &Page<'_>) -> Vec<(Rc<Added>, About)> {
+    let Some(entry) = current(page) else { return Vec::new() };
+    let (sorts, more) = said(page, entry);
+    sorts.into_iter().chain(more).map(|(added, _)| (added, about(entry))).collect()
 }
 
 /// Draws the parts `said`, each under its title.

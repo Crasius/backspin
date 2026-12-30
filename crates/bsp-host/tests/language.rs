@@ -121,7 +121,7 @@ fn the_add_ons_stand_as_the_user_put_them_in_every_language_and_after_a_restart(
     app.stands("clock", |own| own.hidden == ["open"]);
 
     // The recorder reads it from the disk, with or without a host.
-    let (on, _) = bsp_games::load_installed(&place.paths, &place.programs);
+    let (on, _) = bsp_games::load_installed(&place.paths, &place.programs, None);
     let lines = on.iter().map(|own| (&*own.package.id, own.package.setup.contributions.len()));
     assert_eq!(lines.collect::<Vec<_>>(), [("diary", 1), ("clock", 0), ("alarm", 1)]);
 

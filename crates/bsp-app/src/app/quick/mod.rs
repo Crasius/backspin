@@ -421,7 +421,7 @@ pub fn show(app: &mut App, ui: &Ui, owner: Option<&Response>) -> Option<Asked> {
     let by_keyboard = app.quick.open?;
     let facts = facts(app, ctx);
     let about = about(facts.game.as_ref());
-    let mut parts = AppParts::new(&app.library, &app.pictures);
+    let mut parts = AppParts::new(&app.library);
     let painter = Painter::new(&app.host.places, &mut app.pictures, &mut parts);
     let settings = &mut app.settings;
     let mut inside =

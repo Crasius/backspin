@@ -16,6 +16,7 @@ pub(crate) mod surface;
 use std::any::Any;
 use std::sync::Arc;
 
+use backspin_contract::clip::ClipId;
 use backspin_contract::drawing;
 use backspin_contract::view::{Cursor, Keys, Kind, Node, Shows, Value};
 use bsp_i18n::t;
@@ -35,7 +36,7 @@ use ui_widgets::layout::{page, panel, row};
 use crate::areas::region;
 use crate::controls::{self, picker, typed};
 use crate::look;
-use crate::nodes::{board, card, found, items, sentence, settings, shelf, shows, words};
+use crate::nodes::{board, card, clips, found, items, sentence, settings, shelf, shows, words};
 use crate::painter::Hand;
 use crate::places::Around;
 
@@ -147,8 +148,8 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
             Kind::Finder { .. } => found::finder_high(view, ui, node, id, width),
             Kind::Sentence { .. } => sentence::HEIGHT,
             Kind::Shelf { .. } => shelf::high(view, ui, node, id, width),
-            Kind::Clips { clips, in_one_line } => {
-                view.stage.painter.parts.clips_height(ui.ctx(), clips, *in_one_line, width)
+            Kind::Clips { clips: all, in_one_line } => {
+                clips::high(&view.stage, all, *in_one_line, width)
             }
             Kind::Region { .. } | Kind::Original | Kind::Added | Kind::Guest(_) => {
                 region::high(view, ui, (node, id), width)
@@ -200,12 +201,10 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
             Kind::Finder { .. } => found::finder(view, ui, node, id, own),
             Kind::Sentence { .. } => sentence::draw(view, ui, node, id, own),
             Kind::Shelf { .. } => shelf::draw(view, ui, node, id, own),
-            Kind::Clips { clips, in_one_line } => ui_widgets::within(ui, own, |ui| {
-                view.stage.painter.parts.clips(ui, clips, *in_one_line);
-            }),
-            Kind::Player(clip) => {
-                ui_widgets::within(ui, own, |ui| view.stage.painter.parts.player(ui, *clip));
+            Kind::Clips { clips: all, in_one_line } => {
+                clips::draw(&mut view.stage, ui, (all, *in_one_line), (id, own));
             }
+            Kind::Player(clip) => clips::large(&mut view.stage, ui, *clip, (id, own)),
             Kind::Region { .. } | Kind::Original | Kind::Added | Kind::Guest(_) => {
                 region::draw(view, ui, (node, id), own);
             }
@@ -585,6 +584,10 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
 
     fn is_shown(&self, shows: &Shows) -> bool {
         self.painter.parts.on_wall(&self.added.addon).as_ref() == Some(&shows.key)
+    }
+
+    fn is_picked(&self, clip: ClipId) -> bool {
+        self.painter.parts.is_picked(clip)
     }
 
     fn shown_count(&self) -> String {

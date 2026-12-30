@@ -375,7 +375,7 @@ impl Player {
     /// Call it on frames that do not draw the player.
     pub fn update(&mut self) {
         let received = inbox::receive(self);
-        transport::release(self);
+        let released = transport::release(self);
         let consumed = self.state == PlayerState::Playing && inbox::advance(self);
         if let Some(scrub) = self.scrub
             && self.env.clock.now().since(scrub.since) >= REST
@@ -385,7 +385,7 @@ impl Player {
                 self.request(scrub.at, true, &video);
             }
         }
-        if (received || consumed)
+        if (received || released || consumed)
             && let Some(decode) = &self.decode
         {
             decode.unpark();

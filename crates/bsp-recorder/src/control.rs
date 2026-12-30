@@ -277,9 +277,9 @@ impl ControlLoop {
     }
 
     /// Starts the pipeline, then handles messages until `Shutdown` or Quit, then shuts the
-    /// pipeline down, ends a codec test, joins a running-programs
-    /// listing and only then lets the desktop go: the window thread's session end waits
-    /// for exactly that (`crate::shell`).
+    /// pipeline down, ends the line that heard of its last clips, ends a codec test, joins a
+    /// running-programs listing and only then lets the desktop go: the window thread's session end
+    /// waits for exactly that (`crate::shell`).
     pub fn run(mut self) {
         self.start_pipeline();
         self.desktop.bind_hotkeys(&self.settings.hotkeys);
@@ -298,6 +298,9 @@ impl ControlLoop {
         if let Some(pipeline) = self.pipeline.take() {
             info!("stopping the recording pipeline");
             pipeline.shutdown();
+        }
+        if let Some(host) = &self.host {
+            host.close();
         }
         self.codecs.shut_down();
         self.listing.join();
@@ -491,6 +494,8 @@ impl ControlLoop {
                 }
                 self.desktop.find_keyboards();
             }
+            // The line to the host heard of it where it came in (`crate::queue`).
+            Command::HostRuns => {}
             Command::Shutdown => {
                 info!("shutdown requested by {client}");
                 return Flow::Stop;

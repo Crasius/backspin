@@ -2,11 +2,15 @@
 //! and hands what the game's code says of it to a sink. It is no pipeline thread (PL-01): it may
 //! block on its socket and on the game's code, and nothing on the frame path waits for it.
 //!
-//! - **A round** asks the game's code (`bsp_integration::GameAsk::Round`), gets each body it names
-//!   and asks again, at most [`MAX_GETS`] times (our own number), until the code says what the
-//!   round meant, at the time the last body came. The thread keeps what the code has to know the
-//!   next time (`bsp_integration::PollMemory`): nothing when it starts, and it has the code start
-//!   over when the API went silent, so the next match begins with a baseline.
+//! - **A round** gets what the round before read, asks the game's code
+//!   (`bsp_integration::GameAsk::Round`), gets each body it names beyond that and asks again, until
+//!   the code says what the round meant, at the time the last body came. It gets [`MAX_GETS`] bodies
+//!   at most, with those of the round before (our own number). One that reads the same as the one
+//!   before is one question, and one that ended at the limit without its answer leaves the next
+//!   one nothing to get ahead: what it read may be the very reason. The thread keeps what the code
+//!   has to know the next time
+//!   (`bsp_integration::PollMemory`): nothing when it starts, and it has the code start over when
+//!   the API went silent, so the next match begins with a baseline.
 //! - **No answer.** A code that is gone is no news of the game: the round counts as if it had not
 //!   been, and the next one goes on from the same memory.
 //! - **Rate.** One round per second, counted from the end of the round before, so a slow API
@@ -226,11 +230,23 @@ fn round(
     now: &impl Fn() -> Timestamp,
 ) -> Round {
     let mut got = Vec::new();
-    for _ in 0..=MAX_GETS {
+    let mut left = MAX_GETS;
+    for path in memory.reads.iter().take(MAX_GETS) {
+        left -= 1;
+        let body = body_of(api, path);
+        let is_there = body.is_ok();
+        got.push((path.clone(), body));
+        // The code sees that; an API that is gone is asked once a round.
+        if !is_there {
+            break;
+        }
+    }
+    loop {
         let at = now();
         match code.ask(GameAsk::Round { got: got.clone(), at, memory: memory.clone() }) {
-            GameAnswer::Get(path) => {
-                let body = api.get(&path).map(|body| String::from_utf8_lossy(body).into_owned());
+            GameAnswer::Get(path) if left > 0 => {
+                left -= 1;
+                let body = body_of(api, &path);
                 got.push((path, body));
             }
             GameAnswer::Said(said, kept) => {
@@ -241,10 +257,17 @@ fn round(
                 *memory = kept;
                 return Err(error);
             }
-            _ => break,
+            GameAnswer::Get(_) => {
+                memory.reads.clear();
+                return Ok(None);
+            }
+            _ => return Ok(None),
         }
     }
-    Ok(None)
+}
+
+fn body_of(api: &mut dyn LoopbackGet, path: &str) -> Result<String, RoundError> {
+    api.get(path).map(|body| String::from_utf8_lossy(body).into_owned())
 }
 
 /// Has the code start over after the API went silent (`is_silent`); false without an answer.
@@ -319,10 +342,13 @@ mod tests {
         }
     }
 
-    struct Api;
+    /// Counts what is asked of it.
+    #[derive(Default)]
+    struct Api(usize);
 
     impl LoopbackGet for Api {
         fn get(&mut self, path: &str) -> Result<&[u8], RoundError> {
+            self.0 += 1;
             if path == "/a" { Ok(b"1") } else { Err(RoundError::NotAnswering) }
         }
     }
@@ -339,7 +365,7 @@ mod tests {
                 clock.set(clock.get() + 1);
                 Timestamp::from_hns(clock.get())
             };
-            let said = round(&code, &mut PollMemory::default(), &mut Api, &now);
+            let said = round(&code, &mut PollMemory::default(), &mut Api::default(), &now);
             (said, code.0.into_inner().unwrap().1)
         };
         let last = GameAnswer::Said(data("one"), PollMemory::default());
@@ -350,6 +376,63 @@ mod tests {
         assert_eq!(said, Ok(None));
         let (said, asked) = ask(vec![get("/a"); 100]);
         assert!(said == Ok(None) && asked.len() == MAX_GETS + 1);
+    }
+
+    /// What the round before read is there with the first question; behind a body that is missing
+    /// nothing more is asked of the API.
+    #[test]
+    fn a_round_like_the_one_before_is_one_question() {
+        let mut memory =
+            PollMemory { reads: vec!["/a".into(), "/a".into()], ..PollMemory::default() };
+        let last = GameAnswer::Said(data("one"), PollMemory::default());
+        let code = Scripted(Mutex::new((vec![last].into(), Vec::new())));
+        let now = || Timestamp::from_hns(7);
+        let said = round(&code, &mut memory, &mut Api::default(), &now);
+        assert_eq!(said, Ok(Some((data("one"), Timestamp::from_hns(7)))));
+        assert_eq!(code.0.into_inner().unwrap().1, [r#"7 /a=Ok("1") /a=Ok("1")"#]);
+
+        let mut memory =
+            PollMemory { reads: vec!["/b".into(), "/a".into()], ..PollMemory::default() };
+        let none = GameAnswer::NoRound(RoundError::NotAnswering, PollMemory::default());
+        let code = Scripted(Mutex::new((vec![none].into(), Vec::new())));
+        let mut api = Api::default();
+        assert_eq!(round(&code, &mut memory, &mut api, &now), Err(RoundError::NotAnswering));
+        assert_eq!(code.0.into_inner().unwrap().1, ["7 /b=Err(NotAnswering)"]);
+        assert_eq!(api.0, 1);
+    }
+
+    /// Regression: what the round before read was got on top of what a round may get, and one more
+    /// body was got that no question had in it.
+    #[test]
+    fn a_round_gets_so_many_bodies_and_no_more() {
+        for (remembered, asks) in [(0, MAX_GETS + 1), (3, MAX_GETS - 2), (MAX_GETS + 9, 1)] {
+            let reads = vec!["/a".to_owned(); remembered];
+            let mut memory = PollMemory { reads, ..PollMemory::default() };
+            let get = GameAnswer::Get("/a".to_owned());
+            let code = Scripted(Mutex::new((vec![get; 100].into(), Vec::new())));
+            let mut api = Api::default();
+            assert_eq!(round(&code, &mut memory, &mut api, &Timestamp::default), Ok(None));
+            assert_eq!(api.0, MAX_GETS, "{remembered} remembered");
+            let asked = code.0.into_inner().unwrap().1;
+            assert_eq!(asked.len(), asks, "it hears the last body too");
+        }
+    }
+
+    /// Regression: a round that wanted one path more than fits got the same paths ahead the next time
+    /// and every time after, and never said a thing.
+    #[test]
+    fn a_round_at_its_limit_leaves_the_next_one_room() {
+        let reads = vec!["/a".to_owned(); MAX_GETS];
+        let mut memory = PollMemory { reads, ..PollMemory::default() };
+        let get = || GameAnswer::Get("/a".to_owned());
+        let last = GameAnswer::Said(data("one"), PollMemory::default());
+        let code = Scripted(Mutex::new((vec![get(), get(), last].into(), Vec::new())));
+        let now = Timestamp::default;
+        assert_eq!(round(&code, &mut memory, &mut Api::default(), &now), Ok(None), "no room");
+        let mut api = Api::default();
+        let said = round(&code, &mut memory, &mut api, &now);
+        assert_eq!(said, Ok(Some((data("one"), Timestamp::default()))));
+        assert_eq!(api.0, 1, "only what it asked for");
     }
 
     /// What a round said of the match `map`.

@@ -71,8 +71,9 @@ fn a_new_clip_goes_to_the_fallback_folder_while_its_clips_folder_cannot_be_made(
     let paths = AppPaths::new(config.clone(), local, unplugged.join("Clips"));
     let s = sidecar(5, "cs2", ClipKind::Auto, 1_794_000_615_250);
     let placed = new_clip_path_or_fallback(&paths, &s, s.created).unwrap();
-    assert_eq!(placed.video_path.parent(), Some(paths.fallback_clips_dir().join("cs2").as_path()));
-    assert!(!placed.video_path.exists(), "only the path; the writer makes the file");
+    let video = placed.name.video();
+    assert_eq!(video.parent(), Some(paths.fallback_clips_dir().join("cs2").as_path()));
+    assert!(!video.exists(), "only the name; the writer makes the file");
     let fell_back = placed.fell_back.unwrap();
     assert_eq!(fell_back.clips_dir, unplugged.join("Clips"));
     assert_eq!(fell_back.fallback_dir, paths.fallback_clips_dir());
@@ -84,8 +85,24 @@ fn a_new_clip_goes_to_the_fallback_folder_while_its_clips_folder_cannot_be_made(
     // The drive is back: the next clip goes to the clips folder again.
     fs::remove_file(&unplugged).unwrap();
     let back = new_clip_path_or_fallback(&paths, &s, s.created).unwrap();
-    assert_eq!(back.video_path.parent(), Some(paths.clips_dir().join("cs2").as_path()));
+    assert_eq!(back.name.video().parent(), Some(paths.clips_dir().join("cs2").as_path()));
     assert_eq!(back.fell_back, None);
+}
+
+/// Regression: a clips folder that is there and holds no name ended the save, and the clip was lost.
+#[test]
+fn a_new_clip_goes_to_the_fallback_folder_when_no_name_can_be_held_in_its_own() {
+    let scratch = Scratch::new("ops-fallback-name");
+    let paths = scratch.paths();
+    let s = sidecar(5, "cs2", ClipKind::Auto, 1_794_000_615_250);
+    let held: Vec<_> = (0..99).map(|_| new_clip_path(&paths, &s, s.created).unwrap()).collect();
+    let placed = new_clip_path_or_fallback(&paths, &s, s.created).unwrap();
+    assert_eq!(
+        placed.name.video().parent(),
+        Some(paths.fallback_clips_dir().join("cs2").as_path())
+    );
+    assert_eq!(placed.fell_back.unwrap().clips_dir, paths.clips_dir());
+    drop(held);
 }
 
 #[test]
@@ -94,10 +111,10 @@ fn new_clips_get_readable_free_names_and_their_sidecar_next_to_the_video() {
     let paths = scratch.paths();
     let s = sidecar(5, "cs2", ClipKind::Auto, 1_794_000_615_250);
     let local = s.created.with_offset_minutes(60);
-    let first = new_clip_path(&paths, &s, local).unwrap();
+    let first = new_clip_path(&paths, &s, local).unwrap().video().to_owned();
     assert_eq!(first.file_name().unwrap(), "Game cs2 2026-11-06 22-30-15 Auto clip.mp4");
     fs::write(&first, b"v").unwrap();
-    let second = new_clip_path(&paths, &s, local).unwrap();
+    let second = new_clip_path(&paths, &s, local).unwrap().video().to_owned();
     assert_eq!(second.file_name().unwrap(), "Game cs2 2026-11-06 22-30-15 Auto clip (2).mp4");
     let entry = write_new(&s, &first).unwrap();
     assert_eq!(entry.sidecar_path, first.with_extension("json"));
@@ -147,7 +164,8 @@ fn a_clip_is_named_after_its_events() {
     s.keep_markers(vec![marker("headshot", 3)]);
     let local = s.created.with_offset_minutes(60);
     let named = new_clip_path(&paths, &s, local).unwrap();
-    assert_eq!(named.file_name().unwrap(), "Game cs2 2026-11-06 22-30-15 Headshot.mp4");
+    let file = named.video().file_name().unwrap();
+    assert_eq!(file, "Game cs2 2026-11-06 22-30-15 Headshot.mp4");
 }
 
 /// Every rewrite of this build keeps the clip's copies (an older build's drops them,

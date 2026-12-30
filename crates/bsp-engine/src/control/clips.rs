@@ -40,11 +40,11 @@
 //! - **Events** belong to the game their source names, never to the holder by inference: push
 //!   events (only while a run of the payload's game exists, the game has the push source and the
 //!   user installed it, `push_routes`), poll events (only while a run of the update's game exists
-//!   and runs its poll source, module `sources::polls`), highscores of the stats-files sources (module
-//!   `stats`), detector events (the game is in the detector's message; only while a run of it
-//!   exists and runs its detector, `detect::runs_for`, so an event still in the channel from a run
-//!   that ended or a setting before is dropped) go to that run's recent events (markers of manual
-//!   clips), and to its trigger policy or, while the run holds a running recording, to the
+//!   and runs its poll source, module `sources::polls`), highscores of the stats-files sources
+//!   (module `stats`), detector events (the game is in the detector's message; only while a run of
+//!   it exists and runs its detector, `detect::runs_for`, so an event still in the channel from a
+//!   run that ended or a setting before is dropped) go to that run's recent events (markers of
+//!   manual clips), and to its trigger policy or, while the run holds a running recording, to the
 //!   recording's markers (A long recording marks instead of clipping). A bookmark (the holder's; it
 //!   needs a game) goes to the recent events and the recording, never to the policy, so it makes no
 //!   clip. Every payload feeds its tracker either way, so the tracker's baseline stays
@@ -500,6 +500,8 @@ fn save(
     };
     let ClipPlan { start, end, kind, events, labels, title } =
         plan_clip(source, &settings.recording, &held.events);
+    // The clip's last frames and its last sound may still be in their encoders.
+    live.settle(end);
     // One read of the tracks and the packets, so a size change between them cannot pair the
     // old video spec with the new packets (`crate::ring`, Generations).
     let (tracks, snapshot) = match live.ring().clip(live.specs(), start, end, cut.anchor) {
@@ -513,6 +515,7 @@ fn save(
         Err(ClipGap::Nothing) => {
             return Err(t!("clip.not_held").to_owned());
         }
+        Err(ClipGap::DriveBehind) => return Err(t!("clip.drive_behind").to_owned()),
     };
     if let Some(run) = holds.filter(|run| snapshot.start() > *run) {
         tracing::info!(
@@ -659,7 +662,7 @@ pub(super) fn saved(control: &mut Control, entry: &ClipEntry, kind: ClipKind) {
         control.budget.add(&entry.sidecar.game, entry.size, local_now);
     }
     tracing::info!("saved {}", entry.video_path.display());
-    control.addons.tell_saved(&entry.video_path);
+    control.addons.tell_saved(entry);
     (control.sink)(PipelineEvent::ClipSaved {
         id: entry.id,
         video_path: entry.video_path.clone(),

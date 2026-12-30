@@ -14,11 +14,11 @@
 //! - **The sound** ([`sound`]): one track per kept kind. A clip without that track is silent
 //!   there. Each part's sound is placed by the frames before it, so nothing drifts.
 //! - **The end.** With a fade, the last frames and the sound under them go out together.
-//! - **One decoder at a time**, on the card's own decoder as every export (`super::frames`);
-//!   parts in a row whose streams are configured alike share it.
+//! - **On the card** as every export (`super::pass`): decoded, fitted, put out and encoded there,
+//!   by one decoder at a time; parts in a row whose streams are configured alike share it.
 //!
-//! Progress, cancel and pause are the export's (`super::control`); a job that ends early leaves
-//! nothing.
+//! Progress, cancel and pause are the export's (`super::control`): a pause gives the card back, and
+//! the pictures begin again after it. A job that ends early leaves nothing.
 
 #[cfg(feature = "drawn-video")]
 pub mod drawn;
@@ -29,8 +29,10 @@ pub(super) mod sound;
 mod tests;
 
 use std::path::Path;
+use std::thread::Scope;
 
 use bsp_decode::Decoder;
+use bsp_gpu::{Composer, PictureLease};
 use bsp_media::{
     ClipSummary, MediaError, MediaTime, SampleMeta, SampleSource, SourcedClip, SourcedTrack,
     TrackSpec, VideoSpec, Window,
@@ -40,15 +42,17 @@ use bsp_model::media_job::{ComposeJob, MediaMade, PlacedPart};
 use bsp_model::settings::GpuChoice;
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
 
-use super::encode::Stage;
-use super::frames::{self, Part, each_frame};
+use super::control::Turn;
 use super::mix::Mixed;
+use super::pass::beside::Packets;
+use super::pass::card::Card;
+use super::pass::encode::{Stage, Watch};
+use super::pass::{decode, decoder_on, on_card};
 use super::pick::Pick;
-use super::picture::blend::Nv12;
 use super::source::Clip;
-use super::spool::{Spool, SpoolReader};
+use super::spool::SpoolReader;
 use super::{Control, ExportError, TOLD_EVERY};
-use picture::Fitted;
+use picture::Cover;
 use shape::Shape;
 
 /// Hears how much of a job is done, of [`WHOLE`].
@@ -56,14 +60,12 @@ pub type Told<'a> = &'a mut dyn FnMut(u32);
 
 /// All of a job, in the parts its progress counts.
 pub const WHOLE: u32 = 1000;
-/// Where the pictures' and the file's shares begin (ours: the pictures take nearly all the time).
-const PICTURES_FROM: u32 = 30;
+/// Where the file's share begins (ours: the pictures take nearly all the time).
 const FILE_FROM: u32 = 970;
 
 /// One part, opened.
 struct Piece<'a> {
     job: &'a bsp_model::media_job::ComposePart,
-    range: Trim,
     clip: Clip,
     /// The frames of the new file it shows.
     pick: Pick,
@@ -83,29 +85,24 @@ pub fn run(
     (clock, control): (&dyn Clock, &Control),
     told: Told<'_>,
 ) -> Result<MediaMade, ExportError> {
-    let opened: Vec<Option<(Clip, Trim)>> = job.parts.iter().map(open).collect::<Result<_, _>>()?;
-    let clips: Vec<&Clip> = opened.iter().flatten().map(|(clip, _)| clip).collect();
+    let opened: Vec<Option<Clip>> = job.parts.iter().map(open).collect::<Result<_, _>>()?;
+    let clips: Vec<&Clip> = opened.iter().flatten().collect();
     let shape = Shape::of(&clips).ok_or(ExportError::Picture("a frame in any part"))?;
     let mut pieces = Vec::with_capacity(opened.len());
     for (part, opened) in job.parts.iter().zip(opened) {
-        let Some((clip, range)) = opened else { continue };
+        let Some(clip) = opened else { continue };
         let (starts, end) = clip.starts();
         let pick = Pick::at_rate(&starts, end, clip.track.timescale(), shape.frame_rate);
-        pieces.push(Piece { job: part, range, clip, pick });
+        pieces.push(Piece { job: part, clip, pick });
     }
     let cover = job.cover.as_ref().map(|cover| {
-        let picture = picture::cover(&cover.picture, shape.size)?;
+        let picture = Cover::read(&cover.picture)?;
         Ok::<_, ExportError>((picture, shape.frames_in(cover.length).max(1)))
     });
     let cover = cover.transpose()?;
     if let Some(folder) = job.destination.parent() {
         std::fs::create_dir_all(folder).map_err(ExportError::Destination)?;
     }
-    // Before anything is read: a card without the codec or a free session says so at once, as
-    // does one that does not decode the first clip.
-    let mut stage = Stage::open(shape.stream(), adapter)?;
-    let first = pieces.first().ok_or(ExportError::Picture("a frame in any part"))?;
-    let mut decoder = Some((frames::open_decoder(adapter, &first.clip)?, first));
     let mut at = cover.as_ref().map_or(0, |(_, frames)| *frames);
     let places: Vec<Place> = pieces
         .iter()
@@ -116,62 +113,40 @@ pub fn run(
         })
         .collect();
     let total = at;
-    let sounds = sound::read(
-        (&pieces, &places, total),
-        (&job.tracks, job.fade_out, shape.frame_rate),
-        (clock, control),
-        &mut |done| told(share((0, PICTURES_FROM), done)),
-    )?;
-    let header = stage.sequence_header()?;
-    let spec = VideoSpec::from_encoder(shape.codec, &header, shape.frame_rate)?;
-    let mut reel = Reel {
-        spool: Spool::create(&job.destination, shape.codec, total).map_err(ExportError::Write)?,
-        stage: &mut stage,
-        faded: None,
-        fade: shape.frames_in(job.fade_out).min(total),
-        done: 0,
-        total,
-        clock,
-        last_told: clock.now(),
-        told: &mut *told,
-    };
-    if let Some((picture, frames)) = &cover {
-        for _ in 0..*frames {
-            control.checkpoint()?;
-            reel.show(picture)?;
-        }
-    }
-    for piece in &pieces {
-        let (mut open, again) = match decoder.take() {
-            Some((open, before)) if before.clip.spec.config == piece.clip.spec.config => {
-                (open, !std::ptr::eq(before, piece))
-            }
-            _ => (frames::open_decoder(adapter, &piece.clip)?, false),
-        };
-        play(piece, (&mut open, again), &shape, (clock, control), &mut reel)?;
-        decoder = Some((open, piece));
-    }
-    let Reel { mut spool, done, .. } = reel;
-    if done != total {
-        return Err(ExportError::Frames { decoded: done as u64, wanted: total as u64 });
-    }
-    stage.finish(&mut spool)?;
-    let reader = spool.finish().map_err(ExportError::Write)?;
+    let (pieces, places) = (&pieces[..], &places[..]);
+    let film = &Film { job, shape, cover, pieces, total };
+    let ((spec, reader), sounds) = std::thread::scope(|scope| {
+        let asked = (&job.tracks[..], job.fade_out, shape.frame_rate);
+        let read = move || sound::read((pieces, places, total), asked, control);
+        let mut reading = None;
+        let made = control.on_the_card(&mut None::<()>, |files, turn, _| {
+            let card = Card::take(adapter, turn)?;
+            let made = film.start(&card).and_then(|(stage, decoder)| {
+                // The card takes the job: now the sound is worth its time.
+                reading.get_or_insert_with(|| scope.spawn(read));
+                film.make(&card, (stage, decoder), (files, turn), (clock, &mut *told))
+            });
+            made.map_err(|error| card.cause(error))
+        })?;
+        let ended = || ExportError::Thread("the sound ended without its result".to_owned());
+        let sounds = reading.ok_or_else(ended)?.join().map_err(|_| ended())??;
+        Ok::<_, ExportError>((made, sounds))
+    })?;
     told(FILE_FROM);
-    let file = NewFile { spec: &spec, reader, sounds: &sounds, control };
-    let written = file.write(&job.destination, clock);
+    let new = NewFile { spec: &spec, reader, sounds: &sounds, control };
+    let written = new.write(&job.destination, clock);
     let summary = written
         .map_err(|error| if control.is_cancelled() { ExportError::Cancelled } else { error })?;
     told(WHOLE);
-    Ok(made(job, (&pieces, &places), &spec, &summary, &sounds))
+    Ok(made(job, (pieces, places), &spec, &summary, &sounds))
 }
 
 /// Before the end of a part: more than a tick of a video's clock, to which the time is rounded, and
 /// less than a frame lasts.
 const INSTANT: TimeSpan = TimeSpan::from_hns(5_000);
 
-/// The part's clip and the frames of it, or `None` for a part that lies outside its clip.
-fn open(part: &bsp_model::media_job::ComposePart) -> Result<Option<(Clip, Trim)>, ExportError> {
+/// The part's frames of its clip, or `None` for a part that lies outside it.
+fn open(part: &bsp_model::media_job::ComposePart) -> Result<Option<Clip>, ExportError> {
     let whole = Clip::open(&part.video, None)?;
     let start = part.from.max(TimeSpan::ZERO);
     // The part ends before `to`: its last frame is the one its last instant shows.
@@ -179,72 +154,144 @@ fn open(part: &bsp_model::media_job::ComposePart) -> Result<Option<(Clip, Trim)>
     if end < start {
         return Ok(None);
     }
-    let range = Trim { start, end };
-    Ok(Some((Clip::open(&part.video, Some(range))?, range)))
+    Clip::open(&part.video, Some(Trim { start, end })).map(Some)
 }
 
-/// Decodes the frames of `piece` and encodes them in the new file's shape.
-fn play(
-    piece: &Piece<'_>,
-    (decoder, again): (&mut Decoder, bool),
-    shape: &Shape,
-    watch: (&dyn Clock, &Control),
-    reel: &mut Reel<'_>,
-) -> Result<(), ExportError> {
-    let mut fitted = Fitted::new(piece.clip.size(), shape.size);
-    let part = Part { source: &piece.job.video, range: Some(piece.range), again };
-    let before = reel.done;
-    each_frame((part, &piece.clip), &piece.pick, decoder, watch, |presented, picture| {
-        let picture = fitted.fit(picture)?;
-        for _ in 0..piece.pick.shows(presented) {
-            reel.show(picture)?;
+/// The pictures of a job, to be made on the card in one go.
+struct Film<'a> {
+    job: &'a ComposeJob,
+    shape: Shape,
+    cover: Option<(Cover, usize)>,
+    pieces: &'a [Piece<'a>],
+    total: usize,
+}
+
+impl Film<'_> {
+    /// Opens the encoder and the first part's decoder: a card without the codec or a free session, or
+    /// one that does not decode the clip, says so before anything is read.
+    fn start(&self, card: &Card) -> Result<(Stage, Decoder), ExportError> {
+        let stage = Stage::open(self.shape.stream(), card.device())?;
+        let first = self.pieces.first().ok_or(ExportError::Picture("a frame in any part"))?;
+        Ok((stage, decoder_on(card, &first.clip)?))
+    }
+
+    /// Makes every picture: the cover's, then the parts' in order. The new track comes back with its
+    /// packets.
+    fn make<'scope>(
+        &'scope self,
+        card: &Card,
+        (stage, decoder): (Stage, Decoder),
+        (files, turn): (&'scope Scope<'scope, '_>, &Turn<'_>),
+        (clock, told): (&dyn Clock, Told<'_>),
+    ) -> Result<(VideoSpec, SpoolReader), ExportError> {
+        let Self { job, shape, total, .. } = *self;
+        let spec =
+            VideoSpec::from_encoder(shape.codec, &stage.sequence_header()?, shape.frame_rate)?;
+        let new = (job.destination.clone(), shape.codec, total);
+        let mut reel = Reel {
+            stage,
+            packets: Packets::into_spool(new, files, turn)?,
+            fade: shape.frames_in(job.fade_out).min(total),
+            done: 0,
+            total,
+            watch: (clock, turn),
+            last_told: clock.now(),
+            told,
+        };
+        if let Some((cover, frames)) = &self.cover {
+            let mut composer = cover.composer(card.device(), shape.size)?;
+            for _ in 0..*frames {
+                turn.check()?;
+                reel.show(&mut composer, None)?;
+            }
         }
-        Ok(())
-    })?;
-    let (shown, wanted) = ((reel.done - before) as u64, piece.pick.frames() as u64);
-    if shown == wanted { Ok(()) } else { Err(ExportError::Frames { decoded: shown, wanted }) }
+        // The decoder, and the part it was opened for or played last.
+        let mut open = self.pieces.first().map(|first| (decoder, first, false));
+        for piece in self.pieces {
+            let (mut decoder, is_used) = match open.take() {
+                Some((own, before, is_used))
+                    if before.clip.spec.config == piece.clip.spec.config =>
+                {
+                    (own, is_used)
+                }
+                _ => (decoder_on(card, &piece.clip)?, false),
+            };
+            self.play((piece, files), card, (&mut decoder, is_used), &mut reel)?;
+            open = Some((decoder, piece, true));
+        }
+        Ok((spec, reel.finish()?))
+    }
+
+    /// Decodes the frames of `piece` and encodes them in the new file's shape.
+    fn play<'scope>(
+        &self,
+        (piece, files): (&'scope Piece<'_>, &'scope Scope<'scope, '_>),
+        card: &Card,
+        (decoder, is_used): (&mut Decoder, bool),
+        reel: &mut Reel<'_>,
+    ) -> Result<(), ExportError> {
+        let range = piece.clip.range();
+        let fitted = picture::fitted((piece.clip.size(), range), self.shape.size);
+        let mut composer = Composer::new(card.device(), fitted)?;
+        let before = reel.done;
+        let on = (files, reel.watch.1);
+        decode((&piece.clip, is_used), &piece.pick, decoder, on, &mut |presented, decoded| {
+            let picture = on_card(decoded)?;
+            for _ in 0..piece.pick.shows(presented) {
+                reel.show(&mut composer, Some(&picture))?;
+            }
+            Ok(())
+        })?;
+        let (shown, wanted) = ((reel.done - before) as u64, piece.pick.frames() as u64);
+        if shown == wanted { Ok(()) } else { Err(ExportError::Frames { decoded: shown, wanted }) }
+    }
 }
 
 /// The new video while its frames come in.
 pub(super) struct Reel<'a> {
-    pub(super) stage: &'a mut Stage,
-    pub(super) spool: Spool,
-    /// The last frames' picture on its way out; made when the first of them comes.
-    pub(super) faded: Option<Nv12>,
+    pub(super) stage: Stage,
+    pub(super) packets: Packets,
     /// How many frames the end takes to go out.
     pub(super) fade: usize,
     pub(super) done: usize,
     pub(super) total: usize,
-    pub(super) clock: &'a dyn Clock,
+    pub(super) watch: Watch<'a>,
     pub(super) last_told: Timestamp,
     pub(super) told: Told<'a>,
 }
 
 impl Reel<'_> {
-    /// Encodes `picture` as the next frame.
-    pub(super) fn show(&mut self, picture: &Nv12) -> Result<(), ExportError> {
+    /// Encodes the picture `composer` makes of `source`, black without one, as the next frame.
+    pub(super) fn show(
+        &mut self,
+        composer: &mut Composer,
+        source: Option<&PictureLease>,
+    ) -> Result<(), ExportError> {
         let left = self.total.saturating_sub(self.done + 1);
-        if left < self.fade {
-            let faded = match &mut self.faded {
-                Some(faded) => {
-                    faded.paste(picture, [0, 0]);
-                    faded
-                }
-                none => none.insert(picture.clone()),
-            };
-            #[expect(clippy::cast_precision_loss, reason = "a few seconds of frames")]
-            faded.fade(left as f32 / self.fade as f32);
-            self.stage.encode(faded, &mut self.spool, self.clock)?;
-        } else {
-            self.stage.encode(picture, &mut self.spool, self.clock)?;
-        }
+        #[expect(clippy::cast_precision_loss, reason = "a few seconds of frames")]
+        let kept = (left < self.fade).then(|| left as f32 / self.fade as f32);
+        self.stage.encode(
+            |device, target| composer.compose(device, source, kept, target),
+            &self.packets,
+            self.watch,
+        )?;
         self.done += 1;
-        let now = self.clock.now();
+        let now = self.watch.0.now();
         if now.since(self.last_told) >= TOLD_EVERY {
             self.last_told = now;
-            (self.told)(share((PICTURES_FROM, FILE_FROM), (self.done as u64, self.total as u64)));
+            (self.told)(share((0, FILE_FROM), (self.done as u64, self.total as u64)));
         }
         Ok(())
+    }
+
+    /// The packets of all frames.
+    pub(super) fn finish(self) -> Result<SpoolReader, ExportError> {
+        let Self { stage, packets, done, total, watch, .. } = self;
+        if done != total {
+            return Err(ExportError::Frames { decoded: done as u64, wanted: total as u64 });
+        }
+        stage.finish(&packets, watch.1)?;
+        packets.finish()
     }
 }
 

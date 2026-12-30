@@ -215,7 +215,7 @@
     "denied": "Windows no dejó que Backspin cambiara los archivos del clip. Puede que otro programa los tenga abiertos.",
     "unwritten": "Backspin no pudo cambiar los archivos del clip. Revisa la unidad e inténtalo de nuevo.",
     "trim_names": "Todos los nombres para el clip recortado están ocupados en su carpeta. Cambia el nombre de algunos clips o muévelos e inténtalo de nuevo.",
-    "trim_details": "El clip recortado se escribió, pero sus detalles no. Revisa la unidad e inténtalo de nuevo.",
+    "trim_details": "No se pudo guardar el clip recortado. Revisa la unidad e inténtalo de nuevo.",
     "read_back": "Al releer la parte conservada, no coincidió con lo escrito, así que el clip quedó como estaba. Revisa la unidad e inténtalo de nuevo.",
     "held": "Otro programa tiene abierto el clip. Ciérralo ahí e inténtalo de nuevo.",
     "changed": "El clip cambió mientras se cortaba. Ábrelo de nuevo y córtalo otra vez.",

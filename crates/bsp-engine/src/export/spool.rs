@@ -6,8 +6,8 @@
 //! it is encoded. The packets of a two minute clip are hundreds of megabytes, so they wait on
 //! the disk, not in memory: written in encode order as the samples the file stores
 //! (`bsp_media::codec::sample_of`), read back one at a time when the file is written. The
-//! drive holds the video twice for that moment. The temp file goes when the spool drops,
-//! whatever ended the export.
+//! drive holds the video twice for that moment, so there has to be room for both before the work
+//! begins ([`has_room`]). The temp file goes when the spool drops, whatever ended the export.
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
@@ -15,6 +15,21 @@ use std::path::{Path, PathBuf};
 
 use bsp_media::codec::sample_of;
 use bsp_model::clip::VideoCodec;
+use bsp_model::units::ByteSize;
+
+use super::ExportError;
+use super::fit::Target;
+
+/// Fails as a full drive when `free` is too little for the file `target` plans and its spool. At a
+/// constant quality nobody knows the size before, and a drive that does not say what it has shows it
+/// when it is written.
+pub(crate) fn has_room(target: &Target, free: io::Result<ByteSize>) -> Result<(), ExportError> {
+    let planned = target.plan.bytes.as_bytes().saturating_mul(2);
+    if target.quality.is_none() && free.is_ok_and(|free| free.as_bytes() < planned) {
+        return Err(ExportError::Write(io::ErrorKind::StorageFull.into()));
+    }
+    Ok(())
+}
 
 /// The temp file, removed on drop.
 struct TempFile(PathBuf);

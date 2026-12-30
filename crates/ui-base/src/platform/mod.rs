@@ -11,8 +11,8 @@
 //! - Renderer: [`gl`], the OpenGL driver's strings for the frame stats overlay.
 //! - Explorer: [`open_folder`], [`show_in_folder`], [`show_selected`], through the shell's own
 //!   calls; [`open_folder_action`], a toast's Open folder.
-//! - Threads: [`lower_thread_priority`]. The base runs no network thread: a clip from a bucket is
-//!   fetched by its add-on's program, which places its own threads.
+//! - Threads: [`lower_thread_priority`], [`work_in_background`]. The base runs no network thread: a
+//!   clip from a bucket is fetched by its add-on's program, which places its own threads.
 //! - Dialogs: [`pick_folder`], [`pick_exe`] and [`pick_picture`], the shell's folder, program and
 //!   picture pickers, each on a thread of its own.
 //!
@@ -44,7 +44,7 @@ pub use windows::placement::PlacedWindow;
 pub use windows::title_bar;
 pub use windows::{
     lower_thread_priority, monitor_refresh_hz, prefers_reduced_motion, text_scale,
-    utc_offset_minutes, viewport,
+    utc_offset_minutes, viewport, work_in_background,
 };
 
 /// Where the main window was when it closed, in physical screen pixels: its restored rect and

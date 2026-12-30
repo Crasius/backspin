@@ -5,18 +5,20 @@
 //! - **The navigation is the library's head.** A Backspin without add-on pages has none. With one,
 //!   "Clips" and the pages stand as tabs after the app's mark; the search and the filter are the
 //!   Clips tab's own.
-//! - **Pages that share a name are one tab** ([`Topic::Named`]), as the matches of every game are.
-//!   Its page has a switch between the games on top, in the navigation's order; one game alone has
-//!   none. The tab opens the game that was open last, across starts too, and whatever opens a page
-//!   of another game (a link, a key, the command search) moves the switch with it.
 //! - **The settings' sidebar has one item per page**, by the page's own title.
+//! - **Pages of one group are one entry** ([`backspin_contract::group`]), as the matches of every
+//!   game are in the navigation and the storages in the settings' sidebar. On top is a switch
+//!   between them, in the user's order of add-ons; one alone has none and stands by its own title.
+//!   The entry opens the page that was open last, across starts too, and whatever opens another one
+//!   (a link, a key, a search) moves the switch with it.
 //! - A page of the navigation whose add-on was switched off or taken out is gone ([`is_gone`]); the
 //!   shell goes home. One of the settings says that its add-on is off ([`settings_page`]).
 
 use std::rc::Rc;
 
 use backspin_contract::link::{About, Condition};
-use backspin_contract::place::{Content, Place, Topic};
+use backspin_contract::place::{Content, Place};
+use bsp_groups::{Own, Row};
 use bsp_i18n::t;
 use egui::{Align2, Id, Rect, Sense, Ui, UiBuilder, vec2};
 use ui_settings::SettingsPage;
@@ -41,30 +43,29 @@ const STATUS_WIDTH: f32 = 160.0;
 const SWITCH_TOP: f32 = tokens::SPACE_L;
 const SWITCH: tabs::Segments = tabs::Segments::Row;
 
-/// A page of the navigation, or several that are one to the user (module doc).
+/// An entry of the navigation or of the settings' sidebar: a page, or a group of them (module doc).
 #[derive(Clone, Debug)]
 pub struct Tab {
-    /// Where the tab leads.
+    /// Where the entry leads.
     pub page: Page,
     pub title: String,
-    /// The name its pages share.
-    shared: Option<String>,
-    /// Every page of it, with the add-on's name: a game's is the game's.
-    pub games: Vec<(Page, String)>,
+    /// Its pages, each by its words on the switch.
+    pub pages: Vec<(Page, String)>,
 }
 
 impl Tab {
     pub fn has(&self, page: Page) -> bool {
-        self.games.iter().any(|(own, _)| *own == page)
+        self.pages.iter().any(|(own, _)| *own == page)
     }
 }
 
-/// The name `added` shares with the pages that are one with it.
-fn shared(added: &Added) -> Option<&str> {
-    match &added.contribution.group {
-        Some(Topic::Named(name)) => Some(name),
-        _ => None,
-    }
+/// What the last page of the group `added` is in is kept under; none for a page of no group. A
+/// group of the navigation goes by its key, one of the settings by that behind their name.
+fn group_of(added: &Added) -> Option<String> {
+    let first = added.contribution.group.as_ref()?.0.first()?;
+    let own = if first.is_own { format!("{}/", added.addon) } else { String::new() };
+    let place = if added.contribution.place == Place::Settings { "settings:" } else { "" };
+    Some(format!("{place}{own}{}", first.key))
 }
 
 /// The page a slot stands for, while its add-on has it.
@@ -97,46 +98,74 @@ fn standing(host: &Host, place: &Place) -> Vec<Rc<Added>> {
     all
 }
 
-/// The add-ons' pages in the navigation.
-pub fn tabs(app: &mut App) -> Vec<Tab> {
-    let mut tabs: Vec<Tab> = Vec::new();
-    for added in standing(&app.host, &Place::Page) {
-        let page = Page::Own(app.host.slot(&added.addon, &added.contribution.id));
-        let own = (page, added.addon_name.clone());
-        let shared = shared(&added);
-        let with = tabs.iter_mut().find(|tab| shared.is_some() && tab.shared.as_deref() == shared);
-        match with {
-            Some(tab) => tab.games.push(own),
-            None => tabs.push(Tab {
-                page,
-                title: title(&added),
-                shared: shared.map(str::to_owned),
-                games: vec![own],
-            }),
-        }
-    }
+/// The entries of the add-ons' pages at `place`: the navigation's, or those of the settings'
+/// sidebar.
+pub fn tabs(app: &mut App, place: &Place) -> Vec<Tab> {
+    let all = standing(&app.host, place);
+    let own = |added: &'_ Rc<Added>| (Rc::clone(added), added.contribution.group.clone());
+    let all: Vec<_> = all.iter().map(own).collect();
+    let rows = ui_view::menu::merged(all.iter().map(|(added, group)| Own {
+        addon: &added.addon,
+        addon_name: &added.addon_name,
+        order: 0,
+        group: group.as_ref(),
+        // Every page has words of its own.
+        can_stand_alone: true,
+        size: 1,
+        what: Some(added),
+    }));
     let current = app.history.current();
-    for tab in &mut tabs {
-        let last = tab.shared.as_ref().and_then(|name| app.ui_state.last_pages.get(name));
-        let last = last.map(|(addon, page)| Page::Own(app.host.slot(addon, page)));
-        if let Some(page) = [Some(current), last].into_iter().flatten().find(|page| tab.has(*page))
-        {
-            tab.page = page;
-        }
-    }
-    tabs
+    rows.rest().into_iter().map(|row| tab(app, current, row)).collect()
 }
 
-/// Keeps which of the pages that are one the user is on; allocates nothing while it is the same.
+fn tab(app: &mut App, current: Page, row: Row<&Rc<Added>>) -> Tab {
+    let page = |app: &mut App, added: &Added| {
+        let slot = app.host.slot(&added.addon, &added.contribution.id);
+        let is_page = added.contribution.place == Place::Page;
+        if is_page { Page::Own(slot) } else { Page::OwnSettings(slot) }
+    };
+    let (word, rows) = match row {
+        Row::One { what, .. } => {
+            let own = &what.contribution;
+            let title = if own.alone.is_empty() { title(what) } else { own.alone.clone() };
+            let page = page(app, what);
+            return Tab { page, pages: vec![(page, title.clone())], title };
+        }
+        Row::Group { word, rows, .. } => (word, rows),
+    };
+    let mut added = Vec::new();
+    for row in rows {
+        row.each(&mut |own| added.push(own));
+    }
+    // Pages called the same go by their add-on, as the matches of each game do.
+    let titles: Vec<String> = added.iter().map(|own| title(own)).collect();
+    let name = |(at, own): (usize, &&Rc<Added>)| {
+        let is_same = |(other, title): (usize, &String)| other != at && *title == titles[at];
+        let says_nothing = titles[at] == word || titles.iter().enumerate().any(is_same);
+        if says_nothing { own.addon_name.clone() } else { titles[at].clone() }
+    };
+    let names: Vec<String> = added.iter().enumerate().map(name).collect();
+    let pages: Vec<_> = added.iter().map(|own| page(app, own)).zip(names).collect();
+    let last = added.first().and_then(|own| app.ui_state.last_pages.get(&group_of(own)?));
+    let last = last.cloned().and_then(|(addon, id)| {
+        let own = added.iter().find(|own| own.addon == addon && own.contribution.id == id)?;
+        Some(page(app, own))
+    });
+    let is_its = |page: &Page| pages.iter().any(|(own, _)| own == page);
+    let shown = [Some(current), last].into_iter().flatten().find(is_its);
+    Tab { page: shown.unwrap_or(pages[0].0), title: word, pages }
+}
+
+/// Keeps which page of a group the user is on.
 pub fn keep_last(app: &mut App) {
-    let Page::Own(slot) = app.history.current() else { return };
+    let (Page::Own(slot) | Page::OwnSettings(slot)) = app.history.current() else { return };
     let Some(added) = added(&app.host, slot) else { return };
-    let Some(name) = shared(&added) else { return };
+    let Some(group) = group_of(&added) else { return };
     let last = &mut app.ui_state.last_pages;
     let is_it =
         |(addon, page): &(String, String)| *addon == added.addon && *page == added.contribution.id;
-    if !last.get(name).is_some_and(is_it) {
-        last.insert(name.to_owned(), (added.addon.clone(), added.contribution.id.clone()));
+    if !last.get(&group).is_some_and(is_it) {
+        last.insert(group, (added.addon.clone(), added.contribution.id.clone()));
     }
 }
 
@@ -144,16 +173,6 @@ pub fn keep_last(app: &mut App) {
 #[cfg(test)]
 pub fn title_of(host: &Host, slot: Slot) -> String {
     added(host, slot).map_or_else(String::new, |added| title(&added))
-}
-
-/// The add-ons' pages in the settings, as items of the sidebar.
-pub fn in_settings(host: &mut Host) -> Vec<(Page, String)> {
-    let all = standing(host, &Place::Settings);
-    let own = |added: &Rc<Added>| {
-        let page = Page::OwnSettings(host.slot(&added.addon, &added.contribution.id));
-        (page, title(added))
-    };
-    all.iter().map(own).collect()
 }
 
 /// The navigation in the library's head: "Clips" and the add-ons' pages, as tabs where `room`
@@ -193,7 +212,7 @@ pub fn status(ui: &mut Ui, host: &Host, pictures: &mut dyn Pictures) {
         let Some(content) = host.places.show(&added, About::None) else { continue };
         let Content::View(node) = &*content else { continue };
         let mut parts = NoParts;
-        let mut painter = Painter { places: &host.places, pictures, parts: &mut parts };
+        let mut painter = Painter::new(&host.places, pictures, &mut parts);
         let width = painter.width(ui, &added, &About::None, node);
         // Half a word says nothing: without the room for all of it, it stays away.
         if width == 0.0 || width > STATUS_WIDTH.min(ui.available_width()) {
@@ -216,42 +235,40 @@ pub fn status(ui: &mut Ui, host: &Host, pictures: &mut dyn Pictures) {
     }
 }
 
-/// An add-on's page in `rect`, below a head, under the switch between the `games` that share it.
-/// The page of the game the user picked there.
-pub fn body(
-    app: &mut App,
-    ui: &mut Ui,
-    rect: Rect,
-    slot: Slot,
-    games: &[(Page, String)],
-) -> Option<Page> {
+/// An add-on's page in `rect`, below a head, under the switch between the pages of its `tab`. The
+/// one the user picked there.
+pub fn body(app: &mut App, ui: &mut Ui, rect: Rect, slot: Slot, tab: Option<&Tab>) -> Option<Page> {
     let added = added(&app.host, slot)?;
     let mut picked = None;
     draw(app, ui, rect, (&added, &About::None), |ui, _| {
-        if games.len() > 1 {
-            picked = switch(ui, games, Page::Own(slot));
+        if let Some(tab) = tab.filter(|tab| tab.pages.len() > 1) {
+            picked = switch(ui, tab, Page::Own(slot));
         }
     });
     picked
 }
 
-/// The switch between the pages of several games, as a list where their names have no room.
-fn switch(ui: &mut Ui, games: &[(Page, String)], current: Page) -> Option<Page> {
-    let names: Vec<&str> = games.iter().map(|(_, name)| name.as_str()).collect();
-    let was = games.iter().position(|(page, _)| *page == current)?;
-    let mut at = was;
+/// The switch between the pages of `tab` over a page.
+fn switch(ui: &mut Ui, tab: &Tab, current: Page) -> Option<Page> {
     let side = f32::from(page::PAD_SIDE);
     let height = SWITCH_TOP + tokens::HEAD_CONTROL;
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     let row = row.shrink2(vec2(side, 0.0)).with_min_y(row.top() + SWITCH_TOP);
-    ui_widgets::within(ui, row, |ui| {
-        if tabs::segmented_width(ui, SWITCH, &names, at) <= row.width() {
-            tabs::segmented(ui, SWITCH, &names, &mut at);
-        } else {
-            dropdown::choose(ui, dropdown::Look::Header, &names, &mut at, t!("command.game"));
-        }
-    });
-    (at != was).then(|| games[at].0)
+    ui_widgets::within(ui, row, |ui| choose(ui, tab, current))
+}
+
+/// The pages of `tab` side by side, as a list where their names have no room; the one the user
+/// picked.
+fn choose(ui: &mut Ui, tab: &Tab, current: Page) -> Option<Page> {
+    let names: Vec<&str> = tab.pages.iter().map(|(_, name)| name.as_str()).collect();
+    let was = tab.pages.iter().position(|(page, _)| *page == current)?;
+    let mut at = was;
+    if tabs::segmented_width(ui, SWITCH, &names, at) <= ui.available_width() {
+        tabs::segmented(ui, SWITCH, &names, &mut at);
+    } else {
+        dropdown::choose(ui, dropdown::Look::Header, &names, &mut at, &tab.title);
+    }
+    (at != was).then(|| tab.pages[at].0)
 }
 
 /// What `added` shows about `about` as a page in `rect`, under what `head` puts on its top. On a
@@ -268,7 +285,7 @@ pub fn draw(
     page.set_clip_rect(rect.intersect(ui.clip_rect()));
     let places = &app.host.places;
     let mut parts = AppParts::new(&app.library, &app.pictures);
-    let mut painter = Painter { places, pictures: &mut app.pictures, parts: &mut parts };
+    let mut painter = Painter::new(places, &mut app.pictures, &mut parts);
     if added.contribution.place == Place::Page {
         let has_ground = places.look_of(&added.addon).is_some();
         looks::dressed(places, &mut page, &added.addon, |page| {
@@ -292,18 +309,37 @@ pub fn settings_head(ui: &mut Ui, content: Rect, title: &str) -> Rect {
     content.with_min_y(band.bottom())
 }
 
-/// The page of `slot` in the settings, in `content` under its head and under the `card` a storage's
-/// page has. Until the add-on has shown something, and when it stopped or is off, the place says so
+/// The head of the page of `slot` in the settings, with the switch between the pages of its `tab`:
+/// the room under it, and the page the user picked.
+pub fn own_head(
+    ui: &mut Ui,
+    content: Rect,
+    (host, slot): (&Host, Slot),
+    tab: Option<&Tab>,
+) -> (Rect, Option<Page>) {
+    let Some(tab) = tab.filter(|tab| tab.pages.len() > 1) else {
+        let added = added(host, slot);
+        let title = added.map_or_else(|| TITLE.get().to_owned(), |added| title(&added));
+        return (settings_head(ui, content, &title), None);
+    };
+    let band = Rect::from_min_size(content.min, vec2(content.width(), tokens::HEADER_HEIGHT));
+    let picked = panel::page_head_in(ui, band, |ui| {
+        panel::head_title(ui, &tab.title);
+        choose(ui, tab, Page::OwnSettings(slot))
+    });
+    (content.with_min_y(band.bottom()), picked)
+}
+
+/// The page of `slot` in the settings, in `below` its head and under the `card` a storage's page
+/// has. Until the add-on has shown something, and when it stopped or is off, the place says so
 /// in the app's words. What the user asked of the add-on and of the card.
 pub fn settings_page(
     app: &mut App,
     ui: &mut Ui,
-    content: Rect,
+    mut below: Rect,
     (slot, card): (Slot, Option<&Card>),
 ) -> (Option<Asked>, Option<move_card::Asked>) {
     let added = added(&app.host, slot);
-    let title = added.as_ref().map_or_else(|| TITLE.get().to_owned(), |added| title(added));
-    let mut below = settings_head(ui, content, &title);
     let mut moves = None;
     if let Some(card) = card {
         (below, moves) = move_card::show(ui, below, card);

@@ -117,7 +117,7 @@ pub(in crate::ui) fn keys(
     (added, about): (&Added, &About),
 ) {
     paint(parts, (added, None), |painter| {
-        painter.keys(ui, added, about);
+        painter.keys(ui, added, about, super::rail::WIDTH);
         0.0
     });
 }
@@ -138,7 +138,7 @@ fn paint(
         None => &mut nothing,
     };
     // What was clicked stands on the wall in this frame, or in the one the click asks for.
-    let height = work(&mut Painter { places, pictures, parts: &mut wall });
+    let height = work(&mut Painter::new(places, pictures, &mut wall));
     if let Some(shows) = wall.shows {
         scope::show_on_wall(page, &added.addon, &shows);
     } else if wall.shows_everything {

@@ -124,6 +124,12 @@ impl AppPaths {
         self.local.join("codecs.json")
     }
 
+    /// What the encoder of each graphics card said it encodes. The recorder is its only reader and
+    /// writer.
+    pub fn encoders_file(&self) -> PathBuf {
+        self.local.join("encoders.json")
+    }
+
     /// The user's own pictures of games ([`crate::game_picture`]): the user's own
     /// choice, kept with the settings. Nothing is created.
     pub fn game_pictures_dir(&self) -> PathBuf {
@@ -162,6 +168,12 @@ impl AppPaths {
     /// The running long recording, so a crash leaves a record of what to finalise (PL-08).
     pub fn recording_state_file(&self) -> PathBuf {
         self.local.join("recording-state.json")
+    }
+
+    /// The clips no add-on had heard of when the recorder ended, by their ids. The recorder is its
+    /// only reader and writer.
+    pub fn untold_clips_file(&self) -> PathBuf {
+        self.local.join("untold-clips.json")
     }
 
     /// The log folder, created on demand.

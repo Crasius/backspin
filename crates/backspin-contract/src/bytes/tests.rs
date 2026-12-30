@@ -5,10 +5,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::clip::{Clip, ClipId, Moment, Origin, Span, Time};
 use crate::drawing::{Anchor, Color, Drawing, Shape};
+use crate::group::{Group, Step};
 use crate::message::{Changed, FromAddon, Ticket, ToAddon, ViewId};
 use crate::op::{Fault, FaultKind, Track};
 use crate::package::{Package, Permission, Setting, SettingKind, Setup, Wish};
-use crate::place::{Content, Contribution, Does, Place, SelectionButton, Subject, Topic};
+use crate::place::{Content, Contribution, Does, Place, SelectionButton, Stands, Subject};
 use crate::view::{Above, Choice, Icon, Kind, Look, Node, On, Reaction, Tone, Value};
 use crate::{Blob, decode, encode};
 
@@ -80,12 +81,13 @@ fn package() -> Package {
     let contribution = Contribution {
         id: "send".into(),
         place: Place::Region("league/match".into()),
+        stands: Stands::Around,
         title: "Send".into(),
         icon: None,
         game: None,
         title_of_many: "Send {count}".into(),
-        group: Some(Topic::Named("matches".into())),
-        submenu: None,
+        group: Some(Group(vec![Step { key: "matches".into(), ..Step::default() }])),
+        alone: String::new(),
         action: None,
         key: None,
         order: -40_000,
@@ -224,6 +226,25 @@ fn a_message_of_tomorrow_is_read_as_something_newer() {
     assert_eq!(decode::<Origin>(&word).unwrap(), Origin::Newer);
     assert_eq!(decode::<Track>(&word).unwrap(), Track::Newer);
     assert_eq!(decode::<Tone>(&word).unwrap(), Tone::Neutral);
+    assert_eq!(decode::<Stands>(&word).unwrap(), Stands::Newer);
+}
+
+#[test]
+fn a_kind_of_node_of_tomorrow_leaves_the_rest_of_the_view() {
+    #[derive(Serialize)]
+    struct Tomorrow {
+        kind: Kinds,
+        children: Vec<Node>,
+    }
+    #[derive(Serialize)]
+    enum Kinds {
+        Hologram { depth: f32 },
+    }
+    let kind = Kinds::Hologram { depth: 2.0 };
+    let view = (Tomorrow { kind, children: vec![text("Depth")] }, text("Matches"));
+    let (unknown, known): (Node, Node) = decode(&encode(&view)).unwrap();
+    assert_eq!(unknown.kind, Kind::Newer);
+    assert_eq!(known, text("Matches"));
 }
 
 #[test]

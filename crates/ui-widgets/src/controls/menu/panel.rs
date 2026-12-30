@@ -31,6 +31,10 @@ pub(super) struct Drawn {
 }
 
 impl Drawn {
+    pub(super) fn row_of(&self, entry: usize) -> Option<Rect> {
+        self.rows.iter().find(|(own, _)| *own == entry).map(|(_, row)| *row)
+    }
+
     pub(super) fn position_of(&self, entry: usize) -> Option<usize> {
         self.items.iter().position(|(_, _, at)| *at == entry)
     }
@@ -45,6 +49,17 @@ pub(super) struct Panel<'m, 'a> {
     /// The entry whose sub menu is open: it stays lit.
     pub(super) lit: Option<usize>,
     pub(super) focus: Option<usize>,
+    /// The pointer only crosses it: no item lights up under it.
+    pub(super) is_crossed: bool,
+}
+
+/// When an item stands on the raised fill, beside while it has the focus.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Lit {
+    UnderPointer,
+    /// Its sub menu is open.
+    Always,
+    Never,
 }
 
 /// Draws one menu panel at its rect: the frame, the head line, the entries and the note line.
@@ -91,9 +106,15 @@ pub(super) fn panel(ui: &Ui, panel: &Panel<'_, '_>, opacity: f32) -> Drawn {
             };
             let row = Rect::from_min_max(pos2(left, top), pos2(right, top + ITEM_HEIGHT));
             top += ITEM_HEIGHT;
-            let is_lit = panel.lit == Some(index);
+            let lit = if panel.lit == Some(index) {
+                Lit::Always
+            } else if panel.is_crossed {
+                Lit::Never
+            } else {
+                Lit::UnderPointer
+            };
             let response =
-                item_row(ui, (item_id(panel.id, index), row), item, (&slots, is_lit), &palette);
+                item_row(ui, (item_id(panel.id, index), row), item, (&slots, lit), &palette);
             if focus == Some(drawn.items.len()) {
                 response.request_focus();
                 focus = None;
@@ -159,7 +180,7 @@ pub(super) fn measure(ui: &Ui, menu: &Menu<'_>) -> Shape {
         head: menu.head.map(|[left, right]| [small(left), small(right)]),
         rows,
         note: menu.note.map(small),
-        has_icons: has_icons(menu.entries),
+        has_icons: has_icons(&menu.entries),
     }
 }
 
@@ -181,7 +202,7 @@ fn item_row(
     ui: &Ui,
     (id, row): (Id, Rect),
     item: &Item<'_>,
-    (slots, is_lit): (&Slots, bool),
+    (slots, lit): (&Slots, Lit),
     palette: &Palette,
 ) -> Response {
     let sense = if item.is_enabled { Sense::click() } else { Sense::hover() };
@@ -216,7 +237,8 @@ fn item_row(
         };
         ui.memory_mut(|memory| memory.set_focus_lock_filter(response.id, filter));
     }
-    let lit = item.is_enabled && (is_lit || response.hovered() || response.has_focus());
+    let is_under = lit != Lit::Never && response.hovered();
+    let lit = item.is_enabled && (lit == Lit::Always || is_under || response.has_focus());
     let fill = match (response.is_pointer_button_down_on(), lit) {
         (true, _) => palette.raise.blend(palette.pressed),
         (false, true) => palette.raise,

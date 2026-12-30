@@ -242,7 +242,11 @@ pub fn follow(app: &mut App, ctx: &Context) {
     }
     rest(app);
     let state = app.host.state();
-    let is_up = matches!(state, State::Up);
+    let line = match state {
+        State::Up(line) => Some(line),
+        _ => None,
+    };
+    let is_up = line.is_some();
     let around = Around {
         game_runs: retention::game_may_run(&app.link),
         is_host_gone: matches!(state, State::Starting | State::Down(_)),
@@ -258,6 +262,7 @@ pub fn follow(app: &mut App, ctx: &Context) {
         app.host.uninstalls.forget();
         app.exports.forget_host();
     }
+    brought::tell_of_host(app, line);
     let tag = language().tag;
     if !is_up {
         // The next host is told again.
@@ -301,7 +306,7 @@ fn rest(app: &App) {
         || !places.is_known()
         || places.is_switching()
         || places.addons().iter().any(|addon| addon.is_on);
-    if !is_needed && matches!(app.host.state(), State::Up) {
+    if !is_needed && matches!(app.host.state(), State::Up(_)) {
         app.host.line.rest();
     }
 }

@@ -65,6 +65,12 @@ pub enum Question {
     },
     /// What the clips are described by.
     Described,
+    /// Clips of the wall ([`crate::place::Wall::id`]) by their places, `count` from `first` on.
+    OnWall {
+        wall: u64,
+        first: u32,
+        count: u32,
+    },
 }
 
 impl Question {
@@ -93,6 +99,7 @@ impl Question {
             Self::AboutInput(_) => Answer::AboutInput(None),
             Self::Input { .. } => Answer::Input(None),
             Self::Described => Answer::Described(Box::default()),
+            Self::OnWall { .. } => Answer::OnWall(Vec::new()),
         }
     }
 }
@@ -119,6 +126,9 @@ pub enum Answer {
     AboutInput(Option<Box<input::About>>),
     Input(Option<Box<input::Input>>),
     Described(Box<Described>),
+    /// The clip at each place that was asked for, and none where that clip is gone; as many as the
+    /// wall has places there.
+    OnWall(Vec<Option<Clip>>),
     /// What this version does not know yet; nobody here asked for it.
     #[serde(other)]
     Newer,

@@ -14,11 +14,12 @@ use std::collections::{BTreeMap, VecDeque};
 use std::io::Read;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
+use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
 use super::{
-    ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, RemoteRef, RemoteStat,
-    Resume, Session, Target, TargetError, TargetTraits,
+    ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, RemoteRef,
+    RemoteStat, Resume, Session, Target, TargetError, TargetTraits, Unfinished,
 };
 use crate::verify::{Crc64Nvme, Md5, bare_etag, expected_etag};
 
@@ -37,8 +38,9 @@ pub enum Call {
 /// The root the fake puts every object under, as an S3 target puts its prefix.
 pub const ROOT: &str = "fake-root";
 
-#[derive(Default)]
 struct State {
+    /// What its clock says.
+    now: WallTime,
     objects: BTreeMap<String, Stored>,
     uploads: BTreeMap<String, Upload>,
     failures: VecDeque<(Call, TargetError)>,
@@ -46,6 +48,9 @@ struct State {
     next_upload: u32,
     opaque_etags: bool,
     no_checksums: bool,
+    proof: Proof,
+    /// The next part arrives damaged; whether the target says what it got.
+    damaged: Option<bool>,
     deleted: u32,
     hang_ups: u32,
 }
@@ -57,6 +62,8 @@ struct Stored {
 
 struct Upload {
     object: String,
+    /// When it began, as [`FakeTarget::at`] says.
+    since: WallTime,
     parts: BTreeMap<u32, (Vec<u8>, String)>,
 }
 
@@ -85,11 +92,21 @@ impl FakeTarget {
             needs_sign_in: false,
             daily_count: false,
         };
-        Self {
-            state: Mutex::new(State::default()),
-            arrived: Condvar::new(),
-            traits: Mutex::new(traits),
-        }
+        let state = State {
+            now: WallTime::from_unix_millis(0),
+            objects: BTreeMap::new(),
+            uploads: BTreeMap::new(),
+            failures: VecDeque::new(),
+            sent_parts: Vec::new(),
+            next_upload: 0,
+            opaque_etags: false,
+            no_checksums: false,
+            proof: Proof::Ahead,
+            damaged: None,
+            deleted: 0,
+            hang_ups: 0,
+        };
+        Self { state: Mutex::new(state), arrived: Condvar::new(), traits: Mutex::new(traits) }
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -120,6 +137,22 @@ impl FakeTarget {
     /// CRC64NVME: its sessions go without one and it reports none.
     pub fn no_checksums(&self) {
         self.state().no_checksums = true;
+    }
+
+    /// Parts are proven by `proof` from now on, as a connection test found.
+    pub fn proves_by(&self, proof: Proof) {
+        self.state().proof = proof;
+    }
+
+    /// The next piece arrives with one bit turned. A target with checksums of its own says what it
+    /// got when `is_told`.
+    pub fn damage_next(&self, is_told: bool) {
+        self.state().damaged = Some(is_told);
+    }
+
+    /// Its clock says `now`: uploads begin then from now on.
+    pub fn at(&self, now: WallTime) {
+        self.state().now = now;
     }
 
     /// Replaces the bytes of the part `number` the target holds of every unfinished upload.
@@ -194,7 +227,11 @@ impl Target for FakeTarget {
     }
 
     fn check(&self) -> Result<Probe, TargetError> {
-        Ok(Probe { can_delete: true, stores_crc64nvme: true })
+        Ok(Probe { can_delete: true, stores_crc64nvme: true, proof: self.proof() })
+    }
+
+    fn proof(&self) -> Proof {
+        self.state().proof
     }
 
     fn begin(&self, object: &ObjectPlan, resume: Option<&Resume>) -> Result<Session, TargetError> {
@@ -205,7 +242,8 @@ impl Target for FakeTarget {
             format!("{ROOT}/{}", object.name)
         };
         let mut state = self.state();
-        let checksum = object.checksum && !state.no_checksums;
+        let is_sent = object.is_single() || state.proof == Proof::Ahead;
+        let checksum = object.checksum && is_sent && !state.no_checksums;
         let clip = object.clip;
         let session =
             |upload_id, held| Session { object: name.clone(), upload_id, held, checksum, clip };
@@ -226,10 +264,12 @@ impl Target for FakeTarget {
             return Ok(session(None, Vec::new()));
         }
         state.next_upload += 1;
+        let since = state.now;
         let upload_id = format!("upload-{}", state.next_upload);
-        state
-            .uploads
-            .insert(upload_id.clone(), Upload { object: name.clone(), parts: BTreeMap::new() });
+        state.uploads.insert(
+            upload_id.clone(),
+            Upload { object: name.clone(), since, parts: BTreeMap::new() },
+        );
         Ok(session(Some(upload_id), Vec::new()))
     }
 
@@ -239,23 +279,30 @@ impl Target for FakeTarget {
         piece.body.read_to_end(&mut bytes).map_err(|error| {
             TargetError::new(Problem::Unreachable, format!("the body failed: {error}"))
         })?;
+        let damaged = self.state().damaged.take();
+        if let Some(byte) = bytes.first_mut().filter(|_| damaged.is_some()) {
+            *byte ^= 1;
+        }
         let whole = u64::try_from(bytes.len()).is_ok_and(|len| len == piece.len);
         let checksum_holds = piece.crc64nvme.is_none_or(|crc| crc == Crc64Nvme::of(&bytes));
-        if !whole || Md5::of(&bytes) != piece.md5 || !checksum_holds {
+        let md5 = Md5::of(&bytes);
+        if !whole || piece.md5.is_some_and(|sent| sent != md5) || !checksum_holds {
             return Err(TargetError::new(Problem::Damaged, "the piece arrived damaged"));
         }
         let mut state = self.state();
-        let etag = format!("\"{}\"", piece.md5);
+        let is_silent = damaged == Some(false);
+        let own = (state.proof == Proof::Checksum && !is_silent).then(|| Crc64Nvme::of(&bytes));
+        let etag = format!("\"{md5}\"");
         if let Some(upload_id) = &session.upload_id {
             let upload = state.uploads.get_mut(upload_id).ok_or_else(|| missing("upload"))?;
             upload.parts.insert(piece.number, (bytes, etag.clone()));
         } else {
-            let etag = etag_for(&state, &[piece.md5], true);
+            let etag = etag_for(&state, &[md5], true);
             state.objects.insert(session.object.clone(), Stored { bytes, etag });
         }
         state.sent_parts.push(piece.number);
         self.arrived.notify_all();
-        let crc64nvme = piece.crc64nvme;
+        let crc64nvme = piece.crc64nvme.or(own);
         Ok(PieceDone { number: piece.number, len: piece.len, md5: piece.md5, etag, crc64nvme })
     }
 
@@ -275,13 +322,14 @@ impl Target for FakeTarget {
             });
         };
         let upload = state.uploads.get(upload_id).ok_or_else(|| missing("upload"))?;
-        let mut bytes = Vec::new();
+        let (mut bytes, mut md5s) = (Vec::new(), Vec::new());
         for piece in pieces {
             let held = upload.parts.get(&piece.number).filter(|(_, etag)| *etag == piece.etag);
             let (part, _) = held.ok_or_else(|| {
                 TargetError::new(Problem::Rejected, "a part is not the one that was sent")
             })?;
             bytes.extend_from_slice(part);
+            md5s.push(Md5::of(part));
         }
         if crc64nvme.is_some_and(|crc| crc != Crc64Nvme::of(&bytes)) {
             return Err(TargetError::new(
@@ -289,7 +337,6 @@ impl Target for FakeTarget {
                 "the object's checksum is not the one sent",
             ));
         }
-        let md5s: Vec<Md5> = pieces.iter().map(|piece| piece.md5).collect();
         let etag = etag_for(&state, &md5s, false);
         let object = upload.object.clone();
         state.uploads.remove(upload_id);
@@ -303,19 +350,22 @@ impl Target for FakeTarget {
         self.state().uploads.remove(upload_id).map(|_| ()).ok_or_else(|| missing("upload"))
     }
 
-    fn unfinished(&self, object: Option<&str>) -> Result<Vec<Session>, TargetError> {
+    fn unfinished(&self, object: Option<&str>) -> Result<Vec<Unfinished>, TargetError> {
         let state = self.state();
         let object = object.map(|name| format!("{ROOT}/{name}"));
         Ok(state
             .uploads
             .iter()
             .filter(|(_, upload)| object.as_ref().is_none_or(|object| *object == upload.object))
-            .map(|(upload_id, upload)| Session {
-                object: upload.object.clone(),
-                upload_id: Some(upload_id.clone()),
-                held: Vec::new(),
-                checksum: false,
-                clip: None,
+            .map(|(upload_id, upload)| Unfinished {
+                session: Session {
+                    object: upload.object.clone(),
+                    upload_id: Some(upload_id.clone()),
+                    held: Vec::new(),
+                    checksum: false,
+                    clip: None,
+                },
+                since: Some(upload.since),
             })
             .collect())
     }
@@ -353,6 +403,13 @@ impl Target for FakeTarget {
     fn delete(&self, remote: &RemoteRef) -> Result<(), TargetError> {
         self.failing(Call::Delete)?;
         let mut state = self.state();
+        let is_other = |own: &String| {
+            let found = state.objects.get(&remote.object);
+            found.is_some_and(|found| bare_etag(&found.etag) != bare_etag(own))
+        };
+        if remote.etag.as_ref().is_some_and(is_other) {
+            return Err(TargetError::new(Problem::Replaced, "another object took its place"));
+        }
         state.deleted += 1;
         state.objects.remove(&remote.object).map(|_| ()).ok_or_else(|| missing("object"))
     }

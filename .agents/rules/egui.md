@@ -55,7 +55,7 @@ The window, data root and instance rules of rule `desktop` apply too. This rule 
 
 ## Look proof: screenshots
 - A new screen or redesign starts from a design the maintainer accepted and matches it in offscreen screenshots of
-  the kittest harness (a renderer feature of `egui_kittest`, written to `tmp/`) at the smallest and a large window
+  the kittest harness (`ui_theme::test_support::shots`, written to `tmp/`) at the smallest and a large window
   size, in both palettes.
 - Any change to layout, alignment or size: offscreen screenshots of the touched screen in `tmp/` were looked at before the report. They prove the look only; the kittest assertions stay the proof of behaviour.
 - Never capture the maintainer's screen or windows. The maintainer judges the shipped build; the report says what changed and where.

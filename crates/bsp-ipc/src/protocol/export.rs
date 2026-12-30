@@ -17,8 +17,9 @@
 //!   `done` or `failed`.
 //! - **Standard input** carries the app's words, one on a line: [`EXPORT_CANCEL`],
 //!   [`EXPORT_PAUSE`] and [`EXPORT_RESUME`]. The end of the stream means cancel: the app is
-//!   gone, and nobody would show the new file. A paused worker waits between two frames with
-//!   its encoder open and tells nothing until it is resumed or cancelled.
+//!   gone, and nobody would show the new file. A paused worker gives the graphics card back
+//!   at once and tells nothing until it is resumed or cancelled; resumed, it begins the pass it
+//!   was in again.
 //!
 //! A failure names its kind ([`ExportFailure`]), which the app words for the user, and the
 //! worker's own text for the app's log.
@@ -113,7 +114,8 @@ pub enum SoundAsk {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ExportStep {
-    /// Reading the clip's sound and mixing it; only a [`SoundAsk::Mix`] job tells it.
+    /// Reading the clip's sound and mixing it; only a [`SoundAsk::Mix`] job that keeps the
+    /// picture tells it, a job that encodes one mixes beside the frames.
     Reading,
     /// Decoding, scaling and encoding the frames.
     Encoding,
@@ -167,7 +169,8 @@ pub enum Undecodable {
     Failed,
 }
 
-/// The part of a stream a graphics card's decoder does not take ([`Undecodable::Refused`]).
+/// The part of a stream that is not decoded ([`Undecodable::Refused`]), as `bsp_decode::Refusal` has
+/// it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DecodeLack {
@@ -175,6 +178,12 @@ pub enum DecodeLack {
     FullChroma,
     BitDepth,
     Size,
+    Chroma,
+    Order,
+    Grain,
+    Crop,
+    Changes,
+    Kind,
 }
 
 /// What the worker tells the app (module doc).

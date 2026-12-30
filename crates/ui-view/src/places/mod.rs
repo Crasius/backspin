@@ -35,10 +35,14 @@
 //!   the rest is there in the next one.
 //! - A view that is too large is not shown ([`crate::limits`]), and one that was kept is thrown
 //!   away.
+//! - **Regions and areas** ([`Pick`]): who stands beside, around and instead of what is there.
+//! - **A pick in a menu goes to what stood there** when the menu opened ([`Places::choose`]).
 //! - **Where something was picked is kept** until the next pick ([`Places::picked_at`]): a small
 //!   dialog the add-on opens for it comes some frames later and stands there.
 //! - The pipe is behind [`Link`], so a test plays the host.
 
+mod areas;
+mod choices;
 mod edge;
 mod open;
 mod shows;
@@ -50,7 +54,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use backspin_contract::clip::ClipId;
-use backspin_contract::link::{AddonState, FromHost, JobState, ToHost};
+use backspin_contract::link::{AddonState, FromHost, JobState, ShownWall, ToHost};
 use backspin_contract::message::ViewId;
 use backspin_contract::op::Fault;
 use backspin_contract::package::{Permission, SettingValue, SettingValues};
@@ -60,9 +64,13 @@ use bsp_view::Probe;
 use egui::{Id, Rect};
 use ui_theme::theme::look::Look;
 
+pub(crate) use areas::{Here, STANDS, Seen, Standing};
+pub use areas::{Pick, Taken};
+pub use choices::Answer;
 pub use edge::{Added, Asked, For, Kept, Link, Picked, Wanted};
 use open::{Key, Open};
 
+use crate::areas::Composition;
 use crate::looks;
 
 /// How many frames a view stays open that nobody asks for: scrolling back and forth over an edge
@@ -97,6 +105,8 @@ pub struct Places {
     /// The host that asked and worked is gone since the last look.
     is_host_gone: Cell<bool>,
     changed_clips: RefCell<Option<Vec<ClipId>>>,
+    /// The wall as the host was told of it last ([`Places::wall_shows`]).
+    wall: RefCell<Option<Box<ShownWall>>>,
     changed_pictures: RefCell<Vec<(String, String)>>,
     jobs: RefCell<Vec<JobState>>,
     failed: RefCell<Vec<(String, String)>>,
@@ -104,6 +114,17 @@ pub struct Places {
     failures: RefCell<HashMap<String, u64>>,
     /// What the user hid, by `<add-on>/<contribution>`.
     hidden: RefCell<Vec<String>>,
+    /// Who stands in each region somebody stands in ([`Places::here`]).
+    regions: RefCell<HashMap<String, Rc<Here>>>,
+    /// The same by every name such a region is or lies in ([`Places::taken`]).
+    within: RefCell<HashMap<String, areas::Within>>,
+    picks: RefCell<Rc<Vec<Pick>>>,
+    /// The picks each switch took that the host has not confirmed.
+    taken_by: RefCell<HashMap<String, Vec<Pick>>>,
+    /// What the areas are composed of in this frame, each by its place and its width.
+    composed: RefCell<HashMap<(bsp_view::Id, u32), Rc<Composition>>>,
+    /// What each contribution showed at its place in the last frame, and in this one so far.
+    last: RefCell<HashMap<bsp_view::Id, areas::Last>>,
     /// The keys the app gave pieces, by `add-on/piece` ([`Places::set_keys`]).
     shortcuts: RefCell<HashMap<String, Option<String>>>,
     /// The looks of the add-ons' own surfaces ([`crate::looks`]).
@@ -142,11 +163,18 @@ impl Places {
             cancelled: RefCell::default(),
             is_host_gone: Cell::new(false),
             changed_clips: RefCell::default(),
+            wall: RefCell::default(),
             changed_pictures: RefCell::default(),
             jobs: RefCell::default(),
             failed: RefCell::default(),
             failures: RefCell::default(),
             hidden: RefCell::default(),
+            regions: RefCell::default(),
+            within: RefCell::default(),
+            picks: RefCell::default(),
+            taken_by: RefCell::default(),
+            composed: RefCell::default(),
+            last: RefCell::default(),
             shortcuts: RefCell::default(),
             looks: RefCell::default(),
             picked: Cell::new(None),
@@ -181,6 +209,7 @@ impl Places {
         for key in old {
             self.close(&key);
         }
+        self.begin_areas();
         changed
     }
 
@@ -190,10 +219,14 @@ impl Places {
                 // A new host knows none of our views: each is shown to it again. What the one
                 // before it asked and worked on ended with it.
                 self.forget_host();
+                if let Some(wall) = &*self.wall.borrow() {
+                    self.link.send(ToHost::Wall(wall.clone()));
+                }
                 self.heard(addons);
                 self.show_again();
             }
             FromHost::Addons(addons) => self.heard(addons),
+            FromHost::Stand(changed) => self.stand(changed),
             FromHost::Shown { view, revision, content } => {
                 return self.shown(view, revision, &content.0);
             }
@@ -205,6 +238,7 @@ impl Places {
             | FromHost::Order { .. }
             | FromHost::Release(_)
             | FromHost::Silent(_)
+            | FromHost::Took(_)
             | FromHost::Say { .. } => return false,
             FromHost::Ask { ask, addon, op } => {
                 self.waiting.borrow_mut().insert(ask);
@@ -238,7 +272,9 @@ impl Places {
             }
             FromHost::Jobs(jobs) => *self.jobs.borrow_mut() = jobs,
             FromHost::Failed { addon, text, .. } => {
-                self.switched.borrow_mut().remove(&addon);
+                if self.switched.borrow_mut().remove(&addon).is_some() {
+                    self.gives_back_areas(&addon);
+                }
                 *self.failures.borrow_mut().entry(addon.clone()).or_default() += 1;
                 self.failed.borrow_mut().push((addon, text));
             }
@@ -248,20 +284,53 @@ impl Places {
 
     /// The host's own list, with the switches it has not heard of yet.
     fn heard(&self, mut addons: Vec<AddonState>) {
-        let on = addons.iter().filter(|addon| addon.is_on).map(|addon| addon.package.id.clone());
-        *self.confirmed.borrow_mut() = on.collect();
-        let mut switched = self.switched.borrow_mut();
+        self.confirmed.borrow_mut().clear();
+        let (known, mut new) = (self.addons(), Vec::new());
         for addon in &mut addons {
-            if let Some(is_on) = switched.get(&addon.package.id).copied() {
-                if addon.is_on == is_on {
-                    switched.remove(&addon.package.id);
-                }
-                addon.is_on = is_on;
+            let id = &addon.package.id;
+            let is_switched_on = self.switched.borrow().get(id) == Some(&true);
+            if is_switched_on && !known.iter().any(|own| own.package.id == *id) {
+                new.push(id.clone());
             }
+            self.confirm(addon);
         }
-        drop(switched);
         self.is_known.set(true);
         self.set_addons(addons);
+        self.drop_old_picks();
+        // Switched on before the app knew them, as at the end of an installation.
+        for id in new {
+            self.takes_free_areas(&id);
+        }
+    }
+
+    /// How these stand by the host's word now; one that is not in the list came with none.
+    fn stand(&self, changed: Vec<AddonState>) {
+        let mut addons = self.addons().as_ref().clone();
+        for now in changed {
+            if let Some(own) = addons.iter_mut().find(|own| own.package.id == now.package.id) {
+                own.stands(now);
+                self.confirm(own);
+            }
+        }
+        self.set_addons(addons);
+    }
+
+    /// Takes the host's word whether `addon` is on; a switch it has not heard of yet still counts.
+    fn confirm(&self, addon: &mut AddonState) {
+        let id = &addon.package.id;
+        if addon.is_on {
+            self.confirmed.borrow_mut().insert(id.clone());
+        } else {
+            self.confirmed.borrow_mut().remove(id);
+        }
+        let mut switched = self.switched.borrow_mut();
+        if let Some(is_on) = switched.get(id).copied() {
+            if addon.is_on == is_on {
+                switched.remove(id);
+                self.taken_by.borrow_mut().remove(id);
+            }
+            addon.is_on = is_on;
+        }
     }
 
     /// Changes the add-on `id` as the list has it, before the host says so.
@@ -273,10 +342,15 @@ impl Places {
         }
     }
 
-    /// Switches an add-on on or off.
+    /// Switches an add-on on or off. One that comes on gets the areas nobody has ([`Pick`]).
     pub fn switch(&self, id: &str, is_on: bool) {
         self.switched.borrow_mut().insert(id.to_owned(), is_on);
         self.change(id, |addon| addon.is_on = is_on);
+        if is_on {
+            self.takes_free_areas(id);
+        } else {
+            self.leaves_its_areas(id);
+        }
         self.link.send(ToHost::Switch { addon: id.to_owned(), is_on });
     }
 
@@ -342,8 +416,10 @@ impl Places {
         let keys = self.shortcuts.borrow();
         let mut added: Vec<Rc<Added>> = Vec::new();
         for addon in addons.iter().filter(|addon| addon.is_on) {
-            let all = addon.package.setup.contributions.iter();
-            added.extend(all.map(|contribution| {
+            // An `order` is among an add-on's own; the user's is that of the add-ons.
+            let mut all: Vec<_> = addon.package.setup.contributions.iter().collect();
+            all.sort_by_key(|own| own.order);
+            added.extend(all.into_iter().map(|contribution| {
                 let mut contribution = contribution.clone();
                 // Also one that wishes none: it may do what a piece with a key does.
                 let name = format!("{}/{}", addon.package.id, contribution.id);
@@ -357,7 +433,6 @@ impl Places {
                 })
             }));
         }
-        added.sort_by_key(|added| added.contribution.order);
         added
     }
 
@@ -370,7 +445,9 @@ impl Places {
         for key in gone {
             self.close(&key);
         }
+        self.end_runs(&addons);
         *self.added.borrow_mut() = added;
+        self.settle_areas();
         let looks = looks::own(&addons, &self.looks.borrow());
         *self.looks.borrow_mut() = looks;
         *self.addons.borrow_mut() = Rc::new(addons);
@@ -465,6 +542,7 @@ impl Places {
         self.waiting.borrow_mut().clear();
         self.cancelled.borrow_mut().clear();
         self.jobs.borrow_mut().clear();
+        self.forgets_last(|_| true);
         self.is_host_gone.set(true);
     }
 
@@ -520,6 +598,7 @@ impl Places {
     /// What the user hid, by `<add-on>/<contribution>`.
     pub fn set_hidden(&self, hidden: Vec<String>) {
         *self.hidden.borrow_mut() = hidden;
+        self.settle_areas();
     }
 
     /// The keys pieces have instead of the ones their add-ons ask for, by `add-on/piece`; one
@@ -531,6 +610,7 @@ impl Places {
         *self.shortcuts.borrow_mut() = keys;
         let added = self.gathered(&self.addons());
         *self.added.borrow_mut() = added;
+        self.settle_areas();
     }
 }
 
@@ -539,7 +619,7 @@ mod tests {
     use std::collections::VecDeque;
 
     use backspin_contract::clip::Span;
-    use backspin_contract::link::About;
+    use backspin_contract::link::{About, Condition};
     use backspin_contract::op::Op;
     use backspin_contract::package::{Package, Setup};
     use backspin_contract::place::{Content, Contribution, Does};
@@ -547,6 +627,7 @@ mod tests {
 
     use super::*;
     use crate::limits;
+    use crate::menu::{Choice, Whose};
 
     /// A host the test plays by hand.
     #[derive(Clone, Default)]
@@ -748,6 +829,56 @@ mod tests {
         assert_eq!(host.said.borrow().last(), Some(&act));
     }
 
+    /// What is gone by the time the user picks it does nothing, and they are told.
+    #[test]
+    fn a_pick_in_a_menu_goes_to_the_answer_the_user_read_or_nowhere() {
+        let (host, places, _, view) = page();
+        let (addon, contribution) = ("matches".to_owned(), "page".to_owned());
+        let whose = Whose { addon, contribution, about: About::None };
+        assert!(places.answer_of(&whose).is_none(), "nothing is said yet");
+        let answers = |revisions: std::ops::RangeInclusive<u64>| {
+            for revision in revisions {
+                host.shows(view, revision, words(&format!("The {revision}.")));
+            }
+            places.begin_frame();
+            places.answer_of(&whose).unwrap()
+        };
+        let picks = |choice: &Choice| {
+            places.choose(choice);
+            let said = host.said.borrow_mut().pop();
+            let was_sent = match said {
+                Some(ToHost::Act { revision, action: 7, .. }) => Some(revision),
+                Some(ToHost::Run { .. }) => Some(0),
+                _ => None,
+            };
+            (was_sent, places.take_failed().len())
+        };
+        let of = |answer| Choice { whose: whose.clone(), entry: Some((answer, 7)) };
+        let (content, first) = answers(1..=1);
+        assert_eq!(title(&content), "The 1.");
+        answers(2..=8);
+        assert_eq!(picks(&of(first)), (Some(1), 0), "what was read, not what came later");
+        answers(9..=9);
+        assert_eq!(picks(&of(first)), (None, 1), "the add-on knows no more what it meant");
+
+        let (_, last) = answers(10..=10);
+        let mut addons = places.addons().to_vec();
+        addons[0].condition = Condition::Stopped("it broke".to_owned());
+        host.next.borrow_mut().push_back(FromHost::Addons(addons.clone()));
+        places.begin_frame();
+        assert_eq!(picks(&of(last)), (None, 1), "it broke while the menu stood open");
+        addons[0].condition = Condition::Working;
+        host.next.borrow_mut().push_back(FromHost::Addons(addons));
+        let (_, now) = answers(11..=11);
+        assert_eq!(picks(&of(last)), (None, 1), "it runs again and is another one");
+        assert_eq!(picks(&of(now)), (Some(11), 0));
+
+        let runs = Choice { whose: whose.clone(), entry: None };
+        assert_eq!(picks(&runs), (Some(0), 0));
+        places.switch("matches", false);
+        assert_eq!((picks(&runs), picks(&of(now))), ((None, 1), (None, 1)), "it is off");
+    }
+
     #[test]
     fn a_page_that_decides_whether_it_is_there_stands_once_it_said_so() {
         let (host, places, added, _) = page();
@@ -827,6 +958,41 @@ mod tests {
         host.shows(views[0], 2, words("Frame 900"));
         places.begin_frame();
         assert_eq!(title(&places.show(&added, frame(900)).unwrap()), "Frame 900");
+    }
+
+    /// The host says how one add-on stands: its package stays, the others stay as they are, and a
+    /// switch of another one that the host has not heard of yet neither turns back nor counts.
+    #[test]
+    fn a_word_of_one_add_on_leaves_the_others_and_every_package_as_they_were() {
+        let (host, places, ..) = page();
+        let mut addons = places.addons().to_vec();
+        let mut other = addons[0].clone();
+        other.package.id = "other".to_owned();
+        addons.push(AddonState { is_on: false, ..other });
+        host.next.borrow_mut().push_back(FromHost::Addons(addons));
+        places.begin_frame();
+        let package = places.addons()[0].package.clone();
+        places.switch("other", true);
+
+        let stands = |id: &str, is_on, condition| {
+            let package = Package { id: id.to_owned(), ..Package::default() };
+            let now = AddonState { package, is_on, condition, ..AddonState::default() };
+            host.next.borrow_mut().push_back(FromHost::Stand(vec![now]));
+            places.begin_frame();
+            places.addons().iter().map(|own| own.is_on).collect::<Vec<_>>()
+        };
+        let fault = Condition::Stopped("it trapped".to_owned());
+        assert_eq!(stands("matches", true, fault.clone()), [true, true]);
+        assert_eq!(places.addons()[0].condition, fault);
+        assert_eq!(places.addons()[0].package, package);
+        assert!(!places.is_confirmed_on("other") && places.is_switching());
+        assert_eq!(places.at(&Place::Page, None).len(), 2, "both pages are there");
+
+        assert_eq!(stands("other", true, Condition::Working), [true, true]);
+        assert!(places.is_confirmed_on("other") && !places.is_switching());
+        assert_eq!(stands("matches", false, Condition::Resting), [false, true]);
+        assert!(!places.is_confirmed_on("matches"));
+        assert_eq!(stands("nobody", true, Condition::Working), [false, true]);
     }
 
     #[test]

@@ -37,7 +37,6 @@
 //! # Memory
 //! One part's bytes ([`PART`]), which every connection sends again and again.
 
-use std::collections::BTreeSet;
 use std::io::{self, Read};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -116,7 +115,7 @@ impl Probe<'_> {
 
 /// Aborts every unfinished upload of the measurement's object; how many there were.
 pub fn clear_leftovers(target: &dyn Target) -> Result<u32, TargetError> {
-    abort_leftovers(target, Some(OBJECT), &BTreeSet::new())
+    abort_leftovers(target, Some(OBJECT), &|_nobody_resumes_one| true)
 }
 
 /// Tests the upload speed (module doc, The steps).
@@ -207,7 +206,8 @@ impl Sending<'_> {
             };
             let mut body = Body { bytes: self.part, sending: self };
             let len = PART.as_bytes();
-            let piece = Piece { number, len, md5: self.md5, crc64nvme: None, body: &mut body };
+            let piece =
+                Piece { number, len, md5: Some(self.md5), crc64nvme: None, body: &mut body };
             let sent = self.probe.target.send(self.session, piece);
             let mut tally = self.tally.lock().unwrap_or_else(PoisonError::into_inner);
             match sent {

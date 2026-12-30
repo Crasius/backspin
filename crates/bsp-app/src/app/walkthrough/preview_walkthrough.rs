@@ -180,7 +180,7 @@ fn a_rest_on_a_clip_only_on_a_copy_streams_its_cut_and_leaving_closes_the_stream
     for (theme, name) in [(Theme::Dark, "Hover-cloud-dark"), (Theme::Light, "Hover-cloud-light")] {
         ui_theme::theme::activate(&stage.harness.ctx, theme);
         stage.harness.run();
-        shots::save(&mut stage.harness, name).unwrap();
+        shots::save(&stage.harness, name).unwrap();
     }
 
     // The pointer leaves the tile: the player lets go and the stream closes.
@@ -345,7 +345,7 @@ fn a_cloud_preview_waits_under_its_plate_until_the_piece_is_held_and_then_loops_
             {
                 ui_theme::theme::activate(&stage.harness.ctx, theme);
                 stage.harness.run();
-                shots::save(&mut stage.harness, name).unwrap();
+                shots::save(&stage.harness, name).unwrap();
             }
         }
     }
@@ -364,7 +364,7 @@ fn a_cloud_preview_waits_under_its_plate_until_the_piece_is_held_and_then_loops_
     {
         ui_theme::theme::activate(&stage.harness.ctx, theme);
         stage.harness.run();
-        shots::save(&mut stage.harness, name).unwrap();
+        shots::save(&stage.harness, name).unwrap();
     }
 
     let rounds = play_on(&mut stage, &clock, id, 80);
@@ -403,7 +403,7 @@ fn a_copy_that_is_refused_leaves_the_picture_under_one_quiet_line() {
     {
         ui_theme::theme::activate(&stage.harness.ctx, theme);
         stage.harness.run();
-        shots::save(&mut stage.harness, name).unwrap();
+        shots::save(&stage.harness, name).unwrap();
     }
     stage.check_frame();
 }

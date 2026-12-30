@@ -4,9 +4,12 @@ use std::rc::Rc;
 
 use backspin_contract::Blob;
 use backspin_contract::clip::Span;
+use backspin_contract::limits::ANSWERS;
 use backspin_contract::link::About;
 use backspin_contract::message::ViewId;
 use backspin_contract::place::Content;
+
+use crate::limits::Size;
 
 /// A view the host was told to show.
 pub(super) struct Open {
@@ -18,7 +21,13 @@ pub(super) struct Open {
     pub(super) asked_in: u64,
     /// The revision `content` answers to; zero while no action may be sent for it.
     pub(super) revision: u64,
+    /// The first of those of this run that came one after the other.
+    pub(super) first: u64,
     pub(super) content: Option<Rc<Content>>,
+    /// How large `content` is, for a view.
+    pub(super) size: Size,
+    /// The outermost area of the app it stands in, for one that stands in any.
+    pub(super) root: Option<String>,
     /// Whether the whole content was asked for again and has not come yet.
     pub(super) is_asked_again: bool,
     /// How often the add-on answered ([`super::Places::answers`]).
@@ -27,6 +36,15 @@ pub(super) struct Open {
     pub(super) done: u64,
     /// Something was done in it that the add-on has not answered.
     pub(super) has_acted: bool,
+}
+
+impl Open {
+    /// Whether the add-on still knows what the user could do in the answer `revision`.
+    pub(super) fn knows(&self, revision: u64) -> bool {
+        let is_of_this_run = self.revision > 0 && revision >= self.first;
+        is_of_this_run
+            && self.revision.checked_sub(revision).is_some_and(|age| age < ANSWERS as u64)
+    }
 }
 
 /// Whose view it is, which one, and what it is about ([`subject`]).
@@ -55,7 +73,7 @@ pub(super) fn kept_name((addon, contribution, about): &Key) -> Option<String> {
         About::Clip(_)
         | About::Clips(_)
         | About::Shown(_)
-        | About::Wall { .. }
+        | About::Wall
         | About::Frames { .. }
         | About::Own(_) => return None,
     };

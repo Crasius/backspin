@@ -50,7 +50,8 @@ fn topic_of<E: Event>(_: &E) -> String {
     E::TOPIC.to_owned()
 }
 
-/// A clip was saved, by the key, by a game's moment, or by an add-on.
+/// A clip was saved, by the key, by a game's moment, or by an add-on. After a crash, or when Backspin
+/// was closed right then, the same clip may come a second time: what must happen once goes by its id.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ClipSaved(pub Clip);
 

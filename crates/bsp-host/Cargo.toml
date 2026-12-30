@@ -32,6 +32,8 @@ bsp-i18n.workspace = true
 # What was recorded of the mouse and the keys in a clip.
 bsp-input.workspace = true
 bsp-ipc.workspace = true
+# How the program behaves beside a game (src/manners.rs).
+bsp-process.workspace = true
 bsp-model.workspace = true
 # The upload engine of the add-ons that keep clips elsewhere (src/core/storage.rs).
 bsp-storage.workspace = true

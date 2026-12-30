@@ -1,4 +1,5 @@
-use std::os::windows::fs::OpenOptionsExt as _;
+use std::io::Write as _;
+use std::os::windows::fs::FileTimesExt as _;
 
 use bsp_model::clip::{ClipKind, InputOverlay};
 
@@ -98,4 +99,184 @@ fn a_new_video_without_a_track_takes_none_of_the_old_one() {
     fs::write(input_path(&entry.video_path), b"track").unwrap();
     assert!(replace(&other, None).sidecar.input_removed, "it had one");
     assert!(!put_back(&entry, b"track").unwrap());
+}
+
+/// The parts of a recording, each made as a split does it.
+struct Split<'a> {
+    scratch: &'a Scratch,
+    clip: &'a ClipEntry,
+    source: Source,
+}
+
+impl<'a> Split<'a> {
+    /// The split of `clip`, whose first part asked for the track already.
+    fn of(scratch: &'a Scratch, clip: &'a ClipEntry) -> Self {
+        let library = Catalogue::of(&scratch.paths());
+        let mut source = Source::of(library, clip.id, &clip.video_path);
+        assert!(source.track().unwrap().is_some());
+        Self { scratch, clip, source }
+    }
+
+    /// The part `number`; whether it has a track. `meanwhile` happens while that is cut.
+    fn part(&mut self, number: u128, meanwhile: impl FnOnce()) -> bool {
+        let video = self.scratch.paths().clips_dir().join("cs2").join(format!("part {number}.mp4"));
+        fs::write(&video, b"a part").unwrap();
+        let part = self.source.track().unwrap().map(|_| Part::new(&video).unwrap());
+        if let Some(part) = &part {
+            part.file().write_all(b"keys").unwrap();
+        }
+        meanwhile();
+        let mut own = sidecar(number, "cs2", ClipKind::Auto, 2_000);
+        own.overlay = self.clip.sidecar.overlay.clone();
+        let made = write_new_with(own, &video, (&mut self.source, part)).unwrap();
+        let has_track = input_path(&video).exists();
+        assert_eq!(made.sidecar.overlay.is_some(), has_track, "nothing is drawn of no track");
+        assert_eq!(read_entry(&video).unwrap(), made);
+        has_track
+    }
+
+    /// Whether another part may read the track.
+    fn may_read(&mut self) -> bool {
+        self.source.track().unwrap().is_some()
+    }
+}
+
+/// Regression: a split read the track from the file it had open, and only looked whether some file
+/// has its name, or later one of its length and times. A recording whose input the user removed gave
+/// its keys to the parts all the same, and each later part was cut from them once more.
+#[test]
+fn a_part_has_no_input_the_user_removed_whatever_has_the_name_by_then() {
+    // The track goes while a part is cut, and nothing reads it for the parts after it.
+    let scratch = Scratch::new("input-part-removed");
+    let entry = clip(&scratch);
+    let mut split = Split::of(&scratch, &entry);
+    assert!(split.part(2, || {}));
+    assert!(split.may_read());
+    assert!(!split.part(3, || drop(remove_input(&entry).unwrap())));
+    assert!(!split.may_read());
+    assert!(!split.part(4, || {}));
+
+    // The recording has another name, no input, and another clip with input its old name.
+    let scratch = Scratch::new("input-part-renamed");
+    let entry = clip(&scratch);
+    let mut split = Split::of(&scratch, &entry);
+    let renamed = crate::library::rename(&entry, "Knife").unwrap();
+    remove_input(&renamed).unwrap();
+    let other = sidecar(9, "cs2", ClipKind::Manual, 3_000);
+    let other = write_clip(&scratch.paths(), "Ace", &other, b"another");
+    assert_eq!(other, entry.video_path);
+    fs::write(input_path(&other), b"track").unwrap();
+    assert!(!split.may_read());
+    assert!(!split.part(2, || {}));
+
+    // The program that removed it died before it deleted the file.
+    let scratch = Scratch::new("input-part-died");
+    let entry = clip(&scratch);
+    let mut split = Split::of(&scratch, &entry);
+    update_sidecar(&entry, |sidecar| sidecar.input_removed = true).unwrap();
+    assert!(input_path(&entry.video_path).exists());
+    assert!(!split.may_read());
+    assert!(!split.part(2, || {}));
+
+    // Another track has the name, of the same length and the same times: nobody knows whose the
+    // open one is.
+    let scratch = Scratch::new("input-part-other");
+    let entry = clip(&scratch);
+    let mut split = Split::of(&scratch, &entry);
+    let (track, away) = (input_path(&entry.video_path), scratch.path().join("away"));
+    let swaps = || {
+        fs::rename(&track, &away).unwrap();
+        let other = File::create(&track).unwrap();
+        (&other).write_all(b"other").unwrap();
+        let was = fs::metadata(&away).unwrap();
+        let times = fs::FileTimes::new().set_modified(was.modified().unwrap());
+        other.set_times(times.set_created(was.created().unwrap())).unwrap();
+        let now = fs::metadata(&track).unwrap();
+        let stamps = |own: &fs::Metadata| (own.len(), own.modified().ok(), own.created().ok());
+        assert_eq!(stamps(&now), stamps(&was));
+    };
+    assert!(!split.part(2, swaps));
+    assert!(!split.may_read());
+}
+
+/// Regression: the parts of a recording that got another name while it was split were left without
+/// their input, for nobody looked where it is by then.
+#[test]
+fn the_parts_of_a_clip_that_is_renamed_meanwhile_keep_their_input() {
+    let scratch = Scratch::new("input-part-follows");
+    let entry = clip(&scratch);
+    let mut split = Split::of(&scratch, &entry);
+    assert!(split.part(2, || drop(crate::library::rename(&entry, "Knife").unwrap())));
+    let other = sidecar(9, "cs2", ClipKind::Manual, 3_000);
+    write_clip(&scratch.paths(), "Ace", &other, b"another");
+    assert!(split.part(3, || {}));
+}
+
+/// A clip that never had a track may have an overlay all the same: some of what add-ons draw needs
+/// none. One that lost it before anybody opened it has none to draw of.
+#[test]
+fn a_part_keeps_the_overlay_of_a_clip_that_never_had_a_track() {
+    for is_removed in [false, true] {
+        let scratch = Scratch::new("input-part-overlay");
+        let entry = clip(&scratch);
+        if is_removed {
+            remove_input(&entry).unwrap();
+        } else {
+            fs::remove_file(input_path(&entry.video_path)).unwrap();
+        }
+        let library = Catalogue::of(&scratch.paths());
+        let mut source = Source::of(library, entry.id, &entry.video_path);
+        assert!(source.track().unwrap().is_none());
+        let video = entry.video_path.with_file_name("part.mp4");
+        fs::write(&video, b"a part").unwrap();
+        let mut own = sidecar(2, "cs2", ClipKind::Auto, 2_000);
+        own.overlay = entry.sidecar.overlay.clone();
+        let made = write_new_with(own, &video, (&mut source, None)).unwrap();
+        assert_eq!(made.sidecar.overlay.is_some(), !is_removed);
+    }
+}
+
+/// While a part is published nobody removes the track, and a part that did not get all of its files
+/// is no clip and leaves none of them.
+#[test]
+fn a_part_and_its_input_stand_together_or_not_at_all() {
+    for in_the_way in ["json", EXTENSION] {
+        let scratch = Scratch::new("input-part-both");
+        let entry = clip(&scratch);
+        let mut split = Split::of(&scratch, &entry);
+        let video = entry.video_path.with_file_name("part.mp4");
+        fs::write(&video, b"a part").unwrap();
+        let blocked = video.with_extension(in_the_way);
+        fs::create_dir(&blocked).unwrap();
+        let part = Part::new(&video).unwrap();
+        let staged = part.path().to_owned();
+        let own = sidecar(2, "cs2", ClipKind::Auto, 2_000);
+        write_new_with(own, &video, (&mut split.source, Some(part))).unwrap_err();
+        assert!(!staged.exists(), "{in_the_way}");
+        for own in ["json", EXTENSION] {
+            assert!(!video.with_extension(own).is_file(), "{own} with {in_the_way} in the way");
+        }
+    }
+}
+
+/// Regression: a program that died while it cut a track left the keys in a hidden file of the clips
+/// folder that nobody ever looked at again, also after the user removed them from the clip.
+#[test]
+fn what_a_program_that_died_left_of_a_cut_goes_at_the_next_look() {
+    let scratch = Scratch::new("input-part-left");
+    let entry = clip(&scratch);
+    let video = entry.video_path.with_file_name("part.mp4");
+    let living = Part::new(&video).unwrap();
+    // As it lies there when nobody has it open any more.
+    let dead = Part::new(&video).unwrap();
+    let left = dead.path().to_owned();
+    drop(dead);
+    fs::write(&left, b"keys").unwrap();
+    let own = video.with_file_name(".mine.cut");
+    fs::write(&own, b"the user's").unwrap();
+
+    assert_eq!(scan(&scratch.paths()).entries, [entry]);
+    assert!(!left.exists() && own.exists());
+    assert!(living.path().exists(), "somebody writes it");
+    living.file().write_all(b"keys").unwrap();
 }

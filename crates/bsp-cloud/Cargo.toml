@@ -29,10 +29,12 @@ tracing.workspace = true
 # The workspace's HTTP client (rule `rust`, Dependencies). Certificates are checked by Windows
 # (`platform-verifier`), so a root the user's network adds works; no bundled root list.
 ureq.workspace = true
-# The crypto provider ureq's TLS runs on: ring, as in bsp-events; named here so the build of the
-# uploader alone has it.
+# The TLS of the connections this crate opens under ureq (src/http/connection.rs): ring as the crypto
+# provider, as in bsp-events, and Windows' check of the certificates.
 rustls.workspace = true
+rustls-platform-verifier.workspace = true
 rusty-s3.workspace = true
+crc-fast.workspace = true
 md-5.workspace = true
 base64.workspace = true
 # Credential Manager: CredWriteW, CredReadW, CredDeleteW, CredFree, and the named mutex every
@@ -50,7 +52,10 @@ windows = { workspace = true, features = [
     "Win32_NetworkManagement_WNet",
     "Win32_Networking_WinSock",
     "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
     "Win32_System_Threading",
+    "Win32_System_WindowsProgramming",
     "Networking_Connectivity",
 ] }
 
@@ -62,5 +67,7 @@ bsp-media = { workspace = true, features = ["test-support"] }
 # The transfer bench's journals are scratch (`bsp_model::scratch`).
 bsp-store = { workspace = true, features = ["test-support"] }
 bsp-testkit.workspace = true
+# The certificate of the loopback store the connections are tested and measured against.
+rcgen.workspace = true
 # The log lines a test greps for a secret.
 tracing-subscriber.workspace = true

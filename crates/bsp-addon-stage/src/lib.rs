@@ -28,7 +28,7 @@ use std::rc::Rc;
 use backspin::Addon;
 use backspin::test::Bare;
 use backspin_contract::clip::{ClipId, Time};
-use backspin_contract::link::{About, AddonState, Condition, FromHost, ToHost};
+use backspin_contract::link::{About, AddonState, Condition, FromHost, ShownWall, ToHost};
 use backspin_contract::message::{Changed, FromAddon, Level, Ticket, ToAddon, ViewId};
 use backspin_contract::op::{Answer, ClipOp, Fault, FaultKind, Op, Question, Words};
 use backspin_contract::package::Package;
@@ -459,7 +459,7 @@ impl Stage {
     }
 
     fn show(&self, view: ViewId, addon: String, contribution: String, about: About) {
-        let subject = self.0.clips.borrow().subject(about.clone());
+        let subject = self.0.clips.borrow().subject(&addon, about.clone());
         let id = addon.clone();
         let own =
             Open { addon, contribution: contribution.clone(), about, subject: subject.clone() };
@@ -491,7 +491,7 @@ impl Stage {
             {
                 open.subject = None;
             }
-            let subject = self.0.clips.borrow().subject(about.clone());
+            let subject = self.0.clips.borrow().subject(&addon, about.clone());
             let is_as_before = self
                 .0
                 .views
@@ -501,6 +501,19 @@ impl Stage {
             if !is_as_before {
                 self.show(view, addon, contribution, about);
             }
+        }
+    }
+
+    fn wall_shows(&self, shown: ShownWall) {
+        self.0.clips.borrow_mut().wall_shows(shown);
+        let views = self.0.views.borrow();
+        let own = views.iter().filter(|(_, open)| open.about == About::Wall);
+        let own: Vec<_> = own
+            .map(|(view, open)| (*view, open.addon.clone(), open.contribution.clone()))
+            .collect();
+        drop(views);
+        for (view, addon, contribution) in own {
+            self.show(view, addon, contribution, About::Wall);
         }
     }
 
@@ -533,12 +546,13 @@ impl Link for Stage {
                 }
             }
             ToHost::Run { addon, contribution, about } => {
-                let subject = self.0.clips.borrow().subject(about);
+                let subject = self.0.clips.borrow().subject(&addon, about);
                 if let Some(subject) = subject {
                     self.tell(&addon, ToAddon::Run { contribution, subject });
                 }
             }
             ToHost::Answer { ask, result } => self.answered(ask, result),
+            ToHost::Wall(shown) => self.wall_shows(*shown),
             ToHost::ClipsChanged(clips) => {
                 self.0.clips.borrow_mut().look(&clips);
                 self.0.addons.borrow().iter().for_each(|own| own.kept.clips_changed());

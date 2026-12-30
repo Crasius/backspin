@@ -106,7 +106,7 @@ fn a_hud_game_names_its_languages_and_warns_when_set_to_another() {
     let colours = harness.get_by_role_and_label(Role::Label, COLOURS).rect();
     assert!((colours.top() - at.top()).abs() < 1.0 && colours.left() > at.right(), "one row");
     harness.run_settled();
-    let shot = ui_theme::test_support::shots::save(&mut harness, "game-finals-language-warning");
+    let shot = ui_theme::test_support::shots::save(&harness, "game-finals-language-warning");
     assert!(shot.is_ok(), "{shot:?}");
 }
 

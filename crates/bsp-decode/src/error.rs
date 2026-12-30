@@ -31,9 +31,13 @@ pub enum RuntimeState {
     TooOld(&'static str),
     /// The runtime loaded and refused to start, with its own code (`cuInit`'s 100: no device).
     Init(i64),
+    /// The driver's decoder is known to crash or to draw wrong pictures (`crate::drivers`): it is
+    /// not asked for a frame.
+    Faulty(u64),
 }
 
-/// Which part of the stream the decoder does not take.
+/// Which part of the stream is not decoded: the first four by this graphics card, the others by none,
+/// because what comes out would not be the video's picture (`crate::contract`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
     /// The codec at all.
@@ -44,6 +48,18 @@ pub enum Refusal {
     BitDepth,
     /// The picture's size.
     Size,
+    /// Colours stored neither in 4:2:0 nor in 4:4:4.
+    Chroma,
+    /// Pictures that are shown in another order than they are stored in, or not at all.
+    Order,
+    /// Film grain, which is added to the picture that is shown.
+    Grain,
+    /// A picture that is cropped on the left or at the top, or shown at another size than it has.
+    Crop,
+    /// Pictures of another size or format on the way.
+    Changes,
+    /// A tool of the codec that no card is told about here: interlaced pictures, for one.
+    Kind,
 }
 
 const fn codec_name(codec: VideoCodec) -> &'static str {
@@ -78,6 +94,12 @@ impl DecodeError {
 fn refusal_sentence(codec: VideoCodec, why: Refusal) -> &'static str {
     match (why, codec) {
         (Refusal::Size, _) => t!("refused.size"),
+        (Refusal::Chroma, _) => t!("refused.colors"),
+        (Refusal::Order, _) => t!("refused.order"),
+        (Refusal::Grain, _) => t!("refused.grain"),
+        (Refusal::Crop, _) => t!("refused.crop"),
+        (Refusal::Changes, _) => t!("refused.changes"),
+        (Refusal::Kind, _) => t!("refused.kind"),
         (Refusal::Codec, VideoCodec::Av1) => t!("refused.av1.codec"),
         (Refusal::Codec, VideoCodec::Hevc) => t!("refused.hevc.codec"),
         (Refusal::Codec, VideoCodec::H264) => t!("refused.h264.codec"),
@@ -106,6 +128,9 @@ impl std::fmt::Display for DecodeError {
             }
             Self::Runtime(RuntimeState::Init(code)) => {
                 write!(f, "the decoder's runtime did not start ({code})")
+            }
+            Self::Runtime(RuntimeState::Faulty(driver)) => {
+                write!(f, "the driver {driver:#018x} is known to decode wrong or to crash")
             }
             Self::Refused { codec, full_chroma, bit_depth, why } => {
                 let chroma = if *full_chroma { "4:4:4" } else { "4:2:0" };

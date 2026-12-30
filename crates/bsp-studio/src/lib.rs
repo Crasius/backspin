@@ -40,7 +40,8 @@ use backspin_contract::op::{Fault, FaultKind, Media, MediaOp, Samples};
 use backspin_contract::view::Picture;
 use bsp_model::clip::Sidecar;
 use bsp_model::time::Clock;
-use bsp_store::library::ClipEntry;
+use bsp_store::library::catalogue::Catalogue;
+use bsp_store::library::{ClipEntry, ClipName};
 
 pub use cancel::Cancel;
 
@@ -56,8 +57,10 @@ const MOST_MADE: u64 = 2 << 30;
 pub trait Library: Send + Sync {
     /// The clip, with its video on this PC.
     fn clip(&self, clip: ClipId) -> Result<ClipEntry>;
-    /// A free path for the video of a new clip (`bsp_store::library::new_clip_path`).
-    fn place(&self, sidecar: &Sidecar) -> io::Result<PathBuf>;
+    /// Knows where each clip is by now.
+    fn catalogue(&self) -> Arc<Catalogue>;
+    /// The name of a new clip, held while it is made (`bsp_store::library::new_clip_path`).
+    fn place(&self, sidecar: &Sidecar) -> io::Result<ClipName>;
     /// A new clip lies complete in its folder.
     fn added(&self, entry: ClipEntry);
     /// A picture as `addon` may see it, as the bytes of its JPEG or PNG file. For a clip's

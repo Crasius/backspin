@@ -7,21 +7,25 @@
 use std::rc::Rc;
 
 use backspin_contract::clip::{ClipId as Id, Origin};
-use backspin_contract::link::About;
+use backspin_contract::link::{About, ShownWall};
 use backspin_contract::place::{Kept, MomentFilter, Place, WallFilter};
+use bsp_groups::Row;
 use bsp_i18n::t;
 use bsp_model::clip::{ClipKind, FacetKind, kinds};
 use egui::{Align, Layout, Rect, Ui};
 use ui_theme::theme::icons::Icon;
 use ui_theme::theme::tokens;
 use ui_view::Added;
+use ui_view::menu::{Choice, Line, Whose};
 use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::dropdown::{self, Look};
 use ui_widgets::controls::tabs::{self, Segments};
 
+use super::buttons;
 use crate::logic::moment::Moment;
 use crate::logic::place::Where;
 use crate::ui::Page;
+use crate::ui::tile::Ask;
 
 /// The most groupings that stand beside each other; more go into a list.
 const MOST_BESIDE: usize = 3;
@@ -32,7 +36,7 @@ const GAP: f32 = tokens::SPACE_S;
 pub(in crate::ui) struct Tools {
     /// The picked game, its groupings and the place of the one in use; the last place is by day.
     grouping: Option<(String, Vec<Rc<Added>>, usize)>,
-    buttons: Vec<Rc<Added>>,
+    buttons: Vec<Row<Rc<Added>>>,
 }
 
 /// What the row holds, if anything (module doc).
@@ -48,6 +52,7 @@ pub(in crate::ui) fn of(page: &Page<'_>) -> Option<Tools> {
         buttons.clear();
     }
     buttons.retain(|added| !added.contribution.needs_filter);
+    let buttons = buttons::rows(&buttons, |own| !own.contribution.alone.is_empty());
     (grouping.is_some() || !buttons.is_empty()).then_some(Tools { grouping, buttons })
 }
 
@@ -66,17 +71,23 @@ pub(in crate::ui) fn on_filter(page: &Page<'_>) -> Vec<(Rc<Added>, bool)> {
     own.into_iter().map(can).collect()
 }
 
-/// Runs a wall tool with the clips the wall shows and its filter.
+/// Runs a wall tool on what the wall shows.
 pub(in crate::ui) fn run(page: &Page<'_>, added: &Added) {
     let Some(places) = page.places else { return };
-    let clips = page.order().iter().map(|clip| Id(clip.as_u128())).collect();
-    places.run(added, About::Wall { clips, filter: wall_filter(page, added) });
+    places.wall_shows(wall(page));
+    places.run(added, About::Wall);
 }
 
-/// What `added` itself shows on the wall, by its own key.
-fn shown_of(page: &Page<'_>, added: &Added) -> Option<String> {
-    let own = page.filter.own.as_ref().filter(|own| own.addon == added.addon)?;
-    (!own.key.is_empty()).then(|| own.key.clone())
+/// What the wall shows, as add-ons hear of it.
+fn wall(page: &Page<'_>) -> ShownWall {
+    let own = page.filter.own.as_ref().filter(|own| !own.key.is_empty());
+    let shown = own.map(|own| own.key.clone());
+    ShownWall {
+        filter: WallFilter { shown, ..wall_filter(page) },
+        shown_by: own.map(|own| own.addon.clone()),
+        clips: page.order().iter().map(|clip| Id(clip.as_u128())).collect(),
+        all: u32::try_from(page.model.shown().len()).unwrap_or(u32::MAX),
+    }
 }
 
 impl Tools {
@@ -94,13 +105,13 @@ impl Tools {
                 LIST_WIDTH
             }
         });
-        let buttons = self.buttons.iter().map(|added| button(added).width(ui));
+        let buttons = self.buttons.iter().map(|row| button(row).width(ui));
         own.into_iter().chain(buttons).map(|width| width + GAP).sum::<f32>() - GAP
     }
 }
 
-/// The page's filter in the words of the add-on that `added` is from.
-fn wall_filter(page: &Page<'_>, added: &Added) -> WallFilter {
+/// The page's filter in the words of the add-ons.
+fn wall_filter(page: &Page<'_>) -> WallFilter {
     let (filter, sub) = (&*page.filter, &page.filter.sub);
     let session = FacetKind::ALL.into_iter().filter_map(|kind| {
         let name = match kind {
@@ -127,7 +138,7 @@ fn wall_filter(page: &Page<'_>, added: &Added) -> WallFilter {
             Where::OnlyCopy => Kept { is_here: false, has_copy: true },
         }),
         session: session.collect(),
-        shown: shown_of(page, added),
+        shown: None,
     }
 }
 
@@ -145,13 +156,29 @@ fn at_least(page: &Page<'_>, moment: &Moment) -> MomentFilter {
     }
 }
 
-fn button(added: &Added) -> Button<'_> {
+/// The button of a tool, or of a group of them.
+fn button(row: &Row<Rc<Added>>) -> Button<'_> {
+    let (words, icon) = match row {
+        Row::One { what, is_alone } => {
+            let own = &what.contribution;
+            let has_own = *is_alone && !own.alone.is_empty();
+            (if has_own { &own.alone } else { &own.title }, own.icon.as_ref())
+        }
+        Row::Group { word, icon, .. } => (word, icon.as_ref()),
+    };
+    buttons::with_icon(Button::subtle(words).small(), icon)
+}
+
+/// A tool as a line under the button of its group.
+fn line(added: &Added) -> Line<Ask> {
+    let whose = Whose {
+        addon: added.addon.clone(),
+        contribution: added.contribution.id.clone(),
+        about: About::Wall,
+    };
     let own = &added.contribution;
-    let button = Button::subtle(&own.title).small();
-    match own.icon.as_ref().and_then(|icon| Icon::named(&icon.0)) {
-        Some(icon) => button.with_icon(icon),
-        None => button,
-    }
+    let line = Line::new(&own.title, Ask::Added(Choice { whose, entry: None }));
+    Line { icon: own.icon.as_ref().and_then(|icon| Icon::named(&icon.0)), ..line }
 }
 
 /// Draws `tools` at the right end of `row`, and does what the user picks.
@@ -170,9 +197,17 @@ pub(in crate::ui) fn show(ui: &mut Ui, row: Rect, page: &mut Page<'_>, tools: &T
                 };
                 chosen = has_changed.then_some(picked);
             }
-            for added in tools.buttons.iter().rev() {
-                if button(added).show(ui).clicked() {
-                    run(page, added);
+            for own in tools.buttons.iter().rev() {
+                if let Row::Group { rows, .. } = own {
+                    let (choice, _) = buttons::group(ui, button(own), rows, &line);
+                    if let (Some(choice), Some(places)) = (choice, page.places) {
+                        places.wall_shows(wall(page));
+                        places.choose(&choice);
+                    }
+                } else if button(own).show(ui).clicked()
+                    && let Row::One { what, .. } = own
+                {
+                    run(page, what);
                 }
             }
         });

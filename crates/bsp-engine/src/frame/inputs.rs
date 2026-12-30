@@ -1,10 +1,10 @@
-//! The encoder thread's NVENC inputs: which NV12 textures are registered, the frame repeats
+//! The video thread's NVENC inputs: which NV12 textures are registered, the frame repeats
 //! reuse, and the leases NVENC may still read.
 //!
 //! - **Registration.** NVENC keeps a texture it registered until the encoder drops, so each pool
 //!   slot is registered once per pool generation and encoder ([`Inputs::id`]). The session's
 //!   output pool never changes, so after warm-up this only looks up.
-//! - **Leases.** A lease returns its texture to the pool when it drops, and the conversion thread
+//! - **Leases.** A lease returns its texture to the pool when it drops, and the video thread
 //!   may write it right after. So the shown frame stays `current` (repeats submit it again) and a
 //!   replaced one moves to `held` until `Encoder::input_busy` says NVENC is done with it.
 //!   `held` reserves a place per pool texture and there is one lease per texture, so it never

@@ -30,6 +30,8 @@
 //! # Stopping
 //! [`Target::hang_up`] ends the calls in flight, those to the store and those to the add-on.
 
+mod calls;
+
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -41,12 +43,12 @@ use backspin_contract::storage::{
     Begin, Begun, HeldPart, ObjectAddress, PartAddress, ReadAddress, Stored, WhichParts,
 };
 use backspin_contract::{Blob, decode, encode};
-use bsp_cloud::http::{Line, Timeouts, read_into, retry_after, transport_error};
+use bsp_cloud::http::{Calls, Lines, fetch_range, read_into, read_range, read_text};
 use bsp_cloud::journal::{self, Journal};
 use bsp_cloud::measure;
 use bsp_cloud::target::{
-    ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, RemoteRef, RemoteStat,
-    Resume, Session, Target, TargetError, TargetTraits,
+    ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, RemoteRef,
+    RemoteStat, Resume, Session, Sink, Target, TargetError, TargetTraits, Unfinished,
 };
 use bsp_cloud::verify::bare_etag;
 use bsp_i18n::{Kept, Text, kept, text};
@@ -56,8 +58,9 @@ use bsp_model::units::ByteSize;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use ureq::SendBody;
-use ureq::http::{Request, Response, StatusCode, Uri};
+use ureq::http::{Request, Uri};
 
+use self::calls::{READ, Wanted};
 use super::missing::Known;
 use super::speed_test;
 
@@ -168,8 +171,8 @@ pub(super) struct SignedTarget {
     shared: Shared,
     /// What the user calls the place.
     name: String,
-    /// The line to the store.
-    store: Line,
+    /// The calls to the store.
+    store: Calls,
     /// The calls to the add-on that wait.
     calls: Mutex<HashMap<u64, SyncSender<Result<Blob, Fault>>>>,
     number: AtomicU64,
@@ -182,12 +185,12 @@ pub(super) struct SignedTarget {
 }
 
 impl SignedTarget {
-    pub(super) fn new(shared: Shared, name: String) -> Self {
+    /// The place over `lines` to its store.
+    pub(super) fn new(shared: Shared, name: String, lines: &Lines) -> Self {
         Self {
             shared,
             name,
-            // Loopback is a test's store; `checked` lets nothing else through without https.
-            store: Line::new(false, Timeouts::PRODUCT),
+            store: lines.calls(),
             calls: Mutex::default(),
             number: AtomicU64::new(0),
             open: Mutex::default(),
@@ -289,9 +292,8 @@ impl SignedTarget {
     pub(super) fn fetch(&self, address: &ReadAddress, size: u64) -> Result<Vec<u8>, TargetError> {
         const WHAT: Text = text!("storage.call.read");
         let answer = self.store(WHAT, Request::get(&address.url), SendBody::none());
-        let answer = answer.map_err(|(_status, error)| error)?;
-        // One more than it holds: the read meets the end, and the connection serves the next.
-        let mut bytes = vec![0; usize::try_from(size).unwrap_or(0) + 1];
+        let (answer, _line) = answer.map_err(|(_status, error)| error)?;
+        let mut bytes = vec![0; usize::try_from(size).unwrap_or(0)];
         let read = read_into(WHAT, answer.into_body(), &mut bytes)?;
         bytes.truncate(read);
         Ok(bytes)
@@ -356,88 +358,6 @@ impl SignedTarget {
         let none = || TargetError::new(Problem::Busy, text!("storage.signed.no_address"));
         open.addresses.get(&number).cloned().ok_or_else(none)
     }
-
-    /// The address `object` is read from: the one at hand while it holds, unless a new one is
-    /// wanted.
-    fn read_address(&self, object: &str, is_new: bool) -> Result<ReadAddress, TargetError> {
-        let slot = self.shared.slot(object);
-        let mut held = lock(&slot.0);
-        if let Some((address, until)) = &*held
-            && !is_new
-            && self.shared.0.clock.now() < *until
-        {
-            return Ok(address.clone());
-        }
-        let address: ReadAddress = self.call(text!("storage.call.ask"), "read", (object,))?;
-        self.checked(&address.url)?;
-        *held = Some((address.clone(), self.shared.until(address.holds)));
-        Ok(address)
-    }
-
-    /// Sends `request` to the store with `body`; an answer of 300 or above is the failure it
-    /// names, with its status.
-    fn store(
-        &self,
-        what: Text,
-        request: ureq::http::request::Builder,
-        body: SendBody<'_>,
-    ) -> Result<Response<ureq::Body>, (u16, TargetError)> {
-        let request = request.body(body).map_err(|_error| (0, self.foreign()))?;
-        let answer = self.store.agent().run(request);
-        let answer = answer.map_err(|error| (0, transport_error(what, &error)))?;
-        let status = answer.status();
-        if status.is_success() {
-            return Ok(answer);
-        }
-        let (problem, words): (_, Kept) = match status.as_u16() {
-            400 => (Problem::Damaged, text!("storage.store.not_taken").into()),
-            // The address ran out, 401 or 403 by the store; the caller asks for a new one.
-            401 | 403 => (Problem::Busy, text!("storage.store.address_over").into()),
-            404 => (Problem::Missing, kept!("storage.store.missing", name = &self.name)),
-            412 => (Problem::Replaced, text!("storage.store.replaced").into()),
-            416 => (Problem::PastEnd, text!("storage.store.ends_before").into()),
-            408 | 429 | 500.. => (Problem::Busy, text!("storage.store.busy").into()),
-            _ => (Problem::Rejected, text!("storage.store.refused").into()),
-        };
-        let words = kept!("storage.store.answered", why = words, status = status.as_u16());
-        let mut error = TargetError::of_call(problem, what, words);
-        let wait = answer.headers().get("retry-after").and_then(|value| value.to_str().ok());
-        error.retry_after = retry_after(wait);
-        Err((status.as_u16(), error))
-    }
-
-    fn read_range(
-        &self,
-        remote: &RemoteRef,
-        range: ByteRange,
-        into: &mut [u8],
-    ) -> Result<usize, TargetError> {
-        const WHAT: Text = text!("storage.call.read");
-        let room = usize::try_from(range.len).unwrap_or(usize::MAX).min(into.len());
-        let Some(into) = into.get_mut(..room).filter(|into| !into.is_empty()) else {
-            return Ok(0);
-        };
-        let last = range.start.saturating_add(u64::try_from(room).unwrap_or(u64::MAX)) - 1;
-        let get = |url: &str| {
-            let mut request =
-                Request::get(url).header("range", format!("bytes={}-{last}", range.start));
-            if let Some(etag) = &remote.etag {
-                request = request.header("if-match", format!("\"{}\"", bare_etag(etag)));
-            }
-            self.store(WHAT, request, SendBody::none())
-        };
-        let answer = match get(&self.read_address(&remote.object, false)?.url) {
-            // The address ran out before its time: a new one, once.
-            Err((401 | 403, _refused)) => get(&self.read_address(&remote.object, true)?.url),
-            answer => answer,
-        };
-        let answer = answer.map_err(|(_status, error)| error)?;
-        if answer.status() != StatusCode::PARTIAL_CONTENT && range.start > 0 {
-            let why = text!("storage.store.whole_file");
-            return Err(TargetError::of_call(Problem::Unsupported, WHAT, why));
-        }
-        read_into(WHAT, answer.into_body(), into)
-    }
 }
 
 /// What an answer of the add-on means to a transfer. Its words are the add-on's own.
@@ -478,7 +398,7 @@ impl Target for SignedTarget {
 
     fn check(&self) -> Result<Probe, TargetError> {
         let _ended: Vec<String> = self.call(text!("storage.call.unfinished"), "ended", ())?;
-        Ok(Probe { can_delete: true, stores_crc64nvme: false })
+        Ok(Probe { can_delete: true, stores_crc64nvme: false, proof: Proof::Ahead })
     }
 
     fn begin(&self, object: &ObjectPlan, resume: Option<&Resume>) -> Result<Session, TargetError> {
@@ -531,13 +451,13 @@ impl Target for SignedTarget {
             let why = text!("storage.signed.other_length");
             return Err(TargetError::of_call(Problem::Rejected, WHAT, why));
         }
-        let request = Request::builder()
-            .method("PUT")
-            .uri(&address.url)
-            .header("content-length", piece.len)
-            .header("content-md5", piece.md5.to_base64());
+        let mut request =
+            Request::builder().method("PUT").uri(&address.url).header("content-length", piece.len);
+        if let Some(md5) = piece.md5 {
+            request = request.header("content-md5", md5.to_base64());
+        }
         let sent = self.store(WHAT, request, SendBody::from_reader(piece.body));
-        let answer = sent.map_err(|(status, error)| {
+        let (mut answer, _line) = sent.map_err(|(status, error)| {
             if matches!(status, 401 | 403)
                 && let Some(open) = &mut *lock(&self.open)
             {
@@ -545,6 +465,7 @@ impl Target for SignedTarget {
             }
             error
         })?;
+        let _nothing = read_text(answer.body_mut());
         let etag = answer.headers().get("etag").and_then(|value| value.to_str().ok());
         Ok(PieceDone {
             number: piece.number,
@@ -585,7 +506,7 @@ impl Target for SignedTarget {
     /// The uploads whose time ran out (module doc, Ended uploads). Those of one object it cannot
     /// tell, but for this PC's speed test: a name is a label here, and another PC may be sending one
     /// of the same name.
-    fn unfinished(&self, object: Option<&str>) -> Result<Vec<Session>, TargetError> {
+    fn unfinished(&self, object: Option<&str>) -> Result<Vec<Unfinished>, TargetError> {
         let session = |id: String| Session {
             object: id.clone(),
             upload_id: Some(id),
@@ -594,8 +515,9 @@ impl Target for SignedTarget {
             clip: None,
         };
         if object == Some(measure::OBJECT) {
-            return Ok(speed_test::left(&self.shared.0.speed_test)
-                .map(session)
+            let left = speed_test::left(&self.shared.0.speed_test).map(session);
+            return Ok(left
+                .map(|session| Unfinished { session, since: None })
                 .into_iter()
                 .collect());
         }
@@ -604,7 +526,9 @@ impl Target for SignedTarget {
             return Err(TargetError::new(Problem::Unsupported, what));
         }
         let ended: Vec<String> = self.call(text!("storage.call.unfinished"), "ended", ())?;
-        Ok(ended.into_iter().map(session).collect())
+        // Their time is over by the service's own clock.
+        let since = Some(WallTime::from_unix_millis(0));
+        Ok(ended.into_iter().map(|id| Unfinished { session: session(id), since }).collect())
     }
 
     fn stat(&self, remote: &RemoteRef) -> Result<RemoteStat, TargetError> {
@@ -612,7 +536,7 @@ impl Target for SignedTarget {
         let (size, etag) = if let Some(stored) = just_made {
             (stored.bytes, stored.etag)
         } else {
-            let address = self.read_address(&remote.object, true)?;
+            let address = self.read_address(&remote.object, Wanted::New)?;
             (address.bytes, address.etag)
         };
         let (size, etag) = (ByteSize::from_bytes(size), bare_etag(&etag));
@@ -625,11 +549,38 @@ impl Target for SignedTarget {
         range: ByteRange,
         into: &mut [u8],
     ) -> Result<usize, TargetError> {
-        let read = self.read_range(remote, range, into);
-        if read.as_ref().is_err_and(|error| error.is(Problem::Missing)) {
-            (self.shared.0.gone)();
+        let len = range.len.min(u64::try_from(into.len()).unwrap_or(u64::MAX));
+        if len == 0 {
+            return Ok(0);
         }
-        read
+        let read = self.range_of(remote, ByteRange { len, ..range }).and_then(|(answer, _line)| {
+            let (head, body) = answer.into_parts();
+            let into = into.get_mut(..usize::try_from(len).unwrap_or(usize::MAX));
+            let into = into.unwrap_or_default();
+            read_range(READ, (head.status, &head.headers), body, (range.start, into))
+        });
+        self.told_of(read)
+    }
+
+    fn fetch(
+        &self,
+        remote: &RemoteRef,
+        range: ByteRange,
+        into: &mut dyn Sink,
+    ) -> Result<u64, TargetError> {
+        if range.len == 0 {
+            return Ok(0);
+        }
+        let fetched = self.range_of(remote, range).and_then(|(answer, _line)| {
+            let (head, body) = answer.into_parts();
+            fetch_range(READ, (head.status, &head.headers), body, (range, into))
+        });
+        self.told_of(fetched)
+    }
+
+    /// Nothing takes an object's place: the service names each anew.
+    fn is_replaced(&self, _remote: &RemoteRef, _clip: ClipId) -> Result<bool, TargetError> {
+        Ok(false)
     }
 
     fn delete(&self, remote: &RemoteRef) -> Result<(), TargetError> {
@@ -654,7 +605,8 @@ pub(super) fn sweep(
     now: WallTime,
 ) -> Result<u32, TargetError> {
     let expired = journal::remove_expired(journals, now);
-    if expired > 0 {
+    if !expired.is_empty() {
+        let expired = expired.len();
         tracing::info!("Removed {expired} upload journals too old to resume.");
     }
     Ok(measure::clear_leftovers(target)? + give_up_ended(target, journals)?)
@@ -665,12 +617,12 @@ fn give_up_ended(target: &dyn Target, journals: &Path) -> Result<u32, TargetErro
     let mut gone = 0;
     for upload in target.unfinished(None)? {
         // Its completion may have been asked for and never answered: only a clear no gives it up.
-        if is_whole(journals, &upload.object)
-            && !matches!(target.finish(&upload, &[], None), Err(error) if error.is(Problem::Missing))
+        if is_whole(journals, &upload.session.object)
+            && !matches!(target.finish(&upload.session, &[], None), Err(error) if error.is(Problem::Missing))
         {
             continue;
         }
-        match target.abort(&upload) {
+        match target.abort(&upload.session) {
             Ok(()) => gone += 1,
             Err(error) if error.is(Problem::Missing) => gone += 1,
             // This one stays until the next start; the others may still go.

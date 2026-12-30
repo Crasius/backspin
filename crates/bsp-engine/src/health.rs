@@ -25,7 +25,7 @@
 //!   [`REBUILD_WINDOW`]. The issue stays shown throughout and after the budget is spent; a
 //!   capture explained by exclusive fullscreen is not rebuilt, since a new session cannot see it
 //!   either.
-//! - **Encoder.** [`RestartBudget`]: after a runtime error the encoder thread reopens the encoder
+//! - **Encoder.** [`RestartBudget`]: after a runtime error the video thread reopens the encoder
 //!   with the same configuration, at most [`MAX_RESTARTS`] times within [`RESTART_WINDOW`]. An
 //!   open that fails, or a spent budget, raises `EncoderFailed` until an open succeeds.
 //! - **Audio.** A track whose device is lost raises `AudioDeviceLost` with the track
@@ -37,6 +37,8 @@
 //!   one integration (its game not found, its file not written) is a `CommandFailed` under the
 //!   integration's label, not an issue. So is a poll source's failure (`crate::poll`): its API is
 //!   missing until a match loads, which is no issue, and anything else is reported once.
+//! - **Replay buffer's drive.** `BufferDriveBehind` for as long as the buffer has holes its drive
+//!   caused (`crate::ring::spill`, A drive that falls behind); it leaves with the last of them.
 //! - **Silent integrations.** Passed through as `crate::gsi` decides them (module doc, Silent):
 //!   `IntegrationSilent` when the running game's installed push integration sent nothing.
 //! - **Clips folder.** Passed through from the disk thread's reports, not from the tick's inputs:
@@ -115,6 +117,9 @@ pub(crate) struct HealthInputs<'a> {
     pub(crate) game_audio_whole_system: bool,
     /// The free space of the clips volume when it is below the threshold.
     pub(crate) disk_low: Option<ByteSize>,
+    /// What the replay buffer lost to its drive, while the holes are in it
+    /// (`bsp_ring::ReplayRing::given_up`).
+    pub(crate) buffer_lost: Option<TimeSpan>,
     pub(crate) gsi_port_in_use: Option<u16>,
     /// The running game, when its installed push integration sent nothing
     /// (`crate::gsi::Gsi::silent`).
@@ -170,6 +175,9 @@ impl HealthMonitor {
         if let Some(free) = inputs.disk_low {
             issues.push(HealthIssue::DiskLow { free });
         }
+        if let Some(lost) = inputs.buffer_lost {
+            issues.push(HealthIssue::BufferDriveBehind { lost });
+        }
         if let Some(port) = inputs.gsi_port_in_use {
             issues.push(HealthIssue::GsiPortInUse { port });
         }
@@ -197,7 +205,8 @@ impl HealthMonitor {
 fn same_issue(a: &HealthIssue, b: &HealthIssue) -> bool {
     match (a, b) {
         (HealthIssue::StuckCapture { .. }, HealthIssue::StuckCapture { .. })
-        | (HealthIssue::DiskLow { .. }, HealthIssue::DiskLow { .. }) => true,
+        | (HealthIssue::DiskLow { .. }, HealthIssue::DiskLow { .. })
+        | (HealthIssue::BufferDriveBehind { .. }, HealthIssue::BufferDriveBehind { .. }) => true,
         _ => a == b,
     }
 }

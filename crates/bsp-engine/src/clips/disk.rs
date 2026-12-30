@@ -47,7 +47,7 @@
 //! `SetThreadPriority`\]. It shares one with the pipeline threads: the process heap. It logs
 //! through the log queue, which never waits (`bsp_store::logging`), and holds ring blocks by
 //! reference count, outside the ring's lock. But while its snapshot holds blocks the ring evicts,
-//! the encoder threads allocate a replacement 16 MiB block under the ring's lock (`bsp_ring`'s
+//! the video threads allocate a replacement 16 MiB block under the ring's lock (`bsp_ring`'s
 //! arena, about one per 1.3 s of save at 100 Mbit/s, in memory mode; SSD mode's blocks stay on
 //! the drive and the snapshot holds their slots), and the disk thread frees the
 //! snapshot's blocks when the save ends. A disk thread preempted inside the heap's lock would hold such an
@@ -322,9 +322,11 @@ fn write_clip(job: &mut ClipJob) -> Result<SavedClip, String> {
     let marked = markers(&job.events, first, job.snapshot.end());
     sidecar::mark(&mut sidecar, &job.draft, &marked, &job.labels);
     let local = job.draft.created.with_offset_minutes(job.utc_offset_minutes);
-    let NewClipPath { video_path: path, fell_back } =
+    // The name is held until the clip stands there with its sidecar.
+    let NewClipPath { name, fell_back } =
         library::new_clip_path_or_fallback(&job.paths, &sidecar, local)
             .map_err(|e| e.to_string())?;
+    let path = name.video();
     if let Some(fell_back) = &fell_back {
         tracing::warn!(
             "the clips folder {} cannot be written ({}); the clip goes to {}",
@@ -336,8 +338,8 @@ fn write_clip(job: &mut ClipJob) -> Result<SavedClip, String> {
     let specs = job.tracks.all();
     let (tracks, mut source) = sourced(&specs, &samples, &job.snapshot);
     let clip = SourcedClip { tracks: &tracks, window: None, created: Some(job.draft.created) };
-    let summary = clip.write(&path, &mut source).map_err(|e| e.to_string())?;
-    if let Err(flaw) = check::check(&path, summary.duration) {
+    let summary = clip.write(path, &mut source).map_err(|e| e.to_string())?;
+    if let Err(flaw) = check::check(path, summary.duration) {
         tracing::warn!("{} failed its check: {flaw:?}; the file stays", path.display());
         return Err(t!(
             "clip.failed_check",
@@ -348,13 +350,13 @@ fn write_clip(job: &mut ClipJob) -> Result<SavedClip, String> {
     let counts: Vec<u64> =
         samples.metas.iter().map(|s| u64::try_from(s.len()).unwrap_or(u64::MAX)).collect();
     if let Some(input) = job.input.as_mut()
-        && let Err(error) = input.write(&path, summary.duration)
+        && let Err(error) = input.write(path, summary.duration)
     {
         tracing::warn!("{} was saved without its input track: {error}", path.display());
     }
     let written = Written { duration: summary.duration, bytes: summary.bytes, samples: &counts };
     sidecar::complete(&mut sidecar, &job.tracks, &written, job.draft.bitrate.is_none());
-    let entry = library::write_new(&sidecar, &path).map_err(|e| e.to_string())?;
+    let entry = library::write_new(&sidecar, path).map_err(|e| e.to_string())?;
     Ok(SavedClip { entry, fell_back })
 }
 

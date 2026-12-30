@@ -1,7 +1,9 @@
-//! The region pass's buffers: the raw UAV buffer the shader ORs the class bits into, and the
-//! staging ring the CPU reads it from. The read maps with `D3D11_MAP_FLAG_DO_NOT_WAIT` and calls
+//! Buffers a compute pass writes and the CPU reads: the raw UAV buffer the shader fills (the region
+//! pass's class bits, a small picture's pixels), and the staging ring the CPU reads it from. The read
+//! of a pipeline maps with `D3D11_MAP_FLAG_DO_NOT_WAIT` and calls
 //! the vtable directly, so "not done yet" is an `HRESULT` compare instead of an error object:
-//! the poll runs every frame and must not allocate or wait (PL-01, PL-03).
+//! the poll runs every frame and must not allocate or wait (PL-01, PL-03). Nothing maps with a wait: it
+//! would hold the context, and with it every other thread of the device (`super::fence`).
 //!
 //! These buffers hold a few KB of bits; they are the only per-tick read-back (PL-06, DT-04).
 #![expect(unsafe_code, reason = "D3D11 buffer creation, clears, copies and the staging map")]
@@ -86,6 +88,15 @@ impl MaskBuffers {
             .map(|_| create_buffer(device, &staging_desc))
             .collect::<Result<Box<[ID3D11Buffer]>, GpuError>>()?;
         Ok(Self { output, uav: [Some(uav)], staging, words })
+    }
+
+    pub(crate) fn words(&self) -> usize {
+        self.words
+    }
+
+    /// The staging copies.
+    pub(crate) fn slots(&self) -> usize {
+        self.staging.len()
     }
 
     pub(crate) fn uav_slot(&self) -> &[Option<ID3D11UnorderedAccessView>; 1] {

@@ -5,6 +5,7 @@
 use std::path::Path;
 
 use bsp_audio::{AAC_FRAME, CHANNELS};
+use bsp_gpu::{ColourRange, Composer, Composition, Layer};
 use bsp_media::VideoSpec;
 use bsp_model::clip::{AudioTrackKind, VideoCodec};
 use bsp_model::media_job::MediaMade;
@@ -13,9 +14,9 @@ use bsp_model::time::{Clock as _, QpcClock};
 use bsp_model::units::{Bitrate, FrameRate, FrameSize};
 
 use super::{NewFile, Reel, facts_of, sound::Writer};
-use crate::export::encode::{Stage, Stream};
-use crate::export::picture::blend::Nv12;
-use crate::export::spool::Spool;
+use crate::export::pass::beside::Packets;
+use crate::export::pass::card::Card;
+use crate::export::pass::encode::{Stage, Stream};
 use crate::export::{Control, ExportError};
 
 /// The video to make.
@@ -50,7 +51,6 @@ pub fn run(
         frame_rate: video.frame_rate,
         rate: RateControl::Bitrate(video.bitrate),
     };
-    let mut stage = Stage::open(stream, None)?;
     let mut sounds = Vec::with_capacity(video.sounds.len());
     for (kind, samples) in video.sounds {
         let mut writer = Writer::new(*kind)?;
@@ -59,29 +59,33 @@ pub fn run(
         }
         sounds.push(writer.finish()?);
     }
-    let spec = VideoSpec::from_encoder(video.codec, &stage.sequence_header()?, video.frame_rate)?;
-    let spool = Spool::create(video.destination, video.codec, video.frames);
-    let mut reel = Reel {
-        spool: spool.map_err(ExportError::Write)?,
-        stage: &mut stage,
-        faded: None,
-        fade: 0,
-        done: 0,
-        total: video.frames,
-        clock,
-        last_told: clock.now(),
-        told: &mut |_| {},
-    };
-    let mut picture = Nv12::new(width as usize, height as usize, false);
-    for frame in 0..video.frames {
-        let is_whole = |pixels: &Vec<u8>| pixels.len() == width as usize * height as usize * 4;
-        let pixels = draw(frame).filter(is_whole).ok_or(ExportError::Picture("a drawn frame"))?;
-        picture.blend(&pixels, [width, height], [0, 0]);
-        reel.show(&picture)?;
-    }
-    let mut spool = reel.spool;
-    stage.finish(&mut spool)?;
-    let reader = spool.finish().map_err(ExportError::Write)?;
+    let whole = |pixels: &Vec<u8>| pixels.len() == width as usize * height as usize * 4;
+    let (spec, reader) = control.on_the_card(&mut None::<()>, |files, turn, _| {
+        let card = Card::take(None, turn)?;
+        let stage = Stage::open(stream, card.device())?;
+        let spec =
+            VideoSpec::from_encoder(video.codec, &stage.sequence_header()?, video.frame_rate)?;
+        let new = (video.destination.to_path_buf(), video.codec, video.frames);
+        let own = Composition::whole(video.size, video.size, ColourRange::Limited);
+        let mut composer = Composer::new(card.device(), own)?;
+        let mut reel = Reel {
+            stage,
+            packets: Packets::into_spool(new, files, turn)?,
+            fade: 0,
+            done: 0,
+            total: video.frames,
+            watch: (clock, turn),
+            last_told: clock.now(),
+            told: &mut |_| {},
+        };
+        for frame in 0..video.frames {
+            let pixels = draw(frame).filter(whole).ok_or(ExportError::Picture("a drawn frame"))?;
+            let layer = Layer { origin: [0; 2], size: [width, height], pixels: &pixels };
+            composer.set_layer(card.device(), 0, Some(layer))?;
+            reel.show(&mut composer, None)?;
+        }
+        Ok((spec, reel.finish()?))
+    })?;
     let file = NewFile { spec: &spec, reader, sounds: &sounds, control: &control };
     let summary = file.write(video.destination, clock)?;
     Ok(facts_of(&spec, &summary, sounds.iter().map(|sound| &sound.spec)))

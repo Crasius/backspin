@@ -1,7 +1,20 @@
 {
+  "areas": {
+    "more": "Más",
+    "more_hint": "Lo que otros add-ons muestran aquí",
+    "picture": "Imagen",
+    "timeline": "Línea de tiempo",
+    "controls": "Controles",
+    "details": "Detalles",
+    "actions": "Botones"
+  },
   "board": {
     "size": "Tamaño de {part}",
     "taken": "Ese sitio está ocupado"
+  },
+  "menu": {
+    "nothing": "Aquí no hay nada para esto",
+    "gone": "El menú había cambiado. Ábrelo de nuevo."
   },
   "number": {
     "less": "Bajar {name}",

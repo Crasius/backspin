@@ -11,8 +11,9 @@
 //!   caller's pause ([`busy_pause`]) when none is, since oneVPL has no event for a free device.
 //!   More than [`STEPS`] calls for one sample is a failure, so nothing spins.
 //! - **Receive** syncs the oldest frame without waiting; **drain** waits for it up to
-//!   [`DRAIN_WAIT_MS`]. A synced surface is mapped for reading, copied (`super::picture`),
-//!   unmapped and released, so the runtime has it back at once.
+//!   [`DRAIN_WAIT_MS`]. A synced surface is mapped for reading when its frame is wanted
+//!   (`crate::decoder`, Asked before it is copied), copied (`super::picture`), unmapped and
+//!   released, so the runtime has it back at once; an unwanted one is only released.
 //! - **Frames held back.** A stream that reorders holds frames the samples sent so far do not
 //!   push out. When the queue is empty and fewer frames came out than samples went in, the drain
 //!   ends the stream (`DecodeFrameAsync` without a bitstream until `MFX_ERR_MORE_DATA`) and takes
@@ -38,7 +39,7 @@ use bsp_sdk::vpl::vpl_sys::{
 use super::picture::{Layout, Pointer};
 use super::runtime::{Runtime, failed};
 use super::stream::{self, Stream};
-use crate::decoder::{Decoded, Session};
+use crate::decoder::{Decoded, Output, Session, Wanted};
 use crate::error::DecodeError;
 use crate::gpu::Backend;
 
@@ -182,7 +183,7 @@ impl VplSession {
     }
 
     /// The oldest frame in flight once it is done, waiting up to `wait` milliseconds.
-    fn take(&mut self, wait: u32) -> Result<Option<Decoded>, DecodeError> {
+    fn take(&mut self, wait: u32, wanted: Wanted<'_>) -> Result<Option<Output>, DecodeError> {
         let Some(&oldest) = self.flights.front() else {
             return Ok(None);
         };
@@ -190,9 +191,14 @@ impl VplSession {
             MFX_WRN_IN_EXECUTION if wait == 0 => Ok(None),
             MFX_ERR_NONE => {
                 self.flights.pop_front();
-                let picture = read(oldest.surface, &self.video);
+                let pts = pts_of(oldest.surface);
+                let output = if wanted(pts) {
+                    read(oldest.surface, &self.video).map(Output::of)
+                } else {
+                    Ok(Output::unwanted(pts))
+                };
                 release(oldest.surface);
-                picture.map(Some)
+                output.map(Some)
             }
             status => {
                 self.flights.pop_front();
@@ -218,7 +224,12 @@ impl Session for VplSession {
         Ok(())
     }
 
-    fn send(&mut self, sample: &mut [u8], pts: i64) -> Result<(), DecodeError> {
+    fn send(
+        &mut self,
+        sample: &mut [u8],
+        pts: i64,
+        _wanted: Wanted<'_>,
+    ) -> Result<(), DecodeError> {
         if self.ended {
             return Err(DecodeError::Failed {
                 backend: Backend::Vpl,
@@ -263,16 +274,16 @@ impl Session for VplSession {
         self.decode(&raw mut bitstream)
     }
 
-    fn receive(&mut self) -> Result<Option<Decoded>, DecodeError> {
-        self.take(0)
+    fn receive(&mut self, wanted: Wanted<'_>) -> Result<Option<Output>, DecodeError> {
+        self.take(0, wanted)
     }
 
-    fn drain(&mut self) -> Result<Option<Decoded>, DecodeError> {
+    fn drain(&mut self, wanted: Wanted<'_>) -> Result<Option<Output>, DecodeError> {
         if self.flights.is_empty() && !self.ended && self.out < self.sent {
             self.ended = true;
             self.decode(std::ptr::null_mut())?;
         }
-        self.take(DRAIN_WAIT_MS)
+        self.take(DRAIN_WAIT_MS, wanted)
     }
 
     fn flush(&mut self) -> Result<(), DecodeError> {
@@ -296,6 +307,12 @@ impl Drop for VplSession {
     fn drop(&mut self) {
         self.release_flights();
     }
+}
+
+/// The pts of a done output surface: it went in as the bitstream's time stamp.
+fn pts_of(surface: *mut FrameSurface1) -> i64 {
+    // SAFETY: a surface the runtime handed out and the session has not released.
+    unsafe { (*surface).data.time_stamp }.cast_signed()
 }
 
 /// The frame of a done output surface, read through its interface (module doc, Receive).
@@ -353,9 +370,7 @@ fn copy(surface: *mut FrameSurface1, video: &VideoParam) -> Result<Decoded, Deco
         // the pitch the runtime set, for the size it decoded (`Layout::planes`).
         slices.push(unsafe { std::slice::from_raw_parts(start, length) });
     }
-    // The pts went in as the bitstream's time stamp.
-    let pts = data.time_stamp.cast_signed();
-    let picture = layout.copy(&slices, pts).ok_or_else(unreadable)?;
+    let picture = layout.copy(&slices, data.time_stamp.cast_signed()).ok_or_else(unreadable)?;
     picture.into_frame().map(Decoded::Host).ok_or_else(unreadable)
 }
 

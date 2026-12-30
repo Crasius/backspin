@@ -49,9 +49,15 @@ fn host() -> FakeHost {
 
 /// The app on `host` with a few clips.
 pub(super) fn start(name: &str, host: &FakeHost, left: &UiState) -> Stage {
+    let clips = [Clip::new(1), Clip::new(2).days_ago(1), Clip::new(3).days_ago(1)];
+    start_with(name, host, left, &clips)
+}
+
+/// The app on `host` with `clips`.
+pub(super) fn start_with(name: &str, host: &FakeHost, left: &UiState, clips: &[Clip]) -> Stage {
     let world = World::new(name);
     world.recorder.serve();
-    world.write_clips(&[Clip::new(1), Clip::new(2).days_ago(1), Clip::new(3).days_ago(1)]);
+    world.write_clips(clips);
     world.write_ui_state(left);
     let mut parts = world.parts();
     parts.host = host.parts();
@@ -69,7 +75,7 @@ fn switch(stage: &mut Stage, name: &str) {
     click(stage, Role::Switch, name);
 }
 
-fn press(stage: &mut Stage, modifiers: Modifiers, key: Key) {
+pub(super) fn press(stage: &mut Stage, modifiers: Modifiers, key: Key) {
     stage.harness.key_press_modifiers(modifiers, key);
     stage.settle();
 }
@@ -504,6 +510,33 @@ fn the_recorder_looks_again_once_the_host_confirmed_the_switch() {
     host.confirm();
     stage.harness.ctx.request_repaint();
     stage.until_recorder("the recorder looks again", |recorder| looks(recorder) == 1);
+}
+
+/// The recorder starts no host for a game no add-on reads, so the app says that it has one: a video
+/// nobody waits for has to wait for that game too. It says so again to a new recorder and for a new
+/// host, and once to each.
+#[test]
+fn the_recorder_hears_of_every_host_the_app_has() {
+    let told = |recorder: &FakeRecorder| {
+        recorder.commands().iter().filter(|own| **own == bsp_ipc::Command::HostRuns).count()
+    };
+    let host = FakeHost::new(fake::addons());
+    let mut stage = start("host-told", &host, &UiState::default());
+    stage.until_recorder("the recorder hears of the host", |recorder| told(recorder) == 1);
+    // The next one was there before the app saw the first one go.
+    host.is_another();
+    stage.harness.ctx.request_repaint();
+    stage.until_recorder("the recorder hears of the next host", |recorder| told(recorder) == 2);
+    let addons = stage.harness.state().host.places.addons().as_ref().clone();
+    host.say(FromHost::Welcome { contract: backspin_contract::CONTRACT, addons });
+
+    stage.world.recorder.stop();
+    stage.until("it to be gone", |app| *app.link.state() == LinkState::Offline);
+    let before = told(&stage.world.recorder);
+    stage.harness.state_mut().link.start_recorder();
+    stage.until_recorder("the next recorder hears of it", |recorder| told(recorder) == before + 1);
+    stage.settle();
+    assert_eq!(told(&stage.world.recorder), before + 1, "once");
 }
 
 /// Regression: the word went out once, so a recorder that was away in that moment never heard it.
@@ -1107,7 +1140,7 @@ fn shoot(stage: &mut Stage, board: &str) {
     for (theme, look) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
         ui_theme::theme::activate(&stage.harness.ctx, theme);
         stage.settle();
-        shots::save(&mut stage.harness, &format!("{board}-{look}")).unwrap();
+        shots::save(&stage.harness, &format!("{board}-{look}")).unwrap();
     }
     ui_theme::theme::activate(&stage.harness.ctx, Theme::Dark);
     stage.settle();

@@ -133,6 +133,13 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `shown_count() -> View` | `6 clips`: how many the wall shows now, with what the user narrowed. |
 | `player(clip: ClipId) -> View` | The app's player with a clip. |
 
+## Areas and regions, in a view
+
+| | |
+|---|---|
+| `region::region(name: impl AreaName) -> View<Region>` | A place others can add to; `setup` opens it with `app.opens("match")`. |
+| `region::original() -> View` | What stood there before this add-on wrapped or replaced it: the app's own area, or what the add-on before this one made of it. |
+
 ## The app and the PC
 
 | | |
@@ -254,6 +261,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | | |
 |---|---|
 | `.icon(icon: Icon)` | One of the app's icons. |
+| `.title(title: &str)` | What the user calls it, for what stands beside an area: `app.beside(..).title("Build tips")`. |
 | `.for_many(words: impl Fn(u32) -> String)` | Its words on a selection of several, from their number: `.for_many(\|count\| t!("tag_many", count))`. |
 | `.on_selection(label: &str, hint: &str, name: impl Fn(u32) -> String)` | A button too in the bar that shows while clips are selected, with the icon of `More::icon`. |
 | `.changes_clip()` | It changes the clips, so it rests while another change of them is being saved. |
@@ -261,9 +269,9 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.game(game: &str)` | Only for this game: its clips, its page in the settings. |
 | `.key(key: &str)` | Its key, `Ctrl+Shift+M`. |
 | `.action(name: &str)` | What it does, by a name that stays. |
-| `.group(topic: Topic)` | What an entry of a menu belongs to, so it stands with what is alike, of the app and of other add-ons: `.group(Topic::Share)`; `Topic` says where. |
+| `.group(group: Group)` | What it belongs to, so it stands with what is alike, of the app and of other add-ons: `.group(group::UPLOADS)`. |
+| `.alone(words: impl Into<String>)` | Its words while no other add-on is in its group, where no word of the group stands over it: "NAS" under Uploads, `.alone("Upload to the NAS")` in the menu itself. |
 | `.on_close(action: impl Action<T,(), M>)` | What happens when the user left the place, as when they close the player: what is to start anew when they come back is put away here. |
-| `.submenu(name: &str)` | The submenu it stands in; entries of several add-ons can share one. |
 | `.order(order: i32)` | Before others when lower; zero says nothing. |
 | `.layer(layer: Layer)` | What the app's editor knows of a layer: where it stands until the user moves it, the values of its look and its pieces (`layer`). |
 | `.needs_video()` | Only for clips whose video lies on this PC. |
@@ -279,7 +287,8 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | | |
 |---|---|
 | `.icon(icon: Icon)` | One of the app's icons. |
-| `.group(topic: Topic)` | Which pages are one to the user, by the name they share, also over several add-ons: `.group(Topic::Named("matches".into()))`. |
+| `.group(group: Group)` | Which pages are one entry in the navigation, with a tab for each, also of several add-ons: `.group(group::MATCHES)`. |
+| `.alone(words: impl Into<String>)` | Its words in the navigation while no other page is in its group; its title without them. |
 | `.key(key: &str)` | Opens it from every page: `Ctrl+Shift+A`. |
 | `.order(order: i32)` | Before others when lower; zero says nothing. |
 | `.when(stands: impl Fn(&T) -> bool + 'static)` | Only in the navigation while this is so, for a page that has nothing to show at first. |
@@ -291,6 +300,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | | |
 |---|---|
 | `.about(value: &impl Serialize)` | What this one is about, for those who fill it: an id, or any data of the add-on's own. |
+| `.or(view: impl Children)` | What stands there while no add-on replaces it. |
 | `.key(key: impl ToString)` | Keeps its state (what is typed, how far it is scrolled) when its neighbours change. |
 | `.on_click(action: impl Action<T,(), M>)` | What a click does. |
 | `.on_arrive(action: impl Action<T, bool, M>)` | What happens when the user comes to it: `true` once it is on the screen, `false` when the pointer is back in the window, as after a look at the browser. |
@@ -1013,6 +1023,8 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 
 | | |
 |---|---|
+| `.group(group: Group)` | What it belongs to, so it stands with what is alike in the menu, of other add-ons too: `.group(group::SHARE)` (`mod@crate::group`). |
+| `.alone(words: impl Into<String>)` | Its words while no other add-on is in its group (`More::alone`). |
 | `.variants(entries: impl IntoIterator<Item = Entry>)` | The other ways to do what the entry does by itself, beside it: the one it runs as is `Entry::checked`. |
 | `.detail(detail: impl Into<String>)` | A quiet word at its end: what it comes to, `1080p60 · 12 MB`. |
 | `.note(note: impl Into<String>)` | A quiet line below the entries beside it. |
@@ -1151,19 +1163,22 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `TestApp::named(id: &str)` | With the id the add-on has when it is installed, which stands before its facts. |
 | `TestApp::before(prepare: impl FnOnce(&mut Self))` | An app in which something was there before the add-on ran for the first time. |
 | `.started_again()` | The same app tomorrow: the add-on starts anew with what it saved, the library and the settings stay. |
-| `.beside(id: &str) -> TestApp<U>` | Another add-on in the same app: it has the same clips, the same game runs and it is as late. |
+| `.neighbour(id: &str) -> TestApp<U>` | Another add-on in the same app: it has the same clips, the same game runs and it is as late. |
 | `.meet(other: &mut TestApp<U>)` | Hands over what the two add-ons told and asked each other since the last time, until both are quiet: events the other listens to, calls of what it provides, clips it changed. |
 | `.speaks(language: &str)` | The user reads another language from now on: `app.speaks("de")`. |
 | `.setup() -> Setup` | What `setup` says. |
+| `.replaced(name: N, about: impl AboutArea<N::About>) -> Shown<'_, T>` | Looks at what the add-on shows instead of an area (`app.replace(..)`), about a clip where it is an area of the player. |
+| `.wrapped(name: N, about: impl AboutArea<N::About>) -> Shown<'_, T>` | Looks at what the add-on puts around an area (`app.wrap(..)`). |
+| `.beside(name: N, about: impl AboutArea<N::About>) -> Shown<'_, T>` | Looks at what the add-on puts beside what is in an area (`app.beside(..)`). |
 | `.event(event: &impl Event)` |  |
 | `.other(work: impl Future<Output = crate::Result<R>> + 'static) -> crate::Result<R>` | What another add-on does with this one, over an interface it provides. |
 | `.game_closes(game: &str)` | A game closes while its last clips are still being written: it runs no more, and that it ended is told at `TestApp::game_ends`. |
 | `.game_ends(game: &str)` | The end of a game is told: of the run that closed before (`TestApp::game_closes`), else of the one that runs, which closes with this. |
 | `.addon(use_it: impl FnOnce(&T) -> R) -> R` | Does something with the add-on itself that no place leads to, or looks at what it holds: `app.addon(\|own\| own.count.get())`. |
 | `.game_starts(game: &str)` |  |
-| `.pick(title: &str, clips: impl IntoIterator<Item = ClipId>)` | Picks an entry of a clip's menu, a command, a tool, by its title. |
+| `.pick(title: &str, clips: impl IntoIterator<Item = ClipId>)` | Picks an entry of a clip's menu, a command, a tool, by its title or its words for standing alone. |
 | `.pick_entry(label: &str, clips: impl IntoIterator<Item = ClipId>)` | Picks an entry from a menu the add-on makes for these clips (`clip_entries`). |
-| `.entries(clips: impl IntoIterator<Item = ClipId>) -> Vec<String>` | The words of the menu the add-on makes for these clips; a submenu says its own. |
+| `.entries(clips: impl IntoIterator<Item = ClipId>) -> Vec<String>` | The words of the menu the add-on makes for these clips; a submenu says its own, a group (`Group::of`) those of its entries. |
 | `.pick_in_group(game: &str, key: &str, label: &str)` | Picks an entry from the menu of a group on the wall. |
 | `.use_tool(title: &str, filter: WallFilter, clips: impl IntoIterator<Item = ClipId>)` | Uses a button above the wall while it shows these clips, narrowed so. |
 | `.clip(mut clip: Clip) -> ClipId` | Puts a clip into the library. |
@@ -1237,6 +1252,9 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 
 | | |
 |---|---|
+| `.has_original() -> bool` | Whether what stood there before has a place in the view (`original()`). |
+| `.areas() -> Vec<&str>` | The areas and regions the view puts somewhere, by their names from top to bottom. |
+| `.leaves_out() -> Vec<&'static str>` | The parts of the area the view stands around or instead of that it puts nowhere: they are gone for the user, and what other add-ons have in them stands behind the app's "More". |
 | `.hovers(name: &str) -> &mut Self` | The pointer rests on what is called so: a view, or an area of a drawing. |
 | `.hovers_at(name: &str, at: [f32 ; 2]) -> &mut Self` | `Shown::hovers` at a place on it, in shares of it: `[0.8, 0.5]` is far to the right, in the middle of its height. |
 | `.focuses(name: &str) -> &mut Self` | The keyboard is on what is called so. |
@@ -1273,6 +1291,44 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.act(action: u32, value: Value) -> &mut Self` | Does what the tree has this number for, as the app does: for a program that shows the view itself. |
 | `.revision() -> u64` | Which of the add-on's answers this is, for `Self::act_on`. |
 | `.act_on(revision: u64, action: u32, value: Value) -> &mut Self` | The user does something to what the add-on showed as `revision`; it may show something else by now. |
+
+## The areas of the app
+
+What `app.beside(..)`, `app.wrap(..)` and `app.replace(..)` take first: [regions.md](regions.md). Every one can be wrapped. One of a later version can be named already; until Backspin has it, nothing is shown there.
+
+| `area::` | Name | About | Beside | Instead | |
+|---|---|---|---|---|---|
+| `PLAYER` | `backspin/player` | `&Clip` |  | yes |  |
+| `PLAYER_PICTURE` | `backspin/player/picture` | `&Clip` |  |  |  |
+| `PLAYER_TIMELINE` | `backspin/player/timeline` | `&Clip` | below | yes |  |
+| `PLAYER_CONTROLS` | `backspin/player/controls` | `&Clip` | in its row | yes |  |
+| `PLAYER_DETAILS` | `backspin/player/details` | `&Clip` | below | yes |  |
+| `PLAYER_ACTIONS` | `backspin/player/actions` | `&Clip` | in its row |  |  |
+| `TRIM` | `backspin/trim` | `&Clip` |  | yes | in a later version |
+| `TRIM_PICTURE` | `backspin/trim/picture` | `&Clip` |  |  | in a later version |
+| `TRIM_TIMELINE` | `backspin/trim/timeline` | `&Clip` | below | yes | in a later version |
+| `TRIM_CONTROLS` | `backspin/trim/controls` | `&Clip` | in its row | yes | in a later version |
+| `TRIM_DETAILS` | `backspin/trim/details` | `&Clip` | below | yes | in a later version |
+| `FULL_SCREEN_CONTROLS` | `backspin/full-screen/controls` | `&Clip` | in its row |  | in a later version |
+| `FULL_SCREEN_TITLE` | `backspin/full-screen/title` | `&Clip` | in its row |  | in a later version |
+| `FULL_SCREEN_END` | `backspin/full-screen/end` | `&Clip` | below | yes | in a later version |
+| `LIBRARY` | `backspin/library` | `&OnWall` |  | yes | in a later version |
+| `LIBRARY_CLIPS` | `backspin/library/clips` | `&OnWall` | above | yes | in a later version |
+| `LIBRARY_RAIL` | `backspin/library/rail` | `&OnWall` | below | yes | in a later version |
+| `LIBRARY_DETAILS` | `backspin/library/details` | `&Clip` | below | yes | in a later version |
+| `LIBRARY_EMPTY` | `backspin/library/empty` |  | below | yes | in a later version |
+| `LIBRARY_FILTERS` | `backspin/library/filters` | `&OnWall` | in its row |  | in a later version |
+| `LIBRARY_SELECTION` | `backspin/library/selection` | `&[Clip]` | in its row |  | in a later version |
+| `QUICK` | `backspin/quick` |  |  | yes | in a later version |
+| `SETTINGS_RECORDING` | `backspin/settings/recording` |  | below | yes | in a later version |
+| `SETTINGS_AUDIO` | `backspin/settings/audio` |  | below | yes | in a later version |
+| `SETTINGS_KEYS` | `backspin/settings/keys` |  | below | yes | in a later version |
+| `SETTINGS_GAMES` | `backspin/settings/games` | `&str` | below | yes | in a later version |
+| `SETTINGS_STORAGE` | `backspin/settings/storage` |  | below | yes | in a later version |
+| `SETTINGS_EXPORT` | `backspin/settings/export` |  | below | yes | in a later version |
+| `SETTINGS_GENERAL` | `backspin/settings/general` |  | below | yes | in a later version |
+| `SETTINGS_ABOUT` | `backspin/settings/about` |  | below | yes | in a later version |
+| `SAVED` | `backspin/saved` | `&Clip` | below |  | in a later version |
 
 ## Icons
 

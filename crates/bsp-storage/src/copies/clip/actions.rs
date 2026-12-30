@@ -40,7 +40,7 @@ use bsp_cloud::pace::{Pace, Progress};
 use bsp_cloud::settings::AfterUpload;
 use bsp_cloud::source::{FetchError, RemoteSource, StreamSetup, StreamedClip, fetch_whole};
 use bsp_cloud::target::Target;
-use bsp_cloud::transfer::{Transfer, TransferError, release_copy};
+use bsp_cloud::transfer::{Bringing, Transfer, TransferError, release_copy};
 use bsp_cloud::wait::StopSignal;
 use bsp_i18n::{Kept, Text, kept, t, text};
 use bsp_ipc::storage::message::{ClipOffer, FromStorage, Outcome};
@@ -148,12 +148,14 @@ fn bring_back(
     (stop, told): (&StopSignal, &dyn Fn(u64, u64)),
 ) -> Ran {
     let words = site.place.words();
-    let pace = Pace::free(site.clock.as_ref(), stop);
+    let pace = Pace::new(site.clock.as_ref(), stop);
     let progress = Progress::new();
     let transfer = Transfer::new(line, &pace, &progress);
     // First: once the video is here its copy goes, with all that lies beside it.
     bring(line, copy, entry).map_err(|error| kept!("clip.not_brought_back", error))?;
-    let proven = match transfer.download_told(copy, &entry.video_path, told) {
+    let map = site.download_file(entry.id);
+    let bringing = Bringing { copy, dest: &entry.video_path, map: Some(&map) };
+    let proven = match transfer.download(bringing, told) {
         Ok(downloaded) => downloaded.proven,
         Err(TransferError::Stopped) => return Err(STOPPED.into()),
         Err(error) => return Err(kept!("clip.not_brought_back", error = error.words())),
@@ -171,7 +173,7 @@ fn bring_back(
     } else if let Err(error) = marked {
         Some(kept!("stays.not_marked", error = error.to_string()))
     } else {
-        let refused = delete_copy(line, copy).err();
+        let refused = delete_copy(line, entry.id, copy).err();
         refused.map(|error| words.stays_refused(error.what))
     };
     if let Some(why) = stays {
@@ -298,7 +300,8 @@ pub(in crate::copies) fn run(
                 return Err(words.nothing_deleted());
             }
             site.place.unshare(entry.id, &copy)?;
-            delete_copy(line.as_ref(), &copy).map_err(|error| words.not_deleted(error.what))?;
+            delete_copy(line.as_ref(), entry.id, &copy)
+                .map_err(|error| words.not_deleted(error.what))?;
             let message = forget_copy(site, (&entry, &copy))
                 .map_err(|error| words.deleted_still_named(error.to_string()))?;
             Ok((Outcome::Changed, Some(words.deleted()), message))

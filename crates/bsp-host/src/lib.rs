@@ -17,6 +17,7 @@
 //! - [`library`]: the clips in memory and every change of a sidecar; [`keep`]: settings, saved
 //!   values, pictures, secrets.
 //! - [`net`] and [`files`]: the world outside, with the user's sign-in at an add-on's service.
+//! - [`manners`]: how the whole program behaves beside a game.
 //! - [`work`]: what takes a while; [`seams`]: where the making of videos is put in, and
 //!   [`work::studio`], which makes them.
 //! - `core::storage`: where an add-on's clips go besides this PC; the engine behind it is
@@ -32,6 +33,7 @@ mod core;
 mod files;
 mod keep;
 mod library;
+pub mod manners;
 mod net;
 mod permission;
 mod platform;
@@ -54,7 +56,6 @@ use std::thread::{self, JoinHandle};
 use bsp_cloud::KeyStore;
 use bsp_i18n::Language;
 use bsp_ipc::{HostServer, IpcError, host_pipe_name};
-use bsp_storage::threads::NetworkThreads;
 use bsp_store::{AppPaths, settings_file};
 use bsp_wasm::{Engine, Limits};
 
@@ -62,7 +63,7 @@ pub use crate::core::Storages;
 pub use library::pictures::Pictures;
 pub use library::{Clips, Held, Librarian, Library};
 pub use runner::code::{Compile, Compiler};
-pub use seams::{MediaWork, Seams};
+pub use seams::{MediaWork, RESTS_AFTER, Seams};
 pub use work::Work;
 pub use work::studio::StudioWork;
 
@@ -137,7 +138,7 @@ impl Made {
             launch;
         // Before anything is read; the app says a change (`library`).
         bsp_i18n::set_language(language);
-        let Seams { mut media, storages, .. } = seams;
+        let Seams { mut media, storages, behave, rests_after, .. } = seams;
         #[cfg_attr(not(feature = "test-support"), expect(unused_mut, reason = "a test has doors"))]
         let mut world = World::of(storages.as_ref());
         #[cfg(feature = "test-support")]
@@ -149,7 +150,7 @@ impl Made {
         let heard = events.clone();
         world.on_step(move || heard.send(Event::Stepped).is_ok());
         let heard = events.clone();
-        let server = HostServer::serve(&pipe, move |client, message| {
+        let server = HostServer::serve_at_once(&pipe, move |client, message| {
             // It fails only when the host ends.
             let _ending = heard.send(Event::Client(client, message));
         })?;
@@ -167,7 +168,7 @@ impl Made {
             library,
             windows: Arc::new(Windows::new(server.notices().clone())),
             running: RwLock::default(),
-            threads: NetworkThreads::new(),
+            wall: RwLock::default(),
             language: RwLock::new(language.tag.to_owned()),
             limits,
             lines: Lines::new(world.clone()),
@@ -185,6 +186,8 @@ impl Made {
             secrets,
             media: Arc::from(media),
             storages,
+            behave,
+            rests_after,
             stays,
         });
         Ok(Self { core, events, arrived, server })

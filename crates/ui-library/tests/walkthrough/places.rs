@@ -13,7 +13,7 @@ use bsp_store::library::{self, ClipEntry};
 use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use ui_library::{Action, AddonAsk, DELETE_REMOTE, Live, Offer, SettingsSection, Upload};
+use ui_library::{Action, AddonAsk, DELETE_REMOTE, Live, Offer, SettingsSection, Storage, Upload};
 
 use crate::grid::plain;
 use crate::support::{self, App, Clip, FakeCopies, Scratch, WINDOW, choose, settle};
@@ -124,7 +124,7 @@ fn each_card_says_where_its_clip_is_and_what_runs_on_it() {
     for (theme, name) in [(Theme::Dark, "library-places"), (Theme::Light, "library-places-light")] {
         ui_theme::theme::activate(&harness.ctx, theme);
         harness.run();
-        if let Some(path) = ui_theme::test_support::shots::save(&mut harness, name).unwrap() {
+        if let Some(path) = ui_theme::test_support::shots::save(&harness, name).unwrap() {
             assert!(path.is_file(), "{}", path.display());
         }
     }
@@ -164,7 +164,7 @@ fn a_clip_whose_add_on_is_not_there_says_so_and_leads_to_the_add_ons() {
     );
     assert!(!actions.iter().any(|action| matches!(action, Action::Open(_))), "{actions:?}");
     if let Some(path) =
-        ui_theme::test_support::shots::save(&mut harness, "library-needs-addon").unwrap()
+        ui_theme::test_support::shots::save(&harness, "library-needs-addon").unwrap()
     {
         assert!(path.is_file(), "{}", path.display());
     }
@@ -257,6 +257,122 @@ fn a_selected_clips_menu_holds_the_upload_and_bring_back_of_the_selection() {
     assert!(harness.query_by_role_and_label(Role::MenuItem, "Upload now").is_none());
 }
 
+/// The storages "NAS" and "S3", as their add-ons name them.
+fn two_storages() -> Vec<Storage> {
+    let storage = |id: &str, name: &str| Storage {
+        id: id.to_owned(),
+        addon: format!("{id}-addon"),
+        name: name.to_owned(),
+    };
+    vec![storage("nas", "NAS"), storage("s3", "S3")]
+}
+
+/// What the storage `id` offers as its upload.
+fn upload_to(id: &str, name: &str) -> Offer {
+    let addon = id.to_owned();
+    Offer { addon, ..offer("upload_now", &format!("Upload to {name}")) }
+}
+
+/// Of a clip on this PC and one only on a copy, each storage gets the one it can take: Round 1 lies
+/// here and nowhere else, Round 3 only on the copy, which the NAS brings back.
+#[test]
+fn the_uploads_of_all_storages_stand_together_and_each_gets_the_clips_it_can_take() {
+    let scratch = Scratch::new("places-uploads");
+    let mut copies = FakeCopies { storages: two_storages(), ..FakeCopies::default() };
+    let back = Offer {
+        addon: "nas".to_owned(),
+        for_selection: true,
+        ..offer("bring_back", "Bring back to this PC")
+    };
+    copies.offers.insert(id(1), vec![upload_to("nas", "the NAS"), upload_to("s3", "S3")]);
+    copies.offers.insert(id(2), Vec::new());
+    copies.offers.insert(id(3), vec![back]);
+    let mut harness = started(&scratch, Some(copies));
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    harness.run();
+    let open = |harness: &mut Harness<'_, App>| {
+        harness.get_by_label_contains("Round 3,").click_secondary();
+        harness.run();
+        harness.get_by_role_and_label(Role::MenuItem, "Uploads").hover();
+        harness.run();
+    };
+    let picked = |harness: &mut Harness<'_, App>, entry: &str| {
+        harness.state_mut().take_actions();
+        harness.get_by_role_and_label(Role::MenuItem, entry).click();
+        harness.run();
+        let asks = addon_asks(harness.state_mut()).into_iter();
+        asks.map(|ask| (ask.addon, ask.clip.as_u128())).collect::<Vec<_>>()
+    };
+    for (name, storage) in [("NAS", "nas"), ("S3", "s3")] {
+        open(&mut harness);
+        assert_eq!(picked(&mut harness, name), [(storage.to_owned(), 1)]);
+    }
+    open(&mut harness);
+    let on_three = [("nas".to_owned(), 3)];
+    assert_eq!(picked(&mut harness, "Bring back to this PC"), on_three, "beside the group");
+
+    // Alone, it says all of it itself.
+    harness.state_mut().copies.as_mut().unwrap().storages.pop();
+    choose(&mut harness, 1, "Upload to the NAS");
+}
+
+/// A storage that is on and has not answered yet has its line, and its upload comes into that.
+#[test]
+fn a_storage_that_is_slow_keeps_its_line_and_moves_nothing() {
+    let scratch = Scratch::new("places-slow");
+    let mut copies = FakeCopies { storages: two_storages(), ..FakeCopies::default() };
+    copies.slow = vec!["nas".to_owned()];
+    copies.offers.insert(id(1), vec![upload_to("s3", "S3")]);
+    let mut harness = started(&scratch, Some(copies));
+    harness.get_by_label_contains("Round 1,").click_secondary();
+    harness.run();
+    harness.get_by_role_and_label(Role::MenuItem, "Uploads").hover();
+    harness.run();
+    let rests = |harness: &Harness<'_, App>| {
+        let own = harness.get_by_role_and_label(Role::MenuItem, "NAS");
+        (own.accesskit_node().is_disabled(), own.rect())
+    };
+    let (is_resting, rect) = rests(&harness);
+    assert!(is_resting);
+    let copies = harness.state_mut().copies.as_mut().unwrap();
+    copies.slow.clear();
+    copies.offers.get_mut(&id(1)).unwrap().push(upload_to("nas", "the NAS"));
+    harness.run();
+    assert_eq!(rests(&harness), (false, rect));
+    harness.state_mut().take_actions();
+    harness.get_by_role_and_label(Role::MenuItem, "NAS").click();
+    harness.run();
+    let asks = addon_asks(harness.state_mut());
+    assert_eq!(asks.iter().map(|ask| ask.addon.as_str()).collect::<Vec<_>>(), ["nas"]);
+}
+
+/// The storages are asked as the button goes down, once for the menu.
+#[test]
+fn the_storages_are_asked_before_the_menu_opens_and_once() {
+    let scratch = Scratch::new("places-asked");
+    let mut harness = started(&scratch, Some(copies()));
+    harness.state_mut().take_actions();
+    let asked = |harness: &mut Harness<'_, App>| {
+        let actions = harness.state_mut().take_actions().into_iter();
+        actions.filter(|action| matches!(action, Action::AskOffers(_))).count()
+    };
+    let pos = support::card_rect(&harness, 2).center();
+    let press = |harness: &Harness<'_, App>, pressed: bool| {
+        let (button, modifiers) = (egui::PointerButton::Secondary, egui::Modifiers::NONE);
+        harness.event(egui::Event::PointerButton { pos, button, pressed, modifiers });
+    };
+    harness.event(egui::Event::PointerMoved(pos));
+    harness.step();
+    assert_eq!(asked(&mut harness), 0, "not while the pointer only passes");
+    press(&harness, true);
+    harness.step();
+    assert_eq!(asked(&mut harness), 1);
+    press(&harness, false);
+    harness.run();
+    assert!(harness.query_by_role_and_label(Role::MenuItem, "Remove from this PC").is_some());
+    assert_eq!(asked(&mut harness), 0, "the menu that opened asks no more");
+}
+
 /// No limit on the selection the add-ons are asked about: the menu of a selection of 40 clips asks
 /// the add-ons about all 40, the clicked clip first, not about a sample of them, so an upload only
 /// the last of them offers is in the menu of the first, and picked there it asks for that clip
@@ -338,7 +454,7 @@ fn a_delete_of_several_clips_says_what_happens_to_their_copies_and_can_take_them
     assert!(harness.query_by_label(&stay).is_some(), "off at first, and it says so");
     assert!(harness.query_by_label_contains("are deleted from this PC permanently").is_some());
     if let Some(path) =
-        ui_theme::test_support::shots::save(&mut harness, "library-delete-many").unwrap()
+        ui_theme::test_support::shots::save(&harness, "library-delete-many").unwrap()
     {
         assert!(path.is_file(), "{}", path.display());
     }
@@ -348,7 +464,7 @@ fn a_delete_of_several_clips_says_what_happens_to_their_copies_and_can_take_them
     let gone = format!("The 2 copies on {PLACE} are deleted permanently too.");
     assert!(harness.query_by_label(&gone).is_some(), "the warning shows while the box is on");
     if let Some(path) =
-        ui_theme::test_support::shots::save(&mut harness, "library-delete-many-on").unwrap()
+        ui_theme::test_support::shots::save(&harness, "library-delete-many-on").unwrap()
     {
         assert!(path.is_file(), "{}", path.display());
     }

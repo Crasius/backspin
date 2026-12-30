@@ -8,6 +8,11 @@
 //! heard means ([`ToHost::Heard`]). Whatever the add-on said in that step and its answer come back as
 //! one message ([`FromHost::Step`]). What an add-on wants recorded is an order with a name of its own
 //! ([`FromHost::Order`]); every later word about it names it, and nothing toggles.
+//!
+//! **What the pipe learned later.** The contract's number is the add-ons'; it stays when only the
+//! two ends of this pipe learn a word. Such a word has a number of its own ([`SPEAKS`]): a client
+//! says how far it speaks, and the host tells one that lags, as an author's older tool, the same in
+//! the words it knows.
 
 use std::collections::BTreeMap;
 
@@ -20,6 +25,9 @@ use crate::package::Package;
 use crate::place::WallFilter;
 use crate::view::Value;
 use crate::{Blob, is_default};
+
+/// How far this Backspin speaks on the pipe (module doc). 1: [`FromHost::Stand`].
+pub const SPEAKS: u32 = 1;
 
 /// The interface a game's add-on provides for [`ToHost::Heard`]: its method [`GAME_ASK`] takes an
 /// encoded `bsp_integration::GameAsk` and gives an encoded `GameAnswer`, at once. The host calls it
@@ -39,11 +47,9 @@ pub enum About {
     Clips(Vec<ClipId>),
     /// What the wall shows, by the add-on's own key.
     Shown(String),
-    /// What the wall shows, and how the user narrowed it.
-    Wall {
-        clips: Vec<ClipId>,
-        filter: WallFilter,
-    },
+    /// The wall as the app told of it last ([`ToHost::Wall`]). A change of it is the same subject,
+    /// so a view of it goes on.
+    Wall,
     /// A game with all its clips.
     Library(String),
     Frames {
@@ -57,6 +63,19 @@ pub enum About {
         drawn: Blob,
     },
     Own(Blob),
+}
+
+/// What the wall shows ([`crate::place::Wall`]), as the app tells it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShownWall {
+    /// Its [`WallFilter::shown`] is the key of `shown_by` alone.
+    pub filter: WallFilter,
+    /// The add-on whose own list narrows the wall.
+    pub shown_by: Option<String>,
+    /// Its clips in its order.
+    pub clips: Vec<ClipId>,
+    pub all: u32,
 }
 
 /// Who opened the pipe.
@@ -75,6 +94,9 @@ pub enum ToHost {
     Hello {
         who: Who,
         contract: u32,
+        /// How far the client speaks ([`SPEAKS`]).
+        #[serde(default)]
+        speaks: u32,
     },
     Show {
         view: ViewId,
@@ -109,6 +131,9 @@ pub enum ToHost {
     },
     /// These clips changed; an empty list means anything may have.
     ClipsChanged(Vec<ClipId>),
+    /// What the wall shows by now, for whoever is asked about it ([`About::Wall`]). It comes when
+    /// it changed and somebody is asked.
+    Wall(Box<ShownWall>),
     Switch {
         addon: String,
         is_on: bool,
@@ -162,8 +187,13 @@ pub enum ToHost {
         game: String,
         data: Blob,
     },
-    /// From the recorder: it wrote a clip or a recording, the path of its video.
-    Saved(String),
+    /// From the recorder: it wrote a clip or a recording. `video` is its path then; the user may
+    /// have given the clip another name since, and the name to another clip. Answered with
+    /// [`FromHost::Took`]; one that hears of no answer says it again to the next host.
+    Saved {
+        clip: ClipId,
+        video: String,
+    },
     /// From the recorder: the recording of this order runs.
     Began(String),
     /// From the recorder: this order is done, or its recording ended by itself.
@@ -180,8 +210,12 @@ pub enum FromHost {
         contract: u32,
         addons: Vec<AddonState>,
     },
-    /// The add-ons as they are now, the whole list.
+    /// The add-ons as they are now, the whole list: some came or went, or are said in another
+    /// language.
     Addons(Vec<AddonState>),
+    /// How these add-ons stand now, each whole but for its package, which holds the id alone and is
+    /// as the last list had it ([`AddonState::stands`]). The others are as they were.
+    Stand(Vec<AddonState>),
     /// What a view shows: an encoded [`crate::place::Content`], in order and never put together.
     /// An empty one means: as before, with this revision for its actions.
     Shown {
@@ -269,6 +303,9 @@ pub enum FromHost {
     Release(String),
     /// To the recorder: this add-on stopped, and nothing it said holds any more.
     Silent(String),
+    /// To the recorder: everybody who listens has heard of this clip ([`ToHost::Saved`]) and is done
+    /// with that, or there is no such clip any more.
+    Took(ClipId),
     /// To the recorder: what the add-on called `from` says about its entry of the tray menu that the
     /// user picked ([`ToHost::Run`]), while no window is open to show it.
     Say {
@@ -322,6 +359,14 @@ pub struct AddonState {
     /// the pipe it plays them from.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub storage: Option<String>,
+}
+
+impl AddonState {
+    /// How it stands by now, as [`FromHost::Stand`] says it.
+    pub fn stands(&mut self, now: Self) {
+        let package = std::mem::take(&mut self.package);
+        *self = Self { package, ..now };
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

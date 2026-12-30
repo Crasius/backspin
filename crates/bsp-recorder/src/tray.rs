@@ -22,7 +22,8 @@
 //! while a game the user switched off runs (`PipelineStatus::switched_off`), "Record `<name>`"
 //! turns it back on and its session starts with the next scan. The game that records comes
 //! first; the item has its own group after the recording commands, since it is no toggle of the
-//! session. What add-ons put there follows as one more group ([`added`]). When "Open Backspin"
+//! session. What add-ons put there follows as one more part ([`added`]), each group of theirs with a
+//! page of its own in the menu's place. When "Open Backspin"
 //! cannot start the app, a balloon of the icon says why
 //! ([`open_app_balloon`]): the recorder has no window, so a log line alone would leave the click
 //! unanswered.
@@ -30,6 +31,7 @@
 use std::fmt::Write as _;
 use std::io;
 
+use backspin_contract::group::Known;
 use bsp_i18n::t;
 use bsp_model::control::PipelineStatus;
 use bsp_model::game::{DetectedGame, GameCatalog, GameId};
@@ -69,6 +71,7 @@ pub fn is_error(issue: &HealthIssue) -> bool {
         | HealthIssue::EncoderFailed { .. } => true,
         HealthIssue::AudioDeviceLost { .. }
         | HealthIssue::DiskLow { .. }
+        | HealthIssue::BufferDriveBehind { .. }
         | HealthIssue::GsiPortInUse { .. }
         | HealthIssue::IntegrationSilent { .. }
         | HealthIssue::HotkeyTaken { .. }
@@ -106,6 +109,9 @@ pub fn issue_text(issue: &HealthIssue, catalog: &GameCatalog) -> String {
         HealthIssue::AudioDeviceLost { track } => t!("issue.audio_device", track = track.label()),
         HealthIssue::GameAudioWholeSystem => t!("issue.whole_system").to_owned(),
         HealthIssue::DiskLow { free } => t!("issue.disk", free = free.to_string()),
+        HealthIssue::BufferDriveBehind { lost } => {
+            t!("issue.buffer_drive", lost = lost.to_string())
+        }
         HealthIssue::GsiPortInUse { port } => t!("issue.port", port = port.to_string()),
         HealthIssue::IntegrationSilent { game } => t!("issue.silent", game = catalog.name_of(game)),
         HealthIssue::HotkeyTaken { action } => t!("issue.hotkey", action = action.label()),
@@ -127,6 +133,17 @@ pub fn issue_text(issue: &HealthIssue, catalog: &GameCatalog) -> String {
             t!("issue.clips_folder", folder = fallback.display().to_string())
         }
     }
+}
+
+/// What choosing a line of the menu does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Does {
+    /// Runs a command and closes the menu.
+    Runs(MenuCommand),
+    /// Shows this page in the menu's place ([`added::Pages`]).
+    Opens(usize),
+    /// Shows the page it was opened from again.
+    Back(usize),
 }
 
 /// A menu command.
@@ -165,10 +182,10 @@ pub enum MenuEntry {
     Separator,
 }
 
-/// A command line of the menu.
+/// A line of the menu that can be chosen.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MenuItem {
-    pub command: MenuCommand,
+    pub does: Does,
     pub label: String,
     pub icon: MenuIcon,
     /// The hotkey from the settings, shown as a key cap; `None` when the command has none.
@@ -177,8 +194,14 @@ pub struct MenuItem {
     pub switch: Option<bool>,
     /// A command that cannot run now stays visible and dimmed (rule `ui`, UL-08).
     pub enabled: bool,
-    /// The menu's first line, set in semibold.
+    /// The first line of the menu and of each page, set in semibold.
     pub primary: bool,
+}
+
+impl MenuEntry {
+    fn is_quit(&self) -> bool {
+        matches!(self, Self::Item(MenuItem { does: Does::Runs(MenuCommand::Quit), .. }))
+    }
 }
 
 /// The app's icon of a menu line (`assets/ui-icons/`).
@@ -191,6 +214,13 @@ pub enum MenuIcon {
     Prohibit,
     /// What an add-on does.
     Added,
+    /// A group of add-ons' entries: one Backspin knows has the icon it has in the app.
+    Group(Option<Known>),
+    /// The entries that have no room in the menu itself.
+    More,
+    /// At the end of a line that opens a page.
+    Opens,
+    Back,
     Quit,
 }
 
@@ -261,7 +291,7 @@ impl TrayView {
                 (t!("tray.leave_game", game = name), MenuIcon::Prohibit)
             };
             let item = MenuEntry::Item(MenuItem {
-                command: MenuCommand::GameSwitch,
+                does: Does::Runs(MenuCommand::GameSwitch),
                 label,
                 icon,
                 key: None,
@@ -271,10 +301,7 @@ impl TrayView {
             });
             // Its own group after the recording commands, before Quit: it starts or ends a
             // session, it is no toggle of one.
-            let quit = |entry: &MenuEntry| {
-                matches!(entry, MenuEntry::Item(MenuItem { command: MenuCommand::Quit, .. }))
-            };
-            let at = menu.iter().position(quit).map_or(menu.len(), |quit| quit - 1);
+            let at = menu.iter().position(MenuEntry::is_quit).map_or(menu.len(), |quit| quit - 1);
             menu.splice(at..at, [MenuEntry::Separator, item]);
         }
         let game_switch = switch.map(|(game, record)| GameSwitch { game: game.id.clone(), record });
@@ -361,7 +388,8 @@ fn menu(status: &PipelineStatus, running: bool, settings: &Settings) -> Vec<Menu
     let item = |command: MenuCommand, label: &str, icon: MenuIcon| {
         let key = command.action().and_then(|a| settings.hotkeys.binding(a)).map(Hotkey::label);
         let (label, primary) = (label.to_owned(), command == MenuCommand::OpenApp);
-        MenuItem { command, label, icon, key, switch: None, enabled: true, primary }
+        let does = Does::Runs(command);
+        MenuItem { does, label, icon, key, switch: None, enabled: true, primary }
     };
     let save = MenuItem {
         enabled: game && buffering,
@@ -719,11 +747,9 @@ mod tests {
         assert_eq!(view.icon, TrayIcon::Error);
         assert!(view.tooltip.starts_with("Backspin\nNot recording: no GPU"));
         assert!(view.tooltip.encode_utf16().count() <= MAX_TOOLTIP_UNITS);
-        let enabled: Vec<_> = items(&view)
-            .into_iter()
-            .filter_map(|item| item.enabled.then_some(item.command))
-            .collect();
-        assert_eq!(enabled, [MenuCommand::OpenApp, MenuCommand::Quit]);
+        let enabled: Vec<_> =
+            items(&view).into_iter().filter_map(|item| item.enabled.then_some(item.does)).collect();
+        assert_eq!(enabled, [MenuCommand::OpenApp, MenuCommand::Quit].map(Does::Runs));
         // Dimmed, not gone (UL-08): every command is still there.
         assert_eq!(
             texts(&view),
@@ -817,7 +843,8 @@ mod tests {
             ]
         );
         let switch = items(&view)[4];
-        assert_eq!((switch.command, switch.icon), (MenuCommand::GameSwitch, MenuIcon::Prohibit));
+        let does = Does::Runs(MenuCommand::GameSwitch);
+        assert_eq!((switch.does, switch.icon), (does, MenuIcon::Prohibit));
         assert!(switch.enabled && switch.key.is_none() && switch.switch.is_none(), "{switch:?}");
         // A catalog game, no game and a pipeline that did not start offer nothing.
         for (state, failure) in [

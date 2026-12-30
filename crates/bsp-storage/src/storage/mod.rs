@@ -47,6 +47,7 @@ use backspin_contract::Blob;
 use backspin_contract::op::{Fault, FaultKind};
 use backspin_contract::storage::{self as said, Making, StorageOp, StorageState};
 use bsp_cloud::gate::Connection;
+use bsp_cloud::limit::Limits;
 use bsp_cloud::secret::Secret;
 use bsp_cloud::wait::StopSignal;
 use bsp_model::addon::AddonId;
@@ -109,6 +110,8 @@ pub struct Ground {
     /// Makes the files of public links, and their preview strips.
     pub exporter: Arc<dyn Exporter>,
     pub film_strip: FilmStrip,
+    /// The user's limits on the line, the same for all storages.
+    pub limits: Limits,
     /// Whether this PC is online, and whether that is paid by the megabyte.
     pub connection: AsksConnection,
     /// What add-ons draw over the clip of a link.

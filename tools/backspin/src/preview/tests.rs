@@ -6,7 +6,7 @@ use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
 
 use backspin_contract::drawing::Color;
-use backspin_contract::place::Place;
+use backspin_contract::place::{Place, Stands};
 use backspin_contract::view::{
     Cond, Fill, Kind, Node, On, Paint, Reaction, State, TextStyle, Weight, When,
 };
@@ -50,7 +50,13 @@ fn ranks(title: &str) -> Node {
 }
 
 fn view(name: &str, node: Node) -> View {
-    View { name: name.into(), place: Place::Page, node, pose: Pose::default() }
+    View {
+        name: name.into(),
+        place: Place::Page,
+        stands: Stands::Beside,
+        node,
+        pose: Pose::default(),
+    }
 }
 
 struct Window {
@@ -308,7 +314,7 @@ fn everything_has_its_place_in_every_window() {
         let looks = |own: &mut Window, what: &str| {
             let found = clip_check::inspect(&mut own.harness);
             assert_eq!(found, Vec::<String>::new(), "{name}{what}");
-            shots::save(&mut own.harness, &format!("preview-{name}{what}")).unwrap();
+            shots::save(&own.harness, &format!("preview-{name}{what}")).unwrap();
         };
         own.click(Role::ListItem, "rating");
         looks(&mut own, "kit");

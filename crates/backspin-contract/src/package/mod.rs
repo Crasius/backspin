@@ -22,9 +22,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::op::{Op, SignIn};
-use crate::place::{Contribution, Does, Place, Topic};
+use crate::place::{Contribution, Does, Place};
 use crate::view::Icon;
-use crate::{Blob, decode, icons, is_default, keys, name_of};
+use crate::{Blob, area, decode, icons, is_default, keys, name_of};
 pub(crate) use permission::is_host;
 pub use permission::{Entered, Permission, Wish, is_this_pc, missing_for, reaches};
 pub use rule::{Matter, Rule};
@@ -39,8 +39,8 @@ pub const CODE_FILE: &str = "addon.wasm";
 pub const COMPILED_FILE: &str = "addon.cwasm";
 
 /// Whether `id` can name an add-on: words of small letters and digits with `-` between them, at
-/// most 48 characters, and no name Windows keeps for a device. It is then safe as a folder, a
-/// file and a part of a name.
+/// most 48 characters, no name Windows keeps for a device, and not the app's own
+/// ([`area::OWNER`]). It is then safe as a folder, a file and a part of a name.
 pub fn is_id(id: &str) -> bool {
     let is_word = |word: &str| {
         !word.is_empty() && word.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
@@ -49,7 +49,7 @@ pub fn is_id(id: &str) -> bool {
         || id.len() == 4
             && (id.starts_with("com") || id.starts_with("lpt"))
             && id.ends_with(|c: char| c.is_ascii_digit());
-    id.len() <= 48 && id.split('-').all(is_word) && !is_device
+    id.len() <= 48 && id.split('-').all(is_word) && !is_device && id != area::OWNER
 }
 
 /// `addon.json`.
@@ -145,8 +145,9 @@ impl Package {
                 each(&format!("{place}.name_of_one"), &mut button.name_of_one);
                 each(&format!("{place}.name_of_many"), &mut button.name_of_many);
             }
-            if let Some(submenu) = &mut own.submenu {
-                each(&format!("{place}.submenu"), submenu);
+            each(&format!("{place}.alone"), &mut own.alone);
+            for step in own.group.iter_mut().flat_map(|group| &mut group.0) {
+                each(&format!("{place}.group.{}", step.key), &mut step.word);
             }
             if let Some(layer) = &mut own.layer {
                 layer.each_word(&format!("{place}.layer"), &mut each);
@@ -251,6 +252,16 @@ impl Setup {
         self.contributions.iter().any(|own| own.place == Place::Storage)
     }
 
+    /// Leaves out what stands in an area as this version does not know it, and takes out of its group
+    /// what is in one this version has no word for, so an add-on that was made for a newer one works
+    /// here. Its author hears of it all the same ([`Self::problems`]).
+    pub fn skip_unknown(&mut self) {
+        self.contributions.retain(area::is_known);
+        for own in &mut self.contributions {
+            own.group.take_if(|group| group.problem().is_some());
+        }
+    }
+
     /// What is wrong with it, a sentence for each. `pack` and a test refuse it with these, and so
     /// does whoever reads a package: nobody has to have made it with `pack`.
     pub fn problems(&self) -> Vec<String> {
@@ -273,7 +284,9 @@ impl Setup {
                 ));
             }
         }
-        for icon in self.contributions.iter().filter_map(|own| own.icon.as_ref()) {
+        let steps = self.contributions.iter().flat_map(|own| &own.group).flat_map(|own| &own.0);
+        let icons = steps.filter_map(|step| step.icon.as_ref());
+        for icon in icons.chain(self.contributions.iter().filter_map(|own| own.icon.as_ref())) {
             if !icons::ALL.contains(icon) {
                 problems.push(format!("there is no icon `{}`", icon.0));
             }
@@ -314,15 +327,7 @@ impl Setup {
         if reads_a_game && !self.permissions.iter().any(|own| own.permission == Permission::Game) {
             problems.push("who reads a game needs `app.may(Permission::Game, \"..\")`".to_owned());
         }
-        for own in &self.contributions {
-            if let crate::place::Place::Region(name) = &own.place
-                && !name.contains('/')
-            {
-                problems.push(format!(
-                    "`{name}` is no place of another add-on: write its id before it, `<add-on>/{name}`"
-                ));
-            }
-        }
+        problems.extend(self.contributions.iter().filter_map(area::problem));
         for wish in self.permissions.iter().filter(|wish| wish.reason.trim().is_empty()) {
             let call = wish.permission.asked_with("");
             problems
@@ -399,16 +404,26 @@ impl Setup {
     }
 }
 
-/// What is wrong with the group of `own`: its place has none like it, or it has no name.
+/// What is wrong with the group of `own`: its place has none like it, it can be none, or it is a
+/// button there without an icon.
 fn no_group(own: &Contribution) -> Option<String> {
-    match own.group.as_ref()? {
-        topic if !own.place.takes_topic(topic) => {
-            let (place, topic) = (name_of(&own.place), name_of(topic));
-            Some(format!("`{}`: the place `{place}` has no group `Topic::{topic}`", own.id))
-        }
-        Topic::Named(name) => no_id(name),
-        _ => None,
+    let group = own.group.as_ref()?;
+    let path = group.path();
+    if !own.place.takes_group(group) {
+        let place = name_of(&own.place);
+        let id = &own.id;
+        return Some(format!(
+            "`{id}`: nothing stands in the group `{path}` in the place `{place}`"
+        ));
     }
+    if let Some(problem) = group.problem() {
+        return Some(format!("`{}`: {problem}", own.id));
+    }
+    let is_button = own.place == Place::WallTool || own.on_selection.is_some();
+    let has_icon = group.known().is_some() || group.0.first().is_some_and(|own| own.icon.is_some());
+    (is_button && !has_icon).then(|| {
+        format!("`{}`: the group `{path}` is a button, which needs an icon: `.icon(..)`", own.id)
+    })
 }
 
 /// Why `own` cannot have a button for a selection.
@@ -470,6 +485,7 @@ impl Theme {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::group::{Group, Step};
     use crate::layer::{Layer, LayerWords};
     use crate::{decode, encode};
 
@@ -672,20 +688,31 @@ mod tests {
 
     #[test]
     fn a_place_refuses_a_group_it_does_not_have() {
-        let problems = |place: Place, topic: Topic| {
-            let own = Contribution { group: Some(topic), ..Contribution::new("own", place, "Own") };
+        let problems = |place: Place, keys: &[&str]| {
+            let step = |key: &&str| Step { key: (*key).to_owned(), ..Step::default() };
+            let group = Some(Group(keys.iter().map(step).collect()));
+            let own = Contribution { group, ..Contribution::new("own", place, "Own") };
             Setup { contributions: vec![own], ..Setup::default() }.problems()
         };
-        let matches = || Topic::Named("matches".to_owned());
-        assert_eq!(problems(Place::ClipMenu, Topic::Share), [""; 0]);
-        assert_eq!(problems(Place::GroupMenu, Topic::Make), [""; 0]);
-        assert_eq!(problems(Place::Page, matches()), [""; 0]);
-        let told = ["`own`: the place `Page` has no group `Topic::Share`"];
-        assert_eq!(problems(Place::Page, Topic::Share), told);
-        let told = ["`own`: the place `ClipMenu` has no group `Topic::Named`"];
-        assert_eq!(problems(Place::ClipMenu, matches()), told);
-        assert_eq!(problems(Place::Card, Topic::About).len(), 1);
-        assert_eq!(problems(Place::Page, Topic::Named("My matches".to_owned())).len(), 1);
+        for place in [Place::ClipMenu, Place::GroupMenu, Place::Tray, Place::Page, Place::Settings]
+        {
+            assert_eq!(problems(place, &["uploads"]), [""; 0]);
+        }
+        assert_eq!(problems(Place::Details, &["organise"]), [""; 0]);
+        let told = ["`own`: nothing stands in the group `share` in the place `Details`"];
+        assert_eq!(problems(Place::Details, &["share"]), told);
+        assert_eq!(problems(Place::Card, &["organise"]).len(), 1);
+        let told = ["`own`: the group `daily` needs a word the user reads"];
+        assert_eq!(problems(Place::ClipMenu, &["uploads", "daily"]), told);
+        assert_eq!(problems(Place::WallTool, &["uploads"]), [""; 0], "it has its icon");
+        let tables = Step { key: "tables".into(), word: "Tables".into(), ..Step::default() };
+        let tool = |icon: Option<Icon>| {
+            let group = Some(Group(vec![Step { icon, ..tables.clone() }]));
+            let own = Contribution::new("own", Place::WallTool, "Own");
+            Setup { contributions: vec![Contribution { group, ..own }], ..Setup::default() }
+        };
+        assert_eq!(tool(None).problems().len(), 1, "a button without a picture is none");
+        assert_eq!(tool(Some(Icon::SKULL)).problems(), [""; 0]);
     }
 
     #[test]
@@ -745,11 +772,13 @@ mod tests {
     }
 
     #[test]
-    fn an_id_is_never_the_name_of_a_device() {
-        for id in ["con", "nul", "prn", "aux", "com1", "lpt9", "", "a--b", "../x", "Tags"] {
+    fn an_id_is_never_the_name_of_a_device_or_the_apps_own() {
+        for id in
+            ["backspin", "con", "nul", "prn", "aux", "com1", "lpt9", "", "a--b", "../x", "Tags"]
+        {
             assert!(!is_id(id), "{id}");
         }
-        for id in ["tags", "com", "com12", "console", "con-man", "cs2"] {
+        for id in ["tags", "backspin-tags", "com", "com12", "console", "con-man", "cs2"] {
             assert!(is_id(id), "{id}");
         }
     }

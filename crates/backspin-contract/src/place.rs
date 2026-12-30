@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::clip::{Clip, ClipId, Moment, Origin, Span};
 use crate::drawing::Drawing;
+use crate::group::{self, Known};
 use crate::layer::{Drawn, Layer};
 use crate::op::Track;
 use crate::storage::Storage;
@@ -47,7 +48,7 @@ pub enum Place {
     /// A section of the list on the left of the wall, under its title; the first line, `All
     /// clips`, is the app's. Content: a view, whose [`Node::tools`] stand at the end of the title.
     Rail,
-    /// A button above the wall. It runs with what is shown ([`Subject::Wall`]).
+    /// A button above the wall. It runs with what that shows ([`Subject::Wall`]).
     WallTool,
     /// An entry in a clip's menu, also for a selection. Subject: the clips. Content: entries.
     ClipMenu,
@@ -86,7 +87,9 @@ pub enum Place {
     /// A place that keeps clips elsewhere ([`crate::storage`]). Subject: none. Content: a
     /// storage, or nothing while none is set up.
     Storage,
-    /// A place another add-on opened, by its name (`league/match-heading`).
+    /// An area of the app ([`crate::area`]) or a region another add-on opened, by its name:
+    /// `backspin/player`, `league/match-heading`. How it stands there says [`Contribution::stands`].
+    /// Subject: what the area is about, or what the region was opened with. Content: a view.
     Region(String),
 }
 
@@ -101,43 +104,20 @@ impl Place {
         }
     }
 
-    /// Whether what stands there can belong to this.
-    pub const fn takes_topic(&self, topic: &Topic) -> bool {
-        match topic {
-            Topic::Organise => matches!(self, Self::ClipMenu | Self::GroupMenu | Self::Details),
-            Topic::About | Topic::Make | Topic::Share => {
-                matches!(self, Self::ClipMenu | Self::GroupMenu)
-            }
-            Topic::Named(_) => matches!(self, Self::Page),
-            Topic::Newer => true,
+    /// Whether what stands there can say a group. A part of a clip's details can only be what sorts
+    /// it, which stands before the facts; the others have headings of their own.
+    pub fn takes_group(&self, group: &group::Group) -> bool {
+        match self {
+            Self::ClipMenu
+            | Self::GroupMenu
+            | Self::Tray
+            | Self::Page
+            | Self::Settings
+            | Self::WallTool => true,
+            Self::Details => group.is_spot() && group.known() == Some(Known::Organise),
+            _ => false,
         }
     }
-}
-
-/// What a [`Contribution`] belongs to in its place, so what is alike stands together whoever adds
-/// it. Which place takes which says [`Place::takes_topic`].
-///
-/// In a clip's menu each has a spot among the app's own entries. The entries of one add-on stand
-/// there below each other, in the order it adds them; those of several fold into one line.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Topic {
-    // Entries of a menu.
-    /// What the clip belongs to: its match, its run. Above Delete, between two lines.
-    About,
-    /// Sorts the clip: into a collection, under a tag. After Rename; in a clip's details between
-    /// its name and its facts.
-    Organise,
-    /// Makes something new from it: a video of the best moments, a copy with clean sound. After
-    /// Export and Re-encode.
-    Make,
-    /// Gives it to somebody or to another device. Right under Play, with a line below.
-    Share,
-    // Pages.
-    /// Pages that are one to the user, by a name they share: `matches`, one per game.
-    Named(String),
-    /// Something this version does not know yet: it stands as if it had said nothing.
-    #[serde(other)]
-    Newer,
 }
 
 /// What a [`Contribution`] does, one of three; which ones a place takes says [`Place::takes`].
@@ -153,6 +133,22 @@ pub enum Does {
     Asks,
 }
 
+/// How a [`Contribution`] stands in a [`Place::Region`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Stands {
+    /// Beside what is there, with those of other add-ons.
+    #[default]
+    Beside,
+    /// Around it: its view holds a [`crate::view::Kind::Original`], where what is there stands.
+    /// Those of several add-ons lie in each other.
+    Around,
+    /// Instead of it. The user picks one for each region.
+    Instead,
+    /// Something this version does not know yet: it is not there.
+    #[serde(other)]
+    Newer,
+}
+
 /// One thing an add-on adds to one place.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[expect(clippy::struct_excessive_bools, reason = "each is one independent word of the SDK")]
@@ -160,6 +156,9 @@ pub struct Contribution {
     /// Unique in its add-on and stable over versions: the user's choices hang on it.
     pub id: String,
     pub place: Place,
+    /// In a [`Place::Region`], how it stands there.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub stands: Stands,
     /// What the user reads: the entry, the page's name, the name of the grouping.
     #[serde(default, skip_serializing_if = "is_default")]
     pub title: String,
@@ -169,15 +168,18 @@ pub struct Contribution {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub game: Option<String>,
     /// What it is called on a selection of several, with [`COUNT`] where their number stands: `Add
-    /// tag to {count} clips`. Its title without one.
+    /// tag to {count} clips`. Its title without one. One with [`Contribution::alone`] is called so
+    /// only where it stands alone.
     #[serde(default, skip_serializing_if = "is_default")]
     pub title_of_many: String,
-    /// What it belongs to in its place.
+    /// The group it stands in ([`crate::group`]). What a menu answers is in it too, as far as its
+    /// entries name none themselves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub group: Option<Topic>,
-    /// The submenu it stands in.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub submenu: Option<String>,
+    pub group: Option<group::Group>,
+    /// What it says while no other add-on is in its group, so that no word of that stands over it:
+    /// `Upload to the NAS` in place of `NAS`. Without it the group stands with this one alone.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub alone: String,
     /// What it does, by a name of its own that stays: entries of one add-on with the same one are
     /// one thing to the user and share a key. Without one it is its id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -234,12 +236,13 @@ impl Contribution {
         Self {
             id: id.into(),
             place,
+            stands: Stands::Beside,
             title: title.into(),
             icon: None,
             game: None,
             title_of_many: String::new(),
             group: None,
-            submenu: None,
+            alone: String::new(),
             action: None,
             key: None,
             order: 0,
@@ -295,11 +298,7 @@ pub enum Subject {
     Clips(Vec<Clip>),
     /// What the wall shows, by the add-on's own key ([`crate::view::Shows::key`]).
     Shown(String),
-    /// What the wall shows, and how the user narrowed it.
-    Wall {
-        clips: Vec<Clip>,
-        filter: WallFilter,
-    },
+    Wall(Wall),
     /// A game with all its clips, the newest first.
     Library {
         game: String,
@@ -318,6 +317,22 @@ pub enum Subject {
     /// Something this version does not know yet, so it has nothing to show for it.
     #[serde(other)]
     Newer,
+}
+
+/// What the wall shows, without its clips: a library has thousands, and a view asks for those it
+/// draws by their places ([`crate::op::Question::OnWall`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Wall {
+    /// Which wall it is. The clips asked for by it are always those the add-on was told of here,
+    /// whatever the wall shows by then.
+    pub id: u64,
+    /// How the user narrowed it.
+    pub filter: WallFilter,
+    /// How many clips it shows, the newest first.
+    pub count: u32,
+    /// How many there are without the filter and the search.
+    pub all: u32,
 }
 
 /// How the user narrowed the wall with the app's own filter; nothing set is the whole library.

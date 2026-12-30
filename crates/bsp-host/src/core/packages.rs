@@ -1,15 +1,17 @@
 //! The packages on this PC as the core has them: found at the start, switched, installed, removed.
 
 use std::collections::{HashSet, VecDeque};
+use std::io;
 use std::path::Path;
 use std::sync::{Arc, RwLock};
 
 use backspin_contract::link::{Condition, FromHost};
+use backspin_contract::package::Permission;
 use bsp_ipc::ClientId;
 use bsp_store::packages;
 use bsp_store::packages::{Choice, Choices, Found};
 
-use super::{Core, Event, Own};
+use super::{Core, Event, Own, Untold};
 use crate::files;
 use crate::keep::Keep;
 use crate::net::places::Places;
@@ -55,6 +57,7 @@ impl Core {
             refused: Arc::new(RwLock::new(choice.refused.clone())),
             places: Arc::new(Places::of(choice.destinations.clone())),
             package: Arc::new(found.package.clone()),
+            code: Arc::default(),
             found,
             choice,
             keep: Arc::new(keep),
@@ -66,20 +69,27 @@ impl Core {
         };
         self.addons.insert(id.clone(), own);
         self.bind_storage(&id);
-        self.is_told_addons = false;
+        self.untold = Untold::Packages;
     }
 
+    /// Writes what the user chose of the add-ons down; one that is not kept is only logged.
     pub(super) fn save_choices(&mut self) {
+        if let Err(error) = self.keep_choices() {
+            tracing::error!("The switches of the add-ons were not saved: {error}");
+        }
+    }
+
+    fn keep_choices(&mut self) -> io::Result<()> {
+        #[cfg(test)]
+        seam::write();
         // Those of an add-on that is not there now stay: it may be back tomorrow.
         let (mut choices, _) = Choices::load(&self.parts.paths, false);
         for (id, own) in &self.addons {
             choices.addons.insert(id.clone(), own.choice.clone());
         }
         choices.taken_over.extend(self.taken.iter().cloned());
-        if let Err(error) = choices.save(&self.parts.paths) {
-            tracing::error!("The switches of the add-ons were not saved: {error}");
-        }
-        self.is_told_addons = false;
+        self.untold = self.untold.max(Untold::Stand);
+        choices.save(&self.parts.paths)
     }
 
     /// Whether the user wants it and it can run.
@@ -89,13 +99,19 @@ impl Core {
             .is_some_and(|own| own.choice.is_on(&own.found) && own.found.problem.is_none())
     }
 
+    /// Switches the add-on `id`. Off holds before the disk hears of it, and until the host ends when
+    /// the disk does not keep it. On counts only once it is kept, for every other program reads the
+    /// switch from there: one that is not kept is off, and the windows hear why.
     pub(super) fn switch(&mut self, id: &str, is_on: bool) {
+        // A window waits for the word, also when it was so already.
+        self.told.remove(id);
         let Some(own) = self.addons.get_mut(id) else {
             if !is_on {
                 self.give_up(id);
             }
             return;
         };
+        let before = own.choice.clone();
         if is_on && own.choice.is_on != Some(true) {
             own.choice.since = Some(self.parts.shared.world.wall().0);
         }
@@ -105,13 +121,62 @@ impl Core {
         if !matches!(own.condition, Condition::Cannot(_)) {
             own.condition = Condition::Resting;
         }
-        self.save_choices();
-        if is_on {
+        if !is_on {
+            self.switched_off(id);
+        }
+        let kept = self.keep_choices();
+        if let Err(error) = &kept {
+            self.not_kept(id, error);
+        }
+        if !is_on {
+            return;
+        }
+        if kept.is_ok() {
+            return self.start_needed(id);
+        }
+        let Some(own) = self.addons.get_mut(id) else { return };
+        own.choice = before;
+        if own.choice.is_on(&own.found) {
             self.start_needed(id);
         } else {
-            self.close(id);
-            self.no_storage(id);
+            self.switched_off(id);
         }
+    }
+
+    /// Nothing of the add-on `id` goes on.
+    fn switched_off(&mut self, id: &str) {
+        self.close(id);
+        self.no_storage(id);
+        if let Some(own) = self.addons.get_mut(id) {
+            own.code = Arc::default();
+        }
+    }
+
+    /// The user takes a permission back from the add-on `id`, or gives it again. What is taken back
+    /// holds before the disk hears of it, and also when the disk does not keep it; what is given
+    /// counts only once it is kept.
+    pub(super) fn allow(&mut self, id: &str, permission: Permission, is_allowed: bool) {
+        let Some(own) = self.addons.get_mut(id) else { return };
+        let before = own.choice.refused.clone();
+        own.choice.refused.retain(|own| *own != permission);
+        if !is_allowed {
+            own.choice.refused.push(permission);
+            own.refuses_now();
+        }
+        if let Err(error) = self.keep_choices() {
+            self.not_kept(id, &error);
+            if let Some(own) = self.addons.get_mut(id).filter(|_| is_allowed) {
+                own.choice.refused = before;
+            }
+        }
+        self.told.remove(id);
+        // Before the add-on: what it shows from then on goes straight to the windows.
+        self.tell();
+        if let Some(own) = self.addons.get(id) {
+            own.refuses_now();
+        }
+        self.show_again(id);
+        self.storage_changed(id);
     }
 
     /// The add-on `id` was on and is not installed any more: the user does without it.
@@ -119,7 +184,7 @@ impl Core {
         let (mut choices, _) = Choices::load(&self.parts.paths, false);
         choices.addons.entry(id.to_owned()).or_default().is_on = Some(false);
         if let Err(error) = choices.save(&self.parts.paths) {
-            tracing::error!("The switches of the add-ons were not saved: {error}");
+            self.not_kept(id, &error);
         }
     }
 
@@ -174,7 +239,7 @@ impl Core {
         self.end_storage(id);
         self.removed.insert(id.to_owned(), folder);
         self.clear_away(id);
-        self.is_told_addons = false;
+        self.untold = Untold::Packages;
     }
 
     /// Deletes what a removed add-on leaves, once no thread of it reads there any more, and none
@@ -211,4 +276,25 @@ fn game_id(game: &str) -> Option<String> {
         id: String,
     }
     serde_json::from_str::<Game>(game).ok().map(|game| game.id)
+}
+
+/// Where a test stands in the middle of the write of what the user chose.
+#[cfg(test)]
+pub(super) mod seam {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static AT: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+    }
+
+    /// Has `own` run once, in the next write of this thread.
+    pub(in crate::core) fn at_the_next_write(own: impl FnOnce() + 'static) {
+        AT.with_borrow_mut(|at| *at = Some(Box::new(own)));
+    }
+
+    pub(super) fn write() {
+        if let Some(own) = AT.with_borrow_mut(Option::take) {
+            own();
+        }
+    }
 }

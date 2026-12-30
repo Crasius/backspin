@@ -42,7 +42,7 @@ struct Sent {
 impl Addon for Discord {
     fn setup(app: &mut Setup<Self>) {
         app.settings::<Prefs>();
-        app.clip_menu(t!("send"), Self::send).group(Topic::Share).needs_video();
+        app.clip_menu(t!("send"), Self::send).group(group::SHARE).needs_video();
         app.card(Self::card);
         app.may_reach("discord.com", t!("may.internet"));
         app.may(Permission::SendClips, t!("may.send_clips"));

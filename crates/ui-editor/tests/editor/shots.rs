@@ -268,7 +268,7 @@ fn pixel(shot: &image::RgbaImage, (x, y): (u32, u32)) -> Color32 {
 /// and the picture up to the panel's line at both sides. The shot, for the caller's own pixel
 /// checks.
 fn save(rig: &mut Rig, name: &str) -> Option<image::RgbaImage> {
-    let path = shots::save(&mut rig.harness, name).unwrap()?;
+    let path = shots::save(&rig.harness, name).unwrap()?;
     println!("shot {}", path.display());
     let shot = image::open(&path).unwrap().to_rgba8();
     let ground = ui_theme::theme::palette(&rig.harness.ctx).frame;
@@ -337,17 +337,17 @@ fn the_viewer_uses_the_height_of_the_card_and_scrolls_only_the_details() {
             top = row.bottom();
         }
         check_detail_spacing(&rig);
-        shots::save(&mut rig.harness, &format!("Viewer-tall-{tone}")).unwrap();
+        shots::save(&rig.harness, &format!("Viewer-tall-{tone}")).unwrap();
         rig.press(Key::C);
         rig.settle_on_label("Done Collections");
         let choice = rect_of(&rig, Role::CheckBox, "Highlights");
         assert!(choice.height() >= 44.0, "search keeps the same target size");
-        shots::save(&mut rig.harness, &format!("Viewer-picker-{tone}")).unwrap();
+        shots::save(&rig.harness, &format!("Viewer-picker-{tone}")).unwrap();
         rig.press(Key::Escape);
         rig.settle_on_label("Listening mix");
         let small = Window { size: MINIMUM_WINDOW.into(), pixels_per_point: 1.25 };
         clip_audit::resize(&mut rig.harness, small);
-        shots::save(&mut rig.harness, &format!("Viewer-small-{tone}")).unwrap();
+        shots::save(&rig.harness, &format!("Viewer-small-{tone}")).unwrap();
         scroll_details(&mut rig, tone);
     }
 }
@@ -401,7 +401,7 @@ fn scroll_details(rig: &mut Rig, tone: &str) {
     assert_eq!(fixed(rig), before);
     let heading = rect_of(rig, Role::Heading, "Listening mix");
     assert!(heading.top() > before[1].bottom() && bottom.top() > heading.bottom());
-    shots::save(&mut rig.harness, &format!("Viewer-scrolled-{tone}")).unwrap();
+    shots::save(&rig.harness, &format!("Viewer-scrolled-{tone}")).unwrap();
     rig.press(Key::C);
     rig.settle_tree("collection search has focus", |tree| {
         tree.get_by_role_and_label(Role::TextInput, "Find or create a collection").is_focused()
@@ -517,7 +517,7 @@ fn the_trim_board_and_its_handle_popup() {
     rig.harness.get_by_role_and_label(Role::Button, "Trim this clip").click();
     rig.harness.run_steps(3);
     assert!(rig.harness.query_by_role_and_label(Role::Button, "Trim clip").is_some());
-    if let Some(path) = shots::save(&mut rig.harness, "Trim-question").unwrap() {
+    if let Some(path) = shots::save(&rig.harness, "Trim-question").unwrap() {
         println!("shot {}", path.display());
     }
     rig.press(Key::Escape);

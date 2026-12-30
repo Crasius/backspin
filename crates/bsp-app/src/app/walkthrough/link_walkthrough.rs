@@ -195,7 +195,7 @@ impl Shares {
         for (theme, suffix) in [(Theme::Light, "-light"), (Theme::Dark, "")] {
             ui_theme::theme::activate(&self.app.harness.ctx, theme);
             self.app.settle();
-            let path = shots::save(&mut self.app.harness, &format!("{name}{suffix}")).unwrap();
+            let path = shots::save(&self.app.harness, &format!("{name}{suffix}")).unwrap();
             assert!(path.is_some_and(|path| path.is_file()));
         }
     }

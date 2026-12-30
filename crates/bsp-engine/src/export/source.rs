@@ -14,14 +14,15 @@
 //!   `bsp_media::SourcedClip` takes a track's first presented tick). A mixed track is
 //!   `super::mix`'s.
 //! - **Picture.** Eight bits, in 4:2:0 or 4:4:4: the GPU's decoder reads both, and the
-//!   export makes 4:2:0 of a 4:4:4 picture (`super::picture::blend`, Fill). A 10-bit clip would need the
+//!   export makes 4:2:0 of a 4:4:4 picture (`bsp_gpu::Composer`). A 10-bit clip would need the
 //!   HDR path and an odd size no hardware encoder takes; both are refused with their reason
-//!   ([`Clip::open`]). An export that keeps the picture's bytes takes every clip
+//!   ([`Clip::open`]), and so is a clip that would be decoded wrong (`bsp_decode::check`). An export that keeps the picture's bytes takes every clip
 //!   ([`Clip::find`]).
 //!   "Save with overlay" refuses a 4:4:4 clip too (`super::fit`).
 
 use std::path::Path;
 
+use bsp_gpu::ColourRange;
 use bsp_media::codec::av1::Chroma;
 use bsp_media::{MediaTime, Mp4File, SampleMeta, Track, TrackSpec, VideoSpec, Window};
 use bsp_model::clip::Trim;
@@ -55,6 +56,7 @@ impl Clip {
         if spec.width % 2 != 0 || spec.height % 2 != 0 || spec.width == 0 || spec.height == 0 {
             return Err(ExportError::Picture("an even size"));
         }
+        bsp_decode::check(&clip.file, clip.video).map_err(ExportError::Decode)?;
         Ok(clip)
     }
 
@@ -97,6 +99,11 @@ impl Clip {
     /// Whether the picture is 4:4:4.
     pub(crate) fn is_full_chroma(&self) -> bool {
         matches!(self.spec.config.info().chroma, Chroma::Yuv444)
+    }
+
+    /// The range of its pictures' codes.
+    pub(crate) fn range(&self) -> ColourRange {
+        if self.spec.config.info().full_range { ColourRange::Full } else { ColourRange::Limited }
     }
 
     pub(crate) const fn size(&self) -> FrameSize {

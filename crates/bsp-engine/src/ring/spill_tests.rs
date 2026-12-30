@@ -167,9 +167,25 @@ fn ssd_settings_spill_into_the_sessions_file_on_an_ssd_and_stay_in_ram_elsewhere
     assert_reads_back(&mut ring);
     drop(ring);
     if let Some(thread) = thread {
-        thread.join();
+        thread.leave().join().unwrap();
     }
     assert!(ring_files(&paths).is_empty(), "the file went with the session");
+}
+
+/// The next game's buffer waits for no drive.
+#[test]
+fn a_session_ends_while_a_write_hangs() {
+    let root = Root::new("hang");
+    let paths = root.paths();
+    let (mut ring, thread) = file_ring(plans().0, &paths, &clock(), (SSD_BLOCK, FILE_IO)).unwrap();
+    let file = Arc::clone(&thread.file);
+    // Every write begins by taking this lock.
+    let hanging = file.begun.0.lock().unwrap();
+    push_frames(&mut ring, 0..300);
+    drop(ring);
+    let end = thread.leave();
+    drop(hanging);
+    end.join().unwrap();
 }
 
 /// A plan that holds a match beside the user's: six times the span and the budget.
@@ -218,7 +234,7 @@ fn ssd_settings_take_the_plan_that_holds_a_match_on_an_ssd_and_the_owners_elsewh
     assert_eq!((plan, other.budget()), (owner, owner.budget));
     drop((ring, other));
     for thread in [thread, other_thread].into_iter().flatten() {
-        thread.join();
+        thread.leave().join().unwrap();
     }
     assert!(ring_files(&paths).is_empty(), "the files went with their sessions");
 }
@@ -233,7 +249,7 @@ fn a_held_file_that_cannot_be_made_falls_back_to_the_owners_plan() {
     let (ring, thread) = file_ring(held, &paths, &clock(), (SSD_BLOCK, FILE_IO)).unwrap();
     assert_eq!(ring.budget(), held.budget, "the file can be made");
     drop(ring);
-    thread.join();
+    thread.leave().join().unwrap();
     assert!(ring_files(&paths).is_empty(), "and went with its ring");
     // The ring files' folder is a file: no ring file can be made in it.
     fs::remove_dir_all(paths.replay_buffer_dir()).unwrap();

@@ -18,7 +18,11 @@
 //!   plays on both sides; more than two channels play their first two.
 //! - **The device** opens at the first play, not at open: a clip only looked at never wakes the
 //!   audio device. A failed open leaves the sound off until the next play tries again; the UI then
-//!   runs on the wall clock. A lost stream is reopened on the current default device.
+//!   runs on the wall clock. A lost stream is reopened on the current default device. Once a pause
+//!   has faded out, the stream rests until sound is asked for again (`audio::device`, Rest); a play
+//!   that waits for its picture asks for it (`audio::shared`, Hold). Whether it runs is settled
+//!   from what is asked, at every play and in every round ([`SoundPart::settle`]), so no order of the
+//!   two threads leaves it standing under a play.
 
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -82,6 +86,8 @@ pub(super) struct SoundPart {
     home: Receiver<MixFeed>,
     home_sender: Sender<MixFeed>,
     stream: Option<OutputStream>,
+    /// The stream was stopped for a pause.
+    is_resting: bool,
     /// Where the mix plays: the device, or the tests' null output.
     output: Sound,
     headroom: Headroom,
@@ -132,6 +138,7 @@ impl SoundPart {
             home,
             home_sender,
             stream: None,
+            is_resting: false,
             output,
             headroom: Headroom::default(),
             segment: None,
@@ -158,7 +165,9 @@ impl SoundPart {
 
     /// Starts segment `epoch` at `at` (module doc).
     pub(super) fn play(&mut self, file: &Mp4File, at: TimeSpan, epoch: u64) {
-        if self.shared.device() != Device::Live {
+        if self.shared.device() == Device::Live {
+            self.settle();
+        } else {
             self.open();
         }
         let mut written = [0; MAX_TRACKS];
@@ -189,17 +198,13 @@ impl SoundPart {
         self.starved = self.shared.starved();
     }
 
-    /// Reopens a lost stream and tops up the rings; the output wakes the thread for the next round
-    /// (module doc, Refill).
+    /// Reopens a lost stream, lets one rest that nobody hears and tops up the rings; the output
+    /// wakes the thread for the next round (module doc, Refill).
     pub(super) fn service(&mut self, file: &Mp4File) {
         if self.shared.take_lost() {
-            // Dropping the stream sends the feed home through its lease.
-            self.stream = None;
-            self.shared.set_device(Device::Closed);
-            if self.shared.playing() {
-                self.open();
-            }
+            self.replace_stream();
         }
+        self.settle();
         if self.shared.device() != Device::Live {
             return;
         }
@@ -215,6 +220,33 @@ impl SoundPart {
         let target = frames_in(self.headroom.target(), self.shared.rate());
         for track in &mut self.tracks {
             track.fill(file, target, &self.shared);
+        }
+    }
+
+    /// Stops the stream once nobody hears it and starts it as soon as sound is asked for (module
+    /// doc, The device).
+    fn settle(&mut self) {
+        let rests = self.shared.may_rest();
+        let Some(stream) = self.stream.as_ref().filter(|_| rests != self.is_resting) else {
+            return;
+        };
+        match if rests { stream.rest() } else { stream.wake() } {
+            Ok(()) => self.is_resting = rests,
+            Err(error) => {
+                tracing::warn!(%error, "player: the audio output is gone");
+                self.replace_stream();
+            }
+        }
+    }
+
+    /// Drops a lost stream, which sends the feed home through its lease, and opens the next one if
+    /// sound is asked for; otherwise the next play does.
+    fn replace_stream(&mut self) {
+        self.stream = None;
+        self.is_resting = false;
+        self.shared.set_device(Device::Closed);
+        if !self.shared.paused() {
+            self.open();
         }
     }
 
@@ -269,3 +301,7 @@ impl SoundPart {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "sound_tests.rs"]
+mod tests;

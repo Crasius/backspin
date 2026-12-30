@@ -31,6 +31,8 @@ use bsp_capture::{CaptureOptions, CaptureSession, CaptureTarget, CapturedFrame};
 use bsp_gpu::GpuDevice;
 use bsp_model::settings::CaptureSource;
 
+use crate::frame::capture::CAPTURE_BUFFERS;
+
 /// What a run's capture needs of a WGC session (`bsp_capture::CaptureSession`).
 pub(crate) trait Session {
     /// Drops the sink; the session stays.
@@ -38,7 +40,7 @@ pub(crate) trait Session {
     /// Hands frames to `sink` again.
     fn resume<F>(&mut self, sink: F) -> Result<(), String>
     where
-        F: FnMut(&CapturedFrame<'_>) + Send + 'static;
+        F: FnMut(CapturedFrame) + Send + 'static;
     fn target(&self) -> CaptureTarget;
     fn options(&self) -> CaptureOptions;
     /// The captured item closed: the window was destroyed or the monitor went away.
@@ -54,7 +56,7 @@ impl Session for CaptureSession {
 
     fn resume<F>(&mut self, sink: F) -> Result<(), String>
     where
-        F: FnMut(&CapturedFrame<'_>) + Send + 'static,
+        F: FnMut(CapturedFrame) + Send + 'static,
     {
         CaptureSession::resume(self, sink).map_err(|e| e.to_string())
     }
@@ -76,8 +78,15 @@ impl Session for CaptureSession {
     }
 
     fn stop(self) {
-        if let Err(error) = CaptureSession::stop(self) {
-            tracing::warn!("the capture did not stop cleanly: {error}");
+        match CaptureSession::stop(self) {
+            Ok(stats) if stats.overdue > 0 => {
+                tracing::error!("the capture ended under {} of its frames", stats.overdue);
+            }
+            Ok(stats) => tracing::info!(
+                "frames with one, two and more of the capture's {CAPTURE_BUFFERS} buffers out: {:?}",
+                stats.lent
+            ),
+            Err(error) => tracing::warn!("the capture did not stop cleanly: {error}"),
         }
     }
 }
@@ -200,7 +209,7 @@ pub(crate) fn take<S, D, F>(
 ) -> Result<(), String>
 where
     S: Session,
-    F: FnMut(&CapturedFrame<'_>) + Send + 'static,
+    F: FnMut(CapturedFrame) + Send + 'static,
 {
     if slot.as_ref().is_some_and(|kept| kept.parked && kept.falls_back(wanted)) {
         match start(CaptureTarget::Window(wanted.window), sink()) {

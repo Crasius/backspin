@@ -19,7 +19,8 @@
 //!
 //! With `BSP_E2E_TRACE=<folder>` (`crate::e2e_tests`, module doc) it writes the engine's trace
 //! there, and `phases.csv`, the time (100 ns) of the last packet before each phase: phase 4 is a
-//! stall of many seconds, so its pacer ticks show when the conversion thread woke to emit its duplicates.
+//! stall of many seconds, so its pacer ticks show when the video thread woke to emit its
+//! duplicates.
 //!
 //! It needs a display, a GPU and NVENC, so the default test run skips it; run it when no game runs:
 //! `cargo test -p bsp-engine --lib e2e_health -- --ignored --nocapture --test-threads=1`.

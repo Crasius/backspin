@@ -1,4 +1,4 @@
-Contract 4. Written by tests/schema.rs; `?` may be left out.
+Contract 5. Written by tests/schema.rs; `?` may be left out.
 
 == bytes
 Packed<T> is written by hand
@@ -140,6 +140,15 @@ Drawing
   size?: [f32;2]
   is_spread?: bool
   shapes?: Vec<Shape>
+
+== group
+Group
+  (Vec<Step>)
+Step
+  key?: String
+  is_own?: bool
+  word?: String
+  icon?: Option<Icon>
 
 == input
 Key
@@ -315,16 +324,21 @@ About
   | Clip (ClipId)
   | Clips (Vec<ClipId>)
   | Shown (String)
-  | Wall clips: Vec<ClipId> filter: WallFilter
+  | Wall
   | Library (String)
   | Frames clip: ClipId from: Span step_us: u32 count: u32 surface: u8 drawn: Blob
   | Own (Blob)
+ShownWall
+  filter?: WallFilter
+  shown_by?: Option<String>
+  clips?: Vec<ClipId>
+  all?: u32
 Who
   | App
   | Recorder
   | Tool
 ToHost
-  | Hello who: Who contract: u32
+  | Hello who: Who contract: u32 speaks?: u32
   | Show view: ViewId addon: String contribution: String about: About
   | Hide (ViewId)
   | Act view: ViewId revision: u64 action: u32 value: Value by_itself: bool
@@ -332,6 +346,7 @@ ToHost
   | Answer ask: u64 result: Result<Blob, Fault>
   | Progress ask: u64 data: Blob
   | ClipsChanged (Vec<ClipId>)
+  | Wall (Box<ShownWall>)
   | Switch addon: String is_on: bool
   | Allow addon: String permission: crate::package::Permission is_allowed: bool
   | SaveSettings addon: String game?: Option<String> values: Blob
@@ -344,12 +359,13 @@ ToHost
   | Day
   | Running (Vec<GameRun>)
   | Heard ask: u64 game: String data: Blob
-  | Saved (String)
+  | Saved clip: ClipId video: String
   | Began (String)
   | Ended order: String result: Result<Blob, Fault>
 FromHost
   | Welcome contract: u32 addons: Vec<AddonState>
   | Addons (Vec<AddonState>)
+  | Stand (Vec<AddonState>)
   | Shown view: ViewId revision: u64 content: Blob
   | Done (ViewId)
   | Resting (ViewId)
@@ -366,6 +382,7 @@ FromHost
   | Order order: String addon: String op: RecorderOp
   | Release (String)
   | Silent (String)
+  | Took (ClipId)
   | Say from: String text: String is_warning: bool
 Answered
   ask: u64
@@ -464,6 +481,7 @@ Question
   | AboutInput (ClipId)
   | Input clip: ClipId from: Span to: Span
   | Described
+  | OnWall wall: u64 first: u32 count: u32
 Answer
   | Now (Time)
   | Offset (i32)
@@ -479,6 +497,7 @@ Answer
   | AboutInput (Option<Box<input::About>>)
   | Input (Option<Box<input::Input>>)
   | Described (Box<Described>)
+  | OnWall (Vec<Option<Clip>>)
   | Newer (and whatever is newer)
 Words
   language?: String
@@ -740,26 +759,25 @@ Place
   | Tray
   | Storage
   | Region (String)
-Topic
-  | About
-  | Organise
-  | Make
-  | Share
-  | Named (String)
-  | Newer (and whatever is newer)
 Does
   | Shows
   | Runs
   | Asks
+Stands
+  | Beside
+  | Around
+  | Instead
+  | Newer (and whatever is newer)
 Contribution
   id: String
   place: Place
+  stands?: Stands
   title?: String
   icon?: Option<Icon>
   game?: Option<String>
   title_of_many?: String
-  group?: Option<Topic>
-  submenu?: Option<String>
+  group?: Option<group::Group>
+  alone?: String
   action?: Option<String>
   key?: Option<String>
   order?: i32
@@ -784,11 +802,16 @@ Subject
   | Clip (Box<Clip>)
   | Clips (Vec<Clip>)
   | Shown (String)
-  | Wall clips: Vec<Clip> filter: WallFilter
+  | Wall (Wall)
   | Library game: String clips: Vec<Clip>
   | Frames clip: Box<Clip> from: Span step_us: u32 count: u32 drawn: Box<Drawn>
   | Own (Blob)
   | Newer (and whatever is newer)
+Wall
+  id?: u64
+  filter?: WallFilter
+  count?: u32
+  all?: u32
 WallFilter
   game?: Option<String>
   moment?: Option<MomentFilter>
@@ -1199,6 +1222,8 @@ Spot
   | On (and whatever is newer)
 MenuEntry
   label?: String
+  group?: Option<Group>
+  alone?: String
   detail?: String
   icon?: Option<Icon>
   disabled_because?: Option<String>
@@ -1421,7 +1446,9 @@ Kind
   | Clips clips: Vec<ClipId> in_one_line?: bool
   | Player (ClipId)
   | Region name: String subject?: crate::Blob
+  | Original
   | Board size: [f32;2] step?: f32 parts: Vec<BoardPart> picked?: String may_overlap?: bool
+  | Newer (and whatever is newer)
 Run
   text?: String
   icon?: Option<Icon>

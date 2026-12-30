@@ -1,7 +1,7 @@
 //! What a view does, played through the app's side of the pipe; with `BSP_SHOTS` set, the pictures
 //! people look at.
 
-mod bench;
+pub(crate) mod bench;
 mod gallery;
 mod kit;
 mod measure;
@@ -101,8 +101,8 @@ fn first_page() -> Node {
 
 fn shoot(name: &str, make: impl Fn() -> Node, size: egui::Vec2) {
     for (theme, suffix) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
-        let mut harness = Bench::harness(make(), Place::Page, theme, size);
-        shots::save(&mut harness, &format!("{name}-{suffix}")).expect("the shot is written");
+        let harness = Bench::harness(make(), Place::Page, theme, size);
+        shots::save(&harness, &format!("{name}-{suffix}")).expect("the shot is written");
     }
 }
 
@@ -160,9 +160,9 @@ fn every_kind_is_drawn() {
     for (theme, name) in [(Theme::Dark, "every-kind-dark"), (Theme::Light, "every-kind-light")] {
         let size = vec2(1440.0, 1640.0);
         let mut harness = Bench::harness(gallery::page("all"), Place::Page, theme, size);
-        harness.state_mut().beside("beside", gallery::beside());
+        harness.state_mut().beside("other", "beside", gallery::beside());
         harness.run();
-        shots::save(&mut harness, name).expect("the shot is written");
+        shots::save(&harness, name).expect("the shot is written");
     }
 }
 
@@ -260,7 +260,7 @@ fn a_suggestion_is_taken_with_the_arrows_and_enter() {
     write(&mut harness, "mi");
     harness.key_press(Key::ArrowDown);
     harness.run();
-    shots::save(&mut harness, "suggestions-dark").expect("the shot is written");
+    shots::save(&harness, "suggestions-dark").expect("the shot is written");
     harness.key_press(Key::ArrowDown);
     harness.run();
     harness.key_press(Key::Enter);
@@ -284,7 +284,7 @@ fn a_select_tells_the_place_of_the_choice_and_a_long_one_is_searched() {
         harness.run();
         if count == 40 {
             write(&mut harness, "ap 3");
-            shots::save(&mut harness, "select-dark").expect("the shot is written");
+            shots::save(&harness, "select-dark").expect("the shot is written");
         }
         harness.get_by_label("Map 3").click();
         harness.run();
@@ -336,10 +336,51 @@ fn a_menu_runs_what_is_picked_and_its_keys_work_while_its_view_has_the_focus() {
     assert_eq!(done(&harness), [(1, Value::None)], "a disabled entry's key does nothing");
     harness.get_by_label("More").click();
     harness.run();
-    shots::save(&mut harness, "menu-dark").expect("the shot is written");
+    shots::save(&harness, "menu-dark").expect("the shot is written");
     harness.get_by_label_contains("Copy").click();
     harness.run();
     assert_eq!(done(&harness), [(5, Value::None)]);
+}
+
+/// The pointer is on its way to an entry while the view behind the menu changes: the entry stays under
+/// it, and does what it said.
+#[test]
+fn an_open_menu_stands_as_it_opened_while_its_view_shows_others() {
+    let mut harness = bench(menu());
+    let open = |harness: &mut Harness<'_, Bench>| {
+        harness.get_by_label("More").click();
+        harness.run();
+    };
+    open(&mut harness);
+    let copy = harness.get_by_label("Copy").rect();
+    let one =
+        |label: &str| MenuEntry { label: label.into(), action: Some(9), ..MenuEntry::default() };
+    let entries = vec![one("Play"), one("Copy")];
+    let other = node(Kind::Menu { label: "More".into(), icon: None, entries }, Vec::new());
+    harness.state_mut().show(other);
+    harness.run();
+    assert_eq!(harness.get_by_label("Copy").rect(), copy, "in its place");
+    assert!(harness.query_by_label("Play").is_none(), "nothing comes into it");
+    harness.get_by_label("Copy").click();
+    harness.run();
+    assert_eq!(done(&harness), [(5, Value::None)], "what it said as it opened");
+    open(&mut harness);
+    assert!(harness.query_by_label("Play").is_some(), "the next one is as it is by then");
+    assert!(harness.query_by_label("Rename").is_none());
+}
+
+#[test]
+fn an_entry_below_another_is_picked_beside_it() {
+    let mut harness = bench(menu());
+    harness.set_size(vec2(900.0, 400.0));
+    harness.get_by_label("More").click();
+    harness.run();
+    assert!(harness.query_by_label("Aces").is_none());
+    harness.get_by_label("Move to").hover();
+    harness.run();
+    harness.get_by_label("Aces").click();
+    harness.run();
+    assert_eq!(done(&harness), [(3, Value::None)]);
 }
 
 #[test]
@@ -352,10 +393,8 @@ fn a_menu_in_the_head_of_the_window_takes_no_key() {
 }
 
 fn region(name: &str) -> Node {
-    node(
-        Kind::Region { name: name.into(), subject: backspin_contract::Blob::default() },
-        Vec::new(),
-    )
+    let (name, subject) = (format!("sample/{name}"), backspin_contract::Blob::default());
+    node(Kind::Region { name, subject }, Vec::new())
 }
 
 #[test]
@@ -363,10 +402,10 @@ fn a_region_in_itself_ends_with_a_line_that_names_the_add_on() {
     let mut harness =
         bench(node(Kind::Column, vec![button("Above", Weight::Normal), region("loop")]));
     let inside = vec![text(TextStyle::Label, "Once"), region("loop")];
-    harness.state_mut().beside("loop", node(Kind::Column, inside));
+    harness.state_mut().beside("sample", "loop", node(Kind::Column, inside));
     harness.run();
     assert!(harness.query_by_label("Once").is_some(), "the first one is shown, and only that");
-    assert!(harness.query_by_label("Other: this view is too large to show").is_some());
+    assert!(harness.query_by_label("Sample: this view is too large to show").is_some());
     assert!(harness.query_by_label("Above").is_some());
 }
 
@@ -383,7 +422,7 @@ fn a_view_as_deep_as_may_be_is_drawn_on_the_apps_stack() {
     let draws = move || {
         let mut harness = bench(deep(30, region("deep")));
         let bottom = text(TextStyle::Label, "The bottom");
-        harness.state_mut().beside("deep", deep(34, bottom));
+        harness.state_mut().beside("other", "deep", deep(34, bottom));
         harness.run();
         harness.query_by_label("The bottom").is_some()
     };
@@ -463,7 +502,7 @@ fn a_tree_is_walked_folded_named_and_ordered_with_the_keys() {
     assert!(harness.get_by_label("Best").is_focused(), "past what is folded");
 
     press(&mut harness, Key::F2);
-    shots::save(&mut harness, "rename-dark").expect("the shot is written");
+    shots::save(&harness, "rename-dark").expect("the shot is written");
     write(&mut harness, "Finest");
     press(&mut harness, Key::Enter);
     assert_eq!(done(&harness), [(31, Value::Text("Finest".into()))], "typed over the whole name");
@@ -503,7 +542,7 @@ fn a_dragged_line_says_what_a_drop_does_and_does_it() {
     let mut harness = bench(tree());
     let mirage = harness.get_by_label("Mirage").rect();
     drag(&mut harness, "Best", mirage.center());
-    shots::save(&mut harness, "drag-dark").expect("the shot is written");
+    shots::save(&harness, "drag-dark").expect("the shot is written");
     harness.drop_at(mirage.center());
     harness.run();
     let drop = |spot| Value::Drop(Drop { item: Some("best".into()), spot, ..Drop::default() });
@@ -589,7 +628,7 @@ fn a_card_is_dropped_among_others_and_into_the_next_column() {
     let mut harness = bench(cards(&[]));
     let top = card_at(&harness, "Clutch").center_top() + vec2(0.0, 2.0);
     carries(&mut harness, "Flick", top);
-    shots::save(&mut harness, "drag-card-dark").expect("the shot is written");
+    shots::save(&harness, "drag-card-dark").expect("the shot is written");
     let hint = egui::AreaState::load(&harness.ctx, egui::Id::unique("ui-view drop hint"));
     let high = hint.and_then(|own| own.size).expect("it says what a drop does").y;
     let words = ui_theme::theme::tokens::TypeRole::Body.font().size;
@@ -612,7 +651,7 @@ fn a_card_that_says_so_is_something_else_in_the_hand() {
     assert!(harness.query_by_label_contains("in the hand").is_none(), "nothing is carried");
     let foot = card_at(&harness, "Wallbang").center_bottom() - vec2(0.0, 2.0);
     carries(&mut harness, "Clutch", foot);
-    shots::save(&mut harness, "drag-chip-dark").expect("the shot is written");
+    shots::save(&harness, "drag-chip-dark").expect("the shot is written");
     let short = harness.get_by_label("Clutch in the hand").rect();
     assert!(short.expand(1.0).contains(foot), "{short:?} is where the hand is: {foot:?}");
     assert_eq!(lets_go(&mut harness, foot), [(4, dropped("clutch", &["ace"], Spot::After))]);

@@ -1,5 +1,5 @@
-//! A network share's two Windows calls: connecting it with the user's user name and
-//! password, and its free space.
+//! A network share's three Windows calls: connecting it with the user's user name and
+//! password, its free space, and whether a folder lies on another computer.
 //!
 //! **Connecting** ([`connect_share`]) is `WNetAddConnection2W` with no local name, so no drive
 //! letter appears, and `CONNECT_TEMPORARY`, so Windows does not remember it for the next
@@ -16,7 +16,8 @@ use windows::Win32::Foundation::NO_ERROR;
 use windows::Win32::NetworkManagement::WNet::{
     CONNECT_TEMPORARY, NETRESOURCEW, RESOURCETYPE_DISK, WNetAddConnection2W,
 };
-use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW};
+use windows::Win32::System::WindowsProgramming::DRIVE_REMOTE;
 use windows::core::{PCWSTR, PWSTR};
 
 fn wide(text: &str) -> Vec<u16> {
@@ -66,4 +67,15 @@ pub(crate) fn free_space(path: &Path) -> io::Result<u64> {
             None => io::Error::other(error.message()),
         })?;
     Ok(free)
+}
+
+/// Whether `folder` is reached over the network: a share by its name, or a drive that stands for one.
+pub(crate) fn is_remote(folder: &Path) -> bool {
+    let text = folder.as_os_str().to_string_lossy();
+    if text.starts_with("\\\\") {
+        return true;
+    }
+    let drive = wide(&format!("{}\\", text.get(..2).unwrap_or_default()));
+    // SAFETY: `drive` is a NUL-terminated UTF-16 string that outlives the call, which only reads it.
+    unsafe { GetDriveTypeW(PCWSTR(drive.as_ptr())) == DRIVE_REMOTE }
 }

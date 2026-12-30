@@ -21,12 +21,15 @@ use bsp_ipc::storage::message::action::{
     CHECK_COPY, DELETE_REMOTE, FETCH_VIDEO, REMOVE_FROM_PC, UPLOAD_NOW,
 };
 use bsp_ipc::storage::message::status::{Activity, Space, Status};
+use bsp_model::ids::ClipId;
 use egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
 
 use self::yard::*;
+use super::Stage;
 use super::recorder::buffering;
 use crate::app::addons::link::LinkState;
+use crate::app::addons::moving::holds;
 
 const DELETING: [&str; 5] = [
     "cloud-s3 fetch_video 1",
@@ -193,9 +196,15 @@ fn a_clip_that_fails_does_not_end_the_move() {
     assert!(has(&stage, "\u{201c}Round 2\u{201d}: Backspin Cloud refused the file."));
     assert!(has(&stage, "1 of 2 clips"));
     let asked = yard.asked();
-    let second = [at(S3, FETCH_VIDEO, 2), at(CLOUD, UPLOAD_NOW, 2), at(S3, REMOVE_FROM_PC, 2)];
-    assert_eq!(asked[..3], second);
-    assert_eq!(asked[3..], DELETING);
+    // The other one was fetched while this one went up.
+    let second = [
+        at(S3, FETCH_VIDEO, 2),
+        at(CLOUD, UPLOAD_NOW, 2),
+        at(S3, FETCH_VIDEO, 1),
+        at(S3, REMOVE_FROM_PC, 2),
+    ];
+    assert_eq!(asked[..4], second);
+    assert_eq!(asked[4..], DELETING[1..]);
     assert_eq!(yard.state(2), (false, vec![S3.to_owned()]), "as it was");
     assert_eq!(moved_from(&yard, 2), [""; 0]);
     stage.audit("a move with a failed clip");
@@ -267,6 +276,78 @@ fn stop_puts_the_clip_away_and_continue_goes_on() {
         press(&mut stage, GO_ON);
         until_says(&mut stage, MOVED);
         assert_eq!(yard.state(1), (false, vec![CLOUD.to_owned()]), "{name}");
+    }
+}
+
+/// While a clip goes up the next one is fetched, and only that one; both are the move's alone. Stop
+/// puts both away.
+#[test]
+fn the_next_clip_is_fetched_while_one_goes_up() {
+    let (world, yard) = (world("moving-ahead"), Yard::new());
+    for n in 1..=3 {
+        yard.clip(&world, n, S3, false);
+    }
+    yard.mood().hangs = Some(at(CLOUD, UPLOAD_NOW, 3));
+    let (mut stage, _) = start(world, &yard, &[S3, CLOUD]);
+    begin(&mut stage, CLOUD_NAME, true);
+    stage.until_outside("the fetch of the next clip", || {
+        yard.log.lock().unwrap().contains(&at(S3, FETCH_VIDEO, 2))
+    });
+    stage.settle();
+    let both = [at(S3, FETCH_VIDEO, 3), at(CLOUD, UPLOAD_NOW, 3), at(S3, FETCH_VIDEO, 2)];
+    assert_eq!(yard.asked(), both);
+    let held = |stage: &Stage, n| holds(stage.harness.state(), ClipId::from_u128(n));
+    assert_eq!([1, 2, 3].map(|n| held(&stage, n)), [false, true, true]);
+    press(&mut stage, STOP);
+    until_says(&mut stage, STOPPED);
+    stage.settle();
+    for n in 1..=3 {
+        assert_eq!(yard.state(n), (false, vec![S3.to_owned()]), "clip {n}");
+    }
+    yard.mood().hangs = None;
+    yard.asked();
+
+    // The fetch still runs at its clip's turn: that clip waits for it, and no other is asked for.
+    yard.mood().hangs = Some(at(S3, FETCH_VIDEO, 3));
+    press(&mut stage, GO_ON);
+    until_hangs(&mut stage, &yard);
+    until_says(&mut stage, "1 of 3 clips");
+    stage.settle();
+    assert_eq!(yard.asked().last(), Some(&at(CLOUD, REMOVE_FROM_PC, 2)));
+    press(&mut stage, STOP);
+    until_says(&mut stage, STOPPED);
+    stage.settle();
+    yard.mood().hangs = None;
+    press(&mut stage, GO_ON);
+    until_says(&mut stage, MOVED);
+    stage.settle();
+    for n in 1..=3 {
+        assert_eq!(yard.state(n), (false, vec![CLOUD.to_owned()]), "clip {n}");
+    }
+}
+
+/// The app goes at any step of two clips on their way: both come to their place, and no fetched
+/// video stays on this PC.
+#[test]
+fn two_clips_on_their_way_survive_the_end_of_the_app() {
+    for cut in 2..=2 * DELETING.len() {
+        let (world, yard) = (world(&format!("moving-two-{cut}")), Yard::new());
+        yard.clip(&world, 1, S3, false);
+        yard.clip(&world, 2, S3, false);
+        yard.mood().cut = Some((cut, true));
+        let (mut stage, _) = start(world, &yard, &[S3, CLOUD]);
+        begin(&mut stage, CLOUD_NAME, true);
+        stage.until_outside("the cut", || yard.log.lock().unwrap().len() >= cut);
+        let world = stage.into_world();
+        *yard.mood() = Mood::default();
+
+        let (mut stage, _) = start(world, &yard, &[S3, CLOUD]);
+        until_says(&mut stage, MOVED);
+        stage.settle();
+        for n in [1, 2] {
+            assert_eq!(yard.state(n), (false, vec![CLOUD.to_owned()]), "cut {cut}, clip {n}");
+        }
+        assert!(has(&stage, "2 of 2 clips"), "cut {cut}");
     }
 }
 

@@ -30,6 +30,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
+use bsp_store::library::ClipName;
 use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW};
 
 /// Where the recorder lies: beside the running app.
@@ -52,9 +53,13 @@ pub fn start_recorder(exe: &Path) -> io::Result<()> {
         .map(drop)
 }
 
-/// Starts `exe` as the export worker of `job_file` (module doc); the caller follows its pipes
-/// and waits for it.
-pub fn start_export_worker(exe: &Path, job_file: &Path) -> io::Result<Child> {
+/// Starts `exe` as the export worker of `job_file` (module doc), which holds the name of the clip it
+/// writes; the caller follows its pipes and waits for it.
+pub fn start_export_worker(
+    exe: &Path,
+    job_file: &Path,
+    name: Option<&ClipName>,
+) -> io::Result<Child> {
     let folder = exe.parent().ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
     Command::new(exe)
         .arg(bsp_ipc::EXPORT_ARG)
@@ -62,7 +67,7 @@ pub fn start_export_worker(exe: &Path, job_file: &Path) -> io::Result<Child> {
         .current_dir(folder)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(name.map_or_else(|| Ok(Stdio::null()), ClipName::for_the_writer)?)
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
 }

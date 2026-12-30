@@ -27,6 +27,8 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     ("backspin-words", &[], &[]),
     ("bsp-i18n", &["backspin-words"], &[]),
     ("bsp-model", &[], &[]),
+    // How a program behaves beside a game: the recorder, its workers and the add-on host.
+    ("bsp-process", &[], &[]),
     // Layer 1.
     ("bsp-testkit", &["bsp-model"], &[]),
     ("bsp-ring", &["bsp-model"], &["bsp-testkit"]),
@@ -39,6 +41,8 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     ("bsp-input", &["backspin-contract", "bsp-model"], &["bsp-testkit"]),
     ("bsp-ipc", &["backspin-contract", "bsp-model"], &["bsp-testkit"]),
     ("bsp-integration", &["bsp-model"], &[]),
+    // What several add-ons put into one place, merged by their groups: for the app and the tray.
+    ("bsp-groups", &["backspin-contract"], &[]),
     // The add-ons' side: the macros and the SDK. An add-on knows `backspin` and nothing else here,
     // so neither may use a crate of the app.
     ("backspin-macros", &["backspin-words"], &[]),
@@ -115,6 +119,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
         "bsp-recorder",
         &[
             "backspin-contract",
+            "bsp-groups",
             "bsp-model",
             "bsp-store",
             "bsp-ipc",
@@ -122,13 +127,17 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
             "bsp-games",
             "bsp-engine",
             "bsp-input",
+            "bsp-process",
         ],
         // Its tests play the whole line: a real host, a real module, a real video.
         &["bsp-testkit", "bsp-cloud", "bsp-host", "bsp-media", "bsp-studio", "bsp-wasm"],
     ),
     // Layers 7 to 9: the UI crates.
+    // What the app sees of its window, and an app without one for the tests.
+    ("ui-shell", &[], &[]),
     // The theme without a window: what the widgets and an add-on's view stand on.
-    ("ui-theme", &["bsp-model"], &[]),
+    // `ui-shell` only for its tests' support, whose pictures the window's painter draws.
+    ("ui-theme", &["bsp-model", "ui-shell"], &[]),
     ("ui-base", &["bsp-model", "bsp-store", "ui-theme"], &[]),
     ("ui-widgets", &["bsp-model", "bsp-store", "ui-theme"], &[]),
     // What add-ons make of clips, through the recorder's export worker.
@@ -146,6 +155,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
             "bsp-model",
             "bsp-store",
             "bsp-ipc",
+            "bsp-process",
             "bsp-cloud",
             "bsp-media",
             "bsp-decode",
@@ -164,6 +174,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
             "bsp-input",
             "bsp-ipc",
             "bsp-model",
+            "bsp-process",
             "bsp-storage",
             "bsp-store",
             "bsp-studio",
@@ -174,7 +185,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     // What an add-on shows, drawn with the app's own widgets.
     (
         "ui-view",
-        &["backspin-contract", "bsp-draw", "bsp-view", "ui-theme", "ui-widgets"],
+        &["backspin-contract", "bsp-draw", "bsp-groups", "bsp-view", "ui-theme", "ui-widgets"],
         &["backspin", "bsp-model", "bsp-view-walks"],
     ),
     // An add-on at work inside a test of the app, with the host's own hand on clips and files. No
@@ -200,6 +211,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
         "ui-library",
         &[
             "backspin-contract",
+            "bsp-groups",
             "ui-view",
             "bsp-model",
             "bsp-store",
@@ -260,9 +272,11 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
             "bsp-decode",
             "backspin-contract",
             "bsp-draw",
+            "bsp-groups",
             "bsp-input",
             "ui-theme",
             "ui-base",
+            "ui-shell",
             "ui-widgets",
             "ui-view",
             "ui-overlay",
@@ -289,6 +303,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
             "backspin",
             "backspin-contract",
             "backspin-words",
+            "bsp-groups",
             "bsp-integration",
             "bsp-ipc",
             "bsp-model",

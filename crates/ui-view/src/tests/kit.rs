@@ -24,7 +24,7 @@ fn shoot(name: &str, (theme, look): (Theme, &str), (width, room): (f32, &str)) {
         harness.hover_at(at.into());
         harness.run();
     }
-    shots::save(&mut harness, &format!("kit-{name}-{room}-{look}")).expect("the shot is written");
+    shots::save(&harness, &format!("kit-{name}-{room}-{look}")).expect("the shot is written");
 }
 
 /// One look at a time, each a test of its own: they are drawn beside each other.

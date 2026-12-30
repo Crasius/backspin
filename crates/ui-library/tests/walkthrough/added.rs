@@ -2,6 +2,7 @@
 //! on cards, entries in the clip menu, keys, the choice of a grouping, and that nothing moves under
 //! the user's hand. The host is played (`crate::host`).
 
+mod groups;
 mod menu;
 
 use std::fs;
@@ -477,7 +478,9 @@ fn a_tool_that_works_with_the_filter_stands_in_it_and_rests_without_one() {
         kept: Some(Kept { is_here: true, has_copy: false }),
         ..WallFilter::default()
     };
-    let about = About::Wall { clips, filter };
+    let wall = host.wall().expect("the host knows the wall");
+    assert_eq!((wall.clips, wall.filter), (clips, filter));
+    let about = About::Wall;
     assert_eq!(host.take_done(), [Done::Ran { contribution: "save".to_owned(), about }]);
 }
 
@@ -500,7 +503,9 @@ fn a_streak_no_shown_clip_has_is_handed_over_as_what_it_counts() {
     settle(&mut harness);
     let moment = Some(MomentFilter { kind: "kill".to_owned(), at_least: 3 });
     let filter = WallFilter { game: Some(LEAGUE.to_owned()), moment, ..WallFilter::default() };
-    let about = About::Wall { clips: Vec::new(), filter };
+    let wall = host.wall().expect("the host knows the wall");
+    assert_eq!((wall.clips, wall.filter), (Vec::new(), filter));
+    let about = About::Wall;
     assert_eq!(host.take_done(), [Done::Ran { contribution: "save".to_owned(), about }]);
 }
 
@@ -678,7 +683,7 @@ fn draw((theme, look): (Theme, &str), (size, window): (Vec2, &str)) {
         let (mut harness, _host, _scratch) =
             stage_of(added, game.map(only).unwrap_or_default(), theme, size);
         set_up(&mut harness);
-        shots::save(&mut harness, &format!("wall-{scene}-{look}-{window}")).unwrap();
+        shots::save(&harness, &format!("wall-{scene}-{look}-{window}")).unwrap();
     }
 }
 

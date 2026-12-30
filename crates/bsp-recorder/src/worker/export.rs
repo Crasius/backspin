@@ -7,7 +7,7 @@
 //! ends. The app starts it, so a recorder with a game's replay buffer keeps running beside it
 //! and a fault in an export ends this process alone.
 //!
-//! - **Beside a game.** The process tunes itself as the recorder does ([`process::tune`]):
+//! - **Beside a game.** The process tunes itself as the recorder does ([`bsp_process::tune`]):
 //!   below-normal priority and the CPU sets of the cache domain without V-Cache; `bsp-gpu` puts
 //!   its device into the below-normal GPU class. So the game's frames go first, and
 //!   the recorder's (PL-07).
@@ -15,10 +15,11 @@
 //!   resolved to, the progress with its step and pass, then `done` or `failed`
 //!   ([`ExportNotice`]). The exit code says the same once more.
 //! - **Standard input** is read on a thread of its own (`bsp-export-stdin`): the word
-//!   [`EXPORT_PAUSE`] makes the export wait before its next frame and [`EXPORT_RESUME`] lets it
-//!   go on; [`EXPORT_CANCEL`] and the end of the stream both end the export, which then removes
-//!   what it wrote. The thread is not joined: it sleeps in a read that only the app can end,
-//!   and the process ends with the export.
+//!   [`EXPORT_PAUSE`] makes the export give the graphics card back and wait, and
+//!   [`EXPORT_RESUME`] lets it begin the pass it was in again; [`EXPORT_CANCEL`] and the end of
+//!   the stream both end the export, which then removes what it wrote. The thread is not
+//!   joined: it sleeps in a read that only the app can end, and the process ends with the
+//!   export.
 //! - **The graphics card** is the one the settings name, read once from `settings.json`; its
 //!   vendor's native SDK encodes.
 
@@ -40,8 +41,6 @@ use bsp_model::settings::GpuChoice;
 use bsp_model::time::QpcClock;
 use bsp_store::{AppPaths, settings_file};
 
-use crate::process;
-
 /// The job file of a start as an export worker: the argument after [`EXPORT_ARG`].
 pub fn job_file(mut args: impl Iterator<Item = OsString>) -> Option<PathBuf> {
     args.find(|arg| arg == EXPORT_ARG)?;
@@ -52,7 +51,7 @@ pub fn job_file(mut args: impl Iterator<Item = OsString>) -> Option<PathBuf> {
 /// listens for the words on standard input (module doc).
 pub(crate) fn start() -> (Option<GpuChoice>, Arc<Control>) {
     // The tuning's result has no log to go to; an export at normal priority still works.
-    let _tuning = process::tune();
+    let _tuning = bsp_process::tune();
     let paths = AppPaths::for_user().ok();
     let gpu = paths.and_then(|paths| settings_file::load(&paths).settings.general.gpu);
     let control = Arc::new(Control::new());
@@ -196,6 +195,12 @@ const fn undecodable(error: DecodeError) -> Undecodable {
                 Refusal::FullChroma => DecodeLack::FullChroma,
                 Refusal::BitDepth => DecodeLack::BitDepth,
                 Refusal::Size => DecodeLack::Size,
+                Refusal::Chroma => DecodeLack::Chroma,
+                Refusal::Order => DecodeLack::Order,
+                Refusal::Grain => DecodeLack::Grain,
+                Refusal::Crop => DecodeLack::Crop,
+                Refusal::Changes => DecodeLack::Changes,
+                Refusal::Kind => DecodeLack::Kind,
             };
             Undecodable::Refused { codec, full_chroma, bit_depth, lacks }
         }

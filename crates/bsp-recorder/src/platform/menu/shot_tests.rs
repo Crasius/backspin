@@ -14,6 +14,8 @@ use std::ffi::c_void;
 use std::io;
 use std::path::Path;
 
+use backspin_contract::group::Known;
+use bsp_groups::Row;
 use bsp_model::control::PipelineStatus;
 use bsp_model::game::{DetectedGame, Discovery, GameId, GameStore};
 use bsp_model::settings::Settings;
@@ -37,8 +39,8 @@ use windows::core::PCWSTR;
 use super::icons::coverage;
 use super::paint::{Painter, target_properties};
 use crate::platform::{size_u32, wide};
-use crate::tray::added::{self, Added};
-use crate::tray::menu::{Menu, MenuInput, Row};
+use crate::tray::added::{Added, Pages};
+use crate::tray::menu::{Menu, MenuInput};
 use crate::tray::{MenuEntry, MenuIcon, TrayView};
 
 /// The variable that switches the PNGs on: the folder they go to.
@@ -64,24 +66,36 @@ fn aim_trainer() -> DetectedGame {
 }
 
 /// The three states of the brief: CS2 buffering with the pointer on Save clip, no game, and a
-/// detected game with its "Don't record"; and the entries of two add-ons beside the latter. Each at
-/// 100 % and 150 %.
+/// detected game with its "Don't record"; the entries of add-ons beside the latter, and the page of
+/// their group. Each at 100 % and 150 %.
 fn cases() -> Vec<(&'static str, Vec<MenuEntry>, Option<usize>)> {
     let cs2 = RecorderState::Buffering { game: GameId::new("cs2") };
     let aim = RecorderState::Buffering { game: GameId::new("FPSAimTrainer") };
-    let own = |addon: &str, title: &str| Added {
-        addon: addon.to_owned(),
-        contribution: "go".to_owned(),
-        title: title.to_owned(),
+    let own = |addon: &str, title: &str| Row::One {
+        what: Added {
+            addon: addon.to_owned(),
+            contribution: "go".to_owned(),
+            title: title.to_owned(),
+        },
+        is_alone: true,
     };
-    let added = [own("lamp", "Lamp off"), own("discord", "Send the last clip to Discord")];
+    let uploads = Row::Group {
+        key: "uploads".to_owned(),
+        word: "Uploads".to_owned(),
+        icon: None,
+        rows: vec![own("s3", "Backblaze"), own("nas", "NAS"), own("cloud", "Backspin Cloud")],
+    };
+    let added = [own("lamp", "Lamp off"), uploads, own("discord", "Send the last clip to Discord")];
     let dont_record = entries(aim, &[aim_trainer()]);
-    let with_added = added::beside(&dont_record, &added);
+    let mut pages = Pages::new(&dont_record, &added);
+    let with_added = pages.here().to_vec();
+    pages.turn(1);
     vec![
         ("cs2-buffering-hover-save", entries(cs2, &[]), Some(2)),
         ("no-game", entries(RecorderState::WaitingForGame, &[]), None),
         ("detected-dont-record", dont_record, None),
-        ("add-ons", with_added, None),
+        ("add-ons", with_added, Some(9)),
+        ("add-ons-group", pages.here().to_vec(), Some(3)),
     ]
 }
 
@@ -91,9 +105,10 @@ fn laid_out(
     scale: f32,
     hover: Option<usize>,
 ) -> Menu {
-    let mut menu = Menu::new(entries, scale, |text, style| painter.measure(text, style)).unwrap();
+    let measure = |text: &str, style| painter.measure(text, style);
+    let mut menu = Menu::new(entries, scale, (0, 0), measure).unwrap();
     painter.prepare(&menu).unwrap();
-    if let Some(Row::Item(row)) = hover.and_then(|index| menu.rows().get(index)).cloned() {
+    if let Some(row) = hover.and_then(|index| menu.rows().get(index)?.item()).cloned() {
         let (x, y) =
             (row.rect.left.midpoint(row.rect.right), row.rect.top.midpoint(row.rect.bottom));
         menu.handle(MenuInput::Move { x, y });
@@ -158,6 +173,11 @@ fn every_menu_icon_is_drawn_inside_its_box_with_its_cut_outs() {
         MenuIcon::Record,
         MenuIcon::Prohibit,
         MenuIcon::Added,
+        MenuIcon::Group(None),
+        MenuIcon::Group(Some(Known::Uploads)),
+        MenuIcon::More,
+        MenuIcon::Opens,
+        MenuIcon::Back,
         MenuIcon::Quit,
     ];
     for icon in icons {
@@ -166,7 +186,8 @@ fn every_menu_icon_is_drawn_inside_its_box_with_its_cut_outs() {
             assert_eq!(alpha.len(), usize::from(side) * usize::from(side));
             let covered: u32 = alpha.iter().map(|&a| u32::from(a)).sum();
             let share = f64::from(covered) / (f64::from(side) * f64::from(side) * 255.0);
-            assert!((0.08..0.8).contains(&share), "{icon:?} at {side}: {share:.3}");
+            // The arrow of a line that opens a page is the thinnest.
+            assert!((0.04..0.8).contains(&share), "{icon:?} at {side}: {share:.3}");
         }
     }
     let floppy = coverage(&factory, MenuIcon::Save, 24).unwrap();

@@ -3,18 +3,26 @@
 //! wrappers (the `windows` interface types release on drop) and no raw pointer leaves here.
 
 mod adapter_type;
+pub(crate) mod buffers;
+#[cfg(test)]
+pub(crate) mod compile;
 pub(crate) mod compute;
 pub(crate) mod device;
+pub(crate) mod event;
+pub(crate) mod fence;
 #[cfg(test)]
 mod finish;
 pub(crate) mod masks;
+pub(crate) mod picture;
 pub(crate) mod priority;
 pub(crate) mod texture;
 pub(crate) mod timer;
 
 pub use device::{
-    Adapter, AdapterChoice, AdapterInfo, DeviceRemoval, GPU_CLASS, GpuDevice, list_adapters,
+    Adapter, AdapterChoice, AdapterInfo, DeviceRemoval, GPU_CLASS, GpuDevice, Hold, Topology,
+    list_adapters,
 };
+pub use picture::{PictureArray, PictureFormat, PictureLayout, PictureLease};
 pub use priority::{GpuClass, gpu_class};
 pub use texture::{CaptureTexture, OutputFormat, OutputTexture};
 

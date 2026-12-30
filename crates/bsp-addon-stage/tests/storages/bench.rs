@@ -162,7 +162,7 @@ impl Bench {
         let own: Option<&Added> = own.map(std::convert::AsRef::as_ref);
         if let Some(own) = own {
             let (pictures, parts) = (&mut Nothing, &mut Nothing);
-            Painter { places: &self.places, pictures, parts }.page(ui, own, &About::None);
+            Painter::new(&self.places, pictures, parts).page(ui, own, &About::None);
         }
         if self.stage.is_waiting() {
             ui.ctx().request_repaint();

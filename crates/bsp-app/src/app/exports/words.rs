@@ -13,7 +13,7 @@
 
 use bsp_decode::{Backend, DecodeError, Refusal, RuntimeState};
 use bsp_i18n::t;
-use bsp_ipc::{DecodeLack, ExportFailure, ExportStep, SoundAsk, Undecodable, VideoAsk};
+use bsp_ipc::{DecodeLack, ExportFailure, ExportStep, Undecodable, VideoAsk};
 use bsp_model::clip::VideoCodec;
 use bsp_model::settings::{Limit, Plan};
 use bsp_model::time::TimeSpan;
@@ -149,7 +149,7 @@ pub fn card(queue: &Queue) -> Option<Card> {
     let (clip, preset) = (job.order.clip.clone(), job.order.preset_name.clone());
     let idle = Run::default();
     let run = if let State::Running(run) = &job.state { run } else { &idle };
-    let fraction = run.fraction(mixes(&job.order));
+    let fraction = run.fraction();
     if let Some(game) = queue.front() {
         return Some(Card::Waiting { clip, preset, game: game.to_owned(), fraction });
     }
@@ -229,11 +229,6 @@ fn row(job: &Job) -> Row {
     }
 }
 
-/// Whether the export reads and mixes the sound before it encodes.
-fn mixes(order: &Order) -> bool {
-    order.make.as_ref().is_some_and(|make| matches!(make.sound, SoundAsk::Mix { .. }))
-}
-
 /// The size a size preset's export must fit.
 fn size_limit(order: &Order) -> Option<ByteSize> {
     match order.make.as_ref()?.video {
@@ -298,6 +293,12 @@ fn decoder_sentence(why: Undecodable) -> &'static str {
                 DecodeLack::FullChroma => Refusal::FullChroma,
                 DecodeLack::BitDepth => Refusal::BitDepth,
                 DecodeLack::Size => Refusal::Size,
+                DecodeLack::Chroma => Refusal::Chroma,
+                DecodeLack::Order => Refusal::Order,
+                DecodeLack::Grain => Refusal::Grain,
+                DecodeLack::Crop => Refusal::Crop,
+                DecodeLack::Changes => Refusal::Changes,
+                DecodeLack::Kind => Refusal::Kind,
             };
             DecodeError::Refused { codec, full_chroma, bit_depth, why }
         }

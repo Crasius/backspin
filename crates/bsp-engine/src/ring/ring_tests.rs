@@ -1,6 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::sync::{TryLockError, mpsc};
+use std::sync::{Arc, TryLockError, mpsc};
 
 use bsp_model::time::{TimeSpan, Timestamp};
 use bsp_model::units::ByteSize;
@@ -37,11 +37,11 @@ fn video_at(frame: i64) -> Timestamp {
 fn encoder_drain_and_audio_packets_into_the_ring_and_the_feed_allocate_nothing() {
     let ring = Arc::new(SharedRing::new(ByteSize::from_mib(8), TimeSpan::from_secs(30)));
     let mut video = VideoRoute::new(Arc::clone(&ring), Arc::default());
-    let mut audio = AudioRoute::new(Arc::clone(&ring));
+    let mut audio = AudioRoute::new(Arc::clone(&ring), AudioTrackKind::Game);
     let (video_feed, mut video_out) = feed(4 << 20);
     let (audio_feed, mut audio_out) = feed(1 << 20);
-    video.set_feed(Some(video_feed));
-    audio.set_feed(Some(audio_feed));
+    video.attach(video_feed);
+    audio.attach(audio_feed);
     let frame = vec![0x5A_u8; 20_000];
     let packet = vec![0x11_u8; 400];
     let mut buf = Vec::with_capacity(32_000);
@@ -49,7 +49,7 @@ fn encoder_drain_and_audio_packets_into_the_ring_and_the_feed_allocate_nothing()
         video.packet(video_at(n), n % 60 == 0, &frame);
         // Audio runs at 48000 / 1024 packets a second, a little below the video rate.
         let at = Timestamp::from_hns(10_000_000 + n * AAC * 3 / 4);
-        audio.packet(AudioTrackKind::Game, at, &packet);
+        audio.packet(at, &packet);
         while video_out.next(&mut buf, |_| ()).is_some() {}
         while audio_out.next(&mut buf, |_| ()).is_some() {}
     };
@@ -76,7 +76,7 @@ fn clips_keep_to_the_stretch_of_their_anchor_and_parks_allocate_nothing() {
     let ring = Arc::new(SharedRing::new(ByteSize::from_mib(32), TimeSpan::from_secs(5)));
     let specs = Arc::new(SessionSpecs::default());
     let mut video = VideoRoute::new(Arc::clone(&ring), Arc::clone(&specs));
-    let mut audio = AudioRoute::new(Arc::clone(&ring));
+    let mut audio = AudioRoute::new(Arc::clone(&ring), AudioTrackKind::Game);
     video.opened(video_spec(60));
     let frame = vec![0x5A_u8; 20_000];
     let packet = vec![0x11_u8; 400];
@@ -84,7 +84,7 @@ fn clips_keep_to_the_stretch_of_their_anchor_and_parks_allocate_nothing() {
     let mut cycle = |c: i64| {
         for n in c * 180..c * 180 + 120 {
             video.packet(video_at(n), n % 60 == 0, &frame);
-            audio.packet(AudioTrackKind::Game, video_at(n), &packet);
+            audio.packet(video_at(n), &packet);
         }
         ring.lock().park();
     };
@@ -119,7 +119,7 @@ fn a_video_feed_starts_at_the_first_keyframe_and_an_overflow_drops_it() {
     let ring = Arc::new(SharedRing::new(ByteSize::from_mib(8), TimeSpan::from_secs(30)));
     let mut video = VideoRoute::new(ring, Arc::default());
     let (producer, mut consumer) = feed(4_096);
-    video.set_feed(Some(producer));
+    video.attach(producer);
     let mut buf = Vec::new();
     video.packet(video_at(0), false, &[1; 100]);
     assert!(consumer.next(&mut buf, |_| ()).is_none(), "a delta frame before the first keyframe");
@@ -175,7 +175,7 @@ fn a_recording_waits_for_the_expected_generation_or_is_cut_by_one_it_did_not_exp
     // The encoder took a larger size; a recording starts before its frames arrive.
     video.expect_generation();
     let (producer, mut consumer) = feed(1 << 16);
-    video.set_feed(Some(producer));
+    video.attach(producer);
     let mut buf = Vec::new();
     video.packet(video_at(1), true, &[1; 100]);
     assert!(consumer.next(&mut buf, |_| ()).is_none(), "an old keyframe does not start it");
@@ -190,10 +190,74 @@ fn a_recording_waits_for_the_expected_generation_or_is_cut_by_one_it_did_not_exp
     assert_eq!(consumer.next(&mut buf, |r| r.pts == video_at(3)), Some(true));
     assert!(consumer.next(&mut buf, |_| ()).is_none() && consumer.is_finished());
     assert_eq!(consumer.cut(), Some(Cut::FormatChanged));
-    assert!(!video.has_feed());
+    assert!(!video.is_bound());
 }
 
-/// A generation begins on the encoder thread while a clip reads (`control::clips`, a save):
+/// The keyframe NVENC's own GOP put into the frame before a recording's start is still in the
+/// encoder when the start comes: it belongs to the time before, like the one before a new format.
+#[test]
+fn a_keyframe_submitted_before_a_start_or_a_new_format_belongs_to_what_was_before() {
+    let ring = Arc::new(SharedRing::new(ByteSize::from_mib(8), TimeSpan::from_secs(30)));
+    let specs = Arc::new(SessionSpecs::default());
+    let mut video = VideoRoute::new(Arc::clone(&ring), Arc::clone(&specs));
+    video.opened(video_spec(60));
+    video.submitted();
+    let (producer, mut consumer) = feed(1 << 16);
+    video.attach(producer);
+    video.submitted();
+    let mut buf = Vec::new();
+    video.packet(video_at(0), true, &[1; 100]);
+    assert!(consumer.next(&mut buf, |_| ()).is_none(), "the keyframe of before the start");
+    assert!(video.packet(video_at(1), true, &[1; 100]));
+    assert_eq!(consumer.next(&mut buf, |r| r.pts), Some(video_at(1)), "the forced one");
+
+    video.submitted();
+    assert!(video.reconfigured(video_spec(30)), "the encoder is asked for a keyframe");
+    assert!(!video.reconfigured(video_spec(30)), "once");
+    video.submitted();
+    assert!(video.packet(video_at(2), true, &[1; 100]));
+    assert_eq!(specs.tracks().map(|t| t.video), Some(video_spec(60)), "encoded before the change");
+    assert_eq!(consumer.next(&mut buf, |r| r.pts), Some(video_at(2)));
+    assert!(!video.packet(video_at(3), true, &[2; 100]));
+    assert_eq!(specs.tracks().map(|t| t.video), Some(video_spec(30)));
+    assert_eq!(held(&ring, &specs), [video_at(3)]);
+    assert_eq!(consumer.cut(), Some(Cut::FormatChanged));
+}
+
+/// A recording that stops and one that starts while the encoder holds two frames of before: the
+/// first gets both, the second begins with its own keyframe, and a cut between them waits for the
+/// same two.
+#[test]
+fn a_recording_ends_with_the_last_frame_submitted_before_its_stop() {
+    let ring = Arc::new(SharedRing::new(ByteSize::from_mib(8), TimeSpan::from_secs(30)));
+    let mut video = VideoRoute::new(ring, Arc::default());
+    let (first, mut first_out) = feed(1 << 16);
+    video.attach(first);
+    for _ in 0..3 {
+        video.submitted();
+    }
+    video.packet(video_at(0), true, &[1; 100]);
+    let (answer, answers) = order::answers();
+    video.detach();
+    video.cut(answer);
+    let (second, mut second_out) = feed(1 << 16);
+    video.attach(second);
+    for n in 1..5 {
+        if n > 2 {
+            video.submitted();
+        }
+        video.packet(video_at(n), n == 3, &[1; 100]);
+    }
+    assert_eq!(answers.wait(), order::Settled::Whole);
+    let read = |feed: &mut crate::recording::feed::FeedConsumer| {
+        std::iter::from_fn(|| feed.next(&mut Vec::new(), |r| r.pts)).collect::<Vec<_>>()
+    };
+    assert_eq!(read(&mut first_out), [video_at(0), video_at(1), video_at(2)]);
+    assert!(first_out.is_finished() && first_out.cut().is_none());
+    assert_eq!(read(&mut second_out), [video_at(3), video_at(4)]);
+}
+
+/// A generation begins on the video thread while a clip reads (`control::clips`, a save):
 /// the clip takes the spec and the packets of one generation. Were the tracks read apart from
 /// the packets, the generation would begin between the reads, and the clip would pair the old
 /// spec (its `av1C`) with the new generation's keyframe.
@@ -258,7 +322,7 @@ fn hevc_and_h264_packets_are_routed_as_mp4_samples_without_an_allocation() {
         let mut video = VideoRoute::new(Arc::clone(&ring), Arc::default());
         video.opened(fixture.video.clone());
         let (producer, mut consumer) = feed(1 << 20);
-        video.set_feed(Some(producer));
+        video.attach(producer);
         let mut buf = Vec::with_capacity(64_000);
         let count = i64::try_from(samples.len()).unwrap();
         let mut step = |n: i64| {

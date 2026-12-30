@@ -304,7 +304,7 @@ fn a_play_and_a_seek_hold_the_clock_and_the_sound_until_their_first_picture_is_q
     assert_eq!(player.state(), PlayerState::Playing);
     clock.advance(ms(700));
     player.update();
-    assert!(!audio.playing(), "no sound before the picture");
+    assert!(!audio.playing() && !audio.paused(), "no sound before the picture, and no pause");
     assert_eq!(player.position(), ms(1_000), "the clock waits for the picture");
     assert_eq!(asked(&player), Duration::MAX, "the picture's own wake brings the next UI frame");
     // Its frame arrives: the sound's segment may play, and the position follows it.
@@ -329,7 +329,10 @@ fn a_play_and_a_seek_hold_the_clock_and_the_sound_until_their_first_picture_is_q
     // the play before still arrives.
     let before = player.generation;
     player.seek(ms(2_000));
-    assert!(!audio.playing(), "the old position's sound stops with the seek");
+    assert!(
+        !audio.playing() && !audio.paused(),
+        "the old position's sound stops with the seek, and its output runs on"
+    );
     clock.advance(ms(900));
     deliver_play(&mut player, Some(before), 34);
     assert!(!audio.playing());
@@ -353,6 +356,7 @@ fn a_play_and_a_seek_hold_the_clock_and_the_sound_until_their_first_picture_is_q
     player.seek(ms(1_500));
     player.pause();
     assert_eq!((player.state(), player.position()), (PlayerState::Ready, ms(1_500)));
+    assert!(audio.paused());
 }
 
 #[test]

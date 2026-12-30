@@ -29,7 +29,8 @@
     "no_call": "der Endpunkt lässt sich nicht aufrufen",
     "no_request": "die Anfrage ließ sich nicht erstellen",
     "request_failed": "die Anfrage ist fehlgeschlagen",
-    "answer_broke_off": "die Antwort brach ab"
+    "answer_broke_off": "die Antwort brach ab",
+    "other_range": "die Antwort enthält nicht die angefragten Bytes"
   },
   "line": {
     "timed_out": "Zeitüberschreitung",
@@ -56,7 +57,6 @@
     "rejected": "das Ziel nimmt die Anfrage nicht an",
     "past_end": "der gelesene Bereich beginnt hinter dem Ende des Objekts",
     "failed": "der Aufruf ist fehlgeschlagen",
-    "no_ranges": "das Ziel kann keine Teilbereiche lesen",
     "too_many_parts": "ein Upload hat höchstens 10.000 Teile"
   },
   "odd": {
@@ -130,7 +130,6 @@
     "create": "Datei anlegen",
     "write": "Datei schreiben",
     "finish": "Datei abschließen",
-    "pace": "Download bremsen",
     "write_journal": "Upload-Protokoll schreiben",
     "remove_journal": "Upload-Protokoll entfernen",
     "start_thread": "Upload eines Teils starten"

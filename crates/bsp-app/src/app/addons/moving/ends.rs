@@ -9,7 +9,7 @@ use ui_library::logic::words::title;
 use super::gate::place_name;
 use super::run::Failed;
 use super::step::{Goal, Place};
-use super::{GivesUp, IN_A_ROW, Way};
+use super::{GivesUp, IN_A_ROW, Way, ahead};
 use crate::app::App;
 
 /// The clip on its way cannot go, for the reason `why`: it is put away first. One that cannot be
@@ -51,6 +51,7 @@ pub fn record(app: &mut App, ctx: &Context, reason: Kept) {
 
 /// Nothing goes on before the user says so, for the reason `why`.
 pub fn hold(app: &mut App, ctx: &Context, why: Kept) {
+    ahead::cut(app);
     let now = ctx.input(|input| input.time);
     if let Some(run) = &mut app.moves.run {
         app.toasts.warning(now, t!("moves.held", deletes = run.delete, why = &why), None);

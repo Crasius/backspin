@@ -94,7 +94,7 @@ fn answer(request: &str, objects: &BTreeMap<String, Vec<u8>>) -> (&'static str, 
     if request.contains("list-type=2") {
         let mut list = String::from("<ListBucketResult><IsTruncated>false</IsTruncated>");
         for (at, (name, bytes)) in objects.iter().enumerate() {
-            let (size, etag) = (bytes.len(), Md5::of(bytes));
+            let (size, etag) = (bytes.len(), listed_etag(bytes));
             write!(
                 list,
                 "<Contents><Key>{name}</Key><Size>{size}</Size><ETag>&quot;{etag}&quot;</ETag>\
@@ -106,9 +106,18 @@ fn answer(request: &str, objects: &BTreeMap<String, Vec<u8>>) -> (&'static str, 
     }
     match objects.get(name_of(request)) {
         Some(bytes) if bytes == b"refused" => ("403 Forbidden", Vec::new()),
-        Some(bytes) => ("206 Partial Content", bytes.clone()),
+        Some(bytes) => ("200 OK", bytes.clone()),
         None => ("404 Not Found", Vec::new()),
     }
+}
+
+/// The `ETag` the bucket lists `bytes` under: their MD5, or for bytes it sealed with a key of its
+/// own one that says nothing about them.
+fn listed_etag(bytes: &[u8]) -> String {
+    if bytes.starts_with(b"sealed") {
+        return "a-tag-of-the-bucket's-own".to_owned();
+    }
+    Md5::of(bytes).to_string()
 }
 
 fn sidecar(id: u128, title: &str) -> Vec<u8> {
@@ -243,6 +252,36 @@ fn the_library_is_filled_from_the_bucket_and_goes_on_after_a_failure() {
     drop(fs::remove_dir_all(&dir));
 }
 
+/// Regression: every clip found in a bucket joined the library as a proven copy, also one whose
+/// `ETag` says nothing about its bytes, and a proven copy is a reason to delete another one. Such a
+/// clip stays where it is, and the user hears of it.
+#[test]
+fn a_clip_whose_etag_proves_nothing_stays_in_the_bucket_and_is_told() {
+    scratch::declare();
+    let dir = std::env::temp_dir().join(format!("bsp-s3-opaque-{}", std::process::id()));
+    let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
+    let objects = Objects::default();
+    for (name, bytes) in [
+        ("test/Plain.mp4", b"a whole video".to_vec()),
+        ("test/Plain.json", sidecar(1, "Plain")),
+        ("test/Sealed.mp4", b"sealed by the bucket".to_vec()),
+        ("test/Sealed.json", sidecar(2, "Sealed")),
+    ] {
+        objects.lock().unwrap().insert(format!("my/{name}"), bytes);
+    }
+
+    let steps = restored(&paths, &target_of(&bucket(&objects), "my"));
+    let told = Looked { added: 1, missing: 1, unproven: 1, why: None };
+    assert!(matches!(steps.last(), Some(Step::Ended(looked)) if *looked == told), "{steps:?}");
+    let found = library::scan(&paths);
+    assert_eq!(
+        found.remote_only.iter().map(|entry| entry.id).collect::<Vec<_>>(),
+        [ClipId::from_u128(1)]
+    );
+    assert!(CloudCopy::on(&found.remote_only[0].sidecar, &main_target()).unwrap().verified);
+    drop(fs::remove_dir_all(&dir));
+}
+
 /// Regression: the recorded input stayed on this PC, and a title or a tag set after the upload never
 /// reached the bucket. The track goes along; what changed follows under the names of the video's
 /// object, though the clip has another name here and new clips go to another folder; a clip that
@@ -322,7 +361,7 @@ fn a_clip_comes_back_with_everything_that_belonged_to_it() {
     assert_eq!((uploader.follow(), uploader.follow()), (1, 0), "the copy that came back names it");
 
     let copy = CloudCopy::on(&read_listed(&back.video_path).unwrap().sidecar, &main_target());
-    delete_copy(target.as_ref(), &copy.unwrap()).unwrap();
+    delete_copy(target.as_ref(), back.id, &copy.unwrap()).unwrap();
     assert_eq!(names(), ["my/test/Old.json", "my/test/Old.mp4"]);
     drop(fs::remove_dir_all(&dir));
 }

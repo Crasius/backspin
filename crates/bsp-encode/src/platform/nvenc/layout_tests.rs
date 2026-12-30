@@ -155,7 +155,7 @@ fn rate_control_facts(f: &mut Facts) {
         lookaheadDepth: lookahead_depth, lowDelayKeyFrameScale: _low_delay_key_frame_scale,
         yDcQPIndexOffset: _y_dc_qp_index_offset, uDcQPIndexOffset: _u_dc_qp_index_offset,
         vDcQPIndexOffset: _v_dc_qp_index_offset, qpMapMode: qp_map_mode,
-        multiPass: _multi_pass, alphaLayerBitrateRatio: _alpha_layer_bitrate_ratio,
+        multiPass: multi_pass, alphaLayerBitrateRatio: _alpha_layer_bitrate_ratio,
         cbQPIndexOffset: _cb_qp_index_offset, crQPIndexOffset: _cr_qp_index_offset,
         reserved2: _reserved2, lookaheadLevel: lookahead_level,
         viewBitrateRatios: _view_bitrate_ratios, reserved3: _reserved3, reserved1: _reserved1,

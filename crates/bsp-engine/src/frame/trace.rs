@@ -15,7 +15,7 @@ use crate::clock::SharedClock;
 pub(crate) enum Event {
     /// The WGC callback got a frame stamped `stamp`, at `at`.
     Captured { stamp: Timestamp, at: Timestamp },
-    /// The conversion thread pushed arrival `seq`, stamped `stamp`, into the pacer at `at`.
+    /// The video thread pushed arrival `seq`, stamped `stamp`, into the pacer at `at`.
     Arrived { seq: u64, stamp: Timestamp, at: Timestamp },
     /// The pacer's tick at `at` decided the events recorded since the last arrival.
     Ticked { at: Timestamp },

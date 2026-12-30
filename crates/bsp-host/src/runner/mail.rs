@@ -11,21 +11,29 @@
 //!   who chooses something and closes the app at once has chosen it.
 //! - **It has an end** ([`MOST`]): events beyond it are lost with a line in the log, and a game
 //!   hears at once that nobody can read it now. Whatever else waits is one per open view,
-//!   operation or click.
+//!   operation or click, or a clip the recorder waits for the word of ([`Telling`]), which has no
+//!   more under way than it keeps itself.
 //! - **The other way it has one too** ([`Mail::may_say`]): an add-on that says more than the core
 //!   has read yet waits.
 //! - **An add-on with nothing left to do is told to the core once** ([`Taken::Quiet`]), which may
-//!   let it rest if nothing came since ([`Mail::is_quiet_since`]).
+//!   let it rest if nothing came since ([`Mail::is_quiet_since`]). One that has another reason to
+//!   run is not told of until that is gone ([`Mail::stay`]): a game asks its add-on ten times a
+//!   second, and the core has nothing to decide after each.
+//! - **An event that waits when the add-on ends by itself goes to its next start**
+//!   ([`Mail::events_left`]), so one that stops while it sets itself up misses nothing.
 
 use std::collections::VecDeque;
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
+use backspin_contract::Blob;
 use backspin_contract::clip::ClipId;
 use backspin_contract::link::{About, GAME_INTERFACE};
 use backspin_contract::message::{Changed, ToAddon, ViewId};
 use backspin_contract::view::Value;
 
+use crate::core::Telling;
 use crate::runner::clicks::Click;
+use crate::runner::walls::Wall;
 
 /// Events, or questions of games, that may wait for one add-on.
 const MOST: usize = 1024;
@@ -38,6 +46,13 @@ const MOST_SAID: usize = 16;
 #[derive(Debug)]
 pub(crate) enum Letter {
     Message(ToAddon),
+    /// Something it listens to.
+    Event {
+        topic: String,
+        data: Blob,
+        /// Who said it waits until this is let go of.
+        telling: Option<Arc<Telling>>,
+    },
     /// `is_again`: only when what the view is about looks different by now.
     Show {
         view: ViewId,
@@ -52,10 +67,12 @@ pub(crate) enum Letter {
         action: u32,
         value: Value,
     },
+    /// `wall`: what the wall showed when the user picked it.
     Run {
         click: Click,
         contribution: String,
         about: About,
+        wall: Arc<Wall>,
     },
 }
 
@@ -70,9 +87,10 @@ pub(crate) enum Taken {
 struct Queue {
     feeds: VecDeque<Letter>,
     others: VecDeque<Letter>,
-    /// How many letters came, and up to which one it was told that all are done.
+    /// How many letters came, and whether it is to be told once all of them are done.
     came: u64,
-    told: u64,
+    is_news: bool,
+    stays: bool,
     /// Turns whose words the core has not read.
     said: usize,
     is_closed: bool,
@@ -106,7 +124,7 @@ impl Mail {
             Letter::Message(ToAddon::Changed(Changed::Clips(clips))) => {
                 merge_clips(&mut queue.others, clips);
             }
-            Letter::Message(ToAddon::Event { .. } | ToAddon::Progress { .. })
+            Letter::Event { telling: None, .. } | Letter::Message(ToAddon::Progress { .. })
                 if queue.others.len() >= MOST =>
             {
                 tracing::warn!("An add-on is behind; it does not hear of something.");
@@ -119,6 +137,7 @@ impl Mail {
             }
         }
         queue.came += 1;
+        queue.is_news = true;
         drop(queue);
         self.arrived.notify_one();
         true
@@ -135,12 +154,31 @@ impl Mail {
             if let Some(letter) = next {
                 return Some(Taken::Letter(Box::new(letter)));
             }
-            if queue.told != queue.came {
-                queue.told = queue.came;
+            if queue.is_news && !queue.stays {
+                queue.is_news = false;
                 return Some(Taken::Quiet(queue.came));
             }
             queue = self.arrived.wait(queue).unwrap_or_else(PoisonError::into_inner);
         }
+    }
+
+    /// Whether it stays whatever its mail says; after that it is told anew that all is done.
+    pub(crate) fn stay(&self, stays: bool) {
+        let mut queue = self.queue();
+        let was = std::mem::replace(&mut queue.stays, stays);
+        if was && !stays && !queue.is_closed {
+            queue.is_news = true;
+            drop(queue);
+            self.arrived.notify_one();
+        }
+    }
+
+    /// The events nobody has heard yet, for the next start.
+    pub(crate) fn events_left(&self) -> Vec<Letter> {
+        let mut queue = self.queue();
+        let all = std::mem::take(&mut queue.others);
+        let is_event = |letter: &Letter| matches!(letter, Letter::Event { .. });
+        all.into_iter().filter(is_event).collect()
     }
 
     /// Whether nothing came since `letter`.
@@ -215,7 +253,8 @@ fn merge_clips(waiting: &mut VecDeque<Letter>, clips: Vec<ClipId>) {
 
 #[cfg(test)]
 mod tests {
-    use backspin_contract::Blob;
+    use std::sync::mpsc::channel;
+
     use backspin_contract::link::GAME_ASK;
 
     use super::*;
@@ -310,11 +349,16 @@ mod tests {
     #[test]
     fn it_has_an_end_and_a_game_hears_that() {
         let mail = Mail::default();
-        let event = || {
-            Letter::Message(ToAddon::Event { topic: "some/one".to_owned(), data: Blob::default() })
+        let event = |telling| {
+            let (topic, data) = ("some/one".to_owned(), Blob::default());
+            Letter::Event { topic, data, telling }
         };
-        let taken = (0..2 * MOST).filter(|_| mail.send(event())).count();
+        let taken = (0..2 * MOST).filter(|_| mail.send(event(None))).count();
         assert_eq!(taken, MOST);
+        let (events, told) = channel();
+        let saved = Telling { clip: ClipId(1), events };
+        assert!(mail.send(event(Some(Arc::new(saved)))), "the recorder waits for its word");
+        assert!(told.try_recv().is_err(), "nobody has heard it");
         assert!(mail.send(show(1, "cs2")), "a view is one of few");
         let taken = (0..2 * MOST).filter(|_| mail.send(heard())).count();
         assert_eq!(taken, MOST);
@@ -329,5 +373,22 @@ mod tests {
         assert!(mail.is_quiet_since(until));
         mail.send(act(1));
         assert!(!mail.is_quiet_since(until));
+    }
+
+    /// A game asks its add-on ten times a second, and each of them woke the core.
+    #[test]
+    fn while_it_stays_nobody_is_told_that_it_is_done_and_afterwards_once() {
+        let mail = Mail::default();
+        mail.stay(true);
+        mail.send(heard());
+        assert!(matches!(mail.take(), Some(Taken::Letter(_))));
+        mail.stay(true);
+        mail.send(heard());
+        assert!(matches!(mail.take(), Some(Taken::Letter(_))), "no word between the two");
+        mail.stay(false);
+        assert!(matches!(mail.take(), Some(Taken::Quiet(2))));
+        mail.stay(false);
+        mail.send(act(1));
+        assert!(matches!(mail.take(), Some(Taken::Letter(_))), "told once");
     }
 }

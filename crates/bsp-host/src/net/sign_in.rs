@@ -50,7 +50,7 @@ use std::time::Duration;
 use backspin_contract::Blob;
 use backspin_contract::op::{Fault, FaultKind, Op, SignIn, Target};
 use bsp_cloud::KeyStore;
-use bsp_cloud::http::{Line, Timeouts};
+use bsp_cloud::http::{self, Timeouts};
 use bsp_cloud::secret::Secret;
 use bsp_i18n::{language, t};
 use bsp_model::time::{TimeSpan, Timestamp};
@@ -64,6 +64,7 @@ use oauth2::{
     TokenResponse as _, TokenUrl,
 };
 use serde::{Deserialize, Serialize};
+use ureq::Agent;
 use ureq::http::{Response, Uri};
 
 use crate::core::Event;
@@ -116,7 +117,7 @@ pub(crate) struct SignIns {
     folder: PathBuf,
     secrets: KeyStore,
     world: World,
-    line: Line,
+    line: Agent,
     held: Mutex<HashMap<String, Held>>,
     /// The sign-ins that are on their way out.
     leaving: Mutex<HashSet<String>>,
@@ -134,8 +135,8 @@ struct Trip {
 
 /// What the one hears who counts the time of a [`Trip`].
 enum Told {
-    /// The page was opened once more: the time begins anew.
-    Opened,
+    /// The page was opened once more, then: the time begins anew.
+    Opened(Timestamp),
     /// The browser came back.
     Home,
     /// A test moved the clock.
@@ -156,7 +157,7 @@ pub(crate) enum Token {
 
 impl SignIns {
     pub(crate) fn new(data: &std::path::Path, secrets: KeyStore, world: World) -> Self {
-        let line = Line::new(false, Timeouts::PRODUCT);
+        let line = http::agent(false, Timeouts::PRODUCT, &world.limits);
         Self {
             folder: data.join("sign-in"),
             secrets,
@@ -177,7 +178,7 @@ impl SignIns {
     pub(crate) fn open_again(&self, name: &str) -> Option<String> {
         let trips = self.trips.lock().unwrap_or_else(PoisonError::into_inner);
         let trip = trips.get(name)?;
-        trip.tells.send(Told::Opened).ok()?;
+        trip.tells.send(Told::Opened(self.world.now())).ok()?;
         Some(trip.page.clone())
     }
 
@@ -194,10 +195,10 @@ impl SignIns {
         let (tells, hears) = channel();
         let is_late = Arc::new(AtomicBool::new(false));
         let (late, world) = (Arc::clone(&is_late), self.world.clone());
-        let stepped = tells.clone();
+        let (stepped, opened) = (tells.clone(), world.now());
         self.world.on_step(move || stepped.send(Told::Stepped).is_ok());
         thread::Builder::new().name("sign-in-trip".into()).spawn(move || {
-            if is_over(&world, &hears) {
+            if is_over(&world, opened, &hears) {
                 late.store(true, Ordering::Release);
                 wake(port);
             }
@@ -424,7 +425,6 @@ impl SignIns {
                 .finish();
             let answered = self
                 .line
-                .agent()
                 .post(self.at(&service.ends))
                 .config()
                 .timeout_global(Some(TRY))
@@ -449,7 +449,7 @@ impl SignIns {
 
     /// Sends one request of `oauth2`.
     fn send(&self, mut request: HttpRequest) -> Result<HttpResponse, io::Error> {
-        let agent = self.line.agent();
+        let agent = &self.line;
         let address = self.world.dialled(request.uri());
         *request.uri_mut() = address;
         let request = agent.configure_request(request).timeout_global(Some(TRY)).build();
@@ -460,10 +460,10 @@ impl SignIns {
     }
 }
 
-/// Whether an attempt waited [`TRIP`] since its page was opened last.
-fn is_over(world: &World, hears: &Receiver<Told>) -> bool {
+/// Whether an attempt waited [`TRIP`] since its page was opened last, the first time at `opened`.
+fn is_over(world: &World, opened: Timestamp, hears: &Receiver<Told>) -> bool {
     let trip = TimeSpan::from_secs(i64::try_from(TRIP.as_secs()).unwrap_or(i64::MAX));
-    let mut until = world.now() + trip;
+    let mut until = opened + trip;
     loop {
         let left = until.since(world.now());
         if left <= TimeSpan::ZERO {
@@ -471,7 +471,7 @@ fn is_over(world: &World, hears: &Receiver<Told>) -> bool {
         }
         let left = Duration::from_millis(u64::try_from(left.as_millis()).unwrap_or(0) + 1);
         match world.wait(hears, left) {
-            Ok(Told::Opened) => until = world.now() + trip,
+            Ok(Told::Opened(again)) => until = again + trip,
             Ok(Told::Stepped) | Err(RecvTimeoutError::Timeout) => {}
             Ok(Told::Home) | Err(RecvTimeoutError::Disconnected) => return false,
         }
@@ -681,6 +681,8 @@ fn write(browser: &mut TcpStream, (status, location): (&str, &str), body: &str) 
 
 #[cfg(test)]
 mod tests {
+    use bsp_model::time::WallTime;
+    use bsp_storage::pacing::Steps;
     use ureq::http::Request;
 
     use super::*;
@@ -695,6 +697,32 @@ mod tests {
         let request = Request::post("http://0.0.0.0:9/token").body(Vec::new()).unwrap();
         let error = sign_ins.send(request).unwrap_err().to_string();
         assert!(error.contains("no address an add-on may reach"), "{error}");
+    }
+
+    /// Regression: the time of an attempt began only when its thread ran, which a busy PC lets wait.
+    #[test]
+    fn an_attempts_time_counts_from_the_moment_its_page_opened() {
+        let steps = Steps::new(Timestamp::from_hns(1), WallTime::from_unix_millis(1));
+        let world = World::stepped(&steps);
+        let trip = TimeSpan::from_secs(i64::try_from(TRIP.as_secs()).unwrap());
+        let is_late = |opened, again: Option<Timestamp>| {
+            // Whoever waits for more than was told hears that nobody is there.
+            let (tells, hears) = channel();
+            if let Some(again) = again {
+                tells.send(Told::Opened(again)).unwrap();
+            }
+            drop(tells);
+            is_over(&world, opened, &hears)
+        };
+        let opened = world.now();
+        steps.advance(trip - TimeSpan::from_secs(1));
+        assert!(!is_late(opened, None));
+        let again = world.now();
+        steps.advance(TimeSpan::from_secs(1));
+        assert!(is_late(opened, None));
+        assert!(!is_late(again, Some(again)));
+        steps.advance(trip);
+        assert!(is_late(again, Some(again)));
     }
 
     #[test]

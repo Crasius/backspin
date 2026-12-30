@@ -2,9 +2,11 @@
 
 #![expect(
     clippy::unused_self,
+    clippy::needless_pass_by_value,
     reason = "handlers and views are methods that take what they are handed, as in any add-on"
 )]
 
+use backspin::contract::place::WallFilter;
 use backspin::prelude::*;
 use backspin::test::{TestApp, clip};
 
@@ -16,6 +18,9 @@ impl Addon for Reads {
         app.card(Self::line);
         app.clip_menu("Clean", Self::clean).needs_track(Track::Microphone);
         app.clip_menu("Bin", Self::bin);
+        app.wall_tool("Count", Self::count);
+        app.wall_tool("Look", Self::look);
+        app.wall_tool("Places", Self::places);
         app.may(Permission::DeleteClips, "to move them to the bin");
     }
 }
@@ -27,6 +32,25 @@ impl Reads {
     }
 
     fn clean(&self, _: Clip) {}
+
+    fn count(&self, clips: Vec<Clip>) {
+        backspin::info(format!("{} clips", clips.len()));
+    }
+
+    fn look(&self, wall: OnWall) {
+        let at = |at| wall.clip(at).map(|clip| clip.length.0);
+        backspin::info(format!("{:?} {:?} {:?} of {}", at(0), at(149), at(150), wall.count));
+    }
+
+    /// Each place by both ways to ask for it.
+    fn places(&self, wall: OnWall) {
+        for at in 0..wall.count {
+            let one = wall.clip(at).map(|clip| clip.length.0);
+            let same = wall.clips(at..at + 1).first().map(|clip| clip.length.0);
+            backspin::info(format!("{at}: {one:?} {same:?}"));
+        }
+        backspin::info(format!("{} of {}", wall.clips(0..wall.count).len(), wall.count));
+    }
 
     async fn bin(&self, clip: Clip) -> Result {
         clips::delete(vec![clip.id]).await
@@ -49,7 +73,7 @@ fn a_clip_says_when_it_was_on_the_users_clock_and_counts_a_headshot_as_a_kill() 
 fn an_entry_says_which_sound_it_needs() {
     let setup = TestApp::<Reads>::new().setup();
     let needs: Vec<_> = setup.contributions.iter().map(|own| own.needs_track).collect();
-    assert_eq!(needs, [None, Some(Track::Microphone), None]);
+    assert_eq!(needs[..3], [None, Some(Track::Microphone), None]);
 }
 
 #[test]
@@ -75,4 +99,30 @@ fn every_clip_is_as_a_search_finds_it_after_each_change() {
     }
     is_true(&mut app, "many");
     assert_eq!(app.addon(|_| clips::every().len()), 102);
+}
+
+/// The clips of a wall are asked for by their places: any of them, each as it is now.
+#[test]
+fn a_tool_reads_the_clips_of_the_wall_it_was_picked_on() {
+    let mut app = TestApp::<Reads>::new();
+    let of = |at| Clip { length: Span(at), ..clip("cs2") };
+    let clips: Vec<ClipId> = (0..150).map(|at| app.clip(of(at))).collect();
+    let filter = || WallFilter { game: Some("cs2".into()), ..WallFilter::default() };
+    app.use_tool("Count", filter(), clips.clone());
+    app.use_tool("Look", filter(), clips);
+    let said: Vec<&str> = app.logged().iter().map(|(_, line)| line.as_str()).collect();
+    assert_eq!(said, ["150 clips", "Some(0) Some(149) None of 150"]);
+}
+
+/// A clip is deleted while the wall shows it: every other one stays at its place.
+#[test]
+fn a_clip_that_is_gone_leaves_its_place_on_the_wall_empty() {
+    let mut app = TestApp::<Reads>::new();
+    let of = |at| Clip { length: Span(at), ..clip("cs2") };
+    let clips: Vec<ClipId> = [5, 3, 8, 2].map(|at| app.clip(of(at))).to_vec();
+    app.pick("Bin", [clips[2]]);
+    app.use_tool("Places", WallFilter::default(), clips);
+    let said: Vec<&str> = app.logged().iter().map(|(_, line)| line.as_str()).collect();
+    let places = ["0: Some(5) Some(5)", "1: Some(3) Some(3)", "2: None None", "3: Some(2) Some(2)"];
+    assert_eq!(said[said.len() - 5..], [&places[..], &["3 of 4"]].concat());
 }

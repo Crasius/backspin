@@ -6,6 +6,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Duration;
 
 use backspin_contract::clip::Time;
+use bsp_cloud::limit::Limits;
 use bsp_cloud::wait::Stepped as _;
 use bsp_model::time::{Clock, QpcClock, TimeSpan, Timestamp};
 use bsp_storage::pacing::Pacing;
@@ -18,6 +19,8 @@ use crate::core::Storages;
 pub(crate) struct World {
     clock: Arc<dyn Clock>,
     pacing: Pacing,
+    /// The user's limits on the line: every connection of the host keeps them.
+    pub(crate) limits: Limits,
     #[cfg(feature = "test-support")]
     pub(crate) doors: crate::testing::Doors,
 }
@@ -27,6 +30,7 @@ impl Default for World {
         Self {
             clock: Arc::new(QpcClock),
             pacing: Pacing::real(),
+            limits: Limits::default(),
             #[cfg(feature = "test-support")]
             doors: crate::testing::Doors::default(),
         }
@@ -38,7 +42,15 @@ impl World {
     pub(crate) fn of(storages: Option<&Storages>) -> Self {
         let real = Self::default();
         let Some(own) = storages else { return real };
-        Self { clock: Arc::clone(&own.clock), pacing: own.pacing.clone(), ..real }
+        let limits = Limits::on(&own.clock, &own.pacing.timing());
+        Self { clock: Arc::clone(&own.clock), pacing: own.pacing.clone(), limits, ..real }
+    }
+
+    /// One whose clock a test steps.
+    #[cfg(test)]
+    pub(crate) fn stepped(steps: &Arc<bsp_storage::pacing::Steps>) -> Self {
+        let pacing = Pacing::Stepped(Arc::clone(steps));
+        Self { clock: Arc::<bsp_storage::pacing::Steps>::clone(steps), pacing, ..Self::default() }
     }
 
     pub(crate) fn now(&self) -> Timestamp {
@@ -72,6 +84,10 @@ impl World {
     }
 
     /// Where a request to `address` is sent.
+    #[cfg_attr(
+        not(feature = "test-support"),
+        expect(clippy::unused_self, reason = "a test's world has doors")
+    )]
     pub(crate) fn dialled(&self, address: &Uri) -> Uri {
         #[cfg(feature = "test-support")]
         if let Some(door) = self.doors.of(address) {

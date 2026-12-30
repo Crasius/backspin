@@ -96,13 +96,12 @@ pub(super) fn show(
         card::answer::drag(ui.ctx(), page, clip);
     }
     let has_panel = page.state.details.is_open();
-    let (ask, has_opened) =
-        tile::on_overlay(ui, &response, &about, (chosen(page, clip), has_panel));
-    if has_opened {
-        card::answer::opened(page, view, clip);
+    let (ask, opens) = tile::on_overlay(ui, &response, &about, (chosen(page, clip), has_panel));
+    if opens {
+        card::answer::opens(page, view, clip);
     }
     if let Some(ask) = ask {
-        answer(ui.ctx(), page, view, (clip, place), ask, layout);
+        answer(ui.ctx(), page, view, (clip, place), &ask, layout);
     }
 }
 

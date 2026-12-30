@@ -12,11 +12,12 @@
 //!   last, so a sidecar in the bucket means the clip beside it is whole.
 //! - [`later`]: [`Transfer::upload_beside`] sends what changed beside a video that is up.
 //! - `small`: how the files beside a video go.
-//! - [`download`]: [`Transfer::download`] brings a clip's video back: ranged reads into a temp
-//!   file beside the target path, checked against the copy's size and `ETag`, then renamed.
+//! - [`download`]: [`Transfer::download`] brings a clip's video back: ranged reads side by side into
+//!   a file beside the target path, held against the copy, then renamed.
 //! - [`parts`]: how a file is cut ([`PartPlan`]).
 //! - [`lanes`]: the connections uploads may hold at once, and with them their memory.
-//! - `book`: a file's parts on their way and what their threads share.
+//! - `file`: a video as its transfers read it.
+//! - `summing`: the sums of its parts, read from the disk.
 //! - [`retry`]: what follows a failed call ([`Backoff`]). Every call on the target that may
 //!   pass later is tried again inside the transfer, with the back-off's waits, up to [`TRIES`]
 //!   times in a row; then the transfer ends with the failure, the journal stays, and the
@@ -29,9 +30,9 @@
 //! `gate`): the caller starts a transfer and stops it through the pace's
 //! wait and [`crate::Target::hang_up`].
 
-mod book;
 pub mod clip;
 pub mod download;
+mod file;
 pub mod lanes;
 pub mod later;
 pub mod leftovers;
@@ -39,6 +40,7 @@ pub mod parts;
 pub mod release;
 pub mod retry;
 mod small;
+mod summing;
 pub mod upload;
 
 use std::fmt;
@@ -46,16 +48,17 @@ use std::fs::Metadata;
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
+use std::thread::Scope;
 
 use crate::CloudCopy;
-use bsp_i18n::{Text, kept};
+use bsp_i18n::{Text, kept, text};
 use bsp_model::units::ByteSize;
 
 pub use clip::ClipUpload;
-pub use download::Downloaded;
+pub use download::{Bringing, Downloaded, forget_download, forget_expired_downloads};
 pub use lanes::{CONNECTIONS, Lane, Lanes};
 pub use later::BesideUpload;
-pub use leftovers::{abort_leftovers, sweep_leftovers};
+pub use leftovers::{abort_leftovers, is_over, sweep_leftovers};
 pub use parts::{PART_SIZE, PartPlan};
 pub use release::{Kept, release_copy, still_holds};
 pub use retry::{Backoff, Next, TRIES};
@@ -164,21 +167,15 @@ impl<'a> Transfer<'a> {
         later::upload_beside(self, upload)
     }
 
-    /// Downloads the video of `copy` to `dest` ([`download`]). On any failure `dest` is as it
-    /// was and no temp file stays.
-    pub fn download(&self, copy: &CloudCopy, dest: &Path) -> Result<Downloaded, TransferError> {
-        self.download_told(copy, dest, &|_done, _total| {})
-    }
-
-    /// [`Self::download`] for a job that shows how far it is: `told` hears the bytes done of
-    /// the copy's size, on this thread.
-    pub fn download_told(
+    /// Downloads the video of a copy to its place ([`download`]). On any failure nothing is there;
+    /// what came stays only for a download with a map. `told` hears the bytes done of the copy's
+    /// size, on this thread.
+    pub fn download(
         &self,
-        copy: &CloudCopy,
-        dest: &Path,
+        bringing: Bringing<'_>,
         told: &dyn Fn(u64, u64),
     ) -> Result<Downloaded, TransferError> {
-        download::Downloading(self).download(copy, dest, told)
+        download::Downloading(self).download(bringing, told)
     }
 
     /// Runs `call` until it succeeds, waiting out a failure that may pass up to [`TRIES`]
@@ -243,6 +240,18 @@ impl<'a> Transfer<'a> {
     }
 }
 
+/// Runs `work` on a thread of `scope` with this name; `failed` hears why there is none.
+fn spawn<'scope>(
+    scope: &'scope Scope<'scope, '_>,
+    (name, work): (&str, impl FnOnce() + Send + 'scope),
+    failed: &dyn Fn(TransferError),
+) {
+    let thread = std::thread::Builder::new().name(name.to_owned());
+    if let Err(error) = thread.spawn_scoped(scope, work) {
+        failed(TransferError::file(text!("file.start_thread"))(error));
+    }
+}
+
 /// The length and modified time of the file at `path`, as the library's scan stamps a video
 /// (`bsp_store::library::ClipEntry`): the time to the millisecond.
 pub fn file_stamp(path: &Path) -> io::Result<FileStamp> {
@@ -257,13 +266,9 @@ fn stamp_of(meta: &Metadata) -> io::Result<FileStamp> {
 }
 
 #[cfg(test)]
-mod download_tests;
-#[cfg(test)]
 pub(crate) mod test_support;
 #[cfg(test)]
 mod throughput_measure;
-#[cfg(test)]
-mod upload_tests;
 
 #[cfg(test)]
 mod tests {

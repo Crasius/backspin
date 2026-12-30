@@ -25,10 +25,11 @@
 #![warn(clippy::string_slice, clippy::indexing_slicing)]
 
 use bsp_i18n::{Kept, Text, kept, text};
+use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
 use super::list::Listed;
-use crate::target::{HeldPiece, PieceDone, Problem, Session, TargetError};
+use crate::target::{HeldPiece, PieceDone, Problem, Session, TargetError, Unfinished};
 
 /// Which failure an answer with `status` and the S3 error `code` is (module doc, Failures).
 pub(super) fn problem_of(status: u16, code: Option<&str>) -> Problem {
@@ -188,7 +189,7 @@ fn entity(name: &str) -> Option<char> {
 
 /// One page of a `ListMultipartUploads` answer.
 pub(super) struct UnfinishedPage {
-    pub uploads: Vec<Session>,
+    pub uploads: Vec<Unfinished>,
     /// Where the next page starts: the key and the upload id markers; `None` on the last page.
     pub next: Option<(String, String)>,
 }
@@ -200,13 +201,15 @@ pub(super) fn unfinished_page(xml: &str) -> Option<UnfinishedPage> {
     }
     let uploads = elements(xml, "Upload")
         .filter_map(|upload| {
-            Some(Session {
+            let session = Session {
                 object: field(upload, "Key")?,
                 upload_id: Some(field(upload, "UploadId")?),
                 held: Vec::new(),
                 checksum: false,
                 clip: None,
-            })
+            };
+            let since = field(upload, "Initiated").and_then(|text| moment(&text));
+            Some(Unfinished { session, since })
         })
         .collect();
     let truncated = field(xml, "IsTruncated").is_some_and(|value| value.trim() == "true");
@@ -216,6 +219,27 @@ pub(super) fn unfinished_page(xml: &str) -> Option<UnfinishedPage> {
         None
     };
     Some(UnfinishedPage { uploads, next })
+}
+
+/// The moment of `2026-12-30T04:35:08.000Z`; `None` for anything else.
+fn moment(text: &str) -> Option<WallTime> {
+    let (date, time) = text.trim().strip_suffix('Z')?.split_once('T')?;
+    let numbers = |text: &str, between| -> Option<[i64; 3]> {
+        let own = text.split(between).map(|own| own.parse().ok()).collect::<Option<Vec<i64>>>()?;
+        own.try_into().ok()
+    };
+    let [year, month, day] = numbers(date, '-')?;
+    let [hour, minute, second] = numbers(time.split('.').next()?, ':')?;
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    // Howard Hinnant's `days_from_civil`: a year that begins in March has its leap day at its end.
+    let year = if month <= 2 { year - 1 } else { year };
+    let (era, of_era) = (year.div_euclid(400), year.rem_euclid(400));
+    let of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    let days = era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468;
+    let seconds = days * 86_400 + hour * 3600 + minute * 60 + second;
+    Some(WallTime::from_unix_millis(seconds * 1000))
 }
 
 /// One page of a `ListObjectsV2` answer.
@@ -245,10 +269,20 @@ pub(super) fn objects_page(xml: &str) -> Option<ObjectsPage> {
     Some(ObjectsPage { objects, next })
 }
 
+/// A version of an object, or a delete marker in front of its versions.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Version {
+    /// The object's name.
+    pub key: String,
+    pub id: String,
+    /// None for a marker, which has no bytes.
+    pub etag: Option<String>,
+}
+
 /// One page of a `ListObjectVersions` answer.
 pub(super) struct VersionsPage {
-    /// Every version and every delete marker: the object's name and the version's id.
-    pub versions: Vec<(String, String)>,
+    /// Every version, newest first \[docs\], and then every delete marker.
+    pub versions: Vec<Version>,
     /// Where the next page starts: the key and the version id markers; `None` on the last page.
     pub next: Option<(String, String)>,
 }
@@ -263,7 +297,10 @@ pub(super) fn versions_page(xml: &str) -> Option<VersionsPage> {
     let mut versions = Vec::new();
     for tag in ["Version", "DeleteMarker"] {
         for entry in elements(xml, tag) {
-            versions.push((field(entry, "Key")?, field(entry, "VersionId")?.trim().to_owned()));
+            let id = field(entry, "VersionId")?.trim().to_owned();
+            // A version always counts as one, whether the target says what it holds or not.
+            let etag = (tag == "Version").then(|| field(entry, "ETag").unwrap_or_default());
+            versions.push(Version { key: field(entry, "Key")?, id, etag });
         }
     }
     let truncated = field(xml, "IsTruncated").is_some_and(|value| value.trim() == "true");

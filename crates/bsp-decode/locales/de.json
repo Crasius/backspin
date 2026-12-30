@@ -7,6 +7,12 @@
   },
   "refused": {
     "size": "Diese Grafikkarte kann ein so großes Bild nicht dekodieren.",
+    "colors": "Backspin spielt Videos mit Farben in 4:2:0 oder 4:4:4 ab. Dieses speichert seine Farben anders.",
+    "order": "Dieses Video speichert seine Bilder in einer anderen Reihenfolge, als es sie zeigt. Das kann Backspin nicht abspielen.",
+    "grain": "Dieses Video verlangt Filmkorn über dem Bild. Das kann Backspin nicht.",
+    "crop": "Dieses Video beschneidet sein Bild auf eine Art, die Backspin nicht zeigen kann.",
+    "changes": "Dieses Video wechselt unterwegs die Größe oder das Format seines Bildes. Das kann Backspin nicht abspielen.",
+    "kind": "Diese Art von Video kann Backspin nicht abspielen.",
     "av1": {
       "codec": "Diese Grafikkarte kann AV1 nicht dekodieren.",
       "chroma": "Diese Grafikkarte kann AV1 in 4:4:4 nicht dekodieren.",

@@ -1,16 +1,19 @@
-//! Pages of several games that are one to the user (`host::pages`), with the host played by the
-//! test: one tab, and a switch between the games on the page.
+//! Pages of several add-ons that are one to the user (`host::pages`), with the host played by the
+//! test: the matches of the games are one tab, the storages one item of the settings, each with a
+//! switch between its pages.
 
+use backspin_contract::group::{Group, Known, Step};
 use backspin_contract::link::{AddonState, FromHost, ToHost};
 use backspin_contract::op::{Op, Target};
-use backspin_contract::place::{Content, Contribution, Does, Place, Topic};
+use backspin_contract::place::{Content, Contribution, Does, Place};
 use egui::accesskit::{Role, Toggled};
-use egui::{Vec2, vec2};
+use egui::{Key, Modifiers, Vec2, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use ui_theme::test_support::shots;
 
-use super::host_walkthrough::{LARGE, SMALL, click, start, words};
+use super::host_walkthrough::{LARGE, SMALL, click, press, start, words};
 use super::{Stage, shots_on};
+use crate::app::addons::fake as storages;
 use crate::app::host::fake::{self, FakeHost};
 use crate::app::nav::Page;
 use crate::app::ui_state::UiState;
@@ -18,6 +21,11 @@ use crate::app::ui_state::UiState;
 /// In the order of the add-ons, and so of the navigation.
 const GAMES: [(&str, &str); 3] =
     [("league", "League of Legends"), ("cs2", "Counter-Strike 2"), ("valorant", "VALORANT")];
+
+/// A group of Backspin's.
+fn known(known: Known) -> Group {
+    Group(vec![Step { key: known.key().to_owned(), ..Step::default() }])
+}
 
 /// Every add-on, and the first `count` of [`GAMES`] with matches.
 fn with_matches(count: usize) -> FakeHost {
@@ -27,7 +35,7 @@ fn with_matches(count: usize) -> FakeHost {
     for (id, _) in GAMES {
         let own = addons.iter_mut().find(|addon| addon.package.id == id).unwrap();
         own.package.setup.contributions.push(Contribution {
-            group: Some(Topic::Named("matches".to_owned())),
+            group: Some(known(Known::Matches)),
             does: Does::Asks,
             ..Contribution::new("matches", Place::Page, "Matches")
         });
@@ -139,9 +147,92 @@ fn the_switch_has_room_at_every_size() {
             stage.check_frame();
         }
         if shots_on() {
-            shots::save(&mut stage.harness, &format!("shared-page-{name}")).unwrap();
+            shots::save(&stage.harness, &format!("shared-page-{name}")).unwrap();
         }
     }
     assert_eq!(games(&stage).0, Vec::<String>::new());
-    assert!(stage.harness.query_by_role_and_label(Role::ComboBox, "Game").is_some());
+    assert!(stage.harness.query_by_role_and_label(Role::ComboBox, "Matches").is_some());
+}
+
+/// Three storages, whose pages name one group.
+fn with_storages(is_ours: bool) -> FakeHost {
+    let mut all = vec![
+        storages::addon("s3-storage", "Private Cloud", ("Private Cloud", "cloud")),
+        storages::share("network-share"),
+        storages::addon("backspin-cloud", "Backspin Cloud", ("Backspin Cloud", "cloud")),
+    ];
+    for own in &mut all {
+        own.is_ours = is_ours;
+        for own in &mut own.package.setup.contributions {
+            if own.place == Place::Settings {
+                own.group = Some(known(Known::Uploads));
+            }
+        }
+    }
+    FakeHost::new(all)
+}
+
+fn has(stage: &Stage, role: Role, name: &str) -> bool {
+    stage.harness.query_by_role_and_label(role, name).is_some()
+}
+
+/// The page of the settings that stands, by its add-on.
+fn shown(stage: &Stage) -> String {
+    let Page::OwnSettings(slot) = stage.page() else { panic!("an add-on's page of the settings") };
+    stage.harness.state().host.name_of(slot).0.to_owned()
+}
+
+#[test]
+fn the_storages_have_one_item_in_the_settings_and_a_switch() {
+    let mut stage = start("shared-settings", &with_storages(true), &UiState::default());
+    stage.open(Page::Addons);
+    assert!(!has(&stage, Role::Button, "Private Cloud"), "no item of its own");
+    click(&mut stage, Role::Button, "Uploads");
+    assert_eq!(shown(&stage), "s3-storage");
+    let (names, chosen) = games(&stage);
+    assert_eq!(names, ["Private Cloud", "Network (NAS)", "Backspin Cloud"]);
+    assert_eq!(chosen.as_deref(), Some("Private Cloud"));
+    if shots_on() {
+        shots::save(&stage.harness, "shared-settings").unwrap();
+    }
+    click(&mut stage, Role::RadioButton, "Backspin Cloud");
+    assert_eq!(shown(&stage), "backspin-cloud");
+    stage.open(Page::Addons);
+    click(&mut stage, Role::Button, "Uploads");
+    assert_eq!(shown(&stage), "backspin-cloud", "the one that was open last");
+
+    // The search leads to each of them.
+    stage.harness.state_mut().settings_query = "network".to_owned();
+    stage.settle();
+    assert!(!has(&stage, Role::Button, "Uploads"));
+    click(&mut stage, Role::Button, "Network (NAS)");
+    assert_eq!(shown(&stage), "network-share");
+    stage.harness.state_mut().settings_query = "uploads".to_owned();
+    stage.settle();
+    assert!(has(&stage, Role::Button, "Private Cloud"), "by the word of the group too");
+}
+
+#[test]
+fn one_storage_alone_keeps_its_own_item() {
+    let mut all = with_storages(true).addons();
+    all.truncate(1);
+    let mut stage = start("shared-settings-one", &FakeHost::new(all), &UiState::default());
+    stage.open(Page::Addons);
+    click(&mut stage, Role::Button, "Private Cloud");
+    assert_eq!(shown(&stage), "s3-storage");
+    assert_eq!(games(&stage), (Vec::new(), None));
+}
+
+#[test]
+fn the_command_search_says_the_group_before_the_page() {
+    let mut all = with_storages(false).addons();
+    // The search is there for an add-on that brings something to find.
+    let command = Contribution::new("sync", Place::Command, "Sync now");
+    all[0].package.setup.contributions.push(command);
+    let mut stage = start("shared-commands", &FakeHost::new(all), &UiState::default());
+    press(&mut stage, Modifiers::COMMAND, Key::K);
+    stage.harness.event(egui::Event::Text("uploads net".to_owned()));
+    stage.settle();
+    press(&mut stage, Modifiers::NONE, Key::Enter);
+    assert_eq!(shown(&stage), "network-share");
 }

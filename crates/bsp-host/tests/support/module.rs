@@ -48,8 +48,7 @@ impl Module {
     }
 
     pub fn made(self) -> Vec<u8> {
-        let mut data = String::new();
-        let mut at = FIRST;
+        let (mut data, mut at) = (String::new(), FIRST);
         let mut put = |answer: &Vec<FromAddon>| {
             let bytes = encode(answer);
             let (place, length) = (at, bytes.len());
@@ -117,7 +116,8 @@ impl Module {
                 (local.set $name (i32.load16_u (i32.const {name})))
                 ;; `Setup` stands alone, as a text of five letters.
                 (if (i32.eq (i32.load8_u (i32.const {room})) (i32.const 0xA5))
-                  (then (return (call $answer (i32.const {setup_at}) (i32.const {setup_length})))))
+                  (then
+                    (return (call $answer (i32.const {setup_at}) (i32.const {setup_length})))))
                 {react}
                 (call $answer (i32.const {nothing_at}) (i32.const {nothing_length}))))"#,
             name = room + 2,

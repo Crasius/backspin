@@ -50,8 +50,7 @@ fn harness_of<'a>(
 fn library_menu(ui: &mut egui::Ui) {
     let (wall, _) = ui.allocate_exact_size(vec2(1400.0, 900.0), Sense::hover());
     let wall = ui.interact(wall, egui::Id::unique("gallery wall"), Sense::click());
-    let library = presets(false);
-    let sub = Menu::new(&library);
+    let sub = Menu::new(presets(false));
     let clip = [
         Entry::item("Play").shortcut("Enter"),
         Entry::item("Edit details").shortcut("I"),
@@ -63,11 +62,11 @@ fn library_menu(ui: &mut egui::Ui) {
         Entry::item("Trim"),
         Entry::item("Show in folder"),
         Entry::item("Copy file").shortcut("Ctrl+C"),
-        Entry::item("Export").shortcut("X").submenu(&sub),
+        Entry::item("Export").shortcut("X").submenu(sub),
         Entry::Separator,
         Entry::item("Delete").shortcut("Del").danger(),
     ];
-    menu::show(ui, &wall, &Menu::new(&clip));
+    menu::show(ui, &wall, &Menu::new(clip));
 }
 
 /// The Viewer's Export button with its list below it: head line, digits and note (frame 3).
@@ -76,8 +75,7 @@ fn viewer_list(ui: &mut egui::Ui) {
     let button = crate::within(ui, at, |ui| {
         Button::secondary("Export").with_icon(icons::EXPORT).head().show(ui)
     });
-    let viewer = presets(true);
-    let list = Menu::new(&viewer)
+    let list = Menu::new(presets(true))
         .head("Whole clip, 0:48", "Game only")
         .note("Re-encodes a copy into the Exports folder.");
     if ui.ctx().cumulative_pass_nr() == 0 {

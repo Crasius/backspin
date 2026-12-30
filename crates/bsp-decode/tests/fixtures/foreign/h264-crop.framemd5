@@ -1,0 +1,34 @@
+#format: frame checksums
+#version: 2
+#hash: MD5
+#software: Lavf61.7.100
+#tb 0: 1/30
+#media_type 0: video
+#codec_id 0: rawvideo
+#dimensions 0: 304x172
+#sar 0: 1/1
+#stream#, dts,        pts, duration,     size, hash
+0,          0,          0,        1,    78432, 33febe6e6bbd7c66d1a23aa901969eb1
+0,          1,          1,        1,    78432, 1b10983bf78a4a08767f6345d87ace17
+0,          2,          2,        1,    78432, 84a8275e67b101a38b454c7c7bc6de31
+0,          3,          3,        1,    78432, bda73bb372816f5cb4d1a76baeac611e
+0,          4,          4,        1,    78432, e861e3bd48284b8af61d9e272291b7c1
+0,          5,          5,        1,    78432, c18612c6a3838e6b6972fbe5d8bf9719
+0,          6,          6,        1,    78432, 137ab5c3f97601edf72eb4b83b2d5180
+0,          7,          7,        1,    78432, db6d41fb5ce99dd2487cc84cdebc4db2
+0,          8,          8,        1,    78432, 50e51197a394ebedfd8e3699aafb1e91
+0,          9,          9,        1,    78432, a9074eefc47befec0ced1a56af96a182
+0,         10,         10,        1,    78432, a7f0d0253d9d8ad48988e9fd9a641de7
+0,         11,         11,        1,    78432, 54a022b3bbc0332fae47124c9f224872
+0,         12,         12,        1,    78432, b18a07907d3d7efbf79b5f9eb5d17001
+0,         13,         13,        1,    78432, 646161e35fc42f13340fd90d7aae6cfd
+0,         14,         14,        1,    78432, 59cd2fee2e582902bd3a8fb4416fd845
+0,         15,         15,        1,    78432, b51fd4cd9c1dca658a77ae851e794244
+0,         16,         16,        1,    78432, aa87d7e56d7d080bc233bacbc3bfc097
+0,         17,         17,        1,    78432, 368fc47a745fb52474bdb91d9e085821
+0,         18,         18,        1,    78432, acb88006e0412859e1f197c32371a3de
+0,         19,         19,        1,    78432, bc3a8212f47b6493c8bf41fb850403d7
+0,         20,         20,        1,    78432, c20011bfd036b3b60e811b17170339c1
+0,         21,         21,        1,    78432, 8c72e3cf163efdf326d40ab2bb8493d2
+0,         22,         22,        1,    78432, 2ceff8875190a0a46363d884bfe72739
+0,         23,         23,        1,    78432, 75ae105a4143b4c675b3b2b6129b3fd1

@@ -26,11 +26,14 @@ struct Pool {
     free: Rc<Cell<u32>>,
     next: u32,
     fail: bool,
+    /// The sources that came back, each with whether its conversion was queued.
+    done: Vec<(u32, bool)>,
 }
 
 impl Pool {
     fn new(targets: u32) -> Self {
-        Self { free: Rc::new(Cell::new(targets)), next: 0, fail: false }
+        let done = Vec::with_capacity(16_384);
+        Self { free: Rc::new(Cell::new(targets)), next: 0, fail: false, done }
     }
 }
 
@@ -48,6 +51,10 @@ impl Convert for Pool {
     fn convert(&mut self, _source: &u32, _target: &Target) -> bool {
         !self.fail
     }
+
+    fn done(&mut self, source: u32, is_converted: bool) {
+        self.done.push((source, is_converted));
+    }
 }
 
 const PERIOD: TimeSpan = TimeSpan::from_hns(166_667);
@@ -56,61 +63,61 @@ fn at(frame: i64) -> Timestamp {
     Timestamp::from_hns(1_000_000_000 + frame * 166_667)
 }
 
-/// Pops the hand-off: `(fresh, repeats)`.
-fn drain(out: &EncodeHandOff<Target>) -> (u32, u32) {
-    let (mut fresh, mut repeats) = (0, 0);
-    while let Some(item) = out.pop() {
+/// What the pacing handed on: `(fresh, repeats)`. A counted item's target is free again, as after
+/// the encoder read it.
+#[derive(Default)]
+struct Count {
+    fresh: u32,
+    repeats: u32,
+}
+
+impl Count {
+    fn take(&mut self, item: &EncodeItem<Target>) {
         match item {
-            EncodeItem::Fresh { .. } => fresh += 1,
-            EncodeItem::Repeat { .. } => repeats += 1,
+            EncodeItem::Fresh { .. } => self.fresh += 1,
+            EncodeItem::Repeat { .. } => self.repeats += 1,
         }
     }
-    (fresh, repeats)
 }
 
 #[test]
 fn arrivals_at_the_rate_become_fresh_items_and_the_hand_over_allocates_nothing() {
-    let mut pacing = Pacing::new(FrameRate::fps(60), Pool::new(6)).unwrap();
-    let out: EncodeHandOff<Target> = HandOff::new();
+    let mut pacing = Pacing::new(FrameRate::fps(60), Pool::new(4)).unwrap();
     let counters = StageCounters::default();
     // Warm-up: the first arrivals set the pacer's origin.
     for frame in 0..10 {
-        pacing.arrive(at(frame), 0, &out);
-        drain(&out);
+        pacing.arrive(at(frame), 0, &mut drop);
     }
-    let ((fresh, repeats), allocations) = count_allocations(|| {
-        let (mut fresh, mut repeats) = (0, 0);
+    let (count, allocations) = count_allocations(|| {
+        let mut count = Count::default();
         for frame in 10..10_010 {
             // Jitter below half a period keeps arrivals one to one with slots.
             let jitter = TimeSpan::from_hns((frame % 7 - 3) * 10_000);
-            pacing.arrive(at(frame) + jitter, 0, &out);
-            pacing.tick(at(frame), &out);
-            let (f, r) = drain(&out);
-            fresh += f;
-            repeats += r;
+            pacing.arrive(at(frame) + jitter, 0, &mut |item| count.take(&item));
+            pacing.tick(at(frame), &mut |item| count.take(&item));
         }
-        (fresh, repeats)
+        count
     });
     assert_eq!(allocations, 0);
-    assert_eq!((fresh, repeats), (10_000, 0));
+    assert_eq!((count.fresh, count.repeats), (10_000, 0));
     pacing.publish(&counters);
     assert_eq!(counters.snapshot(OuterStats::default()).frames_dropped, 0);
 }
 
 #[test]
 fn a_stall_repeats_the_last_frame_at_the_constant_rate() {
-    let mut pacing = Pacing::new(FrameRate::fps(60), Pool::new(6)).unwrap();
-    let out: EncodeHandOff<Target> = HandOff::new();
+    let mut pacing = Pacing::new(FrameRate::fps(60), Pool::new(4)).unwrap();
+    let mut count = Count::default();
     let counters = StageCounters::default();
-    pacing.arrive(at(0), 0, &out);
-    pacing.arrive(at(1), 1, &out);
-    assert_eq!(drain(&out), (1, 0));
+    pacing.arrive(at(0), 0, &mut |item| count.take(&item));
+    pacing.arrive(at(1), 1, &mut |item| count.take(&item));
+    assert_eq!((count.fresh, count.repeats), (1, 0));
     // No arrival after frame 1: once the delivery allowance has passed past each slot's window
     // and slack, slot 1 shows frame 1 and slots 2 to 10 repeat it.
     for frame in 2..=10 {
-        pacing.tick(at(frame) + PERIOD + DELIVERY_ALLOWANCE, &out);
-        drain(&out);
+        pacing.tick(at(frame) + PERIOD + DELIVERY_ALLOWANCE, &mut |item| count.take(&item));
     }
+    assert_eq!(count.fresh, 2);
     pacing.publish(&counters);
     let stats = counters.snapshot(OuterStats::default());
     assert_eq!(stats.frames_duplicated, 9);
@@ -118,31 +125,30 @@ fn a_stall_repeats_the_last_frame_at_the_constant_rate() {
 }
 
 #[test]
-fn an_exhausted_output_pool_drops_the_oldest_queued_frame_then_repeats() {
+fn an_exhausted_output_pool_and_a_failed_conversion_repeat_the_slot() {
     let mut pacing = Pacing::new(FrameRate::fps(60), Pool::new(2)).unwrap();
-    let out: EncodeHandOff<Target> = HandOff::new();
     let counters = StageCounters::default();
-    // Nobody drains: two fresh items hold both targets.
-    for frame in 0..3 {
-        pacing.arrive(at(frame), 0, &out);
+    // An encoder that gives nothing back: two fresh items hold both targets.
+    let mut held = Vec::new();
+    for frame in 0..4 {
+        pacing.arrive(at(frame), 0, &mut |item| held.push(item));
     }
-    // The third fresh slot takes the target of the oldest queued item.
-    pacing.arrive(at(3), 0, &out);
     pacing.publish(&counters);
     assert_eq!(counters.snapshot(OuterStats::default()).frames_dropped, 1);
-    let ids: Vec<u32> = std::iter::from_fn(|| out.pop())
+    let ids: Vec<u32> = held
+        .drain(..)
         .map(|item| match item {
             EncodeItem::Fresh { target, .. } => target.id,
             EncodeItem::Repeat { .. } => 0,
         })
         .collect();
-    assert_eq!(ids, [2, 3]);
+    assert_eq!(ids, [1, 2, 0]);
     // A failed conversion repeats the slot and counts the frame as dropped.
     pacing.convert_mut().fail = true;
-    pacing.arrive(at(4), 0, &out);
+    pacing.arrive(at(4), 0, &mut |item| held.push(item));
     pacing.publish(&counters);
     assert_eq!(counters.snapshot(OuterStats::default()).frames_dropped, 2);
-    assert!(matches!(out.pop(), Some(EncodeItem::Repeat { .. })));
+    assert!(matches!(held.pop(), Some(EncodeItem::Repeat { .. })));
 }
 
 fn size(width: u32, height: u32) -> FrameSize {
@@ -222,4 +228,28 @@ fn the_output_size_is_set_by_the_first_frame_and_grows_only_when_the_encoder_tak
     assert_eq!(output.proposal(), Some(large));
     assert_eq!(output.accept(), Some(large));
     assert_eq!((output.current(), output.proposal()), (Some(large), None));
+}
+
+/// A captured surface goes back to Windows once, whatever becomes of its frame, and only one the
+/// card reads has to wait for that (`frame::capture`).
+#[test]
+fn every_source_comes_back_once_and_says_whether_its_conversion_was_queued() {
+    let mut pacing = Pacing::new(FrameRate::fps(60), Pool::new(4)).unwrap();
+    let mut fresh = 0;
+    // Two arrivals a slot, some of them with no target free and some the card refuses.
+    for source in 0..120_u32 {
+        pacing.convert_mut().fail = (40..50).contains(&source);
+        let free = if (60..70).contains(&source) { 0 } else { 4 };
+        pacing.convert_mut().free.set(free);
+        let time = at(0) + TimeSpan::from_hns(i64::from(source) * 83_333);
+        pacing.arrive(time, source, &mut |item| {
+            fresh += usize::from(matches!(item, EncodeItem::Fresh { .. }));
+        });
+    }
+    pacing.finish(&mut |item| fresh += usize::from(matches!(item, EncodeItem::Fresh { .. })));
+    let mut done = std::mem::take(&mut pacing.convert_mut().done);
+    assert_eq!(done.iter().filter(|(_, is_converted)| *is_converted).count(), fresh);
+    assert!((45..=60).contains(&fresh), "{fresh} of 120 at half their rate");
+    done.sort_unstable();
+    assert!(done.iter().map(|(source, _)| *source).eq(0..120), "{done:?}");
 }

@@ -35,7 +35,7 @@
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicIsize, Ordering};
 
-use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent,
@@ -70,17 +70,17 @@ thread_local! {
     static CONTEXT: RefCell<Option<egui::Context>> = const { RefCell::new(None) };
 }
 
-/// Integrates the title row into the window of `creation`. False when there is no Win32 window
+/// Integrates the title row into `window`, which draws `ctx`. False when there is no Win32 window
 /// (tests) or the subclass could not be set; the window then keeps its native caption.
-pub fn integrate(creation: &eframe::CreationContext<'_>) -> bool {
-    let Ok(handle) = creation.window_handle() else {
+pub fn integrate(window: &impl HasWindowHandle, ctx: &egui::Context) -> bool {
+    let Ok(handle) = window.window_handle() else {
         return false;
     };
     let RawWindowHandle::Win32(handle) = handle.as_raw() else {
         return false;
     };
     let hwnd = handle.hwnd.get() as HWND;
-    CONTEXT.with_borrow_mut(|context| *context = Some(creation.egui_ctx.clone()));
+    CONTEXT.with_borrow_mut(|context| *context = Some(ctx.clone()));
     let procedure = (wnd_proc as *const ()).addr().cast_signed();
     // SAFETY: `hwnd` is this app's live top-level window, owned by this thread; `wnd_proc` matches
     // WNDPROC and forwards everything it does not handle to the procedure it replaces.

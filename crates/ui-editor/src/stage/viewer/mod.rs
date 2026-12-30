@@ -1,5 +1,5 @@
 //! The floating Viewer. Clip details and overlay settings share the second card. Add-ons have parts
-//! of the details ([`added`]).
+//! of the details ([`added`]), and stand around and instead of the player's parts ([`areas`]).
 //! Each page keeps the clip facts visible above its own scrolling content.
 //! The picture, time axis and controls keep their places throughout a direct cut.
 
@@ -16,21 +16,21 @@ use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::{field, slider, tabs, toggles};
 
 pub(super) mod added;
+pub(super) mod areas;
 mod around;
 mod cut;
 mod panel;
 
 pub(super) use added::Parts;
+pub(super) use areas::{Laid, show};
 pub use panel::CopyLine;
 
 use super::act::Intent;
-use super::layout::Places;
 use super::parts::{self, SIDE_PAD};
 use super::session::Aside;
-use super::{Stage, lanes, overlay, strip, trim, video};
+use super::{Stage, overlay, trim};
 use crate::logic::keys::Command;
 use crate::logic::moments;
-use crate::logic::words::Step;
 
 /// A dropdown has six points above and below it. List rows use the full target.
 pub(super) const DETAIL_ROW: f32 = tokens::TRACK_ROW + tokens::SPACE_XS;
@@ -42,21 +42,6 @@ const MOMENT_TIME: f32 = tokens::FIELD_HEIGHT;
 const TRACK_LABEL: f32 = 76.0;
 const TRACK_GAP: f32 = tokens::SPACE_M;
 type TrackShown = (AudioTrackKind, f32, bool);
-
-pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, places: &Places) {
-    around::ground(ui, stage, places);
-    around::chevron(ui, stage, places.around.previous, Step::Previous);
-    video::show(ui, stage, places.picture.shrink(1.0), video::Frame::Panel);
-    parts::round_picture(ui, places.picture);
-    cut::times(ui, stage, places.bottom);
-    strip::show(ui, stage, places.strip, ui_widgets::controls::filmstrip::Look::Panel);
-    overlay::lane::show(ui, stage, places.lane);
-    lanes::show(ui, stage, places.added);
-    controls(ui, stage, places.controls);
-    around::chevron(ui, stage, places.around.next, Step::Next);
-    panel::show(ui, stage, places.aside, aside);
-    cut::actions(ui, stage, places.around.hint);
-}
 
 /// Both pages of the card keep their own offset and show a thumb before the pointer enters.
 pub(super) fn detail_scroll(

@@ -138,6 +138,7 @@ pub const GAME: Game = Game {
         root: LogRoot::LocalAppData,
         folder: &["VALORANT", "Saved", "Logs"],
         file: "ShooterGame.log",
+        texts: log::TEXTS,
     }),
     report: Some(riot::REPORT),
     hud: Some(HudDef {

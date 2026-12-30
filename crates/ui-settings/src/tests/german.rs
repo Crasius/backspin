@@ -118,7 +118,7 @@ fn screen((name, page, open): (&str, Page, Open)) -> Vec<String> {
     // The boards' picture has one size, which the smallest window holds in no language.
     let findings = clip_audit::audit(&mut harness, name, &WINDOWS[..6]);
     clip_audit::resize(&mut harness, WINDOWS[2]);
-    shots::save(&mut harness, &format!("settings-german-{name}")).unwrap();
+    shots::save(&harness, &format!("settings-german-{name}")).unwrap();
     findings
 }
 

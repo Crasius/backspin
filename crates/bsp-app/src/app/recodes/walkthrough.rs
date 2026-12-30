@@ -116,7 +116,7 @@ impl Scene {
     }
 
     fn shot(&mut self, name: &str) {
-        if let Some(path) = shots::save(&mut self.stage.harness, name).unwrap() {
+        if let Some(path) = shots::save(&self.stage.harness, name).unwrap() {
             println!("shot: {}", path.display());
         }
     }

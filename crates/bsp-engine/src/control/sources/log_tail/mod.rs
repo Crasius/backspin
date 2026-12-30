@@ -90,7 +90,8 @@ pub(in crate::control) fn follow(control: &mut Control) {
             let arrival = Arrival { at: now.now(), wall: now.wall_now() };
             (arrival, holds.hold(&id, arrival.at))
         };
-        LogTailThread::start(game.game_id(), codes(game), path, arrive, sink(sender.clone()))
+        let own = (game.game_id(), def);
+        LogTailThread::start(own, codes(game), path, arrive, sink(sender.clone()))
             .map(|thread| Box::new(thread) as Box<dyn LogWorker>)
             .map_err(|error| t!("source.log_thread", error = error.to_string()))
     };

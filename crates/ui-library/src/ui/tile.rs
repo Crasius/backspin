@@ -57,12 +57,13 @@ use ui_theme::keys;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons};
 use ui_view::Pictures;
+use ui_view::menu::Choice;
 use ui_widgets::elide;
 use ui_widgets::feedback::skeleton::Loading;
 
 use super::added::cards::{self, Face};
 use super::added::heading::{self, Said};
-use super::card::{self, Copies, Mark};
+use super::card::{self, Copies, Mark, Offer};
 use super::menu;
 use super::picture;
 use crate::logic::derived::ClipTexts;
@@ -178,7 +179,7 @@ pub(super) enum Chosen {
 }
 
 /// What the user asked of a tile this frame.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Ask {
     /// Play it in the viewer.
     Open,
@@ -212,11 +213,10 @@ pub(super) enum Ask {
     },
     /// Shift+arrow: extend the range to the tile in that direction.
     Extend(Step),
-    /// The add-on entry at this place of the menu's offers (`super::menu::in_menu`).
-    Addon(usize),
-    /// The entry at this place of those the add-ons put into the menu (`super::added::menu`), or
-    /// one beside it.
-    Added(usize, Option<usize>),
+    /// What a storage offers in the menu (`super::menu::stored`).
+    Addon(Offer),
+    /// What an add-on has in the menu (`super::added::menu`).
+    Added(Choice),
     /// A click on a clip that needs its add-on: the way to the add-ons.
     Blocked,
     /// "Try again" on a failed upload: the add-on that failed it uploads it again.
@@ -238,9 +238,7 @@ pub(super) struct Out {
     pub is_hovered: bool,
     /// The tile's menu is open: no overlay covers the tile meanwhile.
     pub is_menu_open: bool,
-    /// It opened this frame.
-    pub has_opened: bool,
-    /// The user is about to open it: the add-ons are asked for their entries (`added::menu`).
+    /// The user is about to open it: the add-ons are asked for their entries.
     pub may_open: bool,
     /// A drag of the tile started: its clips go onto the page's drag (`super::drag_out`).
     pub is_dragged: bool,
@@ -343,7 +341,6 @@ pub(super) fn show(
             ask = Some(Ask::Blocked);
         }
         let is_open_now = menu::is_open(ui, &response);
-        let has_opened = is_open_now && !is_menu_open;
         let may_open = may_open(ui, &response, tile.rect);
         let is_menu_open = is_menu_open || is_open_now;
         let is_dragged = response.drag_started();
@@ -360,7 +357,6 @@ pub(super) fn show(
             // `rests_long`). One whose copy cannot be reached has nothing to play.
             is_hovered: is_pointed && broken.is_none() && !on_button && tile.mark.plays(),
             is_menu_open,
-            has_opened,
             may_open,
             is_dragged,
             ask: ask.or(chosen).or(keyed),
@@ -486,7 +482,7 @@ fn plates(ui: &Ui, tile: &Tile<'_>, response: &Response) -> Option<Ask> {
     }
     let star = star.on_hover_text(star_name);
     let ask = Ask::Favourite(!is_favourite);
-    (star.clicked() && menu::allows(&facts(tile), ask)).then_some(ask)
+    (star.clicked() && menu::allows(&facts(tile), &ask)).then_some(ask)
 }
 
 /// Whether the tile's star is lit: its clip is a favourite, or every clip of the selection it is
@@ -505,7 +501,7 @@ fn on_buttons(ui: &Ui, frame: Rect, has_plates: bool, has_check: bool) -> bool {
 
 /// What the hover overlay grown from the tile of `clip` asks: the overlay is the tile grown, so
 /// a click on it asks what a click on the tile asks, and a secondary click opens the tile's menu
-/// at the pointer (`response` is the overlay's); and whether the menu opened this frame.
+/// at the pointer (`response` is the overlay's); and whether the menu is open or about to.
 pub(super) fn on_overlay(
     ui: &Ui,
     response: &Response,
@@ -514,10 +510,10 @@ pub(super) fn on_overlay(
 ) -> (Option<Ask>, bool) {
     let mut owner = response.clone();
     owner.id = tile_id(facts.clip);
-    let was_open = menu::is_open(ui, &owner);
+    let is_pressed = ui.input(|input| input.pointer.button_down(PointerButton::Secondary));
     let chosen_item = menu::show(ui, &owner, facts);
-    let has_opened = !was_open && menu::is_open(ui, &owner);
-    (click(ui, (chosen, has_panel), response, false).or(chosen_item), has_opened)
+    let opens = (response.contains_pointer() && is_pressed) || menu::is_open(ui, &owner);
+    (click(ui, (chosen, has_panel), response, false).or(chosen_item), opens)
 }
 
 /// What the menu of `tile` depends on.
@@ -598,11 +594,11 @@ fn keys(ui: &Ui, tile: &Tile<'_>, response: &Response, has_keyboard: bool) -> Op
     }
     let facts = facts(tile);
     if ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::C)) {
-        return menu::allows(&facts, Ask::CopyFile).then_some(Ask::CopyFile);
+        return menu::allows(&facts, &Ask::CopyFile).then_some(Ask::CopyFile);
     }
     // X: the menu with Export's presets open, where Export does not rest.
     if keys::plain_key(ctx, Key::X) {
-        if menu::allows(&facts, Ask::Export(0)) {
+        if menu::allows(&facts, &Ask::Export(0)) {
             let [_, more] = picture::plates(tile.rect);
             menu::open_export_below(ui, response, more, &facts);
         }
@@ -617,7 +613,7 @@ fn keys(ui: &Ui, tile: &Tile<'_>, response: &Response, has_keyboard: bool) -> Op
     .into_iter()
     .find(|(key, _)| keys::plain_key(ctx, *key))
     .map(|(_, ask)| ask)
-    .filter(|ask| menu::allows(&facts, *ask))
+    .filter(|ask| menu::allows(&facts, ask))
 }
 
 /// The folder a clip's video lies in.

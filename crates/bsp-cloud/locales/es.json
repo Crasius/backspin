@@ -29,7 +29,8 @@
     "no_call": "no se puede llamar al endpoint",
     "no_request": "no se pudo crear la solicitud",
     "request_failed": "la solicitud falló",
-    "answer_broke_off": "la respuesta se interrumpió"
+    "answer_broke_off": "la respuesta se interrumpió",
+    "other_range": "la respuesta no contiene los bytes solicitados"
   },
   "line": {
     "timed_out": "tiempo de espera agotado",
@@ -56,7 +57,6 @@
     "rejected": "el destino no acepta la solicitud",
     "past_end": "la lectura empieza después del final del objeto",
     "failed": "la llamada falló",
-    "no_ranges": "el destino no lee rangos",
     "too_many_parts": "una subida tiene como máximo 10,000 partes"
   },
   "odd": {
@@ -130,7 +130,6 @@
     "create": "crear el archivo",
     "write": "escribir el archivo",
     "finish": "finalizar el archivo",
-    "pace": "regular la descarga",
     "write_journal": "escribir el diario",
     "remove_journal": "quitar el diario",
     "start_thread": "iniciar el hilo de una parte"

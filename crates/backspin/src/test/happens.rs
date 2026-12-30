@@ -113,7 +113,8 @@ impl<T: Addon> TestApp<T> {
         self.tell(ToAddon::Changed(Changed::Running));
     }
 
-    /// Picks an entry of a clip's menu, a command, a tool, by its title.
+    /// Picks an entry of a clip's menu, a command, a tool, by its title or its words for standing
+    /// alone.
     ///
     /// # Panics
     /// When the add-on has none of that title.
@@ -122,7 +123,7 @@ impl<T: Addon> TestApp<T> {
             .setup
             .contributions
             .iter()
-            .find(|own| own.does == Does::Runs && own.title == title);
+            .find(|own| own.does == Does::Runs && (own.title == title || own.alone == title));
         let own = own.unwrap_or_else(|| panic!("`setup` adds nothing called `{title}` to pick"));
         let clips: Vec<Clip> = clips.into_iter().map(|id| self.clip_now(id)).collect();
         let subject = if clips.is_empty() { Subject::None } else { Subject::Clips(clips) };
@@ -139,9 +140,10 @@ impl<T: Addon> TestApp<T> {
         self.choose(view, &menu, label);
     }
 
-    /// The words of the menu the add-on makes for these clips; a submenu says its own.
+    /// The words of the menu the add-on makes for these clips; a submenu says its own, a group
+    /// ([`Group::of`](crate::group::Group::of)) those of its entries.
     pub fn entries(&mut self, clips: impl IntoIterator<Item = ClipId>) -> Vec<String> {
-        self.clip_menu(clips).1.into_iter().map(|entry| entry.label).collect()
+        said(self.clip_menu(clips).1)
     }
 
     fn clip_menu(&mut self, clips: impl IntoIterator<Item = ClipId>) -> (ViewId, Vec<MenuEntry>) {
@@ -192,8 +194,15 @@ impl<T: Addon> TestApp<T> {
         let own = own.unwrap_or_else(|| panic!("`setup` adds no tool called `{title}`"));
         let is_there = !own.needs_filter || filter != WallFilter::default();
         assert!(is_there, "`{title}` is not there without a filter");
-        let clips = clips.into_iter().map(|id| self.clip_now(id)).collect();
-        let subject = Subject::Wall { clips, filter };
+        let subject = Subject::Wall(self.library.wall(filter, clips.into_iter().collect()));
         self.tell(ToAddon::Run { contribution: own.id.clone(), subject });
     }
+}
+
+fn said(entries: Vec<MenuEntry>) -> Vec<String> {
+    let words = |entry: MenuEntry| {
+        let is_group = entry.label.is_empty() && entry.group.is_some();
+        if is_group { said(entry.entries) } else { vec![entry.label] }
+    };
+    entries.into_iter().flat_map(words).collect()
 }

@@ -1,7 +1,7 @@
 //! The id something is kept under, made from its place and its handler, and what the author calls it.
 
 use backspin_contract::name_of;
-use backspin_contract::place::Place;
+use backspin_contract::place::{Place, Stands};
 
 /// Where the id of a contribution comes from.
 pub(super) struct Name {
@@ -11,10 +11,17 @@ pub(super) struct Name {
     pub(super) handler: String,
 }
 
-/// `clip-menu-send`: one method can stand in several places.
-pub(super) fn joined(place: &Place, handler: &str) -> String {
+/// `clip-menu-send`: one method can stand in several places. In an area it is the hand it is added
+/// with: `replace-backspin-player-coach`.
+pub(super) fn joined(place: &Place, stands: Stands, handler: &str) -> String {
+    let word = match (place, stands) {
+        (_, Stands::Around) => "Wrap",
+        (_, Stands::Instead) => "Replace",
+        (Place::Region(_), _) => "Beside",
+        _ => &name_of(place),
+    };
     let mut id = String::new();
-    for letter in name_of(place).chars() {
+    for letter in word.chars() {
         if letter.is_ascii_uppercase() && !id.is_empty() {
             id.push('-');
         }
@@ -80,7 +87,7 @@ pub(super) fn method_name(path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Place, handler_name, joined, method_name, plain_path};
+    use super::{Place, Stands, handler_name, joined, method_name, plain_path};
 
     #[test]
     fn an_id_is_made_from_the_place_and_the_method_and_never_from_words() {
@@ -93,12 +100,13 @@ mod tests {
         ];
         for (name, id) in cases {
             let path = plain_path(name);
-            assert_eq!(joined(&Place::ClipMenu, handler_name(&path)), id, "{name}");
+            let joined = joined(&Place::ClipMenu, Stands::Beside, handler_name(&path));
+            assert_eq!(joined, id, "{name}");
         }
-        assert_eq!(
-            joined(&Place::Region("league/match".into()), "view"),
-            "region-league-match-view"
-        );
+        let region = Place::Region("league/match".into());
+        assert_eq!(joined(&region, Stands::Beside, "view"), "beside-league-match-view");
+        assert_eq!(joined(&region, Stands::Around, "view"), "wrap-league-match-view");
+        assert_eq!(joined(&region, Stands::Instead, "view"), "replace-league-match-view");
     }
 
     #[test]

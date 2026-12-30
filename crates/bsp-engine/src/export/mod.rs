@@ -19,28 +19,20 @@
 //!
 //! 1. **Resolve** (`source`, `fit`): the part of the clip the job names, and what the job
 //!    makes of it: `bsp_model::settings::plan` against the file's own facts, the same rule the
-//!    app shows the user before the click. The first pass's encoder and the decoder open here
-//!    too, so a graphics card without the codec, or one that does not decode the clip, fails
-//!    before anything is read.
-//! 2. **Read the sound** (`mix`): the kept tracks decoded, mixed, limited and encoded as one
-//!    AAC track; or nothing, when the tracks are copied as they are.
-//! 3. **Encode** (`frames`), one pass: decode on the GPU's own decoder (`bsp_decode`)
-//!    on a thread of its own, from the keyframe before the part, and read each frame back; pick
-//!    the frames of the new rate (`pick`); burn the layers in (`picture`); scale
-//!    (`picture::scale`);
-//!    encode with the hardware encoder (`encode`) into a temp file beside the destination
-//!    (`spool`). A job with a size runs this again at a lower bitrate while the result is too
-//!    large, three passes at most (`fit`).
+//!    app shows the user before the click. The encoder and the decoder open here too (`pass`), so a
+//!    graphics card without the codec, or one that does not decode the clip, fails before anything is
+//!    read.
+//! 2. **Encode** (`pass`), one pass: decode from the keyframe before the part, pick the frames of
+//!    the new rate (`pick`), lay the layers over them (`pass::layers`), scale, encode (`pass::encode`) into a temp
+//!    file beside the destination (`spool`). All of it happens on the card, and no picture leaves it.
+//!    A job with a size runs this again at a lower bitrate while the result is too large, three passes
+//!    at most (`fit`).
+//! 3. **The sound** (`mix`) is read beside the first pass, on a thread of its own: the kept tracks
+//!    decoded, mixed, limited and encoded as one AAC track; or nothing, when the tracks are copied as
+//!    they are.
 //! 4. **Write** the new file with `bsp_media::SourcedClip`: the encoded video and the sound.
 //!    The file appears under its name only when it is complete (a `.part` file, then a
 //!    rename).
-//!
-//! # Why the frames are read back
-//! The GPU decodes, and each frame comes back to memory for the CPU blend and the CPU scaler.
-//! Blending there touches only the layers' pixels, scaling there makes the
-//! upload smaller, and neither needs shader code `bsp-gpu` does not have; a 4:4:4 frame becomes
-//! 4:2:0 on the same pass over its chroma (`picture::blend`, Fill). Blending and scaling on the GPU without
-//! the read-back are not built.
 //!
 //! # Where it runs
 //! In a worker process: the recorder's binary started with `--export` (`bsp-recorder`), never
@@ -52,19 +44,20 @@
 //! # Ending early, and waiting
 //! [`run`] looks at its [`Control`] before every frame, every block of sound and every sample
 //! it writes. Cancelled or failed, it leaves nothing behind: the temp file goes with the spool
-//! and the writer removes its `.part` file. Paused, it waits before the next frame or block
-//! with everything open; the file's writing is not paused, it takes seconds.
+//! and the writer removes its `.part` file. Paused, it gives the graphics card back at once and
+//! begins the unfinished pass again afterwards (`control`); the sound waits where it is, and the
+//! file's writing is not paused, it takes seconds without the card. Exports of all processes take
+//! turns on a card (`pass::card`).
 
 pub mod codec_check;
 pub mod compose;
 mod control;
-mod encode;
 mod fit;
-mod frames;
 mod job;
 mod mix;
+mod pass;
 mod pick;
-mod picture;
+mod platform;
 pub mod resound;
 mod source;
 mod spool;
@@ -73,19 +66,12 @@ pub mod still;
 mod tests;
 mod write;
 
-use bsp_media::{TrackSpec, VideoSpec};
 use bsp_model::time::{Clock, TimeSpan};
-use bsp_model::units::FrameSize;
 
-use encode::Stage;
-use fit::Target;
-use frames::{Pass, Scaled};
-use picture::blend::Nv12;
-use picture::layers::Layers;
-use picture::scale::Scaler;
+use fit::{Made, Target};
+use pass::{Passes, Pipeline};
 use source::Clip;
-use spool::Spool;
-use write::{Encoded, NewFile, Tracks};
+use write::{Encoded, NewFile, Sounds, Tracks};
 
 /// What a [`Cause::Undecodable`] carries, for the worker that words it (`bsp-recorder`).
 pub use bsp_decode::{DecodeError, Refusal};
@@ -112,54 +98,23 @@ pub fn run(
     let started = clock.now();
     let clip = Clip::open(&job.source, job.range)?;
     let target = Target::resolve(&job.video, &job.sound, &clip)?;
-    let mut layers = job.layers.as_deref().map(Layers::open).transpose()?;
-    let mut scaled = scaled(&clip, &target);
+    job.layers.as_deref().map(pass::layers::readable).transpose()?;
     if let Some(folder) = job.destination.parent() {
         std::fs::create_dir_all(folder).map_err(ExportError::Destination)?;
+        spool::has_room(&target, bsp_store::free_space(folder))?;
     }
-    // Before anything is read: a graphics card without the codec, without a free session, or
-    // whose decoder does not take the clip, says so at once.
-    let mut first =
-        Some(Stage::open(target.stream(target.plan.video_bitrate), job.adapter.as_ref())?);
-    let mut decoder = frames::open_decoder(job.adapter.as_ref(), &clip)?;
-    let frames = target.pick.frames() as u64;
-    told(Event::Started { plan: target.plan, frames });
     let mut timings = Timings::default();
-    let before = clock.now();
-    let tracks = Tracks::read(&job.sound, &clip, (clock, control), frames, told)?;
-    timings.mix = clock.now().since(before);
-    let seconds = u64::try_from(clip.length().as_millis() / 1_000 + 1).unwrap_or(0);
-    let mut counts = vec![target.pick.frames()];
-    counts.extend(tracks.sample_counts());
-    let beside = tracks.bytes() + fit::container_bound(&counts, seconds);
-    let mut pass_bytes = [0u64; fit::MAX_PASSES as usize];
-    let fitted = fit::fit(target.limit, target.plan.video_bitrate, beside, |number, bitrate| {
-        let stage = match first.take() {
-            Some(stage) => stage,
-            None => Stage::open(target.stream(bitrate), job.adapter.as_ref())?,
-        };
-        let spec = video_spec(&stage, &target, &clip)?;
-        let spool = Spool::create(&job.destination, target.codec, target.pick.frames())
-            .map_err(ExportError::Write)?;
-        let pass = Pass {
-            source: &job.source,
-            range: job.range,
-            clip: &clip,
-            pick: &target.pick,
-            layers: layers.as_mut(),
-            scaled: scaled.as_mut(),
-            clock,
-            control,
-            timings: &mut timings,
-            number,
-        };
-        let reader = pass.run(&mut decoder, stage, spool, told)?;
-        if let Some(slot) = pass_bytes.get_mut(usize::from(number) - 1) {
-            *slot = reader.bytes();
-        }
-        Ok((reader.bytes(), Encoded { spec, reader }))
-    });
-    let (encoded, passes) = fitted?;
+    let passes = Passes {
+        clip: &clip,
+        target: &target,
+        layers: job.layers.as_deref(),
+        destination: &job.destination,
+        adapter: job.adapter.as_ref(),
+        clock,
+    };
+    let made = pictures(&job.sound, passes, control, (&mut timings, told))?;
+    let Pictures { encoded, tracks, passes, pass_bytes, rasters } = made;
+    let frames = target.pick.frames() as u64;
     let before = clock.now();
     let progress = Progress { step: Step::Writing, pass: passes, frames_done: 0, frames };
     told(Event::Progress(progress));
@@ -176,30 +131,83 @@ pub fn run(
         passes,
         plan: target.plan,
         pass_bytes,
-        rasters: layers.as_ref().map_or(0, Layers::rasters),
+        rasters,
         timings,
     })
 }
 
-/// The scaler for a target smaller than the clip's picture.
-fn scaled(clip: &Clip, target: &Target) -> Option<Scaled> {
-    let (from, to) = (clip.size(), target.plan.size);
-    let sides = |size: FrameSize| [size.width as usize, size.height as usize];
-    (from != to).then(|| Scaled {
-        scaler: Scaler::new(sides(from), sides(to)),
-        picture: Nv12::new(
-            to.width as usize,
-            to.height as usize,
-            clip.spec.config.info().full_range,
-        ),
-    })
+/// What an export has made when its file is written.
+struct Pictures {
+    encoded: Encoded,
+    tracks: Tracks,
+    passes: u8,
+    pass_bytes: [u64; fit::MAX_PASSES as usize],
+    rasters: u64,
 }
 
-/// The new file's video track as the encoder of `stage` writes it. Without a frame-rate cut it
-/// counts in the clip's ticks, so every frame keeps its time to the tick.
-fn video_spec(stage: &Stage, target: &Target, clip: &Clip) -> Result<TrackSpec, ExportError> {
-    let header = stage.sequence_header()?;
-    let spec = VideoSpec::from_encoder(target.codec, &header, target.plan.frame_rate)?;
-    let timescale = if target.paced { spec.timescale } else { clip.track.timescale() };
-    Ok(TrackSpec::Video(VideoSpec { timescale, ..spec }))
+/// Encodes the pictures of an export until they fit, with `sound` read beside them (module doc). The
+/// card is free again when this returns.
+fn pictures(
+    sound: &Sound,
+    passes: Passes<'_>,
+    control: &Control,
+    (timings, told): (&mut Timings, &mut dyn FnMut(Event)),
+) -> Result<Pictures, ExportError> {
+    let Passes { clip, target, clock, .. } = passes;
+    let mut rasters = 0;
+    let mut pass_bytes = [0u64; fit::MAX_PASSES as usize];
+    // The card between two passes: a pause there gives it back too.
+    let mut kept = None::<Pipeline>;
+    let ((encoded, number), (tracks, mixed)) = std::thread::scope(|scope| {
+        let mut sounds = Sounds::default();
+        let mut is_told = false;
+        let fitted = fit::fit(target.limit, target.plan.video_bitrate, |number, bitrate| {
+            let encoded = control.on_the_card(&mut kept, |files, turn, kept| {
+                let mut pipeline = if let Some(pipeline) = kept.take() {
+                    pipeline
+                } else {
+                    let before = clock.now();
+                    let opened = Pipeline::open(&passes, bitrate, turn)?;
+                    timings.open = timings.open + clock.now().since(before);
+                    opened
+                };
+                if !std::mem::replace(&mut is_told, true) {
+                    let frames = target.pick.frames() as u64;
+                    told(Event::Started { plan: target.plan, frames });
+                }
+                sounds.start(scope, (sound, clip), (clock, control))?;
+                let on = (files, turn);
+                let made =
+                    pipeline.pass(passes, (number, bitrate), on, (&mut *timings, &mut *told))?;
+                *kept = Some(pipeline);
+                timings.paint = timings.paint + made.painted.worked;
+                rasters += made.painted.rasters;
+                Ok(Encoded { spec: made.spec, reader: made.reader })
+            })?;
+            let video = encoded.reader.bytes();
+            if let Some(slot) = pass_bytes.get_mut(usize::from(number) - 1) {
+                *slot = video;
+            }
+            if target.limit.is_none() {
+                return Ok(Made { video, beside: 0, encoded });
+            }
+            if !sounds.is_ready() {
+                // Paused, it may take any time.
+                kept = None;
+            }
+            Ok(Made { video, beside: beside(sounds.wait()?, target, clip), encoded })
+        })?;
+        kept = None;
+        Ok::<_, ExportError>((fitted, sounds.finish()?))
+    })?;
+    timings.mix = mixed;
+    Ok(Pictures { encoded, tracks, passes: number, pass_bytes, rasters })
+}
+
+/// The most the file holds beside its video: the sound and the container.
+fn beside(tracks: &Tracks, target: &Target, clip: &Clip) -> u64 {
+    let seconds = u64::try_from(clip.length().as_millis() / 1_000 + 1).unwrap_or(0);
+    let mut counts = vec![target.pick.frames()];
+    counts.extend(tracks.sample_counts());
+    tracks.bytes() + fit::container_bound(&counts, seconds)
 }

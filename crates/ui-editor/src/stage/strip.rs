@@ -27,12 +27,12 @@
 
 use bsp_i18n::t;
 use bsp_model::time::TimeSpan;
-use egui::{Id, Painter, Rect, Sense, Ui, WidgetInfo, pos2, vec2};
+use egui::{Id, Painter, Rangef, Rect, Sense, Ui, WidgetInfo, pos2, vec2};
 use ui_theme::theme::{self, Palette, tokens};
 use ui_widgets::controls::filmstrip::preview::{UNDER_CARD, UNDER_POPUP, preview_card};
 use ui_widgets::controls::filmstrip::{self, Look, Strip, Tick};
 
-use super::act::Intent;
+use super::act::{self, Intent};
 use super::session::Grab;
 use super::{Mode, Stage, details};
 use crate::logic::moments::{self, Detail};
@@ -220,6 +220,14 @@ fn press(
             Grab::Scrub
         }
     };
+    let is_elsewhere =
+        |own: Rangef| (own.min - rect.left()).abs() > 0.5 || (own.max - rect.right()).abs() > 0.5;
+    let is_lost = |across| is_elsewhere(across) || !response.enabled();
+    if stage.session.drag.is_some_and(|drag| is_lost(drag.across)) {
+        // At once: a command that waits for the end of the frame finds all as it was before.
+        act::drag_back(stage.session, stage.player, stage.mode);
+        return;
+    }
     let held = stage.session.drag.map(|drag| drag.grab);
     if held.or_else(|| response.hover_pos().map(hit)).is_some_and(|g| g != Grab::Scrub) {
         response.ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
@@ -241,7 +249,7 @@ fn press(
     let at =
         if response.ctx.input(|i| i.modifiers.alt) { at } else { snapped(stage, grab, at, rect) };
     if response.drag_started() {
-        stage.intents.push(Intent::Grab(grab, at, offset));
+        stage.intents.push(Intent::Grab(grab, at, offset, rect.x_range()));
     } else if response.drag_stopped() && held.is_some() {
         stage.intents.push(Intent::DragEnd(at));
     } else if response.dragged() && held.is_some() {

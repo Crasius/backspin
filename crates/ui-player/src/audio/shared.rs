@@ -12,6 +12,11 @@
 //! - **Play.** The UI names the segment it wants to hear (`play`); the callback plays only once it
 //!   has adopted that segment, so after a play or a seek no frame of the old position sounds while
 //!   the decode thread is still starting the new one. Pause acts at the next buffer.
+//! - **Hold.** A play that waits for its first picture is asked for and does not sound yet (`hold`).
+//!   It is silent like a pause and is none: the device's stream keeps running, so the sound starts
+//!   with the picture.
+//! - **Silence.** The callback says after each buffer whether a pause has faded out (`fell_silent`);
+//!   the decode thread then stops the device's stream until sound is asked for again.
 //! - **Speed.** The UI stores the speed (`set_speed`) before it sends the play command; the
 //!   callback reads it when it adopts the segment, which the decode thread starts after that
 //!   command, so the store is visible by then (the channel and the epoch's release order it). A
@@ -37,6 +42,10 @@ pub(crate) const MAX_TRACKS: usize = 3;
 /// Reads of the reading that collide with the writer before the reader gives up for this frame;
 /// the writer holds the lock for a few stores, so this is a hang guard.
 const MAX_TRIES: u32 = 1_000;
+/// What the UI asks of the sound ([`Shared::pause`], [`Shared::hold`], [`Shared::play`]).
+const PAUSED: u8 = 0;
+const HELD: u8 = 1;
+const PLAYING: u8 = 2;
 
 /// The output device as the decode thread last left it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,7 +60,8 @@ pub(crate) enum Device {
 #[derive(Debug)]
 pub(crate) struct Shared {
     rate: u32,
-    playing: AtomicBool,
+    /// [`PAUSED`], [`HELD`] or [`PLAYING`].
+    asked: AtomicU8,
     /// The segment the UI wants to hear.
     wanted: AtomicU64,
     epoch: AtomicU64,
@@ -66,6 +76,8 @@ pub(crate) struct Shared {
     speed: AtomicU32,
     /// Frames of silence the callback wrote while playing because a ring ran short.
     starved: AtomicU64,
+    /// A pause has faded out (module doc, Silence).
+    silent: AtomicBool,
     /// The device stream failed; the decode thread reopens it.
     lost: AtomicBool,
     device: AtomicU8,
@@ -111,7 +123,7 @@ impl Shared {
     pub(crate) fn new(rate: u32) -> Self {
         Self {
             rate,
-            playing: AtomicBool::new(false),
+            asked: AtomicU8::new(PAUSED),
             wanted: AtomicU64::new(0),
             epoch: AtomicU64::new(0),
             acked: AtomicU64::new(0),
@@ -122,6 +134,7 @@ impl Shared {
             master_bits: AtomicU32::new(1.0_f32.to_bits()),
             speed: AtomicU32::new(u32::from(Speed::NORMAL.percent())),
             starved: AtomicU64::new(0),
+            silent: AtomicBool::new(true),
             lost: AtomicBool::new(false),
             device: AtomicU8::new(0),
             reading: SeqReading::default(),
@@ -175,21 +188,31 @@ impl Shared {
     /// The UI plays segment `epoch` (module doc).
     pub(crate) fn play(&self, epoch: u64) {
         self.wanted.store(epoch, Ordering::Relaxed);
-        self.playing.store(true, Ordering::Release);
+        self.asked.store(PLAYING, Ordering::Release);
+    }
+
+    /// The UI plays once the first picture is there (module doc, Hold).
+    pub(crate) fn hold(&self) {
+        self.asked.store(HELD, Ordering::Release);
     }
 
     pub(crate) fn pause(&self) {
-        self.playing.store(false, Ordering::Release);
+        self.asked.store(PAUSED, Ordering::Release);
     }
 
-    /// Whether the UI wants sound.
+    /// Whether the UI wants sound now.
     pub(crate) fn playing(&self) -> bool {
-        self.playing.load(Ordering::Acquire)
+        self.asked.load(Ordering::Acquire) == PLAYING
+    }
+
+    /// Whether the UI wants no sound, now or once a picture is there.
+    pub(crate) fn paused(&self) -> bool {
+        self.asked.load(Ordering::Acquire) == PAUSED
     }
 
     /// Whether the callback plays segment `adopted`.
     pub(crate) fn plays(&self, adopted: u64) -> bool {
-        self.playing.load(Ordering::Acquire) && self.wanted.load(Ordering::Relaxed) == adopted
+        self.playing() && self.wanted.load(Ordering::Relaxed) == adopted
     }
 
     /// The decode thread starts segment `epoch` at media time `base`: per track the frames written
@@ -281,6 +304,18 @@ impl Shared {
 
     pub(crate) fn starved(&self) -> u64 {
         self.starved.load(Ordering::Acquire)
+    }
+
+    /// The callback handed out a buffer, of `sound` or not; whether a pause has faded out with it.
+    /// Only the callback calls this.
+    pub(crate) fn fell_silent(&self, sound: bool) -> bool {
+        let silent = !sound && self.paused();
+        !self.silent.swap(silent, Ordering::AcqRel) && silent
+    }
+
+    /// Whether the device's stream may stop: the UI wants no sound and the last has faded out.
+    pub(crate) fn may_rest(&self) -> bool {
+        self.paused() && self.silent.load(Ordering::Acquire)
     }
 
     pub(crate) fn report_lost(&self) {

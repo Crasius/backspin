@@ -40,7 +40,7 @@
 //!   them. A report is one decode and one push under the depth ring's
 //!   mutex; nothing allocates after the handle is open (`tests/steady_state.rs`). The thread
 //!   is no pipeline thread and runs below normal priority: in the recorder's below-normal
-//!   priority class (`crate::process`), at the window thread's level, so a depth and the key
+//!   priority class (`bsp_process`), at the window thread's level, so a depth and the key
 //!   press it belongs to are stamped by threads that are scheduled alike.
 //! - **The states** the app shows under "Record press depth" ([`bsp_model::control::AnalogState`])
 //!   go to the control thread whenever the list changes (submodule `reader`, States).

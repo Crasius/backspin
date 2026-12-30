@@ -183,20 +183,16 @@ fn entries(app: &mut App) -> Vec<Entry> {
     };
     page(t!("command.clips"), icons::FILM_STRIP, "", None, Page::Library);
     for (place, icon) in [(Place::Page, icons::STACK), (Place::Settings, icons::GEAR)] {
-        for added in app.host.places.at(&place, None) {
-            if !app.host.places.stands(&added) {
-                continue;
+        for tab in super::pages::tabs(app, &place) {
+            let is_group = tab.pages.len() > 1;
+            for (to, name) in &tab.pages {
+                let (Page::Own(slot) | Page::OwnSettings(slot)) = *to else { continue };
+                let Some(added) = super::pages::added(&app.host, slot) else { continue };
+                let label = if is_group { format!("{}: {name}", tab.title) } else { name.clone() };
+                let whose = if *name == added.addon_name { "" } else { &added.addon_name };
+                let key = added.contribution.key.as_ref();
+                page(&label, super::own_icon(&added).unwrap_or(icon), whose, key, *to);
             }
-            let slot = app.host.slot(&added.addon, &added.contribution.id);
-            let to = if place == Place::Page { Page::Own(slot) } else { Page::OwnSettings(slot) };
-            let own = &added.contribution.title;
-            let (label, whose) = if own.is_empty() || *own == added.addon_name {
-                (&added.addon_name, "")
-            } else {
-                (own, added.addon_name.as_str())
-            };
-            let key = added.contribution.key.as_ref();
-            page(label, super::own_icon(&added).unwrap_or(icon), whose, key, to);
         }
     }
     let settings = t!("settings.name");

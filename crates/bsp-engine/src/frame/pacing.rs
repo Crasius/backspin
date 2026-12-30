@@ -1,4 +1,4 @@
-//! The conversion thread's per-frame logic without the GPU: capture arrivals through the
+//! The conversion's per-frame logic without the GPU: capture arrivals through the
 //! `FramePacer` into encode items (PL-05). It is generic over the frame types, so the
 //! allocation-free test (RS-ENG-02) runs it with plain tokens and the thread with texture leases.
 //!
@@ -7,9 +7,8 @@
 //!   pushed may close it, so at most two leases are parked; [`PARKED`] slots leave room, and a
 //!   full set drops the oldest parked lease (counted).
 //! - **Fresh slot.** An output target from the pool, the conversion into it, then
-//!   [`EncodeItem::Fresh`]. With every target taken, the oldest queued item is dropped (counted)
-//!   and the pool asked again; still none, or a failed conversion, and the slot repeats the last
-//!   frame instead (counted as dropped), so the output rate stays constant.
+//!   [`EncodeItem::Fresh`]. With every target taken, or after a failed conversion, the slot
+//!   repeats the last frame instead (counted as dropped), so the output rate stays constant.
 //! - **Repeated slot.** [`EncodeItem::Repeat`]: the encoder submits its current target again.
 //! - **Counters.** Every loss adds to `frames_dropped`; [`Pacing::publish`] adds the pacer's
 //!   duplicates and paced-out arrivals since the last call.
@@ -17,8 +16,8 @@
 //!   resolution setting and, once an encoder opened, NVENC's largest AV1 frame (even, aspect
 //!   kept, never larger than the content), its width floored to what the session's encoder
 //!   codes (`bsp_encode::width_step`). A later content whose target is larger and smaller
-//!   on neither axis, and stays so for [`GROW_HOLD`] ([`SizeFollow`]), is proposed to the encoder
-//!   thread, which takes it while no recording's feed is installed ([`OutputSize`]): one file
+//!   on neither axis, and stays so for [`GROW_HOLD`] ([`SizeFollow`]), is proposed to the
+//!   encoder, which takes it while no recording's feed is installed ([`OutputSize`]): one file
 //!   keeps one size, so a recording keeps its own and the output grows after it. A content whose
 //!   target is smaller on any axis keeps the current output and is scaled into it, as is a
 //!   larger one while a recording runs. The size outlives the session's video stages, so a
@@ -32,13 +31,10 @@ use bsp_model::settings::OutputResolution;
 use bsp_model::time::{TimeSpan, Timestamp};
 use bsp_model::units::{FrameRate, FrameSize};
 
-use crate::frame::handoff::HandOff;
 #[cfg(test)]
 use crate::frame::trace;
 use crate::stats::StageCounters;
 
-/// Frames the encode hand-off holds (module doc of `crate`, Queues).
-pub(crate) const ENCODE_DEPTH: usize = 2;
 /// Capture leases waiting for the pacer's decision.
 pub(crate) const PARKED: usize = 4;
 
@@ -77,7 +73,7 @@ fn fit_within(size: FrameSize, max: FrameSize) -> FrameSize {
     FrameSize::new(even(w), even(h))
 }
 
-/// The conversion thread's half of the output size (module doc, Output size).
+/// The conversion's half of the output size (module doc, Output size).
 #[derive(Debug, Default)]
 pub(crate) struct SizeFollow {
     /// A larger target and since when it holds.
@@ -112,13 +108,13 @@ impl SizeFollow {
     }
 }
 
-/// The session's output size between the conversion and the encoder threads (module doc,
+/// The session's output size between the conversion and the encoder (module doc,
 /// Output size): each value is a size packed into a `u64`, 0 for none.
 #[derive(Debug, Default)]
 pub(crate) struct OutputSize {
     /// The size the conversion writes and the encoder encodes.
     current: AtomicU64,
-    /// A larger size the conversion thread asks for.
+    /// A larger size the conversion asks for.
     proposed: AtomicU64,
     /// NVENC's largest AV1 frame, once an encoder opened.
     max: AtomicU64,
@@ -138,7 +134,7 @@ impl OutputSize {
         set.map_or_else(|current| unpack(current).unwrap_or(first), |_| first)
     }
 
-    /// The conversion thread asks for `size` (`Some`) or takes its question back (`None`).
+    /// The conversion asks for `size` (`Some`) or takes its question back (`None`).
     pub(crate) fn propose(&self, size: Option<FrameSize>) {
         self.proposed.store(size.map_or(0, pack), Ordering::Release);
     }
@@ -147,7 +143,7 @@ impl OutputSize {
         unpack(self.proposed.load(Ordering::Acquire))
     }
 
-    /// The encoder thread takes the proposal: it becomes the current size.
+    /// The encoder takes the proposal: it becomes the current size.
     pub(crate) fn accept(&self) -> Option<FrameSize> {
         let proposed = self.proposed.swap(0, Ordering::AcqRel);
         let size = unpack(proposed)?;
@@ -175,15 +171,13 @@ fn unpack(value: u64) -> Option<FrameSize> {
     (value != 0).then_some(size)
 }
 
-/// What the conversion thread hands to the encoder thread.
+/// What the conversion hands to the encoder.
 pub(crate) enum EncodeItem<T> {
     /// A newly converted frame for the slot at `pts`.
     Fresh { target: T, pts: Timestamp },
     /// The slot at `pts` shows the last frame again.
     Repeat { pts: Timestamp },
 }
-
-pub(crate) type EncodeHandOff<T> = HandOff<EncodeItem<T>, ENCODE_DEPTH>;
 
 /// The GPU side of a fresh slot.
 pub(crate) trait Convert {
@@ -196,6 +190,9 @@ pub(crate) trait Convert {
     /// Converts `source` into `target`; `false` when the GPU refused (logged by the
     /// implementation).
     fn convert(&mut self, source: &Self::Source, target: &Self::Target) -> bool;
+
+    /// `source` is decided on and needed no more; its conversion was queued if `is_converted`.
+    fn done(&mut self, source: Self::Source, is_converted: bool);
 }
 
 /// The pacer and the decisions it feeds (module doc).
@@ -228,7 +225,7 @@ impl<C: Convert> Pacing<C> {
         &mut self,
         at: Timestamp,
         source: C::Source,
-        out: &EncodeHandOff<C::Target>,
+        out: &mut impl FnMut(EncodeItem<C::Target>),
     ) {
         let seq = self.stage.park(source);
         #[cfg(test)]
@@ -237,8 +234,14 @@ impl<C: Convert> Pacing<C> {
         self.pacer.push(at, seq, &mut |paced| stage.decide(paced, out));
     }
 
-    /// Closes the slots that ended a period before `now` (a stall's duplicates).
-    pub(crate) fn tick(&mut self, now: Timestamp, out: &EncodeHandOff<C::Target>) {
+    /// When [`Self::tick`] closes the next slot, unless an arrival closes it before
+    /// (`FramePacer::next_close`).
+    pub(crate) fn next_close(&self) -> Option<Timestamp> {
+        self.pacer.next_close()
+    }
+
+    /// Closes the slots whose time ran out by `now` (a stall's duplicates).
+    pub(crate) fn tick(&mut self, now: Timestamp, out: &mut impl FnMut(EncodeItem<C::Target>)) {
         let stage = &mut self.stage;
         #[cfg(test)]
         let before = self.pacer.stats();
@@ -250,11 +253,13 @@ impl<C: Convert> Pacing<C> {
     }
 
     /// Closes the pending slot: the end of the session.
-    pub(crate) fn finish(&mut self, out: &EncodeHandOff<C::Target>) {
+    pub(crate) fn finish(&mut self, out: &mut impl FnMut(EncodeItem<C::Target>)) {
         let stage = &mut self.stage;
         self.pacer.finish(&mut |paced| stage.decide(paced, out));
         for slot in &mut stage.parked {
-            *slot = None;
+            if let Some((_, source)) = slot.take() {
+                stage.convert.done(source, false);
+            }
         }
     }
 
@@ -282,8 +287,9 @@ impl<C: Convert> Stage<C> {
         };
         let Some(at) = free.or_else(|| oldest().map(|(i, _)| i)) else { return seq };
         if let Some(slot) = self.parked.get_mut(at)
-            && slot.replace((seq, source)).is_some()
+            && let Some((_, oldest)) = slot.replace((seq, source))
         {
+            self.convert.done(oldest, false);
             self.dropped += 1;
         }
         seq
@@ -294,7 +300,7 @@ impl<C: Convert> Stage<C> {
         slot.take().map(|(_, source)| source)
     }
 
-    fn decide(&mut self, paced: Paced<u64>, out: &EncodeHandOff<C::Target>) {
+    fn decide(&mut self, paced: Paced<u64>, out: &mut impl FnMut(EncodeItem<C::Target>)) {
         #[cfg(test)]
         trace::record(|_| match paced {
             Paced::Frame { slot, at, frame, repeat } => {
@@ -303,49 +309,33 @@ impl<C: Convert> Stage<C> {
             Paced::Dropped(seq) => trace::Event::Dropped { seq },
         });
         match paced {
-            Paced::Dropped(seq) => drop(self.take(seq)),
-            Paced::Frame { at, repeat: true, .. } => self.send(EncodeItem::Repeat { pts: at }, out),
+            Paced::Dropped(seq) => {
+                if let Some(source) = self.take(seq) {
+                    self.convert.done(source, false);
+                }
+            }
+            Paced::Frame { at, repeat: true, .. } => out(EncodeItem::Repeat { pts: at }),
             Paced::Frame { at, frame, repeat: false, .. } => {
                 let item = match self.take(frame) {
-                    Some(source) => self.fresh(&source, at, out),
+                    Some(source) => self.fresh(source, at),
                     None => self.lost(at),
                 };
-                self.send(item, out);
+                out(item);
             }
         }
     }
 
     /// The item for a fresh slot showing `source` (module doc, Fresh slot).
-    fn fresh(
-        &mut self,
-        source: &C::Source,
-        pts: Timestamp,
-        out: &EncodeHandOff<C::Target>,
-    ) -> EncodeItem<C::Target> {
-        let target = self.convert.acquire().or_else(|| {
-            let oldest = out.pop()?;
-            self.dropped += 1;
-            drop(oldest);
-            self.convert.acquire()
-        });
-        match target {
-            Some(target) if self.convert.convert(source, &target) => {
-                EncodeItem::Fresh { target, pts }
-            }
-            _ => self.lost(pts),
-        }
+    fn fresh(&mut self, source: C::Source, pts: Timestamp) -> EncodeItem<C::Target> {
+        let target = self.convert.acquire();
+        let converted = target.filter(|target| self.convert.convert(&source, target));
+        self.convert.done(source, converted.is_some());
+        converted.map_or_else(|| self.lost(pts), |target| EncodeItem::Fresh { target, pts })
     }
 
     fn lost(&mut self, pts: Timestamp) -> EncodeItem<C::Target> {
         self.dropped += 1;
         EncodeItem::Repeat { pts }
-    }
-
-    fn send(&mut self, item: EncodeItem<C::Target>, out: &EncodeHandOff<C::Target>) {
-        if let Some(evicted) = out.push(item) {
-            self.dropped += 1;
-            drop(evicted);
-        }
     }
 }
 

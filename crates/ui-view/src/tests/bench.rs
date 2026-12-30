@@ -38,7 +38,7 @@ impl Link for Host {
     }
 }
 
-struct NothingKept;
+pub(crate) struct NothingKept;
 
 impl Kept for NothingKept {
     fn load(&self, _: &str) -> Option<Vec<u8>> {
@@ -233,25 +233,30 @@ impl Bench {
         own.into_iter().filter_map(acts).collect()
     }
 
-    /// Another add-on shows `node` in this one's region `name`.
-    pub fn beside(&mut self, name: &str, node: Node) {
-        let addon = |id: &str, own: Contribution| {
-            let setup = Setup { contributions: vec![own], ..Setup::default() };
-            let name = if id == "other" { "Other" } else { "Sample" };
+    /// The add-on `who` shows `node` in the sample's region `name`: another one, or the sample too.
+    pub fn beside(&mut self, who: &str, name: &str, node: Node) {
+        let addon = |id: &str, contributions: Vec<Contribution>| {
+            let setup = Setup { contributions, ..Setup::default() };
+            let name = if id == "sample" { "Sample" } else { "Other" };
             let package = Package { id: id.into(), name: name.into(), setup, ..Package::default() };
             AddonState { package, is_on: true, ..AddonState::default() }
         };
-        let beside = Contribution::new("beside", Place::Region(name.into()), "Beside");
+        let place = Place::Region(format!("sample/{name}"));
+        let beside = Contribution::new("beside", place, "Beside");
         let own = self.added.contribution.clone();
-        let addons = vec![addon("sample", own), addon("other", beside)];
+        let addons = if who == "sample" {
+            vec![addon("sample", vec![own, beside])]
+        } else {
+            vec![addon("sample", vec![own]), addon(who, vec![beside])]
+        };
         self.host.to_app.borrow_mut().push_back(FromHost::Addons(addons));
         self.other = Some(node);
     }
 
-    /// The other add-on answers as soon as it is asked.
+    /// What stands beside answers as soon as it is asked.
     fn answer_beside(&mut self, ctx: &Context) {
         let asked = self.host.said.borrow().iter().find_map(|message| match message {
-            ToHost::Show { view, addon, .. } if addon == "other" => Some(*view),
+            ToHost::Show { view, contribution, .. } if contribution == "beside" => Some(*view),
             _ => None,
         });
         let Some((view, node)) = asked.and_then(|view| Some((view, self.other.take()?))) else {
@@ -271,15 +276,14 @@ impl Bench {
             ground,
         );
         self.places.begin_frame();
-        let mut painter =
-            Painter { places: &self.places, pictures: &mut self.pictures, parts: &mut self.stage };
+        let mut painter = Painter::new(&self.places, &mut self.pictures, &mut self.stage);
         if self.added.contribution.place == Place::Page {
             painter.page(ui, &self.added, &self.about);
         } else {
             painter.view(ui, &self.added, &self.about);
         }
         if self.added.contribution.place == Place::Rail {
-            painter.keys(ui, &self.added, &self.about);
+            painter.keys(ui, &self.added, &self.about, ui.available_width());
         }
         self.answer_beside(ui.ctx());
     }

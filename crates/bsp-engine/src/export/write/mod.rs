@@ -12,12 +12,13 @@
 pub(super) mod keep;
 
 use std::path::Path;
+use std::thread::{Scope, ScopedJoinHandle};
 
 use bsp_media::{
     ClipSummary, MediaError, MediaTime, SampleMeta, SampleSource, SourcedClip, SourcedTrack,
     TrackSpec, VideoSpec, Window,
 };
-use bsp_model::time::{Clock, Timestamp};
+use bsp_model::time::{Clock, TimeSpan, Timestamp};
 
 use super::control::Control;
 use super::fit::Target;
@@ -109,6 +110,60 @@ impl Tracks {
     }
 }
 
+/// The sound of the new file while it is read, on a thread of its own beside the pictures: the
+/// card does not wait for it, and a pause of one does not hold the other.
+#[derive(Default)]
+pub(crate) struct Sounds<'scope> {
+    reading: Option<ScopedJoinHandle<'scope, Result<(Tracks, TimeSpan), ExportError>>>,
+    read: Option<(Tracks, TimeSpan)>,
+}
+
+impl<'scope> Sounds<'scope> {
+    /// Starts reading what `sound` asks for of the part of `clip`; a second call does nothing.
+    pub(crate) fn start(
+        &mut self,
+        scope: &'scope Scope<'scope, '_>,
+        (sound, clip): (&'scope Sound, &'scope Clip),
+        (clock, control): (&'scope dyn Clock, &'scope Control),
+    ) -> Result<(), ExportError> {
+        if self.reading.is_some() || self.read.is_some() {
+            return Ok(());
+        }
+        let read = move || {
+            let started = clock.now();
+            let tracks = Tracks::read(sound, clip, (clock, control), 0, &mut |_| {})?;
+            Ok((tracks, clock.now().since(started)))
+        };
+        let thread = std::thread::Builder::new().name("bsp-export-sound".to_owned());
+        let reading = thread.spawn_scoped(scope, read);
+        self.reading = Some(reading.map_err(|error| ExportError::Thread(error.to_string()))?);
+        Ok(())
+    }
+
+    /// Whether [`Self::wait`] answers at once.
+    pub(crate) fn is_ready(&self) -> bool {
+        self.reading.as_ref().is_none_or(ScopedJoinHandle::is_finished)
+    }
+
+    /// The sound, waited for.
+    pub(crate) fn wait(&mut self) -> Result<&Tracks, ExportError> {
+        if let Some(reading) = self.reading.take() {
+            self.read = Some(reading.join().map_err(|_| no_sound())??);
+        }
+        self.read.as_ref().map(|(tracks, _)| tracks).ok_or_else(no_sound)
+    }
+
+    /// The sound and the time it took to read.
+    pub(crate) fn finish(mut self) -> Result<(Tracks, TimeSpan), ExportError> {
+        self.wait()?;
+        self.read.ok_or_else(no_sound)
+    }
+}
+
+fn no_sound() -> ExportError {
+    ExportError::Thread("the sound ended without its result".to_owned())
+}
+
 /// The new file of one export, ready to be written.
 pub(crate) struct NewFile<'a> {
     pub clip: &'a Clip,
@@ -170,6 +225,10 @@ impl NewFile<'_> {
         told: &mut dyn FnMut(Event),
     ) -> Result<ClipSummary, ExportError> {
         let track = &self.clip.track;
+        if track.is_reordered() {
+            let why = "a copy of frames that are not stored as they are shown";
+            return Err(MediaError::Unsupported(why).into());
+        }
         let kept = track.samples.get(self.clip.key..=self.clip.last).unwrap_or(&[]);
         let origin = track.samples.get(self.clip.first).map_or(0, |sample| sample.pts);
         let video: Vec<SampleMeta> = kept

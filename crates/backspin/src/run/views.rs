@@ -4,6 +4,7 @@ use std::any::Any;
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
+use backspin_contract::limits::ANSWERS;
 use backspin_contract::message::{FromAddon, ViewId};
 use backspin_contract::place::Subject;
 use backspin_contract::view::{HandAt, Phase, Value};
@@ -13,17 +14,14 @@ use super::held::{self, Local};
 use super::{Draw, Program, passed_over, spawn, subject, with, working_at};
 use crate::action::Handler;
 
-/// The answers of a view a click still finds its handler in (our own). A view that reads its storage
-/// or a state is drawn several times in a row when a clip is through, before the app has shown one of
-/// them.
-const ANSWERS: usize = 8;
-
 /// A view on the screen.
 pub(super) struct Live {
     /// Which contribution.
     pub(super) name: String,
     /// The method that draws it, for a message to the author; empty where there is none.
     pub(super) method: String,
+    /// The area it stands around or instead of, whose parts it can put into its view.
+    pub(super) area: Option<String>,
     pub(super) draw: Draw,
     pub(super) owner: Rc<dyn Any>,
     pub(super) subject: Rc<Subject>,
@@ -64,6 +62,7 @@ pub(super) fn show(
     };
     let live = Live {
         method: program.method(&contribution).unwrap_or_default(),
+        area: program.area(&contribution),
         name: contribution,
         draw,
         owner,

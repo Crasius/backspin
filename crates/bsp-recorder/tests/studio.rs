@@ -19,8 +19,10 @@ use bsp_media::sound::SoundReader;
 use bsp_media::test_support::{TempDir, write_clip, write_nal_clip};
 use bsp_model::clip::{AudioTrackKind, ClipKind, Sidecar, VideoCodec};
 use bsp_model::time::{ManualClock, TimeSpan};
+use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::picture::{self, Stamp};
-use bsp_store::library::{ClipEntry, read_entry, write_new};
+use bsp_store::library::{ClipEntry, ClipName, read_entry, write_new};
 use bsp_studio::worker::Recorder;
 use bsp_studio::{Cancel, Library, Made, Studio, Work};
 
@@ -31,13 +33,18 @@ struct Folder {
 }
 
 impl Library for Folder {
+    fn catalogue(&self) -> Arc<Catalogue> {
+        let own = |name| self.dir.join(name);
+        Catalogue::of(&AppPaths::new(own("config"), own("local"), self.dir.clone()))
+    }
+
     fn clip(&self, clip: ClipId) -> Result<ClipEntry, Fault> {
         let missing = || Fault { kind: FaultKind::Missing, text: "no such clip".to_owned() };
         self.clips.get(&clip).cloned().ok_or_else(missing)
     }
 
-    fn place(&self, sidecar: &Sidecar) -> io::Result<PathBuf> {
-        Ok(self.dir.join(format!("{}.mp4", sidecar.title.as_deref().unwrap_or("new"))))
+    fn place(&self, sidecar: &Sidecar) -> io::Result<ClipName> {
+        ClipName::take(&self.dir, sidecar.title.as_deref().unwrap_or("new"))
     }
 
     fn added(&self, _entry: ClipEntry) {}

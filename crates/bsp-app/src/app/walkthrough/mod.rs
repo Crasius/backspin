@@ -37,6 +37,7 @@
 mod about_shots;
 mod addon_sheet_walkthrough;
 mod addons_walkthrough;
+mod areas_walkthrough;
 mod audit_walkthrough;
 mod clip_saved_walkthrough;
 pub(in crate::app) mod clips;
@@ -99,10 +100,12 @@ use egui::accesskit::Role;
 use egui::{Vec2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
+use ui_base::platform::gl::Renderer;
 use ui_base::platform::hit_test::{self, CaptionButton, Hit, WindowFrame};
 use ui_editor::DiskFiles;
 use ui_library::DiskWrites;
 use ui_player::Sound;
+use ui_shell::test_support::Opened;
 use ui_theme::test_support::wait::{Wake, Wakes};
 use ui_theme::test_support::{clip_audit, clip_check, shots};
 
@@ -207,12 +210,12 @@ impl World {
         Parts {
             settings: settings_file::load(&paths),
             ui_state: json_file::load_json(&paths.ui_state_file()),
-            paths,
             clock: Arc::new(clock),
             utc_offset_minutes: || 0,
             pictures: clips::plain_pictures(),
             writes: Arc::new(DiskWrites),
-            editor_files: Arc::new(DiskFiles { export: no_worker() }),
+            editor_files: Arc::new(DiskFiles { paths: paths.clone(), export: no_worker() }),
+            paths,
             layers: crate::app::exports::layers::Layers::default(),
             delete: super::retention::delete_for_good,
             addons: super::parts::AddonParts::none(),
@@ -262,16 +265,15 @@ impl World {
         let repaint = wakes.wake();
         let later = Arc::new(AtomicBool::new(false));
         let asked_later = Arc::clone(&later);
-        let mut harness = Harness::builder()
-            .with_size(WINDOW)
-            .with_max_steps(64)
-            .with_context_setup(move |ctx| {
-                ui_theme::test_support::install(ctx);
-                ui_widgets::install(ctx);
-                let later = Some(later_wake(&asked_later));
-                ui_theme::test_support::wait::tap(ctx, Arc::clone(&repaint), later);
-            })
-            .build_eframe(|cc| crate::app::start(cc, parts));
+        let harness = Harness::builder().with_size(WINDOW).with_max_steps(64);
+        let mut harness = ui_shell::test_support::open(harness, move |ctx| {
+            ui_theme::test_support::install(ctx);
+            ui_widgets::install(ctx);
+            let later = Some(later_wake(&asked_later));
+            ui_theme::test_support::wait::tap(ctx, Arc::clone(&repaint), later);
+            // A frame of the harness has no window.
+            crate::app::start((ctx, &ui_shell::Frame::default()), Renderer::default(), parts)
+        });
         harness.state_mut().integrate_for_test();
         let counted_out = wakes.wake();
         harness.state().background.on_count_out(move || counted_out());
@@ -290,7 +292,7 @@ pub fn store_about() -> ui_settings::About {
 }
 
 pub struct Stage {
-    pub harness: Harness<'static, App>,
+    pub harness: Harness<'static, Opened<App>>,
     pub world: World,
     /// What asks for the next frame (module doc).
     pub wakes: Wakes,

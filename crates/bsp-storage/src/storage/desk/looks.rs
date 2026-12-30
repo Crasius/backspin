@@ -139,7 +139,7 @@ impl PlaceDesk {
             }
             Step::Ended(looked) => {
                 let Some((wanted, _)) = self.looks.running.take() else { return };
-                let Looked { added, missing, why } = looked;
+                let Looked { added, missing, unproven, why } = looked;
                 tracing::info!(
                     "{added} clips of {} came back, {missing} are not here.",
                     self.way.id
@@ -147,7 +147,8 @@ impl PlaceDesk {
                 if let Some(why) = &why {
                     tracing::warn!("Not every clip was looked at: {}", why.source());
                 }
-                self.has_looked(wanted, (added, why.as_ref()));
+                let unproven = (unproven > 0).then(|| kept!("storage.unproven", count = unproven));
+                self.has_looked(wanted, (added, why.as_ref().or(unproven.as_ref())));
                 if wanted == Wanted::Gone {
                     return;
                 }

@@ -113,7 +113,7 @@ fn the_list_of_parts_at_the_finish_names_each_etag_and_checksum() {
     let piece = |number: u32, etag: &str, crc64nvme| PieceDone {
         number,
         len: 5,
-        md5: crate::verify::Md5::of(b"x"),
+        md5: Some(crate::verify::Md5::of(b"x")),
         etag: etag.to_owned(),
         crc64nvme,
     };
@@ -161,17 +161,29 @@ fn a_list_of_parts_is_read_whole_or_not_at_all() {
 fn a_list_of_unfinished_uploads_is_read_page_by_page() {
     let last = "<ListMultipartUploadsResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">\
         <Bucket>b</Bucket><IsTruncated>false</IsTruncated>\
-        <Upload><Key>clips/cs2/a &amp; b.mp4</Key><UploadId>id-1</UploadId></Upload>\
-        <Upload><Key>clips/cs2/c.mp4</Key><UploadId>id-2</UploadId></Upload>\
+        <Upload><Key>clips/cs2/a &amp; b.mp4</Key><UploadId>id-1</UploadId>\
+        <Initiated>2026-12-30T04:35:08.000Z</Initiated></Upload>\
+        <Upload><Key>clips/cs2/c.mp4</Key><UploadId>id-2</UploadId>\
+        <Initiated>2028-02-29T23:59:59Z</Initiated></Upload>\
+        <Upload><Key>clips/cs2/d.mp4</Key><UploadId>id-3</UploadId>\
+        <Initiated>30 December 2026</Initiated></Upload>\
         <Upload><Key>no id</Key></Upload>\
         </ListMultipartUploadsResult>";
     let page = unfinished_page(last).unwrap();
-    let found: Vec<(&str, Option<&str>)> = page
+    let found: Vec<_> = page
         .uploads
         .iter()
-        .map(|upload| (upload.object.as_str(), upload.upload_id.as_deref()))
+        .map(|Unfinished { session, since }| {
+            let since = since.map(|since| since.as_unix_millis() / 1000);
+            (session.object.as_str(), session.upload_id.as_deref(), since)
+        })
         .collect();
-    assert_eq!(found, [("clips/cs2/a & b.mp4", Some("id-1")), ("clips/cs2/c.mp4", Some("id-2"))]);
+    let expected = [
+        ("clips/cs2/a & b.mp4", Some("id-1"), Some(1_798_605_308)),
+        ("clips/cs2/c.mp4", Some("id-2"), Some(1_835_481_599)),
+        ("clips/cs2/d.mp4", Some("id-3"), None),
+    ];
+    assert_eq!(found, expected);
     assert_eq!(page.next, None);
 
     let more = "<ListMultipartUploadsResult><IsTruncated>true</IsTruncated>\
@@ -199,7 +211,12 @@ fn a_list_of_versions_gives_every_version_and_marker_with_its_id() {
     let page = versions_page(xml).unwrap();
     let name = "a & b.mp4".to_owned();
     let marker = "4_z61_f40_d2022_m23_c004_v04_t0050".to_owned();
-    assert_eq!(page.versions, [(name.clone(), "v1".to_owned()), (name.clone(), marker)]);
+    let of = |id: &str, etag: Option<&str>| Version {
+        key: name.clone(),
+        id: id.to_owned(),
+        etag: etag.map(str::to_owned),
+    };
+    assert_eq!(page.versions, [of("v1", Some("\"85f3\"")), of(&marker, None)]);
     assert_eq!(page.next, Some((name, "v1".to_owned())));
 
     let last = versions_page(

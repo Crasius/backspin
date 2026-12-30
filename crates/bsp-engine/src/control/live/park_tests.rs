@@ -122,7 +122,7 @@ fn only_kill(settings: &mut Settings, game: &str, before: i64, after: i64) {
     });
 }
 
-/// A kill of `game`'s detector at `time`, as the conversion thread sends it.
+/// A kill of `game`'s detector at `time`, as the video thread sends it.
 fn kill_at(game: &GameId, time: Timestamp) -> ControlMessage {
     let kind = declared(game.as_str(), KILL);
     let event = Event::new(kind, time, EventSource::Detector);
@@ -480,7 +480,7 @@ fn a_retarget_during_a_recording_keeps_the_new_file_waiting_for_a_refused_resume
     harness.see(&finals(), 7);
     let waiting = live(&harness, &finals());
     assert!(waiting.parked_since().is_some(), "the first resume try failed");
-    assert!(waiting.feed.is_some() && waiting.audio_feed.is_some(), "the new file's feeds wait");
+    assert!(waiting.feed.is_some() && !waiting.audio_feeds.is_empty(), "the new file's feeds wait");
     assert_eq!(harness.control.last_recording, recordings + 1, "a new file");
     assert!(harness.control.recording.is_some(), "it runs");
     assert!(harness.run(&finals()).session.recording(), "the session records on");
@@ -491,7 +491,7 @@ fn a_retarget_during_a_recording_keeps_the_new_file_waiting_for_a_refused_resume
     effects::follow_device(&mut harness.control);
     let resumed = live(&harness, &finals());
     assert_eq!(resumed.parked_since(), None, "resumed on the later try");
-    assert!(resumed.feed.is_none() && resumed.audio_feed.is_none(), "the feeds went on");
+    assert!(resumed.feed.is_none() && resumed.audio_feeds.is_empty(), "the feeds went on");
     assert!(harness.run(&finals()).session.recording(), "still recording");
     harness.end();
 }

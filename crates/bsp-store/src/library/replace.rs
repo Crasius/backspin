@@ -5,12 +5,11 @@
 //! keeps its id, its names and its place in the library.
 //!
 //! **The input track** ([`super::input`]). A clip with a companion `<stem>.bspinput` is
-//! cut with it: the caller writes the cut companion beside the new video, at
-//! [`input_path`] of the new video's path, and it takes the place of
-//! the clip's companion in the same call. A new video without one leaves the clip without a
-//! companion, because the old track's times are those of the old video. When the clip had one, or a
-//! copy may hold one, the sidecar says so (`input_removed`), or the old video's track would come
-//! back from that copy.
+//! cut with it ([`cut_video`]), or keeps it: then the caller puts it beside the new video, at
+//! [`input_path`] of the new video's path. It takes the place of the clip's companion in the same
+//! call. A new video without one leaves the clip without a companion, because the old track's times
+//! are those of the old video. When the clip had one, or a copy may hold one, the sidecar says so
+//! (`input_removed`), or the old video's track would come back from that copy.
 //!
 //! **Either all of it or nothing.** A video, its companion and its sidecar are three files, and
 //! no call replaces them at once, so the steps are ordered to be undone:
@@ -42,14 +41,14 @@
 
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use bsp_i18n::t;
 use bsp_model::clip::Sidecar;
 use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
-use super::input::{InputSwap, input_path};
+use super::input::{InputSwap, Part, input_path};
 use super::lock::{ClipLock, Held};
 use super::ops::file_name;
 use super::scan::wall_time;
@@ -66,6 +65,25 @@ pub fn replace_video(
     replacement: &Path,
     change: impl FnOnce(&mut Sidecar),
 ) -> io::Result<ClipEntry> {
+    replace(entry, (replacement, input_path(replacement)), change)
+}
+
+/// [`replace_video`] by a part of the clip's own, `cut`, with the same part of its input track. The
+/// part of a track that did not become the clip's goes.
+pub fn cut_video(
+    entry: &ClipEntry,
+    (cut, part): (&Path, Option<Part>),
+    change: impl FnOnce(&mut Sidecar),
+) -> io::Result<ClipEntry> {
+    let track = part.as_ref().map_or_else(|| input_path(cut), |part| part.path().to_owned());
+    replace(entry, (cut, track), change)
+}
+
+fn replace(
+    entry: &ClipEntry,
+    replacement: (&Path, PathBuf),
+    change: impl FnOnce(&mut Sidecar),
+) -> io::Result<ClipEntry> {
     let _lock = ClipLock::take(entry.id)?;
     let replaced = replace_files(entry, replacement, change);
     // Whatever came of it: a failure may have left the clip without its video.
@@ -73,10 +91,11 @@ pub fn replace_video(
     replaced
 }
 
-/// [`replace_video`]'s steps on the disk; the caller holds the clip's lock.
+/// [`replace_video`]'s steps on the disk, with the new companion at `track`; the caller holds the
+/// clip's lock.
 fn replace_files(
     entry: &ClipEntry,
-    replacement: &Path,
+    (replacement, track): (&Path, PathBuf),
     change: impl FnOnce(&mut Sidecar),
 ) -> io::Result<ClipEntry> {
     let mut held = Held::read(&entry.sidecar_path, entry.id)?;
@@ -105,13 +124,13 @@ fn replace_files(
     };
     // What a removal that died left here is no track of the clip, and neither is a part of it.
     if held.sidecar.input_removed
-        && let Err(error) = fs::remove_file(input_path(replacement))
+        && let Err(error) = fs::remove_file(&track)
         && error.kind() != io::ErrorKind::NotFound
     {
         undo_video();
         return Err(error);
     }
-    let input = match InputSwap::begin(video_path, replacement) {
+    let input = match InputSwap::begin(video_path, track) {
         Ok(input) => input,
         Err(error) => {
             tracing::warn!("{}: its input track was not replaced: {error}", video_path.display());

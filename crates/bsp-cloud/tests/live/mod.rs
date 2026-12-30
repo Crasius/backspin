@@ -39,7 +39,7 @@ use bsp_cloud::settings::{Addressing, S3Provider, S3Target as S3Settings};
 use bsp_cloud::target::s3::S3Target;
 use bsp_cloud::target::{
     ByteRange, ObjectPlan, Piece, PieceDone, Probe, RemoteRef, RemoteStat, Resume, Session, Target,
-    TargetError, TargetTraits,
+    TargetError, TargetTraits, Unfinished,
 };
 
 use raw::{Account, Raw};
@@ -216,10 +216,11 @@ impl Live {
                 for upload in uploads {
                     swept.uploads += 1;
                     spend(0, 0, 1);
-                    if let Err(error) = target.abort(&upload) {
-                        swept
-                            .stays
-                            .push(format!("unfinished upload of {}: {error}", upload.object));
+                    if let Err(error) = target.abort(&upload.session) {
+                        swept.stays.push(format!(
+                            "unfinished upload of {}: {error}",
+                            upload.session.object
+                        ));
                     }
                 }
             }
@@ -280,7 +281,7 @@ impl Target for Metered<'_> {
         spend(0, 0, u64::from(session.upload_id.is_some()));
         self.inner.abort(session)
     }
-    fn unfinished(&self, object: Option<&str>) -> Result<Vec<Session>, TargetError> {
+    fn unfinished(&self, object: Option<&str>) -> Result<Vec<Unfinished>, TargetError> {
         spend(0, 0, 1);
         self.inner.unfinished(object)
     }

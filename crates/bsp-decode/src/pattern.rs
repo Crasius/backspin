@@ -14,25 +14,27 @@
 //!   [`DecodeError`]), in place of the old seams that hid a decoder.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use bsp_media::VideoConfig;
 use bsp_media::codec::av1::{Chroma, is_sync_sample};
 use bsp_media::codec::nal::sample_units;
 use bsp_model::clip::VideoCodec;
 
-use crate::decoder::{Decoded, Session};
+use crate::decoder::{Decoded, Output, Session, Wanted};
 use crate::error::DecodeError;
 use crate::gpu::Backend;
 use crate::host::HostPicture;
 
 /// How the pattern backend answers (module doc).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Plan {
     /// Frames held in flight: a sample's frame comes out this many sends later, or at the drain.
     pub delay: usize,
     /// The open fails with this.
     pub refusal: Option<DecodeError>,
+    /// Counts the pictures drawn: the wanted frames, each of which a real backend copies.
+    pub drawn: Option<&'static AtomicUsize>,
 }
 
 /// A test holds the real adapter (`test_support::hardware`, one at a time).
@@ -108,6 +110,7 @@ pub(crate) struct PatternSession {
     bit_depth: u8,
     full_chroma: bool,
     delay: usize,
+    drawn: Option<&'static AtomicUsize>,
     /// The decoder header went in since the open or the last flush.
     primed: bool,
     /// The pts of the last sample since the prime.
@@ -129,6 +132,7 @@ impl PatternSession {
             bit_depth: info.bit_depth,
             full_chroma: matches!(info.chroma, Chroma::Yuv444),
             delay: plan.delay,
+            drawn: plan.drawn,
             primed: false,
             last: None,
             held: VecDeque::new(),
@@ -138,6 +142,17 @@ impl PatternSession {
     fn broken(what: &'static str) -> DecodeError {
         tracing::error!(what, "decode: the pattern backend saw the contract broken");
         DecodeError::Failed { backend: Backend::Pattern, call: what, code: 0 }
+    }
+
+    /// The frame of `pts`, drawn when it is `wanted` and counted ([`Plan::drawn`]).
+    fn output(&self, pts: i64, wanted: Wanted<'_>) -> Result<Output, DecodeError> {
+        if !wanted(pts) {
+            return Ok(Output::unwanted(pts));
+        }
+        if let Some(drawn) = self.drawn {
+            drawn.fetch_add(1, Ordering::Relaxed);
+        }
+        self.decoded(pts).map(Output::of)
     }
 
     fn decoded(&self, pts: i64) -> Result<Decoded, DecodeError> {
@@ -158,7 +173,12 @@ impl Session for PatternSession {
         Ok(())
     }
 
-    fn send(&mut self, sample: &mut [u8], pts: i64) -> Result<(), DecodeError> {
+    fn send(
+        &mut self,
+        sample: &mut [u8],
+        pts: i64,
+        _wanted: Wanted<'_>,
+    ) -> Result<(), DecodeError> {
         if !self.primed {
             return Err(Self::broken("the decoder header before a sample"));
         }
@@ -174,15 +194,15 @@ impl Session for PatternSession {
         Ok(())
     }
 
-    fn receive(&mut self) -> Result<Option<Decoded>, DecodeError> {
+    fn receive(&mut self, wanted: Wanted<'_>) -> Result<Option<Output>, DecodeError> {
         if self.held.len() <= self.delay {
             return Ok(None);
         }
-        self.held.pop_front().map(|pts| self.decoded(pts)).transpose()
+        self.drain(wanted)
     }
 
-    fn drain(&mut self) -> Result<Option<Decoded>, DecodeError> {
-        self.held.pop_front().map(|pts| self.decoded(pts)).transpose()
+    fn drain(&mut self, wanted: Wanted<'_>) -> Result<Option<Output>, DecodeError> {
+        self.held.pop_front().map(|pts| self.output(pts, wanted)).transpose()
     }
 
     fn flush(&mut self) -> Result<(), DecodeError> {

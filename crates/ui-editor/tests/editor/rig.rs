@@ -22,6 +22,7 @@ use std::sync::{Arc, Mutex};
 use bsp_i18n::{Language, set_language};
 use bsp_media::test_support::TempDir;
 use bsp_model::time::{Clock, ManualClock, Timestamp};
+use bsp_store::AppPaths;
 use bsp_store::library::ClipEntry;
 use egui::{Key, Modifiers, Painter, Rect, UiBuilder, Vec2, pos2};
 use egui_kittest::Harness;
@@ -190,6 +191,8 @@ impl Rig {
             setup.surface.unwrap_or_else(|| Box::new(RecordingSurface(Arc::clone(&painted))));
         let player = Player::with_surface(env, surface);
         let background = Background::new(harness.ctx.clone());
+        let own = |name| dir.path().join(name);
+        let paths = AppPaths::new(own("config"), own("local"), dir.path().to_path_buf());
         let editor_env = EditorEnv {
             clock: Arc::clone(&clock) as Arc<dyn Clock>,
             spawner: background.spawner(),
@@ -197,7 +200,7 @@ impl Rig {
             kept: None,
             utc_offset_minutes: 60,
             labels: setup.labels,
-            files: Arc::new(DiskFiles { export: setup.export }),
+            files: Arc::new(DiskFiles { paths, export: setup.export }),
         };
         let name = name.to_owned();
         let mut rig =
@@ -371,7 +374,7 @@ fn frame(ui: &mut egui::Ui, shell: &mut Shell) {
         shell.overlays.begin_frame(editor);
         &shell.overlays.places
     };
-    let painter = ui_view::Painter { places, pictures: &mut pictures, parts: &mut parts };
+    let painter = ui_view::Painter::new(places, &mut pictures, &mut parts);
     let shown = editor.show(&mut stage, &mut shell.toasts, Some(painter));
     shell.toast_rect = ui_widgets::feedback::toast::show(ui.ctx(), &mut shell.toasts, shown.toasts);
     shell.places = Some(shown.places);

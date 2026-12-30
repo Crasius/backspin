@@ -46,6 +46,19 @@ use self::modes::{Mode, map_name};
 /// number, under the round's end screen and the buy phase; not tested.
 pub const ROUND_BREAK: TimeSpan = TimeSpan::from_secs(7);
 
+/// What a line has that says something ([`ValorantLog::read`]).
+const LOOP_STATE: &str = "Loopstate changed from ";
+const MAP_LOAD: &str = "LogMapLoadModel: Update: ";
+const MATCH_ID: &str = "[Match Load Times] MatchId: ";
+const ROUND_ENDED: &str = "OnRoundEnded for round '";
+const MATCH_ENDED: &str = "LogShooterGameState: Match Ended: ";
+const VERSION: &str = "CI server version: ";
+const PD_HOST: &str = "https://pd.";
+
+/// All of them: the log's other lines never leave the recorder (`LogDef::texts`).
+pub const TEXTS: &[&str] =
+    &[LOOP_STATE, MAP_LOAD, MATCH_ID, ROUND_ENDED, MATCH_ENDED, VERSION, PD_HOST];
+
 /// What VALORANT's match report needs to find a finished match (module doc, The report query).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RiotMatch {
@@ -113,23 +126,21 @@ impl LogTracker for ValorantLog {
 impl ValorantLog {
     /// The facts of the line `text`, written at `at` (module doc).
     fn read(&mut self, at: WallTime, text: &str) {
-        if let Some(to) =
-            after(text, "Loopstate changed from ").and_then(|s| s.split(" to ").nth(1))
-        {
+        if let Some(to) = after(text, LOOP_STATE).and_then(|s| s.split(" to ").nth(1)) {
             self.loop_state(at, to.trim());
-        } else if let Some(update) = after(text, "LogMapLoadModel: Update: ") {
+        } else if let Some(update) = after(text, MAP_LOAD) {
             self.map_load(at, update);
-        } else if let Some(id) = after(text, "[Match Load Times] MatchId: ") {
+        } else if let Some(id) = after(text, MATCH_ID) {
             self.match_id(at, id);
-        } else if let Some(round) = after(text, "OnRoundEnded for round '") {
+        } else if let Some(round) = after(text, ROUND_ENDED) {
             self.round_ended(at, round);
-        } else if text.contains("LogShooterGameState: Match Ended: ") {
+        } else if text.contains(MATCH_ENDED) {
             self.match_ended(at);
-        } else if let Some(version) = after(text, "CI server version: ") {
+        } else if let Some(version) = after(text, VERSION) {
             let version = version.split_whitespace().next().unwrap_or_default();
             self.client_version = (!version.is_empty()).then(|| version.to_owned());
         }
-        if let Some(host) = after(text, "https://pd.").and_then(pd_host) {
+        if let Some(host) = after(text, PD_HOST).and_then(pd_host) {
             self.pd_host = Some(host);
         }
     }

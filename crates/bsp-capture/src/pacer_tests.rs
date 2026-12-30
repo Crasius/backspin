@@ -1,4 +1,4 @@
-use bsp_model::time::{HNS_PER_SEC, Timestamp};
+use bsp_model::time::{HNS_PER_SEC, TimeSpan, Timestamp};
 use bsp_model::units::FrameRate;
 use bsp_testkit::{CountingAllocator, count_allocations};
 
@@ -387,4 +387,36 @@ fn pacing_allocates_nothing_in_steady_state() {
     });
     assert_eq!(allocations, 0);
     assert!(pacer.stats().fresh > 9_000);
+}
+
+/// The consumer sleeps until [`FramePacer::next_close`]: nothing closes before it, a slot closes
+/// at it, for whole and broken rates, with a pending arrival, in a stall and after jitter moved
+/// the phase.
+#[test]
+fn the_next_close_is_the_first_moment_that_closes_a_slot() {
+    let tick = TimeSpan::from_hns(1);
+    for rate in [FrameRate::new(60, 1), FrameRate::new(144, 1), FrameRate::new(60_000, 1001)] {
+        let mut pacer = FramePacer::new(rate).unwrap();
+        assert_eq!(pacer.next_close(), None, "{rate:?}: no slot is open before the first arrival");
+        let period = rate.frame_duration().as_hns();
+        let mut jitter = Jitter(0x1234_5678);
+        let mut stamp = 0;
+        for id in 0..400_usize {
+            pacer.push(at(stamp), id, &mut |_| {});
+            // Every tenth arrival is followed by a stall of a few slots.
+            for _ in 0..if id % 10 == 0 { 4 } else { 1 } {
+                let close = pacer.next_close().unwrap();
+                let mut closed = 0;
+                pacer.advance(close - tick, &mut |_| closed += 1);
+                assert_eq!(closed, 0, "{rate:?}: arrival {id}: nothing closes before it");
+                assert_eq!(pacer.next_close(), Some(close), "{rate:?}: arrival {id}");
+                if id % 10 == 0 {
+                    pacer.advance(close, &mut |_| closed += 1);
+                    assert_eq!(closed, 1, "{rate:?}: arrival {id}: one slot closes at it");
+                    stamp = close.since(at(0)).as_hns();
+                }
+            }
+            stamp += period + jitter.between(-period / 5, period / 5);
+        }
+    }
 }

@@ -5,12 +5,13 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use backspin_contract::area;
 use backspin_contract::name_of;
 use backspin_contract::op::Words;
 use backspin_contract::package::{
     CODE_FILE, COMPILED_FILE, PACKAGE_FILE, Package, Permission, SettingKind, Setup,
 };
-use backspin_contract::place::{Contribution, Place};
+use backspin_contract::place::{Contribution, Place, Stands};
 use bsp_integration::Description;
 use bsp_wasm::Engine;
 
@@ -24,31 +25,56 @@ const FOLDERS: &[&str] = &["pictures", "game"];
 
 /// Builds `projects` and writes a package for each: into `to`, or beside what cargo builds.
 pub(crate) fn pack(projects: &[Project], to: Option<&Path>) -> Result {
+    let left = each(projects, |engine, own, made| write(engine, own, &made, to))?;
+    if left.is_empty() { Ok(()) } else { Err(format!("no package of {}", left.join(", "))) }
+}
+
+/// Everything [`pack`] looks at, without a package: the author reads what is wrong, what each adds
+/// and what of that may not be what they mean.
+pub(crate) fn check(projects: &[Project]) -> Result {
+    let left = each(projects, |_, _, made| {
+        say(made.told(None));
+        Ok(())
+    })?;
+    if left.is_empty() { Ok(()) } else { Err(format!("look at {} again", left.join(", "))) }
+}
+
+/// Builds each, asks it what it adds and does `then` with that; the ids of those that did not get
+/// so far, whose reasons the author has read.
+fn each(
+    projects: &[Project],
+    then: impl Fn(&Engine, &Project, Made) -> Result,
+) -> Result<Vec<&str>> {
     let all: Vec<_> = projects.iter().filter(|own| own.fault.is_none()).collect();
     let engine = Engine::new().map_err(|error| error.to_string())?;
     let mut left = Vec::new();
     // Together, what they share is built once. When one does not build, the others still can.
     let together = build::modules(&all, Speed::Small);
-    if together.is_err() && projects.len() == 1 {
-        return together;
+    if projects.len() == 1 {
+        together.clone()?;
     }
     for own in projects {
         let is_built = together.is_ok() || own.fault.is_some();
         let alone = if is_built { Ok(()) } else { build::modules(&[own], Speed::Small) };
-        if let Err(error) = alone.and_then(|()| pack_one(&engine, own, to)) {
+        let made = alone.and_then(|()| made_of(&engine, own));
+        if let Err(error) = made.and_then(|made| then(&engine, own, made)) {
             complain(format!("{}: {error}", own.package.id));
             left.push(own.package.id.as_str());
         }
     }
-    if left.is_empty() { Ok(()) } else { Err(format!("no package of {}", left.join(", "))) }
+    Ok(left)
 }
 
 /// The package of one add-on whose module is built.
-fn pack_one(engine: &Engine, own: &Project, to: Option<&Path>) -> Result {
+fn made_of(engine: &Engine, own: &Project) -> Result<Made> {
     let own = own.sound()?;
     // Before its words: a reason left out leaves a word without use too, and only one is the cause.
     let made = make(engine, own, build::module_of(own, Speed::Small)?.as_deref())?;
     locales::is_whole(own)?;
+    Ok(made)
+}
+
+fn write(engine: &Engine, own: &Project, made: &Made, to: Option<&Path>) -> Result {
     let to = to.map_or_else(|| beside(own), Path::to_owned).join(&own.package.id);
     let before = read(&to);
     // The machine code is for the PC the tool runs on; a host makes its own where there is none.
@@ -56,7 +82,7 @@ fn pack_one(engine: &Engine, own: &Project, to: Option<&Path>) -> Result {
     let compiled = own.map(|wasm| engine.compile(wasm)).transpose();
     let compiled = compiled.map_err(|error| error.to_string())?;
     made.write_whole(&to, compiled.as_deref())?;
-    say(made.told(&to));
+    say(made.told(Some(&to)));
     before.iter().flat_map(|before| gone(before, &made.package.setup)).for_each(say);
     Ok(())
 }
@@ -216,7 +242,7 @@ impl Made {
     }
 
     /// What the author reads: the size, what it adds and what it may.
-    fn told(&self, to: &Path) -> String {
+    fn told(&self, to: Option<&Path>) -> String {
         let own = &self.package;
         let size = self
             .module
@@ -226,11 +252,30 @@ impl Made {
         let wishes = own.setup.permissions.iter();
         let may = wishes.map(|wish| format!("  may   {}, {}", may(&wish.permission), wish.reason));
         let head = format!("\n{} {}  ({size})", own.name, own.version);
-        let to = format!("  in    {}", to.display());
-        let lines: Vec<_> =
-            std::iter::once(head).chain(adds).chain(may).chain(std::iter::once(to)).collect();
-        lines.join("\n")
+        let to = to.map(|to| format!("  in    {}", to.display()));
+        let lines = std::iter::once(head).chain(adds).chain(may).chain(hints(&own.setup));
+        lines.chain(to).collect::<Vec<_>>().join("\n")
     }
+}
+
+/// A line for each thing that is no mistake and may not be what its author means: one in an area this
+/// Backspin does not draw yet, and a group that only looks like one of Backspin's.
+pub(crate) fn hints(setup: &Setup) -> Vec<String> {
+    let is_drawn = |name: &str| area::named(name).is_none_or(|own| own.is_drawn);
+    let lines = setup.contributions.iter().filter_map(|own| match &own.place {
+        Place::Region(name) if !is_drawn(name) => Some(format!(
+            "  later `{}`: `{name}` is no area of this Backspin yet; nothing is shown there until \
+             one has it",
+            own.id
+        )),
+        _ => None,
+    });
+    let groups = setup.contributions.iter().filter_map(|own| Some((own, own.group.as_ref()?)));
+    let groups = groups.flat_map(|(own, group)| {
+        let hints = bsp_groups::hints(group).into_iter();
+        hints.map(|hint| format!("  look  `{}`: {hint}", own.id))
+    });
+    lines.chain(groups).collect()
 }
 
 fn adds(setup: &Setup) -> Vec<String> {
@@ -247,7 +292,11 @@ fn adds(setup: &Setup) -> Vec<String> {
 
 fn added(own: &Contribution) -> String {
     let place = match &own.place {
-        Place::Region(name) => format!("to {name}"),
+        Place::Region(name) => match own.stands {
+            Stands::Beside | Stands::Newer => format!("to {name}"),
+            Stands::Around => format!("around {name}"),
+            Stands::Instead => format!("instead of {name}"),
+        },
         place => words(&name_of(place)),
     };
     let title = if own.title.is_empty() { String::new() } else { format!(": {}", own.title) };
@@ -317,6 +366,8 @@ fn copy(from: &Path, to: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use backspin_contract::group::{Group, Step};
+
     use super::*;
 
     #[test]
@@ -344,5 +395,31 @@ mod tests {
         assert!(said[1].contains("`command-off`, and `command-on` is new"), "{said:?}");
         assert_eq!(said[2], "  gone  `card-badge`");
         assert_eq!(gone(&before, &before), Vec::<String>::new());
+    }
+
+    #[test]
+    fn an_area_backspin_does_not_draw_yet_is_told() {
+        let own = |area: &str| {
+            let place = Place::Region(area.to_owned());
+            let own = Contribution::new("mine", place, "Mine");
+            Contribution { stands: Stands::Instead, ..own }
+        };
+        let contributions = ["backspin/player", "backspin/library", "league/match"].map(own);
+        let setup = Setup { contributions: contributions.into(), ..Setup::default() };
+        let said = hints(&setup);
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].starts_with("  later `mine`: `backspin/library` is no area"), "{said:?}");
+        assert_eq!(adds(&setup)[0], "instead of backspin/player: Mine  [mine]");
+    }
+
+    #[test]
+    fn a_group_that_looks_like_one_of_backspins_is_told() {
+        let step = Step { key: "upload".into(), word: "Uploads".into(), ..Step::default() };
+        let group = Some(Group(vec![step]));
+        let own = Contribution { group, ..Contribution::new("nas", Place::ClipMenu, "NAS") };
+        let said = hints(&Setup { contributions: vec![own], ..Setup::default() });
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].starts_with("  look  `nas`: the group `upload`"), "{said:?}");
+        assert!(said[0].ends_with("`group::UPLOADS`"), "{said:?}");
     }
 }

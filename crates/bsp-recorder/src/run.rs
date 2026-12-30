@@ -4,12 +4,13 @@
 //!    session exits at once and quietly, before it opens the log the first one writes.
 //! 2. Logging ([`logging::init`] with [`RECORDER_LOG`]); without a log folder the recorder runs
 //!    on without a log.
-//! 3. `settings.json` ([`settings_file::load`]) and the detected games of `games.json`
+//! 3. Process tuning ([`bsp_process::tune`]): below-normal priority, the CPU sets of the CCD
+//!    without V-Cache (PL-07). It comes before anything is started, since a child has its
+//!    parent's priority.
+//! 4. `settings.json` ([`settings_file::load`]) and the detected games of `games.json`
 //!    ([`games_file::load`]); a damaged file gives the defaults or an empty list (logged). The
 //!    results of earlier codec tests come from `codecs.json` ([`codecs::load`]). The
 //!    language of the settings is in use from here on, before the first word is said.
-//! 4. Process tuning ([`process::tune`]): below-normal priority, the CPU sets of the CCD without
-//!    V-Cache (PL-07).
 //! 5. The IPC server on [`default_pipe_name`]; without it the hotkeys and the tray still work.
 //! 6. The input log ([`InputLog`]), made once with this moment as its time 0 and sized
 //!    for the longest replay buffer of the settings just loaded (1.9 MB for two minutes,
@@ -30,11 +31,12 @@
 //!    graphics card's codecs through [`CheckProcess`] and runs until `Shutdown`, Quit (the tray's, or a
 //!    `WM_CLOSE` from Windows or a tool) or the end of the Windows session.
 //!
-//! On exit the parts stop in reverse order: the pipeline and a running-programs listing (inside
-//! the loop), the window thread, the `bsp-analog` thread and the sound thread (with the
+//! On exit the parts stop in reverse order: the pipeline, the line to the add-on host, which writes
+//! down the clips it could tell nobody of, and a running-programs listing (inside the loop), the window
+//! thread, the `bsp-analog` thread and the sound thread (with the
 //! [`Desktop`]), the IPC server, the log thread, the marker.
 //! Every thread is joined. At the end of the Windows session the window thread holds Windows
-//! until the first of these, the pipeline, has stopped ([`Shell`]'s module doc).
+//! until those of the loop have stopped ([`Shell`]'s module doc).
 //!
 //! `--autostart` ([`AUTOSTART_ARG`]) marks a start by Windows at sign-in. The recorder never
 //! shows a window and never takes the focus in any case (AC-05, UI-11), so the flag only goes
@@ -45,6 +47,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
+use bsp_groups::Row;
 use bsp_i18n::Language;
 use bsp_input::{Capture, InputLog};
 use bsp_ipc::{IpcServer, RECORDER, SingleInstance, default_pipe_name, host_pipe_name};
@@ -52,6 +55,7 @@ use bsp_model::control::Pipeline;
 use bsp_model::control::codec_test::TestedGpu;
 use bsp_model::settings::{HotkeyAction, HotkeySettings};
 use bsp_model::time::{Clock, QpcClock};
+use bsp_process::CpuSetChoice;
 use bsp_store::AppPaths;
 use bsp_store::logging::{self, RECORDER_LOG};
 use bsp_store::{games_file, profile, settings_file};
@@ -68,7 +72,6 @@ use crate::host::HostLink;
 use crate::input::InputCapture;
 use crate::input::analog::Analog;
 use crate::platform;
-use crate::process::{self, CpuSetChoice};
 use crate::queue::{ControlMsg, ControlQueue};
 use crate::shell::{Shell, ShellMail};
 use crate::sound::ClipSound;
@@ -115,6 +118,8 @@ pub fn run(
     // Without a log there is nowhere to report why; the recorder runs on (module doc).
     let log = logging::init(&paths, RECORDER_LOG, Arc::clone(&clock)).ok();
     info!("Backspin Recorder {VERSION} starting{}", if autostart { " at sign-in" } else { "" });
+    // Before anything is started: a program one of below-normal priority starts has it too.
+    log_tuning(&bsp_process::tune());
     let mut loaded = settings_file::load(&paths);
     if let Some(note) = &loaded.note {
         warn!("settings.json: {note:?}");
@@ -122,16 +127,15 @@ pub fn run(
     beside::keep_apart(&mut loaded.settings);
     bsp_i18n::set_language(loaded.settings.general.language.over(system));
     let programs_dir = programs_dir();
-    let host = start_host_link(programs_dir.clone(), &clock);
+    let host = start_host_link(programs_dir.clone(), &clock, &paths);
     let added = load_addons(&paths, &programs_dir, host.as_ref());
     let detected = games_file::load(&paths);
     if let Some(note) = &detected.note {
         warn!("games.json: {note:?}");
     }
     let tested = tested_codecs(&paths);
-    log_tuning(&process::tune());
     let queue = ControlQueue::new();
-    let server = start_server(&queue, &clock);
+    let server = start_server(&queue, &clock, host.clone());
     let (writer, depth, reader) =
         InputLog::start_with_depth(clock.now(), longest_replay_buffer(&loaded.settings));
     let capture = InputCapture::new(writer, reader.clone());
@@ -176,14 +180,11 @@ pub fn run(
         start,
         input,
         programs,
-        host: host.clone(),
+        host,
         codecs: Arc::new(CheckProcess),
         tested,
     })
     .run();
-    if let Some(host) = host {
-        host.close();
-    }
     drop(server);
     info!("Backspin Recorder stopped");
     drop(log);
@@ -191,10 +192,20 @@ pub fn run(
     ExitCode::SUCCESS
 }
 
-fn start_server(queue: &ControlQueue, clock: &Arc<dyn Clock>) -> Option<IpcServer> {
-    let started = default_pipe_name().map_err(|e| e.to_string()).and_then(|name| {
-        IpcServer::start(&name, queue.ipc_forwarder(Arc::clone(clock))).map_err(|e| e.to_string())
-    });
+fn start_server(
+    queue: &ControlQueue,
+    clock: &Arc<dyn Clock>,
+    host: Option<HostLink>,
+) -> Option<IpcServer> {
+    let has_host = move |app, is_there| {
+        if let Some(host) = &host {
+            host.app_has_host(app, is_there);
+        }
+    };
+    let forward = queue.ipc_forwarder(Arc::clone(clock), has_host);
+    let started = default_pipe_name().map_err(|e| e.to_string());
+    let started =
+        started.and_then(|name| IpcServer::serve(&name, forward).map_err(|e| e.to_string()));
     match started {
         Ok(server) => Some(server),
         Err(reason) => {
@@ -205,17 +216,21 @@ fn start_server(queue: &ControlQueue, clock: &Arc<dyn Clock>) -> Option<IpcServe
 }
 
 /// The line to the add-on host; without it add-ons say nothing, and everything else goes on.
-fn start_host_link(programs: PathBuf, clock: &Arc<dyn Clock>) -> Option<HostLink> {
+fn start_host_link(
+    programs: PathBuf,
+    clock: &Arc<dyn Clock>,
+    paths: &AppPaths,
+) -> Option<HostLink> {
     let start = Box::new(move || platform::start_host(&programs));
     let name = host_pipe_name();
-    name.and_then(|name| HostLink::new(name, start, Arc::clone(clock)))
+    name.and_then(|name| HostLink::new(name, start, Arc::clone(clock), paths.untold_clips_file()))
         .inspect_err(|e| error!("add-ons say nothing: the line to their host did not start: {e}"))
         .ok()
 }
 
 /// What add-ons have in the tray menu goes there, and what they say about it to the icon.
 fn bring_to_the_tray(
-    added: Vec<Added>,
+    added: Vec<Row<Added>>,
     shell: Option<&Shell>,
     host: Option<&HostLink>,
     queue: &ControlQueue,
@@ -249,7 +264,7 @@ fn tested_codecs(paths: &AppPaths) -> Vec<TestedGpu> {
 }
 
 /// Reads the games from the packages that are on (`bsp_games`); what these have in the tray menu.
-fn load_addons(paths: &AppPaths, programs: &Path, host: Option<&HostLink>) -> Vec<Added> {
+fn load_addons(paths: &AppPaths, programs: &Path, host: Option<&HostLink>) -> Vec<Row<Added>> {
     let (on, problems) = bsp_games::load_installed(paths, programs);
     for problem in problems {
         warn!("a game was not read: {problem}");
@@ -260,7 +275,7 @@ fn load_addons(paths: &AppPaths, programs: &Path, host: Option<&HostLink>) -> Ve
     added::entries(on.iter().map(|own| &own.package), bsp_i18n::language().tag)
 }
 
-fn log_tuning(tuning: &process::Tuning) {
+fn log_tuning(tuning: &bsp_process::Tuning) {
     match &tuning.priority {
         Ok(()) => debug!("priority below normal"),
         Err(e) => warn!("the priority stays normal: {e}"),
@@ -334,7 +349,7 @@ impl Desktop for WindowsDesktop {
     }
 
     fn set_efficiency_mode(&mut self, on: bool) {
-        match process::set_efficiency_mode(on) {
+        match bsp_process::set_efficiency_mode(on) {
             Ok(()) => debug!("EcoQoS {}", if on { "on" } else { "off" }),
             Err(e) => warn!("EcoQoS stays as it was: {e}"),
         }

@@ -152,7 +152,7 @@ fn sources(ui: &mut Ui, shown: &Shown) -> Option<Asked> {
     let current = &shown.from.1;
     let entries: Vec<Entry<'_>> =
         shown.sources.iter().map(|(_, name)| Entry::check(name, name == current)).collect();
-    let picked = menu::context_menu(ui, &button, &entries)?;
+    let picked = menu::context_menu(ui, &button, entries)?;
     shown.sources.get(picked).map(|(id, _)| Asked::From(id.clone()))
 }
 

@@ -93,9 +93,10 @@ fn start() -> Vec<String> {
     ]
 }
 
-/// Every fact `lines` state, in order.
+/// Every fact `lines` state, in order, none by a line the recorder leaves out.
 fn facts(log: &mut ValorantLog, lines: &[String]) -> Vec<LogFact> {
-    lines.iter().flat_map(|text| log.feed(text).collect::<Vec<_>>()).collect()
+    let def = crate::GAME.log.expect("the game has a log");
+    def.facts(log, lines.iter().map(String::as_str)).expect("each line is one of its texts")
 }
 
 fn stated(fact: &LogFact) -> Option<&LogMatch> {

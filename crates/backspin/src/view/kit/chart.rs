@@ -41,6 +41,7 @@ pub struct Chart {
     on_pick: Output<usize>,
 }
 
+#[derive(Clone)]
 pub struct Line {
     name: String,
     points: Vec<f32>,

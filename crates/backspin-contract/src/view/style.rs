@@ -12,6 +12,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::lay::put;
 use super::{Align, Amount, Fill, Space};
 use crate::drawing::Color;
 use crate::is_default;
@@ -227,12 +228,6 @@ impl Room {
         if let Some(letters) = letters {
             self.letters.get_or_insert_default().lay(letters);
         }
-    }
-}
-
-fn put<T>(own: &mut Option<T>, later: Option<T>) {
-    if later.is_some() {
-        *own = later;
     }
 }
 

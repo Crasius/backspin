@@ -274,7 +274,7 @@ buttons!(Mouse Holding Dragging);
 
 /// Something that happens in the app at once, without the add-on.
 #[derive(Clone, Debug)]
-pub struct Does(pub(super) Effect);
+pub struct Does(pub(crate) Effect);
 
 impl<A> Action<(), A, way::InTheApp> for Does {
     fn reaction(self) -> Reaction<(), A> {

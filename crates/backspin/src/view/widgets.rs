@@ -7,8 +7,8 @@ use backspin_contract::view::{
 };
 
 use super::rich::styled;
-use super::{Children, Entry, IntoView, Picked, Placed, View, Words, scope};
-use crate::action::Handler;
+use super::{Children, Entry, IntoView, Picked, Placed, View, Words};
+use crate::action::{Action, Handler, erase};
 use crate::run;
 use crate::settings::Secret;
 use crate::state::Bind;
@@ -432,8 +432,19 @@ pub fn keyed_list<I: IntoView>(
     let (first, wanted) = run::rows_of(&asked);
     let first = (first as usize).min(count);
     let rows = first..count.min(first + wanted as usize);
-    let row = |at| scope(at, || make(at).into_view());
-    let rows: Vec<View> = scope(key, || rows.map(row).collect());
+    let row = |at: usize| {
+        let mut row = run::in_row(&at.to_string(), || make(at).into_view());
+        // Its number is another one when a row comes before it, so what is known by a key or an id goes
+        // by that.
+        let which = match &row.component {
+            _ if !row.key.is_empty() => format!("={}/", row.key),
+            Some(component) if component.has_id() => String::new(),
+            _ => format!("{at}/"),
+        };
+        row.rows = format!("{key}/{which}{}", row.rows);
+        row
+    };
+    let rows: Vec<View> = run::in_row(key, || rows.map(row).collect());
     let kind = Kind::List {
         count: place(count),
         row_height,
@@ -458,12 +469,18 @@ impl View {
         };
         let head = head.into_view();
         if !*has_head {
-            heights.push((1, head.look.height.unwrap_or(*row_height)));
+            heights.push((1, *row_height));
             heads.push(0);
             (*count, *first, *has_head) = (*count + 1, *first + 1, true);
             self.children.insert(0, head);
         }
         self
+    }
+
+    /// What the `×` does that stands on a [`chip`] then.
+    #[must_use]
+    pub fn on_remove<T: 'static, M: 'static>(self, action: impl Action<T, (), M>) -> Self {
+        self.handled(On::Remove, erase(action))
     }
 }
 

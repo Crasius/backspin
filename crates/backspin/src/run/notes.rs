@@ -23,6 +23,15 @@ pub(crate) fn misused(word: &str, kind: &Kind, fits: &str, at: &Location<'_>) {
     say_once(Level::Error, &format!(".{word}(..)"), &text);
 }
 
+/// The same for a word that is said to a `component` and belongs to something in it.
+pub(crate) fn misused_outside(word: &str, component: &str, at: &Location<'_>) {
+    let text = format!(
+        "does nothing on `{component}` ({at}): what stands in a component is its own. Give it an \
+         input for that."
+    );
+    say_once(Level::Error, &format!(".{word}(..)"), &text);
+}
+
 /// Says to the developer that a flag cannot be flipped there.
 pub(crate) fn out_of_place(at: &Location<'_>) {
     let text = "happens in the app, on a click, a gesture or an entry of a menu, and not here";

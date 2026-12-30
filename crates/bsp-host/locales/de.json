@@ -67,6 +67,9 @@
     "none": "Das ist kein Add-on",
     "no_id": "Das Add-on hat keine brauchbare ID",
     "shipped": "{name} ist in Backspin schon dabei",
+    "not_ours": "Diese Datei ist kein Add-on von uns, oder sie wurde verändert",
+    "not_newer": "{name} {there} ist schon da, und das hier ist {version}",
+    "wants_more": "{name} will mehr dürfen als bisher: installiere es in Backspin",
     "not_copied": "{name} ließ sich nicht kopieren",
     "too_large": "{name} ist zu groß für ein Add-on"
   },

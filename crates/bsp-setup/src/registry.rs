@@ -135,7 +135,7 @@ mod tests {
     use super::*;
 
     fn places() -> Places {
-        Places { registry_root: r"Software\Test".to_owned(), start_menu: None }
+        Places { registry_root: r"Software\Test".to_owned(), start_menu: None, user: None }
     }
 
     #[test]

@@ -12,8 +12,10 @@
     "no_picture": "el archivo no es JPEG ni PNG"
   },
   "package": {
+    "changed": "Ya no está como lo firmamos: instálalo de nuevo",
     "damaged": "Su descripción está dañada",
     "folder": "Su carpeta no se llama como él (`{name}`)",
+    "needs": "Necesita Backspin {version}",
     "newer": "Necesita un Backspin más nuevo",
     "older": "Se hizo para un Backspin más antiguo",
     "too_large": "Su código ocupa más de 16 MB",

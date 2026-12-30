@@ -360,7 +360,8 @@ ToHost
   | SaveSettings addon: String game?: Option<String> values: Blob
   | SetSecrets addon: String values: Vec<(String, String)>
   | CancelJob (u64)
-  | Install path: String
+  | Install path: String agreed?: Vec<Permission>
+  | GoBack addon: String
   | Remove addon: String
   | Reload addon: String
   | Language (String)
@@ -385,6 +386,7 @@ FromHost
   | PictureKept addon: String name: String
   | Jobs (Vec<JobState>)
   | Failed addon: String what: String text: String detail?: String
+  | WantsMore path: String addon: String name: String version: String wishes: Vec<Wish>
   | Log addon: String level: crate::message::Level text: String
   | Step addon: String ops: Vec<RecorderOp> answer?: Option<Answered>
   | Order order: String addon: String op: RecorderOp
@@ -401,7 +403,7 @@ AddonState
   folder?: String
   is_on?: bool
   condition?: Condition
-  refused?: Vec<crate::package::Permission>
+  refused?: Vec<Permission>
   hidden?: Vec<String>
   settings?: Blob
   games?: BTreeMap<String, Blob>
@@ -410,6 +412,7 @@ AddonState
   memory?: u64
   cpu_ms?: u64
   is_ours?: bool
+  came_with?: Option<String>
   storage?: Option<String>
 Condition
   | Resting

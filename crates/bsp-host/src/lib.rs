@@ -32,6 +32,7 @@
 mod collections;
 mod core;
 mod files;
+mod install;
 mod keep;
 mod library;
 pub mod manners;

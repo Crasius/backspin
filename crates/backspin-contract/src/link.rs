@@ -21,13 +21,17 @@ use serde::{Deserialize, Serialize};
 use crate::clip::{ClipId, Span};
 use crate::message::{GameRun, ViewId};
 use crate::op::{Fault, Op, RecorderOp};
-use crate::package::Package;
+use crate::package::{Package, Permission, Wish};
 use crate::place::WallFilter;
 use crate::view::Value;
 use crate::{Blob, is_default};
 
-/// How far this Backspin speaks on the pipe (module doc). 1: [`FromHost::Stand`].
-pub const SPEAKS: u32 = 1;
+/// How far this Backspin speaks on the pipe (module doc).
+pub const SPEAKS: u32 = WANTS_MORE;
+/// Whoever speaks so far knows [`FromHost::Stand`].
+pub const STAND: u32 = 1;
+/// Whoever speaks so far knows [`FromHost::WantsMore`].
+pub const WANTS_MORE: u32 = 2;
 
 /// The interface a game's add-on provides for [`ToHost::Heard`]: its method [`GAME_ASK`] takes an
 /// encoded `bsp_integration::GameAsk` and gives an encoded `GameAnswer`, at once. The host calls it
@@ -193,9 +197,16 @@ pub enum ToHost {
         values: Vec<(String, String)>,
     },
     CancelJob(u64),
-    /// Puts a package (a folder or a file) into the user's add-ons.
+    /// Puts a package into the user's add-ons: a folder, or a `.bspaddon` file of ours.
     Install {
         path: String,
+        /// What the user let it do beyond the version that is on ([`FromHost::WantsMore`]).
+        #[serde(default)]
+        agreed: Vec<Permission>,
+    },
+    /// Takes the update of an add-on out: the version that came with Backspin counts again.
+    GoBack {
+        addon: String,
     },
     /// Takes an add-on out; what it knows about clips stays.
     Remove {
@@ -312,6 +323,16 @@ pub enum FromHost {
         #[serde(default, skip_serializing_if = "String::is_empty")]
         detail: String,
     },
+    /// A package that was to be installed ([`ToHost::Install`]) wants to do this too, beyond what
+    /// the version that is on may. Nothing was changed; it is installed when the same comes again with
+    /// a yes to these.
+    WantsMore {
+        path: String,
+        addon: String,
+        name: String,
+        version: String,
+        wishes: Vec<Wish>,
+    },
     /// A line an add-on wrote, for `backspin dev`.
     Log {
         addon: String,
@@ -372,7 +393,7 @@ pub struct AddonState {
     pub condition: Condition,
     /// The permissions the user took back.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub refused: Vec<crate::package::Permission>,
+    pub refused: Vec<Permission>,
     /// The pieces the user does not want to see ([`ToHost::HidePiece`]).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub hidden: Vec<String>,
@@ -393,9 +414,12 @@ pub struct AddonState {
     /// The processor time it used since the host started.
     #[serde(skip_serializing_if = "is_default")]
     pub cpu_ms: u64,
-    /// Whether it came with Backspin.
+    /// Whether it is ours: it came with Backspin or carries our signature.
     #[serde(skip_serializing_if = "is_default")]
     pub is_ours: bool,
+    /// The version that came with Backspin, while this is an update of it ([`ToHost::GoBack`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub came_with: Option<String>,
     /// While it is a storage with a place: the name clips know their copies there by, and the app
     /// the pipe it plays them from.
     #[serde(skip_serializing_if = "Option::is_none")]

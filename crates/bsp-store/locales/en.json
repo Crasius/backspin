@@ -12,8 +12,10 @@
     "no_picture": "the file is no JPEG or PNG"
   },
   "package": {
+    "changed": "It is not as we signed it any more: install it again",
     "damaged": "Its description is damaged",
     "folder": "Its folder is not named like it (`{name}`)",
+    "needs": "It needs Backspin {version}",
     "newer": "It needs a newer Backspin",
     "older": "It was made for an older Backspin",
     "too_large": "Its code is larger than 16 MB",

@@ -149,7 +149,8 @@ pub(crate) fn plays(
 pub(crate) struct Run {
     pub(crate) package: Arc<Package>,
     pub(crate) folder: PathBuf,
-    pub(crate) is_ours: bool,
+    /// Whether its package lies beside the programs (`bsp_store::packages`).
+    pub(crate) is_shipped: bool,
     pub(crate) code: Arc<Kept>,
     pub(crate) keep: Arc<Keep>,
     pub(crate) refused: Arc<RwLock<Vec<Permission>>>,

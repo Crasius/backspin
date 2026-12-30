@@ -39,6 +39,7 @@ use bsp_store::AppPaths;
 use bsp_store::packages::{Choice, Found};
 
 use crate::Secrets;
+use crate::install::Refused;
 use crate::keep::Keep;
 use crate::library::{ClipsChanged, Librarian};
 use crate::manners::{Behave, Stance};
@@ -169,10 +170,11 @@ pub(crate) enum Event {
         place: String,
     },
     Clips(ClipsChanged),
-    /// A package the client asked for lies in its place, or why it does not.
+    /// The package at this path, which the client asked for, lies in its place, or why it does not.
     Installed {
         client: ClientId,
-        result: Result<Box<Found>, String>,
+        path: String,
+        result: Result<Box<Found>, Refused>,
     },
     /// Everybody who listens was told of this clip of the recorder ([`Telling`]).
     Told(ClipId),
@@ -519,7 +521,7 @@ impl Core {
                 }
             }
             Event::Clips(changed) => self.clips_changed(changed),
-            Event::Installed { client, result } => self.installed(client, result),
+            Event::Installed { client, path, result } => self.installed(client, path, result),
             Event::Told(clip) => self.told_of(clip),
             Event::Over(run) => self.over(&run),
             Event::Stepped => self.do_due(),

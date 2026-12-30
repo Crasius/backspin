@@ -87,6 +87,15 @@ compile() {
     cargo xwin build --locked --release -p "$1" --target "$target"
 }
 
+# A program built for tests takes the signature of a key everybody can read
+# (crates/bsp-store/src/packages/proof/testing.rs). None of them is ever shipped.
+refuse_test_key() {
+    if od -An -v -tx1 "$1" | tr -d ' \n' | grep -q d75a980182b10ab7; then
+        echo "build-release: $1 holds the key of the tests: it was built with test-support." >&2
+        exit 1
+    fi
+}
+
 # Every add-on's package, made by the tool that runs here.
 pack_addons() {
     rustup target add wasm32-wasip1
@@ -147,5 +156,8 @@ for part in "$@"; do
             exit 2
             ;;
     esac
+    for program in "$out"/*.exe; do
+        [ ! -e "$program" ] || refuse_test_key "$program"
+    done
     find "$out" -type f -exec ls -l {} +
 done

@@ -12,13 +12,12 @@
 //! was, since a window waits for the word. The recorder needs none of it.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use backspin_contract::link::{
-    About, AddonState, Condition, FromHost, JobState, SPEAKS, ToHost, Who, Whose,
+    About, AddonState, Condition, FromHost, JobState, STAND, ToHost, Who, Whose,
 };
 use backspin_contract::message::{Changed, ToAddon, ViewId};
 use backspin_contract::op::FaultKind;
@@ -56,8 +55,8 @@ pub(super) struct Open {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Peer {
     pub(super) who: Who,
-    /// How far it speaks ([`SPEAKS`]).
-    speaks: u32,
+    /// How far it speaks (`backspin_contract::link::SPEAKS`).
+    pub(super) speaks: u32,
 }
 
 impl Peer {
@@ -155,7 +154,8 @@ impl Core {
             }
             ToHost::SetSecrets { addon, values } => self.set_secrets(&addon, values),
             ToHost::CancelJob(job) => self.cancel_job(job),
-            ToHost::Install { path } => self.install(client, Path::new(&path)),
+            ToHost::Install { path, agreed } => self.install(client, path, agreed),
+            ToHost::GoBack { addon } => self.go_back(client, &addon),
             ToHost::Remove { addon } => self.remove(client, &addon),
             ToHost::Reload { addon } => self.reload(&addon),
             ToHost::Running(runs) => self.games_changed(runs),
@@ -424,7 +424,7 @@ impl Core {
         let is_new = |own: &&AddonState| self.told.get(&own.package.id) != Some(*own);
         let changed: Vec<AddonState> = now.values().filter(is_new).cloned().collect();
         self.told = now;
-        let is_told_whole = |own: &Peer| is_whole || own.speaks < SPEAKS;
+        let is_told_whole = |own: &Peer| is_whole || own.speaks < STAND;
         let windows = || self.clients.iter().filter(|(_, own)| own.is_window());
         if windows().any(|(_, own)| is_told_whole(own)) {
             let whole = FromHost::Addons(self.states());
@@ -477,6 +477,7 @@ impl Core {
             memory: own.usage.memory.load(Ordering::Relaxed),
             cpu_ms: own.usage.cpu_ms.load(Ordering::Relaxed),
             is_ours: own.found.is_ours,
+            came_with: own.found.came_with.clone(),
             storage: self.stores_as(&own.package.id),
         }
     }

@@ -103,6 +103,13 @@ impl Backspin {
         let send = |message: &ToHost| host.send(message).map_err(|error| error.to_string());
         let addon = self.id.clone();
         match &known {
+            // An update carries our signature, which nothing that is built here has.
+            Some(own) if own.is_ours && is_in(&self.paths.user_packages_dir(), &own.folder) => {
+                return Err(format!(
+                    "{} {} is an update of Backspin's. Take it out under Settings, Add-ons first.",
+                    own.package.name, own.package.version
+                ));
+            }
             // Ours lies beside the programs, and only there.
             Some(own) if own.is_ours => {
                 let folder = Path::new(&own.folder);
@@ -113,7 +120,10 @@ impl Backspin {
             _ => {
                 let staged = std::env::temp_dir().join("backspin-dev").join(&addon);
                 made.write_whole(&staged, None)?;
-                send(&ToHost::Install { path: staged.display().to_string() })?;
+                // Who writes it knows what it wants to do.
+                let wishes = made.package.setup.permissions.iter();
+                let agreed = wishes.map(|own| own.permission.clone()).collect();
+                send(&ToHost::Install { path: staged.display().to_string(), agreed })?;
             }
         }
         if !known.is_some_and(|own| own.is_on) {
@@ -141,6 +151,10 @@ impl Backspin {
             self.host = None;
         }
     }
+}
+
+fn is_in(folder: &Path, package: &str) -> bool {
+    Path::new(package).parent() == Some(folder)
 }
 
 /// Says what the package before had and this one has no more, and what of it may not be what its

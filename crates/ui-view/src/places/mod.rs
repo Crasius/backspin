@@ -239,6 +239,8 @@ impl Places {
             FromHost::Done(view) => return self.is_done(view),
             FromHost::Resting(_)
             | FromHost::Log { .. }
+            // It goes to whoever installs, which is `backspin dev` so far.
+            | FromHost::WantsMore { .. }
             // The recorder's own; the app has another pipe.
             | FromHost::Step { .. }
             | FromHost::Order { .. }

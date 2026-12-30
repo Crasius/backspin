@@ -8,6 +8,11 @@
 //! heard means ([`ToHost::Heard`]). Whatever the add-on said in that step and its answer come back as
 //! one message ([`FromHost::Step`]). What an add-on wants recorded is an order with a name of its own
 //! ([`FromHost::Order`]); every later word about it names it, and nothing toggles.
+//!
+//! **What the pipe learned later.** The contract's number is the add-ons'; it stays when only the
+//! two ends of this pipe learn a word. Such a word has a number of its own ([`SPEAKS`]): a client
+//! says how far it speaks, and the host tells one that lags, as an author's older tool, the same in
+//! the words it knows.
 
 use std::collections::BTreeMap;
 
@@ -20,6 +25,9 @@ use crate::package::Package;
 use crate::place::WallFilter;
 use crate::view::Value;
 use crate::{Blob, is_default};
+
+/// How far this Backspin speaks on the pipe (module doc). 1: [`FromHost::Stand`].
+pub const SPEAKS: u32 = 1;
 
 /// The interface a game's add-on provides for [`ToHost::Heard`]: its method [`GAME_ASK`] takes an
 /// encoded `bsp_integration::GameAsk` and gives an encoded `GameAnswer`, at once. The host calls it
@@ -75,6 +83,9 @@ pub enum ToHost {
     Hello {
         who: Who,
         contract: u32,
+        /// How far the client speaks ([`SPEAKS`]).
+        #[serde(default)]
+        speaks: u32,
     },
     Show {
         view: ViewId,
@@ -180,8 +191,12 @@ pub enum FromHost {
         contract: u32,
         addons: Vec<AddonState>,
     },
-    /// The add-ons as they are now, the whole list.
+    /// The add-ons as they are now, the whole list: some came or went, or are said in another
+    /// language.
     Addons(Vec<AddonState>),
+    /// How these add-ons stand now, each whole but for its package, which holds the id alone and is
+    /// as the last list had it ([`AddonState::stands`]). The others are as they were.
+    Stand(Vec<AddonState>),
     /// What a view shows: an encoded [`crate::place::Content`], in order and never put together.
     /// An empty one means: as before, with this revision for its actions.
     Shown {
@@ -322,6 +337,14 @@ pub struct AddonState {
     /// the pipe it plays them from.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub storage: Option<String>,
+}
+
+impl AddonState {
+    /// How it stands by now, as [`FromHost::Stand`] says it.
+    pub fn stands(&mut self, now: Self) {
+        let package = std::mem::take(&mut self.package);
+        *self = Self { package, ..now };
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

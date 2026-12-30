@@ -12,8 +12,8 @@
 //! the app can see that and restart it. An old recorder answers [`Command::MeterMicrophone`] with
 //! a failure and sends no level, so the Audio page's bar stays empty until it restarts; it
 //! answers [`Command::AddGame`], [`Command::ListAnalogKeyboards`],
-//! [`Command::ListRunningPrograms`], [`Command::SetGameRecording`] and
-//! [`Command::TestCodecs`] with a failure as well. Its
+//! [`Command::ListRunningPrograms`], [`Command::SetGameRecording`], [`Command::TestCodecs`] and
+//! [`Command::HostRuns`] with a failure as well. Its
 //! [`Notice::Integrations`] still lists event kinds per source, which the app reads over: a
 //! game's kinds are its declarations (`bsp-games`), not part of the status. Its
 //! [`Notice::Status`] lists no running games and names no switched-off game; the fields read as
@@ -154,6 +154,11 @@ pub enum Command {
     TestCodecs {
         gpu: Option<GpuChoice>,
     },
+    /// The app has a line to an add-on host that runs. While a game runs the recorder has one to it
+    /// too, whether or not that game needs an add-on: add-ons hear of the game, and what they want
+    /// recorded reaches the recorder. It starts none for that. It holds until the app leaves; the
+    /// app says it again for every new host and every new recorder. Nothing is answered.
+    HostRuns,
 }
 
 impl Command {
@@ -192,6 +197,7 @@ impl Command {
             Self::ListRunningPrograms => text!("command.programs"),
             Self::SetGameRecording { .. } => text!("command.record_game"),
             Self::TestCodecs { .. } => text!("command.test_codecs"),
+            Self::HostRuns => text!("command.host_runs"),
         }
     }
 }

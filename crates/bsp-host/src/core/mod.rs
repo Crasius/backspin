@@ -22,10 +22,11 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::{Arc, RwLock};
+use std::time::Duration;
 
 use backspin_contract::Blob;
 use backspin_contract::clip::ClipId;
-use backspin_contract::link::{Condition, FromHost, JobState, ToHost, Who};
+use backspin_contract::link::{AddonState, Condition, FromHost, JobState, ToHost};
 use backspin_contract::message::{Changed, FromAddon, GameRun, ToAddon, ViewId};
 use backspin_contract::op::{Fault, Op};
 use backspin_contract::package::{Package, Permission};
@@ -37,6 +38,7 @@ use bsp_store::packages::{Choice, Found};
 use crate::Secrets;
 use crate::keep::Keep;
 use crate::library::{ClipsChanged, Librarian};
+use crate::manners::{Behave, Stance};
 use crate::net::http;
 use crate::net::places::Places;
 use crate::permission::Hosts;
@@ -47,7 +49,7 @@ use crate::seams::MediaWork;
 use crate::work::{Key, Lanes};
 
 use asks::Ask;
-use clients::Open;
+use clients::{Open, Peer};
 use interfaces::Call;
 use operations::Opened;
 
@@ -203,10 +205,28 @@ struct Up {
     has_clips: Arc<AtomicBool>,
     /// The clicks it has opened nothing for yet.
     openings: VecDeque<u64>,
+    /// When it rests, if nothing comes until then ([`Core::rest_later`]).
+    rests: Option<Due>,
+}
+
+/// What the windows have still to hear of the add-ons ([`Core::tell`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Untold {
+    Nothing,
+    /// How one or some of them stand.
+    Stand,
+    /// Which there are.
+    Packages,
 }
 
 enum Then {
     Wake(Key),
+    /// Lets a start of an add-on rest that was done with every letter up to `until`.
+    Rest {
+        addon: String,
+        run: u64,
+        until: u64,
+    },
     /// Ends the host if nobody came back since.
     Leave,
 }
@@ -221,6 +241,9 @@ pub(crate) struct Parts {
     pub(crate) secrets: Secrets,
     pub(crate) media: Arc<dyn MediaWork>,
     pub(crate) storages: Option<Storages>,
+    pub(crate) behave: Behave,
+    /// How long an add-on that is done waits for more before it rests.
+    pub(crate) rests_after: Duration,
     /// Whether the host stays although nobody is there.
     pub(crate) stays: bool,
 }
@@ -229,7 +252,7 @@ pub(crate) struct Core {
     parts: Parts,
     lanes: Lanes,
     addons: BTreeMap<String, Own>,
-    clients: HashMap<ClientId, Option<Who>>,
+    clients: HashMap<ClientId, Peer>,
     /// By the host's own number.
     views: HashMap<ViewId, Open>,
     /// The host's number of a client's view.
@@ -255,6 +278,8 @@ pub(crate) struct Core {
     leaves: Option<Due>,
     /// Every game that runs, the one in front first.
     games: Vec<GameRun>,
+    /// How the program behaves since the last change ([`Core::behave`]).
+    stance: Stance,
     /// Runs that are over, until their last clips are in the library.
     ending: Vec<GameRun>,
     /// The click behind what an add-on says, while it is read ([`Core::said`]).
@@ -267,7 +292,9 @@ pub(crate) struct Core {
     installing: usize,
     /// The last number given: a start, a view, a question, a job, a call.
     number: u64,
-    is_told_addons: bool,
+    /// How the windows heard that each add-on stands, without its package ([`Core::tell`]).
+    told: BTreeMap<String, AddonState>,
+    untold: Untold,
     is_told_jobs: bool,
     is_over: bool,
 }
@@ -298,13 +325,15 @@ impl Core {
             times: Times::default(),
             leaves: None,
             games: Vec::new(),
+            stance: Stance::Unseen,
             ending: Vec::new(),
             behind: None,
             leaving: HashSet::new(),
             removed: HashMap::new(),
             installing: 0,
             number: 0,
-            is_told_addons: true,
+            told: BTreeMap::new(),
+            untold: Untold::Nothing,
             is_told_jobs: true,
             is_over: false,
         }
@@ -359,6 +388,7 @@ impl Core {
         while let Some(then) = self.times.take(self.now()) {
             match then {
                 Then::Wake(key) => self.finish(&key, Ok(Blob::default())),
+                Then::Rest { addon, run, until } => self.rest(&addon, run, until),
                 Then::Leave => self.leave(),
             }
         }
@@ -376,15 +406,11 @@ impl Core {
             Event::Began { addon, run } => {
                 if let Some(own) = self.current(&addon, run) {
                     own.condition = Condition::Working;
-                    self.is_told_addons = false;
+                    self.untold = self.untold.max(Untold::Stand);
                 }
             }
             Event::Said { addon, run, by, said } => self.said(&addon, run, by, said),
-            Event::Quiet { addon, run, until } => {
-                if self.may_rest(&addon, run, until) {
-                    self.close(&addon);
-                }
-            }
+            Event::Quiet { addon, run, until } => self.rest_later(&addon, run, until),
             Event::Ended { addon, run, why } => {
                 let start = (addon, run);
                 if self.leaving.remove(&start) {
@@ -400,7 +426,7 @@ impl Core {
                 }
             }
             Event::PictureKept { addon, name } => {
-                self.everyone(&FromHost::PictureKept { addon, name });
+                self.windows_hear(&FromHost::PictureKept { addon, name });
             }
             Event::AskToSend { key, clips, bytes, to, answer } => {
                 if self.open.contains_key(&key) {

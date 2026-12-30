@@ -63,6 +63,15 @@ pub fn remove_input(entry: &ClipEntry) -> io::Result<ClipEntry> {
     Ok(ClipEntry { sidecar, ..entry.clone() })
 }
 
+/// Does `it` while nobody can remove the input track of `clip`, whose video is `video`; `None` when
+/// the clip has none. What is made of a track goes beside a clip of its own, which nothing marks as
+/// one without input: made from a track that was opened before the user removed it, it would hold
+/// the keys the user removed.
+pub fn while_there<T>(clip: ClipId, video: &Path, it: impl FnOnce() -> T) -> io::Result<Option<T>> {
+    let _lock = ClipLock::take(clip)?;
+    Ok(input_path(video).exists().then(it))
+}
+
 /// Deletes the companion a removal left when its process died (module doc, Removed for good). A
 /// clip another writer holds, or a file that cannot go, is the next look's.
 pub(super) fn finish_removal(clip: ClipId, video: &Path) {

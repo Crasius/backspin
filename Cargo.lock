@@ -975,6 +975,7 @@ dependencies = [
  "bsp-ipc",
  "bsp-media",
  "bsp-model",
+ "bsp-process",
  "bsp-storage",
  "bsp-store",
  "bsp-studio",
@@ -1066,6 +1067,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bsp-process"
+version = "0.7.3"
+dependencies = [
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "bsp-recorder"
 version = "0.7.3"
 dependencies = [
@@ -1080,6 +1088,7 @@ dependencies = [
  "bsp-ipc",
  "bsp-media",
  "bsp-model",
+ "bsp-process",
  "bsp-store",
  "bsp-studio",
  "bsp-testkit",
@@ -1142,6 +1151,7 @@ dependencies = [
  "bsp-ipc",
  "bsp-media",
  "bsp-model",
+ "bsp-process",
  "bsp-storage",
  "bsp-store",
  "ring",

@@ -36,9 +36,12 @@ impl Default for World {
 impl World {
     /// The one the storages go by.
     pub(crate) fn of(storages: Option<&Storages>) -> Self {
-        let real = Self::default();
-        let Some(own) = storages else { return real };
-        Self { clock: Arc::clone(&own.clock), pacing: own.pacing.clone(), ..real }
+        let mut world = Self::default();
+        if let Some(own) = storages {
+            world.clock = Arc::clone(&own.clock);
+            world.pacing = own.pacing.clone();
+        }
+        world
     }
 
     pub(crate) fn now(&self) -> Timestamp {
@@ -72,6 +75,10 @@ impl World {
     }
 
     /// Where a request to `address` is sent.
+    #[cfg_attr(
+        not(feature = "test-support"),
+        expect(clippy::unused_self, reason = "a test's world has doors")
+    )]
     pub(crate) fn dialled(&self, address: &Uri) -> Uri {
         #[cfg(feature = "test-support")]
         if let Some(door) = self.doors.of(address) {

@@ -4,6 +4,7 @@
 //! work and knows nothing of tickets, add-ons that stop, or the pipe.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use backspin_contract::Blob;
 use backspin_contract::clip::ClipId;
@@ -13,13 +14,22 @@ use bsp_store::AppPaths;
 use crate::core::Storages;
 use crate::library::pictures::Pictures;
 use crate::library::{Librarian, Library, fault};
+use crate::manners::Behave;
 use crate::work::Work;
+
+/// How long an add-on waits for more: longer than a user takes from one clip or menu to the next
+/// (our own number). Its memory, a few MB, stays that long.
+pub const RESTS_AFTER: Duration = Duration::from_secs(12);
 
 /// What the host is put together from; the default has none of the parts.
 pub struct Seams {
     pub media: Box<dyn MediaWork>,
     /// What the add-ons that keep clips elsewhere run on; without it they keep none.
     pub storages: Option<Storages>,
+    /// How the program behaves beside a game; a host in a test leaves its process alone.
+    pub behave: Behave,
+    /// How long an add-on that is done waits for more before it rests; [`RESTS_AFTER`] for a user.
+    pub rests_after: Duration,
     #[cfg(feature = "test-support")]
     pub in_test: crate::testing::InTest,
 }
@@ -29,6 +39,8 @@ impl Default for Seams {
         Self {
             media: Box::new(NoMedia),
             storages: None,
+            behave: Box::new(|_| {}),
+            rests_after: Duration::ZERO,
             #[cfg(feature = "test-support")]
             in_test: crate::testing::InTest::default(),
         }

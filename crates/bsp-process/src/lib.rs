@@ -1,19 +1,24 @@
-//! The recorder yields to the game (PL-07): below-normal priority, its threads on the
-//! CCD without the 3D V-Cache, and `EcoQoS` while no game runs.
+//! A program of Backspin yields to the game (PL-07): below-normal priority, its threads on the CCD
+//! without the 3D V-Cache, and `EcoQoS` while it only waits. The recorder, its workers and the
+//! add-on host behave by this one rule; nobody else places threads by the topology.
 //!
-//! - Priority: `BELOW_NORMAL_PRIORITY_CLASS` for the whole process, once at start.
-//! - CPU sets: the L3 caches come from `GetLogicalProcessorInformationEx(RelationCache)`. When
-//!   they differ in size, the CPU has a V-Cache die (the 9950X3D: 96 MB on the first CCD, 32 MB
-//!   on the second); games run best there, so the process default CPU sets
-//!   (`SetProcessDefaultCpuSets`) become the logical processors under the smaller L3. When all
-//!   L3 caches are equal (no V-Cache, or one CCD) nothing is restricted. Once at start, before
-//!   the pipeline starts, so every thread of the process inherits it. [`choose_cpu_sets`] is the
-//!   pure decision.
-//! - `EcoQoS` (`PROCESS_POWER_THROTTLING_EXECUTION_SPEED`): on while no game runs, so the idle
-//!   tray process runs on efficient clocks; explicitly off while a game runs, so the pipeline is
-//!   never throttled. The control thread switches it when the state crosses that line.
+//! - **Priority** ([`set_priority`]): `BELOW_NORMAL_PRIORITY_CLASS` for the whole process. A
+//!   program that one of below-normal priority starts has it too, one that another starts has
+//!   normal \[docs: `CreateProcessW`, `dwCreationFlags`\], so each says it itself.
+//! - **CPU sets** ([`Processors`]): the L3 caches come from
+//!   `GetLogicalProcessorInformationEx(RelationCache)`. When they differ in size, the CPU has a
+//!   V-Cache die (the 9950X3D: 96 MB on the first CCD, 32 MB on the second); games run best there,
+//!   so the process default CPU sets (`SetProcessDefaultCpuSets`) become the logical processors
+//!   under the smaller L3. They hold for every thread that chose none itself, those that run
+//!   already too. When all L3 caches are equal (no V-Cache, or one CCD) nothing is restricted.
+//!   [`choose_cpu_sets`] is the pure decision.
+//! - **`EcoQoS`** ([`set_efficiency_mode`], `PROCESS_POWER_THROTTLING_EXECUTION_SPEED`): the
+//!   recorder runs on efficient clocks while no game runs, and explicitly not while one does, so
+//!   the pipeline is never throttled.
 
-use crate::platform;
+mod platform;
+
+use std::io;
 
 /// A logical processor by processor group and number within the group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -38,13 +43,13 @@ pub struct CpuSet {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CpuSetChoice {
-    /// Every processor may run the recorder.
+    /// Every processor may run it.
     Unrestricted,
     /// The CPU set ids under the smaller L3 caches.
     Restrict(Vec<u32>),
 }
 
-/// The CPU sets for the recorder (module doc).
+/// The CPU sets beside a game (crate doc).
 pub fn choose_cpu_sets(caches: &[L3Cache], sets: &[CpuSet]) -> CpuSetChoice {
     let (Some(smallest), Some(largest)) =
         (caches.iter().map(|c| c.bytes).min(), caches.iter().map(|c| c.bytes).max())
@@ -69,32 +74,59 @@ pub fn choose_cpu_sets(caches: &[L3Cache], sets: &[CpuSet]) -> CpuSetChoice {
     CpuSetChoice::Restrict(ids)
 }
 
+/// Where threads run beside a game on this PC, read from the topology once.
+#[derive(Clone, Debug)]
+pub struct Processors(CpuSetChoice);
+
+impl Processors {
+    pub fn read() -> io::Result<Self> {
+        Ok(Self(choose_cpu_sets(&platform::l3_caches()?, &platform::cpu_sets()?)))
+    }
+
+    pub const fn choice(&self) -> &CpuSetChoice {
+        &self.0
+    }
+
+    /// The CPU set ids beside a game; none where every processor may run it.
+    pub fn ids(&self) -> &[u32] {
+        match &self.0 {
+            CpuSetChoice::Unrestricted => &[],
+            CpuSetChoice::Restrict(ids) => ids,
+        }
+    }
+
+    /// Keeps the whole process there, or (not `is_beside_game`) lets it run anywhere again.
+    pub fn keep_process(&self, is_beside_game: bool) -> io::Result<()> {
+        // Where nothing is restricted there is nothing to lift either.
+        if self.ids().is_empty() {
+            return Ok(());
+        }
+        platform::set_default_cpu_sets(if is_beside_game { self.ids() } else { &[] })
+    }
+}
+
 /// What [`tune`] did, for the log.
 #[derive(Debug)]
 pub struct Tuning {
-    pub priority: Result<(), String>,
+    pub priority: io::Result<()>,
     /// The choice and, for a restriction, whether Windows took it.
-    pub cpu_sets: Result<CpuSetChoice, String>,
+    pub cpu_sets: io::Result<CpuSetChoice>,
 }
 
-/// Lowers the priority and picks the CPU sets of the process; once at start.
+/// Lowers the priority and picks the CPU sets of the process for good, once at start: for a program
+/// that works beside a game or not at all.
 pub fn tune() -> Tuning {
-    let priority = platform::set_below_normal_priority().map_err(|e| e.to_string());
-    let cpu_sets = platform::l3_caches()
-        .and_then(|caches| Ok((caches, platform::cpu_sets()?)))
-        .map(|(caches, sets)| choose_cpu_sets(&caches, &sets))
-        .and_then(|choice| {
-            if let CpuSetChoice::Restrict(ids) = &choice {
-                platform::set_default_cpu_sets(ids)?;
-            }
-            Ok(choice)
-        })
-        .map_err(|e| e.to_string());
-    Tuning { priority, cpu_sets }
+    let place = |own: Processors| own.keep_process(true).map(|()| own.0);
+    Tuning { priority: set_priority(true), cpu_sets: Processors::read().and_then(place) }
+}
+
+/// Below normal, or normal again, for the whole process.
+pub fn set_priority(is_below_normal: bool) -> io::Result<()> {
+    platform::set_priority(is_below_normal)
 }
 
 /// `EcoQoS` on or off for the whole process.
-pub fn set_efficiency_mode(on: bool) -> std::io::Result<()> {
+pub fn set_efficiency_mode(on: bool) -> io::Result<()> {
     platform::set_eco_qos(on)
 }
 
@@ -115,7 +147,7 @@ mod tests {
     }
 
     #[test]
-    fn a_9950x3d_runs_the_recorder_on_the_ccd_without_v_cache() {
+    fn a_9950x3d_runs_us_on_the_ccd_without_v_cache() {
         let caches = [
             L3Cache { bytes: 96 << 20, processors: processors(0, 0..16) },
             L3Cache { bytes: 32 << 20, processors: processors(0, 16..32) },
@@ -125,7 +157,7 @@ mod tests {
     }
 
     #[test]
-    fn equal_caches_or_a_single_ccd_leave_the_recorder_unrestricted() {
+    fn equal_caches_or_a_single_ccd_leave_us_unrestricted() {
         let two_equal = [
             L3Cache { bytes: 32 << 20, processors: processors(0, 0..16) },
             L3Cache { bytes: 32 << 20, processors: processors(0, 16..32) },
@@ -137,7 +169,7 @@ mod tests {
     }
 
     #[test]
-    fn lists_that_disagree_never_pin_the_recorder_to_nothing() {
+    fn lists_that_disagree_never_pin_us_to_nothing() {
         let caches = [
             L3Cache { bytes: 96 << 20, processors: processors(0, 0..8) },
             L3Cache { bytes: 32 << 20, processors: processors(1, 0..8) },

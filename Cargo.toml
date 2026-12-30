@@ -88,6 +88,7 @@ bsp-ring = { path = "crates/bsp-ring" }
 bsp-sqlite = { path = "crates/bsp-sqlite" }
 bsp-store = { path = "crates/bsp-store" }
 bsp-ipc = { path = "crates/bsp-ipc" }
+bsp-process = { path = "crates/bsp-process" }
 bsp-gpu = { path = "crates/bsp-gpu" }
 bsp-audio = { path = "crates/bsp-audio" }
 bsp-media = { path = "crates/bsp-media" }

@@ -27,7 +27,7 @@ use bsp_model::settings::GpuChoice;
 use bsp_model::time::QpcClock;
 use tracing::warn;
 
-use crate::{platform, process};
+use crate::platform;
 
 /// The argument that makes this binary a codec check; the codec's word follows it, then the chosen
 /// graphics card as JSON, if the user chose one.
@@ -90,7 +90,7 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> Option<ExitCode> {
     let Some(CodecCheck { codec, gpu }) = CodecCheck::of_args(args) else {
         return Some(ExitCode::FAILURE);
     };
-    let _tuning = process::tune();
+    let _tuning = bsp_process::tune();
     let tried = codec_check::run(codec, gpu.as_ref(), &std::env::temp_dir(), &QpcClock);
     if let Err(error) = &tried {
         // A reader that is gone needs no reason.

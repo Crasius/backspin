@@ -42,9 +42,7 @@ use super::catalogue;
 use super::catalogue::Catalogue;
 use super::lock::{self, ClipLock};
 use super::ops::{self, file_name};
-use super::proven::{
-    self, FileIdentity, HeldClip, HeldFile, Noted, Swapped, UnderWay, held, read_own,
-};
+use super::proven::{self, FileIdentity, HeldClip, HeldFile, Noted, UnderWay, held, read_own};
 use super::{ClipEntry, NotProven};
 use crate::{at_path, atomic};
 
@@ -352,14 +350,14 @@ impl InputSwap {
         self.old.is_some()
     }
 
-    /// Both as they are written down before they move.
-    pub(super) fn noted(&self) -> io::Result<Swapped> {
+    /// The old one and the new one as they are written down before they move, each with its hidden name.
+    pub(super) fn noted(&self) -> io::Result<[Option<(&Path, Noted)>; 2]> {
         let old = self
             .old
             .as_ref()
             .map(|(old, aside)| Ok::<_, io::Error>((&**aside, Noted::of(old.file())?)));
         let new = self.new.as_ref().map(|(new, from)| Ok::<_, io::Error>((&**from, new.noted()?)));
-        Swapped::new(old.transpose()?, new.transpose()?)
+        Ok([old.transpose()?, new.transpose()?])
     }
 
     /// Moves the clip's companion aside and the cut one into its place; the caller ends a failure with

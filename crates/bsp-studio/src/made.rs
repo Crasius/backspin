@@ -112,6 +112,7 @@ pub(crate) fn compose(studio: &Studio, compose: &Compose, work: Work<'_>) -> Res
         began: None,
         tags: Vec::new(),
         overlay: None,
+        interrupted: None,
         input_removed: false,
         collections: Vec::new(),
         rounds: Vec::new(),

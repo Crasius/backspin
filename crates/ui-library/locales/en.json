@@ -132,6 +132,7 @@
     "bad_title": "The title has no characters a file name can use.",
     "no_copy": "No copy stands for its video, so it stays.",
     "kept": "Windows kept its files; another program may have them open.",
+    "changed": "Its video changed after you chose to delete it, so the file stays.",
     "lost": "The write stopped unexpectedly.",
     "other": "Windows reported: {detail}."
   },
@@ -174,7 +175,8 @@
     "length": "Length",
     "size": "Size",
     "previous": "Previous clip",
-    "next": "Next clip"
+    "next": "Next clip",
+    "both_versions": "Backspin was interrupted while it changed the clip, so both versions are kept. Delete the one you do not want."
   },
   "delete": {
     "one": {

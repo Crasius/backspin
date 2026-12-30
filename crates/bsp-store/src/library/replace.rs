@@ -21,11 +21,13 @@
 //!    puts the old companion and the old video back.
 //! 3. The sidecar is written atomically. A failure puts the old companion and the old video
 //!    back over the new ones.
-//! 4. The old video and the old companion are removed, and then the note.
+//! 4. The old companion and the old video are removed, the track first, for without its video nobody
+//!    can do anything with it. Then the note goes.
 //!
 //! What a program leaves that dies in between, or that could not undo a step or remove an old file, is
-//! ended by the next look at the folder, or by whoever touches the clip's files before it. Until step 3
-//! the old files come back and the new ones go, from then on the old ones go.
+//! ended by the next look at the folder, or by whoever touches the clip's files before it. Only this call
+//! deletes a video, one it has just moved aside itself: after a death both stay, the one the sidecar is
+//! of in its place and the other as a clip beside it.
 //!
 //! **A video changed since.** The caller made the replacement from the video `entry` names, and
 //! a long job (a re-encode) leaves time for another writer: the editor's cut, a fetch
@@ -56,7 +58,7 @@ use super::catalogue::seams;
 use super::input::{InputSwap, Part};
 use super::lock::Held;
 use super::ops::file_name;
-use super::proven::{FileIdentity, HeldClip, Noted, Swapped, UnderWay};
+use super::proven::{FileIdentity, HeldClip, Noted, UnderWay, Version};
 use super::scan::wall_time;
 use crate::{at_path, atomic, platform};
 
@@ -104,16 +106,16 @@ fn replace(
     drop(video);
     // Windows replaces the video by its name, and the sidecar is written anew.
     drop(sidecar);
-    let replaced = replace_files(entry, was, replacement, change);
+    let replaced = replace_files((entry, now.sidecar), was, replacement, change);
     // Whatever came of it: a failure may have left the clip without its video.
     library.step(&[&entry.video_path]);
     replaced
 }
 
-/// The steps on the disk (module doc), for the video that `was` proven; the caller holds the clip's
-/// lock.
+/// The steps on the disk (module doc), for the video that `was` proven, of the clip with the sidecar
+/// `before`; the caller holds the clip's lock.
 fn replace_files(
-    entry: &ClipEntry,
+    (entry, before): (&ClipEntry, Sidecar),
     (was, noted): (FileIdentity, Noted),
     (new, track): (&Path, Track),
     change: impl FnOnce(&mut Sidecar),
@@ -123,8 +125,8 @@ fn replace_files(
     let video = entry.video_path.as_path();
     let input = swap_input(video, track, &mut held.sidecar)?;
     let mut swap = Swap { video, new, old: atomic::temp_path(video)?, input };
-    let files = swap.noted(noted)?;
-    let under_way = UnderWay::replace(entry.id, video, files, held.changed()?)?;
+    let [old, new] = swap.versions(noted, [before, held.sidecar.clone()])?;
+    let under_way = UnderWay::replace(entry.id, video, old, new)?;
     let written = swap.begin(was).and_then(|()| held.write(&entry.sidecar_path));
     #[cfg(test)]
     seams::at(seams::Moment::Moved);
@@ -168,12 +170,16 @@ struct Swap<'a> {
 }
 
 impl Swap<'_> {
-    /// All of them as they are written down before they move.
-    fn noted(&self, was: Noted) -> io::Result<(Swapped, Option<Swapped>)> {
-        let new = Noted::at(self.new)?
+    /// The clip before and after, as it is written down before anything moves: the old video `was`.
+    fn versions(&self, was: Noted, [before, after]: [Sidecar; 2]) -> io::Result<[Version; 2]> {
+        let becomes = Noted::at(self.new)?
             .ok_or_else(|| at_path(io::ErrorKind::NotFound.into(), self.new))?;
-        let video = Swapped::new(Some((self.old.as_path(), was)), Some((self.new, new)))?;
-        Ok((video, self.input.as_ref().map(InputSwap::noted).transpose()?))
+        let [old_track, new_track] =
+            self.input.as_ref().map_or(Ok([None, None]), InputSwap::noted)?;
+        Ok([
+            Version::new(before, (&self.old, was), old_track)?,
+            Version::new(after, (self.new, becomes), new_track)?,
+        ])
     }
 
     /// Steps 1 and 2; the caller ends a failure with [`Self::undo`].
@@ -217,18 +223,20 @@ impl Swap<'_> {
         back.is_ok() && has_track
     }
 
-    /// Step 4; whether the old files are gone.
+    /// Step 4; whether the old files are gone. A track that stays keeps its video.
     fn finish(self) -> bool {
+        if !self.input.is_none_or(InputSwap::finish) {
+            return false;
+        }
+        #[cfg(test)]
+        seams::at(seams::Moment::Moved);
         let gone = fs::remove_file(&self.old);
         if let Err(error) = &gone {
             tracing::warn!("The video before the trim stays as {}: {error}", self.old.display());
         }
         #[cfg(test)]
         seams::at(seams::Moment::Moved);
-        let is_gone = self.input.is_none_or(InputSwap::finish) && gone.is_ok();
-        #[cfg(test)]
-        seams::at(seams::Moment::Moved);
-        is_gone
+        gone.is_ok()
     }
 }
 

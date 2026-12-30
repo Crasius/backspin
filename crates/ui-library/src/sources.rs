@@ -14,7 +14,7 @@ use bsp_model::time::Clock;
 use bsp_store::AppPaths;
 use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::picture::{self, Moment};
-use bsp_store::library::{self, ClipEntry, DeleteOutcome, Trigger};
+use bsp_store::library::{self, Chosen, ClipEntry, DeleteOutcome, Trigger};
 
 /// Decodes the frame of a video a clip's picture shows (its [`Moment`]), at most a width wide. The
 /// app passes the player's stills (`ui_player::stills`); [`Sources::on_disk`]'s own is the same,
@@ -126,9 +126,9 @@ fn unplayable(error: StillError) -> Unplayable {
 pub trait Writes: Send + Sync {
     fn set_favourite(&self, entry: &ClipEntry, is_favourite: bool) -> io::Result<ClipEntry>;
     fn rename(&self, entry: &ClipEntry, title: &str) -> io::Result<ClipEntry>;
-    /// `trigger` is [`Trigger::OwnerSelection`] for a clip of a selection, whose summary line the
-    /// page logged once.
-    fn delete(&self, entry: &ClipEntry, trigger: Trigger<'_>) -> io::Result<DeleteOutcome>;
+    /// Deletes the clip the user chose. `trigger` is [`Trigger::OwnerSelection`] for a clip of a
+    /// selection, whose summary line the page logged once.
+    fn delete(&self, chosen: &Chosen, trigger: Trigger<'_>) -> io::Result<DeleteOutcome>;
     /// Keeps `jpeg` as the picture of `clip` beside its `video` (`bsp_store::library::picture`).
     fn write_picture(&self, clip: ClipId, video: &Path, jpeg: &[u8]) -> io::Result<()>;
 }
@@ -150,8 +150,8 @@ impl Writes for DiskWrites {
         library::rename(&self.library, entry, title)
     }
 
-    fn delete(&self, entry: &ClipEntry, trigger: Trigger<'_>) -> io::Result<DeleteOutcome> {
-        Ok(library::delete_clips(&self.library, std::slice::from_ref(entry), trigger))
+    fn delete(&self, chosen: &Chosen, trigger: Trigger<'_>) -> io::Result<DeleteOutcome> {
+        Ok(library::delete_clips(&self.library, std::slice::from_ref(chosen), trigger))
     }
 
     fn write_picture(&self, clip: ClipId, video: &Path, jpeg: &[u8]) -> io::Result<()> {

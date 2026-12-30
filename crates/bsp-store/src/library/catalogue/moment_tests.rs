@@ -11,7 +11,8 @@ use bsp_sqlite::Access;
 use super::seams::Moment;
 use super::tests::{Part, Second, clip_one, known, says_what_the_disk_says};
 use super::*;
-use crate::library::{input, scan, update_sidecar};
+use crate::library::proven::UnderWay;
+use crate::library::{HeldFile, input, scan, update_sidecar};
 use crate::scratch::{Scratch, sidecar, write_clip};
 
 /// Another program's hold of the catalogue's file.
@@ -94,6 +95,55 @@ fn a_catalogue_that_did_not_open_is_tried_again() {
     std::fs::remove_file(&in_the_way).unwrap();
     other(&paths).run("CREATE TABLE library(theirs)").unwrap();
     assert!(Catalogue::of(&paths).read(None).mark.is_some());
+}
+
+/// Regression (Astra, 30 December): the host heard its own bell of a look that had failed, looked again and
+/// failed again, and read every sidecar each time, for as long as the catalogue did not open.
+#[test]
+fn a_look_that_failed_rings_nobody() {
+    let scratch = Scratch::new("moment-rings");
+    let paths = scratch.paths();
+    clip_one(&paths);
+    let in_the_way = paths.catalogue_file();
+    std::fs::create_dir_all(&in_the_way).unwrap();
+    let library = Catalogue::of(&paths);
+    let bell = library.bell(Reader::Host).unwrap();
+    library.look();
+    for _ in 0..2 {
+        assert_eq!(library.read(None).clips.len(), 1);
+    }
+    assert!(!bell.has_rung());
+    std::fs::remove_dir(&in_the_way).unwrap();
+    library.look();
+    assert!(bell.has_rung());
+}
+
+/// Regression (Astra, 30 December): a program died in the middle of a change. One look read the clip as it
+/// was then and paused; another one ended the change, and each file was as its row said. So that one wrote
+/// nothing, and the first one wrote what had been in between.
+#[test]
+fn what_a_clip_was_in_the_middle_of_a_change_is_not_written_after_it_was_taken_back() {
+    let scratch = Scratch::new("moment-taken-back");
+    let paths = scratch.paths();
+    let entry = clip_one(&paths);
+    let library = Catalogue::of(&paths);
+    library.look();
+    let (video, becomes) = (&entry.video_path, entry.video_path.with_file_name("b.mp4"));
+    let files = [HeldFile::open(video).unwrap()];
+    drop(UnderWay::rename(entry.id, (video, &becomes), &files).unwrap());
+    drop(files);
+    std::fs::rename(video, &becomes).unwrap();
+    let other = Catalogue::of(&paths);
+    let mut has_looked = false;
+    seams::set(move |moment| {
+        if moment == Moment::Read && !std::mem::replace(&mut has_looked, true) {
+            other.look();
+        }
+    });
+    library.written(std::slice::from_ref(video));
+    seams::clear();
+    assert_eq!(known(&library).len(), 1);
+    says_what_the_disk_says(&library);
 }
 
 /// Regression: what a program that died left of an input the user removed stayed on the disk as long as

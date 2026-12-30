@@ -6,7 +6,6 @@ use std::os::windows::fs::OpenOptionsExt as _;
 
 use bsp_model::clip::{ClipKind, Sidecar};
 use bsp_model::game::GameId;
-use bsp_sqlite::{Access, Database};
 
 use super::*;
 use crate::library::catalogue::Catalogue;
@@ -245,10 +244,12 @@ fn a_rename_that_died_is_ended_in_a_copy_of_its_folder_too() {
     }
 }
 
-/// A note that is not whole says nothing and stands in nobody's way. One in the words of a later
-/// Backspin does, and a look tells of it.
+/// Regression (Astra, 30 December): a note that did not read at that moment, or that was broken off, was
+/// deleted, and with it the only word on a clip in two halves. One that nobody can read stands in nobody's
+/// way: it gets a name the user sees, and the library tells of it as long as it is there. One in the
+/// words of a later Backspin waits for that.
 #[test]
-fn a_note_that_does_not_read_blocks_only_when_a_later_backspin_wrote_it() {
+fn a_note_that_does_not_read_is_kept_and_told_of() {
     for (words, is_later) in
         [(&br#"{"rename": {"was": "a", "bec"#[..], false), (br#"{"merge": {"of": "a"}}"#, true)]
     {
@@ -258,42 +259,80 @@ fn a_note_that_does_not_read_blocks_only_when_a_later_backspin_wrote_it() {
         let note = note_of(entry.id, &entry.video_path);
         fs::write(&note, words).unwrap();
         assert_eq!(rename(&library, &entry, "b").is_err(), is_later);
-        let told = scan(&library).notes;
-        assert_eq!(told.iter().any(|own| own.path == note), is_later, "{told:?}");
-        assert_eq!(note.exists(), is_later);
+        for _ in 0..2 {
+            let told = scan(&library).notes;
+            let [own] = told.as_slice() else { unreachable!("{told:?}") };
+            assert_eq!((fs::read(&own.path).unwrap().as_slice(), note.exists()), (words, is_later));
+        }
     }
 }
 
-/// Regression (Astra, 30 December): the renames of 0.8.0 are in its catalogue. The first program after the
-/// update took that away with one in it, whose clip lay in two halves for good.
+/// Regression (Astra, 30 December): the clip's sidecar is under both names, for somebody mended it by
+/// hand, and the video is not the one that was noted. Nobody will ever tell, and no work on the clip went
+/// any more, not even its delete.
 #[test]
-fn what_the_catalogue_of_0_8_0_says_of_a_rename_is_ended_before_it_goes() {
-    let scratch = Scratch::new("under-way-before");
-    let paths = scratch.paths();
+fn a_rename_nobody_can_end_stops_nobody() {
+    let scratch = Scratch::new("under-way-both");
     let entry = clip(&scratch);
-    let becomes = entry.video_path.with_file_name("b.mp4");
-    fs::create_dir_all(paths.local_dir()).unwrap();
-    let before = paths.local_dir().join("library-1.db");
-    let own = Database::open(&before, Access::Write, Duration::ZERO).unwrap();
-    own.run("CREATE TABLE renames(id BLOB PRIMARY KEY, was TEXT NOT NULL, becomes TEXT NOT NULL)")
-        .unwrap();
-    let id = entry.id.as_u128().to_be_bytes();
-    let names = [&entry.video_path, &becomes].map(|own| own.to_str().into());
-    own.prepare("INSERT INTO renames VALUES (?1, ?2, ?3)")
-        .unwrap()
-        .run(&[id.as_slice().into(), names[0], names[1]])
-        .unwrap();
-    drop(own);
-    fs::rename(&entry.video_path, &becomes).unwrap();
+    let becomes = dies_in_a_rename(&entry, &[]);
+    fs::write(&entry.video_path, b"another one").unwrap();
+    fs::copy(&entry.sidecar_path, becomes.with_extension("json")).unwrap();
+    let library = Catalogue::of(&scratch.paths());
+    let own = read_entry(&entry.video_path).unwrap();
+    update_sidecar(&library, &own, |own| own.favourite = true).unwrap();
+    HeldClip::of(entry.id, &entry.video_path).unwrap();
+    assert_eq!((notes(&entry), fs::read(&entry.video_path).unwrap()), (0, b"another one".into()));
+    let told = scan(&library).notes;
+    assert!(told.iter().any(|own| own.path.to_string_lossy().contains("Unfinished work")));
+}
 
-    // The drive is out at the first look.
-    let out = scratch.path().join("out");
-    fs::rename(paths.clips_dir(), &out).unwrap();
-    scan(&Catalogue::of(&paths));
-    assert!(before.exists(), "it waits for the clip's folder");
-    fs::rename(&out, paths.clips_dir()).unwrap();
-    assert_eq!(scan(&Catalogue::of(&paths)).entries, std::slice::from_ref(&entry));
-    assert_eq!((of(&entry.video_path), before.exists()), (whole(), false));
+/// Regression (Astra, 30 December): somebody had the picture open, or the clip had a new one by then. The
+/// rename could never be ended, and nothing could be done with the clip.
+#[test]
+fn a_picture_stands_in_nobodys_way() {
+    for is_held in [true, false] {
+        let scratch = Scratch::new("under-way-picture");
+        let entry = clip(&scratch);
+        let becomes = dies_in_a_rename(&entry, &KINDS[..3]);
+        let picture = becomes.with_extension("jpg");
+        let open = is_held.then(|| {
+            let held = File::options().read(true).share_mode(1).open(&picture);
+            held.unwrap()
+        });
+        if !is_held {
+            fs::write(entry.video_path.with_extension("jpg"), b"a new one").unwrap();
+        }
+        let clips = scan(&Catalogue::of(&scratch.paths())).entries;
+        assert_eq!((clips.len(), notes(&entry)), (1, 0), "{is_held}");
+        assert_eq!(picture.exists(), is_held, "one that is in the way goes: it is made again");
+        let mut files = whole();
+        files[2] = (!is_held).then(|| "a new one".to_owned());
+        assert_eq!(of(&entry.video_path), files);
+        drop(open);
+    }
+}
+
+/// Regression (Astra, 30 December): the video that was to follow was looked at first and moved then. The
+/// one that came to its name in between, of another clip or a new one, went to the renamed clip.
+#[test]
+fn a_file_that_is_not_the_one_that_was_noted_does_not_follow() {
+    for has_sidecar in [true, false] {
+        let scratch = Scratch::new("under-way-another");
+        let entry = clip(&scratch);
+        let becomes = dies_in_a_rename(&entry, &KINDS[..1]);
+        if has_sidecar {
+            // The very same file, and it is another clip's by now.
+            let own = sidecar(7, "cs2", ClipKind::Auto, 0);
+            fs::write(becomes.with_extension("json"), serde_json::to_vec(&own).unwrap()).unwrap();
+        } else {
+            fs::write(&becomes, b"another's").unwrap();
+        }
+        let library = Catalogue::of(&scratch.paths());
+        scan(&library);
+        assert!(becomes.exists() && !entry.video_path.exists(), "{has_sidecar}");
+        assert_eq!(notes(&entry), 0);
+        assert_eq!(scan(&library).entries.len(), usize::from(has_sidecar));
+    }
 }
 
 /// Regression (Astra, 30 December): a look listed a part that somebody wrote. That one wrote its note,

@@ -40,13 +40,20 @@ impl ClipName {
     /// new one would have another's input track. `AlreadyExists` once all are taken; a folder that
     /// takes no file says so at the first name.
     pub fn take(dir: &Path, stem: &str) -> io::Result<Self> {
-        let next = (2..=MAX_SUFFIX).map(|n| format!("{stem} ({n})"));
-        for name in std::iter::once(stem.to_owned()).chain(next) {
-            if let Some(taken) = Self::exactly(dir.join(format!("{name}.mp4")))? {
+        for video in Self::all(dir, stem) {
+            if let Some(taken) = Self::exactly(video)? {
                 return Ok(taken);
             }
         }
         Err(at_path(io::ErrorKind::AlreadyExists.into(), &dir.join(stem)))
+    }
+
+    /// The names [`Self::take`] gives a clip, in their order.
+    pub fn all(dir: &Path, stem: &str) -> impl Iterator<Item = PathBuf> {
+        let next = (2..=MAX_SUFFIX).map(move |n| format!("{stem} ({n})"));
+        std::iter::once(stem.to_owned())
+            .chain(next)
+            .map(move |name| dir.join(format!("{name}.mp4")))
     }
 
     /// The name `video`; `None` when a clip has it or a writer is at one of it.
@@ -76,7 +83,7 @@ impl ClipName {
 
 /// The hold on the name `video`; `None` when another writer has it. Nobody else opens the file
 /// meanwhile, not to look into it either: that would keep it there after its writer.
-fn claim(video: &Path) -> io::Result<Option<File>> {
+pub(in crate::library) fn claim(video: &Path) -> io::Result<Option<File>> {
     let mut file = video.as_os_str().to_owned();
     file.push(".claim");
     let open = || {

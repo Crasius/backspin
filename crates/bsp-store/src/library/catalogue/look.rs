@@ -45,9 +45,13 @@ pub(super) fn at_folders(library: &Catalogue) -> Option<Look> {
     let mut look = Look::default();
     let roots = library.roots();
     for root in roots.iter() {
-        let (state, place, epoch) = settled(library, (root, &roots), &mut look)?;
+        let mut ended = Vec::new();
+        let (state, place, epoch) = settled(library, (root, &roots), (&mut look, &mut ended))?;
         if let Found::Here { volume, folders } = place {
-            let clips = library.with(|own| differing(own, (root, &roots), (volume, &folders)))?;
+            let mut clips =
+                library.with(|own| differing(own, (root, &roots), (volume, &folders)))?;
+            // Also where the files are as they were before: somebody may have read them in between.
+            clips.append(&mut ended);
             for clips in clips.chunks(AT_ONCE) {
                 read_again(library, &roots, (clips, state), &mut look)?;
             }
@@ -64,16 +68,16 @@ pub(super) fn at_folders(library: &Catalogue) -> Option<Look> {
 }
 
 /// Lists `root` and brings its row to what was found; with the catalogue's state from before, and the
-/// root's epoch.
+/// root's epoch. The videos of clips whose work was ended are in `ended`.
 fn settled(
     library: &Catalogue,
     (root, roots): (&Root, &[Root]),
-    look: &mut Look,
+    (look, ended): (&mut Look, &mut Vec<PathBuf>),
 ) -> Option<(State, Found, i64)> {
     for _ in 0..TRIES {
         let before = library.with(|own| Ok((rows::state(own)?, rows::seen(own, &root.key)?)))?;
         let mut notes = Vec::new();
-        let place = listing::of_root(root, roots, &mut notes);
+        let place = listing::of_root(root, roots, (&mut notes, ended));
         let volume = match &place {
             Found::Here { volume, .. } => Some(*volume),
             Found::Away => None,
@@ -263,8 +267,12 @@ fn forget_the_oldest(database: &Database) -> Result<(), Error> {
     if kept <= 2 * REMEMBERED {
         return Ok(());
     }
+    #[cfg(test)]
+    super::seams::at(super::seams::Moment::Counted);
     let last = "SELECT seq FROM left_behind ORDER BY seq DESC LIMIT 1 OFFSET ?1";
     let last = database.prepare(last)?.first(&[REMEMBERED.into()], |row| row.integer(0))?;
+    // Another program was faster.
+    let Some(last) = last else { return Ok(()) };
     let last = [last.into()];
     database.write(|own| {
         own.prepare("DELETE FROM left_behind WHERE seq <= ?1")?.run(&last)?;

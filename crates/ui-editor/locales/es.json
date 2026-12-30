@@ -234,6 +234,7 @@
     "trimmed": "{open, select, true {Se recortó “{title}”.} other {Se recortó el clip.}}",
     "input_removed": "{open, select, true {Se quitaron los datos de inputs de “{title}”.} other {Se quitaron los datos de inputs del clip.}}",
     "deleted": "{open, select, true {Se eliminó “{title}” de forma permanente.} other {Se eliminó el clip de forma permanente.}}",
+    "stayed": "{open, select, true {«{title}» cambió después de que decidieras eliminarlo, así que su archivo se queda.} other {El clip cambió después de que decidieras eliminarlo, así que su archivo se queda.}}",
     "kept": "{open, select, true {Windows conservó “{title}”. Puede que otro programa tenga abiertos sus archivos.} other {Windows conservó el clip. Puede que otro programa tenga abiertos sus archivos.}}"
   },
   "not_changed": {

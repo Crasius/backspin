@@ -115,6 +115,7 @@ fn marked(id: u128, kinds: &[AudioTrackKind], markers: Vec<ClipMarker>) -> Sidec
         copies: Vec::new(),
         brought_back: false,
         moved_from: Vec::new(),
+        interrupted: None,
         input_removed: false,
         ext: std::collections::BTreeMap::new(),
         collections: Vec::new(),

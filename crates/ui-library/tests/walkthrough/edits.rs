@@ -214,6 +214,60 @@ fn a_delete_asks_naming_the_clip_then_dims_and_removes_it() {
     assert_eq!(support::ids(harness.state()), [1, 3]);
 }
 
+/// Regression (Astra, 30 December): a delete that waited for its turn named only the clip. The library read
+/// its folders meanwhile, and the delete took whatever video the clip had then.
+#[test]
+fn a_clip_that_changed_after_its_delete_was_chosen_stays_and_the_user_hears_why() {
+    let (_scratch, writes, mut harness) = held("delete-changed");
+    let entry = shown(harness.state(), 2);
+    // Another write is at it first.
+    star(&mut harness, 3);
+    choose(&mut harness, 2, "Delete");
+    harness.get_by_role_and_label(Role::Button, "Delete clip").click();
+    harness.run();
+    std::fs::write(&entry.video_path, b"the clip as it was cut since").unwrap();
+    harness.state_mut().refresh();
+    settle_until(&mut harness, |app| shown(app, 2).size != entry.size);
+    writes.gate.open();
+    settle(&mut harness);
+    assert_eq!(std::fs::read(&entry.video_path).unwrap(), b"the clip as it was cut since");
+    let notice = "Could not delete \u{201c}Round 2\u{201d}: Its video changed after you chose to delete it, so the file stays.";
+    let ways = vec!["Retry".to_owned(), "Open folder".to_owned()];
+    assert_eq!(errors(harness.state()), [(notice.to_owned(), ways)]);
+    assert_eq!(support::ids(harness.state()), [1, 2, 3]);
+}
+
+/// Backspin died while it changed a clip, and both versions are clips now: the one beside says in its title
+/// which one it is and in its details why it is there, until it has a name of the user's.
+#[test]
+fn one_of_two_versions_of_a_clip_says_so() {
+    let scratch = Scratch::new("both-versions");
+    Clip::new(1).write(&scratch.paths());
+    Clip::new(2).old_version().write(&scratch.paths());
+    let mut harness = support::harness(App::new(&scratch, HeldWrites::open()), WINDOW);
+    settle(&mut harness);
+    choose(&mut harness, 1, "Rename");
+    let why = "Backspin was interrupted while it changed the clip, so both versions are kept. Delete the one you do not want.";
+    assert!(harness.query_by_label(why).is_none());
+    let title = "Old version of \u{201c}Round 2\u{201d}";
+    harness.get_by_label_contains(&format!("{title},")).click_secondary();
+    harness.run();
+    harness.get_by_role_and_label(Role::MenuItem, "Rename").click();
+    harness.run();
+    assert!(harness.query_by_label(why).is_some());
+    let field = harness.get_by_role_and_label(Role::TextInput, "Clip name");
+    assert_eq!(field.value().as_deref(), Some(title));
+    harness.event(Event::Text("Before the cut".to_owned()));
+    harness.run();
+    harness.key_press(Key::Enter);
+    harness.run();
+    settle(&mut harness);
+    assert_eq!(errors(harness.state()), []);
+    let renamed = shown(harness.state(), 2);
+    assert_eq!(renamed.sidecar.shown_title(), "Before the cut");
+    assert!(harness.query_by_label(why).is_none());
+}
+
 /// Regression (30 December): with the panel open already, Rename on another clip left its field without
 /// the keyboard. What was typed went to the wall, where letters are shortcuts.
 #[test]

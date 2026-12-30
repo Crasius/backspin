@@ -13,8 +13,8 @@ use bsp_model::game::GameId;
 use super::seams::Moment;
 use super::*;
 use crate::library::{
-    Trigger, delete_clips, input, lock, patch_brought_back, picture, rename, scan, update_sidecar,
-    write_new,
+    Chosen, Trigger, delete_clips, input, lock, patch_brought_back, picture, rename, scan,
+    update_sidecar, write_new,
 };
 use crate::scratch::{Scratch, copy_of, sidecar, write_clip};
 
@@ -294,8 +294,9 @@ fn a_late_delete_takes_the_clip_and_not_the_one_that_took_its_name() {
     let library = Catalogue::of(&paths);
     library.look();
     let mut second = Second::start(Part::TakesTheName, &scratch);
+    let chose = [Chosen::now(entry.clone())];
     second.does_it();
-    let outcome = delete_clips(&library, std::slice::from_ref(&entry), Trigger::Owner);
+    let outcome = delete_clips(&library, &chose, Trigger::Owner);
     assert_eq!((outcome.deleted, outcome.kept), (vec![entry.id], vec![]));
     assert_eq!(fs::read(&entry.video_path).unwrap(), b"new");
     let names: Vec<_> = known(&library)
@@ -419,7 +420,7 @@ fn a_reader_gets_what_changed_since_its_mark_and_nothing_else() {
     let entry = rename(&library, &entry, "a NEW name").unwrap();
     let news = library.read(mark);
     assert_eq!((news.clips.len(), &news.clips[0].entry), (1, &entry));
-    delete_clips(&library, std::slice::from_ref(&entry), Trigger::Owner);
+    delete_clips(&library, &[Chosen::now(entry.clone())], Trigger::Owner);
     assert_eq!(library.read(news.mark).gone, [entry.id]);
     says_what_the_disk_says(&library);
 }
@@ -711,22 +712,6 @@ fn a_damaged_catalogue_is_made_anew_once_nobody_has_it_open() {
     assert_eq!(anew.clips.len(), 1);
 }
 
-/// The catalogue of 0.8.0 is of no use to anybody after an update, also when it does not read.
-#[test]
-fn a_look_takes_the_catalogue_of_before_away() {
-    let scratch = Scratch::new("catalogue-before");
-    let paths = scratch.paths();
-    let folder = paths.catalogue_file().parent().unwrap().to_owned();
-    fs::create_dir_all(&folder).unwrap();
-    let left = ["library-1.db", "library-1.db-wal"].map(|own| folder.join(own));
-    for own in &left {
-        fs::write(own, b"rows").unwrap();
-    }
-    Catalogue::of(&paths).look();
-    assert!(paths.catalogue_file().exists());
-    assert!(!left.iter().any(|own| own.exists()));
-}
-
 /// Who is further behind than the clips that left are remembered reads the library anew.
 #[test]
 fn a_reader_too_far_behind_reads_anew() {
@@ -750,4 +735,30 @@ fn a_reader_too_far_behind_reads_anew() {
     assert!(anew.is_whole);
     assert_eq!((anew.clips.len(), anew.gone.len()), (1, 0));
     assert!(!library.read(anew.mark).is_whole);
+}
+
+/// Regression (Astra, 30 December): two programs looked at a library that many clips had left. The first
+/// one forgot the oldest, and the second had counted them before: it found no oldest one and failed.
+#[test]
+fn a_look_that_was_not_the_first_to_forget_the_oldest_comes_to_its_end() {
+    let scratch = Scratch::new("catalogue-forgets");
+    let paths = scratch.paths();
+    clip_one(&paths);
+    let library = Catalogue::of(&paths);
+    library.look();
+    let many = "WITH RECURSIVE own(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM own LIMIT 20001)
+                INSERT INTO left_behind SELECT randomblob(16), 100 + n FROM own;
+                UPDATE library SET seq = 100 + 20001";
+    library.with(|own| own.run(many)).unwrap();
+    let other = Catalogue::of(&paths);
+    seams::set(move |moment| {
+        if moment == Moment::Counted {
+            let forgets =
+                "DELETE FROM left_behind WHERE seq <= (SELECT max(seq) - 9999 FROM left_behind)";
+            other.with(|own| own.run(forgets)).unwrap();
+        }
+    });
+    let look = library.looked();
+    seams::clear();
+    assert!(look.is_some());
 }

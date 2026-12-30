@@ -116,6 +116,10 @@ impl<'d> Step<'d> {
         let place = (folder, name.stem.as_str(), read.stem.as_str());
         if let Some(known) = known.as_ref().filter(|known| known.is_same_clip) {
             if known.is_same_picture {
+                // Who read the clip's files before this did reads them again (`super`, Steps).
+                self.has_written = true;
+                let own = "UPDATE files SET written = ?2 WHERE file = ?1";
+                self.database.prepare(own)?.run(&[known.file.into(), self.seq.into()])?;
                 return Ok(Put::Same);
             }
             self.write((Some(known.file), known.seq), place, (sidecar, id), &read.disk)?;

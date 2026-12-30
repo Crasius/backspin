@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use bsp_i18n::{Kept, Text, text};
 use bsp_model::clip::Sidecar;
 use bsp_model::ids::ClipId;
-use bsp_store::library::{ClipEntry, DeleteOutcome, Trigger};
+use bsp_store::library::{Chosen, ClipEntry, DeleteOutcome, Trigger};
 use ui_editor::ClipFiles;
 use ui_editor::logic::export::{CutPlan, ExportPlan, OverlayExportPlan};
 use ui_editor::overlay_export::{ExportFailure, ExportWatch};
@@ -66,9 +66,9 @@ impl Writes for Guarded<dyn Writes> {
         self.writes.rename(entry, title)
     }
 
-    fn delete(&self, entry: &ClipEntry, trigger: Trigger<'_>) -> io::Result<DeleteOutcome> {
-        self.held.check(entry.id)?;
-        self.writes.delete(entry, trigger)
+    fn delete(&self, chosen: &Chosen, trigger: Trigger<'_>) -> io::Result<DeleteOutcome> {
+        self.held.check(chosen.entry().id)?;
+        self.writes.delete(chosen, trigger)
     }
 
     fn write_picture(&self, clip: ClipId, video: &Path, jpeg: &[u8]) -> io::Result<()> {
@@ -90,9 +90,9 @@ impl ClipFiles for Guarded<dyn ClipFiles> {
         self.writes.rename(entry, title)
     }
 
-    fn delete(&self, entries: &[ClipEntry], trigger: Trigger<'_>) -> io::Result<DeleteOutcome> {
-        entries.iter().try_for_each(|entry| self.held.check(entry.id))?;
-        self.writes.delete(entries, trigger)
+    fn delete(&self, chosen: &Chosen, trigger: Trigger<'_>) -> io::Result<DeleteOutcome> {
+        self.held.check(chosen.entry().id)?;
+        self.writes.delete(chosen, trigger)
     }
 
     fn save_trimmed(&self, plan: ExportPlan, source: &Path) -> Result<ClipEntry, Kept> {

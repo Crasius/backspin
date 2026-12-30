@@ -888,8 +888,8 @@ mod tests {
         let renamed = library::rename(&owner, &entry, "ace").unwrap();
         assert_eq!(said.recv().unwrap().clips, [ClipId(1)]);
         assert_eq!(library.get(ClipId(1)).unwrap().video, renamed.video_path);
-        let gone =
-            library::delete_clips(&owner, std::slice::from_ref(&renamed), library::Trigger::Owner);
+        let chosen = [library::Chosen::now(renamed.clone())];
+        let gone = library::delete_clips(&owner, &chosen, library::Trigger::Owner);
         assert_eq!(gone.deleted, [renamed.id]);
         assert_eq!(said.recv().unwrap().clips, [ClipId(1)]);
         assert_eq!(library.get(ClipId(1)), None);

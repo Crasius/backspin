@@ -44,7 +44,7 @@ use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{self, Receiver, Sender};
 
 use bsp_i18n::{Kept, text};
 use bsp_media::MediaError;
@@ -52,7 +52,7 @@ use bsp_model::clip::{InputOverlay, Label, Sidecar};
 use bsp_model::ids::ClipId;
 use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::picture::{self, Moment, PICTURE_WIDTH, Stamp};
-use bsp_store::library::{self, ClipEntry, ClipName, DeleteOutcome, Trigger};
+use bsp_store::library::{self, Chosen, ClipEntry, ClipName, DeleteOutcome, Trigger};
 use ui_base::runtime::Spawner;
 
 use crate::firsts::FirstKey;
@@ -71,8 +71,8 @@ pub trait ClipFiles: Send + Sync {
         change: &mut dyn FnMut(&mut Sidecar),
     ) -> io::Result<ClipEntry>;
     fn rename(&self, entry: &ClipEntry, title: &str) -> io::Result<ClipEntry>;
-    /// Deletes the clips' files for good (`bsp_store::library::delete_clips`).
-    fn delete(&self, entries: &[ClipEntry], trigger: Trigger<'_>) -> io::Result<DeleteOutcome>;
+    /// Deletes the files of the clip the user chose for good (`bsp_store::library::delete_clips`).
+    fn delete(&self, chosen: &Chosen, trigger: Trigger<'_>) -> io::Result<DeleteOutcome>;
     /// Writes the trimmed clip of `plan` from `source` beside it, with its sidecar and picture; the
     /// user's sentence when it fails (UW-03).
     fn save_trimmed(&self, plan: ExportPlan, source: &Path) -> Result<ClipEntry, Kept>;
@@ -126,8 +126,8 @@ impl ClipFiles for DiskFiles {
         library::rename(&self.library, entry, title)
     }
 
-    fn delete(&self, entries: &[ClipEntry], trigger: Trigger<'_>) -> io::Result<DeleteOutcome> {
-        Ok(library::delete_clips(&self.library, entries, trigger))
+    fn delete(&self, chosen: &Chosen, trigger: Trigger<'_>) -> io::Result<DeleteOutcome> {
+        Ok(library::delete_clips(&self.library, std::slice::from_ref(chosen), trigger))
     }
 
     fn save_trimmed(&self, plan: ExportPlan, source: &Path) -> Result<ClipEntry, Kept> {
@@ -278,10 +278,18 @@ pub enum Written {
     Deleted(DeleteOutcome),
 }
 
+/// A write that waits for its turn.
+struct Queued {
+    id: ClipId,
+    op: Op,
+    /// What the user chose to delete, once a worker has asked the file who it is.
+    chosen: Option<Receiver<Chosen>>,
+}
+
 /// The writes to clips' own files, one at a time (module doc).
 pub struct Writes {
     files: Arc<dyn ClipFiles>,
-    queue: VecDeque<(ClipId, Op)>,
+    queue: VecDeque<Queued>,
     is_busy: bool,
     /// The newest entry of each clip with writes queued or running.
     latest: HashMap<ClipId, ClipEntry>,
@@ -296,7 +304,15 @@ impl Writes {
     /// Queues `op` on the clip of `entry`.
     pub fn push(&mut self, entry: &ClipEntry, op: Op, jobs: (&Spawner, &Sender<Done>)) {
         self.latest.entry(entry.id).or_insert_with(|| entry.clone());
-        self.queue.push_back((entry.id, op));
+        let chosen = matches!(op, Op::Delete(_)).then(|| {
+            let ((sender, chosen), entry) = (mpsc::sync_channel(1), entry.clone());
+            jobs.0.spawn_kept(move || {
+                // The editor is gone when nobody listens: nothing is deleted then.
+                let _editor_gone = sender.try_send(Chosen::now(entry));
+            });
+            chosen
+        });
+        self.queue.push_back(Queued { id: entry.id, op, chosen });
         self.next(jobs);
     }
 
@@ -314,10 +330,10 @@ impl Writes {
             }
             Ok(Written::Deleted(_)) | Err(_) => {
                 // A failed write leaves the next ones of this clip without a known state.
-                self.queue.retain(|(queued, _)| *queued != id);
+                self.queue.retain(|queued| queued.id != id);
             }
         }
-        if !self.queue.iter().any(|(queued, _)| *queued == id) {
+        if !self.queue.iter().any(|queued| queued.id == id) {
             self.latest.remove(&id);
         }
         self.next(jobs);
@@ -331,20 +347,24 @@ impl Writes {
         if self.is_busy {
             return;
         }
-        let Some((id, op)) = self.queue.pop_front() else { return };
+        let Some(Queued { id, op, chosen }) = self.queue.pop_front() else { return };
         let Some(entry) = self.latest.get(&id).cloned() else { return };
         self.is_busy = true;
         let (done, files) = (done.clone(), Arc::clone(&self.files));
         spawner.spawn_kept(move || {
             let kind = op.kind();
-            let result = write(&entry, op, files.as_ref());
+            let result = write(&entry, (op, chosen), files.as_ref());
             // The editor is gone when nobody listens; the write is on disk either way.
             let _editor_gone = done.send(Done::Wrote { id, op: kind, result });
         });
     }
 }
 
-fn write(entry: &ClipEntry, op: Op, files: &dyn ClipFiles) -> Result<Written, Kept> {
+fn write(
+    entry: &ClipEntry,
+    (op, chosen): (Op, Option<Receiver<Chosen>>),
+    files: &dyn ClipFiles,
+) -> Result<Written, Kept> {
     let labelled = |entry: &ClipEntry, label: Option<Label>| match label {
         Some(label) => {
             files.update_sidecar(entry, &mut |sidecar| sidecar.labels.push(label.clone()))
@@ -366,9 +386,13 @@ fn write(entry: &ClipEntry, op: Op, files: &dyn ClipFiles) -> Result<Written, Ke
             })
             .map(written),
         Op::RemoveInput => files.remove_input(entry).map(written),
-        Op::Delete(label) => labelled(entry, label)
-            .and_then(|entry| files.delete(std::slice::from_ref(&entry), Trigger::Owner))
-            .map(Written::Deleted),
+        Op::Delete(label) => {
+            let chosen = chosen.and_then(|own| own.recv().ok());
+            chosen.ok_or_else(|| io::Error::other("nobody asked for the file")).and_then(|chosen| {
+                labelled(entry, label)?;
+                files.delete(&chosen, Trigger::Owner).map(Written::Deleted)
+            })
+        }
     };
     result.map_err(|error| write_sentence(&error))
 }

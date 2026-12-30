@@ -57,6 +57,7 @@ pub(crate) fn sidecar(id: u128, game: &str, kind: ClipKind, created_ms: i64) -> 
         copies: Vec::new(),
         brought_back: false,
         moved_from: Vec::new(),
+        interrupted: None,
         input_removed: false,
         ext: std::collections::BTreeMap::new(),
         collections: Vec::new(),

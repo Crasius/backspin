@@ -50,6 +50,10 @@
 //! too: a file without it loads as a clip nobody knows it of, and stays one. A reader of 0.7.3
 //! drops it when it rewrites the file, so what it cuts from the clip's start leaves no wrong time.
 //!
+//! [`Sidecar::interrupted`] came later without a new version as well: a file without it loads as a
+//! clip that stands for itself. A reader of an older build drops it when it rewrites the file, and
+//! the clip is then one like any other.
+//!
 //! - [`marker`]: an event inside a clip and the shapes it is stored in.
 //! - [`kinds`]: the kinds of a clip's markers as its file describes them.
 //! - [`tally`]: what a clip's markers count, for titles and the day's ranking.
@@ -82,7 +86,7 @@ pub mod words;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use bsp_i18n::{Text, text};
+use bsp_i18n::{Text, t, text};
 use serde::{Deserialize, Serialize};
 
 pub use copy::{ClipCopy, ClipPlace};
@@ -229,6 +233,17 @@ pub enum Label {
     Kept,
 }
 
+/// Which one of a clip's two versions stayed beside it when Backspin was interrupted while it put one
+/// in the place of the other (`bsp_store::library::proven`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Interrupted {
+    /// The clip as it was before the change.
+    Before,
+    /// The clip as it was to become.
+    After,
+}
+
 /// The sidecar JSON of one clip or recording. Reading one fills in the kinds its markers need
 /// and its file lacks ([`kinds`], Files without entries), which is why the two serde traits are
 /// written out below the type: the derived code is the type's own, and the traits wrap it.
@@ -308,7 +323,8 @@ pub struct Sidecar {
     /// The user brought the clip back to this PC from a copy (a clip brought back is
     /// pinned): retention and an add-on's automatic upload leave it alone until the user
     /// uploads it or removes it from this PC by hand. An add-on writes it, and the app's move of
-    /// clips for a video that stays here (`bsp_store::library::patch_brought_back`).
+    /// clips for a video that stays here (`bsp_store::library::patch_brought_back`). A clip that stayed
+    /// after an interrupted change has it from the start ([`Self::interrupted`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub brought_back: bool,
     /// The add-ons whose copy of the clip the user moved to another place: their automatic
@@ -318,6 +334,10 @@ pub struct Sidecar {
     /// out (`bsp_store::library::patch_copy`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub moved_from: Vec<AddonId>,
+    /// The clip is the other version of `source_clip`, which nobody but the user can throw away: its
+    /// title and its details say so. The user's own name for it takes this out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interrupted: Option<Interrupted>,
     /// The clip has no input track any more, and none of before may come back: the user removed the
     /// input data, or its video was replaced by one no track fits (`bsp_store::library::input`).
     /// A storage add-on deletes the track beside its copy and brings none back; a track that is
@@ -403,12 +423,16 @@ impl Sidecar {
     }
 
     /// The title the library shows: the user's or its source's, else the one its events give
-    /// it, else the kind's label.
+    /// it, else the kind's label. One of two versions says which one it is ([`Self::interrupted`]).
     pub fn shown_title(&self) -> String {
-        if let Some(own) = self.title.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
-            return own.to_owned();
+        let own = self.title.as_deref().map(str::trim).filter(|t| !t.is_empty());
+        let title = own.map(str::to_owned).or_else(|| self.event_title());
+        let title = title.unwrap_or_else(|| self.kind.label().to_owned());
+        match self.interrupted {
+            None => title,
+            Some(Interrupted::Before) => t!("version.before", title),
+            Some(Interrupted::After) => t!("version.after", title),
         }
-        self.event_title().unwrap_or_else(|| self.kind.label().to_owned())
     }
 
     /// The clip's facet of `kind`, as the library shows and filters it: the one its file holds,

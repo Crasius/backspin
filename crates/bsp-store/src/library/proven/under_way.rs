@@ -8,24 +8,36 @@
 //! **Whoever looks at the folder ends what is left** ([`end_all`]), and whoever is about to touch the
 //! clip's files does so first ([`end_of`]). The note itself says whether its program still works: that
 //! one has it open and lets nobody else take it, on a share no other PC either, and Windows lets go of
-//! it when the program dies. A file is moved only when it is the one that was noted ([`Noted`]), through
-//! its hold and to a name that is free. A clip that was saved under one of the names since keeps all of
-//! its files. What cannot be told or done now, because somebody has a file open, stays as it is with
-//! its note. The look says so ([`ScanNote`]), and the next one tries again.
+//! it when the program dies.
+//!
+//! **Nobody's video, track or sidecar is deleted here.** What was noted and what the disk has may differ for
+//! reasons nobody can tell: a sync program, a backup, the user. So files are only moved, through their
+//! hold ([`HeldFile`]) and to names that are free. Three things can come of a note:
+//!
+//! - It is clear, and the clip is whole. The note goes.
+//! - It cannot be told or done now, because somebody has a file open or a drive does not answer. All
+//!   stays as it is, the look says so ([`ScanNote`]), and the next one tries again ([`Stuck::ForNow`]).
+//! - Nobody will ever tell ([`Stuck::ForGood`]). The files stay where they are, and the note becomes one
+//!   the user sees ([`set_aside`]): the library lists it as a file it cannot read, until they delete it.
+//!   Nothing waits for it any more.
+//!
+//! The work:
 //!
 //! - **A rename** ([`UnderWay::rename`]) is ended where the sidecar is: under the old name every file
 //!   goes back to it, under the new one the others follow. The sidecar moves last, so the way back
-//!   is the usual one.
+//!   is the usual one. A file follows only when it is the one that was noted ([`Noted`]): a clip that was
+//!   saved under one of the names since keeps all of its files.
 //! - **The input track of a new clip** ([`UnderWay::track`]): the clip was published with it, so it gets
 //!   it, unless another clip has the name by now or the user removed the track. Then the part goes.
 //! - **Another video in the place of a clip's own** ([`UnderWay::replace`], [`swap`]): the sidecar says
-//!   whether the clip is the new one already. Then the old video goes, else it comes back.
+//!   which of the two the clip is. The other one becomes a clip beside it.
 //!
-//! **A file that never became a clip's** goes when nobody has it open and no note is in its folder
-//! ([`end_part`]).
+//! **What never was a clip's** goes when nobody has it open and no note is in its folder ([`end_parts`]):
+//! a half video, and a piece of a track whose clip was not made. The track it was cut out of is still its
+//! own clip's.
 //!
 //! **What 0.8.0 left** is ended as it would have ended it. It wrote its renames into its catalogue
-//! ([`end_rename_of`]) and nothing of a track.
+//! ([`end_rename_of`]) and nothing of a track or of another video.
 
 mod swap;
 
@@ -37,17 +49,19 @@ use std::time::Duration;
 use bsp_model::ids::ClipId;
 use serde::{Deserialize, Serialize};
 
-use super::{HeldFile, NotProven, Noted, held, owner, read_own};
+use super::{FileIdentity, HeldFile, NotProven, Noted, held, owner, read_own};
 use crate::library::input::{self, input_path};
 use crate::library::lock::ClipLock;
-use crate::library::ops::file_name;
+use crate::library::ops::{ClipName, claim, file_name};
 use crate::library::{ScanNote, ScanProblem, picture};
 use crate::{at_path, atomic};
 
-pub(in crate::library) use swap::{Change, Swapped};
+pub(in crate::library) use swap::Version;
 
 /// What a note's name ends in: `.<clip>.unfinished`.
 const ENDING: &str = ".unfinished";
+/// How many files are held at once until it is known that no note names them.
+const PARTS_AT_ONCE: usize = 64;
 
 /// A note. Names are stems and file names in its own folder.
 #[derive(Debug, Serialize, Deserialize)]
@@ -59,7 +73,20 @@ enum Work {
     /// The file `part` becomes the input track of the clip at the stem `of`.
     Track { of: String, part: String },
     /// Other files take the places of the clip's own.
-    Replace(swap::Swap),
+    Replace(Box<swap::Swap>),
+}
+
+/// Why work stays as it is (module doc).
+#[derive(Debug)]
+enum Stuck {
+    ForNow(io::Error),
+    ForGood(&'static str),
+}
+
+impl From<io::Error> for Stuck {
+    fn from(error: io::Error) -> Self {
+        Self::ForNow(error)
+    }
 }
 
 /// Work this program has under way (module doc). It stays written down unless it is [`Self::over`].
@@ -91,16 +118,12 @@ impl UnderWay {
         Self::note(clip, video, &Work::Track { of: stem_of(video)?, part: name_of(part)? })
     }
 
-    /// Another video takes the place of the clip's own at `video`, and another input track that of its
-    /// track, where that does not stay. The sidecar gets `change` once both have their places. The
-    /// caller holds the clip's lock and has moved nothing yet.
-    pub fn replace(
-        clip: ClipId,
-        video: &Path,
-        files: (Swapped, Option<Swapped>),
-        change: Change,
-    ) -> io::Result<Self> {
-        Self::note(clip, video, &Work::Replace(swap::Swap::new(video, files, change)?))
+    /// The clip at `video` goes from its version `old` to `new`: their videos and tracks have the
+    /// places one after the other, and once the new ones have them, the sidecar is written. The caller
+    /// holds the clip's lock and has moved nothing yet.
+    pub fn replace(clip: ClipId, video: &Path, old: Version, new: Version) -> io::Result<Self> {
+        let work = swap::Swap::new(video, old, new)?;
+        Self::note(clip, video, &Work::Replace(Box::new(work)))
     }
 
     /// Writes `work` down, whole before it has its name, and keeps it open.
@@ -144,17 +167,17 @@ fn clip_of(name: &str) -> Option<ClipId> {
 }
 
 /// Ends what dead programs left in one folder (module doc): its `notes`, and its `parts`, the files
-/// that never became a clip's. Whether any file is another than before; what is still written down is in
-/// `left`.
+/// that never became a clip's. The videos whose clips have other files than before, or may have; what is
+/// still written down is in `left`.
 pub(in crate::library) fn end_all(
     notes: &[PathBuf],
     parts: &[PathBuf],
     left: &mut Vec<ScanNote>,
-) -> bool {
-    let mut has_changed = false;
+) -> Vec<PathBuf> {
+    let mut changed = Vec::new();
     for note in notes {
         match end(note) {
-            Ok(ended) => has_changed |= ended,
+            Ok(mut ended) => changed.append(&mut ended),
             Err(error) => {
                 tracing::warn!("{} is left for the next look: {error}", file_name(note));
                 let problem = ScanProblem::Unreadable(error.to_string());
@@ -162,59 +185,92 @@ pub(in crate::library) fn end_all(
             }
         }
     }
-    for part in parts {
-        match end_part(part) {
-            Ok(ended) => has_changed |= ended,
-            Err(error) => {
-                tracing::warn!("{} is left for the next look: {error}", file_name(part));
-            }
+    for parts in parts.chunks(PARTS_AT_ONCE) {
+        match end_parts(parts) {
+            Ok(mut ended) => changed.append(&mut ended),
+            Err(error) => tracing::warn!("Half files are left for the next look: {error}"),
         }
     }
-    has_changed
+    changed
 }
 
-/// Ends the work of the note at `path`; `false` while its program is at it.
-fn end(path: &Path) -> io::Result<bool> {
+/// Ends the work of the note at `path`; none while its program is at it.
+fn end(path: &Path) -> io::Result<Vec<PathBuf>> {
     let clip = clip_of(&name_of(path)?).ok_or(io::ErrorKind::InvalidFilename)?;
     let Ok(_lock) = ClipLock::take_within(clip, Some(Duration::ZERO)) else {
-        return Ok(false);
+        return Ok(Vec::new());
     };
-    end_held(clip, path)?;
-    Ok(true)
+    end_held(clip, path)
 }
 
 /// Ends what a program that died left of the clip `clip`, whose video is, or was, at `video`, for a
 /// caller that has the clip's lock. An error when that cannot be done now, or when a program on another
 /// PC is at it.
 pub(in crate::library) fn end_of(clip: ClipId, video: &Path) -> io::Result<()> {
-    end_held(clip, &note_of(clip, video))
+    end_held(clip, &note_of(clip, video)).map(drop)
 }
 
 /// [`end`] under the clip's lock.
-fn end_held(clip: ClipId, path: &Path) -> io::Result<()> {
+fn end_held(clip: ClipId, path: &Path) -> io::Result<Vec<PathBuf>> {
     // Its program may have ended it just before the lock was free.
-    let Some(note) = held(path)? else { return Ok(()) };
-    match serde_json::from_reader(io::BufReader::new(note.file())) {
+    let Some(note) = held(path)? else { return Ok(Vec::new()) };
+    let folder = path.parent().unwrap_or(path);
+    let (mut videos, ended) = match serde_json::from_reader(io::BufReader::new(note.file())) {
         Ok(Work::Rename { was, becomes, files }) => {
-            end_rename(clip, &[was, becomes].map(|own| video_at(path, &own)), &files)?;
+            let names = [was, becomes].map(|own| video_in(folder, &own));
+            let ended = end_rename(clip, &names, &files);
+            (names.to_vec(), ended)
         }
         Ok(Work::Track { of, part }) => {
-            end_track(clip, &video_at(path, &of), &path.with_file_name(part))?;
+            let video = video_in(folder, &of);
+            let ended = end_track(clip, &video, &folder.join(part));
+            (vec![video], ended.map_err(Stuck::from))
         }
-        Ok(Work::Replace(own)) => own.end(clip, path.parent().unwrap_or(path))?,
-        // In words of a later Backspin.
-        Err(error) if error.is_data() => return Err(error.into()),
-        // A copy of the folder that was broken off, or a drive that fails. It says nothing.
-        Err(error) => tracing::warn!("The note of work on clip {clip} is not whole: {error}"),
+        Ok(Work::Replace(own)) => (vec![own.place(folder)], own.end(clip, folder)),
+        // A copy of the folder that was broken off.
+        Err(error) if error.is_syntax() || error.is_eof() => {
+            (Vec::new(), Err(Stuck::ForGood("it is not whole")))
+        }
+        // The drive does not answer, or a later Backspin wrote it in its own words.
+        Err(error) => return Err(error.into()),
+    };
+    match ended {
+        Ok(()) => {
+            note.delete()?;
+            tracing::info!("Ended what a program that died began with clip {clip}.");
+        }
+        Err(Stuck::ForGood(why)) => videos.push(set_aside(note, (clip, folder), why)?),
+        Err(Stuck::ForNow(error)) => return Err(error),
     }
-    note.delete()?;
-    tracing::info!("Ended what a program that died began with clip {clip}.");
-    Ok(())
+    Ok(videos)
 }
 
-/// The video of the stem `stem` in the folder of the note at `path`.
-fn video_at(path: &Path, stem: &str) -> PathBuf {
-    path.with_file_name(format!("{stem}.mp4"))
+/// Gives the note of work that nobody can end a name the user sees (module doc), the one of the sidecar
+/// of the video that comes back.
+fn set_aside(
+    mut note: HeldFile,
+    (clip, folder): (ClipId, &Path),
+    why: &str,
+) -> io::Result<PathBuf> {
+    let name = ClipName::take(folder, &format!("Unfinished work on clip {clip}"))?;
+    let told = name.video().with_extension("json");
+    note.rename(&told).map_err(|error| at_path(error, &told))?;
+    tracing::warn!("Nobody can end the work in {}: {why}.", file_name(&told));
+    Ok(name.video().to_owned())
+}
+
+/// The video of the stem `stem` in `folder`.
+fn video_in(folder: &Path, stem: &str) -> PathBuf {
+    folder.join(format!("{stem}.mp4"))
+}
+
+/// Whether the sidecar beside `video` is the one of `clip`; an error when that cannot be told now.
+fn has_sidecar(clip: ClipId, video: &Path) -> io::Result<bool> {
+    match read_own(clip, video) {
+        Ok(_) => Ok(true),
+        Err(NotProven::CannotTell(error)) => Err(error),
+        Err(_) => Ok(false),
+    }
 }
 
 /// From which of two `names` the files of `clip` go to which, by the one its sidecar has; `None` when it
@@ -223,62 +279,70 @@ fn way(
     clip: ClipId,
     [was, becomes]: &[PathBuf; 2],
     video: Option<Noted>,
-) -> io::Result<Option<[&Path; 2]>> {
-    let has_it = |video: &Path| match read_own(clip, video) {
-        Ok(_) => Ok(true),
-        Err(NotProven::CannotTell(error)) => Err(error),
-        Err(_) => Ok(false),
-    };
+) -> Result<Option<[&Path; 2]>, Stuck> {
     let (was, becomes) = (was.as_path(), becomes.as_path());
-    Ok(match (has_it(was)?, has_it(becomes)?) {
+    Ok(match (has_sidecar(clip, was)?, has_sidecar(clip, becomes)?) {
         (true, false) => Some([becomes, was]),
         (false, true) => Some([was, becomes]),
         (false, false) => None,
         // Somebody copied it. The clip is where its video is.
         (true, true) if video.is_some() && Noted::at(becomes)? == video => Some([was, becomes]),
         (true, true) if video.is_some() && Noted::at(was)? == video => Some([becomes, was]),
-        (true, true) => return Err(io::Error::other("its sidecar is under both names")),
+        (true, true) => return Err(Stuck::ForGood("the clip's sidecar is under both names")),
     })
 }
 
-/// Brings the `files` of `clip` under the one of its two `names` that its sidecar has; an error when that
-/// cannot be told or done now.
-fn end_rename(clip: ClipId, names: &[PathBuf; 2], files: &[(String, Noted)]) -> io::Result<()> {
+/// Brings the `files` of `clip` under the one of its two `names` that its sidecar has.
+fn end_rename(clip: ClipId, names: &[PathBuf; 2], files: &[(String, Noted)]) -> Result<(), Stuck> {
     let video = files.iter().find(|(kind, _)| kind == "mp4").map(|(_, own)| *own);
     let Some([from, to]) = way(clip, names, video)? else {
         // It was deleted or taken elsewhere since. A file of it that is left has no clip.
         for (kind, own) in files {
             for name in names {
                 if Noted::at(&name.with_extension(kind))? == Some(*own) {
-                    return Err(io::Error::other("its sidecar is under neither name"));
+                    return Err(io::Error::other("its sidecar is under neither name").into());
                 }
             }
         }
         return Ok(());
     };
-    for (kind, own) in files {
+    let is_anothers = owner(from)?.is_some_and(|own| own != clip);
+    for (kind, noted) in files {
         let (from, to) = (from.with_extension(kind), to.with_extension(kind));
-        match Noted::at(&from)? {
-            None => {}
-            Some(now) if now == *own => follow(&from, &to)?,
-            // Another clip's, as long as this one has its own. A picture is made again.
-            Some(_) if kind == picture::EXTENSION || to.exists() => {}
-            Some(_) => {
-                return Err(at_path(io::Error::other("nobody can tell whose it is"), &from));
-            }
+        if kind == picture::EXTENSION {
+            picture_follows(&from, &to, Some(*noted));
+            continue;
+        }
+        let Some(mut own) = held(&from)? else { continue };
+        let is_its = !is_anothers && Noted::of(own.file())? == *noted;
+        match (is_its, to.exists()) {
+            (true, false) => own.rename(&to).map_err(|error| at_path(error, &to))?,
+            // Another clip's, as long as this one has its own.
+            (false, true) => {}
+            _ => return Err(Stuck::ForGood("nobody can tell whose a file of the clip is")),
         }
     }
     Ok(())
 }
 
-/// The file at `from`, when there is one, gets the free name `to`.
-fn follow(from: &Path, to: &Path) -> io::Result<()> {
-    let Some(mut held) = held(from)? else { return Ok(()) };
-    held.rename(to).map_err(|error| at_path(error, to))
+/// The picture at `from`, the one that was `noted` where somebody did, gets the name `to`, or it goes when
+/// that has one. It is made again for any clip, so whatever stands in its way is no reason to wait.
+fn picture_follows(from: &Path, to: &Path, noted: Option<Noted>) {
+    let follow = || -> io::Result<()> {
+        let Some(mut own) = held(from)? else { return Ok(()) };
+        if noted.is_some_and(|noted| Noted::of(own.file()).ok() != Some(noted)) {
+            return Ok(());
+        }
+        if to.exists() { own.delete() } else { own.rename(to) }
+    };
+    if let Err(error) = follow() {
+        tracing::warn!("{} stays without its clip: {error}", file_name(from));
+    }
 }
 
-/// Ends the rename of `clip` from the video `was` to `becomes` that a program of 0.8.0 wrote down;
-/// `false` as long as nobody can: its folder is away, or a program has the clip.
+/// Ends the rename of `clip` from the video `was` to `becomes` that a program of 0.8.0 wrote down, as it
+/// would have: the sidecar moved after all but the picture, so only that one may still have to follow.
+/// `false` as long as nobody can: its folder is away or another one, or a program is at one of the names.
 pub(in crate::library) fn end_rename_of(
     clip: ClipId,
     was: &Path,
@@ -290,20 +354,34 @@ pub(in crate::library) fn end_rename_of(
     else {
         return Ok(false);
     };
-    let names = [was, becomes].map(Path::to_owned);
-    let Some([from, to]) = way(clip, &names, None)? else {
+    if has_sidecar(clip, becomes)? {
+        if !is_one_file(&was.with_extension("json"), &becomes.with_extension("json")) {
+            let [from, to] = [was, becomes].map(|own| own.with_extension(picture::EXTENSION));
+            picture_follows(&from, &to, None);
+        }
         return Ok(true);
-    };
+    }
+    if !has_sidecar(clip, was)? {
+        return Ok(false);
+    }
     // Else another clip has the name by now, and the files are its.
-    if !from.with_extension("json").exists() {
-        for kind in ["mp4", input::EXTENSION, picture::EXTENSION] {
-            let (from, to) = (from.with_extension(kind), to.with_extension(kind));
-            if !to.exists() {
-                follow(&from, &to)?;
-            }
+    if becomes.with_extension("json").exists() {
+        return Ok(true);
+    }
+    // Or it is just being saved.
+    let Some(_nobody_writes) = claim(becomes)? else { return Ok(false) };
+    for kind in ["mp4", input::EXTENSION] {
+        let (from, to) = (becomes.with_extension(kind), was.with_extension(kind));
+        if let Some(mut own) = held(&from)?.filter(|_| !to.exists()) {
+            own.rename(&to).map_err(|error| at_path(error, &to))?;
         }
     }
     Ok(true)
+}
+
+/// Whether the names `a` and `b` are of one file, as those are that differ only in their case.
+pub(in crate::library) fn is_one_file(a: &Path, b: &Path) -> bool {
+    FileIdentity::at(a).is_ok_and(|own| FileIdentity::at(b).is_ok_and(|other| own == other))
 }
 
 /// Gives `clip`, when it is the one at `video`, the file `part` as the track it was published with; else
@@ -328,33 +406,45 @@ fn give_or_drop(mut part: HeldFile, video: &Path, is_its: bool) -> io::Result<()
     }
 }
 
-/// Ends the file at `path` that never became a clip's; `false` when somebody is at it, or has not ended
-/// a note in its folder.
-fn end_part(path: &Path) -> io::Result<bool> {
+/// Ends the files at `paths`, all in one folder, that never became a clip's; the videos of the clips that
+/// may have got one. None while somebody has not ended a note there.
+fn end_parts(paths: &[PathBuf]) -> io::Result<Vec<PathBuf>> {
     // Whoever still writes one has it open.
-    let Ok(part) = HeldFile::open(path) else { return Ok(false) };
+    let parts: Vec<HeldFile> = paths.iter().filter_map(|own| HeldFile::open(own).ok()).collect();
+    let folder = parts.first().and_then(|own| own.path().parent());
+    let Some(folder) = folder.map(Path::to_owned) else { return Ok(Vec::new()) };
     // Its program wrote its note while it had it open. So one that names it is here by now, also when
     // it was not yet when the folder was listed.
-    for item in fs::read_dir(path.parent().unwrap_or(path))? {
+    for item in fs::read_dir(&folder)? {
         if item?.file_name().to_str().is_some_and(is_note) {
-            return Ok(false);
+            return Ok(Vec::new());
         }
     }
-    let of = input::part_of(&name_of(path)?).map(|stem| video_at(path, stem));
-    match of {
-        Some(video) => end_unnoted(part, &video),
-        None => part.delete().map(|()| true),
+    let mut videos = Vec::new();
+    for part in parts {
+        let path = part.path().to_owned();
+        let video = input::part_of(&name_of(&path)?).map(|stem| video_in(&folder, stem));
+        let ended = match &video {
+            Some(video) => end_unnoted(part, video),
+            None => part.delete(),
+        };
+        match ended {
+            Ok(()) => videos.extend(video),
+            Err(error) => {
+                tracing::warn!("{} is left for the next look: {error}", file_name(&path));
+            }
+        }
     }
+    Ok(videos)
 }
 
-/// [`end_part`] of a track for the clip at `video`. 0.8.0 wrote no note: when it died, a clip made of
+/// Ends the track `part` for the clip at `video`. 0.8.0 wrote no note: when it died, a clip made of
 /// another one was published without its track.
-fn end_unnoted(part: HeldFile, video: &Path) -> io::Result<bool> {
-    let Some(clip) = owner(video)? else { return part.delete().map(|()| true) };
-    let Ok(_lock) = ClipLock::take_within(clip, Some(Duration::ZERO)) else { return Ok(false) };
+fn end_unnoted(part: HeldFile, video: &Path) -> io::Result<()> {
+    let Some(clip) = owner(video)? else { return part.delete() };
+    let _lock = ClipLock::take_within(clip, Some(Duration::ZERO))?;
     let own = read_own(clip, video)?;
-    let is_its = own.source_clip.is_some() && !own.input_removed;
-    give_or_drop(part, video, is_its).map(|()| true)
+    give_or_drop(part, video, own.source_clip.is_some() && !own.input_removed)
 }
 
 fn stem_of(video: &Path) -> io::Result<String> {
@@ -370,6 +460,9 @@ fn text(name: Option<&std::ffi::OsStr>) -> io::Result<String> {
     name.ok_or_else(|| io::ErrorKind::InvalidFilename.into())
 }
 
+#[cfg(test)]
+#[path = "before_tests.rs"]
+mod before_tests;
 #[cfg(test)]
 #[path = "under_way_tests.rs"]
 mod tests;

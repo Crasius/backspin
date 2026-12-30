@@ -115,7 +115,8 @@ impl Failure {
             Self::Denied => t!("why.denied").to_owned(),
             Self::BadTitle => t!("why.bad_title").to_owned(),
             Self::Kept(KeptReason::NoStandingCopy) => t!("why.no_copy").to_owned(),
-            Self::Kept(KeptReason::Failed(_) | KeptReason::Changed) => t!("why.kept").to_owned(),
+            Self::Kept(KeptReason::Failed(_)) => t!("why.kept").to_owned(),
+            Self::Kept(KeptReason::Changed) => t!("why.changed").to_owned(),
             Self::Busy(why) => why.clone(),
             Self::Lost => t!("why.lost").to_owned(),
             Self::Other(detail) => t!("why.other", detail),
@@ -344,7 +345,10 @@ impl Model {
             };
             match &edit.change {
                 Change::Favourite(is_favourite) => entry.sidecar.favourite = *is_favourite,
-                Change::Title(title) => entry.sidecar.title = Some(title.trim().to_owned()),
+                Change::Title(title) => {
+                    entry.sidecar.title = Some(title.trim().to_owned());
+                    entry.sidecar.interrupted = None;
+                }
                 Change::Delete => {}
             }
             pending.insert(edit.id);
@@ -447,6 +451,7 @@ pub(crate) mod tests {
             copies: Vec::new(),
             brought_back: false,
             moved_from: Vec::new(),
+            interrupted: None,
             input_removed: false,
             ext: std::collections::BTreeMap::new(),
             collections: Vec::new(),

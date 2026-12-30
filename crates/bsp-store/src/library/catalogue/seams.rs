@@ -23,6 +23,8 @@ pub(in crate::library) enum Moment {
     Moved,
     /// The sidecar of a new clip stands, its input track has not its name.
     Published,
+    /// A look knows that it has clips to forget, and forgot none.
+    Counted,
 }
 
 type Own<T> = RefCell<Option<Box<T>>>;

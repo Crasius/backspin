@@ -136,8 +136,11 @@ pub(super) struct Tile<'a> {
 impl Tile<'_> {
     /// The user's title, else an add-on's, else the one from the clip's moments.
     fn title(&self) -> &str {
-        let own = self.entry.sidecar.title.as_deref().is_some_and(|own| !own.trim().is_empty());
-        if own || self.face.title.is_empty() { &self.texts.title } else { self.face.title }
+        let sidecar = &self.entry.sidecar;
+        let own = sidecar.title.as_deref().is_some_and(|own| !own.trim().is_empty());
+        // Which of two versions a clip is says only its own title.
+        let own = own || sidecar.interrupted.is_some() || self.face.title.is_empty();
+        if own { &self.texts.title } else { self.face.title }
     }
 
     /// The small line on the gradient: the add-on's while the tile is lit, the group's of a single

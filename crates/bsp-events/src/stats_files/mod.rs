@@ -42,6 +42,7 @@
 //!   (`bsp_integration::StatsRun::facets`), a highscore or not: a clip the user saves of a run
 //!   that set no highscore is filed under them too.
 
+mod history;
 mod thread;
 mod watcher;
 

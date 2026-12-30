@@ -16,7 +16,7 @@
 //! - **The history**. For a game with one (`bsp_integration::HistoryDef`), a new run
 //!   whose series has no best yet asks the game's database once: opened read-only for the
 //!   game's one statement, bound with the run's values, and closed again
-//!   (`crate::platform`, module `sqlite`), so the recorder holds the reader's lock for that one
+//!   (module `history`), so the recorder holds the reader's lock for that one
 //!   statement and no handle between two runs. A database the game has locked for a commit is
 //!   waited for up to [`HISTORY_BUSY`] (our own number), without a lock of ours; after that, or
 //!   when it does not open or answer, the run is judged by the folder alone and the sink hears
@@ -44,7 +44,7 @@ use bsp_model::game::GameId;
 use bsp_model::time::WallTime;
 
 use super::watcher::{Entry, Found, Reads, Watcher};
-use super::{StatsPlace, StatsUpdate};
+use super::{StatsPlace, StatsUpdate, history};
 use crate::platform::{self, FolderChanges, StopSignal, Wake};
 
 /// The wait between two looks while a run file is still being written or the folder cannot be
@@ -168,7 +168,7 @@ impl Reads for Disk {
 
     fn history(&mut self, values: &[HistoryValue]) -> Result<Option<f64>, String> {
         let (def, database) = self.history.as_ref().ok_or("the game has no history")?;
-        platform::first_number(database, def.best_earlier, values, HISTORY_BUSY)
+        history::first_number(database, def.best_earlier, values, HISTORY_BUSY)
             .map_err(|why| format!("{}: {why}", database.display()))
     }
 

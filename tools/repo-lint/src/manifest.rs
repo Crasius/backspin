@@ -30,6 +30,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     // Layer 1.
     ("bsp-testkit", &["bsp-model"], &[]),
     ("bsp-ring", &["bsp-model"], &["bsp-testkit"]),
+    ("bsp-sqlite", &[], &[]),
     ("bsp-store", &["backspin-contract", "bsp-model", "bsp-integration"], &["bsp-testkit"]),
     ("bsp-input", &["backspin-contract", "bsp-model"], &["bsp-testkit"]),
     ("bsp-ipc", &["backspin-contract", "bsp-model"], &["bsp-testkit"]),
@@ -62,7 +63,11 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     ("bsp-gpu", &["bsp-model"], &["bsp-testkit"]),
     ("bsp-audio", &["bsp-model"], &["bsp-testkit"]),
     ("bsp-media", &["bsp-model"], &["bsp-testkit"]),
-    ("bsp-events", &["bsp-model", "bsp-integration", "bsp-policy"], &["bsp-testkit", "bsp-games"]),
+    (
+        "bsp-events",
+        &["bsp-model", "bsp-integration", "bsp-policy", "bsp-sqlite"],
+        &["bsp-testkit", "bsp-games"],
+    ),
     ("bsp-detect", &["bsp-model", "bsp-integration"], &["bsp-testkit", "bsp-games"]),
     ("bsp-sdk", &["bsp-model"], &[]),
     // Layer 4.

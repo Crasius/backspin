@@ -911,6 +911,7 @@ dependencies = [
  "bsp-integration",
  "bsp-model",
  "bsp-policy",
+ "bsp-sqlite",
  "bsp-testkit",
  "rcgen",
  "ring",
@@ -1123,6 +1124,10 @@ dependencies = [
  "windows",
  "winresource",
 ]
+
+[[package]]
+name = "bsp-sqlite"
+version = "0.7.3"
 
 [[package]]
 name = "bsp-storage"

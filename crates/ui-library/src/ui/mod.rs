@@ -207,6 +207,8 @@ pub struct View<'a> {
     pub has_pointer_come: bool,
     /// Something an add-on opened stands over the page and takes the keys first.
     pub is_covered: bool,
+    /// Pictures of clips off screen may be made now: nothing plays, on this page or in a game.
+    pub may_fill: bool,
     /// The export presets in menu order: the clip menu's Export; none without them.
     pub exports: &'a [ExportPreset],
     /// The recording settings a game runs on now: the clip menu's Re-encode; without them Re-encode
@@ -237,6 +239,7 @@ impl<'a> View<'a> {
             copies: None,
             has_pointer_come: true,
             is_covered: false,
+            may_fill: true,
             exports: &[],
             recordings: None,
             places: None,
@@ -282,6 +285,13 @@ impl<'a> View<'a> {
     #[must_use]
     pub fn with_copies(mut self, copies: &'a dyn Copies) -> Self {
         self.copies = Some(copies);
+        self
+    }
+
+    /// Whether pictures of clips off screen may be made now ([`Self::may_fill`]).
+    #[must_use]
+    pub fn with_fill(mut self, may_fill: bool) -> Self {
+        self.may_fill = may_fill;
         self
     }
 

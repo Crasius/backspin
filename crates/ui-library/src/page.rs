@@ -166,6 +166,7 @@ impl Library {
     /// it shows as written at once.
     pub fn put(&mut self, entry: ClipEntry) {
         self.model.landed(entry.id, Written::Entry(Box::new(entry)));
+        self.thumbs.look_for_missing();
     }
 
     /// A clip another part of the app deleted (the editor): it leaves at once.
@@ -258,7 +259,7 @@ impl Library {
         self.model.is_pending(id)
     }
 
-    /// Whether a scan, a write or a picture still runs or waits.
+    /// Whether a scan, a write or a card's picture still runs or waits.
     pub fn is_busy(&self) -> bool {
         self.scan.is_some()
             || !self.reads.is_empty()
@@ -311,6 +312,12 @@ impl Library {
         self.poll_write(view, now);
         let changes = std::mem::take(&mut self.head_changes);
         self.issue(changes, view, now, ctx);
+        self.out_of_sight(view.background);
+    }
+
+    /// The page does not show: no picture of a clip off screen is made meanwhile.
+    pub fn out_of_sight(&self, background: &Background) {
+        self.thumbs.fill(false, &background.spawner());
     }
 
     /// The cards the last frame drew, in drawing order, with their rects.
@@ -414,8 +421,7 @@ impl Library {
         }
         let spawner = view.background.spawner();
         self.thumbs.dispatch(&spawner, &ctx, pass, now);
-        let model = &self.model;
-        self.thumbs.backfill(&spawner, model.shown(), |id| model.is_here(id));
+        self.thumbs.fill(view.may_fill, &spawner);
         self.issue(changes, view, now, &ctx);
     }
 
@@ -452,6 +458,7 @@ impl Library {
                 let started = scan.started;
                 self.scan = None;
                 self.model.apply_scan(found, started);
+                self.thumbs.look_for_missing();
             }
             TaskPoll::Lost => {
                 self.scan = None;
@@ -468,11 +475,12 @@ impl Library {
     /// Takes the saved clips that were read; one that could not be read asks for a scan.
     fn poll_reads(&mut self, background: &Background) {
         let mut unread = false;
-        let model = &mut self.model;
+        let (model, thumbs) = (&mut self.model, &self.thumbs);
         self.reads.retain_mut(|read| match read.poll() {
             TaskPoll::Pending => true,
             TaskPoll::Done(Ok(entry)) => {
                 model.landed(entry.id, Written::Entry(Box::new(entry)));
+                thumbs.look_for_missing();
                 false
             }
             TaskPoll::Done(Err(_)) | TaskPoll::Lost => {

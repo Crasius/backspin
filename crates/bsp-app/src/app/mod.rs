@@ -181,6 +181,9 @@ impl App {
     /// Closing the window).
     fn every_pass(&mut self, ctx: &egui::Context) {
         self.take_news(ctx);
+        if ctx.input(|input| input.viewport().minimized == Some(true)) {
+            self.library.out_of_sight(&self.background);
+        }
         split::follow(self, ctx);
         recodes::every_pass(self, ctx);
         // The export question comes first: a close it took back is none for the stage.

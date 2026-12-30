@@ -32,10 +32,9 @@
 //! [`ui_base::runtime::Background`] pool, below normal priority: the scan
 //! (`bsp_store::library::scan`, one at a time; a refresh asked for while one runs follows it), the
 //! user's writes (one at a time in the order given, so two quick edits of one clip land in that
-//! order), and the thumbnail jobs (at most [`thumbs::JOBS`] at once, one picture each, the backfill
-//! of older clips' pictures counted among them, so a scan or a write waits behind two pictures at
-//! most). A finished job wakes the UI once after its result is stored (UR-05); an idle library asks
-//! for no frame.
+//! order), and the thumbnail jobs (at most [`thumbs::JOBS`] at once, one picture each). A finished
+//! job wakes the UI once after its result is stored (UR-05); an idle library asks for no frame. The
+//! missing pictures of clips off screen are made one by one behind all of that and wake nobody.
 //!
 //! # Caches
 //!

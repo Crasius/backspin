@@ -5,7 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use backspin_contract::area;
+use backspin_contract::group::Group;
 use backspin_contract::name_of;
 use backspin_contract::op::Words;
 use backspin_contract::package::{
@@ -258,24 +258,49 @@ impl Made {
     }
 }
 
-/// A line for each thing that is no mistake and may not be what its author means: one in an area this
-/// Backspin does not draw yet, and a group that only looks like one of Backspin's.
+/// A line for each thing that is no mistake and may not be what its author means: a group that only
+/// looks like one of Backspin's, words for standing alone in no group, and pages of one group nobody
+/// can tell apart.
 pub(crate) fn hints(setup: &Setup) -> Vec<String> {
-    let is_drawn = |name: &str| area::named(name).is_none_or(|own| own.is_drawn);
-    let lines = setup.contributions.iter().filter_map(|own| match &own.place {
-        Place::Region(name) if !is_drawn(name) => Some(format!(
-            "  later `{}`: `{name}` is no area of this Backspin yet; nothing is shown there until \
-             one has it",
-            own.id
-        )),
-        _ => None,
-    });
     let groups = setup.contributions.iter().filter_map(|own| Some((own, own.group.as_ref()?)));
     let groups = groups.flat_map(|(own, group)| {
         let hints = bsp_groups::hints(group).into_iter();
         hints.map(|hint| format!("  look  `{}`: {hint}", own.id))
     });
-    lines.chain(groups).collect()
+    groups.chain(alone(setup)).chain(same_pages(setup)).collect()
+}
+
+/// Those with `.alone(..)` and no group: it takes the place of the title, which nobody sees then.
+fn alone(setup: &Setup) -> impl Iterator<Item = String> {
+    let all = setup.contributions.iter();
+    all.filter(|own| !own.alone.is_empty() && own.group.is_none()).map(|own| {
+        format!(
+            "  look  `{}`: `.alone(\"{}\")` is for one in a group; say which with `.group(..)`, or \
+             make it the title",
+            own.id, own.alone
+        )
+    })
+}
+
+/// The pages that stand in one group under one title: the switch between them then says the add-on's
+/// name for each.
+fn same_pages(setup: &Setup) -> Vec<String> {
+    let is_one = |own: &&Contribution| {
+        matches!(own.place, Place::Page | Place::Settings) && own.group.is_some()
+    };
+    let path = |own: &Contribution| own.group.as_ref().map(Group::path);
+    let pages: Vec<_> = setup.contributions.iter().filter(is_one).collect();
+    let line = |(at, own): (usize, &&Contribution)| {
+        let is_same = |before: &&&Contribution| {
+            (&before.place, &before.title, path(before)) == (&own.place, &own.title, path(own))
+        };
+        let first = pages.iter().take(at).find(is_same)?;
+        Some(format!(
+            "  look  `{}`: it stands beside `{}` in one group and has its title; give each its own",
+            own.id, first.id
+        ))
+    };
+    pages.iter().enumerate().filter_map(line).collect()
 }
 
 fn adds(setup: &Setup) -> Vec<String> {
@@ -366,7 +391,7 @@ fn copy(from: &Path, to: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use backspin_contract::group::{Group, Step};
+    use backspin_contract::group::Step;
 
     use super::*;
 
@@ -398,17 +423,15 @@ mod tests {
     }
 
     #[test]
-    fn an_area_backspin_does_not_draw_yet_is_told() {
+    fn who_stands_in_an_area_is_told_with_how_it_stands_there() {
         let own = |area: &str| {
             let place = Place::Region(area.to_owned());
             let own = Contribution::new("mine", place, "Mine");
             Contribution { stands: Stands::Instead, ..own }
         };
-        let contributions = ["backspin/player", "backspin/library", "league/match"].map(own);
+        let contributions = ["backspin/player", "league/match"].map(own);
         let setup = Setup { contributions: contributions.into(), ..Setup::default() };
-        let said = hints(&setup);
-        assert_eq!(said.len(), 1, "{said:?}");
-        assert!(said[0].starts_with("  later `mine`: `backspin/library` is no area"), "{said:?}");
+        assert_eq!(hints(&setup), [""; 0], "nothing to look at");
         assert_eq!(adds(&setup)[0], "instead of backspin/player: Mine  [mine]");
     }
 
@@ -421,5 +444,30 @@ mod tests {
         assert_eq!(said.len(), 1, "{said:?}");
         assert!(said[0].starts_with("  look  `nas`: the group `upload`"), "{said:?}");
         assert!(said[0].ends_with("`group::UPLOADS`"), "{said:?}");
+    }
+
+    #[test]
+    fn words_nobody_reads_and_pages_nobody_tells_apart_are_told() {
+        let uploads = || Some(Group(vec![Step { key: "uploads".into(), ..Step::default() }]));
+        let page = |id: &str, title: &str| Contribution {
+            group: uploads(),
+            ..Contribution::new(id, Place::Settings, title)
+        };
+        let entry = |id: &str, group: Option<Group>| Contribution {
+            group,
+            alone: "Upload to the NAS".into(),
+            ..Contribution::new(id, Place::ClipMenu, "NAS")
+        };
+        let contributions = vec![
+            page("account", "NAS"),
+            page("rules", "Rules"),
+            page("folders", "NAS"),
+            entry("upload", uploads()),
+            entry("send", None),
+        ];
+        let said = hints(&Setup { contributions, ..Setup::default() });
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert!(said[0].starts_with("  look  `send`: `.alone(\"Upload to the NAS\")`"), "{said:?}");
+        assert!(said[1].starts_with("  look  `folders`: it stands beside `account`"), "{said:?}");
     }
 }

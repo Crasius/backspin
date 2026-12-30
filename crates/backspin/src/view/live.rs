@@ -315,7 +315,7 @@ impl Clock {
         self.change(|is_running, _, _| *is_running = own)
     }
 
-    /// Where it begins, from 0 to 1.
+    /// Where it begins, from 0 to 1. With less motion one that repeats stands there.
     #[must_use]
     pub fn starts_at(self, own: f32) -> Self {
         self.change(|_, _, at| *at = own)

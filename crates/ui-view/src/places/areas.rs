@@ -104,6 +104,11 @@ pub(super) type Within = Rc<Vec<(String, Rc<Here>)>>;
 pub struct Taken(Option<Within>);
 
 impl Taken {
+    /// Whether nobody stands in any of them, for whatever game.
+    pub const fn is_free(&self) -> bool {
+        self.0.is_none()
+    }
+
     /// Whether somebody stands in any of them for `game`.
     pub fn is_any(&self, game: Option<&str>) -> bool {
         let mut all = self.0.iter().flat_map(|own| own.iter());
@@ -327,10 +332,10 @@ impl Places {
         }
     }
 
-    /// Whether there is such an area now: one the app draws, or one an add-on that is on opens.
+    /// Whether there is such an area now: one of the app, or one an add-on that is on opens.
     fn is_open(&self, name: &str) -> bool {
         if area::is_the_apps(name) {
-            return area::named(name).is_some_and(|own| own.is_drawn);
+            return area::named(name).is_some();
         }
         let addons = self.addons();
         let mut opened =

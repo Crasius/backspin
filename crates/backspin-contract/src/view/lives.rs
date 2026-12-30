@@ -313,8 +313,8 @@ impl Lives {
     }
 
     /// Whether the user wants less motion: then everything is where it goes to, and what repeats
-    /// stands at its start. Time goes by all the same, so the end of a clock comes when it does
-    /// for everybody.
+    /// stands where the add-on has it begin. Time goes by all the same, so the end of a clock comes
+    /// when it does for everybody.
     pub fn stands_still(&mut self, is_still: bool) {
         self.is_still = is_still;
         if !is_still {
@@ -322,8 +322,9 @@ impl Lives {
         }
         for own in &mut self.all {
             own.from = None;
-            if own.length().is_some_and(|(_, repeats)| repeats) && own.runs_since.take().is_some() {
-                own.at[0] = 0.0;
+            let LiveValue::Clock { repeats: true, at, .. } = own.live.value else { continue };
+            if own.runs_since.take().is_some() {
+                own.at[0] = at.into();
             }
         }
     }
@@ -419,10 +420,12 @@ mod tests {
     #[test]
     fn without_motion_a_clock_is_seen_at_its_end_and_says_so_when_its_time_is_over() {
         let mut lives = Lives::default();
-        lives.follow(&[live("title", clock(true, false)), live("turn", clock(true, true))], 10.0);
+        let half = LiveValue::Clock { ms: 2000, is_running: true, repeats: true, at: 0.5 };
+        let all = [("title", clock(true, false)), ("turn", clock(true, true)), ("half", half)];
+        lives.follow(&all.map(|(name, value)| live(name, value)), 10.0);
         lives.stands_still(true);
-        let seen = |lives: &Lives| ["title", "turn"].map(|own| lives.number(own, 10.5));
-        assert_eq!(seen(&lives), [Some(1.0), Some(0.0)]);
+        let seen = |lives: &Lives| ["title", "turn", "half"].map(|own| lives.number(own, 10.5));
+        assert_eq!(seen(&lives), [Some(1.0), Some(0.0), Some(0.5)], "what repeats where it begins");
         assert_eq!(lives.tick(10.5), Ticked { due: Some(1.5), ..Ticked::default() });
         let end = Ticked { heard: vec![(1, Value::Number(1.0))], ..Ticked::default() };
         assert_eq!((lives.tick(12.0), lives.tick(13.0)), (end, Ticked::default()));

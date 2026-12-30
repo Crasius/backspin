@@ -29,7 +29,7 @@ use egui::{PointerButton, Ui};
 use ui_theme::theme::icons;
 use ui_widgets::controls::dropdown::HeadButton;
 
-pub(super) use self::chips::show as chips;
+pub(super) use self::chips::{high, row, show as chips};
 use self::popover::Open;
 use super::Page;
 

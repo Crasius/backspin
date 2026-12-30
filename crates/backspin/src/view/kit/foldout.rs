@@ -1,9 +1,8 @@
 use backspin_contract::view::Icon;
 
-use super::{Example, example};
 use crate::view::{
     Alive, Children, Click, Hover, Key, Painted, Read, Roomed, View, column, flag, icon, label,
-    pressable, row, small, text,
+    pressable, row,
 };
 
 /// A line that shows and hides what is below it, without asking the add-on:
@@ -21,9 +20,4 @@ pub fn foldout(title: impl Into<String>, inside: impl Children) -> View {
             .on(Key::LEFT, open.off()),
         column(inside).when(open.is_off(), Roomed::gone).eases(140).cuts(),
     ))
-}
-
-pub(super) fn examples() -> Vec<Example> {
-    let inside = || (text("Kills 14, assists 6"), small("The best round was the 21st."));
-    vec![example("a few lines", foldout("Details", inside()))]
 }

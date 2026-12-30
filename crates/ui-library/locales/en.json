@@ -300,12 +300,8 @@
     },
     "why": {
       "small_already": "The clip is already this small.",
-      "no_track": "The clip has no such sound track.",
-      "not_here": "The video is not on this PC.",
       "one_at_a_time": "One clip at a time.",
-      "not_all_here": "A selected clip's video is not on this PC.",
-      "apart": "The selected clips are in different folders.",
-      "saving": "A change to a selected clip is still being saved."
+      "apart": "The selected clips are in different folders."
     }
   }
 }

@@ -7,15 +7,14 @@ use egui::{Id, Ui};
 use ui_overlay::layers::Layers;
 use ui_player::Player;
 use ui_view::Painter;
-use ui_widgets::controls::filmstrip::Look;
 
 use super::act::Intent;
+use super::areas::Laid;
 use super::kept::TrimSwitches;
 use super::layout::{Lanes, Places};
 use super::session::Session;
 use super::{
-    Editor, Mode, Tick, adds, dialog, files, full, head, lanes, overlay, parts, presets, remote,
-    strip, trim, video, viewer,
+    Editor, Mode, Tick, adds, dialog, files, full, overlay, presets, remote, trim, viewer,
 };
 use crate::Buffered;
 use crate::firsts::FirstFrames;
@@ -157,22 +156,14 @@ pub(super) fn draw(
     ui: &mut Ui,
     stage: &mut Stage<'_>,
     (places, lanes): (&mut Places, Lanes),
-    laid: &viewer::Laid,
+    laid: &Laid,
 ) {
     if stage.is_fullscreen {
-        full::show(ui, stage, places);
+        *places = full::show(ui, stage, laid);
     } else if stage.mode == Mode::Viewer {
-        *places = viewer::show(ui, stage, laid, lanes);
+        *places = viewer::areas::show(ui, stage, laid, lanes);
     } else {
-        parts::panels(ui, places);
-        head::trim(ui, stage, places.head);
-        video::show(ui, stage, places.picture.shrink(1.0), video::Frame::Panel);
-        parts::round_picture(ui, places.picture);
-        trim::aside(ui, stage, places.aside);
-        strip::show(ui, stage, places.strip, Look::Panel);
-        overlay::lane::show(ui, stage, places.lane);
-        lanes::show(ui, stage, places.added);
-        trim::controls(ui, stage, places.controls);
+        *places = trim::areas::show(ui, stage, laid, lanes);
     }
     dialog::show(ui, stage);
 }

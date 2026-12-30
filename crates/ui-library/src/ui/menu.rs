@@ -81,10 +81,11 @@ use bsp_model::ids::ClipId;
 use bsp_model::settings::{Columns, ExportPreset, RecordingSettings, Taken, Template, columns};
 use egui::{Response, Ui};
 use ui_view::Places;
+use ui_view::menu::clips::{NOT_ALL_HERE, NOT_HERE, SAVING};
 use ui_view::menu::{self as lines, Line, Rests, Waits};
 use ui_widgets::controls::menu;
 
-use super::added::menu::{Stood, Target};
+use super::added::menu::{Stood, target_of};
 use super::card::Copies;
 use super::tile::Ask;
 use crate::logic::Model;
@@ -116,7 +117,7 @@ pub(super) struct Facts<'a> {
     pub added: Option<Added<'a>>,
 }
 
-/// Who fills the menu, and the library its clips are of (`super::added::menu::Target`).
+/// Who fills the menu, and the library its clips are of (`super::added::menu::target_of`).
 #[derive(Clone, Copy)]
 pub(super) struct Added<'a> {
     pub places: &'a Places,
@@ -129,7 +130,7 @@ impl Facts<'_> {
         let own = std::slice::from_ref(&self.clip);
         let clips = if self.many.is_some() { self.joined } else { own };
         let target = self.added.map(|Added { places, model }| {
-            Target::of((places, Place::ClipMenu), model, clips, Some(self.clip))
+            target_of((places, Place::ClipMenu), model, clips, Some(self.clip))
         });
         let has_copy = |clip, storage: &str| {
             let entry = self.added.and_then(|own| own.model.entry(clip));
@@ -178,16 +179,10 @@ pub type Recordings<'a> = &'a dyn Fn(&GameId) -> RecordingSettings;
 /// Why a template rests on one clip that is already at or below it.
 const SMALL_ALREADY: Text = text!("menu.why.small_already");
 
-/// Why the file entries rest for a clip only on a copy.
-const NOT_HERE: Text = text!("menu.why.not_here");
 /// Why an entry of one clip rests on a selection (module doc).
 const ONE_AT_A_TIME: Text = text!("menu.why.one_at_a_time");
-/// Why the file entries rest on a selection that holds a clip only on a copy.
-const NOT_ALL_HERE: Text = text!("menu.why.not_all_here");
 /// Why Show in folder rests on a selection spread over folders.
 const APART: Text = text!("menu.why.apart");
-/// Why the writes rest on a selection while one of its clips is being written.
-const SAVING: Text = text!("menu.why.saving");
 
 /// The words of the entries that name what they act on: the clip, or the selection's count
 /// ("Favourite 3 clips", "Delete 3 clips").

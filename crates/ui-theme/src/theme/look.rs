@@ -108,6 +108,12 @@ impl Look {
         (look, wrong)
     }
 
+    /// The same for what stands on a picture, where everything is dark in both themes.
+    #[must_use]
+    pub fn on_picture(&self) -> Self {
+        Self { light: self.dark, ..self.clone() }
+    }
+
     /// The palette it has for egui's `theme`.
     pub fn of(&self, theme: Theme) -> Palette {
         match theme {
@@ -267,6 +273,11 @@ fn slot() -> Id {
 /// The look the app wears now, or the one [`scoped`] draws in.
 pub fn worn(ctx: &Context) -> Option<Arc<Look>> {
     ctx.data(|data| data.get_temp(slot()))
+}
+
+/// [`worn`], or ours without one.
+pub fn now(ctx: &Context) -> Arc<Look> {
+    worn(ctx).unwrap_or_else(|| Arc::new(Look { dark: DARK, light: LIGHT, radius: None }))
 }
 
 /// The palette of the look worn now; ours without one.

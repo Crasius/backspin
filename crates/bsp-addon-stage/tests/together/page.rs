@@ -10,10 +10,10 @@ use backspin::contract::view::{Picture, Shows};
 use bsp_addon_stage::Stage;
 use bsp_model::settings::Theme;
 use bsp_store::AppPaths;
-use egui::{Context, Rect, Ui, Vec2, vec2};
+use egui::{Context, Rect, Response, Ui, Vec2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
-use ui_view::{Painter, Parts, Pictures, Places, Shown};
+use ui_view::{Own, Painter, Parts, Pictures, Places, Shown};
 
 /// The test's result: 12 Nov 2026, 21:30 UTC.
 const AT: Time = Time(1_794_519_000_000);
@@ -56,13 +56,11 @@ impl Pictures for Nothing {
 }
 
 impl Parts for Nothing {
-    fn clips(&mut self, _: &mut Ui, _: &[ClipId], _: bool) {}
-
-    fn clips_height(&mut self, _: &Context, _: &[ClipId], _: bool, _: f32) -> f32 {
-        0.0
+    fn title_of(&self, _: ClipId) -> Option<String> {
+        None
     }
 
-    fn player(&mut self, _: &mut Ui, _: ClipId) {}
+    fn touched(&mut self, _: ClipId, _: &Response, _: Own) {}
 
     fn show_on_wall(&mut self, _: &str, _: &Shows) {}
 

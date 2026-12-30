@@ -13,10 +13,14 @@
 //! one leaves, not a frame per second. An error stands until the user takes a way out or dismisses
 //! it. A way out that fails (Explorer did not open) becomes an error toast of its own with the
 //! reason to copy.
+//!
+//! What a toast says ([`Said`]) stands in its frame through whoever draws it ([`Around`]): the app
+//! lets add-ons have something at the note about a saved clip; [`Alone`] draws the toast by itself.
 
 use std::sync::Arc;
 
 use bsp_i18n::{t, text};
+use bsp_model::ids::ClipId;
 use egui::accesskit::Role;
 use egui::{
     Align, Area, Context, Galley, Id, Layout, Order, Rect, Sense, Ui, WidgetInfo, pos2, vec2,
@@ -43,18 +47,36 @@ const CLOSE: f32 = tokens::CONTROL_HEIGHT_SMALL;
 const OVERHANG: f32 = (tokens::CONTROL_HEIGHT_SMALL - icons::SIZE) / 2.0;
 
 /// What the user did to a toast this frame.
+#[derive(Clone, Copy)]
 enum Took {
-    Action(u64, usize),
-    Dismiss(u64),
+    Action(usize),
+    Dismiss,
 }
 
-/// The toasts in `free`; the rect they cover (nothing when none stands).
-pub fn show(ctx: &Context, toasts: &mut Toasts, free: Rect) -> Rect {
+/// Draws what a toast says into its frame, with whatever else belongs there.
+pub trait Around {
+    /// How high it stands at `width`.
+    fn height(&mut self, ui: &Ui, said: &mut Said<'_>, width: f32) -> f32 {
+        said.height(ui, width)
+    }
+
+    fn draw(&mut self, ui: &mut Ui, said: &mut Said<'_>, rect: Rect) {
+        said.draw(ui, rect);
+    }
+}
+
+/// Nothing stands around it.
+pub struct Alone;
+
+impl Around for Alone {}
+
+/// The toasts in `free`, each drawn by `around`; the rect they cover (nothing when none stands).
+pub fn show(ui: &Ui, toasts: &mut Toasts, free: Rect, around: &mut dyn Around) -> Rect {
+    let ctx = ui.ctx();
     let now = ctx.input(|input| input.time);
     if let Some(next) = toasts.tick(now) {
         ctx.request_repaint_after_secs(narrow(next));
     }
-    let palette = theme::palette(ctx);
     let width = TOAST_WIDTH.min(free.width() - 2.0 * EDGE);
     if toasts.is_empty() || width <= 0.0 {
         return Rect::NOTHING;
@@ -66,31 +88,25 @@ pub fn show(ctx: &Context, toasts: &mut Toasts, free: Rect) -> Rect {
     // Newest at the bottom: lay out from the newest up.
     let standing: Vec<&Toast> = toasts.standing().collect();
     for toast in standing.into_iter().rev() {
-        let text = wrapped(
-            ctx,
-            toast.text(),
-            width - 2.0 * PADDING - icons::SIZE - ICON_GAP - CLOSE,
-            palette.text_primary,
-        );
-        let height = toast_height(&text, !toast.actions().is_empty());
+        let mut said = Said { toast, took: None };
+        let height = around.height(ui, &mut said, width - 2.0 * PADDING) + 2.0 * PADDING;
         let rect = Rect::from_min_size(
             pos2(free.right() - EDGE - width, bottom - height),
             vec2(width, height),
         );
         bottom = rect.top() - GAP;
         covered = covered.union(rect);
-        let (hovered, action) = draw(ctx, toast, rect, text, &palette);
-        if hovered {
+        if draw(ctx, &mut said, rect, around) {
             held.push(toast.id());
         }
-        took = took.or(action);
+        took = took.or(said.took.map(|took| (toast.id(), took)));
     }
     for id in held {
         toasts.hold(id, now);
     }
     match took {
-        Some(Took::Dismiss(id)) => toasts.dismiss(id),
-        Some(Took::Action(id, index)) => {
+        Some((id, Took::Dismiss)) => toasts.dismiss(id),
+        Some((id, Took::Action(index))) => {
             if let Some(action) = toasts.take_action(id, index) {
                 run(ctx, toasts, action, now);
             }
@@ -112,19 +128,6 @@ fn run(ctx: &Context, toasts: &mut Toasts, action: ToastAction, now: f64) {
     }
 }
 
-fn wrapped(ctx: &Context, text: &str, width: f32, color: egui::Color32) -> Arc<Galley> {
-    ctx.fonts_mut(|fonts| {
-        fonts.layout(text.to_owned(), TypeRole::Body.font(), color, width.max(0.0))
-    })
-}
-
-fn toast_height(text: &Galley, has_actions: bool) -> f32 {
-    let line = text.size().y.max(icons::SIZE);
-    let row = tokens::SPACE_S + tokens::CONTROL_HEIGHT_SMALL - OVERHANG;
-    let actions = if has_actions { row } else { 0.0 };
-    2.0 * PADDING + line + actions
-}
-
 fn severity_glyph(severity: Severity, palette: &Palette) -> (icons::Icon, egui::Color32) {
     match severity {
         Severity::Info => (icons::INFO, palette.text_secondary),
@@ -134,47 +137,72 @@ fn severity_glyph(severity: Severity, palette: &Palette) -> (icons::Icon, egui::
     }
 }
 
-/// One toast at `rect`: whether the pointer rests on it, and what the user took.
-fn draw(
-    ctx: &Context,
-    toast: &Toast,
-    rect: Rect,
-    text: Arc<Galley>,
-    palette: &Palette,
-) -> (bool, Option<Took>) {
+/// One toast at `rect`; whether the pointer rests on it.
+fn draw(ctx: &Context, said: &mut Said<'_>, rect: Rect, around: &mut dyn Around) -> bool {
+    let toast = said.toast;
     let id = Id::unique("ui-widgets toast").with(toast.id());
     let arrived = motion::progress(ctx, id.with("arrive"), true, motion::REVEAL);
     let at = rect.translate(vec2(0.0, RISE * (1.0 - arrived)));
-    let mut took = None;
     let area = Area::new(id).order(Order::Foreground).fixed_pos(at.min).show(ctx, |ui| {
         ui.multiply_opacity(arrived);
         let (frame, response) = ui.allocate_exact_size(at.size(), Sense::hover());
         let role = if toast.severity() == Severity::Error { Role::Alert } else { Role::Status };
         response.widget_info(|| WidgetInfo::labeled(role, true, toast.text()));
-        ui.painter().add(style::popup_shape(palette, frame));
-        let inner = frame.shrink(PADDING);
-        let (icon, color) = severity_glyph(toast.severity(), palette);
-        let icon_center = pos2(inner.left() + icons::SIZE / 2.0, inner.top() + icons::SIZE / 2.0);
+        ui.painter().add(style::popup_shape(&theme::palette(ctx), frame));
+        around.draw(ui, said, frame.shrink(PADDING));
+    });
+    area.response.contains_pointer()
+}
+
+/// What a toast says: its icon, its words, the cross and its actions, in any rect.
+pub struct Said<'a> {
+    toast: &'a Toast,
+    took: Option<Took>,
+}
+
+impl Said<'_> {
+    /// The clip that was saved, on a note about one.
+    pub fn clip(&self) -> Option<ClipId> {
+        self.toast.clip()
+    }
+
+    pub fn height(&self, ui: &Ui, width: f32) -> f32 {
+        let line = self.words(ui, width).size().y.max(icons::SIZE);
+        let row = tokens::SPACE_S + tokens::CONTROL_HEIGHT_SMALL - OVERHANG;
+        line + if self.toast.actions().is_empty() { 0.0 } else { row }
+    }
+
+    fn words(&self, ui: &Ui, width: f32) -> Arc<Galley> {
+        let ink = theme::palette(ui.ctx()).text_primary;
+        let width = (width - icons::SIZE - ICON_GAP - CLOSE).max(0.0);
+        let words = self.toast.text().to_owned();
+        ui.ctx().fonts_mut(|fonts| fonts.layout(words, TypeRole::Body.font(), ink, width))
+    }
+
+    pub fn draw(&mut self, ui: &mut Ui, rect: Rect) {
+        let palette = theme::palette(ui.ctx());
+        let (icon, color) = severity_glyph(self.toast.severity(), &palette);
+        let icon_center = pos2(rect.left() + icons::SIZE / 2.0, rect.top() + icons::SIZE / 2.0);
         crate::glyph::paint(ui, icon, icon_center, icons::SIZE, color);
-        let text_left = inner.left() + icons::SIZE + ICON_GAP;
-        ui.painter().galley(pos2(text_left, inner.top()), text, palette.text_primary);
-        let close_center = pos2(inner.right() - icons::SIZE / 2.0, icon_center.y);
+        let text_left = rect.left() + icons::SIZE + ICON_GAP;
+        let words = self.words(ui, rect.width());
+        ui.painter().galley(pos2(text_left, rect.top()), words, palette.text_primary);
+        let close_center = pos2(rect.right() - icons::SIZE / 2.0, icon_center.y);
         let close = Rect::from_center_size(close_center, vec2(CLOSE, CLOSE));
         if crate::within(ui, close, |ui| {
             Button::icon(icons::X, t!("toast.dismiss")).small().show(ui).clicked()
         }) {
-            took = Some(Took::Dismiss(toast.id()));
+            self.took = Some(Took::Dismiss);
         }
-        if !toast.actions().is_empty() {
-            let corner = pos2(inner.left() - tokens::SPACE_S, inner.bottom() + OVERHANG);
-            let size = vec2(inner.right() - corner.x, tokens::CONTROL_HEIGHT_SMALL);
+        if !self.toast.actions().is_empty() {
+            let corner = pos2(rect.left() - tokens::SPACE_S, rect.bottom() + OVERHANG);
+            let size = vec2(rect.right() - corner.x, tokens::CONTROL_HEIGHT_SMALL);
             let row = Rect::from_min_size(corner - vec2(0.0, size.y), size);
-            if let Some(index) = action_row(ui, row, toast) {
-                took = Some(Took::Action(toast.id(), index));
+            if let Some(index) = action_row(ui, row, self.toast) {
+                self.took = Some(Took::Action(index));
             }
         }
-    });
-    (area.response.contains_pointer(), took)
+    }
 }
 
 /// The toast's actions in one row along its bottom; the index of the one clicked.
@@ -206,7 +234,7 @@ mod tests {
     use ui_theme::theme::tokens;
     use ui_theme::toasts::{ToastAction, Toasts, WaysOut, take_retry};
 
-    use super::show;
+    use super::{Alone, show};
 
     const ERROR: &str = "The clip folder D:\\Clips is locked by another program, so the library cannot list new clips.";
 
@@ -231,7 +259,7 @@ mod tests {
                 crate::install(ctx);
             })
             .build_ui(move |ui| {
-                show(ui.ctx(), &mut shared.borrow_mut(), free);
+                show(ui, &mut shared.borrow_mut(), free, &mut Alone);
                 if take_retry(ui.ctx(), view) {
                     *seen.borrow_mut() = true;
                 }

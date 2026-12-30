@@ -476,6 +476,9 @@ fn what_stays_at_the_place_is_said() {
         if is_here {
             std::fs::write(&away.entry.video_path, b"video").unwrap();
         }
+        // A move takes it away: the storage is not to send it there again by itself.
+        library::update_sidecar(&away.entry, |own| own.moved_from = vec![AddonId::cloud_s3()])
+            .unwrap();
         away.bucket().meanwhile(Call::Delete, |place| {
             place.meanwhile(Call::Delete, |place| {
                 let busy = TargetError::new(Problem::Busy, "too much to do");
@@ -488,6 +491,8 @@ fn what_stays_at_the_place_is_said() {
         assert_eq!(said.contains("once more"), is_here, "a clip that is nowhere has no menu");
         if is_here {
             assert_eq!(away.state(), (true, 1, 3, false));
+            let left = away.site.entry(&away.entry.id.to_string()).unwrap().sidecar.moved_from;
+            assert_eq!(left, [AddonId::cloud_s3()], "it still counts as moved away");
             assert_eq!(delete(&away).0, Outcome::Changed);
             assert_eq!(away.state(), (true, 0, 0, false));
         }

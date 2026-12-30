@@ -173,6 +173,15 @@ impl Part {
 }
 
 impl Running {
+    /// The frames the capture handed to its callback and the ones the encoder took so far.
+    fn frames(&self) -> [u64; 2] {
+        let encoded = self
+            .path
+            .as_ref()
+            .map_or(0, |path| path.counters.snapshot(OuterStats::default()).frames_encoded);
+        [self.session.stats().lent.iter().sum(), encoded]
+    }
+
     /// The frames by how many of the capture's buffers were out (`CaptureStats::lent`).
     fn stop(mut self) -> [u64; bsp_capture::session::MOST_BUFFERS] {
         self.session.park();
@@ -230,20 +239,26 @@ fn e2e_each_part_prints_what_it_costs_a_load() {
 fn e2e_each_part_prints_what_it_submits() {
     let window = PatternWindow::open(PART_SIZE, FrameRate::fps(PART_FPS)).unwrap();
     let luid = GpuDevice::new(crate::e2e_gpu::adapter()).unwrap().luid();
-    let frames = u64::from(PART_FPS) * PART_SPAN.as_secs();
-    let measured = |what: &str| {
-        let before = ProcessGpu::read(luid).unwrap();
+    let shown = u64::from(PART_FPS) * PART_SPAN.as_secs();
+    let measured = |what: &str, running: Option<&Running>| {
+        let frames = || running.map_or([0, 0], Running::frames);
+        let (before, from) = (ProcessGpu::read(luid).unwrap(), frames());
         #[expect(clippy::disallowed_methods, reason = "the measurement lasts this long")]
         std::thread::sleep(PART_SPAN);
         let usage = ProcessGpu::read(luid).unwrap().since(&before);
-        print!("{what}, per frame:\n{}", usage.describe(frames));
+        let [delivered, encoded] = std::array::from_fn(|at| frames()[at] - from[at]);
+        // A busy PC delivers fewer frames than the window should show, so what a part costs is
+        // divided by those it got; without a callback there is only what the window should show.
+        let per = if delivered > 0 { delivered } else { shown };
+        println!("{what}: {shown} to show, {delivered} delivered, {encoded} encoded");
+        print!("per frame of {per}:\n{}", usage.describe(per));
     };
-    measured("the window alone");
+    measured("the window alone", None);
     for part in PARTS {
         let running = part.start(&window, part_recording());
         #[expect(clippy::disallowed_methods, reason = "the part settles")]
         std::thread::sleep(Duration::from_secs(1));
-        measured(&format!("up to {part:?}"));
+        measured(&format!("up to {part:?}"), Some(&running));
         println!("frames with one, two and more buffers out: {:?}", running.stop());
     }
     window.close().unwrap();

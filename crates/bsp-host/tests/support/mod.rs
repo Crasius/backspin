@@ -247,6 +247,13 @@ impl App {
         })
     }
 
+    /// The same for one that may be so already: what this app heard of it so far counts too.
+    pub fn stands(&self, addon: &str, is_it: impl Fn(&AddonState) -> bool) -> AddonState {
+        let is_so = |own: &&AddonState| own.package.id == addon && is_it(own);
+        let known = self.addons.borrow().iter().find(is_so).cloned();
+        known.unwrap_or_else(|| self.state(addon, is_it))
+    }
+
     pub fn show(&self, view: u64, addon: &str, contribution: &str, about: About) {
         let (addon, contribution) = (addon.to_owned(), contribution.to_owned());
         self.send(ToHost::Show { view: ViewId(view), addon, contribution, about });

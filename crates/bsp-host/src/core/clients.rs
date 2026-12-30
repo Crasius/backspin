@@ -147,18 +147,7 @@ impl Core {
             ToHost::ClipsChanged(clips) => self.parts.librarian.look(clips),
             ToHost::Switch { addon, is_on } => self.switch(&addon, is_on),
             ToHost::Allow { addon, permission, is_allowed } => {
-                if let Some(own) = self.addons.get_mut(&addon) {
-                    own.choice.refused.retain(|own| *own != permission);
-                    if !is_allowed {
-                        own.choice.refused.push(permission);
-                    }
-                    self.told.remove(&addon);
-                    let refused = own.choice.refused.clone();
-                    *own.refused.write().unwrap_or_else(PoisonError::into_inner) = refused;
-                    self.save_choices();
-                    self.show_again(&addon);
-                    self.storage_changed(&addon);
-                }
+                self.allow(&addon, permission, is_allowed);
             }
             ToHost::SaveSettings { addon, game, values } => {
                 let Some(own) = self.addons.get(&addon) else { return };
@@ -183,7 +172,7 @@ impl Core {
             ToHost::Reload { addon } => self.reload(&addon),
             ToHost::Running(runs) => self.games_changed(runs),
             ToHost::Heard { ask, game, data } => self.heard(client, ask, &game, data),
-            ToHost::Saved(video) => self.parts.librarian.saved(video.into()),
+            ToHost::Saved { clip, video } => self.saved(client, clip, video.into()),
             ToHost::Began(order) => {
                 if let Some(key) = self.orders.get(&order) {
                     let data = answer::RECORDS.write(&true);
@@ -201,6 +190,7 @@ impl Core {
                 self.parts.librarian.speak(language);
                 // Their names and titles are in it too.
                 self.untold = Untold::Packages;
+                self.tell();
                 self.everybody_hears(&ToAddon::Changed(Changed::Language));
             }
             ToHost::Day => self.everybody_hears(&ToAddon::Changed(Changed::Day)),
@@ -345,13 +335,15 @@ impl Core {
         self.windows_hear(&FromHost::Failed { addon, what, text, detail });
     }
 
-    /// The add-on hears what changed about it, and the app how it stands.
+    /// The windows hear how the add-on stands, and then it what changed about it: what it shows
+    /// from then on goes straight to them.
     pub(super) fn changed(&mut self, id: &str, changed: Changed) {
+        self.told.remove(id);
+        self.untold = self.untold.max(Untold::Stand);
+        self.tell();
         if let Some(up) = self.addons.get(id).and_then(|own| own.up.as_ref()) {
             up.mail.send(Letter::Message(ToAddon::Changed(changed)));
         }
-        self.told.remove(id);
-        self.untold = self.untold.max(Untold::Stand);
     }
 
     pub(super) fn everybody_hears(&self, message: &ToAddon) {

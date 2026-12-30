@@ -188,7 +188,7 @@ fn encode(
     input: &Input,
     tell: &dyn Fn(Told),
 ) -> Result<ByteSize, Told> {
-    let (job_file, mut worker) = worker::start(job_dir, job).map_err(|not| {
+    let (job_file, mut worker) = worker::start(job_dir, job, None).map_err(|not| {
         Told::Failed(match not {
             NotStarted::NoWorker => text!("recode.no_worker").into(),
             NotStarted::NoJobFile => text!("recode.no_job").into(),

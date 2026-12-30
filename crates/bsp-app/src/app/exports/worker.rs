@@ -29,6 +29,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use bsp_ipc::{EXPORT_CANCEL, EXPORT_PAUSE, EXPORT_RESUME, ExportJob, ExportNotice};
 use bsp_model::settings::export_file_name;
+use bsp_store::library::ClipName;
 
 use super::layers::{ForClip, Layers, NoLayers, Stop};
 use super::queue::{Order, Told, Word};
@@ -109,9 +110,13 @@ pub enum NotStarted {
     NoJobFile,
 }
 
-/// Writes `job` into `job_dir` and starts its worker; the caller follows the worker's pipes,
-/// waits for it and then drops the job file.
-pub fn start(job_dir: &Path, job: &ExportJob) -> Result<(JobFile, Child), NotStarted> {
+/// Writes `job` into `job_dir` and starts its worker, which holds `name` when it writes a clip of
+/// the library; the caller follows the worker's pipes, waits for it and then drops the job file.
+pub fn start(
+    job_dir: &Path,
+    job: &ExportJob,
+    name: Option<&ClipName>,
+) -> Result<(JobFile, Child), NotStarted> {
     let no_worker = |error: io::Error| {
         tracing::warn!(%error, "export: the worker did not start");
         NotStarted::NoWorker
@@ -121,7 +126,7 @@ pub fn start(job_dir: &Path, job: &ExportJob) -> Result<(JobFile, Child), NotSta
         tracing::warn!(%error, "export: the job file was not written");
         NotStarted::NoJobFile
     })?;
-    let worker = platform::start_export_worker(&exe, job_file.path()).map_err(no_worker)?;
+    let worker = platform::start_export_worker(&exe, job_file.path(), name).map_err(no_worker)?;
     Ok((job_file, worker))
 }
 
@@ -252,7 +257,7 @@ fn supervise(order: &Order, (job_dir, layers): (&Path, &Layers), tell: &Tell, in
         sound: make.sound.clone(),
         layers: drawn.as_ref().map(|file| file.path().to_path_buf()),
     };
-    let (job_file, mut worker) = match start(job_dir, &job) {
+    let (job_file, mut worker) = match start(job_dir, &job, None) {
         Ok(started) => started,
         Err(NotStarted::NoWorker) => {
             tell(Told::NoWorker);

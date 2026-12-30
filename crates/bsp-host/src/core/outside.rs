@@ -2,6 +2,7 @@
 //! waits while one does ([`Core::hold`]).
 
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
 
@@ -10,6 +11,7 @@ use backspin_contract::link::{About, FromHost};
 use backspin_contract::message::{Changed, GameRun, ToAddon, topic};
 use backspin_contract::op::MediaOp;
 use backspin_contract::{Blob, encode};
+use bsp_ipc::ClientId;
 
 use super::clients::show;
 use super::operations::Doing;
@@ -18,6 +20,9 @@ use crate::library::ClipsChanged;
 use crate::manners::Stance;
 use crate::runner::mail::Letter;
 use crate::work::{Cancel, Key};
+
+/// The clips the host knows it was told of: as many as wait in the recorder.
+const MOST_SAVED: usize = 128;
 
 #[expect(clippy::multiple_inherent_impl, reason = "the core's part for clips and games")]
 impl Core {
@@ -106,6 +111,23 @@ impl Core {
         if let Some(id) = saved {
             self.publish(topic::CLIP_SAVED, &Blob(encode(&id)));
         }
+    }
+
+    /// The recorder wrote `clip` to `video`. It hears when everybody who listens was told, and says
+    /// it again when a line ended before that: then the clip is told of already.
+    pub(super) fn saved(&mut self, client: ClientId, clip: ClipId, video: PathBuf) {
+        let librarian = &self.parts.librarian;
+        if !self.saved.contains(&clip) {
+            self.saved.push_back(clip);
+            if self.saved.len() > MOST_SAVED {
+                self.saved.pop_front();
+            }
+            librarian.saved(clip, video);
+        }
+        let events = self.parts.events.clone();
+        librarian.after(move || {
+            let _ending = events.send(Event::Took { client, clip });
+        });
     }
 
     /// A run is over when it leaves the list; what the recorder tells of one that goes on changes

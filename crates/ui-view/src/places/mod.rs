@@ -220,6 +220,7 @@ impl Places {
             | FromHost::Order { .. }
             | FromHost::Release(_)
             | FromHost::Silent(_)
+            | FromHost::Took(_)
             | FromHost::Say { .. } => return false,
             FromHost::Ask { ask, addon, op } => {
                 self.waiting.borrow_mut().insert(ask);

@@ -6,7 +6,7 @@
 use backspin::prelude::*;
 
 /// How high a line is.
-const LINE: f32 = 40.0;
+const LINE_HEIGHT: f32 = 40.0;
 
 #[derive(Default)]
 pub struct ClipTable;
@@ -19,9 +19,9 @@ impl Addon for ClipTable {
 
 impl ClipTable {
     fn table(&self, wall: &OnWall) -> View {
-        let lines = |at| wall.clip(at).map(|clip| self.line(&clip));
+        let line_at = |index| wall.clip(index).map(|clip| self.clip_line(&clip));
         let head = self.head().sticks().fill(Color::GROUND).corners(0.0);
-        column((head, list(wall.count, LINE, lines))).gap(Space::None)
+        column((head, list(wall.count, LINE_HEIGHT, line_at))).gap(Space::None)
     }
 
     fn head(&self) -> View {
@@ -29,19 +29,27 @@ impl ClipTable {
         self.columns([clip, game, time, length].map(|words| small(words).muted()))
     }
 
-    fn line(&self, clip: &Clip) -> View {
-        let face = picture(Picture::Clip(clip.id)).width(54.0).height(LINE - 8.0);
-        let title = row((face, text(&clip.title).one_line().grow()));
+    fn clip_line(&self, clip: &Clip) -> View {
+        let thumbnail = picture(Picture::Clip(clip.id)).width(54.0).height(LINE_HEIGHT - 8.0);
+        let title = row((thumbnail, text(&clip.title).one_line().grow()));
         let game = small(&clip.game_name).one_line();
-        let (time, length) = (small(clip.created.when()), small(clip.length.to_string()).number());
+        let time = small(clip.created.when());
+        let length = small(clip.length.to_string()).number();
         self.columns([title, game, time, length]).clip(clip.id)
     }
 
     /// Where there is little room the game and the time go.
     fn columns(&self, [clip, game, time, length]: [View; 4]) -> View {
-        let extra = |own: View, width: f32| own.width(width).when(narrow(600.0), Roomed::gone);
-        let columns = (clip.grow(), extra(game, 200.0), extra(time, 150.0), length.width(64.0));
-        row(columns).gap(Space::Large).pad(Pads::of(8.0, 0.0)).height(LINE)
+        let leaves_when_narrow = |column: View| column.when(narrow(600.0), Roomed::gone);
+        row((
+            clip.grow(),
+            leaves_when_narrow(game.width(200.0)),
+            leaves_when_narrow(time.width(150.0)),
+            length.width(64.0),
+        ))
+        .gap(Space::Large)
+        .pad(Pads::of(8.0, 0.0))
+        .height(LINE_HEIGHT)
     }
 }
 

@@ -1,6 +1,5 @@
 //! A fictional cup with a playable round, its statistics and tools for making highlights.
-//! Ten pages and a panel beside the player, a module each. All pages stand in `page`.
-use backspin::prelude::*;
+//! Ten pages and a panel beside the player, a module each. All pages stand in [`page`].
 
 mod bracket;
 mod calendar;
@@ -13,22 +12,25 @@ mod players;
 mod radar;
 mod score;
 
+use backspin::prelude::*;
+
 #[derive(Default)]
 pub struct MatchDay {
-    picked: State<Vec<usize>>,
-    opened: State<Option<usize>>,
-    jump: State<Option<usize>>,
-    map: State<heat::Camera>,
-    fixture: State<Option<(usize, &'static str)>>,
-    playing: State<bool>,
-    replay: State<Option<&'static str>>,
-    no_trails: State<bool>,
-    sort: State<(usize, bool)>,
-    player: State<Option<u32>>,
-    day: State<u8>,
+    /// Matches and players are known by their place in the data.
+    picked_matches: State<Vec<usize>>,
+    opened_match: State<Option<usize>>,
+    replay_minute: State<Option<usize>>,
+    heat_camera: State<heat::Camera>,
+    picked_cup_team: State<Option<bracket::CupTeam>>,
+    is_round_playing: State<bool>,
+    replayed_arena: State<Option<&'static str>>,
+    hides_trails: State<bool>,
+    player_order: State<players::PlayerOrder>,
+    picked_player: State<Option<u32>>,
+    picked_day: State<Option<u8>>,
     music: State<score::Music>,
     patch: State<nodes::Patch>,
-    layout: State<dashboard::Layout>,
+    dashboard_cards: State<dashboard::Cards>,
 }
 
 impl Addon for MatchDay {
@@ -47,18 +49,20 @@ impl Addon for MatchDay {
     }
 }
 
-fn page(name: &str, detail: impl Into<String>, content: impl Children) -> View {
-    let head = column((title(name), small(detail.into()).muted())).gap(4.0);
-    column((head, content)).gap(18.0).pad(16.0).when(narrow(500.0), |v| v.pad(10.0))
-}
-
 const BLUE: Color = Color::Tone(Tone::Accent);
 const GOLD: Color = Color::Tone(Tone::Warning);
 
-#[cfg(test)]
-fn shots(view: &mut backspin::test::Shown<'_, MatchDay>, name: &str) {
-    view.sized(1100.0, 760.0).shot(name);
-    view.sized(380.0, 760.0).shot(&format!("{name}-narrow"));
+/// A page of this add-on: its name, a line about it and what it shows.
+fn page(name: &str, detail: impl Into<String>, content: impl Children) -> View {
+    let header = column((title(name), small(detail.into()).muted())).gap(4.0);
+    column((header, content)).gap(18.0).pad(16.0).when(narrow(500.0), |look| look.pad(10.0))
 }
 
 backspin::export!(MatchDay);
+
+/// A picture of the page in a wide window and in a narrow one.
+#[cfg(test)]
+fn shots(page: &mut backspin::test::Shown<'_, MatchDay>, name: &str) {
+    page.sized(1100.0, 760.0).shot(name);
+    page.sized(380.0, 760.0).shot(&format!("{name}-narrow"));
+}

@@ -45,9 +45,9 @@ pub struct PadSize {
 }
 
 /// Smooth start and stop over `0..=1`.
-fn ease(x: f32) -> f32 {
-    let x = x.clamp(0.0, 1.0);
-    x * x * (3.0 - 2.0 * x)
+fn ease(share: f32) -> f32 {
+    let share = share.clamp(0.0, 1.0);
+    share * share * (3.0 - 2.0 * share)
 }
 
 /// The opacity of a trail point whose age is `age` of the trail's length (`0..=1`).
@@ -67,10 +67,12 @@ fn unit_to_byte(unit: f32) -> u8 {
 }
 
 /// A colour between `from` and `to`, with `alpha` of `0..=1` over it.
-fn mix(from: Rgb, to: Rgb, t: f32, alpha: f32) -> [u8; 4] {
-    let t = t.clamp(0.0, 1.0);
-    let channel =
-        |a: u8, b: u8| unit_to_byte((f32::from(a) + (f32::from(b) - f32::from(a)) * t) / 255.0);
+fn mix(from: Rgb, to: Rgb, share: f32, alpha: f32) -> [u8; 4] {
+    let share = share.clamp(0.0, 1.0);
+    let channel = |from: u8, to: u8| {
+        let (from, to) = (f32::from(from), f32::from(to));
+        unit_to_byte((from + (to - from) * share) / 255.0)
+    };
     [channel(from.0, to.0), channel(from.1, to.1), channel(from.2, to.2), unit_to_byte(alpha)]
 }
 
@@ -119,11 +121,11 @@ impl Pen<'_> {
                 (half, mix(look.colour, look.fast, fast, alpha))
             }
         };
-        Dot { at: self.px(point.pos), width: half * 2.0, color }
+        Dot { at: self.px(point.position), width: half * 2.0, color }
     }
 
-    fn px(&self, pos: [f32; 2]) -> [f32; 2] {
-        pos.map(|unit| unit * self.pad.px)
+    fn px(&self, position: [f32; 2]) -> [f32; 2] {
+        position.map(|unit| unit * self.pad.px)
     }
 }
 
@@ -178,7 +180,7 @@ pub fn draw(trail: &Trail, look: &Look, pad: PadSize) -> Drawing {
         let rgb = if ring.right { look.colour } else { look.highlight };
         let color = ink(rgb, (1.0 - ring.age) * pen.opacity);
         out = out.shape(Shape::Circle {
-            at: pen.px(ring.pos),
+            at: pen.px(ring.position),
             radius,
             fill: None,
             line: Some(Stroke { width: RING_LINE_PX * scale, color }),

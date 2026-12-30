@@ -107,7 +107,8 @@ pub fn state(input: &Input, caps: &[Option<Cap>], ramp_ms: u16, at_ms: i64) -> V
         state.press = press(state.down, state.since_down_ms, state.since_up_ms, ramp_ms);
         match (cap, &depths) {
             (Some(Cap::Key(key)), Some(depths)) => {
-                let depth = depths.iter().find(|(own, _)| own == key).map_or(0, |own| own.1);
+                let known = depths.iter().find(|(known_key, _)| known_key == key);
+                let depth = known.map_or(0, |(_, depth)| *depth);
                 state.live = true;
                 state.depth = f32::from(depth) / f32::from(u16::MAX);
             }
@@ -121,13 +122,13 @@ pub fn state(input: &Input, caps: &[Option<Cap>], ramp_ms: u16, at_ms: i64) -> V
 fn depths(input: &Input, at_ms: i64) -> Option<Vec<(Key, u16)>> {
     let mut depths = input.start.depth.clone();
     let mut is_live = input.start.is_deep;
-    for own in input.depth.iter().take_while(|own| i64::from(own.at) <= at_ms) {
-        if own.key == Depth::LIVE {
-            is_live = own.depth != 0;
-        } else if let Some(known) = depths.iter_mut().find(|(key, _)| *key == own.key) {
-            known.1 = own.depth;
+    for sample in input.depth.iter().take_while(|sample| i64::from(sample.at) <= at_ms) {
+        if sample.key == Depth::LIVE {
+            is_live = sample.depth != 0;
+        } else if let Some(known) = depths.iter_mut().find(|(key, _)| *key == sample.key) {
+            known.1 = sample.depth;
         } else {
-            depths.push((own.key, own.depth));
+            depths.push((sample.key, sample.depth));
         }
     }
     is_live.then_some(depths)

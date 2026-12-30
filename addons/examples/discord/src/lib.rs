@@ -55,22 +55,25 @@ impl Discord {
         prefs.webhook.ask_if_missing().await?;
 
         let job = jobs::start(t!("sending"));
-        let largest = prefs.largest.bytes();
-        let video = match clip.bytes > largest {
-            true => media::portable(&clip).at_most(largest).progress(&job).await?,
-            false => clip.video(),
+        let limit = prefs.largest.bytes();
+        let video = if clip.bytes > limit {
+            media::portable(&clip).at_most(limit).progress(&job).await?
+        } else {
+            clip.video()
         };
-        let mut post = http::post(&prefs.webhook).file("file", "clip.mp4", video).progress(&job);
+
+        let mut message = http::post(&prefs.webhook).file("file", "clip.mp4", video).progress(&job);
         if prefs.with_title && !clip.title.is_empty() {
-            post = post.field("content", &clip.title);
+            message = message.field("content", &clip.title);
         }
-        match post.any_status().await?.status() {
+        match message.any_status().await?.status() {
             200..=299 => {}
             401 | 404 => bail!(t!("fail.address")),
             413 => bail!(t!("fail.too_large")),
             429 => bail!(t!("fail.too_many")),
-            other => bail!(t!("fail.other", code = other.to_string())),
+            status => bail!(t!("fail.other", code = status.to_string())),
         }
+
         clip.set_fact(&Sent { at: app::now() });
         app::tell(t!("sent"));
         Ok(())
@@ -78,8 +81,8 @@ impl Discord {
 
     fn card(&self, clip: &Clip) -> Option<CardFace> {
         let sent = clip.fact::<Sent>()?;
-        let hint = t!("sent_on", day = sent.at.day().name());
-        Some(CardFace::new().badge(badge(Icon::ARROW_SQUARE_OUT).hint(hint)))
+        let sent_on = t!("sent_on", day = sent.at.day().name());
+        Some(CardFace::new().badge(badge(Icon::ARROW_SQUARE_OUT).hint(sent_on)))
     }
 }
 
@@ -132,10 +135,10 @@ mod tests {
             app.settings(&Prefs { largest, ..Prefs::default() });
             app.secret("webhook", HOOK);
             app.answer_http(200, "");
-            let own = app.clip(Clip { bytes: 40_000_000, ..clip("cs2") });
-            app.pick("Send to Discord", [own]);
+            let ace = app.clip(Clip { bytes: 40_000_000, ..clip("cs2") });
+            app.pick("Send to Discord", [ace]);
             app.assert_no_failure();
-            app.requests()[0].file("file") == Some(&Media::Clip(own))
+            app.requests()[0].file("file") == Some(&Media::Clip(ace))
         };
         assert!(!sends(Largest::Any), "a smaller copy");
         assert!(sends(Largest::Level2), "the clip itself");
@@ -147,8 +150,8 @@ mod tests {
         let mut asked_after_a_clip = |channel| {
             app.secret("webhook", &format!("https://discord.com/api/webhooks/{channel}"));
             app.answer_http(200, "");
-            let own = app.clip(clip("cs2"));
-            app.pick("Send to Discord", [own]);
+            let ace = app.clip(clip("cs2"));
+            app.pick("Send to Discord", [ace]);
             app.assert_no_failure();
             app.questions().len()
         };

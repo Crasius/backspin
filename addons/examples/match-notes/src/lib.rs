@@ -20,25 +20,25 @@ impl Addon for MatchNotes {
 }
 
 impl MatchNotes {
-    fn write(&self, id: MatchId) -> View {
+    fn write(&self, match_id: MatchId) -> View {
         row((
             number(&self.minute, 0.0..=60.0).unit(t!("minutes")).named(t!("minute")),
-            text_field("").placeholder(t!("new")).on_submit(Self::add.with(id)).grow(),
+            text_field("").placeholder(t!("new")).on_submit(Self::add_note.with(match_id)).grow(),
         ))
     }
 
     #[expect(clippy::cast_possible_truncation, reason = "the field takes an hour at most")]
-    fn add(&self, id: MatchId, says: String) {
-        if says.trim().is_empty() {
+    fn add_note(&self, match_id: MatchId, words: String) {
+        if words.trim().is_empty() {
             return;
         }
-        let at = mins(self.minute.get() as i64);
-        let note = Happened { at, icon: Icon::PENCIL_SIMPLE, says };
-        self.notes.update(id.0.to_string(), |notes| notes.push(note));
+        let minute = mins(self.minute.get() as i64);
+        let note = Happened { at: minute, icon: Icon::PENCIL_SIMPLE, says: words };
+        self.notes.update(match_id.0.to_string(), |notes| notes.push(note));
     }
 
-    fn marks(&self, id: MatchId) -> Vec<Happened> {
-        self.notes.get(id.0.to_string()).unwrap_or_default()
+    fn marks(&self, match_id: MatchId) -> Vec<Happened> {
+        self.notes.get(match_id.0.to_string()).unwrap_or_default()
     }
 }
 
@@ -62,7 +62,7 @@ mod tests {
         timeline.meet(&mut notes);
         assert!(!timeline.page("matches").sees("match-notes"));
 
-        notes.addon(|own| own.minute.set(4.0));
+        notes.addon(|addon| addon.minute.set(4.0));
         let words = Value::Text("Too greedy".into());
         notes.beside(PLACE, &MatchId(7)).change(On::Submit, words).shot("a note");
         assert_eq!(notes.gives::<MatchMarks>(&MatchId(7))[0].at, mins(4));

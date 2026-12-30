@@ -21,7 +21,7 @@ use ui_theme::text;
 use ui_theme::theme::icons::{self, Icon};
 use ui_theme::theme::{self, tokens, tokens::TypeRole};
 use ui_widgets::controls::buttons::Button;
-use ui_widgets::controls::{chips, slider};
+use ui_widgets::controls::slider;
 use ui_widgets::layout::{page as frame, panel};
 
 use super::super::moving::view;
@@ -41,7 +41,6 @@ pub enum Card {
     Clips {
         held: Held,
         targets: Vec<Stored>,
-        unread: Option<&'static str>,
     },
     Move(view::Shown),
 }
@@ -54,13 +53,13 @@ pub enum Asked {
     Move(view::Asked),
 }
 
-/// The card of `page` at input time `now`; `None` for one that is no storage's.
-pub fn of(app: &App, page: Page, now: f64) -> Option<Card> {
-    Some(card(app, storage_on(app, page)?.id.as_str(), now))
+/// The card of `page`; `None` for one that is no storage's.
+pub fn of(app: &App, page: Page) -> Option<Card> {
+    Some(card(app, storage_on(app, page)?.id.as_str()))
 }
 
-fn card(app: &App, addon: &str, now: f64) -> Card {
-    if let Some(shown) = view::of(app, addon, now) {
+fn card(app: &App, addon: &str) -> Card {
+    if let Some(shown) = view::of(app, addon) {
         return Card::Move(shown);
     }
     let figures: &Figures = &app.addons_kept.storage;
@@ -68,7 +67,7 @@ fn card(app: &App, addon: &str, now: f64) -> Card {
     let targets: Vec<Stored> = its.collect();
     match figures.held(addon) {
         None => Card::Empty(targets),
-        Some(held) => Card::Clips { held: held.clone(), targets, unread: view::unread(app) },
+        Some(held) => Card::Clips { held: held.clone(), targets },
     }
 }
 
@@ -96,7 +95,7 @@ pub fn show(ui: &mut Ui, rect: Rect, card: &Card) -> (Rect, Option<Asked>) {
                 }
                 None
             }
-            Card::Clips { held, targets, unread } => clips(ui, held, targets, *unread),
+            Card::Clips { held, targets } => clips(ui, held, targets),
             Card::Move(shown) => panel::card(ui, None, |ui, _| running(ui, shown)).map(Asked::Move),
         });
     // The area's own `inner_rect` is the room it had, not what it took.
@@ -104,7 +103,7 @@ pub fn show(ui: &mut Ui, rect: Rect, card: &Card) -> (Rect, Option<Asked>) {
     (Rect::from_min_max(pos2(rect.left(), bottom), rect.max), shown.inner)
 }
 
-fn clips(ui: &mut Ui, held: &Held, targets: &[Stored], unread: Option<&str>) -> Option<Asked> {
+fn clips(ui: &mut Ui, held: &Held, targets: &[Stored]) -> Option<Asked> {
     panel::card(ui, None, |ui, rows| {
         let hint = held.alone.as_deref();
         let is_pressed = rows.setting(ui, (&held.clips, hint), |ui| {
@@ -114,9 +113,6 @@ fn clips(ui: &mut Ui, held: &Held, targets: &[Stored], unread: Option<&str>) -> 
             for target in targets {
                 rows.setting(ui, (&target.label, Some(&target.figures)), |_| ());
             }
-        }
-        if let Some(unread) = unread {
-            panel::message(ui, unread, chips::Tone::Warning, None);
         }
         is_pressed.then_some(Asked::Open)
     })

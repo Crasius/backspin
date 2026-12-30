@@ -153,9 +153,13 @@ fn is_ours(app: &App, id: &str) -> bool {
     app.host.places.addons().iter().any(|own| own.package.id == id && own.is_ours)
 }
 
-/// `words` of an add-on, with its name before them unless it came with Backspin.
+/// `words` of an add-on, with its name before them unless it came with Backspin or none said them.
 fn signed(app: &App, addon: &str, words: &str) -> String {
-    if is_ours(app, addon) { words.to_owned() } else { format!("{}: {words}", name_of(app, addon)) }
+    if addon.is_empty() || is_ours(app, addon) {
+        words.to_owned()
+    } else {
+        format!("{}: {words}", name_of(app, addon))
+    }
 }
 
 fn done(app: &App, ask: u64) {

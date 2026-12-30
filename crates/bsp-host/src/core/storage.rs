@@ -650,6 +650,8 @@ impl Core {
                 nobody(answer);
             }
         }
+        // The move first: it uses them, and goes on with the next host.
+        self.carrier = None;
         self.storages.clear();
     }
 }

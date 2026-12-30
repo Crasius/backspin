@@ -18,7 +18,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use backspin_contract::link::{
-    About, AddonState, Condition, FromHost, JobState, SPEAKS, ToHost, Who, Whose,
+    About, AddonState, Condition, FromHost, JobState, MOVES, STANDS, ToHost, Who, Whose,
 };
 use backspin_contract::message::{Changed, ToAddon, ViewId};
 use backspin_contract::op::FaultKind;
@@ -29,7 +29,7 @@ use bsp_ipc::ClientId;
 use bsp_store::packages::in_order;
 
 use super::asks::{Ask, Asker};
-use super::{Core, Own, Then, Untold};
+use super::{Core, Event, Own, Then, Untold};
 use crate::keep::By;
 use crate::library::fault;
 use crate::runner::clicks::Click;
@@ -56,8 +56,8 @@ pub(super) struct Open {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Peer {
     pub(super) who: Who,
-    /// How far it speaks ([`SPEAKS`]).
-    speaks: u32,
+    /// How far it speaks (`backspin_contract::link::SPEAKS`).
+    pub(super) speaks: u32,
 }
 
 impl Peer {
@@ -155,6 +155,7 @@ impl Core {
             }
             ToHost::SetSecrets { addon, values } => self.set_secrets(&addon, values),
             ToHost::CancelJob(job) => self.cancel_job(job),
+            ToHost::Move(ask) => self.move_asked(client, ask),
             ToHost::Install { path } => self.install(client, Path::new(&path)),
             ToHost::Remove { addon } => self.remove(client, &addon),
             ToHost::Reload { addon } => self.reload(&addon),
@@ -176,6 +177,10 @@ impl Core {
                 let own = &self.parts.shared.language;
                 own.write().unwrap_or_else(PoisonError::into_inner).clone_from(&language);
                 self.parts.librarian.speak(language);
+                let events = self.parts.events.clone();
+                self.parts.librarian.after(move || {
+                    let _ending = events.send(Event::Spoken);
+                });
                 // Their names and titles are in it too.
                 self.untold = Untold::Packages;
                 self.tell();
@@ -281,6 +286,9 @@ impl Core {
         if peer.is_window() {
             // Also when there are none: a window may still show those of the host before.
             self.send(client, &FromHost::Jobs(self.job_list()));
+            if peer.speaks >= MOVES {
+                self.send(client, &self.move_now());
+            }
         }
         if peer.who == Who::App {
             self.ask_what_waits();
@@ -340,7 +348,8 @@ impl Core {
         self.leaves = None;
         // Work somebody started goes on after the window was closed.
         if self.clients.is_empty() {
-            if self.jobs.is_empty() { self.is_over = true } else { self.leave_later() }
+            let is_done = self.jobs.is_empty() && !self.is_carrying();
+            if is_done { self.is_over = true } else { self.leave_later() }
         }
     }
 
@@ -424,7 +433,7 @@ impl Core {
         let is_new = |own: &&AddonState| self.told.get(&own.package.id) != Some(*own);
         let changed: Vec<AddonState> = now.values().filter(is_new).cloned().collect();
         self.told = now;
-        let is_told_whole = |own: &Peer| is_whole || own.speaks < SPEAKS;
+        let is_told_whole = |own: &Peer| is_whole || own.speaks < STANDS;
         let windows = || self.clients.iter().filter(|(_, own)| own.is_window());
         if windows().any(|(_, own)| is_told_whole(own)) {
             let whole = FromHost::Addons(self.states());

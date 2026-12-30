@@ -213,7 +213,7 @@ impl Due {
             tracing::debug!("Library: {} ({:?})", note.path.display(), note.problem);
         }
         let mut entries = scan.entries;
-        // After the scan: a video it found that is here only for the app's move is listed by now.
+        // After the scan: a video it found that is here only for a move is listed by now.
         let moving = clip_move::on_the_way(&self.paths.clip_move_file());
         clear_marks(&mut entries, &self.asked, &moving);
         let mut plan = self.plan_over(&entries, cloud, target, now);

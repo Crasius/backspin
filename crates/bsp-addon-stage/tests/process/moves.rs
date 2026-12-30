@@ -8,8 +8,10 @@ use std::path::Path;
 use bsp_ipc::storage::message::action::{CHECK_COPY, DELETE_REMOTE, UPLOAD_NOW};
 use bsp_ipc::storage::message::status::Activity;
 use bsp_ipc::storage::message::{FromStorage, Outcome, ToStorage};
+use bsp_model::addon::AddonId;
 use bsp_model::stats::RecorderState;
 use bsp_storage::recorder::RECONNECT;
+use bsp_store::library::clip_move::order::{self, Goes, Order, Stand as Moves};
 use bsp_store::library::{self, CopyPatch};
 use serde_json::Value;
 
@@ -165,16 +167,17 @@ fn net_the_recorder_is_found_again_soon_after_it_came_back() {
     running.stop();
 }
 
-/// A clip the app moves between two places is the move's: it does not go up by its age, and once it
+/// A clip of a move between two places is the move's: it does not go up by its age, and once it
 /// was asked for its video stays, though the add-on is set to remove videos after the upload.
 #[test]
-fn net_a_clip_the_app_moves_is_left_to_the_move() {
+fn net_a_clip_of_a_move_is_left_to_the_move() {
     let rig = Rig::signed_in(GB);
     rig.rules(|rules| rules.frees_space = true);
     let (moved, other) = (rig.clip(1, 300_000), rig.clip(2, 300_000));
-    let clip = clip_id(1);
-    let text = format!(r#"{{"from":"cloud-s3","current":"{clip}","fetched":["{clip}"]}}"#);
-    fs::write(rig.paths.clip_move_file(), text).expect(OWN);
+    let list = vec![(clip_id(1), 300_000)];
+    let from = AddonId::cloud_s3();
+    let order = Order { from, to: Goes::THIS_PC, delete: true, list, stand: Moves::Goes };
+    order::save(&rig.paths.clip_move_file(), Some(&order)).expect(OWN);
     let running = rig.run(Some(RecorderState::WaitingForGame));
     ready(&running);
     running.pass(130);

@@ -43,12 +43,22 @@ pub enum Out {
 }
 
 impl Goes {
+    pub const THIS_PC: Self = Self::Out(Out::ThisPc {});
+
     pub const fn goal(&self) -> Goal {
         match self {
             Self::Place(_) => Goal::Place,
             Self::Out(Out::ThisPc {}) => Goal::ThisPc,
             Self::Out(Out::Folder(_)) => Goal::Folder,
         }
+    }
+
+    pub const fn place(&self) -> Option<&AddonId> {
+        if let Self::Place(id) = self { Some(id) } else { None }
+    }
+
+    pub fn folder(&self) -> Option<&Path> {
+        if let Self::Out(Out::Folder(folder)) = self { Some(folder) } else { None }
     }
 }
 

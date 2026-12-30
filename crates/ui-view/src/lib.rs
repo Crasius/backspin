@@ -35,6 +35,6 @@ pub use controls::menus::{KeyTurn, shortcut};
 pub use looks::Looks;
 pub use painter::Painter;
 pub use parts::{Everything, NoParts, NoPictures, Parts, Pictures, Shown};
-pub use places::{Added, Around, Asked, For, Kept, Link, Pick, Picked, Places};
+pub use places::{Added, Around, Asked, For, Kept, Link, MoveSaid, Pick, Picked, Places};
 
 bsp_i18n::catalog!("en", "de", "es");

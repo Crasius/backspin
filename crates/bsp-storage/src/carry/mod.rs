@@ -96,6 +96,9 @@ pub struct UnderWay {
 /// Hears how the move stands, at most five times a second; `None` once there is none.
 pub type Told = Box<dyn Fn(Option<Shown>) + Send + Sync>;
 
+/// Hears which clips are other ones now.
+pub type Changed = Box<dyn Fn(Vec<ClipId>) + Send + Sync>;
+
 /// What a carrier works with.
 pub struct Tools {
     pub paths: AppPaths,
@@ -107,6 +110,8 @@ pub struct Tools {
     /// Says what is free on the drive of a folder.
     pub free_space: fn(&Path) -> io::Result<ByteSize>,
     pub told: Told,
+    /// Hears whose files the move changed, for whoever shows them.
+    pub changed: Changed,
 }
 
 /// The move of clips, one at a time (module doc).
@@ -162,7 +167,8 @@ impl Carrier {
         self.0.shown()
     }
 
-    /// Whether clips are under way or wait for one that is: the host stays.
+    /// Whether clips are under way: the host stays. A move that waits for a storage that is not there
+    /// goes on with the next host.
     pub fn is_busy(&self) -> bool {
         self.0.is_busy()
     }

@@ -6,8 +6,8 @@
 //!   already count as done at once, and only the others need room.
 //! - **The room** comes from the place's own word or from the drive (`super::ground`), asked when
 //!   the window opens, when the choice changes, and when the app gets the focus back: the user may
-//!   have made room meanwhile. The clips' own drive keeps [`RESERVE`] free and needs a clip twice
-//!   while its add-on holds the parts. A place that says nothing about its room refuses by itself.
+//!   have made room meanwhile. The clips' own drive keeps [`RESERVE`] free. A place that says nothing
+//!   about its room refuses by itself.
 //! - **One line** says what stands in the way, with the button that solves it where there is one;
 //!   without an obstacle it says how many clips are there already, or that every copy is checked.
 //! - **The space limits** of Storage are no obstacle: clips that come back are marked as brought
@@ -21,6 +21,8 @@ use bsp_ipc::storage::message::status::Activity;
 use bsp_model::addon::AddonId;
 use bsp_model::ids::ClipId;
 use bsp_store::library::ClipEntry;
+use bsp_store::library::clip_move::order::{Goes, Out};
+use bsp_store::library::clip_move::step::Facts;
 use egui::Context;
 use ui_base::platform::PickedFolder;
 use ui_settings::{Place as Storage, Standing};
@@ -31,12 +33,13 @@ use super::super::link::LinkState;
 use super::super::ui::places::{self, places, size};
 use super::gate::{self, free_in, name_of};
 use super::ground::{Asks, Ground, Reading, Refused};
-use super::run::{Goes, Out, RESERVE, Run};
-use super::step::Facts;
-use super::view;
+use super::{order, view};
 use crate::app::App;
 use crate::app::actions::navigate;
 use crate::app::nav::{Move, Page};
+
+/// What stays free on this PC's drive (our own, as the move has it): the recorder writes there.
+const RESERVE: u64 = 1_000_000_000;
 
 /// The window while it is open.
 pub struct Window {
@@ -68,7 +71,8 @@ impl Window {
         if let Some(counted) = &mut self.counted {
             counted.1.clone_from(&self.to);
         }
-        self.load.clips = (0..clips).map(ClipId::from_u128).collect();
+        let each = bytes / u64::try_from(clips.max(1)).unwrap_or(1);
+        self.load.clips = (0..clips).map(|own| (ClipId::from_u128(own), each)).collect();
         (self.load.bytes, self.load.new_bytes, self.load.there) = (bytes, bytes, 0);
     }
 
@@ -80,13 +84,13 @@ impl Window {
 /// The clips a move takes.
 #[derive(Default)]
 struct Load {
-    clips: Vec<ClipId>,
+    /// Each with its bytes.
+    clips: Vec<(ClipId, u64)>,
     bytes: u64,
     /// The clips that are recorded where they go.
     there: usize,
-    /// The bytes that are not there, and the largest clip of them.
+    /// The bytes that are not there.
     new_bytes: u64,
-    largest: u64,
     /// The clips that are nowhere else in Backspin than in the first place.
     alone: usize,
 }
@@ -233,7 +237,7 @@ fn ask_ground(app: &App, ctx: &Context, window: &mut Window, keeps: bool) {
     let at = library[0].clone();
     window.this_pc.ask(ctx, Asks { at, clips: None, library: library.clone(), free }, true);
     if let Some(folder) = window.to.as_ref().and_then(Goes::folder) {
-        let entries = window.load.clips.iter().filter_map(|clip| app.library.entry(*clip));
+        let entries = window.load.clips.iter().filter_map(|(clip, _)| app.library.entry(*clip));
         let clips = Some(entries.cloned().collect());
         window.in_folder.ask(ctx, Asks { at: folder.to_owned(), clips, library, free }, keeps);
     }
@@ -250,8 +254,8 @@ fn load(app: &App, window: &Window) -> Load {
         if !facts.moves() {
             continue;
         }
-        clips.push((entry.sidecar.created, entry.id));
         let bytes = entry.size.as_bytes();
+        clips.push((entry.sidecar.created, entry.id, bytes));
         load.bytes = load.bytes.saturating_add(bytes);
         let arrived = match &window.to {
             Some(Goes::Place(_)) => facts.is_in_y(),
@@ -262,12 +266,11 @@ fn load(app: &App, window: &Window) -> Load {
             load.there += 1;
         } else {
             load.new_bytes = load.new_bytes.saturating_add(bytes);
-            load.largest = load.largest.max(bytes);
         }
         load.alone += usize::from(!is_here && !is_elsewhere(entry, from));
     }
     clips.sort_unstable();
-    load.clips = clips.into_iter().map(|(_, id)| id).collect();
+    load.clips = clips.into_iter().map(|(_, id, bytes)| (id, bytes)).collect();
     load
 }
 
@@ -431,7 +434,7 @@ fn said(app: &App, window: &Window, grounds: Grounds) -> (Said, bool) {
     if app.library.is_loading() {
         return stops(Said::note(t!("moves.reading")));
     }
-    if app.moves.run.as_ref().is_some_and(|run| !run.ended || view::has_more(run)) {
+    if view::is_there(app) {
         let fix = (t!("moves.show"), Asked::ShowMove);
         return stops(Said::warning(t!("moves.another"), Some(fix)));
     }
@@ -456,7 +459,7 @@ fn in_the_way(app: &App, window: &Window, (this_pc, in_folder): Grounds) -> Opti
     let mut storages =
         [Some(&window.from), window.to.as_ref().and_then(Goes::place)].into_iter().flatten();
     if let Some(wait) = storages.find_map(|id| gate::place(&app.addons, id)) {
-        let gate::Wait { words, fix, is_trouble, .. } = wait;
+        let gate::Wait { words, fix, is_trouble } = wait;
         let fix = fix.map(|gate::Fix::StartAgain(id)| {
             let name = t!("start_again_name", name = name_of(&app.addons, &id));
             (t!("start_again"), name, Asked::StartAgain(id))
@@ -500,7 +503,7 @@ fn this_pc_takes(ground: Option<Ground>, load: &Load) -> Option<Said> {
     if load.new_bytes == 0 {
         return None;
     }
-    let needs = load.new_bytes.saturating_add(load.largest).saturating_add(RESERVE);
+    let needs = load.new_bytes.saturating_add(RESERVE);
     let free = ground.free.filter(|free| *free < needs)?;
     Some(too_little(t!("moves.this_pc"), (free, needs), Some(pick())))
 }
@@ -607,7 +610,7 @@ pub fn open_page(app: &mut App, ctx: &Context, id: &AddonId) {
 
 /// Opens the page the move shows on.
 fn show_move(app: &mut App, ctx: &Context) {
-    if let Some(from) = app.moves.run.as_ref().map(|run| run.from.clone()) {
+    if let Some(from) = view::from(app) {
         open_page(app, ctx, &from);
     }
 }
@@ -628,7 +631,7 @@ fn start(app: &mut App, ctx: &Context, is_sure: bool) {
     let page = places::storage_on(app, app.history.current()).map(|own| own.id.as_str());
     let is_seen =
         page == Some(from.as_str()) || (page.is_some() && page == to.place().map(AddonId::as_str));
-    app.moves.start(Run::of((from, to, delete), load.clips, load.bytes));
+    order(app, (from, to, delete), &load.clips);
     if !is_seen {
         show_move(app, ctx);
     }

@@ -153,8 +153,8 @@ impl AppPaths {
         self.local.join("ui-state.json")
     }
 
-    /// The move of clips from one storage place to another while one runs: what is left and which
-    /// videos it fetched. The app is its only writer.
+    /// The move of clips between storages while there is one ([`crate::library::clip_move::order`]).
+    /// The add-on host is its only writer.
     pub fn clip_move_file(&self) -> PathBuf {
         self.local.join("clip-move.json")
     }

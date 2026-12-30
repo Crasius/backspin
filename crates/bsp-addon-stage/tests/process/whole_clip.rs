@@ -78,11 +78,14 @@ fn net_a_clip_comes_back_with_everything_that_belonged_to_it() {
     running.all_changed([1, 2]);
     running.stop();
     let mut before = names(&rig.service.now());
-    let first = ["bspinput", "jpg", "json", "mp4"].map(|kind| format!("Test Game/clip 1.{kind}"));
-    assert!(first.iter().all(|name| before.remove(name) == Some(1)), "{before:?}");
+    let first = Rig::copy(&videos[0]).expect("it is up");
+    // What lies beside the video names it.
+    let beside = ["bspinput", "jpg", "json"].map(|kind| format!("{}.{kind}", first.object));
+    let own = beside.into_iter().chain(["mp4".to_owned()]);
+    let own: Vec<String> = own.map(|end| format!("Test Game/clip 1.{end}")).collect();
+    assert!(own.iter().all(|name| before.remove(name) == Some(1)), "{before:?}");
     assert_eq!(before.len(), 3, "clip 2 has no track yet: {before:?}");
 
-    let first = Rig::copy(&videos[0]).expect("it is up");
     update_sidecar(&library::read_entry(&videos[0]).expect(OWN), |sidecar| {
         sidecar.title = Some("Ace".to_owned());
         sidecar.tags = vec!["clutch".to_owned()];

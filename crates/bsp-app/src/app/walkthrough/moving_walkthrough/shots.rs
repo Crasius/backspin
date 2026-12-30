@@ -4,8 +4,9 @@
 use std::io;
 use std::path::Path;
 
+use backspin_contract::clip::ClipId;
+use backspin_contract::moving::{MoveStand, MoveState};
 use bsp_ipc::storage::message::FromStorage;
-use bsp_ipc::storage::message::action::{FETCH_VIDEO, UPLOAD_NOW};
 use bsp_ipc::storage::message::status::{Activity, Space, Status};
 use bsp_model::settings::Theme;
 use bsp_model::units::ByteSize;
@@ -46,12 +47,12 @@ fn german_words() -> &'static bsp_i18n::Language {
 
 /// The app in German on 24 clips of about `bytes`, with a drive that has `free`.
 fn german(name: &str, bytes: u64, free: fn(&Path) -> io::Result<ByteSize>) -> (Stage, Kept) {
-    let (world, yard) = (world(name), Yard::new());
+    let (world, yard) = (world(name), Yard::default());
     clips(&world, &yard, bytes);
     let folder = world.scratch.paths().local_dir().with_file_name("nas-clips");
     std::fs::create_dir_all(&folder).unwrap();
     yard.off.lock().unwrap().push(SHARE);
-    let (mut stage, dials, host) = start_beside(world, &yard, &[S3, CLOUD, SHARE], |parts| {
+    let (mut stage, dials, host) = start_with(world, &yard, &[S3, CLOUD, SHARE], |parts| {
         picks(parts, &folder);
         parts.free_space = free;
     });
@@ -60,11 +61,10 @@ fn german(name: &str, bytes: u64, free: fn(&Path) -> io::Result<ByteSize>) -> (S
     let status = Status { activity: Activity::Waiting, space, ..Status::default() };
     dials.of(CLOUD).push(FromStorage::Status(status));
     stage.settle();
-    (stage, Kept { yard, dials, host })
+    (stage, Kept { dials, host })
 }
 
 struct Kept {
-    yard: std::sync::Arc<Yard>,
     dials: std::sync::Arc<Dials>,
     host: FakeHost,
 }
@@ -79,9 +79,8 @@ fn little(_: &Path) -> io::Result<ByteSize> {
     Ok(ByteSize::from_bytes(3 * GB))
 }
 
-/// A clip of a minute, and one the folder's copies take in no time.
+/// A clip of a minute.
 const LARGE: u64 = 180_000_000;
-const SMALL: u64 = 2_000_000;
 const OPENS: &str = "Clips verschieben\u{2026}";
 
 /// Picks the tile named `name`.
@@ -148,41 +147,34 @@ fn the_progress_shots() {
     if !shots_on() {
         return;
     }
-    let (mut stage, kept) = german("shots-progress", SMALL, plenty);
-    kept.yard.mood().hangs = Some(at(S3, FETCH_VIDEO, 9));
-    kept.yard.mood().fails.insert(at(S3, FETCH_VIDEO, 14), "Die Leitung ist abgerissen.");
-    press(&mut stage, OPENS);
-    stage.settle();
-    to(&mut stage, "Ordner");
-    press(&mut stage, "24 Clips kopieren");
-    until_hangs(&mut stage, &kept.yard);
-    shoot(&mut stage, "progress");
-    press(&mut stage, "Kopieren der Clips stoppen");
-    until_says(&mut stage, "Gestoppt.");
-    shoot(&mut stage, "stopped");
-    kept.yard.mood().hangs = None;
-    press(&mut stage, "Fortsetzen: Clips kopieren");
-    until_says(&mut stage, "1 Clip wurde nicht kopiert.");
-    shoot(&mut stage, "end-failed");
-    kept.yard.mood().fails.clear();
-    press(&mut stage, "Wiederholen: Clips kopieren");
-    until_says(&mut stage, "Alle Clips sind kopiert.");
-    shoot(&mut stage, "end");
-}
-
-#[test]
-#[ignore = "shots only: run with BSP_SHOTS set and --ignored (rule ui, Acceptance)"]
-fn the_storage_target_shots() {
-    if !shots_on() {
-        return;
+    let (mut stage, kept) = german("shots-progress", LARGE, plenty);
+    let going = MoveState {
+        bytes: 10 * GB,
+        done: 9,
+        done_bytes: 4 * GB,
+        rate: 290_000_000,
+        left_s: Some(21),
+        under_way: on_their_way(&[10, 11, 12, 13]),
+        ..state(way(S3, to_storage(CLOUD), true), 24, MoveStand::Goes)
+    };
+    let failed = |stand| MoveState {
+        failed: 1,
+        why: vec![(ClipId(14), "Die Leitung ist abgerissen.".to_owned())],
+        under_way: Vec::new(),
+        stand,
+        ..going.clone()
+    };
+    let end = MoveState { done: 24, done_bytes: 10 * GB, failed: 0, ..failed(MoveStand::Ended) };
+    for (name, state) in [
+        ("progress", going.clone()),
+        ("stopped", failed(MoveStand::Stopped)),
+        ("end-failed", MoveState { done: 23, ..failed(MoveStand::Ended) }),
+        ("end", MoveState { why: Vec::new(), ..end }),
+    ] {
+        says(&mut stage, &kept.host, Some(state));
+        shoot(&mut stage, name);
     }
-    let (mut stage, kept) = german("shots-target", LARGE, plenty);
-    kept.yard.mood().hangs = Some(at(CLOUD, UPLOAD_NOW, 20));
-    press(&mut stage, OPENS);
-    stage.settle();
-    to(&mut stage, CLOUD_NAME);
-    press(&mut stage, "24 Clips kopieren");
-    until_hangs(&mut stage, &kept.yard);
+    says(&mut stage, &kept.host, Some(going));
     let page = page(&mut stage, CLOUD);
     stage.harness.state_mut().history.open(page);
     stage.settle();

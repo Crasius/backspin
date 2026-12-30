@@ -9,11 +9,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
+use backspin_contract::clip::ClipId;
+use backspin_contract::moving::{ClipUnderWay, MoveStand, MoveState, MoveTo, MoveWay};
 use bsp_ipc::storage::message::FromStorage;
-use bsp_ipc::storage::message::action::FETCH_VIDEO;
 use bsp_ipc::storage::message::status::{Activity, Problem, Space, Status};
 use bsp_model::addon::AddonId;
-use bsp_model::ids::ClipId;
 use bsp_model::settings::Theme;
 use bsp_model::units::ByteSize;
 use egui::accesskit::Role;
@@ -83,7 +83,7 @@ pub fn window_states(
     language: &'static bsp_i18n::Language,
     mut each: impl FnMut(&mut Stage, &str),
 ) {
-    let (world, yard) = (world(&format!("hard-window-{tag}")), Yard::new());
+    let (world, yard) = (world(&format!("hard-window-{tag}")), Yard::default());
     yard.clip(&world, 1, S3, false);
     yard.clip(&world, 2, S3, true);
     yard.clip(&world, 3, CLOUD, true);
@@ -92,7 +92,7 @@ pub fn window_states(
     std::fs::create_dir_all(&folder).unwrap();
     let asked = AtomicUsize::new(0);
     FREE.store(4_000 * GB, Ordering::SeqCst);
-    let (mut stage, dials) = start_with(world, &yard, &[S3, CLOUD, SHARE], |parts| {
+    let (mut stage, dials, _host) = start_with(world, &yard, &[S3, CLOUD, SHARE], |parts| {
         parts.free_space = free;
         // The first picker is closed without a folder.
         parts.pick_folder = Box::new(move |_, _| {
@@ -177,43 +177,44 @@ pub fn card_states(
     mut each: impl FnMut(&mut Stage, &str),
 ) {
     FREE.store(4_000 * GB, Ordering::SeqCst);
-    let id = |n: u128| ClipId::from_u128(n);
-    let folder = serde_json::json!({ "folder": SHARED });
-    let failed: Vec<_> = (2..=8)
-        .map(|n| serde_json::json!({ "clip": id(n), "title": TITLE, "reason": WHY }))
-        .collect();
+    let folder = way(S3, MoveTo::Folder(SHARED.to_owned()), false);
+    let nas = way(S3, to_storage(SHARE), true);
+    let base = |way: &MoveWay, stand| MoveState {
+        clips: u64::try_from(CLIPS).unwrap(),
+        bytes: BYTES,
+        done: 11_111,
+        done_bytes: BYTES / 10 * 9,
+        ..state(way.clone(), 0, stand)
+    };
+    let failed = |state: MoveState, count: u64| MoveState {
+        failed: count,
+        why: (0..count).map(|_| (ClipId(1), WHY.to_owned())).collect(),
+        ..state
+    };
+    let all = |state: MoveState| MoveState { done: state.clips, done_bytes: BYTES, ..state };
+    let running = MoveState {
+        rate: 312_500_000,
+        left_s: Some(89 * 60),
+        under_way: vec![ClipUnderWay { clip: ClipId(1), bytes: 9 * GB, done: 4 * GB }; 48],
+        ..base(&nas, MoveStand::Goes)
+    };
     let states = [
-        ("ended", serde_json::json!({ "ended": true, "done": CLIPS, "done_bytes": BYTES })),
-        (
-            "ended-moved",
-            serde_json::json!({ "ended": true, "delete": true, "done": CLIPS, "done_bytes": BYTES }),
-        ),
-        ("failed", serde_json::json!({ "ended": true, "failed": failed })),
-        ("one-failed", serde_json::json!({ "ended": true, "failed": failed[..1] })),
-        ("stopped", serde_json::json!({ "ended": true, "waiting": [id(1)], "failed": failed })),
-        ("held", serde_json::json!({ "held": WHY, "waiting": [id(1)], "failed": failed })),
-        ("running", serde_json::json!({ "to": SHARE, "waiting": [id(1)], "failed": failed })),
+        ("ended", all(base(&folder, MoveStand::Ended))),
+        ("ended-moved", all(base(&nas, MoveStand::Ended))),
+        ("failed", failed(base(&folder, MoveStand::Ended), 7)),
+        ("one-failed", failed(base(&folder, MoveStand::Ended), 1)),
+        ("stopped", failed(base(&folder, MoveStand::Stopped), 7)),
+        ("held", failed(base(&folder, MoveStand::Holds(WHY.to_owned())), 7)),
+        ("running", failed(running.clone(), 7)),
+        ("waits", MoveState { waits: Some(WHY.to_owned()), rate: 0, ..running }),
     ];
+    let (world, yard) = (world(&format!("hard-card-{tag}")), Yard::default());
+    yard.put(&world, 1, &Clip::new(1).titled(TITLE), S3, false);
+    let (mut stage, _dials, host) =
+        start_with(world, &yard, &[S3, CLOUD, SHARE], |parts| parts.free_space = free);
+    stage.speak(language);
     for (name, state) in states {
-        let world = world(&format!("hard-card-{tag}-{name}"));
-        let yard = Yard::new();
-        yard.put(&world, 1, &Clip::new(1).titled(TITLE), S3, false);
-        yard.mood().hangs = Some(at(S3, FETCH_VIDEO, 1));
-        let mut run = serde_json::json!({
-            "from": S3, "to": folder, "clips": CLIPS, "bytes": BYTES,
-            "done": 11_111, "done_bytes": BYTES / 10 * 9,
-        });
-        for (field, value) in state.as_object().unwrap() {
-            run[field] = value.clone();
-        }
-        std::fs::create_dir_all(world.scratch.paths().local_dir()).unwrap();
-        std::fs::write(world.scratch.paths().clip_move_file(), run.to_string()).unwrap();
-        let (mut stage, _dials) =
-            start_with(world, &yard, &[S3, CLOUD, SHARE], |parts| parts.free_space = free);
-        stage.speak(language);
-        if name == "running" {
-            until_hangs(&mut stage, &yard);
-        }
+        says(&mut stage, &host, Some(state));
         stage.until_drawn("the add-on's own view", |stage| own_view(stage).is_some());
         stage.settle();
         each(&mut stage, name);

@@ -104,6 +104,20 @@ impl Way {
         }
     }
 
+    /// The copy in X stays after all, so its own rules hold for the clip again.
+    pub(super) fn unmarks(&self, clip: ClipId) {
+        let Some(entry) = self.index.entry(clip) else { return };
+        let addon = self.from.addon();
+        let is_there = entry.sidecar.copies.iter().any(|copy| copy.addon == addon);
+        if !is_there || !entry.sidecar.moved_from.contains(&addon) {
+            return;
+        }
+        let stays = |sidecar: &mut Sidecar| sidecar.moved_from.retain(|own| *own != addon);
+        if let Err(error) = update_sidecar(&entry, stays) {
+            tracing::warn!("Clip {clip} stays marked as one that left {addon}: {error}");
+        }
+    }
+
     /// Says beside X's copy that it is about to go. A place that takes no word goes without one.
     fn says(&self, entry: &ClipEntry) -> Result<Option<Word>, Unable> {
         let copy = self.at_x(entry)?;

@@ -125,7 +125,15 @@ pub(super) fn tools(dir: &Path, endpoints: [&str; 2], told: Told) -> Tools {
     }
     let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
     let (clock, timing) = (Arc::new(QpcClock), Timing::real());
-    Tools { paths, clock, timing, board, free_space: bsp_store::free_space, told }
+    Tools {
+        paths,
+        clock,
+        timing,
+        board,
+        free_space: bsp_store::free_space,
+        told,
+        changed: Box::new(drop),
+    }
 }
 
 pub(super) fn addon(name: &str) -> AddonId {

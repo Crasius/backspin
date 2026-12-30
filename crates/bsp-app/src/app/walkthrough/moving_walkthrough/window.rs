@@ -5,8 +5,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use backspin_contract::moving::{MoveAsk, MoveStand, MoveTo};
 use bsp_ipc::storage::message::FromStorage;
-use bsp_ipc::storage::message::action::UPLOAD_NOW;
 use bsp_ipc::storage::message::status::{Activity, Status};
 use bsp_model::addon::AddonId;
 use bsp_model::units::ByteSize;
@@ -29,10 +29,11 @@ fn free(_: &Path) -> io::Result<ByteSize> {
 /// The user makes room in Explorer and comes back: the window asks again by itself.
 #[test]
 fn room_for_the_clips_is_asked_for_again() {
-    let (world, yard) = (world("moving-room"), Yard::new());
+    let (world, yard) = (world("moving-room"), Yard::default());
     yard.clip(&world, 1, S3, false);
     FREE.store(GB, Ordering::SeqCst);
-    let (mut stage, _) = start_with(world, &yard, &[S3], |parts| parts.free_space = free);
+    let (mut stage, _dials, _host) =
+        start_with(world, &yard, &[S3], |parts| parts.free_space = free);
     choose(&mut stage, THIS_PC, false);
     until_says(&mut stage, "Too little space: This PC has 1\u{a0}GB free");
     assert_eq!(main_button(&stage), Some(("Copy 1 clip".to_owned(), false)));
@@ -54,14 +55,15 @@ fn the_library_is_no_goal() {
         ("clips", "Your clips folder is in there or around it."),
         ("away", "This folder cannot be reached."),
     ] {
-        let (world, yard) = (world(&format!("moving-goal-{name}")), Yard::new());
+        let (world, yard) = (world(&format!("moving-goal-{name}")), Yard::default());
         yard.clip(&world, 1, S3, false);
         let paths = world.scratch.paths();
         let folder: PathBuf = match name {
             "clips" => paths.clips_dir().to_path_buf(),
             _ => paths.local_dir().with_file_name(name),
         };
-        let (mut stage, _) = start_with(world, &yard, &[S3], |parts| picks(parts, &folder));
+        let (mut stage, _dials, _host) =
+            start_with(world, &yard, &[S3], |parts| picks(parts, &folder));
         choose(&mut stage, "Folder", false);
         until_says(&mut stage, says);
         assert_eq!(main_button(&stage), Some(("Copy 1 clip".to_owned(), false)));
@@ -76,12 +78,12 @@ fn the_library_is_no_goal() {
 /// chosen and starts nothing; its button asks again.
 #[test]
 fn a_folder_that_was_not_picked_starts_nothing() {
-    let (world, yard) = (world("moving-unpicked"), Yard::new());
+    let (world, yard) = (world("moving-unpicked"), Yard::default());
     yard.clip(&world, 1, S3, false);
     let folder = world.scratch.paths().local_dir().with_file_name("nas");
     std::fs::create_dir_all(&folder).unwrap();
     let asked = std::sync::atomic::AtomicBool::new(false);
-    let (mut stage, _) = start_with(world, &yard, &[S3], |parts| {
+    let (mut stage, _dials, _host) = start_with(world, &yard, &[S3], |parts| {
         parts.pick_folder = Box::new(move |_, _| {
             let (answer, answered) = std::sync::mpsc::channel();
             let is_again = asked.swap(true, Ordering::SeqCst);
@@ -101,10 +103,10 @@ fn a_folder_that_was_not_picked_starts_nothing() {
 /// set up leads to where the user changes that. A place that stopped has the button that starts it.
 #[test]
 fn the_other_places_are_offered_as_they_stand() {
-    let (world, yard) = (world("moving-tiles"), Yard::new());
+    let (world, yard) = (world("moving-tiles"), Yard::default());
     yard.clip(&world, 1, S3, false);
     yard.off.lock().unwrap().push(SHARE);
-    let (mut stage, dials) = start(world, &yard, &[S3, CLOUD, SHARE]);
+    let (mut stage, dials, _host) = start(world, &yard, &[S3, CLOUD, SHARE]);
     let not_set_up = Status { activity: Activity::Off, ..Status::default() };
     dials.of(CLOUD).push(FromStorage::Status(not_set_up));
     stage.settle();
@@ -137,10 +139,10 @@ fn the_other_places_are_offered_as_they_stand() {
 /// up" too and leads to its page.
 #[test]
 fn a_place_that_was_never_set_up_leads_to_its_page() {
-    let (world, yard) = (world("moving-unset"), Yard::new());
+    let (world, yard) = (world("moving-unset"), Yard::default());
     yard.clip(&world, 1, S3, false);
     yard.unset.lock().unwrap().push(SHARE);
-    let (mut stage, _) = start(world, &yard, &[S3, SHARE]);
+    let (mut stage, _dials, _host) = start(world, &yard, &[S3, SHARE]);
     press(&mut stage, OPEN);
     stage.settle();
     assert_eq!(tile(&stage, SHARE_NAME).unwrap(), "Network (NAS), Set up");
@@ -151,11 +153,11 @@ fn a_place_that_was_never_set_up_leads_to_its_page() {
 /// The clips can come from another place that holds some, and then that one is no goal.
 #[test]
 fn the_source_can_be_changed() {
-    let (world, yard) = (world("moving-source"), Yard::new());
+    let (world, yard) = (world("moving-source"), Yard::default());
     yard.clip(&world, 1, S3, false);
     yard.clip(&world, 2, CLOUD, false);
     yard.clip(&world, 3, CLOUD, false);
-    let (mut stage, _) = start(world, &yard, &[S3, CLOUD]);
+    let (mut stage, _dials, host) = start(world, &yard, &[S3, CLOUD]);
     choose(&mut stage, CLOUD_NAME, false);
     press(&mut stage, "Take the clips from another place");
     stage.settle();
@@ -167,24 +169,27 @@ fn the_source_can_be_changed() {
     press(&mut stage, "Copy 2 clips");
     stage.settle();
     assert_eq!(stage.harness.state().history.current(), page(&mut stage, CLOUD));
-    until_says(&mut stage, COPIED);
+    let asked = asked(&host);
+    let here = way(CLOUD, MoveTo::ThisPc, false);
+    let is_it = |own: &MoveAsk| matches!(own, MoveAsk::Start(own, clips) if *own == here && clips.len() == 2);
+    assert!(asked.len() == 1 && is_it(&asked[0]), "{asked:?}");
 }
 
 /// One move at a time, and a button pressed twice does nothing twice.
 #[test]
 fn a_second_move_waits_for_the_first() {
-    let (world, yard) = (world("moving-second"), Yard::new());
+    let (world, yard) = (world("moving-second"), Yard::default());
     yard.clip(&world, 1, S3, true);
     yard.clip(&world, 2, SHARE, true);
-    yard.mood().hangs = Some(at(CLOUD, UPLOAD_NOW, 1));
-    let (mut stage, _) = start(world, &yard, &[S3, CLOUD, SHARE]);
+    let (mut stage, _dials, host) = start(world, &yard, &[S3, CLOUD, SHARE]);
     choose(&mut stage, CLOUD_NAME, false);
     let main = stage.harness.get_by_role_and_label(Role::Button, "Copy 1 clip");
     main.click();
     main.click();
-    until_hangs(&mut stage, &yard);
-    assert_eq!(yard.asked(), [at(CLOUD, UPLOAD_NOW, 1)]);
-    stage.audit("a move under way");
+    stage.settle();
+    assert_eq!(asked(&host).len(), 1);
+    let going = state(way(S3, to_storage(CLOUD), false), 1, MoveStand::Goes);
+    says(&mut stage, &host, Some(going));
     open_page(&mut stage, SHARE);
     press(&mut stage, OPEN);
     until_says(&mut stage, "Other clips are still on their way.");
@@ -202,7 +207,7 @@ fn the_search_leads_to_the_place_that_holds_the_clips() {
     let words = ["move", "migrate", "transfer", "download all", "export", "NAS", "cancel"];
     for on in [&[S3, CLOUD][..], &[]] {
         let world = world(&format!("moving-search-{}", on.len()));
-        let yard = Yard::new();
+        let yard = Yard::default();
         yard.clip(&world, 1, CLOUD, false);
         let known: Vec<&'static str> = [S3, CLOUD].into();
         let mut stage = if on.is_empty() {
@@ -237,13 +242,33 @@ fn the_search_leads_to_the_place_that_holds_the_clips() {
 /// more.
 #[test]
 fn a_place_without_clips_offers_no_move() {
-    let (world, yard) = (world("moving-none"), Yard::new());
+    let (world, yard) = (world("moving-none"), Yard::default());
     yard.clip(&world, 1, CLOUD, false);
-    let (mut stage, _) = start(world, &yard, &[S3, CLOUD]);
+    let (mut stage, _dials, _host) = start(world, &yard, &[S3, CLOUD]);
     assert!(has(&stage, "No clips stored here yet."));
     assert!(stage.harness.query_by_role_and_label(Role::Button, OPEN).is_none());
     stage.open(Page::Settings(Section::Storage));
     assert!(!has(&stage, "Move clips"));
     let addon = AddonId::new(CLOUD).unwrap();
     assert_eq!(stage.harness.state().addons_kept.storage.fullest(), Some(&addon));
+}
+
+/// Regression: a first place that may not delete said so only after whole copies of three clips.
+#[test]
+fn a_place_that_may_not_delete_takes_no_move_that_deletes() {
+    let (world, yard) = (world("moving-no-right"), Yard::default());
+    yard.clip(&world, 1, S3, false);
+    let (mut stage, dials, _host) = start(world, &yard, &[S3, CLOUD]);
+    let status =
+        Status { activity: Activity::Waiting, can_delete: Some(false), ..Status::default() };
+    dials.of(S3).push(FromStorage::Status(status));
+    stage.settle();
+    choose(&mut stage, CLOUD_NAME, true);
+    until_says(&mut stage, "Backspin may not delete there.");
+    stage.audit("a move without the right to delete");
+    assert_eq!(main_button(&stage), Some(("Move 1 clip".to_owned(), false)));
+    // The button at the end of the line solves it.
+    press(&mut stage, "Keep");
+    stage.settle();
+    assert_eq!(main_button(&stage), Some(("Copy 1 clip".to_owned(), true)));
 }

@@ -123,6 +123,7 @@ impl Town {
             board: Arc::clone(&self.board),
             free_space: |_folder| Ok(ByteSize::from_bytes(u64::MAX)),
             told: Box::new(move |shown| drop(told.send(shown))),
+            changed: Box::new(drop),
         };
         (Carrier::cut_in(tools, ByteSize::from_bytes(PART)), hears)
     }
@@ -250,6 +251,12 @@ fn a_stop_right_at_a_delete_leaves_every_clip_whole() {
         if town.held(at).contains(&"y".to_owned()) {
             assert!(is_in(&town.y, at), "clip {at} names a copy that is not there");
         }
+        let (held, left) = (town.held(at), town.entry(at).sidecar.moved_from);
+        assert_eq!(
+            left.is_empty(),
+            held.contains(&"x".to_owned()),
+            "clip {at}: {held:?}, {left:?}"
+        );
     }
     carrier.go_on();
     carrier.rest();

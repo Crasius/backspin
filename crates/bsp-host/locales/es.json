@@ -19,7 +19,8 @@
     "refused": "No permitiste que los clips vayan ahí",
     "asks": "Backspin te pregunta primero si los clips pueden ir ahí",
     "no_place": "Aún no hay ningún lugar configurado",
-    "no_window": "La ventana de Backspin no está abierta y hay add-ons que dibujan sobre este clip"
+    "no_window": "La ventana de Backspin no está abierta y hay add-ons que dibujan sobre este clip",
+    "unknown": "Este almacenamiento ya no existe."
   },
   "net": {
     "not_found": "No se encontró {host}",

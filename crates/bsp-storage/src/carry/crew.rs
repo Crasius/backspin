@@ -395,7 +395,7 @@ impl Crew {
     }
 
     pub(super) fn is_busy(&self) -> bool {
-        self.now().is_led
+        self.now().way.is_some()
     }
 
     pub(super) fn rest(&self) {
@@ -521,7 +521,10 @@ impl Crew {
             let mut now = self.now();
             let clock = self.tools.clock.now();
             let Some(moving) = &mut now.moving else { return false };
-            for (at, went) in std::mem::take(&mut moving.ended) {
+            let ended = std::mem::take(&mut moving.ended);
+            let clips = ended.iter().filter_map(|(at, _)| moving.order.list.get(*at));
+            let changed: Vec<ClipId> = clips.map(|(clip, _)| *clip).collect();
+            for (at, went) in ended {
                 moving.settle(at, went);
             }
             let there = moving.done_bytes + moving.under_way().0;
@@ -536,11 +539,15 @@ impl Crew {
             }
             let has_more = !moving.waiting.is_empty() || !moving.later.is_empty();
             if moving.open.is_empty() && !(goes && has_more) {
-                return is_gone && moving.wish == Wish::Goes;
+                let goes_on = is_gone && moving.wish == Wish::Goes;
+                drop(now);
+                self.changes(changed);
+                return goes_on;
             }
             let pause = moving.open.is_empty().then(|| moving.rests_for());
             self.next.store((clock + APART).as_hns(), Ordering::Relaxed);
             self.tell(now);
+            self.changes(changed);
             if let Some(pause) = pause {
                 way.stop.wait(clock, pause);
                 continue;
@@ -553,6 +560,12 @@ impl Crew {
                 })
             };
             drop(self.wake.wait_while(self.now(), is_quiet));
+        }
+    }
+
+    fn changes(&self, clips: Vec<ClipId>) {
+        if !clips.is_empty() {
+            (self.tools.changed)(clips);
         }
     }
 

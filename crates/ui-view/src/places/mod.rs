@@ -56,6 +56,7 @@ use std::sync::Arc;
 use backspin_contract::clip::ClipId;
 use backspin_contract::link::{AddonState, FromHost, JobState, ShownWall, ToHost};
 use backspin_contract::message::ViewId;
+use backspin_contract::moving::MoveState;
 use backspin_contract::op::Fault;
 use backspin_contract::package::{Permission, SettingValue, SettingValues};
 use backspin_contract::place::Place;
@@ -79,6 +80,9 @@ const KEEP_FRAMES: u64 = 90;
 /// The messages of the host one frame takes, and the bytes of views after which it takes no more.
 const MOST_MESSAGES: usize = 256;
 const MOST_BYTES: usize = 1 << 20;
+
+/// How the move of clips stands, as the host said it; none while there is no move.
+pub struct MoveSaid(pub Option<Box<MoveState>>);
 
 /// The places of the app. It belongs to the frame's thread.
 pub struct Places {
@@ -109,6 +113,8 @@ pub struct Places {
     wall: RefCell<Option<Box<ShownWall>>>,
     changed_pictures: RefCell<Vec<(String, String)>>,
     jobs: RefCell<Vec<JobState>>,
+    /// What the host said of the move of clips since the last look ([`Places::take_move`]).
+    moves: RefCell<Option<MoveSaid>>,
     failed: RefCell<Vec<(String, String)>>,
     /// How often each add-on failed at something.
     failures: RefCell<HashMap<String, u64>>,
@@ -170,6 +176,7 @@ impl Places {
             wall: RefCell::default(),
             changed_pictures: RefCell::default(),
             jobs: RefCell::default(),
+            moves: RefCell::default(),
             failed: RefCell::default(),
             failures: RefCell::default(),
             hidden: RefCell::default(),
@@ -277,6 +284,7 @@ impl Places {
                 self.cancelled.borrow_mut().push(ask);
             }
             FromHost::Jobs(jobs) => *self.jobs.borrow_mut() = jobs,
+            FromHost::Moves(state) => *self.moves.borrow_mut() = Some(MoveSaid(state)),
             FromHost::Failed { addon, text, .. } => {
                 if self.switched.borrow_mut().remove(&addon).is_some() {
                     self.gives_back_areas(&addon);
@@ -584,6 +592,11 @@ impl Places {
     /// What did not work since the last call: the add-on's name, and the line for the user.
     pub fn take_failed(&self) -> Vec<(String, String)> {
         self.failed.take()
+    }
+
+    /// The host's last word on the move of clips, if it said one since the last call.
+    pub fn take_move(&self) -> Option<MoveSaid> {
+        self.moves.take()
     }
 
     pub fn jobs(&self) -> Vec<JobState> {

@@ -20,14 +20,19 @@ use serde::{Deserialize, Serialize};
 
 use crate::clip::{ClipId, Span};
 use crate::message::{GameRun, ViewId};
+use crate::moving::{MoveAsk, MoveState};
 use crate::op::{Fault, Op, RecorderOp};
 use crate::package::Package;
 use crate::place::WallFilter;
 use crate::view::Value;
 use crate::{Blob, is_default};
 
-/// How far this Backspin speaks on the pipe (module doc). 1: [`FromHost::Stand`].
-pub const SPEAKS: u32 = 1;
+/// How far this Backspin speaks on the pipe (module doc).
+pub const SPEAKS: u32 = MOVES;
+/// Whoever speaks this far knows [`FromHost::Stand`].
+pub const STANDS: u32 = 1;
+/// The same for [`FromHost::Moves`] and [`ToHost::Move`].
+pub const MOVES: u32 = 2;
 
 /// The interface a game's add-on provides for [`ToHost::Heard`]: its method [`GAME_ASK`] takes an
 /// encoded `bsp_integration::GameAsk` and gives an encoded `GameAnswer`, at once. The host calls it
@@ -193,6 +198,8 @@ pub enum ToHost {
         values: Vec<(String, String)>,
     },
     CancelJob(u64),
+    /// What the user asks of the move of clips between storages.
+    Move(MoveAsk),
     /// Puts a package (a folder or a file) into the user's add-ons.
     Install {
         path: String,
@@ -303,6 +310,9 @@ pub enum FromHost {
         name: String,
     },
     Jobs(Vec<JobState>),
+    /// How the move of clips stands, whenever that changes and right after the welcome; none while there
+    /// is no move.
+    Moves(Option<Box<MoveState>>),
     /// Something the user started in an add-on did not work.
     Failed {
         addon: String,

@@ -135,6 +135,9 @@ impl Way {
         if let Some(word) = word {
             self.takes_back(&word);
         }
+        if went.is_err() {
+            self.unmarks(clip);
+        }
         went
     }
 

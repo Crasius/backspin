@@ -293,7 +293,7 @@ impl App {
             let now = self.clock.wall_now();
             let settings = self.settings.settings();
             let addons = self.addons.usable();
-            let entries = || self.moves.others(self.library.entries_here());
+            let entries = || self.library.entries_here();
             let storage = (&settings.storage, self.paths.clip_move_file());
             let (link, background) = (&self.link, &self.background);
             self.retention.start((entries, &addons), storage, now, link, ctx, background);

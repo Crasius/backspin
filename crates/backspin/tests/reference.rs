@@ -8,7 +8,10 @@ use std::path::Path;
 
 use backspin::contract::area::{ALL, Gives, Side};
 use quote::ToTokens;
-use syn::{Attribute, FnArg, Item, ItemImpl, Signature, TraitItem, Type, Visibility};
+use syn::{
+    Attribute, FnArg, GenericArgument, Item, ItemImpl, PathArguments, Signature, TraitItem, Type,
+    TypeParamBound, Visibility,
+};
 
 /// What a beginner meets, in the order they meet it: the heading, the type, and the traits whose
 /// methods it has besides its own.
@@ -320,17 +323,46 @@ fn is_hidden(attrs: &[Attribute]) -> bool {
 fn called(own: &Signature, name: &str) -> String {
     let has_self = own.inputs.iter().any(|input| matches!(input, FnArg::Receiver(_)));
     let inputs = own.inputs.iter().filter_map(|input| match input {
-        FnArg::Typed(own) => Some(format!("{}: {}", plain(&own.pat), plain(&own.ty))),
+        FnArg::Typed(own) => {
+            let named = || format!("{}: {}", plain(&own.pat), plain(&own.ty));
+            Some(what_is_written(&own.ty).unwrap_or_else(named))
+        }
         FnArg::Receiver(_) => None,
     });
     let inputs = inputs.collect::<Vec<_>>().join(", ");
     let before = if has_self { ".".to_owned() } else { format!("{name}::") };
     let after = match &own.output {
-        syn::ReturnType::Type(_, ty) if plain(ty) != "Self" => format!(" -> {}", plain(ty)),
+        syn::ReturnType::Type(_, ty) if plain(ty) != "Self" => {
+            format!(" -> {}", what_is_written(ty).unwrap_or_else(|| plain(ty)))
+        }
         _ => String::new(),
     };
     let waits = if own.asyncness.is_some() { ".await" } else { "" };
     format!("{before}{}({inputs}){waits}{after}", own.ident)
+}
+
+/// What stands where a trait is asked for that nobody writes by its name: `a handler that gets
+/// String` for `impl Action<T, String, M>`.
+fn what_is_written(asked: &Type) -> Option<String> {
+    let Type::ImplTrait(own) = asked else { return None };
+    let Some(TypeParamBound::Trait(own)) = own.bounds.first() else { return None };
+    let last = own.path.segments.last()?;
+    let PathArguments::AngleBracketed(inside) = &last.arguments else { return None };
+    Some(match last.ident.to_string().as_str() {
+        "Action" => {
+            let Some(GenericArgument::Type(brings)) = inside.args.get(1) else { return None };
+            match plain(brings).as_str() {
+                "()" => "a handler".to_owned(),
+                "V" | "A" => "a handler that gets the value".to_owned(),
+                "G::Brings" => "a handler that gets what the trigger brings".to_owned(),
+                brings => format!("a handler that gets {brings}"),
+            }
+        }
+        "Fills" => "a method that returns bool".to_owned(),
+        "Lists" => "a method that returns the clips".to_owned(),
+        "Arranges" => "an Arrange, or a method that gets Parts".to_owned(),
+        _ => return None,
+    })
 }
 
 fn plain(tokens: &impl ToTokens) -> String {
@@ -345,6 +377,8 @@ fn plain(tokens: &impl ToTokens) -> String {
         (" (", "("),
         ("( ", "("),
         (" )", ")"),
+        ("=(", "= ("),
+        (" ; ", "; "),
     ] {
         text = text.replace(from, to);
     }

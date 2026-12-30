@@ -8,6 +8,7 @@
   },
   "beside": {
     "not_recorded": "Anotar qué archivos se enviaron",
+    "goes_again": "la versión más nueva de este clip no se encontró ahí, así que hay que subirlo otra vez",
     "input_stays": "los datos de inputs de ahí no son los que se enviaron, así que se quedan"
   },
   "card": {
@@ -26,6 +27,7 @@
     "bring_back": "Traer de vuelta a esta PC",
     "delete": "Eliminar {at}",
     "stopped": "Se detuvo la descarga; nada cambió en esta PC.",
+    "gone_again": "su video no se quedó en esta PC",
     "not_brought_back": "El clip no se trajo de vuelta: {error}.",
     "back_copy_stays": "El clip está de nuevo en esta PC. Su copia sigue {at}: {why}.",
     "moved_back": "El clip está de nuevo en esta PC y ya no está en {place}.",
@@ -47,6 +49,8 @@
     "and_rest": "{done} {rest}"
   },
   "deletes": {
+    "changed": "la copia del clip que hay ahí ya es otra",
+    "not_noted": "no se pudo escribir el archivo del clip: {error}",
     "not_named": "junto al video de ahí ningún archivo de datos menciona este clip",
     "left_stays": "de una versión anterior de este clip no se puede saber de quién son los archivos de ahí, así que se quedan",
     "new_one_gone": "la versión más nueva de este clip no se encontró ahí, así que se queda la anterior"

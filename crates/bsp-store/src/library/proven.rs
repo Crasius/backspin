@@ -9,11 +9,13 @@
 //!   the disk says now: the id in the sidecar. There are three answers, yes, no and "cannot tell"
 //!   ([`NotProven`]), and only a yes lets anybody touch a file. A sidecar that somebody has open, or
 //!   that a later Backspin wrote in a way this one does not read, is no "no".
+//! - **Who only reads** ([`while_it_stays`]) holds the lock and no file: a player that has the video open in
+//!   its own way is in nobody's way then.
 //! - **A file without an id of its own** (a video, a picture, an input track) is told by what it is
 //!   ([`FileIdentity`]), noted while it was the clip's: for what has to be ended after a program
 //!   died between two files.
 
-use std::fs::{File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read as _};
 use std::os::windows::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
@@ -226,11 +228,42 @@ impl HeldClip {
     }
 }
 
+/// Does `work` while no writer of this program renames the clip `clip`, cuts it or gives its name to another
+/// one; its video is, or was, at `video`. `work` gets the bytes of the sidecar, what they say, and the length
+/// and the time of the video, if it is here.
+pub fn while_it_stays<T>(
+    clip: ClipId,
+    video: &Path,
+    work: impl FnOnce((&[u8], &Sidecar), Option<(ByteSize, WallTime)>) -> T,
+) -> Result<T, NotProven> {
+    let _lock = ClipLock::take(clip).map_err(NotProven::CannotTell)?;
+    let path = video.with_extension("json");
+    let bytes = if_there(fs::read(&path))?.ok_or(NotProven::NotThere)?;
+    let own: Sidecar = parsed(&bytes, &path).map_err(NotProven::CannotTell)?;
+    if own.id != clip {
+        return Err(NotProven::Anothers);
+    }
+    let placed = if_there(fs::metadata(video))?.map(|video| of_video(&video));
+    Ok(work((&bytes, &own), placed))
+}
+
+fn if_there<T>(read: io::Result<T>) -> Result<Option<T>, NotProven> {
+    match read {
+        Ok(own) => Ok(Some(own)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(NotProven::CannotTell(error)),
+    }
+}
+
 fn read(sidecar: &HeldFile) -> io::Result<Sidecar> {
     let mut bytes = Vec::new();
     (&sidecar.file).read_to_end(&mut bytes).map_err(|error| at_path(error, &sidecar.path))?;
-    let own = serde_json::from_slice(&bytes);
-    own.map_err(|e| at_path(io::Error::new(io::ErrorKind::InvalidData, e), &sidecar.path))
+    parsed(&bytes, &sidecar.path)
+}
+
+fn parsed(bytes: &[u8], path: &Path) -> io::Result<Sidecar> {
+    let own = serde_json::from_slice(bytes);
+    own.map_err(|e| at_path(io::Error::new(io::ErrorKind::InvalidData, e), path))
 }
 
 #[cfg(test)]

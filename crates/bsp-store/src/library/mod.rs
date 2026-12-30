@@ -79,7 +79,7 @@ pub use ops::{
     rename, set_tags, update_sidecar, write_new,
 };
 pub use patch::{CopyPatch, patch_brought_back, patch_copy};
-pub use proven::{FileIdentity, HeldClip, HeldFile, NotProven};
+pub use proven::{FileIdentity, HeldClip, HeldFile, NotProven, while_it_stays};
 pub use replace::{VideoChanged, cut_video, replace_video};
 pub use scan::{is_anothers, read_entry, read_listed, scan, wall_time};
 

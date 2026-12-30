@@ -5,7 +5,7 @@ use crate::Objects;
 
 fn stat(size: u64, etag: &str, crc64nvme: Option<u64>) -> RemoteStat {
     let size = ByteSize::from_bytes(size);
-    RemoteStat { size, etag: etag.to_owned(), crc64nvme, version: None }
+    RemoteStat { size, etag: etag.to_owned(), crc64nvme, ..RemoteStat::default() }
 }
 
 fn sent(size: u64, etag: &str, crc64nvme: Option<u64>) -> Sent {

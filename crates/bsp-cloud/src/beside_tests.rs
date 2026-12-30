@@ -10,7 +10,7 @@ use crate::TargetId;
 use crate::transfer::test_support::Bench;
 
 fn sidecar() -> Sidecar {
-    serde_json::from_str(Bench::SIDECAR).unwrap()
+    serde_json::from_str(&Bench::sidecar()).unwrap()
 }
 
 /// What the keeping of copies writes into a sidecar asks for no upload, what the user changes does,

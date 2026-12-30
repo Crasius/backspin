@@ -795,6 +795,7 @@ dependencies = [
  "crc-fast",
  "md-5",
  "rcgen",
+ "ring",
  "rustls",
  "rustls-platform-verifier",
  "rusty-s3",

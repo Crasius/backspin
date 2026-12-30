@@ -2,8 +2,9 @@
 //!
 //! It sleeps on the [`ControlQueue`] and handles one message at a time:
 //! - App commands (`bsp_ipc::Command`): recording commands go to the pipeline with the moment the
-//!   command arrived; `QueryStatus`, `ListAudioDevices` and `ListGpus` are answered to the asking
-//!   app; `ReloadSettings` reads `settings.json` again ([`bsp_store::settings_file::load`]) and
+//!   command arrived; `QueryStatus` and `ListAudioDevices` are answered to the asking app;
+//!   `ListGpus` starts a listing of the graphics cards on a thread of its own (submodule `cards`);
+//!   `ReloadSettings` reads `settings.json` again ([`bsp_store::settings_file::load`]) and
 //!   applies it (the games' push integrations included: they follow the settings only) and
 //!   starts the background add-ons that are switched on;
 //!   `ListDetectedGames` is answered with the detected games, `AddGame` adds a game by its
@@ -89,6 +90,7 @@ use crate::queue::{ControlMsg, ControlQueue};
 use crate::tray::added::Added;
 use crate::tray::{Balloon, TrayView};
 
+mod cards;
 pub mod codecs;
 mod games;
 mod presence;
@@ -146,8 +148,9 @@ pub trait Desktop: Send {
     fn set_autostart(&mut self, on: bool);
     fn play_clip_sound(&mut self);
     /// An add-on may have been switched on or off: the games are read anew from the packages
-    /// (`bsp_games::load`), the tray menu has the entries of those that are on, and the add-on host runs if one of them works in the background
-    /// (`crate::host`). Called on every settings reload.
+    /// (`bsp_games::load`), the tray menu has the entries of those that are on, and the add-on host
+    /// runs if one of them works in the background (`crate::host`). Called on every settings
+    /// reload.
     fn load_addons(&mut self);
 }
 
@@ -239,6 +242,8 @@ pub struct ControlLoop {
     programs: ListPrograms,
     /// The running-programs listing that runs, with the apps that asked.
     listing: programs::Listing,
+    /// The listing of the graphics cards that runs, with the apps that asked.
+    cards: cards::Cards,
     codecs: codecs::Codecs,
     pipeline: Option<Box<dyn Pipeline>>,
     /// The pipeline's last integration status; `None` until it sent one.
@@ -266,6 +271,7 @@ impl ControlLoop {
             host: setup.host,
             programs: setup.programs,
             listing: programs::Listing::default(),
+            cards: cards::Cards::default(),
             codecs: codecs::Codecs::new(setup.codecs, setup.tested),
             pipeline: None,
             integrations: None,
@@ -277,8 +283,8 @@ impl ControlLoop {
     }
 
     /// Starts the pipeline, then handles messages until `Shutdown` or Quit, then shuts the
-    /// pipeline down, ends a codec test, joins a running-programs
-    /// listing and only then lets the desktop go: the window thread's session end waits
+    /// pipeline down, ends a codec test, joins a listing of the running programs or the graphics
+    /// cards and only then lets the desktop go: the window thread's session end waits
     /// for exactly that (`crate::shell`).
     pub fn run(mut self) {
         self.start_pipeline();
@@ -301,6 +307,7 @@ impl ControlLoop {
         }
         self.codecs.shut_down();
         self.listing.join();
+        self.cards.join();
         drop(self.desktop);
     }
 
@@ -377,6 +384,7 @@ impl ControlLoop {
                 }
             }
             ControlMsg::RunningPrograms(list) => programs::on_listed(self, list),
+            ControlMsg::Gpus(gpus) => cards::on_listed(self, gpus),
             ControlMsg::CodecTest(step) => codecs::on_step(self, step),
         }
         Flow::Continue
@@ -456,13 +464,7 @@ impl ControlLoop {
                 }
                 None => self.fail(Some(client), what, &self.report.not_running()),
             },
-            Command::ListGpus => match &self.pipeline {
-                Some(pipeline) => {
-                    self.send(client, &Notice::Gpus(pipeline.gpus()));
-                    codecs::on_listed(self);
-                }
-                None => self.fail(Some(client), what, &self.report.not_running()),
-            },
+            Command::ListGpus => cards::ask(self, client),
             Command::ListDetectedGames => {
                 self.send(client, &Notice::DetectedGames(self.detected.clone()));
             }

@@ -516,6 +516,9 @@ impl EncodeSupport {
     }
 }
 
+/// Lists the GPUs ([`Pipeline::gpus`]).
+pub type ListGpus = Box<dyn FnOnce() -> Vec<GpuInfo> + Send>;
+
 /// The recording pipeline as the recorder process sees it. `bsp-engine` implements it; tests of
 /// the recorder use a fake.
 pub trait Pipeline: Send {
@@ -535,8 +538,9 @@ pub trait Pipeline: Send {
     /// The microphones the settings can offer.
     fn audio_devices(&self) -> Vec<DeviceInfo>;
 
-    /// The GPUs the settings can offer.
-    fn gpus(&self) -> Vec<GpuInfo>;
+    /// The GPUs the settings can offer. A card nobody asked before is asked in the call of
+    /// [`ListGpus`], which loads its driver: up to half a second, for a thread that may wait.
+    fn gpus(&self) -> ListGpus;
 
     /// What the codec test found so far, on every GPU it ran on: [`Self::gpus`] names it from now
     /// on, and the next session records no codec that is broken there.

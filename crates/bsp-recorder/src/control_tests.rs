@@ -10,12 +10,12 @@ use std::thread::{self, JoinHandle};
 
 use bsp_input::{Capture, InputLog};
 use bsp_ipc::{ClientEvent, Command, IpcClient, IpcServer, Notice, RunningProgram};
-use bsp_model::clip::ClipKind;
 use bsp_model::clip::overlay::KeySet;
+use bsp_model::clip::{ClipKind, VideoCodec};
 use bsp_model::control::codec_test::{CodecVerdict, TestedGpu};
 use bsp_model::control::{
-    AnalogKeyboard, AnalogState, DeviceInfo, GpuInfo, MicLevel, Pipeline, PipelineCommand,
-    PipelineEvent, PipelineSink, PipelineStatus,
+    AnalogKeyboard, AnalogState, DeviceInfo, EncodeSupport, GpuInfo, ListGpus, MicLevel, Pipeline,
+    PipelineCommand, PipelineEvent, PipelineSink, PipelineStatus,
 };
 use bsp_model::game::{
     DetectedGame, Discovery, GameId, GameIntegration, GameSource, GameStore, SourceState,
@@ -27,11 +27,13 @@ use bsp_model::settings::{
 };
 use bsp_model::stats::{HealthIssue, PipelineStats, RecorderState};
 use bsp_model::time::{Clock, ManualClock, TimeSpan, Timestamp, WallTime};
+use bsp_model::units::ByteSize;
 use bsp_store::settings_file;
 
 use crate::control::codecs::check::{CodecCheck, Stop, TestCodecs};
 use crate::control::{
-    ControlLoop, ControlSetup, Desktop, PipelineStart, PresenceEvent, StartPipeline, VERSION,
+    CodecStep, ControlLoop, ControlSetup, Desktop, ListPrograms, PipelineStart, PresenceEvent,
+    StartPipeline, VERSION,
 };
 use crate::queue::{ActionSource, ControlMsg, ControlQueue};
 use crate::scratch::Scratch;
@@ -52,6 +54,8 @@ struct FakePipeline {
     status: Arc<Mutex<PipelineStatus>>,
     /// Set by `shutdown`; the desktop reports it when it goes.
     down: Arc<AtomicBool>,
+    /// `Harness::cards`.
+    cards: Arc<Mutex<u64>>,
 }
 
 impl FakePipeline {
@@ -88,8 +92,20 @@ impl Pipeline for FakePipeline {
         Vec::new()
     }
 
-    fn gpus(&self) -> Vec<GpuInfo> {
-        Vec::new()
+    fn gpus(&self) -> ListGpus {
+        let cards = Arc::clone(&self.cards);
+        Box::new(move || {
+            let mut listings = cards.lock().unwrap();
+            *listings += 1;
+            vec![GpuInfo {
+                luid: *listings,
+                name: "A card".to_owned(),
+                dedicated_memory: ByteSize::from_gib(8),
+                encode: EncodeSupport::default(),
+                driver: 1,
+                is_default: true,
+            }]
+        })
     }
 
     fn set_tested_gpus(&mut self, tested: &[TestedGpu]) {
@@ -230,11 +246,24 @@ pub(crate) struct Harness {
     pub(crate) status: Arc<Mutex<PipelineStatus>>,
     /// Whether the last pipeline start got the input log's reader.
     input_handed: Arc<AtomicBool>,
+    /// How often the fake pipeline listed the graphics cards; its number is the one card's LUID.
+    /// While a test holds the lock, the card has not answered yet.
+    cards: Arc<Mutex<u64>>,
     /// Ends the running-programs listing that waits, with this list.
     programs: Sender<Vec<RunningProgram>>,
     /// How many running-programs listings started.
     listings: Arc<AtomicU32>,
     _server: IpcServer,
+}
+
+/// A listing of the running programs that waits for its answer and is counted.
+fn listing(answers: Receiver<Vec<RunningProgram>>, counted: Arc<AtomicU32>) -> ListPrograms {
+    let answers = Mutex::new(answers);
+    Arc::new(move || {
+        counted.fetch_add(1, Ordering::SeqCst);
+        // A harness that is gone ends the listing with none.
+        answers.lock().unwrap().recv().unwrap_or_default()
+    })
 }
 
 impl Harness {
@@ -277,6 +306,8 @@ impl Harness {
         let down = Arc::new(AtomicBool::new(false));
         let fake_desktop = FakeDesktop { calls: desktop_tx, pipeline_down: Arc::clone(&down) };
         let mut failures = failing_starts;
+        let cards = Arc::new(Mutex::new(0));
+        let asked = Arc::clone(&cards);
         let input_handed = Arc::new(AtomicBool::new(false));
         let handed = Arc::clone(&input_handed);
         let start: StartPipeline = Box::new(move |start: PipelineStart<'_>| {
@@ -290,13 +321,12 @@ impl Harness {
                 sink: start.sink,
                 status: Arc::clone(&status),
                 down: Arc::clone(&down),
+                cards: Arc::clone(&asked),
             };
             Ok(Box::new(fake) as Box<dyn Pipeline>)
         });
         let (programs, listed) = mpsc::channel();
-        let listed = Mutex::new(listed);
         let listings = Arc::new(AtomicU32::new(0));
-        let counted = Arc::clone(&listings);
         let control = ControlLoop::new(ControlSetup {
             paths: scratch.paths(),
             clock: shared_clock,
@@ -311,11 +341,7 @@ impl Harness {
             tested,
             input: Some(InputLog::start(shared_now, TimeSpan::from_secs(120)).1),
             host: None,
-            programs: Arc::new(move || {
-                counted.fetch_add(1, Ordering::SeqCst);
-                // A harness that is gone ends the listing with none.
-                listed.lock().unwrap().recv().unwrap_or_default()
-            }),
+            programs: listing(listed, Arc::clone(&listings)),
         });
         let control = thread::spawn(move || control.run());
         let (events_tx, events) = mpsc::channel();
@@ -334,6 +360,7 @@ impl Harness {
             scratch,
             status: reported,
             input_handed,
+            cards,
             programs,
             listings,
             _server: server,
@@ -612,8 +639,8 @@ fn hotkeys_reach_the_pipeline_with_their_press_time_and_taken_keys_show_in_the_s
     harness.stop(|h| h.push(ControlMsg::Quit));
 }
 
-/// The app's switch and the tray's entry say what they showed: start one, or stop that one. Only the
-/// key, which is pressed blind, toggles (`bsp_engine`, module `control::addons`).
+/// The app's switch and the tray's entry say what they showed: start one, or stop that one. Only
+/// the key, which is pressed blind, toggles (`bsp_engine`, module `control::addons`).
 #[test]
 fn the_app_and_the_tray_name_the_recording_they_stop() {
     let harness = Harness::start("who-records", 0);
@@ -983,6 +1010,48 @@ fn running_programs_are_listed_off_the_control_thread_once_per_listing() {
     harness.send(&Command::QueryStatus);
     let next = harness.notice(|n| matches!(n, Notice::RunningPrograms(_) | Notice::Status { .. }));
     assert!(matches!(next, Notice::Status { .. }), "one answer per listing");
+    harness.stop(|h| h.send(&Command::Shutdown));
+}
+
+/// Regression: the first listing of the graphics cards asks each of them, which held up every
+/// hotkey for up to half a second. What the codec test finds meanwhile brings the list anew.
+#[test]
+fn the_cards_are_asked_off_the_control_thread_and_a_finding_meanwhile_brings_the_list_anew() {
+    let harness = Harness::start("cards", 0);
+    let _started = harness.started();
+    let handled = |harness: &Harness| {
+        harness.send(&Command::ListDetectedGames);
+        let _answered = harness.notice(|n| matches!(n, Notice::DetectedGames(_)));
+    };
+    let listed = |harness: &Harness| match harness.notice(|n| matches!(n, Notice::Gpus(_))) {
+        Notice::Gpus(gpus) => gpus.first().map(|gpu| gpu.luid),
+        other => unreachable!("{other:?}"),
+    };
+    let asked = harness.cards.lock().unwrap();
+    harness.send(&Command::ListGpus);
+    harness.send(&Command::ListGpus);
+    handled(&harness);
+    drop(asked);
+    assert_eq!(listed(&harness), Some(1), "one listing for both asks");
+
+    let found = |codec| CodecStep::Tried {
+        card: ("A card".to_owned(), 1),
+        codec,
+        verdict: CodecVerdict::Works,
+    };
+    let asked = harness.cards.lock().unwrap();
+    for codec in [VideoCodec::Av1, VideoCodec::Hevc, VideoCodec::H264] {
+        harness.push(ControlMsg::CodecTest(found(codec)));
+    }
+    handled(&harness);
+    drop(asked);
+    assert_eq!([listed(&harness), listed(&harness)], [Some(2), Some(3)], "one more for the rest");
+    for _finding in 0..3 {
+        assert!(matches!(harness.calls.recv().unwrap(), Call::Tested(_)), "the pipeline hears it");
+    }
+    harness.send(&Command::QueryStatus);
+    let next = harness.notice(|n| matches!(n, Notice::Gpus(_) | Notice::Status { .. }));
+    assert!(matches!(next, Notice::Status { .. }), "nothing changed since");
     harness.stop(|h| h.send(&Command::Shutdown));
 }
 

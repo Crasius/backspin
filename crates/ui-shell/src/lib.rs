@@ -1,14 +1,23 @@
 //! The app's window as the app sees it. An [`App`] knows its frames ([`Frame`]) and nothing of what
 //! opens the window or paints it, so the window's code can change without it, and the walkthroughs
 //! open the same app without a window (`test_support`).
-#![forbid(unsafe_code)]
+//!
+//! The painter ([`painter`]) draws what egui made of a frame with Direct3D 11. The pictures of the
+//! tests are drawn by the same one.
 
+mod error;
+pub mod painter;
+mod platform;
+mod shaders;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 
 use std::time::Duration;
 
 use raw_window_handle::{HandleError, HasWindowHandle, WindowHandle};
+
+pub use error::DrawError;
+pub use platform::Card;
 
 /// What a window shows.
 pub trait App {

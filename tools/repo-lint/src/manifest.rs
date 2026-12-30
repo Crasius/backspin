@@ -133,7 +133,8 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     // What the app sees of its window, and an app without one for the tests.
     ("ui-shell", &[], &[]),
     // The theme without a window: what the widgets and an add-on's view stand on.
-    ("ui-theme", &["bsp-model"], &[]),
+    // `ui-shell` only for its tests' support, whose pictures the window's painter draws.
+    ("ui-theme", &["bsp-model", "ui-shell"], &[]),
     ("ui-base", &["bsp-model", "bsp-store", "ui-theme"], &[]),
     ("ui-widgets", &["bsp-model", "bsp-store", "ui-theme"], &[]),
     // What add-ons make of clips, through the recorder's export worker.

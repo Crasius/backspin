@@ -5846,6 +5846,9 @@ dependencies = [
  "egui",
  "egui_kittest",
  "raw-window-handle",
+ "thiserror 2.0.21",
+ "tracing",
+ "windows",
 ]
 
 [[package]]
@@ -5856,7 +5859,9 @@ dependencies = [
  "bsp-model",
  "egui",
  "egui_kittest",
+ "image",
  "resvg",
+ "ui-shell",
 ]
 
 [[package]]

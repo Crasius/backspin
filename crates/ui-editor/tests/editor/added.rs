@@ -339,7 +339,7 @@ fn a_click_on_a_lane_goes_to_what_is_under_it() {
 }
 
 fn shot(rig: &mut Rig, name: &str) {
-    shots::save(&mut rig.harness, name).unwrap();
+    shots::save(&rig.harness, name).unwrap();
 }
 
 /// The same scene in the light theme and in the themes that come with Backspin, for people.

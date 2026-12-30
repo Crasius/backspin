@@ -1132,7 +1132,7 @@ fn shoot(stage: &mut Stage, board: &str) {
     for (theme, look) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
         ui_theme::theme::activate(&stage.harness.ctx, theme);
         stage.settle();
-        shots::save(&mut stage.harness, &format!("{board}-{look}")).unwrap();
+        shots::save(&stage.harness, &format!("{board}-{look}")).unwrap();
     }
     ui_theme::theme::activate(&stage.harness.ctx, Theme::Dark);
     stage.settle();

@@ -124,7 +124,7 @@ fn each_card_says_where_its_clip_is_and_what_runs_on_it() {
     for (theme, name) in [(Theme::Dark, "library-places"), (Theme::Light, "library-places-light")] {
         ui_theme::theme::activate(&harness.ctx, theme);
         harness.run();
-        if let Some(path) = ui_theme::test_support::shots::save(&mut harness, name).unwrap() {
+        if let Some(path) = ui_theme::test_support::shots::save(&harness, name).unwrap() {
             assert!(path.is_file(), "{}", path.display());
         }
     }
@@ -164,7 +164,7 @@ fn a_clip_whose_add_on_is_not_there_says_so_and_leads_to_the_add_ons() {
     );
     assert!(!actions.iter().any(|action| matches!(action, Action::Open(_))), "{actions:?}");
     if let Some(path) =
-        ui_theme::test_support::shots::save(&mut harness, "library-needs-addon").unwrap()
+        ui_theme::test_support::shots::save(&harness, "library-needs-addon").unwrap()
     {
         assert!(path.is_file(), "{}", path.display());
     }
@@ -338,7 +338,7 @@ fn a_delete_of_several_clips_says_what_happens_to_their_copies_and_can_take_them
     assert!(harness.query_by_label(&stay).is_some(), "off at first, and it says so");
     assert!(harness.query_by_label_contains("are deleted from this PC permanently").is_some());
     if let Some(path) =
-        ui_theme::test_support::shots::save(&mut harness, "library-delete-many").unwrap()
+        ui_theme::test_support::shots::save(&harness, "library-delete-many").unwrap()
     {
         assert!(path.is_file(), "{}", path.display());
     }
@@ -348,7 +348,7 @@ fn a_delete_of_several_clips_says_what_happens_to_their_copies_and_can_take_them
     let gone = format!("The 2 copies on {PLACE} are deleted permanently too.");
     assert!(harness.query_by_label(&gone).is_some(), "the warning shows while the box is on");
     if let Some(path) =
-        ui_theme::test_support::shots::save(&mut harness, "library-delete-many-on").unwrap()
+        ui_theme::test_support::shots::save(&harness, "library-delete-many-on").unwrap()
     {
         assert!(path.is_file(), "{}", path.display());
     }

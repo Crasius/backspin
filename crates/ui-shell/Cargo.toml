@@ -1,6 +1,6 @@
 [package]
 name = "ui-shell"
-description = "The app's window as the app sees it: what it draws, what it gets to know with each frame, and the same without a window for the tests."
+description = "The app's window as the app sees it, the painter that draws egui with Direct3D 11, and both without a window for the tests."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,11 +14,25 @@ workspace = true
 doctest = false
 
 [features]
-# An app opened without a window, for the walkthroughs. Enabled only from [dev-dependencies]
-# (rule testing, RL015).
+# An app opened without a window and a frame as a picture, for the walkthroughs. Enabled only from
+# [dev-dependencies] (rule testing, RL015).
 test-support = ["dep:egui_kittest"]
 
 [dependencies]
 egui.workspace = true
 egui_kittest = { workspace = true, optional = true }
 raw-window-handle.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+] }
+
+[dev-dependencies]
+egui_kittest.workspace = true
+# The compiler that writes the shaders' bytecode (src/shaders.rs).
+windows = { workspace = true, features = ["Win32_Graphics_Direct3D_Fxc"] }

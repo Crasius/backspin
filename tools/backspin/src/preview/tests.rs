@@ -308,7 +308,7 @@ fn everything_has_its_place_in_every_window() {
         let looks = |own: &mut Window, what: &str| {
             let found = clip_check::inspect(&mut own.harness);
             assert_eq!(found, Vec::<String>::new(), "{name}{what}");
-            shots::save(&mut own.harness, &format!("preview-{name}{what}")).unwrap();
+            shots::save(&own.harness, &format!("preview-{name}{what}")).unwrap();
         };
         own.click(Role::ListItem, "rating");
         looks(&mut own, "kit");

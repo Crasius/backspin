@@ -26,7 +26,7 @@ fn shoot(stage: &mut Stage, name: &str) {
         for (theme, look) in LOOKS {
             ui_theme::theme::activate(&stage.harness.ctx, theme);
             stage.settle();
-            shots::save(&mut stage.harness, &format!("{name}-{look}-{window}")).unwrap();
+            shots::save(&stage.harness, &format!("{name}-{look}-{window}")).unwrap();
         }
     }
     ui_theme::theme::activate(&stage.harness.ctx, Theme::Dark);

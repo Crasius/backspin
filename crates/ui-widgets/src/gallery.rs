@@ -352,7 +352,7 @@ fn the_icon_sheet_renders_at_every_size() {
                 egui::Frame::new().inner_margin(Margin::same(16)).show(ui, icon_sheet);
             });
         harness.run();
-        if let Some(path) = shots::save(&mut harness, name).unwrap() {
+        if let Some(path) = shots::save(&harness, name).unwrap() {
             assert!(path.is_file(), "{}", path.display());
         }
     }
@@ -365,7 +365,7 @@ fn the_sheet_renders_at_the_boards_size() {
     for (theme, name) in [(Theme::Dark, "gallery-dark"), (Theme::Light, "gallery-light")] {
         let mut harness = harness(theme, egui::vec2(1440.0, 932.0));
         harness.run();
-        if let Some(path) = shots::save(&mut harness, name).unwrap() {
+        if let Some(path) = shots::save(&harness, name).unwrap() {
             assert!(path.is_file(), "{}", path.display());
         }
     }

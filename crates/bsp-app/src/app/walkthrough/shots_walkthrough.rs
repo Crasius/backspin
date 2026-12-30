@@ -236,7 +236,7 @@ pub(super) fn has_check(stage: &Stage) -> bool {
 
 /// Renders the frame to `<BSP_SHOTS>/<board>.png` when the variable is set.
 pub(super) fn shoot(stage: &mut Stage, board: &str) {
-    ui_theme::test_support::shots::save(&mut stage.harness, board).unwrap();
+    ui_theme::test_support::shots::save(&stage.harness, board).unwrap();
 }
 
 /// The shot's rect at `(x, y)` of `size`, in the app's points.

@@ -73,8 +73,7 @@ fn a_storage_add_ons_page_says_what_the_clips_use_there() {
         for (theme, suffix) in [(Theme::Dark, ""), (Theme::Light, "-light")] {
             ui_theme::theme::activate(&stage.harness.ctx, theme);
             stage.settle();
-            if let Some(path) = shots::save(&mut stage.harness, &format!("{name}{suffix}")).unwrap()
-            {
+            if let Some(path) = shots::save(&stage.harness, &format!("{name}{suffix}")).unwrap() {
                 assert!(path.is_file(), "{}", path.display());
             }
         }

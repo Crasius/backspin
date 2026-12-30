@@ -3,7 +3,11 @@
 //! `egui_kittest` opens a closure over a state, or an eframe app. An [`App`] is neither: it is made
 //! from the egui context, which the harness makes, and it draws into the window's whole root, while
 //! the harness hands a closure a panel with a margin. So [`open`] makes the app when the harness sets
-//! its context up and gives it a root of its own in every pass.
+//! its context up and gives it a root of its own in every pass. [`shot`] is its last frame as a
+//! picture.
+
+mod shot;
+
 use std::cell::RefCell;
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
@@ -11,6 +15,8 @@ use std::rc::Rc;
 use egui_kittest::{Harness, HarnessBuilder};
 
 use crate::{App, Frame};
+
+pub use shot::{Shot, keep_pictures, shot};
 
 /// The app an open harness holds; it stands for the app itself.
 pub struct Opened<A> {

@@ -15,7 +15,9 @@
 //! 5. no presents until `StuckCapture` is raised, then until the budget's last rebuild ran; it
 //!    prints the frames WGC delivered meanwhile, the evidence for the stuck rule's premise
 //!    (`crate::health`, Stuck capture);
-//! 6. the counter until the issue clears.
+//! 6. the counter until the issue clears;
+//! 7. a new size and no presents after it ([`shrink`]), until the capture is rebuilt for it
+//!    (`bsp_capture`'s `size`): the health check has no try left by then.
 //!
 //! Each wait blocks on the status that shows the change or on the rebuild itself. How long an
 //! issue takes to rise is `crate::health`'s own rule, tested on its stamps.
@@ -64,8 +66,14 @@ fn drag(window: &PatternWindow) {
     window.resize(OPEN).unwrap();
 }
 
+/// Makes the window smaller and draws nothing in it any more.
+fn shrink(window: &PatternWindow) {
+    window.show(Phase::Frozen);
+    window.resize((960, 540)).unwrap();
+}
+
 /// The child half of the check: the pattern window, switched to the phase each line of stdin
-/// names (`drag`, `black`, `frozen`, else the counter) until the parent closes stdin. It does
+/// names (`drag`, `shrink`, `black`, `frozen`, else the counter) until the parent closes stdin. It does
 /// nothing in a plain `--ignored` run.
 #[test]
 #[ignore = "e2e: GPU, display (the phased pattern window process of the health e2e test)"]
@@ -76,15 +84,13 @@ fn e2e_phased_window_process() {
     let window = PatternWindow::open(OPEN, FrameRate::fps(FPS)).unwrap();
     // EOF is the parent's signal; a read error ends the window the same way.
     for line in std::io::stdin().lines().map_while(Result::ok) {
-        if line.trim() == "drag" {
-            drag(&window);
-            continue;
+        match line.trim() {
+            "drag" => drag(&window),
+            "shrink" => shrink(&window),
+            "black" => window.show(Phase::Black),
+            "frozen" => window.show(Phase::Frozen),
+            _ => window.show(Phase::Counter),
         }
-        window.show(match line.trim() {
-            "black" => Phase::Black,
-            "frozen" => Phase::Frozen,
-            _ => Phase::Counter,
-        });
     }
     window.close().unwrap();
 }
@@ -154,6 +160,8 @@ fn e2e_black_capture_is_raised_and_cleared_and_a_window_without_presents_is_stuc
     let frozen_frames = engine.status().stats.frames_captured - before;
     phase(&mut window, "counter");
     let status = engine.await_status(|status| none(&status.health));
+    phase(&mut window, "shrink");
+    rebuilt(base, budget + 1);
     Box::new(engine).shutdown();
     let exit = window.close();
     if let Some(dir) = trace_dir {

@@ -43,7 +43,7 @@ use crate::session::{
     BorderAccess, CaptureCounters, CaptureError, CaptureOptions, CaptureTarget, CapturedFrame,
     MOST_BUFFERS, SessionSetup,
 };
-use crate::size::{SizeWatch, shown};
+use crate::size::{STILL, SizeWatch, shown};
 
 pub(crate) type Sink = Box<dyn FnMut(CapturedFrame) + Send>;
 
@@ -57,6 +57,8 @@ struct Delivery {
     watch: SizeWatch,
     /// The size that held: no frame is handed on until the pool is made again with it.
     wanted: Option<SizeInt32>,
+    /// The stamp of the newest composition.
+    newest: Timestamp,
     /// The Windows Runtime device is not `Send`; its agile reference is, and resolves on WGC's
     /// thread.
     device: AgileReference<IDirect3DDevice>,
@@ -176,6 +178,7 @@ fn launch(
         pool_size: size,
         watch: SizeWatch::default(),
         wanted: None,
+        newest: Timestamp::from_hns(0),
         device: agile,
         format,
         buffers,
@@ -263,6 +266,14 @@ impl WgcCapture {
         delivery.watch = SizeWatch::default();
         let replaced = delivery.sink.replace(sink);
         (dropped, replaced)
+    }
+
+    /// The size the pool does not have yet of content that drew nothing for [`STILL`] by `now`
+    /// (`size` module doc).
+    pub(crate) fn stands_at(&self, now: Timestamp) -> Option<FrameSize> {
+        let delivery = self.delivery.lock().unwrap_or_else(PoisonError::into_inner);
+        let is_still = delivery.sink.is_some() && now.since(delivery.newest) >= STILL;
+        is_still.then(|| delivery.wanted.map(frame_size).or(delivery.watch.waiting())).flatten()
     }
 
     /// Shows or hides the mouse cursor in the frames of the running session.
@@ -367,6 +378,9 @@ fn on_frame(delivery: &mut Delivery, counters: &CaptureCounters) {
     if let Some(wanted) = delivery.wanted {
         // The new size may have moved on, or back, or show nothing now.
         let content = frame.ContentSize().unwrap_or(wanted);
+        if let Ok(time) = frame.SystemRelativeTime() {
+            delivery.newest = Timestamp::from_hns(time.Duration);
+        }
         if frame.Close().is_err() {
             counters.failure();
         }
@@ -380,17 +394,17 @@ fn on_frame(delivery: &mut Delivery, counters: &CaptureCounters) {
         counters.failure();
         return;
     };
-    let Received { captured, content, surface } = delivered;
+    let Received { captured, content, surface, time } = delivered;
+    delivery.newest = time;
     if surface != delivery.pool_size {
         counters.stale();
     }
     match captured {
-        Ok(captured) => {
-            let time = captured.time;
+        Some(captured) => {
             sink(captured);
             counters.frame(time);
         }
-        Err(time) => counters.unshown(time),
+        None => counters.unshown(time),
     }
     if delivery.watch.follows(frame_size(content), frame_size(delivery.pool_size)) {
         delivery.wanted = Some(content);
@@ -400,10 +414,11 @@ fn on_frame(delivery: &mut Delivery, counters: &CaptureCounters) {
 
 /// A frame from the pool.
 struct Received {
-    /// As the sink gets it; the stamp alone of a frame of which no part may be shown.
-    captured: Result<CapturedFrame, Timestamp>,
+    /// As the sink gets it; `None` for a frame of which no part may be shown.
+    captured: Option<CapturedFrame>,
     content: SizeInt32,
     surface: SizeInt32,
+    time: Timestamp,
 }
 
 /// `lent` as the sink gets it, the part of its own surface that may be shown (`size` module doc): a
@@ -423,11 +438,11 @@ fn received(
     let described = surface.Description()?;
     let surface = SizeInt32 { Width: described.Width, Height: described.Height };
     let picture = shown(frame_size(content), frame_size(surface), pool);
-    let captured = picture.ok_or(time).map(|size| {
+    let captured = picture.map(|size| {
         let buffer = CaptureBuffer::lent(texture, lent);
         CapturedFrame { buffer, size, format, time }
     });
-    Ok(Received { captured, content, surface })
+    Ok(Received { captured, content, surface, time })
 }
 
 pub(super) fn winrt_device(device: &ID3D11Device) -> Result<IDirect3DDevice, CaptureError> {

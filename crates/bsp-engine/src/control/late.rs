@@ -11,26 +11,30 @@
 //!   the match's mode and rounds are known then as they were ([`must_wait`]).
 //! - **A manual clip** is cut from the buffer at once, and only its markers, its title and its facets
 //!   wait ([`Clip`]).
-//! - **The end of a recording** the user stops and **the end of a game** wait for the last of what was
-//!   said before them. The start of a recording waits for nothing.
-//! - **An event from before a recording's start** goes to the policy although the recording runs by
-//!   now ([`marks`]).
+//! - **A recording ends at its stop**, and its pictures and sound with it: only its writer waits with
+//!   the sidecar ([`ends`]), so the last of what was said before the stop still marks it. The start of
+//!   a recording waits for nothing.
+//! - **The end of a game** waits for the last of what was said before it, but its recording ends at
+//!   once.
+//! - **Whose an event is** goes by when it was heard ([`marked`]): one from before a recording's start
+//!   goes to the policy although the recording runs by now, one from before its stop is the
+//!   recording's although it is over.
 //! - **Bound.** Nothing waits longer than [`Late::patience`] allows, and in order: what comes after
 //!   something that waits, and would wait too, stays behind it. At most [`MOST`], then the oldest
 //!   goes on as it is.
 
 use bsp_capture::WatchEvent;
-use bsp_model::control::PipelineCommand;
 use bsp_model::event::Event;
 use bsp_model::game::GameId;
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
 
-use super::{Control, ControlMessage, clips, ticks};
+use super::{Control, ControlMessage, clips, effects, ticks};
 use crate::clips::disk::ClipJob;
 use crate::holds::Holds;
+use crate::recording::{OpenMarks, RecordingRun};
 
-/// The longest the end of a recording and a manual clip wait (our own number): a host that starts
-/// anew needs a second or two.
+/// The longest a recording's sidecar, a manual clip and the end of a game wait (our own number): a
+/// host that starts anew needs a second or two.
 const USER_WAIT: TimeSpan = TimeSpan::from_secs(5);
 /// The longest an event of the detector waits (our own number), and never longer than half of what
 /// the run's buffer holds.
@@ -40,10 +44,19 @@ const MOST: usize = 256;
 
 /// Something that waits (module doc).
 enum Item {
-    Detected(Event),
-    Command(PipelineCommand),
+    /// With the time it came.
+    Detected(Event, Timestamp),
+    Recording(Ended),
     Gone(WatchEvent),
     Clip(Box<Clip>),
+}
+
+/// A recording that is over while its marks are open (module doc).
+struct Ended {
+    number: u64,
+    began: Timestamp,
+    /// Closes them when it goes.
+    _marks: OpenMarks,
 }
 
 /// A manual clip whose pictures are cut (module doc).
@@ -89,10 +102,54 @@ pub(super) fn heard(control: &Control, game: &GameId, now: Timestamp) -> Timesta
     control.late.holds.heard(game, now)
 }
 
-/// Whether an event of the run that holds the capture marks the running recording: not one that
-/// was heard before the recording began.
-pub(super) fn marks(control: &Control) -> bool {
-    control.late.taking.is_none_or(|at| at >= control.late.recording_began)
+/// The recording of `game` that ran when what is taken now was heard; `None` when none did.
+pub(super) fn marked<'a>(control: &'a Control, game: &'a GameId) -> Option<&'a RecordingRun> {
+    let running = running(control, game);
+    let Some(at) = control.late.taking else { return running };
+    running.filter(|_| at >= control.late.recording_began).or_else(|| {
+        let mut ended = ended(control, game);
+        ended.find(|(began, end, _)| (*began..=*end).contains(&at)).map(|(.., own)| own)
+    })
+}
+
+/// Every recording of `game` that a state of it from `at` on tells something of: those that are over
+/// since and the one that runs.
+pub(super) fn told<'a>(
+    control: &'a Control,
+    game: &'a GameId,
+    at: Timestamp,
+) -> impl Iterator<Item = &'a RecordingRun> {
+    let ended = ended(control, game).filter(move |(_, end, _)| at <= *end);
+    ended.map(|(.., own)| own).chain(running(control, game))
+}
+
+fn running<'a>(control: &'a Control, game: &GameId) -> Option<&'a RecordingRun> {
+    let recording = control.recording.as_ref().filter(|_| control.front.holder() == Some(game));
+    recording.map(|(_, own)| own)
+}
+
+/// The recordings of `game` that are over while their marks are open, with their begin and end.
+fn ended<'a>(
+    control: &'a Control,
+    game: &'a GameId,
+) -> impl Iterator<Item = (Timestamp, Timestamp, &'a RecordingRun)> {
+    control.late.waiting.iter().filter(move |own| own.game == *game).filter_map(|own| {
+        let Item::Recording(ended) = &own.item else { return None };
+        let (_, run) = control.finishing.iter().find(|(number, _)| *number == ended.number)?;
+        Some((ended.began, own.at, run))
+    })
+}
+
+/// `recording` with this `number` ends now, before its feeds do: its marks stay open while something
+/// its game said before is under way (module doc).
+pub(super) fn ends(control: &mut Control, number: u64, recording: &RecordingRun) {
+    let (game, now) = (recording.game().clone(), control.clock.now());
+    if control.late.is_behind(&game, now) {
+        let began = control.late.recording_began;
+        let ended = Ended { number, began, _marks: recording.keep_open() };
+        let (item, until) = (Item::Recording(ended), now + USER_WAIT);
+        control.late.push(Waiting { game, item, at: now, until });
+    }
 }
 
 /// Takes what a source heard at `at` (`ControlMessage::Late`).
@@ -108,25 +165,14 @@ pub(super) fn must_wait(control: &mut Control, message: ControlMessage) -> Optio
     match message {
         ControlMessage::Detected(game, event) => {
             let is_event =
-                |own: &Waiting| own.game == game && matches!(own.item, Item::Detected(_));
+                |own: &Waiting| own.game == game && matches!(own.item, Item::Detected(..));
             let is_after = control.late.waiting.iter().any(is_event);
             if !is_after && !control.late.is_behind(&game, event.time) {
                 return Some(ControlMessage::Detected(game, event));
             }
             let until = now + event_wait(control, &game);
-            control.late.push(Waiting { game, item: Item::Detected(event), at: event.time, until });
-            None
-        }
-        ControlMessage::Command(command) => {
-            let (Some(at), Some(holder)) = (ends_at(control, &command), control.holder()) else {
-                return Some(ControlMessage::Command(command));
-            };
-            let game = control.runs[holder].game().clone();
-            if !control.late.is_behind(&game, at) {
-                return Some(ControlMessage::Command(command));
-            }
-            let until = now + USER_WAIT;
-            control.late.push(Waiting { game, item: Item::Command(command), at, until });
+            let item = Item::Detected(event, now);
+            control.late.push(Waiting { game, item, at: event.time, until });
             None
         }
         message => Some(message),
@@ -142,23 +188,13 @@ fn event_wait(control: &Control, game: &GameId) -> TimeSpan {
     })
 }
 
-/// When `command` ends the running recording; `None` for every other.
-fn ends_at(control: &Control, command: &PipelineCommand) -> Option<Timestamp> {
-    control.recording.as_ref()?;
-    match command {
-        PipelineCommand::StopRecording { at, .. } | PipelineCommand::ToggleRecording { at } => {
-            Some(*at)
-        }
-        _ => None,
-    }
-}
-
 /// The watcher's `event`, unless it is the end of a game that has something under way: then it
-/// waits. What the watcher says of a game goes on after its end that waits.
+/// waits, and only a recording of the game ends now. What the watcher says of a game goes on after its end that waits.
 pub(super) fn watched(control: &mut Control, event: WatchEvent, now: Timestamp) {
     let game = match &event {
         WatchEvent::GameGone { game, .. } if control.late.is_behind(game, now) => {
             let (game, until) = (game.clone(), now + USER_WAIT);
+            effects::end_recording(control, &game, now);
             control.late.push(Waiting { game, item: Item::Gone(event), at: now, until });
             return;
         }
@@ -200,9 +236,10 @@ pub(super) fn release(control: &mut Control) {
     }
 }
 
-/// Everything goes on as it is: the engine stops.
+/// Everything goes on as it is, and nothing waits any more: the engine stops.
 pub(super) fn end(control: &mut Control) {
     let now = control.clock.now();
+    control.late.holds = Holds::default();
     for own in std::mem::take(&mut control.late.waiting) {
         go_on(control, own, now);
     }
@@ -210,8 +247,10 @@ pub(super) fn end(control: &mut Control) {
 
 fn go_on(control: &mut Control, Waiting { game, item, .. }: Waiting, now: Timestamp) {
     match item {
-        Item::Detected(event) => clips::detected(control, &game, event),
-        Item::Command(command) => control.command(&command),
+        Item::Detected(event, came) => {
+            take(control, ControlMessage::Detected(game, event), came);
+        }
+        Item::Recording(ended) => drop(ended),
         Item::Gone(event) => ticks::follow_watcher(control, event, now),
         Item::Clip(clip) => clips::submit_late(control, &game, *clip),
     }

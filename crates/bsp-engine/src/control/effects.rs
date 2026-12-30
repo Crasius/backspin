@@ -41,7 +41,8 @@
 //!   overflowed or a write failed): the holder's session leaves the recording and the threads
 //!   drop what is left of the feeds. A report of a stopped one only joins its thread. Either way
 //!   the file is announced (`ClipSaved`), and why it ended early, or why there is none, is
-//!   reported.
+//!   reported. A stopped one ends at once, whatever its game's add-on has still to answer
+//!   (`super::late`, A recording ends at its stop).
 //! - **Pending auto clips first.** An input runs on a copy of the run's session. When the step
 //!   ends what the run's pending clips wait for (`Session::ends_pending_clips`), they are cut
 //!   (`clips::flush_policy`) while the session is still the one they were made in, then the step
@@ -77,7 +78,7 @@ use super::live::{Live, LiveStart, feeds};
 use super::run::Run;
 use super::run::front::MAX_RUNS;
 use super::session::{Effect, Input};
-use super::{Control, ControlMessage, addons, clips, games, report, ticks};
+use super::{Control, ControlMessage, addons, clips, games, late, report, ticks};
 
 const RECORDING: Text = HotkeyAction::ToggleRecording.text();
 const BUFFER: Text = HotkeyAction::ToggleReplayBuffer.text();
@@ -437,11 +438,25 @@ fn start_recording(control: &mut Control, at: usize) -> Result<(), String> {
 /// Stops the holder's recording; its pipeline's threads drop the feeds.
 fn stop_recording(control: &mut Control) {
     let Some((number, recording)) = control.recording.take() else { return };
+    late::ends(control, number, &recording);
     if let Some(live) = control.holder().and_then(|at| control.runs[at].live.as_mut()) {
         feeds::stop(live);
     }
     tracing::info!("recording {number} stopping");
     control.finishing.push((number, recording));
+}
+
+/// Ends the recording of `game` at `now`, if one runs: the game is gone, and its run ends later
+/// (`super::late`, The end of a game).
+pub(super) fn end_recording(control: &mut Control, game: &GameId, now: Timestamp) {
+    let Some(at) = control.run_of(game).filter(|at| control.runs[*at].session.recording()) else {
+        return;
+    };
+    let input = Input::ToggleRecording { at: now };
+    if let Err(reason) = apply_input(control, at, input, RECORDING.get()) {
+        tracing::error!("the recording did not end: {reason}");
+    }
+    ticks::publish_status(control, now, false);
 }
 
 /// The writer of recording `number` reported (module doc).

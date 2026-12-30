@@ -5,15 +5,16 @@
 //!   black (a cover is a layer over it). **Out** comes an [`OutputTexture`] in NV12, the encoder's
 //!   input. A 4:4:4 picture becomes 4:2:0 as the recorder's own conversion makes it: a chroma sample
 //!   is the mean of its 2x2 block, rounded to the nearest code.
+//! - **Limited range out**, which is what the recorder's encoders name in their streams, whatever the
+//!   clip had ([`ColourRange`]): a full-range picture's codes become limited ones as they are read.
 //! - **Exact without a layer.** The codes are read, weighted and written as whole numbers, so a
-//!   picture that is only passed on keeps every byte, and a scaled one has the bytes its weights
-//!   say.
+//!   limited picture that is only passed on keeps every byte, and a scaled one has the bytes its
+//!   weights say.
 //! - **A layer** is premultiplied RGBA of an even size at an even pixel of the picture. A covered
 //!   pixel goes over the luma; each two by two block over the one chroma sample under it, with the
 //!   block's mean colour and alpha. A pixel the layer leaves clear changes nothing. The colour goes
-//!   through the BT.709 matrix the recorder's conversion writes, in the range the clip's stream
-//!   names. Layers lie in one buffer on the card, and only a layer that changed is sent again
-//!   ([`Composer::set_layer`]).
+//!   through the BT.709 matrix the recorder's conversion writes. Layers lie in one buffer on the
+//!   card, and only a layer that changed is sent again ([`Composer::set_layer`]).
 //! - **Order.** The layers stand on the picture at its own size and are scaled with it, so they are
 //!   where the editor shows them at any size.
 //! - **The filter** is `axis`: per axis whole weights that sum to 256.
@@ -41,10 +42,9 @@ const SOURCE_KIND: usize = 6;
 const LAYER_COUNT: usize = 7;
 const TAPS: usize = 8;
 const AXIS_AT: usize = 12;
-const RANGE: usize = 16;
-const IS_FADED: usize = 20;
-const BLACK: usize = 21;
-const LAYERS: usize = 24;
+const IS_FADED: usize = 16;
+const IS_FULL: usize = 17;
+const LAYERS: usize = 20;
 const LAYER_WORDS: usize = 8;
 const FADE: usize = LAYERS + LAYER_WORDS * MAX_LAYERS;
 const WORDS: usize = FADE + 128;
@@ -60,23 +60,6 @@ pub enum ColourRange {
     Full,
 }
 
-impl ColourRange {
-    const fn black(self) -> u8 {
-        match self {
-            Self::Limited => 16,
-            Self::Full => 0,
-        }
-    }
-
-    /// Black, then the luma's and the chroma's span for a step of eight-bit colour.
-    fn spans(self) -> [f32; 3] {
-        match self {
-            Self::Limited => [16.0, 219.0 / 255.0, 224.0 / 255.0],
-            Self::Full => [0.0, 1.0, 1.0],
-        }
-    }
-}
-
 /// What a composer makes of its pictures.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Composition {
@@ -87,7 +70,7 @@ pub struct Composition {
     /// Where the picture stands in it and how large, all even; the rest is black.
     pub origin: [u32; 2],
     pub size: FrameSize,
-    /// The range of the pictures' codes.
+    /// The range of the codes that come in.
     pub range: ColourRange,
 }
 
@@ -150,9 +133,7 @@ impl Composer {
         let Composition { from, to, origin, size, range } = composition;
         let place = [to.width, to.height, origin[0], origin[1], size.width, size.height];
         put(&mut words, 0, &place);
-        let [black, luma, chroma] = range.spans();
-        put(&mut words, RANGE, &[black, luma, chroma].map(f32::to_bits));
-        put(&mut words, BLACK, &[u32::from(range.black())]);
+        put(&mut words, IS_FULL, &[u32::from(range == ColourRange::Full)]);
         let axes = axes(device, from, size, &mut words)?;
         Ok(Self {
             composition,
@@ -247,7 +228,7 @@ impl Composer {
         kept: Option<f32>,
         target: &OutputTexture,
     ) -> Result<(), GpuError> {
-        let Composition { from, to, range, .. } = self.composition;
+        let Composition { from, to, .. } = self.composition;
         if target.format() != OutputFormat::Nv12 {
             return Err(GpuError::Unsupported("another output than NV12"));
         }
@@ -270,7 +251,7 @@ impl Composer {
         self.set(SOURCE_KIND, &[kind]);
         self.set(IS_FADED, &[u32::from(kept.is_some())]);
         if let Some(kept) = kept {
-            self.set(FADE, &fade(kept, range));
+            self.set(FADE, &fade(kept));
         }
         if std::mem::take(&mut self.is_stale) {
             self.constants.update(device, &self.words);
@@ -333,7 +314,7 @@ fn axes(
 }
 
 /// The codes of luma and chroma after the fade that keeps the share `kept`, four to a word.
-fn fade(kept: f32, range: ColourRange) -> [u32; 128] {
+fn fade(kept: f32) -> [u32; 128] {
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
@@ -342,9 +323,8 @@ fn fade(kept: f32, range: ColourRange) -> [u32; 128] {
     let code = |value: u8, to: f32| {
         (f32::from(value) - to).mul_add(kept, to).round().clamp(0.0, 255.0) as u8
     };
-    let black = f32::from(range.black());
     let mut words = [0; 128];
-    let codes = (0..=u8::MAX).map(|value| code(value, black));
+    let codes = (0..=u8::MAX).map(|value| code(value, 16.0));
     let codes = codes.chain((0..=u8::MAX).map(|value| code(value, 128.0)));
     for (at, code) in codes.enumerate() {
         words[at / 4] |= u32::from(code) << (at % 4 * 8);

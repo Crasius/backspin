@@ -6,7 +6,8 @@
 //! - **What stands for what** ([`tests::SOURCES`]). Each bytecode is made of the pass's source, behind the
 //!   tone map's where it reads a capture, with the compiler's float rules of that pass.
 //!   `made_of.txt` holds a hash of both per shader; a test compares it with the sources of today, on
-//!   any system, so a changed source without its bytecode fails.
+//!   any system, so a changed source without its bytecode fails. Another compiles every source again
+//!   and compares the bytes.
 //! - **After a change of a source**, on Windows:
 //!   `cargo test -p bsp-gpu --lib write_the_bytecode -- --ignored`, then the GPU tests of the
 //!   crate, which hold every pass against the CPU's own math.
@@ -89,6 +90,19 @@ pub(crate) mod tests {
         for (shader, ..) in SOURCES {
             assert!(shader.code.starts_with(b"DXBC"), "{}", shader.name);
         }
+    }
+
+    /// A bytecode whose hash was written without it would pass the test above.
+    #[test]
+    fn every_bytecode_is_what_the_compiler_makes_of_its_source() {
+        std::thread::scope(|scope| {
+            for (shader, parts, rules) in SOURCES {
+                scope.spawn(move || {
+                    let code = compile(&parts.concat(), rules).expect(shader.name);
+                    assert!(code == shader.code, "{}: write it anew (module doc)", shader.name);
+                });
+            }
+        });
     }
 
     #[test]

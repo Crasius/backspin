@@ -31,29 +31,46 @@ uint2 span(uint at, uint count, uint side)
     return uint2(start, min(max((at + 1) * side / count, start + 1), side));
 }
 
+/// Adds the sum of a row to a total of two words, the low one first: one word does not hold the sum of a
+/// large picture in 16 bits.
+void add(inout uint2 total, uint row)
+{
+    total.x += row;
+    total.y += total.x < row ? 1 : 0;
+}
+
+float as_float(uint2 total)
+{
+    return float(total.y) * 4294967296.0 + float(total.x);
+}
+
 float mean_luma(uint2 at)
 {
     uint2 across = span(at.x, size.x, luma_size.x);
     uint2 down = span(at.y, size.y, luma_size.y);
-    uint sum = 0;
+    uint2 sum = uint2(0, 0);
     [loop] for (uint y = down.x; y < down.y; ++y)
     {
+        uint row = 0;
         [loop] for (uint x = across.x; x < across.y; ++x)
         {
             float4 value = luma_or_packed.Load(int3(x, y, 0));
-            sum += whole(kind == 0 ? value.r : kind == 1 ? value.b : value.g);
+            row += whole(kind == 0 ? value.r : kind == 1 ? value.b : value.g);
         }
+        add(sum, row);
     }
-    return float(sum) / float((across.y - across.x) * (down.y - down.x)) * to_eight;
+    return as_float(sum) / float((across.y - across.x) * (down.y - down.x)) * to_eight;
 }
 
 float2 mean_chroma(uint2 at)
 {
     uint2 across = span(at.x, size.x, chroma_size.x);
     uint2 down = span(at.y, size.y, chroma_size.y);
-    uint2 sum = uint2(0, 0);
+    uint2 first = uint2(0, 0);
+    uint2 second = uint2(0, 0);
     [loop] for (uint y = down.x; y < down.y; ++y)
     {
+        uint2 row = uint2(0, 0);
         [loop] for (uint x = across.x; x < across.y; ++x)
         {
             float2 pair;
@@ -66,10 +83,12 @@ float2 mean_chroma(uint2 at)
                 float4 value = luma_or_packed.Load(int3(x, y, 0));
                 pair = kind == 1 ? value.gr : value.rb;
             }
-            sum += uint2(whole(pair.x), whole(pair.y));
+            row += uint2(whole(pair.x), whole(pair.y));
         }
+        add(first, row.x);
+        add(second, row.y);
     }
-    return float2(sum) / float((across.y - across.x) * (down.y - down.x)) * to_eight;
+    return float2(as_float(first), as_float(second)) / float((across.y - across.x) * (down.y - down.x)) * to_eight;
 }
 
 [numthreads(8, 8, 1)]

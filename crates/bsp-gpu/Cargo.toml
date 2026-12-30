@@ -33,6 +33,8 @@ windows = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+# A clock that a test sets (src/shrink_tests.rs).
+bsp-model = { workspace = true, features = ["test-support"] }
 bsp-testkit.workspace = true
 # The compiler that writes the shaders' bytecode (src/shaders.rs).
 windows = { workspace = true, features = ["Win32_Graphics_Direct3D_Fxc"] }

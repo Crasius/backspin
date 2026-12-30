@@ -122,10 +122,13 @@ fn feed(rate: i64) -> DepthSummary {
     let (feeder, feed) = sync_channel(1 << 16);
     let (done, ended) = sync_channel(1);
     let asked = Arc::new(Asked::default());
+    let front = Front::new(Box::new(platform::foreground_pid));
+    front.follow(platform::foreground_pid().expect("a window is in front"));
     let parts = Parts {
         clock: Arc::clone(&clock),
         depth,
         log,
+        front: Arc::new(front),
         asked: Arc::clone(&asked),
         tell: Box::new(|_| true),
         ended: Box::new(move |summary| done.send(summary.clone()).unwrap()),

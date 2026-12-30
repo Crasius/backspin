@@ -13,10 +13,9 @@
 //!   a steady stream fills the same 1 ms bins as before. Video frames are 4 to 17 ms apart, so
 //!   a period of 2 ms stays well inside one frame.
 //! - **Rest** ([`Rest`]). After [`REST_AFTER`] drains in a row that brought nothing the timer
-//!   stops, and the next report wakes the thread as a message would. Before that report is read,
-//!   the thread looks which window is in front, so the first input after a pause is never kept
-//!   for a game the user has left meanwhile. The stamps of that drain start at the wake-up
-//!   ([`super::InputCapture::woke`]), not at the drain before the pause. A mouse of 125 Hz
+//!   stops, and the next report wakes the thread as a message would. The stamps of the drain that
+//!   reads it start at the wake-up ([`super::InputCapture::woke`]), not at the drain before the
+//!   pause. A mouse of 125 Hz
 //!   reports every 8 ms and never lets the timer rest while it moves.
 //! - **Capacity (RS-ENG-03).** A [`RawBatch`] is made once and holds what one read of the
 //!   queue can bring ([`RawQueue::capacity`]); the window thread reads again while a read says

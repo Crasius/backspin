@@ -28,8 +28,8 @@
 //! 8. The control loop on the calling thread ([`ControlLoop`]): it starts the pipeline through
 //!    the caller's [`StartPipeline`], lists the running programs through the caller's
 //!    [`ListPrograms`] when an app asks (on a thread of its own per listing), tests a
-//!    graphics card's codecs through [`CheckProcess`] and runs until `Shutdown`, Quit (the tray's, or a
-//!    `WM_CLOSE` from Windows or a tool) or the end of the Windows session.
+//!    graphics card's codecs through [`CheckProcess`] and runs until `Shutdown`, Quit (the tray's,
+//!    or a `WM_CLOSE` from Windows or a tool) or the end of the Windows session.
 //!
 //! On exit the parts stop in reverse order: the pipeline and a running-programs listing (inside
 //! the loop), the window thread, the `bsp-analog` thread and the sound thread (with the
@@ -47,12 +47,12 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use bsp_i18n::Language;
-use bsp_input::{Capture, InputLog};
+use bsp_input::{Capture, DepthWriter, InputLog, LogReader};
 use bsp_ipc::{IpcServer, RECORDER, SingleInstance, default_pipe_name, host_pipe_name};
 use bsp_model::control::Pipeline;
 use bsp_model::control::codec_test::TestedGpu;
-use bsp_model::settings::{HotkeyAction, HotkeySettings};
-use bsp_model::time::{Clock, QpcClock};
+use bsp_model::settings::{HotkeyAction, HotkeySettings, Settings};
+use bsp_model::time::{Clock, QpcClock, Timestamp};
 use bsp_process::CpuSetChoice;
 use bsp_store::AppPaths;
 use bsp_store::logging::{self, RECORDER_LOG};
@@ -67,8 +67,8 @@ use crate::control::{
     longest_replay_buffer,
 };
 use crate::host::HostLink;
-use crate::input::InputCapture;
 use crate::input::analog::Analog;
+use crate::input::{Front, InputCapture};
 use crate::platform;
 use crate::queue::{ControlMsg, ControlQueue};
 use crate::shell::{Shell, ShellMail};
@@ -134,9 +134,7 @@ pub fn run(
     let tested = tested_codecs(&paths);
     let queue = ControlQueue::new();
     let server = start_server(&queue, &clock, host.clone());
-    let (writer, depth, reader) =
-        InputLog::start_with_depth(clock.now(), longest_replay_buffer(&loaded.settings));
-    let capture = InputCapture::new(writer, reader.clone());
+    let (capture, (depth, reader), front) = input_log(&loaded.settings, clock.now());
     let shell = match Shell::start(queue.clone(), Arc::clone(&clock), Some(capture)) {
         Ok(shell) => Some(shell),
         Err(e) => {
@@ -150,7 +148,7 @@ pub fn run(
     bring_to_the_tray(added, shell.as_ref(), host.as_ref(), &queue);
     // Without the window thread nobody opens the depth's gate, so no keyboard is read either.
     let analog = shell.as_ref().and_then(|_| {
-        Analog::start(depth, reader.clone(), Arc::clone(&clock), queue.clone())
+        Analog::start((depth, reader.clone()), front, Arc::clone(&clock), queue.clone())
             .inspect_err(|e| error!("no press depth: the bsp-analog thread did not start: {e}"))
             .ok()
     });
@@ -258,6 +256,18 @@ fn tested_codecs(paths: &AppPaths) -> Vec<TestedGpu> {
         warn!("codecs.json: {note:?}");
     }
     tested
+}
+
+/// The input log (module doc, 6): the window thread's capture, the depth writer with the log's
+/// reader, and the look at whose input is kept, which both writers share.
+fn input_log(
+    settings: &Settings,
+    now: Timestamp,
+) -> (InputCapture, (DepthWriter, LogReader), Arc<Front>) {
+    let (writer, depth, reader) = InputLog::start_with_depth(now, longest_replay_buffer(settings));
+    let front = Arc::new(Front::new(Box::new(platform::foreground_pid)));
+    let capture = InputCapture::new(writer, reader.clone(), Arc::clone(&front));
+    (capture, (depth, reader), front)
 }
 
 /// Reads the games from the packages that are on (`bsp_games`); what these have in the tray menu.

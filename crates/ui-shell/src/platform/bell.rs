@@ -41,7 +41,7 @@ pub enum Rang {
 }
 
 /// One sleeper's; anybody rings.
-pub(crate) struct Bell {
+pub struct Bell {
     rung: Owned<HANDLE>,
     timer: Owned<HANDLE>,
 }
@@ -68,7 +68,10 @@ fn some_of(all: &[HANDLE; 3], slot: Option<HANDLE>) -> &[HANDLE] {
 }
 
 impl Bell {
-    pub(crate) fn new() -> Result<Self, DrawError> {
+    /// # Errors
+    ///
+    /// Windows has no event or no timer to give.
+    pub fn new() -> Result<Self, DrawError> {
         // SAFETY: an event of ours without a name, reset by the wait it ends; the call gives a handle
         // to close.
         let rung = unsafe { CreateEventW(None, false, false, None) }.context("CreateEventW")?;
@@ -82,11 +85,16 @@ impl Bell {
         Ok(Self { rung, timer })
     }
 
-    pub(crate) fn ring(&self) {
+    pub fn ring(&self) {
         // SAFETY: a live event of ours.
         if let Err(why) = unsafe { SetEvent(*self.rung) } {
             tracing::warn!("a player's thread was not woken: {why}");
         }
+    }
+
+    /// Sleeps until somebody rings or `most` is over; none sleeps as long as it takes.
+    pub fn rest(&self, most: Option<Duration>) {
+        self.listen(None, most);
     }
 
     /// Sleeps until somebody rings, `slot` is free or `most` is over; none sleeps as long as it takes.

@@ -17,7 +17,7 @@ use bsp_model::time::TimeSpan;
 
 use super::core::{Core, REST};
 use super::frames::Chosen;
-use super::{inbox, rest, transport};
+use super::{beside, inbox, rest, transport};
 use crate::clock::{repaint_after, span_to_duration};
 use crate::state::PlayerState;
 
@@ -163,6 +163,7 @@ pub(super) fn turn(core: &mut Core) -> Turn {
     if let Some(audio) = &core.audio {
         audio.null_look(&core.env.wake);
     }
+    beside::tell(core);
     let is_news = core.news.tell(Glance::of(core));
     let head = head(core);
     let has_moved = core.news.moves(head) && !is_news;

@@ -1,14 +1,17 @@
 //! What stands in a frame beside egui's own shapes ([`Films`]): the films, between the page that painted
-//! them, the painter and the desktop's tree, and the parts of the page that move by themselves.
+//! them, the painter and the desktop's tree, and the parts of the page that move by themselves
+//! ([`moves`]): those that ask to (`crate::live`), and every picture of a film within the page, which so
+//! needs no pass of it.
 
-use egui::TextureId;
 use egui::epaint::{ClippedPrimitive, Primitive};
+use egui::{PaintCallback, TextureId};
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct3D11::ID3D11ShaderResourceView;
 
 use crate::canvas::{self, Canvas};
-use crate::film::{Film, Showing};
+use crate::film::{Film, Place, Showing};
 use crate::live::Live;
+use crate::over;
 use crate::platform::Card;
 use crate::platform::pipeline::Slot;
 use crate::platform::tree::Standing;
@@ -26,6 +29,14 @@ pub(crate) struct Films {
     pub(crate) lacks_one: bool,
     /// What the parts that move by themselves cover, wherever they are in it.
     pub(crate) moving: Option<RECT>,
+}
+
+/// Whether what `call` painted may change without the page.
+pub(crate) fn moves(call: &PaintCallback) -> bool {
+    let is_within = |film: &Film| film.place() == Place::Within;
+    call.callback.is::<Live>()
+        || call.callback.is::<over::Call>()
+        || call.callback.downcast_ref::<Film>().is_some_and(is_within)
 }
 
 /// What a callback of the page draws in its place.
@@ -46,8 +57,16 @@ impl Films {
                 films.meet(card, film, canvas.whole(call.rect).zip(area))
             } else if let Some(live) = call.callback.downcast_ref::<Live>() {
                 let clip = call.rect.intersect(job.clip_rect);
-                films.moving = canvas.area(clip).map(|own| canvas::around(films.moving, own));
+                films.moves_at(canvas.area(clip));
                 Call::Live(live.drawn(clip, canvas.pixels_per_point))
+            } else if let Some(over) = call.callback.downcast_ref::<over::Call>() {
+                // One without a picture is not missed: its time may not have come.
+                let area = canvas.area(call.rect.intersect(job.clip_rect));
+                if let Some(view) = area.and_then(|_| over.view(card)) {
+                    films.within.push(view);
+                    films.moves_at(area);
+                }
+                Call::Nothing
             } else {
                 tracing::warn!("a paint callback this painter does not know");
                 Call::Nothing
@@ -55,6 +74,11 @@ impl Films {
             films.calls.push(drawn);
         }
         films
+    }
+
+    /// Something at `area` moves by itself.
+    fn moves_at(&mut self, area: Option<RECT>) {
+        self.moving = area.map(|own| canvas::around(self.moving, own)).or(self.moving);
     }
 
     /// Takes a film whose whole picture and shown part have `place`, if anything of it shows.
@@ -71,6 +95,7 @@ impl Films {
             }
             Some(Showing::Within { view, card: own }) if own.device == card.device => {
                 self.within.push((film.id(), view));
+                self.moves_at(Some(place.1));
             }
             // A view of another device cannot be drawn with; the player follows the window's.
             Some(Showing::Within { .. }) | None => self.lacks_one = true,
@@ -78,7 +103,7 @@ impl Films {
         Call::Nothing
     }
 
-    /// The picture of the film within the interface that has `id`.
+    /// The picture of what is within the interface under `id`.
     pub(crate) fn view(&self, id: TextureId) -> Option<&Slot<ID3D11ShaderResourceView>> {
         self.within.iter().find(|(own, _)| *own == id).map(|(_, view)| view)
     }
@@ -133,17 +158,32 @@ pub(crate) mod tests {
         film: &Film,
         (rect, clip): (Rect, Rect),
     ) -> impl Fn(usize, usize) -> [u8; 4] + use<> {
+        let (jobs, mut letters) = jobs(film, (rect, clip));
+        let mut card = Offscreen::on(Card::of(gpu)).expect("a painter");
+        let pixels = card.frame(&mut letters, CANVAS, &jobs).expect("a picture");
+        move |x, y| pixels[(y * 64 + x) * 4..][..4].try_into().expect("four bytes")
+    }
+
+    fn jobs(
+        film: &Film,
+        (rect, clip): (Rect, Rect),
+    ) -> (Vec<ClippedPrimitive>, egui::TexturesDelta) {
         let ctx = egui::Context::default();
-        let mut out = ctx.run_ui(RawInput::default(), |ui| {
+        let out = ctx.run_ui(RawInput::default(), |ui| {
             let painter = ui.ctx().layer_painter(LayerId::background());
             painter.rect_filled(square(0.0, 64.0), 0, Color32::RED);
             film.show(&painter.with_clip_rect(clip), rect, CornerRadius::ZERO);
             painter.rect_filled(square(28.0, 36.0), 0, Color32::BLUE);
         });
-        let jobs = ctx.tessellate(out.shapes, 1.0);
-        let mut card = Offscreen::on(Card::of(gpu)).expect("a painter");
-        let pixels = card.frame(&mut out.textures_delta, CANVAS, &jobs).expect("a picture");
-        move |x, y| pixels[(y * 64 + x) * 4..][..4].try_into().expect("four bytes")
+        (ctx.tessellate(out.shapes, 1.0), out.textures_delta)
+    }
+
+    /// What of such a page is drawn again without it.
+    fn moving(gpu: &GpuDevice, film: &Film, at: (Rect, Rect)) -> Option<[i32; 4]> {
+        let (jobs, mut letters) = jobs(film, at);
+        letters.clear();
+        let films = Films::of(&Card::of(gpu), CANVAS, &jobs);
+        films.moving.map(|area| [area.left, area.top, area.right, area.bottom])
     }
 
     #[test]
@@ -163,6 +203,7 @@ pub(crate) mod tests {
         assert_eq!(pixel(20, 20), NOTHING, "the hole");
         assert_eq!(pixel(32, 32), BLUE, "what lies over the picture");
         assert_eq!(pixel(44, 44), RED, "the hole ends at its clip rectangle");
+        assert_eq!(moving(&gpu, &film, at), None, "the desktop changes its pictures");
         film.clear();
         assert_eq!(page(&gpu, &film, at)(20, 20), RED, "its clip closed");
     }
@@ -203,6 +244,10 @@ pub(crate) mod tests {
     fn a_film_within_is_drawn_in_the_colours_of_its_clip() {
         let (gpu, film) = (gpu(), Film::new(Place::Within));
         let mut on = film.projector().expect("an event");
+        let at = (square(16.0, 48.0), square(0.0, 40.0));
+        assert_eq!(moving(&gpu, &film, at), None);
+        // The first one needs the page, each after it only what moves on it.
+        let mut shown = Projected::New;
         for (samples, expected) in [
             ([16, 128, 128], [0, 0, 0]),
             ([235, 128, 128], [255, 255, 255]),
@@ -211,8 +256,10 @@ pub(crate) mod tests {
             ([173, 42, 26], [0, 255, 0]),
             ([32, 240, 118], [0, 0, 255]),
         ] {
-            assert_eq!(show(&mut on, &gpu, samples), Projected::New, "each needs a frame");
-            let pixel = page(&gpu, &film, (square(16.0, 48.0), square(0.0, 64.0)));
+            assert_eq!(show(&mut on, &gpu, samples), shown);
+            shown = Projected::Again;
+            assert_eq!(moving(&gpu, &film, at), Some([16, 16, 40, 40]));
+            let pixel = page(&gpu, &film, at);
             let [r, g, b, a] = pixel(20, 20);
             let is_near = [r, g, b].iter().zip(expected).all(|(is, was)| is.abs_diff(was) <= 1);
             assert!(is_near && a == 255, "{samples:?}: {r} {g} {b} {a}, not {expected:?}");

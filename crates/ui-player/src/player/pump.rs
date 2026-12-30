@@ -93,6 +93,7 @@ pub(super) fn start(core: &Arc<Mutex<Core>>, film: &Film, clip: ClipSource) -> i
 /// Whom it tells.
 struct Tell {
     page: Wake,
+    /// Of what moves on it by itself.
     head: Wake,
 }
 
@@ -165,8 +166,8 @@ fn run(
             waiting = None;
             continue;
         }
-        let is_new = match stage.show(picture) {
-            Ok(shown @ (Projected::New | Projected::Next)) => shown == Projected::New,
+        let shown = match stage.show(picture) {
+            Ok(shown @ (Projected::New | Projected::Again | Projected::Next)) => shown,
             Ok(Projected::NotYet) => {
                 stage.rest(Some(AGAIN));
                 continue;
@@ -184,9 +185,11 @@ fn run(
             }
         };
         let is_news = lock(core).accepted(clip, picture.index());
-        // It draws the film's place, or the picture itself.
-        if is_new || is_news {
+        if shown == Projected::New || is_news {
             (tell.page)();
+        } else if shown == Projected::Again {
+            // The page as it is, with the picture in it.
+            (tell.head)();
         }
         tally.submitted += 1;
         if tally.is_told {

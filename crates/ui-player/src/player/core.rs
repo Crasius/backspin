@@ -21,9 +21,10 @@ use std::sync::Arc;
 use bsp_decode::Gpu;
 use bsp_model::time::{TimeSpan, Timestamp};
 
+use super::beside::Followers;
 use super::frames::Frames;
 use super::turn::{Glance, Marks, News};
-use super::{Env, transport, turn};
+use super::{Env, beside, transport, turn};
 use crate::audio::gain;
 use crate::audio::shared::Shared;
 use crate::clock::{AudioReading, Timeline};
@@ -90,6 +91,9 @@ pub(super) struct Core {
     pub(super) tries_at: Option<Timestamp>,
     /// Nobody sees the player.
     pub(super) is_unseen: bool,
+    /// How often the position jumped.
+    pub(super) jumps: u64,
+    pub(super) followers: Followers,
     pub(super) news: News,
 }
 
@@ -122,6 +126,8 @@ impl Core {
             losses: 0,
             tries_at: None,
             is_unseen: false,
+            jumps: 0,
+            followers: Followers::default(),
             news: News::default(),
         }
     }
@@ -170,6 +176,7 @@ impl Core {
         self.is_resting = false;
         (self.losses, self.tries_at) = (0, None);
         self.state = PlayerState::Empty;
+        beside::part(self);
     }
 
     pub(super) fn state(&self) -> PlayerState {
@@ -413,6 +420,7 @@ impl Core {
         self.losses = 0;
         self.frames.accept(index);
         transport::release(self);
+        beside::tell(self);
         self.news.tell(Glance::of(self))
     }
 
@@ -440,7 +448,8 @@ impl Core {
         self.audio.as_ref().and_then(|audio| audio.reading())
     }
 
-    pub(super) fn set_position(&self, at: TimeSpan) {
+    pub(super) fn set_position(&mut self, at: TimeSpan) {
+        self.jumps += 1;
         let mut timeline = self.timeline.get();
         timeline.seek(at, self.env.clock.now(), self.epoch);
         self.timeline.set(timeline);

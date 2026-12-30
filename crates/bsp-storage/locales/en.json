@@ -26,6 +26,7 @@
     "bring_back": "Bring back to this PC",
     "delete": "Delete {at}",
     "stopped": "The download was stopped; nothing changed on this PC.",
+    "gone_again": "its video did not stay on this PC",
     "not_brought_back": "The clip was not brought back: {error}.",
     "back_copy_stays": "The clip is on this PC again. Its copy stays {at}: {why}.",
     "moved_back": "The clip is on this PC again and gone from {place}.",
@@ -47,6 +48,8 @@
     "and_rest": "{done} {rest}"
   },
   "deletes": {
+    "changed": "the clip's copy there is another one by now",
+    "not_noted": "the clip's file could not be written: {error}",
     "not_named": "no sidecar beside the video there names this clip",
     "left_stays": "of an earlier version of this clip nobody can tell whose the files there are, so they stay",
     "left_elsewhere": "an earlier version of this clip stays in the folder you used before",

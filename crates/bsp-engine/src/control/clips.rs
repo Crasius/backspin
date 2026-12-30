@@ -63,8 +63,9 @@
 //! - **A run's game for its policy.** Each run's trigger policy judges events by the rule table of
 //!   its game, which it resolves from the auto clip settings and the kinds the game declares
 //!   (`bsp_policy`, The game's rule table). [`name_game`] hands it both when the run begins
-//!   and with every new policy (new settings), never per event; the kinds come from the game's
-//!   integration (`super::Scope::integration`), none for a game without one.
+//!   and with every new policy (new settings, new rules of the game), never per event; the kinds come
+//!   from the game's integration (`super::Scope::integration`), none for a game without one, and
+//!   those it declared earlier in the run stay ([`super::run::Run::kinds`]).
 //! - **Rounds.** A routed push payload that reports a round state (`bsp_integration::Said::round`,
 //!   CS2's) hands it to the run's policy before its events, so the kill of a new round never joins
 //!   the round before (`bsp_policy`, Rounds). A log source states its rounds as facts of
@@ -200,8 +201,11 @@ pub(super) fn gsi_said(control: &mut Control, game: &GameId, said: Said, at: Tim
 /// doc, A run's game for its policy).
 pub(super) fn name_game(control: &mut Control, run: usize) {
     let game = control.runs[run].game().clone();
-    let events = control.scope.integration(&game).map_or(&[][..], |game| game.events);
-    control.runs[run].policy.set_game(Some((game, events)));
+    let declared = control.scope.integration(&game).map_or(&[][..], |game| game.events);
+    let run = &mut control.runs[run];
+    run.kinds.retain(|old| declared.iter().all(|own| own.id != old.id));
+    run.kinds.splice(..0, declared.iter().copied());
+    run.policy.set_game(Some((game, &run.kinds)));
 }
 
 /// An event of the detector of a run of `game` (module doc, Events).

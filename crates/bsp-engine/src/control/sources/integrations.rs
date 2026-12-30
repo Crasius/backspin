@@ -32,7 +32,7 @@
 //!   `bsp_events::gsi_config`), so 35 s; a poll API answers once a second and a detector passes up
 //!   to ten times a second while frames come, so 5 s each.
 //! - **Profiles.** Whether a screen-rules game's shipped profile loads is checked once per game
-//!   and HUD language and kept with its load error.
+//!   and HUD language and kept with its load error, until the games change ([`forget_profiles`]).
 //! - **Last event** ([`saw`]): per game and source, the wall time of the latest event the source
 //!   gave the game's run in this recorder run, from the event's own QPC time.
 //! - **Sending** ([`publish`], at the end of every status publish, so at least once a second):
@@ -95,6 +95,11 @@ pub(in crate::control) fn saw(
     let wall = control.wall_at(at);
     let last = control.integrations.last_events.entry((game.clone(), source)).or_insert(wall);
     *last = (*last).max(wall);
+}
+
+/// The games are others now, and so may be their profiles (module doc, Profiles).
+pub(in crate::control) fn forget_profiles(control: &mut Control) {
+    control.integrations.profiles.clear();
 }
 
 /// Sends the list when it changed (module doc, Sending).

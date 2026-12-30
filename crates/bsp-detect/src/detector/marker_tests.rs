@@ -5,6 +5,7 @@
 use bsp_model::detect::ClassMasks;
 use bsp_model::time::{TimeSpan, Timestamp};
 
+use super::rest_tests::a_new_one_tells_the_same;
 use super::{Detector, Fired};
 use crate::profile::{Profile, shipped};
 use crate::synthetic::{
@@ -212,4 +213,26 @@ fn two_kills_with_a_hit_between_their_markers_get_a_marker_each() {
         ],
     );
     assert_eq!(times(&fired), [(at(89), at(91)), (at(86), at(110))]);
+}
+
+/// The marker may be a banner's that comes ten seconds later, and the banner's place and the watched
+/// teammate count after they are gone from the screen.
+#[test]
+fn a_new_detector_takes_over_once_no_marker_banner_or_teammate_counts() {
+    let screen = screen();
+    let script = [
+        (20, Show::Nothing),
+        (1, Show::Marker(9)),
+        (40, Show::Nothing),
+        (25, ELIMINATED),
+        (130, Show::Nothing),
+        (20, Show::DeadMarker),
+        (40, Show::Nothing),
+        (25, ASSIST),
+        (40, Show::Nothing),
+    ];
+    let script = script.map(|(ticks, show)| (ticks, screen.masks(show)));
+    let (told, rests) = a_new_one_tells_the_same(&screen.profile, &script);
+    assert_eq!((told, rests.len()), (2, 3), "after each banner and the teammate: {rests:?}");
+    assert!(rests[0] > 20 + 100, "the marker's time is over first: {rests:?}");
 }

@@ -85,6 +85,7 @@ impl Live {
             audio_feeds: AudioFeeds::new(),
             detector_on: Arc::new(AtomicBool::new(false)),
             detector_watch: None,
+            reading: super::detector::Reading::default(),
             content: Arc::new(ContentWatch::default()),
             newest: Arc::default(),
             tone: Arc::new(ToneLatch::default()),

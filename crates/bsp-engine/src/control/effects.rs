@@ -75,7 +75,7 @@ use crate::platform;
 use crate::recording::RecordingRun;
 use crate::recording::writer::{RecordingOutcome, WriterParts};
 
-use super::live::{Live, LiveStart, feeds, stages};
+use super::live::{Live, LiveStart, detector, feeds, stages};
 use super::run::Run;
 use super::run::front::MAX_RUNS;
 use super::session::{Effect, Input};
@@ -391,6 +391,14 @@ pub(super) fn follow_device(control: &mut Control) {
             }
         }
     }
+    control.runs[at].live = Some(live);
+}
+
+/// The game of the run at `at` has other rules now: what reads its screen follows
+/// (`super::live::detector`), and nothing else of its pipeline.
+pub(super) fn follow_rules(control: &mut Control, at: usize) {
+    let Some(mut live) = control.runs[at].live.take() else { return };
+    detector::follow(&mut live, live_start(control, &control.runs[at]));
     control.runs[at].live = Some(live);
 }
 

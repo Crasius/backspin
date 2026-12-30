@@ -8,6 +8,7 @@ use bsp_model::time::{TimeSpan, Timestamp};
 use bsp_testkit::count_allocations;
 
 use super::Detector;
+use super::rest_tests::a_new_one_tells_the_same;
 use crate::profile::{Profile, shipped};
 use crate::synthetic::{Crop, dead_masks, line_top};
 
@@ -124,4 +125,24 @@ fn a_tick_on_badges_allocates_nothing_after_warm_up() {
     });
     assert_eq!(allocations, 0);
     assert!(events > 100, "{events} events");
+}
+
+/// A badge counts on for its life after it is gone from the screen, and one that comes beside it is
+/// told by the count.
+#[test]
+fn a_new_detector_takes_over_once_no_badge_counts() {
+    let profile = shipped::deadlock();
+    let row = |words: &[(&str, [u8; 3])]| badges(&profile, 228, words);
+    let empty = || frame(&profile, row(&[]), false);
+    let script = [
+        (10, empty()),
+        (10, frame(&profile, row(&[("KILL", KILL)]), false)),
+        (20, frame(&profile, row(&[("KILL", KILL), ("ASSIST", ASSIST)]), false)),
+        (80, empty()),
+        (30, frame(&profile, row(&[("KILL", KILL)]), true)),
+        (80, empty()),
+    ];
+    let (told, rests) = a_new_one_tells_the_same(&profile, &script);
+    assert_eq!((told, rests.len()), (2, 2), "{rests:?}");
+    assert!(rests[0] > 40, "the badges' life is over first: {rests:?}");
 }

@@ -21,7 +21,7 @@ use crate::control::CONTROL_MESSAGES;
 /// A frame period at 60 fps in 100 ns.
 const FRAME_60: i64 = 166_667;
 
-fn finals() -> GameProfile {
+pub(super) fn finals() -> GameProfile {
     bsp_games::catalog().by_id(&GameId::new("the-finals")).cloned().unwrap()
 }
 
@@ -31,7 +31,7 @@ fn first_hud(game: &GameId) -> Option<Hud<'static>> {
 }
 
 /// THE FINALS' HUD in its first language, the shipped profile of the tests.
-fn finals_hud() -> Option<Hud<'static>> {
+pub(super) fn finals_hud() -> Option<Hud<'static>> {
     first_hud(&GameId::new("the-finals"))
 }
 
@@ -40,7 +40,7 @@ fn finals_profile() -> Profile {
 }
 
 /// Frame `n` of a 60 fps game.
-fn frame_at(n: i64) -> Timestamp {
+pub(super) fn frame_at(n: i64) -> Timestamp {
     Timestamp::from_hns(10_000_000 + n * FRAME_60)
 }
 
@@ -67,13 +67,13 @@ fn crops(profile: &Profile) -> Vec<ClassMasks> {
 }
 
 /// The `ELIMINATED` banner and the noise in [`crops`].
-const ELIMINATED: usize = 0;
-const NOISE: usize = 3;
+pub(super) const ELIMINATED: usize = 0;
+pub(super) const NOISE: usize = 3;
 
 /// The region pass in memory: a submit queues the masks of crop `frame` as the banner region's;
 /// the second poll after it hands them out, like a GPU a frame behind, with the other regions
 /// blank; a fourth pending pass overwrites the oldest.
-struct MemoryPass {
+pub(super) struct MemoryPass {
     crops: Vec<ClassMasks>,
     /// Blank masks of every region of the profile.
     blank: Vec<ClassMasks>,
@@ -85,7 +85,7 @@ struct MemoryPass {
 }
 
 impl MemoryPass {
-    fn new(profile: &Profile) -> Self {
+    pub(super) fn new(profile: &Profile) -> Self {
         let crops = crops(profile);
         let classes = u8::try_from(profile.classes().len()).unwrap();
         let blank = profile
@@ -148,13 +148,13 @@ impl RegionPass for MemoryPass {
 }
 
 /// The test's ends of a detector's wiring.
-struct Links {
-    on: Arc<AtomicBool>,
-    events: Receiver<ControlMessage>,
+pub(super) struct Links {
+    pub(super) on: Arc<AtomicBool>,
+    pub(super) events: Receiver<ControlMessage>,
     counters: Arc<StageCounters>,
 }
 
-fn wiring(channel: usize, clock: SharedClock) -> (Wiring, Links) {
+pub(super) fn wiring(channel: usize, clock: SharedClock) -> (Wiring, Links) {
     let (sender, events) = mpsc::sync_channel(channel);
     let on = Arc::new(AtomicBool::new(true));
     let counters = Arc::new(StageCounters::default());
@@ -164,7 +164,7 @@ fn wiring(channel: usize, clock: SharedClock) -> (Wiring, Links) {
     (wiring, Links { on, events, counters })
 }
 
-fn manual_clock() -> SharedClock {
+pub(super) fn manual_clock() -> SharedClock {
     SharedClock::new(Arc::new(ManualClock::new(Timestamp::default(), WallTime::default())))
 }
 
@@ -183,7 +183,7 @@ fn show(detector: &mut LiveDetector<MemoryPass>, crop: usize, frames: std::ops::
     }
 }
 
-fn detected(events: &Receiver<ControlMessage>) -> Vec<Event> {
+pub(super) fn detected(events: &Receiver<ControlMessage>) -> Vec<Event> {
     let detected = |message| match message {
         ControlMessage::Detected(game, event) => {
             assert_eq!(game.as_str(), "the-finals", "each event names the run's game");

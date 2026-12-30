@@ -51,6 +51,11 @@
 //! the banner's side saw is no event. Two events of one
 //! tick leave one a tick, at most [`MAX_OUT`] waiting (a further one is dropped; the pairing
 //! and the feed's own queue never hand over that many at once).
+//!
+//! A detector **at rest** ([`Detector::is_at_rest`]) remembers nothing it saw: no banner, badge or
+//! entry it told or is about to tell, no mark a banner may still come for, no watched teammate. A
+//! new detector in its place, of these rules or of newer ones, tells no moment twice and misses
+//! none.
 
 use std::collections::VecDeque;
 
@@ -165,6 +170,10 @@ impl Fed {
         let entry = self.feed.step(time, &self.reading);
         self.offer(Source::Feed, entry.map(|event| Fired { event, banner: event.time }));
         self.out.pop_front()
+    }
+
+    fn is_at_rest(&self, now: Timestamp) -> bool {
+        self.out.is_empty() && self.feed.is_at_rest() && self.pairing.is_at_rest(now)
     }
 
     /// The next event that still waits, when the frames ended: `banner` first, the banner
@@ -345,6 +354,20 @@ impl Detector {
         }
     }
 
+    /// Whether it remembers nothing at `now` of what it saw (module doc).
+    pub fn is_at_rest(&self, now: Timestamp) -> bool {
+        let has_told = match &self.machine {
+            Machine::Banner(fusion) => fusion.is_at_rest(),
+            Machine::Tally(tally) => tally.is_at_rest(),
+        };
+        let marked = |own: &Marker| own.cues.are_past(now, own.spec.lookback);
+        self.waiting.is_none()
+            && has_told
+            && self.dead.as_ref().is_none_or(DeadRule::is_at_rest)
+            && self.marker.as_ref().is_none_or(marked)
+            && self.fed.as_ref().is_none_or(|fed| fed.is_at_rest(now))
+    }
+
     /// The event the last tick passed on, with its banner's time, for the evaluation.
     pub const fn last_fired(&self) -> Option<Fired> {
         self.fired
@@ -410,6 +433,8 @@ mod feed_tests;
 mod marker_tests;
 #[cfg(test)]
 mod measure_tests;
+#[cfg(test)]
+mod rest_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

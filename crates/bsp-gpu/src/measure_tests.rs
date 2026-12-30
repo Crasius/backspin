@@ -51,20 +51,56 @@ fn conversion_gpu_time_at_1440p() {
             for dst in [FrameSize::new(2560, 1440), FrameSize::new(1920, 1080)] {
                 let outputs = OutputPool::new(&device, dst, format, 1).unwrap();
                 let output = outputs.acquire().unwrap();
+                let mut means = Vec::new();
                 for frame in 0..=600 {
                     // The last frame reads the timers of all before it.
                     if frame == 600 {
                         device.finish();
                     }
+                    // Each look has the next passes timed, so every pass is.
+                    means.extend(converter.take_mean_gpu_us());
                     if let Some(state) = tone(frame) {
                         converter.set_tone(state);
                     }
                     converter.convert(&device, surface, output.texture()).unwrap();
                     device.flush();
                 }
-                let mean = converter.take_mean_gpu_us().expect("timer samples");
+                means.extend(converter.take_mean_gpu_us());
+                let mean = means.iter().sum::<u32>() / u32::try_from(means.len()).unwrap();
                 println!("conversion {source} {src} -> {dst} {format:?}: {mean} us mean GPU time");
             }
+        }
+    }
+}
+
+/// What a conversion costs the thread that queues it, with every pass timed and with two in 144, a
+/// second's.
+#[test]
+#[ignore = "measure: the conversion's CPU time; a D3D11 device on the high-performance adapter"]
+#[expect(clippy::disallowed_methods, reason = "the test thread times its own calls")]
+fn conversion_cpu_time_with_every_pass_timed_and_with_two_a_second() {
+    let device = device();
+    let size = FrameSize::new(2560, 1440);
+    let source = capture_texture(&device, size, &frame(size, hud_pixel(size)));
+    let outputs = OutputPool::new(&device, size, OutputFormat::Nv12, 1).unwrap();
+    let output = outputs.acquire().unwrap();
+    let mut converter = Converter::new(&device, OutputFormat::Nv12).unwrap();
+    for round in 0..4 {
+        for (looks, every) in [("every pass timed", 1), ("two in 144 timed", 144)] {
+            let mut took = std::time::Duration::ZERO;
+            for frame in 0..1_440 {
+                if frame % every == 0 {
+                    let _mean = converter.take_mean_gpu_us();
+                }
+                let start = std::time::Instant::now();
+                converter.convert(&device, &source, output.texture()).unwrap();
+                took += start.elapsed();
+                device.flush();
+                if frame % 4 == 3 {
+                    device.finish();
+                }
+            }
+            println!("round {round}, {looks}: {:?} a conversion", took / 1_440);
         }
     }
 }

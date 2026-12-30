@@ -89,6 +89,13 @@ impl Package {
                     own.clone_from(word);
                 }
             });
+            let english = self.setup.contributions.iter();
+            for (own, english) in own.setup.contributions.iter_mut().zip(english) {
+                if let (Some(layer), Some(said)) = (&mut own.layer, &english.layer) {
+                    let also = format!(" {} {}", english.title, said.words.search);
+                    layer.words.search.push_str(&also);
+                }
+            }
         }
         own
     }
@@ -463,6 +470,7 @@ impl Theme {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layer::{Layer, LayerWords};
     use crate::{decode, encode};
 
     #[test]
@@ -800,6 +808,32 @@ mod tests {
         more.setup.contributions.push(page("Noch eine"));
         let mut own = own;
         assert!(own.learns("de", more).unwrap_err().contains("`de`"));
+    }
+
+    #[test]
+    fn the_row_of_a_layer_is_found_by_its_english_words_in_every_language() {
+        let said = |title: &str, search: &str| {
+            let words = LayerWords { search: search.to_owned(), ..LayerWords::default() };
+            let layer = Layer { words, ..Layer::default() };
+            let layer = Contribution {
+                layer: Some(Box::new(layer)),
+                ..Contribution::new("mouse", Place::Overlay, title)
+            };
+            Package {
+                setup: Setup { contributions: vec![layer], ..Setup::default() },
+                ..Package::default()
+            }
+        };
+        let mut own = said("Mouse overlay", "trail clicks");
+        own.learns("de", said("Maus-Overlay", "Spur Klicks")).unwrap();
+        let finds = |tag: &str| {
+            let own = own.in_language(tag);
+            let mouse = &own.setup.contributions[0];
+            (mouse.title.clone(), mouse.layer.as_ref().unwrap().words.search.clone())
+        };
+        let german = "Spur Klicks Mouse overlay trail clicks".to_owned();
+        assert_eq!(finds("de"), ("Maus-Overlay".to_owned(), german));
+        assert_eq!(finds("en"), ("Mouse overlay".to_owned(), "trail clicks".to_owned()));
     }
 
     #[test]

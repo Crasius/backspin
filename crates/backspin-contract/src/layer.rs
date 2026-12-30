@@ -81,7 +81,8 @@ pub struct LayerWords {
     /// What stands in place of its look for a clip without recorded keys. Empty for a layer that
     /// does without.
     pub no_keys: String,
-    /// More words the settings' search finds its row by, with a space between them.
+    /// More words the settings' search finds its row by, with a space between them. In another
+    /// language it finds the row by the English ones and the English title too.
     pub search: String,
 }
 

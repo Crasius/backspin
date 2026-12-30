@@ -194,7 +194,7 @@ fn a_job_ends_with_its_outcome_or_with_its_storage() {
 
 /// A player without sound and without a window, and what its decode thread made of `clip`.
 fn play(clip: ClipSource) -> (Player, PlayerState) {
-    let env = Env { clock: standing_clock(), sound: Sound::Off, wake: wake() };
+    let env = Env { clock: standing_clock(), sound: Sound::Off, wake: wake(), redraw: wake() };
     let mut player = Player::with_surface(env, Box::new(Nowhere));
     player.open_source(clip);
     until("the clip to open", || {

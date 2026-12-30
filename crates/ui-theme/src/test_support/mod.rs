@@ -9,6 +9,7 @@
 //!   without a tooltip.
 //! - [`clip_audit`]: walks a screen through the window sizes and pixel densities of UT-02.
 //! - [`asked_from`]: whether the last pass's repaint requests came from a source file (UT-04).
+//! - [`shapes_now`]: what a pass painted, the parts that move without a pass included.
 //! - [`shots`]: a PNG of the harness when `BSP_SHOTS` names a folder.
 //! - [`wait`]: the wait between two frames on the context's repaint requests, and the
 //!   seen-time hang guard every UI crate's waits share.
@@ -25,6 +26,7 @@ pub mod wait;
 
 use bsp_model::settings::Theme;
 use egui::Context;
+pub use ui_shell::test_support::shapes_now;
 
 /// The dark theme with the app's fonts, the accessibility check, the shape capture and the pictures of
 /// a shot.

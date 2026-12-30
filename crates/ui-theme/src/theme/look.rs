@@ -20,7 +20,8 @@
 //!
 //! **The corners.** A theme says how round a card is, and every other corner follows in proportion.
 //! They are set where a pass ends, on the painted shapes themselves, so no widget knows of it and
-//! an add-on's page follows too; what is round by its height (a switch, a pill) stays round.
+//! an add-on's page follows too; what is round by its height (a switch, a pill) stays round. Shapes
+//! that are made after the pass go through [`rounding`].
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -330,9 +331,25 @@ pub(super) fn install(ctx: &Context) {
     ctx.on_end_pass("ui-theme corners", Arc::new(|ui: &mut Ui| corners(ui.ctx())));
 }
 
+/// How round the look worn now has the corners, against ours; `None` leaves them.
+fn factor(ctx: &Context) -> Option<f32> {
+    let radius = worn(ctx).and_then(|look| look.radius)?;
+    Some(f32::from(radius) / f32::from(RADIUS_LARGE))
+}
+
+/// What gives shapes the corners of the look worn now, for those that are made after the pass.
+pub fn rounding(ctx: &Context) -> impl Fn(&mut [Shape]) + Send + Sync + use<> {
+    let factor = factor(ctx);
+    move |shapes| {
+        let Some(factor) = factor else { return };
+        for shape in shapes {
+            turn(shape, factor);
+        }
+    }
+}
+
 fn corners(ctx: &Context) {
-    let Some(radius) = worn(ctx).and_then(|look| look.radius) else { return };
-    let factor = f32::from(radius) / f32::from(RADIUS_LARGE);
+    let Some(factor) = factor(ctx) else { return };
     let mut layers: Vec<LayerId> = ctx.memory(|memory| memory.layer_ids().collect());
     if !layers.contains(&LayerId::background()) {
         layers.push(LayerId::background());

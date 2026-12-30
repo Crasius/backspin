@@ -150,7 +150,7 @@ pub(super) fn hosted(
 /// A player on `clock` and the wakes of its threads.
 pub(super) fn player_on(clock: Arc<dyn Clock>, sound: Sound) -> (Player, Wakes) {
     let wakes = Wakes::new();
-    let env = Env { clock, sound, wake: wakes.wake() };
+    let env = Env { clock, sound, wake: wakes.wake(), redraw: wakes.wake() };
     (Player::with_surface(env, Box::new(Nowhere)), wakes)
 }
 

@@ -4,6 +4,9 @@
 //! earlier frame while it rests wakes it, once. While it is awake nobody has to: it looks here again
 //! before it rests ([`Due::next`]), under the same lock as whoever asks, so no request falls between
 //! the look and the rest.
+//!
+//! The last frame may be wanted once more ([`Due::ask_again`]), for the parts of it that move by
+//! themselves (`crate::live`). Another frame does that too.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -18,6 +21,8 @@ pub(crate) struct Due {
 struct Asked {
     /// The earliest frame somebody wants.
     at: Option<Timestamp>,
+    /// Somebody wants the last one once more.
+    again: bool,
     /// Whether the loop rests and has to be woken for an earlier frame.
     is_resting: bool,
     wake: Box<dyn Fn() + Send>,
@@ -28,6 +33,8 @@ struct Asked {
 pub(crate) enum Next {
     /// A frame is due.
     Frame,
+    /// The last one is, once more.
+    Again,
     /// Nothing is, until then, or until somebody asks.
     Rest(Option<Timestamp>),
 }
@@ -35,7 +42,7 @@ pub(crate) enum Next {
 impl Due {
     /// `wake` ends the loop's rest, from any thread.
     pub(crate) fn new(clock: Arc<dyn Clock>, wake: impl Fn() + Send + 'static) -> Self {
-        let asked = Asked { at: None, is_resting: false, wake: Box::new(wake) };
+        let asked = Asked { at: None, again: false, is_resting: false, wake: Box::new(wake) };
         Self { clock, asked: Mutex::new(asked) }
     }
 
@@ -49,14 +56,25 @@ impl Due {
             return;
         }
         asked.at = Some(at);
-        if std::mem::take(&mut asked.is_resting) {
-            (asked.wake)();
-        }
+        asked.wake_up();
+    }
+
+    /// Asks for the last frame once more.
+    pub(crate) fn ask_again(&self) {
+        let mut asked = self.lock();
+        asked.again = true;
+        asked.wake_up();
     }
 
     /// A frame begins; whoever wants another after it asks while it is drawn or later.
     pub(crate) fn begin(&self) {
-        self.lock().at = None;
+        let mut asked = self.lock();
+        (asked.at, asked.again) = (None, false);
+    }
+
+    /// The last frame begins once more, or nobody can see it.
+    pub(crate) fn begin_again(&self) {
+        self.lock().again = false;
     }
 
     /// What to do now, with no frame before `floor`. An answer to rest holds until the loop is woken
@@ -65,8 +83,13 @@ impl Due {
         let now = self.clock.now();
         let mut asked = self.lock();
         let at = asked.at.map(|at| floor.map_or(at, |floor| at.max(floor)));
-        asked.is_resting = at.is_none_or(|at| at > now);
-        if asked.is_resting { Next::Rest(at) } else { Next::Frame }
+        let is_due = at.is_some_and(|at| at <= now);
+        asked.is_resting = !is_due && !asked.again;
+        match asked.again {
+            _ if is_due => Next::Frame,
+            true => Next::Again,
+            false => Next::Rest(at),
+        }
     }
 
     /// The loop is awake, whatever woke it.
@@ -77,6 +100,14 @@ impl Due {
     fn lock(&self) -> MutexGuard<'_, Asked> {
         // Whoever panicked left a time or none, both of which are whole.
         self.asked.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Asked {
+    fn wake_up(&mut self) {
+        if std::mem::take(&mut self.is_resting) {
+            (self.wake)();
+        }
     }
 }
 
@@ -149,6 +180,22 @@ mod tests {
         assert_eq!(shell.wakes(), 0);
         shell.clock.advance(TimeSpan::from_millis(100));
         assert_eq!(shell.due.next(None), Next::Frame);
+    }
+
+    #[test]
+    fn the_last_frame_is_drawn_once_more_unless_another_one_is_due() {
+        let shell = Loop::new();
+        shell.due.ask(Duration::from_millis(100));
+        assert_eq!(shell.due.next(None), Next::Rest(Some(at(100))));
+        shell.due.ask_again();
+        assert_eq!((shell.due.next(None), shell.wakes()), (Next::Again, 1));
+        shell.due.begin_again();
+        assert_eq!(shell.due.next(None), Next::Rest(Some(at(100))), "the later one still comes");
+        shell.due.ask_again();
+        shell.due.ask(NOW);
+        assert_eq!(shell.due.next(None), Next::Frame);
+        shell.due.begin();
+        assert_eq!(shell.due.next(None), Next::Rest(None), "it did for both");
     }
 
     /// Regression: a request that came while a frame was drawn was cleared with the one the frame

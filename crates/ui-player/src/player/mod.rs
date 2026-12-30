@@ -16,6 +16,7 @@
 mod core;
 mod env;
 mod frames;
+mod head;
 mod inbox;
 mod pump;
 mod reverse;
@@ -43,6 +44,8 @@ use crate::state::{AudioTrack, ClipInfo, FailReason, Listening, PlayerState, Sho
 #[cfg(feature = "test-support")]
 use crate::surface::Surface;
 pub use env::Env;
+pub use head::Head;
+pub use turn::Marks;
 
 /// A clip player (module doc).
 pub struct Player {
@@ -286,16 +289,21 @@ impl Player {
         }
     }
 
-    /// How often the interface draws while the clip plays: whenever the position passes another `step`,
-    /// or with every picture for what stands over it (`None`, as a player starts).
-    pub fn watch(&mut self, step: Option<TimeSpan>) {
-        lock(&self.core).watch(step);
+    /// How often the interface draws while the clip plays: at these `marks`, or with every picture for
+    /// what stands over it (`None`, as a player starts).
+    pub fn watch(&mut self, marks: Option<Marks>) {
+        lock(&self.core).watch(marks);
+    }
+
+    /// The playhead, for what follows it on the page.
+    pub fn head(&self) -> Head {
+        Head::of(&self.core)
     }
 
     /// What [`Self::watch`] was told last.
     #[cfg(feature = "test-support")]
-    pub fn watched(&self) -> Option<TimeSpan> {
-        lock(&self.core).news.marks
+    pub fn watched(&self) -> Option<Marks> {
+        lock(&self.core).news.marks.clone()
     }
 
     /// Whether anybody sees the window. While nobody does the sound plays on, and no picture is made.

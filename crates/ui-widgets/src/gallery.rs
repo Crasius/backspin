@@ -197,7 +197,6 @@ fn panels(ui: &mut egui::Ui, page: &mut Page) {
     let shown = Strip {
         frames: &[],
         frame_aspect: 16.0 / 9.0,
-        viewer: false,
         ticks: &[
             Tick::of(0.31, Mark::Diamond),
             Tick::of(0.47, Mark::RingWithDot),
@@ -206,7 +205,7 @@ fn panels(ui: &mut egui::Ui, page: &mut Page) {
         kept: Some((0.2, 0.8)),
         playhead: Some(0.42),
         hover: Some(0.55),
-        look: crate::controls::filmstrip::Look::Panel,
+        ..Strip::default()
     };
     shown.paint(ui.painter(), strip, &ui_theme::theme::palette(ui.ctx()));
 }

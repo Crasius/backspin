@@ -1,12 +1,17 @@
 //! The device with all that hangs on it ([`Screen`]): the painter, the chain it draws into and the
 //! tree the desktop takes it from. It is made and dropped as one.
+//!
+//! **The last frame once more** ([`Screen::draw`] of the same [`Drawn`]) draws only what its moving parts
+//! cover (`crate::live`), once both buffers of the chain hold the page: the first time after a page the
+//! other buffer still has the page before. While a clip plays that is a strip of the window, 35 times a
+//! second.
 
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
 use bsp_gpu::GpuDevice;
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, RECT};
 
 use super::page::Drawn;
 use crate::canvas::Canvas;
@@ -14,7 +19,7 @@ use crate::error::DrawError;
 use crate::films::Films;
 use crate::painter::Painter;
 use crate::platform::Card;
-use crate::platform::chain::{Alpha, Chain, Shown, When, Woke};
+use crate::platform::chain::{Alpha, BUFFERS, Chain, Shown, When};
 use crate::platform::tree::{Standing, Tree};
 
 /// What draws the window's pictures.
@@ -53,6 +58,14 @@ impl Drawer {
     }
 }
 
+/// Which frame is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Turn {
+    New,
+    /// The last one, with its moving parts as they are now.
+    Again,
+}
+
 pub(crate) struct Screen {
     drawer: Drawer,
     card: Card,
@@ -60,6 +73,10 @@ pub(crate) struct Screen {
     alpha: Alpha,
     /// The films below the frame drawn last.
     films: Vec<Standing>,
+    /// How many of the chain's buffers hold the page drawn last, its moving parts wherever they were.
+    copies: u32,
+    /// What the frame drawn last differs in from the one before it; none for all of it.
+    area: Option<RECT>,
     /// The interface has a chain the desktop does not know yet.
     is_new_chain: bool,
     tree: Tree,
@@ -76,7 +93,17 @@ impl Screen {
         let alpha = Alpha::Opaque;
         let chain = Chain::new(&card, size, alpha)?;
         let tree = Tree::new(&card, window, &chain)?;
-        Ok(Self { drawer, card, chain, alpha, films: Vec::new(), is_new_chain: false, tree })
+        Ok(Self {
+            drawer,
+            card,
+            chain,
+            alpha,
+            films: Vec::new(),
+            copies: 0,
+            area: None,
+            is_new_chain: false,
+            tree,
+        })
     }
 
     pub(crate) fn info(&self) -> &CardInfo {
@@ -97,13 +124,20 @@ impl Screen {
         self.drawer.gpu.removal().is_some()
     }
 
-    /// Waits for a slot or a message (`crate::platform::chain`).
-    pub(crate) fn wait(&mut self, most: Option<Duration>) -> Woke {
-        self.chain.wait(most)
+    /// The chain, for a wait for its slot (`crate::platform::bell`).
+    pub(crate) fn chain(&mut self) -> &mut Chain {
+        &mut self.chain
     }
 
     pub(crate) fn has_slot_within(&mut self, most: Duration) -> bool {
         self.chain.has_slot_within(most)
+    }
+
+    /// The pixels of the frame shown last, and whether only an area of it was drawn.
+    #[cfg(test)]
+    pub(crate) fn shown(&self) -> (Vec<u8>, bool) {
+        let _held = self.drawer.gpu.hold();
+        (self.chain.shown(&self.card), self.area.is_some())
     }
 
     #[cfg(test)]
@@ -111,14 +145,20 @@ impl Screen {
         self.chain.stall();
     }
 
-    /// Draws a frame of `size` pixels, for [`Self::show`].
-    pub(crate) fn draw(&mut self, drawn: &Drawn, size: [u32; 2]) -> Result<(), DrawError> {
+    /// Draws a frame of `size` pixels, for [`Self::show`]: a new one, or the last one once more.
+    pub(crate) fn draw(
+        &mut self,
+        drawn: &Drawn,
+        size: [u32; 2],
+        turn: Turn,
+    ) -> Result<(), DrawError> {
         let canvas = Canvas { size, pixels_per_point: drawn.pixels_per_point };
+        // It asks others what they show, so nobody waits for the device meanwhile.
+        let mut films = Films::of(&self.card, canvas, &drawn.jobs);
         // Whoever else draws with the device waits until the pass is whole.
         let _held = self.drawer.gpu.hold();
         let painter = &mut self.drawer.painter;
         painter.take(&drawn.pictures)?;
-        let mut films = Films::of(&self.card, canvas, &drawn.jobs);
         let alpha = if films.below.is_empty() { Alpha::Opaque } else { Alpha::Premultiplied };
         if alpha != self.alpha {
             // A chain keeps its alpha for life. The new one gets this frame, and the desktop takes it
@@ -129,8 +169,12 @@ impl Screen {
             self.alpha = alpha;
             self.is_new_chain = true;
         }
+        if turn == Turn::New || self.is_new_chain || films.below != self.films {
+            self.copies = 0;
+        }
+        self.area = films.moving.filter(|_| self.copies >= BUFFERS);
         let target = self.chain.target(&self.card, size)?;
-        painter.paint(&target, canvas, (&drawn.jobs, &films))?;
+        painter.paint(&target, canvas, (&drawn.jobs, &films), self.area)?;
         painter.free(&drawn.pictures);
         self.films = std::mem::take(&mut films.below);
         Ok(())
@@ -161,8 +205,9 @@ impl Screen {
             self.tree.commit()?;
         }
         let held = self.drawer.gpu.hold();
-        let shown = self.chain.show(when)?;
+        let shown = self.chain.show(when, self.area)?;
         drop(held);
+        self.copies = BUFFERS.min(self.copies + u32::from(shown == Shown::Yes));
         let has_left = is_leaving && self.tree.stand(&self.films)?;
         if when == When::AtOnce || has_left {
             self.tree.commit()?;

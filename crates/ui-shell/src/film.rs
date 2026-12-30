@@ -297,7 +297,7 @@ impl Screen {
             On::Chain(chain) => {
                 let target = [Some(chain.target(&self.card, size)?)];
                 self.press.draw(&self.card, picture, (&target, size));
-                Ok(chain.show(When::NextRefresh)? == Shown::Yes)
+                Ok(chain.show(When::NextRefresh, None)? == Shown::Yes)
             }
             On::Sheet(sheet) => {
                 self.press.draw(&self.card, picture, (&sheet.target, size));

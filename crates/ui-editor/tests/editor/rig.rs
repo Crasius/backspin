@@ -179,6 +179,7 @@ impl Rig {
             clock: Arc::clone(&clock) as Arc<dyn Clock>,
             sound: Sound::Off,
             wake: wakes.wake(),
+            redraw: wakes.wake(),
         };
         let painted = Arc::new(Mutex::new(Painted::default()));
         let surface =
@@ -221,6 +222,8 @@ impl Rig {
                 && editor.frame_count().is_some()
                 && editor.held_strips() > 0
         });
+        // All three may come with one frame. What add-ons say about the clip shows with the next.
+        self.rest();
     }
 
     pub fn editor(&mut self) -> &mut Editor {

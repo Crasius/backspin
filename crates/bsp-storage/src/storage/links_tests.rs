@@ -1,6 +1,7 @@
 //! What the files of links come to, and which of them have to go.
 
-use bsp_cloud::target::fake::FakeTarget;
+use bsp_cloud::target::TargetError;
+use bsp_cloud::target::fake::{Call, FakeTarget};
 use bsp_model::clip::Sidecar;
 use bsp_model::units::ByteSize;
 
@@ -61,5 +62,33 @@ fn a_running_jobs_files_are_left_alone_and_known_after_a_crash() {
     let files = start(&[]);
     files.clear(&account, &place);
     assert_eq!(place.objects(), ["clip"]);
+    let _removed = fs::remove_dir_all(&dir);
+}
+
+/// Regression (one failure left every file of ended links in the user's space): what the place did
+/// not confirm stays due. One it refuses holds up none of the others; one that is late ends the round.
+#[test]
+fn a_file_is_due_until_the_place_confirms_that_it_went() {
+    let dir = std::env::temp_dir().join(format!("bsp-links-due-{}", std::process::id()));
+    let _absent = fs::remove_dir_all(&dir);
+    let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
+    let account = TargetId::new("account-1").unwrap();
+    let place = FakeTarget::new();
+    let files = LinkFiles::load(&paths, &AddonId::cloud_s3(), &[]);
+    let all = ["a", "b", "c"].map(str::to_owned);
+    for object in &all {
+        place.put_object(object, b"bytes");
+        files.made(&account, object);
+    }
+    files.give_up(&all);
+    let fails = |problem| {
+        place.fail_next(Call::Delete, 1, &TargetError::new(problem, "it does not work"));
+        files.clear(&account, &place);
+        (place.objects(), files.has_due(&account))
+    };
+    assert_eq!(fails(Problem::Busy), (all.to_vec(), true));
+    assert_eq!(fails(Problem::Rejected), (vec!["a".to_owned()], true));
+    files.clear(&account, &place);
+    assert_eq!((place.objects(), files.has_due(&account)), (Vec::new(), false));
     let _removed = fs::remove_dir_all(&dir);
 }

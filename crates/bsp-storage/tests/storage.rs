@@ -35,6 +35,7 @@ use bsp_model::clip::overlay::InputOverlay;
 use bsp_model::clip::{AudioTrackKind, VideoCodec};
 use bsp_model::settings::{Limit, OverlaySettings, Picture, Settings};
 use bsp_model::stats::RecorderState;
+use bsp_model::time::TimeSpan;
 use bsp_store::{AppPaths, settings_file};
 
 use self::support::service::Cloud;
@@ -241,6 +242,25 @@ fn net_a_file_made_for_a_link_goes_when_there_is_no_link() {
     let op = StorageOp::Publish { clip: rig.clip(), quality: Quality::Original };
     assert_eq!(rig.ask_until(op, &stop).unwrap_err().text, "No link was made.");
     assert_eq!(service.files(), 0);
+}
+
+/// Regression (a link that ended left its file until the next start): what the place could not delete
+/// is tried again by itself a while later, and nothing is asked of it before.
+#[test]
+fn net_a_links_file_that_stayed_is_deleted_later() {
+    let (rig, service) = sharing(|video| {
+        write_clip(video, &[AudioTrackKind::Game, AudioTrackKind::Microphone], None);
+    });
+    let link = publish(&rig, Quality::Original).unwrap();
+    service.is_busy(true);
+    rig.ask(StorageOp::Discard(link.files())).unwrap();
+    service.until_deletes(1);
+    service.is_busy(false);
+    rig.recorder.walk(&rig.clock, &in_game(), 5);
+    assert_eq!(service.files(), 3, "it is left alone for a while");
+    rig.clock.advance(TimeSpan::from_secs(900));
+    rig.ask(StorageOp::Show).unwrap();
+    service.until_files(0);
 }
 
 /// Browsers play no 4:4:4 and know no add-ons: such a clip's picture is encoded again at its own

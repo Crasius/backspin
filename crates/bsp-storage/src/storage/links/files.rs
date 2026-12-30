@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use bsp_cloud::TargetId;
-use bsp_cloud::target::{Problem, RemoteRef, Target};
+use bsp_cloud::target::{ErrorClass, Problem, RemoteRef, Target};
 use bsp_model::addon::AddonId;
 use bsp_store::AppPaths;
 use bsp_store::json_file::{load_json, save_json};
@@ -93,24 +93,27 @@ impl LinkFiles {
         pages.files.iter().any(|own| own.account == *account && pages.due.contains(&own.object))
     }
 
-    /// Deletes what is due at the place `target` of `account`. What does not go waits for the next
-    /// start.
+    /// Deletes what is due at the place `target` of `account`. What the place does not confirm stays
+    /// due.
     pub(in crate::storage) fn clear(&self, account: &TargetId, target: &dyn Target) {
         let due: Vec<String> = {
-            let mut pages = self.pages();
-            let Pages { files, due } = &mut *pages;
-            let is_here = |object: &String| {
-                files.iter().any(|own| own.object == *object && own.account == *account)
-            };
-            due.extract_if(.., |object| is_here(object)).collect()
+            let pages = self.pages();
+            let own = pages.files.iter().filter(|own| own.account == *account);
+            own.map(|own| own.object.clone()).filter(|own| pages.due.contains(own)).collect()
         };
         for object in due {
             match target.delete(&RemoteRef::named(object.clone())) {
                 Err(error) if !error.is(Problem::Missing) => {
                     tracing::info!("A link's file stays for now: {error}");
-                    break;
+                    // One the place refuses is no reason to leave the others.
+                    if error.class() != ErrorClass::Clip {
+                        break;
+                    }
                 }
-                Ok(()) | Err(_) => self.change(|files| files.retain(|own| own.object != object)),
+                Ok(()) | Err(_) => {
+                    self.pages().due.retain(|own| *own != object);
+                    self.change(|files| files.retain(|own| own.object != object));
+                }
             }
         }
     }

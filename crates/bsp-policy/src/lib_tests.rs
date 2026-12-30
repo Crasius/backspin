@@ -241,6 +241,38 @@ fn a_chain_of_kills_25_s_apart_is_one_group_until_the_replay_buffer_limit() {
     assert_eq!(requests[1].1.markers.len(), 4);
 }
 
+/// Regression (30 December): in a fight longer than a clip may be, the second clip showed the last
+/// kills of the first one without a marker, and its name did not count them.
+#[test]
+fn a_clip_that_begins_in_the_one_before_marks_the_moments_they_share() {
+    let mut policy = policy(&AutoClipSettings::default());
+    // The kill at 204 s would stretch the window to 120 s, so it opens the second clip. Both show
+    // 192 s to 203 s.
+    let script = [
+        (100, ev(&KILL)),
+        (187, ev(&KILL)),
+        (190, ev(&HEADSHOT)),
+        (195, ev(&DEATH)),
+        (199, ev(&KILL)),
+        (199, ev(&KILL)),
+        (204, ev(&KILL)),
+        (206, ev(&KILL)),
+    ];
+    let requests = run(&mut policy, &script, 400);
+    assert_eq!(windows(&requests), [(at(88), at(203)), (at(192), at(210))]);
+    assert_eq!(times(&requests[0].1), [100, 187, 190, 195, 199, 199].map(at));
+    assert_eq!(times(&requests[1].1), [195, 199, 199, 204, 206].map(at));
+    assert_eq!(policy.stats().markers, 1, "only the death is in no fight");
+}
+
+/// The moments of the clip before are no kills of the next fight: one kill makes no multi-kill.
+#[test]
+fn the_kills_of_the_clip_before_make_no_clip_of_the_next_fight() {
+    let mut policy = policy(&AutoClipSettings::default());
+    let requests = run(&mut policy, &kills(&[100, 187, 199, 204]), 400);
+    assert_eq!(windows(&requests), [(at(88), at(203))]);
+}
+
 /// The ring rule at the policy's level; the engine's test is in `bsp-engine`'s
 /// `control::detect_tests`. Without it the group waited for its watch until 210 s, when a
 /// two-minute ring holds 90 s and nothing before, and the clip starts at 88 s.
@@ -664,7 +696,12 @@ fn a_run_clips_its_whole_length_alone() {
         (at(141), (at(70), at(141))),
     ];
     assert_eq!(timed(&requests), expected);
-    assert_eq!(times(&requests[2].1), [at(135), at(137), at(139)], "the run's end, two kills");
+    let marked = [at(70), at(135), at(137), at(139)];
+    assert_eq!(
+        times(&requests[2].1),
+        marked,
+        "the end of the run before, the run's end, two kills"
+    );
     assert_eq!(policy.stats().merged, 1, "only the fight's second kill joined a group");
     let holds: Vec<Option<Timestamp>> = requests.iter().map(|(_, r)| r.holds).collect();
     assert_eq!(holds, [None, Some(at(10)), Some(at(75))], "a run's clip names the run's start");

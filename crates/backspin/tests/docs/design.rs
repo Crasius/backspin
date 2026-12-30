@@ -1,6 +1,7 @@
 //! The examples of `design.md`.
 
 use backspin::prelude::*;
+use backspin::test::{Place, Received, TestApp, clip};
 
 type Id = u32;
 
@@ -356,6 +357,127 @@ fn counter(name: &str) -> View {
     button(format!("{name}: {}", count.get())).on_click(move || more.update(|own| *own += 1))
 }
 
+fn note_line(note: &Note, on_delete: Output) -> View {
+    row((text(&note.text).grow(), button("Delete").on_click(on_delete)))
+}
+
+type NoteId = u32;
+
+#[data]
+struct Note {
+    id: NoteId,
+    text: String,
+}
+
+#[derive(Default)]
+struct Coach {
+    notes: State<Vec<Note>>,
+    tags: State<Vec<String>>,
+}
+
+impl Addon for Coach {
+    fn setup(app: &mut Setup<Self>) {
+        app.page("notes", "Notes", Self::notes);
+        app.page("tags", "Tags", Self::tags);
+        app.page("lines", "Lines", Self::lines);
+    }
+}
+
+/// One note. The user can change its words or delete it.
+#[component]
+struct NoteRow {
+    note: Note,
+    on_save: Output<String>,
+    on_delete: Output,
+    is_editing: State<bool>,
+    new_text: State<String>,
+}
+
+impl Component for NoteRow {
+    fn view(&self) -> View {
+        if self.is_editing.get() {
+            row((field(&self.new_text).grow(), button("Save").on_click(Self::save)))
+        } else {
+            row((
+                text(&self.note.text).grow(),
+                button("Edit").on_click(Self::edit),
+                button("Delete").on_click(&self.on_delete),
+            ))
+        }
+    }
+}
+
+impl NoteRow {
+    fn edit(&self) {
+        self.new_text.set(self.note.text.clone());
+        self.is_editing.set(true);
+    }
+
+    fn save(&self) {
+        self.on_save.send(self.new_text.get());
+        self.is_editing.set(false);
+    }
+}
+
+impl Sheet for NoteRow {}
+
+impl Coach {
+    fn notes(&self) -> View {
+        let row_of = |note: Note| {
+            let id = note.id;
+            NoteRow::new(note)
+                .on_save(Self::change_note.with(id))
+                .on_delete(Self::delete_note.with(id))
+        };
+        column(each(self.notes.get(), |note| note.id, row_of))
+    }
+
+    fn change_note(&self, id: NoteId, text: String) {
+        self.notes.update(|notes| {
+            if let Some(note) = notes.iter_mut().find(|note| note.id == id) {
+                note.text = text;
+            }
+        });
+    }
+
+    fn delete_note(&self, id: NoteId) {
+        self.notes.update(|notes| notes.retain(|note| note.id != id));
+    }
+
+    fn tags(&self) -> View {
+        row(each(self.tags.get(), String::clone, |name| Tag::new(name).on_remove(Self::remove_tag)))
+    }
+
+    fn lines(&self) -> View {
+        let line_of = |note: Note| note_line(&note, Output::to(Self::delete_note.with(note.id)));
+        column(each(self.notes.get(), |note| note.id, line_of))
+    }
+
+    fn remove_tag(&self, name: String) {
+        self.tags.update(|tags| tags.retain(|tag| *tag != name));
+    }
+}
+
+/// A tag of a clip, with a cross to take it off.
+#[component]
+struct Tag {
+    name: String,
+    on_remove: Output<String>,
+}
+
+impl Component for Tag {
+    fn view(&self) -> View {
+        let cross = button("").icon(Icon::X).hint("Remove").on_click(Self::remove);
+        row((text(&self.name), cross))
+    }
+}
+
+impl Tag {
+    fn remove(&self) {
+        self.on_remove.send(self.name.clone());
+    }
+}
+
 #[test]
 fn play_appears_under_the_pointer() {
     let mut app = backspin::test::TestApp::<Matches>::new();
@@ -394,4 +516,104 @@ fn every_word_of_the_tables_is_shown_by_the_app() {
     let mut app = backspin::test::TestApp::<Matches>::new();
     assert!(app.page("words").sees("face"));
     assert!(app.page("dropped").sees("everything"));
+}
+
+struct League {
+    player: State<String>,
+}
+
+impl Default for League {
+    fn default() -> Self {
+        Self { player: State::new("Ana".into()) }
+    }
+}
+
+impl Addon for League {
+    fn setup(app: &mut Setup<Self>) {
+        app.page("calendar", "Calendar", Self::calendar);
+        app.player_panel("Draft", Draft::new);
+    }
+}
+
+impl League {
+    /// The month the user looks at, in the calendar of one player.
+    fn calendar(&self) -> Calendar {
+        Calendar::new(self.player.get())
+    }
+}
+
+/// A page: the months, one after the other.
+#[component]
+struct Calendar {
+    player: String,
+    month: State<u32>,
+}
+
+impl Component for Calendar {
+    fn view(&self) -> View {
+        let words = format!("{}, month {}", self.player, self.month.get());
+        row((text(words), button("Next").on_click(Self::next)))
+    }
+}
+
+impl Calendar {
+    fn next(&self) {
+        self.month.update(|month| *month += 1);
+    }
+}
+
+/// What the user writes about a clip.
+#[component]
+struct Draft {
+    clip: Clip,
+    words: State<String>,
+}
+
+impl Component for Draft {
+    fn view(&self) -> View {
+        column((heading(&self.clip.title), field(&self.words)))
+    }
+}
+
+#[test]
+fn a_page_and_a_panel_are_as_the_user_left_them() {
+    let mut app = TestApp::<League>::new();
+    let clip = app.clip(clip("league-of-legends"));
+    app.page("calendar").click("Next");
+    app.player_panel(clip).types("Watch the map");
+    for place in [Place::Page, Place::PlayerPanel] {
+        app.leaves(&place);
+    }
+    assert!(app.page("calendar").sees("Ana, month 1"));
+    assert!(app.player_panel(clip).sees("Watch the map"));
+}
+
+#[test]
+fn a_changed_note_is_sent_once_the_user_saves_it() {
+    let saved = Received::default();
+    let note = Note { id: 1, text: "Smoke late".into() };
+    let mut row = TestApp::component(NoteRow::new(note).on_save(&saved));
+    row.click("Edit").types("Smoke too late").click("Save");
+    assert_eq!(saved.all(), ["Smoke too late"]);
+}
+
+#[test]
+fn the_rows_and_the_tags_tell_the_view_around_them() {
+    let mut app = TestApp::<Coach>::new();
+    let note = |id, text: &str| Note { id, text: text.into() };
+    app.addon(|coach| {
+        coach.notes.set(vec![note(1, "Smoke late"), note(2, "Good call")]);
+        coach.tags.set(vec!["Ace".into(), "Clutch".into()]);
+    });
+    let mut notes = app.page("notes");
+    notes.click("Edit").types("Smoke too late").click("Save");
+    assert!(notes.sees("Smoke too late") && notes.sees("Good call"));
+    notes.click("Delete");
+    assert!(!notes.sees("Smoke too late") && notes.sees("Good call"));
+    let mut lines = app.page("lines");
+    lines.click("Delete");
+    assert!(!lines.sees("Good call"));
+    let mut tags = app.page("tags");
+    tags.click("Remove");
+    assert!(!tags.sees("Ace") && tags.sees("Clutch"));
 }

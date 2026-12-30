@@ -28,7 +28,7 @@ use super::board::{self, Board};
 use super::list::{self, Chosen};
 use super::told::{Told, told};
 use super::work::{News, Of};
-use super::{inspector, kit};
+use super::{gallery, inspector};
 use crate::shot::{Pose, View, guests};
 use crate::stand::{Author, Guest, Stand, around};
 
@@ -40,7 +40,7 @@ const WIDEST: f32 = 2400.0;
 /// Between the edge of the middle and a view.
 const AROUND: f32 = tokens::SPACE_XL;
 
-/// The views of one add-on, or the kit's.
+/// The views of one add-on, or the building blocks of the SDK.
 pub(super) struct Group {
     pub author: Author,
     pub views: Vec<View>,
@@ -53,8 +53,8 @@ pub(super) struct Group {
 struct Open {
     chosen: Chosen,
     stand: Stand,
-    /// Its own code, for a component of the kit.
-    answers: Option<kit::Open>,
+    /// Its own code, for a building block.
+    answers: Option<gallery::Open>,
     /// What it shows now: what a hand sends is found in it.
     node: Node,
     pose: Pose,
@@ -86,18 +86,21 @@ pub(super) struct Desk {
 }
 
 impl Desk {
+    /// `pictures` is the folder of the gallery, where it is there.
     pub fn new(
         authors: Vec<Author>,
+        pictures: Option<PathBuf>,
         news: Receiver<News>,
         clock: Arc<dyn Clock>,
         is_light: bool,
     ) -> Self {
         let of = |author| Group { author, views: Vec::new(), is_ready: false, trouble: None };
         let mut groups: Vec<Group> = authors.into_iter().map(of).collect();
-        let author = Author { id: "kit".into(), name: "Kit".into(), folder: PathBuf::new() };
-        groups.push(Group { views: kit::views(), is_ready: true, ..of(author) });
-        // Whoever has no add-on here came for the kit.
-        let is_kit_alone = groups.len() == 1;
+        let (id, folder) = (gallery::ID.to_owned(), pictures.unwrap_or_default());
+        let author = Author { id, name: "Gallery".into(), folder };
+        groups.push(Group { views: gallery::views(), is_ready: true, ..of(author) });
+        // Whoever has no add-on here came for the gallery.
+        let is_alone = groups.len() == 1;
         let mut own = Self {
             groups,
             chosen: None,
@@ -114,7 +117,7 @@ impl Desk {
             news,
             clock,
         };
-        if is_kit_alone {
+        if is_alone {
             own.choose_first(0);
         }
         own
@@ -134,7 +137,7 @@ impl Desk {
                 News::Built { of, views, trouble, saved } => {
                     let group = match of {
                         Of::Addon(at) => at,
-                        Of::Kit => self.groups.len() - 1,
+                        Of::Gallery => self.groups.len() - 1,
                     };
                     self.takes(group, views, trouble);
                     self.saved = saved.or(self.saved);
@@ -182,7 +185,7 @@ impl Desk {
         }
     }
 
-    /// What the add-ons have in each other's regions; the kit is no add-on.
+    /// What the add-ons have in each other's regions; the gallery has nothing there.
     fn guests(&self) -> Vec<Guest> {
         let addons = self.groups.split_last().map_or(&[][..], |own| own.1);
         guests(addons.iter().map(|own| (&own.author, &own.views[..])))
@@ -201,12 +204,12 @@ impl Desk {
         }
         let of = |chosen: &Chosen| {
             let (author, view) = self.view(chosen)?;
-            let is_kit = chosen.group + 1 == self.groups.len();
+            let is_block = chosen.group + 1 == self.groups.len();
             let mut node = view.node.clone();
             let mut answers = None;
-            if is_kit {
-                let (own, shown) = kit::Open::of(&view.name);
-                // One of a newer kit than this program's has nobody to answer for it.
+            if is_block {
+                let (own, shown) = gallery::Open::of(&view.name);
+                // One of a newer gallery than this program's has nobody to answer for it.
                 if shown == node {
                     (answers, node) = (Some(own), shown);
                 }

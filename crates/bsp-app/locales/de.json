@@ -194,6 +194,7 @@
     "not_copied": "Er ließ sich nicht nach {folder} kopieren: {error}.",
     "not_left": "Sein Video ließ sich nicht von diesem PC entfernen: {error}.",
     "differs": "Sein Video auf diesem PC wurde inzwischen geändert, deshalb bleibt die Kopie in {name}.",
+    "two_versions": "In {from} und {to} liegen zwei verschiedene Fassungen davon, deshalb bleiben beide. Lösche die, die du nicht willst, im Menü des Clips.",
     "done_here": "{moved, plural, one {# Clip liegt} other {# Clips liegen}} jetzt auf diesem PC.",
     "moved": "Clips {deletes, select, true {verschoben} other {kopiert}}",
     "left_moment": "noch unter einer Minute",

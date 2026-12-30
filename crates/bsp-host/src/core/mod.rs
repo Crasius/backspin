@@ -247,6 +247,7 @@ enum Untold {
     Packages,
 }
 
+#[derive(Debug)]
 enum Then {
     Wake(Key),
     /// Lets a start of an add-on rest that was done with every letter up to `until`.
@@ -415,6 +416,7 @@ impl Core {
 
     /// The next event; `None` when a time came first, whose work is done then.
     fn next(&mut self, events: &Receiver<Event>) -> Option<Event> {
+        self.parts.shared.world.sleeps_for(|| self.times.all());
         let Some(left) = self.times.wait(self.now()) else { return events.recv().ok() };
         if !left.is_zero() {
             match self.parts.shared.world.wait(events, left) {

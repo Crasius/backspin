@@ -68,6 +68,7 @@ use ui_library::logic::place;
 use super::addons::Streamer;
 use super::addons::ui::Streaming;
 use super::exports::Exports;
+use super::host::saved::Notes;
 use super::ui_state::UiState;
 use ui_library::logic::words;
 use ui_player::{Env, Place, Player, Sound};
@@ -423,16 +424,16 @@ impl Stage {
 
     /// Draws the open stage into `ui`, and the export card with the toasts above it into the
     /// room it leaves for them (UL-14); the editor's actions for the shell. `painter` draws what
-    /// add-ons add.
-    pub fn show(
+    /// add-ons add, also at the note about a clip of `library` that was saved.
+    pub fn show<'a>(
         &mut self,
         ui: &mut egui::Ui,
         (toasts, exports): (&mut Toasts, &mut Exports),
-        painter: Painter<'_>,
+        (mut painter, library): (Painter<'a>, &'a Library),
     ) -> Vec<EditorAction> {
-        let shown = self.editor.show(ui, toasts, Some(painter));
+        let shown = self.editor.show(ui, toasts, Some(painter.borrowed()));
         self.wake_held_close(ui.ctx());
-        exports.show_with(ui.ctx(), toasts, shown.toasts);
+        exports.show_with(ui, (toasts, Notes::new(painter, library)), shown.toasts);
         shown.actions
     }
 

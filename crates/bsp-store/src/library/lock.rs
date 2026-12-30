@@ -24,12 +24,12 @@
 //! cannot read: a newer Backspin's, an add-on's, an old overlay's. Only the lists whose shape
 //! changed with a version are told anew in a file from before it.
 //!
-//! **This crate's tests** name their locks apart (`Local\Backspin-Sidecar.test-<scope>.<clip
-//! id>`, the scope the test process's id): their clips have small ids such as 1, which the
-//! tests of other crates and checkouts use too, and the session's names are shared by every
-//! process. A writer here waited out its bound for such a name while other checkouts' tests
-//! ran; one held by a process the build guard paused holds it as long. A test that
-//! races a child process hands the child its scope.
+//! **Each test has locks of its own** (`Local\Backspin-Sidecar.test-<its run>.<clip id>`), in every
+//! crate whose tests write clips (feature `test-support`): their clips have small ids such as 1,
+//! which other tests, crates and checkouts use too, and the session's names are shared by every
+//! process. A writer waited out its bound for such a name while a process that held it stood paused by
+//! the build guard. The run is the one nextest names a test by (`NEXTEST_ATTEMPT_ID`), which a child
+//! process of the test inherits with its environment, so the two still take turns.
 //!
 //! **Weighed and not taken:** compare and retry (read, write a temporary file, check that the
 //! sidecar is unchanged, rename). Windows has no rename conditional on the target's content, so
@@ -73,15 +73,25 @@ impl ClipLock {
 }
 
 /// The name of the lock of `clip` (module doc, The lock).
-#[cfg(not(test))]
 fn name(clip: ClipId) -> String {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(attempt) = std::env::var_os(ATTEMPT) {
+        return name_in(&attempt, clip);
+    }
     format!(r"Local\Backspin-Sidecar.{clip}")
 }
 
-/// The name of the lock of `clip` in this crate's tests (module doc, This crate's tests).
-#[cfg(test)]
-fn name(clip: ClipId) -> String {
-    format!(r"Local\Backspin-Sidecar.test-{}.{clip}", tests::scope())
+/// What nextest tells a test of its run: the same in no two of them \[docs: nextest, Environment
+/// variables\].
+#[cfg(any(test, feature = "test-support"))]
+const ATTEMPT: &str = "NEXTEST_ATTEMPT_ID";
+
+/// The name of the lock of `clip` in the run `attempt` of a test (module doc, Each test has locks of its
+/// own). Hashed, because a mutex's name ends at 260 characters.
+#[cfg(any(test, feature = "test-support"))]
+fn name_in(attempt: &std::ffi::OsStr, clip: ClipId) -> String {
+    let run = super::catalogue::key(Path::new(attempt));
+    format!(r"Local\Backspin-Sidecar.test-{run:016x}.{clip}")
 }
 
 /// A sidecar read to be changed (module doc, What a write leaves alone).

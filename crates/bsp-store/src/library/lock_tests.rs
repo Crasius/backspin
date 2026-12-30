@@ -30,8 +30,6 @@ const ROUNDS: usize = 100;
 const CHILD_ENV: &str = "BSP_STORE_LOCK_RACE";
 /// Tells the child the test's folder.
 const FOLDER_ENV: &str = "BSP_STORE_LOCK_FOLDER";
-/// Tells the child the scope of the parent's lock names (`super::name`).
-pub(in crate::library) const SCOPE_ENV: &str = "BSP_STORE_LOCK_SCOPE";
 /// The child's line when it is ready, and the parent's answer.
 const READY: &str = "lock race: ready";
 const GO: &str = "go";
@@ -42,12 +40,6 @@ const RACE_CLIP: u128 = 0x7ace;
 /// The sidecar at `path` as it is now.
 fn read_now(path: &Path, clip: ClipId) -> io::Result<Sidecar> {
     Held::read(path, clip).map(|own| own.sidecar)
-}
-
-/// The scope of this test process's lock names: the parent's in a race's child, else its own
-/// process id (module doc of `super`, This crate's tests).
-pub(in crate::library) fn scope() -> String {
-    std::env::var(SCOPE_ENV).unwrap_or_else(|_| std::process::id().to_string())
 }
 
 fn one_clip(scratch: &Scratch, id: u128) -> ClipEntry {
@@ -90,7 +82,6 @@ fn race() -> (usize, usize) {
         .args(["--exact", "library::lock::tests::race_child", "--nocapture", "--test-threads=1"])
         .env(CHILD_ENV, &entry.sidecar_path)
         .env(FOLDER_ENV, scratch.path())
-        .env(SCOPE_ENV, scope())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -139,6 +130,16 @@ fn a_held_lock_refuses_a_writer_past_its_bound_and_is_free_once_released() {
         update_sidecar(&Catalogue::of(&scratch.paths()), &entry, |s| s.favourite = true)
     });
     assert!(free.join().unwrap().unwrap().sidecar.favourite);
+}
+
+/// Regression: the clips of two tests with the same small id had one lock, in every checkout of this PC.
+#[test]
+fn two_tests_have_a_lock_each_for_the_same_clip_and_a_child_has_its_parents() {
+    let name = |attempt: &str| name_in(attempt.as_ref(), ClipId::from_u128(1));
+    let own = name("6f1c:bsp-store$one");
+    assert_ne!(own, name("6f1c:bsp-store$two"), "another test of the run");
+    assert_ne!(own, name("9a20:bsp-store$one"), "the same test in another checkout");
+    assert_eq!(own, name("6f1c:bsp-store$one"));
 }
 
 /// An add-on's patch keeps every field it does not own, also unknown ones, replaces only its

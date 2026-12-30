@@ -50,14 +50,14 @@ use bsp_model::settings::ExportPreset;
 use bsp_store::library::ClipEntry;
 use egui::accesskit::Role;
 use egui::{
-    Color32, FontId, Id, Key, Modifiers, PointerButton, Rect, Response, Sense, Ui, Vec2,
-    WidgetInfo, pos2,
+    Color32, FontId, Id, InputState, Key, Modifiers, PointerButton, Rect, Response, Sense, Ui,
+    Vec2, WidgetInfo, pos2,
 };
 use ui_theme::keys;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons};
-use ui_view::Pictures;
 use ui_view::menu::{Choice, Whose};
+use ui_view::{Own, Pictures};
 use ui_widgets::elide;
 use ui_widgets::feedback::skeleton::Loading;
 
@@ -226,6 +226,12 @@ pub(super) enum Ask {
     Retry,
 }
 
+impl From<Choice> for Ask {
+    fn from(choice: Choice) -> Self {
+        Self::Added(choice)
+    }
+}
+
 /// A direction on the wall.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Step {
@@ -335,8 +341,10 @@ pub(super) fn show(
         if retried {
             ask = Some(Ask::Retry);
         }
-        let keyed = keys(ui, tile, &response, has_keyboard);
-        let chosen = menu::show(ui, &response, &facts(tile));
+        let facts = facts(tile);
+        let [_, more] = picture::plates(frame);
+        let keyed = has_keyboard.then(|| keys(ui, &response, Some(more), &facts)).flatten();
+        let chosen = menu::show(ui, &response, &facts);
         if ask.is_none() {
             ask = click(ui, (tile.chosen, tile.has_panel), &response, broken.is_some());
         }
@@ -491,7 +499,11 @@ fn plates(ui: &Ui, tile: &Tile<'_>, response: &Response) -> Option<Ask> {
 /// Whether the tile's star is lit: its clip is a favourite, or every clip of the selection it is
 /// in is (module doc).
 fn is_starred(tile: &Tile<'_>) -> bool {
-    tile.many.map_or(tile.entry.sidecar.favourite, |many| many.is_all_starred)
+    is_all_starred(&facts(tile))
+}
+
+fn is_all_starred(facts: &menu::Facts<'_>) -> bool {
+    facts.many.map_or(facts.is_favourite, |many| many.is_all_starred)
 }
 
 /// Whether the pointer is on the plates (with the gap between them) of `frame`, while
@@ -517,6 +529,36 @@ pub(super) fn on_overlay(
     let chosen_item = menu::show(ui, &owner, facts);
     let opens = (response.contains_pointer() && is_pressed) || menu::is_open(ui, &owner);
     (click(ui, (chosen, has_panel), response, false).or(chosen_item), opens)
+}
+
+/// What the user asks of a clip that an add-on draws (`super::card::rows`), at `response`: what is
+/// asked of its tile, but for what the add-on has there of its `own`. Its menu opens under it.
+pub(super) fn on_row(
+    ui: &Ui,
+    response: &Response,
+    own: Own,
+    facts: &menu::Facts<'_>,
+    (chosen, has_panel): (Chosen, bool),
+) -> Out {
+    let has_keyboard = response.has_focus();
+    // egui has read Space as a click on it already.
+    let is_spaced = has_keyboard && ui.input(|input| input.key_pressed(Key::Space));
+    let below = (!own.has_menu).then_some(response.rect);
+    let keyed = has_keyboard.then(|| keys(ui, response, below, facts)).flatten();
+    let picked = (!own.has_menu).then(|| menu::show(ui, response, facts)).flatten();
+    let clicked = match click(ui, (chosen, has_panel), response, false) {
+        _ if is_spaced => Some(Ask::Toggle),
+        Some(Ask::Open) if facts.is_blocked => Some(Ask::Blocked),
+        clicked => clicked,
+    };
+    let is_pressed = ui.input(|input| input.pointer.button_down(PointerButton::Secondary));
+    Out {
+        is_hovered: response.hovered(),
+        is_menu_open: menu::is_open(ui, response),
+        may_open: response.contains_pointer() && is_pressed && !own.has_menu,
+        is_dragged: response.drag_started() && !own.is_carried,
+        ask: clicked.or(picked).or(keyed),
+    }
 }
 
 /// What the menu of `tile` depends on.
@@ -563,13 +605,10 @@ fn click(
     (response.clicked() && !is_broken).then_some(Ask::Open)
 }
 
-/// The tile's keys while it has the keyboard (module doc). A key rests where its menu entry
-/// rests ([`menu::allows`]): the writes while one runs, the file keys without the video here,
-/// the keys of one clip on a selection.
-fn keys(ui: &Ui, tile: &Tile<'_>, response: &Response, has_keyboard: bool) -> Option<Ask> {
-    if !has_keyboard {
-        return None;
-    }
+/// The keys of a clip while its tile has the keyboard (module doc); those for its menu open it under
+/// `below`, where it has one. A key rests where its menu entry rests ([`menu::allows`]): the writes
+/// while one runs, the file keys without the video here, the keys of one clip on a selection.
+fn keys(ui: &Ui, response: &Response, below: Option<Rect>, facts: &menu::Facts<'_>) -> Option<Ask> {
     let ctx = ui.ctx();
     let step = ui.input_mut(|input| {
         [
@@ -585,30 +624,27 @@ fn keys(ui: &Ui, tile: &Tile<'_>, response: &Response, has_keyboard: bool) -> Op
     if let Some(step) = step {
         return Some(Ask::Extend(step));
     }
-    let menu_key = ui.input_mut(|input| {
+    let is_menu_key = |input: &mut InputState| {
         input.consume_key(Modifiers::SHIFT, Key::F10)
             || input.consume_key(Modifiers::NONE, Key::Menu)
-    });
-    if menu_key {
-        let [_, more] = picture::plates(tile.rect);
-        menu::open_below(ui, response, more);
+    };
+    if let Some(below) = below.filter(|_| ui.input_mut(is_menu_key)) {
+        menu::open_below(ui, response, below);
         ui_widgets::focus::use_keyboard(ctx);
         return None;
     }
-    let facts = facts(tile);
     if ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::C)) {
-        return menu::allows(&facts, &Ask::CopyFile).then_some(Ask::CopyFile);
+        return menu::allows(facts, &Ask::CopyFile).then_some(Ask::CopyFile);
     }
     // X: the menu with Export's presets open, where Export does not rest.
-    if keys::plain_key(ctx, Key::X) {
-        if menu::allows(&facts, &Ask::Export(0)) {
-            let [_, more] = picture::plates(tile.rect);
-            menu::open_export_below(ui, response, more, &facts);
+    if let Some(below) = below.filter(|_| keys::plain_key(ctx, Key::X)) {
+        if menu::allows(facts, &Ask::Export(0)) {
+            menu::open_export_below(ui, response, below, facts);
         }
         return None;
     }
     [
-        (Key::F, Ask::Favourite(!is_starred(tile))),
+        (Key::F, Ask::Favourite(!is_all_starred(facts))),
         (Key::F2, Ask::Rename),
         (Key::I, Ask::Details),
         (Key::Delete, Ask::Delete),
@@ -616,7 +652,7 @@ fn keys(ui: &Ui, tile: &Tile<'_>, response: &Response, has_keyboard: bool) -> Op
     .into_iter()
     .find(|(key, _)| keys::plain_key(ctx, *key))
     .map(|(_, ask)| ask)
-    .filter(|ask| menu::allows(&facts, ask))
+    .filter(|ask| menu::allows(facts, ask))
 }
 
 /// The folder a clip's video lies in.

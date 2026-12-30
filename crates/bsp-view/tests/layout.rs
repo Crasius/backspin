@@ -38,6 +38,13 @@ const FRAMED: Make = || {
     let ground = column(()).width(share(1.0)).height(40.0).fill(Tone::Accent);
     column(column(ground).width(80.0).edge(2.0, Tone::Good).cuts())
 };
+/// A button that is all of a view, with something open to the right of it.
+const OPENED: Make = || {
+    let is_open = flag("open").starts_on();
+    button("abcd").opens_at(Side::Right, &is_open, text("ef")).on_click(is_open.flip())
+};
+/// A field whose value will not do.
+const WRONG: Make = || text_field("ab").named("cd").invalid("no such name").into_view();
 
 impl Addon for Any {
     fn setup(app: &mut Setup<Self>) {
@@ -47,6 +54,8 @@ impl Addon for Any {
             ("lanes", LANES),
             ("level", LEVEL),
             ("framed", FRAMED),
+            ("opened", OPENED),
+            ("wrong", WRONG),
         ] {
             app.page(name, name, move |_: &Self| make());
         }
@@ -103,4 +112,18 @@ fn the_line_around_what_is_cut_goes_over_what_is_in_it() {
     let all: Vec<_> = drawn("framed").surfaces;
     let seen: Vec<_> = all.iter().map(|own| (own.fills.len(), own.line.is_some())).collect();
     assert_eq!(seen, [(0, false), (1, false), (0, true)]);
+}
+
+/// Regression: the hover, the ring and what opened from it went by the width of the view.
+#[test]
+fn what_opens_from_a_button_stands_beside_the_button_and_not_beside_its_view() {
+    let at = left(&drawn("opened"), "ef");
+    assert!((4.0 * LETTER..120.0).contains(&at), "{at}");
+}
+
+/// Regression: nobody saw of one of the app's fields that its value will not do.
+#[test]
+fn a_field_with_a_wrong_value_has_a_line_around_it() {
+    let lines = drawn("wrong").surfaces.iter().filter(|own| own.line.is_some()).count();
+    assert_eq!(lines, 1);
 }

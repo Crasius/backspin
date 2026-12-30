@@ -1,7 +1,7 @@
 //! The words tiles and headings show: a clip's title when the user gave none (from its events), a
 //! day's name (the wall's heading, the sticky day line and the rail's bubble), its rail mark, a
 //! clip count and a tile's meta line, in the language in use. Pure, so the rules are tested here; the derived view
-//! ([`super::derived::ClipTexts`]) builds them once per change, never per frame (UR-02).
+//! ([`super::derived::ClipTexts`]) builds them once per change at most, never per frame (UR-02).
 
 use bsp_i18n::t;
 use bsp_model::clip::Sidecar;

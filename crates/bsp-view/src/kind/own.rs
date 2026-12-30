@@ -21,23 +21,25 @@ pub(crate) struct Control {
     /// How narrow it can be; `None` for one that keeps its width.
     least: Option<f32>,
     is_block: bool,
+    /// See [`Nature::hugs`].
+    hugs: bool,
 }
 
 impl Control {
-    pub const AS_IT_IS: Self = Self { least: None, is_block: false };
-    pub const SELECT: Self = Self { least: Some(LEAST_FIELD), is_block: false };
-    pub const TABS: Self = Self { least: Some(LEAST_TABS), is_block: true };
+    pub const AS_IT_IS: Self = Self { least: None, is_block: false, hugs: true };
+    pub const SELECT: Self = Self { least: Some(LEAST_FIELD), is_block: false, hugs: true };
+    pub const TABS: Self = Self { least: Some(LEAST_TABS), is_block: true, hugs: true };
 
     /// A field; an area of several lines is as wide as the column it stands in.
     pub const fn field(lines: u16) -> Self {
-        Self { least: Some(LEAST_FIELD), is_block: lines > 1 }
+        Self { least: Some(LEAST_FIELD), is_block: lines > 1, hugs: false }
     }
 }
 
 impl Widget for Control {
     fn nature(&self, _: &Node) -> Nature {
         let stands = Stands::Control;
-        Nature { is_block: self.is_block, is_exact: true, stands, ..Nature::BLOCK }
+        Nature { is_block: self.is_block, is_exact: true, hugs: self.hugs, stands, ..Nature::BLOCK }
     }
 
     fn wide<'d, S: Stage<'d>>(

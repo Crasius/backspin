@@ -55,9 +55,9 @@ pub trait Alive: Painted {
     /// changes [`Paints`], everything else a whole [`Style`]:
     ///
     /// ```ignore
-    /// .when(Hover, |own| own.fill(Color::HOVER))
-    /// .when(narrow(520.0) | !Selected, |own| own.gone())
-    /// .when(own.is_won, |own| own.edge(Sides::left(3.0), Tone::Good))
+    /// .when(Hover, |look| look.fill(Color::HOVER))
+    /// .when(narrow(520.0) | !Selected, |look| look.gone())
+    /// .when(own.is_won, |look| look.edge(Sides::left(3.0), Tone::Good))
     /// ```
     ///
     /// Of several that hold the later one wins, line by line.
@@ -70,7 +70,7 @@ pub trait Alive: Painted {
         self
     }
 
-    /// A look with a name, `fn tile(own: Style) -> Style`: `.styled(tile)`.
+    /// A look with a name, `fn tile(look: Style) -> Style`: `.styled(tile)`.
     #[must_use]
     fn styled(self, look: impl FnOnce(Style) -> Style) -> Self {
         self.when(true, look)
@@ -85,7 +85,7 @@ pub trait Alive: Painted {
     }
 
     /// Comes from this look when it was not there before:
-    /// `.appears(160, |own| own.opacity(0.0).shift(0.0, 6.0))`.
+    /// `.appears(160, |look| look.opacity(0.0).shift(0.0, 6.0))`.
     #[must_use]
     fn appears(self, ease: impl Into<Ease>, from: impl FnOnce(Paints) -> Paints) -> Self {
         self.appears_after(0, ease, from)
@@ -232,7 +232,7 @@ pub trait Alive: Painted {
     /// Takes clips the user moves here with Shift, out of what the wall shows
     /// ([`View::shows`](super::View::shows)): `Move 3 clips to Aces`.
     #[must_use]
-    fn moves_clips<T: 'static, M: 'static>(
+    fn takes_moved_clips<T: 'static, M: 'static>(
         mut self,
         says: impl Fn(usize) -> String,
         action: impl Action<T, Moved, M>,

@@ -12,6 +12,8 @@ use std::collections::BTreeMap;
 use bsp_model::detect::{ColourClass, RegionSpec};
 use serde::{Deserialize, Serialize};
 
+use super::counts::CountsFile;
+
 /// `profile.json`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -48,6 +50,10 @@ pub struct ProfileFile {
     /// banner or the ring (`crate::feed`, `crate::pair`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feed: Option<FeedFile>,
+    /// Two numbers the game prints beside the picture's middle, read and told as numbers
+    /// (`crate::counts`). A profile may have them alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counts: Option<CountsFile>,
     /// One banner at a time, followed from its first view to its last (`crate::fusion`). A
     /// profile has either this or `tally`.
     #[serde(default, skip_serializing_if = "Option::is_none")]

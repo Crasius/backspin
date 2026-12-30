@@ -194,6 +194,7 @@
     "not_copied": "It could not be copied to {folder}: {error}.",
     "not_left": "Its video could not be removed from this PC: {error}.",
     "differs": "Its video on this PC was changed since, so the copy in {name} stays.",
+    "two_versions": "{from} and {to} have two different versions of it, so both stay. Delete the one you do not want in the clip's menu.",
     "done_here": "{moved, plural, one {# clip is} other {# clips are}} on this PC now.",
     "moved": "Clips {deletes, select, true {moved} other {copied}}",
     "left_moment": "less than a minute left",

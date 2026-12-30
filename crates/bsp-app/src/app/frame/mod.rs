@@ -43,6 +43,7 @@ use ui_base::platform::title_bar;
 use ui_library::{HEAD_DRAG_ROOM, Library};
 use ui_theme::theme::tokens;
 use ui_theme::theme::{self, icons, motion};
+use ui_view::{NoParts, Painter, Pictures};
 use ui_widgets::controls::dropdown;
 use ui_widgets::feedback::status_line::StatusLine;
 use ui_widgets::focus;
@@ -84,7 +85,7 @@ pub struct AddonHead<'a> {
     pub host: &'a Host,
     pub pages: &'a [Tab],
     pub current: Page,
-    pub pictures: &'a mut dyn ui_view::Pictures,
+    pub pictures: &'a mut dyn Pictures,
 }
 
 /// The library's page head at the top of `ui` showing `state` and `library`'s controls; the
@@ -129,7 +130,9 @@ pub fn library_head(
         let natural = state.width(&ends) + 2.0 * STATE_PAD;
         let page = pages::navigation(&mut controls, addons.pages, addons.current, NAVIGATION_KEEP);
         if let Some(library) = &mut library {
-            library.show_head(&mut controls, Some(&addons.host.places));
+            let mut parts = NoParts;
+            let painter = Painter::new(&addons.host.places, &mut *addons.pictures, &mut parts);
+            library.show_head(&mut controls, Some(painter));
         }
         let used = controls.min_rect().right();
         let status = Rect::from_min_max(

@@ -47,7 +47,7 @@ pub(crate) fn with_shipped(shelf: Shelf) -> Shelf {
         .iter()
         .map(|(json, folder)| Package { json, folder, is_ours: true, is_on: true })
         .collect();
-    let (shelf, problems) = taken(shelf, &packages);
+    let (shelf, problems) = taken(shelf, &packages, None);
     assert!(problems.is_empty(), "{problems:?}");
     shelf
 }

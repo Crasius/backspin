@@ -1,6 +1,5 @@
 //! The views on the screen: what each shows, how it is drawn, and which handler a click is for.
 
-use std::any::Any;
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
@@ -11,8 +10,9 @@ use backspin_contract::point::Within;
 use backspin_contract::view::{HandAt, Phase, Value};
 use backspin_contract::{Blob, encode};
 
+use super::components::{self, Instance};
 use super::held::{self, Local};
-use super::{Draw, Program, passed_over, points, spawn, subject, with, working_at};
+use super::{Draw, Owners, Program, owned, passed_over, points, subject, with};
 use crate::action::Handler;
 
 /// A view on the screen.
@@ -26,7 +26,8 @@ pub(super) struct Live {
     /// The point it gives to, and what about; none for a view.
     pub(super) gives: Option<Within>,
     pub(super) draw: Draw,
-    pub(super) owner: Rc<dyn Any>,
+    /// The sheet it is; none for the add-on itself.
+    pub(super) owners: Option<Owners>,
     pub(super) subject: Rc<Subject>,
     pub(super) revision: u64,
     /// The handlers of the last [`ANSWERS`] answers, newest first: a click may still be about one
@@ -38,6 +39,8 @@ pub(super) struct Live {
     pub(super) rows: BTreeMap<String, (u32, u32)>,
     /// What the components in it remember, by its name.
     pub(super) locals: BTreeMap<String, Local>,
+    /// The components in it, by their names.
+    pub(super) instances: BTreeMap<String, Instance>,
     /// Who heard the start of what the user's hand is doing hears its end, whatever is shown then.
     pub(super) grips: BTreeMap<u32, Handler>,
 }
@@ -52,10 +55,10 @@ pub(super) fn show(
         passed_over(&contribution);
     }
     let sheet = with(|own| own.sheets.borrow().get(&contribution).cloned());
-    let (draw, owner) = match sheet {
-        Some(sheet) => (Rc::clone(&sheet.draw), Rc::clone(&sheet.owner)),
+    let (draw, owners) = match sheet {
+        Some(sheet) => (Rc::clone(&sheet.draw), Some(sheet.owners.clone())),
         None => match program.draw(&contribution) {
-            Some(draw) => (draw, program.owner()),
+            Some(draw) => (draw, None),
             None => {
                 return crate::warn(format!(
                     "The app asked for `{contribution}`, which is not in `setup`"
@@ -70,18 +73,20 @@ pub(super) fn show(
         gives: program.gives_to(&contribution).map(|point| Within { point, about }),
         name: contribution,
         draw,
-        owner,
+        owners,
         subject: Rc::new(subject),
         revision: 0,
         handlers: VecDeque::new(),
         last: Vec::new(),
         rows: BTreeMap::new(),
         locals: BTreeMap::new(),
+        instances: BTreeMap::new(),
         grips: BTreeMap::new(),
     };
-    with(|own| {
+    let gone = with(|own| {
         let mut views = own.views.borrow_mut();
         let mut live = live;
+        let mut gone = BTreeMap::new();
         if let Some(was) = views.remove(&view) {
             // The same view with another subject goes on counting, so an old click cannot hit it.
             // One on what only changed meanwhile means what it did.
@@ -89,13 +94,21 @@ pub(super) fn show(
             if was.name == live.name && subject::is_about_the_same(&was.subject, &live.subject) {
                 live.handlers = was.handlers;
             }
+            if subject::is_another_clip(&was.subject, &live.subject) {
+                // What a component remembers and does was about that one.
+                gone = was.instances;
+            } else {
+                live.instances = was.instances;
+            }
             live.rows = was.rows;
             live.locals = was.locals;
             live.grips = was.grips;
         }
         views.insert(view, live);
         own.stale.borrow_mut().insert(view);
+        gone
     });
+    components::leave(gone.into_values());
 }
 
 /// The place is gone. Whoever heard the start of a drag in it hears that nothing comes of it, and
@@ -105,18 +118,18 @@ pub(super) fn hide(program: &Rc<dyn Program>, view: ViewId) {
         own.ahead.borrow_mut().remove(&view);
         own.views.borrow_mut().remove(&view)
     });
-    let Some(Live { grips, owner, name, .. }) = gone else { return };
+    let Some(Live { grips, name, subject, mut instances, .. }) = gone else { return };
+    components::put_away(&name, &subject, &mut instances);
+    components::leave(instances.into_values());
     points::begins(view);
     points::ends();
     for (grip, handler) in grips {
         let hand = HandAt { grip, phase: Phase::Cancel, ..HandAt::default() };
-        let task = working_at(&name, || handler(&owner, Value::Hand(hand)));
-        spawn(name.clone(), task);
+        handler.run(&name, Value::Hand(hand));
     }
     let is_left = with(|own| own.views.borrow().values().all(|own| own.name != name));
     if let Some(handler) = program.closes(&name).filter(|_| is_left) {
-        let task = working_at(&name, || handler(&owner, Value::None));
-        spawn(name, task);
+        handler.run(&name, Value::None);
     }
 }
 
@@ -125,12 +138,11 @@ pub(super) fn act(view: ViewId, revision: u64, action: u32, value: Value) {
         let mut views = own.views.borrow_mut();
         let live = views.get_mut(&view)?;
         let handler = gripped(live, (revision, action), &value)?;
-        Some((handler, Rc::clone(&live.owner), live.name.clone()))
+        Some((handler, live.name.clone()))
     });
     // A click on something that was drawn over many times since: what it meant is gone.
-    let Some((handler, owner, name)) = found else { return };
-    let task = working_at(&name, || handler(&owner, value));
-    spawn(name, task);
+    let Some((handler, name)) = found else { return };
+    handler.run(&name, value);
 }
 
 /// The handler of an action. A hand that goes on, a drag, keeps the one it began with, whatever
@@ -149,16 +161,11 @@ fn gripped(live: &mut Live, (revision, action): (u64, u32), value: &Value) -> Op
         }
     }
     let (_, handlers) = live.handlers.iter().find(|(own, _)| *own == revision)?;
-    let handler = Rc::clone(handlers.get(action as usize)?);
+    let handler = handlers.get(action as usize)?.clone();
     if let Some((grip, Phase::Start)) = grip {
-        live.grips.insert(grip, Rc::clone(&handler));
+        live.grips.insert(grip, handler.clone());
     }
     Some(handler)
-}
-
-/// The struct the view that is being drawn belongs to.
-pub(crate) fn owner_of_drawn() -> Option<Rc<dyn Any>> {
-    with(|own| own.views.borrow().get(&own.drawing.get()?).map(|own| Rc::clone(&own.owner)))
 }
 
 /// The views of the contribution that is being drawn, but this one, that `are_it`.
@@ -190,9 +197,9 @@ pub(super) fn draw(view: ViewId) {
     let found = with(|own| {
         let views = own.views.borrow();
         let live = views.get(&view)?;
-        Some((Rc::clone(&live.draw), Rc::clone(&live.subject)))
+        Some((Rc::clone(&live.draw), Rc::clone(&live.subject), live.owners.clone()))
     });
-    let Some((draw, subject)) = found else { return };
+    let Some((draw, subject, owners)) = found else { return };
     let mut handlers = Vec::new();
     with(|own| {
         own.drawing.set(Some(view));
@@ -200,7 +207,7 @@ pub(super) fn draw(view: ViewId) {
     });
     held::begin_names(view);
     points::begins(view);
-    let mut content = draw(&subject, &mut handlers);
+    let mut content = owned(owners, || draw(&subject, &mut handlers));
     points::ends();
     held::end_names(view, &mut content, &mut handlers);
     with(|own| {

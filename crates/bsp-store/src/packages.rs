@@ -45,6 +45,12 @@ pub const SHIPPED_FOLDER: &str = "addons2";
 /// What the description of an uninstalled add-on is called until its folder is gone ([`uninstall`]).
 const UNINSTALLED_FILE: &str = "addon.json.uninstalled";
 
+/// The folder of a package with its game's screen rules and pictures.
+pub const GAME_FOLDER: &str = "game";
+/// Below it the screen rules, a folder per language, each with a list of its files and their hashes.
+const HUD_FOLDER: &str = "hud";
+const HUD_MANIFEST: &str = "manifest.json";
+
 /// The largest description and the largest code of a package (ours).
 pub const MOST_DESCRIPTION: u64 = 1 << 20;
 const MOST_CODE: u64 = 16 << 20;
@@ -53,8 +59,9 @@ const MOST_CODE: u64 = 16 << 20;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Found {
     pub package: Package,
-    /// What tells it from every other package of its id: its description, and its code by length
-    /// and time, so every program that reads it says the same.
+    /// What tells it from every other package of its id: its description, its code by length and
+    /// time, and the screen rules of its games ([`rules_stamp`]), so every program that reads it says
+    /// the same.
     pub stamp: u64,
     pub folder: PathBuf,
     /// Whether it came with Backspin.
@@ -206,8 +213,22 @@ fn stamp(folder: &Path, description: &[u8]) -> u64 {
     let time = code.and_then(|own| own.modified().ok()?.duration_since(UNIX_EPOCH).ok());
     let time = time.map_or(0, |own| own.as_nanos());
     let sum = mixed(FNV, description);
+    let sum = mixed(mixed(sum, &length.to_le_bytes()), &time.to_le_bytes());
     // Zero says that nobody knows.
-    mixed(mixed(sum, &length.to_le_bytes()), &time.to_le_bytes()).max(1)
+    mixed(sum, &rules_stamp(&folder.join(GAME_FOLDER)).to_le_bytes()).max(1)
+}
+
+/// What tells the screen rules in a package's folder `game` from others: every language's
+/// manifest, which names the hash of each of its files. A package without them has zero.
+pub fn rules_stamp(game: &Path) -> u64 {
+    let Ok(listing) = fs::read_dir(game.join(HUD_FOLDER)) else { return 0 };
+    let mut languages: Vec<PathBuf> = listing.flatten().map(|item| item.path()).collect();
+    languages.sort();
+    languages.iter().fold(FNV, |sum, language| {
+        let name = language.file_name().unwrap_or_default();
+        let manifest = fs::read(language.join(HUD_MANIFEST)).unwrap_or_default();
+        mixed(mixed(sum, name.as_encoded_bytes()), &manifest)
+    })
 }
 
 /// FNV-1a, which only has to tell an add-on's own things apart.
@@ -478,9 +499,16 @@ mod tests {
         file.set_modified(later).unwrap();
         let second = stamp();
         put(&user, "a", &own("B"));
-        let mut all = vec![bare, first, second, stamp()];
+        let renamed = stamp();
+        // New screen rules alone: the manifest names the hash of every one of their files.
+        let rules = user.join("a").join(GAME_FOLDER).join(HUD_FOLDER).join("en");
+        fs::create_dir_all(&rules).unwrap();
+        fs::write(rules.join(HUD_MANIFEST), "one").unwrap();
+        let read_anew = stamp();
+        fs::write(rules.join(HUD_MANIFEST), "other").unwrap();
+        let mut all = vec![bare, first, second, renamed, read_anew, stamp()];
         all.dedup();
-        assert_eq!(all.len(), 4, "{all:?}");
+        assert_eq!(all.len(), 6, "{all:?}");
     }
 
     /// It was made for a Backspin with more areas and groups: what it has beside that works here too.

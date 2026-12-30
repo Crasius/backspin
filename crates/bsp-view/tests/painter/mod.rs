@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use backspin_contract::clip::ClipId;
 use backspin_contract::drawing::Color as Hue;
 use backspin_contract::view::{
     Button, Cursor, Keys, Kind, Node, On, Reaction, Shows, TextStyle, Value,
@@ -387,6 +388,10 @@ impl<'d> Stage<'d> for Tiny {
     fn show(&mut self, _: &Shows) {}
 
     fn is_shown(&self, _: &Shows) -> bool {
+        false
+    }
+
+    fn is_picked(&self, _: ClipId) -> bool {
         false
     }
 

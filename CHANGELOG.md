@@ -11,8 +11,12 @@ What changed for players in each release of Backspin. The newest release is on t
 - **An upload no longer replaces another clip.** When a name is taken on your own S3 storage or your network share, the new clip gets a number, for example `clip (2).mp4`.
 - **Recording takes less from your game.** This helps most in AV1 at 1440p when the game already keeps your graphics card busy.
 - **Lay your own pictures over your clips,** such as a logo. Add a PNG or JPEG in the Overlay section beside a clip, drag it where you want it, and choose its size, its corners and when it shows. It stands in one list with the mouse and the keys, and "Save with overlay" puts it into the new video. Set it once for a game or for all games, in the clip with "Use for…" or in the settings.
+- **Counter-Strike 2 clips your clutches.** You are the last one alive in your team and win the round with a kill or a defuse: that round becomes a clip, from the moment you were alone to its end, called for example "Clutch 1v3". Like multi-kills, it is on as soon as you have installed the game's events in Settings, Games.
 - **Every game, input overlay and storage is an add-on now.** Settings, Add-ons shows them by group, games with their picture, and you can switch off what you do not need. Your settings, keys, sign-ins and clips stay as they are.
 - **More clips from other programs play in Backspin,** and they keep their colours when you export or re-encode them.
+- **A game window you resize keeps its proportions in the recording.** The free space beside it is black, and after a change of the resolution the full picture is back within a few frames.
+- **Moving a clip between two storages keeps both versions of it.** When one storage has your cut and the other one still has the whole clip, both stay and Backspin tells you.
+- What you type in another window stays out of the key overlay, also when your PC stutters at that moment.
 - When Backspin or your PC stops in the middle of an export, no half-finished video stays in your clips folder.
 - A clip whose name starts with a dot no longer disappears from your library.
 - Backspin closes right away, also when a storage does not answer.

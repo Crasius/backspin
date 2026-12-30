@@ -9,83 +9,100 @@
 
 use backspin::prelude::*;
 
-use crate::rules::Rules;
-use crate::tree::{Collection, Id};
-use crate::{Filing, Organise, filed};
+use crate::tree::{Collection, Id, Tree};
+use crate::{Filing, Organise, collections_of};
 
 /// The most rows it lists at once.
-const MOST: u32 = 8;
+const MOST_ROWS: u32 = 8;
 
 struct PickCollections {
-    clips: Vec<ClipId>,
+    clip_ids: Vec<ClipId>,
+}
+
+/// A clip and the collections it was put into by hand.
+struct FiledClip {
+    clip: Clip,
+    collections: Vec<Id>,
 }
 
 impl Organise {
     pub(crate) fn pick_collections(&self, clips: Vec<Clip>) {
         if self.can_change() {
-            let clips = clips.iter().map(|clip| clip.id).collect();
-            sheet::popup("", PickCollections { clips });
+            let clip_ids = clips.iter().map(|clip| clip.id).collect();
+            sheet::popup("", PickCollections { clip_ids });
         }
     }
 }
 
 impl PickCollections {
     /// The clips that are still there, and where each was put by hand.
-    fn filed(&self) -> Vec<(Clip, Vec<Id>)> {
-        let clips = self.clips.iter().filter_map(|id| clips::get(*id));
-        clips.map(|clip| (filed(&clip), clip)).map(|(filed, clip)| (clip, filed)).collect()
+    fn filed_clips(&self) -> Vec<FiledClip> {
+        let clips = self.clip_ids.iter().filter_map(|id| clips::get(*id));
+        clips.map(|clip| FiledClip { collections: collections_of(&clip), clip }).collect()
     }
 
-    fn switch(&self, row: Picked) -> Result {
+    fn switch_collection(&self, row: Picked) -> Result {
         let id = row.key.parse()?;
-        let is_all_in = self.filed().iter().all(|(_, filed)| filed.contains(&id));
-        let filing = if is_all_in { Filing::out_of(id) } else { Filing::into(id) };
-        inject::<Organise>().file(&self.clips, filing)
+        let has_all = self.filed_clips().iter().all(|filed| filed.collections.contains(&id));
+        let filing = if has_all { Filing::out_of(id) } else { Filing::into(id) };
+        inject::<Organise>().file_clips(&self.clip_ids, filing)
     }
 
-    fn create(&self, typed: String) -> Result {
+    fn create_collection(&self, typed: String) -> Result {
         let organise = inject::<Organise>();
-        let wanted = organise.shelf.read(|shelf| shelf.tree.wanted(&typed));
-        if let Some((parent, name)) = wanted {
-            let id = organise.change(|tree| tree.create_numbered(parent, &name))?;
-            organise.file(&self.clips, Filing::into(id))?;
-        }
-        Ok(())
+        let wanted = organise.shelf.read(|shelf| shelf.tree.wanted_collection(&typed));
+        let Some((parent, name)) = wanted else { return Ok(()) };
+        let id = organise.change_collections(|tree| tree.create_numbered(parent, &name))?;
+        organise.file_clips(&self.clip_ids, Filing::into(id))
     }
 }
 
-impl Sheet for PickCollections {
+impl Component for PickCollections {
     fn view(&self) -> View {
-        let clips = self.filed();
-        let (count, now) = (clips.len(), app::now());
-        let rows = inject::<Organise>().shelf.read(|shelf| {
-            let row = |own: &Collection| {
-                let held = clips.iter().filter(|(_, filed)| filed.contains(&own.id)).count();
-                let is_on = if held == 0 { Some(false) } else { (held == count).then_some(true) };
-                let path = shelf.tree.path(own.id);
-                let around = path.strip_suffix(&*own.name).unwrap_or_default();
-                let row = pick_row(own.id, &own.name, is_on).path(around);
-                let row = match is_on {
-                    None => row.detail(t!("collections.quick.held", held, count)),
-                    Some(_) => row,
-                };
-                let is_there = |rules: &Rules| {
-                    let fits = |(clip, filed): &(Clip, Vec<Id>)| {
-                        !filed.contains(&own.id) && rules.fits(clip, now)
-                    };
-                    clips.iter().any(fits)
-                };
-                let is_by_rule = own.rules.as_ref().is_some_and(is_there);
-                let row = if is_by_rule { row.hint(t!("collections.quick.by_rule")) } else { row };
-                if own.used.is_some() { row.group(t!("collections.quick.recent")) } else { row }
-            };
-            shelf.tree.by_use().into_iter().map(row).collect::<Vec<_>>()
+        let clips = self.filed_clips();
+        let now = app::now();
+        let rows: Vec<PickRow> = inject::<Organise>().shelf.read(|shelf| {
+            let collections = shelf.tree.by_last_use().into_iter();
+            collections
+                .map(|collection| collection_row(&shelf.tree, collection, &clips, now))
+                .collect()
         });
-        picker(t!("collections.quick.hint", count), rows)
-            .at_most(MOST)
-            .on_pick(Self::switch)
-            .on_create(|name| t!("collections.quick.create", name), Self::create)
+        picker(t!("collections.quick.hint", count = clips.len()), rows)
+            .at_most(MOST_ROWS)
+            .on_pick(Self::switch_collection)
+            .on_create(|name| t!("collections.quick.create", name), Self::create_collection)
             .create_hint(t!("collections.quick.create_tip"))
             .into_view()
     }
+}
+
+impl Sheet for PickCollections {}
+
+fn collection_row(tree: &Tree, collection: &Collection, clips: &[FiledClip], now: Time) -> PickRow {
+    let id = collection.id;
+    let count = clips.len();
+    let held = clips.iter().filter(|filed| filed.collections.contains(&id)).count();
+    let is_on = match held {
+        0 => Some(false),
+        _ if held == count => Some(true),
+        _ => None,
+    };
+    let is_by_rule = collection.rules.as_ref().is_some_and(|rules| {
+        let mut others = clips.iter().filter(|filed| !filed.collections.contains(&id));
+        others.any(|filed| rules.fits(&filed.clip, now))
+    });
+
+    let path = tree.path(id);
+    let parent_path = path.strip_suffix(&*collection.name).unwrap_or_default();
+    let mut row = pick_row(id, &collection.name, is_on).path(parent_path);
+    if is_on.is_none() {
+        row = row.detail(t!("collections.quick.held", held, count));
+    }
+    if is_by_rule {
+        row = row.hint(t!("collections.quick.by_rule"));
+    }
+    if collection.used.is_some() {
+        row = row.group(t!("collections.quick.recent"));
+    }
+    row
 }

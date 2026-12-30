@@ -21,7 +21,8 @@
 //!   a push takes a pooled block instead of allocating (RS-ENG-02). A block that a
 //!   [`crate::Snapshot`] still shares when it is freed is not pooled: the ring drops its
 //!   reference, the snapshot frees it, and the arena allocates a replacement when it next needs
-//!   one (`blocks_held` counts these).
+//!   one (`blocks_held` counts these): the one allocation left in a push, since a cut that brought
+//!   the blocks as it brings the chunks of their records would double the RAM of the buffer.
 //! - **Alignment.** In SSD mode a block's window starts on [`SPILL_ALIGN`] bytes of its buffer
 //!   (`crate::spill`, Alignment), which costs at most that much per block.
 

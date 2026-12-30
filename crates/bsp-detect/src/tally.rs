@@ -154,6 +154,12 @@ impl Tally {
         Self { spec, kinds, now: 0, waiting: VecDeque::with_capacity(MAX_WAITING), hold: 0 }
     }
 
+    /// Whether it knows no badge, sees none come and has no event left to pass on.
+    pub(crate) fn is_at_rest(&self) -> bool {
+        self.waiting.is_empty()
+            && self.kinds.iter().all(|kind| kind.known + kind.seen == 0 && kind.rise.ticks == 0)
+    }
+
     /// One tick: the badges seen, each as its kind and its score (module doc). A kind none of
     /// the banner's actions reports counts nothing. Returns the event this tick passes on.
     pub fn step(

@@ -31,6 +31,7 @@
 //! instead of the viewer. Nothing is ever deleted remotely on its behalf.
 
 pub(super) mod answer;
+pub(super) mod rows;
 
 use std::cmp::Ordering;
 

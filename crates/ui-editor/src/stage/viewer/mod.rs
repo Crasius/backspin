@@ -22,7 +22,6 @@ mod cut;
 mod panel;
 
 pub(super) use added::Parts;
-pub(super) use areas::{Laid, show};
 pub use panel::CopyLine;
 
 use super::act::Intent;

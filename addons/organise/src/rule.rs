@@ -5,21 +5,24 @@
 //! A click changes the collection at once and the wall behind it follows. The dialog closes when
 //! the rule is gone: its last value was taken out, or the last row was clicked.
 
+use backspin::contract::clip::MomentKind;
 use backspin::prelude::*;
 use backspin::words::inside;
 
 use crate::Organise;
 use crate::index::Index;
-use crate::rules::{Created, Kept, Rules, SavedAs, TagRule};
-use crate::sentence::{LAST_DAYS, Part, Switch};
-use crate::tree::{Id, Tree};
+use crate::rules::{Created, Kept, Rules, SavedAs};
+use crate::sentence::{LAST_DAYS, Part, RuleValue};
+use crate::tree::Id;
 
 const WIDTH: f32 = 290.0;
 /// The most tags and games a list offers: those used most.
-const MOST: usize = 10;
+const MOST_OFFERED: usize = 10;
 /// The rows that are no value. No game, kind or tag has a space in it.
 const REMOVE: &str = "remove rule";
-const NEEDS: &str = "all of them";
+const ALL_OR_ANY: &str = "all of them";
+/// The place of "All" in that row; "Any" stands behind it.
+const ALL_TAGS: u32 = 0;
 
 pub struct EditRule {
     id: Id,
@@ -33,76 +36,76 @@ impl EditRule {
     }
 
     fn rules(&self) -> Rules {
-        let organise = inject::<Organise>();
-        let of_tree = |tree: &Tree| tree.get(self.id).and_then(|own| own.rules.clone());
-        organise.shelf.read(|shelf| of_tree(&shelf.tree)).unwrap_or_default()
+        inject::<Organise>().shelf.read(|shelf| {
+            let collection = shelf.tree.get(self.id);
+            collection.and_then(|collection| collection.rules.clone()).unwrap_or_default()
+        })
+    }
+
+    fn save(&self, rules: Rules) -> Result {
+        inject::<Organise>().change_collections(|tree| tree.set_rules(self.id, rules))
     }
 
     /// Closes when the rule it shows is gone afterwards.
-    fn change(&self, part: Part, change: impl FnOnce(&mut Rules)) -> Result {
-        let organise = inject::<Organise>();
+    fn change_rule(&self, part: Part, change: impl FnOnce(&mut Rules)) -> Result {
         let mut rules = self.rules();
         change(&mut rules);
-        organise.change(|tree| tree.set_rules(self.id, rules))?;
+        self.save(rules)?;
         if !part.is_set(&self.rules()) {
             sheet::close();
         }
         Ok(())
     }
 
-    fn picked(&self, row: Picked) -> Result {
-        let Some(part) = self.part.get() else { return self.start(&row.key) };
+    fn pick(&self, row: Picked) -> Result {
+        let Some(part) = self.part.get() else { return self.start_rule(&row.key) };
         if row.key == REMOVE {
-            return self.change(part, |rules| part.clear(rules));
+            return self.change_rule(part, |rules| part.clear(rules));
         }
-        let Some(value) = Switch::read(part, row.key) else { return Ok(()) };
-        self.change(part, |rules| rules.switch(value))
+        let Some(value) = RuleValue::from_key(part, row.key) else { return Ok(()) };
+        self.change_rule(part, |rules| rules.toggle(value))
     }
 
     /// Starts the rule with its first value, and shows its list.
-    fn start(&self, key: &str) -> Result {
-        let Some(part) = Part::read(key) else { return Ok(()) };
+    fn start_rule(&self, key: &str) -> Result {
+        let Some(part) = Part::from_key(key) else { return Ok(()) };
         self.part.set(Some(part));
         let mut rules = self.rules();
-        let index = inject::<Organise>().index();
-        part.start(&mut rules, &index);
-        inject::<Organise>().change(|tree| tree.set_rules(self.id, rules))
+        part.start(&mut rules, &inject::<Organise>().index());
+        self.save(rules)
     }
 
     /// The least count of a moment, or whether a clip needs all of the tags.
-    fn set(&self, set: Set) -> Result {
+    fn set_number(&self, row: Set) -> Result {
         let Some(part) = self.part.get() else { return Ok(()) };
-        self.change(part, |rules| match part {
-            Part::Tags => rules.ask_all_tags(set.value == 0),
-            _ => rules.set_at_least(&set.key, set.value),
+        self.change_rule(part, |rules| match part {
+            Part::Tags => rules.ask_all_tags(row.value == ALL_TAGS),
+            _ => rules.set_at_least(&row.key, row.value),
         })
     }
 }
 
-impl Sheet for EditRule {
+impl Component for EditRule {
     fn view(&self) -> View {
         let rules = self.rules();
         let rows = match self.part.get() {
-            None => adds(&rules),
-            Some(part) => {
-                let remove = pick_action(REMOVE, t!("rule.edit.remove"));
-                let mut rows = values(part, &rules, &inject::<Organise>().index());
-                rows.push(remove.danger().icon(Icon::TRASH));
-                rows
-            }
+            None => rows_to_add(&rules),
+            Some(part) => rows_of_rule(part, &rules, &inject::<Organise>().index()),
         };
-        options(rows).on_pick(Self::picked).on_set(Self::set).width(WIDTH).into_view()
+        options(rows).on_pick(Self::pick).on_set(Self::set_number).width(WIDTH).into_view()
     }
 }
 
+impl Sheet for EditRule {}
+
 /// The rules that are not there yet.
-fn adds(rules: &Rules) -> Vec<PickRow> {
-    let free = Part::PICKED.into_iter().filter(|part| !part.is_set(rules));
-    let row = |part: Part| pick_action(part.key(), part.name()).group(t!("rule.edit.add"));
-    free.map(row).collect()
+fn rows_to_add(rules: &Rules) -> Vec<PickRow> {
+    let missing = Part::PICKED.into_iter().filter(|part| !part.is_set(rules));
+    missing.map(|part| pick_action(part.key(), part.name()).group(t!("rule.edit.add"))).collect()
 }
 
-fn values(part: Part, rules: &Rules, index: &Index) -> Vec<PickRow> {
+/// The values of a rule under its heading, and the row that takes it away.
+fn rows_of_rule(part: Part, rules: &Rules, index: &Index) -> Vec<PickRow> {
     let heading = match part {
         Part::Games => t!("rule.edit.games"),
         Part::Moments => t!("rule.edit.moments"),
@@ -110,69 +113,84 @@ fn values(part: Part, rules: &Rules, index: &Index) -> Vec<PickRow> {
         Part::Favourite => t!("rule.edit.favourites"),
         _ => part.name(),
     };
-    let row = |value: Switch, label: String, is_on: bool| {
-        pick_row(value.key(), label, is_on).group(heading)
-    };
+    let values = value_rows(part, rules, index);
+    let mut rows: Vec<PickRow> = values.into_iter().map(|row| row.group(heading)).collect();
+    rows.push(pick_action(REMOVE, t!("rule.edit.remove")).danger().icon(Icon::TRASH));
+    rows
+}
+
+fn value_rows(part: Part, rules: &Rules, index: &Index) -> Vec<PickRow> {
     match part {
-        Part::Games => {
-            let mut games: Vec<(String, String)> = index.games.iter().take(MOST).cloned().collect();
-            let lost = rules.games.iter().filter(|own| !games.iter().any(|(id, _)| id == *own));
-            let lost: Vec<_> = lost.map(|own| (own.clone(), own.clone())).collect();
-            games.extend(lost);
-            let on = |game: &String| rules.games.contains(game);
-            games
-                .into_iter()
-                .map(|(id, name)| {
-                    let is_on = on(&id);
-                    row(Switch::Game(id), name, is_on)
-                })
-                .collect()
-        }
-        Part::Moments => {
-            let row = |kind: &backspin::contract::clip::MomentKind| {
-                let held = rules.events.iter().find(|own| own.kind == kind.id);
-                let row = row(Switch::Moment(kind.id.clone()), kind.one.clone(), held.is_some());
-                let Some(held) = held else { return row };
-                let name = inside(&kind.one);
-                let fewer = t!("rule.edit.fewer", kind = &name);
-                let more = t!("rule.edit.more", kind = name);
-                row.detail(t!("rule.edit.at_least")).count((held.at_least.max(1), 1), fewer, more)
-            };
-            index.kinds().map(row).collect()
-        }
-        Part::Tags => {
-            let held = rules.tags.as_ref().map_or(&[][..], TagRule::tags);
-            let most = index.tags.iter().take(MOST);
-            let mut tags: Vec<&String> = most.collect();
-            let lost: Vec<&String> = held.iter().filter(|tag| !tags.contains(tag)).collect();
-            tags.extend(lost);
-            let mut rows: Vec<PickRow> = tags
-                .into_iter()
-                .map(|tag| row(Switch::Tag(tag.clone()), tag.clone(), held.contains(tag)))
-                .collect();
-            let (all, any) = (t!("rule.edit.all"), t!("rule.edit.any"));
-            let chosen = usize::from(!rules.asks_all_tags());
-            let needs = pick_choice(NEEDS, t!("rule.edit.needs"), [all, any], chosen);
-            rows.push(needs.group(heading));
-            rows
-        }
+        Part::Games => game_rows(rules, index),
+        Part::Moments => index.kinds_for_rules().map(|kind| moment_row(kind, rules)).collect(),
+        Part::Tags => tag_rows(rules, index),
         Part::SavedAs => SavedAs::ALL
-            .map(|own| row(Switch::SavedAs(own), own.label().into(), rules.saved_as.contains(&own)))
+            .map(|saved_as| {
+                let is_on = rules.saved_as.contains(&saved_as);
+                value_row(&RuleValue::SavedAs(saved_as), saved_as.label(), is_on)
+            })
             .into(),
         Part::Favourite => [(true, t!("rule.edit.starred")), (false, t!("rule.edit.not_starred"))]
-            .map(|(own, label)| {
-                row(Switch::Starred(own), label.into(), rules.favourite == Some(own))
+            .map(|(is_starred, label)| {
+                let is_on = rules.favourite == Some(is_starred);
+                value_row(&RuleValue::Starred(is_starred), label, is_on)
             })
             .into(),
         Part::Created => LAST_DAYS
             .map(|days| {
                 let is_on = rules.created == Some(Created::LastDays(days));
-                row(Switch::LastDays(days), t!("rule.edit.last_days", days), is_on)
+                value_row(&RuleValue::LastDays(days), &t!("rule.edit.last_days", days), is_on)
             })
             .into(),
         Part::Places => Kept::ALL
-            .map(|own| row(Switch::Place(own), own.label().into(), rules.places.contains(&own)))
+            .map(|place| {
+                let is_on = rules.places.contains(&place);
+                value_row(&RuleValue::Place(place), place.label(), is_on)
+            })
             .into(),
         Part::Facets | Part::Duration | Part::Title => Vec::new(),
     }
+}
+
+fn value_row(value: &RuleValue, label: &str, is_on: bool) -> PickRow {
+    pick_row(value.key(), label, is_on)
+}
+
+/// The games used most, and those the rule asks for that are not among them.
+fn game_rows(rules: &Rules, index: &Index) -> Vec<PickRow> {
+    let offered: Vec<&(String, String)> = index.games.iter().take(MOST_OFFERED).collect();
+    let is_offered = |game: &String| offered.iter().any(|(id, _)| id == game);
+    let others = rules.games.iter().filter(|game| !is_offered(game));
+
+    let row = |id: &String, name: &str| {
+        value_row(&RuleValue::Game(id.clone()), name, rules.games.contains(id))
+    };
+    let offered_rows = offered.iter().map(|(id, name)| row(id, name));
+    offered_rows.chain(others.map(|id| row(id, id))).collect()
+}
+
+/// A kind of moment, with its least count once the rule asks for it.
+fn moment_row(kind: &MomentKind, rules: &Rules) -> PickRow {
+    let rule = rules.events.iter().find(|rule| rule.kind == kind.id);
+    let row = value_row(&RuleValue::Moment(kind.id.clone()), &kind.one, rule.is_some());
+    let Some(rule) = rule else { return row };
+    let name = inside(&kind.one);
+    let fewer = t!("rule.edit.fewer", kind = &name);
+    let more = t!("rule.edit.more", kind = name);
+    row.detail(t!("rule.edit.at_least")).count((rule.at_least.max(1), 1), fewer, more)
+}
+
+/// The tags used most, those the rule asks for that are not among them, and whether a clip needs
+/// all of them.
+fn tag_rows(rules: &Rules, index: &Index) -> Vec<PickRow> {
+    let asked = rules.asked_tags();
+    let offered: Vec<&String> = index.tags.iter().take(MOST_OFFERED).collect();
+    let others = asked.iter().filter(|tag| !offered.contains(tag));
+
+    let row = |tag: &String| value_row(&RuleValue::Tag(tag.clone()), tag, asked.contains(tag));
+    let mut rows: Vec<PickRow> = offered.iter().copied().chain(others).map(row).collect();
+    let choices = [t!("rule.edit.all"), t!("rule.edit.any")];
+    let chosen = usize::from(!rules.asks_all_tags());
+    rows.push(pick_choice(ALL_OR_ANY, t!("rule.edit.needs"), choices, chosen));
+    rows
 }

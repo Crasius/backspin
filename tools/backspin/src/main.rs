@@ -57,7 +57,8 @@ backspin: make add-ons for Backspin
   backspin preview [name..] [--light]             a window with the views its tests show and the kit's
                                                   components, new on every save
   backspin shot [name..] [--light] [--states hover,focus] [--widths 380,1100]
-                                                  pictures of the views its tests show
+                                                  pictures of the views its tests show; `--states all`
+                                                  for every state that changes one
   backspin check [name..] [--all]                 say what is wrong and what it adds, make nothing
   backspin pack [name..] [--all] [--to <folder>]  make its package
 

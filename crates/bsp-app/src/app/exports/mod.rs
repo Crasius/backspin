@@ -37,8 +37,8 @@
 //!
 //! # The card
 //! [`Exports::show_with`] draws it at the lower right of the room the page leaves for toasts
-//! (UL-14), and the toasts in the room above it. What the user took on it is carried out after the
-//! page drew ([`run`]).
+//! (UL-14), and the toasts in the room above it, each with what add-ons have at it
+//! ([`super::host::saved`]). What the user took on it is carried out after the page drew ([`run`]).
 //!
 //! The re-encodes' card (`super::recodes`) stands above the export card, drawn here so both stand
 //! in the same corner on every page.
@@ -69,7 +69,7 @@ use bsp_model::clip::Trim;
 use bsp_model::settings::{PresetId, Settings};
 use bsp_model::time::Clock;
 use bsp_store::library::ClipEntry;
-use egui::{Context, Rect};
+use egui::{Context, Rect, Ui};
 use ui_library::Library;
 use ui_theme::theme::tokens;
 use ui_theme::toasts::Toasts;
@@ -81,6 +81,7 @@ pub(super) use self::queue::Word;
 use self::queue::{Effect, Event, JobId, Make, Order, Queue, Told};
 use self::worker::{Processes, Tell, Worker, Workers};
 use super::App;
+use super::host::saved::Notes;
 use super::link::Status;
 
 /// Seconds between two looks at the foreground while an export runs (module doc). The worker's
@@ -128,6 +129,8 @@ pub struct Exports {
     ctx: Context,
     /// What the user took on the card this frame.
     took: Option<Act>,
+    /// A note about a saved clip stood in the last frame.
+    has_note: bool,
     close: Close,
     /// The re-encodes' card this pass (`super::recodes`), and what the user took on it.
     pub(super) recode_card: Option<super::recodes::words::Standing>,
@@ -156,6 +159,7 @@ impl Exports {
             clock: Arc::clone(clock),
             ctx: ctx.clone(),
             took: None,
+            has_note: false,
             close: Close::default(),
             recode_card: None,
             recode_took: None,
@@ -194,10 +198,19 @@ impl Exports {
     }
 
     /// Draws the card at the lower right of `free`, the room the page leaves for toasts, and
-    /// `toasts` above it.
-    pub fn show_with(&mut self, ctx: &Context, toasts: &mut Toasts, free: Rect) {
-        let above = self.show(ctx, free);
-        toast::show(ctx, toasts, above);
+    /// `toasts` above it, as `notes` draws them.
+    pub fn show_with(
+        &mut self,
+        ui: &Ui,
+        (toasts, mut notes): (&mut Toasts, Notes<'_>),
+        free: Rect,
+    ) {
+        let above = self.show(ui.ctx(), free);
+        toast::show(ui, toasts, above, &mut notes);
+        let has_note = toasts.standing().any(|toast| toast.clip().is_some());
+        if std::mem::replace(&mut self.has_note, has_note) && !has_note {
+            notes.left();
+        }
     }
 
     /// Draws the card at the lower right of `free`, the re-encodes' card above it; the room
@@ -268,7 +281,7 @@ pub fn ask(app: &mut App, asks: Vec<ExportAsk>) {
 }
 
 fn entry_of<'a>(library: &'a Library, source: &Path) -> Option<&'a ClipEntry> {
-    library.entries().iter().find(|entry| entry.video_path == source)
+    library.entries().iter().map(AsRef::as_ref).find(|entry| entry.video_path == source)
 }
 
 /// `ask` resolved against the settings and the library (module doc, Asking).

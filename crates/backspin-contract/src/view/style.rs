@@ -336,15 +336,15 @@ impl Letters {
 
     /// 400 is plain, 700 bold.
     #[must_use]
-    pub const fn weight(mut self, own: u16) -> Self {
-        self.weight = Some(own);
+    pub const fn weight(mut self, weight: u16) -> Self {
+        self.weight = Some(weight);
         self
     }
 
     /// Between two letters, in shares of their size.
     #[must_use]
-    pub const fn spacing(mut self, own: f32) -> Self {
-        self.spacing = Some(own);
+    pub const fn spacing(mut self, spacing: f32) -> Self {
+        self.spacing = Some(spacing);
         self
     }
 
@@ -355,22 +355,22 @@ impl Letters {
     }
 
     #[must_use]
-    pub const fn face(mut self, own: crate::drawing::Face) -> Self {
-        self.face = Some(own);
+    pub const fn face(mut self, face: crate::drawing::Face) -> Self {
+        self.face = Some(face);
         self
     }
 
     /// The last of so many lines ends in an ellipsis.
     #[must_use]
-    pub const fn most_lines(mut self, own: u16) -> Self {
-        self.most_lines = Some(own);
+    pub const fn most_lines(mut self, count: u16) -> Self {
+        self.most_lines = Some(count);
         self
     }
 
     /// Where a line stands in its room.
     #[must_use]
-    pub const fn stands(mut self, own: Align) -> Self {
-        self.stands = Some(own);
+    pub const fn stands(mut self, align: Align) -> Self {
+        self.stands = Some(align);
         self
     }
 
@@ -470,23 +470,23 @@ impl Pads {
     }
 
     /// Only above.
-    pub fn top(own: impl Into<Dist>) -> Self {
-        Self { top: own.into(), ..Self::default() }
+    pub fn top(distance: impl Into<Dist>) -> Self {
+        Self { top: distance.into(), ..Self::default() }
     }
 
     /// Only at its foot.
-    pub fn bottom(own: impl Into<Dist>) -> Self {
-        Self { bottom: own.into(), ..Self::default() }
+    pub fn bottom(distance: impl Into<Dist>) -> Self {
+        Self { bottom: distance.into(), ..Self::default() }
     }
 
     /// Only at its left.
-    pub fn left(own: impl Into<Dist>) -> Self {
-        Self { left: own.into(), ..Self::default() }
+    pub fn left(distance: impl Into<Dist>) -> Self {
+        Self { left: distance.into(), ..Self::default() }
     }
 
     /// Only at its right.
-    pub fn right(own: impl Into<Dist>) -> Self {
-        Self { right: own.into(), ..Self::default() }
+    pub fn right(distance: impl Into<Dist>) -> Self {
+        Self { right: distance.into(), ..Self::default() }
     }
 
     /// `across` at the left and the right, `down` at the top and the foot.

@@ -136,7 +136,7 @@ pub struct Cs2Round {
     pub win_team: Option<Team>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RoundPhase {
     Freezetime,

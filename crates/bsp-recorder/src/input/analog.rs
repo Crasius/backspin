@@ -19,8 +19,9 @@
 //!   (`bsp_input::DepthWriter`), which decodes it and keeps the keys of the capture set, only
 //!   while the game is in front and the typing guard does not hold: the log's gate, which the
 //!   window thread sets (`bsp_input::log`, module `depth`). A key pressed a little tells the window
-//!   thread nothing, so this thread asks itself which program is in front, after each wait that
-//!   brought reports (`crate::input::Front`). The log is made once at the
+//!   thread nothing, so this thread asks itself, after each wait that brought reports, whether the
+//!   game has been in front since the driver last held none (`crate::input::Front`,
+//!   [`Reports::is_all`]). The log is made once at the
 //!   recorder's start with its depth ring, so a keyboard plugged in later is read from the
 //!   next arrival on; a recorder without such a keyboard pays the ring's 276 KB for a
 //!   two-minute buffer and nothing else.
@@ -109,6 +110,7 @@ pub struct Reports {
     /// The bytes each held report has.
     lens: Box<[usize]>,
     count: usize,
+    is_all: bool,
 }
 
 impl Reports {
@@ -120,11 +122,23 @@ impl Reports {
             bytes: vec![0; stride * capacity].into_boxed_slice(),
             lens: vec![0; capacity].into_boxed_slice(),
             count: 0,
+            is_all: false,
         }
     }
 
     pub const fn clear(&mut self) {
         self.count = 0;
+        self.is_all = false;
+    }
+
+    /// The driver held no report beyond these.
+    pub const fn complete(&mut self) {
+        self.is_all = true;
+    }
+
+    /// Whether every report that had come is here: one that a later wait brings came after them.
+    pub const fn is_all(&self) -> bool {
+        self.is_all
     }
 
     /// Adds a copy of `report`, cut to the slot's length; false when there is no room and the

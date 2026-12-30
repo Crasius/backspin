@@ -166,11 +166,11 @@ fn draw_line<'d>(
     let own = own(node);
     let has_lines = has_lines(node);
     let mut sense = Sense::click();
-    if node.look.drags.is_some() {
+    if node.look.drags.is_some() || node.look.clip.is_some() {
         sense |= Sense::drag();
     }
     let response = ui.interact(rect, focus_id(id), sense);
-    let is_selected = node.look.is_selected || d.is_on_wall(node);
+    let is_selected = d.is_lit(node);
     let naming = naming::naming(d, ui, node, id);
     let label = match &naming {
         Some(Naming { text, sent: Some(_), .. }) => text.trim(),

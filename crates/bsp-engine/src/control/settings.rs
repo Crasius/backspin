@@ -165,11 +165,12 @@ fn restart_pipeline(control: &mut Control, run: usize) {
 /// The first settings: recover a crashed recording and count today's auto clips.
 fn start_up(control: &mut Control) {
     let job = DiskJob::Startup {
+        recovers: control.writes.is_first_start(),
         library: Arc::clone(&control.library),
         local_now: control.local_now(),
         utc_offset_minutes: platform::utc_offset_minutes(),
     };
-    if !control.disk.submit(job) {
+    if !control.writes.submit(job) {
         tracing::error!("the disk thread did not take the start-up scan");
     }
 }

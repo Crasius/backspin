@@ -54,7 +54,7 @@ use bsp_ipc::{IpcServer, RECORDER, SingleInstance, default_pipe_name, host_pipe_
 use bsp_model::control::Pipeline;
 use bsp_model::control::codec_test::TestedGpu;
 use bsp_model::settings::{HotkeyAction, HotkeySettings, Settings};
-use bsp_model::time::{Clock, QpcClock, Timestamp};
+use bsp_model::time::{Clock, QpcClock};
 use bsp_process::CpuSetChoice;
 use bsp_store::AppPaths;
 use bsp_store::logging::{self, RECORDER_LOG};
@@ -128,7 +128,7 @@ pub fn run(
     bsp_i18n::set_language(loaded.settings.general.language.over(system));
     let programs_dir = programs_dir();
     let host = start_host_link(programs_dir.clone(), &clock, &paths);
-    let added = load_addons(&paths, &programs_dir, host.as_ref());
+    let (added, _) = load_addons(&paths, &programs_dir, host.as_ref());
     let detected = games_file::load(&paths);
     if let Some(note) = &detected.note {
         warn!("games.json: {note:?}");
@@ -136,7 +136,7 @@ pub fn run(
     let tested = tested_codecs(&paths);
     let queue = ControlQueue::new();
     let server = start_server(&queue, &clock, host.clone());
-    let (capture, (depth, reader), front) = input_log(&loaded.settings, clock.now());
+    let (capture, (depth, reader), front) = input_log(&loaded.settings, Arc::clone(&clock));
     let shell = match Shell::start(queue.clone(), Arc::clone(&clock), Some(capture)) {
         Ok(shell) => Some(shell),
         Err(e) => {
@@ -265,24 +265,34 @@ fn tested_codecs(paths: &AppPaths) -> Vec<TestedGpu> {
 /// reader, and the look at whose input is kept, which both writers share.
 fn input_log(
     settings: &Settings,
-    now: Timestamp,
+    clock: Arc<dyn Clock>,
 ) -> (InputCapture, (DepthWriter, LogReader), Arc<Front>) {
-    let (writer, depth, reader) = InputLog::start_with_depth(now, longest_replay_buffer(settings));
-    let front = Arc::new(Front::new(Box::new(platform::foreground_pid)));
+    let (writer, depth, reader) =
+        InputLog::start_with_depth(clock.now(), longest_replay_buffer(settings));
+    let front = Arc::new(Front::new(clock, Box::new(platform::foreground_pid)));
     let capture = InputCapture::new(writer, reader.clone(), Arc::clone(&front));
     (capture, (depth, reader), front)
 }
 
-/// Reads the games from the packages that are on (`bsp_games`); what these have in the tray menu.
-fn load_addons(paths: &AppPaths, programs: &Path, host: Option<&HostLink>) -> Vec<Row<Added>> {
-    let (on, problems) = bsp_games::load_installed(paths, programs);
-    for problem in problems {
+/// Reads the games from the packages that are on (`bsp_games`); what these have in the tray menu, and
+/// the games whose new rules do not count.
+fn load_addons(
+    paths: &AppPaths,
+    programs: &Path,
+    host: Option<&HostLink>,
+) -> (Vec<Row<Added>>, Vec<(&'static str, String)>) {
+    let (on, problems) =
+        bsp_games::load_installed(paths, programs, Some(&bsp_engine::reads_its_screen));
+    for problem in &problems {
         warn!("a game was not read: {problem}");
     }
+    let old_rules = problems.into_iter().filter_map(|own| Some((own.goes_on?, own.why)));
     if let Some(host) = host {
         host.needs(bsp_games::Needs::of(on.iter().map(|own| &own.package)));
     }
-    added::entries(on.iter().map(|own| (&own.package, own.stamp)), bsp_i18n::language().tag)
+    let added =
+        added::entries(on.iter().map(|own| (&own.package, own.stamp)), bsp_i18n::language().tag);
+    (added, old_rules.collect())
 }
 
 fn log_tuning(tuning: &bsp_process::Tuning) {
@@ -388,10 +398,11 @@ impl Desktop for WindowsDesktop {
         }
     }
 
-    fn load_addons(&mut self) {
-        let added = load_addons(&self.paths, &self.programs_dir, self.host.as_ref());
+    fn load_addons(&mut self) -> Vec<(&'static str, String)> {
+        let (added, old_rules) = load_addons(&self.paths, &self.programs_dir, self.host.as_ref());
         if let Some(shell) = &self.shell {
             shell.send(ShellMail::Added(added));
         }
+        old_rules
     }
 }

@@ -28,6 +28,7 @@ use backspin_contract::clip::Clip;
 use backspin_contract::place::{Stands, Subject};
 
 use crate::setup::OnWall;
+use crate::view::clip_of;
 
 /// The name of an area of the app that is about an `S`, and whether something can stand `BESIDE` it
 /// and `INSTEAD` of it. Every one can be wrapped.
@@ -100,10 +101,7 @@ impl Given for str {
 impl Given for Clip {
     const GIVES: Gives = Gives::Clip;
     fn given(about: &Subject) -> Option<Cow<'_, Self>> {
-        match about {
-            Subject::Clip(clip) => Some(Cow::Borrowed(clip)),
-            _ => None,
-        }
+        clip_of(about).map(Cow::Borrowed)
     }
 }
 
@@ -209,24 +207,26 @@ pub const PLAYER_DETAILS: AreaOf<Clip> = AreaOf::named("backspin/player/details"
 /// The buttons below the details: delete, export, copy, show in the folder.
 pub const PLAYER_ACTIONS: AreaOf<Clip, true, false> = AreaOf::named("backspin/player/actions");
 
-/// All of the page that trims a clip.
+/// All of the page that trims a clip, below its head: the way back stays where it is.
 pub const TRIM: AreaOf<Clip, false> = AreaOf::named("backspin/trim");
 /// The picture of the Trim page. It is wrapped, never replaced.
 pub const TRIM_PICTURE: AreaOf<Clip, false, false> = AreaOf::named("backspin/trim/picture");
 /// The line with the handles.
 pub const TRIM_TIMELINE: AreaOf<Clip> = AreaOf::named("backspin/trim/timeline");
-/// Play and what stands in its row.
+/// Play, the steps, the two ends and the saves, in one row, or in more where it is narrow.
 pub const TRIM_CONTROLS: AreaOf<Clip> = AreaOf::named("backspin/trim/controls");
-/// The column beside the picture.
+/// The column beside the picture: the ends, the length, the sound tracks and the new size.
 pub const TRIM_DETAILS: AreaOf<Clip> = AreaOf::named("backspin/trim/details");
 
-/// The controls over a clip in full screen.
+/// The row at the foot of a clip in full screen. It comes with the pointer and goes while the clip
+/// plays, and everything there is dark, in the light theme too.
 pub const FULL_SCREEN_CONTROLS: AreaOf<Clip, true, false> =
     AreaOf::named("backspin/full-screen/controls");
-/// The row at the top of a clip in full screen.
+/// The row at the top of a clip in full screen, which comes and goes with the one at the foot.
 pub const FULL_SCREEN_TITLE: AreaOf<Clip, true, false> =
     AreaOf::named("backspin/full-screen/title");
-/// What stands there when a clip in full screen is over.
+/// What stands there when a clip in full screen is over. Where yours replaces it, the next clip does
+/// not open by itself.
 pub const FULL_SCREEN_END: AreaOf<Clip> = AreaOf::named("backspin/full-screen/end");
 
 /// All of the library: the list on the left, the clips, the details.

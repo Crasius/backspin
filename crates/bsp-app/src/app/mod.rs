@@ -236,7 +236,9 @@ impl App {
         self.take_addons(ctx);
         if self.stage.take_closed() {
             self.host.places.left(&ui_editor::ADDED);
-            self.host.places.left_area(ui_editor::PLAYER);
+            for page in ui_editor::PAGES {
+                self.host.places.left_area(page);
+            }
         }
         host::follow(self, ctx);
         words::rebuild(self);

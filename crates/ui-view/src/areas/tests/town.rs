@@ -10,7 +10,7 @@ use backspin_contract::link::{About, AddonState, Condition, FromHost, ToHost};
 use backspin_contract::message::ViewId;
 use backspin_contract::package::{Package, Setup};
 use backspin_contract::place::{Content, Contribution, Place, Stands};
-use backspin_contract::view::{Kind, Node, On, TextStyle, Weight};
+use backspin_contract::view::{Kind, Node, On, TextStyle, Value, Weight};
 use bsp_model::settings::Theme;
 use egui::accesskit::Role;
 use egui::{Context, Rect, Sense, Ui, WidgetInfo, pos2, vec2};
@@ -255,6 +255,13 @@ impl Town {
         })
     }
 
+    /// How often the page asked `id` for something to show.
+    pub fn times_asked(&self, id: &str) -> usize {
+        let said = self.host.said.borrow();
+        let is_it = |own: &&ToHost| matches!(own, ToHost::Show { addon, .. } if addon == id);
+        said.iter().filter(is_it).count()
+    }
+
     pub fn is_asked(&self, id: &str) -> bool {
         self.asked(id, is_for_a_view).is_some()
     }
@@ -285,10 +292,19 @@ impl Town {
         self.answer(self.asked(id, |own| own == about), &Content::View(view));
     }
 
+    /// `id` answers with something this Backspin cannot read.
+    pub fn answers_unreadable(&self, id: &str) {
+        self.sends(self.asked(id, is_for_a_view), Blob(vec![0xff; 3]));
+    }
+
     fn answer(&self, view: Option<ViewId>, content: &Content) {
+        self.sends(view, Blob(encode(content)));
+    }
+
+    fn sends(&self, view: Option<ViewId>, content: Blob) {
         let view = view.expect("it was asked");
         *self.revision.borrow_mut() += 1;
-        let (revision, content) = (*self.revision.borrow(), Blob(encode(content)));
+        let revision = *self.revision.borrow();
         self.tell(FromHost::Shown { view, revision, content });
     }
 
@@ -304,6 +320,16 @@ impl Town {
             _ => None,
         });
         acts.collect()
+    }
+
+    /// The texts the user's actions in views brought.
+    pub fn texts(&self) -> Vec<String> {
+        let said = self.host.said.borrow();
+        let texts = said.iter().filter_map(|message| match message {
+            ToHost::Act { value: Value::Text(own), .. } => Some(own.clone()),
+            _ => None,
+        });
+        texts.collect()
     }
 
     /// Where the page drew its own `area`, once at most.

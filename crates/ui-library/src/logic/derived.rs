@@ -1,5 +1,5 @@
 //! What the page draws from, derived from the [`Model`] once per change, never per frame
-//! (RS-PERF-01): the words of every card, the filtered order and the day groups, and what the
+//! (RS-PERF-01): the words of the cards ([`ClipTexts`]), the filtered order and the day groups, and what the
 //! filter shows of itself: the lists it offers ([`Choices`]), a chip per active field and, over
 //! an empty wall, the filters whose removal brings clips back. [`Derived::update`] compares a
 //! small stamp each frame and rebuilds only what the change touched: the words when the library
@@ -30,10 +30,13 @@
 //! and [`groups::arrange`] puts the filtered clips into the wall's order. What stands together is a
 //! [`Section`].
 
+mod cards;
+
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use backspin_contract::clip::ClipId as ContractClip;
 use bsp_i18n::{Language, language, t};
@@ -42,24 +45,15 @@ use bsp_model::clip::words::facet as said;
 use bsp_model::ids::ClipId;
 use bsp_store::library::ClipEntry;
 
+use self::cards::Cards;
+pub use self::cards::ClipTexts;
 use super::Model;
 use super::choices::{Choices, Options};
-use super::filter::{self, Field, Filter, Pick, Search};
+use super::filter::{Field, Filter, Pick, Search};
 use super::groups::{self, Arranged, Group, Groups, Over};
 use super::moment::Moment;
 use super::place::Where;
 use super::words::{self, Day};
-
-/// The words of one card, built once per change of the library or the language.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ClipTexts {
-    pub title: String,
-    /// "THE FINALS, 0:31, 22:38" ([`words::meta`]).
-    pub meta: String,
-    /// What the search looks through, lowercase.
-    pub haystack: String,
-    pub day: Day,
-}
 
 /// Clips that stand together on the wall, a day's or a group's: what is over them and their places
 /// in [`Derived::order`].
@@ -118,7 +112,7 @@ struct Stamp {
 /// The derived view.
 #[derive(Default)]
 pub struct Derived {
-    texts: Vec<ClipTexts>,
+    cards: Cards,
     order: Vec<usize>,
     /// The clips of [`Self::order`], and the place of each.
     clips: Rc<[ClipId]>,
@@ -196,7 +190,7 @@ impl Derived {
                 filter.narrowings().map(|field| chip(filter, &self.choices, field)).collect();
         }
         if words_changed {
-            self.texts = shown.iter().map(|entry| texts(entry, offset_minutes)).collect();
+            self.cards = Cards::of(shown, offset_minutes);
         }
         let mut arrivals = HashSet::new();
         if version_changed {
@@ -256,13 +250,16 @@ impl Derived {
     /// The places in `shown` of the clips that pass `filter`.
     fn passing<'a>(
         &'a self,
-        shown: &'a [ClipEntry],
+        shown: &'a [Arc<ClipEntry>],
         filter: &'a Filter,
     ) -> impl Iterator<Item = usize> + 'a {
-        let search = Search::new(&filter.search);
+        // Without a word to look for, nobody makes what it would look through.
+        let search = filter.is_searching().then(|| Search::new(&filter.search));
         shown.iter().enumerate().filter_map(move |(index, entry)| {
-            let is_found =
-                self.texts.get(index).is_some_and(|texts| search.matches(&texts.haystack));
+            let is_in = |search: &Search| {
+                self.cards.haystack(index).is_some_and(|haystack| search.matches(haystack))
+            };
+            let is_found = search.as_ref().is_none_or(is_in);
             let here = !self.remote.contains(&entry.id);
             let is_shown = filter.own.is_none()
                 || self.only.as_ref().is_some_and(|only| only.contains(&entry.id));
@@ -273,7 +270,7 @@ impl Derived {
     /// Over an empty wall of a library with clips: each narrowing whose removal alone shows
     /// clips again, the chosen game's sub-filters first, then the game itself, as dropping it drops
     /// them too, and last the add-on's line.
-    fn ways_back_of(&self, shown: &[ClipEntry], filter: &Filter) -> Vec<Narrowing> {
+    fn ways_back_of(&self, shown: &[Arc<ClipEntry>], filter: &Filter) -> Vec<Narrowing> {
         if !self.order.is_empty() || shown.is_empty() || !self.held.is_empty() {
             return Vec::new();
         }
@@ -294,16 +291,15 @@ impl Derived {
 
     fn select(
         &mut self,
-        shown: &[ClipEntry],
+        shown: &[Arc<ClipEntry>],
         filter: &Filter,
         today: Day,
         (hold, arrivals): (Hold, &HashSet<ClipId>),
     ) {
         self.order = self.passing(shown, filter).collect();
         self.hold(shown, hold, arrivals);
-        let day_of = |index: usize| {
-            self.texts.get(index).map_or(Day { year: 0, month: 1, day: 1 }, |texts| texts.day)
-        };
+        let day_of =
+            |index: usize| self.cards.day(index).unwrap_or(Day { year: 0, month: 1, day: 1 });
         let clips = (shown, self.order.as_slice());
         let made = groups::arrange(clips, &self.groups, filter.game.is_some(), day_of);
         let Arranged { stretches, singles } = made;
@@ -352,7 +348,7 @@ impl Derived {
 
     /// Keeps the arrivals that wait (`hold`) out of the order, with those held already (module
     /// doc, Arrivals).
-    fn hold(&mut self, shown: &[ClipEntry], hold: Hold, arrivals: &HashSet<ClipId>) {
+    fn hold(&mut self, shown: &[Arc<ClipEntry>], hold: Hold, arrivals: &HashSet<ClipId>) {
         let id_at = |index: usize| shown.get(index).map(|entry| entry.id);
         let end = match hold {
             Hold::None => 0,
@@ -380,7 +376,7 @@ impl Derived {
 
     /// The words of the clip at `index` of [`Model::shown`].
     pub fn texts(&self, index: usize) -> Option<&ClipTexts> {
-        self.texts.get(index)
+        self.cards.texts(index)
     }
 
     /// Indices into [`Model::shown`] the grid shows, newest first.
@@ -404,7 +400,7 @@ impl Derived {
 
     /// The clips of section `index` as an add-on is asked about them, newest first; `shown` is
     /// [`Model::shown`].
-    pub fn newest_first(&self, index: usize, shown: &[ClipEntry]) -> &[ContractClip] {
+    pub fn newest_first(&self, index: usize, shown: &[Arc<ClipEntry>]) -> &[ContractClip] {
         let (section, newest) = (self.sections.get(index), self.newest.get(index));
         let Some((section, newest)) = section.zip(newest) else { return &[] };
         newest.get_or_init(|| {
@@ -471,17 +467,6 @@ fn chip(filter: &Filter, choices: &Choices, field: Field) -> Chip {
     Chip { field, prefix, value, remove }
 }
 
-fn texts(entry: &ClipEntry, offset_minutes: i32) -> ClipTexts {
-    let sidecar = &entry.sidecar;
-    let title = words::title(sidecar);
-    ClipTexts {
-        meta: words::meta(&sidecar.game_name, sidecar.duration, sidecar.created, offset_minutes),
-        haystack: filter::search_text(entry, &title),
-        day: Day::of(sidecar.created, offset_minutes),
-        title,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use bsp_model::clip::ClipKind;
@@ -495,7 +480,7 @@ mod tests {
     use crate::logic::moment::Moment;
     use crate::logic::tests::{clip, kill, marker};
     use crate::logic::words::Day;
-    use crate::logic::{Model, Written};
+    use crate::logic::{Found, Model, Written};
 
     const TODAY: Day = Day { year: 2026, month: 11, day: 6 };
 
@@ -511,7 +496,8 @@ mod tests {
         ];
         let mut model = Model::default();
         let started = model.scan_started();
-        model.apply_scan(LibraryScan { entries, ..LibraryScan::default() }, started);
+        let scan = LibraryScan { entries, ..LibraryScan::default() };
+        model.apply_scan(Found::of(scan, &[]), started);
         model
     }
 
@@ -544,6 +530,20 @@ mod tests {
         );
         assert!(derived.update(&model, &favourites, (Day { day: 7, ..TODAY }, 0), Hold::None));
         assert_eq!(sections(&derived), [("Yesterday", 0..1)], "a new day renames the groups");
+    }
+
+    /// Regression: each change of a library of 5,000 clips made the words of all of them, 8 ms of a frame.
+    #[test]
+    fn a_change_makes_only_the_words_somebody_reads() {
+        let model = model();
+        let mut derived = Derived::default();
+        derived.update(&model, &Filter::default(), (TODAY, 0), Hold::None);
+        assert_eq!(derived.cards.made(), (0, 0), "the days alone");
+        assert_eq!(derived.texts(2).map(|texts| texts.title.as_str()), Some("Recording"));
+        assert_eq!(derived.cards.made(), (1, 0), "a card in view");
+        let search = Filter { search: "counter".to_owned(), ..Filter::default() };
+        derived.update(&model, &search, (TODAY, 0), Hold::None);
+        assert_eq!(derived.cards.made(), (1, 4), "a search looks through all");
     }
 
     #[test]

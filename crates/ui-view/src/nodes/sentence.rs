@@ -20,7 +20,7 @@ const ICON: f32 = tokens::GAP_14;
 /// Between a part's word and its value, and between parts.
 const WORD_GAP: f32 = tokens::SPACE_XS + tokens::SPACE_2XS;
 const PART_GAP: f32 = tokens::SPACE_S;
-/// Around what stands at the end, and the least width of a button there.
+/// Around what stands at the end, and the least width of a button with words there.
 const END: f32 = tokens::SPACE_XS;
 const BUTTON: f32 = 68.0;
 /// The most room of a text at the end.
@@ -46,7 +46,11 @@ pub(crate) fn wide<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node, id: Id) 
 
 fn end_width<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node, id: Id) -> f32 {
     let own = d.exactly_wide(ui, node, id);
-    if is_control(node) { own.max(BUTTON) } else { own.min(NOTE) }
+    match &node.kind {
+        Kind::Button { label, .. } if label.is_empty() => own,
+        _ if is_control(node) => own.max(BUTTON),
+        _ => own.min(NOTE),
+    }
 }
 
 pub(crate) fn draw<'d>(d: &mut Drawer<'d, '_>, ui: &mut Ui, node: &'d Node, id: Id, rect: Rect) {

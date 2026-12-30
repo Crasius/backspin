@@ -28,6 +28,7 @@ use crate::geometry::{Pos, Size};
 use crate::hands::Hands;
 use crate::hands::acts::Flow;
 use crate::id::Id;
+use crate::kind::item;
 use crate::paint::Seen;
 use crate::probe::Probe;
 use crate::stage::Stage;
@@ -263,7 +264,8 @@ impl<'d> Alive<'d> {
         let is_said = is_said(look) || has_live_words(node);
         self.is_on |= is_said;
         // Whoever takes a click by itself keeps it from what is around it.
-        let takes = !node.on.is_empty() || !look.menu.is_empty() || look.shows.is_some();
+        let is_plain = !node.on.is_empty() || !look.menu.is_empty();
+        let takes = is_plain || look.shows.is_some() || look.clip.is_some();
         // What cannot be used takes everything in it along.
         let is_disabled = look.disabled_because.is_some();
         let around = if is_said || takes || is_disabled || is_control(node) {
@@ -614,6 +616,8 @@ impl<'d, S: Stage<'d>> View<'d, S> {
     /// Begins a frame of the tree of `node`, which has `width` points. Before anything is asked of
     /// it: a view that is only measured begins as well.
     pub fn begin(&mut self, on: &S::Floor, node: &'d Node, id: Id, width: f32) {
+        // A tree whose first line is the whole view has nobody around it to say so.
+        self.has_carets = item::folds(node);
         let own = id.with("alive");
         let world = self.stage.world(on);
         let probe = self.probe.clone();

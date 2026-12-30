@@ -28,6 +28,11 @@ pub(crate) fn is_about_the_same(before: &Subject, now: &Subject) -> bool {
     }
 }
 
+/// Whether the user went from one clip to another.
+pub(crate) fn is_another_clip(before: &Subject, now: &Subject) -> bool {
+    matches!((before, now), (Subject::Clip(before), Subject::Clip(now)) if before.id != now.id)
+}
+
 /// Puts the clips that came ahead before those of the subject.
 pub(crate) fn join(ahead: Vec<Clip>, subject: &mut Subject) {
     if let Some(clips) = clips_of(subject) {

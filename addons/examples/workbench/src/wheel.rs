@@ -3,7 +3,7 @@
 
 use backspin::prelude::*;
 
-use crate::{Workbench, page_intro};
+use crate::page_intro;
 
 struct Preset {
     name: &'static str,
@@ -25,16 +25,29 @@ const BLACK: Color = Color::Rgba(0, 0, 0, 255);
 const WHEEL_SIZE: f32 = 280.0;
 const WHEEL_CENTER: [f32; 2] = [140.0, 140.0];
 
-impl Workbench {
-    pub fn wheel_page(&self) -> View {
+/// A color, picked on the wheel, typed or taken from the presets.
+#[component]
+pub struct ColorWheel {
+    #[default(217.0)]
+    hue: State<f64>,
+    /// Saturation across and darkness down, as the square inside the ring shows them.
+    #[default([0.76, 0.035])]
+    tone: State<[f64; 2]>,
+    #[default("#3B82F6".to_owned())]
+    hex: State<String>,
+    preset: State<usize>,
+}
+
+impl Component for ColorWheel {
+    fn view(&self) -> View {
         let intro = page_intro(
             "Accent Colour Wheel",
             "Drag the hue ring or square, nudge with arrow keys, or type a hex code.",
         );
         // Both live in the app, so all that shows the colour follows the hand at once.
-        let hue = value("wheel-hue", self.wheel_hue.get(), 0.0..=360.0).on_change(Self::set_hue);
-        let tone = place("wheel-tone", self.wheel_tone.get(), [0.0..=1.0, 0.0..=1.0])
-            .on_change(Self::set_tone);
+        let hue = value("wheel-hue", self.hue.get(), 0.0..=360.0).on_change(Self::set_hue);
+        let tone =
+            place("wheel-tone", self.tone.get(), [0.0..=1.0, 0.0..=1.0]).on_change(Self::set_tone);
         let hue_fill = hue.colors((0..=6_u8).map(|sixth| {
             let degrees = f32::from(sixth) * 60.0;
             (degrees, pure_color(degrees))
@@ -51,7 +64,9 @@ impl Workbench {
             .when(wide(660.0), Roomed::across);
         scroll(column((intro, content)).gap(Space::Large).pad(Space::Large))
     }
+}
 
+impl ColorWheel {
     /// The colour in numbers, a field to type it in and a few to pick.
     fn color_card(&self, sample: View) -> View {
         let color = self.picked_color();
@@ -78,12 +93,12 @@ impl Workbench {
     }
 
     fn hex_field(&self) -> View<String> {
-        let hex_field = field(&self.wheel_hex)
+        let hex_field = field(&self.hex)
             .named("Hex colour")
             .placeholder("#3B82F6")
             .on_change(Self::type_hex)
             .on_submit(Self::type_hex);
-        if parse_hex(&self.wheel_hex.get()).is_some() {
+        if parse_hex(&self.hex.get()).is_some() {
             hex_field
         } else {
             hex_field.invalid("Enter a 6-digit hex colour such as #3B82F6")
@@ -91,7 +106,7 @@ impl Workbench {
     }
 
     fn preset_dots(&self) -> View {
-        let picked_index = self.wheel_preset.get();
+        let picked_index = self.preset.get();
         let dots = PRESETS.iter().enumerate().map(|(index, preset)| {
             let dot = column(()).size(22.0).corners(Corners::Round).fill(preset.color);
             let face = column(dot).pad(4.0).corners(Corners::Round);
@@ -107,36 +122,36 @@ impl Workbench {
     }
 
     fn picked_color(&self) -> HueColor {
-        let [saturation, darkness] = self.wheel_tone.get();
-        HueColor { hue: self.wheel_hue.get(), saturation, brightness: 1.0 - darkness }
+        let [saturation, darkness] = self.tone.get();
+        HueColor { hue: self.hue.get(), saturation, brightness: 1.0 - darkness }
     }
 
     fn set_hue(&self, hue: f64) {
-        self.wheel_hue.set(hue.rem_euclid(360.0));
+        self.hue.set(hue.rem_euclid(360.0));
         self.show_picked_hex();
     }
 
     fn set_tone(&self, tone: [f64; 2]) {
-        self.wheel_tone.set(tone.map(|share| share.clamp(0.0, 1.0)));
+        self.tone.set(tone.map(|share| share.clamp(0.0, 1.0)));
         self.show_picked_hex();
     }
 
     fn show_picked_hex(&self) {
-        self.wheel_hex.set(hex_code(self.picked_color().rgb()));
+        self.hex.set(hex_code(self.picked_color().rgb()));
     }
 
     fn pick_preset(&self, index: usize) {
-        self.wheel_preset.set(index);
+        self.preset.set(index);
         self.type_hex(PRESETS[index].hex.to_owned());
     }
 
     fn type_hex(&self, typed: String) {
         if let Some(rgb) = parse_hex(&typed) {
             let color = HueColor::from_rgb(rgb);
-            self.wheel_hue.set(color.hue);
-            self.wheel_tone.set([color.saturation, 1.0 - color.brightness]);
+            self.hue.set(color.hue);
+            self.tone.set([color.saturation, 1.0 - color.brightness]);
         }
-        self.wheel_hex.set(typed);
+        self.hex.set(typed);
     }
 }
 

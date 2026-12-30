@@ -4,7 +4,7 @@
 use backspin::prelude::*;
 
 use crate::lists::{Selection, insert_beside, is_carried};
-use crate::{Workbench, page_intro};
+use crate::page_intro;
 
 #[derive(Clone, Debug)]
 pub struct Folder {
@@ -16,7 +16,7 @@ pub struct Folder {
     starts_closed: bool,
 }
 
-pub fn first_folders() -> Vec<Folder> {
+fn first_folders() -> Vec<Folder> {
     vec![
         folder("highlights", "Highlights", None, 24),
         folder("aces", "Aces", Some("highlights"), 9),
@@ -39,22 +39,36 @@ fn folder(id: &str, name: &str, parent: Option<&str>, clip_count: u32) -> Folder
     }
 }
 
-impl Workbench {
-    pub fn folders_page(&self) -> View {
+/// The tree of folders, and a line about what was done last.
+#[component]
+pub struct ClipFolders {
+    #[default(first_folders())]
+    folders: State<Vec<Folder>>,
+    #[default(Selection::only("highlights"))]
+    selection: State<Selection>,
+    /// The id of the folder that is being renamed.
+    renaming: State<Option<String>>,
+    note: State<Option<String>>,
+}
+
+impl Component for ClipFolders {
+    fn view(&self) -> View {
         let intro = page_intro(
             "Clip Folders",
             "Organise nested clip folders with keyboard arrows, inline rename and drag-and-drop.",
         );
-        let note = self.folders_note.get().map(|note| small(note).muted());
+        let note = self.note.get().map(|note| small(note).muted());
         scroll(
-            column((intro, self.folder_toolbar(), self.folder_tree(), note))
+            column((intro, self.toolbar(), self.folder_tree(), note))
                 .gap(Space::Medium)
                 .pad(Space::Large),
         )
     }
+}
 
-    fn folder_toolbar(&self) -> View {
-        let picked_count = self.folders_selection.get().ids.len();
+impl ClipFolders {
+    fn toolbar(&self) -> View {
+        let picked_count = self.selection.get().ids.len();
         let help =
             "· Click, Ctrl+click, Shift+click, right-click menu, F2 to rename, drag to move.";
         row((
@@ -88,8 +102,8 @@ impl Workbench {
 
     fn folder_item(&self, folder: &Folder, folders: &[Folder]) -> View {
         let id = &folder.id;
-        let selection = self.folders_selection.get();
-        let is_renaming = self.folders_renaming.get().as_ref() == Some(id);
+        let selection = self.selection.get();
+        let is_renaming = self.renaming.get().as_ref() == Some(id);
         let folder_icon =
             if folder.starts_closed { Icon::FOLDER_SIMPLE } else { Icon::FOLDER_OPEN };
 
@@ -120,25 +134,25 @@ impl Workbench {
     }
 
     fn pick_folder(&self, id: String) {
-        self.folders_renaming.set(None);
-        self.folders_selection.set(Selection::only(&id));
+        self.renaming.set(None);
+        self.selection.set(Selection::only(&id));
     }
 
     fn toggle_folder(&self, id: String) {
-        self.folders_selection.update(|selection| selection.toggle(&id));
+        self.selection.update(|selection| selection.toggle(&id));
     }
 
     fn pick_folders_up_to(&self, id: String) {
         let ids: Vec<String> = self.folders.get().into_iter().map(|folder| folder.id).collect();
-        self.folders_selection.update(|selection| selection.extend_to(&id, &ids));
+        self.selection.update(|selection| selection.extend_to(&id, &ids));
     }
 
     fn start_renaming(&self, id: String) {
-        self.folders_renaming.set(Some(id));
+        self.renaming.set(Some(id));
     }
 
     fn rename_folder(&self, id: String, typed_name: String) {
-        self.folders_renaming.set(None);
+        self.renaming.set(None);
         let new_name = typed_name.trim();
         if new_name.is_empty() {
             return;
@@ -148,7 +162,7 @@ impl Workbench {
                 new_name.clone_into(&mut renamed.name);
             }
         });
-        self.folders_note.set(Some(format!("Renamed folder to \"{new_name}\"")));
+        self.note.set(Some(format!("Renamed folder to \"{new_name}\"")));
     }
 
     fn add_top_folder(&self) {
@@ -173,7 +187,7 @@ impl Workbench {
             let deleted_ids = ids_within(folders, &id);
             folders.retain(|folder| !deleted_ids.contains(&folder.id));
         });
-        self.folders_selection.update(|selection| selection.remove(&id));
+        self.selection.update(|selection| selection.remove(&id));
     }
 
     fn move_folders_to_top(&self, carried: Carried) {
@@ -194,19 +208,19 @@ impl Workbench {
             }
         });
         let moved_count = carried.all().count();
-        self.folders_note.set(Some(format!("Moved {moved_count} folder(s)")));
+        self.note.set(Some(format!("Moved {moved_count} folder(s)")));
     }
 }
 
 fn folder_menu(id: &str) -> [Entry; 4] {
     let id = id.to_owned();
     [
-        entry("New subfolder", Workbench::add_subfolder.with(id.clone())).icon(Icon::PLUS),
-        entry("Rename", Workbench::start_renaming.with(id.clone()))
+        entry("New subfolder", ClipFolders::add_subfolder.with(id.clone())).icon(Icon::PLUS),
+        entry("Rename", ClipFolders::start_renaming.with(id.clone()))
             .icon(Icon::PENCIL_SIMPLE)
             .key("F2"),
         separator(),
-        entry("Delete", Workbench::delete_folder.with(id)).icon(Icon::TRASH).danger(),
+        entry("Delete", ClipFolders::delete_folder.with(id)).icon(Icon::TRASH).danger(),
     ]
 }
 

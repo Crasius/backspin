@@ -374,9 +374,32 @@ fn player(name: &str, kills: u32) -> View {
 
 `.styled(tile)` puts a look with a name on anything.
 
+A function can also tell what the user did. It takes an `Output` and puts it where the click is, and whoever calls it says where that leads:
+
+```rust
+fn note_line(note: &Note, on_delete: Output) -> View {
+    row((text(&note.text).grow(), button("Delete").on_click(on_delete)))
+}
+```
+
+```rust
+let line_of = |note: Note| note_line(&note, Output::to(Self::delete_note.with(note.id)));
+column(each(self.notes.get(), |note| note.id, line_of))
+```
+
+What a function remembers is a `local`. Every row of an `each(..)` has its own; elsewhere `scope("left", || ..)` gives one more room for its names, and the log names the line if you forget.
+
+```rust
+fn counter(name: &str) -> View {
+    let count = local(name, 0);
+    let more = count.clone();
+    button(format!("{name}: {}", count.get())).on_click(move || more.update(|own| *own += 1))
+}
+```
+
 ### Components
 
-Write a component when a part does something of its own: it remembers something, its buttons have handlers of their own, or it tells the view around it what the user did. For everything else a function is shorter.
+Write a component when a part has handlers of its own, or remembers and tells more than one thing. For everything else a function is shorter.
 
 A component is a struct. Its fields say what goes in, what comes out and what it remembers:
 
@@ -493,15 +516,6 @@ A few things to know:
 - **Which is which.** A component is known by the line that makes it, so what comes and goes before it changes nothing. In a list `each(..)` tells them apart. Where one line makes several without it, say `.id(..)`; the log names the line if you forget. What is no longer shown forgets everything: a row that scrolls out of a `list(..)`, the panel of a clip when another one is opened.
 - **Work of its own.** `async fn run(&self) -> Result` in `impl Component` begins when the component appears and ends when it is gone: a picture to load, a number to count up.
 - **In a dialog.** `impl Sheet for NoteRow {}` makes it the content of one: `sheet::open("Note", NoteRow::new(note).on_save(Self::change_note.with(id)))`.
-- **In a function.** `local` remembers something there: every row of an `each(..)` has its own, and elsewhere `scope("left", || ..)` gives one more room for its names.
-
-```rust
-fn counter(name: &str) -> View {
-    let count = local(name, 0);
-    let more = count.clone();
-    button(format!("{name}: {}", count.get())).on_click(move || more.update(|own| *own += 1))
-}
-```
 
 A test opens a component alone, without an add-on around it:
 

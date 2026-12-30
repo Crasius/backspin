@@ -357,6 +357,10 @@ fn counter(name: &str) -> View {
     button(format!("{name}: {}", count.get())).on_click(move || more.update(|own| *own += 1))
 }
 
+fn note_line(note: &Note, on_delete: Output) -> View {
+    row((text(&note.text).grow(), button("Delete").on_click(on_delete)))
+}
+
 type NoteId = u32;
 
 #[data]
@@ -375,6 +379,7 @@ impl Addon for Coach {
     fn setup(app: &mut Setup<Self>) {
         app.page("notes", "Notes", Self::notes);
         app.page("tags", "Tags", Self::tags);
+        app.page("lines", "Lines", Self::lines);
     }
 }
 
@@ -441,6 +446,11 @@ impl Coach {
 
     fn tags(&self) -> View {
         row(each(self.tags.get(), String::clone, |name| Tag::new(name).on_remove(Self::remove_tag)))
+    }
+
+    fn lines(&self) -> View {
+        let line_of = |note: Note| note_line(&note, Output::to(Self::delete_note.with(note.id)));
+        column(each(self.notes.get(), |note| note.id, line_of))
     }
 
     fn remove_tag(&self, name: String) {
@@ -530,6 +540,9 @@ fn the_rows_and_the_tags_tell_the_view_around_them() {
     assert!(notes.sees("Smoke too late") && notes.sees("Good call"));
     notes.click("Delete");
     assert!(!notes.sees("Smoke too late") && notes.sees("Good call"));
+    let mut lines = app.page("lines");
+    lines.click("Delete");
+    assert!(!lines.sees("Good call"));
     let mut tags = app.page("tags");
     tags.click("Remove");
     assert!(!tags.sees("Ace") && tags.sees("Clutch"));

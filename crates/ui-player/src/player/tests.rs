@@ -52,7 +52,6 @@ pub(super) fn player(clock: &Arc<ManualClock>, audio: &Arc<Shared>) -> Core {
         height: 180,
         frame_rate: FrameRate::fps(30),
         truncated: false,
-        backend: bsp_decode::Backend::Pattern,
         tracks: vec![TrackInfo { kind: AudioTrackKind::Game, slot: Some(0) }],
         byte_times: crate::state::ByteTimes::default(),
         index: Arc::new(VideoIndex::new(&timing).unwrap()),
@@ -236,7 +235,7 @@ fn a_seek_before_the_start_while_playing_starts_the_sound_at_zero() {
         .try_iter()
         .filter_map(|command| match command {
             Command::Play { sound, .. } => sound,
-            Command::Show { .. } | Command::Pause { .. } | Command::Rest => None,
+            Command::Show { .. } | Command::Pause | Command::Rest => None,
         })
         .last()
         .unwrap();

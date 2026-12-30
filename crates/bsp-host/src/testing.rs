@@ -3,7 +3,6 @@
 
 use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use backspin_contract::Blob;
@@ -75,7 +74,7 @@ pub struct Clips {
 impl Clips {
     pub fn read(paths: AppPaths) -> Self {
         let library = Library::default();
-        let mut desk = Desk::new(paths, PathBuf::new(), library.clone(), Box::new(|_| {}));
+        let mut desk = Desk::new(paths, None, library.clone(), Box::new(|_| {}));
         desk.load_clips();
         Self { library, desk, wall: Wall::default() }
     }

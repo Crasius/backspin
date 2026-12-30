@@ -11,7 +11,7 @@
 //! - **A failure** is its sentence and its ways out ([`failure`]; UW-01, UW-03). Which export a way
 //!   acts on is [`target`]: the first failed one that offers it.
 
-use bsp_decode::{Backend, DecodeError, Refusal, RuntimeState};
+use bsp_decode::{DecodeError, Refusal};
 use bsp_i18n::t;
 use bsp_ipc::{DecodeLack, ExportFailure, ExportStep, Undecodable, VideoAsk};
 use bsp_model::clip::VideoCodec;
@@ -284,9 +284,7 @@ fn file_name(file: &std::path::Path) -> String {
 fn decoder_sentence(why: Undecodable) -> &'static str {
     let error = match why {
         Undecodable::NoAdapter => DecodeError::NoAdapter,
-        Undecodable::NoBackend { vendor } => DecodeError::NoBackend { vendor },
-        // Every state of the runtime has the one sentence: update the driver.
-        Undecodable::Driver => DecodeError::Runtime(RuntimeState::Missing),
+        Undecodable::Driver { version } => DecodeError::Driver { version },
         Undecodable::Refused { codec, full_chroma, bit_depth, lacks } => {
             let why = match lacks {
                 DecodeLack::Codec => Refusal::Codec,
@@ -295,15 +293,14 @@ fn decoder_sentence(why: Undecodable) -> &'static str {
                 DecodeLack::Size => Refusal::Size,
                 DecodeLack::Chroma => Refusal::Chroma,
                 DecodeLack::Order => Refusal::Order,
-                DecodeLack::Grain => Refusal::Grain,
                 DecodeLack::Crop => Refusal::Crop,
                 DecodeLack::Changes => Refusal::Changes,
                 DecodeLack::Kind => Refusal::Kind,
             };
             DecodeError::Refused { codec, full_chroma, bit_depth, why }
         }
-        // The sentence names neither the backend nor the call that failed.
-        Undecodable::Failed => DecodeError::Failed { backend: Backend::Nvdec, call: "", code: 0 },
+        // The sentence does not name the call that failed.
+        Undecodable::Failed => DecodeError::Failed { call: "", code: 0 },
     };
     error.sentence()
 }
@@ -450,7 +447,7 @@ mod tests {
         let unreadable = [
             ExportFailure::TenBit,
             ExportFailure::Undecodable(refused(DecodeLack::FullChroma)),
-            ExportFailure::Undecodable(Undecodable::Driver),
+            ExportFailure::Undecodable(Undecodable::Driver { version: 1 }),
             ExportFailure::Source,
         ];
         for reason in unreadable {
@@ -461,7 +458,7 @@ mod tests {
         assert_eq!(card, "This graphics card cannot decode HEVC in 4:4:4.");
         let card = said(ExportFailure::Undecodable(refused(DecodeLack::Size))).0;
         assert_eq!(card, "This graphics card cannot decode a picture this large.");
-        let driver = said(ExportFailure::Undecodable(Undecodable::Driver)).0;
+        let driver = said(ExportFailure::Undecodable(Undecodable::Driver { version: 1 })).0;
         assert_eq!(driver, "Update the graphics driver to play clips.");
         let failed = said(ExportFailure::Undecodable(Undecodable::Failed));
         assert_eq!(failed, ("The graphics card's decoder failed.".to_owned(), vec![Act::TryAgain]));

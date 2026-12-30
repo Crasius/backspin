@@ -3,21 +3,19 @@
 //!
 //! - **Who knows what.** The recorder names the GPUs with their driver version and what their
 //!   encoder takes (`Notice::Gpus`). What the decoder plays only the player can ask
-//!   (`ui_player::hardware::full_chroma`, the shell passes it in [`crate::Setup::playback`]):
-//!   the question loads the driver's decoder and makes a CUDA context, which the recorder never
-//!   does.
+//!   (`ui_player::hardware::full_chroma`, the shell passes it in [`crate::Setup::playback`]).
 //! - **When it is asked.** Once per run, on a background worker, when the GPUs are known, the
 //!   GPU that records encodes some 4:4:4, and the settings hold no answer about that GPU with
 //!   that driver. A GPU whose encoder has no 4:4:4 is never asked: nothing could be offered.
 //! - **Where the answer goes.** Into `Settings::playback`, saved with the settings, so the
-//!   recorder reads it and the next start of the app asks nothing. A new driver version makes
-//!   the stored answer stale and the question is asked again.
+//!   recorder reads it and the next start of the app asks nothing. A new driver version, or another
+//!   decoder in the app, makes the stored answer stale and the question is asked again.
 //! - **Until it answers**, and when the decoder cannot be asked, the row is hidden and the
 //!   search does not find it; a stored 4:4:4 then records 4:2:0, which the recorder reports.
 
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
-use bsp_model::control::{FullChroma, GpuInfo, PlaybackSupport};
+use bsp_model::control::{AskedDecoder, FullChroma, GpuInfo, PlaybackSupport};
 use bsp_model::settings::Settings;
 use ui_base::runtime::Spawner;
 
@@ -102,7 +100,8 @@ fn is_missing(settings: &Settings, gpus: &[GpuInfo]) -> bool {
 fn kept(answer: Result<(String, FullChroma), String>, gpus: &[GpuInfo]) -> Option<PlaybackSupport> {
     let (name, full_chroma) = answer.ok()?;
     let gpu = gpus.iter().find(|gpu| gpu.name == name && gpu.driver != 0)?;
-    Some(PlaybackSupport { gpu: name, driver: gpu.driver, full_chroma })
+    let asked = AskedDecoder::Windows;
+    Some(PlaybackSupport { gpu: name, driver: gpu.driver, asked, full_chroma })
 }
 
 #[cfg(test)]
@@ -136,10 +135,10 @@ mod tests {
         assert!(!is_missing(&settings, &[]));
 
         let answer = kept(Ok(("GPU".to_owned(), plays)), &gpus).unwrap();
-        assert_eq!(
-            answer,
-            PlaybackSupport { gpu: "GPU".to_owned(), driver: 7, full_chroma: plays }
-        );
+        let (name, asked) = ("GPU".to_owned(), AskedDecoder::Windows);
+        assert_eq!(answer, PlaybackSupport { gpu: name, driver: 7, asked, full_chroma: plays });
+        settings.playback.push(PlaybackSupport { asked: AskedDecoder::Vendor, ..answer.clone() });
+        assert!(is_missing(&settings, &gpus), "another decoder said that");
         settings.playback.push(answer);
         assert!(!is_missing(&settings, &gpus), "answered for this driver");
         assert!(is_missing(&settings, &[gpu("GPU", 8, CodecSupport::TenBit)]), "a new driver");

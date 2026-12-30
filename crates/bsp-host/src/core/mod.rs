@@ -388,6 +388,11 @@ impl Core {
             }
             self.tell();
         }
+        self.end(events);
+    }
+
+    /// Ends every add-on and every storage; `events` is what may still wait for an answer.
+    fn end(&mut self, events: &Receiver<Event>) {
         self.end_calls();
         let ids: Vec<String> = self.addons.keys().cloned().collect();
         for id in ids {

@@ -1,9 +1,15 @@
 //! The Win32 calls behind [`crate::time`]: the performance counter and the precise system time
-//! of [`crate::time::QpcClock`], and the local UTC offset.
+//! of [`crate::time::QpcClock`], and the local UTC offset; and the one behind [`crate::unfinished`],
+//! the mark that deletes a file with its last handle.
 #![expect(
     unsafe_code,
-    reason = "Win32 calls for the clock and the time zone; each block is one documented call"
+    reason = "Win32 calls for the clock, the time zone and a file's end; each block is one documented \
+              call"
 )]
+
+mod doom;
+
+pub use doom::set_doomed;
 
 /// `GetTimeZoneInformation`'s answer while daylight saving time is in effect (winnt.h);
 /// `windows-sys` has it only in a feature module nothing else here needs.

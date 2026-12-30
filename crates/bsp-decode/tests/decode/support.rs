@@ -5,10 +5,10 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use bsp_decode::HostPicture;
 use bsp_decode::test_support::Fixture;
+use bsp_decode::{HostPicture, Room};
 use bsp_media::test_support::{TempDir, write_clip, write_full_chroma_clip, write_nal_clip};
-use bsp_media::{Mp4File, VideoConfig};
+use bsp_media::{FrameData, Mp4File, VideoConfig};
 use bsp_model::clip::VideoCodec;
 use md5::{Digest, Md5};
 
@@ -18,10 +18,12 @@ pub const FIXTURES: [Fixture; 4] = [Fixture::Av1, Fixture::Hevc, Fixture::H264, 
 pub struct Clip {
     pub path: PathBuf,
     pub config: VideoConfig,
-    pub samples: Vec<Vec<u8>>,
+    pub frames: Vec<FrameData>,
     /// Each keyframe's sample alone, for a decoder that starts there; empty for other frames.
-    pub starts: Vec<Vec<u8>>,
+    pub starts: Vec<FrameData>,
     pub keyframes: Vec<bool>,
+    /// Whether the frames are stored in another order than shown.
+    pub is_reordered: bool,
     /// The folder of a clip that a test wrote.
     _dir: Option<TempDir>,
 }
@@ -41,25 +43,26 @@ impl Clip {
     pub fn read(path: PathBuf) -> Self {
         let file = Mp4File::open(&path).unwrap();
         let track = file.video_track().unwrap();
-        let config = file.track(track).unwrap().spec.as_video().unwrap().config.clone();
-        let infos = file.samples(track);
-        let (mut samples, mut starts) = (Vec::new(), Vec::new());
-        for (index, info) in infos.iter().enumerate() {
-            let (mut sample, mut start) = (Vec::new(), Vec::new());
-            file.read_sample(track, index, &mut sample).unwrap();
+        let own = file.track(track).unwrap();
+        let config = own.spec.as_video().unwrap().config.clone();
+        let (mut frames, mut starts) = (Vec::new(), Vec::new());
+        for (index, info) in own.samples.iter().enumerate() {
+            let (mut frame, mut start) = (FrameData::default(), FrameData::default());
+            file.read_frame(track, index, &mut frame).unwrap();
             if info.keyframe {
                 file.read_start(track, index, &mut start).unwrap();
             }
-            samples.push(sample);
+            frames.push(frame);
             starts.push(start);
         }
-        let keyframes = infos.iter().map(|info| info.keyframe).collect();
-        Self { path, config, samples, starts, keyframes, _dir: None }
+        let keyframes = own.samples.iter().map(|info| info.keyframe).collect();
+        let is_reordered = own.is_reordered();
+        Self { path, config, frames, starts, keyframes, is_reordered, _dir: None }
     }
 
-    /// The `index`th sample, as the player hands it to the decoder (it may be rewritten).
-    pub fn sample(&self, index: usize) -> Vec<u8> {
-        self.samples[index].clone()
+    /// The room for a decoder of it with `held` pictures out at once.
+    pub fn room(&self, held: usize) -> Room {
+        Room { held, is_reordered: self.is_reordered }
     }
 }
 

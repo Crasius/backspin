@@ -59,7 +59,7 @@ pub struct TrackSummary {
 }
 
 impl ClipWriter<'_> {
-    /// Writes the file atomically (`<path>.part`, then a rename).
+    /// Writes the file atomically (`super::mp4`).
     pub fn write(&self, path: &Path) -> Result<ClipSummary> {
         let mut data: Vec<Vec<&[u8]>> = Vec::with_capacity(self.tracks.len());
         let mut inputs = Vec::with_capacity(self.tracks.len());
@@ -102,7 +102,7 @@ pub struct SourcedClip<'a> {
 }
 
 impl SourcedClip<'_> {
-    /// Writes the file atomically (`<path>.part`, then a rename), asking `source` for each
+    /// Writes the file atomically (`super::mp4`), asking `source` for each
     /// sample's bytes once, in file order.
     pub fn write(&self, path: &Path, source: &mut dyn SampleSource) -> Result<ClipSummary> {
         let inputs: Vec<_> =

@@ -4,7 +4,7 @@
 use std::io;
 use std::sync::Arc;
 
-use bsp_decode::{Backend, DecodeError};
+use bsp_decode::DecodeError;
 use bsp_i18n::t;
 use bsp_media::MediaError;
 use bsp_model::clip::AudioTrackKind;
@@ -170,8 +170,6 @@ pub struct ClipInfo {
     pub frame_rate: FrameRate,
     /// A recording that ended without its index: it plays to its last complete fragment.
     pub truncated: bool,
-    /// Whose decoder its video decodes on.
-    pub backend: Backend,
     /// The audio tracks in file order.
     pub tracks: Vec<TrackInfo>,
     /// Where its time lies in its file's bytes.

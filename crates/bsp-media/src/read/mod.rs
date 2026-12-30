@@ -40,12 +40,14 @@ mod walk;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use counting::{CountingSource, ReadLog};
-pub use file::Mp4File;
+pub use file::{FrameData, Mp4File};
 #[cfg(any(test, feature = "test-support"))]
 pub use fixture::{Half, write_rendition};
 pub use layout::Layout;
 pub use rendition::{Refusal, Rendition};
 pub use source::{ByteSource, FileSource, SourceIdentity};
+
+use std::ops::RangeInclusive;
 
 use bsp_model::time::TimeSpan;
 
@@ -86,8 +88,8 @@ impl Track {
         self.spec.timescale()
     }
 
-    /// Whether its samples are stored in another order than they are shown in: the bytes that
-    /// [`Mp4File::read_sample`] gives for one are then no sample of a new file.
+    /// Whether its samples are stored in another order than they are shown in: copied one after the other
+    /// they make no video.
     pub fn is_reordered(&self) -> bool {
         self.order.is_some()
     }
@@ -110,6 +112,15 @@ impl Track {
             .duration_ticks(self.timescale(), self.movie_timescale)
             .map_or(self.media_end(), |d| start.saturating_add(d).min(self.media_end()));
         (start, end.max(start))
+    }
+
+    /// The samples that show: from the one at the presented start, which may have begun before it, to the
+    /// last one that starts before the presented end. `None` when none does.
+    pub fn presented_samples(&self) -> Option<RangeInclusive<usize>> {
+        let (start, end) = self.presented_range();
+        let last = self.sample_at(end.saturating_sub(1)).filter(|_| start < end)?;
+        let first = self.sample_at(start).unwrap_or(0);
+        (first <= last).then_some(first..=last)
     }
 
     /// When media tick `pts` is presented, from the file's presentation start.

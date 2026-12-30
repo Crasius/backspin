@@ -28,14 +28,14 @@ use std::sync::Arc;
 use bsp_gpu::{Colours, GpuDevice, GpuError, IN_FLIGHT, PictureLease, Shrinker};
 pub use bsp_media::RgbaImage;
 use bsp_media::still::{self, Fit, Shown};
-use bsp_media::{MediaError, Mp4File, VideoConfig};
+use bsp_media::{FrameData, MediaError, Mp4File, VideoConfig};
 use bsp_model::time::TimeSpan;
 use bsp_model::units::FrameSize;
 
 use crate::contract::check;
-use crate::decoder::{Decoded, Decoder};
+use crate::decoder::{Decoded, Decoder, Room};
 use crate::error::DecodeError;
-use crate::gpu::{self, Backend, Gpu};
+use crate::gpu::{self, Gpu};
 use queue::{Made as Heard, Press, Queue};
 
 /// Pictures a still holds at once beside the decoder's own: the one the card averages, for each still
@@ -125,7 +125,8 @@ pub struct Maker {
     /// The GPU the caller named; none for the process's ([`crate::open`]).
     gpu: Option<Gpu>,
     card: Option<Card>,
-    decoder: Option<(VideoConfig, Decoder)>,
+    /// The last one, with the stream and the room it was opened for.
+    decoder: Option<(VideoConfig, Room, Decoder)>,
 }
 
 /// What makes the small pictures on the card.
@@ -140,7 +141,7 @@ fn no_picture(error: &GpuError) -> DecodeError {
         GpuError::Call { source, .. } => i64::from(source.code().0),
         _ => 0,
     };
-    DecodeError::Failed { backend: Backend::D3d11, call: "the small picture", code }
+    DecodeError::Failed { call: "the small picture", code }
 }
 
 /// A frame on the card and the small picture it is to become.
@@ -243,17 +244,18 @@ impl Maker {
         let (index, track) = still::video(file)?;
         let config = &track.spec.as_video().ok_or(MediaError::NoVideo)?.config;
         check(file, index)?;
-        let decoded = self.decode(file, index, config, shown)?;
+        let room = Room { held: HELD, is_reordered: track.is_reordered() };
+        let decoded = self.decode((file, index), (config, room), shown)?;
         let info = config.info();
         match decoded {
             Decoded::Texture { picture, .. } => {
                 let (width, height) = fit.of((picture.shown().width, picture.shown().height));
-                let (kr, kb) = still::matrix(&info);
+                let (kr, kb) = still::matrix(info.color);
                 let colours = Colours { kr, kb, full_range: info.full_range };
                 let size = FrameSize::new(width, height);
                 Ok(Found::OnTheCard(Piece { picture, size, colours }))
             }
-            other => Ok(Found::Made(still::to_rgba(&other.into_host()?, fit, &info))),
+            Decoded::Host(frame) => Ok(Found::Made(still::to_rgba(&frame, fit, &info))),
         }
     }
 
@@ -261,44 +263,32 @@ impl Maker {
     /// failed is not kept.
     fn decode(
         &mut self,
-        file: &Mp4File,
-        index: usize,
-        config: &VideoConfig,
+        (file, index): (&Mp4File, usize),
+        (config, room): (&VideoConfig, Room),
         shown: Shown,
     ) -> Result<Decoded, StillError> {
         let mut decoder = match self.decoder.take() {
-            Some((own, mut decoder)) if own == *config => {
-                decoder.flush()?;
+            Some((own, had, mut decoder)) if own == *config && had == room => {
+                decoder.flush();
                 decoder
             }
             _ => match &self.gpu {
-                Some(gpu) => Decoder::textures(gpu, config, HELD)?,
-                None => gpu::open(config, HELD)?.0,
+                Some(gpu) => Decoder::open(gpu, config, room)?,
+                None => gpu::open(config, room)?,
             },
         };
         decoder.prime()?;
-        let wanted = i64::try_from(shown.frame).unwrap_or(i64::MAX);
-        let is_wanted = |pts| pts == wanted;
-        let (mut sample, mut found) = (Vec::new(), None);
+        let (mut data, mut found) = (FrameData::default(), None);
         for at in shown.key..=shown.frame {
             if at == shown.key {
-                file.read_start(index, at, &mut sample)?;
+                file.read_start(index, at, &mut data)?;
             } else {
-                file.read_sample(index, at, &mut sample)?;
+                file.read_frame(index, at, &mut data)?;
             }
-            decoder.send(&mut sample, i64::try_from(at).unwrap_or(i64::MAX), &is_wanted)?;
-            while let Some(output) = decoder.receive(&is_wanted)? {
-                found = found.or(output.frame);
-            }
+            found = decoder.send(&data, at == shown.frame)?;
         }
-        while found.is_none() {
-            let Some(output) = decoder.drain(&is_wanted)? else { break };
-            found = output.frame;
-        }
-        self.decoder = Some((config.clone(), decoder));
-        let backend = self.gpu.as_ref().map_or(Backend::D3d11, Gpu::backend);
-        let call = "the requested frame";
-        Ok(found.ok_or(DecodeError::Failed { backend, call, code: 0 })?)
+        self.decoder = Some((config.clone(), room, decoder));
+        Ok(found.ok_or(DecodeError::Failed { call: "the requested frame", code: 0 })?)
     }
 }
 
@@ -326,8 +316,7 @@ impl Press for Maker {
     }
 
     fn take(&mut self) -> Result<RgbaImage, DecodeError> {
-        let lost =
-            DecodeError::Failed { backend: Backend::D3d11, call: "a queued picture", code: 0 };
+        let lost = DecodeError::Failed { call: "a queued picture", code: 0 };
         let card = self.card.as_mut().ok_or(lost)?;
         let taken = card.shrinker.take(&card.device).map_err(|error| no_picture(&error))?;
         let (FrameSize { width, height }, pixels) = taken.ok_or(lost)?;

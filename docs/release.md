@@ -36,14 +36,14 @@ Backspin runs on Windows x64 only (Windows.Graphics.Capture, D3D11, WASAPI, the 
 | `BackspinPortable` (`windows:x64`) | `x86_64-pc-windows-msvc` | the same |
 | `BackspinSetupWithCloud`, `BackspinPortableWithCloud` (`windows:x64`) | `x86_64-pc-windows-msvc` | the same |
 
-There is no Windows arm64 build. The recorder encodes only through NVENC, AMF and oneVPL and plays only through NVDEC, AMF and oneVPL, whose x64 runtimes (`nvEncodeAPI64.dll`, `nvcuvid.dll`, `amfrt64.dll`, Intel's VPL runtime) an Arm machine does not have.
+There is no Windows arm64 build. The recorder encodes only through NVENC, AMF and oneVPL, whose x64 runtimes (`nvEncodeAPI64.dll`, `amfrt64.dll`, Intel's VPL runtime) an Arm machine does not have.
 
 - MSVC, not GNU: the target of the MSVC CRT and the Windows SDK that `xwin` downloads (above).
 - `+crt-static`: a fresh Windows need not have the Visual C++ redistributable.
 - `/IGNORE:4099`: the CRT libraries name debug files that only Microsoft has, and the release profile strips debug info anyway. `lld-link` warns about each one otherwise.
 - The icon, the asInvoker manifest and the version info come from each program's `build.rs` through `winresource`, which calls `llvm-rc` on a Linux host. Its build dependency has no Windows-only cfg, because a build dependency's cfg reads the host.
 - `ring` is compiled by `clang-cl` from the image.
-- The encoder and decoder SDKs are loaded at run time from System32 or the driver store (RL018), so nothing of them links at build time. Their headers in `crates/*/vendor/` are only the source of the hand-written bindings.
+- The encoder SDKs are loaded at run time from System32 or the driver store (RL018), so nothing of them links at build time. Their headers in `crates/*/vendor/` are only the source of the hand-written bindings.
 
 ## Packages
 
@@ -105,7 +105,7 @@ Job `secret-scan` scans with gitleaks and its default rules (`ci/secret-scan.sh`
 - **Drift**: the `notices` job runs `sh scripts/notices.sh --check`. Run it locally too when a change touches the lock, a manifest or one of the script's inputs; a stale file fails with "run sh scripts/notices.sh". After `cargo update` or a new dependency, run it and commit the file with the lock. On Windows, cargo-about and cargo-nextest share `%LOCALAPPDATA%/backspin-dev/tools` across checkouts. Each version downloads once.
 - **What it reads**: cargo-about searches every file of a crate for license texts. `ci/about.toml` names the license files of Microsoft's large bindings with their checksums, so it does not read their sources. Another text under those names makes it read the crate again.
 - It lists only what links on the Windows target, per program under its name, and a crate under a license outside `accepted` stops the build. MPL-2.0 (symphonia among them) asks to say where the source is: each entry names its repository. The workspace's own crates are `publish = false` and so not listed (`[private] ignore`).
-- The script appends what no crate brings: the Inter font's OFL text (`ui-theme`, in every program), the licenses of the NVENC, NVDEC, AMF and VPL headers the bindings were written from (each in the programs that link it) and the AnalogSense SDK's MIT notice (`bsp-input`, in the app and the recorder).
+- The script appends what no crate brings: the Inter font's OFL text (`ui-theme`, in every program), the licenses of the NVENC, AMF and VPL headers the bindings were written from (each in the programs that link it) and the AnalogSense SDK's MIT notice (`bsp-input`, in the app and the recorder).
 - The Rust standard library and the statically linked Microsoft C runtime are named by hand in the file's preamble. egui's fonts come through `epaint_default_fonts`.
 - Backspin itself is licensed under FSL-1.1-ALv2: `LICENSE` at the root, `license-file` in the workspace's manifest.
 

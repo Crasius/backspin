@@ -6,7 +6,7 @@
 //!
 //! Each test makes its own D3D11 device on the AMD adapter, its own textures and a moving
 //! gradient; nothing captures a screen or a window. What a test reads back of its stream it
-//! decodes with AMF on the same adapter (module `decode`). The tests of the sharper
+//! decodes on the same adapter (module `decode`). The tests of the sharper
 //! regions are the module `regions`.
 
 mod decode;
@@ -216,7 +216,7 @@ fn profile(codec: VideoCodec, header: &[u8]) -> u8 {
     }
 }
 
-/// What the AMD adapter's own decoder (AMF) reads of a stream under its `header`: codec,
+/// What the AMD card's decoder reads of a stream under its `header`: codec,
 /// profile, the size and pixel format every frame decodes to, and the frames decoded.
 fn read_back(codec: VideoCodec, header: &[u8], packets: &[Packet]) -> String {
     let name = if codec == VideoCodec::H264 { "h264" } else { "hevc" };
@@ -243,11 +243,11 @@ fn read_back(codec: VideoCodec, header: &[u8], packets: &[Packet]) -> String {
 
 /// Per codec at 1280 x 720 and 1920 x 1080 at 60 fps and 2560 x 1440 at 144 fps: the stream
 /// shape (keyframes on the one-second grid with their sets in band, the same sets
-/// out of band, no AUD, no B pictures) and what AMF's decoder reads back: the size, the profile,
+/// out of band, no AUD, no B pictures) and what the card's decoder reads back: the size, the profile,
 /// every frame.
 #[test]
 #[ignore = "gpu: AMD"]
-fn each_size_encodes_the_stream_shape_amf_decodes() {
+fn each_size_encodes_the_stream_shape_the_card_decodes() {
     let sizes = [(1280, 720, 60, 10), (1920, 1080, 60, 20), (2560, 1440, 144, 50)];
     for codec in codecs() {
         for (width, height, fps, mbps) in sizes {
@@ -276,7 +276,7 @@ fn each_size_encodes_the_stream_shape_amf_decodes() {
             let name = if codec == VideoCodec::H264 { "h264,High" } else { "hevc,Main" };
             assert_eq!(report, format!("{name},{width},{height},yuv420p,{frames}"), "{codec:?}");
             println!(
-                "{codec:?} {width}x{height}@{fps}: AMF decodes {report}, level and tier {:?}",
+                "{codec:?} {width}x{height}@{fps}: the card decodes {report}, level and tier {:?}",
                 level_and_tier(codec, &header)
             );
         }
@@ -568,7 +568,7 @@ fn p010_encodes_ten_bit_hevc() {
         assert_eq!(profile(codec, &header), 2, "{codec:?}: Main 10");
         let report = read_back(codec, &header, &packets);
         assert_eq!(report, format!("hevc,Main 10,{WIDTH},{HEIGHT},yuv420p10le,70"));
-        println!("P010: 70 frames of 10-bit {codec:?}: AMF decodes {report}");
+        println!("P010: 70 frames of 10-bit {codec:?}: the card decodes {report}");
     }
 }
 

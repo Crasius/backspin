@@ -111,12 +111,10 @@ write_all() {
         'Backspin.exe, Backspin Recorder.exe, Backspin Setup.exe' crates/ui-theme/assets/fonts/Inter-OFL.txt
     append_notice "$1" 'NVIDIA Video Codec SDK encoder header (MIT)' https://github.com/FFmpeg/nv-codec-headers \
         'Backspin Recorder.exe' crates/bsp-encode/vendor/nvenc/LICENSE
-    append_notice "$1" 'NVIDIA Video Codec SDK decoder headers (MIT)' https://github.com/FFmpeg/nv-codec-headers \
-        'Backspin.exe, Backspin Recorder.exe, Backspin Host.exe' crates/bsp-decode/vendor/nvdec/LICENSE
     append_notice "$1" 'AMD Advanced Media Framework headers (MIT)' https://github.com/GPUOpen-LibrariesAndSDKs/AMF \
-        'Backspin Recorder.exe, Backspin.exe, Backspin Host.exe' crates/bsp-sdk/vendor/amf/LICENSE.txt
+        'Backspin Recorder.exe' crates/bsp-sdk/vendor/amf/LICENSE.txt
     append_notice "$1" 'Intel Video Processing Library headers (MIT)' https://github.com/intel/libvpl \
-        'Backspin Recorder.exe, Backspin.exe, Backspin Host.exe' crates/bsp-sdk/vendor/vpl/LICENSE
+        'Backspin Recorder.exe' crates/bsp-sdk/vendor/vpl/LICENSE
     append_notice "$1" 'AnalogSense JavaScript SDK (MIT)' \
         https://github.com/AnalogSense/JavaScript-SDK 'Backspin Recorder.exe, Backspin.exe' \
         crates/bsp-input/AnalogSense-LICENSE.txt

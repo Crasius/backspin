@@ -9,13 +9,12 @@
 //! - Interleave: each track's samples are cut into chunks of half-second slots on the common
 //!   timeline and written slot by slot, so a player reading front to back finds audio and video
 //!   of the same moment close together.
-//! - Atomic: the file is written as `<name>.part`, synced and renamed, so the library never sees
-//!   a half-written clip.
+//! - Atomic: the file gets its name once it is whole and on the disk, so the library never sees a
+//!   half-written clip, and one that does not get there goes, also with a program that dies.
 //! - Past the system cache: its length is known before the first byte, so it goes out through
 //!   [`DirectFile`] in large aligned writes with one copy of each byte.
 
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
@@ -279,12 +278,6 @@ impl Layout<'_> {
     }
 }
 
-fn part_path(path: &Path) -> PathBuf {
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(".part");
-    path.with_file_name(name)
-}
-
 /// The file contents: the head (`ftyp`, `moov`), the `mdat` header and the payload.
 struct Contents<'a> {
     head: &'a [u8],
@@ -293,27 +286,11 @@ struct Contents<'a> {
     chunks: &'a [(i64, Chunk)],
 }
 
-/// Writes the contents to `<path>.part`, syncs it and renames it to `path`; returns the size.
+/// Writes the contents to the file `path`; returns the size.
 fn write_file(path: &Path, contents: &Contents<'_>, source: &mut dyn SampleSource) -> Result<u64> {
-    let part = part_path(path);
-    match write_part(&part, contents, source) {
-        Ok(bytes) => {
-            fs::rename(&part, path).map_err(|e| MediaError::io("rename", &part, e))?;
-            Ok(bytes)
-        }
-        Err(error) => {
-            // The partial file is useless; if removing it fails too, the `.part` stays behind
-            // and the original error is the one worth reporting.
-            let _cleanup = fs::remove_file(&part);
-            Err(error)
-        }
-    }
-}
-
-fn write_part(part: &Path, contents: &Contents<'_>, source: &mut dyn SampleSource) -> Result<u64> {
     let head = u64::try_from(contents.head.len()).unwrap_or(u64::MAX);
     let len = head + contents.mdat_header + contents.payload;
-    let mut out = DirectFile::create(part, len)?;
+    let mut out = DirectFile::create(path, len)?;
     out.write_all(contents.head)?;
     if contents.mdat_header == 16 {
         out.write_all(&1u32.to_be_bytes())?;

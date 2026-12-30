@@ -297,7 +297,9 @@ fn regions_an_encoder_cannot_take_are_one_note() {
 #[test]
 fn full_chroma_is_recorded_only_where_this_gpu_and_driver_also_play_it() {
     use bsp_model::clip::VideoCodec::{Av1, H264, Hevc};
-    use bsp_model::control::{CodecSupport, EncodeSupport, FullChroma, PlaybackSupport};
+    use bsp_model::control::{
+        AskedDecoder, CodecSupport, EncodeSupport, FullChroma, PlaybackSupport,
+    };
     use bsp_model::stats::FullChromaBlock;
 
     use crate::devices::Asked;
@@ -315,7 +317,10 @@ fn full_chroma_is_recorded_only_where_this_gpu_and_driver_also_play_it() {
         ..EncodeSupport::default()
     };
     let plays = FullChroma { hevc: CodecSupport::TenBit, ..FullChroma::default() };
-    let answer = |driver| PlaybackSupport { gpu: "GPU".to_owned(), driver, full_chroma: plays };
+    let answer = |driver| {
+        let (gpu, asked) = ("GPU".to_owned(), AskedDecoder::Windows);
+        PlaybackSupport { gpu, driver, asked, full_chroma: plays }
+    };
     let gpu = ChromaGpu { name: "GPU", driver: 7, converts: true };
     let decide = |wanted, codec, gpu, playback: &[PlaybackSupport]| {
         let health = EncoderHealth::default();

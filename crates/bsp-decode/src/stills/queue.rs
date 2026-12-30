@@ -88,10 +88,8 @@ impl<'a, T> Queue<'a, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gpu::Backend;
 
-    const LOST: DecodeError =
-        DecodeError::Failed { backend: Backend::Pattern, call: "take", code: 0 };
+    const LOST: DecodeError = DecodeError::Failed { call: "take", code: 0 };
 
     /// Makes of a piece, a number and a size, a picture whose bytes are the number.
     #[derive(Default)]

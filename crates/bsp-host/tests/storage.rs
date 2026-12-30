@@ -193,6 +193,12 @@ fn a_strangers_storage_is_asked_about_by_its_host_and_after_a_no_only_by_a_click
     let tell =
         Op::Tell { text: "looked".to_owned(), tone: Tone::Good, opens: None, asks_again: false };
     let by_itself = vec![does(1, Op::Storage(StorageOp::Check)), does(2, tell)];
+    // Not whenever its storage does something else: no number may be used twice.
+    let unless = format!(
+        "(if (i32.eqz (call $names (i64.const {})))
+           (then (return (call $answer (i32.const 0) (i32.const 0)))))",
+        i64::from_le_bytes(*b"Language")
+    );
     let setup = may(
         &[
             Permission::Storage,
@@ -206,7 +212,7 @@ fn a_strangers_storage_is_asked_about_by_its_host_and_after_a_no_only_by_a_click
     );
     let module = Module::new(setup.clone())
         .on("Show", "", vec![FromAddon::Shown { view, revision: 1, content }])
-        .on("Changed", "", by_itself)
+        .on("Changed", &unless, by_itself)
         .on("Run", "", vec![does(3, Op::Storage(StorageOp::TryAgain))])
         .made();
     write_package(&place.paths.user_packages_dir().join("cloudy"), "cloudy", &module, setup);

@@ -52,6 +52,7 @@ use bsp_model::time::{WallTime, utc_offset_minutes_at};
 use bsp_store::{AppPaths, library};
 use bsp_wasm::{Limits, thread_time};
 
+use crate::Alive;
 use crate::core::{Event, Guests, STORAGE, Stored};
 use crate::keep::{self, Keep};
 use crate::library::pictures::Pictures;
@@ -96,6 +97,8 @@ pub(crate) struct Shared {
     pub(crate) world: World,
     #[cfg(feature = "test-support")]
     pub(crate) native: Option<crate::testing::Natives>,
+    /// The code of an add-on is a file, which its thread has open.
+    pub(crate) alive: Alive,
 }
 
 impl Shared {

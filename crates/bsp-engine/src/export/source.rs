@@ -6,7 +6,9 @@
 //!   again; the decode starts at the keyframe at or before the first of them, and what lies
 //!   before it (the hidden lead-in of a trimmed clip, the frames before a range) is decoded and
 //!   dropped. Without a frame-rate cut a frame's time in the new file is its time in the clip,
-//!   from the part's first frame, in the source track's own ticks, so no time is rounded.
+//!   from the part's start, in the source track's own ticks, so no time is rounded.
+//! - **The start** is where the first frame starts, or the clip itself: a clip may start in the middle
+//!   of a frame, and shows the rest of it. The picture, the sound and the layers count from there.
 //! - **Sound, copied.** Each kept audio track keeps the samples that cover the part, as bytes,
 //!   with one AAC frame of decoder pre-roll before it and as many more as the encoder's priming
 //!   reaches back. The new track presents from the same tick the clip did
@@ -22,9 +24,9 @@
 
 use std::path::Path;
 
-use bsp_gpu::ColourRange;
+use bsp_gpu::{Colour, ColourRange};
 use bsp_media::codec::av1::Chroma;
-use bsp_media::{MediaTime, Mp4File, SampleMeta, Track, TrackSpec, VideoSpec, Window};
+use bsp_media::{MediaTime, Mp4File, SampleInfo, SampleMeta, Track, TrackSpec, VideoSpec, Window};
 use bsp_model::clip::Trim;
 use bsp_model::time::{HNS_PER_SEC, TimeSpan};
 use bsp_model::units::{Bitrate, FrameSize};
@@ -42,6 +44,8 @@ pub(crate) struct Clip {
     pub key: usize,
     pub first: usize,
     pub last: usize,
+    /// The media ticks from which to which it presents the part (module doc, The start).
+    pub ticks: (i64, i64),
 }
 
 impl Clip {
@@ -70,9 +74,8 @@ impl Clip {
         let track = file.track(video).ok_or(bsp_media::MediaError::NoVideo)?;
         let spec = track.spec.as_video().ok_or(bsp_media::MediaError::NoVideo)?;
         let (start, end) = track.presented_range();
-        let none = ExportError::Picture("a presented frame");
-        let first = track.samples.partition_point(|sample| sample.pts < start);
-        let last = track.sample_at(end - 1).filter(|last| *last >= first).ok_or(none)?;
+        let shown = track.presented_samples().ok_or(ExportError::Picture("a presented frame"))?;
+        let (first, last) = shown.into_inner();
         let (first, last) = range.map_or((first, last), |range| {
             // The frame presented at a time, as Trim finds it.
             let frame_at = |at: TimeSpan| {
@@ -87,8 +90,13 @@ impl Clip {
         let key = track
             .keyframe_at_or_before(first)
             .ok_or(ExportError::Picture("a keyframe before its first frame"))?;
+        let from = track.samples.get(first).map_or(start, |sample| sample.pts.max(start));
+        let to = track
+            .samples
+            .get(last)
+            .map_or(end, |sample| sample.pts.saturating_add(i64::from(sample.duration)).min(end));
         let (track, spec) = (track.clone(), spec.clone());
-        Ok(Self { file, video, track, spec, key, first, last })
+        Ok(Self { file, video, track, spec, key, first, last, ticks: (from, to) })
     }
 
     /// The frames of the part.
@@ -101,22 +109,23 @@ impl Clip {
         matches!(self.spec.config.info().chroma, Chroma::Yuv444)
     }
 
-    /// The range of its pictures' codes.
-    pub(crate) fn range(&self) -> ColourRange {
-        if self.spec.config.info().full_range { ColourRange::Full } else { ColourRange::Limited }
+    /// What its pictures' codes mean, as the stills and the player read it.
+    pub(crate) fn colour(&self) -> Colour {
+        let info = self.spec.config.info();
+        let range = if info.full_range { ColourRange::Full } else { ColourRange::Limited };
+        Colour { range, weights: bsp_media::still::matrix(info.color).into() }
     }
 
     pub(crate) const fn size(&self) -> FrameSize {
         FrameSize::new(self.spec.width, self.spec.height)
     }
 
-    /// When each frame of the part starts, from the first one's start, and where the last one
+    /// When each frame of the part starts, from the part's start, and where the last one
     /// ends, in the video's ticks: what a frame-rate cut picks from (`super::pick`).
     pub(crate) fn starts(&self) -> (Vec<i64>, i64) {
         let frames = self.track.samples.get(self.first..=self.last).unwrap_or(&[]);
-        let origin = frames.first().map_or(0, |sample| sample.pts);
-        let (start, end) = self.part();
-        (frames.iter().map(|sample| sample.pts - origin).collect(), end - start)
+        let (start, end) = self.ticks;
+        (frames.iter().map(|sample| sample.pts.max(start) - start).collect(), end - start)
     }
 
     /// The part's length.
@@ -135,10 +144,8 @@ impl Clip {
     /// editor's player gives the frame.
     pub(crate) fn presented_at(&self, index: usize) -> TimeSpan {
         let track = &self.track;
-        track
-            .samples
-            .get(index)
-            .map_or(TimeSpan::ZERO, |sample| track.presentation_time(sample.pts))
+        let start = track.samples.get(index).map(|sample| sample.pts.max(self.ticks.0));
+        start.map_or(TimeSpan::ZERO, |start| track.presentation_time(start))
     }
 
     /// The video's bitrate as the file holds it: its samples' bytes over their time.
@@ -153,18 +160,17 @@ impl Clip {
     /// The part's first tick and the tick after its last, on the clip's presentation timeline
     /// in the video's ticks.
     pub(crate) fn part(&self) -> (i64, i64) {
-        let track = &self.track;
-        let shift = track.shift();
-        let (_, presented_end) = track.presented_range();
-        let first = track.samples.get(self.first).map_or(0, |sample| sample.pts);
-        let end = track.samples.get(self.last).map_or(presented_end, |sample| {
-            (sample.pts + i64::from(sample.duration)).min(presented_end)
-        });
-        (first + shift, end + shift)
+        let shift = self.track.shift();
+        (self.ticks.0 + shift, self.ticks.1 + shift)
     }
 
-    /// The new file's window when it keeps the clip's frame times: from its first frame to the
-    /// end of its last.
+    /// When the clip's own `sample` starts in the new file, in the video's ticks: before 0 for one that
+    /// began before the part.
+    pub(crate) fn time_of(&self, sample: &SampleInfo) -> i64 {
+        sample.pts - self.ticks.0
+    }
+
+    /// The new file's window when it keeps the clip's frame times: the part.
     pub(crate) fn window(&self) -> Window {
         let (start, end) = self.part();
         let timescale = self.track.timescale();
@@ -174,10 +180,11 @@ impl Clip {
     /// The time and length of presented frame `frame` (0 the first) in the new file, in the
     /// video's ticks.
     pub(crate) fn frame_time(&self, frame: usize) -> Option<(i64, u32)> {
-        let track = &self.track;
-        let first = track.samples.get(self.first)?.pts;
-        let sample = track.samples.get(self.first + frame)?;
-        Some((sample.pts - first, sample.duration))
+        let (start, end) = self.ticks;
+        let sample = self.track.samples.get(self.first + frame)?;
+        let ends = sample.pts.saturating_add(i64::from(sample.duration)).min(end);
+        let starts = sample.pts.max(start);
+        Some((starts - start, u32::try_from(ends - starts).ok()?))
     }
 
     /// The copied audio tracks of the new file, in the clip's order. `keep` holds one flag per
@@ -306,6 +313,40 @@ mod tests {
         let first = plan.samples[0].pts + i64::from(plan.spec.as_audio().unwrap().priming);
         let (start, _) = source.presented_range();
         assert_eq!(first, start + source.shift());
+    }
+
+    /// Half of the first frame lies before the clip's start: its rest shows, and the picture, the sound
+    /// and the layers count from there.
+    #[test]
+    fn a_clip_that_starts_within_a_frame_starts_with_the_rest_of_it() {
+        let dir = TempDir::new("export-source-within");
+        let path = dir.join("clip.mp4");
+        let half = test_support::fixture().frame_ticks() / 2;
+        let at = |halves: i64| MediaTime::new(halves * half, 90_000);
+        let written = |start, end| {
+            let window = Window { start: at(start), end: at(end) };
+            test_support::write_clip(&path, &[AudioTrackKind::Game], Some(window));
+            Clip::open(&path, None).unwrap()
+        };
+        let clip = written(21, 40);
+        assert_eq!((clip.key, clip.first, clip.last), (0, 10, 19));
+        let short = u32::try_from(half).unwrap();
+        assert_eq!(clip.frame_time(0), Some((0, short)));
+        assert_eq!(clip.frame_time(1), Some((half, 2 * short)));
+        assert_eq!((clip.presented_at(10), clip.part()), (TimeSpan::ZERO, (0, 19 * half)));
+        let (starts, end) = clip.starts();
+        assert_eq!((&starts[..3], end), (&[0, half, 3 * half][..], 19 * half));
+        assert_eq!(clip.time_of(&clip.track.samples[10]), -half, "kept whole, its start is hidden");
+        let source = clip.file.track(clip.file.audio_tracks().next().unwrap()).unwrap();
+        let audio = clip.audio(&[]);
+        let hidden = i64::from(audio[0].spec.as_audio().unwrap().priming);
+        assert_eq!(audio[0].samples[0].pts + hidden, 0, "the sound starts with the picture");
+        let from = source.samples[audio[0].first].pts + hidden;
+        assert_eq!(from, source.presented_range().0, "and with all the clip has of it");
+        // One frame, cut on both sides.
+        let clip = written(20, 21);
+        assert_eq!((clip.frames(), clip.frame_time(0)), (1, Some((0, short))));
+        assert_eq!(clip.window().end, at(1));
     }
 
     #[test]

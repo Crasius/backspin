@@ -24,7 +24,7 @@ pub(super) fn receive(core: &mut Core) -> bool {
         any = true;
         match output {
             Output::Opened(described) => opened(core, *described),
-            Output::Failed(reason) => core.state = PlayerState::Failed(reason),
+            Output::Failed(reason) => core.fail(reason),
             Output::Frame(frame) => deliver(core, frame),
         }
     }

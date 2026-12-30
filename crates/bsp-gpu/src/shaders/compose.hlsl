@@ -40,13 +40,14 @@ cbuffer Params : register(b0)
     uint4 axis_at;       // where each axis starts in `axes`, in bytes
     uint is_faded;
     uint is_full;        // the source's codes span 0 to 255
-    uint2 unused;
+    float2 luma_moves;   // what a step of Cb and one of Cr add to the luma in BT.709; zero in BT.709
     uint4 laid;          // the part of the source with its layers on: its first pixel and its size, even
+    float4 chroma_turns; // BT.709's Cb as shares of the source's Cb and Cr, then its Cr
     Layer layers[MAX_LAYERS];
     uint4 fade[32];      // 256 luma codes, then 256 chroma codes, four to a word
 };
 
-// What goes out is in the limited range: black, and the spans of luma and chroma for 255 steps.
+// What goes out is BT.709 in the limited range: black, and the spans of luma and chroma for 255 steps.
 static const uint BLACK = 16;
 static const uint LUMA_SPAN = 219;
 static const uint CHROMA_SPAN = 224;
@@ -93,6 +94,18 @@ uint blended(uint under, float over, float alpha)
     return uint(clamp(floor(over + float(under) * (255.0 - alpha) / 255.0 + 0.5), 0.0, 255.0));
 }
 
+// Whether the source has another matrix than BT.709.
+bool is_other()
+{
+    return source_kind != NO_SOURCE && any(luma_moves != 0.0);
+}
+
+// The Cb and Cr of the source picture's codes, from grey, in the limited range.
+float2 from_grey(float2 pair)
+{
+    return float2(limited_chroma(uint2(code(pair.x), code(pair.y)))) - 128.0;
+}
+
 // The luma of one pixel of the source picture.
 uint plain_luma(uint2 p)
 {
@@ -104,6 +117,13 @@ uint plain_luma(uint2 p)
     else if (source_kind == PACKED)
     {
         value = limited_luma(code(luma_or_packed.Load(int3(p, 0)).b));
+    }
+    [branch] if (is_other())
+    {
+        float2 pair = source_kind == PLANAR
+            ? chroma_pairs.Load(int3(p / 2, 0)).rg
+            : luma_or_packed.Load(int3(p, 0)).gr;
+        value = uint(clamp(floor(value + dot(luma_moves, from_grey(pair)) + 0.5), 0.0, 255.0));
     }
     return value;
 }
@@ -148,6 +168,12 @@ uint2 plain_chroma(uint2 block)
             sum += uint2(code(pair.x), code(pair.y));
         }
         value = limited_chroma(sum / 4);
+    }
+    [branch] if (is_other())
+    {
+        float2 pair = float2(value) - 128.0;
+        float2 turned = float2(dot(chroma_turns.xy, pair), dot(chroma_turns.zw, pair));
+        value = uint2(clamp(floor(128.5 + turned), 0.0, 255.0));
     }
     return value;
 }

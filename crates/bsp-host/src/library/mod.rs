@@ -52,8 +52,8 @@ use bsp_store::library::{self, ClipEntry};
 pub use self::clips::{Clips, Held, Library};
 pub(crate) use self::said::clip_of;
 use self::said::{described, held};
-use crate::collections;
 use crate::core::Telling;
+use crate::{Alive, collections};
 
 /// What the librarian says about the library.
 pub(crate) struct ClipsChanged {
@@ -101,19 +101,23 @@ enum Work {
 pub struct Librarian(Arc<Sender<Work>>);
 
 impl Librarian {
-    /// Starts the thread, which reads nothing yet. `heard` runs on it after every change.
+    /// Starts the thread, which reads nothing yet and has the catalogue open later. `heard` runs on
+    /// it after every change.
     pub(crate) fn start(
-        paths: AppPaths,
-        programs: PathBuf,
+        (paths, programs): (AppPaths, PathBuf),
         library: Library,
+        alive: Alive,
         heard: impl Fn(ClipsChanged) + Send + 'static,
     ) -> std::io::Result<Self> {
         let (send, work) = channel();
         let send = Arc::new(send);
         library.is_read_by(Arc::downgrade(&send), paths.clone());
-        let mut desk = Desk::new(paths, programs, library, Box::new(heard));
+        let mut desk = Desk::new(paths, Some(programs), library, Box::new(heard));
         desk.rings = Some(Arc::downgrade(&send));
         thread::Builder::new().name("bsp-host-library".into()).spawn(move || {
+            // Dropped after the desk, which has the catalogue open.
+            let _last = alive;
+            let mut desk = desk;
             desk.run(&work);
         })?;
         Ok(Self(send))
@@ -177,8 +181,9 @@ impl Librarian {
 
 pub(crate) struct Desk {
     paths: AppPaths,
-    /// Where the shipped packages lie.
-    programs: PathBuf,
+    /// Where the shipped packages lie; `None` in a process that knows its games by
+    /// itself (`crate::testing::Clips`).
+    programs: Option<PathBuf>,
     library: Library,
     heard: Box<dyn Fn(ClipsChanged) + Send>,
     /// What the clips of the list say of their moments, each once.
@@ -209,7 +214,7 @@ impl Drop for Followed {
 impl Desk {
     pub(crate) fn new(
         paths: AppPaths,
-        programs: PathBuf,
+        programs: Option<PathBuf>,
         library: Library,
         heard: Box<dyn Fn(ClipsChanged) + Send>,
     ) -> Self {
@@ -443,11 +448,12 @@ impl Desk {
     /// Reads the words of the games that are there now; whether there are other ones. In English
     /// a clip has them itself.
     fn learn_games(&self) -> bool {
+        let Some(programs) = &self.programs else { return false };
         if bsp_i18n::language().tag == bsp_i18n::LANGUAGES[0].tag {
             return false;
         }
         let before = bsp_games::generation();
-        let (_, problems) = bsp_games::load_installed(&self.paths, &self.programs);
+        let (_, problems) = bsp_games::load_installed(&self.paths, programs);
         for problem in problems {
             tracing::warn!("A game does not read: {problem}");
         }
@@ -626,8 +632,7 @@ mod tests {
             std::fs::write(folder.join(format!("{id}.mp4")), [7]).unwrap();
         }
         let (paths, library) = (scratch.paths.clone(), Library::default());
-        let programs = PathBuf::new();
-        let mut desk = Desk::new(paths, programs, library, Box::new(|_| {}));
+        let mut desk = Desk::new(paths, None, library, Box::new(|_| {}));
         desk.load();
         desk
     }
@@ -754,9 +759,18 @@ mod tests {
     pub(super) fn librarian(scratch: &Scratch) -> (Librarian, Library, Receiver<ClipsChanged>) {
         let (library, (says, said)) = (Library::default(), channel());
         let heard = move |changed| says.send(changed).unwrap();
-        let (paths, programs) = (scratch.paths.clone(), PathBuf::new());
-        let librarian = Librarian::start(paths, programs, library.clone(), heard).unwrap();
-        (librarian, library, said)
+        (starts(scratch, &library, heard), library, said)
+    }
+
+    fn starts(
+        scratch: &Scratch,
+        library: &Library,
+        heard: impl Fn(ClipsChanged) + Send + 'static,
+    ) -> Librarian {
+        let (alive, gone) = channel();
+        scratch.goes_after(gone);
+        let folders = (scratch.paths.clone(), PathBuf::new());
+        Librarian::start(folders, library.clone(), alive, heard).unwrap()
     }
 
     /// The recorder's word of a clip, whose answer nobody waits for.
@@ -810,8 +824,7 @@ mod tests {
             let is_there = |id| own.known().is_some_and(|clips| clips.get(id).is_some());
             says.send(changed.saved.map(|id| (id, is_there(id)))).unwrap();
         };
-        let (paths, programs) = (scratch.paths.clone(), PathBuf::new());
-        let librarian = Librarian::start(paths, programs, library.clone(), heard).unwrap();
+        let librarian = starts(&scratch, &library, heard);
         // The reading finds the clip, and only then the recorder's word of it is read.
         librarian.send(Work::Load);
         librarian.saved(word_of(2), scratch.paths.clips_dir().join("cs2/2.mp4"));

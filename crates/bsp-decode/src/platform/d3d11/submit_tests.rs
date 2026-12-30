@@ -91,6 +91,11 @@ impl Driver for Played {
         Ok(())
     }
 
+    fn rest(&self) {
+        self.say("rest");
+        self.clock.advance(TimeSpan::from_secs(1));
+    }
+
     fn map(&self, kind: D3D11_VIDEO_DECODER_BUFFER_TYPE) -> windows::core::Result<*mut [u8]> {
         let mut buffers = self.buffers.borrow_mut();
         let own = buffers.iter_mut().find(|(own, _)| *own == name(kind)).unwrap();
@@ -139,10 +144,12 @@ fn the_context_is_held_from_the_begin_to_the_copy_and_never_while_a_busy_driver_
     let submitted =
         submitted.replace("912", &size_of::<super::super::dxva::Av1Parameters>().to_string());
     let submitted = submitted.replace("40", &(2 * size_of::<Av1Tile>()).to_string());
-    let once = "hold begin leave wait";
+    let once = "hold begin leave";
     assert_eq!(
         driver.said(),
-        format!("{once} {once} hold begin parameters stream slices {submitted} end copy leave")
+        format!(
+            "{once} wait {once} rest hold begin parameters stream slices {submitted} end copy leave"
+        )
     );
 }
 
@@ -153,7 +160,8 @@ fn a_driver_that_stays_busy_fails_after_a_time_and_another_error_at_once() {
     driver.begins.borrow_mut().extend([E_PENDING; 50]);
     let (picture, sample) = picture();
     assert!(driver.decode(&picture, &sample).is_err());
-    assert_eq!(driver.said().matches("wait").count(), 3, "1.4, 1.4 and the last 0.2 seconds");
+    let count = |what| driver.said().matches(what).count();
+    assert_eq!((count("wait"), count("rest")), (1, 2), "1.4 seconds and one twice, of 3");
     let driver = Played::new();
     driver.begins.borrow_mut().push_back(E_INVALIDARG);
     assert!(driver.decode(&picture, &sample).is_err());

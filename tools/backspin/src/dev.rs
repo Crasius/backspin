@@ -12,13 +12,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use backspin_contract::CONTRACT;
-use backspin_contract::link::{AddonState, Condition, FromHost, SPEAKS, ToHost, Who};
+use backspin_contract::link::{AddonState, Agreed, Condition, FromHost, SPEAKS, ToHost, Who};
 use backspin_contract::message::Level;
 use backspin_contract::package::COMPILED_FILE;
 use backspin_contract::package::Setup;
 use bsp_ipc::PipeEvent;
 use bsp_ipc::host::{HostClient, host_pipe_name};
 use bsp_store::AppPaths;
+use bsp_store::packages::proof;
 use bsp_wasm::Engine;
 
 use crate::build::{self, Speed};
@@ -121,9 +122,16 @@ impl Backspin {
                 let staged = std::env::temp_dir().join("backspin-dev").join(&addon);
                 made.write_whole(&staged, None)?;
                 // Who writes it knows what it wants to do.
-                let wishes = made.package.setup.permissions.iter();
-                let agreed = wishes.map(|own| own.permission.clone()).collect();
-                send(&ToHost::Install { path: staged.display().to_string(), agreed })?;
+                let package = &made.package;
+                let wishes = package.setup.permissions.iter();
+                let agreed = Agreed {
+                    addon: addon.clone(),
+                    version: package.version.clone(),
+                    sum: proof::sum(&staged).map_err(|error| error.to_string())?,
+                    permissions: wishes.map(|own| own.permission.clone()).collect(),
+                };
+                let path = staged.display().to_string();
+                send(&ToHost::Install { path, agreed: Some(agreed) })?;
             }
         }
         if !known.is_some_and(|own| own.is_on) {

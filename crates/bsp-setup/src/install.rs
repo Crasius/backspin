@@ -11,6 +11,7 @@ use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use bsp_store::packages;
+use bsp_store::packages::arriving::put_back;
 
 use crate::host::Host;
 use crate::layout::{ADDONS_DIR, OLD_ADDONS_DIR, Places, SETUP_EXE};
@@ -59,6 +60,8 @@ pub fn run(
     let swapped = place(payload, contents, (&plan, &old), progress);
     // Before the host is back: it would take the update for the add-on.
     if let (Ok(()), Some(user)) = (&swapped, &places.user) {
+        // The host may have been ended with one of them on its way.
+        put_back(user);
         let ids = gone.iter().filter_map(|folder| folder.file_name()?.to_str());
         ids.for_each(|id| packages::remove_update(user, id));
     }

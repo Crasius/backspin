@@ -1,9 +1,12 @@
 //! Packages put into a temp folder (`super`, rule `testing`): a stranger's, and ours signed with the
 //! key of the tests, as a folder and as a file.
 
-use std::io::Write as _;
+use std::path::PathBuf;
 
 use backspin_contract::CONTRACT;
+use bsp_store::packages::SHIPPED_FOLDER;
+use bsp_store::packages::arriving::is_unfinished;
+use bsp_store::packages::proof::MOST_FILES;
 use bsp_store::packages::proof::testing::{sign, signature};
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
@@ -25,16 +28,23 @@ fn may(folder: &Path, (id, version): (&str, &str), permissions: &str) {
     fs::write(folder.join("pictures").join(format!("{version}.png")), "x").unwrap();
 }
 
-/// What is there: `discord` in version 1.2.0, of ours and on, and may do nothing.
-fn there() -> HashMap<String, There> {
-    let own = There { ours: Some("1.2.0".to_owned()), may: Some(Vec::new()) };
-    HashMap::from([("discord".to_owned(), own)])
+/// Backspin's own programs, which `discord` 1.2.0 came with.
+fn programs(paths: &AppPaths) -> PathBuf {
+    let programs = paths.local_dir().join("programs");
+    let shipped = programs.join(SHIPPED_FOLDER).join("discord");
+    if !shipped.exists() {
+        package(&shipped, "discord", "1.2.0");
+    }
+    programs
 }
 
+/// One nobody switched, and that asks for nothing.
 fn put_in(from: &Path, paths: &AppPaths) -> Result<Found, String> {
-    install(from, &[], &there(), paths).map_err(|refused| match refused {
+    let before = Before { choice: &Choice::default(), wishes: &[] };
+    let arrived = bring(from, paths)?;
+    place(arrived, before, None, (paths, &programs(paths))).map_err(|refused| match refused {
         Refused::Because(why) => why,
-        Refused::WantsMore(package, more) => format!("{} wants {more:?}", package.version),
+        Refused::WantsMore { package, more, .. } => format!("{} wants {more:?}", package.version),
     })
 }
 
@@ -106,7 +116,7 @@ fn a_package_that_cannot_be_used_leaves_the_version_that_works() {
         let there =
             packages::read(&works.folder, Lies::WithUser(&Keys::of(&scratch.paths))).unwrap();
         assert_eq!((there.package.version.as_str(), &there.problem), ("1", &None));
-        assert!(!scratch.paths.user_packages_dir().with_extension("new").exists());
+        assert!(!is_unfinished(&scratch.paths));
     };
 
     let description = from.join(PACKAGE_FILE);
@@ -133,7 +143,7 @@ fn a_package_that_cannot_be_used_leaves_the_version_that_works() {
         sign(&from);
         fs::write(from.join("pictures").join("2.png"), "y").unwrap();
     };
-    refused(&changed, "as we signed it");
+    refused(&changed, "download it again");
 
     // The same where a developer builds: right in its place.
     many();
@@ -145,24 +155,48 @@ fn a_package_that_cannot_be_used_leaves_the_version_that_works() {
     assert!(said.contains("too large"), "{said}");
 }
 
-/// The PC went down between the two moves of a swap: the version before is all there is.
+/// What a developer builds lies in its place already. It hears the same as any other: an id that is
+/// ours, a version that does not count, and what it wants to do beyond the one that ran.
 #[test]
-fn the_version_before_comes_back_after_an_installation_that_did_not_end() {
-    let scratch = Scratch::new("put-back");
-    let from = scratch.paths.local_dir().join("from");
-    package(&from, "tags", "1");
-    let works = put_in(&from, &scratch.paths).unwrap();
-    let on_its_way = scratch.paths.user_packages_dir().with_extension("new");
-    package(&on_its_way.join("tags"), "tags", "2");
-    fs::rename(&works.folder, on_its_way.join(BEFORE)).unwrap();
-    put_back(&scratch.paths).unwrap();
-    let version = || packages::described(&works.folder).unwrap().unwrap().version;
-    assert_eq!((version(), on_its_way.exists()), ("1".to_owned(), false));
+fn what_was_built_in_its_place_is_judged_like_any_other() {
+    let scratch = Scratch::new("in-place");
+    let user = scratch.paths.user_packages_dir();
+    for ours in ["discord", "cloud-s3", "share"] {
+        package(&user.join(ours), ours, "9.0.0");
+        assert!(put_in(&user.join(ours), &scratch.paths).unwrap_err().contains("comes with"));
+    }
+    package(&user.join("discord"), "discord", "1.1.0");
+    sign(&user.join("discord"));
+    let error = put_in(&user.join("discord"), &scratch.paths).unwrap_err();
+    assert!(error.contains("you have Tags 1.2.0"), "{error}");
 
-    // The new one was in its place already.
-    package(&on_its_way.join(BEFORE), "tags", "0");
-    put_back(&scratch.paths).unwrap();
-    assert_eq!((version(), on_its_way.exists()), ("1".to_owned(), false));
+    may(&user.join("tags"), ("tags", "1"), r#"{"permission":"ChangeClips","reason":"to tag"}"#);
+    let on = Choice { is_on: Some(true), ..Choice::default() };
+    let before = Before { choice: &on, wishes: &[] };
+    let arrived = bring(&user.join("tags"), &scratch.paths).unwrap();
+    let refused = place(arrived, before, None, (&scratch.paths, &programs(&scratch.paths)));
+    assert!(matches!(refused, Err(Refused::WantsMore { .. })), "{refused:?}");
+}
+
+/// Two were asked for at once, and the older one is ready last.
+#[test]
+fn an_older_version_that_was_on_its_way_too_does_not_take_the_place_of_the_newer_one() {
+    let scratch = Scratch::new("at-once");
+    let ready = |version: &str| {
+        let from = scratch.paths.local_dir().join(version);
+        package(&from, "discord", version);
+        sign(&from);
+        bring(&from, &scratch.paths).unwrap()
+    };
+    let (older, newer) = (ready("1.5.0"), ready("2.0.0"));
+    let put = |arrived: Arrived| {
+        let before = Before { choice: &Choice::default(), wishes: &[] };
+        place(arrived, before, None, (&scratch.paths, &programs(&scratch.paths)))
+    };
+    assert_eq!(put(newer).unwrap().package.version, "2.0.0");
+    assert!(matches!(put(older), Err(Refused::Because(_))));
+    let there = packages::one(&scratch.paths, &programs(&scratch.paths), "discord").unwrap();
+    assert_eq!((there.package.version.as_str(), there.problem), ("2.0.0", None));
 }
 
 /// A version with a fault that was mended since is signed too: nobody can bring it back.
@@ -178,15 +212,14 @@ fn one_of_ours_is_taken_as_a_folder_or_a_file_when_it_is_newer() {
         put_in(&from, &scratch.paths).map(|own| (own.is_ours, own.package.version))
     };
     let new = |version: &str| Ok((true, version.to_owned()));
-    let is_here =
-        |there, version| Err(format!("Tags {there} is here already, and this is {version}"));
-    for (is_packed, newer, newest) in [(false, "1.10.0", "1.10.1"), (true, "1.10.2", "1.11.0")] {
-        for old in ["1.1.9", "1.2.0"] {
-            assert_eq!(takes(old, is_packed), is_here("1.2.0", old));
+    let is_here = |there, version| Err(t!("install.not_newer", name = "Tags", there, version));
+    let rounds = [(false, "1.2.0", "1.10.0", "1.10.1"), (true, "1.10.1", "1.10.2", "1.11.0")];
+    for (is_packed, there, newer, newest) in rounds {
+        for old in ["1.1.9", there] {
+            assert_eq!(takes(old, is_packed), is_here(there, old));
         }
         assert_eq!(takes(newer, is_packed), new(newer));
         assert_eq!(takes(newest, is_packed), new(newest));
-        // The core still knows 1.2.0, as when both were asked for at once.
         assert_eq!(takes(newer, is_packed), is_here(newest, newer));
     }
 }
@@ -217,9 +250,9 @@ fn nothing_of_a_file_is_unpacked_that_our_signature_does_not_name() {
     ];
     let refused = |what: &str, file: &Path| {
         let error = put_in(file, &scratch.paths).unwrap_err();
-        assert!(error.contains("no add-on of ours") || error.contains("signed"), "{what}: {error}");
+        assert!(error.contains("download it again") || error.contains("newer"), "{what}: {error}");
         assert_eq!(fs::read_dir(scratch.paths.user_packages_dir()).unwrap().count(), 0, "{what}");
-        assert!(!scratch.paths.user_packages_dir().with_extension("new").exists(), "{what}");
+        assert!(!is_unfinished(&scratch.paths), "{what}");
     };
     for (what, change) in changes {
         let _none = fs::remove_dir_all(&from);
@@ -249,33 +282,67 @@ fn nothing_of_a_file_is_unpacked_that_our_signature_does_not_name() {
     assert!(found.is_ours && !found.folder.join("addon.cwasm").exists(), "it stays in the file");
 }
 
+const CLIPS: &str = r#"{"permission":"ChangeClips","reason":"to tag"}"#;
+const INTERNET: &str = r#"{"permission":{"Internet":"a.example"},"reason":"to ask"}"#;
+
+/// Whether the user is asked goes by what they chose, and by nothing the package says or by how the
+/// one before is doing.
 #[test]
-fn what_a_new_version_wants_beyond_the_one_that_is_on_takes_a_yes() {
+fn what_a_new_version_wants_beyond_the_one_before_takes_a_yes_when_it_will_be_on() {
     let scratch = Scratch::new("agreed");
-    let from = scratch.paths.local_dir().join("from");
-    let wishes = r#"{"permission":"ChangeClips","reason":"to tag"},{"permission":{"Internet":"a.example"},"reason":"to ask"}"#;
-    may(&from, ("discord", "2.0.0"), wishes);
+    let paths = &scratch.paths;
+    let from = paths.local_dir().join("from");
+    may(&from, ("discord", "2.0.0"), &format!("{CLIPS},{INTERNET}"));
     sign(&from);
+    let sum = proof::sum(&from).unwrap();
     let [clips, internet] = [Permission::ChangeClips, Permission::Internet("a.example".to_owned())];
-    let installed = scratch.paths.user_packages_dir().join("discord");
-    let wants = |may: Option<Vec<Permission>>, agreed: &[Permission]| {
+    let installed = paths.user_packages_dir().join("discord");
+    let wants = |is_on: Option<bool>, may: &[&Permission], agreed: Option<&Agreed>| {
         let _none = fs::remove_dir_all(&installed);
-        let mut there = there();
-        there.get_mut("discord").unwrap().may = may;
-        match install(&from, agreed, &there, &scratch.paths) {
+        let choice = Choice { is_on, ..Choice::default() };
+        let wish = |own: &&Permission| Wish { permission: (*own).clone(), reason: String::new() };
+        let wishes: Vec<Wish> = may.iter().map(wish).collect();
+        let before = Before { choice: &choice, wishes: &wishes };
+        let arrived = bring(&from, paths).unwrap();
+        match place(arrived, before, agreed, (paths, &programs(paths))) {
             Ok(_) => Vec::new(),
-            Err(Refused::WantsMore(package, more)) => {
-                assert_eq!(package.version, "2.0.0");
+            Err(Refused::WantsMore { package, sum: own, more }) => {
+                assert_eq!((package.version.as_str(), &own), ("2.0.0", &sum));
+                assert!(!installed.exists(), "nothing changed");
                 more
             }
             Err(Refused::Because(why)) => unreachable!("{why}"),
         }
     };
+    let yes = |version: &str, sum: &str, permissions: &[&Permission]| Agreed {
+        addon: "discord".to_owned(),
+        version: version.to_owned(),
+        sum: sum.to_owned(),
+        permissions: permissions.iter().map(|own| (*own).clone()).collect(),
+    };
+    let on = Some(true);
     let both = vec![clips.clone(), internet.clone()];
-    assert_eq!(wants(Some(Vec::new()), &[]), both);
-    assert_eq!(wants(Some(vec![clips.clone()]), &[]), std::slice::from_ref(&internet));
-    assert_eq!(wants(Some(Vec::new()), &[internet]), [clips], "a yes is to what was read");
-    assert!(!installed.exists(), "nothing changed");
-    assert_eq!(wants(Some(Vec::new()), &both), []);
-    assert_eq!(wants(None, &[]), [], "it is off: what it may do stands where it is switched on");
+    assert_eq!(wants(on, &[], None), both, "of the one before nothing is left, or it is damaged");
+    assert_eq!(wants(on, &[&clips], None), std::slice::from_ref(&internet));
+    let to_one = yes("2.0.0", &sum, &[&internet]);
+    assert_eq!(wants(on, &[], Some(&to_one)), std::slice::from_ref(&clips));
+    let to_both = yes("2.0.0", &sum, &[&clips, &internet]);
+    assert_eq!(wants(on, &[], Some(&to_both)), []);
+    // The yes was to another package that lay there before.
+    for other in [yes("1.9.0", &sum, &[&clips, &internet]), yes("2.0.0", "", &[&clips, &internet])]
+    {
+        assert_eq!(wants(on, &[], Some(&other)), both);
+    }
+    for off in [None, Some(false)] {
+        assert_eq!(wants(off, &[], None), [], "what it may do stands where it is switched on");
+    }
+
+    // It was on by itself: a new version of it is on too, and asks.
+    let shipped = programs(paths).join(SHIPPED_FOLDER).join("discord").join(PACKAGE_FILE);
+    let by_default = |file: &Path| {
+        let own = fs::read_to_string(file).unwrap();
+        fs::write(file, own.replacen('{', r#"{"enabled_by_default":true,"#, 1)).unwrap();
+    };
+    by_default(&shipped);
+    assert_eq!(wants(None, &[], None), both);
 }

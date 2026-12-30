@@ -50,6 +50,10 @@
 //! too: a file without it loads as a clip nobody knows it of, and stays one. A reader of 0.7.3
 //! drops it when it rewrites the file, so what it cuts from the clip's start leaves no wrong time.
 //!
+//! The pictures and videos the user laid over the clip ([`Sidecar::films`]) came later without a new
+//! version as well: a file without them loads as a clip with none, and such a clip is written as before.
+//! A reader of 0.7.3 drops them when it rewrites the file, and their files stay beside the clip.
+//!
 //! - [`marker`]: an event inside a clip and the shapes it is stored in.
 //! - [`kinds`]: the kinds of a clip's markers as its file describes them.
 //! - [`tally`]: what a clip's markers count, for titles and the day's ranking.
@@ -60,7 +64,8 @@
 //! - [`course`]: the round states and matches a long recording's game reported while it ran.
 //! - [`facets`]: the facts of a clip's game session the library filters by.
 //! - [`overlay`]: the input overlay's switch, places and looks; the movement and the keys are in
-//!   the companion file `<stem>.bspinput` (`bsp-input`).
+//!   the companion file `<stem>.bspinput` (`bsp-input`). The pictures and videos over the clip
+//!   ([`overlay::films`]), each one's file beside it.
 //! - [`tags`]: the one spelling of a tag, and a clip's tag list.
 //! - [`preview`]: the pieces the library's hover preview plays.
 
@@ -90,7 +95,7 @@ pub use course::{MatchMark, RoundMark};
 pub use facets::{Facet, FacetKind};
 pub use kinds::MarkerKind;
 pub use marker::ClipMarker;
-pub use overlay::InputOverlay;
+pub use overlay::{Films, InputOverlay};
 pub use title::event_title;
 
 use crate::addon::AddonId;
@@ -245,7 +250,7 @@ pub struct Sidecar {
     /// When the clip was made: saved, asked for, cut out of another one or exported.
     pub created: WallTime,
     /// When its first picture was taken. The recorder writes it; whoever cuts from the clip's start
-    /// moves it along ([`Sidecar::cut_front`]). `None` where nobody knows it: a clip from before
+    /// moves it along ([`Sidecar::cut_to`]). `None` where nobody knows it: a clip from before
     /// it was kept, a video put together from parts. Nothing reckons it from `created`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub began: Option<WallTime>,
@@ -305,6 +310,13 @@ pub struct Sidecar {
     /// (`crate::settings::OverlaySettings::of_clip`). Only the app writes it.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "overlay::read")]
     pub overlay: Option<InputOverlay>,
+    /// The pictures and videos over the clip ([`overlay::films`]). Only the app writes them.
+    #[serde(
+        default,
+        skip_serializing_if = "Films::is_empty",
+        deserialize_with = "overlay::films::read"
+    )]
+    pub films: Films,
     /// The user brought the clip back to this PC from a copy (a clip brought back is
     /// pinned): retention and an add-on's automatic upload leave it alone until the user
     /// uploads it or removes it from this PC by hand. An add-on writes it, and the app's move of
@@ -358,10 +370,12 @@ impl<'de> Deserialize<'de> for Sidecar {
 }
 
 impl Sidecar {
-    /// Says that `cut` is gone from the clip's start, as the trimmer reports it: the clip begins
-    /// with a later picture.
-    pub fn cut_front(&mut self, cut: TimeSpan) {
-        self.began = self.began.map(|began| began + cut);
+    /// Says that the clip lost `from` at its start and is `length` long now, as the trimmer reports
+    /// it: it begins with a later picture, and its films move along with its pictures.
+    pub fn cut_to(&mut self, from: TimeSpan, length: TimeSpan) {
+        self.began = self.began.map(|began| began + from);
+        self.duration = length;
+        self.films.cut_to(from, length);
     }
 
     /// Keeps the course of the part `start` to `end` of the file, moved to the part's first

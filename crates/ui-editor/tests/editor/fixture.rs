@@ -13,7 +13,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use bsp_media::test_support::{AAC_FRAME, FPS, PRIMING, fixture, write_clip};
 use bsp_media::{ClipTrack, ClipWriter, Sample};
 use bsp_model::clip::{
-    AudioTrackInfo, AudioTrackKind, ClipKind, ClipMarker, Sidecar, Trim, VideoCodec, VideoInfo,
+    AudioTrackInfo, AudioTrackKind, ClipKind, ClipMarker, Films, Sidecar, Trim, VideoCodec,
+    VideoInfo,
 };
 use bsp_model::event::{Confidence, EventSource};
 use bsp_model::game::GameId;
@@ -79,6 +80,7 @@ pub fn sidecar(id: u128, kinds: &[AudioTrackKind]) -> Sidecar {
 fn marked(id: u128, kinds: &[AudioTrackKind], markers: Vec<ClipMarker>) -> Sidecar {
     let mut sidecar = Sidecar {
         overlay: None,
+        films: Films::default(),
         version: 1,
         id: unique(id),
         game: GameId::new("cs2"),

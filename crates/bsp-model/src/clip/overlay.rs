@@ -28,8 +28,10 @@
 //!
 //! - [`look`]: the look values and the presets of the file.
 //! - [`keys`]: key positions, key sets and the caps.
+//! - [`films`]: the pictures and videos over a clip, which are no add-on's drawings but files beside it.
 
 pub mod file;
+pub mod films;
 pub mod keys;
 mod layers;
 pub mod look;
@@ -40,6 +42,7 @@ use serde::de::IgnoredAny;
 use serde::{Deserialize, Deserializer, Serialize};
 
 pub use file::{File, KeysPart, KeysStyle, MousePart, MouseStyle};
+pub use films::Films;
 pub use keys::{Cap, CapCell, CapKey, CapPlace, CapPreset, KeyPos, KeySet, MouseCap};
 pub use look::{
     Backdrop, CapLook, DepthShows, KeyFont, KeysBackdrop, KeysLook, KeysPreset, MouseLook,

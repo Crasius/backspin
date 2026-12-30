@@ -14,7 +14,7 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use bsp_media::RgbaImage;
 use bsp_model::clip::preview::PreviewPiece;
 use bsp_model::clip::{
-    ClipKind, ClipMarker, Facet, FacetKind, SIDECAR_VERSION, Sidecar, VideoCodec, VideoInfo,
+    ClipKind, ClipMarker, Facet, FacetKind, Films, SIDECAR_VERSION, Sidecar, VideoCodec, VideoInfo,
 };
 use bsp_model::collection::CollectionId;
 use bsp_model::event::{Confidence, EventSource};
@@ -208,6 +208,7 @@ impl Clip {
     fn sidecar(&self) -> Sidecar {
         let mut sidecar = Sidecar {
             overlay: None,
+            films: Films::default(),
             version: SIDECAR_VERSION,
             id: ClipId::from_u128(self.id),
             game: GameId::new(self.game),

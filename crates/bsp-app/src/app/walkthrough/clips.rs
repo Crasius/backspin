@@ -10,7 +10,9 @@ use std::sync::Arc;
 
 use bsp_media::RgbaImage;
 use bsp_media::test_support;
-use bsp_model::clip::{ClipKind, ClipMarker, SIDECAR_VERSION, Sidecar, VideoCodec, VideoInfo};
+use bsp_model::clip::{
+    ClipKind, ClipMarker, Films, SIDECAR_VERSION, Sidecar, VideoCodec, VideoInfo,
+};
 use bsp_model::event::{Confidence, EventSource};
 use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
@@ -215,6 +217,7 @@ impl Clip {
             .collect();
         let mut sidecar = Sidecar {
             overlay: None,
+            films: Films::default(),
             version: SIDECAR_VERSION,
             id: ClipId::from_u128(self.id),
             game: GameId::new(self.game),

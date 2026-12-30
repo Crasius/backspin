@@ -116,6 +116,7 @@ fn sidecar_round_trips() {
         facets: Vec::new(),
         copies: vec![copy("r2", true)],
         overlay: Some(InputOverlay { on: true, ..InputOverlay::default() }),
+        films: Films { all: Vec::new(), order: vec!["mouse-overlay/pad".to_owned()] },
         brought_back: true,
         moved_from: vec![crate::addon::AddonId::cloud_s3()],
         input_removed: true,
@@ -158,7 +159,7 @@ fn a_file_without_the_newer_fields_loads_and_names_none_of_them() {
     // What a clip does not have it does not name, so its file keeps the older versions' shape.
     let newer =
         ["kinds", "tags", "copies", "overlay", "brought_back", "moved_from", "input_removed"];
-    for field in newer.into_iter().chain(["collections", "began"]) {
+    for field in newer.into_iter().chain(["collections", "began", "films"]) {
         assert!(!json.contains(field), "{field}: {json}");
     }
 }
@@ -215,10 +216,10 @@ fn the_sidecar_fixtures_of_versions_1_to_5_load() {
     }
 }
 
-/// An overlay a newer version wrote in a shape this one cannot read costs the layer's look,
-/// never the clip.
+/// An overlay or films a newer version wrote in a shape this one cannot read cost what lies over the
+/// clip, never the clip.
 #[test]
-fn a_sidecar_with_an_unreadable_overlay_loads_without_one() {
+fn a_sidecar_with_an_unreadable_overlay_or_films_loads_without_them() {
     let base = std::fs::read_to_string(
         Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
             .join("tests")
@@ -230,6 +231,12 @@ fn a_sidecar_with_an_unreadable_overlay_loads_without_one() {
         let json = base.replacen('{', &format!("{{\"overlay\":{overlay},"), 1);
         let sidecar: Sidecar = serde_json::from_str(&json).unwrap();
         assert_eq!(sidecar.overlay, None, "{overlay}");
+        assert_eq!(sidecar.title.as_deref(), Some("Triple on Mirage"), "the clip loads");
+    }
+    for films in [r#""new shape""#, r#"{"all":{"3f9a2c71":{}}}"#, "null", "[1]"] {
+        let json = base.replacen('{', &format!("{{\"films\":{films},"), 1);
+        let sidecar: Sidecar = serde_json::from_str(&json).unwrap();
+        assert!(sidecar.films.is_empty(), "{films}");
         assert_eq!(sidecar.title.as_deref(), Some("Triple on Mirage"), "the clip loads");
     }
 }

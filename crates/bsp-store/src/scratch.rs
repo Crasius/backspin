@@ -13,7 +13,7 @@ use tracing_subscriber::fmt::MakeWriter;
 use bsp_model::addon::AddonId;
 use bsp_model::clip::kinds::{label_of, mark_of};
 use bsp_model::clip::{
-    ClipCopy, ClipKind, ClipMarker, SIDECAR_VERSION, Sidecar, VideoCodec, VideoInfo,
+    ClipCopy, ClipKind, ClipMarker, Films, SIDECAR_VERSION, Sidecar, VideoCodec, VideoInfo,
 };
 use bsp_model::event::{Confidence, EventSource, Mark};
 use bsp_model::game::GameId;
@@ -28,6 +28,7 @@ use crate::library::ClipEntry;
 pub(crate) fn sidecar(id: u128, game: &str, kind: ClipKind, created_ms: i64) -> Sidecar {
     Sidecar {
         overlay: None,
+        films: Films::default(),
         version: SIDECAR_VERSION,
         id: ClipId::from_u128(id),
         game: GameId::new(game),

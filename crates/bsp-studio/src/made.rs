@@ -21,7 +21,9 @@ use std::path::Path;
 use backspin_contract::clip::{ClipId, Span};
 use backspin_contract::op::{Compose, Cover, FaultKind, Track};
 use bsp_ipc::{Asked, MEDIA_WHOLE, MediaNotice};
-use bsp_model::clip::{AudioTrackInfo, ClipKind, ClipMarker, MarkerKind, SIDECAR_VERSION, Sidecar};
+use bsp_model::clip::{
+    AudioTrackInfo, ClipKind, ClipMarker, Films, MarkerKind, SIDECAR_VERSION, Sidecar,
+};
 use bsp_model::game::GameId;
 use bsp_model::ids;
 use bsp_model::media_job::{ComposeCover, ComposeJob, ComposePart, MediaJob, MediaMade};
@@ -112,6 +114,7 @@ pub(crate) fn compose(studio: &Studio, compose: &Compose, work: Work<'_>) -> Res
         began: None,
         tags: Vec::new(),
         overlay: None,
+        films: Films::default(),
         input_removed: false,
         collections: Vec::new(),
         rounds: Vec::new(),

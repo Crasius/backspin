@@ -553,7 +553,7 @@ Op
   | Recorder (RecorderOp)
   | Storage (StorageOp)
   | Call interface: String method: String args: Blob shape?: u64
-  | Point point: Point about: Blob within?: String
+  | Point point: Point about: Blob within?: Option<Within>
 ClipOp
   | Tag clips: Vec<ClipId> add: Vec<String> remove: Vec<String>
   | SetTitle clip: ClipId title: String
@@ -890,6 +890,9 @@ Badge
 Point
   name: String
   shape?: u64
+Within
+  point: String
+  about: Blob
 Gift
   addon?: String
   value?: Option<Blob>

@@ -18,9 +18,9 @@ pub(crate) fn write(name: &LitStr, input: &ItemType) -> syn::Result<TokenStream>
     else {
         return Err(syn::Error::new_spanned(&input.ty, says));
     };
-    if !has_version(&name.value()) {
-        let text = "a name has a version, so that a later one can be another: \
-                    `league-of-legends.match-marks/1`";
+    if !is_right(&name.value()) {
+        let text = "a name has the name of an add-on, a word of its own and a version, so that a \
+                    later one can be another: `league-of-legends.match-marks/1`";
         return Err(syn::Error::new_spanned(name, text));
     }
     let (ident, vis, about) = (&input.ident, &input.vis, &about.ty);
@@ -40,7 +40,40 @@ pub(crate) fn write(name: &LitStr, input: &ItemType) -> syn::Result<TokenStream>
     })
 }
 
-fn has_version(name: &str) -> bool {
-    let version = name.rsplit_once('/').map(|(_, version)| version);
-    version.is_some_and(|own| own.parse::<u32>().is_ok_and(|own| own > 0))
+/// The same rule as `Point::problem` of the contract, which the host goes by.
+fn is_right(name: &str) -> bool {
+    let is_letter = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+    let is_word = |own: &str| !own.is_empty() && own.chars().all(is_letter);
+    name.split_once('/').is_some_and(|(title, version)| {
+        title.split('.').count() >= 2
+            && title.split('.').all(is_word)
+            && version.parse::<u32>().is_ok_and(|own| own > 0)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use proc_macro2::Span;
+    use syn::{LitStr, parse_quote};
+
+    use super::write;
+
+    /// Regression: only the version was looked at, so an add-on that reads such a point never heard that
+    /// nobody can give to it.
+    #[test]
+    fn a_name_the_host_would_refuse_does_not_compile() {
+        let own = |name: &str| {
+            write(
+                &LitStr::new(name, Span::call_site()),
+                &parse_quote!(
+                    pub type Marks = fn(u8) -> u8;
+                ),
+            )
+        };
+        assert!(own("league-of-legends.match-marks/1").is_ok());
+        for name in ["marks/1", "league.marks", "league.marks/0", "League.marks/1", "league./1"] {
+            let error = own(name).err().map(|own| own.to_string());
+            assert!(error.is_some_and(|own| own.contains("a word of its own")), "{name}");
+        }
+    }
 }

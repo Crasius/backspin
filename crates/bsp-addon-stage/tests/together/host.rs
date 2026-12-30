@@ -47,7 +47,7 @@ fn reader(heard: Sender<Vec<(String, Option<u8>)>>) -> Native {
         }
         ToAddon::Show { view, .. } => {
             let (point, about) = (marks(), Blob(vec![MATCH]));
-            let op = Op::Point { point, about, within: String::new() };
+            let op = Op::Point { point, about, within: None };
             let page: Node = Kind::text("Marks", TextStyle::default()).into();
             vec![shown(view, 1, &Content::View(page)), FromAddon::Do { ticket: READS, op }]
         }
@@ -175,13 +175,18 @@ impl Running {
         let is_it = |own: &Vec<(String, Option<u8>)>| {
             own.iter().map(|(addon, value)| (addon.as_str(), *value)).eq(gifts.iter().copied())
         };
-        while !is_it(&self.heard.recv().unwrap()) {}
+        while !is_it(&self.next()) {}
+    }
+
+    /// What the reader hears next.
+    fn next(&self) -> Vec<(String, Option<u8>)> {
+        self.heard.recv().unwrap()
     }
 
     /// The names of those who give, in the order the reader has them, once both have given.
     fn both_give(&self) -> Vec<String> {
         loop {
-            let gifts = self.heard.recv().unwrap();
+            let gifts = self.next();
             if gifts.len() == 2 && gifts.iter().all(|(_, value)| value.is_some()) {
                 return gifts.into_iter().map(|(addon, _)| addon).collect();
             }
@@ -235,4 +240,39 @@ fn who_gives_stands_in_the_users_order() {
     assert_eq!(own.both_give(), ["zettel", "tips"], "by their ids, `notes` and `tips`");
     own.send(&ToHost::OrderAddons(vec!["tips".to_owned()]));
     assert_eq!(own.both_give(), ["tips", "zettel"]);
+}
+
+/// Regression: the next version was asked for what the one before it had been asked, and what that had
+/// given stood there until then.
+#[test]
+fn what_a_replaced_one_gave_is_gone_before_the_next_one_is_asked() {
+    let own = running();
+    own.switch("league", true);
+    own.switch("tips", true);
+    own.opens_the_page();
+    own.hears(&[("tips", Some(1))]);
+    own.send(&ToHost::Reload { addon: "tips".to_owned() });
+    assert_eq!(own.next(), []);
+    assert_eq!(own.next(), [("tips".to_owned(), None)], "it is asked anew");
+    assert_eq!(own.next(), [("tips".to_owned(), Some(2))]);
+}
+
+/// Regression: one the user has to look at counted as somebody who gives, so its part came and went with
+/// every match.
+#[test]
+fn one_that_is_paused_is_nobody_who_gives() {
+    let own = running();
+    own.switch("league", true);
+    own.switch("tips", true);
+    own.opens_the_page();
+    for start in 1..=3 {
+        own.hears(&[("tips", Some(start))]);
+        own.send(&ToHost::Day);
+    }
+    own.hears(&[]);
+    own.send(&ToHost::Hide(ViewId(1)));
+    own.opens_the_page();
+    assert_eq!(own.next(), [], "nobody is on the way");
+    own.switch("tips", true);
+    assert_eq!(own.next(), [("tips".to_owned(), None)], "the user starts it again");
 }

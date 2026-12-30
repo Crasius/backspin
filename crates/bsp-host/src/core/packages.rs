@@ -45,6 +45,7 @@ impl Core {
         let up = self.addons.get(&id).and_then(|own| own.up.as_ref());
         let left = up.map(|up| up.mail.events_left()).unwrap_or_default();
         self.close(&id);
+        self.gives_no_more(&id);
         // It was installed again.
         self.removed.remove(&id);
         self.parts.shared.pictures.package(&id, &found.folder);
@@ -158,6 +159,7 @@ impl Core {
     /// Nothing of the add-on `id` goes on.
     fn switched_off(&mut self, id: &str) {
         self.close(id);
+        self.gives_no_more(id);
         self.no_storage(id);
         if let Some(own) = self.addons.get_mut(id) {
             own.code = Arc::default();

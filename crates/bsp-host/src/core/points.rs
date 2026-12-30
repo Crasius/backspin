@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 use std::sync::PoisonError;
 
-use backspin_contract::link::{About, FromHost, Who};
+use backspin_contract::link::{About, Condition, FromHost, Who};
 use backspin_contract::message::{Level, ViewId};
 use backspin_contract::package::Package;
 use backspin_contract::place::{Content, Place};
@@ -40,11 +40,12 @@ impl Core {
         on
     }
 
-    /// Those that give something to any point.
+    /// Those that give something to any point. One that would not start gives nothing.
     fn givers(&self) -> Vec<Package> {
         self.packages_on(|own| {
             let mut all = own.package.setup.contributions.iter();
-            all.any(|own| matches!(own.place, Place::Point(_)))
+            !matches!(own.condition, Condition::Paused(_) | Condition::Cannot(_))
+                && all.any(|own| matches!(own.place, Place::Point(_)))
         })
     }
 
@@ -88,9 +89,15 @@ impl Core {
         self.go(steps);
     }
 
-    /// What `addon` gave is gone with it; it is asked again when it `is_back`.
-    pub(super) fn gives_no_more(&mut self, addon: &str, is_back: bool) {
-        let steps = self.points.ended(addon, is_back);
+    /// `addon` is off, paused or another package from now on ([`crate::points`]).
+    pub(super) fn gives_no_more(&mut self, addon: &str) {
+        let steps = self.points.gone(addon);
+        self.go(steps);
+    }
+
+    /// What `addon` gave is gone with its last start, and the next one is asked for it.
+    pub(super) fn gives_again(&mut self, addon: &str) {
+        let steps = self.points.starts_again(addon);
         self.go(steps);
     }
 
@@ -105,7 +112,7 @@ impl Core {
                     self.views.insert(view, open);
                     match self.start(&addon) {
                         Some(mail) => _ = mail.send(letter),
-                        None => steps.extend(self.points.ended(&addon, false)),
+                        None => steps.extend(self.points.gone(&addon)),
                     }
                 }
                 Step::Close { addon, view } => {

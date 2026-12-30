@@ -87,6 +87,7 @@ pub(super) fn done(ticket: Ticket, result: std::result::Result<Blob, Fault>) {
     {
         return;
     }
+    points::asks_again();
     let task = with(|own| own.watched.borrow_mut().remove(&ticket));
     let is_stopped = matches!(&result, Err(fault) if fault.kind == FaultKind::Declined);
     ended(ticket, result);

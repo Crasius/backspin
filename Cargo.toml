@@ -179,6 +179,7 @@ cpal = { version = "0.18", default-features = false }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 # The 1-bit text masks of game profiles (rule detect, DT-08): `image` neither writes 1-bit PNGs
 # nor reports a file's bit depth, so the profile loader and the mask cutter use its PNG crate.
+# An export reads the still pictures a user laid over a clip with it.
 png = { version = "0.18", default-features = false }
 # The windows of the setup and of `cargo backspin`, on glow; the app has its own (ui-shell).
 # `clipboard`: without it egui-winit keeps an in-process clipboard, so Ctrl+V pastes nothing and

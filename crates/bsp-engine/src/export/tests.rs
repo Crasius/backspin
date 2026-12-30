@@ -83,10 +83,14 @@ const KEY: Area = [204, 70, 244, 110];
 /// What two add-ons draw over a clip, as the app writes it for an export: a dark pad that always
 /// shows, and a key that is white for twenty frames and dark for twenty.
 fn layers(dir: &TempDir) -> PathBuf {
+    layers_and(dir, Vec::new())
+}
+
+/// The same with `films` of the user's.
+fn layers_and(dir: &TempDir, films: Vec<bsp_draw::reel::Film>) -> PathBuf {
     let path = dir.join("layers.bin");
     let file = std::fs::File::create(&path).unwrap();
-    let reel =
-        Reel { size: [320.0, 180.0], rate: [test_support::FPS, 1], layers: 2, films: vec![] };
+    let reel = Reel { size: [320.0, 180.0], rate: [test_support::FPS, 1], layers: 2, films };
     let mut writer = Writer::new(file, &reel).unwrap();
     let plate = |side, fill| Drawing::new(side, side).rect([0.0; 2], [side; 2], 4.0, fill);
     let pad = (0..120).map(|_| plate(72.0, DARK)).collect();

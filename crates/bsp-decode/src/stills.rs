@@ -10,8 +10,8 @@
 //! - **A [`Maker`]** keeps what one still leaves for the next: the device, the shrinker and the
 //!   decoder, which a clip of the same configuration takes over with a flush. It holds one decoder
 //!   and its pictures, about 60 MB of video memory at 1440p, for as long as its owner keeps it: a
-//!   worker opens one when its queue has work and drops it when the queue is empty. Nothing is kept
-//!   behind the owner's back.
+//!   worker opens one when its queue has work and drops it when the queue is empty. The decoder then
+//!   waits a while on the device for the next clip (`bsp_gpu::Decoders`).
 //! - **Many at once** ([`Maker::many`]). The stills of a queue overlap: while the card makes one, the
 //!   next file is read. At most `bsp_gpu::IN_FLIGHT` wait for the card, under their names (`queue`).
 //! - **Every clip, every chroma.** 4:2:0 and 4:4:4 decode the same way; there is no other decoder.

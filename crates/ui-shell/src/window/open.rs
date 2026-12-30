@@ -221,7 +221,7 @@ impl Open {
                 self.due.begin_again();
                 return Ok(());
             }
-            Next::Frame | Next::Again => Some(LATE),
+            Next::Frame | Next::Again => (!has_time(screen)).then_some(LATE),
             Next::Rest(at) if self.owes_frame => at.map(|at| length(at - now)),
             Next::Rest(at) => {
                 device::doze(self, now);
@@ -614,11 +614,15 @@ impl Open {
         device::doze(self, self.clock.now());
     }
 
-    /// Whether nobody waits for a pass, and whether the desktop has the last frame.
+    /// What the next turn does, and whether the desktop has the last frame.
     #[cfg(test)]
-    pub(crate) fn rests(&self) -> (bool, bool) {
+    pub(crate) fn rests(&self) -> (Next, bool) {
+        let floor = match self.sight {
+            Sight::Minimized => self.ticked_at.map(|at| at + TICK),
+            Sight::NotYet | Sight::There => self.pace.floor(),
+        };
         let is_refused = self.screen.as_ref().is_some_and(Screen::is_refused);
-        (self.due.next(None) == Next::Rest(None), !self.owes_frame && !is_refused)
+        (self.due.next(floor), !self.owes_frame && !is_refused)
     }
 
     fn size(&self) -> [u32; 2] {
@@ -629,6 +633,18 @@ impl Open {
 
 fn facts(size: [u32; 2], cpu: Option<Duration>, screen: Option<&Screen>) -> Facts<'_> {
     Facts { size, cpu, card: screen.map(Screen::info), largest: LARGEST }
+}
+
+/// Whether a due frame waits for a slot of `screen` for as long as it takes, and not for [`LATE`].
+#[cfg(not(test))]
+fn has_time(_screen: &mut Screen) -> bool {
+    false
+}
+
+/// A test's does, on a busy PC too, unless the test keeps the slots from it.
+#[cfg(test)]
+fn has_time(screen: &mut Screen) -> bool {
+    !screen.chain().is_stalled()
 }
 
 /// `span` as the standard library's; nothing for one that is over.

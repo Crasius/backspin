@@ -372,13 +372,147 @@ fn player(name: &str, kills: u32) -> View {
 }
 ```
 
-`.styled(tile)` puts a look with a name on anything. What a component remembers is a `local`: every row of an `each(..)` has its own, and elsewhere `scope("left", || ..)` gives one more room for its names.
+`.styled(tile)` puts a look with a name on anything.
+
+### Components
+
+Write a component when a part does something of its own: it remembers something, its buttons have handlers of their own, or it tells the view around it what the user did. For everything else a function is shorter.
+
+A component is a struct. Its fields say what goes in, what comes out and what it remembers:
+
+```rust
+/// One note. The user can change its words or delete it.
+#[component]
+struct NoteRow {
+    note: Note,
+    on_save: Output<String>,
+    on_delete: Output,
+    is_editing: State<bool>,
+    new_text: State<String>,
+}
+
+impl Component for NoteRow {
+    fn view(&self) -> View {
+        if self.is_editing.get() {
+            row((field(&self.new_text).grow(), button("Save").on_click(Self::save)))
+        } else {
+            row((
+                text(&self.note.text).grow(),
+                button("Edit").on_click(Self::edit),
+                button("Delete").on_click(&self.on_delete),
+            ))
+        }
+    }
+}
+
+impl NoteRow {
+    fn edit(&self) {
+        self.new_text.set(self.note.text.clone());
+        self.is_editing.set(true);
+    }
+
+    fn save(&self) {
+        self.on_save.send(self.new_text.get());
+        self.is_editing.set(false);
+    }
+}
+```
+
+`#[component]` writes `NoteRow::new(..)` with the inputs, and a method for everything that can be left out. So a view uses it like any other part:
+
+```rust
+fn notes(&self) -> View {
+    let row_of = |note: Note| {
+        let id = note.id;
+        NoteRow::new(note)
+            .on_save(Self::change_note.with(id))
+            .on_delete(Self::delete_note.with(id))
+    };
+    column(each(self.notes.get(), |note| note.id, row_of))
+}
+
+fn change_note(&self, id: NoteId, text: String) {
+    self.notes.update(|notes| {
+        if let Some(note) = notes.iter_mut().find(|note| note.id == id) {
+            note.text = text;
+        }
+    });
+}
+
+fn delete_note(&self, id: NoteId) {
+    self.notes.update(|notes| notes.retain(|note| note.id != id));
+}
+```
+
+`Self::edit` in the row runs on the row the user clicked, and only that one opens. After a handler the whole view is drawn again, and every row keeps what it remembers.
+
+| A field | is | Whoever uses it writes |
+|---|---|---|
+| `note: Note` | something it needs | `NoteRow::new(note)`, in the order of the fields |
+| `time: Option<Span>` | something it can do without | `.time(secs(47))`, or nothing |
+| `#[default(3)] lines: u32` | the same, with a value to begin with | `.lines(5)`, or nothing |
+| `on_save: Output<String>` | something it tells | `.on_save(Self::change_note)`, or nothing |
+| `is_editing: State<bool>` | something it remembers; `#[default(true)]` says how it begins | nothing |
+| `volume: Binding<f64>` | a value of somebody else that it changes | `&self.volume` |
+| `children: Vec<View>` | what stands in it | what `column(..)` takes too |
+
+An output can also bring what it is about. The row then has a handler that says so:
+
+```rust
+/// A tag of a clip, with a cross to take it off.
+#[component]
+struct Tag {
+    name: String,
+    on_remove: Output<String>,
+}
+
+impl Component for Tag {
+    fn view(&self) -> View {
+        let cross = button("").icon(Icon::X).hint("Remove").on_click(Self::remove);
+        row((text(&self.name), cross))
+    }
+}
+
+impl Tag {
+    fn remove(&self) {
+        self.on_remove.send(self.name.clone());
+    }
+}
+```
+
+```rust
+fn tags(&self) -> View {
+    row(each(self.tags.get(), String::clone, |name| Tag::new(name).on_remove(Self::remove_tag)))
+}
+```
+
+Let the output bring it when every user of the component would add the same `.with(..)`. Leave it out when they want to know different things.
+
+A few things to know:
+
+- **Which is which.** A component is known by the line that makes it, so what comes and goes before it changes nothing. In a list `each(..)` tells them apart. Where one line makes several without it, say `.id(..)`; the log names the line if you forget. What is no longer shown forgets everything: a row that scrolls out of a `list(..)`, the panel of a clip when another one is opened.
+- **Work of its own.** `async fn run(&self) -> Result` in `impl Component` begins when the component appears and ends when it is gone: a picture to load, a number to count up.
+- **In a dialog.** `impl Sheet for NoteRow {}` makes it the content of one: `sheet::open("Note", NoteRow::new(note).on_save(Self::change_note.with(id)))`.
+- **In a function.** `local` remembers something there: every row of an `each(..)` has its own, and elsewhere `scope("left", || ..)` gives one more room for its names.
 
 ```rust
 fn counter(name: &str) -> View {
     let count = local(name, 0);
     let more = count.clone();
     button(format!("{name}: {}", count.get())).on_click(move || more.update(|own| *own += 1))
+}
+```
+
+A test opens a component alone, without an add-on around it:
+
+```rust
+#[test]
+fn a_changed_note_is_sent_once_the_user_saves_it() {
+    let saved = Received::default();
+    let note = Note { id: 1, text: "Smoke late".into() };
+    let mut row = TestApp::component(NoteRow::new(note).on_save(&saved));
+    row.click("Edit").types("Smoke too late").click("Save");
+    assert_eq!(saved.all(), ["Smoke too late"]);
 }
 ```
 

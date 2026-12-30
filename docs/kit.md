@@ -22,7 +22,7 @@ Take the first line that fits. Most wishes end at the first.
 
 | You want to add | It goes into | The rest follows |
 |---|---|---|
-| A component: a gauge, a badge, a calendar | One file in `crates/backspin/src/view/kit` with the function and its words, and a specimen of it in the example add-on `gallery` | `backspin preview`, reference, the documentation's pictures, and the tests that a screen reader can name it and the keyboard can use it |
+| A building block: a gauge, a badge, a calendar | One file in `crates/backspin/src/view/kit` with the function and its words, and a specimen of it in the example add-on `gallery` | `backspin preview`, reference, the documentation's pictures, and the tests that a screen reader can name it and the keyboard can use it |
 | A word for a look: a blur, a second shadow | `Paint` or `Room` in the contract's `view/style.rs`, a method in the SDK's `style.rs`, its meaning in the core's `paint/` | Every state, `within`, easing and areas of a drawing have it at once. A painter is touched only for pixels it cannot make yet |
 | A state | `State` in the contract's `view/when.rs`, a line in `states!`, its answer in the core's `alive.rs` | The compiler names the last two |
 | A gesture | `Gesture` in the contract's `view/hands.rs`, a word in the SDK's `hands.rs`, how it is told apart in the core's `hands/gestures.rs` | Both painters, as they only bring the pointer and the keys |
@@ -30,9 +30,9 @@ Take the first line that fits. Most wishes end at the first.
 | A kind of node the others cannot be made of | `Kind` in the contract, a function in the SDK's `widgets.rs`, one module in the core's `kind/` | Until its size, its drawing and what a still picture shows of it are answered, the core does not compile |
 | A control only the framework has: a text field, a menu above everything | As a kind, plus `Stage::own` in the painters | |
 
-Two questions before the second half of the table: can a component do it? And is it a word that helps in many places, or a wish of one add-on?
+Two questions before the second half of the table: can a building block of the kit do it? And is it a word that helps in many places, or a wish of one add-on?
 
-## A component
+## A building block of the kit
 
 ```
 crates/backspin/src/view/kit/ring.rs
@@ -49,6 +49,7 @@ addons/examples/gallery/src/kit.rs
 
 - The name comes first when nothing in it can be read aloud.
 - What the user changes is `&impl Bind<T>`, so a `State`, a `Saved` and a plain value all fit.
+- It is a function as long as whoever uses it can say everything it shows. Only what remembers something by itself, has handlers of its own or tells more than one thing is a `#[component]`: `docs/addons/design.md`, Reuse. So far nothing in the kit is one.
 - Everything the pointer shows is a `when`. A handler is for what the add-on has to know.
 - A specimen is the shortest code that makes its picture, with words somebody could have written. Its states (hover, pressed, focus, not usable) are drawn by themselves; what a hand opens or drags is a line in `POSED` of the gallery's tests.
 

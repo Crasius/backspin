@@ -248,6 +248,14 @@ impl Editor {
         opening::open(self, clip, Some(copy));
     }
 
+    /// The open clip stands at `at`: now, or once the player has it.
+    pub fn seek(&mut self, at: TimeSpan) {
+        match &mut self.remote {
+            Some(remote) => remote.seek(&mut self.player, at),
+            None => self.player.seek(at),
+        }
+    }
+
     /// Back in the Viewer returns to the clip details before leaving the clip.
     pub fn back_to_details(&mut self) -> bool {
         self.session.as_mut().is_some_and(overlay::back_to_details)

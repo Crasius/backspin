@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
-use backspin_contract::link::{About, AddonState, FromHost, ToHost};
+use backspin_contract::link::{About, AddonState, FromHost, ShownWall, ToHost};
 use backspin_contract::message::ViewId;
 use backspin_contract::package::{Package, Setup};
 use backspin_contract::place::{Card, Content, Contribution, Place};
@@ -25,6 +25,7 @@ struct Inner {
     open: HashMap<Key, ViewId>,
     of: HashMap<ViewId, Key>,
     revision: u64,
+    wall: Option<ShownWall>,
 }
 
 /// What the user did in an add-on.
@@ -73,6 +74,7 @@ impl Link for Host {
                     own.open.remove(&key);
                 }
             }
+            ToHost::Wall(wall) => own.wall = Some(*wall),
             ToHost::Run { contribution, about, .. } => {
                 own.done.push(Done::Ran { contribution, about });
             }
@@ -134,6 +136,11 @@ impl Host {
     /// Whether the app wants to know what `contribution` shows for `about`.
     pub fn is_asked(&self, contribution: &str, about: &About) -> bool {
         self.0.borrow().open.keys().any(|(_, own, asked)| own == contribution && asked == about)
+    }
+
+    /// The wall as the app told of it last.
+    pub fn wall(&self) -> Option<ShownWall> {
+        self.0.borrow().wall.clone()
     }
 
     /// What the user did since the last call.

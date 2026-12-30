@@ -15,7 +15,7 @@ use crate::painter::Painter;
 use crate::places::{Added, Picked};
 
 /// The room for the view, and the room inside the edge.
-const WIDTH: f32 = 320.0 - 2.0 * PAD;
+pub(crate) const WIDTH: f32 = 320.0 - 2.0 * PAD;
 const PAD: f32 = 1.0 + tokens::MENU_PAD;
 
 /// Draws the small dialog `sheet`, which `id` tells apart from the others that were open, under
@@ -27,36 +27,57 @@ pub fn show(
     (id, title, sheet): (Id, &str, &Added),
     at: &Picked,
 ) -> bool {
-    let palette = theme::palette(ctx);
     let content = painter.places.show(sheet, About::None);
     let Some(Content::View(node)) = content.as_deref() else { return false };
     let inside = node.look.width.unwrap_or(WIDTH);
-    // It has to know its height to open above what was picked where there is no room below.
-    let measured = Ui::new(ctx.clone(), id.with("measured"), UiBuilder::new().invisible());
-    let title = (!title.is_empty()).then(|| {
-        let (font, ink) = (TypeRole::Label.font(), palette.text_primary);
-        ui_theme::text::line(&measured, title, font, ink, inside)
-    });
-    let head = title.as_ref().map_or(0.0, |title| title.size().y + tokens::SPACE_S);
-    let view = painter.height(&measured, (sheet, &About::None), node, inside);
-    let tallest = (ctx.content_rect().height() - 2.0 * tokens::SPACE_S).max(1.0);
-    let size = vec2(inside + 2.0 * PAD, (head + view + 2.0 * PAD).min(tallest));
-    let frame = place(at.rect, size, ctx.content_rect());
-    Area::new(id).order(Order::Foreground).fixed_pos(frame.min).show(ctx, |ui| {
-        ui.multiply_opacity(motion::progress(ctx, id.with("reveal"), true, motion::REVEAL));
-        let (frame, _) = ui.allocate_exact_size(size, Sense::hover());
-        ui.painter().add(style::popup_shape(&palette, frame));
-        ui_widgets::within(ui, frame.shrink(PAD), |ui| {
-            ui.spacing_mut().item_spacing = Vec2::ZERO;
-            if let Some(title) = title {
-                ui.label(title);
-                ui.add_space(tokens::SPACE_S);
-            }
-            painter.node(ui, sheet, &About::None, node);
+    let frame = Frame { id, title, anchor: at.rect };
+    let view = painter.height(&frame.measuring(ctx), (sheet, &About::None), node, inside);
+    frame.show(ctx, vec2(inside, view), |ui| painter.node(ui, sheet, &About::None, node))
+}
+
+/// A surface over the app with something in it.
+#[derive(Clone, Copy)]
+pub(crate) struct Frame<'a> {
+    pub id: Id,
+    /// Over what is in it; empty for none.
+    pub title: &'a str,
+    /// What it stands under, or above where there is no room.
+    pub anchor: Rect,
+}
+
+impl Frame<'_> {
+    /// Where what stands in it is measured: it has to know its height to open above its anchor.
+    pub fn measuring(&self, ctx: &Context) -> Ui {
+        Ui::new(ctx.clone(), self.id.with("measured"), UiBuilder::new().invisible())
+    }
+
+    /// Draws it with room for `size`; whether the user closed it.
+    pub fn show(self, ctx: &Context, size: Vec2, draw: impl FnOnce(&mut Ui)) -> bool {
+        let palette = theme::palette(ctx);
+        let title = (!self.title.is_empty()).then(|| {
+            let (font, ink) = (TypeRole::Label.font(), palette.text_primary);
+            ui_theme::text::line(&self.measuring(ctx), self.title, font, ink, size.x)
         });
-    });
-    ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
-        || pointer::closes_popup(ctx, frame, Some(at.rect))
+        let head = title.as_ref().map_or(0.0, |title| title.size().y + tokens::SPACE_S);
+        let tallest = (ctx.content_rect().height() - 2.0 * tokens::SPACE_S).max(1.0);
+        let size = vec2(size.x + 2.0 * PAD, (head + size.y + 2.0 * PAD).min(tallest));
+        let (id, frame) = (self.id, place(self.anchor, size, ctx.content_rect()));
+        Area::new(id).order(Order::Foreground).fixed_pos(frame.min).show(ctx, |ui| {
+            ui.multiply_opacity(motion::progress(ctx, id.with("reveal"), true, motion::REVEAL));
+            let (frame, _) = ui.allocate_exact_size(size, Sense::hover());
+            ui.painter().add(style::popup_shape(&palette, frame));
+            ui_widgets::within(ui, frame.shrink(PAD), |ui| {
+                ui.spacing_mut().item_spacing = Vec2::ZERO;
+                if let Some(title) = title {
+                    ui.label(title);
+                    ui.add_space(tokens::SPACE_S);
+                }
+                draw(ui);
+            });
+        });
+        ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape))
+            || pointer::closes_popup(ctx, frame, Some(self.anchor))
+    }
 }
 
 /// Below `anchor` with their left edges level, above it when there is no room below; inside

@@ -29,6 +29,8 @@ fn room(stand: &Stand) -> Option<Room> {
 
 /// Whether the plan is full by what the app was told last; `None` without a plan.
 fn is_full(running: &Running<'_>) -> Option<bool> {
+    // The page may show a plan the storage has not heard of yet.
+    running.rests();
     running.send(&ToStorage::QueryStatus);
     // The control thread answers in turn.
     let last = running.invoke(STOP_UPLOAD, 99);

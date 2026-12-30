@@ -90,7 +90,7 @@ type Act = dyn Fn(&str, &Path) -> io::Result<Worker> + Send + Sync;
 struct Stand(Box<Act>);
 
 impl Program for Stand {
-    fn start(&self, arg: &str, job: &Path) -> io::Result<Worker> {
+    fn start(&self, arg: &str, job: &Path, _: Option<&ClipName>) -> io::Result<Worker> {
         (self.0)(arg, job)
     }
 }

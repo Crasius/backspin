@@ -91,6 +91,8 @@ fn trim_this_clip_asks_once_and_cuts_the_clips_own_file() {
     click(&mut rig, Role::Button, "Trim this clip");
     assert!(rig.harness.query_by_label(NO_WAY_BACK_SOUND).is_some(), "the tracks go too");
     click(&mut rig, Role::Button, "Trim clip");
+    // Each frame moves the clock, so by the time the cut clip stands open the toast may be gone.
+    rig.settle_tree("the toast", |harness| harness.query_by_label_contains("Trimmed").is_some());
     rig.settle("the cut clip open again", |shell| {
         let editor = shell.editor();
         editor.frame_count() == Some(31) && editor.player().shown().is_some()
@@ -99,7 +101,6 @@ fn trim_this_clip_asks_once_and_cuts_the_clips_own_file() {
     assert_eq!(editor.mode(), Mode::Viewer, "back in the Viewer");
     assert_eq!(editor.trim(), Some((frames(0), frames(30))), "the whole cut clip");
     assert!(!editor.has_unsaved());
-    assert!(rig.harness.query_by_label_contains("Trimmed").is_some(), "the toast says so");
 
     // The file is the kept part, under the clip's own name.
     let probe = bsp_media::probe(rig.clip_path()).unwrap();

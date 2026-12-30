@@ -1,4 +1,4 @@
-//! The mean time from submit to packet that the encoder thread publishes once a second
+//! The mean time from submit to packet that the video thread publishes once a second
 //! (`encode_latency_us`, `super`, Statistics).
 
 use bsp_model::time::{TimeSpan, Timestamp};

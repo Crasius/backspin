@@ -1,4 +1,4 @@
-//! The black-capture check (PL-09) on the conversion thread: a few frames a second are reduced on the
+//! The black-capture check (PL-09) on the video thread: a few frames a second are reduced on the
 //! GPU, and the reductions' run of one colour goes to the health tick, which raises
 //! `BlackCapture` (`crate::health`, Black capture). Thresholds are our own.
 //!
@@ -16,7 +16,7 @@
 //!   or a dark loading screen with text spreads far wider, and the must-tests hold both.
 //! - **Run.** [`UniformRun`] spans the one-colour checks by the frames' own times; a check with
 //!   content ends it. [`ContentWatch`] hands the span to the health tick in one atomic, so the
-//!   conversion thread never waits on the control thread. A capture that stops delivering keeps its span
+//!   video thread never waits on the control thread. A capture that stops delivering keeps its span
 //!   and is the stuck rule's (`crate::health`), so a single black frame before a stop never
 //!   counts as black.
 //! - **Off.** A thumbnail pass that does not set up or fails switches the check off for the
@@ -98,7 +98,7 @@ impl UniformRun {
     }
 }
 
-/// The run's span as the health tick reads it, written by the conversion thread.
+/// The run's span as the health tick reads it, written by the video thread.
 #[derive(Debug)]
 pub(crate) struct ContentWatch {
     /// The span in 100 ns, or [`ContentWatch::NO_RUN`].
@@ -127,7 +127,7 @@ impl ContentWatch {
     }
 }
 
-/// The check as the conversion thread runs it (module doc).
+/// The check as the video thread runs it (module doc).
 pub(crate) struct ContentCheck {
     /// `None` once the check is off (module doc, Off).
     pass: Option<Thumbnails>,

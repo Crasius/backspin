@@ -196,6 +196,34 @@ fn nothing_is_kept_or_counted_without_a_session_or_with_the_game_behind() {
     assert_eq!((summary.log.mouse_samples, summary.log.key_samples), (1, 0));
 }
 
+/// The timer rests once nothing moved for 16 ms, and never under a mouse of 125 Hz, whose reports
+/// are 8 ms apart: resting between two of them would cost more wake-ups than it saves.
+#[test]
+fn the_drain_rests_only_after_a_pause_longer_than_a_slow_mouses() {
+    let mut rest = Rest::default();
+    for drain in 0..1000 {
+        assert!(!rest.drained(usize::from(drain % 4 == 0)), "drain {drain}");
+    }
+    assert!(!rest.drained(1));
+    assert_eq!((1..100).find(|_| rest.drained(0)), Some(8));
+    rest.over();
+    assert!(!rest.drained(0), "the timer runs for a while again");
+}
+
+/// The first reports after a rest came with the wake-up, not some time in the pause.
+#[test]
+fn a_drain_after_a_rest_stamps_its_reports_from_the_wake_up_on() {
+    let (mut capture, _reader) = recording();
+    capture.drained(at(12), &[], |_, _| {});
+    capture.woke(at(5_000));
+    let mut heard = Vec::new();
+    let reports = [RawReport::Mouse(moved(1, 0)); 2];
+    capture.drained(at(5_002), &reports, |at, _| heard.push(at));
+    assert_eq!(heard, [at(5_001), at(5_002)]);
+    let summary = capture.keep(at(6_000), Capture::OFF, false, || Duration::ZERO).unwrap();
+    assert_eq!(summary.drain.rests, 1);
+}
+
 /// The reports one read of the queue brought are stamped evenly over the time since the
 /// read before, in their order, the last one at the read itself; the sums stay exact.
 #[test]
@@ -233,7 +261,7 @@ fn a_drain_stamps_its_reports_evenly_over_the_time_since_the_drain_before() {
     assert_eq!(moves, bins.collect::<Vec<_>>(), "every count in the bin of its stamp");
     assert_eq!(keys(&track), [(13, KeyPos::W, KeyState::Down), (100, KeyPos::W, KeyState::Up)]);
     assert_eq!(summary.reports, 15);
-    let drains = DrainStats { drains: 5, largest: 8, by_message: 1, idle_wakes: 1 };
+    let drains = DrainStats { drains: 5, rests: 0, largest: 8, by_message: 1, idle_wakes: 1 };
     assert_eq!(summary.drain, drains);
     // 500 µs twice, 1 ms nine times, 8 ms, 20.5 ms and 500 µs.
     assert_eq!(summary.gaps, [0, 0, 3, 9, 0, 0, 1, 0, 1]);

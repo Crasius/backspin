@@ -1,7 +1,7 @@
 //! The replay ring of a session, shared by its two writers and the control thread, and the
 //! routes that take each encoded packet into it and into a running recording's feed.
 //!
-//! - **Concurrency.** The ring needs `&mut` for every push, and two threads write it: the encoder
+//! - **Concurrency.** The ring needs `&mut` for every push, and two threads write it: the video
 //!   thread (video) and the audio encoder thread (audio). It sits in one `Mutex`, held for one
 //!   push (the copy into the arena, its record and any eviction) or one clip's read (its tracks and
 //!   two references per block of its window, no packet). PL-01 allows a lock held for a copy. A
@@ -145,6 +145,11 @@ impl SharedRing {
         released.bytes()
     }
 
+    /// The time of the newest frame the ring holds.
+    pub(crate) fn newest_video(&self) -> Option<Timestamp> {
+        self.lock().newest_video()
+    }
+
     /// The byte budget the ring runs on.
     pub(crate) fn budget(&self) -> ByteSize {
         self.lock().budget()
@@ -163,7 +168,7 @@ impl SharedRing {
     }
 }
 
-/// The encoder thread's packet route.
+/// The video thread's packet route.
 pub(crate) struct VideoRoute {
     ring: Arc<SharedRing>,
     specs: Arc<SessionSpecs>,
@@ -253,7 +258,7 @@ impl VideoRoute {
         self.feed = feed;
     }
 
-    /// Takes the recording's feed out, for the encoder thread's end: a feed that outlives its
+    /// Takes the recording's feed out, for the video thread's end: a feed that outlives its
     /// thread continues in the next one (`frame::encode`, Device loss).
     pub(crate) fn take_feed(&mut self) -> Option<FeedProducer> {
         self.awaiting_key = false;

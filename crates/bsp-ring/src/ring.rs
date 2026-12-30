@@ -311,10 +311,10 @@ impl ReplayRing {
     /// (crate doc, Stretches): from the keyframe at or before `start` (the oldest keyframe when
     /// `start` is older), but never before the stretch's first keyframe, up to `end` or the
     /// stretch's last video packet, whichever comes first; video from that keyframe, audio with
-    /// pts in the same window. Which stretch serves `anchor`: [`ReplayRing::serving`]. The
-    /// snapshot shares the blocks, so
-    /// it stays valid while the ring evicts them. [`CutGap::Nothing`] when no stretch serves the
-    /// anchor or the window ends before the stretch's first keyframe.
+    /// pts in the same window. The stretch that holds `anchor` serves it; an anchor in a hole takes
+    /// the one after it, or the one before it where packets were given up. The snapshot shares the
+    /// blocks, so it stays valid while the ring evicts them. [`CutGap::Nothing`] when no stretch
+    /// serves the anchor or the window ends before the stretch's first keyframe.
     pub fn snapshot(
         &mut self,
         start: Timestamp,
@@ -513,7 +513,7 @@ impl ReplayRing {
     }
 
     /// The pts of the newest video packet; `None` in an empty ring.
-    fn newest_video(&self) -> Option<Timestamp> {
+    pub fn newest_video(&self) -> Option<Timestamp> {
         Some(self.arena.newest_of(VIDEO)).filter(|newest| *newest != NEVER)
     }
 

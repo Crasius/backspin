@@ -38,7 +38,7 @@ pub(crate) trait Session {
     /// Hands frames to `sink` again.
     fn resume<F>(&mut self, sink: F) -> Result<(), String>
     where
-        F: FnMut(&CapturedFrame<'_>) + Send + 'static;
+        F: FnMut(CapturedFrame) + Send + 'static;
     fn target(&self) -> CaptureTarget;
     fn options(&self) -> CaptureOptions;
     /// The captured item closed: the window was destroyed or the monitor went away.
@@ -54,7 +54,7 @@ impl Session for CaptureSession {
 
     fn resume<F>(&mut self, sink: F) -> Result<(), String>
     where
-        F: FnMut(&CapturedFrame<'_>) + Send + 'static,
+        F: FnMut(CapturedFrame) + Send + 'static,
     {
         CaptureSession::resume(self, sink).map_err(|e| e.to_string())
     }
@@ -200,7 +200,7 @@ pub(crate) fn take<S, D, F>(
 ) -> Result<(), String>
 where
     S: Session,
-    F: FnMut(&CapturedFrame<'_>) + Send + 'static,
+    F: FnMut(CapturedFrame) + Send + 'static,
 {
     if slot.as_ref().is_some_and(|kept| kept.parked && kept.falls_back(wanted)) {
         match start(CaptureTarget::Window(wanted.window), sink()) {

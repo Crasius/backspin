@@ -122,7 +122,7 @@ fn only_kill(settings: &mut Settings, game: &str, before: i64, after: i64) {
     });
 }
 
-/// A kill of `game`'s detector at `time`, as the conversion thread sends it.
+/// A kill of `game`'s detector at `time`, as the video thread sends it.
 fn kill_at(game: &GameId, time: Timestamp) -> ControlMessage {
     let kind = declared(game.as_str(), KILL);
     let event = Event::new(kind, time, EventSource::Detector);

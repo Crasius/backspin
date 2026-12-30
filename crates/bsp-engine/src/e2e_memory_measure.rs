@@ -26,7 +26,9 @@ use std::time::Duration;
 
 use bsp_audio::{AacEncoder, AudioCapture, CaptureSource, QUEUE_CHUNKS, audio_queue};
 use bsp_encode::{DrainWait, Encoder, EncoderConfig, InputFormat, KeyframeRequest, SubmitOutcome};
-use bsp_gpu::{CapturePool, Converter, GpuDevice, Lease, OutputFormat, OutputPool, OutputTexture};
+use bsp_gpu::{
+    CaptureTexture, Converter, GpuDevice, Lease, OutputFormat, OutputPool, OutputTexture,
+};
 use bsp_model::clip::AudioTrackKind;
 use bsp_model::settings::RecordingSettings;
 use bsp_model::time::QpcClock;
@@ -34,7 +36,7 @@ use bsp_model::units::{CaptureFormat, FrameSize};
 use bsp_testkit::pattern::paint_pattern;
 
 use super::*;
-use crate::frame::capture::CAPTURE_POOL;
+use crate::frame::capture::CAPTURE_BUFFERS;
 use crate::frame::content::{ContentCheck, ContentWatch};
 use crate::frame::convert::OUTPUT_POOL;
 use crate::platform::surface::bgra_surface;
@@ -111,21 +113,21 @@ fn session(steps: &mut Steps, recording: &RecordingSettings, skip: &str) {
     let mut converter = Converter::new(&device, OutputFormat::Nv12).unwrap();
     steps.step("the converter");
 
-    let capture = CapturePool::new(&device, SIZE, CaptureFormat::Bgra8, CAPTURE_POOL).unwrap();
     let mut bgra = vec![0_u8; usize::try_from(SIZE.width * SIZE.height * 4).unwrap()];
     paint_pattern(&mut bgra, SIZE.width, SIZE.height, usize::try_from(SIZE.width * 4).unwrap(), 1);
-    let surface = bgra_surface(&device, SIZE, &bgra);
+    let captured: Vec<_> = (0..CAPTURE_BUFFERS)
+        .map(|_| {
+            let surface = bgra_surface(&device, SIZE, &bgra);
+            CaptureTexture::of_surface(&device, &surface, SIZE, CaptureFormat::Bgra8).unwrap()
+        })
+        .collect();
     drop(bgra);
-    let captured: Vec<_> = (0..CAPTURE_POOL).map(|_| capture.acquire().unwrap()).collect();
-    for lease in &captured {
-        lease.texture().copy_from_surface(&device, &surface).unwrap();
-    }
     device.flush();
-    steps.step("the capture pool, 4 BGRA8 textures written");
+    steps.step("as many BGRA8 textures as WGC's pool has");
 
     let mut content = ContentCheck::new(&device, Arc::new(ContentWatch::default()), Arc::default());
-    for lease in &captured {
-        content.on_frame(&device, lease.texture(), QpcClock.now());
+    for frame in &captured {
+        content.on_frame(&device, frame, QpcClock.now());
     }
     device.flush();
     steps.step("the black-capture check (thumbnail target, staging ring)");
@@ -134,7 +136,7 @@ fn session(steps: &mut Steps, recording: &RecordingSettings, skip: &str) {
     let filled: Vec<_> = (0..OUTPUT_POOL).map(|_| nv12.acquire().unwrap()).collect();
     let first = captured.first().unwrap();
     for lease in &filled {
-        converter.convert(&device, first.texture(), lease.texture()).unwrap();
+        converter.convert(&device, first, lease.texture()).unwrap();
     }
     device.flush();
     steps.step("the output pool, 6 NV12 textures converted into");
@@ -154,7 +156,7 @@ fn session(steps: &mut Steps, recording: &RecordingSettings, skip: &str) {
         assert_eq!(drained + finished, 4 * usize::try_from(RATE).unwrap());
         steps.step("the encoder dropped");
     }
-    drop((content, filled, captured, nv12, capture, converter, surface));
+    drop((content, filled, captured, nv12, converter));
     drop(device);
     steps.step("the pools, the converter and the device dropped: what stays");
 }

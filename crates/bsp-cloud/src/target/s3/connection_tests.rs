@@ -13,6 +13,7 @@ use super::store::{Act, Reply, Store, Ways};
 use super::*;
 use crate::http::connection::{Dial, Trust};
 use crate::http::{Timeouts, agent_over};
+use crate::limit::Limits;
 use crate::transfer::test_support::bytes;
 use crate::verify::Md5;
 
@@ -47,12 +48,18 @@ pub(super) fn trusting(certificate: CertificateDer<'static>) -> Arc<ClientConfig
 
 /// The lines to a store whose certificate `client` trusts.
 pub(super) fn lines_with(client: &Arc<ClientConfig>, most: usize) -> Lines {
-    let dial = Dial::new(Trust::Own(Arc::clone(client)));
+    lines_held_to(client, most, &Limits::default())
+}
+
+/// The same under the user's `limits`.
+pub(super) fn lines_held_to(client: &Arc<ClientConfig>, most: usize, limits: &Limits) -> Lines {
+    let dial = Dial::new(Trust::Own(Arc::clone(client)), limits);
     Lines::made(move || agent_over(dial.clone(), false, Timeouts::PRODUCT), most)
 }
 
 /// The bucket at `endpoint` for one job over `lines`.
-pub(super) fn job_at(endpoint: String, lines: &Lines) -> S3Target {
+/// One to a place whose connection test found `proof`.
+pub(super) fn job_at(endpoint: String, lines: &Lines, proof: Proof) -> S3Target {
     let place = S3Settings {
         endpoint,
         bucket: "bucket".to_owned(),
@@ -60,11 +67,12 @@ pub(super) fn job_at(endpoint: String, lines: &Lines) -> S3Target {
         ..S3Settings::default()
     };
     let keys = S3Keys::new("test-access".to_owned(), "test-secret-0001".to_owned()).unwrap();
-    S3Target::new(&place, &keys, false).unwrap().over(lines)
+    let target = S3Target::new(&place, &keys, proof == Proof::Checksum).unwrap();
+    target.proving(proof).over(lines)
 }
 
 fn job(store: &Store, lines: &Lines) -> S3Target {
-    job_at(store.endpoint(), lines)
+    job_at(store.endpoint(), lines, Proof::Ahead)
 }
 
 /// A store over TLS with one clip, the lines to it, and the clip.
@@ -126,7 +134,8 @@ fn an_upload_in_parts_begins_sends_and_ends_over_one_connection() {
     let session = target.begin(&plan, None).unwrap();
     let parts = [1_u32, 2].map(|number| {
         let mut body = &clip[..10];
-        let piece = Piece { number, len: 10, md5: Md5::of(body), crc64nvme: None, body: &mut body };
+        let piece =
+            Piece { number, len: 10, md5: Some(Md5::of(body)), crc64nvme: None, body: &mut body };
         target.send(&session, piece).unwrap()
     });
     let remote = target.finish(&session, &parts, None).unwrap();
@@ -150,7 +159,7 @@ fn a_body_goes_up_whole_over_tls_and_the_connection_serves_on() {
         let len = u64::try_from(clip.len()).unwrap();
         let mut body = clip.as_slice();
         let md5 = Md5::of(&clip);
-        let piece = Piece { number: 1, len, md5, crc64nvme: None, body: &mut body };
+        let piece = Piece { number: 1, len, md5: Some(md5), crc64nvme: None, body: &mut body };
         assert_eq!(target.send(&session, piece).unwrap().etag, format!("\"{md5}\""));
         assert_eq!(*store.object("clips/b.mp4").unwrap(), clip);
     }
@@ -187,6 +196,46 @@ fn a_job_that_is_hung_up_leaves_the_call_of_the_job_beside_it_alone() {
     });
 }
 
+/// What a server may answer to a range beside the plain case, and what is read of it.
+#[test]
+fn every_answer_that_holds_the_bytes_from_the_asked_place_on_is_read() {
+    let (store, lines, clip, remote) = store_with_a_clip();
+    let target = job(&store, &lines);
+    let (end, whole) = (clip.len() as u64, clip.len());
+    let answers = [
+        ("a total it does not say", "206 Partial Content", "bytes 100-109/*", 100, 100..110, 10),
+        ("fewer bytes at once", "206 Partial Content", "bytes 100-103/3145735", 100, 100..104, 4),
+        ("the whole object", "200 OK", "", 0, 0..whole, 10),
+    ];
+    for (name, status, range, start, held, count) in answers {
+        let (etag, bytes) = (remote.etag.clone().unwrap(), clip[held].to_vec());
+        store.meets(move |_| {
+            let reply = Reply::new(status).header("etag", etag.clone()).with(bytes.clone());
+            Act::Answer(if range.is_empty() { reply } else { reply.header("content-range", range) })
+        });
+        let mut into = [0; 10];
+        let read = target.read(&remote, ByteRange { start, len: 10 }, &mut into);
+        assert_eq!(read.unwrap(), count, "{name}");
+        let start = usize::try_from(start).unwrap();
+        assert_eq!(into[..count], clip[start..start + count], "{name}");
+    }
+    // The whole object, whose length it does not say.
+    let (etag, mut chunked) = (remote.etag.clone().unwrap(), format!("{whole:x}\r\n").into_bytes());
+    chunked.extend_from_slice(&clip);
+    chunked.extend_from_slice(b"\r\n0\r\n\r\n");
+    store.meets(move |_| {
+        let reply = Reply::new("200 OK").header("etag", etag.clone());
+        Act::Answer(reply.header("transfer-encoding", "chunked").with(chunked.clone()))
+    });
+    assert_eq!(read(&target, &remote, 0, 10), clip[..10]);
+    store.meets(|_| Act::Serve);
+    // The server's own answers at the object's end.
+    let mut into = [0; 10];
+    let read = target.read(&remote, ByteRange { start: end - 4, len: 10 }, &mut into);
+    assert_eq!((read.unwrap(), &into[..4]), (4, &clip[whole - 4..]));
+    assert_eq!(target.read(&remote, ByteRange { start: end, len: 10 }, &mut into).unwrap(), 0);
+}
+
 /// A service or a proxy that answers a range with other bytes would put them into the clip.
 #[test]
 fn a_range_with_other_bytes_than_were_asked_for_is_refused() {
@@ -194,8 +243,6 @@ fn a_range_with_other_bytes_than_were_asked_for_is_refused() {
     let target = job(&store, &lines);
     let answers = [
         ("206 Partial Content", "bytes 90-99/3145735", 10),
-        ("206 Partial Content", "bytes 100-108/3145735", 9),
-        ("206 Partial Content", "bytes 100-109/*", 10),
         ("206 Partial Content", "", 10),
         ("200 OK", "", 10),
     ];

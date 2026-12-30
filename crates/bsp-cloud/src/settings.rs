@@ -44,6 +44,8 @@ use bsp_model::time::{TimeSpan, WallTime};
 use bsp_model::units::{Bitrate, ByteSize};
 use serde::{Deserialize, Serialize};
 
+use crate::target::Proof;
+
 /// Characters a [`TargetId`] keeps at most (our own bound: it is part of a credential's name,
 /// `Backspin/cloud/<target id>`).
 pub const MAX_TARGET_ID_CHARS: usize = 64;
@@ -338,6 +340,9 @@ pub struct TargetCheck {
     pub can_delete: bool,
     /// The target stores a full-object CRC64NVME, so an upload sends it and checks it.
     pub stores_crc64nvme: bool,
+    /// What proves an upload in parts; the test of an earlier build did not look.
+    #[serde(default)]
+    pub proof: Proof,
 }
 
 /// When the uploads may use the line.

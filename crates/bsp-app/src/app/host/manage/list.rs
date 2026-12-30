@@ -218,10 +218,10 @@ fn line(host: &State, shown: &Shown<'_>) -> Line {
         Condition::Resting | Condition::Working => match host {
             State::Starting => Line::quiet(t!("starting").to_owned()),
             State::Down(_) => Line::stopped(t!("addons.idle").to_owned()),
-            State::Up | State::Quiet if addon.storage.is_none() && is_storage(addon) => {
+            State::Up(_) | State::Quiet if addon.storage.is_none() && is_storage(addon) => {
                 Line::quiet(t!("addons.not_set_up").to_owned())
             }
-            State::Up | State::Quiet => {
+            State::Up(_) | State::Quiet => {
                 shown.status.as_ref().and_then(status).map_or_else(about, Line::quiet)
             }
         },

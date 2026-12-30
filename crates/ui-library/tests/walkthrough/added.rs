@@ -477,7 +477,9 @@ fn a_tool_that_works_with_the_filter_stands_in_it_and_rests_without_one() {
         kept: Some(Kept { is_here: true, has_copy: false }),
         ..WallFilter::default()
     };
-    let about = About::Wall { clips, filter };
+    let wall = host.wall().expect("the host knows the wall");
+    assert_eq!((wall.clips, wall.filter), (clips, filter));
+    let about = About::Wall;
     assert_eq!(host.take_done(), [Done::Ran { contribution: "save".to_owned(), about }]);
 }
 
@@ -500,7 +502,9 @@ fn a_streak_no_shown_clip_has_is_handed_over_as_what_it_counts() {
     settle(&mut harness);
     let moment = Some(MomentFilter { kind: "kill".to_owned(), at_least: 3 });
     let filter = WallFilter { game: Some(LEAGUE.to_owned()), moment, ..WallFilter::default() };
-    let about = About::Wall { clips: Vec::new(), filter };
+    let wall = host.wall().expect("the host knows the wall");
+    assert_eq!((wall.clips, wall.filter), (Vec::new(), filter));
+    let about = About::Wall;
     assert_eq!(host.take_done(), [Done::Ran { contribution: "save".to_owned(), about }]);
 }
 

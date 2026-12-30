@@ -1,7 +1,7 @@
 //! What a view does, played through the app's side of the pipe; with `BSP_SHOTS` set, the pictures
 //! people look at.
 
-mod bench;
+pub(crate) mod bench;
 mod gallery;
 mod kit;
 mod measure;
@@ -160,7 +160,7 @@ fn every_kind_is_drawn() {
     for (theme, name) in [(Theme::Dark, "every-kind-dark"), (Theme::Light, "every-kind-light")] {
         let size = vec2(1440.0, 1640.0);
         let mut harness = Bench::harness(gallery::page("all"), Place::Page, theme, size);
-        harness.state_mut().beside("beside", gallery::beside());
+        harness.state_mut().beside("other", "beside", gallery::beside());
         harness.run();
         shots::save(&harness, name).expect("the shot is written");
     }
@@ -352,10 +352,8 @@ fn a_menu_in_the_head_of_the_window_takes_no_key() {
 }
 
 fn region(name: &str) -> Node {
-    node(
-        Kind::Region { name: name.into(), subject: backspin_contract::Blob::default() },
-        Vec::new(),
-    )
+    let (name, subject) = (format!("sample/{name}"), backspin_contract::Blob::default());
+    node(Kind::Region { name, subject }, Vec::new())
 }
 
 #[test]
@@ -363,10 +361,10 @@ fn a_region_in_itself_ends_with_a_line_that_names_the_add_on() {
     let mut harness =
         bench(node(Kind::Column, vec![button("Above", Weight::Normal), region("loop")]));
     let inside = vec![text(TextStyle::Label, "Once"), region("loop")];
-    harness.state_mut().beside("loop", node(Kind::Column, inside));
+    harness.state_mut().beside("sample", "loop", node(Kind::Column, inside));
     harness.run();
     assert!(harness.query_by_label("Once").is_some(), "the first one is shown, and only that");
-    assert!(harness.query_by_label("Other: this view is too large to show").is_some());
+    assert!(harness.query_by_label("Sample: this view is too large to show").is_some());
     assert!(harness.query_by_label("Above").is_some());
 }
 
@@ -383,7 +381,7 @@ fn a_view_as_deep_as_may_be_is_drawn_on_the_apps_stack() {
     let draws = move || {
         let mut harness = bench(deep(30, region("deep")));
         let bottom = text(TextStyle::Label, "The bottom");
-        harness.state_mut().beside("deep", deep(34, bottom));
+        harness.state_mut().beside("other", "deep", deep(34, bottom));
         harness.run();
         harness.query_by_label("The bottom").is_some()
     };

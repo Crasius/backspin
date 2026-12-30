@@ -2,23 +2,32 @@
 //! app. [`crate::shot`] draws one into a file, [`crate::preview`] into its window.
 //!
 //! The add-on's pictures are its own, read from its folder; a clip's is a painted one, and the big
-//! parts of the app are plain surfaces.
+//! parts of the app are plain surfaces ([`Surfaces`]). What stands around or instead of an area has
+//! the areas in it as such surfaces too, each with its name.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use backspin_contract::area::{self, is_inside};
 use backspin_contract::clip::ClipId;
-use backspin_contract::link::{About, FromHost, ToHost};
+use backspin_contract::link::{About, AddonState, FromHost, ToHost};
 use backspin_contract::message::ViewId;
-use backspin_contract::place::{Content, Contribution, Place};
+use backspin_contract::package::{Package, Setup};
+use backspin_contract::place::{Content, Contribution, Place, Stands};
 use backspin_contract::view::{Node, Picture, Shows, Value};
 use backspin_contract::{Blob, encode};
 use bsp_view::{Drawn, Forced, Probe};
-use egui::{Color32, ColorImage, Context, Rect, TextureHandle, TextureOptions, Ui, Vec2, vec2};
-use ui_theme::theme::tokens;
-use ui_view::{Added, Kept, Link, Painter, Parts, Pictures, Places, Shown};
+use egui::accesskit::Role;
+use egui::{
+    Color32, ColorImage, Context, Rect, Sense, TextureHandle, TextureOptions, Ui, Vec2, WidgetInfo,
+    vec2,
+};
+use ui_theme::text;
+use ui_theme::theme::{self, tokens, tokens::TypeRole};
+use ui_view::areas::{self, Spot, Surface};
+use ui_view::{Added, Kept, Link, Painter, Parts, Pick, Pictures, Places, Shown};
 use ui_widgets::layout::page;
 
 /// A clip on the wall.
@@ -57,14 +66,21 @@ pub(crate) struct Stand {
 
 impl Stand {
     /// Shows `node` at `place`, in the states that are `forced`.
-    pub fn new(author: &Author, (place, node): (&Place, &Node), forced: Forced) -> Self {
+    pub fn new(
+        author: &Author,
+        (place, stands, node): (&Place, Stands, &Node),
+        forced: Forced,
+    ) -> Self {
         let host = Rc::new(Host::default());
         let places = Places::new(Box::new(Line(Rc::clone(&host))), Box::new(NothingKept));
         let probe = Rc::new(Probe::new(forced.clone()));
         places.watch(Rc::clone(&probe));
-        let contribution = Contribution::new("view", place.clone(), author.name.as_str());
-        let added =
-            Added { addon: author.id.clone(), addon_name: author.name.clone(), contribution };
+        let own = Contribution::new("view", place.clone(), author.name.as_str());
+        let contribution = Contribution { stands, ..own };
+        let id = opens(place, node).unwrap_or(&author.id).to_owned();
+        let added = Added { addon: id, addon_name: author.name.clone(), contribution };
+        host.has(&added);
+        places.set_picks(Pick::of(&added).into_iter().collect());
         let art = Art { folder: author.folder.clone(), made: HashMap::new() };
         let own = Self { places, host, probe, forced, added, art, surfaces: Surfaces };
         own.answers(node);
@@ -80,6 +96,11 @@ impl Stand {
 
     pub const fn place(&self) -> &Place {
         &self.added.contribution.place
+    }
+
+    /// How it stands there, in an area.
+    pub const fn stands(&self) -> Stands {
+        self.added.contribution.stands
     }
 
     /// What the user did since the last time that an add-on hears of: the number of the action, and
@@ -106,7 +127,7 @@ impl Stand {
     fn painter(&mut self) -> (Painter<'_>, &Added) {
         self.places.begin_frame();
         let Self { places, added, art, surfaces, .. } = self;
-        (Painter { places, pictures: art, parts: surfaces }, added)
+        (Painter::new(places, art, surfaces), added)
     }
 
     /// Draws it in the room of `ui` as it stands in the app: a page with the pages' own margins,
@@ -124,16 +145,39 @@ impl Stand {
     pub fn whole(&mut self, ui: &mut Ui) {
         let inner = ui.max_rect().shrink(PAD);
         let (mut painter, added) = self.painter();
-        ui_widgets::within(ui, inner, |ui| painter.view(ui, added, &About::None));
+        if let Some(spot) = spot(added) {
+            areas::show(ui, &mut painter, &mut Surfaces, spot, inner);
+        } else {
+            ui_widgets::within(ui, inner, |ui| painter.view(ui, added, &About::None));
+        }
     }
 
     /// How high all of it is, `width` wide.
     pub fn high(&mut self, ui: &Ui, width: f32) -> f32 {
         let (mut painter, added) = self.painter();
+        if let Some(spot) = spot(added) {
+            let width = width - 2.0 * PAD;
+            return areas::high(ui, &mut painter, &mut Surfaces, spot, width) + 2.0 * PAD;
+        }
         let content = painter.places.show(added, About::None);
         let Some(Content::View(node)) = content.as_deref() else { return 2.0 * PAD };
         painter.height(ui, (added, &About::None), node, width - 2.0 * PAD) + 2.0 * PAD
     }
+}
+
+/// Whose the regions are that a view opens. A test calls the add-on as it likes, and the app draws
+/// such a region for its owner alone.
+fn opens<'n>(place: &Place, node: &'n Node) -> Option<&'n str> {
+    let stands_in = |name: &str| matches!(place, Place::Region(area) if is_inside(name, area));
+    let regions = node.regions().into_iter().map(|(name, _)| name);
+    let mut own = regions.filter(|name| !area::is_the_apps(name) && !stands_in(name));
+    own.next()?.split('/').next()
+}
+
+/// The area the view stands around or instead of.
+fn spot(added: &Added) -> Option<Spot<'_>> {
+    let Place::Region(area) = &added.contribution.place else { return None };
+    Some(Spot { area, about: &About::None, game: None })
 }
 
 /// The host's side: whatever is asked for is the one view.
@@ -148,6 +192,15 @@ struct Host {
 }
 
 impl Host {
+    /// The one add-on there is has this view.
+    fn has(&self, own: &Added) {
+        let setup = Setup { contributions: vec![own.contribution.clone()], ..Setup::default() };
+        let (id, name) = (own.addon.clone(), own.addon_name.clone());
+        let package = Package { id, name, setup, ..Package::default() };
+        let own = AddonState { package, is_on: true, ..AddonState::default() };
+        self.waiting.borrow_mut().push_back(FromHost::Addons(vec![own]));
+    }
+
     fn now_shows(&self, node: Node) {
         self.content.replace(Blob(encode(&Content::View(node))));
         self.revision.set(self.revision.get() + 1);
@@ -271,6 +324,26 @@ impl Parts for Surfaces {
     }
 
     fn close(&mut self) {}
+}
+
+/// How high the areas that do not take the room there is are.
+const AREA: f32 = 96.0;
+
+impl Surface for Surfaces {
+    fn high(&mut self, _: &Ui, _: &mut Painter<'_>, area: &str, width: f32) -> f32 {
+        let fills = area::named(area).is_some_and(|own| own.fills);
+        if fills { width * 9.0 / 16.0 } else { AREA.min(width) }
+    }
+
+    fn draw(&mut self, ui: &mut Ui, _: &mut Painter<'_>, area: &str, rect: Rect) {
+        let palette = theme::palette(ui.ctx());
+        ui.painter().rect_filled(rect, tokens::RADIUS_MEDIUM, palette.field);
+        let ink = palette.text_secondary;
+        let words = text::line(ui, area, TypeRole::Small.font(), ink, rect.width());
+        let own = ui.interact(rect, ui.scope_id().with(area), Sense::hover());
+        own.widget_info(|| WidgetInfo::labeled(Role::Label, true, area));
+        ui.painter().galley(rect.center() - words.size() / 2.0, words, ink);
+    }
 }
 
 /// A count of tiles as a factor of points.

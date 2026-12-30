@@ -92,14 +92,14 @@ impl Backspin {
         self.meet();
         let Some(host) = self.host.as_ref().filter(|host| host.is_connected()) else {
             let folder = self.paths.user_packages_dir().join(&self.id);
-            tell_gone(pack::read(&folder).as_ref(), made);
+            tell_changes(pack::read(&folder).as_ref(), made);
             made.write_whole(&folder, None)?;
             say("Built. Backspin does not run; start it, and switch the add-on on under Add-ons.");
             return Ok(());
         };
         let known =
             self.known.lock().unwrap_or_else(PoisonError::into_inner).get(&self.id).cloned();
-        tell_gone(known.as_ref().map(|own| &own.package.setup), made);
+        tell_changes(known.as_ref().map(|own| &own.package.setup), made);
         let send = |message: &ToHost| host.send(message).map_err(|error| error.to_string());
         let addon = self.id.clone();
         match &known {
@@ -143,9 +143,12 @@ impl Backspin {
     }
 }
 
-/// Says what the package before had and this one has no more.
-fn tell_gone(before: Option<&Setup>, made: &Made) {
-    before.iter().flat_map(|before| pack::gone(before, &made.package.setup)).for_each(say);
+/// Says what the package before had and this one has no more, and what of it Backspin shows only
+/// later.
+fn tell_changes(before: Option<&Setup>, made: &Made) {
+    let now = &made.package.setup;
+    let gone = before.into_iter().flat_map(|before| pack::gone(before, now));
+    gone.chain(pack::later(now)).for_each(say);
 }
 
 /// What the author sees of what the host says.

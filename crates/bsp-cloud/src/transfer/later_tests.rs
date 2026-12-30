@@ -1,8 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs;
 
-use bsp_model::units::Bitrate;
-
 use super::*;
 use crate::beside::{INPUT, PICTURE, SIDECAR};
 use crate::target::fake::{Call, FakeTarget};
@@ -23,7 +21,7 @@ fn clip(bench: &Bench, target: &FakeTarget) -> (CloudCopy, Vec<(&'static str, Pa
 }
 
 /// The changed files take the names of the video's object, whatever the clip is called here and
-/// wherever new clips go, in parts where they are longer than one, at the user's rate; the video
+/// wherever new clips go, in parts where they are longer than one; the video
 /// stays as it is.
 #[test]
 fn changed_files_follow_under_the_name_of_the_video() {
@@ -46,8 +44,7 @@ fn changed_files_follow_under_the_name_of_the_video() {
         checksum: true,
     };
     let sent = bench.progress.sent();
-    let rate = Some(Bitrate::from_kbps(8));
-    let (now, ended) = bench.with(&target, rate, |transfer| transfer.upload_beside(&upload));
+    let (now, ended) = bench.with(&target, |transfer| transfer.upload_beside(&upload));
     ended.unwrap();
     assert_eq!(target.sent_parts().len(), before.0 + 1 + 3 + 1, "the track in three parts");
     assert_eq!(target.object(&copy.object), before.1);
@@ -79,7 +76,7 @@ fn a_target_with_names_of_its_own_gets_new_objects() {
     let send = |files: &[(&'static str, PathBuf)]| {
         let upload =
             BesideUpload { clip: Bench::CLIP, copy: &copy, video: &video, files, checksum: false };
-        bench.with(&target, None, |transfer| transfer.upload_beside(&upload))
+        bench.with(&target, |transfer| transfer.upload_beside(&upload))
     };
     let (now, ended) = send(&files[..2]);
     ended.unwrap();

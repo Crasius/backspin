@@ -133,6 +133,13 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `shown_count() -> View` | `6 clips`: how many the wall shows now, with what the user narrowed. |
 | `player(clip: ClipId) -> View` | The app's player with a clip. |
 
+## Areas and regions, in a view
+
+| | |
+|---|---|
+| `region::region(name: impl AreaName) -> View<Region>` | A place others can add to; `setup` opens it with `app.opens("match")`. |
+| `region::original() -> View` | What stood there before this add-on wrapped or replaced it: the app's own area, or what the add-on before this one made of it. |
+
 ## The app and the PC
 
 | | |
@@ -254,6 +261,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | | |
 |---|---|
 | `.icon(icon: Icon)` | One of the app's icons. |
+| `.title(title: &str)` | What the user calls it, for what stands beside an area: `app.beside(..).title("Build tips")`. |
 | `.for_many(words: impl Fn(u32) -> String)` | Its words on a selection of several, from their number: `.for_many(\|count\| t!("tag_many", count))`. |
 | `.on_selection(label: &str, hint: &str, name: impl Fn(u32) -> String)` | A button too in the bar that shows while clips are selected, with the icon of `More::icon`. |
 | `.changes_clip()` | It changes the clips, so it rests while another change of them is being saved. |
@@ -291,6 +299,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | | |
 |---|---|
 | `.about(value: &impl Serialize)` | What this one is about, for those who fill it: an id, or any data of the add-on's own. |
+| `.or(view: impl Children)` | What stands there while no add-on replaces it. |
 | `.key(key: impl ToString)` | Keeps its state (what is typed, how far it is scrolled) when its neighbours change. |
 | `.on_click(action: impl Action<T,(), M>)` | What a click does. |
 | `.on_arrive(action: impl Action<T, bool, M>)` | What happens when the user comes to it: `true` once it is on the screen, `false` when the pointer is back in the window, as after a look at the browser. |
@@ -1151,10 +1160,13 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `TestApp::named(id: &str)` | With the id the add-on has when it is installed, which stands before its facts. |
 | `TestApp::before(prepare: impl FnOnce(&mut Self))` | An app in which something was there before the add-on ran for the first time. |
 | `.started_again()` | The same app tomorrow: the add-on starts anew with what it saved, the library and the settings stay. |
-| `.beside(id: &str) -> TestApp<U>` | Another add-on in the same app: it has the same clips, the same game runs and it is as late. |
+| `.neighbour(id: &str) -> TestApp<U>` | Another add-on in the same app: it has the same clips, the same game runs and it is as late. |
 | `.meet(other: &mut TestApp<U>)` | Hands over what the two add-ons told and asked each other since the last time, until both are quiet: events the other listens to, calls of what it provides, clips it changed. |
 | `.speaks(language: &str)` | The user reads another language from now on: `app.speaks("de")`. |
 | `.setup() -> Setup` | What `setup` says. |
+| `.replaced(name: N, about: impl AboutArea<N::About>) -> Shown<'_, T>` | Looks at what the add-on shows instead of an area (`app.replace(..)`), about a clip where it is an area of the player. |
+| `.wrapped(name: N, about: impl AboutArea<N::About>) -> Shown<'_, T>` | Looks at what the add-on puts around an area (`app.wrap(..)`). |
+| `.beside(name: N, about: impl AboutArea<N::About>) -> Shown<'_, T>` | Looks at what the add-on puts beside what is in an area (`app.beside(..)`). |
 | `.event(event: &impl Event)` |  |
 | `.other(work: impl Future<Output = crate::Result<R>> + 'static) -> crate::Result<R>` | What another add-on does with this one, over an interface it provides. |
 | `.game_closes(game: &str)` | A game closes while its last clips are still being written: it runs no more, and that it ended is told at `TestApp::game_ends`. |
@@ -1237,6 +1249,9 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 
 | | |
 |---|---|
+| `.has_original() -> bool` | Whether what stood there before has a place in the view (`original()`). |
+| `.areas() -> Vec<&str>` | The areas and regions the view puts somewhere, by their names from top to bottom. |
+| `.leaves_out() -> Vec<&'static str>` | The parts of the area the view stands around or instead of that it puts nowhere: they are gone for the user, and what other add-ons have in them stands behind the app's "More". |
 | `.hovers(name: &str) -> &mut Self` | The pointer rests on what is called so: a view, or an area of a drawing. |
 | `.hovers_at(name: &str, at: [f32 ; 2]) -> &mut Self` | `Shown::hovers` at a place on it, in shares of it: `[0.8, 0.5]` is far to the right, in the middle of its height. |
 | `.focuses(name: &str) -> &mut Self` | The keyboard is on what is called so. |
@@ -1273,6 +1288,44 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.act(action: u32, value: Value) -> &mut Self` | Does what the tree has this number for, as the app does: for a program that shows the view itself. |
 | `.revision() -> u64` | Which of the add-on's answers this is, for `Self::act_on`. |
 | `.act_on(revision: u64, action: u32, value: Value) -> &mut Self` | The user does something to what the add-on showed as `revision`; it may show something else by now. |
+
+## The areas of the app
+
+What `app.beside(..)`, `app.wrap(..)` and `app.replace(..)` take first: [regions.md](regions.md). Every one can be wrapped. One of a later version can be named already; until Backspin has it, nothing is shown there.
+
+| `area::` | Name | About | Beside | Instead | |
+|---|---|---|---|---|---|
+| `PLAYER` | `backspin/player` | `&Clip` |  | yes |  |
+| `PLAYER_PICTURE` | `backspin/player/picture` | `&Clip` |  |  |  |
+| `PLAYER_TIMELINE` | `backspin/player/timeline` | `&Clip` | below | yes |  |
+| `PLAYER_CONTROLS` | `backspin/player/controls` | `&Clip` | in its row | yes |  |
+| `PLAYER_DETAILS` | `backspin/player/details` | `&Clip` | below | yes |  |
+| `PLAYER_ACTIONS` | `backspin/player/actions` | `&Clip` | in its row |  |  |
+| `TRIM` | `backspin/trim` | `&Clip` |  | yes | in a later version |
+| `TRIM_PICTURE` | `backspin/trim/picture` | `&Clip` |  |  | in a later version |
+| `TRIM_TIMELINE` | `backspin/trim/timeline` | `&Clip` | below | yes | in a later version |
+| `TRIM_CONTROLS` | `backspin/trim/controls` | `&Clip` | in its row | yes | in a later version |
+| `TRIM_DETAILS` | `backspin/trim/details` | `&Clip` | below | yes | in a later version |
+| `FULL_SCREEN_CONTROLS` | `backspin/full-screen/controls` | `&Clip` | in its row |  | in a later version |
+| `FULL_SCREEN_TITLE` | `backspin/full-screen/title` | `&Clip` | in its row |  | in a later version |
+| `FULL_SCREEN_END` | `backspin/full-screen/end` | `&Clip` | below | yes | in a later version |
+| `LIBRARY` | `backspin/library` | `&OnWall` |  | yes | in a later version |
+| `LIBRARY_CLIPS` | `backspin/library/clips` | `&OnWall` | above | yes | in a later version |
+| `LIBRARY_RAIL` | `backspin/library/rail` | `&OnWall` | below | yes | in a later version |
+| `LIBRARY_DETAILS` | `backspin/library/details` | `&Clip` | below | yes | in a later version |
+| `LIBRARY_EMPTY` | `backspin/library/empty` |  | below | yes | in a later version |
+| `LIBRARY_FILTERS` | `backspin/library/filters` | `&OnWall` | in its row |  | in a later version |
+| `LIBRARY_SELECTION` | `backspin/library/selection` | `&[Clip]` | in its row |  | in a later version |
+| `QUICK` | `backspin/quick` |  |  | yes | in a later version |
+| `SETTINGS_RECORDING` | `backspin/settings/recording` |  | below | yes | in a later version |
+| `SETTINGS_AUDIO` | `backspin/settings/audio` |  | below | yes | in a later version |
+| `SETTINGS_KEYS` | `backspin/settings/keys` |  | below | yes | in a later version |
+| `SETTINGS_GAMES` | `backspin/settings/games` | `&str` | below | yes | in a later version |
+| `SETTINGS_STORAGE` | `backspin/settings/storage` |  | below | yes | in a later version |
+| `SETTINGS_EXPORT` | `backspin/settings/export` |  | below | yes | in a later version |
+| `SETTINGS_GENERAL` | `backspin/settings/general` |  | below | yes | in a later version |
+| `SETTINGS_ABOUT` | `backspin/settings/about` |  | below | yes | in a later version |
+| `SAVED` | `backspin/saved` | `&Clip` | below |  | in a later version |
 
 ## Icons
 

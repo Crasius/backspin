@@ -76,12 +76,13 @@ use bsp_model::units::ByteSize;
 
 use self::wire::{Answer, Call, Payload, Wire};
 use super::{
-    ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, RemoteRef, RemoteStat,
-    Resume, Session, Target, TargetError, TargetTraits,
+    ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, RemoteRef,
+    RemoteStat, Resume, Session, Target, TargetError, TargetTraits,
 };
 use crate::http::Lines;
+use crate::limit::Limits;
 use crate::secret::S3Keys;
-use crate::verify::{bare_etag, crc64_from_base64, crc64_to_base64};
+use crate::verify::{Md5, bare_etag, crc64_from_base64, crc64_to_base64};
 
 /// How long a signed URL is taken (our own; module doc).
 const SIGNED_FOR: Duration = Duration::from_secs(3600);
@@ -99,6 +100,7 @@ pub struct S3Target {
     /// The connection test showed a stored full-object CRC64NVME, and no upload in parts was
     /// refused with it since (module doc, Checksums).
     checksum: AtomicBool,
+    proof: Proof,
 }
 
 /// No key: the bucket and the prefix only.
@@ -125,15 +127,24 @@ impl S3Target {
         Ok(Self {
             bucket,
             prefix: place.prefix.trim_matches('/').to_owned(),
-            wire: Wire::new(keys, server, &Lines::new(https_only, LINES)),
+            wire: Wire::new(keys, server, &Lines::new(https_only, LINES, &Limits::default())),
             checksum: AtomicBool::new(stores_crc64nvme),
+            proof: Proof::Ahead,
         })
+    }
+
+    /// The same target, whose parts are proven by `proof` as its connection test found.
+    #[must_use]
+    pub fn proving(mut self, proof: Proof) -> Self {
+        self.proof = proof;
+        self
     }
 
     /// The configured target `target`, with what its last passing connection test found.
     pub fn of(target: &CloudTarget, keys: &S3Keys) -> Result<Self, TargetError> {
         let TargetKind::S3(place) = &target.kind;
-        let stores = target.last_check.is_some_and(|check| check.stores_crc64nvme);
+        let check = target.last_check;
+        let stores = check.is_some_and(|check| check.stores_crc64nvme);
         Self::new(place, keys, stores)
     }
 
@@ -189,21 +200,21 @@ impl S3Target {
         self.wire.send(Call { what, method: method_of(A::METHOD), url, headers, payload })
     }
 
-    /// `PutObject` or `UploadPart` of one piece; the `ETag` the target answers.
+    /// `PutObject` or `UploadPart` of one piece; the `ETag` the target answers, and the checksum of
+    /// what it got when it says one.
     fn put(
         &self,
         object: &str,
         part: Option<(&str, u16)>,
         piece: Piece<'_>,
         checksum: bool,
-    ) -> Result<String, TargetError> {
+    ) -> Result<(String, Option<u64>), TargetError> {
         let Piece { len, md5, crc64nvme, body, .. } = piece;
-        let md5 = md5.to_base64();
+        let md5 = md5.map(Md5::to_base64);
         let crc = crc64nvme.filter(|_| checksum).map(crc64_to_base64);
-        let mut headers = vec![("content-md5", md5.as_str())];
-        if let Some(crc) = &crc {
-            headers.push((CHECKSUM_HEADER, crc.as_str()));
-        }
+        let sums = [("content-md5", md5.as_deref()), (CHECKSUM_HEADER, crc.as_deref())];
+        let headers: Vec<_> =
+            sums.iter().filter_map(|(name, sum)| sum.map(|sum| (*name, sum))).collect();
         let credentials = Some(self.wire.credentials());
         let payload = Payload::Stream(body, len);
         let answer = if let Some((upload_id, number)) = part {
@@ -214,7 +225,8 @@ impl S3Target {
             self.call(text!("call.object"), action, &headers, payload)?
         };
         let etag = answer.header("etag").map(str::to_owned);
-        etag.ok_or_else(|| odd(text!("call.part"), text!("odd.no_etag")))
+        let etag = etag.ok_or_else(|| odd(text!("call.part"), text!("odd.no_etag")))?;
+        Ok((etag, answer.header(CHECKSUM_HEADER).and_then(crc64_from_base64)))
     }
 
     /// `ListParts`, every page.
@@ -321,11 +333,18 @@ impl Target for S3Target {
         check::probe(self)
     }
 
+    fn proof(&self) -> Proof {
+        self.proof
+    }
+
     fn begin(&self, object: &ObjectPlan, resume: Option<&Resume>) -> Result<Session, TargetError> {
         const WHAT: Text = text!("call.begin");
         let prefix = if object.is_full_name { "" } else { &self.prefix };
         let name = place::full_name(prefix, &object.name)?;
-        let (checksum, clip) = (object.checksum && self.sends_checksums(), object.clip);
+        // Where the target's own checksum is the proof, none is sent.
+        let is_sent = object.is_single() || self.proof == Proof::Ahead;
+        let checksum = object.checksum && is_sent && self.sends_checksums();
+        let clip = object.clip;
         let session =
             |upload_id, held| Session { object: name.clone(), upload_id, held, checksum, clip };
         if let Some(resume) = resume {
@@ -364,7 +383,8 @@ impl Target for S3Target {
             }
             None => None,
         };
-        let etag = self.put(&session.object, part, piece, session.checksum)?;
+        let (etag, came) = self.put(&session.object, part, piece, session.checksum)?;
+        let crc64nvme = crc64nvme.or(came);
         Ok(PieceDone { number, len, md5, etag, crc64nvme })
     }
 
@@ -468,6 +488,8 @@ impl Target for S3Target {
 mod connection_measure;
 #[cfg(test)]
 mod connection_tests;
+#[cfg(test)]
+mod limit_measure;
 #[cfg(any(test, feature = "test-support"))]
 pub mod store;
 #[cfg(test)]

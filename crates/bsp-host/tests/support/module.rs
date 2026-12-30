@@ -21,7 +21,6 @@ const FIRST: usize = 1024;
 /// What a module does.
 pub struct Module {
     setup: Setup,
-    in_setup: String,
     reactions: Vec<Reaction>,
 }
 
@@ -36,13 +35,7 @@ struct Reaction {
 
 impl Module {
     pub fn new(setup: Setup) -> Self {
-        Self { setup, in_setup: String::new(), reactions: Vec::new() }
-    }
-
-    /// Runs `code` before it says what it adds.
-    pub fn in_setup(mut self, code: &str) -> Self {
-        code.clone_into(&mut self.in_setup);
-        self
+        Self { setup, reactions: Vec::new() }
     }
 
     /// Runs `code` at every message called `name` and answers with `answer`.
@@ -123,11 +116,10 @@ impl Module {
                 (local.set $name (i32.load16_u (i32.const {name})))
                 ;; `Setup` stands alone, as a text of five letters.
                 (if (i32.eq (i32.load8_u (i32.const {room})) (i32.const 0xA5))
-                  (then {in_setup}
+                  (then
                     (return (call $answer (i32.const {setup_at}) (i32.const {setup_length})))))
                 {react}
                 (call $answer (i32.const {nothing_at}) (i32.const {nothing_length}))))"#,
-            in_setup = self.in_setup,
             name = room + 2,
             setup_at = setup.0,
             setup_length = setup.1,

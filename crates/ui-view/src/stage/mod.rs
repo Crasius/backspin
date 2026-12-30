@@ -17,7 +17,6 @@ use std::any::Any;
 use std::sync::Arc;
 
 use backspin_contract::drawing;
-use backspin_contract::link::About;
 use backspin_contract::view::{Cursor, Keys, Kind, Node, Shows, Value};
 use bsp_i18n::t;
 use bsp_view::{
@@ -33,10 +32,11 @@ use ui_theme::theme::tokens;
 use ui_widgets::controls::splitter::{self, Axis, Bounds};
 use ui_widgets::layout::{page, panel, row};
 
+use crate::areas::region;
 use crate::controls::{self, picker, typed};
 use crate::look;
 use crate::nodes::{board, card, found, items, sentence, settings, shelf, shows, words};
-use crate::painter::{self, Hand};
+use crate::painter::Hand;
 use crate::places::Around;
 
 const fn is(own: f32, theirs: f32) -> bool {
@@ -129,6 +129,7 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
             Kind::Item { .. } => items::wide(view, ui, node),
             Kind::Setting { .. } => settings::wide(view, ui, node, id),
             Kind::Sentence { .. } => sentence::wide(view, ui, node, id),
+            Kind::Region { .. } | Kind::Original => region::wide(view, ui, node, id),
             _ => controls::size(ui, node).x,
         }
     }
@@ -147,12 +148,13 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
             Kind::Clips { clips, in_one_line } => {
                 view.stage.painter.parts.clips_height(ui.ctx(), clips, *in_one_line, width)
             }
-            Kind::Region { name, subject } => {
-                let about = About::Own(subject.clone());
-                painter::region_height(view, ui, (name, &about), (width, bsp_view::gap(node)))
-            }
+            Kind::Region { .. } | Kind::Original => region::high(view, ui, (node, id), width),
             _ => controls::size(ui, node).y,
         }
+    }
+
+    fn own_gives_way(view: &mut View<'d, Self>, ui: &Ui, node: &'d Node) -> bool {
+        region::fills(view, ui, node)
     }
 
     fn own(view: &mut View<'d, Self>, ui: &mut Ui, node: &'d Node, id: Id, own: Rect) {
@@ -195,12 +197,10 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
             Kind::Player(clip) => {
                 ui_widgets::within(ui, own, |ui| view.stage.painter.parts.player(ui, *clip));
             }
-            Kind::Region { name, subject } => {
-                let about = About::Own(subject.clone());
-                painter::draw_region(view, ui, (name, &about), bsp_view::gap(node));
-            }
+            Kind::Region { .. } | Kind::Original => region::draw(view, ui, (node, id), own),
             // The core draws these.
             Kind::Nothing
+            | Kind::Newer
             | Kind::Spacer
             | Kind::Divider
             | Kind::Row
@@ -484,7 +484,7 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
     fn came(&mut self, ui: &Ui, id: Id) -> Option<bool> {
         // What the app kept from an earlier run says nothing yet: the user has come with the first
         // answer.
-        if !self.painter.places.hears(self.added, self.about) {
+        if !self.is_heard() {
             return None;
         }
         let (at, pass) = (eid(id.with("arrived")), ui.ctx().cumulative_pass_nr());
@@ -543,6 +543,10 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
     }
 
     fn send(&mut self, action: u32, value: Value, by_itself: bool) {
+        // It is about the clip before.
+        if self.is_resting() {
+            return;
+        }
         let places = self.painter.places;
         if by_itself {
             places.goes_on(self.added, self.about, action, value);
@@ -560,6 +564,9 @@ impl<'d> Stage<'d> for Hand<'d, '_> {
     }
 
     fn show(&mut self, shows: &Shows) {
+        if self.is_resting() {
+            return;
+        }
         self.painter.parts.show_on_wall(&self.added.addon, shows);
     }
 

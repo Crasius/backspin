@@ -22,7 +22,7 @@
 //!   ([`Mail::events_left`]), so one that stops while it sets itself up misses nothing.
 
 use std::collections::VecDeque;
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use backspin_contract::clip::ClipId;
 use backspin_contract::link::{About, GAME_INTERFACE};
@@ -30,6 +30,7 @@ use backspin_contract::message::{Changed, ToAddon, ViewId};
 use backspin_contract::view::Value;
 
 use crate::runner::clicks::Click;
+use crate::runner::walls::Wall;
 
 /// Events, or questions of games, that may wait for one add-on.
 const MOST: usize = 1024;
@@ -56,10 +57,12 @@ pub(crate) enum Letter {
         action: u32,
         value: Value,
     },
+    /// `wall`: what the wall showed when the user picked it.
     Run {
         click: Click,
         contribution: String,
         about: About,
+        wall: Arc<Wall>,
     },
 }
 

@@ -133,7 +133,7 @@ pub fn run(
     }
     let tested = tested_codecs(&paths);
     let queue = ControlQueue::new();
-    let server = start_server(&queue, &clock);
+    let server = start_server(&queue, &clock, host.clone());
     let (writer, depth, reader) =
         InputLog::start_with_depth(clock.now(), longest_replay_buffer(&loaded.settings));
     let capture = InputCapture::new(writer, reader.clone());
@@ -193,10 +193,20 @@ pub fn run(
     ExitCode::SUCCESS
 }
 
-fn start_server(queue: &ControlQueue, clock: &Arc<dyn Clock>) -> Option<IpcServer> {
-    let started = default_pipe_name().map_err(|e| e.to_string()).and_then(|name| {
-        IpcServer::serve(&name, queue.ipc_forwarder(Arc::clone(clock))).map_err(|e| e.to_string())
-    });
+fn start_server(
+    queue: &ControlQueue,
+    clock: &Arc<dyn Clock>,
+    host: Option<HostLink>,
+) -> Option<IpcServer> {
+    let has_host = move |app, is_there| {
+        if let Some(host) = &host {
+            host.app_has_host(app, is_there);
+        }
+    };
+    let forward = queue.ipc_forwarder(Arc::clone(clock), has_host);
+    let started = default_pipe_name().map_err(|e| e.to_string());
+    let started =
+        started.and_then(|name| IpcServer::serve(&name, forward).map_err(|e| e.to_string()));
     match started {
         Ok(server) => Some(server),
         Err(reason) => {

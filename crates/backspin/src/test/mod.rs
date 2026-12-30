@@ -26,6 +26,7 @@
 #![expect(clippy::panic, reason = "a sentence that ends the test is how it says what is wrong")]
 
 mod app_side;
+mod areas;
 mod bare;
 mod happens;
 mod known;
@@ -46,7 +47,7 @@ use backspin_contract::clip::{Clip, Time};
 use backspin_contract::message::{Changed, Level, Ticket, ToAddon, ViewId};
 use backspin_contract::op::{Fault, FaultKind, HttpReply};
 use backspin_contract::package::Setup;
-use backspin_contract::place::Content;
+use backspin_contract::place::{Content, Stands};
 use backspin_contract::view::Spot;
 use serde::Serialize;
 
@@ -54,6 +55,7 @@ use crate::Addon;
 use crate::event::Event;
 use crate::run::Runtime;
 use crate::run::{self, program};
+pub use areas::AboutArea;
 pub use backspin_contract::op::Op;
 pub use backspin_contract::place::{Place, Subject};
 #[doc(hidden)]
@@ -61,8 +63,8 @@ pub use bare::Bare;
 use library::{Library, put};
 #[doc(hidden)]
 pub use seen::is_called;
+use shown::entry;
 pub use shown::{Shown, carries, takes_there};
-use shown::{entry, regions};
 
 /// A clip of a game, ready to be filled: `Clip { title: "Ace".into(), ..clip("cs2") }`.
 pub fn clip(game: &str) -> Clip {
@@ -141,6 +143,8 @@ pub const SHOTS: &str = "BACKSPIN_SHOTS";
 #[derive(Clone, Debug, PartialEq, Serialize, serde::Deserialize)]
 pub struct Shot {
     pub place: Place,
+    /// How it stands in an area.
+    pub stands: Stands,
     pub content: Content,
     /// The room the test gave it, where it gave one.
     pub size: Option<[f32; 2]>,
@@ -204,12 +208,12 @@ impl<T: Addon> TestApp<T> {
     ///
     /// ```ignore
     /// let mut league = TestApp::<League>::named("league-of-legends");
-    /// let mut recorder = league.beside::<RecordMatches>("record-matches");
+    /// let mut recorder = league.neighbour::<RecordMatches>("record-matches");
     /// league.event(&source_said);
     /// league.meet(&mut recorder);                 // it hears that a match began
     /// assert!(recorder.holds(|op| matches!(op, Op::Recorder(_))));
     /// ```
-    pub fn beside<U: Addon>(&self, id: &str) -> TestApp<U> {
+    pub fn neighbour<U: Addon>(&self, id: &str) -> TestApp<U> {
         let library = Library { world: Rc::clone(&self.library.world), ..Library::default() };
         TestApp::with(id, library, |_| {})
     }

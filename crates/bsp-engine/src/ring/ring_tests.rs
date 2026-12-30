@@ -193,7 +193,7 @@ fn a_recording_waits_for_the_expected_generation_or_is_cut_by_one_it_did_not_exp
     assert!(!video.has_feed());
 }
 
-/// A generation begins on the encoder thread while a clip reads (`control::clips`, a save):
+/// A generation begins on the video thread while a clip reads (`control::clips`, a save):
 /// the clip takes the spec and the packets of one generation. Were the tracks read apart from
 /// the packets, the generation would begin between the reads, and the clip would pair the old
 /// spec (its `av1C`) with the new generation's keyframe.

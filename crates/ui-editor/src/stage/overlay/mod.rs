@@ -44,6 +44,8 @@ pub(super) mod inspector;
 pub(super) mod lane;
 pub(super) mod section;
 
+use std::rc::Rc;
+
 use backspin_contract::clip;
 use bsp_i18n::{Text, text};
 use bsp_model::clip::{InputOverlay, Sidecar};
@@ -59,6 +61,7 @@ use ui_overlay::layers::Layers;
 use ui_overlay::rules::{self, Whose};
 use ui_overlay::{Ctx, Editing, Source, Target};
 use ui_player::{Player, PlayerState, fit};
+use ui_view::Added;
 
 use super::act::Intent;
 use super::jobs::Op;
@@ -431,6 +434,18 @@ pub(super) fn shown(
         layers: drawn.into_iter().map(|(layer, shown)| (layer.name.clone(), shown)).collect(),
         hatches: overlay.lane.hatches,
     })
+}
+
+/// Who draws over the picture of `stage`'s clip now: the add-ons whose layers are on.
+pub(super) fn on_picture(stage: &Stage<'_>) -> Vec<Rc<Added>> {
+    let (session, defaults) = (&*stage.session, &*stage.overlay_defaults);
+    let Some(overlay) = session.overlay.as_ref() else { return Vec::new() };
+    if !look(session, defaults).is_some_and(|look| look.is_on) {
+        return Vec::new();
+    }
+    let shows = home(overlay.own.as_ref(), overlay.scope, &session.entry.sidecar.game, defaults);
+    let on = stage.layers.iter().filter(|layer| layer.look(shows).on);
+    on.map(|layer| Rc::clone(&layer.added)).collect()
 }
 
 /// Gives the session just opened its overlay, with the clip's input data when it has any (module

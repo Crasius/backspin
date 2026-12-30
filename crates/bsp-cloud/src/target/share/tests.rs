@@ -5,13 +5,17 @@
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use bsp_model::units::ByteSize;
+use bsp_model::time::Clock;
+use bsp_model::units::{Bitrate, ByteSize};
 
 use super::*;
+use crate::limit::Limit;
 use crate::transfer::TransferError;
 use crate::transfer::test_support::{Bench, PART, bytes};
 use crate::verify::{Crc64Nvme, Mismatch, Sent, Verdict, judge};
+use crate::wait::StepClock;
 
 /// The bench's share folder and a target on it that cuts as the bench does.
 fn share(bench: &Bench) -> (PathBuf, ShareTarget) {
@@ -124,7 +128,7 @@ fn a_file_of_another_clip_is_never_replaced() {
     let session = target.begin(&plan, None).unwrap();
     let data = bytes(800);
     let (md5, mut body) = (Md5::of(&data), data.as_slice());
-    let piece = Piece { number: 1, len: 800, md5, crc64nvme: None, body: &mut body };
+    let piece = Piece { number: 1, len: 800, md5: Some(md5), crc64nvme: None, body: &mut body };
     let sent = target.send(&session, piece).unwrap();
     fs::write(there.join("clip.json"), &theirs).unwrap();
     assert_eq!(target.finish(&session, &[sent], None).unwrap_err().problem, Problem::Rejected);
@@ -197,7 +201,7 @@ fn a_file_changed_on_the_share_fails_its_proof() {
     let uploaded = bench.upload(&target, &video, true).unwrap();
     let sent = Sent {
         size: ByteSize::from_bytes(2500),
-        etag: uploaded.remote.etag.clone().unwrap(),
+        etag: uploaded.remote.etag.clone(),
         crc64nvme: uploaded.crc64nvme,
     };
     let held = folder.join("cs2").join("clip.mp4");
@@ -244,7 +248,7 @@ fn an_unfinished_copy_is_a_temp_file_the_sweep_finds_and_removes() {
     let data = bytes(1000);
     let mut body = data.as_slice();
     let piece =
-        Piece { number: 1, len: 1000, md5: Md5::of(&data), crc64nvme: None, body: &mut body };
+        Piece { number: 1, len: 1000, md5: Some(Md5::of(&data)), crc64nvme: None, body: &mut body };
     target.send(&session, piece).unwrap();
     assert!(!folder.join("cs2").join("clip.mp4").exists(), "never the final name");
     let listed = target.unfinished(None).unwrap();
@@ -254,7 +258,8 @@ fn an_unfinished_copy_is_a_temp_file_the_sweep_finds_and_removes() {
 
     let mut damaged = data.as_slice();
     let wrong = Md5::of(b"other bytes");
-    let piece = Piece { number: 2, len: 1000, md5: wrong, crc64nvme: None, body: &mut damaged };
+    let piece =
+        Piece { number: 2, len: 1000, md5: Some(wrong), crc64nvme: None, body: &mut damaged };
     assert_eq!(target.send(&session, piece).unwrap_err().problem, Problem::Damaged);
 
     target.abort(&listed[0]).unwrap();
@@ -291,7 +296,10 @@ fn a_folder_that_is_gone_is_unreachable_and_never_made_anew() {
 fn the_test_writes_reads_back_and_removes_its_own_file() {
     let bench = Bench::new("share-check");
     let (folder, target) = share(&bench);
-    assert_eq!(target.check(), Ok(Probe { can_delete: true, stores_crc64nvme: true }));
+    assert_eq!(
+        target.check(),
+        Ok(Probe { can_delete: true, stores_crc64nvme: true, proof: Proof::Ahead })
+    );
     assert_eq!(files_under(&folder), Vec::<String>::new());
     assert!(target.free_space().unwrap() > ByteSize::from_bytes(0));
 }
@@ -313,7 +321,8 @@ fn a_hang_up_stops_a_write_in_flight() {
     let session = target.begin(&plan, None).unwrap();
     let data = vec![1_u8; 2 * files::STEP];
     let mut body = HangsUp { bytes: data.as_slice(), target: &target };
-    let piece = Piece { number: 1, len, md5: Md5::of(&data), crc64nvme: None, body: &mut body };
+    let piece =
+        Piece { number: 1, len, md5: Some(Md5::of(&data)), crc64nvme: None, body: &mut body };
     assert_eq!(target.send(&session, piece).unwrap_err().problem, Problem::Stopped);
 }
 
@@ -328,6 +337,44 @@ impl Read for HangsUp<'_> {
         self.target.hang_up();
         self.bytes.read(buf)
     }
+}
+
+/// What goes to a share and what comes back is paid for as on a connection. The clock stands still,
+/// so there is what a rest leaves and not a byte more.
+#[test]
+fn a_copy_and_its_proof_use_up_the_users_limits() {
+    const LEN: u32 = 6 * 4096;
+    let bench = Bench::new("share-limit");
+    let (_, mut target) = share(&bench);
+    let clock = StepClock::new();
+    let limits = Limits::on(&(Arc::new(clock.clone()) as Arc<dyn Clock>), &clock.timing());
+    // Sixty milliseconds of it are the copy.
+    let rate = Bitrate::from_bps(LEN * 8 / 6 * 100);
+    limits.up.set(Some(rate));
+    limits.down.set(Some(rate));
+    target.limits = limits.clone();
+    let target = target.with_part_size(u64::from(LEN));
+    let plan = ObjectPlan {
+        name: "clip.mp4".to_owned(),
+        is_full_name: false,
+        size: ByteSize::from_bytes(LEN.into()),
+        part_size: ByteSize::from_bytes(LEN.into()),
+        checksum: false,
+        clip: None,
+    };
+    let session = target.begin(&plan, None).unwrap();
+    let data = bytes(usize::try_from(LEN).unwrap());
+    let mut body = data.as_slice();
+    let len = LEN.into();
+    let piece =
+        Piece { number: 1, len, md5: Some(Md5::of(&data)), crc64nvme: None, body: &mut body };
+    let sent = target.send(&session, piece).unwrap();
+    let remote = target.finish(&session, &[sent], None).unwrap();
+    // The next byte goes, the one after it waits for its turn.
+    let used_up = |limit: &Limit| limit.pay(1, &|| true) && !limit.pay(1, &|| true);
+    assert!(used_up(&limits.up), "the copy");
+    assert_eq!(target.stat(&remote).unwrap().crc64nvme, Some(Crc64Nvme::of(&data)));
+    assert!(used_up(&limits.down), "what was read back");
 }
 
 #[test]

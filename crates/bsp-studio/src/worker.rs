@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use backspin_contract::op::{Fault, FaultKind};
 use bsp_ipc::{EXPORT_CANCEL, ExportFailure};
+use bsp_store::library::ClipName;
 
 use crate::{Cancel, Result, Scratch, failed, fault};
 
@@ -21,8 +22,9 @@ const NO_WINDOW: u32 = 0x0800_0000;
 
 /// Starts export workers.
 pub trait Program: Send + Sync {
-    /// Starts the worker with `arg` and the path of its job file.
-    fn start(&self, arg: &str, job: &Path) -> io::Result<Worker>;
+    /// Starts the worker with `arg` and the path of its job file. It holds `name` when it writes a
+    /// clip of the library, so the name is taken as long as it writes.
+    fn start(&self, arg: &str, job: &Path, name: Option<&ClipName>) -> io::Result<Worker>;
 }
 
 /// A started worker.
@@ -39,7 +41,7 @@ pub struct Worker {
 pub struct Recorder(pub PathBuf);
 
 impl Program for Recorder {
-    fn start(&self, arg: &str, job: &Path) -> io::Result<Worker> {
+    fn start(&self, arg: &str, job: &Path, name: Option<&ClipName>) -> io::Result<Worker> {
         let folder = self.0.parent().ok_or(io::ErrorKind::NotFound)?;
         let mut worker = Command::new(&self.0)
             .arg(arg)
@@ -47,7 +49,7 @@ impl Program for Recorder {
             .current_dir(folder)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(name.map_or_else(|| Ok(Stdio::null()), ClipName::for_the_writer)?)
             .creation_flags(NO_WINDOW)
             .spawn()?;
         let (input, output) = (worker.stdin.take(), worker.stdout.take());
@@ -79,10 +81,11 @@ pub(crate) fn cancelled() -> Fault {
 }
 
 /// Runs the job `text` with the worker's argument `arg` and blocks until it has ended. `file` takes
-/// the job; `heard` reads each line of the worker and gives the outcome when the line holds it.
+/// the job, and the worker holds `name`; `heard` reads each line of the worker and gives the outcome when the line holds it.
 pub(crate) fn run<T>(
     program: &dyn Program,
     (arg, text, file): (&str, &str, &Scratch),
+    name: Option<&ClipName>,
     cancel: &Cancel,
     heard: &mut dyn FnMut(&str) -> Option<Outcome<T>>,
 ) -> Result<T> {
@@ -90,7 +93,7 @@ pub(crate) fn run<T>(
         return Err(cancelled());
     }
     let Worker { input, output, ended } = std::fs::write(&file.0, text)
-        .and_then(|()| program.start(arg, &file.0))
+        .and_then(|()| program.start(arg, &file.0, name))
         .map_err(|error| failed("The export worker did not start", &error))?;
     let words = Arc::new(Words(Mutex::new(input)));
     let running = Arc::downgrade(&words);

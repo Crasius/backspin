@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use backspin_contract::clip::{ClipId, Span, Time};
 use backspin_contract::link::{
-    About, AddonState, Condition, FromHost, GAME_INTERFACE, SPEAKS, ToHost, Who,
+    About, AddonState, Condition, FromHost, GAME_INTERFACE, SPEAKS, ShownWall, ToHost, Who,
 };
 use backspin_contract::message::{FromAddon, GameRun, Level, RunId, Ticket, ViewId, topic};
 use backspin_contract::op::{ClipOp, Fault, FaultKind, MediaOp, Op, RecorderOp, SignIn, Target};
@@ -460,7 +460,8 @@ fn a_switch_tells_a_window_of_one_add_on_an_older_one_of_all_and_the_recorder_no
         place.package(id, &answers(&setup(), 1), Some(setup()));
     }
     let _host = place.host(Limits::default(), Seams::default());
-    let (app, recorder) = (place.app(Who::App), place.app(Who::Recorder));
+    let app = place.app(Who::App);
+    let recorder = App::connect(&place.pipe, Who::Recorder).unwrap();
     let older = place.older_tool();
     let welcomed = |app: &App| match app.notices.recv().unwrap() {
         FromHost::Welcome { addons, .. } => addons.len(),
@@ -555,6 +556,20 @@ fn a_view_of_a_long_list_gets_the_clip_that_changed_alone() {
     place.clip(3, &own(3).replace("Ace on Mirage", "Clutch"), 1);
     app.send(ToHost::ClipsChanged(vec![ClipId(3)]));
     assert_eq!(words(), ["changed"]);
+}
+
+#[test]
+fn a_view_of_the_wall_is_asked_again_when_that_shows_something_else() {
+    let place = Place::new("wall");
+    let module = Module::new(setup()).on("Show", "", vec![shown()]);
+    place.package("own", &module.made(), Some(setup()));
+    let _host = place.host(Limits::default(), Seams::default());
+    let app = place.app(Who::App);
+    app.switch("own", true);
+    app.show(1, "own", "page", About::Wall);
+    app.shown(1);
+    app.send(ToHost::Wall(Box::new(ShownWall { all: 3, ..ShownWall::default() })));
+    app.shown(1);
 }
 
 #[test]
@@ -793,7 +808,7 @@ fn a_game_is_over_once_and_after_its_last_clip_is_in_the_library() {
     recorder.send(ToHost::Running(vec![run(1, 99), other.clone()]));
     place.clip(CLIP, include_str!("clip.json"), 1);
     let video = place.paths.clips_dir().join("cs2").join(format!("clip {CLIP}.mp4"));
-    recorder.send(ToHost::Saved(video.display().to_string()));
+    recorder.send(ToHost::Saved { clip: ClipId(CLIP), video: video.display().to_string() });
     recorder.send(ToHost::Running(vec![other]));
 
     let mut ends = 0;

@@ -44,7 +44,7 @@ impl Stored {
         let server = server::server();
         let target = server.target(&prefix, false);
         let (clock, stop, progress) = (StepClock::new(), StopSignal::new(), Progress::new());
-        let pace = Pace::free(&clock, &stop);
+        let pace = Pace::new(&clock, &stop);
         let id = TargetId::new("local").unwrap();
         let uploaded = Transfer::new(&target, &pace, &progress)
             .upload_file(&FileUpload {
@@ -164,7 +164,7 @@ fn net_stream_a_replaced_object_fails_every_read_and_takes_its_cache() {
     let other = stored.dir.join("other.mp4");
     fs::write(&other, vec![7_u8; 300_000]).unwrap();
     let (clock, stop, progress) = (StepClock::new(), StopSignal::new(), Progress::new());
-    let pace = Pace::free(&clock, &stop);
+    let pace = Pace::new(&clock, &stop);
     let id = TargetId::new("local").unwrap();
     Transfer::new(target.as_ref(), &pace, &progress)
         .upload_file(&FileUpload {

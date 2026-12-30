@@ -5,9 +5,9 @@
 //! for the recorder, the settings' GPU row, the decoders and the export alike. A chosen GPU that
 //! is not there gives way to the high-performance adapter in [`Adapter::find`], the same for all.
 //!
-//! Created with BGRA support (WGC surfaces are BGRA8), video support, feature level `11_1` or `11_0`
-//! (`cs_5_0`) and multithread protection on (the capture callback copies on the WGC thread while
-//! the conversion thread dispatches, both on the immediate context). Before the device the process
+//! Created with BGRA support (WGC surfaces are BGRA8), video support, feature level `11_1` or
+//! `11_0` (`cs_5_0`) and multithread protection on (WGC works on the device on its own thread
+//! while the video thread dispatches, both on the immediate context). Before the device the process
 //! takes the GPU class [`GPU_CLASS`] here, not in the recorder's process tuning: the
 //! class is the process's ("sets the scheduling priority for a process" \[docs:
 //! `D3DKMTSetProcessSchedulingPriorityClass`\]), the encoder's contexts included \[untested\], and
@@ -16,11 +16,18 @@
 //! are checked here, so a missing capability fails at start with its name instead of at the first
 //! frame.
 //!
-//! The app's device ([`GpuDevice::shared`]) differs in two points. It presents, so the driver gets no
-//! threads of its own for it (`D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS`): with
-//! them `Present` spins inside NVIDIA's driver, measured at 747 ms of CPU a second on the window's
-//! thread against 232, with 121 threads against 54. And it writes no NV12, so a card without that
-//! format still shows the window.
+//! **Threads.** NVIDIA's driver starts 35 threads with a device and 32 more once an encoder session
+//! runs on it, which encode commands beside the caller and wake for every submission. The recorder
+//! submits two small command buffers a frame from one thread, so they only cost it wake-ups on the
+//! processors the game wants. `D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS`
+//! ("prevents multiple threads from being created" \[docs\], not recommended for general use)
+//! keeps the 32 away: a 1440p window at 144 fps recorded at 60 took 98 threads and 1,469 to 1,704
+//! context switches a second without it, 63 threads and 850 to 1,013 with it \[measured\]. The app
+//! presents, and with those threads `Present` spins inside the driver: 747 ms of CPU a second on the
+//! window's thread against 232 \[measured\].
+//!
+//! The app's device ([`GpuDevice::shared`]) writes no NV12, so a card without that format still shows
+//! the window.
 #![expect(unsafe_code, reason = "DXGI and D3D11 calls to pick the adapter and create the device")]
 
 use std::marker::PhantomData;
@@ -200,7 +207,7 @@ impl GpuDevice {
     /// decoders must not run below normal beside the UI. Everything else is as
     /// [`GpuDevice::new`] makes it.
     pub fn on(adapter: &Adapter) -> Result<Self, GpuError> {
-        let made = Self::open(adapter, NEEDS)?;
+        let made = Self::open(adapter, FLAGS)?;
         check_output_formats(&made.device)?;
         Ok(made)
     }
@@ -235,8 +242,7 @@ impl GpuDevice {
             return Ok(device);
         }
         let adapter = Adapter::find(AdapterChoice::Luid(luid))?;
-        let flags = NEEDS | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS;
-        let device = Arc::new(Self::open(&adapter, flags)?);
+        let device = Arc::new(Self::open(&adapter, FLAGS)?);
         shared.push(Arc::downgrade(&device));
         Ok(device)
     }
@@ -246,7 +252,7 @@ impl GpuDevice {
         &self.device
     }
 
-    /// The immediate context; one thread binds compute state on it (the conversion thread).
+    /// The immediate context; one thread binds compute state on it (the video thread).
     pub fn context(&self) -> &ID3D11DeviceContext {
         &self.context
     }
@@ -454,10 +460,12 @@ fn adapter_info(adapter: &IDXGIAdapter1) -> Result<(AdapterInfo, bool), GpuError
     Ok((info, software))
 }
 
-/// What every device here is made with: WGC's surfaces are BGRA8, and the decoders and encoders ask
-/// for the video interface.
-const NEEDS: D3D11_CREATE_DEVICE_FLAG = D3D11_CREATE_DEVICE_FLAG(
-    D3D11_CREATE_DEVICE_BGRA_SUPPORT.0 | D3D11_CREATE_DEVICE_VIDEO_SUPPORT.0,
+/// How every device on a card is made (module doc): WGC's surfaces are BGRA8, and the decoders and
+/// encoders ask for the video interface.
+const FLAGS: D3D11_CREATE_DEVICE_FLAG = D3D11_CREATE_DEVICE_FLAG(
+    D3D11_CREATE_DEVICE_BGRA_SUPPORT.0
+        | D3D11_CREATE_DEVICE_VIDEO_SUPPORT.0
+        | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS.0,
 );
 
 fn create_device(

@@ -83,7 +83,7 @@ impl FakeInput {
     /// hands them to the capture while the streams are registered.
     fn reports(&mut self, ms: i64, dx: i32, w_down: bool) {
         self.now = at(ms);
-        self.shown.switch_to(self.foreground.unwrap_or(0));
+        self.show();
         if self.raw.mouse {
             let raw = RawMouse { last_x: dx, ..RawMouse::default() };
             self.input.mouse(self.now, raw);
@@ -93,6 +93,11 @@ impl FakeInput {
             let raw = RawKey { make_code: 0x11, flags, vkey: 0x57, has_device: true };
             self.input.key(self.now, raw);
         }
+    }
+
+    /// The capture sees in front what the bindings see.
+    fn show(&self) {
+        self.shown.switch_to(self.foreground.unwrap_or(0));
     }
 
     /// What the log holds of the first `ms` milliseconds: the mouse bins as time and movement,
@@ -149,7 +154,9 @@ impl InputApi for FakeInput {
     }
 
     fn keep_input(&mut self, capture: Capture, front: Option<u32>) {
+        self.show();
         self.ended.extend(self.input.keep(self.now, capture, front, || Duration::ZERO));
+        self.input.emptied(self.now);
     }
 
     fn set_drain(&mut self, every: Option<Duration>) -> io::Result<()> {

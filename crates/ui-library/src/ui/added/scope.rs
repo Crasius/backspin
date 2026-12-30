@@ -43,7 +43,7 @@ use super::views;
 use crate::logic::choices::{Choice, Options};
 use crate::logic::filter::{Field, Filter, Own, Pick};
 use crate::logic::words;
-use crate::ui::{PAGE_PADDING, Page, View};
+use crate::ui::{PAGE_PADDING, Page, View, areas};
 
 /// The height of the plain head.
 const PLAIN_HEAD: f32 = 56.0;
@@ -356,6 +356,13 @@ fn head_of(places: &Places, own: &Own) -> Option<(Rc<Added>, About)> {
     Some((head, About::Shown(own.key.clone())))
 }
 
+/// The add-on's head over the clips the wall shows of it, while it does.
+pub(in crate::ui) fn shown_head(page: &Page<'_>) -> Option<(Rc<Added>, About)> {
+    let is_known = !page.state.added.lists.is_waiting();
+    let own = page.filter.own.as_ref().filter(|_| is_known)?;
+    head_of(page.places?, own)
+}
+
 /// The head over the wall while it shows the clips of an add-on; the part of `wall` below it.
 pub(in crate::ui) fn head(
     ui: &mut Ui,
@@ -363,11 +370,11 @@ pub(in crate::ui) fn head(
     page: &mut Page<'_>,
     view: &mut View<'_>,
 ) -> Rect {
-    let Some(own) = page.filter.own.as_ref().filter(|_| !page.state.added.lists.is_waiting())
-    else {
+    let is_shown = page.filter.own.is_some() && !page.state.added.lists.is_waiting();
+    if !is_shown || view.has_moved(areas::LIBRARY) {
         return wall;
-    };
-    let own = page.places.and_then(|places| head_of(places, own));
+    }
+    let own = shown_head(page);
     let content = own.as_ref().and_then(|(added, about)| page.places?.show(added, about.clone()));
     let inner = wall.shrink2(vec2(PAGE_PADDING, HEAD_ROOM));
     if let (Some((added, about)), Some(Content::View(node))) = (&own, content.as_deref()) {

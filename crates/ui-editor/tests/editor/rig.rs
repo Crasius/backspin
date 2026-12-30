@@ -34,6 +34,7 @@ use ui_player::{Env, Picture, Player, Sound, Surface};
 use ui_theme::test_support::clip_audit::{self, Window};
 use ui_theme::test_support::wait::Wakes;
 use ui_theme::toasts::Toasts;
+use ui_widgets::feedback::toast;
 
 use crate::file::Collections;
 use crate::fixture;
@@ -373,7 +374,7 @@ fn frame(ui: &mut egui::Ui, shell: &mut Shell) {
     };
     let painter = ui_view::Painter::new(places, &mut pictures, &mut parts);
     let shown = editor.show(&mut stage, &mut shell.toasts, Some(painter));
-    shell.toast_rect = ui_widgets::feedback::toast::show(ui.ctx(), &mut shell.toasts, shown.toasts);
+    shell.toast_rect = toast::show(ui, &mut shell.toasts, shown.toasts, &mut toast::Alone);
     shell.places = Some(shown.places);
     for action in shown.actions {
         if let EditorAction::Saved(entry) = &action {

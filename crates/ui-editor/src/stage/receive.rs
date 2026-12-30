@@ -66,7 +66,7 @@ fn saved(
         saving.source.video_path.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
     match result {
         Ok(entry) => {
-            toasts.success(now, t!("saved.new"), Some(open_folder_action(folder)));
+            toasts.saved(now, t!("saved.new"), Some(open_folder_action(folder)), entry.id);
             if let Some(label) = saving.label {
                 let current = editor.session.as_ref().map(|session| &session.entry);
                 let entry = current.filter(|entry| entry.id == source).unwrap_or(&saving.source);

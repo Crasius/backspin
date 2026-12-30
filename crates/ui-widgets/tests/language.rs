@@ -92,7 +92,7 @@ mod tests {
         refresh_status::refresh_status(ui, refresh_status::Refresh::Failed("Offline"), 260.0);
         page.card_rect = job_card::show(ui.ctx(), &page.card, FREE).rect;
         let above = Rect::from_min_max(pos2(0.0, 0.0), pos2(FREE.right(), page.card_rect.top()));
-        toast::show(ui.ctx(), &mut page.toasts, above);
+        toast::show(ui, &mut page.toasts, above, &mut toast::Alone);
     }
 
     #[test]

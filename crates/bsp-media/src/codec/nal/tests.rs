@@ -2,7 +2,7 @@ use bsp_model::clip::VideoCodec;
 
 use super::*;
 use crate::codec::av1::{Chroma, ColorDescription};
-use crate::codec::sample_of;
+use crate::codec::{Units, sample_of};
 
 /// NVENC's parameter sets of a 2560x1440 session at 144 fps (`tests/fixtures/README.md`).
 const H264_SETS: &[u8] = include_bytes!("../../../tests/fixtures/h264_1440p144_sets.bin");
@@ -61,11 +61,28 @@ fn a_sample_holds_the_units_behind_lengths_without_sets() {
     unit.extend_from_slice(&[0, 0, 1]);
     unit.extend_from_slice(&slice);
     unit.push(0);
-    let mut units = Vec::new();
-    let sample = sample_of(VideoCodec::H264, &unit, &mut units).to_vec();
+    let sample = sample_of(VideoCodec::H264, &unit, &mut Units::default()).to_vec();
     assert_eq!(sample, [&[0, 0, 0, 5][..], &slice].concat());
     let units: Vec<&[u8]> = sample_units(&sample).map(Result::unwrap).collect();
     assert_eq!(units, [&slice[..]]);
+}
+
+/// Regression: the list of a frame's units grew inside the video thread for the first frame with
+/// more of them than any before. It has a fixed length, and the sample holds the others too.
+#[test]
+fn a_sample_holds_every_unit_of_a_frame_with_more_than_are_listed() {
+    for count in [1_u8, 15, 16, 17, 40] {
+        let slices: Vec<_> = (0..count).map(|slice| vec![0x65, 0x88, slice, 0xFF]).collect();
+        let mut frame = [&[0, 0, 0, 1, 0x09, 0xF0][..], H264_SETS].concat();
+        let mut expected = Vec::new();
+        for slice in &slices {
+            frame.extend([&[0, 0, 0, 1][..], slice].concat());
+            expected.extend([&[0, 0, 0, 4][..], slice].concat());
+        }
+        let mut units = Units::default();
+        let sample = sample_of(VideoCodec::H264, &frame, &mut units);
+        assert_eq!((sample.len(), sample.to_vec()), (expected.len(), expected), "{count} slices");
+    }
 }
 
 /// The search asks 64 bytes at a time; a start code is found wherever it lies, and two zeros beside

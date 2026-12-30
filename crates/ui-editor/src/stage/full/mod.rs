@@ -16,6 +16,7 @@
 //!   bar stands over the kept part ([`dock`]).
 //! - **The end card**: the Viewer that reached the kept part's end dims the picture and offers
 //!   Replay and the next clip, which opens playing after a five second countdown ([`overlays`]).
+//! - **Add-ons** stand around and beside its rows and in the place of the end card ([`areas`]).
 //! - **The ambient fill** (`super::video`): beside a clip of another aspect, the clip's own picture
 //!   blurred and darkened instead of black bars (UL-11).
 //!
@@ -23,6 +24,7 @@
 //! timed repaint; the fades, the pill, the flash and the countdown ask for frames only while they
 //! run.
 
+pub(super) mod areas;
 mod dock;
 mod overlays;
 mod popups;
@@ -36,6 +38,7 @@ use ui_theme::theme::motion;
 use ui_theme::theme::tokens::{self, full as sizes};
 use ui_widgets::picture::{self, Edge};
 
+use super::areas::Laid;
 use super::layout::Places;
 use super::session::{Cut, Delete};
 use super::{Editor, EditorAction, Mode, Stage, video};
@@ -183,8 +186,10 @@ impl Full {
     }
 }
 
-/// Draws the full-screen player over `places` (module doc), the picture first.
-pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, places: &Places) {
+/// Draws the full-screen player as it is `laid` out (module doc), the picture first; where its parts
+/// are.
+pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, laid: &Laid) -> Places {
+    let places = &laid.places;
     let ctx = ui.ctx().clone();
     let shown = chrome_of(ui, stage, places);
     keep_end(&ctx, stage);
@@ -200,24 +205,23 @@ pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, places: &Places) {
     }
     let picture = places.picture;
     if title_alpha > 0.0 {
-        let top = Rect::from_min_size(picture.min, egui::vec2(picture.width(), sizes::SCRIM_TOP));
+        let high = sizes::SCRIM_TOP + places.head.height() - sizes::TITLE_HEIGHT;
+        let top = Rect::from_min_size(picture.min, egui::vec2(picture.width(), high));
         layer(ui, title_alpha, |ui| {
             picture::scrim(ui.painter(), top, Edge::Top);
-            title::show(ui, stage, places.head);
+            areas::show(ui, stage, areas::TITLE, places.head);
         });
     }
     if dock_alpha > 0.0 {
-        let bottom = Rect::from_min_max(
-            pos2(picture.left(), picture.bottom() - sizes::SCRIM_BOTTOM),
-            picture.max,
-        );
+        let high = sizes::SCRIM_BOTTOM + places.controls.height() - sizes::CONTROLS;
+        let bottom = Rect::from_min_max(pos2(picture.left(), picture.bottom() - high), picture.max);
         layer(ui, dock_alpha, |ui| {
             picture::scrim(ui.painter(), bottom, Edge::Bottom);
             dock::show(ui, stage, places);
         });
     }
     if stage.full.end.is_some() {
-        overlays::end_card(ui, stage, picture);
+        areas::end(ui, stage, places);
     }
     if shown == Shown::All {
         popups::show(ui, stage);
@@ -242,6 +246,7 @@ pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, places: &Places) {
     {
         ctx.set_cursor_icon(CursorIcon::None);
     }
+    *places
 }
 
 /// Draws `add` into a layer of the chrome at `alpha`.
@@ -276,10 +281,12 @@ fn chrome_of(ui: &Ui, stage: &mut Stage<'_>, places: &Places) -> Shown {
     let title = Rect::from_min_max(picture.min, pos2(picture.right(), places.head.bottom()));
     let dock_top = places.strip.top() - tokens::PLAYHEAD_OVERHANG;
     let dock = Rect::from_min_max(pos2(picture.left(), dock_top), picture.max);
+    // What an add-on has there, and the user is in the middle of.
+    let is_used = egui::Popup::is_any_open(ui.ctx()) || ui_theme::keys::is_typing(ui.ctx());
     let is_over = pointer.is_some_and(|pos| title.contains(pos) || dock.contains(pos));
     let holds = Holds {
         is_over,
-        is_open: full.is_open() || stage.list.is_open,
+        is_open: full.is_open() || stage.list.is_open || is_used,
         is_dragging: stage.session.drag.is_some(),
         is_trim: stage.mode == Mode::Trim,
         has_ended: full.end.is_some(),

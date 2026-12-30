@@ -10,8 +10,9 @@
 //! dropped on a number that may be old:
 //! - **The count** ([`DailyBudget`], control thread, in memory): seeded by the start-up scan and
 //!   raised by each auto clip the engine saves. It never knows of a deletion, so it is the
-//!   library's sum or more. While it is under the limit the clip is cut as always, with no disk
-//!   read.
+//!   library's sum or more. While it and the clips that still wait for the disk are under the limit
+//!   the clip is cut as always, with no disk read. Until the scan's sums are there it knows nothing,
+//!   and the library decides: on a drive that hangs that may take long.
 //! - **The library decides** ([`DayLimit`], disk thread): a due clip whose game the count calls
 //!   used up is still cut from the ring and goes to the disk thread with the limit. The disk
 //!   thread sums today's auto clips in the library ([`held`]) right before it would write, sends
@@ -36,6 +37,8 @@ const MILLIS_PER_DAY: i64 = 86_400_000;
 /// The count (module doc).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct DailyBudget {
+    /// The library's sums came at least once.
+    is_known: bool,
     day: i64,
     saved: Vec<(GameId, ByteSize)>,
 }
@@ -88,8 +91,7 @@ impl DailyBudget {
     /// ignored.
     pub(crate) fn set(&mut self, day: i64, held: Vec<(GameId, ByteSize)>, local_now: WallTime) {
         if day == local_day(local_now) {
-            self.day = day;
-            self.saved = held;
+            (self.is_known, self.day, self.saved) = (true, day, held);
         }
     }
 
@@ -113,15 +115,17 @@ impl DailyBudget {
         of(&self.saved, game)
     }
 
-    /// `Some` when the count of `game` reaches `budget` on the current day, that of `local_now`:
-    /// the clip goes to the disk thread with this limit (module doc, The library decides).
+    /// `Some` when the count of `game` and its clips that still wait for the disk, `waiting`, reach
+    /// `budget` on the current day, that of `local_now`, or nothing is known of it: the clip goes to
+    /// the disk thread with this limit (module doc, The library decides).
     pub(crate) fn used_up(
         &self,
-        game: &GameId,
+        (game, waiting): (&GameId, ByteSize),
         budget: ByteSize,
         local_now: WallTime,
     ) -> Option<DayLimit> {
-        (self.saved(game) >= budget).then_some(DayLimit { budget, local_now })
+        let is_under = self.is_known && self.saved(game).saturating_add(waiting) < budget;
+        (!is_under).then_some(DayLimit { budget, local_now })
     }
 }
 
@@ -148,17 +152,23 @@ mod tests {
     fn the_count_adds_each_games_auto_clips_and_starts_over_each_local_day() {
         let (cs2, finals) = (GameId::new("cs2"), GameId::new("the-finals"));
         let mut budget = DailyBudget::default();
-        assert!(budget.used_up(&cs2, ByteSize::ZERO, at(20_000, 9)).is_some(), "a limit of none");
+        let of_cs2 = (&cs2, ByteSize::ZERO);
+        assert!(budget.used_up(of_cs2, mib(500), at(20_000, 9)).is_some(), "nothing is known");
+        budget.set(20_000, Vec::new(), at(20_000, 9));
+        assert_eq!(budget.used_up(of_cs2, mib(500), at(20_000, 9)), None);
+        assert!(budget.used_up(of_cs2, ByteSize::ZERO, at(20_000, 9)).is_some(), "a limit of none");
         budget.add(&cs2, mib(100), at(20_000, 9));
         budget.add(&finals, mib(7), at(20_000, 9));
         budget.add(&cs2, mib(400), at(20_000, 10));
         assert_eq!(budget.saved(&cs2), mib(500));
         assert_eq!(budget.saved(&finals), mib(7), "each game its own");
         assert_eq!(budget.saved(&GameId::new("dota-2")), ByteSize::ZERO);
-        assert!(budget.used_up(&cs2, mib(500), at(20_000, 23)).is_some(), "the limit is reached");
-        assert_eq!(budget.used_up(&cs2, mib(501), at(20_000, 23)), None);
+        assert!(budget.used_up(of_cs2, mib(500), at(20_000, 23)).is_some(), "the limit is reached");
+        assert_eq!(budget.used_up(of_cs2, mib(501), at(20_000, 23)), None);
+        let waits = budget.used_up((&cs2, mib(1)), mib(501), at(20_000, 23));
+        assert!(waits.is_some(), "one that is still being written counts");
         budget.roll(at(20_001, 0));
-        assert_eq!(budget.used_up(&cs2, mib(500), at(20_001, 0)), None, "midnight");
+        assert_eq!(budget.used_up(of_cs2, mib(500), at(20_001, 0)), None, "midnight");
         budget.add(&cs2, mib(30), at(20_001, 1));
         budget.roll(at(20_001, 2));
         assert_eq!(budget.saved(&cs2), mib(30));
@@ -171,12 +181,14 @@ mod tests {
         let cs2 = GameId::new("cs2");
         let mut budget = DailyBudget::default();
         budget.add(&cs2, mib(900), at(20_000, 16));
-        let limit = budget.used_up(&cs2, mib(800), at(20_000, 17)).expect("the count is used up");
+        let limit = budget
+            .used_up((&cs2, ByteSize::ZERO), mib(800), at(20_000, 17))
+            .expect("the count is used up");
         // The library holds nothing of today any more.
         let library = held([], 20_000, 0);
         assert!(!limit.reached(of(&library, &cs2)), "the clip is written");
         budget.set(20_000, library, at(20_000, 17));
-        assert_eq!(budget.used_up(&cs2, mib(800), at(20_000, 17)), None);
+        assert_eq!(budget.used_up((&cs2, ByteSize::ZERO), mib(800), at(20_000, 17)), None);
         // Sums of a day that is over change nothing.
         budget.set(19_999, vec![(cs2.clone(), mib(999))], at(20_000, 17));
         assert_eq!(budget.saved(&cs2), ByteSize::ZERO);

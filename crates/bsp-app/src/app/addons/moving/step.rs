@@ -13,6 +13,7 @@
 //!
 //! | The clip | Step |
 //! |---|---|
+//! | X and Y have copies of different lengths, no video here | [`Step::Differs`]: both stay |
 //! | not in Y as it is, its video here | [`Step::Upload`] |
 //! | not in Y as it is, no video here, a copy in X | [`Step::Fetch`] |
 //! | recorded in Y before the move, or the copy in X is to go | [`Step::Prove`] |
@@ -38,6 +39,12 @@
 //! | in the folder, the copy in X is to go | [`Step::Prove`], against the video here, then [`Step::Delete`] |
 //! | in the folder, the copy in X stays | the fetched video leaves by X's copy ([`Step::Remove`]) |
 //! | in the folder, the copy in X went as the user chose | [`Step::Prove`], then the fetched video leaves with the clip ([`Step::Leave`]) |
+//!
+//! **Two versions of a clip both stay.** A clip that is only on its copies is trimmed at one place alone
+//! (`crate::app::addons::trim`): the cut goes there, and the other place keeps the whole one. Only the
+//! user can say which of the two is wanted, so neither takes the other's place and neither is deleted.
+//! Their lengths tell them apart; the time does not, for a copy that was found at a place has the
+//! clip's.
 //!
 //! **The clip is never without its video or a checked copy.** Y's copy counts only when it stands
 //! for the video ([`Facts::is_in_y`]): checked by its add-on, of the video as it is on this PC or,
@@ -124,7 +131,7 @@ pub enum Step {
     /// unless another place holds it.
     Leave,
     Done,
-    /// The video here is not the one X has a copy of, so the copy stays.
+    /// The video here, or without one the copy in Y, is not the one X has a copy of: every copy stays.
     Differs,
     /// The clip has neither its video here nor a checked copy in X.
     Nowhere,
@@ -162,6 +169,14 @@ impl Facts {
         }
     }
 
+    /// Whether X and Y have two versions of the clip, and none of them is the user's on this PC (module
+    /// doc).
+    fn are_two_versions(&self, case: Case) -> bool {
+        let stands = |held: Option<Held>| held.filter(|held| held.stands);
+        let both = stands(self.in_x).zip(stands(self.in_y));
+        (self.here.is_none() || case.fetched) && both.is_some_and(|(x, y)| x.size != y.size)
+    }
+
     /// Whether a move takes the clip: X holds a checked copy. One that is recorded in Y as well
     /// comes along, because only Y can say whether it is still there (module doc).
     pub fn moves(&self) -> bool {
@@ -177,6 +192,9 @@ impl Facts {
             Goal::Place => {}
             Goal::ThisPc => return self.next_to_this_pc(case),
             Goal::Folder => return self.next_to_a_folder(case, leaves),
+        }
+        if self.are_two_versions(case) {
+            return Step::Differs;
         }
         if case.absent || !self.is_in_y() {
             return match (self.here, self.in_x.filter(|x| x.stands)) {
@@ -382,6 +400,31 @@ mod tests {
         assert_eq!(steps(on_the_pc, delete), [Step::Prove, Step::Delete]);
         let uploaded = Case { uploaded: true, ..delete };
         assert_eq!(on_the_pc.next(uploaded), Step::Prove, "however short ago it went up");
+    }
+
+    /// Regression: the cut at one place and the whole clip at the other. The move went by which of the two
+    /// was recorded later: it deleted the older one at X, and a mere copy took the older one's place in Y.
+    #[test]
+    fn two_versions_of_a_clip_both_stay_whichever_way_it_goes() {
+        let (whole, cut) = (copy(10), Held { size: ByteSize::from_mib(7), ..copy(20) });
+        for (x, y) in [(whole, cut), (cut, whole)] {
+            let both = Facts { in_x: Some(x), in_y: Some(y), ..NOWHERE };
+            for delete in [false, true] {
+                let case = Case { delete, ..Case::default() };
+                assert_eq!(both.next(case), Step::Differs, "{x:?} to {y:?}, delete: {delete}");
+                // The move of an earlier version had brought X's to this PC.
+                let brought = Facts { here: Some(x.video()), ..both };
+                let fetched = Case { fetched: true, ..case };
+                assert_eq!(brought.next(fetched), Step::Differs);
+                assert_eq!(
+                    brought.next(Case { gives_up: true, ..fetched }),
+                    Step::Remove(Place::X)
+                );
+                // Without a checked copy there, nothing takes anybody's place.
+                let unchecked = Facts { in_y: Some(Held { stands: false, ..y }), ..both };
+                assert_eq!(unchecked.next(case), Step::Fetch(x.size));
+            }
+        }
     }
 
     /// What the files say of Y is no more than a claim: Y says that the copy is not there, and the

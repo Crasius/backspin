@@ -1,7 +1,6 @@
 use backspin_contract::drawing::{Color, Drawing};
 use backspin_contract::view::{Align, Tone};
 
-use super::{Example, example};
 use crate::view::{Area, Painted, Read, View, drawing, stack, text, value};
 
 /// How far something is, from 0 to 1, as a ring around its number: `ring("Uploaded", 0.72)`. It
@@ -17,12 +16,4 @@ pub fn ring(name: impl Into<String>, part: f32) -> View {
         .size(64.0);
     let number = text(part.says("{} %")).number().ink(Color::Text).align(Align::Center);
     stack((dial, number)).size(64.0).hint(name).ink(Tone::Accent)
-}
-
-pub(super) fn examples() -> Vec<Example> {
-    vec![
-        example("most of it", ring("Uploaded", 0.72)),
-        example("all of it", ring("Won", 1.0).ink(Tone::Good)),
-        example("nothing yet", ring("Watched", 0.0)),
-    ]
 }

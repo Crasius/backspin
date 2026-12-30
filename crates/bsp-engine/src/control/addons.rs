@@ -61,7 +61,7 @@ use bsp_store::library::ClipEntry;
 
 use super::run::Run;
 use super::session::Input;
-use super::{Control, ControlMessage, Shared, clips, effects, ticks};
+use super::{Control, ControlMessage, Shared, clips, cuts, effects, ticks};
 use crate::clock::SharedClock;
 use crate::stats_files::Arrival;
 
@@ -533,7 +533,7 @@ fn ordered(control: &mut Control, Order { order, addon }: Order, op: RecorderOp,
     let result = match op {
         RecorderOp::SaveClip { length } => {
             let length = length.map(|length| TimeSpan::from_millis(length.millis()));
-            clips::save_manual(control, length, at)
+            cuts::save_manual(control, length, at)
                 .map_err(|reason| fault(FaultKind::Failed, reason))
         }
         RecorderOp::Record { run, title } => {

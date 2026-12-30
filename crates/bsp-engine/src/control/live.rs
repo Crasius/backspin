@@ -12,10 +12,9 @@
 //!   open is left out and reported; a detector that does not set up is left out and logged, and
 //!   why stays in its watch for the integration status (`crate::detect`, Report). The codec and
 //!   4:4:4 are decided here once for the run ([`resume::session_recording`]).
-//! - **Park** ([`Live::park`]): the run lost the capture. The stages stop in the order of the data
-//!   flow (the capture parks: it hands no frame on; the video thread, whose encoder flushes
-//!   into the ring), then the audio tracks, then the ring is parked (`bsp_ring`, Stretches: the
-//!   next keyframe begins a stretch). The NVENC session and the audio captures are released; the
+//! - **Park** ([`Live::park`]): the run lost the capture. The stages end ([`stages`], An end: with
+//!   everything they took in), then the ring is parked (`bsp_ring`, Stretches: the next keyframe
+//!   begins a stretch). The NVENC session and the audio captures are released; the
 //!   WGC session and the device it runs on are kept ([`capture`], Why kept: every session that
 //!   starts and stops grows the process's GPU memory), and so are the ring, its spill thread and
 //!   file, the specs, the output size, the codec and chroma and the detector's switch. A parked
@@ -55,14 +54,11 @@
 //!   are spent, the waiting video feed is cut with its own reason, the capture of the game did
 //!   not come back (`recording::feed::Cut::CaptureLost`; no GPU was lost), and the writer
 //!   finishes the file it has.
-//! - **Stop** ([`Live::stop`]), from the start of the data flow: the capture hands on no frame
-//!   more, the video thread (it closes the pacer's last slot and drains the encoder into the ring
-//!   and a recording's feed, and gives every surface back), the capture's session
-//!   (`bsp_capture::session`, Order at an end), the audio (the captures end, the encoder thread
-//!   flushes), the ring and in SSD mode its spill thread, whose file is deleted
-//!   (`crate::ring::spill`). A recording's writer then sees both feeds end and finishes its file. A
-//!   parked buffer stops the same way, with nothing left running but its spill thread and its
-//!   parked capture session.
+//! - **Stop** ([`Live::stop`]): the stages end ([`stages`], An end), then the capture's session
+//!   (`bsp_capture::session`, Order at an end), the ring and in SSD mode its spill thread, whose file
+//!   is deleted (`crate::ring::spill`). A recording's writer saw both feeds end and finishes its
+//!   file. A parked buffer stops the same way, with nothing left running but its spill thread and
+//!   its parked capture session.
 //! - **Device loss** (PL-09, `frame::encode`, Device loss). The control thread looks at every
 //!   wake ([`Live::follow_device`]). Once a stage saw the device lost, the video stages stop
 //!   (the video thread hands back a recording's feed, kept here meanwhile; the capture session
@@ -95,7 +91,7 @@ use bsp_model::time::{Clock, TimeSpan, Timestamp};
 use bsp_model::units::ByteSize;
 use bsp_store::AppPaths;
 
-use crate::audio::{AudioCommand, AudioEncoding, AudioStart, AudioTracks};
+use crate::audio::{AudioEncoding, AudioStart, AudioTracks};
 use crate::clips::timeline::SessionSpecs;
 use crate::clock::SharedClock;
 use crate::config;
@@ -103,7 +99,7 @@ use crate::control::ControlMessage;
 use crate::detect::{self, DetectorWatch, GpuRegions, Hud, Wiring};
 use crate::frame::capture::{CaptureHandOff, CaptureSink, NewestFrame};
 use crate::frame::convert::{Conversion, ConvertParts, SessionDetector};
-use crate::frame::encode::{self, DeviceLoss, EncodeParts, EncoderCommand, EncoderHealth};
+use crate::frame::encode::{self, DeviceLoss, EncodeParts, EncoderHealth};
 use crate::frame::pacing::OutputSize;
 use crate::frame::video::VideoStage;
 use crate::frame::{content::ContentWatch, tone::ToneLatch};
@@ -111,7 +107,6 @@ use crate::health::{self, CaptureHealth, REBUILD_TRIES, RebuildStep};
 use crate::recording::AudioFeeds;
 use crate::recording::feed::{Cut, FeedProducer};
 use crate::ring::SharedRing;
-use crate::ring::order::{self, Settled};
 use crate::ring::spill::{self, SpillThread};
 use crate::stats::{OuterStats, StageCounters};
 
@@ -121,6 +116,7 @@ pub(crate) mod feeds;
 #[cfg(test)]
 pub(crate) mod probe;
 mod resume;
+pub(crate) mod stages;
 #[cfg(test)]
 mod threadless;
 
@@ -375,23 +371,19 @@ impl Live {
             .map_err(|e| t!("video.capture", error = e))
     }
 
-    /// Parks the capture and ends the video thread, then ends the capture's session (module doc,
-    /// Stop); the recording's feed the thread held comes back.
+    /// Ends the video thread and the capture's session for a rebuild (module doc, Device loss); the
+    /// recording's feed the thread held comes back.
     fn stop_video(&mut self) -> Option<FeedProducer> {
-        let feed = self.park_video();
-        if let Some(capture) = self.capture.take() {
-            capture.stop();
-        }
+        self.park_capture();
+        let feed = self.video.take().and_then(VideoStage::end);
         #[cfg(test)]
-        if let Some(fake) = self.fake_capture.as_mut() {
-            fake.stop();
-        }
+        let feed = feed.or_else(|| self.threadless.as_mut()?.video.take());
+        self.stop_capture();
         feed
     }
 
-    /// Stops the stages and keeps the capture's session, parked (module doc, Park); the recording's
-    /// feed the video thread held comes back.
-    fn park_video(&mut self) -> Option<FeedProducer> {
+    /// The capture hands on no frame more; its session stays (module doc, Park).
+    fn park_capture(&mut self) {
         if let Some(capture) = self.capture.as_mut() {
             capture.park();
         }
@@ -399,45 +391,15 @@ impl Live {
         if let Some(fake) = self.fake_capture.as_mut() {
             fake.park();
         }
-        self.end_stages()
     }
 
-    /// Ends the video thread; the recording's feed it held comes back.
-    fn end_stages(&mut self) -> Option<FeedProducer> {
+    fn stop_capture(&mut self) {
+        if let Some(capture) = self.capture.take() {
+            capture.stop();
+        }
         #[cfg(test)]
-        if let Some(took) = self.threadless.as_mut() {
-            return took.video.take();
-        }
-        self.video.take()?.end()
-    }
-
-    /// Has the ring hold everything the encoders were handed so far before a clip up to `end` is
-    /// cut (`crate::ring::order`), and logs what it does not. Waits for a finished frame and two
-    /// more chunks of sound (`crate::audio`, Boundaries), at most a few seconds when an encoder
-    /// fails; not at all for a stream the ring already holds up to `end`, nor for a parked buffer.
-    pub(crate) fn settle(&self, end: Timestamp) {
-        let (answer, answers) = order::answers();
-        if let Some(video) = self.video.as_ref()
-            && self.ring.newest_video().is_none_or(|newest| newest < end)
-            && !video.send(EncoderCommand::Cut(answer.clone()))
-        {
-            tracing::error!("the video thread is gone; the clip gets what the ring holds");
-        }
-        if let Some(audio) = self.audio.as_ref()
-            && !self.ring.has_sound_until(&self.specs, end)
-        {
-            // A session without sound has no thread that would answer.
-            let _asked = audio.command(AudioCommand::Cut(answer.clone()));
-        }
-        drop(answer);
-        match answers.wait() {
-            Settled::Whole => {}
-            Settled::Lost(lost) => {
-                tracing::warn!("{lost} of a clip's last packets are missing: an encoder failed");
-            }
-            Settled::Unanswered => {
-                tracing::error!("an encoder does not answer; the clip gets what the ring holds");
-            }
+        if let Some(fake) = self.fake_capture.as_mut() {
+            fake.stop();
         }
     }
 
@@ -446,17 +408,9 @@ impl Live {
         if self.parked.is_some() {
             return;
         }
-        // A recording pins its run to the capture, so none runs here; a feed left over ends.
-        drop(self.park_video());
+        stages::end(self, counters);
         self.feed = None;
         self.audio_feeds.clear();
-        if let Some(audio) = self.audio.take() {
-            audio.stop(counters);
-        }
-        #[cfg(test)]
-        if let Some(took) = self.threadless.as_mut() {
-            took.audio.clear();
-        }
         self.ring.park();
         self.rebuild = None;
         self.resume = None;
@@ -652,10 +606,12 @@ impl Live {
     pub(crate) fn capture_health(&self) -> Option<CaptureHealth> {
         let capture = self.capture.as_ref()?.running()?;
         let visible = capture.target().visibility() == TargetVisibility::Visible;
+        // A window dragged to other shapes brings frames of which none may be shown.
+        let brought = [self.newest.get(), capture.stats().last_unshown];
         Some(CaptureHealth {
             visible,
             // A kept session's last frame may be from before its park: the stages began later.
-            last_frame: self.newest.get().map_or(self.started, |at| at.max(self.started)),
+            last_frame: brought.into_iter().flatten().fold(self.started, Ord::max),
             uniform_for: self.content.uniform_for(),
         })
     }
@@ -681,12 +637,9 @@ impl Live {
 
     /// Stops everything that runs (module doc, Stop).
     pub(crate) fn stop(mut self, counters: &StageCounters) {
-        // A recording's feed ends with the session.
-        drop(self.stop_video());
+        stages::end(&mut self, counters);
+        self.stop_capture();
         self.tone.log_run();
-        if let Some(audio) = self.audio.take() {
-            audio.stop(counters);
-        }
         // The spill thread ends once the ring is gone.
         let spill = self.spill.take();
         match (Arc::into_inner(self.ring), spill) {

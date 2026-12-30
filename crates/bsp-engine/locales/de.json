@@ -6,6 +6,7 @@
     "drive_behind": "Das Laufwerk des Replay-Puffers kommt nicht hinterher, versuch es gleich noch einmal",
     "drive_lost": "Dieser Moment fehlt: Das Laufwerk des Replay-Puffers kam da nicht hinterher",
     "waiting": "Frühere Clips werden noch gespeichert; versuche es gleich noch einmal",
+    "end_missing": "Der Clip ist gespeichert, aber sein Ende ist unvollständig: {reason}",
     "failed_check": "Der gespeicherte Clip hat die Prüfung nicht bestanden: {flaw}. Seine Datei bleibt unter {path}.",
     "flaw": {
       "unreadable": "er lässt sich nicht wieder einlesen ({error})",
@@ -55,6 +56,12 @@
     "failed": "{why}. Für dieses Match gibt es keine Auto-Clips.",
     "not_aligned": "Die Matchdaten von {provider} passten nicht zur Aufnahme. Für dieses Match gibt es keine Auto-Clips.",
     "missed": "{missed, plural, one {# Runde des letzten Matches war} other {# Runden des letzten Matches waren}} nicht mehr im Replay-Puffer."
+  },
+  "lost": {
+    "failed": "der Encoder ist ausgefallen",
+    "silent": "ein Audiogerät antwortet nicht mehr",
+    "gone": "der Encoder lief nicht mehr",
+    "late": "der Encoder hat zu lange gebraucht"
   },
   "recording": {
     "stopped_early": "Die Aufnahme endete vorzeitig: {reason}",

@@ -13,7 +13,7 @@ use bsp_model::time::Clock;
 
 #[cfg(test)]
 use super::threadless;
-use super::{Live, LiveStart, Resume, capture, feeds, open_device};
+use super::{Live, LiveStart, Resume, capture, feeds, open_device, stages};
 use crate::devices::Asked;
 use crate::frame::encode::{self, ChromaGpu};
 use crate::health::{self, REBUILD_TRIES, RebuildStep};
@@ -142,10 +142,7 @@ fn ended(
     match resumed {
         Ok(luid) => Ok((luid, failed)),
         Err(error) => {
-            drop(live.park_video());
-            if let Some(audio) = live.audio.take() {
-                audio.stop(start.counters);
-            }
+            stages::end(live, start.counters);
             Err(error)
         }
     }

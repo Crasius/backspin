@@ -12,22 +12,21 @@
 //!   themselves in the order they came. So a feed stays attached until its last packet, and the
 //!   keyframe that starts a recording or a generation is one submitted after the start or the
 //!   change.
-//! - **Which.** A step learns how many of the submissions it waited for were lost, and a cut
-//!   tells the control thread ([`Answer`], [`Answers::wait`]).
-//! - Counting allocates nothing; a step takes one entry of the queue, which holds the few commands
-//!   the control thread sends about a recording and a clip.
+//! - **Which.** A step learns how many of the submissions it waited for were lost. A cut tells the
+//!   control thread, which goes on meanwhile ([`Answer`], `crate::control`'s `cuts`), and an end
+//!   tells the recording ([`Loss`]).
+//! - Counting allocates nothing, and neither does a step while no more than [`STEPS`] wait.
 
 use std::collections::VecDeque;
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use bsp_i18n::t;
 
 /// The answers a cut can get: the video's and one of each sound track.
 const ANSWERS: usize = 4;
-/// The longest a cut waits for its answer, our own number. Every thread answers by itself much
-/// earlier, also when its encoder failed (`frame::encode`, Boundaries; `crate::audio`,
-/// Boundaries); past this one stands in a call of the driver that does not come back, and the
-/// control thread goes on without it.
-const ANSWER_WAIT: Duration = Duration::from_secs(10);
+/// Steps that may wait at one encoder before its queue grows: a recording's end and the next one's
+/// start, a new format and a few cuts.
+const STEPS: usize = 16;
 
 /// The submissions of one encoder and the steps that wait behind them (module doc).
 pub(crate) struct Order<S> {
@@ -45,8 +44,8 @@ struct Waiting<S> {
 }
 
 impl<S> Order<S> {
-    pub(crate) const fn new() -> Self {
-        Self { submitted: 0, settled: 0, steps: VecDeque::new() }
+    pub(crate) fn new() -> Self {
+        Self { submitted: 0, settled: 0, steps: VecDeque::with_capacity(STEPS) }
     }
 
     /// The encoder took a frame or a chunk.
@@ -105,53 +104,136 @@ impl<S> Order<S> {
     }
 }
 
-/// What became of everything handed in before a cut.
+/// Why something of before a cut or a recording's end is not there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Settled {
-    /// It is in the ring.
-    Whole,
-    /// So many frames and sound packets failed for good; the rest is in the ring.
-    Lost(u64),
-    /// A thread did not answer in time ([`ANSWER_WAIT`]).
-    Unanswered,
+pub(crate) enum Loss {
+    /// So many frames or chunks of sound failed in their encoder.
+    Failed(u64),
+    /// The track brought no sound any more, and its encoder keeps so many chunks until it does.
+    Silent(u64),
+    /// The thread is gone with what it held.
+    Gone,
+    /// A thread did not answer in time (`crate::control`'s `cuts`).
+    Late,
 }
 
-/// One stream's answer to a cut; dropped once its boundary is through.
-#[derive(Clone, Debug)]
-pub(crate) struct Answer(SyncSender<u64>);
+impl Loss {
+    /// The reason the user reads.
+    pub(crate) fn reason(self) -> &'static str {
+        match self {
+            Self::Failed(_) => t!("lost.failed"),
+            Self::Silent(_) => t!("lost.silent"),
+            Self::Gone => t!("lost.gone"),
+            Self::Late => t!("lost.late"),
+        }
+    }
+}
 
-/// Where the control thread waits for every [`Answer`] of a cut.
-#[derive(Debug)]
-pub(crate) struct Answers(Receiver<u64>);
+/// Called with each answer to a cut, on the thread that gives it: it must not wait.
+pub(crate) type Wake = Arc<dyn Fn() + Send + Sync>;
 
-/// A cut's answer, to be cloned for each stream that is asked, and the wait for them all.
-pub(crate) fn answers() -> (Answer, Answers) {
-    let (sender, receiver) = mpsc::sync_channel(ANSWERS);
-    (Answer(sender), Answers(receiver))
+/// What the streams of one cut said so far. They write it here and then wake whoever asked, so no
+/// answer is lost to a full queue.
+pub(crate) struct Answers {
+    said: Mutex<Said>,
+    wake: Wake,
+}
+
+struct Said {
+    /// The answers that are still to come.
+    open: usize,
+    /// It has room for every stream's.
+    losses: Vec<Loss>,
+}
+
+/// One stream's answer to a cut, a clone for each stream more. One that is dropped says that its
+/// stream is gone.
+pub(crate) struct Answer {
+    answers: Arc<Answers>,
+    is_given: bool,
+}
+
+/// The first answer of a cut, and where they all are read.
+pub(crate) fn answers(wake: Wake) -> (Answer, Arc<Answers>) {
+    let said = Said { open: 1, losses: Vec::with_capacity(ANSWERS) };
+    let answers = Arc::new(Answers { said: Mutex::new(said), wake });
+    (Answer { answers: Arc::clone(&answers), is_given: false }, answers)
 }
 
 impl Answer {
-    /// The stream's boundary is through, `lost` of its submissions failed.
-    pub(crate) fn through(self, lost: u64) {
-        if lost > 0 {
-            // There is room for every stream's one answer; a cut that gave up hears nothing.
-            let _heard = self.0.try_send(lost);
+    /// The stream's boundary is through, without what was lost.
+    pub(crate) fn through(mut self, loss: Option<Loss>) {
+        self.give(loss);
+    }
+
+    fn give(&mut self, loss: Option<Loss>) {
+        self.is_given = true;
+        {
+            let mut said = self.answers.lock();
+            said.open -= 1;
+            said.losses.extend(loss);
+        }
+        (self.answers.wake)();
+    }
+}
+
+impl Clone for Answer {
+    fn clone(&self) -> Self {
+        self.answers.lock().open += 1;
+        Self { answers: Arc::clone(&self.answers), is_given: false }
+    }
+}
+
+impl Drop for Answer {
+    fn drop(&mut self) {
+        if !self.is_given {
+            self.give(Some(Loss::Gone));
         }
     }
 }
 
 impl Answers {
-    /// Waits until every answer is given.
-    pub(crate) fn wait(self) -> Settled {
-        let mut lost = 0;
-        loop {
-            match self.0.recv_timeout(ANSWER_WAIT) {
-                Ok(more) => lost += more,
-                Err(RecvTimeoutError::Disconnected) if lost == 0 => return Settled::Whole,
-                Err(RecvTimeoutError::Disconnected) => return Settled::Lost(lost),
-                Err(RecvTimeoutError::Timeout) => return Settled::Unanswered,
-            }
+    fn lock(&self) -> MutexGuard<'_, Said> {
+        self.said.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether every stream answered.
+    pub(crate) fn are_all_in(&self) -> bool {
+        self.lock().open == 0
+    }
+
+    /// What the streams lost as far as they said it; [`Loss::Late`] for those that did not yet.
+    pub(crate) fn losses(&self) -> Vec<Loss> {
+        let said = self.lock();
+        let late = (said.open > 0).then_some(Loss::Late);
+        said.losses.iter().copied().chain(late).collect()
+    }
+}
+
+/// A test's wait for the answers to a cut.
+#[cfg(test)]
+pub(crate) struct Waited(Arc<Answers>, std::sync::mpsc::Receiver<()>);
+
+/// [`answers`] with a wait for them.
+#[cfg(test)]
+pub(crate) fn awaited() -> (Answer, Waited) {
+    let (sender, woken) = std::sync::mpsc::channel();
+    let wake = move || {
+        // The test may have stopped waiting.
+        let _gone = sender.send(());
+    };
+    let (answer, answers) = answers(Arc::new(wake));
+    (answer, Waited(answers, woken))
+}
+
+#[cfg(test)]
+impl Waited {
+    /// What was lost, once every stream answered.
+    pub(crate) fn wait(self) -> Vec<Loss> {
+        while !self.0.are_all_in() {
+            self.1.recv().expect("an answer that is given or dropped");
         }
+        self.0.losses()
     }
 }
 
@@ -209,15 +291,25 @@ mod tests {
     }
 
     #[test]
-    fn a_cut_waits_for_every_stream_and_adds_up_what_they_lost() {
-        let (answer, all) = answers();
+    fn a_cut_waits_for_every_stream_and_hears_what_each_lost() {
+        let (answer, all) = awaited();
         let (sound, video) = (answer.clone(), answer);
+        assert_eq!(all.0.losses(), [Loss::Late], "nobody said anything yet");
         let thread = std::thread::spawn(move || all.wait());
-        sound.through(2);
-        video.through(1);
-        assert_eq!(thread.join().unwrap(), Settled::Lost(3));
-        let (answer, all) = answers();
-        answer.through(0);
-        assert_eq!(all.wait(), Settled::Whole);
+        sound.through(Some(Loss::Failed(2)));
+        video.through(None);
+        assert_eq!(thread.join().unwrap(), [Loss::Failed(2)]);
+        let (answer, all) = awaited();
+        answer.through(None);
+        assert_eq!(all.wait(), []);
+    }
+
+    /// Regression: a command dropped with its answer was taken for one that was carried out.
+    #[test]
+    fn an_answer_that_is_dropped_says_that_its_stream_is_gone() {
+        let (answer, all) = awaited();
+        drop(answer.clone());
+        answer.through(None);
+        assert_eq!(all.wait(), [Loss::Gone]);
     }
 }

@@ -6,19 +6,22 @@
 //! its window by the phase each line of its stdin names (`bsp_testkit::pattern::Phase`):
 //!
 //! 1. the counter for [`HEALTHY`] encoded frames: no status names a capture issue;
-//! 2. black frames at the same rate until `BlackCapture` is raised, then until two rebuilds of
+//! 2. the counter in a window dragged narrower and back for longer than the stuck rule's span
+//!    ([`drag`]): no picture of it may be shown (`bsp_capture`'s `size`), and no status calls the
+//!    capture stuck;
+//! 3. black frames at the same rate until `BlackCapture` is raised, then until two rebuilds of
 //!    its budget ran (logged as "the capture was rebuilt");
-//! 3. the counter until the issue clears;
-//! 4. no presents until `StuckCapture` is raised, then until the budget's last rebuild ran; it
+//! 4. the counter until the issue clears;
+//! 5. no presents until `StuckCapture` is raised, then until the budget's last rebuild ran; it
 //!    prints the frames WGC delivered meanwhile, the evidence for the stuck rule's premise
 //!    (`crate::health`, Stuck capture);
-//! 5. the counter until the issue clears.
+//! 6. the counter until the issue clears.
 //!
 //! Each wait blocks on the status that shows the change or on the rebuild itself. How long an
 //! issue takes to rise is `crate::health`'s own rule, tested on its stamps.
 //!
 //! With `BSP_E2E_TRACE=<folder>` (`crate::e2e_tests`, module doc) it writes the engine's trace
-//! there, and `phases.csv`, the time (100 ns) of the last packet before each phase: phase 4 is a
+//! there, and `phases.csv`, the time (100 ns) of the last packet before each phase: phase 5 is a
 //! stall of many seconds, so its pacer ticks show when the video thread woke to emit its
 //! duplicates.
 //!
@@ -48,19 +51,35 @@ use crate::health::MAX_RESTARTS;
 const PHASED_CHILD: &str = "BSP_ENGINE_E2E_PHASED";
 /// The seconds of frames the healthy phase encodes, above the stuck rule's span.
 const HEALTHY: u32 = 4;
+/// The window's size.
+const OPEN: (u32, u32) = (1280, 720);
+
+/// Drags the window's right edge to 1000 pixels and back twice, a new width every second frame:
+/// 280 frames, 4.7 s, against the stuck rule's 3.
+fn drag(window: &PatternWindow) {
+    let widths = || (1000..OPEN.0).step_by(8);
+    for width in widths().rev().chain(widths()).chain(widths().rev()).chain(widths()) {
+        window.resize_for((width, OPEN.1), 2).unwrap();
+    }
+    window.resize(OPEN).unwrap();
+}
 
 /// The child half of the check: the pattern window, switched to the phase each line of stdin
-/// names (`black`, `frozen`, else the counter) until the parent closes stdin. It does nothing in
-/// a plain `--ignored` run.
+/// names (`drag`, `black`, `frozen`, else the counter) until the parent closes stdin. It does
+/// nothing in a plain `--ignored` run.
 #[test]
 #[ignore = "e2e: GPU, display (the phased pattern window process of the health e2e test)"]
 fn e2e_phased_window_process() {
     if std::env::var_os(PHASED_CHILD).is_none() {
         return;
     }
-    let window = PatternWindow::open((1280, 720), FrameRate::fps(FPS)).unwrap();
+    let window = PatternWindow::open(OPEN, FrameRate::fps(FPS)).unwrap();
     // EOF is the parent's signal; a read error ends the window the same way.
     for line in std::io::stdin().lines().map_while(Result::ok) {
+        if line.trim() == "drag" {
+            drag(&window);
+            continue;
+        }
         window.show(match line.trim() {
             "black" => Phase::Black,
             "frozen" => Phase::Frozen,
@@ -110,6 +129,13 @@ fn e2e_black_capture_is_raised_and_cleared_and_a_window_without_presents_is_stuc
     engine.await_status(|status| {
         assert!(none(&status.health), "the counter is content and moves: {status:?}");
         status.stats.frames_encoded >= encoded + frames(HEALTHY)
+    });
+
+    let before = engine.status().stats.frames_captured;
+    phase(&mut window, "drag");
+    engine.await_status(|status| {
+        assert!(none(&status.health), "a dragged window is composed: {status:?}");
+        status.stats.frames_captured >= before + frames(2)
     });
 
     // Each raised issue is held until its rebuilds ran: two for the black capture, the budget's

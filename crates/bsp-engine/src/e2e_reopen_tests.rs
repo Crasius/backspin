@@ -38,7 +38,7 @@ use crate::platform::surface::bgra_surface;
 use crate::recording::writer::{RecordingOutcome, WriterParts};
 use crate::recording::{Feeds, RecordingRun};
 use crate::ring::SharedRing;
-use crate::ring::order::{self, Settled};
+use crate::ring::order::{self, Loss};
 use crate::stats::{OuterStats, StageCounters};
 
 /// The device loss of rule `pipeline`, PL-09 (`frame::encode`, Device loss): a removal injected
@@ -393,6 +393,19 @@ impl FramePath {
         paths: &AppPaths,
         kind: ClipKind,
     ) -> (RecordingRun, Receiver<RecordingOutcome>) {
+        let ((run, outcome), Feeds { video, audio }) = self.open_recording(paths, kind);
+        // No audio thread: the audio feed ends at once.
+        drop(audio);
+        assert!(self.video().send(EncoderCommand::StartFeed(video)));
+        (run, outcome)
+    }
+
+    /// [`Self::record`] with its feeds for whoever hands them on.
+    fn open_recording(
+        &self,
+        paths: &AppPaths,
+        kind: ClipKind,
+    ) -> ((RecordingRun, Receiver<RecordingOutcome>), Feeds) {
         let (sender, outcome) = mpsc::channel();
         let (specs, paths) = (Arc::clone(&self.specs), paths.clone());
         let build = |video, audio, markers| WriterParts {
@@ -407,22 +420,19 @@ impl FramePath {
             facets: Arc::default(),
             known: Arc::default(),
             input: None,
+            pictures_ended: Box::new(|_| {}),
         };
         let report = move |result| {
             // The test waits on the receiver; a send after it gave up has nobody to tell.
             let _gone = sender.send(result);
         };
-        let (run, Feeds { video, audio }) =
-            RecordingRun::start(64 << 20, 1 << 16, build, report).unwrap();
-        // No audio thread: the audio feed ends at once.
-        drop(audio);
-        assert!(self.video().send(EncoderCommand::StartFeed(video)));
-        (run, outcome)
+        let (run, feeds) = RecordingRun::start(64 << 20, 1 << 16, build, report).unwrap();
+        ((run, outcome), feeds)
     }
 
     /// Everything the encoder took is in the ring; what became of it.
-    fn cut(&self) -> Settled {
-        let (answer, answers) = order::answers();
+    fn cut(&self) -> Vec<Loss> {
+        let (answer, answers) = order::awaited();
         assert!(self.video().send(EncoderCommand::Cut(answer)));
         answers.wait()
     }
@@ -430,7 +440,7 @@ impl FramePath {
     /// The recording ends behind the last frame the encoder took, and the thread knows it.
     fn stop_recording(&self) {
         assert!(self.video().send(EncoderCommand::StopFeed));
-        assert_eq!(self.cut(), Settled::Whole);
+        assert_eq!(self.cut(), []);
     }
 
     /// The running video thread.
@@ -568,6 +578,7 @@ fn e2e_the_output_follows_a_larger_content_and_the_files_over_the_change_open() 
         input: None,
         paths,
         utc_offset_minutes: 0,
+        end_missing: None,
     };
     assert!(disk.submit(DiskJob::Clip(Box::new(job))));
     let clip = match reported.recv().unwrap() {
@@ -622,7 +633,7 @@ fn e2e_a_cut_holds_the_last_frame_the_encoder_got_however_often_the_wait_ends_wi
     for refused in [0, 1, 20] {
         let (mut path, clock) = path_with_frames(30);
         seam::refuse_drains(refused);
-        assert_eq!(path.cut(), Settled::Whole);
+        assert_eq!(path.cut(), []);
         assert_eq!(clip_length(&path, clock.now()), 29, "{refused} waits without a packet");
         path.stop();
     }
@@ -636,7 +647,7 @@ fn e2e_a_cut_holds_the_last_frame_the_encoder_got_however_often_the_wait_ends_wi
 fn e2e_an_encoder_that_refuses_the_rows_below_the_picture_gets_textures_without() {
     seam::refuse_spare_rows(true);
     let (mut path, clock) = path_with_frames(30);
-    assert_eq!(path.cut(), Settled::Whole);
+    assert_eq!(path.cut(), []);
     assert_eq!(clip_length(&path, clock.now()), 28, "all but the first");
     path.stop();
     seam::refuse_spare_rows(false);
@@ -688,7 +699,7 @@ fn e2e_a_cut_is_answered_while_frames_come_faster_than_they_are_handled() {
     };
     seam::after_each_item(Some(Box::new(next)));
     path.capture(size, 2, Timestamp::from_hns(2 * 10_000_000 / i64::from(FPS)));
-    assert_eq!(path.cut(), Settled::Whole);
+    assert_eq!(path.cut(), []);
     hand_on.store(false, Ordering::Release);
     seam::after_each_item(None);
     assert!(brought.load(Ordering::Acquire) < MOST, "answered while frames still came");
@@ -703,7 +714,7 @@ fn e2e_a_recording_holds_the_last_frame_of_before_its_stop_and_none_after() {
     let root = RunRoot::new("e2e-stop");
     let (mut path, clock) = path_with_frames(10);
     let (run, outcome) = path.record(&root.paths(), ClipKind::Recording);
-    assert_eq!(path.cut(), Settled::Whole);
+    assert_eq!(path.cut(), []);
     capture_frames(&mut path, &clock, 10..40);
     seam::refuse_drains(20);
     path.stop_recording();
@@ -720,7 +731,7 @@ fn e2e_a_recording_holds_the_last_frame_of_before_its_stop_and_none_after() {
 /// it.
 fn path_that_holds_a_frame() -> (FramePath, ManualClock, usize) {
     let (mut path, clock) = path_with_frames(30);
-    assert_eq!(path.cut(), Settled::Whole);
+    assert_eq!(path.cut(), []);
     seam::refuse_drains(u32::MAX);
     capture_frames(&mut path, &clock, 30..31);
     (path, clock, 29)
@@ -732,14 +743,14 @@ fn path_that_holds_a_frame() -> (FramePath, ManualClock, usize) {
 #[ignore = "e2e: GPU, NVENC"]
 fn e2e_a_cut_learns_that_a_lost_device_took_the_last_frame() {
     let (mut path, clock, held) = path_that_holds_a_frame();
-    let (answer, answers) = order::answers();
+    let (answer, answers) = order::awaited();
     assert!(path.video().send(EncoderCommand::Cut(answer)));
     // The next frame's submit sees the loss.
     seam::inject(LossStage::Encode);
     capture_frames(&mut path, &clock, 31..32);
-    assert_eq!(answers.wait(), Settled::Lost(1));
+    assert_eq!(answers.wait(), [Loss::Failed(1)]);
     assert_eq!(clip_length(&path, clock.now()), held, "the ones before it stay");
-    assert_eq!(path.cut(), Settled::Whole);
+    assert_eq!(path.cut(), []);
     seam::refuse_drains(0);
     path.stop();
 }
@@ -753,10 +764,10 @@ fn e2e_a_device_lost_before_the_first_frame_is_noticed() {
     let mut path = FramePath::start(SharedClock::new(Arc::new(clock.clone())));
     seam::inject(LossStage::Capture);
     // Each cut wakes the thread once, and nothing it waits for is out.
-    assert_eq!(path.cut(), Settled::Whole);
+    assert_eq!(path.cut(), []);
     assert!(seam::pending(), "no look before the second is over");
     clock.set(Timestamp::default() + TimeSpan::from_secs(1));
-    assert_eq!(path.cut(), Settled::Whole);
+    assert_eq!(path.cut(), []);
     seam::await_until(|| !seam::pending());
     path.stop();
 }
@@ -768,19 +779,23 @@ fn e2e_a_device_lost_before_the_first_frame_is_noticed() {
 fn e2e_an_encoder_that_stands_still_is_replaced_and_the_cut_told() {
     let (mut path, clock, held) = path_that_holds_a_frame();
     let (opens, looked) = (seam::encoder_opens(), seam::drains_refused());
-    let (answer, answers) = order::answers();
+    let (answer, answers) = order::awaited();
     assert!(path.video().send(EncoderCommand::Cut(answer)));
     // The second look comes after the first one began the wait on the clock.
     seam::await_until(|| seam::drains_refused() >= looked + 2);
     clock.set(clock.now() + STUCK);
-    assert_eq!(answers.wait(), Settled::Lost(1));
+    assert_eq!(answers.wait(), [Loss::Failed(1)]);
     assert_eq!(clip_length(&path, clock.now()), held);
     seam::refuse_drains(0);
     capture_frames(&mut path, &clock, 300..310);
-    assert_eq!(path.cut(), Settled::Whole);
+    assert_eq!(path.cut(), []);
     assert_eq!(seam::encoder_opens(), opens + 1);
     path.stop();
 }
+
+/// The end of a recording with its stages.
+#[path = "e2e_end_tests.rs"]
+mod end;
 
 /// What the frame path costs the GPU without WGC and beside a load.
 #[path = "e2e_load_measure.rs"]

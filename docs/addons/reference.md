@@ -1324,13 +1324,13 @@ What `app.beside(..)`, `app.wrap(..)` and `app.replace(..)` take first: [regions
 | `FULL_SCREEN_CONTROLS` | `backspin/full-screen/controls` | `&Clip` | in its row |  | in a later version |
 | `FULL_SCREEN_TITLE` | `backspin/full-screen/title` | `&Clip` | in its row |  | in a later version |
 | `FULL_SCREEN_END` | `backspin/full-screen/end` | `&Clip` | below | yes | in a later version |
-| `LIBRARY` | `backspin/library` | `&OnWall` |  | yes | in a later version |
-| `LIBRARY_CLIPS` | `backspin/library/clips` | `&OnWall` | above | yes | in a later version |
-| `LIBRARY_RAIL` | `backspin/library/rail` | `&OnWall` | below | yes | in a later version |
-| `LIBRARY_DETAILS` | `backspin/library/details` | `&Clip` | below | yes | in a later version |
-| `LIBRARY_EMPTY` | `backspin/library/empty` |  | below | yes | in a later version |
-| `LIBRARY_FILTERS` | `backspin/library/filters` | `&OnWall` | in its row |  | in a later version |
-| `LIBRARY_SELECTION` | `backspin/library/selection` | `&[Clip]` | in its row |  | in a later version |
+| `LIBRARY` | `backspin/library` | `&OnWall` |  | yes |  |
+| `LIBRARY_CLIPS` | `backspin/library/clips` | `&OnWall` | above | yes |  |
+| `LIBRARY_RAIL` | `backspin/library/rail` | `&OnWall` | below | yes |  |
+| `LIBRARY_DETAILS` | `backspin/library/details` | `&Clip` | below | yes |  |
+| `LIBRARY_EMPTY` | `backspin/library/empty` |  | below | yes |  |
+| `LIBRARY_FILTERS` | `backspin/library/filters` | `&OnWall` | in its row |  |  |
+| `LIBRARY_SELECTION` | `backspin/library/selection` | `&[Clip]` | in its row |  |  |
 | `QUICK` | `backspin/quick` |  |  | yes |  |
 | `SETTINGS_RECORDING` | `backspin/settings/recording` |  | below | yes |  |
 | `SETTINGS_AUDIO` | `backspin/settings/audio` |  | below | yes |  |

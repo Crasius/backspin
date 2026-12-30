@@ -39,6 +39,7 @@ mod states;
 mod tile_size;
 
 pub(super) use self::hovered::preview_at;
+pub(super) use self::states::say;
 
 use std::collections::{HashMap, HashSet};
 
@@ -173,9 +174,31 @@ impl GridState {
     }
 }
 
+/// Whether there is a clip to show, which the wall may still wait for.
+pub(super) fn has_clips(page: &Page<'_>) -> bool {
+    page.model.is_scanned()
+        && !page.state.added.lists.is_waiting()
+        && !page.derived.order().is_empty()
+}
+
+/// No wall is drawn in this frame: somebody has its place.
+pub(super) fn is_gone(page: &mut Page<'_>) {
+    let state = &mut page.state.grid;
+    state.drawn.clear();
+    state.pointed = None;
+    (state.has_menu, state.has_scrolled) = (false, false);
+    page.state.rail.set_shown(false);
+    page.state.overlay.close();
+}
+
 /// Draws the wall, its skeleton or its state into `ui`; the tile under the pointer (or under
-/// the overlay the pointer is on).
-pub(super) fn show(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) -> Option<ClipId> {
+/// the overlay the pointer is on) is the page's hovered one.
+pub(super) fn show(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) {
+    page.has_wall = true;
+    page.hovered = wall(ui, page, view);
+}
+
+fn wall(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) -> Option<ClipId> {
     let focused = page.state.grid.focused(ui.ctx());
     let has_focus = focused.is_some();
     page.state.grid.drawn.clear();
@@ -385,7 +408,7 @@ fn draw(
                 is_pending: page.model.is_pending(entry.id),
                 is_opened: page.state.opened == Some(entry.id),
                 is_shown: page.state.details.shown() == Some(entry.id),
-                has_panel: page.state.details.is_open(),
+                has_panel: page.state.details.is_there(),
                 has_overlay: is_long && page.state.overlay.clip() == Some(entry.id),
                 chosen: chosen(page, entry.id),
                 mark: &mark,
@@ -397,7 +420,7 @@ fn draw(
                 face,
                 single: single.as_ref(),
             };
-            let out = tile::show(ui, &tile, view.pictures.as_deref_mut());
+            let out = tile::show(ui, &tile, view.pictures());
             page.state.grid.drawn.push(DrawnCard {
                 clip: Some(entry.id),
                 rect,

@@ -10,7 +10,7 @@ use backspin_contract::place::{Contribution, Place, Stands};
 use backspin_contract::view::{Arrange, Arranged, Kind, Node};
 use bsp_model::ids::ClipId;
 use egui::accesskit::Role;
-use egui::{Key, Rect};
+use egui::{Key, Modifiers, Rect};
 use egui_kittest::kittest::Queryable;
 use ui_theme::test_support::shots;
 
@@ -288,4 +288,27 @@ fn an_add_on_has_its_part_at_the_note_about_a_saved_clip() {
     stage.harness.step();
     stage.harness.step();
     assert_eq!((own(&stage), closed(&host)), (None, 1), "it is closed with the note");
+}
+
+/// It is there while the user looks at the library, also while that lies under the Viewer, and closed
+/// with it.
+#[test]
+fn a_part_of_the_library_is_closed_as_another_page_opens() {
+    let own = vec![
+        stands("list", Stands::Beside, "backspin/library/rail"),
+        stands("bar", Stands::Beside, "backspin/library/selection"),
+    ];
+    let host = FakeHost::new(vec![with("guide", own)])
+        .with_view("guide/list", words("Where next?"))
+        .with_view("guide/bar", words("One of them"));
+    let mut stage = start("areas-library", &host, &UiState::default());
+    switch(&mut stage, "guide", true);
+    let has = |stage: &Stage, words: &str| stage.harness.query_by_label(words).is_some();
+    assert!(has(&stage, "Where next?") && !has(&stage, "One of them"));
+    stage.harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    stage.settle();
+    assert!(has(&stage, "One of them"), "in the window's head");
+    closed(&host);
+    stage.open(Page::Settings(Section::Audio));
+    assert_eq!(closed(&host), 2);
 }

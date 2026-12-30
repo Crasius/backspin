@@ -167,29 +167,38 @@ pub const ALL: &[AppArea] = &[
     AppArea::new("backspin/full-screen/end", "the end of a clip in full screen", Gives::Clip)
         .beside(Side::Below),
     // The library.
-    AppArea::new("backspin/library", "the library", Gives::Wall).fills(),
+    AppArea::new("backspin/library", "the library", Gives::Wall)
+        .fills()
+        .holds(&[Place::ShownHead])
+        .drawn(),
     AppArea::new("backspin/library/clips", "the clips of the library", Gives::Wall)
         .beside(Side::Above)
         .fills()
-        .holds(&[Place::WallHead, Place::ShownHead]),
+        .holds(&[Place::WallHead])
+        .drawn(),
     AppArea::new("backspin/library/rail", "the list beside the library", Gives::Wall)
         .beside(Side::Below)
         .fills()
-        .holds(&[Place::Rail]),
+        .holds(&[Place::Rail])
+        .drawn(),
     AppArea::new("backspin/library/details", "the details beside the library", Gives::Clip)
         .beside(Side::Below)
         .fills()
-        .holds(&[Place::Details]),
+        .holds(&[Place::Details])
+        .drawn(),
     AppArea::new("backspin/library/empty", "the empty library", Gives::Nothing)
         .beside(Side::Below)
-        .fills(),
+        .fills()
+        .drawn(),
     AppArea::new("backspin/library/filters", "the filters of the library", Gives::Wall)
         .beside(Side::InLine)
         .holds(&[Place::WallTool])
-        .never_replaced(),
+        .never_replaced()
+        .drawn(),
     AppArea::new("backspin/library/selection", "the bar for selected clips", Gives::Clips)
         .beside(Side::InLine)
-        .never_replaced(),
+        .never_replaced()
+        .drawn(),
     // Settings.
     AppArea::new("backspin/quick", "the quick settings", Gives::Nothing)
         .holds(&[Place::Quick])

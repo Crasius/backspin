@@ -17,7 +17,7 @@ use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::menu::toggle_below;
 
 use super::composed::{LeftOut, Level, Opens};
-use super::{At, Next, Stand, Walk, ask_view, draw_view};
+use super::{At, Next, Spot, Stand, Walk, ask_view, draw_view};
 use crate::limits::{self, Refused};
 use crate::menu::{self, Line, Whose};
 use crate::painter::{Painter, Paints};
@@ -48,7 +48,7 @@ fn id(stand: &Stand<'_>) -> Id {
 }
 
 fn name_of(own: &LeftOut) -> Name {
-    (own.added.whose(own.about.clone()), (own.area.clone(), own.part))
+    (own.added.whose(own.subject.0.clone()), (own.area.clone(), own.part))
 }
 
 fn place_of(own: &LeftOut) -> Place {
@@ -136,7 +136,8 @@ pub(super) fn go(ui: &Ui, painter: &mut Painter<'_>, stand: &mut Stand<'_>, walk
 
 /// Where it stands in the popover. A part of the replacement is a view of its own there.
 fn at<'s>(at: &'s At<'_>, own: &'s LeftOut) -> At<'s> {
-    let at = at.leaves_out(&own.area, &own.about);
+    let (about, game) = &own.subject;
+    let at = At::lies_in(at, Spot { area: &own.area, about, game: game.as_deref() });
     let id = own.part.map_or(at.id, |part| at.id.with(("part", part)));
     At { id, ..at }
 }

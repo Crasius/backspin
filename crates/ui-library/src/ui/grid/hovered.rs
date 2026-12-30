@@ -96,7 +96,7 @@ pub(super) fn show(
     if response.drag_started() {
         card::answer::drag(ui.ctx(), page, clip);
     }
-    let has_panel = page.state.details.is_open();
+    let has_panel = page.state.details.is_there();
     let (ask, opens) = tile::on_overlay(ui, &response, &about, (chosen(page, clip), has_panel));
     if opens {
         card::answer::opens(page, view, clip);

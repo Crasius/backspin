@@ -45,6 +45,7 @@ mod walk;
 
 use std::iter::once;
 use std::ops::Deref;
+use std::rc::Rc;
 
 use backspin_contract::area::{self, Side};
 use backspin_contract::link::About;
@@ -62,7 +63,7 @@ pub use walk::Walk;
 pub(crate) use walk::{Keys, Seen};
 
 use crate::painter::{Drawer, Hand, OneView, Painter, Paints, Room, seen};
-use crate::places::Here;
+use crate::places::{Added, Here};
 use crate::stage::{eid, scrolling};
 use nest::Nest;
 
@@ -103,7 +104,7 @@ pub trait Surface {
     }
 
     /// What `area`, which lies in this one, is about, where that is something else.
-    fn about(&self, _area: &str) -> Option<About> {
+    fn about(&self, _area: &str) -> Option<Subject> {
         None
     }
 
@@ -118,6 +119,9 @@ pub trait Surface {
         None
     }
 }
+
+/// What an area is about, and the game of that.
+pub type Subject = (About, Option<String>);
 
 /// An area in this frame.
 #[derive(Clone, Copy, Debug)]
@@ -134,6 +138,10 @@ impl<'a> Spot<'a> {
     #[must_use]
     pub const fn at(self, area: &'a str) -> Self {
         Self { area, ..self }
+    }
+
+    pub(crate) fn subject(self) -> Subject {
+        (self.about.clone(), self.game.map(str::to_owned))
     }
 }
 
@@ -217,6 +225,21 @@ pub fn resolve(
     }
 }
 
+/// Whose view stands instead of what is in an area that is `width` wide, for a page that names what
+/// it puts around that.
+pub fn instead(
+    ui: &Ui,
+    painter: &mut Painter<'_>,
+    surface: &mut dyn Surface,
+    spot: Spot<'_>,
+    width: f32,
+) -> Option<Rc<Added>> {
+    let here = painter.places.here(spot.area)?;
+    let at = At::of_the_app(ui, painter, spot);
+    let own = Composition::of(ui, painter, &*surface, (&at, &here), width);
+    own.instead.as_ref().map(|level| Rc::clone(&level.added))
+}
+
 /// Does what the user pressed the keys for of the views in an area and in what lies in it: they work
 /// in the whole area. Called when the area is laid out, before the app takes its own.
 pub fn keys(
@@ -271,14 +294,6 @@ impl<'a> At<'a> {
         // stand on the page once for each match.
         let id = if area::is_the_apps(spot.area) { at.id } else { outer.id.with(spot.area) };
         Self { id, ..at }
-    }
-
-    /// An area that lies in this one and that the view here puts nowhere.
-    fn leaves_out<'s>(&self, area: &'s str, about: &'s About) -> At<'s>
-    where
-        'a: 's,
-    {
-        At::lies_in(self, Spot { area, about, ..self.spot })
     }
 
     /// An area of the app with `nest` around it.

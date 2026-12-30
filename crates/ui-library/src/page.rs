@@ -35,6 +35,8 @@ use egui::{Context, Id, Ui};
 use ui_base::platform::open_folder_action;
 use ui_base::runtime::{Background, LOST, Task, TaskPoll};
 use ui_theme::toasts::{MAX_VISIBLE, ToastAction, Toasts, WaysOut, take_retry};
+use ui_view::places::Taken;
+use ui_view::{Painter, Places};
 
 use self::batch::Batch;
 use crate::logic::derived::Derived;
@@ -322,18 +324,22 @@ impl Library {
         self.thumbs.fill(false, &background.spawner());
     }
 
+    /// The app shows another page: what add-ons have open in this one is closed.
+    pub fn left(&mut self, places: &Places) {
+        ui::left(&mut self.state, places);
+    }
+
     /// The cards the last frame drew, in drawing order, with their rects.
     pub fn drawn_cards(&self) -> &[DrawnCard] {
         &self.state.grid.drawn
     }
 
     /// Draws the head's controls (the search and the filter, or the selection bar) into `ui`
-    /// from its cursor: the app's head calls it between its name and its status. `places` has the
-    /// add-ons' buttons for the selection.
-    pub fn show_head(&mut self, ui: &mut Ui, places: Option<&ui_view::Places>) {
-        let mut page = self.page();
-        page.places = places;
-        ui::show_head(ui, &mut page);
+    /// from its cursor: the app's head calls it between its name and its status. `painter` draws what
+    /// the add-ons have for the selection.
+    pub fn show_head(&mut self, ui: &mut Ui, painter: Option<Painter<'_>>) {
+        let mut page = self.page().with_places(painter.as_ref().map(|painter| painter.places));
+        ui::show_head(ui, &mut page, painter);
         let mut changes = std::mem::take(&mut page.changes);
         self.head_changes.append(&mut changes);
     }
@@ -358,7 +364,10 @@ impl Library {
             changes: Vec::new(),
             batch: Vec::new(),
             places: None,
+            taken: Taken::default(),
             hand: ui::Hand::Free,
+            hovered: None,
+            has_wall: false,
             is_covered: false,
         }
     }
@@ -412,8 +421,8 @@ impl Library {
         let mut changes = self.take_retries(&ctx, view.background);
         changes.append(&mut self.head_changes);
         self.thumbs.receive(pass, now);
-        let mut page = self.page();
-        page.places = view.places;
+        let places = view.painter.as_ref().map(|painter| painter.places);
+        let mut page = self.page().with_places(places);
         ui::show(ui, &mut page, view);
         changes.append(&mut page.changes);
         let batch = std::mem::take(&mut page.batch);

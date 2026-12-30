@@ -439,11 +439,11 @@ mod tests {
             let own = Contribution::new("mine", place, "Mine");
             Contribution { stands: Stands::Instead, ..own }
         };
-        let contributions = ["backspin/player", "backspin/library", "league/match"].map(own);
+        let contributions = ["backspin/player", "backspin/trim", "league/match"].map(own);
         let setup = Setup { contributions: contributions.into(), ..Setup::default() };
         let said = hints(&setup);
         assert_eq!(said.len(), 1, "{said:?}");
-        assert!(said[0].starts_with("  later `mine`: `backspin/library` is no area"), "{said:?}");
+        assert!(said[0].starts_with("  later `mine`: `backspin/trim` is no area"), "{said:?}");
         assert_eq!(adds(&setup)[0], "instead of backspin/player: Mine  [mine]");
     }
 

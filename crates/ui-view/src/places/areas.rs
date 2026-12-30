@@ -104,6 +104,11 @@ pub(super) type Within = Rc<Vec<(String, Rc<Here>)>>;
 pub struct Taken(Option<Within>);
 
 impl Taken {
+    /// Whether nobody stands in any of them, for whatever game.
+    pub const fn is_free(&self) -> bool {
+        self.0.is_none()
+    }
+
     /// Whether somebody stands in any of them for `game`.
     pub fn is_any(&self, game: Option<&str>) -> bool {
         let mut all = self.0.iter().flat_map(|own| own.iter());

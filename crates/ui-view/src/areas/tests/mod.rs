@@ -284,7 +284,7 @@ fn an_update_that_brings_a_replacement_takes_nothing() {
 
 #[test]
 fn an_area_the_app_does_not_draw_yet_is_not_picked() {
-    let page = page_with(vec![who("table", Stands::Instead, "backspin/library")]);
+    let page = page_with(vec![who("cutter", Stands::Instead, "backspin/trim")]);
     assert!(page.state().places.picks().is_empty());
 }
 

@@ -15,6 +15,7 @@ use std::iter;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use backspin_contract::link::About;
 use backspin_contract::place::Place;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::{ExportPreset, Taken, Template, clip_facts};
@@ -106,6 +107,15 @@ impl Picked {
         } else {
             menu::target_of((places, Place::ClipMenu), model, &[clip], None)
         }
+    }
+
+    /// What a view that stands at the bar is about.
+    pub fn about(&self) -> About {
+        self.known.about()
+    }
+
+    pub fn game(&self) -> Option<&str> {
+        self.game.as_deref()
     }
 
     /// The selection as its bar is about it.

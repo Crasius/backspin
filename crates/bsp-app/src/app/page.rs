@@ -8,7 +8,7 @@ use egui::{CentralPanel, Frame, Rect, Ui, UiBuilder, Vec2, pos2};
 use ui_editor::EditorAction;
 use ui_library::View;
 use ui_theme::theme::{self, tokens};
-use ui_view::Painter;
+use ui_view::{NoParts, Painter};
 use ui_widgets::layout::{self, settle};
 
 use super::host::parts::AppParts;
@@ -59,7 +59,11 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) -> PageOut {
             if !matches!(page, Page::Settings(_)) {
                 app.settings.left(&app.host.places);
             }
-            if !is_open || reveal < 1.0 || is_over {
+            let has_page = !is_open || reveal < 1.0 || is_over;
+            if !(has_page && page == Page::Library) {
+                app.library.left(&app.host.places);
+            }
+            if has_page {
                 let mut under = ui.new_child(UiBuilder::new().id_salt("page under the stage"));
                 if is_open {
                     frame::behind(&mut under);
@@ -170,7 +174,9 @@ fn show_library(app: &mut App, ui: &mut Ui, rect: Rect, out: &mut PageOut) {
         notice::show(ui, alerts)
     });
     let below = Rect::from_min_max(pos2(rect.left(), top.cursor().top()), rect.max);
-    let mut view = view.with_places(&app.host.places, &mut app.pictures);
+    let mut parts = NoParts;
+    let painter = Painter::new(&app.host.places, &mut app.pictures, &mut parts);
+    let mut view = view.with_painter(painter);
     view.is_covered = app.host.asks.is_open();
     ui_widgets::within(&mut page, below, |ui| library.show(ui, &mut view));
     out.library = view.actions;

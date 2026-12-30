@@ -44,7 +44,7 @@ use ui_library::{
 use ui_theme::keys;
 use ui_theme::test_support::wait::{Wakes, is_at_once};
 use ui_theme::toasts::Toasts;
-use ui_view::Places;
+use ui_view::{NoParts, Painter, Places};
 
 pub use crate::held::HeldWrites;
 use crate::host::{Host, Painted};
@@ -431,9 +431,23 @@ pub struct App {
     /// The export presets the clip menu's Export offers: the shipped three.
     pub presets: Vec<ExportPreset>,
     /// What add-ons add to the page: their host, the places and their pictures.
-    pub added: Option<(Host, Places, Painted)>,
+    pub added: Option<Added>,
     /// The add-on for collections and tags itself; `None` where [`Self::added`] stands.
     pub staged: Option<Staged>,
+}
+
+type Added = (Host, Places, Painted);
+
+/// What draws what add-ons add.
+fn painter<'a>(
+    (added, staged): (&'a mut Option<Added>, &'a mut Option<Staged>),
+    parts: &'a mut NoParts,
+) -> Option<Painter<'a>> {
+    if let Some((_, places, pictures)) = added {
+        return Some(Painter::new(places, pictures, parts));
+    }
+    let staged = staged.as_mut()?;
+    Some(Painter::new(&staged.places, &mut staged.pictures, parts))
 }
 
 impl App {
@@ -540,12 +554,13 @@ impl App {
         if let Some(staged) = &mut app.staged {
             staged.follow(ui.ctx(), &mut app.library, (background, &mut app.toasts));
         }
-        let staged = app.staged.as_ref().map(|staged| &staged.places);
-        let places = app.added.as_ref().map(|(_, places, _)| places).or(staged);
-        app.library.show_head(&mut controls, places);
+        let mut parts = NoParts;
+        let head = painter((&mut app.added, &mut app.staged), &mut parts);
+        app.library.show_head(&mut controls, head);
         app.page = Rect::from_min_max(pos2(window.left(), window.top() + HEAD), window.max);
         let mut sheet = ui.new_child(UiBuilder::new().max_rect(app.page));
         sheet.set_clip_rect(app.page);
+        let mut parts = NoParts;
         let mut view = View::new(background, &mut app.toasts, &app.hotkeys, &app.recording)
             .with_library(app.settings)
             .with_preview(&mut app.preview)
@@ -553,14 +568,11 @@ impl App {
         if let Some(copies) = &app.copies {
             view = view.with_copies(copies);
         }
-        if let Some((_, places, pictures)) = &mut app.added {
+        if let Some((_, places, _)) = &app.added {
             places.begin_frame();
-            view = view.with_places(places, pictures);
         }
-        if let Some(staged) = &mut app.staged {
-            view.is_covered = staged.is_open();
-            view = view.with_places(&staged.places, &mut staged.pictures);
-        }
+        view.is_covered = app.staged.as_ref().is_some_and(Staged::is_open);
+        view.painter = painter((&mut app.added, &mut app.staged), &mut parts);
         app.library.show(&mut sheet, &mut view);
         // As the app does: the wall's tile size is saved as the setting.
         for action in &view.actions {

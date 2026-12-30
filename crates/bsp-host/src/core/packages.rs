@@ -1,14 +1,16 @@
 //! The packages on this PC as the core has them: found at the start, switched, installed, removed.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io;
 use std::path::Path;
 use std::sync::{Arc, PoisonError, RwLock};
 
 use backspin_contract::link::{Condition, FromHost, WANTS_MORE};
+use backspin_contract::message::{Changed, ToAddon};
 use backspin_contract::package::Permission;
 use bsp_i18n::t;
 use bsp_ipc::ClientId;
+use bsp_store::packages::needs::{self, Stands};
 use bsp_store::packages::{self, Choice, Choices, Found, SHIPPED_FOLDER};
 
 use super::{Core, Event, Own, Untold};
@@ -39,6 +41,7 @@ impl Core {
             self.put(found, choice.unwrap_or_default());
         }
         self.take_over(&new, &done);
+        self.needs_changed();
     }
 
     /// Takes a package in, in the place of the one of its id. What that one was still to hear, the new
@@ -74,6 +77,7 @@ impl Core {
             stored: Arc::default(),
             up: None,
             condition,
+            rests: None,
             faults: VecDeque::new(),
         };
         let listens = own.package.setup.listens.clone();
@@ -108,11 +112,58 @@ impl Core {
         choices.save(&self.parts.paths)
     }
 
-    /// Whether the user wants it and it can run.
-    pub(super) fn is_on(&self, id: &str) -> bool {
-        self.addons
-            .get(id)
-            .is_some_and(|own| own.choice.is_on(&own.found) && own.found.problem.is_none())
+    /// Whether it works: the user wants it, it can be used here, and nothing it needs is missing.
+    pub(super) fn works(&self, id: &str) -> bool {
+        self.addons.get(id).is_some_and(Own::works)
+    }
+
+    /// An add-on came, went, or was switched: who needs what is missing now rests
+    /// (`bsp_store::packages::needs`), and who has all of it again goes on. A storage that rests
+    /// keeps its engine, as after a crash: the clips there still play.
+    fn needs_changed(&mut self) {
+        let all = self.addons.values().map(|own| Stands {
+            package: &own.package,
+            is_usable: own.found.problem.is_none(),
+            is_on: own.choice.is_on(&own.found),
+            is_ours: own.found.is_ours,
+        });
+        let mut resting = needs::resting(&all.collect::<Vec<_>>());
+        let (mut stop, mut go_on) = (Vec::new(), Vec::new());
+        for (id, own) in &mut self.addons {
+            let rests = resting.remove(id);
+            match (&own.rests, &rests) {
+                (None, Some(_)) => stop.push(id.clone()),
+                (Some(_), None) => go_on.push(id.clone()),
+                _ => {}
+            }
+            own.rests = rests;
+        }
+        for id in stop {
+            self.stop(&id);
+        }
+        self.tell_working();
+        for id in go_on {
+            self.start_needed(&id);
+        }
+    }
+
+    /// Who names another add-on hears of it when that one comes, goes or has another version.
+    fn tell_working(&self) {
+        let working = self.addons.iter().filter(|(_, own)| own.works());
+        let now = working.map(|(id, own)| (id.clone(), own.package.version.clone()));
+        let now: BTreeMap<_, _> = now.collect();
+        let told = &self.parts.shared.working;
+        let before = std::mem::replace(
+            &mut *told.write().unwrap_or_else(PoisonError::into_inner),
+            now.clone(),
+        );
+        for own in self.addons.values() {
+            let is_new = |id: &String| before.get(id) != now.get(id);
+            let is_its = own.package.setup.others().any(|other| is_new(&other.addon));
+            if let Some(up) = own.up.as_ref().filter(|_| is_its) {
+                up.mail.send(Letter::Message(ToAddon::Changed(Changed::Addons)));
+            }
+        }
     }
 
     /// Switches the add-on `id`. Off holds before the disk hears of it, and until the host ends when
@@ -139,6 +190,7 @@ impl Core {
         }
         if !is_on {
             self.switched_off(id);
+            self.needs_changed();
         }
         let kept = self.keep_choices();
         if let Err(error) = &kept {
@@ -148,6 +200,7 @@ impl Core {
             return;
         }
         if kept.is_ok() {
+            self.needs_changed();
             return self.start_needed(id);
         }
         let Some(own) = self.addons.get_mut(id) else { return };
@@ -161,9 +214,14 @@ impl Core {
 
     /// Nothing of the add-on `id` goes on.
     fn switched_off(&mut self, id: &str) {
+        self.stop(id);
+        self.no_storage(id);
+    }
+
+    /// The same but for its storage.
+    fn stop(&mut self, id: &str) {
         self.close(id);
         self.gives_no_more(id);
-        self.no_storage(id);
         if let Some(own) = self.addons.get_mut(id) {
             own.code = Arc::default();
         }
@@ -240,7 +298,7 @@ impl Core {
         let there = self.addons.iter().map(|(id, own)| {
             let ours = own.found.is_ours.then(|| own.found.package.version.clone());
             let wishes = || own.package.setup.permissions.iter().map(|wish| &wish.permission);
-            let may = self.is_on(id).then(|| wishes().cloned().collect());
+            let may = own.is_on().then(|| wishes().cloned().collect());
             (id.clone(), There { ours, may })
         });
         let there: HashMap<_, _> = there.collect();
@@ -299,6 +357,7 @@ impl Core {
         let choice = self.addons.get(&id).map(|own| own.choice.clone()).unwrap_or_default();
         tracing::info!("{id} {} counts from now on.", found.package.version);
         self.put(found, choice);
+        self.needs_changed();
         self.parts.librarian.learn_games();
         self.start_needed(&id);
     }
@@ -337,6 +396,7 @@ impl Core {
         }
         self.switch(id, false);
         self.addons.remove(id);
+        self.needs_changed();
         self.end_storage(id);
         self.removed.insert(id.to_owned(), folder);
         self.clear_away(id);

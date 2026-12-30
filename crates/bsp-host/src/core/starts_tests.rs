@@ -646,7 +646,7 @@ fn a_storage_that_starts_again_is_up_by_the_word_of_its_new_engine_alone() {
         _ => None,
     };
     core.switch("bad", true);
-    assert!(core.is_on("bad"));
+    assert!(core.works("bad"));
     let mut first = None;
     while !is_up(core) {
         let event = arrived.recv().unwrap();
@@ -693,7 +693,7 @@ fn an_add_on_that_works_in_the_background_holds_no_host_that_nobody_uses() {
     let app = HostClient::connect(pipe, |_| {}).unwrap();
     app.send(&ToHost::Hello { who: Who::App, contract: CONTRACT, speaks: SPEAKS }).unwrap();
     app.send(&ToHost::Switch { addon: "bad".to_owned(), is_on: true }).unwrap();
-    while !core.is_on("bad") {
+    while !core.works("bad") {
         core.take(arrived.recv().unwrap());
     }
     core.leave();

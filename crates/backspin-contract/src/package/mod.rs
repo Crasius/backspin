@@ -13,6 +13,7 @@
 //! the user can read what it may do, all without starting it.
 
 pub(crate) mod address;
+mod others;
 mod permission;
 mod rule;
 mod setting;
@@ -25,6 +26,7 @@ use crate::op::{Op, SignIn};
 use crate::place::{Contribution, Does, Place};
 use crate::view::Icon;
 use crate::{Blob, area, decode, icons, is_default, keys, name_of};
+pub use others::{Fit, Lack, Other, Rests};
 pub(crate) use permission::is_host;
 pub use permission::{Entered, Permission, Wish, is_this_pc, missing_for, reaches};
 pub use rule::{Matter, Rule};
@@ -103,6 +105,11 @@ impl Package {
         own
     }
 
+    /// What a user of the language `tag` calls it.
+    pub fn name_in(&self, tag: &str) -> &str {
+        self.translations.get(tag).and_then(|words| words.get("name")).unwrap_or(&self.name)
+    }
+
     /// Takes its words in the language `tag` from `said`, the same package as it says it there.
     /// An error when that is not the same package.
     pub fn learns(&mut self, tag: &str, mut said: Self) -> Result<(), String> {
@@ -158,6 +165,14 @@ impl Package {
         }
         for (at, wish) in self.setup.permissions.iter_mut().enumerate() {
             each(&format!("permissions.{at}.reason"), &mut wish.reason);
+        }
+        for (list, own) in [
+            ("needs_addons", &mut self.setup.needs_addons),
+            ("goes_with", &mut self.setup.goes_with),
+        ] {
+            for own in own {
+                each(&format!("{list}.{}.why", own.addon), &mut own.why);
+            }
         }
         for own in &mut self.setup.rules {
             each(&format!("rules.{}", name_of(&own.about)), &mut own.rule);
@@ -220,6 +235,12 @@ pub struct Setup {
     /// The interfaces it cannot work without.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub needs: Vec<String>,
+    /// The add-ons it cannot work without: it rests while one of them does not work.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub needs_addons: Vec<Other>,
+    /// The add-ons it does more with.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub goes_with: Vec<Other>,
     /// The settings the app draws for it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub settings: Vec<Setting>,
@@ -253,6 +274,16 @@ impl Setup {
     /// Whether it keeps clips elsewhere.
     pub fn is_storage(&self) -> bool {
         self.contributions.iter().any(|own| own.place == Place::Storage)
+    }
+
+    /// The other add-ons it names: what it needs, then what it goes well with.
+    pub fn others(&self) -> impl Iterator<Item = &Other> {
+        self.needs_addons.iter().chain(&self.goes_with)
+    }
+
+    /// The other add-on `id`, if it names that.
+    pub fn other(&self, id: &str) -> Option<&Other> {
+        self.others().find(|own| own.addon == id)
     }
 
     /// Leaves out what stands in an area as this version does not know it, and takes out of its group
@@ -345,7 +376,20 @@ impl Setup {
                 .push(format!("the user is not told why; write it into the last \"\" of {call}"));
         }
         problems.extend(self.permissions.iter().filter_map(|wish| wish.permission.problem()));
+        problems.extend(self.unsaid());
         problems.extend(rule::problems(&self.rules));
+        problems
+    }
+
+    /// What is wrong with the other add-ons it names.
+    fn unsaid(&self) -> Vec<String> {
+        let (needs, goes_with) = (&self.needs_addons, &self.goes_with);
+        let mut problems: Vec<_> = needs.iter().flat_map(|own| own.problems("needs")).collect();
+        problems.extend(goes_with.iter().flat_map(|own| own.problems("goes_with")));
+        let mut named = std::collections::BTreeSet::new();
+        for own in self.others().filter(|own| !named.insert(&own.addon)) {
+            problems.push(format!("`{}` is named twice: one line says all of it", own.addon));
+        }
         problems
     }
 

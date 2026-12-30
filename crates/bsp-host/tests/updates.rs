@@ -10,13 +10,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use backspin_contract::link::{About, AddonState, FromHost, ToHost, Who};
-use backspin_contract::package::{Package, Permission, Wish};
+use backspin_contract::package::{Permission, Wish};
 use backspin_contract::place::Content;
 use backspin_contract::view::Kind;
 use backspin_contract::{Blob, encode};
 use bsp_host::Seams;
 use bsp_store::packages::proof::testing::sign;
-use bsp_store::packages::{CODE_FILE, COMPILED_FILE, PACKAGE_FILE, SHIPPED_FOLDER};
+use bsp_store::packages::{CODE_FILE, COMPILED_FILE, SHIPPED_FOLDER};
 use bsp_wasm::{Engine, Limits};
 use support::module::{page, showing};
 use support::{App, Place};
@@ -28,10 +28,7 @@ fn version(folder: &Path, version: &str, size: usize, wishes: &[Permission]) {
     setup.permissions =
         wishes.iter().map(|own| Wish { permission: own.clone(), reason: reason() }).collect();
     support::write_package(folder, "own", &showing(size, ""), setup);
-    let file = folder.join(PACKAGE_FILE);
-    let package: Package = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-    let package = Package { version: version.to_owned(), ..package };
-    fs::write(file, serde_json::to_vec(&package).unwrap()).unwrap();
+    support::set_version(folder, version);
 }
 
 /// The shipped version 1.0.0 and, in a folder of the user, the signed update 1.1.0, which may change

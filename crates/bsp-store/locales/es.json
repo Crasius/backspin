@@ -20,5 +20,14 @@
     "older": "Se hizo para un Backspin más antiguo",
     "too_large": "Su código ocupa más de 16 MB",
     "wrong": "Su descripción es incorrecta: {problem}"
+  },
+  "rests": {
+    "circle": "En reposo: {is_itself, select, true {este complemento} other {{own}}} y {other} se necesitan mutuamente",
+    "missing": "En reposo: {is_itself, select, true {necesita} other {{own} necesita}} {other}, que no está instalado",
+    "new": "En reposo: {is_itself, select, true {se hizo} other {{own} se hizo}} para {other} {from}. Tienes la {has}",
+    "nobody": "En reposo: {is_itself, select, true {necesita} other {{own} necesita}} un complemento que ofrezca `{interface}`",
+    "off": "En reposo: {is_itself, select, true {necesita} other {{own} necesita}} {other}, que está desactivado",
+    "old": "En reposo: {is_itself, select, true {necesita} other {{own} necesita}} {other} {from}. Tienes la {has}",
+    "one_of": "En reposo: {is_itself, select, true {necesita} other {{own} necesita}} {other} u otro complemento que haga lo mismo"
   }
 }

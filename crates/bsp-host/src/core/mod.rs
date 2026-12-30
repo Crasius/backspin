@@ -31,7 +31,7 @@ use backspin_contract::clip::ClipId;
 use backspin_contract::link::{AddonState, Condition, FromHost, JobState, ToHost};
 use backspin_contract::message::{Changed, FromAddon, GameRun, ToAddon, ViewId};
 use backspin_contract::op::{Fault, Op};
-use backspin_contract::package::{Package, Permission};
+use backspin_contract::package::{Package, Permission, Rests};
 use bsp_ipc::{ClientId, FromClient};
 use bsp_model::time::Timestamp;
 use bsp_storage::storage::Start;
@@ -205,11 +205,23 @@ struct Own {
     /// Its start, while it runs.
     up: Option<Up>,
     condition: Condition,
+    /// What it lacks of the others it needs, while it is on ([`Core::needs_changed`]).
+    rests: Option<Rests>,
     /// When it ended by itself.
     faults: VecDeque<Timestamp>,
 }
 
 impl Own {
+    /// Whether the user wants it and it can be used here.
+    fn is_on(&self) -> bool {
+        self.choice.is_on(&self.found) && self.found.problem.is_none()
+    }
+
+    /// Whether nothing it needs is missing either.
+    fn works(&self) -> bool {
+        self.is_on() && self.rests.is_none()
+    }
+
     /// What the user took back is refused from here on, whatever the add-on is doing.
     fn refuses_now(&self) {
         let mut gate = self.refused.write().unwrap_or_else(PoisonError::into_inner);

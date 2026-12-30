@@ -86,6 +86,8 @@ pub enum Changed {
     Storage,
     /// Who has something in a region or an area.
     Guests,
+    /// Which other add-ons work here ([`crate::op::Question::Has`]).
+    Addons,
     /// Something this version does not know yet, so nothing here has read it.
     #[serde(other)]
     Newer,

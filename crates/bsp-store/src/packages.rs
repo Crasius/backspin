@@ -43,10 +43,12 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use self::needs::Stands;
 use self::proof::Keys;
 use crate::AppPaths;
 use crate::json_file::{self, LoadNote};
 
+pub mod needs;
 pub mod proof;
 
 /// The folder of the shipped packages, beside the programs.
@@ -528,12 +530,21 @@ impl Found {
     }
 }
 
-/// The usable packages that are on: what the recorder reads for its games.
+/// The packages of `found` that work: usable, on, and nothing they need is missing ([`needs`]).
+pub fn working<'a>(found: &'a [Found], choices: &Choices) -> impl Fn(&Found) -> bool + use<'a> {
+    let all: Vec<_> = found.iter().map(|own| Stands::of(own, choices)).collect();
+    let resting = needs::resting(&all);
+    let on = all.iter().filter(|own| own.is_usable && own.is_on).map(|own| own.package.id.as_str());
+    let works: BTreeSet<&str> = on.filter(|id| !resting.contains_key(*id)).collect();
+    move |own| works.contains(own.package.id.as_str())
+}
+
+/// The packages that work: what the recorder reads for its games.
 pub fn switched_on(paths: &AppPaths, programs: &Path) -> Vec<Found> {
     let (choices, _) = Choices::load(paths, false);
-    let mut found = find(paths, programs);
-    found.retain(|own| own.problem.is_none() && choices.is_on(own));
-    found
+    let found = find(paths, programs);
+    let works = working(&found, &choices);
+    found.iter().filter(|own| works(own)).cloned().collect()
 }
 
 #[cfg(test)]

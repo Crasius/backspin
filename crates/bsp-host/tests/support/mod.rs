@@ -137,6 +137,14 @@ pub fn write_package(folder: &Path, id: &str, wasm: &[u8], setup: Setup) -> Pack
     package
 }
 
+/// Gives the package in `folder` this version.
+pub fn set_version(folder: &Path, version: &str) {
+    let file = folder.join(PACKAGE_FILE);
+    let package: Package = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    let package = Package { version: version.to_owned(), ..package };
+    fs::write(file, serde_json::to_vec(&package).unwrap()).unwrap();
+}
+
 impl Drop for Place {
     fn drop(&mut self) {
         let gone = fs::remove_dir_all(&self.root);

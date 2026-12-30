@@ -20,5 +20,14 @@
     "older": "It was made for an older Backspin",
     "too_large": "Its code is larger than 16 MB",
     "wrong": "Its description is wrong: {problem}"
+  },
+  "rests": {
+    "circle": "Rests: {is_itself, select, true {it} other {{own}}} and {other} need each other",
+    "missing": "Rests: {is_itself, select, true {it needs} other {{own} needs}} {other}, which is not installed",
+    "new": "Rests: {is_itself, select, true {it} other {{own}}} was made for {other} {from}. You have {has}",
+    "nobody": "Rests: {is_itself, select, true {it needs} other {{own} needs}} an add-on that provides `{interface}`",
+    "off": "Rests: {is_itself, select, true {it needs} other {{own} needs}} {other}, which is off",
+    "old": "Rests: {is_itself, select, true {it needs} other {{own} needs}} {other} {from}. You have {has}",
+    "one_of": "Rests: {is_itself, select, true {it needs} other {{own} needs}} {other} or another add-on for the same"
   }
 }

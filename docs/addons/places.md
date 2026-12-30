@@ -304,7 +304,7 @@ It can be wrapped and replaced as well, as every part of Backspin can: [regions.
 ## Without a place
 
 - `app.on(Self::saved)` hears an event: `fn saved(&self, ClipSaved(clip): ClipSaved)`.
-- `app.provide::<Tags>()` does something for other add-ons, `app.needs::<Tags>()` cannot do without it.
+- `app.provide::<Tags>()` does something for other add-ons, `app.needs_interface::<Tags>()` cannot do without it.
 - `app.gives::<MatchMarks>(Self::marks)` gives values to the view of another add-on, which draws them: [regions.md](regions.md#values-instead-of-views).
 - `app.theme(Theme::dark([..]))` brings colours for your own pages.
 - `app.works_in_background()` keeps it awake while no window is open, as long as the recorder runs.

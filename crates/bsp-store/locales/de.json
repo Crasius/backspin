@@ -20,5 +20,14 @@
     "older": "Es wurde für ein älteres Backspin gemacht",
     "too_large": "Sein Code ist größer als 16 MB",
     "wrong": "Seine Beschreibung ist falsch: {problem}"
+  },
+  "rests": {
+    "circle": "Ruht: {is_itself, select, true {es} other {{own}}} und {other} brauchen sich gegenseitig",
+    "missing": "Ruht: {is_itself, select, true {es braucht} other {{own} braucht}} {other}, und das ist nicht installiert",
+    "new": "Ruht: {is_itself, select, true {es} other {{own}}} ist für {other} {from} gemacht. Du hast {has}",
+    "nobody": "Ruht: {is_itself, select, true {es braucht} other {{own} braucht}} ein Add-on, das `{interface}` anbietet",
+    "off": "Ruht: {is_itself, select, true {es braucht} other {{own} braucht}} {other}, und das ist aus",
+    "old": "Ruht: {is_itself, select, true {es braucht} other {{own} braucht}} {other} {from}. Du hast {has}",
+    "one_of": "Ruht: {is_itself, select, true {es braucht} other {{own} braucht}} {other} oder ein anderes Add-on dafür"
   }
 }

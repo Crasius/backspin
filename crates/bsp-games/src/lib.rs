@@ -250,16 +250,16 @@ pub fn load_installed(
     let (choices, _) = Choices::load(paths, false);
     let mut found = packages::find(paths, programs);
     found.retain(|own| own.problem.is_none());
-    let is_on = |own: &Found| choices.is_on(own);
+    let works = packages::working(&found, &choices);
     let folders: Vec<PathBuf> = found.iter().map(|own| own.folder.join(GAME_FOLDER)).collect();
     let mut brought = Vec::new();
     for (own, folder) in found.iter().zip(&folders) {
-        let (addon, is_ours, is_on) = (own.package.id.as_str(), own.is_ours, is_on(own));
+        let (addon, is_ours, is_on) = (own.package.id.as_str(), own.is_ours, works(own));
         let games = own.package.setup.games.iter();
         brought.extend(games.map(|json| Package { json, addon, folder, is_ours, is_on }));
     }
     let problems = load(&brought, fits);
-    found.retain(is_on);
+    let mut found: Vec<Found> = found.iter().filter(|own| works(own)).cloned().collect();
     packages::in_order(&mut found, &choices.order, |own| &own.package.id);
     for own in &mut found {
         if let Some(choice) = choices.addons.get(&own.package.id) {

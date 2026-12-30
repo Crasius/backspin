@@ -10,7 +10,7 @@ use backspin_contract::op::{
     Answer, Fault, FaultKind, HttpRequest, Query, Question, Samples, Track, Words, origin_of,
 };
 use backspin_contract::package::{
-    Entered, Permission, SettingValue, SettingValues, missing_for, reaches,
+    Entered, Other, Permission, SettingValue, SettingValues, missing_for, reaches,
 };
 use backspin_contract::place::{Wall, WallFilter};
 use backspin_contract::storage::{Plays, StorageState};
@@ -38,6 +38,8 @@ pub(super) struct World {
     pub(super) language: RefCell<String>,
     /// The interfaces the add-ons in it provide.
     pub(super) provided: RefCell<BTreeSet<String>>,
+    /// Those add-ons, by their ids.
+    pub(super) addons: RefCell<BTreeSet<String>>,
 }
 
 /// What the add-on's questions are answered from.
@@ -65,6 +67,10 @@ pub(super) struct Library {
     pub(super) plays: RefCell<BTreeMap<ClipId, Plays>>,
     /// Who stands in its regions and in the areas it replaces.
     pub(super) guests: RefCell<BTreeMap<String, Vec<Guest>>>,
+    /// The other add-ons `setup` names, and the versions of those that are there; `None` for one that
+    /// went (module `others`).
+    pub(super) others: RefCell<Vec<Other>>,
+    pub(super) versions: RefCell<BTreeMap<String, Option<String>>>,
     /// What `setup` asks for.
     pub(super) may: RefCell<Vec<Permission>>,
     /// The clips of every wall the test showed, the first one with the number 1.
@@ -177,6 +183,7 @@ impl Library {
             Question::Guests(name) => {
                 Answer::Guests(self.guests.borrow().get(&name).cloned().unwrap_or_default())
             }
+            Question::Has(id) => Answer::Has(self.has(&id)),
             Question::AboutInput(clip) => {
                 let inputs = self.inputs.borrow();
                 Answer::AboutInput(inputs.get(&clip).map(|(about, _)| Box::new(about.clone())))

@@ -25,7 +25,7 @@ use backspin_contract::package::Package;
 use backspin_contract::{CONTRACT, answer};
 use bsp_i18n::t;
 use bsp_ipc::ClientId;
-use bsp_store::packages::in_order;
+use bsp_store::packages::{in_order, needs};
 
 use super::asks::{Ask, Asker};
 use super::{Core, Own, Then, Untold};
@@ -468,6 +468,7 @@ impl Core {
             folder: own.found.folder.display().to_string(),
             is_on: own.choice.is_on(&own.found),
             condition: self.condition(own),
+            rests: own.rests.clone(),
             refused: own.choice.refused.clone(),
             hidden: own.choice.hidden.iter().cloned().collect(),
             settings: own.keep.settings(None).unwrap_or_default(),
@@ -482,16 +483,13 @@ impl Core {
         }
     }
 
-    /// Its condition, or what it lacks: an interface no add-on that is on provides.
+    /// Its condition, or what it lacks in words.
     fn condition(&self, own: &Own) -> Condition {
-        let is_there = |interface: &String| self.provider(interface).is_some();
-        let lacks = own.package.setup.needs.iter().find(|interface| !is_there(interface));
-        match lacks {
-            Some(interface) if own.choice.is_on(&own.found) && own.found.problem.is_none() => {
-                Condition::Cannot(format!("It needs an add-on that provides `{interface}`"))
-            }
-            _ => own.condition.clone(),
-        }
+        let Some(rests) = &own.rests else { return own.condition.clone() };
+        let language = &self.parts.shared.language;
+        let language = language.read().unwrap_or_else(PoisonError::into_inner).clone();
+        let name = |id: &str| Some(self.addons.get(id)?.package.name_in(&language).to_owned());
+        Condition::Cannot(needs::line(&own.package.id, rests, name))
     }
 }
 

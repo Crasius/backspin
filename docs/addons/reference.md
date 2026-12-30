@@ -164,6 +164,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `app::now() -> Time` | What time it is. |
 | `app::running_game() -> Option<String>` | The game that runs, by its id; the one in front when several do. |
 | `app::running_games() -> Vec<GameRun>` | Every game that runs, the one in front first. |
+| `app::has(addon: &str) -> bool` | Whether another add-on, by its id, works here in a version this one was made for. |
 | `app::run_of(game: &str) -> Option<GameRun>` | The run of `game`, while it runs. |
 
 ## Clips
@@ -1256,6 +1257,8 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.links_play(clip: ClipId, plays: Plays)` | What public links to the clip play, as `crate::storage::plays` says it. |
 | `.storage_does(state: StorageState)` | How the add-on's storage does, as `crate::storage::state` says it. |
 | `.storage() -> Option<Storage>` | Where the add-on's clips go; `None` while it is not set up. |
+| `.has_addon(addon: &str, version: &str)` | Another add-on works in the app from now on, in this version. |
+| `.loses_addon(addon: &str)` | The other add-on is off or uninstalled from now on. |
 | `.page(id: &str) -> Shown<'_, T>` | Opens a page by its id or its title. |
 | `.settings_page(title: &str) -> Shown<'_, T>` | Opens a page of the settings the add-on draws itself, by its title. |
 | `.player_panel(clip: ClipId) -> Shown<'_, T>` | Opens a clip in the player and looks at the panel beside it. |

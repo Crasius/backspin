@@ -56,10 +56,11 @@ For a HUD game, the Reliability per kind table gives each kind's precision and r
     | HUD Edge Positions | `safezonex`, `safezoney` | 0 to 1 and 0.8 to 1; the second moves the row down |
     | HUD Color | `cl_hud_color` | 0 to 12; does not change the row's colours |
 
-  - You set nothing. `bsp-detect`'s counts rule (`crates/bsp-detect/src/counts.rs`, module doc) tries every form, HUD scale from 0.9 to 1.1 and stretch on a copy of one frame, a small piece per tick, takes the place that reads best and believes it once a second look a moment later ends there too. It keeps the place for the match and looks again when nothing was sure for 4 s. The middle of the row is the middle of the picture; the row's height is found. Stretches: 16:9, 4:3 and 5:4 and 16:10 stretched to the screen or as a 4:3, 5:4 or 16:10 picture of their own, 4:3 with bars, 3:2 and 21:9. A picture of 32:9 is not covered.
-  - Certainty before completeness. A digit counts only when it fits well and beats every other digit on the cells that tell them apart, and a number only after three such readings (0.3 s). A flash, smoke or a bright wall behind the digits reads as nothing. Without a sure number there is no clutch. The recorder logs once per match `Counter-Strike 2 integration: its picture's numbers are read, form small` (or `large`), or at the match's end that they were never read. And it logs a line per decided round: both numbers as last read, how long and against how many you were the last one, and whether that was a clutch. So a clutch that was missed or is none can be traced from real matches.
+  - You set nothing. `bsp-detect`'s counts rule (`crates/bsp-detect/src/counts.rs`, module doc) tries every form, HUD scale from 0.9 to 1.1 and stretch on a copy of one frame, a small piece per tick, takes the place that reads best and believes it once a second look ends there too, after about 15 s of play. It keeps the place for the match and looks again when nothing was sure for 4 s. The middle of the row is the middle of the picture; the row's height is found. Stretches: 16:9, 4:3 and 5:4 and 16:10 stretched to the screen or as a 4:3, 5:4 or 16:10 picture of their own, 4:3 with bars, 3:2 and 21:9. A picture of 32:9 is not covered.
+  - Certainty before completeness. A digit counts only when it fits well and beats every other digit on the cells that tell them apart, on every brightness level that shows it as well, and a number only after three such readings (0.3 s). A flash, smoke or a bright wall behind the digits reads as nothing. Without a sure number there is no clutch. The recorder logs once per match `Counter-Strike 2 integration: its picture's numbers are read, form small` (or `large`), or at the match's end that they were never read. And it logs a line per decided round: both numbers as last read, how long and against how many you were the last one, and whether that was a clutch. So a clutch that was missed or is none can be traced from real matches.
 - AC review (AC-08): the recorder reads what CS2 itself posts to the loopback listener through its documented integration, after you pressed Install, and one region at the top middle of the frames Windows.Graphics.Capture hands it. It writes one text file into the game's own config folder and deletes it on Remove. The listener binds `127.0.0.1` only (AC-04).
-- Reliability per kind: every kind but Clutch comes from Valve's Game State Integration alone, whose payloads state each kill. A clutch comes from the payloads and the two numbers on the picture.
+  - Cost: one region pass on the graphics card and one tick of the rule, 10 times a second, and both only while the numbers matter (above); in freeze time, after your death, in the menu and in a mode without auto clips nothing runs. A tick takes 0.007 ms on average and 0.16 ms at most, the latter only while the row is looked for.
+- Reliability per kind: every kind but Clutch comes from Valve's Game State Integration alone, whose payloads state each kill. A clutch comes from the payloads and the two numbers on the picture (below).
 
   | Kind | Source | Default |
   |---|---|---|
@@ -71,6 +72,21 @@ For a HUD game, the Reliability per kind table gives each kind's precision and r
   | Round won | GSI | off |
   | Match won | GSI | off |
   | Death | GSI | off |
+
+- Clutch, measured (2026-12-30, `tools/detect-eval`) on own recordings in 2560 by 1440, 16:9, small form, HUD scale 1. The clips are split by day: 58 with 3 clutches to make the rule, 80 with 2 clutches held out and run once, after the rule stood. The payloads were written after the kills, the death and the round's end each clip's markers name.
+
+  | Held-out clips | Count | Share | 95 % range |
+  |---|---|---|---|
+  | Clutches found | 2 of 2 | 100 % | 16 to 100 % |
+  | Clutches said that were none | 0 | | |
+  | As if the round were won at each labelled moment: the last one alive, and said so | 52 of 55 | 94.5 % | 85 to 99 % |
+  | The same: not the last one alive, and said so all the same | 0 of 594 | 0 % | 0 to 0.6 % |
+  | Labelled frames: both numbers right, one wrong, not sure | 3,963, 28, 2,206 | 64.0, 0.5, 35.6 % | |
+
+  - Two clutches, five with the other clips (all found, none said wrongly), are too few for a rate, so every labelled moment was also played as if your side won there with a kill of yours, for both sides. Moments of one round look alike: the true ranges are wider than the table's.
+  - The 3 that were not said lay within 0.3 s after the last teammate fell, before a number holds. In a match that is a round won in the moment you were left alone.
+  - The place can lie half a cell beside the digits. In a second run over the 15 held-out clips with a won round it did, and a 5 read as a 6 (10 % of the frames). Both clutches were found and none was said wrongly: only a 1 on your side makes one, and no other number was read as a 1 in either run.
+  - 4:3 stretched to 16:9, on 4 public videos: the large form is read on 70 % of the frames, no number told wrong. The small form is read on 0 to 6 %, no number told wrong: with the video's compression on top its few pixels are not sure, and such a round goes without a clutch clip.
 
 ## Dota 2
 - Anti-cheat: VAC (Valve).

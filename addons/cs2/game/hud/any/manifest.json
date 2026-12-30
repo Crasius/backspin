@@ -25,5 +25,16 @@
     "small-9.png": "bee696818b541e09122f64c9d3119bc1809ff57f5035cc3e369505fc22a9c265"
   },
   "masks": [],
-  "evaluation": null
+  "evaluation": {
+    "run": "2026-12-30-cs2-held (one run, one detector from clip to clip)",
+    "labels": "80 own recordings of one day (2560 by 1440, 16:9, small form, HUD scale 1), 40 min, held out from the 58 clips of other days the masks and thresholds were made on. The digits' masks are averages over frames of those 58; the large digits are the same ones, larger and bolder. Two clutches are too few for a rate: docs/games.md, Counter-Strike 2, has the wider count",
+    "kinds": [
+      {
+        "kind": "clutch",
+        "labelled": 2,
+        "detected": 2,
+        "matched": 2
+      }
+    ]
+  }
 }

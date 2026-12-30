@@ -10,6 +10,7 @@ What changed for players in each release of Backspin. The newest release is on t
 - **Big clips use your whole line** when they upload or download. Your speed limit in the settings still counts.
 - **An upload no longer replaces another clip.** When a name is taken on your own S3 storage or your network share, the new clip gets a number, for example `clip (2).mp4`.
 - **Recording takes less from your game.** This helps most in AV1 at 1440p when the game already keeps your graphics card busy.
+- **Counter-Strike 2 clips your clutches.** You are the last one alive in your team and win the round with a kill or a defuse: that round becomes a clip, from the moment you were alone to its end, called for example "Clutch 1v3". Like multi-kills, it is on as soon as you have installed the game's events in Settings, Games.
 - **Every game, input overlay and storage is an add-on now.** Settings, Add-ons shows them by group, games with their picture, and you can switch off what you do not need. Your settings, keys, sign-ins and clips stay as they are.
 - **More clips from other programs play in Backspin,** and they keep their colours when you export or re-encode them.
 - When Backspin or your PC stops in the middle of an export, no half-finished video stays in your clips folder.

@@ -41,7 +41,7 @@ use super::source::Clip;
 use super::spool::SpoolReader;
 use super::{Event, ExportError, Progress, Step, TOLD_EVERY, Timings};
 use beside::{Packets, Samples};
-use card::Card;
+use card::{Card, IdleCard};
 use encode::Stage;
 use layers::{Ahead, Painted};
 
@@ -58,6 +58,12 @@ pub(crate) struct Pipeline {
     /// The first pass's encoder, opened with the rest.
     stage: Option<Stage>,
     pub(super) card: Card,
+}
+
+/// What is on the card between two passes of an export, and before the first.
+pub(crate) enum Held {
+    Pass(Box<Pipeline>),
+    Idle(IdleCard),
 }
 
 /// What the passes of one export have in common.
@@ -93,14 +99,14 @@ pub(crate) fn decoder_on(card: &Card, clip: &Clip) -> Result<Decoder, ExportErro
 }
 
 impl Pipeline {
-    /// Takes the card and opens the encoder of a pass at `bitrate`, the decoder and the pass between
-    /// them (module doc).
+    /// Takes the card, with the device of `idle` if that is one of it, and opens the encoder of a pass at
+    /// `bitrate`, the decoder and the pass between them (module doc).
     pub(crate) fn open(
         Passes { clip, target, adapter, .. }: &Passes<'_>,
         bitrate: Bitrate,
-        turn: &Turn<'_>,
+        (turn, idle): (&Turn<'_>, IdleCard),
     ) -> Result<Self, ExportError> {
-        let card = Card::take(*adapter, turn)?;
+        let card = Card::again(*adapter, turn, idle)?;
         let opened = || {
             let stage = Stage::open(target.stream(bitrate), card.device())?;
             let decoder = decoder_on(&card, clip)?;
@@ -109,6 +115,13 @@ impl Pipeline {
         };
         let (stage, decoder, composer) = opened().map_err(|error| card.cause(error))?;
         Ok(Self { decoder, is_used: false, composer, stage: Some(stage), card })
+    }
+
+    /// Closes everything but the device.
+    pub(crate) fn idle(self) -> IdleCard {
+        let Self { decoder, composer, stage, card, .. } = self;
+        drop((decoder, composer, stage));
+        card.idle()
     }
 
     /// Encodes every frame the target's pick shows: pass `number`, from 1, at `bitrate` (module doc). Its

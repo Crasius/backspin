@@ -69,7 +69,7 @@ mod write;
 use bsp_model::time::{Clock, TimeSpan};
 
 use fit::{Made, Target};
-use pass::{Passes, Pipeline};
+use pass::{Held, Passes, Pipeline};
 use source::Clip;
 use write::{Encoded, NewFile, Sounds, Tracks};
 
@@ -79,15 +79,17 @@ pub use bsp_decode::{DecodeError, Refusal};
 pub use compose::drawn;
 pub use control::Control;
 pub use job::{Cause, Event, ExportError, Job, Progress, Report, Sound, Step, Timings, Video};
+pub use pass::card::IdleCard;
 
 /// How often [`run`] tells its progress. Ours: a bar that moves five times a second.
 const TOLD_EVERY: TimeSpan = TimeSpan::from_millis(200);
 
 /// Runs `job` to its end on the calling thread (module doc). `control` ends it early or makes
 /// it wait; `told` hears what it resolved to, then the progress about five times a second and
-/// once at the end of each pass.
+/// once at the end of each pass. `idle` holds what an export of this process left for the next one.
 pub fn run(
     job: &Job,
+    idle: &mut IdleCard,
     clock: &dyn Clock,
     control: &Control,
     told: &mut dyn FnMut(Event),
@@ -112,7 +114,7 @@ pub fn run(
         adapter: job.adapter.as_ref(),
         clock,
     };
-    let made = pictures(&job.sound, passes, control, (&mut timings, told))?;
+    let made = pictures(&job.sound, (passes, idle), control, (&mut timings, told))?;
     let Pictures { encoded, tracks, passes, pass_bytes, rasters } = made;
     let frames = target.pick.frames() as u64;
     let before = clock.now();
@@ -146,30 +148,33 @@ struct Pictures {
 }
 
 /// Encodes the pictures of an export until they fit, with `sound` read beside them (module doc). The
-/// card is free again when this returns.
+/// card is free again when this returns, but for what `idle` holds.
 fn pictures(
     sound: &Sound,
-    passes: Passes<'_>,
+    (passes, idle): (Passes<'_>, &mut IdleCard),
     control: &Control,
     (timings, told): (&mut Timings, &mut dyn FnMut(Event)),
 ) -> Result<Pictures, ExportError> {
     let Passes { clip, target, clock, .. } = passes;
     let mut rasters = 0;
     let mut pass_bytes = [0u64; fit::MAX_PASSES as usize];
-    // The card between two passes: a pause there gives it back too.
-    let mut kept = None::<Pipeline>;
+    // The card before the first pass and between two: a pause there gives it back too.
+    let mut kept = Some(Held::Idle(std::mem::take(idle)));
     let ((encoded, number), (tracks, mixed)) = std::thread::scope(|scope| {
         let mut sounds = Sounds::default();
         let mut is_told = false;
         let fitted = fit::fit(target.limit, target.plan.video_bitrate, |number, bitrate| {
             let encoded = control.on_the_card(&mut kept, |files, turn, kept| {
-                let mut pipeline = if let Some(pipeline) = kept.take() {
-                    pipeline
-                } else {
+                let mut open = |idle| {
                     let before = clock.now();
-                    let opened = Pipeline::open(&passes, bitrate, turn)?;
+                    let opened = Pipeline::open(&passes, bitrate, (turn, idle));
                     timings.open = timings.open + clock.now().since(before);
-                    opened
+                    opened.map(Box::new)
+                };
+                let mut pipeline = match kept.take() {
+                    Some(Held::Pass(pipeline)) => pipeline,
+                    Some(Held::Idle(idle)) => open(idle)?,
+                    None => open(IdleCard::default())?,
                 };
                 if !std::mem::replace(&mut is_told, true) {
                     let frames = target.pick.frames() as u64;
@@ -179,7 +184,7 @@ fn pictures(
                 let on = (files, turn);
                 let made =
                     pipeline.pass(passes, (number, bitrate), on, (&mut *timings, &mut *told))?;
-                *kept = Some(pipeline);
+                *kept = Some(Held::Pass(pipeline));
                 timings.paint = timings.paint + made.painted.worked;
                 rasters += made.painted.rasters;
                 Ok(Encoded { spec: made.spec, reader: made.reader })
@@ -197,7 +202,9 @@ fn pictures(
             }
             Ok(Made { video, beside: beside(sounds.wait()?, target, clip), encoded })
         })?;
-        kept = None;
+        if let (Some(Held::Pass(pipeline)), true) = (kept.take(), sounds.is_ready()) {
+            *idle = pipeline.idle();
+        }
         Ok::<_, ExportError>((fitted, sounds.finish()?))
     })?;
     timings.mix = mixed;

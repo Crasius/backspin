@@ -7,8 +7,8 @@
 //! cancelled, it removes what it wrote (`super`, The words).
 
 use bsp_engine::export::{
-    Cause, Control, DecodeError, Event, ExportError, Job, Progress, Refusal, Report, Sound, Step,
-    Video,
+    Cause, Control, DecodeError, Event, ExportError, IdleCard, Job, Progress, Refusal, Report,
+    Sound, Step, Video,
 };
 use bsp_ipc::{
     DecodeLack, ExportFailure, ExportJob, ExportNotice, ExportStep, SoundAsk, Undecodable, VideoAsk,
@@ -16,15 +16,16 @@ use bsp_ipc::{
 use bsp_model::settings::GpuChoice;
 use bsp_model::time::QpcClock;
 
-/// Makes `job` on the settings' `adapter`; its result comes back.
+/// Makes `job` on the settings' `adapter`, with what the export before left in `idle`; its result comes
+/// back.
 pub(super) fn make(
     job: ExportJob,
-    adapter: Option<GpuChoice>,
+    (adapter, idle): (Option<GpuChoice>, &mut IdleCard),
     control: &Control,
     tell: &mut dyn FnMut(ExportNotice),
 ) -> ExportNotice {
     let job = engine_job(job, adapter);
-    work(tell, |told| bsp_engine::export::run(&job, &QpcClock, control, told))
+    work(tell, |told| bsp_engine::export::run(&job, idle, &QpcClock, control, told))
 }
 
 /// The engine's job of the app's `job`, on the settings' `adapter`.

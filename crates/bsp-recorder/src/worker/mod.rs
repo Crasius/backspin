@@ -14,7 +14,7 @@
 //!   the others to the [`Control`] of the job they name. It is not joined: it sleeps in a read that only
 //!   the other side ends.
 //! - **The graphics card** is the one the settings name when a job begins; its vendor's native SDK
-//!   encodes. Between two jobs nothing is open on it.
+//!   encodes. Between two exports its empty device alone stays open ([`IdleCard`]).
 
 pub mod export;
 pub mod media;
@@ -25,7 +25,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::mpsc::{Sender, channel};
 
-use bsp_engine::export::Control;
+use bsp_engine::export::{Control, IdleCard};
 use bsp_ipc::{JobNotice, Line, ToWorker, WORKER_ARG};
 use bsp_store::{AppPaths, settings_file};
 
@@ -51,12 +51,14 @@ pub fn run() -> ExitCode {
         let paths = paths.as_ref()?;
         settings_file::load(paths).settings.general.gpu
     };
+    let mut idle = IdleCard::default();
     let mut out = io::stdout().lock();
     for Job { number, asks, control } in jobs {
         let mut notices = Notices { job: number, out: &mut out };
         match asks {
             ToWorker::Export(job) => {
-                let last = export::make(job, card(), &control, &mut |notice| notices.tell(&notice));
+                let on = (card(), &mut idle);
+                let last = export::make(job, on, &control, &mut |notice| notices.tell(&notice));
                 notices.tell(&last);
             }
             ToWorker::Media(job) => {

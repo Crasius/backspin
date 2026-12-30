@@ -2,7 +2,7 @@
 //! the app. The app links no encoder and no decode loop, and the recorder that holds the replay buffer
 //! must not run an export inside itself, so exports have a process of their own.
 //!
-//! - **One worker for a queue** ([`Kept`]). Its start costs a quarter of a second, most of it the graphics
+//! - **One worker for a queue** ([`Kept`]). Its start costs half a second, most of it the graphics
 //!   card's driver. So after a job it waits for the next, and the queue ends it as soon as none
 //!   follows or the next one waits: nothing of it stays beside a game. "Save with overlay" has a
 //!   worker for its one job ([`start`]), which holds the new clip's name for as long as it runs.

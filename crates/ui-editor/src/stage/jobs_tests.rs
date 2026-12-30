@@ -58,6 +58,18 @@ impl Split {
         let export: Exporter = Arc::new(|_, _| Err(ExportFailure::Other));
         DiskFiles { paths, export }.save_parts(self.plans.clone(), &self.clip.video_path, made)
     }
+
+    /// Saves the recording with its overlay through `export`.
+    fn with_overlay(&self, export: Exporter) -> Result<ClipEntry, ExportFailure> {
+        let own = |name| self.dir.path().join(name);
+        let paths = AppPaths::new(own("config"), own("local"), self.dir.path().to_path_buf());
+        let created = WallTime::from_unix_millis(0);
+        let made = Made { id: unique(), created, local: created };
+        let of = (&self.clip.sidecar, self.clip.video_path.as_path());
+        let plan = OverlayExportPlan::new(of, InputOverlay::default(), made);
+        let watch = ExportWatch::new(|| {});
+        DiskFiles { paths, export }.export_overlay(plan, &self.clip.video_path, &watch)
+    }
 }
 
 /// Regression: a recording that got another name while it was split left the parts after that without
@@ -92,20 +104,6 @@ fn a_split_is_of_the_recording_it_was_planned_for() {
     };
     split.run(&mut made).unwrap();
     assert_eq!(parts, [(1, true); 3]);
-}
-
-impl Split {
-    /// Saves the recording with its overlay through `export`.
-    fn with_overlay(&self, export: Exporter) -> Result<ClipEntry, ExportFailure> {
-        let own = |name| self.dir.path().join(name);
-        let paths = AppPaths::new(own("config"), own("local"), self.dir.path().to_path_buf());
-        let created = WallTime::from_unix_millis(0);
-        let made = Made { id: unique(), created, local: created };
-        let of = (&self.clip.sidecar, self.clip.video_path.as_path());
-        let plan = OverlayExportPlan::new(of, InputOverlay::default(), made);
-        let watch = ExportWatch::new(|| {});
-        DiskFiles { paths, export }.export_overlay(plan, &self.clip.video_path, &watch)
-    }
 }
 
 /// An exporter that copies the clip, as the worker does it: by its name.

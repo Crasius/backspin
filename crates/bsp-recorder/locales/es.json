@@ -25,6 +25,7 @@
     "audio_device": "Dispositivo de audio perdido: {track}",
     "whole_system": "La pista Juego tiene todo el sonido de tu PC",
     "disk": "Disco casi lleno ({free} libres)",
+    "buffer_drive": "La unidad del replay buffer va demasiado lenta: faltan {lost}",
     "port": "El puerto {port} de integración de juegos está en uso",
     "silent": "{game} no envía eventos; reinícialo",
     "hotkey": "Otro programa usa el atajo de {action}",

@@ -305,6 +305,7 @@ fn check_health(control: &mut Control, now: Timestamp) -> bool {
         lost_audio: &lost_audio,
         game_audio_whole_system: audio.is_some_and(AudioTracks::game_whole_system),
         disk_low: control.disk_low,
+        buffer_lost: live.map(|l| l.ring().given_up()).filter(|lost| *lost > TimeSpan::ZERO),
         gsi_port_in_use: control.gsi.port_in_use(),
         silent_integration: silent_integration.as_ref(),
     };

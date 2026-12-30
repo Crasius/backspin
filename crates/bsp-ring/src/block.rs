@@ -14,6 +14,7 @@
 //!   keyframe's sound may lie in the block before it.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use bsp_model::clip::AudioTrackKind;
 use bsp_model::time::{TimeSpan, Timestamp};
@@ -29,12 +30,42 @@ pub(crate) const VIDEO: usize = 0;
 /// Before every packet: the newest pts of a stream without one.
 pub(crate) const NEVER: Timestamp = Timestamp::from_hns(i64::MIN);
 
+/// The heap bytes of every block of one ring, whoever still holds it: the ring, the spill thread
+/// or a snapshot.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Ram(Arc<AtomicU64>);
+
+impl Ram {
+    pub(crate) fn bytes(&self) -> u64 {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
+/// A block's buffer, counted in the ring's [`Ram`] until its last holder drops it.
+struct Buffer {
+    /// A boxed slice, not an `Arc<[u8]>`: see [`Block::new`].
+    bytes: Box<[u8]>,
+    ram: Ram,
+}
+
+impl Buffer {
+    fn new(bytes: Box<[u8]>, ram: &Ram) -> Arc<Self> {
+        ram.0.fetch_add(byte_len(bytes.len()), Ordering::AcqRel);
+        Arc::new(Self { bytes, ram: ram.clone() })
+    }
+}
+
+impl Drop for Buffer {
+    fn drop(&mut self) {
+        self.ram.0.fetch_sub(byte_len(self.bytes.len()), Ordering::AcqRel);
+    }
+}
+
 /// A block's bytes in RAM: a window of `len` bytes from `start` of its buffer (`crate::arena`,
 /// Alignment).
 #[derive(Clone)]
 pub(crate) struct Block {
-    /// A boxed slice inside the `Arc`, not an `Arc<[u8]>`: see [`Block::new`].
-    buf: Arc<Box<[u8]>>,
+    buf: Arc<Buffer>,
     start: usize,
     len: usize,
 }
@@ -47,27 +78,27 @@ impl Block {
     /// collected from an iterator and 1.2 ms copied from a zeroed `Vec` in a release build, and
     /// 29 ms and 1 ms in a debug build, where the engine's lock-hold test then failed under
     /// load; this way it takes 10 µs in both.
-    pub(crate) fn new(len: usize, align: usize) -> Self {
-        let buf = Arc::new(vec![0_u8; len + align - 1].into_boxed_slice());
+    pub(crate) fn new(len: usize, align: usize, ram: &Ram) -> Self {
+        let buf = Buffer::new(vec![0_u8; len + align - 1].into_boxed_slice(), ram);
         // A byte buffer always has an aligned offset; were there none, the unbuffered write of
         // this block fails and it stays in RAM (counted).
-        let start = buf.as_ptr().align_offset(align);
+        let start = buf.bytes.as_ptr().align_offset(align);
         let start = if start < align { start } else { 0 };
         Self { buf, start, len }
     }
 
-    pub(crate) fn of(data: &[u8]) -> Self {
-        Self { buf: Arc::new(Box::from(data)), start: 0, len: data.len() }
+    pub(crate) fn of(data: &[u8], ram: &Ram) -> Self {
+        Self { buf: Buffer::new(Box::from(data), ram), start: 0, len: data.len() }
     }
 
     pub(crate) fn bytes(&self) -> &[u8] {
-        self.buf.get(self.start..self.start + self.len).unwrap_or_default()
+        self.buf.bytes.get(self.start..self.start + self.len).unwrap_or_default()
     }
 
     /// The window, while nothing else shares the block.
     pub(crate) fn bytes_mut(&mut self) -> Option<&mut [u8]> {
         let window = self.start..self.start + self.len;
-        Arc::get_mut(&mut self.buf)?.get_mut(window)
+        Arc::get_mut(&mut self.buf)?.bytes.get_mut(window)
     }
 
     pub(crate) const fn len(&self) -> usize {
@@ -76,7 +107,7 @@ impl Block {
 
     /// The heap bytes it holds, its alignment padding included.
     pub(crate) fn heap(&self) -> u64 {
-        byte_len(self.buf.len())
+        byte_len(self.buf.bytes.len())
     }
 
     pub(crate) fn is_shared(&mut self) -> bool {
@@ -191,6 +222,26 @@ impl Index {
     /// Whether every packet of this block, and of every block before it, is older than `pts`.
     pub(crate) fn is_before(&self, pts: Timestamp) -> bool {
         self.newest.iter().all(|newest| *newest < pts)
+    }
+
+    /// The pts of its first and last packets of any stream, `None` in a block without one.
+    pub(crate) fn span(&self) -> Option<(Timestamp, Timestamp)> {
+        let times = || self.records.iter().map(|(pts, _)| pts);
+        Some((times().min()?, times().max()?))
+    }
+
+    /// Forgets its packets, whose bytes left the ring (`crate::spill`, The limit); how many they
+    /// were. The bounds of the streams stay for the blocks after it.
+    pub(crate) fn forget(&mut self) -> u64 {
+        let packets = byte_len(self.records.len());
+        if let Some(list) = Arc::get_mut(&mut self.records.list) {
+            list.clear();
+        } else {
+            self.records.list = Arc::default();
+        }
+        self.first = [None; STREAMS];
+        self.payload = 0;
+        packets
     }
 
     /// The list for the next block, unless a snapshot still reads it.

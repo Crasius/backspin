@@ -25,6 +25,7 @@
     "audio_device": "Audiogerät weg: {track}",
     "whole_system": "Die Tonspur „Spiel“ enthält den ganzen Ton deines PCs",
     "disk": "Laufwerk fast voll ({free} frei)",
+    "buffer_drive": "Das Laufwerk des Replay-Puffers ist zu langsam: {lost} fehlen",
     "port": "Port {port} der Spiel-Integration ist belegt",
     "silent": "{game} sendet keine Ereignisse; starte es neu",
     "hotkey": "Ein anderes Programm nutzt das Tastenkürzel für „{action}“",

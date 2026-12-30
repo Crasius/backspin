@@ -256,6 +256,7 @@
     "encoder": "The video encoder stopped, so nothing is recorded. Choose another GPU or restart the recorder.",
     "audio_lost": "The audio device of the {track} track is gone. Choose another one.",
     "disk_low": "The clips drive has only {free} free, so new clips may not fit.",
+    "buffer_drive": "The drive of the replay buffer could not keep up, so {lost} of footage are missing from it. Keep the replay buffer in RAM or close what keeps the drive busy.",
     "port": "Another program uses port {port}, so {games} events do not arrive. Choose another port.",
     "hotkey": "Another program holds the hotkey for {action}. Choose another key.",
     "folder": "The clips folder {folder} cannot be reached, so new clips go to {fallback}. Connect its drive or choose another folder, then move those clips over yourself.",

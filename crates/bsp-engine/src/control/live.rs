@@ -685,14 +685,13 @@ impl Live {
         if let Some(audio) = self.audio.take() {
             audio.stop(counters);
         }
-        // The spill thread ends once the ring is gone, so the ring goes first; were it still
-        // shared, waiting for the thread would wait for its last holder.
+        // The spill thread ends once the ring is gone.
         let spill = self.spill.take();
         match (Arc::into_inner(self.ring), spill) {
             (Some(ring), Some(spill)) => {
                 spill::log_session(&ring.outer().ring);
                 drop(ring);
-                spill.join();
+                let _ends_by_itself = spill.leave();
             }
             (None, Some(_)) => tracing::error!("the ring outlives its session; so does its file"),
             (_, None) => {}

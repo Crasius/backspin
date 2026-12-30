@@ -256,6 +256,7 @@
     "encoder": "Der Video-Encoder ist stehen geblieben, deshalb wird nichts aufgenommen. Wähle eine andere GPU oder starte den Recorder neu.",
     "audio_lost": "Das Audiogerät der Tonspur „{track}“ ist weg. Wähle ein anderes.",
     "disk_low": "Auf dem Laufwerk der Clips sind nur noch {free} frei, neue Clips passen vielleicht nicht mehr drauf.",
+    "buffer_drive": "Das Laufwerk des Replay-Puffers kam nicht hinterher, deshalb fehlen darin {lost}. Leg den Replay-Puffer in den RAM oder beende, was das Laufwerk auslastet.",
     "port": "Ein anderes Programm nutzt Port {port}, deshalb kommen keine Ereignisse aus {games} an. Wähle einen anderen Port.",
     "hotkey": "Ein anderes Programm belegt das Tastenkürzel für „{action}“. Wähle eine andere Taste.",
     "folder": "Der Clip-Ordner {folder} ist nicht erreichbar, deshalb landen neue Clips in {fallback}. Schließ das Laufwerk an oder wähle einen anderen Ordner und verschieb diese Clips dann selbst.",

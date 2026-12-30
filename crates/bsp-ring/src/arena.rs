@@ -12,7 +12,8 @@
 //!   the head is in RAM; when the next block opens, the closed one goes to the spill thread
 //!   (`Writing`: still readable in RAM), and once its write is done it lives only in its slot
 //!   (`Disk`) and its RAM goes back to the pool. A jumbo block stays in RAM, and so does a block
-//!   the disk could not take (`crate::spill`, Overflow).
+//!   that waits for the disk (`crate::spill`, The limit); one given up there keeps its place in
+//!   the order, without bytes or packets (`GivenUp`).
 //! - **Budget and RAM.** The budget counts every block in use, wherever it lives (`in_use`); the
 //!   RAM the arena holds is the blocks in RAM or being written (`ram`, a block the ring evicted
 //!   while it was written included until its write is done) plus the pool.
@@ -34,7 +35,8 @@ use std::collections::VecDeque;
 use bsp_model::time::{TimeSpan, Timestamp};
 use bsp_model::units::ByteSize;
 
-use crate::block::{Block, Index, NEVER, Record, RecordList, Records, STREAMS, byte_len};
+use crate::block::{Block, Index, NEVER, Ram, Record, RecordList, Records, STREAMS, byte_len};
+use crate::ring::CutGap;
 use crate::snapshot::PacketKind;
 use crate::spill::{
     DiskAccess, NotQueued, SPILL_ALIGN, SPILL_QUEUE, Spill, SpillDone, spill_slots,
@@ -47,18 +49,28 @@ const MAX_RESERVED_SLOTS: u64 = 65_536;
 /// block under the spill thread's write and one spare.
 const SSD_RAM_BLOCKS: u64 = SPILL_QUEUE as u64 + 3;
 
+/// The RAM a clip leaves for the ring at the limit (`crate::spill`, The limit): the blocks SSD
+/// mode works with while its drive keeps up.
+const LIVE_BLOCKS: u64 = SSD_RAM_BLOCKS;
+/// The blocks handed over per block that closes: the closed one, and one the drive did not take
+/// or failed to write before (`crate::spill`, The limit).
+const HAND_OVERS: usize = 2;
+
 /// The empty record lists kept for the next blocks (module doc, Pool): more than the blocks one
 /// GOP frees at any rate the settings take. Our own number.
 const SPARE_LISTS: usize = 32;
 
 /// Where a block in use keeps its bytes (module doc, Where a block lives).
 enum Stored {
-    /// In RAM. `waiting`: closed, but the disk could not take it yet, so the spill tries again.
-    Ram { block: Block, waiting: bool },
+    /// In RAM: the head, a block of a jumbo packet, or in SSD mode a closed one that waits for
+    /// the drive.
+    Ram { block: Block },
     /// Handed to the spill thread for `slot`; the ring keeps a reference until the write is done.
     Writing { block: Block, slot: u32 },
     /// In `slot` of the ring file only.
     Disk { slot: u32 },
+    /// Given up at the RAM limit (`crate::spill`, The limit): no bytes, no packets.
+    GivenUp,
 }
 
 struct Entry {
@@ -85,6 +97,8 @@ pub(crate) enum Shared {
         slot: u32,
         used: usize,
     },
+    /// Given up between two blocks of the window: it holds none of its packets.
+    GivenUp,
 }
 
 /// The blocks that hold a window of the ring, as a snapshot shares them.
@@ -92,6 +106,13 @@ pub(crate) struct Window {
     pub(crate) blocks: Vec<SharedBlock>,
     /// The pts of its last packet of any stream.
     pub(crate) end: Timestamp,
+}
+
+/// The packets of blocks given up at the RAM limit: the pts of the first and of the last.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Lost {
+    pub(crate) from: Timestamp,
+    pub(crate) to: Timestamp,
 }
 
 /// The arena's counters (`crate::RingStats` names them).
@@ -104,6 +125,9 @@ pub(crate) struct Counts {
     pub(crate) blocks_kept_in_ram: u64,
     pub(crate) slots_exhausted: u64,
     pub(crate) spill_failures: u64,
+    pub(crate) blocks_given_up: u64,
+    pub(crate) cuts_refused: u64,
+    pub(crate) packets_given_up: u64,
     pub(crate) spill_write_total: TimeSpan,
     pub(crate) spill_write_max: TimeSpan,
 }
@@ -130,20 +154,28 @@ pub(crate) struct Arena {
     /// The pool keeps a freed block only while RAM plus pool stays within this (module doc).
     keep_limit: u64,
     spill: Option<Spill>,
-    /// RAM blocks marked `waiting`.
-    waiting: usize,
+    /// The closed blocks the drive has not taken, oldest first, by their sequence numbers; a
+    /// block that left the ring meanwhile is passed over. At most the RAM limit's blocks.
+    waiting: VecDeque<u64>,
+    /// Every block in RAM, whoever holds it.
+    total: Ram,
+    /// The most RAM all of them may hold; `None` in memory mode, whose budget bounds it.
+    limit: Option<u64>,
     pub(crate) counts: Counts,
 }
 
 impl Arena {
-    /// Memory mode without `spill`, SSD mode with it.
-    pub(crate) fn new(block_size: usize, budget: u64, spill: Option<Spill>) -> Self {
+    /// Memory mode without `spill`, SSD mode with it and the RAM it may take.
+    pub(crate) fn new(block_size: usize, budget: u64, spill: Option<(Spill, u64)>) -> Self {
         let block = byte_len(block_size).max(1);
         let slots = (budget / block).saturating_add(2).min(MAX_RESERVED_SLOTS);
         let slots = usize::try_from(slots).unwrap_or(0);
-        let (align, keep_limit, pool) = if spill.is_some() {
+        let (spill, limit) =
+            spill.map_or((None, None), |(spill, limit)| (Some(spill), Some(limit)));
+        let (align, keep_limit, pool) = if let Some(limit) = limit {
             let heap = block + byte_len(SPILL_ALIGN - 1);
-            (SPILL_ALIGN, heap.saturating_mul(SSD_RAM_BLOCKS), SSD_RAM_BLOCKS)
+            // Blocks given up go to the pool too: at most all the RAM the limit allows.
+            (SPILL_ALIGN, heap.saturating_mul(SSD_RAM_BLOCKS), limit / heap + 1)
         } else {
             (1, budget.saturating_add(block), u64::try_from(slots).unwrap_or(0))
         };
@@ -161,7 +193,9 @@ impl Arena {
             pooled: 0,
             keep_limit,
             spill,
-            waiting: 0,
+            waiting: VecDeque::with_capacity(usize::try_from(pool).unwrap_or(0)),
+            total: Ram::default(),
+            limit,
             counts: Counts::default(),
         }
     }
@@ -205,6 +239,11 @@ impl Arena {
         self.ram + self.pooled
     }
 
+    /// Heap bytes of every block of the ring, whoever holds it.
+    pub(crate) fn total(&self) -> u64 {
+        self.total.bytes()
+    }
+
     /// The packet bytes of the blocks in use.
     pub(crate) fn payload(&self) -> u64 {
         self.payload
@@ -220,9 +259,104 @@ impl Arena {
         self.spill.as_ref().map(|spill| spill.access().clone())
     }
 
-    /// Copies the packet `data` into the arena. Takes the spill thread's finished writes first.
+    /// Whether a packet of `len` bytes at `pts` needs a block the RAM limit has no room for.
+    pub(crate) fn lacks_ram(&self, pts: Timestamp, len: usize) -> bool {
+        let Some(limit) = self.limit else { return false };
+        let is_jumbo = len > self.block_size;
+        if !is_jumbo && (self.head_takes(pts, len) || !self.pool.is_empty()) {
+            return false;
+        }
+        let block = if is_jumbo { len } else { self.block_size + self.align - 1 };
+        self.total.bytes() + byte_len(block) > limit
+    }
+
+    /// Gives up the oldest block in RAM that is neither the head, nor under a write, nor shared
+    /// with a snapshot, and with it every such block after it whose packets are all older than
+    /// the first keyframe after it, which `next_key` finds: they are of no use without it. `None`
+    /// when there is no such block.
+    pub(crate) fn give_up(
+        &mut self,
+        next_key: impl Fn(Timestamp) -> Option<Timestamp>,
+    ) -> Option<Lost> {
+        let head = self.entries.len().checked_sub(1)?;
+        let first = (0..head).find(|&index| self.may_give_up(index).is_some())?;
+        let mut lost = self.drop_block(first)?;
+        let key = next_key(lost.to);
+        for index in first + 1..head {
+            let depends = self
+                .entries
+                .get(index)
+                .is_some_and(|entry| key.is_none_or(|key| entry.index.is_before(key)));
+            if !depends {
+                break;
+            }
+            if self.may_give_up(index).is_some()
+                && let Some(more) = self.drop_block(index)
+            {
+                lost.from = lost.from.min(more.from);
+                lost.to = lost.to.max(more.to);
+            }
+        }
+        Some(lost)
+    }
+
+    /// The RAM that giving up the block at `index` frees; `None` when nobody may: a snapshot
+    /// reads it, the drive writes it, or its bytes are gone from RAM.
+    fn may_give_up(&mut self, index: usize) -> Option<u64> {
+        match &mut self.entries.get_mut(index)?.stored {
+            Stored::Ram { block } => (!block.is_shared()).then(|| block.heap()),
+            Stored::Writing { .. } | Stored::Disk { .. } | Stored::GivenUp => None,
+        }
+    }
+
+    /// Drops the bytes and the packets of the block at `index`, which stays as an empty place
+    /// in the order; its RAM goes to the pool, for the packet that needs it.
+    fn drop_block(&mut self, index: usize) -> Option<Lost> {
+        let entry = self.entries.get_mut(index)?;
+        let (from, to) = entry.index.span()?;
+        let Stored::Ram { block } = std::mem::replace(&mut entry.stored, Stored::GivenUp) else {
+            return None;
+        };
+        self.payload -= entry.index.payload();
+        self.counts.packets_given_up += entry.index.forget();
+        self.counts.blocks_given_up += 1;
+        self.in_use = self.in_use.saturating_sub(std::mem::take(&mut entry.size));
+        self.ram = self.ram.saturating_sub(block.heap());
+        if block.len() == self.block_size {
+            self.pooled += block.heap();
+            self.pool.push(block);
+        }
+        Some(Lost { from, to })
+    }
+
+    /// Whether a snapshot of the blocks `first..=last` leaves the ring enough RAM to go on at the
+    /// limit: what no give-up can free (the blocks snapshots share, those under a write, these)
+    /// and the rest of the [`LIVE_BLOCKS`] stay within it.
+    fn admits(&mut self, first: usize, last: usize) -> bool {
+        let (Some(limit), Some(spill)) = (self.limit, self.spill.as_ref()) else { return true };
+        let block = byte_len(self.block_size + self.align - 1);
+        // While the drive keeps up, RAM holds a few blocks and no look at them is needed.
+        if self.total.bytes() + LIVE_BLOCKS * block <= limit {
+            return true;
+        }
+        // The head and the blocks under a write are live ones, unless this snapshot shares them.
+        let shared = self.entries.range(first..=last);
+        let writing = shared.filter(|entry| matches!(entry.stored, Stored::Writing { .. })).count();
+        let head = u64::from(last + 1 < self.entries.len());
+        let live = head + spill.in_flight().saturating_sub(byte_len(writing));
+        let others = (0..first).chain(last + 1..self.entries.len());
+        let free: u64 = others.filter_map(|index| self.may_give_up(index)).sum();
+        let kept = self.total.bytes().saturating_sub(self.pooled + free);
+        kept + LIVE_BLOCKS.saturating_sub(live) * block <= limit
+    }
+
+    fn index_of(&self, seq: u64) -> Option<usize> {
+        let index = usize::try_from(seq.checked_sub(self.front_seq)?).ok()?;
+        (index < self.entries.len()).then_some(index)
+    }
+
+    /// Copies the packet `data` into the arena.
     pub(crate) fn write(&mut self, kind: PacketKind, pts: Timestamp, data: &[u8]) {
-        self.take_completions();
         let offset = if data.len() > self.block_size {
             self.open_jumbo(pts, data);
             0
@@ -247,8 +381,8 @@ impl Arena {
         head.and_then(|entry| {
             entry.used = end;
             match &mut entry.stored {
-                Stored::Ram { block, .. } => block.bytes_mut(),
-                Stored::Writing { .. } | Stored::Disk { .. } => None,
+                Stored::Ram { block } => block.bytes_mut(),
+                Stored::Writing { .. } | Stored::Disk { .. } | Stored::GivenUp => None,
             }
         })
         .and_then(|block| block.get_mut(offset..end))
@@ -283,8 +417,8 @@ impl Arena {
 
     /// The blocks that hold the packets with pts in `from..=to`, from the first of any stream to
     /// the last, as a snapshot shares them; closes the head when it is among them, so the shared
-    /// bytes are never written again. `None` when no packet lies in the window.
-    pub(crate) fn share(&mut self, from: Timestamp, to: Timestamp) -> Option<Window> {
+    /// bytes are never written again.
+    pub(crate) fn share(&mut self, from: Timestamp, to: Timestamp) -> Result<Window, CutGap> {
         self.take_completions();
         let (mut first, mut last, mut end) = (usize::MAX, 0, NEVER);
         for stream in 0..STREAMS {
@@ -297,14 +431,17 @@ impl Arena {
             end = end.max(pts);
         }
         if first > last {
-            return None;
+            return Err(CutGap::Nothing);
+        }
+        if !self.admits(first, last) {
+            self.counts.cuts_refused += 1;
+            return Err(CutGap::NoRam);
         }
         let readers = self.spill.as_ref().map(|spill| &spill.access().readers);
         let share = |entry: &Entry| {
             let bytes = match &entry.stored {
-                Stored::Ram { block, .. } | Stored::Writing { block, .. } => {
-                    Shared::Ram(block.clone())
-                }
+                Stored::Ram { block } | Stored::Writing { block, .. } => Shared::Ram(block.clone()),
+                Stored::GivenUp => Shared::GivenUp,
                 Stored::Disk { slot } => {
                     if let Some(readers) = readers {
                         readers.hold(*slot);
@@ -318,7 +455,7 @@ impl Arena {
         if last + 1 == self.entries.len() {
             self.head_closed = true;
         }
-        Some(Window { blocks, end })
+        Ok(Window { blocks, end })
     }
 
     /// The first block that holds a packet of `stream` at or after `pts`; past the last block
@@ -342,6 +479,12 @@ impl Arena {
         let pts = self.entries.get(past.checked_sub(1)?)?.index.newest_of(stream);
         // Blocks without the stream carry its newest pts on: the packet is in the first of them.
         Some((self.first_reaching(stream, pts), pts))
+    }
+
+    /// The newest pts of `stream` before `pts`, in a block still in the ring.
+    pub(crate) fn newest_before(&self, stream: usize, pts: Timestamp) -> Option<Timestamp> {
+        let (_, newest) = self.newest_by(stream, pts - TimeSpan::from_hns(1))?;
+        (newest != NEVER).then_some(newest)
     }
 
     fn head_takes(&self, pts: Timestamp, len: usize) -> bool {
@@ -369,17 +512,12 @@ impl Arena {
             block
         } else {
             self.counts.blocks_allocated += 1;
-            Block::new(self.block_size, self.align)
+            Block::new(self.block_size, self.align, &self.total)
         };
         self.ram += block.heap();
         let size = byte_len(self.block_size);
         self.in_use += size;
-        self.entries.push_back(Entry {
-            stored: Stored::Ram { block, waiting: false },
-            index,
-            used: 0,
-            size,
-        });
+        self.entries.push_back(Entry { stored: Stored::Ram { block }, index, used: 0, size });
         self.head_closed = false;
     }
 
@@ -387,68 +525,71 @@ impl Arena {
     fn open_jumbo(&mut self, base: Timestamp, data: &[u8]) {
         self.close_head();
         let index = self.next_index(base);
-        let block = Block::of(data);
+        let block = Block::of(data, &self.total);
         self.counts.blocks_allocated += 1;
         self.counts.jumbo_blocks += 1;
         let size = byte_len(data.len());
         self.ram += block.heap();
         self.in_use += size;
-        let stored = Stored::Ram { block, waiting: false };
+        let stored = Stored::Ram { block };
         self.entries.push_back(Entry { stored, index, used: data.len(), size });
         self.head_closed = true;
     }
 
-    /// The head stops taking packets: in SSD mode it goes to the spill thread.
+    /// The head stops taking packets: in SSD mode it waits for the drive, behind those that wait
+    /// already, and the oldest of them are handed over.
     fn close_head(&mut self) {
-        if let Some(head) = self.entries.len().checked_sub(1) {
-            self.spill_entry(head);
+        let block_size = byte_len(self.block_size);
+        let Some(head) = self.entries.back() else { return };
+        // A jumbo block fits no slot.
+        if self.spill.is_none() || head.size != block_size {
+            return;
+        }
+        let seq = self.front_seq + byte_len(self.entries.len() - 1);
+        self.waiting.push_back(seq);
+        self.hand_over(HAND_OVERS);
+        if self.waiting.back() == Some(&seq) {
+            self.counts.blocks_kept_in_ram += 1;
         }
     }
 
-    /// Hands entry `index` to the spill thread when it is a standard block in RAM, counting a
-    /// block the disk cannot take yet; `true` when the spill took it.
-    fn spill_entry(&mut self, index: usize) -> bool {
-        let block_size = byte_len(self.block_size);
-        let seq = self.front_seq + u64::try_from(index).unwrap_or(u64::MAX);
-        let (Some(spill), Some(entry)) = (self.spill.as_mut(), self.entries.get_mut(index)) else {
-            return false;
-        };
-        let Stored::Ram { block, waiting } = &mut entry.stored else { return false };
-        if entry.size != block_size {
-            return false;
-        }
-        match spill.queue(seq, block, entry.used) {
-            Ok(slot) => {
-                if *waiting {
-                    self.waiting -= 1;
-                }
-                let block = block.clone();
-                entry.stored = Stored::Writing { block, slot };
-                true
-            }
-            Err(reason) => {
-                if !*waiting {
-                    *waiting = true;
-                    self.waiting += 1;
-                    self.counts.blocks_kept_in_ram += 1;
-                    if matches!(reason, NotQueued::NoSlot) {
-                        self.counts.slots_exhausted += 1;
+    /// Hands up to `most` waiting blocks to the spill thread, oldest first.
+    fn hand_over(&mut self, most: usize) {
+        let mut handed = 0;
+        while handed < most
+            && let Some(&seq) = self.waiting.front()
+        {
+            let index = self.index_of(seq);
+            let entry = index.and_then(|index| self.entries.get_mut(index));
+            let (Some(spill), Some(entry)) = (self.spill.as_mut(), entry) else {
+                // The ring evicted it.
+                self.waiting.pop_front();
+                continue;
+            };
+            if let Stored::Ram { block } = &entry.stored {
+                match spill.queue(seq, block, entry.used) {
+                    Ok(slot) => entry.stored = Stored::Writing { block: block.clone(), slot },
+                    Err(reason) => {
+                        if matches!(reason, NotQueued::NoSlot) {
+                            self.counts.slots_exhausted += 1;
+                        }
+                        return;
                     }
                 }
-                false
+                handed += 1;
             }
+            self.waiting.pop_front();
         }
     }
 
-    /// Takes every finished write; once one came, hands waiting blocks over again.
-    fn take_completions(&mut self) {
-        let mut came = false;
-        while let Some(done) = self.spill.as_ref().and_then(Spill::completion) {
-            came = true;
+    /// Takes every finished write; each block that left RAM makes room for one that waits.
+    pub(crate) fn take_completions(&mut self) {
+        while let Some(done) = self.spill.as_mut().and_then(Spill::completion) {
+            let written = done.written;
             self.complete(done);
-        }
-        if came && self.waiting > 0 {
-            self.retry_waiting();
+            if written {
+                self.hand_over(1);
+            }
         }
     }
 
@@ -474,12 +615,13 @@ impl Arena {
                 self.recycle(block);
             }
             Some(entry) => {
-                // The write failed: the block stays in RAM until the ring evicts it, and is not
-                // handed over again (`crate::spill`, Overflow).
-                entry.stored = Stored::Ram { block, waiting: false };
+                // The write failed: the block waits for another slot, behind the others, for
+                // the next block that closes (`crate::spill`, The limit).
+                entry.stored = Stored::Ram { block };
+                self.waiting.push_back(seq);
                 self.counts.blocks_kept_in_ram += 1;
                 if let Some(spill) = self.spill.as_mut() {
-                    spill.give_back(slot);
+                    spill.put_aside(slot);
                 }
             }
             None => {
@@ -494,23 +636,6 @@ impl Arena {
         }
     }
 
-    /// Hands the waiting blocks over, newest first, until the spill takes no more.
-    fn retry_waiting(&mut self) {
-        let head = self.entries.len().saturating_sub(1);
-        for index in (0..head).rev() {
-            if self.waiting == 0 {
-                return;
-            }
-            let waiting = self
-                .entries
-                .get(index)
-                .is_some_and(|entry| matches!(entry.stored, Stored::Ram { waiting: true, .. }));
-            if waiting && !self.spill_entry(index) {
-                return;
-            }
-        }
-    }
-
     fn release(&mut self, entry: Entry) {
         self.in_use = self.in_use.saturating_sub(entry.size);
         if self.lists.len() < SPARE_LISTS
@@ -519,17 +644,13 @@ impl Arena {
             self.lists.push(list);
         }
         match entry.stored {
-            Stored::Ram { block, waiting } => {
-                if waiting {
-                    self.waiting -= 1;
-                }
+            Stored::Ram { block } => {
                 self.ram = self.ram.saturating_sub(block.heap());
                 self.recycle(block);
             }
-            Stored::Writing { .. } => {
-                // The spill thread still holds it, so its RAM stays counted; its completion
-                // pools it and frees the slot.
-            }
+            // The spill thread still holds a block under its write, so its RAM stays counted; its
+            // completion pools it and frees the slot. One given up holds nothing.
+            Stored::Writing { .. } | Stored::GivenUp => {}
             Stored::Disk { slot } => {
                 if let Some(spill) = self.spill.as_mut() {
                     spill.release(slot);

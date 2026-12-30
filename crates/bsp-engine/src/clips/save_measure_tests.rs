@@ -522,7 +522,7 @@ fn save_measure_clip() {
         }
         drop(ring);
         if let Some(spill) = spill {
-            spill.join();
+            spill.leave().join().unwrap();
         }
     }
 }

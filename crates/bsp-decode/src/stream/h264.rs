@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 
 use bsp_media::codec::nal::h264::{self, Marking, PictureOrder, Pps, References, SliceHeader, Sps};
 use bsp_media::codec::nal::{annex_b_units, sample_units};
-use bsp_media::{FrameData, MediaError};
+use bsp_media::{FrameData, MediaError, still};
 
 use super::{
     Matrices, Parameters, Picture, Slice, Step, StreamError, Waiting, flags, free_slot, range_in,
@@ -141,7 +141,8 @@ impl H264Stream {
                 let shape = |sps: &Sps| {
                     let info = &sps.info;
                     let size = (sps.width_mbs, sps.height_mbs, info.width, info.height);
-                    (size, sps.origin, info.chroma, info.bit_depth)
+                    let colour = (still::matrix(info.color), info.full_range);
+                    (size, sps.origin, info.chroma, info.bit_depth, colour)
                 };
                 let is_other =
                     self.sps.values().next().is_some_and(|old| shape(old) != shape(&sps));

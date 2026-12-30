@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use bsp_media::codec::nal::hevc::{self, Pps, PpsRange, ScalingLists, SliceHeader, Sps};
 use bsp_media::codec::nal::{annex_b_units, sample_units};
-use bsp_media::{FrameData, MediaError};
+use bsp_media::{FrameData, MediaError, still};
 
 use super::{
     Matrices, Parameters, Picture, Slice, Step, StreamError, Waiting, byte, flags, free_slot,
@@ -124,7 +124,8 @@ impl HevcStream {
                 check(&sps)?;
                 let shape = |sps: &Sps| {
                     let info = &sps.info;
-                    (sps.coded, info.width, info.height, sps.origin, info.chroma, info.bit_depth)
+                    let size = (sps.coded, info.width, info.height, sps.origin);
+                    (size, info.chroma, info.bit_depth, still::matrix(info.color), info.full_range)
                 };
                 let is_other =
                     self.sps.values().next().is_some_and(|old| shape(old) != shape(&sps));

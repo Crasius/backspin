@@ -97,7 +97,7 @@ mod gpu_tests;
 #[cfg(test)]
 mod measure_tests;
 
-pub use compose::{ColourRange, Composer, Composition, Layer, MAX_LAYERS};
+pub use compose::{Colour, ColourRange, Composer, Composition, Layer, MAX_LAYERS};
 pub use convert::Converter;
 pub use error::GpuError;
 pub use later::reads::Reads;

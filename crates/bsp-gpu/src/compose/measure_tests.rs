@@ -30,7 +30,7 @@ fn composing_a_4k_picture_with_layers() {
             for (name, size, count) in
                 [("no layers", half, 0), ("two quarters", half, 2), ("two whole", [3840, 2160], 2)]
             {
-                let whole = Composition::whole(from, to, ColourRange::Limited);
+                let whole = Composition::whole(from, to, Colour::RECORDED);
                 let mut composer = Composer::new(&device, whole).unwrap();
                 for index in 0..count {
                     let pixels = ink(size, 7 + index as u64);

@@ -9,7 +9,7 @@
 use std::path::Path;
 
 use bsp_decode::{DecodeError, Decoded, Decoder, Gpu, Room};
-use bsp_gpu::{AdapterChoice, ColourRange, Composer, Composition, GpuDevice, Layer};
+use bsp_gpu::{AdapterChoice, Colour, Composer, Composition, GpuDevice, Layer};
 use bsp_media::{Frame, FrameData, Plane, VideoConfig};
 use bsp_model::clip::VideoCodec;
 use bsp_model::settings::{GpuChoice, RateControl};
@@ -79,7 +79,7 @@ fn record(
         let file = folder.join(format!("codec-check-{}", std::process::id()));
         let packets = Packets::into_spool((file, codec, FRAMES), files, turn)?;
         let size = FrameSize::new(WIDTH, HEIGHT);
-        let whole = Composition::whole(size, size, ColourRange::Limited);
+        let whole = Composition::whole(size, size, Colour::RECORDED);
         let mut composer = Composer::new(card.device(), whole)?;
         for frame in 0..FRAMES {
             paint(card.device(), &mut composer, frame)?;

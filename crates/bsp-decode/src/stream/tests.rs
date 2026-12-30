@@ -7,16 +7,17 @@ use std::path::Path;
 
 use bsp_media::codec::av1::frame::FrameHeaders;
 use bsp_media::codec::av1::{
-    OBU_FRAME, OBU_FRAME_HEADER, OBU_REDUNDANT_FRAME_HEADER, OBU_SEQUENCE_HEADER, OBU_TILE_GROUP,
-    Sequence, obus,
+    Chroma, ColorDescription, OBU_FRAME, OBU_FRAME_HEADER, OBU_REDUNDANT_FRAME_HEADER,
+    OBU_SEQUENCE_HEADER, OBU_TILE_GROUP, Sequence, obus,
 };
 use bsp_media::codec::bits::{Bits, rbsp};
-use bsp_media::codec::nal::{annex_b_units, h264, sample_units};
+use bsp_media::codec::nal::{annex_b_units, h264, hevc, sample_units};
 use bsp_media::test_support::{TempDir, write_clip, write_full_chroma_clip, write_nal_clip};
-use bsp_media::{FrameData, Mp4File, VideoConfig};
+use bsp_media::{FrameData, Mp4File, PictureInfo, VideoConfig};
 use bsp_model::clip::VideoCodec;
 
-use super::{Parameters, Picture, Slice, Step, Stream};
+use super::{Parameters, Picture, Slice, Step, Stream, StreamError};
+use crate::error::Refusal;
 use crate::platform::d3d11::dxva::bytes;
 
 /// A clip's stream and what its frames need.
@@ -523,4 +524,66 @@ fn a_reference_that_was_lost_after_an_open_start_is_missed() {
         clip.stream.read(data).unwrap();
     }
     assert!(clip.stream.read(&without_the_reference(&clip.frames[ahead[1]])).is_err(), "lost");
+}
+
+/// Whoever shows the pictures reads what their codes mean once, where the clip opens.
+#[test]
+fn other_colours_on_the_way_are_refused_and_the_same_said_again_are_not() {
+    /// What a stream's header says, its colours last.
+    type Said = ((u32, u32, u8, Chroma), (Option<ColorDescription>, bool));
+    type Reads = Box<dyn Fn(&[u8]) -> Option<Said>>;
+    let av1 = |raw: &[u8]| -> Option<Said> {
+        let obu = obus(raw).next()?.ok().filter(|obu| obu.raw.len() == raw.len())?;
+        let info = Sequence::read(obu.payload).ok()?.info;
+        let shape = (info.max_width, info.max_height, info.bit_depth, info.chroma);
+        (obu.kind == OBU_SEQUENCE_HEADER).then_some((shape, (info.color, info.full_range)))
+    };
+    let of_nal = |info: PictureInfo| {
+        ((info.width, info.height, info.bit_depth, info.chroma), (info.color, info.full_range))
+    };
+    for (name, mut clip) in clips() {
+        let start = clip.starts[0].as_ref().unwrap().bytes().to_vec();
+        let sets = clip.config.decoder_header().to_vec();
+        let (header, reads): (Vec<u8>, Reads) = match name {
+            "av1" => {
+                let own = obus(&start).map(Result::unwrap).find(|o| o.kind == OBU_SEQUENCE_HEADER);
+                (own.unwrap().raw.to_vec(), Box::new(av1))
+            }
+            "h264" => {
+                let own = annex_b_units(&sets).find(|nal| nal[0] & 0x1f == 7).unwrap();
+                (own.to_vec(), Box::new(move |nal| Some(of_nal(h264::sps(nal).ok()?.info))))
+            }
+            _ => {
+                let own = annex_b_units(&sets).find(|nal| nal[0] >> 1 & 0x3f == 33).unwrap();
+                (own.to_vec(), Box::new(move |nal| Some(of_nal(hevc::sps(nal).ok()?.info))))
+            }
+        };
+        let (shape, (color, is_full)) = reads(&header).unwrap();
+        let color = color.expect("the recorder names its colours");
+        // One bit of the header each.
+        let flipped = |wanted: Said| {
+            (0..header.len() * 8)
+                .map(|bit| {
+                    let mut new = header.clone();
+                    new[bit / 8] ^= 1 << (bit % 8);
+                    new
+                })
+                .find(|new| reads(new) == Some(wanted))
+                .expect("a header that says so")
+        };
+        let same = |matrix, is_full| (shape, (Some(ColorDescription { matrix, ..color }), is_full));
+        let range = flipped(same(color.matrix, !is_full));
+        let matrix = flipped(same(color.matrix ^ 4, is_full));
+        let mut read = |header: &[u8]| {
+            let header = if name == "av1" { header.to_vec() } else { with_length(header) };
+            clip.stream = clip.anew();
+            clip.stream.read(&FrameData::of(0, [&header[..], &start].concat())).map(|_| ())
+        };
+        assert!(read(&header).is_ok(), "{name}: once more what it said");
+        for (other, what) in [(range, "range"), (matrix, "matrix")] {
+            let refused = read(&other);
+            let is_changes = matches!(refused, Err(StreamError::Refused(Refusal::Changes)));
+            assert!(is_changes, "{name}, {what}: {refused:?}");
+        }
+    }
 }

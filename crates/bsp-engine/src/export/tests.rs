@@ -42,7 +42,7 @@ use bsp_decode::{Decoder, Gpu, test_support as decode_support};
 use bsp_draw::layer::{Painted, Painter};
 use bsp_draw::reel::{Reader, Reel, Stands, Stretch, Writer};
 use bsp_gpu::{
-    Adapter, AdapterChoice, ColourRange, Composer, Composition, GpuDevice, Layer, list_adapters,
+    Adapter, AdapterChoice, Colour, Composer, Composition, GpuDevice, Layer, list_adapters,
 };
 use bsp_media::test_support::{self, AAC_FRAME, TempDir, fixture, frames};
 use bsp_media::{
@@ -909,7 +909,7 @@ fn write_pattern_clip(path: &Path, clip: PatternClip) {
         let mut stage = Stage::open(stream, card.device())?;
         let header = stage.sequence_header()?;
         let packets = Packets::into_spool((path.to_path_buf(), stream.codec, frames), files, turn)?;
-        let whole = Composition::whole(size, size, ColourRange::Limited);
+        let whole = Composition::whole(size, size, Colour::RECORDED);
         let mut composer = Composer::new(card.device(), whole)?;
         for frame in 0..frames {
             pattern(&mut pixels, (width, height), &tile, frame);

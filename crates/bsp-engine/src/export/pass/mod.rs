@@ -115,7 +115,7 @@ impl Pipeline {
         let opened = || {
             let stage = Stage::open(target.stream(bitrate), card.device())?;
             let decoder = decoder_on(&card, clip)?;
-            let whole = Composition::whole(clip.size(), target.plan.size, clip.range());
+            let whole = Composition::whole(clip.size(), target.plan.size, clip.colour());
             Ok((stage, decoder, Composer::new(card.device(), whole)?))
         };
         let (stage, decoder, composer) = opened().map_err(|error| card.cause(error))?;

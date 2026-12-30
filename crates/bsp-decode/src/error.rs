@@ -40,7 +40,7 @@ pub enum Refusal {
     Order,
     /// A picture that is shown at another size than it has.
     Crop,
-    /// Pictures of another size or format on the way.
+    /// Pictures of another size, format or colours on the way.
     Changes,
     /// A tool of the codec that no card is told about here: interlaced pictures, for one.
     Kind,

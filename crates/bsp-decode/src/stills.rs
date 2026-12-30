@@ -250,7 +250,7 @@ impl Maker {
         match decoded {
             Decoded::Texture { picture, .. } => {
                 let (width, height) = fit.of((picture.shown().width, picture.shown().height));
-                let (kr, kb) = still::matrix(&info);
+                let (kr, kb) = still::matrix(info.color);
                 let colours = Colours { kr, kb, full_range: info.full_range };
                 let size = FrameSize::new(width, height);
                 Ok(Found::OnTheCard(Piece { picture, size, colours }))

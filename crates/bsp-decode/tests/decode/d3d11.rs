@@ -10,7 +10,7 @@ use bsp_decode::stills::{Maker, Still};
 use bsp_decode::test_support::{Fixture, frame_md5s, md5s_of};
 use bsp_decode::{DecodeError, Decoded, Decoder, Gpu, download, full_chroma};
 use bsp_gpu::{
-    Adapter, AdapterChoice, ColourRange, Composer, Composition, GpuDevice, OutputFormat, OutputPool,
+    Adapter, AdapterChoice, Colour, Composer, Composition, GpuDevice, OutputFormat, OutputPool,
 };
 use bsp_media::{FrameData, RgbaImage};
 use bsp_media::codec::av1::Chroma;
@@ -221,7 +221,7 @@ fn decoders_stills_and_drawing_share_a_device_on_every_card() {
             });
             scope.spawn(|| {
                 let size = FrameSize::new(640, 360);
-                let whole = Composition::whole(size, size, ColourRange::Limited);
+                let whole = Composition::whole(size, size, Colour::RECORDED);
                 let mut composer = Composer::new(&device, whole).unwrap();
                 let pool = OutputPool::new(&device, size, OutputFormat::Nv12, 1).unwrap();
                 let target = pool.acquire().unwrap();

@@ -2,6 +2,6 @@ convert 0eafdfbfd952bd3b
 convert_444 8ad4a1f88f872802
 regions 691cecb389a45c3d
 thumbnail d2b05acf2616b0f4
-compose 7343d5ce6fc87789
-lay d0c46ea8369f8998
+compose f4fe939a42c6057d
+lay 4e35958020ab6a42
 shrink c4d33e31c6e0e310

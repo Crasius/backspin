@@ -230,8 +230,8 @@ impl Film<'_> {
         (decoder, is_used): (&mut Decoder, bool),
         reel: &mut Reel<'_>,
     ) -> Result<(), ExportError> {
-        let range = piece.clip.range();
-        let fitted = picture::fitted((piece.clip.size(), range), self.shape.size);
+        let own = (piece.clip.size(), piece.clip.colour());
+        let fitted = picture::fitted(own, self.shape.size);
         let mut composer = Composer::new(card.device(), fitted)?;
         let before = reel.done;
         let on = (files, reel.watch.1);

@@ -1,6 +1,7 @@
 //! Every specimen stands where it belongs, and is handed over for a picture.
 
 use backspin::contract::op::Op;
+use backspin::contract::place::Place;
 use backspin::contract::view::{Behaviour, Kind, On};
 use backspin::prelude::*;
 use backspin::test::{Shown, TestApp};
@@ -75,6 +76,8 @@ fn every_specimen_is_handed_over() {
             let [width, height] = specimen.room;
             app.page(&id).sized(width, height).shot(&id);
             for (_, what, does) in POSED.iter().filter(|pose| pose.0 == id) {
+                // The user comes back to it, so nothing is open from the picture before.
+                app.leaves(&Place::Page);
                 let mut page = app.page(&id);
                 does(page.sized(width, height));
                 page.shot(&format!("{id}--{what}"));

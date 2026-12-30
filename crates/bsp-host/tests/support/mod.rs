@@ -5,7 +5,7 @@
 pub mod all;
 pub mod module;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -162,6 +162,8 @@ pub struct App {
     pub notices: Receiver<FromHost>,
     /// The add-ons as it knows them, from the whole list and every change since.
     addons: RefCell<Vec<AddonState>>,
+    /// An add-on of the test stops on purpose ([`App::lets_stop`]).
+    lets_stop: Cell<bool>,
 }
 
 impl App {
@@ -183,7 +185,12 @@ impl App {
                 let _over = seen.send(notice);
             }
         });
-        let app = Self { client: client.ok()?, notices, addons: RefCell::default() };
+        let app = Self {
+            client: client.ok()?,
+            notices,
+            addons: RefCell::default(),
+            lets_stop: Cell::default(),
+        };
         app.send(ToHost::Hello { who, contract: CONTRACT, speaks });
         Some(app)
     }
@@ -194,7 +201,8 @@ impl App {
     }
 
     /// Waits for the next message `pick` takes; what comes before it is passed over. What an add-on
-    /// failed at ends the test when `pick` does not want it: what is waited for may never come.
+    /// failed at ends the test when `pick` does not want it, and so does one that was stopped
+    /// ([`App::lets_stop`]): what is waited for may never come.
     pub fn until<T>(&self, mut pick: impl FnMut(FromHost) -> Option<T>) -> T {
         loop {
             let notice = self.whole(self.notices.recv().expect("the host is there"));
@@ -202,6 +210,12 @@ impl App {
                 FromHost::Failed { addon, what, text, detail } => {
                     Some(format!("{addon}, {what}: {text} ({detail})"))
                 }
+                FromHost::Addons(all) => all.iter().find_map(|own| match &own.condition {
+                    Condition::Stopped(why) if !self.lets_stop.get() => {
+                        Some(format!("{} stopped: {why}", own.package.id))
+                    }
+                    _ => None,
+                }),
                 _ => None,
             };
             if let Some(found) = pick(notice) {
@@ -209,6 +223,11 @@ impl App {
             }
             assert!(failed.is_none(), "it failed: {}", failed.unwrap_or_default());
         }
+    }
+
+    /// From now on an add-on that stops is part of the test.
+    pub fn lets_stop(&self) {
+        self.lets_stop.set(true);
     }
 
     /// How some add-ons stand now as the whole list; any other notice as it is.

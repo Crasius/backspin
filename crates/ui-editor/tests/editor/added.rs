@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::iter;
 use std::rc::Rc;
 
 use backspin_contract::clip::{Moment, Span};
@@ -428,8 +429,8 @@ fn score(_: [f32; 2], at: Span) -> Drawing {
         .rect([28.0, 124.0], [364.0 * part.max(0.02), 6.0], 3.0, Tone::Accent)
 }
 
-/// A layer: a card in the picture's upper right.
-fn with_a_layer() -> Host {
+/// A layer, a card in the picture's upper right, and what its add-on has `beside` it.
+pub fn with_a_layer(beside: Vec<(Contribution, Content)>) -> Host {
     let mut own = contribution("score", &Place::Overlay, "Score");
     own.layer = Some(Box::new(Layer {
         spot: Spot { x: 8_500, y: 1_500, height: 2_000 },
@@ -442,7 +443,7 @@ fn with_a_layer() -> Host {
         },
         ..Layer::default()
     }));
-    let host = Host::with(vec![(own, Content::Nothing)]);
+    let host = Host::with(iter::once((own, Content::Nothing)).chain(beside).collect());
     host.0.borrow_mut().paints = vec![("score".into(), score)];
     host
 }
@@ -463,7 +464,7 @@ fn score_rect(rig: &Rig) -> Option<Rect> {
 }
 
 /// The overlay on every clip without its own.
-fn switch_on(rig: &mut Rig) {
+pub fn switch_on(rig: &mut Rig) {
     let mut all = OverlaySettings::default();
     all.set_for_all(InputOverlay { on: true, ..InputOverlay::default() });
     rig.editor().set_overlay_defaults(&all);
@@ -472,7 +473,7 @@ fn switch_on(rig: &mut Rig) {
 
 #[test]
 fn a_layer_is_painted_ahead_while_the_clip_plays_and_frame_by_frame_while_it_stands() {
-    let host = with_a_layer();
+    let host = with_a_layer(Vec::new());
     let (mut rig, _dir) = open("layers", Mode::Viewer, &host);
     switch_on(&mut rig);
     let standing = stretches(&host);
@@ -490,7 +491,7 @@ fn a_layer_is_painted_ahead_while_the_clip_plays_and_frame_by_frame_while_it_sta
 /// app's to keep, and its add-on hears nothing of it.
 #[test]
 fn the_user_moves_a_layer_and_the_add_on_paints_nothing_again() {
-    let host = with_a_layer();
+    let host = with_a_layer(Vec::new());
     let (mut rig, _dir) = open("layers-moved", Mode::Viewer, &host);
     assert_eq!((score_rect(&rig), stretches(&host).len()), (None, 0), "off at first, none asked");
     switch_on(&mut rig);

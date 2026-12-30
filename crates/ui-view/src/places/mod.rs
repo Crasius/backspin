@@ -125,10 +125,8 @@ pub struct Places {
     composed: RefCell<HashMap<(bsp_view::Id, u32), Rc<Composition>>>,
     /// What each contribution showed at its place in the last frame, and in this one so far.
     last: RefCell<HashMap<bsp_view::Id, areas::Last>>,
-    /// The areas whose older parts stand elsewhere, each with the frame that found it out.
-    moved: RefCell<HashMap<String, u64>>,
-    /// What each contribution that decides whether it is there said last ([`Places::stands`]).
-    stood: RefCell<HashMap<(String, String), bool>>,
+    /// Whether the older parts of an area stand elsewhere, with the frame that found it out.
+    moved: RefCell<HashMap<String, (u64, bool)>>,
     /// The keys the app gave pieces, by `add-on/piece` ([`Places::set_keys`]).
     shortcuts: RefCell<HashMap<String, Option<String>>>,
     /// The looks of the add-ons' own surfaces ([`crate::looks`]).
@@ -180,7 +178,6 @@ impl Places {
             composed: RefCell::default(),
             last: RefCell::default(),
             moved: RefCell::default(),
-            stood: RefCell::default(),
             shortcuts: RefCell::default(),
             looks: RefCell::default(),
             picked: Cell::new(None),
@@ -453,9 +450,6 @@ impl Places {
             self.close(&key);
         }
         self.end_runs(&addons);
-        self.stood
-            .borrow_mut()
-            .retain(|(addon, _), _| addons.iter().any(|own| own.is_on && own.package.id == *addon));
         *self.added.borrow_mut() = added;
         self.settle_areas();
         let looks = looks::own(&addons, &self.looks.borrow());

@@ -13,10 +13,7 @@
 //!   ([`backspin_contract::group`]), whichever add-on they are from. [`Stood`] merges them as the
 //!   menu opens and keeps that until it closes ([`ui_view::menu`]); `crate::ui::menu` and
 //!   [`heading`] say where each group stands.
-//! - An entry's key works on the clip with the keyboard, or the selection it is in
-//!   ([`keys`](fn@keys)), wherever the menu is closed. With no clip under the keyboard it works on
-//!   the selection for an entry that has a button in the selection's bar
-//!   (`crate::ui::added::buttons`).
+//! - An entry's key works while the menu is closed ([`super::keys`]).
 //! - What an entry opens stands at the tile, the button or the heading it was picked on
 //!   ([`Places::picked_at`]).
 
@@ -35,13 +32,12 @@ use bsp_i18n::{Text, text};
 use bsp_model::clip::AudioTrackKind;
 use bsp_model::ids::ClipId;
 use bsp_store::library::ClipEntry;
-use egui::{Event, Id, Rect, Response, Ui, Vec2};
+use egui::{Id, Rect, Response, Ui};
 use ui_view::menu::{self, Choice, Held, Line, Rests, Waits, Whose};
-use ui_view::{Added, KeyTurn, Places};
+use ui_view::{Added, Places};
 
 use super::heading::Said;
 use crate::logic::Model;
-use crate::ui::Page;
 use crate::ui::tile::Ask;
 
 /// Why an entry rests that needs the video, on one clip and on a selection.
@@ -111,7 +107,7 @@ impl<'a> Target<'a> {
 impl Target<'_> {
     /// The clips `own` is about: one for a single clip that is asked is about the clip whose menu it
     /// is. None where it does not stand in the menu of these clips.
-    fn clips_of(&self, own: &Contribution) -> Option<&[ClipId]> {
+    pub fn clips_of(&self, own: &Contribution) -> Option<&[ClipId]> {
         match &self.at {
             _ if self.clips.len() <= 1 || !own.one_clip => Some(self.clips),
             Some(at) if own.does == Does::Asks => Some(std::slice::from_ref(at)),
@@ -203,7 +199,8 @@ impl Target<'_> {
             }
             let whose = whose_on(&added, clips);
             let answer = self.places.answer_of(&whose);
-            asked.push(Asked { whose: whose.clone(), group: own.group.clone() });
+            let (group, key) = (own.group.clone(), own.key.clone());
+            asked.push(Asked { whose: whose.clone(), group, key });
             let Some((content, answer)) = answer else {
                 let waits = Some(Waits::View(whose));
                 let line = self.line(own, clips);
@@ -212,7 +209,8 @@ impl Target<'_> {
                 continue;
             };
             let count = parts.len();
-            for (group, entry) in menu::grouped(entries(&content), own.group.as_ref()) {
+            let entries = entries(&content, own.key.as_deref());
+            for (group, entry) in menu::grouped(&entries, own.group.as_ref()) {
                 let line = menu::line(entry, &picks(&whose, answer));
                 parts.extend((!line.is_separator()).then(|| part(group, Some(line))));
             }
@@ -252,8 +250,19 @@ pub(in crate::ui) fn game_of<'m>(
     games.all(|game| game == first).then_some(first)
 }
 
-fn entries(content: &Content) -> &[MenuEntry] {
-    if let Content::Menu(entries) = content { entries } else { &[] }
+/// The entries in `content`. The `key` of the contribution is that of the first one that does
+/// something, unless that has its own.
+pub(super) fn entries<'c>(content: &'c Content, key: Option<&str>) -> Cow<'c, [MenuEntry]> {
+    let Content::Menu(entries) = content else { return Cow::Borrowed(&[]) };
+    let first = entries.iter().position(|entry| entry.action.is_some());
+    match (key, first) {
+        (Some(key), Some(first)) if entries[first].key.is_empty() => {
+            let mut entries = entries.clone();
+            key.clone_into(&mut entries[first].key);
+            Cow::Owned(entries)
+        }
+        _ => Cow::Borrowed(entries),
+    }
 }
 
 /// What a pick of an action in `answer` asks for.
@@ -263,7 +272,7 @@ fn picks(whose: &Whose, answer: ui_view::places::Answer) -> impl Fn(u32) -> Ask 
 }
 
 /// The view or the action of `added` about `clips`.
-fn whose_on(added: &Added, clips: &[ClipId]) -> Whose {
+pub(super) fn whose_on(added: &Added, clips: &[ClipId]) -> Whose {
     added.whose(about(clips))
 }
 
@@ -283,11 +292,12 @@ impl Part {
     }
 }
 
-/// A view entries of a menu are from, and the group its contribution is in.
+/// A view entries of a menu are from, with the group and the key of its contribution.
 #[derive(Clone, Debug)]
 struct Asked {
     whose: Whose,
     group: Option<Group>,
+    key: Option<String>,
 }
 
 /// What stands in a menu since it opened, of whoever.
@@ -353,13 +363,13 @@ impl Stood {
     ) {
         let was = Arc::clone(&held.what);
         let mut came: Vec<(Waits, Came<'_>)> = Vec::new();
-        for Asked { whose, group } in &was.asked {
+        for Asked { whose, group, key } in &was.asked {
             let answer = places.and_then(|own| own.answer_of(whose));
             let waits = Waits::View(whose.clone());
             if let Some((content, answer)) = answer.filter(|_| was.waiting.contains(&waits)) {
                 let rows = move |here: &mut Here<'_>| {
                     let (own, to) = ((&*whose.addon, group.as_ref()), picks(whose, answer));
-                    menu::answer(entries(&content), own, here, &to)
+                    menu::answer(&entries(&content, key.as_deref()), own, here, &to)
                 };
                 came.push((waits, Box::new(rows)));
             }
@@ -455,46 +465,6 @@ pub(in crate::ui) fn tile_of(ctx: &egui::Context, clip: ClipId) -> (Rect, Option
     (ctx.read_response(tile).map_or(Rect::NOTHING, |response| response.rect), Some(tile))
 }
 
-/// The keys of the add-ons' entries (module doc) that are `asked` now.
-pub(in crate::ui) fn keys(ui: &Ui, page: &mut Page<'_>, asked: KeyTurn) {
-    let Some(places) = page.places else { return };
-    let ctx = ui.ctx();
-    let is_busy = page.is_covered || page.state.confirming.is_some() || page.state.grid.has_menu;
-    let is_pressed = |event: &Event| matches!(event, Event::Key { pressed: true, .. });
-    let has_key = ctx.input(|input| input.events.iter().any(is_pressed));
-    if !has_key || !ui.is_enabled() || ui_theme::keys::is_typing(ctx) || is_busy {
-        return;
-    }
-    let focused = page.state.grid.focused(ctx);
-    let clips = match focused {
-        Some(clip) => crate::ui::card::answer::chosen_with(page, clip),
-        None => crate::ui::card::answer::picked(page).clips.clone(),
-    };
-    if clips.is_empty() {
-        return;
-    }
-    let target = Target::of((places, Place::ClipMenu), page.model, &clips, focused);
-    for added in target.added() {
-        let own = &added.contribution;
-        // Without a clip under the keyboard only what has a button in the bar takes the selection.
-        let is_in_reach = focused.is_some() || own.on_selection.is_some();
-        let key = own.key.as_deref().filter(|_| own.does == Does::Runs && is_in_reach);
-        let Some(key) = key.and_then(ui_view::shortcut) else { continue };
-        if KeyTurn::of(key) == asked
-            && target.can(own)
-            && ctx.input_mut(|input| ui_theme::keys::consume_shortcut(input, key))
-        {
-            let owner = match focused {
-                Some(clip) => tile_of(ctx, clip),
-                None => (Rect::from_center_size(ctx.content_rect().center(), Vec2::ZERO), None),
-            };
-            let choice = Choice { whose: whose_on(&added, &clips), entry: None };
-            choose((places, page.model), &choice, owner);
-            return;
-        }
-    }
-}
-
 /// The menu of a group's or a day's heading `owner` while it is open: the group's own entries, then
 /// those the add-ons have for any (`target`), by what they belong to as in a clip's menu.
 pub(in crate::ui) fn heading(
@@ -509,7 +479,11 @@ pub(in crate::ui) fn heading(
         let whose = |line| (group.map_or_else(String::new, |own| own.added.addon.clone()), line);
         let own = own.map(whose).collect();
         let mut stood = Stood::of(Some(target), Vec::new(), own);
-        stood.asked.extend(group.map(|group| Asked { whose: whose_of(group), group: None }));
+        stood.asked.extend(group.map(|group| Asked {
+            whose: whose_of(group),
+            group: None,
+            key: None,
+        }));
         stood.is_opened = is_one_to_open(&heading_blocks(stood.clone()));
         stood
     };

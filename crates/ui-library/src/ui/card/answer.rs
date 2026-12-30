@@ -65,14 +65,8 @@ pub(in crate::ui) fn respond(
 /// that decide per clip are asked, and the storages, these once.
 pub(in crate::ui) fn opens(page: &mut Page<'_>, view: &mut View<'_>, clip: ClipId) {
     let picked = picked(page);
-    let is_joined = page.state.selection.contains(clip);
     if let Some(places) = page.places {
-        let own = [clip];
-        menu::ask(&if is_joined {
-            picked.target(places, page.model, Some(clip))
-        } else {
-            Target::of((places, Place::ClipMenu), page.model, &own, Some(clip))
-        });
+        menu::ask(&picked.around(places, page.model, &[clip]));
     }
     if view.copies.is_some() && page.state.grid.asked.replace(clip) != Some(clip) {
         // The clicked clip first, wherever it stands in the selection (`AskOffers`).
@@ -100,6 +94,21 @@ impl Picked {
     /// for a selection of fewer than two.
     pub fn many(&self) -> Option<Many> {
         (self.clips.len() >= 2).then_some(self.said)
+    }
+
+    /// What the menu of the clip in `own` is about: the selection it is in, or that clip.
+    pub fn around<'a>(
+        &'a self,
+        places: &'a Places,
+        model: &'a Model,
+        own: &'a [ClipId; 1],
+    ) -> Target<'a> {
+        let [clip] = *own;
+        if self.clips.contains(&clip) {
+            self.target(places, model, Some(clip))
+        } else {
+            Target::of((places, Place::ClipMenu), model, own, Some(clip))
+        }
     }
 
     /// The selection as the menu of `at` in it, or its bar, is about it.

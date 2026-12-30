@@ -107,6 +107,7 @@ app.clip_menu("Add to collection", Self::collect)
 - `on_selection` gives it a button in the bar that shows while clips are selected. Its key then works on the selection wherever the keyboard is; the key of any other entry needs a clip that has the keyboard.
 - `changes_clip` lets it rest while another change of the clip is being saved.
 - `one_clip` on `clip_entries` asks about the clip whose menu it is, also in the menu of a selection.
+- `key` on `clip_entries` is the key of the first of its entries that does something. The others say their own: `entry("Small", ..).key("Ctrl+M")`. Both work without opening the menu, on the clip that has the keyboard: your method runs as the keyboard comes to it.
 
 An entry of `clip_entries` can run by itself and have its other ways beside it, the one it runs as with a check mark:
 

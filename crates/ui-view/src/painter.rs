@@ -24,7 +24,7 @@ use ui_theme::theme::{self, Palette};
 use ui_widgets::layout::page;
 
 use crate::areas::nest::Nest;
-use crate::areas::{Guests, Keys, Stand, Walk, region};
+use crate::areas::{Guests, Keys, Seen, Stand, Walk, region};
 use crate::controls::drag;
 use crate::controls::menus::{self, Picked};
 use crate::limits;
@@ -163,8 +163,18 @@ impl<'a> Painter<'a> {
         ui: &Ui,
         own: (&'d Added, &'d About, &'d Node),
     ) -> (Drawer<'d, 'a>, Id) {
+        self.hand_at(ui, ui.scope_id(), own)
+    }
+
+    /// The same for a view that is drawn in the scope `at`.
+    fn hand_at<'d>(
+        &'d mut self,
+        ui: &Ui,
+        at: egui::Id,
+        own: (&'d Added, &'d About, &'d Node),
+    ) -> (Drawer<'d, 'a>, Id) {
         let (added, about, _) = own;
-        let id = view_id(ui, added, about);
+        let id = view_id(at, added, about);
         let nest = Nest::around(added, self.nest.as_ref());
         let mut d = Hand::view(self, own, (theme::palette(ui.ctx()), id), nest);
         d.stage.place = seen(ui);
@@ -217,7 +227,7 @@ impl Painter<'_> {
         let nest = Nest::around(added, self.nest.as_ref());
         let is_filled = fills_its_room(&added.contribution.place);
         let room = if is_filled { Room::Filled } else { Room::Its };
-        let id = view_id(ui, added, about);
+        let id = view_id(ui.scope_id(), added, about);
         self.nested(ui, OneView { added, about, node, nest, id, room, is_resting: false });
     }
 
@@ -264,6 +274,21 @@ impl Painter<'_> {
         let (mut d, id) = self.hand(ui, (added, about, node));
         d.begin(ui, node, id, width);
         Walk { by: &mut Keys }.view(ui, &mut d, (node, id), width);
+    }
+
+    /// Calls `look` with every node of a view that is there in a place that is `width` wide, and
+    /// whose it is: not with what is behind a closed line, and not with what its condition takes out.
+    /// The view is drawn in the scope `at` ([`Ui::scope_id`]), which knows the lines the user opened.
+    pub fn each_seen(
+        &mut self,
+        (ui, at): (&Ui, egui::Id),
+        (added, about): (&Added, &About),
+        (node, width): (&Node, f32),
+        look: &mut dyn FnMut(&Added, &About, &Node),
+    ) {
+        let (mut d, id) = self.hand_at(ui, at, (added, about, node));
+        d.begin(ui, node, id, width);
+        Walk { by: &mut Seen(look) }.view(ui, &mut d, (node, id), width);
     }
 
     /// The width a node likes: for a place that gives it no more, as the head of the window does.
@@ -324,7 +349,7 @@ impl Painter<'_> {
                 ui_widgets::within(ui, below, |ui| self.node(ui, added, about, node));
             });
         } else {
-            let salt = view_id(ui, added, about);
+            let salt = view_id(ui.scope_id(), added, about);
             let area = page::area("page of an add-on").id_salt(eid(salt));
             let id = scrolling::known(ui, eid(salt));
             scrolling::show_carried(area, ui, (id, false), |ui| {
@@ -505,6 +530,6 @@ pub(crate) fn seen(ui: &Ui) -> bsp_view::Size {
 }
 
 /// What a view's state in egui's memory hangs on.
-fn view_id(ui: &Ui, added: &Added, about: &About) -> Id {
-    Id::of(ui.scope_id().with((&added.addon, &added.contribution.id, about)))
+fn view_id(at: egui::Id, added: &Added, about: &About) -> Id {
+    Id::of(at.with((&added.addon, &added.contribution.id, about)))
 }

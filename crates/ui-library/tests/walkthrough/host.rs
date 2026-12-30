@@ -23,6 +23,7 @@ struct Inner {
     shows: HashMap<Key, Content>,
     cards: HashMap<(String, String), Vec<Card>>,
     open: HashMap<Key, ViewId>,
+    asks: HashMap<Key, usize>,
     of: HashMap<ViewId, Key>,
     revision: u64,
     wall: Option<ShownWall>,
@@ -64,6 +65,7 @@ impl Link for Host {
             ToHost::Show { view, addon, contribution, about } => {
                 let key = (addon, contribution, about);
                 own.open.insert(key.clone(), view);
+                *own.asks.entry(key.clone()).or_default() += 1;
                 own.of.insert(view, key.clone());
                 if let Some(content) = own.answer(&key) {
                     own.say(view, &content);
@@ -136,6 +138,13 @@ impl Host {
     /// Whether the app wants to know what `contribution` shows for `about`.
     pub fn is_asked(&self, contribution: &str, about: &About) -> bool {
         self.0.borrow().open.keys().any(|(_, own, asked)| own == contribution && asked == about)
+    }
+
+    /// How often the app asked what `contribution` shows for `about`.
+    pub fn asks(&self, contribution: &str, about: &About) -> usize {
+        let own = self.0.borrow();
+        let of = |(_, own, asked): &Key| own == contribution && asked == about;
+        own.asks.iter().filter(|(key, _)| of(key)).map(|(_, count)| count).sum()
     }
 
     /// What `contribution` is asked about.

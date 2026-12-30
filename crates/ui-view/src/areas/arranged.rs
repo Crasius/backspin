@@ -7,7 +7,8 @@
 //!
 //! - **The app's own ways** ([`Arrange`]) are laid out here, at once, without a word of the add-on.
 //!   Its own tree was made for those it knew. Whom it did not know stands below that tree until it
-//!   has answered, and whom it knew and put nowhere is found behind "More".
+//!   has answered. Whom it knew and does not show, for it put them nowhere or where nothing is drawn
+//!   now, is found behind "More", a part of its own too ([`Arranged::left_out`]).
 //! - **Only what is there has a place.** What the add-on puts around some alone goes with the last
 //!   of them. With tabs and folds, which show who is there before anybody has said what,
 //!   a contribution says that itself (`.when(..)`).
@@ -17,7 +18,7 @@
 //! - The view's own parts in an area come first, each as the view says it. They are copied into the
 //!   tree, so all that is in them, what the view stands around too, works there as anywhere in it.
 
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
 
 use backspin_contract::link::About;
@@ -28,6 +29,7 @@ use ui_theme::theme::Palette;
 
 use super::composed::Level;
 use super::nest::Nest;
+use super::walk::Behind;
 use super::{At, Spot, Stand, more};
 use crate::painter::{Drawer, Hand, Painter};
 use crate::places::{Added, Places};
@@ -60,14 +62,15 @@ pub(crate) struct Says<'a> {
 /// Those in a place as the add-on puts them (module doc).
 pub(crate) struct Arranged {
     tree: Node,
+    parts: Vec<Part>,
     others: Vec<Other>,
     /// Whose each of the app's tabs is; empty where there are none.
     tabs: Vec<String>,
     /// The address of the [`Kind::Added`] it stands at; `None` for a region, where it follows what
     /// is in that.
     stands_at: Option<usize>,
-    /// Whom the add-on knew and put nowhere.
-    pub left_out: Vec<(Rc<Added>, About)>,
+    /// The view's own parts whose tab is not picked.
+    pub(super) behind: Behind,
     nest: Nest,
 }
 
@@ -90,16 +93,18 @@ pub(crate) enum Shown {
 /// One that has something in the place: the view's own part at this place among them, or one of the
 /// others.
 #[derive(Clone, Copy)]
-enum Who {
+pub(crate) enum Who {
     Own(usize),
     Other(usize),
 }
 
-struct Part {
-    who: Who,
+pub(crate) struct Part {
+    pub who: Who,
     name: String,
-    title: String,
+    pub title: String,
     icon: Option<Icon>,
+    /// The user finds it where the add-on put it.
+    is_found: Cell<bool>,
 }
 
 /// Whom of a place the leaves of the tree that is drawn stand for.
@@ -128,10 +133,11 @@ impl Arranged {
         });
         let mut own = Self {
             tree: Node::default(),
+            parts: Vec::new(),
             others: others.collect(),
             tabs: Vec::new(),
             stands_at: is_in_area.then(|| std::ptr::from_ref(says.node).addr()),
-            left_out: Vec::new(),
+            behind: Behind::default(),
             nest: nest.clone(),
         };
         let said = says.node.children.iter().find_map(|own| match &own.kind {
@@ -145,7 +151,7 @@ impl Arranged {
         let mut whole = match (how.how, tree) {
             (Arrange::Tabs, _) => own.tabs(ui, places, at, (says, &parts)),
             (Arrange::Fold, _) => folds(says, &parts),
-            (_, Some(tree)) => own.put(tree, &how.known, (says, &parts)),
+            (_, Some(tree)) => put(tree, &how.known, (says, &parts)),
             (how_they_stand, None) => {
                 let leaves = parts.iter().map(|part| titled(leaf(part, says), part, how.is_titled));
                 let kind = match how_they_stand {
@@ -165,24 +171,52 @@ impl Arranged {
                 places.keeps(&other.added, &other.about);
             }
         }
+        let is_the_apps = tree.is_none() || matches!(how.how, Arrange::Tabs | Arrange::Fold);
+        for part in &parts {
+            part.is_found.set(is_the_apps);
+        }
         let is_there = whole.children.iter().any(|child| !child.kind.is_nothing());
         whole.look.gap = says.node.look.gap;
         // The conditions in it ask for what the whole view remembers.
         whole.look.lives.clone_from(&says.root.look.lives);
         own.tree = whole;
-        (is_there || !own.left_out.is_empty()).then_some(own)
+        own.parts = parts;
+        (is_there || !own.parts.is_empty()).then_some(own)
+    }
+
+    /// Whether only a walk through it says what is there: it has parts of the view itself, or the
+    /// add-on put them all as it likes.
+    pub fn is_to_be_seen(&self) -> bool {
+        self.parts.iter().any(|part| matches!(part.who, Who::Own(_)) || !part.is_found.get())
+    }
+
+    /// Those the user does not find where the add-on put them.
+    pub fn left_out(&self) -> impl Iterator<Item = &Part> {
+        self.parts.iter().filter(|part| !part.is_found.get())
+    }
+
+    /// The one of the others at `index`, what it is about, and what it shows at the place `at`.
+    pub fn other(
+        &self,
+        places: &Places,
+        at: &At<'_>,
+        index: usize,
+    ) -> Option<(&Rc<Added>, &About, &Shown)> {
+        let own = self.others.get(index)?;
+        Some((&own.added, &own.about, self.shown(places, at, own)))
     }
 
     /// Everybody who has something there now, the view's own parts first.
     fn parts(&self, places: &Places, at: &At<'_>, says: &Says<'_>, how: Arrange) -> Vec<Part> {
-        let own = own_parts(says).enumerate().filter(|(_, own)| is_something(own));
+        let own = own_parts(says.node).enumerate().filter(|(_, own)| is_something(own));
         let own = own.map(|(index, own)| {
             let title = match &own.kind {
                 Kind::Titled { title } => title.clone(),
                 Kind::Original => more::area(at.spot.area),
                 _ => called(says.by).to_owned(),
             };
-            Part { who: Who::Own(index), name: format!("#{index}"), title, icon: None }
+            let (name, is_found) = (format!("#{index}"), Cell::default());
+            Part { who: Who::Own(index), name, title, icon: None, is_found }
         });
         let others = self.others.iter().enumerate().filter(|(_, other)| match how {
             // Who is there is shown before anybody has said what.
@@ -194,6 +228,7 @@ impl Arranged {
             name: other.name.clone(),
             title: called(&other.added).to_owned(),
             icon: other.added.contribution.icon.clone(),
+            is_found: Cell::default(),
         });
         let mut all: Vec<Part> = own.chain(others).collect();
         // Two that are called the same say whose they are.
@@ -229,37 +264,16 @@ impl Arranged {
             return Node { children: own.into_iter().collect(), ..Node::from(Kind::Column) };
         }
         self.tabs = parts.iter().map(|part| part.name.clone()).collect();
+        for part in parts.iter().enumerate().filter(|(at, _)| *at != chosen).map(|(_, own)| own) {
+            if let Who::Own(index) = part.who {
+                own_parts(says.node).nth(index).into_iter().for_each(|own| self.behind.holds(own));
+            }
+        }
         let choices = parts.iter().map(|part| Choice::from(part.title.as_str())).collect();
         let chosen = u32::try_from(chosen).unwrap_or_default();
         let tabs = Node::from(Kind::Tabs { choices, chosen });
         let children = std::iter::once(tabs).chain(own).collect();
         Node { children, ..Node::from(Kind::Column) }
-    }
-
-    /// The add-on's own `tree`, which was made for those it `known`: with everybody who is there,
-    /// each once, and below it those it did not know.
-    fn put(&mut self, tree: &Node, known: &[String], (says, parts): (&Says<'_>, &[Part])) -> Node {
-        let mut rest: Vec<&Part> = parts.iter().collect();
-        let mut tree = tree.clone();
-        settle(&mut tree, &mut |node, name| {
-            let Some(at) = rest.iter().position(|part| part.name == name) else { return false };
-            let own = leaf(rest.remove(at), says);
-            node.children = own.children;
-            if node.key.is_empty() {
-                node.key = own.key;
-            }
-            true
-        });
-        let (left_out, new): (Vec<&Part>, Vec<&Part>) =
-            rest.into_iter().partition(|part| known.contains(&part.name));
-        let others = left_out.into_iter().filter_map(|part| match part.who {
-            Who::Other(index) => self.others.get(index),
-            Who::Own(_) => None,
-        });
-        self.left_out =
-            others.map(|other| (Rc::clone(&other.added), other.about.clone())).collect();
-        let new = new.into_iter().map(|part| leaf(part, says));
-        Node { children: std::iter::once(tree).chain(new).collect(), ..Node::from(Kind::Column) }
     }
 
     fn shown<'s>(&'s self, places: &Places, at: &At<'_>, other: &'s Other) -> &'s Shown {
@@ -323,6 +337,17 @@ impl<'a> Guests<'a> {
         Some(self.arranged.shown(places, self.at, other))
     }
 
+    /// The user finds those that `node` is or has in it.
+    pub fn finds(self, node: &Node) {
+        if let Kind::Guest(name) = &node.kind {
+            let part = self.arranged.parts.iter().find(|part| part.name == *name);
+            if let Some(part) = part {
+                part.is_found.set(true);
+            }
+        }
+        node.children.iter().for_each(|child| self.finds(child));
+    }
+
     /// Whether they stand where they have the room that is left: the tabs keep their place over one
     /// that scrolls.
     pub const fn fill(self) -> bool {
@@ -347,14 +372,31 @@ fn tab_id(at: &At<'_>) -> egui::Id {
     eid(at.id.with("tab"))
 }
 
-/// The view's own parts, in what stands instead of an area.
-fn own_parts<'a>(says: &Says<'a>) -> impl Iterator<Item = &'a Node> + use<'a> {
-    let all = says.node.children.iter().filter(|own| !matches!(own.kind, Kind::Arranged(_)));
-    // What is in a region stands before them all by itself.
-    all.filter({
-        let is_in_area = says.node.kind == Kind::Added;
-        move |_| is_in_area
-    })
+/// The add-on's own `tree`, which was made for those it `known`: with everybody who is there, each
+/// once, and below it those it did not know.
+fn put(tree: &Node, known: &[String], (says, parts): (&Says<'_>, &[Part])) -> Node {
+    let mut rest: Vec<&Part> = parts.iter().collect();
+    let mut tree = tree.clone();
+    settle(&mut tree, &mut |node, name| {
+        let Some(at) = rest.iter().position(|part| part.name == name) else { return false };
+        let own = leaf(rest.remove(at), says);
+        node.children = own.children;
+        if node.key.is_empty() {
+            node.key = own.key;
+        }
+        true
+    });
+    rest.retain(|part| !known.contains(&part.name));
+    let new = rest.into_iter().map(|part| leaf(part, says));
+    Node { children: std::iter::once(tree).chain(new).collect(), ..Node::from(Kind::Column) }
+}
+
+/// The view's own parts at the place `node`, where that stands in an area. What is in a region
+/// stands before them all by itself.
+pub(super) fn own_parts(node: &Node) -> impl Iterator<Item = &Node> {
+    let is_in_area = node.kind == Kind::Added;
+    let all = node.children.iter().filter(|own| !matches!(own.kind, Kind::Arranged(_)));
+    all.filter(move |_| is_in_area)
 }
 
 fn is_something(own: &Node) -> bool {
@@ -373,7 +415,7 @@ fn called(added: &Added) -> &str {
 /// Where somebody goes.
 fn leaf(part: &Part, says: &Says<'_>) -> Node {
     let own = match part.who {
-        Who::Own(index) => own_parts(says).nth(index).cloned(),
+        Who::Own(index) => own_parts(says.node).nth(index).cloned(),
         Who::Other(_) => None,
     };
     let kind = Kind::Guest(part.name.clone());

@@ -225,6 +225,12 @@ impl Town {
         self.tell(FromHost::Addons(all));
     }
 
+    /// `id` ended, and runs again.
+    pub fn starts_again(&self, id: &str) {
+        self.is_now(id, &Condition::Stopped("crashed".to_owned()));
+        self.is_now(id, &Condition::Working);
+    }
+
     pub fn tell(&self, message: FromHost) {
         self.host.to_app.borrow_mut().push_back(message);
     }

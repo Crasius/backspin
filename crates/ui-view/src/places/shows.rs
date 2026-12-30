@@ -162,47 +162,52 @@ impl Places {
     /// What a contribution shows for a subject: its last content, or nothing yet.
     pub fn show(&self, added: &Added, about: About) -> Option<Rc<Content>> {
         let key = (added.addon.clone(), added.contribution.id.clone(), about);
-        self.open_again(added, &key);
+        if added.contribution.place == Place::ClipMenu {
+            self.opens_menu(&key);
+        }
         self.show_key(key)
     }
 
-    /// Asks once more for a menu's entries when the menu opens again while its view still stands:
-    /// the add-on hears of every opening.
-    fn open_again(&self, added: &Added, key: &Key) {
-        let open = self.open.borrow();
-        let Some(open) = open.get(key).filter(|_| added.contribution.place == Place::ClipMenu)
-        else {
-            return;
-        };
-        if open.asked_in + 1 < self.frame.get() {
+    /// What `added` has for the menu of `about` while that is closed, for the keys of its entries:
+    /// it is asked, and heard until nobody calls this any more. When the menu opens it is asked
+    /// once more.
+    pub fn ahead(&self, added: &Added, about: About) -> Option<Rc<Content>> {
+        self.show_key((added.addon.clone(), added.contribution.id.clone(), about))
+    }
+
+    /// Asks once more for a menu's entries when the menu opens while its view stands already: the
+    /// add-on hears of every opening.
+    fn opens_menu(&self, key: &Key) {
+        let mut open = self.open.borrow_mut();
+        let Some(open) = open.get_mut(key) else { return };
+        let before = std::mem::replace(&mut open.menu_in, self.frame.get());
+        if before + 1 < self.frame.get() {
             self.ask_for(key, open);
         }
     }
 
     /// Whether a contribution is there now, about this: one that decides it itself is asked, and is
-    /// not there until it has said so. While it thinks about something else than before, what it
-    /// said last holds.
+    /// not there until it has said so about this very thing. What it said when the app or the add-on
+    /// ran last holds until it says it anew, so a page does not leave under the user.
     pub fn stands(&self, added: &Added, about: &About) -> bool {
         if added.contribution.does != Does::Asks {
             return true;
         }
         let said = self.show(added, About::Whether(Box::new(about.clone())));
-        let name = (added.addon.clone(), added.contribution.id.clone());
-        let mut stood = self.stood.borrow_mut();
-        match said {
-            Some(said) => {
-                let is_there = *said != Content::Nothing;
-                stood.insert(name, is_there);
-                is_there
-            }
-            None => stood.get(&name).copied().unwrap_or_default(),
-        }
+        said.is_some_and(|said| *said != Content::Nothing)
     }
 
     /// Whether `added` can have something about this now, for a place that says who is there before
-    /// it asks them what.
+    /// it asks them what. Here only the add-on's run of now counts.
     pub(crate) fn may_show(&self, added: &Added, about: &About) -> bool {
-        !self.around().is_host_gone && !self.is_stopped(&added.addon) && self.stands(added, about)
+        if self.around().is_host_gone || self.is_stopped(&added.addon) || !self.stands(added, about)
+        {
+            return false;
+        }
+        let whether = About::Whether(Box::new(about.clone()));
+        let key = (added.addon.clone(), added.contribution.id.clone(), subject(&whether));
+        let has_said = |open: &Open| open.revision > 0;
+        added.contribution.does != Does::Asks || self.open.borrow().get(&key).is_some_and(has_said)
     }
 
     /// The place of a view stands while the view itself is not drawn: it stays open if it was.
@@ -211,6 +216,14 @@ impl Places {
         if let Some(open) = self.open.borrow_mut().get_mut(&key) {
             open.asked_in = self.frame.get();
         }
+    }
+
+    /// What `added` said about this last, while its view is open. Nobody is asked.
+    pub fn known(&self, added: &Added, about: &About) -> Option<Rc<Content>> {
+        let key = (added.addon.clone(), added.contribution.id.clone(), subject(about));
+        let open = self.open.borrow();
+        let open = open.get(&key).filter(|open| open.about == *about && !open.is_old)?;
+        open.content.clone()
     }
 
     /// What an open sheet shows.
@@ -239,6 +252,7 @@ impl Places {
             about,
             is_old: false,
             asked_in: self.frame.get(),
+            menu_in: self.frame.get(),
             revision: 0,
             first: 0,
             size: content.as_deref().map(size_of).unwrap_or_default(),

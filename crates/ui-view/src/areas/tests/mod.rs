@@ -3,6 +3,7 @@
 mod arranged;
 mod composed;
 mod measure;
+mod painted;
 mod regions;
 mod town;
 

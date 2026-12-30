@@ -139,7 +139,8 @@ pub(super) struct Remote {
     ahead: Ahead,
     /// What the stream holds, as shares of the clip's time, and the stream's version of it.
     timed: Option<Buffered>,
-    /// Where "Try again" found the clip: the copy opened anew shows that moment.
+    /// Where the clip stands once its copy is open: where "Try again" found it, or where the app
+    /// wants it.
     resume: Option<TimeSpan>,
 }
 
@@ -234,6 +235,14 @@ impl Remote {
                 (Fare::Ready, _) if self.ahead.starved => buffering(),
                 (Fare::Ready, _) => None,
             },
+        }
+    }
+
+    /// The clip stands at `at`: now, or once its copy is open.
+    pub(super) fn seek(&mut self, player: &mut Player, at: TimeSpan) {
+        match &self.phase {
+            Phase::Playing(_) => player.seek(at),
+            Phase::Connecting(_) | Phase::Failed(_) => self.resume = Some(at),
         }
     }
 

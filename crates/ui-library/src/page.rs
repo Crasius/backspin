@@ -203,6 +203,11 @@ impl Library {
         self.thumbs.picture_size(id)
     }
 
+    /// Lets the cards' textures go; those that are drawn next are read anew.
+    pub fn forget_pictures(&mut self) {
+        self.thumbs.forget();
+    }
+
     /// Whether the video of `id` is on this PC; false for a clip only on a copy.
     pub fn is_here(&self, id: ClipId) -> bool {
         self.model.is_here(id)

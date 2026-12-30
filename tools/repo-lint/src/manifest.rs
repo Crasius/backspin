@@ -133,8 +133,8 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
         &["bsp-testkit", "bsp-cloud", "bsp-host", "bsp-media", "bsp-studio", "bsp-wasm"],
     ),
     // Layers 7 to 9: the UI crates.
-    // What the app sees of its window, and an app without one for the tests.
-    ("ui-shell", &[], &[]),
+    // The app's window, and an app without one for the tests.
+    ("ui-shell", &["bsp-gpu", "bsp-model"], &[]),
     // The theme without a window: what the widgets and an add-on's view stand on.
     // `ui-shell` only for its tests' support, whose pictures the window's painter draws.
     ("ui-theme", &["bsp-model", "ui-shell"], &[]),
@@ -198,7 +198,8 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     ),
     (
         "ui-player",
-        &["bsp-model", "bsp-media", "bsp-decode", "ui-theme", "ui-base"],
+        // `bsp-gpu` for the texture a decoded picture lies in, `ui-shell` for the film that shows it.
+        &["bsp-gpu", "bsp-model", "bsp-media", "bsp-decode", "ui-shell", "ui-theme", "ui-base"],
         &["bsp-testkit"],
     ),
     // How the user moves and sizes a layer on the player's picture: no window, no player, no store.
@@ -245,6 +246,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     (
         "ui-settings",
         &[
+            "backspin-contract",
             "bsp-model",
             "bsp-store",
             "bsp-ipc",

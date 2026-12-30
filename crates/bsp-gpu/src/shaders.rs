@@ -36,6 +36,9 @@ pub(crate) const THUMBNAIL: Shader =
 /// The picture of a new video (`compose`).
 pub(crate) const COMPOSE: Shader =
     Shader { name: "compose", code: include_bytes!("shaders/bytecode/compose.cso") };
+/// Its layers on a picture that is scaled afterwards.
+pub(crate) const LAY: Shader =
+    Shader { name: "lay", code: include_bytes!("shaders/bytecode/lay.cso") };
 /// The small picture of a still (`shrink`).
 pub(crate) const SHRINK: Shader =
     Shader { name: "shrink", code: include_bytes!("shaders/bytecode/shrink.cso") };
@@ -53,8 +56,11 @@ pub(crate) mod tests {
     /// The line that turns the conversion into its 4:4:4 variant.
     const FULL_CHROMA: &str = "#define FULL_CHROMA 1\n";
 
+    /// The line that turns the composing pass into the one that only puts the layers on.
+    const LAY_ALONE: &str = "#define LAY 1\n";
+
     /// Every shader with the parts of its source in order and its float rules.
-    pub(crate) const SOURCES: [(Shader, &[&str], FloatRules); 6] = [
+    pub(crate) const SOURCES: [(Shader, &[&str], FloatRules); 7] = [
         (CONVERT, &[TONE_MAP, include_str!("shaders/convert.hlsl")], FloatRules::Fast),
         (
             CONVERT_444,
@@ -64,6 +70,7 @@ pub(crate) mod tests {
         (REGIONS, &[TONE_MAP, include_str!("shaders/regions.hlsl")], FloatRules::Ieee),
         (THUMBNAIL, &[TONE_MAP, include_str!("shaders/thumbnail.hlsl")], FloatRules::Fast),
         (COMPOSE, &[include_str!("shaders/compose.hlsl")], FloatRules::Ieee),
+        (LAY, &[LAY_ALONE, include_str!("shaders/compose.hlsl")], FloatRules::Ieee),
         (SHRINK, &[include_str!("shaders/shrink.hlsl")], FloatRules::Ieee),
     ];
 

@@ -94,7 +94,7 @@ fn title(added: &Added) -> String {
 /// The add-ons' pages at `place`. A page that has nothing to show yet says so and is left out.
 fn standing(host: &Host, place: &Place) -> Vec<Rc<Added>> {
     let mut all = host.places.at(place, None);
-    all.retain(|added| host.places.stands(added));
+    all.retain(|added| host.places.stands(added, &About::None));
     all
 }
 

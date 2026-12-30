@@ -1,6 +1,6 @@
 [package]
 name = "ui-player"
-description = "The clip player: a decode thread per open clip on the GPU's decoder, a multi-track audio mixer on a realtime output that is the clock, keyframe-first scrubbing, frame stepping and a YUV renderer in egui's GL context."
+description = "The clip player: a decode thread per open clip on the GPU's decoder, a multi-track audio mixer on a realtime output that is the clock, keyframe-first scrubbing, frame stepping and a thread that shows each picture when it is due."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -19,15 +19,15 @@ bsp-model.workspace = true
 bsp-media.workspace = true
 ui-theme.workspace = true
 egui.workspace = true
-# egui_glow's paint callback comes through eframe's re-export.
-eframe.workspace = true
-glow.workspace = true
+# The film the pictures show on.
+ui-shell.workspace = true
 # `realtime` puts the output callback on MMCSS, so parallel builds do not starve it (US-08).
 cpal = { workspace = true, features = ["realtime"] }
 rtrb.workspace = true
 tracing.workspace = true
-# The video decodes on the GPU's own decoder and nowhere else.
+# The video decodes on the GPU's own decoder and nowhere else; its pictures stay on the card.
 bsp-decode.workspace = true
+bsp-gpu.workspace = true
 
 [features]
 # Read-back of decoded pictures and bsp-decode's pattern backend, for the tests of this crate and

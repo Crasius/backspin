@@ -21,6 +21,9 @@ mod more;
 mod names;
 mod picked;
 
+use std::any::Any;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use backspin_contract::clip::{Clip, Span};
@@ -30,21 +33,21 @@ use backspin_contract::place::{Card, Content, Contribution, Does, Place, Stands,
 use backspin_contract::view::{Kind, Node};
 use backspin_contract::{Blob, package};
 
-use crate::action::{Action, Handler, Task};
+use crate::action::{Action, Handler, Listed, Task};
 use crate::event::Event;
 use crate::interface::{Asked, Provide};
-use crate::run::Calling;
+use crate::run::{self, Calling};
 use crate::settings::Settings;
 use crate::storage::{STORAGE, Storage};
 use crate::view::{Entry, IntoView, View, clip_of, entries};
 use faces::grouped;
 pub use faces::{CardFace, Frame, Heading, Mark, badge};
-pub use more::{AddedPage, More};
+pub use more::{AddedPage, IsThere, More};
 use names::{Name, given, handler_name, joined, method_name, named};
 pub use picked::{OnWall, Picked};
 
 type Drawn<T> = Rc<dyn Fn(&Rc<T>, &Subject, &mut Vec<Handler>) -> Content>;
-type When<T> = Rc<dyn Fn(&T) -> bool>;
+type When<T> = Rc<dyn Fn(&T, &Subject) -> bool>;
 type Runs<T> = Rc<dyn Fn(Rc<T>, Subject) -> Option<Task>>;
 type Heard<T> = Rc<dyn Fn(Rc<T>, &Blob) -> Option<Task>>;
 type Served<T> = Rc<dyn Fn(Rc<T>, Asked) -> Option<Calling>>;
@@ -57,7 +60,7 @@ pub(crate) struct Added<T> {
     /// Its method, `Glow::details`, for a message to the author; empty for a closure.
     pub(crate) method: String,
     pub(crate) drawn: Option<Drawn<T>>,
-    /// Whether it is there now ([`AddedPage::when`]).
+    /// Whether it is there now ([`AddedPage::when`], [`More::when`]).
     pub(crate) stands: Option<When<T>>,
     pub(crate) runs: Option<Runs<T>>,
     /// What happens when the user left it ([`More::on_close`]).
@@ -238,9 +241,35 @@ impl<T: 'static> Setup<T> {
         })
     }
 
-    /// A section of the list on the left of the wall.
+    /// A section of the list on the left of the wall. Its lines put their clips there
+    /// ([`View::shows`]).
     pub fn rail<V: IntoView>(&mut self, title: &str, view: impl Fn(&T) -> V + 'static) -> More<'_> {
-        self.view(named(&view), Place::Rail, title, view)
+        let name = named(&view);
+        let drawn = move |this: &T| {
+            let (mut view, mut lists) = (view(this).into_view(), BTreeMap::new());
+            view.take_lists(&mut lists);
+            (view, lists)
+        };
+        // Of the lines that stand there: whoever shows the clips of one need not draw them all.
+        let last: RefCell<BTreeMap<String, Listed>> = RefCell::default();
+        self.show(name, Place::Rail, title, move |this, subject, handlers| {
+            let Subject::Shown(key) = subject else {
+                let (view, lists) = drawn(this);
+                last.replace(lists);
+                run::redraw_lines();
+                return shown(view, handlers);
+            };
+            let lists = if run::stands_beside() {
+                last.borrow().get(key).cloned()
+            } else {
+                drawn(this).1.remove(key)
+            };
+            let owner: Rc<dyn Any> = Rc::clone(this) as _;
+            lists.map_or(Content::Nothing, |lists| Content::Clips {
+                key: key.clone(),
+                clips: lists(&owner),
+            })
+        })
     }
 
     /// A button above the wall. The handler gets the clips that are shown, or [`OnWall`] with the
@@ -285,7 +314,7 @@ impl<T: 'static> Setup<T> {
         &mut self,
         title: &str,
         view: impl Fn(&T, &Clip) -> V + 'static,
-    ) -> More<'_> {
+    ) -> More<'_, IsThere<'_, T, Clip>> {
         self.about_clip(Place::Details, title, view)
     }
 
@@ -314,7 +343,7 @@ impl<T: 'static> Setup<T> {
         &mut self,
         title: &str,
         view: impl Fn(&T, &Clip) -> V + 'static,
-    ) -> More<'_> {
+    ) -> More<'_, IsThere<'_, T, Clip>> {
         self.about_clip(Place::PlayerPanel, title, view)
     }
 
@@ -324,7 +353,7 @@ impl<T: 'static> Setup<T> {
         &mut self,
         title: &str,
         view: impl Fn(&T, &Clip) -> V + 'static,
-    ) -> More<'_> {
+    ) -> More<'_, IsThere<'_, T, Clip>> {
         self.about_clip(Place::PlayerDetails, title, view)
     }
 
@@ -333,10 +362,12 @@ impl<T: 'static> Setup<T> {
         place: Place,
         title: &str,
         view: impl Fn(&T, &Clip) -> V + 'static,
-    ) -> More<'_> {
-        self.show(named(&view), place, title, move |this, subject, handlers| {
+    ) -> More<'_, IsThere<'_, T, Clip>> {
+        let mut added = Added::new(named(&view), place, title);
+        added.drawn = Some(Rc::new(move |this: &Rc<T>, subject: &Subject, handlers: &mut _| {
             clip_of(subject).map_or(Content::Nothing, |clip| shown(view(this, clip), handlers))
-        })
+        }));
+        More::about(&mut self.added, added)
     }
 
     /// More moments on the player's timeline, or more words about those there: a [`Mark`] of the

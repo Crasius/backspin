@@ -72,6 +72,8 @@ pub(crate) enum ClipGap {
     /// The buffer's drive has fallen behind, and the clip would take the RAM the buffer needs
     /// (`spill`, A drive that falls behind).
     DriveBehind,
+    /// Its moment was given up while the drive had fallen behind (`bsp_ring`'s `spill`, The limit).
+    Lost,
 }
 
 pub(crate) struct SharedRing {
@@ -103,6 +105,12 @@ impl SharedRing {
     /// begins a stretch. Sets two flags under the lock; allocates nothing.
     pub(crate) fn park(&self) {
         self.lock().park();
+    }
+
+    /// Another session's ring takes over from this parked one: it gives up what the running one may
+    /// need while their drive has fallen behind (`bsp_ring`'s `spill`, Several rings).
+    pub(crate) fn make_way(&self) {
+        self.lock().make_way();
     }
 
     fn lock(&self) -> MutexGuard<'_, ReplayRing> {
@@ -137,6 +145,7 @@ impl SharedRing {
         let snapshot = ring.snapshot(start, end, anchor).map_err(|gap| match gap {
             CutGap::Nothing => ClipGap::Nothing,
             CutGap::NoRam => ClipGap::DriveBehind,
+            CutGap::GivenUp => ClipGap::Lost,
         })?;
         Ok((tracks, snapshot))
     }

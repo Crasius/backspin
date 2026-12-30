@@ -31,6 +31,7 @@
 #![expect(unsafe_code, reason = "DXGI and D3D11 calls to pick the adapter and create the device")]
 
 use std::marker::PhantomData;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use bsp_model::settings::GpuChoice;
@@ -122,6 +123,8 @@ pub struct GpuDevice {
     context: ID3D11DeviceContext,
     multithread: ID3D11Multithread,
     adapter: AdapterInfo,
+    /// An encoder refused an output texture for its spare rows ([`GpuDevice::refuse_spare_rows`]).
+    exact_rows: AtomicBool,
 }
 
 /// The device's immediate context held by one thread, for calls that belong together
@@ -164,6 +167,12 @@ impl Adapter {
         Ok(Self { dxgi, info })
     }
 
+    /// The adapter as it is, a software one too.
+    pub(super) fn of(dxgi: IDXGIAdapter1) -> Result<Self, GpuError> {
+        let (info, _is_software) = adapter_info(&dxgi)?;
+        Ok(Self { dxgi, info })
+    }
+
     pub fn info(&self) -> &AdapterInfo {
         &self.info
     }
@@ -203,21 +212,25 @@ impl GpuDevice {
     /// decoders must not run below normal beside the UI. Everything else is as
     /// [`GpuDevice::new`] makes it.
     pub fn on(adapter: &Adapter) -> Result<Self, GpuError> {
-        let made = Self::open(adapter)?;
+        let made = Self::open(adapter, FLAGS)?;
         check_output_formats(&made.device)?;
         Ok(made)
     }
 
-    fn open(adapter: &Adapter) -> Result<Self, GpuError> {
+    pub(super) fn open(
+        adapter: &Adapter,
+        flags: D3D11_CREATE_DEVICE_FLAG,
+    ) -> Result<Self, GpuError> {
         let info = adapter.info.clone();
-        let (device, context) = create_device(&adapter.dxgi)?;
+        let (device, context) = create_device(&adapter.dxgi, flags)?;
         let multithread: ID3D11Multithread =
             context.cast().context("QueryInterface(ID3D11Multithread)")?;
         // SAFETY: a valid interface; the call only sets a flag of the context. The previous
         // state it returns is irrelevant on a fresh device.
         let _was_protected = unsafe { multithread.SetMultithreadProtected(true) };
         let device3: ID3D11Device3 = device.cast().context("QueryInterface(ID3D11Device3)")?;
-        Ok(Self { device, device3, context, multithread, adapter: info })
+        let exact_rows = AtomicBool::new(false);
+        Ok(Self { device, device3, context, multithread, adapter: info, exact_rows })
     }
 
     /// The app's device on the card `luid` (module doc): one for everything in the process that works
@@ -235,7 +248,7 @@ impl GpuDevice {
             return Ok(device);
         }
         let adapter = Adapter::find(AdapterChoice::Luid(luid))?;
-        let device = Arc::new(Self::open(&adapter)?);
+        let device = Arc::new(Self::open(&adapter, FLAGS)?);
         shared.push(Arc::downgrade(&device));
         Ok(device)
     }
@@ -274,6 +287,16 @@ impl GpuDevice {
 
     pub fn adapter(&self) -> &AdapterInfo {
         &self.adapter
+    }
+
+    /// An encoder on this device refused an output texture for the rows below its picture
+    /// (`platform::texture`, module doc): every one made from now on has exactly the picture's.
+    pub fn refuse_spare_rows(&self) {
+        self.exact_rows.store(true, Ordering::Release);
+    }
+
+    pub(super) fn takes_spare_rows(&self) -> bool {
+        !self.exact_rows.load(Ordering::Acquire)
     }
 
     pub fn luid(&self) -> u64 {
@@ -378,7 +401,7 @@ pub fn list_adapters() -> Result<Vec<AdapterInfo>, GpuError> {
     Ok(hardware_adapters(&factory)?.into_iter().map(|(_, info)| info).collect())
 }
 
-fn hardware_adapters(
+pub(super) fn hardware_adapters(
     factory: &IDXGIFactory1,
 ) -> Result<Vec<(IDXGIAdapter1, AdapterInfo)>, GpuError> {
     let mut adapters = Vec::new();
@@ -461,15 +484,18 @@ fn adapter_info(adapter: &IDXGIAdapter1) -> Result<(AdapterInfo, bool), GpuError
     Ok((info, software))
 }
 
-/// How every device is made (module doc): WGC's surfaces are BGRA8, and the decoders and encoders
-/// ask for the video interface.
+/// How every device on a card is made (module doc): WGC's surfaces are BGRA8, and the decoders and
+/// encoders ask for the video interface.
 const FLAGS: D3D11_CREATE_DEVICE_FLAG = D3D11_CREATE_DEVICE_FLAG(
     D3D11_CREATE_DEVICE_BGRA_SUPPORT.0
         | D3D11_CREATE_DEVICE_VIDEO_SUPPORT.0
         | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS.0,
 );
 
-fn create_device(adapter: &IDXGIAdapter1) -> Result<(ID3D11Device, ID3D11DeviceContext), GpuError> {
+fn create_device(
+    adapter: &IDXGIAdapter1,
+    flags: D3D11_CREATE_DEVICE_FLAG,
+) -> Result<(ID3D11Device, ID3D11DeviceContext), GpuError> {
     let levels = [D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0];
     let mut device = None;
     let mut context = None;
@@ -481,7 +507,7 @@ fn create_device(adapter: &IDXGIAdapter1) -> Result<(ID3D11Device, ID3D11DeviceC
             adapter,
             D3D_DRIVER_TYPE_UNKNOWN,
             HMODULE::default(),
-            FLAGS,
+            flags,
             Some(&levels),
             D3D11_SDK_VERSION,
             Some(&raw mut device),

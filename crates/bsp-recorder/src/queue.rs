@@ -4,21 +4,22 @@
 //!
 //! Producers: the window thread (hotkeys, tray, presence and device changes), the `bsp-analog`
 //! thread (its keyboards, on a change only), the `bsp-programs` thread (one list per listing), the
-//! `bsp-codecs` thread (at most seven steps per test), the IPC dispatch thread (app commands, stamped
-//! by [`ControlQueue::ipc_forwarder`], but for which app has a line to an add-on host: a queue that
-//! may drop is no place for who comes and goes) and the pipeline's threads (events, through
-//! [`ControlQueue::pipeline_sink`]). None of them ever waits: [`ControlQueue::push`] takes the
-//! lock for one push into storage reserved up front, so a pipeline thread pays a copy, never an
+//! `bsp-codecs` thread (at most seven steps per test), the IPC dispatch thread (app commands,
+//! stamped by [`ControlQueue::ipc_forwarder`], but for which app has a line to an add-on host: a
+//! queue that may drop is no place for who comes and goes) and the pipeline's threads (events,
+//! through [`ControlQueue::pipeline_sink`]). None of them ever waits: [`ControlQueue::push`] takes
+//! the lock for one push into storage reserved up front, so a pipeline thread pays a copy, never an
 //! allocation or a wait on the control thread (PL-01).
 //!
 //! Bound and overflow policy (our own limits, RS-ENG-03):
 //! - At most [`CAPACITY`] messages; pipeline results (`ClipSaved`, `CommandFailed`,
-//!   `GameRemembered`, `IntegrationsChanged`), a running-programs list, a codec test's steps (a
-//!   lost end would leave the test running for ever) and the user's presence changes (sleep, resume,
-//!   lock, unlock) may also use [`RESERVE`] more slots, so a saved clip, a newly found game, an
-//!   integration list or a lock is not lost to a burst of input. The engine sends a list only
-//!   when it changed, so a lost one would stay stale until the next change; Windows sends a lock
-//!   once, so a lost one would leave the pipeline running behind the lock screen.
+//!   `GameRemembered`, `IntegrationsChanged`), a list of the running programs or the graphics
+//!   cards, a codec test's steps (a lost end would leave the test running for ever) and the user's
+//!   presence changes (sleep, resume, lock, unlock) may also use [`RESERVE`] more slots, so a saved
+//!   clip, a newly found game, an integration list or a lock is not lost to a burst of input. The
+//!   engine sends a list only when it changed, so a lost one would stay stale until the next
+//!   change; Windows sends a lock once, so a lost one would leave the pipeline running behind the
+//!   lock screen.
 //! - A `StatusChanged` coalesces with one already queued: the control thread reads the status
 //!   fresh when it handles it, so one refresh covers every change before it.
 //! - When a message finds the queue at its limit, the queued `StatusChanged` is evicted first;
@@ -35,7 +36,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use bsp_ipc::{ClientId, Command, FromClient, RunningProgram};
-use bsp_model::control::{AnalogKeyboard, PipelineEvent, PipelineSink};
+use bsp_model::control::{AnalogKeyboard, GpuInfo, PipelineEvent, PipelineSink};
 use bsp_model::game::GameId;
 use bsp_model::ids::RecordingId;
 use bsp_model::settings::HotkeyAction;
@@ -104,6 +105,9 @@ pub enum ControlMsg {
     /// The programs that draw with the GPU now, from the `bsp-programs` thread's listing
     /// (`crate::control`, submodule `programs`).
     RunningPrograms(Vec<RunningProgram>),
+    /// The graphics cards, from the `bsp-cards` thread's listing (`crate::control`, submodule
+    /// `cards`).
+    Gpus(Vec<GpuInfo>),
     /// A step of the codec test, from its `bsp-codecs` thread (`crate::control`, submodule
     /// `codecs`).
     CodecTest(CodecStep),
@@ -125,6 +129,7 @@ impl ControlMsg {
                     | PipelineEvent::IntegrationsChanged(_)
             ) | Self::Presence(_)
                 | Self::RunningPrograms(_)
+                | Self::Gpus(_)
                 | Self::CodecTest(_)
         )
     }

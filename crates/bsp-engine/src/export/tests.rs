@@ -35,13 +35,15 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 
 use backspin_contract::drawing::{Color, Drawing};
 use bsp_decode::{Decoder, Gpu, test_support as decode_support};
 use bsp_draw::layer::{Painted, Painter};
 use bsp_draw::reel::{Reader, Reel, Stands, Stretch, Writer};
-use bsp_gpu::{AdapterChoice, ColourRange, Composer, Composition, Layer};
+use bsp_gpu::{
+    Adapter, AdapterChoice, ColourRange, Composer, Composition, GpuDevice, Layer, list_adapters,
+};
 use bsp_media::test_support::{self, AAC_FRAME, TempDir, fixture, frames};
 use bsp_media::{
     AudioDecoder, Frame, MediaError, Mp4File, Plane, SampleMeta, SampleSource, SourcedClip,
@@ -60,6 +62,17 @@ use super::pick::Pick;
 use super::platform::{Event as Ended, Line};
 use super::spool::{Spool, SpoolReader};
 use super::*;
+use crate::frame::encode::seam;
+
+/// An export with none before it in its process.
+fn run(
+    job: &Job,
+    clock: &dyn Clock,
+    control: &Control,
+    told: &mut dyn FnMut(Event),
+) -> Result<Report, ExportError> {
+    super::run(job, &mut IdleCard::default(), clock, control, told)
+}
 
 const WHITE: Color = Color::Rgba(255, 255, 255, 255);
 const DARK: Color = Color::Rgba(20, 30, 60, 255);
@@ -660,6 +673,26 @@ fn assert_sound(before: &Mp4File, after: &Mp4File, video: &Track) {
     }
 }
 
+/// An NVIDIA card's textures have rows below the picture; an encoder that refuses them gets ones
+/// without (`crate::frame::inputs`, Spare rows), and the file every picture.
+#[test]
+#[ignore = "gpu: a D3D11 device on the high-performance adapter and its hardware encoder"]
+fn an_export_whose_encoder_refuses_the_rows_below_the_picture_has_every_picture() {
+    let dir = TempDir::new("export-rows");
+    let source = pattern_clip(&dir, &[AudioTrackKind::Game]);
+    let destination = dir.join("out.mp4");
+    let job = overlay_job(&source, destination.clone(), layers(&dir));
+    seam::refuse_spare_rows(true);
+    let report = run(&job, &still(), &Control::new(), &mut |_| {}).expect("the export runs");
+    seam::refuse_spare_rows(false);
+    assert_eq!(report.frames, test_support::FRAMES as u64);
+    let wanted = [0, 36];
+    for (clean, exported) in decoded(&source, &wanted).iter().zip(decoded(&destination, &wanted)) {
+        let outside = luma_difference(&exported, clean, &[PAD, KEY], false);
+        assert!(outside < 4.0, "the clip's picture: {outside}");
+    }
+}
+
 #[test]
 #[ignore = "gpu: a D3D11 device on the high-performance adapter and its hardware encoder"]
 fn a_cancelled_export_and_one_with_nothing_to_draw_leave_no_file() {
@@ -730,6 +763,35 @@ fn a_cancelled_export_and_one_with_nothing_to_draw_leave_no_file() {
     assert_eq!(files_in(&dir), ["clip.mp4"]);
 }
 
+#[test]
+#[ignore = "gpu: a D3D11 device on the high-performance adapter and its hardware encoder"]
+fn an_export_leaves_its_device_to_the_next_which_takes_it_on_the_same_card_alone() {
+    let dir = TempDir::new("export-idle");
+    let source = pattern_clip(&dir, &[]);
+    let job = overlay_job(&source, dir.join("out.mp4"), layers(&dir));
+    let device_of =
+        |idle: &IdleCard| idle.0.as_ref().map(|device| (Arc::as_ptr(device), device.luid()));
+    let export = |idle: &mut IdleCard, control: &Control| {
+        super::run(&job, idle, &still(), control, &mut |_| {}).map(|report| report.frames)
+    };
+    let mut idle = IdleCard::default();
+    let on = &Control::new();
+    assert_eq!(export(&mut idle, on).unwrap(), test_support::FRAMES as u64);
+    let first = device_of(&idle).expect("the device stays");
+    assert_eq!(export(&mut idle, on).unwrap(), test_support::FRAMES as u64);
+    assert_eq!(device_of(&idle), Some(first), "the same one");
+    // The settings named another card in between.
+    for other in list_adapters().unwrap().iter().filter(|card| card.luid != first.1) {
+        let adapter = Adapter::find(AdapterChoice::Luid(other.luid)).unwrap();
+        idle = IdleCard(Some(Arc::new(GpuDevice::on(&adapter).unwrap())));
+        assert_eq!(export(&mut idle, on).unwrap(), test_support::FRAMES as u64);
+        assert_eq!(device_of(&idle).map(|device| device.1), Some(first.1), "{}", other.name);
+    }
+    on.cancel();
+    assert!(matches!(export(&mut idle, on), Err(ExportError::Cancelled)));
+    assert_eq!(device_of(&idle), None, "only an export that ended well leaves it");
+}
+
 /// The second pass opens an encoder of its own: when the card is gone by then, that failure is the
 /// card's loss, which gets a new device, and not the encoder's.
 #[test]
@@ -756,7 +818,8 @@ fn a_card_that_goes_between_two_passes_is_lost_and_not_an_encoder_that_fails() {
     let mut seen = Vec::new();
     for is_gone in [false, true] {
         let made = Control::new().on_the_card(&mut None::<()>, |files, turn, _| {
-            let mut pipeline = Pipeline::open(&passes, Bitrate::from_mbps(4), turn)?;
+            let on = (turn, IdleCard::default());
+            let mut pipeline = Pipeline::open(&passes, Bitrate::from_mbps(4), on)?;
             let pass = |pipeline: &mut Pipeline, passes, number| {
                 let (on, timings) = ((files, turn), &mut Timings::default());
                 let at = (number, Bitrate::from_mbps(4));

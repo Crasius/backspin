@@ -25,9 +25,9 @@
 //!
 //! Per frame the pass rewrites nothing but the bindings: the constants change only with the
 //! source or output size, the source's format and the tone map's state. No call allocates
-//! (RS-ENG-02). Every pass is timed: timing one in eight left a GPU-bound load's rate beside the
-//! recorder and the 3D node's packets per frame where they were, as the queries add no
-//! submission of their own \[measured\], and the once-a-second mean keeps one sample per frame.
+//! (RS-ENG-02). Two passes are timed after each look at the mean, so two a second in a session
+//! ([`Converter::take_mean_gpu_us`]). The queries add no submission of their own and leave a
+//! GPU-bound load's rate where it is; what they cost is the video thread's time \[measured\].
 
 use bsp_model::units::{CaptureFormat, FrameSize};
 
@@ -44,6 +44,9 @@ const WORDS: usize = 16;
 
 /// Threads per group side (`numthreads(8, 8, 1)`); each thread writes a 2x2 block.
 const GROUP_SIDE: u32 = 8;
+/// The passes timed after each look at the mean (module doc).
+const TIMED: u32 = 2;
+
 /// The capture to NV12 or AYUV compute pass (module doc).
 pub struct Converter {
     format: OutputFormat,
@@ -51,6 +54,8 @@ pub struct Converter {
     constants: ConstantBuffer<WORDS>,
     sampler: LinearSampler,
     timer: GpuTimer,
+    /// The passes still to time.
+    to_time: u32,
     /// The tone map's state for an HDR source ([`Converter::set_tone`]).
     tone: ToneState,
     /// What the constant buffer holds: the scaling, the source format (with its levels) and the
@@ -72,6 +77,7 @@ impl Converter {
             constants: ConstantBuffer::new(device)?,
             sampler: LinearSampler::new(device)?,
             timer: GpuTimer::new(device)?,
+            to_time: TIMED,
             tone: ToneState::SDR,
             plan: None,
         })
@@ -107,7 +113,10 @@ impl Converter {
         }
         let groups = [(dst.width / 2).div_ceil(GROUP_SIDE), (dst.height / 2).div_ceil(GROUP_SIDE)];
         self.timer.poll(device)?;
-        self.timer.begin(device);
+        if self.to_time > 0 {
+            self.to_time -= 1;
+            self.timer.begin(device);
+        }
         let pass = Pass {
             shader: &self.shader,
             constants: &self.constants,
@@ -120,9 +129,11 @@ impl Converter {
         Ok(())
     }
 
-    /// The mean GPU time of the conversions since the last call, in microseconds
-    /// (`PipelineStats::convert_gpu_us`); `None` before the first sample.
+    /// The mean GPU time of the conversions timed since the last call, in microseconds
+    /// (`PipelineStats::convert_gpu_us`); `None` without a sample. The next [`TIMED`] ones are timed
+    /// for the next call.
     pub fn take_mean_gpu_us(&mut self) -> Option<u32> {
+        self.to_time = TIMED;
         self.timer.take_mean_us()
     }
 }

@@ -13,7 +13,8 @@
 //!   cannot be written, fail the save and leave no file. It is kept: an app that exits right after
 //!   waits up to `EXIT_WAIT` for it; a cut-off trim leaves no file, the writer is atomic.
 //! - **The parts of a split**: each a trimmed save, all from one opening of the recording
-//!   (`bsp_media::Trimmer`), since opening one walks every fragment.
+//!   (`bsp_media::Trimmer`), since opening one walks every fragment. A save finds its clip by the
+//!   id in its plan: under the name the clip had then may lie another one.
 //! - **Writes to a clip's own files** ([`Writes`]): rename, the favourite, labels, its
 //!   own input overlay, the removal of its input data, the cut of its video and the delete. They
 //!   run one at a time in the order the user made them, each on the entry the previous one left (a
@@ -394,7 +395,7 @@ pub fn save(
 ) {
     let (source, done, files) = (source.to_path_buf(), done.clone(), Arc::clone(files));
     spawner.spawn_kept(move || {
-        take_newest(&mut plan.sidecar, &source);
+        take_newest(&mut plan.sidecar, (source_id, &source));
         let result = files.save_trimmed(plan, &source).map(Box::new);
         // The editor is gone when nobody listens; the new clip is on disk and the next scan
         // finds it.
@@ -414,7 +415,7 @@ pub fn export(
     let (ended, failed) = (done.clone(), done.clone());
     let work = move || {
         ui_base::platform::lower_thread_priority();
-        take_newest(&mut plan.sidecar, &source);
+        take_newest(&mut plan.sidecar, (source_id, &source));
         let result = files.export_overlay(plan, &source, &watch).map(Box::new);
         // The editor is gone when nobody listens; the new clip is on disk and the next scan
         // finds it.
@@ -428,11 +429,13 @@ pub fn export(
     }
 }
 
-/// Gives the new clip's `sidecar` what others keep in the file of the clip at `source` now
+/// Gives the new clip's `sidecar` what others keep in the file of the clip `id` at `source` now
 /// ([`save`]).
-fn take_newest(sidecar: &mut Sidecar, source: &Path) {
+fn take_newest(sidecar: &mut Sidecar, (id, source): (ClipId, &Path)) {
     match library::read_entry(source) {
-        Ok(entry) => take_others(sidecar, &entry.sidecar),
+        Ok(entry) if entry.id == id => take_others(sidecar, &entry.sidecar),
+        // It has another name by now.
+        Ok(_) => {}
         // The stage's own picture of the clip stands.
         Err(error) => tracing::warn!(%error, "editor: the saved clip's details were not read"),
     }
@@ -445,12 +448,18 @@ struct Source {
 }
 
 impl Source {
-    /// The clip at `video`, of which `plan` saves a part.
+    /// The clip `plan` saves a part of, whose video was at `video`.
     fn open(paths: &AppPaths, video: &Path, plan: &ExportPlan) -> Result<Self, Kept> {
-        let own = bsp_media::Trimmer::open(video).map_err(|error| save_sentence(&error))?;
         // Every plan names the clip it is of.
         let clip = plan.sidecar.source_clip.unwrap_or(plan.sidecar.id);
-        Ok(Self { video: own, input: input::Carried::of(Catalogue::now(paths), clip, video) })
+        let mut input = input::Carried::of(Catalogue::now(paths), clip, video);
+        let opened = input.source.video().map_err(|source| MediaError::Io {
+            action: "open",
+            path: video.to_owned(),
+            source,
+        });
+        let video = opened.and_then(|(file, path)| bsp_media::Trimmer::of_file(file, path));
+        Ok(Self { video: video.map_err(|error| save_sentence(&error))?, input })
     }
 }
 

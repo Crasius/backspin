@@ -26,7 +26,7 @@ fn struct_size<T>() -> u32 {
 }
 
 /// The window keeps its native frame ([`caption::integrate`] takes the caption off once it
-/// exists) and never takes the foreground on its own (UI-11): eframe shows it after the first
+/// exists) and never takes the foreground on its own (UI-11): it is shown after the first
 /// frame with `SW_SHOWNOACTIVATE`, behind the foreground window, also while a game runs.
 pub fn viewport(builder: ViewportBuilder) -> ViewportBuilder {
     builder.with_active(false)

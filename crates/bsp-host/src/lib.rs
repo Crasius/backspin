@@ -17,6 +17,7 @@
 //! - [`library`]: the clips in memory and every change of a sidecar; [`keep`]: settings, saved
 //!   values, pictures, secrets.
 //! - [`net`] and [`files`]: the world outside, with the user's sign-in at an add-on's service.
+//! - [`points`]: what add-ons give to each other's points.
 //! - [`manners`]: how the whole program behaves beside a game.
 //! - [`work`]: what takes a while; [`seams`]: where the making of videos is put in, and
 //!   [`work::studio`], which makes them.
@@ -37,6 +38,7 @@ pub mod manners;
 mod net;
 mod permission;
 mod platform;
+mod points;
 mod runner;
 #[cfg(test)]
 mod scratch;
@@ -169,6 +171,7 @@ impl Made {
             windows: Arc::new(Windows::new(server.notices().clone())),
             running: RwLock::default(),
             wall: RwLock::default(),
+            guests: RwLock::default(),
             language: RwLock::new(language.tag.to_owned()),
             limits,
             lines: Lines::new(world.clone()),

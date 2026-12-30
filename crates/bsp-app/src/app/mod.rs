@@ -33,6 +33,7 @@ mod ui_state;
 mod walkthrough;
 mod words;
 
+use std::fmt::Display;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -47,6 +48,7 @@ use ui_base::platform::{self, title_bar};
 use ui_base::runtime::Background;
 use ui_library::{Library, Sources};
 use ui_settings::{LibraryClip, SettingsPage};
+use ui_theme::theme::motion::Presence;
 use ui_theme::toasts::Toasts;
 use ui_theme::zoom::{self, Zoom};
 
@@ -74,25 +76,15 @@ pub fn window_title() -> String {
     bsp_model::profile::named()
 }
 
-/// The window and taskbar icon, drawn from the same master as the exe's `backspin.ico`
-/// (`tools/render-icon`).
-const WINDOW_ICON_PNG: &[u8] = include_bytes!("../../../../assets/icon/backspin-64.png");
-
-/// The main window: native frame, opens behind the foreground window (UI-11).
+/// The main window: native frame, opens behind the foreground window (UI-11). Its icons are the
+/// program's own (`ui_shell`).
 pub fn viewport(title: &str) -> ViewportBuilder {
     platform::viewport(
         ViewportBuilder::default()
             .with_title(title)
-            .with_icon(window_icon())
-            .with_app_id("backspin")
             .with_inner_size(START_SIZE)
             .with_min_inner_size(MINIMUM_WINDOW),
     )
-}
-
-/// The window icon; the PNG is compiled in, so a decode failure is a build mistake.
-fn window_icon() -> egui::IconData {
-    eframe::icon_data::from_png_bytes(WINDOW_ICON_PNG).expect("the bundled window icon is a PNG")
 }
 
 pub struct App {
@@ -154,6 +146,8 @@ pub struct App {
     system_language: &'static Language,
     /// What tells a second start that the window is up, until it did.
     window_up: Option<WindowUp>,
+    /// The graphics card that draws the window (`bsp_decode::draw_with`).
+    card: Option<u64>,
 }
 
 impl App {
@@ -173,6 +167,15 @@ impl App {
             self.window_up = None;
         } else {
             ctx.request_repaint();
+        }
+    }
+
+    /// Clips decode on the card that draws the window from now on, so before a frame asks for a picture.
+    fn follow_card(&mut self, frame: &ui_shell::Frame<'_>) {
+        let card = frame.card().filter(|card| !card.is_software).map(|card| card.luid);
+        if self.card != card {
+            self.card = card;
+            bsp_decode::draw_with(card);
         }
     }
 
@@ -262,7 +265,7 @@ impl App {
     /// A new clips folder gets a library of its own; the editor follows the opt-in to verdict
     /// labels, the input overlay's defaults, the keys each game records and the export presets.
     fn follow_settings(&mut self) {
-        // The next clip and still decode on the settings' GPU.
+        // A clip the window's card refuses decodes on the one that records.
         bsp_decode::select(self.settings.settings().general.gpu.as_ref());
         self.stage.set_labels(self.settings.settings().auto_clips.verdict_labels);
         self.stage.set_overlay_defaults(&self.settings.settings().overlay);
@@ -321,6 +324,16 @@ impl App {
 }
 
 impl ui_shell::App for App {
+    fn forget_pictures(&mut self, ctx: &egui::Context) {
+        frame::mark::forget(ctx);
+        ui_theme::theme::icons::forget(ctx);
+        self.pictures.forget();
+        self.preview.forget_pictures();
+        self.stage.forget_pictures();
+        self.library.forget_pictures();
+        self.settings.forget_pictures();
+    }
+
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         drag_out::after(ctx, raw_input);
     }
@@ -328,10 +341,12 @@ impl ui_shell::App for App {
     fn logic(&mut self, ctx: &egui::Context) {
         self.announce_window(ctx);
         self.every_pass(ctx);
+        self.stage.set_unseen(Presence::of(ctx) == Presence::Hidden);
     }
 
     fn ui(&mut self, ui: &mut Ui, frame: &ui_shell::Frame<'_>) {
         let started = self.clock.now();
+        self.follow_card(frame);
         let ctx = ui.ctx().clone();
         // In the drawn passes only: a minimized window has no input time to rest by.
         if let Some(placement) = self.window.watch(&ctx) {
@@ -352,7 +367,7 @@ impl ui_shell::App for App {
         title_bar::begin(&ctx, self.is_caption && !is_full);
         let mut out = page::show(self, ui);
         // Over the head's lower edge, the popover is a hole in the caption too.
-        let quick = quick::show(self, &ctx, out.state.take().as_ref());
+        let quick = quick::show(self, ui, out.state.take().as_ref());
         title_bar::end(ui);
         self.after_library(&ctx);
         if let Some(choice) = out.nav {
@@ -390,8 +405,8 @@ impl ui_shell::App for App {
         }
         host::pages::keep_last(self);
         let built = self.clock.now().since(started);
-        let times = (built, frame.cpu());
-        self.frame_stats.finish(ui, frame, times, &mut self.ui_state.frame_stats);
+        let facts = (built, frame.cpu(), frame.card().map(|card| card as &dyn Display));
+        self.frame_stats.finish(ui, frame, facts, &mut self.ui_state.frame_stats);
         // Also in the pass that closes the window: the exit waits for this write.
         self.state_file.save(&self.background.spawner(), &self.ui_state);
     }

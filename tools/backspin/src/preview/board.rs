@@ -11,7 +11,7 @@ use ui_theme::text;
 use ui_theme::theme::{self, tokens, tokens::TypeRole};
 
 use crate::shot::{View, state_name};
-use crate::stand::{Author, Stand};
+use crate::stand::{Author, Guest, Stand};
 
 const GAP: f32 = tokens::SPACE_XL;
 const HEAD: f32 = 24.0;
@@ -30,13 +30,15 @@ pub(super) struct Board {
 
 impl Board {
     /// `view` at rest and in every state that shows, all of it or only what is made in the line
-    /// `only`.
-    pub fn of(author: &Author, view: &View, only: Option<&str>) -> Self {
+    /// `only`; the `guests` stand in it as they are.
+    pub fn of(author: &Author, view: &View, guests: &[Guest], only: Option<&str>) -> Self {
         let one = |name: String, states: Option<State>| {
             let forced = Forced::all(states);
             let forced = only.iter().fold(forced, |own, line| own.only(line));
             let forced = view.pose.forced().and(forced);
-            Cell { name, stand: Stand::new(author, (&view.place, view.stands, &view.node), forced) }
+            let mut stand = Stand::new(author, (&view.own, &view.node), forced);
+            stand.stands_with(guests);
+            Cell { name, stand }
         };
         let mut cells = vec![one("rest".to_owned(), None)];
         for state in applies(&view.node).into_iter().filter(|own| *own != State::Open) {

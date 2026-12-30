@@ -328,6 +328,10 @@ impl Setup {
             problems.push("who reads a game needs `app.may(Permission::Game, \"..\")`".to_owned());
         }
         problems.extend(self.contributions.iter().filter_map(area::problem));
+        problems.extend(self.contributions.iter().filter_map(|own| match &own.place {
+            Place::Point(point) => point.problem(),
+            _ => None,
+        }));
         for wish in self.permissions.iter().filter(|wish| wish.reason.trim().is_empty()) {
             let call = wish.permission.asked_with("");
             problems

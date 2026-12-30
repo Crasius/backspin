@@ -4,6 +4,7 @@
     "buffer_empty": "El replay buffer aún está vacío",
     "not_held": "El replay buffer no tiene nada de ese momento",
     "drive_behind": "La unidad del replay buffer no da abasto; inténtalo de nuevo en un momento",
+    "drive_lost": "Falta ese momento: la unidad del replay buffer no daba abasto entonces",
     "waiting": "Aún se están escribiendo clips anteriores; vuelve a intentarlo",
     "failed_check": "El clip guardado no pasó la verificación: {flaw}. Su archivo se queda en {path}.",
     "flaw": {

@@ -2,13 +2,17 @@
 //! of its frames is in flight: the first submit maps it, the last packet out unmaps it, and a
 //! texture submitted again while in flight reuses its mapping (a use count per input).
 //!
-//! **Rows.** A texture may have rows below the picture; NVENC reads none of them. bsp-gpu's have
-//! some, up to a multiple of 64 (`bsp_gpu::OutputTexture`), because the driver otherwise submits
-//! a render packet with every AV1 frame whose picture ends 1 to 32 rows into a block of 64: work
-//! on the engine the game draws with, which no setting of the session takes away. \[measured on
-//! an RTX 5090, driver 32.0.16.2101\] heights of 720, 900, 1416 to 1440: one packet a frame; 360,
-//! 1080, 1448 to 1472, 1600, 2160 and every height of HEVC and H.264: none. 1440p144 beside a load
-//! that keeps the card full cost it 2.3 % of its rate with the packets. With the rows every height
+//! **Rows.** A texture may have rows below the picture; NVENC reads none of them. What is
+//! registered is the picture's size, as the header has it: `NV_ENC_REGISTER_RESOURCE::width` is
+//! "\[in\]: Input frame width.", `height` "\[in\]: Input frame height."
+//! (`vendor/nvenc/nvEncodeAPI.h`), the frame's and not the texture's; no document names a texture
+//! with more. bsp-gpu's have some, up to a multiple of 64 (`bsp_gpu::OutputTexture`), because the
+//! driver otherwise submits a render packet with every AV1 frame whose picture ends 1 to 32 rows
+//! into a block of 64: work on the engine the game draws with, which no setting of the session
+//! takes away. \[measured on an RTX 5090, driver 32.0.16.2101\] heights of 720, 900, 1416 to 1440:
+//! one packet a frame; 360, 1080, 1448 to 1472, 1600, 2160 and every height of HEVC and H.264:
+//! none. A load that keeps the card full lost 3.3 % of its rate (2.7 to 5.9 in single rounds)
+//! beside 1440p144 with the packets and 0.1 % (-4.3 to 2.1) without. With the rows every height
 //! submits none, and the stream is the same byte for byte (`tests/nvenc_gpu/padding.rs`).
 
 use std::ffi::c_void;

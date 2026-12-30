@@ -103,6 +103,11 @@ fn is_open(ui: &Ui, node: &Node, id: Id) -> bool {
             || is_naming_below(node))
 }
 
+/// Whether `node` is a line whose parts are folded away.
+pub(crate) fn is_folded(d: &Drawer<'_, '_>, ui: &Ui, node: &Node, id: Id) -> bool {
+    matches!(node.kind, Kind::Item { .. }) && !is_open(ui, node, line_id(d, node, id))
+}
+
 fn set_open(ui: &Ui, id: Id, is_open: bool) {
     ui.data_mut(|data| data.insert_temp(open_id(id), is_open));
 }

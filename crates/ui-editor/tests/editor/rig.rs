@@ -48,10 +48,10 @@ pub struct Painted {
     /// The rect of the last frame drawn.
     pub rect: Option<Rect>,
     pub uploads: usize,
-    pub releases: usize,
+    pub clears: usize,
 }
 
-/// A [`Surface`] that records instead of drawing (no GL).
+/// A [`Surface`] that records instead of drawing.
 struct RecordingSurface(Arc<Mutex<Painted>>);
 
 impl Surface for RecordingSurface {
@@ -61,14 +61,8 @@ impl Surface for RecordingSurface {
         painted.rect = Some(rect);
     }
 
-    fn release(&mut self, _painter: &Painter) {
-        self.0.lock().unwrap().releases += 1;
-    }
-
-    fn release_again(&mut self, _painter: &Painter) {}
-
-    fn has_picture(&self) -> bool {
-        self.0.lock().unwrap().uploads > 0
+    fn clear(&mut self) {
+        self.0.lock().unwrap().clears += 1;
     }
 }
 

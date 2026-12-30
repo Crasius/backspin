@@ -5,6 +5,7 @@
 
 pub(in crate::read) mod order;
 
+use std::fs::File;
 use std::path::Path;
 
 use bsp_model::time::TimeSpan;
@@ -31,6 +32,11 @@ impl Mp4File {
     /// Opens the file at `path`.
     pub fn open(path: &Path) -> Result<Self> {
         Self::from_source(Box::new(FileSource::open(path)?))
+    }
+
+    /// [`Self::open`] of `file`, open already, which lay at `path`.
+    pub fn of_file(file: File, path: &Path) -> Result<Self> {
+        Self::from_source(Box::new(FileSource::of(file, path)?))
     }
 
     /// Opens `source` by walking its top-level boxes: one small read per box, and the bodies of

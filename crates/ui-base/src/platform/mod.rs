@@ -22,7 +22,6 @@
 //! Nothing here reaches into another process, hooks input or reads game memory (rule
 //! `anticheat`): the caption subclasses the app's own window only.
 
-pub mod gl;
 pub mod heap;
 mod windows;
 

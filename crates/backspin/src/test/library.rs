@@ -14,6 +14,7 @@ use backspin_contract::package::{
 };
 use backspin_contract::place::{Wall, WallFilter};
 use backspin_contract::storage::{Plays, StorageState};
+use backspin_contract::view::Guest;
 use backspin_contract::{Blob, decode};
 
 use crate::input;
@@ -62,6 +63,8 @@ pub(super) struct Library {
     pub(super) storage: RefCell<Option<Box<StorageState>>>,
     /// What links to its clips play.
     pub(super) plays: RefCell<BTreeMap<ClipId, Plays>>,
+    /// Who stands in its regions and in the areas it replaces.
+    pub(super) guests: RefCell<BTreeMap<String, Vec<Guest>>>,
     /// What `setup` asks for.
     pub(super) may: RefCell<Vec<Permission>>,
     /// The clips of every wall the test showed, the first one with the number 1.
@@ -170,6 +173,9 @@ impl Library {
             Question::Described => Answer::Described(Box::new(self.described())),
             Question::OnWall { wall, first, count } => {
                 Answer::OnWall(self.on_wall(wall, first as usize, count as usize))
+            }
+            Question::Guests(name) => {
+                Answer::Guests(self.guests.borrow().get(&name).cloned().unwrap_or_default())
             }
             Question::AboutInput(clip) => {
                 let inputs = self.inputs.borrow();

@@ -64,18 +64,35 @@ pub(super) fn subject(about: &About) -> About {
 }
 
 /// Under which name a view is kept for the next start: those of the first frame that are not
-/// about one clip or a stretch of frames.
+/// about one clip or a stretch of frames. Of the lines of a rail the last one is kept, whichever it
+/// was ([`is_of`]).
 pub(super) fn kept_name((addon, contribution, about): &Key) -> Option<String> {
-    let about = match about {
+    let about = match about.itself() {
+        About::None if matches!(about, About::Whether(_)) => "?".to_owned(),
         About::None => String::new(),
-        About::Whether => "?".to_owned(),
+        About::Game(_) | About::Library(_) | About::Shown(_)
+            if matches!(about, About::Whether(_)) =>
+        {
+            return None;
+        }
         About::Game(game) | About::Library(game) => game.clone(),
-        About::Clip(_)
+        About::Shown(_) => "=".to_owned(),
+        About::Whether(_)
+        | About::Clip(_)
         | About::Clips(_)
-        | About::Shown(_)
         | About::Wall
         | About::Frames { .. }
         | About::Own(_) => return None,
     };
     (!contribution.starts_with("sheet:")).then(|| format!("{addon}/{contribution}/{about}"))
+}
+
+/// Whether `content`, kept under the name of `about`, says what is asked for: the clips of a line
+/// have its key with them. What else stands for a key, a head, is not kept.
+pub(super) fn is_of(content: &Content, about: &About) -> bool {
+    match (about, content) {
+        (About::Shown(key), Content::Clips { key: own, .. }) => own == key,
+        (About::Shown(_), _) => false,
+        _ => true,
+    }
 }

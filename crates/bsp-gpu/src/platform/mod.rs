@@ -8,6 +8,7 @@ pub(crate) mod buffers;
 pub(crate) mod compile;
 pub(crate) mod compute;
 pub(crate) mod device;
+mod display;
 pub(crate) mod event;
 pub(crate) mod fence;
 #[cfg(test)]
@@ -22,6 +23,7 @@ pub use device::{
     Adapter, AdapterChoice, AdapterInfo, DeviceRemoval, GPU_CLASS, GpuDevice, Hold, Topology,
     list_adapters,
 };
+pub use display::{card_of_display, software_device};
 pub use picture::{PictureArray, PictureFormat, PictureLayout, PictureLease};
 pub use priority::{GpuClass, gpu_class};
 pub use texture::{CaptureTexture, OutputFormat, OutputTexture};

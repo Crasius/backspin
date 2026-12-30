@@ -154,8 +154,8 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         self.stage.send(action, value, false);
     }
 
-    /// Does what a hand does in the app by itself.
-    pub(crate) fn does(&mut self, effects: &[Effect]) {
+    /// Does what a hand does in the app by itself: a painter's menu has entries that say so too.
+    pub fn does(&mut self, effects: &[Effect]) {
         // What was drawn before it shows it in the next frame.
         self.alive.is_moving |= !effects.is_empty();
         for effect in effects {

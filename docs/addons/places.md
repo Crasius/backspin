@@ -28,7 +28,7 @@ What can follow such a line, `.icon(..)`, `.key(..)`, `.game(..)`, `.needs_video
 | `app.wall("cs2", "By match", Self::key, Self::heading)` | The clips of a game in groups, with a heading over each | `fn key(&self, clip: &Clip) -> Option<K>` and `fn heading(&self, clips: &[&Clip]) -> Heading` |
 | `app.wall_head(Self::head).game("cs2")` | A strip above the wall of that game | `fn head(&self, game: &str) -> View` |
 | `app.card(Self::card)` | Badges, a title or a line on a clip's card | `fn card(&self, clip: &Clip) -> Option<CardFace>` |
-| `app.rail("Collections", Self::rail)` | A section in the list on the left | `fn rail(&self) -> View` |
+| `app.rail("Collections", Self::rail)` | A section in the list on the left; a line of it puts its clips on the wall with `.shows(..)` | `fn rail(&self) -> View` |
 | `app.shown_head(Self::shown)` | A head above the clips your own list line shows, which stays while they scroll | `fn shown(&self, key: &str) -> View` |
 | `app.wall_tool("Save as collection", Self::save)` | A button above the wall; with `.needs_filter()` one in the filter, there while it narrows the wall; it rests while the add-on's own list beside the wall has no menu | `fn save(&self, clips: Vec<Clip>)`, or `OnWall` with the filter too |
 
@@ -44,6 +44,18 @@ fn heading(&self, runs: &[&Clip]) -> Heading {
 ```
 
 The points of a drawing begin at its top left, and the clips come newest first. `.single_game_view(..)` puts a view of your own in place of the whole heading while only this game is on the wall.
+
+A line of the rail ends with its count. The method that says its clips is asked once the user comes to the line, and again when they change:
+
+```rust
+fn best(&self) -> Vec<ClipId> {
+    clips::find().tag("best").all().iter().map(|clip| clip.id).collect()
+}
+
+fn rail(&self) -> View {
+    item("Best", ()).trailing(self.best().len()).shows("best", "Best clips", Self::best)
+}
+```
 
 ## One clip or several
 
@@ -290,6 +302,7 @@ It can be wrapped and replaced as well, as every part of Backspin can: [regions.
 
 - `app.on(Self::saved)` hears an event: `fn saved(&self, ClipSaved(clip): ClipSaved)`.
 - `app.provide::<Tags>()` does something for other add-ons, `app.needs::<Tags>()` cannot do without it.
+- `app.gives::<MatchMarks>(Self::marks)` gives values to the view of another add-on, which draws them: [regions.md](regions.md#values-instead-of-views).
 - `app.theme(Theme::dark([..]))` brings colours for your own pages.
 - `app.works_in_background()` keeps it awake while no window is open, as long as the recorder runs.
 

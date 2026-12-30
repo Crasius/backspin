@@ -34,6 +34,7 @@ impl Addon for Matches {
         app.player_panel("Runs of this scenario", Self::panel);
         app.player_details("Tags", Self::tags).on_close(Self::leave);
         app.wall("kovaaks", "By scenario", Self::scenario, Self::heading);
+        app.rail("Runs", Self::rail);
     }
 }
 
@@ -76,6 +77,14 @@ impl Matches {
         let runs = clips::find().game(&clip.game).all();
         let runs = runs.iter().filter(|own| own.session("scenario") == Some(scenario));
         Some(column((heading(scenario), clip_grid(runs.map(|own| own.id)))))
+    }
+
+    fn best(&self) -> Vec<ClipId> {
+        clips::find().tag("best").all().iter().map(|clip| clip.id).collect()
+    }
+
+    fn rail(&self) -> View {
+        item("Best", ()).trailing(self.best().len()).shows("best", "Best clips", Self::best)
     }
 
     fn tags(&self, clip: &Clip) -> View {

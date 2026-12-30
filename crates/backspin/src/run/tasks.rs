@@ -11,7 +11,7 @@ use backspin_contract::Blob;
 use backspin_contract::message::Ticket;
 use backspin_contract::op::{Fault, FaultKind};
 
-use super::{failed, held, next, with, working_at};
+use super::{failed, held, next, points, with, working_at};
 use crate::action::Task;
 use crate::error::{Error, Result};
 
@@ -82,6 +82,11 @@ pub(crate) fn watch(ticket: Ticket) {
 }
 
 pub(super) fn done(ticket: Ticket, result: std::result::Result<Blob, Fault>) {
+    if let Err(fault) = &result
+        && points::is_refused(ticket, fault)
+    {
+        return;
+    }
     let task = with(|own| own.watched.borrow_mut().remove(&ticket));
     let is_stopped = matches!(&result, Err(fault) if fault.kind == FaultKind::Declined);
     ended(ticket, result);
@@ -106,6 +111,9 @@ fn ended(ticket: Ticket, result: std::result::Result<Blob, Fault>) {
 }
 
 pub(super) fn progress(ticket: Ticket, data: Blob) {
+    if points::hears(ticket, &data) {
+        return;
+    }
     let Some(waiting) = with(|own| own.waiting.borrow().get(&ticket).cloned()) else { return };
     let mut waiting = waiting.borrow_mut();
     waiting.progress.push_back(data);

@@ -33,7 +33,7 @@ fn an_idle_window_asks_for_no_frame() {
     stage.audit("Recording while idle");
 }
 
-/// The input of a pass while the window is minimized: eframe runs only the logic then.
+/// The input of a pass while the window is minimized: the loop runs only the logic then.
 fn minimized() -> RawInput {
     let info =
         ViewportInfo { minimized: Some(true), focused: Some(false), ..ViewportInfo::default() };

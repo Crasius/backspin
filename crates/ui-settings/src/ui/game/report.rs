@@ -23,7 +23,7 @@ use crate::page::SettingsPage;
 use crate::save::When;
 use crate::texts::GameText;
 use crate::ui::card::{self, Words};
-use crate::ui::{bind, controls, wrap};
+use crate::ui::{bind, controls};
 
 const TITLE: Text = text!("report.title");
 
@@ -60,7 +60,7 @@ fn paragraph(ui: &mut Ui, words: &str) {
     let ink = theme::palette(ui.ctx()).text_secondary;
     let inset = tokens::SPACE_L;
     let room = (ui.available_width() - 2.0 * inset).max(1.0);
-    let body = wrap::wrapped(ui, words, TypeRole::Small.font(), ink, room);
+    let body = controls::wrapped(ui, words, TypeRole::Small.font(), ink, room);
     let size = vec2(ui.available_width(), body.size().y);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, words));

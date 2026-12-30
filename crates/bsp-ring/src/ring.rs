@@ -10,10 +10,11 @@ use bsp_model::clip::AudioTrackKind;
 use bsp_model::time::{HNS_PER_SEC, TimeSpan, Timestamp};
 use bsp_model::units::ByteSize;
 
-use crate::arena::{Arena, Lost};
+use crate::arena::Arena;
+use crate::arena::limit::{self, Lost};
 use crate::block::{Block, NEVER, VIDEO};
 use crate::snapshot::{PacketKind, Snapshot};
-use crate::spill::{self, SlotStore, SpillWorker};
+use crate::spill::{self, RamLimit, SlotStore, SpillWorker};
 
 /// Whether a video packet starts a GOP.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -48,6 +49,9 @@ struct Closed {
 pub enum CutGap {
     /// It holds nothing the clip could show.
     Nothing,
+    /// SSD mode: the clip's moment was given up while the drive had fallen behind, and so was
+    /// what led up to it, or it left the ring since (`crate::spill`, The limit).
+    GivenUp,
     /// SSD mode: its drive has fallen behind, and the snapshot would hold RAM the ring needs to
     /// go on (`crate::spill`, The limit).
     NoRam,
@@ -61,8 +65,8 @@ struct Keyframe {
     /// first.
     before: Option<Timestamp>,
     /// The break it is the first keyframe after, so a stretch begins here (crate doc,
-    /// Stretches). Read it through [`ReplayRing::starts_stretch`], which also counts the ring's
-    /// oldest keyframe, whatever this says.
+    /// Stretches). Whether one begins says [`ReplayRing::starts_stretch`], which also counts the
+    /// ring's oldest keyframe; why nothing is held before it says this, for that one too.
     after: Option<Break>,
 }
 
@@ -83,6 +87,10 @@ struct Stretch {
 /// with more of them grows the queue as it fills.
 const KEYFRAMES_PER_SEC: u64 = 1;
 const SPAN_MARGIN_SECS: u64 = 2;
+
+/// The packets a second the lists of their records are reserved for, over the same span: above the
+/// 381 of 240 fps with three tracks. Our own number.
+const PACKETS_PER_SEC: u64 = 512;
 
 /// Smallest and largest arena block in memory mode; between them a block is 1/64 of the budget.
 const MIN_BLOCK: u64 = 1 << 20;
@@ -166,6 +174,8 @@ pub struct ReplayRing {
     /// Set while the next keyframe begins a stretch: parked ([`ReplayRing::park`]), or packets
     /// given up.
     closed: Option<Closed>,
+    /// Since [`ReplayRing::park`], up to the next keyframe.
+    is_parked: bool,
     stats: RingStats,
 }
 
@@ -179,19 +189,20 @@ impl ReplayRing {
 
     /// The same ring in SSD mode (`crate::spill`): blocks of `block` (rounded up to
     /// [`crate::SPILL_ALIGN`]) leave RAM for the [`crate::spill_slots`] slots of `store` once
-    /// closed. All its blocks in RAM, those of snapshots included, hold at most `ram`, whatever
-    /// the store does (`crate::spill`, The limit). Run the returned worker on a thread of its own.
+    /// closed. All its blocks in RAM, those of snapshots included, stay within `ram` together with
+    /// those of every other ring that was given it, whatever the store does (`crate::spill`, The
+    /// limit). Run the returned worker on a thread of its own.
     pub fn with_spill(
         budget: ByteSize,
         max_span: TimeSpan,
         store: Arc<dyn SlotStore>,
-        (block, ram): (ByteSize, ByteSize),
+        (block, ram): (ByteSize, RamLimit),
     ) -> (Self, SpillWorker) {
         let block = spill::aligned_block(block);
         let slots = spill::spill_slots(budget, block);
         let block = usize::try_from(block.as_bytes()).unwrap_or(spill::SPILL_ALIGN);
         let (spill, worker) = spill::pair(store, slots, block);
-        let arena = Arena::new(block, budget.as_bytes(), Some((spill, ram.as_bytes())));
+        let arena = Arena::new(block, budget.as_bytes(), Some((spill, ram)));
         (Self::with_arena(arena, budget, max_span), worker)
     }
 
@@ -203,20 +214,24 @@ impl ReplayRing {
             keyframes: VecDeque::new(),
             awaiting_keyframe: true,
             closed: None,
+            is_parked: false,
             stats: RingStats::default(),
         };
-        ring.reserve_keyframes();
+        ring.reserve_index();
         ring
     }
 
-    /// Makes room for every keyframe of `max_span`. Here, at the ring's making and with new
-    /// limits, and so on the caller's thread: no later push grows the queue.
-    fn reserve_keyframes(&mut self) {
+    /// Makes room for every keyframe of `max_span` and for the lists of the packets' records.
+    /// Here, at the ring's making and with new limits, and so on the caller's thread: no later
+    /// push grows them.
+    fn reserve_index(&mut self) {
         let seconds = u64::try_from(self.max_span.as_hns() / HNS_PER_SEC).unwrap_or(0);
-        let room = seconds.saturating_add(SPAN_MARGIN_SECS).saturating_mul(KEYFRAMES_PER_SEC);
+        let seconds = seconds.saturating_add(SPAN_MARGIN_SECS);
+        let room = seconds.saturating_mul(KEYFRAMES_PER_SEC);
         // A span no address space holds reserves nothing; the queue then grows as it fills.
         let Ok(room) = usize::try_from(room) else { return };
         self.keyframes.reserve(room.saturating_sub(self.keyframes.len()));
+        self.arena.reserve_records(seconds.saturating_mul(PACKETS_PER_SEC));
     }
 
     /// Another byte budget and span for the running ring (crate doc, New limits while it runs):
@@ -227,7 +242,7 @@ impl ReplayRing {
         self.budget = budget.as_bytes();
         self.max_span = max_span;
         self.evict();
-        self.reserve_keyframes();
+        self.reserve_index();
         Released(self.arena.set_budget(self.budget))
     }
 
@@ -245,6 +260,7 @@ impl ReplayRing {
         let end = self.newest_video();
         self.closed.get_or_insert(Closed { why: Break::Parked, end, lost_to: NEVER });
         self.awaiting_keyframe = true;
+        self.is_parked = true;
     }
 
     /// Copies one encoded video packet into the ring and evicts what no longer fits. Packets
@@ -282,6 +298,7 @@ impl ReplayRing {
             let before = closed.map_or(before, |closed| closed.end);
             self.keyframes.push_back(Keyframe { pts, before, after: closed.map(|c| c.why) });
             self.awaiting_keyframe = false;
+            self.is_parked = false;
         }
         self.stats.video_packets += 1;
         self.evict();
@@ -314,15 +331,16 @@ impl ReplayRing {
     /// pts in the same window. The stretch that holds `anchor` serves it; an anchor in a hole takes
     /// the one after it, or the one before it where packets were given up. The snapshot shares the
     /// blocks, so it stays valid while the ring evicts them. [`CutGap::Nothing`] when no stretch
-    /// serves the anchor or the window ends before the stretch's first keyframe.
+    /// serves the anchor or the window ends before the stretch's first keyframe, and
+    /// [`CutGap::GivenUp`] when the drive is why.
     pub fn snapshot(
         &mut self,
         start: Timestamp,
         end: Timestamp,
         anchor: Timestamp,
     ) -> Result<Snapshot, CutGap> {
-        let (first_key, end) = self.window(start, end, anchor).ok_or(CutGap::Nothing)?;
-        let window = self.arena.share(first_key, end)?;
+        let (first_key, end) = self.window(start, end, anchor)?;
+        let window = self.arena.share((first_key, end), self.is_parked)?;
         self.stats.snapshots += 1;
         Ok(Snapshot::new(window, first_key, self.arena.disk_access()))
     }
@@ -333,16 +351,16 @@ impl ReplayRing {
         start: Timestamp,
         end: Timestamp,
         anchor: Timestamp,
-    ) -> Option<(Timestamp, Timestamp)> {
+    ) -> Result<(Timestamp, Timestamp), CutGap> {
         if end < start {
-            return None;
+            return Err(CutGap::Nothing);
         }
         let stretch = self.serving(anchor, (start, end))?;
         let at_or_before = self.keyframes.partition_point(|k| k.pts <= start);
         let from = at_or_before.saturating_sub(1).clamp(stretch.first, stretch.next - 1);
-        let first_key = self.keyframes.get(from)?.pts;
+        let first_key = self.keyframes.get(from).ok_or(CutGap::Nothing)?.pts;
         let end = stretch.end.map_or(end, |last| end.min(last));
-        (end >= first_key).then_some((first_key, end))
+        if end >= first_key { Ok((first_key, end)) } else { Err(CutGap::Nothing) }
     }
 
     /// The time the held stretches cover, each from its first keyframe to its last video packet;
@@ -380,12 +398,6 @@ impl ReplayRing {
     /// snapshots still hold are not counted.
     pub fn memory(&self) -> ByteSize {
         ByteSize::from_bytes(self.arena.memory())
-    }
-
-    /// SSD mode: the RAM of every block, the ones only snapshots still read included: what the
-    /// limit bounds (`crate::spill`, The limit).
-    pub fn ram_of_every_block(&self) -> ByteSize {
-        ByteSize::from_bytes(self.arena.total())
     }
 
     pub fn block_size(&self) -> ByteSize {
@@ -431,15 +443,18 @@ impl ReplayRing {
     /// that holds `anchor`. An anchor in a hole takes the first that begins after it and at or
     /// before `end`, since a parked ring missed nothing; where packets were given up, the footage
     /// after the hole is another moment's, and the clip shows the way up to it instead: the
-    /// stretch before, when the window reaches into it.
-    fn serving(&self, anchor: Timestamp, (start, end): (Timestamp, Timestamp)) -> Option<Stretch> {
+    /// stretch before, when the window reaches into it. So it is too when that stretch has left the
+    /// ring and the hole is what its oldest keyframe follows.
+    fn serving(
+        &self,
+        anchor: Timestamp,
+        (start, end): (Timestamp, Timestamp),
+    ) -> Result<Stretch, CutGap> {
         let begins = |i: usize| self.keyframes.get(i).map(|k| k.pts);
         let starts = (0..self.keyframes.len()).filter(|&i| self.starts_stretch(i));
         let after = starts.clone().find(|&i| begins(i).is_some_and(|pts| pts > anchor));
         let holding = starts.take_while(|&i| Some(i) != after).last();
         let why = match after {
-            // Nothing is known of what came before the oldest keyframe.
-            Some(0) => None,
             Some(i) => self.keyframes.get(i).and_then(|key| key.after),
             None => self.closed.map(|closed| closed.why),
         };
@@ -448,30 +463,59 @@ impl ReplayRing {
                 .end
                 .is_none_or(|last| anchor <= last || (why == Some(Break::GivenUp) && start <= last))
         {
-            return Some(stretch);
+            return Ok(stretch);
         }
         if why == Some(Break::GivenUp) {
-            return None;
+            return Err(CutGap::GivenUp);
         }
-        let first = after.filter(|&i| begins(i).is_some_and(|pts| pts <= end))?;
-        Some(self.stretch(first))
+        let first = after.filter(|&i| begins(i).is_some_and(|pts| pts <= end));
+        first.map(|first| self.stretch(first)).ok_or(CutGap::Nothing)
     }
 
     /// Makes sure that SSD mode's RAM limit has room for a packet of `len` bytes at `pts`: what
     /// waits for a drive that has fallen behind is given up, oldest first, whole groups of
-    /// pictures with their sound (`crate::spill`, The limit). `false` when nothing can be.
+    /// pictures with their sound (`crate::spill`, The limit). `false`, with nothing given up, when
+    /// all of it would not be enough.
     fn make_room(&mut self, pts: Timestamp, len: usize) -> bool {
         self.arena.take_completions();
-        while self.arena.lacks_ram(pts, len) {
-            let keyframes = &self.keyframes;
-            let next_key = |lost_to: Timestamp| {
-                let next = keyframes.partition_point(|key| key.pts <= lost_to);
-                keyframes.get(next).map(|key| key.pts)
-            };
-            let Some(lost) = self.arena.give_up(next_key) else { return false };
-            self.cut_out(lost);
+        let short = limit::short_of(&self.arena, pts, len);
+        if short == 0 {
+            return true;
+        }
+        if limit::reclaimable(&mut self.arena) < short {
+            return false;
+        }
+        while limit::short_of(&self.arena, pts, len) > 0 {
+            if !self.give_up_oldest() {
+                return false;
+            }
         }
         true
+    }
+
+    /// Gives up the oldest group that waits in RAM; `false` when there is none.
+    fn give_up_oldest(&mut self) -> bool {
+        let keyframes = &self.keyframes;
+        let next_key = |lost_to: Timestamp| {
+            let next = keyframes.partition_point(|key| key.pts <= lost_to);
+            keyframes.get(next).map(|key| key.pts)
+        };
+        let Some(lost) = limit::give_up(&mut self.arena, next_key) else { return false };
+        self.cut_out(lost);
+        true
+    }
+
+    /// Another ring takes over from this parked one (`crate::spill`, The limit, Several rings):
+    /// gives up what waits here for the drive, oldest first, until all rings together hold at most
+    /// half the RAM they may. Frees it under the caller's lock, which no push waits for.
+    pub fn make_way(&mut self) {
+        self.arena.take_completions();
+        while limit::is_past_half(&self.arena) {
+            // What was given up goes to the pool first.
+            if !self.arena.empty_pool() && !self.give_up_oldest() {
+                return;
+            }
+        }
     }
 
     /// Takes the time of `lost` out of the stretches: the one it lies in ends at the last frame
@@ -503,10 +547,16 @@ impl ReplayRing {
     }
 
     /// The time the ring lost at SSD mode's RAM limit, as long as the holes are in it: each from
-    /// the last frame before it to the next keyframe, the newest up to the newest packet.
+    /// the last frame before it to the next keyframe, the newest up to the newest packet. Of one
+    /// whose footage before it has left the ring, what lies in the newest `max_span`.
     pub fn given_up(&self) -> TimeSpan {
-        let holes = self.keyframes.iter().skip(1).filter(|key| key.after == Some(Break::GivenUp));
-        let held = holes.filter_map(|key| Some(key.pts.since(key.before?)));
+        let oldest = self.newest_video().map_or(NEVER, |newest| newest - self.max_span);
+        let holes = self.keyframes.iter().enumerate();
+        let holes = holes.filter(|(_, key)| key.after == Some(Break::GivenUp));
+        let held = holes.filter_map(|(index, key)| {
+            let from = if index == 0 { key.before?.max(oldest) } else { key.before? };
+            (key.pts > from).then(|| key.pts.since(from))
+        });
         let open = self.closed.filter(|closed| closed.why == Break::GivenUp);
         let open = open.and_then(|closed| Some(closed.lost_to.since(closed.end?)));
         held.chain(open).fold(TimeSpan::ZERO, |sum, hole| sum + hole)

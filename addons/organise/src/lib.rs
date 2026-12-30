@@ -158,8 +158,10 @@ impl Organise {
 
     fn name_new(&self, id: Id, clears_filter: bool) {
         self.naming.set(Some(id));
-        let shows = Shows { clears_filter, ..self.shows(id) };
-        app::open(Target::Wall(shows));
+        let shown =
+            self.shelf.read(|shelf| shelf.tree.get(id).map(|own| rail::shown(&shelf.tree, own)));
+        let Some(shown) = shown else { return };
+        app::open(Target::Wall(Shows { clips: self.clips_in(id), clears_filter, ..shown }));
     }
 
     fn rename(&self, id: Id, name: String) -> Result {

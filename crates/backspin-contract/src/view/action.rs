@@ -7,12 +7,17 @@ use crate::clip::ClipId;
 use crate::group::Group;
 use crate::is_default;
 
-/// Clips a node puts on the wall when it is clicked, without asking the add-on.
+/// Clips a node puts on the wall when it is clicked.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Shows {
     /// What the wall is called then.
     pub title: String,
+    /// They stand there in the same frame. A line of the rail with a key has none here: the app
+    /// asks for them once the user comes to it and for as long as the wall shows it
+    /// ([`crate::place::Subject::Shown`]), so the rail is as small with ten thousand clips as with
+    /// ten.
+    #[serde(skip_serializing_if = "is_default")]
     pub clips: Vec<ClipId>,
     /// The add-on's own name for it. By it the app knows the node again: it is lit while the
     /// wall shows it, the wall follows when its clips change, and goes back to all clips when no

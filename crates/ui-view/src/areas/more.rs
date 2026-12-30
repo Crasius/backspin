@@ -127,7 +127,7 @@ fn title(own: &LeftOut, all: &[LeftOut]) -> String {
 }
 
 /// What the user calls the area `name`. One of an add-on has no words but its name.
-fn area(name: &str) -> String {
+pub(super) fn area(name: &str) -> String {
     let last = name.rsplit('/').next().unwrap_or(name);
     let words = match name {
         "backspin/player/picture" => t!("areas.picture"),

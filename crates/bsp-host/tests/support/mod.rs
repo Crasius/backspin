@@ -268,6 +268,18 @@ impl App {
         self.until(|notice| is_it(notice).then_some(()));
     }
 
+    /// Waits for the next content of each of these views, whatever it is.
+    pub fn shown_all(&self, views: &[u64]) {
+        let mut open = views.to_vec();
+        while !open.is_empty() {
+            let shown = self.until(|notice| match notice {
+                FromHost::Shown { view, .. } if open.contains(&view.0) => Some(view.0),
+                _ => None,
+            });
+            open.retain(|view| *view != shown);
+        }
+    }
+
     /// Waits for the next content of any view.
     pub fn shown_any(&self) {
         self.until(|notice| matches!(notice, FromHost::Shown { .. }).then_some(()));

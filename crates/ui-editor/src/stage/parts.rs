@@ -53,8 +53,8 @@ pub(super) fn panels(ui: &Ui, places: &Places) {
 
 /// Rounds the picture to the corners of its `panel` (`.pn` with `overflow: hidden`: 10 outside,
 /// 9 inside the 1 px line): the page's ground over what the picture painted outside the inner
-/// rounded edge, then the panel's line again. The player's picture is a GL callback that cannot
-/// be clipped to a curve, so its corners are painted over.
+/// rounded edge, then the panel's line again. The player's film stands below the interface, which
+/// cuts it square, so its corners are painted over.
 pub(super) fn round_picture(ui: &Ui, panel: Rect) {
     let palette = theme::palette(ui.ctx());
     let radius = f32::from(tokens::RADIUS_MEDIUM) - 1.0;

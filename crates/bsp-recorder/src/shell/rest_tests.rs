@@ -1,68 +1,125 @@
-//! The drain's rest on the recorder's window (`crate::platform`, window, drain): what the thread
-//! does between the first report after a pause and its read.
+//! The drain on the recorder's window (`crate::platform`, window, drain) while the user leaves the
+//! game: what was queued before the capture began, a rest, and a timer that does not start again.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
-use bsp_input::InputLog;
+use bsp_input::{InputLog, KeyState, LogReader, Track};
 use bsp_model::settings::RecordingSettings;
 use bsp_model::time::{ManualClock, TimeSpan, Timestamp, WallTime};
 
 use super::tests::window_turn;
 use super::*;
-use crate::input::{DRAIN_PERIOD, RawBatch, RawMouse, RawQueue, RawReport};
+use crate::input::{DRAIN_PERIOD, RawBatch, RawKey, RawQueue, RawReport, Shown};
 
 /// The empty drains after which the timer rests (`crate::input`, submodule `drain`).
 const RESTS_AFTER: u32 = 8;
+/// The recorded game's process and another program's.
+const GAME: u32 = 40;
+const CHAT: u32 = 41;
+/// The scan codes and virtual keys of A, W, the left Shift and D.
+const A: (u16, u16) = (0x1E, 0x41);
+const W: (u16, u16) = (0x11, 0x57);
+const SHIFT: (u16, u16) = (0x2A, 0x10);
+const D: (u16, u16) = (0x20, 0x44);
 
-/// A queue without a report until the drain rests; then one waits, and a message stands for the
-/// wake-up it gives. No input is synthesised (AC-03).
-struct Paused {
+fn pressed((make_code, vkey): (u16, u16)) -> RawReport {
+    RawReport::Key(RawKey { make_code, flags: 0, vkey, has_device: true })
+}
+
+/// A window thread's queue of made-up reports; none is synthesised (AC-03). The first read brings
+/// A, typed before the capture began, the second W and Shift, and then nothing comes until the
+/// drain rests. The user switches to the chat then and types D: it waits, and a message stands for
+/// the wake-up it gives.
+struct Typed {
     window: WindowHandle,
+    shown: Shown,
     reads: Rc<Cell<u32>>,
 }
 
-impl RawQueue for Paused {
+impl RawQueue for Typed {
     fn capacity(&self) -> usize {
-        1
+        2
     }
 
     fn read(&mut self, batch: &mut RawBatch) -> io::Result<bool> {
-        self.reads.set(self.reads.get() + 1);
-        if self.reads.get() == RESTS_AFTER {
-            self.window.post_close()?;
-        } else if self.reads.get() > RESTS_AFTER {
-            batch.push(RawReport::Mouse(RawMouse::default()));
+        let read = self.reads.get();
+        self.reads.set(read + 1);
+        match read {
+            0 => assert!(batch.push(pressed(A))),
+            1 => assert!(batch.push(pressed(W)) && batch.push(pressed(SHIFT))),
+            _ if read == 1 + RESTS_AFTER => {
+                self.shown.switch_to(CHAT);
+                self.window.post_close()?;
+            }
+            _ if read > 1 + RESTS_AFTER => {
+                assert!(batch.push(pressed(D)));
+                self.window.post_mail()?;
+            }
+            _ => {}
         }
         Ok(false)
     }
 
     fn waits(&mut self) -> bool {
-        self.reads.get() == RESTS_AFTER
+        self.reads.get() == 2 + RESTS_AFTER
     }
 }
 
-/// The user leaves the game while the drain rests and moves the mouse elsewhere: the foreground is
-/// asked before that movement is read, so the capture's gate closes before it.
-#[test]
-#[ignore = "display: creates the recorder's hidden window"]
-fn the_foreground_is_asked_before_the_first_report_after_a_rest_is_read() {
+/// Runs the recorder's window over [`Typed`] until D was handed to the capture; the timer that
+/// should start for it does not when `refused`, and D comes as a message then.
+fn left_while_the_drain_rests(refused: bool) -> LogReader {
     let _turn = window_turn();
     let clock: Arc<dyn Clock> =
         Arc::new(ManualClock::new(Timestamp::default(), WallTime::default()));
     let (writer, reader) = InputLog::start(clock.now(), TimeSpan::from_secs(120));
-    let capture = InputCapture::new(writer, reader);
+    let (shown, front) = Shown::new(GAME);
+    let capture = InputCapture::new(writer, reader.clone(), front);
     let window = HiddenWindow::create(clock, || {}, Some(capture)).unwrap();
     let reads = Rc::new(Cell::new(0));
-    let queue = Paused { window: window.handle(), reads: Rc::clone(&reads) };
+    let queue = Typed { window: window.handle(), shown, reads: Rc::clone(&reads) };
     window.drain_from(Box::new(queue)).unwrap();
-    let recorded = Capture::of(&RecordingSettings::default());
-    assert_eq!(HiddenWindow::keep_input(recorded, true), None);
     window.set_drain(Some(DRAIN_PERIOD)).unwrap();
+    let recorded = Capture::of(&RecordingSettings::default());
+    assert_eq!(window.keep_input(recorded, Some(GAME)), None);
+    assert_eq!(reads.get(), 1, "what was queued is read before the capture begins");
+    if refused {
+        window.refuse_timer();
+    }
     window.run(|_, event| match event {
-        WindowEvent::Poll => ControlFlow::Break(()),
+        // The drain is gone: reports are messages again.
+        WindowEvent::Close if refused => {
+            HiddenWindow::as_message(pressed(D));
+            ControlFlow::Break(())
+        }
+        WindowEvent::Mail => ControlFlow::Break(()),
+        WindowEvent::Poll => unreachable!("no poll runs here, and nothing waits for one"),
         _ => ControlFlow::Continue(()),
     });
-    assert_eq!(reads.get(), RESTS_AFTER, "the report still waits when the foreground is asked");
+    assert_eq!(reads.get(), 2 + RESTS_AFTER + u32::from(!refused));
     window.set_drain(None).unwrap();
+    reader
+}
+
+/// Regression: when the timer did not start again after a rest, the loop took the report as a
+/// message without asking who was in front, and what the user typed into another program, with the
+/// keys held at the switch, was in the track.
+#[test]
+#[ignore = "display: creates the recorder's hidden window"]
+fn nothing_typed_elsewhere_is_kept_after_a_rest_whether_or_not_the_timer_starts() {
+    for refused in [false, true] {
+        // A thread of its own: the capture belongs to the thread that made the window.
+        let run = thread::spawn(move || left_while_the_drain_rests(refused));
+        let reader = run.join().unwrap();
+        let mut track = Track::default();
+        let start = Timestamp::default();
+        reader.copy(start, start, start + TimeSpan::from_secs(1), &mut track);
+        let keys: Vec<_> = track.keys.iter().map(|sample| (sample.vkey, sample.state)).collect();
+        let (down, up) = (KeyState::Down, KeyState::Up);
+        let held = [(0x57, down), (0x10, down)];
+        assert_eq!(keys[..2], held, "refused: {refused}");
+        let mut released = keys[2..].to_vec();
+        released.sort_by_key(|(vkey, _)| *vkey);
+        assert_eq!(released, [(0x10, up), (0x57, up)], "refused: {refused}, and nothing else");
+    }
 }

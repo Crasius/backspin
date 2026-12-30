@@ -43,7 +43,8 @@ const MOST_OPENINGS: usize = 16;
 
 /// An open view: which add-on shows what in it, about what.
 pub(super) struct Open {
-    pub(super) client: ClientId,
+    /// Whose window it is in; `None` for one that is asked for a point (`points`).
+    pub(super) client: Option<ClientId>,
     pub(super) addon: String,
     pub(super) contribution: String,
     pub(super) about: About,
@@ -114,7 +115,7 @@ impl Core {
                 self.hello(client, Peer { who, speaks }, contract);
             }
             ToHost::Show { view, addon, contribution, about } => {
-                self.show(client, view, Open { client, addon, contribution, about });
+                self.show(client, view, Open { client: Some(client), addon, contribution, about });
             }
             ToHost::Hide(view) => {
                 if let Some(view) = self.view_of.remove(&(client, view)) {
@@ -252,8 +253,12 @@ impl Core {
             self.recorder_gone();
         }
         self.behave();
-        let views: Vec<ViewId> =
-            self.views.iter().filter(|(_, open)| open.client == client).map(|(v, _)| *v).collect();
+        let views: Vec<ViewId> = self
+            .views
+            .iter()
+            .filter(|(_, open)| open.client == Some(client))
+            .map(|(v, _)| *v)
+            .collect();
         for view in views {
             self.hide(view);
         }
@@ -323,7 +328,7 @@ impl Core {
         }
     }
 
-    fn hidden(&self, view: ViewId, id: &str) {
+    pub(super) fn hidden(&self, view: ViewId, id: &str) {
         if let Some(up) = self.addons.get(id).and_then(|own| own.up.as_ref()) {
             up.mail.send(Letter::Message(ToAddon::Hide(view)));
         }
@@ -358,7 +363,11 @@ impl Core {
     pub(super) fn tell(&mut self) {
         match std::mem::replace(&mut self.untold, Untold::Nothing) {
             Untold::Nothing => {}
-            untold => self.tell_addons(untold == Untold::Packages),
+            untold => {
+                self.tell_guests();
+                self.tell_points();
+                self.tell_addons(untold == Untold::Packages);
+            }
         }
         if !std::mem::replace(&mut self.is_told_jobs, true) {
             self.windows_hear(&FromHost::Jobs(self.job_list()));

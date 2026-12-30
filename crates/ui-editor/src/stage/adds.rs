@@ -17,7 +17,7 @@ use backspin_contract::clip;
 use backspin_contract::link::About;
 use backspin_contract::place::{Content, Place};
 use bsp_model::ids::ClipId;
-use ui_view::{Added, Places};
+use ui_view::{Added, Painter, Places};
 
 use super::Mode;
 use super::session::Session;
@@ -56,6 +56,19 @@ pub(super) struct Here {
     pub panels: Vec<Stands>,
     /// Parts of the clip's details.
     pub details: Vec<Stands>,
+    /// The same without panels and parts, for the details while those stand somewhere else.
+    bare: Option<Box<Self>>,
+}
+
+impl Here {
+    /// What the app's own details show in what `painter` draws: without the panels and parts that an
+    /// add-on put among the others of its own details.
+    pub fn in_details(&self, painter: &Painter<'_>) -> &Self {
+        match &self.bare {
+            Some(bare) if painter.has_moved(DETAILS) => bare,
+            _ => self,
+        }
+    }
 }
 
 /// What the stage remembers of them.
@@ -73,8 +86,9 @@ pub(super) struct Adds {
 pub const ADDED: [Place; 4] =
     [Place::Moments, Place::Lane, Place::PlayerPanel, Place::PlayerDetails];
 
-/// The Viewer as an area add-ons stand in ([`super::viewer::areas`]).
+/// The Viewer as an area add-ons stand in ([`super::viewer::areas`]), and the details in it.
 pub const PLAYER: &str = "backspin/player";
+pub(super) const DETAILS: &str = "backspin/player/details";
 
 impl Adds {
     /// Asks for everything add-ons add to the clip of `session` on `mode`'s page.
@@ -86,8 +100,13 @@ impl Adds {
             Some(Tells { added, content })
         });
         session.hear(told.collect());
+        // Among others in what replaced the details, who arranges them asks: one behind a tab is not.
+        let has_moved = places.has_moved(DETAILS);
         let mut standing = |place: &Place| -> Vec<Stands> {
             let all = places.at(place, Some(&game)).into_iter();
+            if has_moved && *place != Place::Lane {
+                return all.map(|added| Stands { added, content: None }).collect();
+            }
             all.filter_map(|added| self.stands(added.clone(), places.show(&added, about(id))))
                 .collect()
         };
@@ -100,7 +119,9 @@ impl Adds {
         if !is_viewer {
             details.clear();
         }
-        let here = Here { about: about(id), game, lanes, panels, details };
+        let bare = Here { about: about(id), game: game.clone(), ..Here::default() };
+        let bare = Some(Box::new(bare));
+        let here = Here { about: about(id), game, lanes, panels, details, bare };
         self.details.follow(&here);
         here
     }

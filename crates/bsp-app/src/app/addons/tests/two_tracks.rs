@@ -151,7 +151,7 @@ pub(super) fn hosted(
 pub(super) fn player_on(clock: Arc<dyn Clock>, sound: Sound) -> (Player, Wakes) {
     let wakes = Wakes::new();
     let env = Env { clock, sound, wake: wakes.wake() };
-    (Player::with_surface(env, Box::<NoSurface>::default()), wakes)
+    (Player::with_surface(env, Box::new(Nowhere)), wakes)
 }
 
 /// The name `ui_player` gives the thread of its null output (`Sound::Null`).

@@ -9,7 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use backspin::test::{InHand, OnIt, Shot, carries, is_called, takes_there};
-use backspin_contract::place::{Content, Place, Stands};
+use backspin_contract::place::{Content, Contribution, Place};
 use backspin_contract::view::{LiveValue, Node, Spot, State};
 use backspin_contract::{area, decode};
 use bsp_model::settings::Theme;
@@ -20,7 +20,7 @@ use egui_kittest::kittest::Queryable;
 use ui_theme::theme;
 
 use crate::project::Project;
-use crate::stand::{Stand, around};
+use crate::stand::{Author, Guest, Stand, around};
 use crate::{Result, build, say};
 
 /// A page as it is in a window of common size, and what stands beside something else.
@@ -111,8 +111,10 @@ impl Wanted {
     }
 }
 
-/// Draws what the tests of `projects` show.
+/// Draws what the tests of `projects` show. All run before the first is drawn, for what one has in a
+/// region of another stands there.
 pub(crate) fn shot(projects: &[Project], wanted: &Wanted) -> Result {
+    let mut all: Vec<(Author, PathBuf, Vec<View>)> = Vec::new();
     for own in projects {
         let Some(code) = &own.code else { continue };
         let folder = code.target.join("shots").join(&own.package.id);
@@ -126,13 +128,18 @@ pub(crate) fn shot(projects: &[Project], wanted: &Wanted) -> Result {
                 own.package.id
             ));
         }
-        for View { name, place, stands, mut node, pose } in views {
-            let given = pose.size.map(|own| own + around(&place) + PANEL);
-            let usual = given.unwrap_or_else(|| usual(&place));
+        all.push((own.author(), folder, views));
+    }
+    let guests = guests(all.iter().map(|(author, _, views)| (author, &views[..])));
+    for (author, folder, views) in all {
+        for View { name, own, mut node, pose } in views {
+            let given = pose.size.map(|size| size + around(&own.place) + PANEL);
+            let usual = given.unwrap_or_else(|| usual(&own.place));
             stop_clocks(&mut node);
             for (what, state, size) in wanted.pictures(usual) {
                 let forced = pose.forced().and(Forced::all(state));
-                let stand = Stand::new(&own.author(), (&place, stands, &node), forced);
+                let mut stand = Stand::new(&author, (&own, &node), forced);
+                stand.stands_with(&guests);
                 let light = if wanted.is_light { LIGHT } else { "" };
                 let file = folder.join(format!("{name}{what}{light}.png"));
                 say(draw((stand, &pose, &node), size, wanted.is_light, &file)?.display());
@@ -172,10 +179,27 @@ fn forget(folder: &Path, is_light: bool) -> Result {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct View {
     pub name: String,
-    pub place: Place,
-    pub stands: Stands,
+    /// What it is in the add-on's `setup`.
+    pub own: Contribution,
     pub node: Node,
     pub pose: Pose,
+}
+
+/// What stands in a region of whoever opens it: of each such thing an add-on has the first view its
+/// tests show.
+pub(crate) fn guests<'v>(all: impl Iterator<Item = (&'v Author, &'v [View])>) -> Vec<Guest> {
+    let mut guests: Vec<Guest> = Vec::new();
+    for (author, views) in all {
+        for View { own, node, .. } in views {
+            let is_it = |before: &Guest| before.author.id == author.id && before.own.id == own.id;
+            if matches!(own.place, Place::Region(_)) && !guests.iter().any(is_it) {
+                let mut node = node.clone();
+                stop_clocks(&mut node);
+                guests.push(Guest { author: author.clone(), own: own.clone(), node });
+            }
+        }
+    }
+    guests
 }
 
 /// What a test did to a view, beside what the add-on made of it.
@@ -223,12 +247,12 @@ pub(crate) fn handed_over(folder: &Path) -> Result<Vec<View>> {
         let wrong = |error: &dyn std::fmt::Display| format!("{}: {error}", file.display());
         let bytes = fs::read(&file).map_err(|error| wrong(&error))?;
         let shot = decode::<Shot>(&bytes).map_err(|error| wrong(&error))?;
-        let Shot { place, stands, content, size, hovered, focused, held, is_still } = shot;
+        let Shot { own, content, size, hovered, focused, held, is_still } = shot;
         let pose = Pose { size: size.map(Vec2::from), hovered, focused, held, is_still };
         let name = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         // An empty place is a view without anything in it.
         let node = if let Content::View(node) = content { node } else { Node::default() };
-        views.push(View { name, place, stands, node, pose });
+        views.push(View { name, own, node, pose });
         let _stays = fs::remove_file(&file);
     }
     Ok(views)
@@ -344,6 +368,7 @@ mod tests {
     use super::*;
     use crate::stand::Author;
     use backspin_contract::Blob;
+    use backspin_contract::place::Stands;
     use backspin_contract::view::{
         Amount, Follows, Kind, Length, Live, On, Reaction, Room, Takes, TextStyle,
     };
@@ -373,6 +398,20 @@ mod tests {
         let one = hover_too.pictures(PART);
         assert_eq!(one[1], ("-hover".to_owned(), Some(State::Hover), PART));
         assert!(read_widths("wide").is_err() && read_widths("20").is_err());
+    }
+
+    fn page() -> Contribution {
+        Contribution::new("page", Place::Page, "A page")
+    }
+
+    /// Something in the area `area`.
+    fn at(area: &str, stands: Stands) -> Contribution {
+        let own = Contribution::new("own", Place::Region(area.into()), "");
+        Contribution { stands, ..own }
+    }
+
+    fn author(id: &str) -> Author {
+        Author { id: id.into(), name: id.to_uppercase(), folder: PathBuf::new() }
     }
 
     fn ace() -> OnIt {
@@ -405,8 +444,8 @@ mod tests {
         node.look.lives = vec![Live { key: "t".into(), value: clock, ..Live::default() }];
         stop_clocks(&mut node);
         let pose = Pose { size: Some(vec2(300.0, 400.0)), hovered: Some(ace()), ..Pose::default() };
-        let author = Author { id: "a".into(), name: "A".into(), folder: PathBuf::new() };
-        let stand = Stand::new(&author, (&Place::Page, Stands::Beside, &node), pose.forced());
+        let author = author("a");
+        let stand = Stand::new(&author, (&page(), &node), pose.forced());
         stand.lists(true);
         let mut harness = stands(stand, vec2(300.0, 400.0) + around(&Place::Page) + PANEL, false);
         let _before = harness.state().drawn();
@@ -429,20 +468,59 @@ mod tests {
         let children =
             vec![region("backspin/player/controls", vec![]), region("test/notes", vec![words])];
         let node = Node { children, ..Kind::Column.into() };
-        let place = Place::Region("backspin/player".into());
-        let author = Author { id: "a".into(), name: "A".into(), folder: PathBuf::new() };
-        let stand = Stand::new(&author, (&place, Stands::Instead, &node), Forced::default());
+        let author = author("a");
+        let stand = Stand::new(
+            &author,
+            (&at("backspin/player", Stands::Instead), &node),
+            Forced::default(),
+        );
         let harness = stands(stand, vec2(300.0, 400.0), false);
         assert!(harness.query_by_label("Too early").is_some());
     }
 
     #[test]
+    fn what_the_others_have_in_a_region_stands_there_as_in_the_app() {
+        let words = |own: &str| Node::from(Kind::text(own, TextStyle::Body));
+        let view =
+            |name: &str, own, node| View { name: name.into(), own, node, pose: Pose::default() };
+        let kind = Kind::Region { name: "league/match".into(), subject: Blob::default() };
+        let of_league = [view("match", page(), kind.into())];
+        let beside = || at("league/match", Stands::Beside);
+        let elsewhere = Contribution { id: "other".into(), ..at("league/other", Stands::Beside) };
+        // Two tests of one thing: the first view is what stands there.
+        let of_tips = [
+            view("a tip", beside(), words("Boots first")),
+            view("no tip", beside(), words("Nothing to say")),
+            view("other", elsewhere, words("Somewhere else")),
+        ];
+        let of_notes = [view("notes", beside(), words("Too greedy"))];
+        let (league, tips, notes) = (author("league"), author("tips"), author("notes"));
+        let all = [(&league, &of_league[..]), (&tips, &of_tips[..]), (&notes, &of_notes[..])];
+        let mut stand = Stand::new(&league, (&page(), &of_league[0].node), Forced::default());
+        stand.stands_with(&guests(all.into_iter()));
+        let mut harness = stands(stand, vec2(300.0, 400.0), false);
+        let sees = |harness: &Harness<'_, Stand>, own: &str| harness.query_by_label(own).is_some();
+        assert!(sees(&harness, "Boots first") && sees(&harness, "Too greedy"));
+        assert!(!sees(&harness, "Nothing to say") && !sees(&harness, "Somewhere else"));
+
+        // One of them says something else after a save, the other one is gone.
+        let of_tips = [view("a tip", beside(), words("Sword first"))];
+        let now = guests([(&tips, &of_tips[..])].into_iter());
+        harness.state_mut().stands_with(&now);
+        harness.run_steps(TIP);
+        assert!(sees(&harness, "Sword first") && !sees(&harness, "Too greedy"));
+    }
+
+    #[test]
     fn what_stands_beside_an_area_is_drawn_with_the_area_beside_it() {
         let node = Kind::text("Loop", TextStyle::Body).into();
-        let place = Place::Region("backspin/player/timeline".into());
-        let author = Author { id: "a".into(), name: "A".into(), folder: PathBuf::new() };
+        let author = author("a");
         let drawn = |how| {
-            let stand = Stand::new(&author, (&place, how, &node), Forced::default());
+            let stand = Stand::new(
+                &author,
+                (&at("backspin/player/timeline", how), &node),
+                Forced::default(),
+            );
             let harness = stands(stand, vec2(300.0, 400.0), false);
             let area = harness.query_by_label("backspin/player/timeline").map(|own| own.rect());
             area.map(|area| (area, harness.get_by_label("Loop").rect()))
@@ -467,8 +545,8 @@ mod tests {
             children: vec![card("One", 1), card("Two", 2), card("Three", 3)],
             ..Kind::Column.into()
         };
-        let author = Author { id: "a".into(), name: "A".into(), folder: PathBuf::new() };
-        let stand = Stand::new(&author, (&Place::Page, Stands::Beside, &node), Forced::default());
+        let author = author("a");
+        let stand = Stand::new(&author, (&page(), &node), Forced::default());
         let mut harness = stands(stand, vec2(300.0, 400.0), false);
         let tops = |harness: &Harness<'_, Stand>| {
             harness.state().lists(true);

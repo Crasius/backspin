@@ -6,12 +6,12 @@ use std::rc::Rc;
 
 use backspin_contract::limits::ANSWERS;
 use backspin_contract::message::{FromAddon, ViewId};
-use backspin_contract::place::Subject;
+use backspin_contract::place::{Stands, Subject};
 use backspin_contract::view::{HandAt, Phase, Value};
 use backspin_contract::{Blob, encode};
 
 use super::held::{self, Local};
-use super::{Draw, Program, passed_over, spawn, subject, with, working_at};
+use super::{Draw, Program, passed_over, points, spawn, subject, with, working_at};
 use crate::action::Handler;
 
 /// A view on the screen.
@@ -21,7 +21,9 @@ pub(super) struct Live {
     /// The method that draws it, for a message to the author; empty where there is none.
     pub(super) method: String,
     /// The area it stands around or instead of, whose parts it can put into its view.
-    pub(super) area: Option<String>,
+    pub(super) area: Option<(String, Stands)>,
+    /// The point it gives to; empty for a view.
+    pub(super) gives_to: String,
     pub(super) draw: Draw,
     pub(super) owner: Rc<dyn Any>,
     pub(super) subject: Rc<Subject>,
@@ -63,6 +65,7 @@ pub(super) fn show(
     let live = Live {
         method: program.method(&contribution).unwrap_or_default(),
         area: program.area(&contribution),
+        gives_to: program.gives_to(&contribution).unwrap_or_default(),
         name: contribution,
         draw,
         owner,
@@ -101,6 +104,8 @@ pub(super) fn hide(program: &Rc<dyn Program>, view: ViewId) {
         own.views.borrow_mut().remove(&view)
     });
     let Some(Live { grips, owner, name, .. }) = gone else { return };
+    points::begins(view);
+    points::ends();
     for (grip, handler) in grips {
         let hand = HandAt { grip, phase: Phase::Cancel, ..HandAt::default() };
         let task = working_at(&name, || handler(&owner, Value::Hand(hand)));
@@ -149,6 +154,36 @@ fn gripped(live: &mut Live, (revision, action): (u64, u32), value: &Value) -> Op
     Some(handler)
 }
 
+/// The struct the view that is being drawn belongs to.
+pub(crate) fn owner_of_drawn() -> Option<Rc<dyn Any>> {
+    with(|own| own.views.borrow().get(&own.drawing.get()?).map(|own| Rc::clone(&own.owner)))
+}
+
+/// The views of the contribution that is being drawn, but this one, that `are_it`.
+fn others(are_it: impl Fn(&Live) -> bool) -> Vec<ViewId> {
+    with(|own| {
+        let (views, drawing) = (own.views.borrow(), own.drawing.get());
+        let Some(name) = drawing.and_then(|own| Some(&views.get(&own)?.name)) else {
+            return Vec::new();
+        };
+        let is_other = |(view, live): &(&ViewId, &Live)| {
+            Some(**view) != drawing && live.name == *name && are_it(live)
+        };
+        views.iter().filter(is_other).map(|(view, _)| *view).collect()
+    })
+}
+
+/// The rail that is being drawn has other lines now, maybe: whoever shows the clips of one is
+/// drawn again.
+pub(crate) fn redraw_lines() {
+    super::redraw(others(|own| matches!(*own.subject, Subject::Shown(_))));
+}
+
+/// Whether the rail stands open beside the view of one line of it that is being drawn.
+pub(crate) fn stands_beside() -> bool {
+    !others(|own| *own.subject == Subject::None && own.revision > 0).is_empty()
+}
+
 pub(super) fn draw(view: ViewId) {
     let found = with(|own| {
         let views = own.views.borrow();
@@ -162,7 +197,9 @@ pub(super) fn draw(view: ViewId) {
         own.reads_words.set(None);
     });
     held::begin_names(view);
+    points::begins(view);
     let mut content = draw(&subject, &mut handlers);
+    points::ends();
     held::end_names(view, &mut content, &mut handlers);
     with(|own| {
         own.drawing.set(None);

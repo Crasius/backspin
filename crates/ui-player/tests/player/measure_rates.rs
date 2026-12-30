@@ -19,7 +19,6 @@ fn idle_until(until: Timestamp) {
 /// Plays at `rate` on the real clock, the UI drawing once per refresh of a display at `hz` (or
 /// later, when a frame takes longer), until the clip ends or `limit` of real time passed.
 fn play_on_a_display(rig: &mut Rig, rate: Rate, hz: u16, limit: TimeSpan) -> Run {
-    ui_player::set_display_hz(&rig.harness.ctx, f32::from(hz));
     let before = rig.painted.lock().unwrap().uploads.len();
     let refresh = TimeSpan::from_hns(10_000_000 / i64::from(hz));
     let start = rig.player().position();

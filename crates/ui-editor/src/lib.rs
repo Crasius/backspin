@@ -51,9 +51,8 @@
 //! # Closing
 //!
 //! [`Editor::close`] keeps the user's unsaved start and end in the clip's sidecar (UW-07), closes
-//! the player (its decode thread ends and drops the file, the decoders and the sound) and lets go
-//! of every strip texture; the player's GL objects go at the next [`Editor::show`] or
-//! [`Editor::poll`] (UM-02). Opening another clip does the same for the clip it replaces.
+//! the player (its threads end and drop the file, the decoder, the pictures and the sound) and lets
+//! go of every strip texture (UM-02). Opening another clip does the same for the clip it replaces.
 #![forbid(unsafe_code)]
 
 bsp_i18n::catalog!("en", "de", "es");

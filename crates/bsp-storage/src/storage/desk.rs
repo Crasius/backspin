@@ -396,8 +396,7 @@ impl Desk for PlaceDesk {
     }
 
     fn label(&self) -> Option<String> {
-        let standing = self.way.standing();
-        standing.is_set_up().then(|| standing.said.name.clone())
+        self.way.standing().label()
     }
 
     fn after_upload(&self) -> AfterUpload {

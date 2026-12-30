@@ -30,7 +30,9 @@ fn signed_in() -> TestApp<Cloud> {
 #[test]
 fn the_sign_in_is_the_apps_and_opens_the_place() {
     let mut app = TestApp::<Cloud>::new();
-    assert_eq!(app.storage(), None, "nobody is signed in");
+    let own = app.storage().expect("it says what to do");
+    assert_eq!(own.closed.as_deref(), Some("Sign in to Backspin Cloud to upload."));
+    assert_eq!(own.target, Signed::default().into(), "nobody is signed in");
     // While the browser waits for the plan, and the look that follows.
     app.answer_http(200, ACCOUNT);
     looks(&mut app, NO_LINKS);
@@ -41,7 +43,7 @@ fn the_sign_in_is_the_apps_and_opens_the_place() {
     let bearer = ("Authorization".to_owned(), "Bearer {account}".to_owned());
     assert!(app.requests().iter().all(|own| own.headers.contains(&bearer)));
     assert_eq!(leads(&app), [None], "the plan runs: the browser stays where it is");
-    assert!(app.storage().is_some());
+    assert_eq!(app.storage().unwrap().closed, None);
 }
 
 /// Where the browser went on to after a sign-in.

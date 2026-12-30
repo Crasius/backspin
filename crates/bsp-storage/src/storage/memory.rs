@@ -248,6 +248,12 @@ impl Standing {
         matches!(self.said.target, Target::Signed(_))
     }
 
+    /// The place's name once the user can move clips there: it is set up, and the add-on has it open.
+    pub(super) fn label(&self) -> Option<String> {
+        let is_ready = self.is_set_up() && self.said.closed.is_none();
+        is_ready.then(|| self.said.name.clone())
+    }
+
     /// The place's name while a clip can go there.
     pub(super) fn open(&self) -> Option<String> {
         self.missing().is_none().then(|| self.said.name.clone())
@@ -279,13 +285,13 @@ impl Standing {
     /// Why nothing is reached at the moment.
     pub(super) fn why_not(&self) -> Option<Kept> {
         let words = words_of(&self.said);
+        if let Some(away) = self.said.away.clone() {
+            return Some(away.into());
+        }
         if !self.is_set_up() {
             return Some(words.no_place());
         }
-        if !self.has_secrets {
-            return Some(words.no_secret(&self.said.name));
-        }
-        self.said.away.clone().map(Kept::from)
+        (!self.has_secrets).then(|| words.no_secret(&self.said.name))
     }
 }
 
@@ -412,6 +418,20 @@ mod tests {
         assert_eq!(load(&of("clips", "backspin")).target_id().as_str(), "main");
         assert_eq!(load(&of("clips", "games")).target_id().as_str(), "main");
         let _removed = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Regression (Move clips called an account without a plan ready): a place the add-on has closed
+    /// is none clips can be moved to, whatever lies there.
+    #[test]
+    fn a_closed_place_is_none_to_move_clips_to() {
+        let label = |account: &str, closed: Option<&str>| {
+            let mut said = Storage::new("Cloud", Signed { account: account.to_owned() });
+            said.closed = closed.map(str::to_owned);
+            Standing::new(said, Memory { path: PathBuf::new(), own: File::default() }).label()
+        };
+        assert_eq!(label("ada", None).as_deref(), Some("Cloud"));
+        assert_eq!(label("ada", Some("Choose a plan to upload.")), None);
+        assert_eq!(label("", None), None);
     }
 
     /// What a sidecar says stays true: another password or another way to write the address is the

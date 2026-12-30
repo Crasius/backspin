@@ -185,8 +185,9 @@ fn net_another_account_never_takes_the_copies_of_the_one_before() {
     let back = start(&running, &rig);
     assert!(visit(&back).expect("the redirect is taken").contains("You are signed in"));
     running.until(|page| page.stand == Stand::Unread && page.trouble.is_some());
-    // Whose clip it is, is unknown: there is no storage that could take its copy.
-    assert!(!running.has_storage());
+    // Whose clip it is, is unknown: nothing can be done with its copy.
+    assert!(running.done(running.invoke(DELETE_REMOTE, 1)).is_err());
+    assert!(Rig::copy(&video).is_some());
     running.pass(61);
     let page = running.until(|page| matches!(page.stand, Stand::Running { .. }));
     assert_eq!(page.email.as_deref(), Some("bob@example.org"));

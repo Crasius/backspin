@@ -75,12 +75,11 @@ impl Addon for Cloud {
 }
 
 impl Cloud {
+    /// Where clips go. Without an account it is closed until the user signs in, so everything that
+    /// shows it says so.
     fn storage(&self) -> Option<Storage> {
         let known = self.known.get();
         let account = known.account.clone();
-        if account.is_empty() {
-            return None;
-        }
         let seen = known.of_user();
         let is_out = !token().is_set() || self.visit.read(|visit| visit.leaves.is_some());
         let has_trouble = self.visit.read(|visit| !visit.trouble.is_empty());

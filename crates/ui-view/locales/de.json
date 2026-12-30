@@ -1,7 +1,12 @@
 {
   "areas": {
     "more": "Mehr",
-    "more_hint": "Was andere Add-ons hier zeigen"
+    "more_hint": "Was andere Add-ons hier zeigen",
+    "picture": "Bild",
+    "timeline": "Zeitleiste",
+    "controls": "Steuerung",
+    "details": "Details",
+    "actions": "Knöpfe"
   },
   "board": {
     "size": "Größe von {part}",

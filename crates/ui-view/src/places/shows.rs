@@ -119,6 +119,7 @@ impl Places {
             let own = addons.iter().find(|own| own.package.id == id);
             own.is_some_and(|own| is_stopped(&own.condition))
         };
+        self.forgets_last(has_ended);
         let mut open = self.open.borrow_mut();
         for (_, open) in open.iter_mut().filter(|((id, ..), _)| has_ended(id)) {
             open.revision = 0;

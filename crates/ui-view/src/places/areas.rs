@@ -12,7 +12,7 @@
 //! - **What an add-on has not answered yet** stands as it was about the subject before, in the same
 //!   place, for [`STANDS`] and without taking input: a user who steps through clips sees one layout.
 //!   After that, and at once when the add-on stopped, the area is as it was without it
-//!   ([`Places::stands_now`]).
+//!   ([`Places::stands_now`]). What a run of an add-on showed ends with that run.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -26,7 +26,6 @@ use serde::{Deserialize, Serialize};
 use super::open::Key;
 use super::shows::is_stopped;
 use super::{Added, Places};
-use crate::areas::nest::{Nest, Root};
 use crate::areas::{Composition, Level, is_for};
 use crate::limits::Size;
 
@@ -95,6 +94,12 @@ pub(super) type Within = Rc<Vec<(String, Rc<Here>)>>;
 pub struct Taken(Option<Within>);
 
 impl Taken {
+    /// Whether somebody stands in any of them for `game`.
+    pub fn is_any(&self, game: Option<&str>) -> bool {
+        let mut all = self.0.iter().flat_map(|own| own.iter());
+        all.any(|(_, here)| here.each().any(|added| is_for(added, game)))
+    }
+
     /// Whether somebody stands in `area` for `game`.
     pub fn has(&self, area: &str, game: Option<&str>) -> bool {
         let own = self.0.iter().flat_map(|own| own.iter()).find(|(name, _)| name == area);
@@ -124,20 +129,13 @@ pub(crate) struct Seen {
 
 /// What a contribution showed in the last frame at one place.
 pub(super) struct Last {
+    addon: String,
     about: About,
     content: Rc<Content>,
     size: Size,
     /// Since when it stands without an answer.
     since: Option<f64>,
     frame: u64,
-}
-
-/// A view in an area whose keys work while it is there.
-#[derive(Clone)]
-pub(crate) struct Stood {
-    root: Rc<Root>,
-    pub added: Rc<Added>,
-    pub about: About,
 }
 
 #[expect(clippy::multiple_inherent_impl, reason = "the areas are a topic of their own")]
@@ -188,13 +186,14 @@ impl Places {
         Taken(self.within.borrow().get(area).cloned())
     }
 
-    /// What the area at the place `id` is composed of in this frame, once somebody asked.
-    pub(crate) fn composition(&self, id: Id) -> Option<Rc<Composition>> {
-        self.composed.borrow().get(&id).cloned()
+    /// What the area at the place `id` is composed of in this frame where it is `width` wide, once
+    /// somebody asked.
+    pub(crate) fn composition(&self, id: Id, width: f32) -> Option<Rc<Composition>> {
+        self.composed.borrow().get(&(id, width.to_bits())).cloned()
     }
 
-    pub(crate) fn compose(&self, id: Id, own: Rc<Composition>) {
-        self.composed.borrow_mut().insert(id, own);
+    pub(crate) fn compose(&self, id: Id, width: f32, own: Rc<Composition>) {
+        self.composed.borrow_mut().insert((id, width.to_bits()), own);
     }
 
     /// The replacements the user picked, as the app kept them.
@@ -260,13 +259,16 @@ impl Places {
     }
 
     /// The host said all there is: the pick of something an add-on that is on has no more goes. One
-    /// of an add-on that is not there at the moment stays, and is not in force.
+    /// of an add-on that is not there at the moment stays, and is not in force; so does one for an
+    /// area this version does not know, since nobody tells it of what stands there.
     pub(super) fn drop_old_picks(&self) {
         let picks = self.picks();
         let kept: Vec<Pick> = {
             let (added, addons) = (self.added.borrow(), self.addons.borrow());
+            let is_newer = |name: &str| area::is_the_apps(name) && area::named(name).is_none();
             let is_old = |pick: &&Pick| {
-                addons.iter().any(|own| own.is_on && own.package.id == pick.addon)
+                !is_newer(&pick.area)
+                    && addons.iter().any(|own| own.is_on && own.package.id == pick.addon)
                     && !added.iter().any(|added| pick.is_of(added))
             };
             picks.iter().filter(|pick| !is_old(pick)).cloned().collect()
@@ -334,10 +336,11 @@ impl Places {
         })
     }
 
-    /// The view of `level` was drawn at the place `id`; while it takes no input it has no keys.
-    pub(crate) fn was_drawn(&self, id: Id, level: &Level, is_resting: bool) {
+    /// The view of `level` was drawn at the place `id`.
+    pub(crate) fn was_drawn(&self, id: Id, level: &Level) {
         let Seen { content, about, size, since } = &level.seen;
         let own = Last {
+            addon: level.added.addon.clone(),
             about: about.clone(),
             content: Rc::clone(content),
             size: *size,
@@ -345,26 +348,12 @@ impl Places {
             frame: self.frame.get(),
         };
         self.last.borrow_mut().insert(name_at(id, &level.added), own);
-        if !is_resting {
-            self.is_heard(&level.nest, &level.added, about);
-        }
     }
 
-    /// The keys of a view that lies in `nest` work until the next frame.
-    pub(crate) fn is_heard(&self, nest: &Nest, added: &Rc<Added>, about: &About) {
-        if let Some(root) = nest.root().cloned() {
-            let own = Stood { root, added: Rc::clone(added), about: about.clone() };
-            self.stands.borrow_mut().push(own);
-        }
-    }
-
-    /// The views that stood in `area` about `about` in the last frame.
-    pub(crate) fn stood(&self, area: &str, about: &About) -> Vec<Stood> {
-        let is_it = |own: &&Stood| {
-            let root = &own.root;
-            (root.area == area || area::is_inside(&root.area, area)) && root.about == *about
-        };
-        self.stood.borrow().iter().filter(is_it).cloned().collect()
+    /// The run of these add-ons is over, or that of all of them: what they showed about the clip
+    /// before is not theirs any more.
+    pub(super) fn forgets_last(&self, is_over: impl Fn(&str) -> bool) {
+        self.last.borrow_mut().retain(|_, own| !is_over(&own.addon));
     }
 
     /// The user left the page that is the area `area`: everything in it is closed at once.
@@ -378,18 +367,14 @@ impl Places {
         for key in gone {
             self.close(&key);
         }
-        self.stood.borrow_mut().retain(|own| !is_in(&own.root.area));
-        self.stands.borrow_mut().retain(|own| !is_in(&own.root.area));
         self.composed.borrow_mut().clear();
     }
 
-    /// A new frame: what is composed is found out anew, and what stood in the last one is known.
+    /// A new frame: what is composed is found out anew.
     pub(super) fn begin_areas(&self) {
         let frame = self.frame.get();
         self.composed.borrow_mut().clear();
         self.last.borrow_mut().retain(|_, own| own.frame + 1 >= frame);
-        std::mem::swap(&mut *self.stood.borrow_mut(), &mut *self.stands.borrow_mut());
-        self.stands.borrow_mut().clear();
     }
 
     /// Whether the add-on is on and does not run: it crashed, or it cannot run at all.

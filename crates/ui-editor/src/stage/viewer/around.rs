@@ -16,7 +16,9 @@ use bsp_i18n::t;
 use egui::accesskit::Role;
 use egui::epaint::RectShape;
 use egui::layers::ShapeIdx;
-use egui::{Popup, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
+use egui::{
+    Id, Popup, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
+};
 use ui_theme::text;
 use ui_theme::theme::fonts::TextWeight;
 use ui_theme::theme::tokens::{self, TypeRole, viewer};
@@ -120,7 +122,8 @@ pub(super) fn chevron(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect, step: Step
         Step::Previous => icons::CARET_LEFT,
         Step::Next => icons::CARET_RIGHT,
     };
-    let id = ui.scope_id().with(("viewer chevron", step.slot()));
+    // The same whoever draws the player around it.
+    let id = Id::unique(("viewer chevron", step.slot()));
     let response = ui.interact(rect, id, if has { Sense::click() } else { Sense::hover() });
     response.widget_info(|| WidgetInfo::labeled(Role::Button, has, &tip));
     paint_chevron(ui, &response, rect, (icon, has));

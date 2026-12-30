@@ -121,13 +121,10 @@ pub struct Places {
     picks: RefCell<Rc<Vec<Pick>>>,
     /// The picks each switch took that the host has not confirmed.
     taken_by: RefCell<HashMap<String, Vec<Pick>>>,
-    /// What the areas are composed of in this frame, each by its place.
-    composed: RefCell<HashMap<bsp_view::Id, Rc<Composition>>>,
+    /// What the areas are composed of in this frame, each by its place and its width.
+    composed: RefCell<HashMap<(bsp_view::Id, u32), Rc<Composition>>>,
     /// What each contribution showed at its place in the last frame, and in this one so far.
     last: RefCell<HashMap<bsp_view::Id, areas::Last>>,
-    /// The views in areas whose keys work now, and those that stand in this frame so far.
-    stood: RefCell<Vec<areas::Stood>>,
-    stands: RefCell<Vec<areas::Stood>>,
     /// The keys the app gave pieces, by `add-on/piece` ([`Places::set_keys`]).
     shortcuts: RefCell<HashMap<String, Option<String>>>,
     /// The looks of the add-ons' own surfaces ([`crate::looks`]).
@@ -178,8 +175,6 @@ impl Places {
             taken_by: RefCell::default(),
             composed: RefCell::default(),
             last: RefCell::default(),
-            stood: RefCell::default(),
-            stands: RefCell::default(),
             shortcuts: RefCell::default(),
             looks: RefCell::default(),
             picked: Cell::new(None),
@@ -546,6 +541,7 @@ impl Places {
         self.waiting.borrow_mut().clear();
         self.cancelled.borrow_mut().clear();
         self.jobs.borrow_mut().clear();
+        self.forgets_last(|_| true);
         self.is_host_gone.set(true);
     }
 

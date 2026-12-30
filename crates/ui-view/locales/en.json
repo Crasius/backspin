@@ -1,7 +1,12 @@
 {
   "areas": {
     "more": "More",
-    "more_hint": "What other add-ons show here"
+    "more_hint": "What other add-ons show here",
+    "picture": "Picture",
+    "timeline": "Timeline",
+    "controls": "Controls",
+    "details": "Details",
+    "actions": "Buttons"
   },
   "board": {
     "size": "Size {part}",

@@ -62,7 +62,7 @@ pub(crate) fn keys(hand: &mut Hand<'_, '_>, ui: &Ui, entries: &[MenuEntry], is_l
     }
 }
 
-/// The keys of `node` and what is in it that work on the whole page ([`crate::Painter::keys`]).
+/// The keys of `node` that work on the whole page ([`crate::Painter::keys`]).
 pub(crate) fn page_keys<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node) {
     if let Kind::Opener { key, .. } = &node.kind
         && !key.is_empty()
@@ -80,9 +80,6 @@ pub(crate) fn page_keys<'d>(d: &mut Drawer<'d, '_>, ui: &Ui, node: &'d Node) {
                 d.stage.send(action, Value::None, false);
             }
         }
-    }
-    for child in &node.children {
-        page_keys(d, ui, child);
     }
 }
 

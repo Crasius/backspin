@@ -211,7 +211,8 @@ fn an_area_that_becomes_free_goes_to_the_next_one_that_waits() {
 
     page.state().places.switch("third", false);
     page.step();
-    assert!(holders(&page).is_empty() && !says(&page, "Mine"));
+    assert_eq!(*page.state().places.picks(), [] as [Pick; 0]);
+    assert!(!says(&page, "Mine"));
     assert!(page.state().drew(PLAYER).is_some(), "nobody is left: the page's own");
 }
 
@@ -258,7 +259,7 @@ fn an_area_the_user_gave_back_goes_to_nobody_by_itself() {
     page.step();
     page.state().places.switch("coach", false);
     page.step();
-    assert!(holders(&page).is_empty());
+    assert_eq!(*page.state().places.picks(), [] as [Pick; 0]);
 }
 
 #[test]

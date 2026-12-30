@@ -118,9 +118,8 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, page: &mut Page<'_>, view: &mut View
     let palette = theme::palette(ui.ctx());
     ui.painter().rect_filled(rect, 0, palette.panel);
     ui.painter().vline(rect.left() + 0.5, rect.y_range(), Stroke::new(1.0, palette.line));
-    let order = page.order();
-    let details = &mut page.state.details;
-    let clip = details.clip.filter(|clip| order.contains(clip)).or_else(|| order.first().copied());
+    let clip = page.state.details.clip.filter(|clip| page.derived.place(*clip).is_some());
+    let clip = clip.or_else(|| page.derived.clips().first().copied());
     let inner = rect.shrink(PAD).with_min_x(rect.left() + BORDER + PAD);
     let entry = clip.and_then(|clip| page.model.entry(clip)).cloned();
     head(ui, Rect::from_min_size(inner.min, vec2(inner.width(), HEAD)), page, entry.as_ref());
@@ -146,8 +145,9 @@ pub(super) fn show(ui: &mut Ui, rect: Rect, page: &mut Page<'_>, view: &mut View
         ui.set_max_height(end - GAP - below.top());
         ScrollArea::vertical().auto_shrink(false).show(&mut ui, |ui| blocks(ui, f32::INFINITY));
     }
-    footer(&mut ui, inner, page, (&order, entry.id));
-    steps(&ui, page, (&order, entry.id));
+    let beside = page.derived.neighbours(entry.id);
+    footer(&mut ui, inner, page, beside);
+    steps(&ui, page, beside);
 }
 
 /// "Clip details", the panel's heading for a screen reader too, the clip's favourite star and the
@@ -332,18 +332,17 @@ fn facts(ui: &mut Ui, end: f32, entry: &ClipEntry, (offset_minutes, today): (i32
     });
 }
 
+/// The clips before and after the panel's on the wall.
+type Beside = (Option<ClipId>, Option<ClipId>);
+
 /// Previous clip and Next clip at the panel's bottom, with the 1 px inset edge (`.bt`).
-fn footer(ui: &mut Ui, inner: Rect, page: &mut Page<'_>, (order, clip): (&[ClipId], ClipId)) {
+fn footer(ui: &mut Ui, inner: Rect, page: &mut Page<'_>, (previous, next): Beside) {
     let height = tokens::BAR_CONTROL;
     let half = (inner.width() - FOOTER_GAP) / 2.0;
     let row = Rect::from_min_size(
         pos2(inner.left(), inner.bottom() - height),
         vec2(inner.width(), height),
     );
-    let place = order.iter().position(|&each| each == clip);
-    let previous =
-        place.and_then(|place| place.checked_sub(1)).and_then(|at| order.get(at).copied());
-    let next = place.and_then(|place| order.get(place + 1).copied());
     let left = Rect::from_min_size(row.min, vec2(half, height));
     let right = Rect::from_min_size(pos2(row.right() - half, row.top()), vec2(half, height));
     let back = ui_widgets::within(ui, left, |ui| {
@@ -385,7 +384,7 @@ fn footer(ui: &mut Ui, inner: Rect, page: &mut Page<'_>, (order, clip): (&[ClipI
 }
 
 /// Up and Down while the panel is open and no text field has the keyboard.
-fn steps(ui: &Ui, page: &mut Page<'_>, (order, clip): (&[ClipId], ClipId)) {
+fn steps(ui: &Ui, page: &mut Page<'_>, (previous, next): Beside) {
     if !ui.is_enabled() || keys::is_typing(ui.ctx()) || page.state.confirming.is_some() {
         return;
     }
@@ -395,13 +394,14 @@ fn steps(ui: &Ui, page: &mut Page<'_>, (order, clip): (&[ClipId], ClipId)) {
             input.consume_key(Modifiers::NONE, Key::ArrowDown),
         )
     });
-    let place = order.iter().position(|&each| each == clip);
-    let to = match (up, down, place) {
-        (true, _, Some(place)) => place.checked_sub(1).and_then(|at| order.get(at)),
-        (_, true, Some(place)) => order.get(place + 1),
-        _ => None,
+    let to = if up {
+        previous
+    } else if down {
+        next
+    } else {
+        None
     };
-    if let Some(&to) = to {
+    if let Some(to) = to {
         step_to(page, to);
         ui.ctx().request_repaint();
     }

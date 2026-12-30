@@ -32,7 +32,8 @@ use bsp_groups::{Merged, Own, Row};
 use bsp_i18n::{Text, text};
 use bsp_model::clip::AudioTrackKind;
 use bsp_model::ids::ClipId;
-use egui::{Id, Rect, Response, Ui, Vec2};
+use bsp_store::library::ClipEntry;
+use egui::{Event, Id, Rect, Response, Ui, Vec2};
 use ui_view::menu::{self, Choice, Held, Line, Rests, Waits, Whose};
 use ui_view::{Added, KeyTurn, Places};
 
@@ -58,8 +59,24 @@ pub(in crate::ui) struct Target<'a> {
     pub clips: &'a [ClipId],
     /// The clip the menu opened on; none for a day's or a group's.
     pub at: Option<ClipId>,
+    /// The game all of them are of; none where they are of several.
+    pub game: Option<&'a str>,
     /// A change of one of the clips is being saved.
     pub is_saving: bool,
+}
+
+impl<'a> Target<'a> {
+    /// The menu in `place` of `clips`, as the library has them.
+    pub fn of(
+        (places, place): (&'a Places, Place),
+        model: &'a Model,
+        clips: &'a [ClipId],
+        at: Option<ClipId>,
+    ) -> Self {
+        let game = game_of(clips.iter().filter_map(|&clip| model.entry(clip)));
+        let is_saving = clips.iter().any(|&clip| model.is_pending(clip));
+        Self { places, place, model, clips, at, game, is_saving }
+    }
 }
 
 impl Target<'_> {
@@ -75,7 +92,7 @@ impl Target<'_> {
 
     /// Who fills this place for these clips.
     pub fn added(&self) -> Vec<Rc<Added>> {
-        self.places.at(&self.place, game_of(self.model, self.clips))
+        self.places.at(&self.place, self.game)
     }
 
     /// Whether `own` can be done to all of these clips, as far as the app knows it.
@@ -188,10 +205,12 @@ impl Target<'_> {
 }
 
 /// The game all of `clips` are of; none where they are of several.
-fn game_of<'m>(model: &'m Model, clips: &[ClipId]) -> Option<&'m str> {
-    let game = |clip: &ClipId| Some(model.entry(*clip)?.sidecar.game.as_str());
-    let first = clips.first().and_then(game)?;
-    clips.iter().all(|clip| game(clip) == Some(first)).then_some(first)
+pub(in crate::ui) fn game_of<'m>(
+    clips: impl IntoIterator<Item = &'m ClipEntry>,
+) -> Option<&'m str> {
+    let mut games = clips.into_iter().map(|clip| clip.sidecar.game.as_str());
+    let first = games.next()?;
+    games.all(|game| game == first).then_some(first)
 }
 
 fn entries(content: &Content) -> &[MenuEntry] {
@@ -339,24 +358,24 @@ pub(in crate::ui) fn tile_of(ctx: &egui::Context, clip: ClipId) -> (Rect, Option
 }
 
 /// The keys of the add-ons' entries (module doc) that are `asked` now.
-pub(in crate::ui) fn keys(ui: &Ui, page: &Page<'_>, asked: KeyTurn) {
+pub(in crate::ui) fn keys(ui: &Ui, page: &mut Page<'_>, asked: KeyTurn) {
     let Some(places) = page.places else { return };
     let ctx = ui.ctx();
     let is_busy = page.is_covered || page.state.confirming.is_some() || page.state.grid.has_menu;
-    if !ui.is_enabled() || ui_theme::keys::is_typing(ctx) || is_busy {
+    let is_pressed = |event: &Event| matches!(event, Event::Key { pressed: true, .. });
+    let has_key = ctx.input(|input| input.events.iter().any(is_pressed));
+    if !has_key || !ui.is_enabled() || ui_theme::keys::is_typing(ctx) || is_busy {
         return;
     }
     let focused = page.state.grid.focused(ctx);
     let clips = match focused {
         Some(clip) => crate::ui::card::answer::chosen_with(page, clip),
-        None => crate::ui::card::answer::selected(page),
+        None => crate::ui::card::answer::picked(page).clips.clone(),
     };
     if clips.is_empty() {
         return;
     }
-    let (place, model) = (Place::ClipMenu, page.model);
-    let is_saving = clips.iter().any(|clip| model.is_pending(*clip));
-    let target = Target { places, place, model, clips: &clips, at: focused, is_saving };
+    let target = Target::of((places, Place::ClipMenu), page.model, &clips, focused);
     for added in target.added() {
         let own = &added.contribution;
         // Without a clip under the keyboard only what has a button in the bar takes the selection.

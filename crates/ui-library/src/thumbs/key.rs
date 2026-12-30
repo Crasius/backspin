@@ -48,11 +48,6 @@ impl ThumbKey {
         }
     }
 
-    /// The key of the blurred stand-in of `entry`.
-    pub fn tiny(entry: &ClipEntry, here: bool) -> Self {
-        Self::of(entry, here, 1.0).stand_in()
-    }
-
     /// The key of this picture's blurred stand-in.
     #[must_use]
     pub fn stand_in(&self) -> Self {
@@ -161,10 +156,7 @@ mod tests {
         let (tile, panel) = (ThumbKey::of(&entry, true, 460.0), ThumbKey::of(&entry, true, 640.0));
         assert!(panel.covers(&tile) && !tile.covers(&panel));
         assert!(tile.covers(&tile));
-        assert!(
-            !ThumbKey::tiny(&entry, true).covers(&ThumbKey::of(&entry, true, 10.0)),
-            "never the blur"
-        );
+        assert!(!tile.stand_in().covers(&ThumbKey::of(&entry, true, 10.0)), "never the blur");
         let mut grown = entry;
         grown.size = ByteSize::from_mib(21);
         assert!(!panel.covers(&ThumbKey::of(&grown, true, 460.0)), "nor another picture");

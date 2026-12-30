@@ -181,6 +181,9 @@ impl App {
     /// Closing the window).
     fn every_pass(&mut self, ctx: &egui::Context) {
         self.take_news(ctx);
+        if ctx.input(|input| input.viewport().minimized == Some(true)) {
+            self.library.out_of_sight(&self.background);
+        }
         split::follow(self, ctx);
         recodes::every_pass(self, ctx);
         // The export question comes first: a close it took back is none for the stage.
@@ -287,9 +290,10 @@ impl App {
             let now = self.clock.wall_now();
             let settings = self.settings.settings();
             let addons = self.addons.usable();
-            let (entries, link) = (self.moves.others(self.library.entries_here()), &self.link);
+            let entries = || self.moves.others(self.library.entries_here());
             let storage = (&settings.storage, self.paths.clip_move_file());
-            self.retention.start((&entries, &addons), storage, now, link, ctx, &self.background);
+            let (link, background) = (&self.link, &self.background);
+            self.retention.start((entries, &addons), storage, now, link, ctx, background);
         }
         let count = self.library.entries().len();
         if self.usage_of != Some(count) {

@@ -21,7 +21,7 @@ use egui::{Context, Margin, Pos2};
 use super::super::layout::{self, Layout};
 use super::super::{self as ui, PAGE_PADDING, Page};
 use super::headings::BAND_HEIGHT;
-use super::{WALL_TOP, clip_at, place_of};
+use super::{WALL_TOP, clip_at};
 
 /// The tile that holds the scroll position, and its top's distance below the view's top.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -66,7 +66,7 @@ pub(super) fn scroll_to(
         return Some(offset);
     }
     if let Some(clip) = page.state.grid.reveal.take()
-        && let Some(place) = place_of(page, clip)
+        && let Some(place) = page.derived.place(clip)
         && let Some((rect, _)) = layout.tile_rect(place, Pos2::ZERO)
     {
         let (top, view) = (page.state.grid.offset, page.state.grid.view);
@@ -87,7 +87,7 @@ pub(super) fn scroll_to(
         return None;
     }
     let anchor = page.state.grid.anchor?;
-    let place = place_of(page, anchor.clip)?;
+    let place = page.derived.place(anchor.clip)?;
     layout.top_of(place).map(|top| (top - anchor.below_top).max(0.0))
 }
 
@@ -102,6 +102,7 @@ pub(super) fn anchor(
     if top <= 0.0 {
         return None;
     }
-    let place = held.and_then(|clip| place_of(page, clip)).or_else(|| layout.first_below(top))?;
+    let place =
+        held.and_then(|clip| page.derived.place(clip)).or_else(|| layout.first_below(top))?;
     Some(Anchor { clip: clip_at(page, place)?, below_top: layout.top_of(place)? - top })
 }

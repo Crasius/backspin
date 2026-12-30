@@ -41,7 +41,7 @@ pub mod selection;
 pub mod upload;
 pub mod words;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::PathBuf;
 
@@ -177,8 +177,9 @@ pub struct Model {
     base: Vec<ClipEntry>,
     edits: Vec<Edit>,
     landed: Vec<Landed>,
-    /// `base` with the waiting edits applied, newest first.
+    /// `base` with the waiting edits applied, newest first, and the place of each clip in it.
     shown: Vec<ClipEntry>,
+    places: HashMap<ClipId, usize>,
     pending: HashSet<ClipId>,
     /// The clips of `base` whose video is not on this PC (module doc, Clips only on a copy).
     remote: HashSet<ClipId>,
@@ -196,7 +197,7 @@ impl Model {
     }
 
     pub fn entry(&self, id: ClipId) -> Option<&ClipEntry> {
-        self.shown.iter().find(|entry| entry.id == id)
+        self.shown.get(*self.places.get(&id)?)
     }
 
     /// Rises whenever [`Self::shown`] or the pending set changes.
@@ -350,6 +351,7 @@ impl Model {
         }
         if shown != self.shown || pending != self.pending {
             self.version += 1;
+            self.places = (0..).zip(&shown).map(|(place, entry)| (entry.id, place)).collect();
             self.shown = shown;
             self.pending = pending;
         }

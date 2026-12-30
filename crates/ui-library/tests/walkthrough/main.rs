@@ -4,6 +4,7 @@
 //!
 //! - [`added`]: what add-ons put on the wall: groups, cards, menus, keys and the choice of a
 //!   grouping, over a played host ([`host`]).
+//! - [`frame`]: what a frame of the wall costs, whatever the library holds.
 //! - [`grid`]: the column rule at four widths, the day groups with their counts, the day's best
 //!   clip 2x2 and its switch, a lit tile's plates and the overlay without a moved rect, the
 //!   skeleton's rects, the scroll anchor and the idle frame.
@@ -29,7 +30,8 @@
 //!   entries in the clip menu and the delete dialog's "also there".
 //! - [`states`]: the empty library, no favourites and no match with their ways on, the card of a
 //!   clip that cannot play, and the layout checks.
-//! - [`wall_measure`]: what the groups cost a frame of the scrolling wall (a tool, not a test).
+//! - [`wall_measure`]: what the groups, the library's size and a selection cost a frame of the
+//!   scrolling wall (a tool, not a test).
 //!
 //! Each module is `#[cfg(test)]` so the test exemptions in `clippy.toml` cover its helpers too.
 
@@ -43,6 +45,8 @@ mod edits;
 mod export;
 #[cfg(test)]
 mod filters;
+#[cfg(test)]
+mod frame;
 #[cfg(test)]
 mod grid;
 #[cfg(test)]

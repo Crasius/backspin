@@ -13,7 +13,7 @@ use ui_widgets::layout::{self, settle};
 
 use super::nav::{Move, Page, Section};
 use super::notice::Alert;
-use super::{App, addons, frame, host, notice, quick};
+use super::{App, addons, frame, host, notice, quick, retention};
 
 /// What the frame, the page or the editor asked for this frame.
 #[derive(Default)]
@@ -128,6 +128,7 @@ fn show_library(app: &mut App, ui: &mut Ui, rect: Rect, out: &mut PageOut) {
         .with_recordings(&recordings)
         .with_preview(&mut app.preview)
         .with_copies(&copies)
+        .with_fill(!app.stage.is_open() && !retention::game_may_run(&app.link))
         .with_pointer(app.pointer.has_come() && ui.is_enabled());
     let state = quick::state_line(&app.words.state, &app.settings);
     let (library, state) = (&mut app.library, state.as_ref());

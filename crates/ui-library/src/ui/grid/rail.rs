@@ -155,12 +155,12 @@ pub(super) struct Place {
     pub range: f32,
 }
 
-/// Draws the rail into `rect` (its border and its [`WIDTH`]) for `layout` and its `sections`, the
-/// view at `place`; asks for a scroll when the user drags or clicks it.
+/// Draws the rail into `rect` (its border and its [`WIDTH`]) for `layout`, its `sections` and their
+/// [`marks`], the view at `place`; asks for a scroll when the user drags or clicks it.
 pub(super) fn show(
     ui: &mut Ui,
     rect: Rect,
-    (layout, sections, today): (&Layout, &[Section], Day),
+    (layout, sections, marks): (&Layout, &[Section], &[Mark]),
     place: Place,
 ) -> Asked {
     let palette = theme::palette(ui.ctx());
@@ -172,13 +172,12 @@ pub(super) fn show(
     let label_height = text::rows_height(ui.ctx(), &TypeRole::Small.font_at(LABEL_SIZE), 1);
     // A mark's words stand centred on the thumb at its day.
     let mark_down = (THUMB.y - label_height) / 2.0;
-    let all = marks(sections, today);
-    let lit = all.iter().rposition(|mark| mark.section <= current);
+    let lit = marks.iter().rposition(|mark| mark.section <= current);
     // The rows of the marks drawn, with their days' tops: a click on one goes there.
     let mut drawn: Vec<(Rangef, f32)> = Vec::new();
     let mut words = Vec::new();
     let mut lit_rect = None;
-    for (index, mark) in all.iter().enumerate() {
+    for (index, mark) in marks.iter().enumerate() {
         let Some(top) = layout.section_top(mark.section) else {
             continue;
         };

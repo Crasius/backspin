@@ -3,7 +3,6 @@
 //! detector. They need a D3D11 device, so the default test run skips them; run them when no game
 //! runs: `cargo test -p bsp-engine -- --ignored detector_gpu --nocapture`.
 
-use bsp_gpu::CapturePool;
 use bsp_model::detect::{FrameView, PixelLayout, reduce};
 use bsp_model::event::EventSource;
 use bsp_model::units::{CaptureFormat, FrameSize};
@@ -88,26 +87,23 @@ fn gpu() -> Arc<GpuDevice> {
     Arc::new(GpuDevice::new(crate::e2e_gpu::adapter()).expect("a D3D11 device on the GPU"))
 }
 
-/// A capture lease holding `bgra`, copied in as the WGC callback copies a frame.
-fn capture(device: &GpuDevice, pool: &CapturePool, bgra: &[u8]) -> bsp_gpu::Lease<CaptureTexture> {
+/// A captured frame that shows `bgra`.
+fn capture(device: &GpuDevice, bgra: &[u8]) -> CaptureTexture {
     let surface = bgra_surface(device, FRAME, bgra);
-    let lease = pool.acquire().expect("a free capture texture");
-    lease.texture().copy_from_surface(device, &surface).unwrap();
-    lease
+    CaptureTexture::of_surface(device, &surface, FRAME, CaptureFormat::Bgra8).unwrap()
 }
 
 /// `passes` passes of `bgra`, one per slot, through the engine's detector on the GPU, each read
 /// before the next: the events and the masks of the last pass.
 fn on_gpu(bgra: &[u8], passes: i64) -> (Vec<Event>, Vec<ClassMasks>) {
     let device = gpu();
-    let pool = CapturePool::new(&device, FRAME, CaptureFormat::Bgra8, 1).unwrap();
-    let lease = capture(&device, &pool, bgra);
+    let frame = capture(&device, bgra);
     let (wiring, links) = wiring(CONTROL_MESSAGES, manual_clock());
     let mut detector =
         setup(&finals(), finals_hud(), |profile| GpuRegions::open(&device, profile), wiring)
             .unwrap();
     for k in 0..passes {
-        assert!(detector.submit_due(lease.texture(), pass_at(k)));
+        assert!(detector.submit_due(&frame, pass_at(k)));
         await_gpu(&device);
         assert!(detector.poll(), "the pass finished on the GPU");
     }

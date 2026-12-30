@@ -13,7 +13,7 @@
 //! | Thread | Lives | Does | Waits on |
 //! |---|---|---|---|
 //! | control (`bsp-engine control`) | engine | game watcher (1.5 s), trigger policy (every wake, at least 4 Hz while a game runs), health and statistics (1 Hz), disk space (30 s), settings, commands, the push trackers (`gsi`), session start and stop, ring snapshots, the stats thread's start and join (`stats_files`) | the control channel, 250 ms while a game runs, the next watcher scan otherwise |
-//! | WGC callback | session (bsp-capture's frame pool thread) | capture lease, `copy_from_surface`, push to the capture hand-off, wake the video thread | nothing |
+//! | WGC callback | session (bsp-capture's frame pool thread) | the surface's view, push to the capture hand-off, wake the video thread | nothing |
 //! | video (`bsp-engine video`) | session | `FramePacer`, output lease, `Converter::convert`; the black-capture check (`frame::content`); the HUD detector (below); NVENC open (lazily, at the first frame's size), `register`, `submit`, `drain`, `push_video` into the ring, the recording's video feed | its input, until the pacer's next slot closes or the statistics are due; after a repeat, before a cut and at a recording's end NVENC's frames in flight, each at most one frame period |
 //! | audio capture (`bsp-audio <track>`, up to 3) | session (bsp-audio) | WASAPI process loopback of the game tree and of all but it, the microphone; the audio queues | the WASAPI event |
 //! | audio encoder (`bsp-engine audio`) | session | pops every track's queue, `AacEncoder::encode`, `push_audio` into the ring, the recording's audio feed | its input: a queue's second chunk or end, or a command |
@@ -39,7 +39,7 @@
 //! | detector read-backs | GPU to video | 3 staging buffers (`bsp_gpu::READBACK_SLOTS`) | the oldest unread pass is overwritten | `detector_results_lost` |
 //! | video commands | control to video | 8 | a recording's feed is dropped, so its writer ends it; a new rate control restarts the pipeline instead (`control::live`, Live changes) | the log |
 //! | audio commands | control to audio encoder | 4 | a recording's audio feed is dropped: the file has no audio from then | none |
-//! | capture pool | WGC callback | 4 BGRA8 textures | the frame is dropped | `frames_dropped` |
+//! | capture surfaces | WGC to video | WGC's 5 buffers: 2 in the hand-off, 2 in the pacer, 1 WGC composes into | WGC composes no frame until one is back | none; the pacer repeats the last frame (`frames_duplicated`) |
 //! | capture hand-off | WGC callback to video | 2 frames | the oldest frame is dropped | `frames_dropped` |
 //! | pacer | video | 1 pending arrival and the last frame | the newest arrival per slot wins; a late one is dropped | `frames_paced_out`, `frames_duplicated` |
 //! | output pool | video | 4 NV12 textures (2 in NVENC, 1 shown, 1 being written) | the slot repeats the last frame | `frames_dropped` |
@@ -68,11 +68,12 @@
 //!
 //! # GPU
 //!
-//! One `bsp_gpu::GpuDevice` per session, on the game's adapter: the settings' `general.gpu`, else the
-//! high-performance adapter (PL-06: `bsp_gpu::AdapterChoice::of_setting`, the rule the
-//! settings' GPU row, the decoders and the export share). bsp-gpu turns multithread protection on, so the
-//! WGC callback's copies, the video thread's dispatches and NVENC's maps share the one
-//! immediate context; only the video thread binds compute state. No frame leaves the GPU.
+//! One `bsp_gpu::GpuDevice` per session, on the game's adapter: the settings' `general.gpu`, else
+//! the high-performance adapter (PL-06: `bsp_gpu::AdapterChoice::of_setting`, the rule the
+//! settings' GPU row, the decoders and the export share). bsp-gpu turns multithread protection on,
+//! so what WGC does with its surfaces on its own thread and the video thread's dispatches and
+//! NVENC's maps share the one immediate context; only the video thread binds compute state. No
+//! frame leaves the GPU.
 //!
 //! # Allocation
 //!
@@ -93,7 +94,7 @@
 //! - **Setup**, once per session on the control thread: `bsp_gpu::RegionStats::new` with the
 //!   profile's regions and colour classes, the masks from `RegionStats::masks` (allocated once)
 //!   and `bsp_detect::Detector::new`. A game change is a new session with its own detector or none.
-//! - **Per frame**, on each arrival's capture texture before its lease moves into the pacer:
+//! - **Per frame**, on each arrival's surface before its lease moves into the pacer:
 //!   `RegionStats::submit` for the first frame of each 100 ms slot of frame time (at most 10 Hz;
 //!   a gap in the frames does not burst), `RegionStats::poll` every frame without waiting, and on
 //!   a finished pass `Detector::tick` with its masks and its frame's time, the event's time.

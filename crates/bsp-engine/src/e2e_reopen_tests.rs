@@ -10,8 +10,9 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use bsp_capture::{CaptureBuffer, CapturedFrame};
 use bsp_encode::{Encoder, EncoderConfig, StreamLevel};
-use bsp_gpu::{CapturePool, GpuDevice};
+use bsp_gpu::GpuDevice;
 use bsp_media::VideoSpec;
 use bsp_model::control::PipelineStatus;
 use bsp_model::ids::ClipId;
@@ -26,7 +27,7 @@ use super::*;
 use crate::clips::disk::{ClipJob, DiskJob, DiskReport, DiskThread};
 use crate::clips::sidecar::Draft;
 use crate::clips::timeline::SessionSpecs;
-use crate::frame::capture::CaptureHandOff;
+use crate::frame::capture::{CaptureHandOff, CaptureSink};
 use crate::frame::convert::{Conversion, ConvertParts};
 use crate::frame::encode::{DeviceLoss, EncodeParts, EncoderCommand, EncoderHealth, LossStage};
 use crate::frame::pacing::OutputSize;
@@ -274,7 +275,8 @@ fn assert_over_the_gaps(name: &str, back: &ReadBack) {
 /// because the pattern window cannot change its size. Its clock is the test's.
 struct FramePath {
     device: Arc<GpuDevice>,
-    pool: CapturePool,
+    /// The WGC callback's own hand-over, for the frames a test makes.
+    sink: CaptureSink,
     input: Arc<CaptureHandOff>,
     ring: Arc<SharedRing>,
     specs: Arc<SessionSpecs>,
@@ -357,24 +359,20 @@ impl FramePath {
         } else {
             Stage::converting(conversion)
         };
-        let pool =
-            CapturePool::new(&device, FrameSize::new(64, 64), CaptureFormat::Bgra8, 4).unwrap();
-        Self { device, pool, input, ring, specs, size, counters, stage: Some(stage) }
+        let sink = CaptureSink::new(Arc::clone(&device), Arc::clone(&input), Arc::clone(&counters));
+        Self { device, sink, input, ring, specs, size, counters, stage: Some(stage) }
     }
 
     /// Frame `counter` of the pattern at `size`, captured at `at`, as the WGC callback hands it on.
     fn capture(&mut self, size: FrameSize, counter: u32, at: Timestamp) {
         let surface = pattern_surface(&self.device, size, counter);
-        self.copy(&surface, size, at);
+        self.hand_on(&surface, size, at);
     }
 
-    /// `surface`, of `size`, copied into a capture lease and handed on as captured at `at`, as the
-    /// WGC callback does with a frame.
-    fn copy(&mut self, surface: &ID3D11Texture2D, size: FrameSize, at: Timestamp) {
-        self.pool.resize(&self.device, size).unwrap();
-        let lease = self.pool.acquire().expect("a free capture texture");
-        lease.texture().copy_from_surface(&self.device, surface).unwrap();
-        drop(self.input.push((lease, at)));
+    /// `surface`, of `size`, handed on by the WGC callback's code as captured at `at`.
+    fn hand_on(&mut self, surface: &ID3D11Texture2D, size: FrameSize, at: Timestamp) {
+        let buffer = CaptureBuffer::of(surface.clone());
+        self.sink.on_frame(CapturedFrame { buffer, size, format: CaptureFormat::Bgra8, time: at });
     }
 
     /// A recording's writer on a new feed; the receiver gets its outcome.

@@ -19,9 +19,9 @@
 //! - **Statistics.** Once a second the pacer's counters, the converter's mean GPU time and the
 //!   detector's cost and losses go to the stage counters.
 //! - **Device loss** (`frame::encode`, Device loss). A failed conversion asks the device, and so
-//!   does the check once a second, which stands for the capture: its copies fail inside the WGC
-//!   callback without reaching this thread. Once the device is lost, the thread drops what
-//!   arrives (counted) until the control thread stops it for the rebuild.
+//!   does the check once a second, which stands for the capture: a lost device brings no more
+//!   frames, so no call here would fail. Once the device is lost, the thread drops what arrives
+//!   (counted) until the control thread stops it for the rebuild.
 
 use std::sync::Arc;
 

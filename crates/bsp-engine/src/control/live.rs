@@ -350,7 +350,7 @@ impl Live {
                 Arc::clone(&input),
                 Arc::clone(start.counters),
             );
-            move |frame: &CapturedFrame<'_>| sink.on_frame(frame)
+            move |frame: CapturedFrame| sink.on_frame(frame)
         };
         let begin = |target, sink| {
             CaptureSession::start(device.device(), target, &wanted.options, sink)

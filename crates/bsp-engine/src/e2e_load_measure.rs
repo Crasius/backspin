@@ -12,10 +12,13 @@
 //! difference of two neighbours is what the later one adds. The load computes and presents
 //! nothing, so what a capture changes in how Windows shows a game's own frames is not in it: that
 //! takes a game (`scripts/game-impact.ps1`).
+//!
+//! What each part hands the card is counted without a load, by the kernel (`ProcessGpu`), so these
+//! numbers hold on a busy PC too; the window's own presents are the line without a part.
 
 use std::time::Duration;
 
-use bsp_capture::{CaptureOptions, CaptureSession, CaptureTarget};
+use bsp_capture::{CaptureSession, CaptureTarget};
 use bsp_model::time::QpcClock;
 use bsp_testkit::pattern::PatternWindow;
 
@@ -56,7 +59,7 @@ fn e2e_the_frame_path_without_wgc_prints_its_submissions_per_frame() {
     let period = Duration::from_secs(1) / FPS;
     let feed = |path: &mut FramePath, frames: usize| {
         for surface in surfaces.iter().cycle().take(frames) {
-            path.copy(surface, size, QpcClock.now());
+            path.hand_on(surface, size, QpcClock.now());
             #[expect(clippy::disallowed_methods, reason = "the test paces its frames like a game")]
             std::thread::sleep(period);
         }
@@ -97,12 +100,29 @@ enum Part {
     Parked,
     /// The frame callback with nothing in it.
     Callback,
-    /// The copy into our own texture.
-    Copy,
+    /// The surface's view and the hand-over.
+    HandOver,
     /// The pacer, the black-capture check and the conversion.
     Convert,
     /// The encoder and the replay buffer: everything but the detector and the sound.
     Encode,
+}
+
+const PARTS: [Part; 5] =
+    [Part::Parked, Part::Callback, Part::HandOver, Part::Convert, Part::Encode];
+
+/// `BSP_E2E_PART` names the one part to measure; unset, every part is.
+fn wanted(part: Part) -> bool {
+    std::env::var("BSP_E2E_PART").map_or(true, |name| name == format!("{part:?}"))
+}
+
+fn part_recording() -> RecordingSettings {
+    RecordingSettings {
+        frame_rate: PART_FPS,
+        resolution: OutputResolution::Native,
+        rate_control: RateControl::Bitrate(Bitrate::from_mbps(100)),
+        ..settings().recording
+    }
 }
 
 /// A running part; it ends when it is stopped.
@@ -120,7 +140,7 @@ impl Part {
             |path| Arc::clone(&path.device),
         );
         let target = CaptureTarget::Window(window.hwnd());
-        let options = CaptureOptions::for_rate(FrameRate::fps(PART_FPS));
+        let options = crate::config::capture_options(&recording);
         let input = path
             .as_ref()
             .map_or_else(|| Arc::new(CaptureHandOff::new()), |path| Arc::clone(&path.input));
@@ -129,10 +149,12 @@ impl Part {
             Self::Parked | Self::Callback => {
                 CaptureSession::start(device.device(), target, &options, |_| {})
             }
-            Self::Copy => CaptureSession::start(device.device(), target, &options, move |frame| {
-                sink.on_frame(frame);
-                drop(input.pop());
-            }),
+            Self::HandOver => {
+                CaptureSession::start(device.device(), target, &options, move |frame| {
+                    sink.on_frame(frame);
+                    drop(input.pop());
+                })
+            }
             Self::Convert | Self::Encode => {
                 CaptureSession::start(device.device(), target, &options, move |f| sink.on_frame(f))
             }
@@ -160,12 +182,6 @@ impl Running {
 fn e2e_each_part_prints_what_it_costs_a_load() {
     let window = PatternWindow::open(PART_SIZE, FrameRate::fps(PART_FPS)).unwrap();
     let load = GpuLoad::start(GpuLoadConfig::parse("200:1").unwrap()).unwrap();
-    let recording = RecordingSettings {
-        frame_rate: PART_FPS,
-        resolution: OutputResolution::Native,
-        rate_control: RateControl::Bitrate(Bitrate::from_mbps(100)),
-        ..settings().recording
-    };
     let rate_over = |span| {
         load.phase("measured");
         #[expect(clippy::disallowed_methods, reason = "the measurement's phases last this long")]
@@ -174,12 +190,11 @@ fn e2e_each_part_prints_what_it_costs_a_load() {
     };
     // The clocks settle under the load.
     rate_over(PART_SPAN);
-    let parts = [Part::Parked, Part::Callback, Part::Copy, Part::Convert, Part::Encode];
-    let mut lost = parts.map(|_| Vec::with_capacity(ROUNDS));
+    let mut lost = PARTS.map(|_| Vec::with_capacity(ROUNDS));
     let mut before = rate_over(PART_SPAN);
     for _ in 0..ROUNDS {
-        for (part, lost) in parts.iter().zip(&mut lost) {
-            let running = part.start(&window, recording);
+        for (part, lost) in PARTS.iter().zip(&mut lost).filter(|(part, _)| wanted(**part)) {
+            let running = part.start(&window, part_recording());
             rate_over(Duration::from_secs(1));
             let beside = rate_over(PART_SPAN);
             running.stop();
@@ -188,10 +203,35 @@ fn e2e_each_part_prints_what_it_costs_a_load() {
             before = after;
         }
     }
-    for (part, lost) in parts.iter().zip(&lost) {
+    for (part, lost) in PARTS.iter().zip(&lost).filter(|(part, _)| wanted(**part)) {
         let mean = lost.iter().sum::<f64>() / f64::from(u32::try_from(lost.len()).unwrap());
         println!("up to {part:?}: the load loses {mean:.2} % ({lost:.2?})");
     }
     load.stop().unwrap();
+    window.close().unwrap();
+}
+
+/// What each part of the recorder hands the graphics card per frame (module doc).
+#[test]
+#[ignore = "measure: what each part submits per frame; GPU, NVENC, display"]
+fn e2e_each_part_prints_what_it_submits() {
+    let window = PatternWindow::open(PART_SIZE, FrameRate::fps(PART_FPS)).unwrap();
+    let luid = GpuDevice::new(crate::e2e_gpu::adapter()).unwrap().luid();
+    let frames = u64::from(PART_FPS) * PART_SPAN.as_secs();
+    let measured = |what: &str| {
+        let before = ProcessGpu::read(luid).unwrap();
+        #[expect(clippy::disallowed_methods, reason = "the measurement lasts this long")]
+        std::thread::sleep(PART_SPAN);
+        let usage = ProcessGpu::read(luid).unwrap().since(&before);
+        print!("{what}, per frame:\n{}", usage.describe(frames));
+    };
+    measured("the window alone");
+    for part in PARTS {
+        let running = part.start(&window, part_recording());
+        #[expect(clippy::disallowed_methods, reason = "the part settles")]
+        std::thread::sleep(Duration::from_secs(1));
+        measured(&format!("up to {part:?}"));
+        running.stop();
+    }
     window.close().unwrap();
 }

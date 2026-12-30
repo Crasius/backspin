@@ -6,7 +6,7 @@
 //! is not there gives way to the high-performance adapter in [`Adapter::find`], the same for all.
 //!
 //! Created with BGRA support (WGC surfaces are BGRA8), video support, feature level `11_1` or
-//! `11_0` (`cs_5_0`) and multithread protection on (the capture callback copies on the WGC thread
+//! `11_0` (`cs_5_0`) and multithread protection on (WGC works on the device on its own thread
 //! while the video thread dispatches, both on the immediate context). Before the device the process
 //! takes the GPU class [`GPU_CLASS`] here, not in the recorder's process tuning: the
 //! class is the process's ("sets the scheduling priority for a process" \[docs:

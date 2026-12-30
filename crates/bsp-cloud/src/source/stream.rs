@@ -604,8 +604,9 @@ impl Stream {
                 seen = inner.version;
                 let map = inner.map(shared.cut);
                 drop(inner);
+                // From when the map was made: what `told` takes is not a rest.
+                due = Some(now + PAUSE);
                 told(map);
-                due = Some(shared.env.clock.now() + PAUSE);
                 inner = shared.inner();
                 continue;
             }

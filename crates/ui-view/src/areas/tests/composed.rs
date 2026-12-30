@@ -580,7 +580,7 @@ fn a_switch_that_failed_takes_no_area() {
     };
     page.state().tell(failed);
     page.step();
-    assert_eq!(*page.state().places.picks(), [] as [Pick; 0]);
+    assert_eq!(*page.state().places.picks(), [] as [Pick; 0], "it does not wait for it either");
 }
 
 /// No `order` of an add-on moves it past another one.

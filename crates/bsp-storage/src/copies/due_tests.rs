@@ -99,6 +99,7 @@ fn an_ask_the_plan_has_nothing_for_is_used_up_at_the_read() {
         crc64nvme: None,
         uploaded: NOW,
         verified: true,
+        left: Vec::new(),
     };
     uploaded.sidecar.copies.push(copy.into_copy("R2"));
     let entries = vec![clip(1, 2), uploaded];

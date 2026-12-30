@@ -12,7 +12,7 @@ use crate::gate::Sample;
 use crate::pace::Progress;
 use crate::target::fake::{Call, FakeTarget};
 use crate::target::{
-    ByteRange, ObjectPlan, Piece, PieceDone, Probe as Checked, Problem, Recorded, RemoteRef,
+    ByteRange, Guard, ObjectPlan, Piece, PieceDone, Probe as Checked, Problem, Recorded, RemoteRef,
     RemoteStat, Resume, Session, Target, TargetTraits, Unfinished,
 };
 use crate::transfer::Lanes;
@@ -165,6 +165,12 @@ impl Target for Line {
         self.target.delete(own)
     }
 
+    fn free_name(&self, name: &str) -> Result<String, TargetError> {
+        self.target.free_name(name)
+    }
+    fn guard(&self) -> Guard {
+        self.target.guard()
+    }
     fn hang_up(&self) {
         self.target.hang_up();
     }
@@ -339,7 +345,7 @@ fn a_game_that_starts_mid_test_stops_it_at_once_and_the_next_one_clears_up() {
         size: UPLOAD_MAX,
         part_size: PART,
         checksum: false,
-        clip: None,
+        over: None,
     };
     bench.line.begin(&plan, None).unwrap();
     assert_eq!(clear_leftovers(&bench.line), Ok(1));

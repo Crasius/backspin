@@ -20,10 +20,9 @@
 //! - **Bringing them back** ([`bring`]) fills in what is missing here and leaves every file that is
 //!   here. A file the storage does not have is no failure, and a removed input track stays out, also
 //!   while it still lies there.
-//! - **Deleting any of them** takes the object that was sent and no other one (`crate::deletes`). A
-//!   video that went up anew without an input track, after a trim, leaves none of the old one's there
-//!   ([`drop_old_input`]): it goes before the copy is recorded, which names it as long as it could
-//!   not.
+//! - **Deleting any of them** takes the object that was sent and no other one (`crate::deletes`).
+//! - **What a new copy came in the place of** ([`CloudCopy::left`]) goes in the same job, when it could
+//!   not go right after the upload.
 
 use std::path::{Path, PathBuf};
 
@@ -38,7 +37,7 @@ use bsp_model::time::{Clock, WallTime};
 use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::{ClipEntry, CopyPatch, input, patch_copy, read_listed};
 
-use crate::deletes::delete_beside;
+use crate::deletes::{delete_beside, delete_left};
 use crate::uploads::jobs::Seat;
 
 /// The largest picture or input track that is brought back (our own): a recording of a day.
@@ -75,7 +74,10 @@ impl Behind {
         self.resting.retain(|(_, until, _)| *until > now);
         let is_behind = |entry: &ClipEntry, is_here| {
             CloudCopy::on_addon(&entry.sidecar, addon.as_str(), target).is_some_and(|copy| {
-                holds_removed_input(entry, &copy) || !behind(entry, &copy, is_here).is_empty()
+                let has_left = copy.verified && !copy.left.is_empty();
+                has_left
+                    || holds_removed_input(entry, &copy)
+                    || !behind(entry, &copy, is_here).is_empty()
             })
         };
         let resting = |clip| self.resting.iter().any(|(held, ..)| *held == clip);
@@ -161,6 +163,8 @@ pub fn send(with: &Sender<'_>, video: &Path) -> Result<(), TransferError> {
     let drops =
         holds_removed_input(&entry, &copy) || (entry.sidecar.input_removed && !files.is_empty());
     let dropped = if drops { drop_input(with.target, entry.id, &mut copy) } else { Ok(()) };
+    let tidied = if copy.verified { delete_left(with.target, entry.id, &mut copy) } else { Ok(()) };
+    let dropped = dropped.and(tidied.map_err(|error| TransferError::Target(of_one_clip(error))));
     if files.is_empty() && copy == on_file {
         return dropped;
     }
@@ -202,15 +206,19 @@ fn drop_input(line: &dyn Target, clip: ClipId, copy: &mut CloudCopy) -> Result<(
             let what = text!("beside.input_stays");
             Err(TransferError::Target(TargetError::new(Problem::Rejected, what)))
         }
-        Err(mut error) => {
+        Err(error) => {
             copy.sent.entry(INPUT.to_owned()).or_insert(0);
-            // A key that may not delete still uploads.
-            if error.class() == ErrorClass::Refused {
-                error.problem = Problem::Rejected;
-            }
-            Err(TransferError::Target(error))
+            Err(TransferError::Target(of_one_clip(error)))
         }
     }
+}
+
+/// A delete that failed, as a matter of its clip alone: a key that may not delete still uploads.
+fn of_one_clip(mut error: TargetError) -> TargetError {
+    if error.class() == ErrorClass::Refused {
+        error.problem = Problem::Rejected;
+    }
+    error
 }
 
 /// Deletes the objects of `before` that `now` has others for: those of another name, and where the
@@ -255,31 +263,6 @@ fn delete_or_say(line: &dyn Target, own: &Recorded) {
         && !error.is(Problem::Missing)
     {
         tracing::warn!("The object {} stays at the place: {error}", own.object);
-    }
-}
-
-/// The video of the clip of `entry` went up as `now`, which is not recorded yet, maybe in the place
-/// of `before`: an input track under its name that is not the clip's goes, one of the video before or
-/// one that was removed (module doc).
-pub fn drop_old_input(
-    line: &dyn Target,
-    (entry, before): (&ClipEntry, Option<&CloudCopy>),
-    now: &mut CloudCopy,
-) {
-    let is_of_before = before.is_some_and(|before| {
-        before.object == now.object
-            && !before.matches_video(now.size, now.file_modified)
-            && before.sent.contains_key(INPUT)
-            && !now.sent.contains_key(INPUT)
-    });
-    if !is_of_before && !entry.sidecar.input_removed {
-        return;
-    }
-    if let Some(own) = before.and_then(|before| before.objects.beside.get(INPUT)) {
-        now.objects.beside.insert(INPUT.to_owned(), own.clone());
-    }
-    if let Err(error) = drop_input(line, entry.id, now) {
-        tracing::warn!("The old input track of clip {} stays at the place: {error}", entry.id);
     }
 }
 

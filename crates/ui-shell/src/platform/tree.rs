@@ -8,13 +8,18 @@
 //!
 //! **Two trees.** A window has room for two, one above the other ([`Layer`]). The interface stands in the
 //! lower one. The upper one holds a picture of it while there is no device (`super::kept`).
+//!
+//! **A tree can be lost** ([`Tree::is_lost`]) with the device it was made with, or by the desktop alone.
+//! Windows then sends its window a `WM_PAINT` (its documentation of `CheckDeviceState`), and only a new
+//! device with a new tree shows anything again.
 #![expect(unsafe_code, reason = "DirectComposition calls")]
 
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::DirectComposition::{
     DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR, DCompositionCreateDevice2,
-    IDCompositionDesktopDevice, IDCompositionTarget, IDCompositionVisual, IDCompositionVisual2,
+    IDCompositionDesktopDevice, IDCompositionDevice, IDCompositionTarget, IDCompositionVisual,
+    IDCompositionVisual2,
 };
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::core::{IUnknown, Interface as _};
@@ -58,6 +63,9 @@ pub(crate) struct Tree<P = Content> {
     /// What it shows.
     page: Option<P>,
     films: Vec<Below<P>>,
+    /// A test took it away, as the desktop does.
+    #[cfg(test)]
+    is_taken: bool,
 }
 
 /// Where a film stands in a frame.
@@ -93,7 +101,47 @@ impl<P: Picture> Tree<P> {
             .context("IDCompositionVisual::AddVisual")?;
         // SAFETY: a visual of the same composition device.
         unsafe { target.SetRoot(&root) }.context("IDCompositionTarget::SetRoot")?;
-        Ok(Self { device, _window: target, root, interface, page: None, films: Vec::new() })
+        Ok(Self {
+            device,
+            _window: target,
+            root,
+            interface,
+            page: None,
+            films: Vec::new(),
+            #[cfg(test)]
+            is_taken: false,
+        })
+    }
+
+    /// Whether the desktop shows it no more, whatever is drawn (module doc).
+    pub(crate) fn is_lost(&self) -> bool {
+        #[cfg(test)]
+        if self.is_taken {
+            return true;
+        }
+        match self.is_valid() {
+            Ok(is_valid) => !is_valid,
+            Err(why) => {
+                tracing::debug!("the composition does not say how it is: {why}");
+                false
+            }
+        }
+    }
+
+    fn is_valid(&self) -> Result<bool, DrawError> {
+        let device: IDCompositionDevice =
+            self.device.cast().context("QueryInterface(IDCompositionDevice)")?;
+        // SAFETY: a live composition device.
+        let is_valid = unsafe { device.CheckDeviceState() }.context("CheckDeviceState")?;
+        Ok(is_valid.as_bool())
+    }
+
+    /// Takes it away, as the desktop does.
+    #[cfg(test)]
+    pub(crate) fn take(&mut self) {
+        // The desktop's own word can be had, or the product would never hear of it.
+        assert!(self.is_valid().expect("the composition says how it is"));
+        self.is_taken = true;
     }
 
     /// Shows the interface from `content`, from the next [`Self::commit`] on.

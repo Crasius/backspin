@@ -47,7 +47,8 @@
     "and_rest": "{done} {rest}"
   },
   "deletes": {
-    "not_named": "no sidecar beside the video there names this clip"
+    "not_named": "no sidecar beside the video there names this clip",
+    "left_stays": "of an earlier version of this clip nobody can tell whose the files there are, so they stay"
   },
   "library": {
     "gone": "The clip is no longer in the library.",

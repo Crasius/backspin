@@ -20,6 +20,7 @@
   },
   "why": {
     "stopped": "gestoppt",
+    "taken": "eine andere Datei hat den Namen",
     "timeout": "Zeitüberschreitung ({phase})",
     "no_name": "der Name des Endpunkts lässt sich nicht auflösen",
     "no_connection": "keine Verbindung zum Endpunkt",
@@ -101,7 +102,6 @@
     "no_cut": "der Upload lässt sich so nicht aufteilen",
     "unfinished_gone": "die unfertige Kopie ist nicht mehr da",
     "damaged": "er kam beschädigt an",
-    "other_clip": "dort liegt unter {name} schon ein anderer Clip",
     "other_size": "auf der Freigabe liegen {held} Bytes, die Teile haben {sent}",
     "past_end": "der gelesene Bereich beginnt hinter dem Ende der Kopie",
     "writing_part": "Teil {part} schreiben",

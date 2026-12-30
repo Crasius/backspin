@@ -28,6 +28,10 @@
 //! differs in size or time from the copy ([`CloudCopy::matches_video`]): nothing removes such a
 //! video on the strength of the old copy, and the plan uploads it again.
 //!
+//! The new copy gets objects of its own, and those of the old one stay until the new one is recorded
+//! and verified. Until they are deleted the new copy names the old one ([`CloudCopy::left`]), also
+//! when the program ends in between: nothing else would know of them.
+//!
 //! # An older build
 //! A build from before add-ons reads the copies of version 3 and 4 under `cloud`; the base reads
 //! those as copies of this add-on with these same fields in `detail`
@@ -45,7 +49,7 @@ use crate::settings::TargetId;
 use crate::target::{Recorded, RemoteStat};
 
 /// One finished upload of a clip's video to one target (module doc, A copy).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CloudCopy {
     pub target: TargetId,
     /// The video's object name on the target, `<prefix>/<game folder>/<file name>`. The picture,
@@ -54,12 +58,15 @@ pub struct CloudCopy {
     pub object: String,
     /// The objects of the picture, the input track, the sidecar and the layout by their extension,
     /// on a target that names objects by itself; empty where the names follow from [`Self::object`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub beside: BTreeMap<String, String>,
     /// What of the files beside the video the target has, by their extension: the length of the
     /// picture and of the input track, the digest of the sidecar (`crate::beside`). Empty for a
     /// copy from before this was kept.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub sent: BTreeMap<String, u64>,
     /// What the target said of its objects (module doc, Its objects).
+    #[serde(flatten)]
     pub objects: Objects,
     /// The length of the file that was read.
     pub size: ByteSize,
@@ -70,12 +77,17 @@ pub struct CloudCopy {
     pub etag: String,
     /// The object's full-object CRC64NVME, when the target stores one (its connection test
     /// says so).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crc64nvme: Option<u64>,
     /// When the copy was recorded.
     pub uploaded: WallTime,
     /// The size and the `ETag` equal what was sent. Only a verified copy lets a clip live only
     /// in the cloud; an unverified one is shown as such and never a reason to remove anything.
     pub verified: bool,
+    /// The copies it came in the place of and whose objects are still there (module doc, Its
+    /// objects). None of them has any of its own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left: Vec<Self>,
 }
 
 /// What a target said of the objects of a copy when they were stored (module doc, Its objects).
@@ -103,9 +115,21 @@ pub struct S3Detail {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crc64nvme: Option<u64>,
     pub verified: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left: Vec<CloudCopy>,
 }
 
 impl CloudCopy {
+    /// Names in this new copy the one it came in the place of, and what that one still named.
+    #[must_use]
+    pub fn in_place_of(mut self, before: Option<Self>) -> Self {
+        if let Some(mut before) = before {
+            self.left = std::mem::take(&mut before.left);
+            self.left.push(before);
+        }
+        self
+    }
+
     /// Whether the copy is of the video as it is now: the same length and modified time.
     pub fn matches_video(&self, size: ByteSize, modified: WallTime) -> bool {
         self.size == size && self.file_modified == modified
@@ -175,6 +199,7 @@ impl CloudCopy {
             crc64nvme: detail.crc64nvme,
             uploaded: copy.recorded,
             verified: detail.verified,
+            left: detail.left,
         })
     }
 
@@ -214,6 +239,7 @@ impl CloudCopy {
             etag: self.etag,
             crc64nvme: self.crc64nvme,
             verified: self.verified,
+            left: self.left,
         };
         ClipCopy {
             addon,
@@ -247,6 +273,7 @@ mod tests {
             crc64nvme: None,
             uploaded: WallTime::from_unix_millis(1_794_100_000_000),
             verified,
+            left: Vec::new(),
         }
     }
 
@@ -282,7 +309,15 @@ mod tests {
             let entry = held.clone().into_copy("R2 · clips");
             assert_eq!((entry.stands_for_video, entry.plays), (verified, verified));
             assert_eq!((entry.label.as_str(), entry.target.as_str()), ("R2 · clips", "r2"));
-            assert_eq!(CloudCopy::of(&entry), Some(held));
+            assert_eq!(CloudCopy::of(&entry), Some(held.clone()));
+            // With the copies it came in the place of, the oldest first.
+            let newer = |object: &str| CloudCopy { object: object.to_owned(), ..copy(true) };
+            let first = CloudCopy { target: held.target.clone(), ..held };
+            let third = newer("c.mp4").in_place_of(Some(newer("b.mp4").in_place_of(Some(first))));
+            let left: Vec<&str> = third.left.iter().map(|own| own.etag.as_str()).collect();
+            assert_eq!(left.len(), 2);
+            assert!(third.left.iter().all(|own| own.left.is_empty()));
+            assert_eq!(CloudCopy::of(&third.clone().into_copy("R2")), Some(third));
         }
         let mut damaged = copy(true).into_copy("R2");
         damaged.detail = serde_json::json!({"object": 5});

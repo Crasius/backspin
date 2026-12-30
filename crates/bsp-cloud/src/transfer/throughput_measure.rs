@@ -23,7 +23,7 @@ use super::{ClipUpload, Lanes, Transfer};
 use crate::pace::{Pace, Progress};
 use crate::target::fake::FakeTarget;
 use crate::target::{
-    ByteRange, ObjectPlan, Piece, PieceDone, Probe, Recorded, RemoteRef, RemoteStat, Resume,
+    ByteRange, Guard, ObjectPlan, Piece, PieceDone, Probe, Recorded, RemoteRef, RemoteStat, Resume,
     Session, Target, TargetError, TargetTraits, Unfinished,
 };
 use crate::wait::StopSignal;
@@ -122,6 +122,12 @@ impl Target for Line<'_> {
     }
     fn delete(&self, own: &Recorded) -> Result<(), TargetError> {
         self.inner.delete(own)
+    }
+    fn free_name(&self, name: &str) -> Result<String, TargetError> {
+        self.inner.free_name(name)
+    }
+    fn guard(&self) -> Guard {
+        self.inner.guard()
     }
     fn hang_up(&self) {
         self.inner.hang_up();

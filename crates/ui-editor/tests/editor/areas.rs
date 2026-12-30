@@ -5,11 +5,13 @@ use backspin_contract::Blob;
 use backspin_contract::link::Condition;
 use backspin_contract::place::{Content, Contribution, Place, Stands};
 use backspin_contract::view::{Kind, Node, Space, TextStyle};
+use bsp_model::settings::Theme;
 use egui::accesskit::Role;
 use egui::{Key, Rect, pos2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use ui_editor::{EditorAction, Mode};
 use ui_player::PlayerState;
+use ui_theme::test_support::clip_audit::{self, MINIMUM_WINDOW, Window};
 use ui_theme::test_support::shots;
 
 use crate::added::{Host, column, contribution, open, text};
@@ -140,6 +142,24 @@ fn an_add_on_lays_the_player_out_and_the_apps_hands_work_there() {
     assert_eq!(rig.places().picture, before.picture);
     assert_eq!(rig.places().strip, before.strip);
     assert!(!says(&rig, "Notes of the coach"));
+}
+
+#[test]
+fn an_add_ons_player_works_in_the_smallest_window_too() {
+    let shows = vec![stands("Coach", Stands::Instead, "", coach())];
+    let (mut rig, _host, _dir) = with("areas-small", shows);
+    ui_theme::theme::activate(&rig.harness.ctx, Theme::Light);
+    let small = Window { size: MINIMUM_WINDOW.into(), pixels_per_point: 1.25 };
+    clip_audit::resize(&mut rig.harness, small);
+    shot(&mut rig, "areas-coach-small-light");
+    let places = rig.places();
+    let card = places.around.card;
+    for (name, part) in
+        [("picture", places.picture), ("strip", places.strip), ("controls", places.controls)]
+    {
+        assert!(part.is_positive() && card.contains_rect(part), "{name}: {part:?} in {card:?}");
+    }
+    assert_the_hands_work(&mut rig);
 }
 
 #[test]

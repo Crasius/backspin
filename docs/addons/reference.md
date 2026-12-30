@@ -825,7 +825,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 
 ## The pointer over a group: `pointer(name)`
 
-`Pointer`: See `fn@pointer`.
+`Pointer`: See `pointer`.
 
 | | |
 |---|---|

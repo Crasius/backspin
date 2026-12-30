@@ -143,8 +143,12 @@ fn captured_surfaces_are_read_by_nothing_before_the_video_thread_takes_them() {
     held.done(taken, false);
     held.give_back();
     assert!(!is_back(&backs[1]), "nothing was sent to the card yet");
+    // An encoder that takes a picture sends it, and the thread that sleeps then has to wake for it.
+    callback.device.sent_by_reader();
+    assert!(held.ask(), "one is out");
     held.finish();
     assert!(is_back(&backs[1]));
+    assert!(!held.ask(), "none is out");
 }
 
 /// Regression: the stuck check saw frames nobody could read and left the capture as it was.

@@ -384,14 +384,10 @@ pub fn pointer(group: impl ToString) -> Pointer {
     Pointer(declare(format!("pointer {over}"), start))
 }
 
-/// See [`Pointer::picks`]: places across, and the number of each.
-pub(super) struct Picks<T> {
+/// See [`Pointer::picks`]: the places across, and the number of each.
+struct Picks<T> {
     work: Work<T, usize>,
     stops: Vec<(f32, usize)>,
-}
-
-pub(super) const fn picks<T>(work: Work<T, usize>, stops: Vec<(f32, usize)>) -> Picks<T> {
-    Picks { work, stops }
 }
 
 impl<T: 'static> Action<T, HandAt, way::Picks> for Picks<T> {
@@ -465,7 +461,7 @@ impl Pointer {
             LiveValue::Pointer { stops, .. } => stops.clone(),
             _ => Vec::new(),
         };
-        picks(work(action), stops.into_iter().zip(0..).collect())
+        Picks { work: work(action), stops: stops.into_iter().zip(0..).collect() }
     }
 }
 

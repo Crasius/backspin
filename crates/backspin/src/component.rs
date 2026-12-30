@@ -38,7 +38,8 @@
 //!   while the part is shown. [`Output`] and `Option` can be left out, and so can what has a
 //!   `#[default(..)]`; each has a method with its name. Everything else is an input of `new(..)`, in
 //!   the order of the fields.
-//! - **`Vec<View>` takes children**, [`Binding`] a value of somebody else that the part changes.
+//! - **`Vec<View>` takes children**, `Vec<String>` words, `["Mon", "Tue"]`, and [`Binding`] a value of
+//!   somebody else that the part changes.
 //! - **It is known by the line that makes it**, so what comes and goes before it changes nothing. In
 //!   [`each`](crate::view::each) it is known by the id there. Where one line makes several, say
 //!   which is which with [`Component::id`].
@@ -94,6 +95,8 @@ pub trait Component: 'static {
     note = "write `#[component]` over `struct {Self}`"
 )]
 pub trait Made: Component + Sized {
+    /// Whether it has a [`State`](crate::State).
+    const REMEMBERS: bool;
     fn place(&self) -> &Place;
     fn place_mut(&mut self) -> &mut Place;
     /// Takes over what `before` remembers, the one that stood there when the view was drawn last.
@@ -165,6 +168,11 @@ impl<A: 'static> Output<A> {
             Box::new(move |value| start(&work, value))
         });
         Self(Some(Rc::new(Heard { owners: run::owners(), act, in_app })))
+    }
+
+    /// Whether anybody listens. A part can leave out the button that nobody would hear.
+    pub const fn is_heard(&self) -> bool {
+        self.0.is_some()
     }
 
     /// Tells it to whoever listens.

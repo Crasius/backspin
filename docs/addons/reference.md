@@ -869,6 +869,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | | |
 |---|---|
 | `Output::to(a handler that gets the value)` | One that `listener` hears, which runs on the struct in whose view or handler this is written. |
+| `.is_heard() -> bool` | Whether anybody listens. |
 | `.send(value: A)` | Tells it to whoever listens. |
 
 ## A value of somebody else that it changes: `volume: Binding<f64>`

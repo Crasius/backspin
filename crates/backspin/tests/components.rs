@@ -278,6 +278,47 @@ fn a_component_that_another_function_makes_is_named_by_how_it_was_handed_over() 
     assert!(!told.contains("function.rs"), "{told}");
 }
 
+/// Says a player's name and hears a click on it.
+#[component]
+struct PlayerName {
+    name: String,
+    on_open: Output<String>,
+}
+
+impl Component for PlayerName {
+    fn view(&self) -> View {
+        button(&self.name).on_click(Self::open)
+    }
+}
+
+impl PlayerName {
+    fn open(&self) {
+        self.on_open.send(self.name.clone());
+    }
+}
+
+/// Everybody in a match.
+#[component]
+struct Players {
+    names: Vec<String>,
+    on_open: Output<String>,
+}
+
+impl Component for Players {
+    fn view(&self) -> View {
+        row(self.names.iter().map(|name| PlayerName::new(name).on_open(&self.on_open)))
+    }
+}
+
+#[test]
+fn several_that_remember_nothing_need_no_id() {
+    let opened = Received::default();
+    let mut players = TestApp::component(Players::new(["Ana", "Ben"]).on_open(&opened));
+    players.click("Ben").click("Ana");
+    assert_eq!(opened.all(), ["Ben", "Ana"]);
+    players.outside(|app| assert_eq!(warnings(app), [""; 0]));
+}
+
 #[test]
 fn an_id_says_which_is_which() {
     let mut app = TestApp::<Notes>::new();

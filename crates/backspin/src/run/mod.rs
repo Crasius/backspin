@@ -50,6 +50,7 @@ pub(crate) use held::{
 pub(crate) use notes::{log, misused, out_of_place, say_once, warn_once};
 pub(crate) use points::gifts;
 pub(crate) use subject::is_about_the_same;
+use tasks::is_at_work;
 use tasks::{Awake, Job, Waiting, done, poll, progress};
 pub(crate) use tasks::{cancel, spawn, watch};
 use views::{Live, act, draw, hide, show};

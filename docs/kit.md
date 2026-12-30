@@ -49,7 +49,7 @@ addons/examples/gallery/src/kit.rs
 
 - The name comes first when nothing in it can be read aloud.
 - What the user changes is `&impl Bind<T>`, so a `State`, a `Saved` and a plain value all fit.
-- It is a function as long as whoever uses it can say everything it shows. Only what remembers something by itself, has handlers of its own or tells more than one thing is a `#[component]`: `docs/addons/design.md`, Reuse. So far nothing in the kit is one.
+- It is a function as long as whoever uses it can say everything it shows. Only what remembers something by itself, has handlers of its own or tells more than one thing is a `#[component]`: `docs/addons/design.md`, Reuse. `chart` is one, as it works out which step was clicked before it tells. The function in front of it keeps the call as short as the others: `kit::chart("Kills").line(..).on_pick(..)`.
 - Everything the pointer shows is a `when`. A handler is for what the add-on has to know.
 - A specimen is the shortest code that makes its picture, with words somebody could have written. Its states (hover, pressed, focus, not usable) are drawn by themselves; what a hand opens or drags is a line in `POSED` of the gallery's tests.
 

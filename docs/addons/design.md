@@ -478,6 +478,7 @@ fn delete_note(&self, id: NoteId) {
 | `is_editing: State<bool>` | something it remembers; `#[default(true)]` says how it begins | nothing |
 | `volume: Binding<f64>` | a value of somebody else that it changes | `&self.volume` |
 | `children: Vec<View>` | what stands in it | what `column(..)` takes too |
+| `names: Vec<String>` | several words | `["Mon", "Tue"]`, or an iterator |
 
 An output can also bring what it is about. The row then has a handler that says so:
 
@@ -515,6 +516,7 @@ A few things to know:
 
 - **Which is which.** A component is known by the line that makes it, so what comes and goes before it changes nothing. In a list `each(..)` tells them apart. Where one line makes several without it, say `.id(..)`; the log names the line if you forget. What is no longer shown forgets everything, such as a row that scrolls out of a `list(..)`.
 - **Work of its own.** `async fn run(&self) -> Result` in `impl Component` begins when the component appears and ends when it is gone: a picture to load, a number to count up.
+- **When nobody listens.** Telling does no harm then. `self.on_delete.is_heard()` says it, for a button that is better left out.
 - **In a dialog.** `impl Sheet for NoteRow {}` makes it the content of one: `sheet::open("Note", NoteRow::new(note).on_save(Self::change_note.with(id)))`.
 
 A place of the app can be a component as a whole. Name it in `setup`, or a method that returns it when it has inputs:

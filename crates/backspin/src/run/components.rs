@@ -2,7 +2,8 @@
 //!
 //! - **A component is made anew whenever its view is drawn** ([`stand`]). What it remembers goes
 //!   from the one before to the one after, which is found by its type and the line that made it, or
-//!   by its id; what is not made again is gone, and its `run` ends.
+//!   by its id; what is not made again is gone, and its `run` ends. Several of one line are told
+//!   apart by their order, which their author hears of if there is anything to mix up.
 //! - **One that is all a place of the add-on shows is the add-on's** ([`stand_in_place`]): when the
 //!   view is gone its `run` ends, and it is put away until the place shows the same thing again. At
 //!   most one is put away for each place, the last.
@@ -20,7 +21,7 @@ use std::task::{Context, Poll};
 use backspin_contract::place::Subject;
 
 use super::subject::is_about_the_same;
-use super::{cancel, drawing, name_here, scoped, spawn, warn_once, with};
+use super::{cancel, drawing, is_at_work, name_here, scoped, spawn, warn_once, with};
 use crate::action::Task;
 use crate::component::{Component, Made, Place};
 use crate::error::Result;
@@ -119,13 +120,29 @@ pub(crate) fn stand<C: Made>(component: C) -> View {
     });
     let mut whole = name_here(&key);
     let mut found = take(&whole);
+    let is_again = matches!(found, Taken::Again(_));
     if let Taken::Again(count) = found {
-        stands_twice(name, &place);
         key = format!("{key}.{count}");
         whole = name_here(&key);
         found = take(&whole);
     }
-    put(component, &key, found, false)
+    let runs_on = matches!(&found, Taken::Before(_, Some(run)) if is_at_work(*run));
+    let view = put(component, &key, found, false);
+    if is_again && (C::REMEMBERS || runs_on || has_others(&whole)) {
+        stands_twice(name, &place);
+    }
+    view
+}
+
+/// Whether there are components in the one that is called `name` in the view.
+fn has_others(name: &str) -> bool {
+    let inside = format!("{name}/");
+    let found = with(|own| {
+        let views = own.views.borrow();
+        let all = &views.get(&drawing()?)?.instances;
+        Some(all.keys().any(|other| other.starts_with(&inside)))
+    });
+    found.unwrap_or_default()
 }
 
 /// Puts the component that is all a place of the add-on shows into its view: the one that was put

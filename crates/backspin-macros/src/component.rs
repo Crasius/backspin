@@ -34,7 +34,8 @@ pub(crate) fn write(mut input: ItemStruct) -> syn::Result<TokenStream> {
     let (impls, types, wheres) = input.generics.split_for_impl();
     let (new, methods) = (new(name, visibility, &parts), methods(visibility, &parts));
     let states = parts.iter().filter(|part| matches!(part.role, Role::State));
-    let states = states.map(|part| &part.name);
+    let states: Vec<_> = states.map(|part| &part.name).collect();
+    let remembers = !states.is_empty();
     Ok(quote! {
         #input
 
@@ -45,6 +46,8 @@ pub(crate) fn write(mut input: ItemStruct) -> syn::Result<TokenStream> {
         }
 
         impl #impls ::backspin::component::Made for #name #types #wheres {
+            const REMEMBERS: bool = #remembers;
+
             fn place(&self) -> &::backspin::component::Place {
                 &self.place_in_view
             }
@@ -133,6 +136,14 @@ fn given(kind: &Type, name: &Ident) -> (TokenStream, TokenStream) {
         Some(("Vec", Some(value))) if is_view(&value) => (
             quote! { impl ::backspin::view::Children },
             quote! { ::backspin::view::Children::into_views(#name) },
+        ),
+        Some(("Vec", Some(value))) if matches!(inside(&value), Some(("String", None))) => (
+            quote! { impl ::core::iter::IntoIterator<Item = impl ::core::convert::Into<#value>> },
+            quote! {
+                ::core::iter::IntoIterator::into_iter(#name)
+                    .map(::core::convert::Into::into)
+                    .collect()
+            },
         ),
         Some(("View", None)) => (
             quote! { impl ::backspin::view::IntoView },

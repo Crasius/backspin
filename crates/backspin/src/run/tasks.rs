@@ -70,6 +70,11 @@ pub(crate) fn spawn(what: impl Into<String>, task: Option<Task>) -> Option<u64> 
     Some(id)
 }
 
+/// Whether a task is not done yet.
+pub(super) fn is_at_work(id: u64) -> bool {
+    with(|own| own.tasks.borrow().contains_key(&id))
+}
+
 /// Ends a task where it waits; what it holds is dropped.
 pub(crate) fn cancel(id: u64) {
     let job = with(|own| own.tasks.borrow_mut().remove(&id));

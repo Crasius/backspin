@@ -2,11 +2,10 @@ use backspin_contract::drawing::{Color, Drawing};
 use backspin_contract::view::{Align, Corners, Space, Tone};
 
 use super::spark::{ends, line, place, shade, under};
-use crate::action::{Action, work};
-use crate::view::live::picks;
+use crate::component::{Component, Output, component};
 use crate::view::{
-    Alive, Children, Click, FocusWithin, Hover, IntoView, Painted, Pointer, Read, View, column,
-    drawing, pointer, row, share, small, spacer, stack, text, within,
+    Alive, Children, Click, FocusWithin, Hover, Painted, Pointer, Read, View, column, drawing,
+    pointer, row, share, small, spacer, stack, text, within,
 };
 
 /// Lines over the same steps, as wide as its room. The pointer and the arrows go from step to step,
@@ -18,24 +17,31 @@ use crate::view::{
 ///     .line("Kills", [14.0, 9.0, 21.0])
 ///     .line("Deaths", [8.0, 11.0, 6.0])
 /// ```
+#[track_caller]
 pub fn chart(name: impl Into<String>) -> Chart {
-    Chart { name: name.into(), names: Vec::new(), lines: Vec::new(), high: 160.0, picks: None }
+    Chart::new(name)
 }
 
 /// See [`chart`].
+#[component]
 #[must_use = "it is a view once it stands in one"]
 pub struct Chart {
     name: String,
+    /// What the steps are called: the days, the rounds.
+    #[default]
     names: Vec<String>,
+    /// [`Chart::line`] adds one.
+    #[doc(hidden)]
+    #[default]
     lines: Vec<Line>,
-    high: f32,
-    picks: Option<Box<Picks>>,
+    /// The height of the lines, in points.
+    #[default(160.0)]
+    height: f32,
+    /// A click on a step, or Enter on the one the arrows went to: `Self::jump` gets its number.
+    on_pick: Output<usize>,
 }
 
-/// Puts what a click does on the lines; it gets where the pointer goes to, and the number there.
-type Picks = dyn FnOnce(View, Vec<(f32, usize)>) -> View;
-
-struct Line {
+pub struct Line {
     name: String,
     points: Vec<f32>,
     color: Color,
@@ -49,12 +55,6 @@ const STEPS: usize = 1_000;
 const DOT: f32 = 9.0;
 
 impl Chart {
-    /// What the steps are called: the days, the rounds.
-    pub fn names(mut self, own: impl IntoIterator<Item = impl Into<String>>) -> Self {
-        self.names = own.into_iter().map(Into::into).collect();
-        self
-    }
-
     pub fn line(self, name: impl Into<String>, points: impl IntoIterator<Item = f32>) -> Self {
         let color = COLORS[self.lines.len() % COLORS.len()];
         self.line_in(color, name, points)
@@ -72,17 +72,11 @@ impl Chart {
         self
     }
 
-    /// The height of the lines, in points.
-    pub fn height(mut self, points: f32) -> Self {
-        self.high = points;
-        self
-    }
-
-    /// A click on a step, or Enter on the one the arrows went to: `Self::jump` gets its number.
-    pub fn on_pick<T: 'static, M: 'static>(mut self, action: impl Action<T, usize, M>) -> Self {
-        let work = work(action);
-        self.picks = Some(Box::new(move |view, stops| view.on(Click, picks(work, stops))));
-        self
+    /// The user clicked where the pointer stops for the so many-th time.
+    fn pick(&self, stop: usize) {
+        if let Some(step) = self.steps().get(stop) {
+            self.on_pick.send(*step);
+        }
     }
 
     /// The numbers the pointer goes to: all of them, or of more than a chart has pixels some that
@@ -185,9 +179,8 @@ fn number(own: f32) -> String {
     crate::words::decimal(own.into(), places)
 }
 
-impl IntoView for Chart {
-    #[track_caller]
-    fn into_view(self) -> View {
+impl Component for Chart {
+    fn view(&self) -> View {
         let (ends, group) = (self.ends(), format!("chart {}", self.name));
         let (steps, count) = (self.steps(), self.count());
         let over = pointer(&group).stops(steps.iter().map(|at| share_of(*at, count)));
@@ -196,18 +189,17 @@ impl IntoView for Chart {
         };
         let follows = self.at_the_pointer(ends, &over, &steps).into_iter().map(seen);
         let plot = stack(std::iter::once(self.drawn(ends)).chain(follows).collect::<Vec<_>>());
-        let plot = plot.group(&group).named(self.name.clone()).height(self.high).grow();
-        let plot = match self.picks {
-            Some(own) => {
-                let places = steps.iter().map(|at| (share_of(*at, count), *at));
-                // The line under the pointer says enough: it gets no ground of what is clicked.
-                own(plot, places.collect()).when(Hover, |own| own.fill(Color::Rgba(0, 0, 0, 0)))
-            }
-            None => plot,
+        let plot = plot.group(&group).named(self.name.clone()).height(self.height).grow();
+        let plot = if self.on_pick.is_heard() {
+            // The line under the pointer says enough: it gets no ground of what is clicked.
+            plot.on(Click, over.picks(Self::pick))
+                .when(Hover, |own| own.fill(Color::Rgba(0, 0, 0, 0)))
+        } else {
+            plot
         };
         let words = |own: String| small(own).muted().one_line();
         let sides = column((words(number(ends[1])), spacer(), words(number(ends[0]))));
-        let sides = sides.height(self.high).align(Align::End);
+        let sides = sides.height(self.height).align(Align::End);
         let foot = match (self.names.first(), self.names.last()) {
             (Some(first), Some(last)) if self.names.len() > 1 => {
                 row((words(first.clone()), spacer(), words(last.clone()))).into_views()

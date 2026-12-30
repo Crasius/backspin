@@ -322,7 +322,6 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.tab(value: &impl Bind<String>)` | Whose tab stands open with `Arrange::Tabs`, by `Part::id`: `.tab(&self.tab)`, a `State<String>`. |
 | `.titled()` | With the title of each over it. |
 | `.on_change(a handler that gets the value)` | What a change does: the handler gets the new value. |
-| `.on_remove(a handler)` | What the `×` does that stands on a `chip` then. |
 | `.on_remove(a handler that gets String)` | What the `×` of a word does in `tokens`: the handler gets the word. |
 | `.placeholder(words: impl Into<String>)` | What stands in it while it is empty. |
 | `.on_leave(a handler)` | What the user typed was taken back, or what it stands in closed. |
@@ -385,6 +384,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.split_down()` | The parts of a `split` stand below each other. |
 | `.at_least(first: f32, second: f32)` | The least either part of a `split` has, in points. |
 | `.head(head: impl IntoView)` | Stays at the top of a `list` while the rows pass below it: the names of its columns. |
+| `.on_remove(a handler)` | What the `×` does that stands on a `chip` then. |
 
 ## How a view, an area and a `when(..)` look
 

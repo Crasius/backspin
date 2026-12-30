@@ -46,7 +46,7 @@ pub enum DrainWait {
     /// Hand out only the packets that are finished; never block.
     Never,
     /// Block until the oldest frame in flight is finished or the span passed, then hand out every
-    /// finished packet. For the encoder thread's idle wait only (PL-01); a synchronous session
+    /// finished packet. For a caller's idle wait only (PL-01); a synchronous session
     /// (no completion events) waits for the frame without the bound.
     Oldest(TimeSpan),
 }

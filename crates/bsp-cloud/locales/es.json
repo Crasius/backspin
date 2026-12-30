@@ -130,7 +130,6 @@
     "create": "crear el archivo",
     "write": "escribir el archivo",
     "finish": "finalizar el archivo",
-    "pace": "regular la descarga",
     "write_journal": "escribir el diario",
     "remove_journal": "quitar el diario",
     "start_thread": "iniciar el hilo de una parte"

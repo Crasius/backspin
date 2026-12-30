@@ -621,7 +621,7 @@ fn the_overlay_boards(is_light: bool, size: egui::Vec2) {
     rig.harness.run_steps(2);
     rig.settle("the pad's trail", |shell| overlay_of(shell.editor()).is_traced());
     let shoot = |rig: &mut Rig, what: &str| {
-        let shot = shots::save(&mut rig.harness, &format!("Overlay-{what}-{palette}")).unwrap();
+        let shot = shots::save(&rig.harness, &format!("Overlay-{what}-{palette}")).unwrap();
         if let Some(path) = shot {
             println!("shot {}", path.display());
         }

@@ -10,7 +10,7 @@ use backspin_contract::place::Content;
 use backspin_contract::view::{Kind, TextStyle};
 use bsp_i18n::t;
 
-pub(crate) use backspin_contract::limits::{LEVELS, NODES, OUTLINE, Refused, content, size};
+pub(crate) use backspin_contract::limits::{LEVELS, NODES, OUTLINE, Refused, Size, content, size};
 
 /// How many regions may lie in each other.
 pub(crate) const REGIONS: usize = 4;

@@ -95,7 +95,7 @@ impl Rig {
         part_size: u64,
         work: impl FnOnce(&Transfer<'_>) -> T,
     ) -> T {
-        let pace = Pace::free(&self.clock, &self.stop);
+        let pace = Pace::new(&self.clock, &self.stop);
         let mut transfer = Transfer::new(target, &pace, &self.progress);
         transfer.part_size = ByteSize::from_bytes(part_size);
         work(&transfer)

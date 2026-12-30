@@ -136,7 +136,7 @@ pub(crate) struct Lines {
 
 impl Lines {
     pub(crate) fn new(world: World) -> Self {
-        Self { kept: http::Lines::new(false, KEPT_LINES), world }
+        Self { kept: http::Lines::new(false, KEPT_LINES, &world.limits), world }
     }
 }
 

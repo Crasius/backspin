@@ -36,6 +36,8 @@
 //!   failed open with "Try again", and Trim's "Bring back to this PC".
 //! - [`language`]: a switch to German and back rewrites every word the stage keeps.
 //! - [`added`]: what add-ons add: names, details and moments on the strip, lanes, a panel.
+//! - [`areas`]: add-ons around, beside and instead of the player's parts; on request
+//!   ([`areas_measure`]) what that costs a frame.
 //! - [`organise`]: the add-on for collections and tags itself, for the Viewer's tags and collections.
 //! - [`audit`]: Save as the one primary button after Cancel and "Save as new clip", and the clip
 //!   audit over the stage's states.
@@ -48,6 +50,10 @@
 
 #[cfg(test)]
 mod added;
+#[cfg(test)]
+mod areas;
+#[cfg(test)]
+mod areas_measure;
 #[cfg(test)]
 mod audit;
 #[cfg(test)]

@@ -200,13 +200,13 @@ fn a_page_of_settings_stands_in_halves_and_below_each_other_where_it_is_narrow()
     for (width, is_split) in [(1200.0, true), (760.0, false)] {
         for (theme, suffix) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
             let size = vec2(width, 900.0);
-            let mut harness = Bench::harness(page(), Place::Page, theme, size);
+            let harness = Bench::harness(page(), Place::Page, theme, size);
             let left = harness.get_by_label("Uploads").rect();
             let right = harness.get_by_label("Network").rect();
             assert_eq!((left.top() - right.top()).abs() < 0.5, is_split, "{width}");
             assert_eq!(left.left() < right.left(), is_split, "{width}");
             let half = if is_split { "halves" } else { "stacked" };
-            shots::save(&mut harness, &format!("{half}-{suffix}")).expect("the shot is written");
+            shots::save(&harness, &format!("{half}-{suffix}")).expect("the shot is written");
         }
     }
 }

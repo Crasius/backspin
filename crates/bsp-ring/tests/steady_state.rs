@@ -17,6 +17,8 @@ static ALLOCATOR: CountingAllocator = CountingAllocator;
 const FPS: i64 = 144;
 const BUDGET: ByteSize = ByteSize::from_mib(8);
 const SSD_BLOCK: ByteSize = ByteSize::from_mib(1);
+/// The RAM limit of the rings in SSD mode, as the engine sets it.
+const RAM: ByteSize = ByteSize::from_mib(256);
 
 /// A ring file in RAM whose slots are allocated up front, so a write allocates nothing.
 struct PreallocatedStore(Vec<Mutex<Box<[u8]>>>);
@@ -59,7 +61,7 @@ impl Rig {
         let store = (0..slots).map(|_| Mutex::new(vec![0_u8; len].into_boxed_slice())).collect();
         let store: Arc<dyn SlotStore> = Arc::new(PreallocatedStore(store));
         let (ring, worker) =
-            ReplayRing::with_spill(BUDGET, TimeSpan::from_secs(120), store, SSD_BLOCK);
+            ReplayRing::with_spill(BUDGET, TimeSpan::from_secs(120), store, (SSD_BLOCK, RAM));
         Self { ring, worker: Some(worker), clock: ManualClock::default() }
     }
 
@@ -168,7 +170,8 @@ impl SlotStore for Discarding {
 /// A ring in SSD mode with room for 20 min of the stream, made with `span`.
 fn long_rig(span: TimeSpan) -> Rig {
     let store: Arc<dyn SlotStore> = Arc::new(Discarding);
-    let (ring, worker) = ReplayRing::with_spill(ByteSize::from_gib(4), span, store, SSD_BLOCK);
+    let (ring, worker) =
+        ReplayRing::with_spill(ByteSize::from_gib(4), span, store, (SSD_BLOCK, RAM));
     Rig { ring, worker: Some(worker), clock: ManualClock::default() }
 }
 

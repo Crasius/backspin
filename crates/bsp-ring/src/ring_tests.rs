@@ -24,7 +24,7 @@ pub(crate) fn video_pts(frame: i64) -> Timestamp {
     Timestamp::from_hns(frame * HNS_PER_SEC / FPS)
 }
 
-fn audio_pts(packet: i64) -> Timestamp {
+pub(crate) fn audio_pts(packet: i64) -> Timestamp {
     Timestamp::from_hns(packet * AUDIO_PACKET_SAMPLES * HNS_PER_SEC / 48_000)
 }
 
@@ -57,6 +57,9 @@ pub(crate) enum Mode {
     Ssd,
 }
 
+/// The RAM limit of the tests' rings in SSD mode, in blocks.
+const RAM_BLOCKS: u64 = 24;
+
 pub(crate) const MODES: [Mode; 2] = [Mode::Memory, Mode::Ssd];
 
 /// The ring file of the tests: slots in RAM, which take only the aligned transfers an
@@ -65,12 +68,14 @@ pub(crate) struct MemoryStore {
     slots: Vec<Mutex<Vec<u8>>>,
     /// Every write fails while set.
     pub(crate) failing: AtomicBool,
+    /// The slots of the failed writes, in order.
+    pub(crate) failed: Mutex<Vec<u32>>,
 }
 
 impl MemoryStore {
     fn new(slots: u32) -> Arc<Self> {
         let slots = (0..slots).map(|_| Mutex::new(Vec::new())).collect();
-        Arc::new(Self { slots, failing: AtomicBool::new(false) })
+        Arc::new(Self { slots, failing: AtomicBool::new(false), failed: Mutex::default() })
     }
 
     /// The slots that were written at least once.
@@ -99,6 +104,7 @@ fn check_aligned(bytes: &[u8]) -> io::Result<()> {
 impl SlotStore for MemoryStore {
     fn write(&self, slot: u32, bytes: &[u8]) -> io::Result<()> {
         if self.failing.load(Ordering::Relaxed) {
+            self.failed.lock().unwrap_or_else(PoisonError::into_inner).push(slot);
             return Err(io::Error::other("the disk is gone"));
         }
         check_aligned(bytes)?;
@@ -125,6 +131,8 @@ pub(crate) struct TestRing {
     pub(crate) store: Option<Arc<MemoryStore>>,
     pub(crate) stalled: bool,
     pub(crate) mode: Mode,
+    /// The most RAM it may hold, whatever its drive does: SSD mode's limit.
+    pub(crate) ram: ByteSize,
 }
 
 impl TestRing {
@@ -133,7 +141,7 @@ impl TestRing {
         match mode {
             Mode::Memory => {
                 let ring = ReplayRing::new(budget, max_span);
-                Self { ring, worker: None, store: None, stalled: false, mode }
+                Self { ring, worker: None, store: None, stalled: false, mode, ram: budget }
             }
             Mode::Ssd => Self::with_room(mode, budget, max_span, budget),
         }
@@ -153,8 +161,9 @@ impl TestRing {
         let block = ByteSize::from_bytes(u64::try_from(memory_block(budget)).unwrap());
         let store = MemoryStore::new(spill_slots(room, block));
         let shared = Arc::clone(&store);
-        let (ring, worker) = ReplayRing::with_spill(budget, max_span, shared, block);
-        Self { ring, worker: Some(worker), store: Some(store), stalled: false, mode }
+        let ram = ByteSize::from_bytes(RAM_BLOCKS * heap(block.as_bytes()));
+        let (ring, worker) = ReplayRing::with_spill(budget, max_span, shared, (block, ram));
+        Self { ring, worker: Some(worker), store: Some(store), stalled: false, mode, ram }
     }
 
     /// Writes every block handed to the spill worker, unless stalled.
@@ -353,7 +362,7 @@ fn snapshot_starts_at_the_keyframe_at_or_before_its_start() {
         assert_eq!(older.start(), video_pts(0), "{mode:?}");
 
         let backwards = ring.snapshot(video_pts(5 * GOP), video_pts(4 * GOP), video_pts(4 * GOP));
-        assert!(backwards.is_none(), "{mode:?}: end before start");
+        assert!(backwards.is_err(), "{mode:?}: end before start");
     }
 }
 
@@ -363,9 +372,9 @@ fn snapshot_of_a_window_older_than_the_ring_is_none() {
         let mut ring = TestRing::new(mode, ByteSize::from_gib(1), TimeSpan::from_secs(3));
         let mut feeder = Feeder::new(20_000, 4_000, 300);
         feeder.push(&mut ring, 10 * GOP);
-        assert!(ring.snapshot(video_pts(0), video_pts(GOP), video_pts(GOP)).is_none(), "{mode:?}");
+        assert!(ring.snapshot(video_pts(0), video_pts(GOP), video_pts(GOP)).is_err(), "{mode:?}");
         let mut empty = TestRing::new(mode, ByteSize::from_gib(1), TimeSpan::from_secs(3));
-        assert!(empty.snapshot(video_pts(0), video_pts(GOP), video_pts(GOP)).is_none(), "{mode:?}");
+        assert!(empty.snapshot(video_pts(0), video_pts(GOP), video_pts(GOP)).is_err(), "{mode:?}");
     }
 }
 
@@ -417,7 +426,7 @@ fn snapshot_survives_eviction_of_its_range() {
         let stats = ring.stats();
         assert!(stats.blocks_held_by_snapshots > 0, "{mode:?} {stats:?}");
         let gone = ring.snapshot(video_pts(0), video_pts(GOP), video_pts(GOP));
-        assert!(gone.is_none(), "{mode:?}: the range left the ring");
+        assert!(gone.is_err(), "{mode:?}: the range left the ring");
         assert_eq!(snapshot.packet_count(), count, "{mode:?}");
         assert_intact(&snapshot);
 
@@ -494,10 +503,7 @@ fn clear_drops_every_packet_but_keeps_its_blocks_and_counters() {
         let before = ring.stats();
         ring.clear();
         assert_eq!(ring.bytes(), ByteSize::ZERO, "{mode:?}");
-        assert!(
-            ring.snapshot(video_pts(0), feeder.newest(), feeder.newest()).is_none(),
-            "{mode:?}"
-        );
+        assert!(ring.snapshot(video_pts(0), feeder.newest(), feeder.newest()).is_err(), "{mode:?}");
         // The next generation waits for its keyframe and reuses the blocks.
         feeder.push(&mut ring, GOP - 5 + 2 * GOP);
         let after = ring.stats();
@@ -586,14 +592,14 @@ fn an_anchor_in_a_hole_takes_the_next_stretch_when_it_begins_inside_the_window()
         let next = ring.snapshot(video_pts(5 * GOP), window_end, hole).unwrap();
         assert_eq!((next.start(), next.end()), (resume, window_end), "{mode:?}");
         let before = ring.snapshot(video_pts(5 * GOP), video_pts(7 * GOP), hole);
-        assert!(before.is_none(), "{mode:?}: the window ends before the resume");
+        assert!(before.is_err(), "{mode:?}: the window ends before the resume");
 
         // Parked: the newest stretch is closed, so an anchor after it finds nothing; the
         // stretches before it still clip.
         let last = feeder.newest();
         feeder.park_and_resume_at(&mut ring, 20 * GOP);
         let after = last + TimeSpan::from_secs(1);
-        assert!(ring.snapshot(after, after + TimeSpan::from_secs(2), after).is_none(), "{mode:?}");
+        assert!(ring.snapshot(after, after + TimeSpan::from_secs(2), after).is_err(), "{mode:?}");
         let parked = ring.snapshot(video_pts(0), far(), video_pts(10 * GOP)).unwrap();
         assert_eq!((parked.start(), parked.end()), (resume, last), "{mode:?}");
         // The resume's keyframe begins the next stretch; the gap before it serves nothing.
@@ -662,7 +668,7 @@ fn clear_starts_a_first_stretch() {
         assert_eq!(ring.span(), now.since(video_pts(15 * GOP)), "{mode:?}");
         // Open again: an anchor past the newest packet is served, as before any park.
         let later = now + TimeSpan::from_secs(1);
-        assert!(ring.snapshot(video_pts(16 * GOP), later, later).is_some(), "{mode:?}");
+        assert!(ring.snapshot(video_pts(16 * GOP), later, later).is_ok(), "{mode:?}");
     }
 }
 

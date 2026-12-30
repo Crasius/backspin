@@ -15,7 +15,6 @@ use std::sync::{Mutex, PoisonError};
 
 use bsp_gpu::{Adapter, AdapterChoice};
 use bsp_media::VideoConfig;
-use bsp_media::codec::av1::Chroma;
 use bsp_media::codec::nal;
 use bsp_model::clip::VideoCodec;
 use bsp_model::control::{EncodeSupport, FullChroma};
@@ -122,18 +121,6 @@ fn device(gpu: &Gpu) -> Result<CuDevice, DecodeError> {
     Ok(device)
 }
 
-/// The stream of `config` as NVDEC asks for it.
-fn stream_of(config: &VideoConfig) -> Stream {
-    let info = config.info();
-    Stream {
-        codec: config.codec(),
-        width: info.width,
-        height: info.height,
-        bit_depth: info.bit_depth,
-        full_chroma: matches!(info.chroma, Chroma::Yuv444),
-    }
-}
-
 /// One stream on NVDEC (module doc).
 pub(crate) struct NvdecSession {
     decoder: NvDecoder,
@@ -146,7 +133,7 @@ impl NvdecSession {
         config: &VideoConfig,
         frames: usize,
     ) -> Result<Self, DecodeError> {
-        let stream = stream_of(config);
+        let stream = Stream::of(config);
         let mut real = Real { gpu: NvdecGpu::new(device(gpu)?), frames };
         let decoder = choose(&mut real, &stream, config.decoder_header())?;
         Ok(Self { decoder, codec: stream.codec })

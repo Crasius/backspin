@@ -16,13 +16,22 @@
 //!   takes the results with `try_recv` on its next push, so neither side waits and the ring's lock
 //!   is never held over file I/O (PL-01). Both channels are preallocated arrays: after warm-up a
 //!   push, a hand-over and a completion allocate nothing (RS-ENG-02).
-//! - **Overflow (RS-ENG-03).** A closed block the disk cannot take stays in RAM, counted: the
-//!   queue is full (the disk is behind), no slot is free (snapshots hold them) or the write failed.
-//!   Blocks kept for the first two reasons are handed over again once a write completes (newest
-//!   first); a block whose write failed stays in RAM until the ring evicts it. Every RAM block
-//!   counts against the ring's byte budget like any other, so the worst case is memory mode's
-//!   footprint plus the blocks queued for or under a write (each up to [`SPILL_ALIGN`] larger
-//!   for its alignment), never a lost packet.
+//! - **The limit (RS-ENG-03).** A closed block the disk has not taken waits in RAM, counted: the
+//!   queue is full (the disk is behind), no slot is free (snapshots hold them) or its write
+//!   failed. The oldest goes first: each finished write makes room for one that waits, and each
+//!   block that closes hands two over, so a drive that catches up empties the queue and one that
+//!   fails gets one block back per block that closes, in another slot. All blocks of the ring in
+//!   RAM, whoever holds them (the head, those that wait or are under a write, jumbo packets, the
+//!   pool, and the ones only a snapshot still reads), stay within the limit the ring was made
+//!   with. A packet that needs a block there is no room for costs the oldest block that waits,
+//!   and with it what depends on it: every waiting block up to the next keyframe, in video and
+//!   sound, so what is left plays without a gap inside it. The hole splits a stretch
+//!   (`crate::ring`); [`crate::ReplayRing::given_up`] says how long the holes are, for the
+//!   recorder's health, and a clip whose moment lies in one shows the way up to it. When nothing
+//!   can be given up, since snapshots read all of it or the disk writes it, the newest packets
+//!   are lost up to a keyframe that finds room. So that a clip does not cause that, a snapshot is
+//!   refused ([`crate::CutGap::NoRam`]) once it would leave less than the blocks SSD mode works
+//!   with.
 //! - **Alignment.** Unbuffered reads and writes need sector-aligned offsets, lengths and buffer
 //!   addresses \[docs: File Buffering\]. Block windows start on [`SPILL_ALIGN`] bytes in RAM, the
 //!   block size is a multiple of it, and a write covers the block's used bytes rounded up to it.
@@ -169,9 +178,15 @@ pub(crate) struct Spill {
     free: Vec<u32>,
     /// Slots the ring evicted while a snapshot still read them.
     held: Vec<u32>,
+    /// The blocks handed over whose completion the ring has not taken.
+    in_flight: u64,
 }
 
 impl Spill {
+    pub(crate) fn in_flight(&self) -> u64 {
+        self.in_flight
+    }
+
     pub(crate) fn access(&self) -> &DiskAccess {
         &self.access
     }
@@ -197,7 +212,10 @@ impl Spill {
         let slot = self.take_slot().ok_or(NotQueued::NoSlot)?;
         let len = used.next_multiple_of(SPILL_ALIGN).min(block.len());
         match self.jobs.try_send(SpillJob { seq, slot, block: block.clone(), len }) {
-            Ok(()) => Ok(slot),
+            Ok(()) => {
+                self.in_flight += 1;
+                Ok(slot)
+            }
             Err(TrySendError::Full(job) | TrySendError::Disconnected(job)) => {
                 drop(job);
                 self.free.push(slot);
@@ -207,14 +225,21 @@ impl Spill {
     }
 
     /// The next finished write, if one came.
-    pub(crate) fn completion(&self) -> Option<SpillDone> {
-        self.done.try_recv().ok()
+    pub(crate) fn completion(&mut self) -> Option<SpillDone> {
+        let done = self.done.try_recv().ok()?;
+        self.in_flight -= 1;
+        Some(done)
     }
 
     /// A slot whose write failed or whose block left the ring while it was written: nobody reads
     /// it, so it is free at once.
     pub(crate) fn give_back(&mut self, slot: u32) {
         self.free.push(slot);
+    }
+
+    /// A slot whose write failed: it goes out again only after every other free one.
+    pub(crate) fn put_aside(&mut self, slot: u32) {
+        self.held.push(slot);
     }
 
     /// The ring evicted the block in `slot`: free unless a snapshot still reads it.
@@ -309,6 +334,6 @@ pub(crate) fn pair(
     // The lowest slot goes out first (module doc, Slots).
     let free = (0..slots).rev().collect();
     let held = Vec::with_capacity(usize::try_from(slots).unwrap_or(0));
-    let spill = Spill { access, jobs, done, slots, free, held };
+    let spill = Spill { access, jobs, done, slots, free, held, in_flight: 0 };
     (spill, SpillWorker { store, jobs: job_receiver, done: done_sender })
 }

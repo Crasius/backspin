@@ -135,7 +135,7 @@ fn resume_device(
 /// codec this GPU encodes and that its test did not find broken, and 4:4:4 only where it is also played back in hardware
 /// (`frame::encode`, Codec and 4:4:4), kept as the run's for its resumes (module doc,
 /// Resume). The encoder is asked on this thread, through the GPU vendor's native SDK,
-/// before the encoder thread opens its session: one encoder session at a time.
+/// before the video thread opens its session: one encoder session at a time.
 pub(super) fn session_recording(
     live: &mut Live,
     device: &GpuDevice,

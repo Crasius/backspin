@@ -269,7 +269,7 @@ impl NvDecoder {
         config: &[u8],
         pool_frames: usize,
     ) -> Result<Self, OpenError> {
-        let codec = stream.cuvid_codec();
+        let codec = super::cuvid_codec(stream.codec);
         let shape = Shape {
             codec,
             coded: (stream.width, stream.height),

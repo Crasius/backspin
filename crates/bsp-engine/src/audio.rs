@@ -15,9 +15,9 @@
 //! - **Encoder thread.** Creates an `AacEncoder` per track (not `Send`, so on this thread) at the
 //!   supported bitrate nearest to the setting, publishes each track's `AudioSpec`, then pops every
 //!   queue in turn, encodes, and hands each packet to the [`AudioRoute`]. With nothing queued it
-//!   waits up to [`IDLE_WAIT`] (a queue chunk is 21 ms of audio, so the queues never come near
-//!   their 5.46 s). It ends when every capture has stopped and its queue is empty, after the
-//!   encoders' last packets.
+//!   parks until a queue wakes it (`bsp_audio` module `queue`, Wake: every second chunk, 43 ms of
+//!   a track, and its end) or a command comes. It ends when every capture has stopped and its queue
+//!   is empty, after the encoders' last packets.
 //! - **Specs** (`clips::timeline`, One audio spec per kind). A session's audio starts anew at
 //!   every resume of its parked replay buffer (`control::live`, Park and resume), and each start
 //!   publishes its tracks' specs again: the kept spec of a kind stays. One that differs from it
@@ -33,7 +33,6 @@
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
 
 use bsp_audio::{
     AacEncoder, AudioCapture, AudioConsumer, CaptureSource, QUEUE_CHUNKS, audio_queue,
@@ -49,7 +48,6 @@ use crate::recording::feed::FeedProducer;
 use crate::ring::{AudioRoute, SharedRing};
 use crate::stats::StageCounters;
 
-const IDLE_WAIT: Duration = Duration::from_millis(10);
 const PUBLISH_EVERY: TimeSpan = TimeSpan::from_secs(1);
 const COMMANDS: usize = 4;
 
@@ -61,8 +59,14 @@ pub(crate) enum AudioCommand {
 /// What a session's audio starts from.
 pub(crate) struct AudioStart {
     pub(crate) sources: Vec<(AudioTrackKind, CaptureSource)>,
+    pub(crate) encoding: AudioEncoding,
+}
+
+/// What the encoder thread works with.
+pub(crate) struct AudioEncoding {
     pub(crate) bitrate: Bitrate,
     pub(crate) clock: SharedClock,
+    /// For its packets and for a generation an audio spec begins (module doc, Specs).
     pub(crate) ring: Arc<SharedRing>,
     pub(crate) specs: Arc<SessionSpecs>,
     pub(crate) counters: Arc<StageCounters>,
@@ -93,7 +97,7 @@ impl AudioTracks {
                 continue;
             }
             let (producer, consumer) = audio_queue(track, QUEUE_CHUNKS);
-            match AudioCapture::start(track, source, start.clock.clone(), producer) {
+            match AudioCapture::start(track, source, start.encoding.clock.clone(), producer) {
                 Ok(capture) => {
                     whole_system |= *capture.source() == CaptureSource::WholeSystem;
                     captures.push(capture);
@@ -104,37 +108,38 @@ impl AudioTracks {
         }
         let mut tracks =
             Self { counted: vec![0; captures.len()], captures, commands: None, thread: None };
-        if consumers.is_empty() {
-            return (tracks, failed);
-        }
-        let (commands, receiver) = mpsc::sync_channel(COMMANDS);
-        let route = AudioRoute::new(Arc::clone(&start.ring));
-        let encoder = EncoderThread {
-            bitrate: start.bitrate,
-            clock: start.clock,
-            ring: start.ring,
-            specs: start.specs,
-            counters: start.counters,
-            commands: receiver,
-        };
-        match thread::Builder::new()
-            .name("bsp-engine audio".to_owned())
-            .spawn(move || encoder.run(consumers, route))
+        if !consumers.is_empty()
+            && let Err(error) = tracks.encode(consumers, start.encoding)
         {
-            Ok(thread) => {
-                tracks.thread = Some(thread);
-                tracks.commands = Some(commands);
-            }
-            Err(error) => {
-                failed.push((AudioTrackKind::Game, format!("audio encoder thread: {error}")));
-            }
+            failed.push((AudioTrackKind::Game, format!("audio encoder thread: {error}")));
         }
         (tracks, failed)
     }
 
-    /// Hands `command` to the encoder thread; `false` when there is none or its queue is full.
+    /// Starts the encoder thread over the captures' queues.
+    fn encode(
+        &mut self,
+        consumers: Vec<(AudioTrackKind, AudioConsumer)>,
+        encoding: AudioEncoding,
+    ) -> std::io::Result<()> {
+        let (commands, receiver) = mpsc::sync_channel(COMMANDS);
+        let route = AudioRoute::new(Arc::clone(&encoding.ring));
+        let encoder = EncoderThread { encoding, commands: receiver };
+        let thread = thread::Builder::new()
+            .name("bsp-engine audio".to_owned())
+            .spawn(move || encoder.run(consumers, route))?;
+        self.thread = Some(thread);
+        self.commands = Some(commands);
+        Ok(())
+    }
+
+    /// Hands `command` to the encoder thread and wakes it; `false` when there is none or its
+    /// queue is full.
     pub(crate) fn command(&self, command: AudioCommand) -> bool {
-        self.commands.as_ref().is_some_and(|c| c.try_send(command).is_ok())
+        let (Some(commands), Some(thread)) = (&self.commands, &self.thread) else { return false };
+        let sent = commands.try_send(command).is_ok();
+        thread.thread().unpark();
+        sent
     }
 
     /// Whether the game track records the whole PC sound (module doc, Whole-system fallback).
@@ -172,12 +177,7 @@ impl AudioTracks {
 }
 
 struct EncoderThread {
-    bitrate: Bitrate,
-    clock: SharedClock,
-    /// For a generation an audio spec begins (module doc, Specs).
-    ring: Arc<SharedRing>,
-    specs: Arc<SessionSpecs>,
-    counters: Arc<StageCounters>,
+    encoding: AudioEncoding,
     commands: Receiver<AudioCommand>,
 }
 
@@ -192,7 +192,10 @@ impl EncoderThread {
     fn run(self, consumers: Vec<(AudioTrackKind, AudioConsumer)>, mut route: AudioRoute) {
         let mut tracks: Vec<Track> =
             consumers.into_iter().filter_map(|(kind, c)| self.track(kind, c)).collect();
-        let mut published = self.clock.now();
+        for track in &tracks {
+            track.consumer.wake_this_thread();
+        }
+        let mut published = self.encoding.clock.now();
         while !tracks.iter().all(|t| t.consumer.is_finished()) {
             while let Ok(command) = self.commands.try_recv() {
                 match command {
@@ -206,13 +209,13 @@ impl EncoderThread {
                     worked = true;
                 }
             }
-            let now = self.clock.now();
+            let now = self.encoding.clock.now();
             if now.since(published) >= PUBLISH_EVERY {
                 published = now;
                 self.publish(&mut tracks);
             }
             if !worked {
-                thread::park_timeout(IDLE_WAIT);
+                thread::park();
             }
         }
         self.publish(&mut tracks);
@@ -231,7 +234,7 @@ impl EncoderThread {
 
     /// The encoder of one track, its spec published; `None` (logged) when Media Foundation fails.
     fn track(&self, kind: AudioTrackKind, consumer: AudioConsumer) -> Option<Track> {
-        let encoder = AacEncoder::new(self.bitrate)
+        let encoder = AacEncoder::new(self.encoding.bitrate)
             .inspect_err(|e| {
                 tracing::error!("no AAC encoder for the {} track: {e}", kind.text().source());
             })
@@ -241,9 +244,10 @@ impl EncoderThread {
                 tracing::error!("the {} track's AAC config: {e}", kind.text().source());
             })
             .ok()?;
-        let published = self.specs.publish_audio(TrackSpec::Audio(spec), |specs, video| {
-            self.ring.start_over(specs, video);
-        });
+        let published =
+            self.encoding.specs.publish_audio(TrackSpec::Audio(spec), |specs, video| {
+                self.encoding.ring.start_over(specs, video);
+            });
         if published == AudioPublished::Differs {
             tracing::warn!(
                 "the {} track's AAC config changed: the replay buffer starts over",
@@ -257,7 +261,7 @@ impl EncoderThread {
         for track in tracks {
             let lost = track.consumer.stats().lost_chunks;
             StageCounters::add(
-                &self.counters.audio_glitches,
+                &self.encoding.counters.audio_glitches,
                 lost.saturating_sub(track.lost_counted),
             );
             track.lost_counted = lost.max(track.lost_counted);
@@ -285,3 +289,7 @@ fn encode_next(track: &mut Track, route: &mut AudioRoute) -> bool {
     }
     popped
 }
+
+#[cfg(test)]
+#[path = "audio_tests.rs"]
+mod tests;

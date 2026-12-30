@@ -24,7 +24,7 @@
 //!   began (or since the export went on after a game) against the time they took, once
 //!   [`MEASURED`] has passed. A pause, a new pass and a new step start the measure again.
 //!
-//! [`MEASURED`] and the bar's shares are our own numbers.
+//! [`MEASURED`] and the bar's end are our own numbers.
 
 use std::path::{Path, PathBuf};
 
@@ -37,8 +37,6 @@ use bsp_model::units::ByteSize;
 /// How long a pass must have run before the queue tells the time left (module doc).
 pub const MEASURED: TimeSpan = TimeSpan::from_secs(2);
 
-/// The bar's share for reading and mixing the sound, where a job mixes (module doc).
-const READING_SHARE: f32 = 0.05;
 /// Where the bar stands while the file is written: never full before the end.
 const WRITING_AT: f32 = 0.99;
 
@@ -160,10 +158,9 @@ pub struct Run {
 }
 
 impl Run {
-    /// How far the export is, 0 to 1, for the bar (module doc): the sound's share first where
-    /// the job `mixes`, then the frames, and just under full while the file is written.
-    pub fn fraction(&self, mixes: bool) -> f32 {
-        let lead = if mixes { READING_SHARE } else { 0.0 };
+    /// How far the export is, 0 to 1, for the bar: the frames, and just under full while the file
+    /// is written.
+    pub fn fraction(&self) -> f32 {
         #[expect(
             clippy::cast_precision_loss,
             clippy::cast_possible_truncation,
@@ -171,9 +168,8 @@ impl Run {
         )]
         let share = (self.done.min(self.total) as f64 / self.total.max(1) as f64) as f32;
         match self.step {
-            None => 0.0,
-            Some(ExportStep::Reading) => lead * share,
-            Some(ExportStep::Encoding) => lead + (WRITING_AT - lead) * share,
+            None | Some(ExportStep::Reading) => 0.0,
+            Some(ExportStep::Encoding) => WRITING_AT * share,
             Some(ExportStep::Writing) => WRITING_AT,
         }
     }

@@ -311,7 +311,7 @@ pub(super) fn sheet(ui: &Ui, stage: &mut Stage<'_>) {
     let ctx = ui.ctx().clone();
     let screen = ctx.content_rect();
     let column = (sizes::SHEET_WIDTH - 2.0 * SHEET_PAD.1 - 2.0 * sizes::SHEET_COLUMN_GAP) / 3.0;
-    let own = listed(&stage.here);
+    let own = listed(stage.here);
     let added = |group: usize| if group == sheet::ADDED_TO { own.as_slice() } else { &[] };
     let groups = sheet::SHEET.iter().enumerate();
     let rows = groups.map(|(at, group)| group.rows.len() + added(at).len()).max().unwrap_or(0);

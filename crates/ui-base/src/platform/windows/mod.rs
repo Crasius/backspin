@@ -18,7 +18,7 @@ pub mod placement;
 pub mod title_bar;
 
 use egui::ViewportBuilder;
-use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 /// A Win32 struct's size as the `cbSize` field wants it.
 fn struct_size<T>() -> u32 {
@@ -122,12 +122,12 @@ pub fn work_in_background(is_on: bool) {
 }
 
 /// Refresh rate of the monitor the window is on, as the display settings report it.
-pub fn monitor_refresh_hz(frame: &eframe::Frame) -> Option<u32> {
+pub fn monitor_refresh_hz(window: &impl HasWindowHandle) -> Option<u32> {
     use windows_sys::Win32::Graphics::Gdi::{
         DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW, GetMonitorInfoW,
         MONITOR_DEFAULTTONEAREST, MONITORINFO, MONITORINFOEXW, MonitorFromWindow,
     };
-    let RawWindowHandle::Win32(handle) = frame.window_handle().ok()?.as_raw() else {
+    let RawWindowHandle::Win32(handle) = window.window_handle().ok()?.as_raw() else {
         return None;
     };
     let mut info = MONITORINFOEXW::default();

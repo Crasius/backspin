@@ -1,7 +1,9 @@
-//! The region pass's buffers: the raw UAV buffer the shader ORs the class bits into, and the
-//! staging ring the CPU reads it from. The read maps with `D3D11_MAP_FLAG_DO_NOT_WAIT` and calls
+//! Buffers a compute pass writes and the CPU reads: the raw UAV buffer the shader fills (the region
+//! pass's class bits, a small picture's pixels), and the staging ring the CPU reads it from. The read
+//! of a pipeline maps with `D3D11_MAP_FLAG_DO_NOT_WAIT` and calls
 //! the vtable directly, so "not done yet" is an `HRESULT` compare instead of an error object:
-//! the poll runs every frame and must not allocate or wait (PL-01, PL-03).
+//! the poll runs every frame and must not allocate or wait (PL-01, PL-03). [`MaskBuffers::wait`]
+//! waits, for the stills of a worker thread.
 //!
 //! These buffers hold a few KB of bits; they are the only per-tick read-back (PL-06, DT-04).
 #![expect(unsafe_code, reason = "D3D11 buffer creation, clears, copies and the staging map")]
@@ -88,6 +90,15 @@ impl MaskBuffers {
         Ok(Self { output, uav: [Some(uav)], staging, words })
     }
 
+    pub(crate) fn words(&self) -> usize {
+        self.words
+    }
+
+    /// The staging copies.
+    pub(crate) fn slots(&self) -> usize {
+        self.staging.len()
+    }
+
     pub(crate) fn uav_slot(&self) -> &[Option<ID3D11UnorderedAccessView>; 1] {
         &self.uav
     }
@@ -120,6 +131,27 @@ impl MaskBuffers {
         slot: usize,
         read: impl FnOnce(&[u32]) -> R,
     ) -> Result<Option<R>, GpuError> {
+        self.map(device, slot, D3D11_MAP_FLAG_DO_NOT_WAIT.0.cast_unsigned(), read)
+    }
+
+    /// [`Self::read`] behind a wait for the card (`super::fence`): a driver may still need a moment
+    /// for the copy then, which this takes.
+    pub(crate) fn wait<R>(
+        &self,
+        device: &GpuDevice,
+        slot: usize,
+        read: impl FnOnce(&[u32]) -> R,
+    ) -> Result<R, GpuError> {
+        self.map(device, slot, 0, read)?.ok_or(GpuError::Missing("Map(small picture)"))
+    }
+
+    fn map<R>(
+        &self,
+        device: &GpuDevice,
+        slot: usize,
+        flags: u32,
+        read: impl FnOnce(&[u32]) -> R,
+    ) -> Result<Option<R>, GpuError> {
         let Some(staging) = self.staging.get(slot) else { return Ok(None) };
         let context = device.context();
         let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
@@ -131,7 +163,7 @@ impl MaskBuffers {
                 staging.as_raw(),
                 0,
                 D3D11_MAP_READ,
-                D3D11_MAP_FLAG_DO_NOT_WAIT.0.cast_unsigned(),
+                flags,
                 &raw mut mapped,
             )
         };

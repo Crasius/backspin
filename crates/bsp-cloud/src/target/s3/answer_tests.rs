@@ -113,7 +113,7 @@ fn the_list_of_parts_at_the_finish_names_each_etag_and_checksum() {
     let piece = |number: u32, etag: &str, crc64nvme| PieceDone {
         number,
         len: 5,
-        md5: crate::verify::Md5::of(b"x"),
+        md5: Some(crate::verify::Md5::of(b"x")),
         etag: etag.to_owned(),
         crc64nvme,
     };

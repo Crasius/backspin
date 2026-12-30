@@ -2,8 +2,8 @@
 //! own atomics; the control thread reads them once a second. All counters only grow, across
 //! sessions, from the engine's start.
 //!
-//! `frames_dropped` sums every loss after capture (the capture pool or hand-off, a failed copy or
-//! conversion, the output pool, the encode hand-off, NVENC `Busy`), so it stays the single number
+//! `frames_dropped` sums every loss after capture (a surface that cannot be read, the capture
+//! hand-off, a failed conversion, the output pool, NVENC `Busy`), so it stays the single number
 //! that must be 0. `frames_paced_out` is the pacer's dropped plus late arrivals. `audio_glitches`
 //! sums the audio queues' lost chunks and the capture timelines' discontinuities, resyncs and
 //! device losses. `detector_results_lost` sums the detector's overwritten read-backs and the

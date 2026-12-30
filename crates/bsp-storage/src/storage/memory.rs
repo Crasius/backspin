@@ -324,6 +324,7 @@ pub(super) fn rules(own: &Rules) -> CloudSettings {
 #[cfg(test)]
 mod tests {
     use backspin_contract::storage::{Age, Days, Folder, S3, Signed};
+    use bsp_cloud::target::Proof;
     use bsp_model::time::WallTime;
 
     use super::*;
@@ -363,6 +364,7 @@ mod tests {
                     at: WallTime::from_unix_millis(1),
                     can_delete: true,
                     stores_crc64nvme: false,
+                    proof: Proof::Ahead,
                 }),
                 ..File::default()
             };
@@ -400,6 +402,7 @@ mod tests {
             at: WallTime::from_unix_millis(1),
             can_delete: true,
             stores_crc64nvme: false,
+            proof: Proof::Ahead,
         };
         standing.passed(check);
         assert!(standing.declare(Storage::new("Bucket", of("clips", "games"))));

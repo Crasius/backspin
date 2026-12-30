@@ -10,7 +10,7 @@
 //! The run asserts, in this order: the engine reports two runs; the first packet of every
 //! resumed stretch is a keyframe whose AV1 sequence header is byte-equal to the ring's kept
 //! header (no generation began); after the 20 switches a clip of A's first stretch still cuts,
-//! A's video spec is the one of its first open and the encoder threads opened again (the kept
+//! A's video spec is the one of its first open and the video threads opened again (the kept
 //! level, after a live bitrate change of A from 20 to 5 Mbit/s whose fresh open would pick
 //! another level, which game B shows: it opens fresh at 5 Mbit/s); the 20 switches started no
 //! capture session beyond one per game (`control::live::capture`: a parked run keeps its WGC
@@ -195,18 +195,20 @@ struct Hold {
     private: u64,
 }
 
-/// The two buffers as the probe holds them, A's and B's.
+/// `game`'s buffer as the probe holds it.
+fn buffer_of(game: &GameId) -> (Arc<SharedRing>, Arc<SessionSpecs>) {
+    let (_, begun) = probe::told();
+    let first = begun.iter().find(|b| b.game == *game).expect("its buffer began");
+    let both = first.ring.upgrade().zip(first.specs.upgrade());
+    both.expect("its buffer lives")
+}
+
+/// The two buffers, A's and B's.
 struct Buffers([(Arc<SharedRing>, Arc<SessionSpecs>); 2]);
 
 impl Buffers {
     fn told(games: &[GameId; 2]) -> Self {
-        let (_, begun) = probe::told();
-        let of = |game: &GameId| {
-            let first = begun.iter().find(|b| b.game == *game).expect("its buffer began");
-            let both = first.ring.upgrade().zip(first.specs.upgrade());
-            both.expect("its buffer lives")
-        };
-        Self([of(&games[0]), of(&games[1])])
+        Self([buffer_of(&games[0]), buffer_of(&games[1])])
     }
 }
 
@@ -383,7 +385,7 @@ fn outside_gaps(holds: &[Hold]) {
 }
 
 /// After the switches: A's first stretch still cuts from the ring and as a clip, A's video spec
-/// is its first open's, the encoder threads opened again, and a recording runs 3 s.
+/// is its first open's, the video threads opened again, and a recording runs 3 s.
 fn after_switches(multi: &mut Multi, first: &FirstHold, buffers: &Buffers, opens: u32) {
     let a = &buffers.0[0];
     let head = head(a, (first.from, first.end - TimeSpan::from_secs(1)));
@@ -431,6 +433,8 @@ fn release_b(multi: &mut Multi, paths: &AppPaths, settings: Settings, begun: &[p
     };
     await_status(&multi.engine, &multi.events, &mut multi.seen, released);
     assert!(b.ring.upgrade().is_none(), "B's parked buffer is gone with its pipeline");
+    // A's file, where the rings are on the SSD.
+    crate::ring::spill::seam::await_open(1);
     let files = std::fs::read_dir(paths.replay_buffer_dir()).map_or(0, Iterator::count);
     println!("released B's parked buffer; ring files left: {files}");
     if std::env::var("BSP_E2E_RING").as_deref() == Ok("ssd") {
@@ -496,7 +500,8 @@ fn e2e_multi_two_games_switch_twenty_times_and_keep_each_replay_buffer() {
     multi.two_runs();
     let first = first_hold(&mut multi);
     let opens = seam::encoder_opens();
-    let a_spec = Buffers::told(&multi.games).0[0].1.tracks().expect("A's tracks").video;
+    // B has a buffer by now only if the watcher saw it first.
+    let a_spec = buffer_of(&multi.games[0]).1.tracks().expect("A's tracks").video;
     let (holds, gpu) = switch(&mut multi);
     // A's session began before the switches and B's at its first hold at the latest; a parked
     // run keeps its session (module doc).

@@ -20,11 +20,15 @@
 //! - **The backend** is a private session per vendor with a `match` per call, as bsp-encode's
 //!   encoders: no trait object, no generic leaks out.
 
+use std::sync::Arc;
+
+use bsp_gpu::{GpuDevice, PictureLease};
 use bsp_media::{Frame, VideoConfig};
 
 use crate::error::DecodeError;
 use crate::gpu::{Backend, Gpu};
-use crate::platform::{amf, nvdec, vpl};
+use crate::host::HostPicture;
+use crate::platform::{amf, d3d11, nvdec, vpl};
 
 /// Whether the frame of the sample sent with a pts is wanted (module doc, Asked before it is
 /// copied).
@@ -71,6 +75,8 @@ impl Output {
 pub enum Decoded {
     /// In video memory, with the pts its sample was sent with.
     Video { pts: i64, frame: nvdec::GpuFrame },
+    /// In a D3D11 texture of the device its decoder runs on ([`Decoder::on`]).
+    Texture { pts: i64, picture: PictureLease },
     /// In system memory.
     Host(Frame),
 }
@@ -78,7 +84,7 @@ pub enum Decoded {
 impl Decoded {
     pub fn pts(&self) -> i64 {
         match self {
-            Self::Video { pts, .. } => *pts,
+            Self::Video { pts, .. } | Self::Texture { pts, .. } => *pts,
             Self::Host(frame) => frame.pts(),
         }
     }
@@ -87,18 +93,21 @@ impl Decoded {
     pub fn into_host(self) -> Result<Frame, DecodeError> {
         match self {
             Self::Host(frame) => Ok(frame),
-            Self::Video { pts, frame } => {
-                frame.download(pts)?.into_frame().ok_or(DecodeError::Failed {
-                    backend: Backend::Nvdec,
-                    call: "the frame's planes",
-                    code: 0,
-                })
+            Self::Video { pts, frame } => planes(Backend::Nvdec, frame.download(pts)?),
+            Self::Texture { pts, picture } => {
+                planes(Backend::D3d11, d3d11::download(&picture, pts)?)
             }
         }
     }
 }
 
+fn planes(backend: Backend, picture: HostPicture) -> Result<Frame, DecodeError> {
+    let missing = DecodeError::Failed { backend, call: "the frame's planes", code: 0 };
+    picture.into_frame().ok_or(missing)
+}
+
 enum Sessions {
+    D3d11(d3d11::D3d11Session),
     Nvdec(nvdec::NvdecSession),
     Amf(amf::AmfSession),
     Vpl(vpl::VplSession),
@@ -120,6 +129,7 @@ impl Decoder {
             Backend::Nvdec => Sessions::Nvdec(nvdec::NvdecSession::open(gpu, config, frames)?),
             Backend::Amf => Sessions::Amf(amf::open(gpu, config)?),
             Backend::Vpl => Sessions::Vpl(vpl::open(gpu, config)?),
+            Backend::D3d11 => return Err(DecodeError::NoAdapter),
             #[cfg(any(test, feature = "test-support"))]
             Backend::Pattern => {
                 Sessions::Pattern(crate::pattern::PatternSession::open(*gpu.plan(), config)?)
@@ -128,8 +138,30 @@ impl Decoder {
         Ok(Self { session, header: config.decoder_header().to_vec() })
     }
 
+    /// A decoder on `gpu` whose frames are textures ([`Decoder::on`]); the pattern backend's draws them
+    /// in memory.
+    pub fn textures(gpu: &Gpu, config: &VideoConfig, frames: usize) -> Result<Self, DecodeError> {
+        #[cfg(any(test, feature = "test-support"))]
+        if gpu.backend() == Backend::Pattern {
+            return Self::open(gpu, config, frames);
+        }
+        Self::on(&gpu.device()?, config, frames)
+    }
+
+    /// The decoder of `config`'s stream on `device`, whatever card it is: its frames are textures of
+    /// that device ([`Decoded::Texture`]), with room for `frames` of them held at once.
+    pub fn on(
+        device: &Arc<GpuDevice>,
+        config: &VideoConfig,
+        frames: usize,
+    ) -> Result<Self, DecodeError> {
+        let session = d3d11::D3d11Session::open(device, config, frames)?;
+        Ok(Self { session: Sessions::D3d11(session), header: config.decoder_header().to_vec() })
+    }
+
     fn session(&mut self) -> &mut dyn Session {
         match &mut self.session {
+            Sessions::D3d11(session) => session,
             Sessions::Nvdec(session) => session,
             Sessions::Amf(session) => session,
             Sessions::Vpl(session) => session,

@@ -47,7 +47,7 @@
 //! `SetThreadPriority`\]. It shares one with the pipeline threads: the process heap. It logs
 //! through the log queue, which never waits (`bsp_store::logging`), and holds ring blocks by
 //! reference count, outside the ring's lock. But while its snapshot holds blocks the ring evicts,
-//! the encoder threads allocate a replacement 16 MiB block under the ring's lock (`bsp_ring`'s
+//! the video threads allocate a replacement 16 MiB block under the ring's lock (`bsp_ring`'s
 //! arena, about one per 1.3 s of save at 100 Mbit/s, in memory mode; SSD mode's blocks stay on
 //! the drive and the snapshot holds their slots), and the disk thread frees the
 //! snapshot's blocks when the save ends. A disk thread preempted inside the heap's lock would hold such an

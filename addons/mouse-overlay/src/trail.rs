@@ -50,6 +50,9 @@ const HOME_STEP_MS: i64 = 16;
 const REPORT_GAP_MS: i64 = 8;
 /// How much of a new sample's speed the smoothed speed takes.
 const SPEED_BLEND: f32 = 0.35;
+/// So many samples before the first one drawn the smoothed speed is followed: of what it was before
+/// them 0.65^128 is left, far less than its last digit.
+const SPEED_SAMPLES: usize = 128;
 /// The spring's excursion, in pad widths from the centre, up to which it is drawn as it is, and
 /// the room beyond in which larger ones are bent: no excursion passes 0.48.
 const SPRING_KNEE: f64 = 0.35;
@@ -271,6 +274,9 @@ struct Walk {
     mode: TrailMode,
     counts_per_pad: f64,
     tau_ms: f64,
+    /// Spring: the last length of time between two samples and what of an excursion is left after
+    /// it. A mouse reports at an even pace, so the next one is mostly as long.
+    fades: (i64, f64),
     /// Wrap and pan: the summed counts. Pan: relative to the cursor's sum at the time drawn.
     cum: [i64; 2],
     origin: [i64; 2],
@@ -290,9 +296,18 @@ impl Walk {
                 [0.5 + x, 0.5 + y]
             }
             TrailMode::Spring => {
-                let decay = (-ms(t_ms - self.spring_at.min(t_ms)) / self.tau_ms).exp();
-                self.spring.map(|excursion| 0.5 + bend(excursion * decay))
+                let left = self.left(t_ms - self.spring_at.min(t_ms));
+                self.spring.map(|excursion| 0.5 + bend(excursion * left))
             }
+        }
+    }
+
+    /// What of an excursion is left `after_ms` of rest.
+    fn left(&self, after_ms: i64) -> f64 {
+        match after_ms {
+            0 => 1.0,
+            known if known == self.fades.0 => self.fades.1,
+            _ => (-ms(after_ms) / self.tau_ms).exp(),
         }
     }
 
@@ -302,11 +317,13 @@ impl Walk {
             return;
         }
         let at = i64::from(sample.at);
-        let decay = (-ms(at - self.spring_at.min(at)) / self.tau_ms).exp();
+        let gap_ms = at - self.spring_at.min(at);
+        let left = self.left(gap_ms);
+        self.fades = (gap_ms, left);
         let [x, y] = self.spring;
         self.spring = [
-            x * decay + f64::from(sample.x) / self.counts_per_pad,
-            y * decay + f64::from(sample.y) / self.counts_per_pad,
+            x * left + f64::from(sample.x) / self.counts_per_pad,
+            y * left + f64::from(sample.y) / self.counts_per_pad,
         ];
         self.spring_at = at;
     }
@@ -340,15 +357,23 @@ pub fn build<'a>(
     let window_ms = (at_ms - trail_ms).max(input.from.0);
     // What was held from before is followed to where the model begins to read.
     let rows = &input.mouse;
-    let first = rows.partition_point(|own| i64::from(own.at) < history_ms);
-    let (before, rows) = rows.split_at(first);
+    let count_before = |ms: i64| rows.partition_point(|own| i64::from(own.at) < ms);
+    // The spring feels all of its past; of a sum only the speed has to be led up to the line.
+    let first = match look.mode {
+        TrailMode::Spring => count_before(history_ms),
+        TrailMode::Wrap | TrailMode::Pan => {
+            count_before(window_ms).saturating_sub(SPEED_SAMPLES).max(count_before(history_ms))
+        }
+    };
+    let samples = &rows[first..count_before(at_ms + 1)];
+    let before = &rows[..first];
     let start = before.iter().fold(input.start.mouse, step);
     let mut buttons = before.last().map_or(input.start.buttons, |own| own.buttons);
-    let samples = &rows[..rows.partition_point(|own| i64::from(own.at) <= at_ms)];
     let mut walk = Walk {
         mode: look.mode,
         counts_per_pad: counts_per_pad.max(1.0),
         tau_ms: f64::from(look.spring_ms.max(1)),
+        fades: (0, 1.0),
         cum: start,
         origin: [0; 2],
         spring: [0.0; 2],
@@ -363,7 +388,7 @@ pub fn build<'a>(
     let inner = Inner::of(look);
     let mut placer =
         Placer { out: &mut out.points, inner, wrap, last: None, cell: [0.0; 2], connected: false };
-    let (mut speed, mut last_ms) = (0.0f32, history_ms);
+    let (mut speed, mut last_ms) = (0.0f32, last_before(before, history_ms));
     for sample in samples {
         let t_ms = i64::from(sample.at);
         let gap_ms = t_ms - last_ms.min(t_ms);
@@ -406,6 +431,12 @@ pub fn build<'a>(
         out.points.clear();
     }
     out
+}
+
+/// When the last sample before the walk came, for the pace of its first one; the walk's beginning when
+/// that is later.
+fn last_before(before: &[Moved], history_ms: i64) -> i64 {
+    before.last().map_or(history_ms, |own| i64::from(own.at).max(history_ms))
 }
 
 /// The path while no sample moved it, from `span.0` to just before `span.1`: its place at the

@@ -35,10 +35,12 @@
 //!   the rest is there in the next one.
 //! - A view that is too large is not shown ([`crate::limits`]), and one that was kept is thrown
 //!   away.
+//! - **Regions and areas** ([`Pick`]): who stands beside, around and instead of what is there.
 //! - **Where something was picked is kept** until the next pick ([`Places::picked_at`]): a small
 //!   dialog the add-on opens for it comes some frames later and stands there.
 //! - The pipe is behind [`Link`], so a test plays the host.
 
+mod areas;
 mod edge;
 mod open;
 mod shows;
@@ -60,6 +62,8 @@ use bsp_view::Probe;
 use egui::{Id, Rect};
 use ui_theme::theme::look::Look;
 
+pub use areas::Pick;
+pub(crate) use areas::{Here, STANDS, Seen};
 pub use edge::{Added, Asked, For, Kept, Link, Picked, Wanted};
 use open::{Key, Open};
 
@@ -104,6 +108,12 @@ pub struct Places {
     failures: RefCell<HashMap<String, u64>>,
     /// What the user hid, by `<add-on>/<contribution>`.
     hidden: RefCell<Vec<String>>,
+    /// Who stands in each region somebody stands in ([`Places::here`]).
+    regions: RefCell<HashMap<String, Rc<Here>>>,
+    picks: RefCell<Rc<Vec<Pick>>>,
+    /// What each contribution in an area showed last, by its add-on and its id; none that was not
+    /// shown for [`KEEP_FRAMES`].
+    last: RefCell<HashMap<(String, String), areas::Last>>,
     /// The keys the app gave pieces, by `add-on/piece` ([`Places::set_keys`]).
     shortcuts: RefCell<HashMap<String, Option<String>>>,
     /// The looks of the add-ons' own surfaces ([`crate::looks`]).
@@ -147,6 +157,9 @@ impl Places {
             failed: RefCell::default(),
             failures: RefCell::default(),
             hidden: RefCell::default(),
+            regions: RefCell::default(),
+            picks: RefCell::default(),
+            last: RefCell::default(),
             shortcuts: RefCell::default(),
             looks: RefCell::default(),
             picked: Cell::new(None),
@@ -181,6 +194,7 @@ impl Places {
         for key in old {
             self.close(&key);
         }
+        self.forget_areas();
         changed
     }
 
@@ -251,11 +265,21 @@ impl Places {
     /// The host's own list, with the switches it has not heard of yet.
     fn heard(&self, mut addons: Vec<AddonState>) {
         self.confirmed.borrow_mut().clear();
+        let (known, mut new) = (self.addons(), Vec::new());
         for addon in &mut addons {
+            let id = &addon.package.id;
+            let is_switched_on = self.switched.borrow().get(id) == Some(&true);
+            if is_switched_on && !known.iter().any(|own| own.package.id == *id) {
+                new.push(id.clone());
+            }
             self.confirm(addon);
         }
         self.is_known.set(true);
         self.set_addons(addons);
+        // Switched on before the app knew them, as at the end of an installation.
+        for id in new {
+            self.takes_free_areas(&id);
+        }
     }
 
     /// How these stand by the host's word now; one that is not in the list came with none.
@@ -296,10 +320,15 @@ impl Places {
         }
     }
 
-    /// Switches an add-on on or off.
+    /// Switches an add-on on or off. One that comes on gets the areas nobody has ([`Pick`]).
     pub fn switch(&self, id: &str, is_on: bool) {
         self.switched.borrow_mut().insert(id.to_owned(), is_on);
         self.change(id, |addon| addon.is_on = is_on);
+        if is_on {
+            self.takes_free_areas(id);
+        } else {
+            self.leaves_its_areas(id);
+        }
         self.link.send(ToHost::Switch { addon: id.to_owned(), is_on });
     }
 
@@ -394,6 +423,7 @@ impl Places {
             self.close(&key);
         }
         *self.added.borrow_mut() = added;
+        self.settle_areas();
         let looks = looks::own(&addons, &self.looks.borrow());
         *self.looks.borrow_mut() = looks;
         *self.addons.borrow_mut() = Rc::new(addons);
@@ -543,6 +573,7 @@ impl Places {
     /// What the user hid, by `<add-on>/<contribution>`.
     pub fn set_hidden(&self, hidden: Vec<String>) {
         *self.hidden.borrow_mut() = hidden;
+        self.settle_areas();
     }
 
     /// The keys pieces have instead of the ones their add-ons ask for, by `add-on/piece`; one
@@ -554,6 +585,7 @@ impl Places {
         *self.shortcuts.borrow_mut() = keys;
         let added = self.gathered(&self.addons());
         *self.added.borrow_mut() = added;
+        self.settle_areas();
     }
 }
 

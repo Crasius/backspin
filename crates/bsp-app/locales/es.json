@@ -256,6 +256,7 @@
     "encoder": "El encoder de video se detuvo, así que no se graba nada. Elige otra GPU o reinicia el grabador.",
     "audio_lost": "El dispositivo de audio de la pista {track} ya no está. Elige otro.",
     "disk_low": "La unidad de los clips solo tiene {free} libres, así que quizá no quepan clips nuevos.",
+    "buffer_drive": "La unidad del replay buffer no dio abasto, así que le faltan {lost}. Guarda el replay buffer en la RAM o cierra lo que ocupa la unidad.",
     "port": "Otro programa usa el puerto {port}, así que no llegan los eventos de {games}. Elige otro puerto.",
     "hotkey": "Otro programa ocupa el atajo de {action}. Elige otra tecla.",
     "folder": "No se puede acceder a la carpeta de clips {folder}, así que los clips nuevos van a {fallback}. Conecta su unidad o elige otra carpeta y luego mueve esos clips tú mismo.",

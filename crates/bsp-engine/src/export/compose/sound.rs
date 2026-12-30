@@ -10,12 +10,12 @@
 use bsp_audio::{AAC_FRAME, AAC_PRIMING, AacEncoder, AudioBlock, CHANNELS, SAMPLE_RATE};
 use bsp_media::{AudioSpec, MediaTime, TrackSpec};
 use bsp_model::clip::AudioTrackKind;
-use bsp_model::time::{Clock, TimeSpan, Timestamp};
+use bsp_model::time::{TimeSpan, Timestamp};
 use bsp_model::units::{Bitrate, FrameRate, TimeBase};
 
 use super::{Piece, Place};
 use crate::export::mix::{Mixed, Voice};
-use crate::export::{Control, ExportError, TOLD_EVERY};
+use crate::export::{Control, ExportError};
 
 /// How long a part's sound takes to come in and to go out (ours).
 const EDGE: TimeSpan = TimeSpan::from_millis(8);
@@ -54,12 +54,10 @@ fn shape(block: &mut [f32], at: usize, (from, to): Stretch, (into, out): (usize,
 }
 
 /// The tracks of the new file (module doc): those of `kept` some part has, all when it names none.
-/// `told` hears how much of all samples is done, about five times a second.
 pub(super) fn read(
     (pieces, places, frames): (&[Piece<'_>], &[Place], usize),
     (kept, fade_out, rate): (&[AudioTrackKind], TimeSpan, FrameRate),
-    (clock, control): (&dyn Clock, &Control),
-    told: &mut dyn FnMut((u64, u64)),
+    control: &Control,
 ) -> Result<Vec<Mixed>, ExportError> {
     let has = |kind: &AudioTrackKind| {
         (kept.is_empty() || kept.contains(kind))
@@ -67,12 +65,10 @@ pub(super) fn read(
     };
     let kinds: Vec<AudioTrackKind> = AudioTrackKind::ALL.into_iter().filter(has).collect();
     let total = sample_at(frames, rate);
-    let whole = (kinds.len() * total) as u64;
     let (edge, fade_out) = (samples_in(EDGE), samples_in(fade_out));
-    let mut last_told = clock.now();
     let mut block = vec![0.0f32; AAC_FRAME as usize * CHANNELS];
     let mut tracks = Vec::with_capacity(kinds.len());
-    for (number, kind) in kinds.into_iter().enumerate() {
+    for kind in kinds {
         let mut writer = Writer::new(kind)?;
         for (piece, place) in pieces.iter().zip(places) {
             let from = sample_at(place.first, rate);
@@ -92,11 +88,6 @@ pub(super) fn read(
                 shape(block, at, (from, to), (edge, edge));
                 shape(block, at, (0, total), (0, fade_out));
                 writer.push(block)?;
-                let now = clock.now();
-                if now.since(last_told) >= TOLD_EVERY {
-                    last_told = now;
-                    told(((number * total + writer.written) as u64, whole));
-                }
             }
         }
         tracks.push(writer.finish()?);

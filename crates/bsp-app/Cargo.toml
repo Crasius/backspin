@@ -39,6 +39,7 @@ ui-view.workspace = true
 bsp-decode.workspace = true
 ui-theme.workspace = true
 ui-base.workspace = true
+ui-shell.workspace = true
 ui-widgets.workspace = true
 ui-player.workspace = true
 ui-library.workspace = true
@@ -90,7 +91,9 @@ ui-settings = { workspace = true, features = ["test-support"] }
 ui-editor = { workspace = true, features = ["test-support"] }
 # The player's null output (`Sound::Null`): the add-on tests play a clip's sound without a device.
 ui-player = { workspace = true, features = ["test-support"] }
-egui_kittest = { workspace = true, features = ["eframe"] }
+# The app opened without a window.
+ui-shell = { workspace = true, features = ["test-support"] }
+egui_kittest.workspace = true
 
 [build-dependencies]
 # The icon and the asInvoker manifest of Backspin.exe (build.rs).

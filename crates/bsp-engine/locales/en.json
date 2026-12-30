@@ -3,6 +3,7 @@
     "buffer_off": "The replay buffer is off",
     "buffer_empty": "The replay buffer is still empty",
     "not_held": "The replay buffer holds nothing of that moment",
+    "drive_behind": "The drive of the replay buffer cannot keep up; try again in a moment",
     "waiting": "Earlier clips are still being written; try again",
     "failed_check": "The saved clip failed its check: {flaw}. Its file stays at {path}.",
     "flaw": {

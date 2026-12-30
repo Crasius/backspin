@@ -12,8 +12,9 @@
 //! - **Storage**. Memory mode keeps every block in RAM. SSD mode ([`ReplayRing::with_spill`],
 //!   module `spill`) hands each closed block to a spill thread that writes it to a slot of one
 //!   file through a [`SlotStore`]; RAM keeps the head, the blocks being written and a small pool.
-//!   A block the disk cannot take stays in RAM, counted, within the same budget: a slow disk
-//!   costs RAM, never a packet.
+//!   A block the disk cannot take waits in RAM, counted, up to a limit for all of the ring's
+//!   blocks there; past it the oldest that wait are given up in whole groups of pictures, and
+//!   the hole is known (module `spill`, The limit).
 //! - **Index.** Each block owns the records of its packets and the bounds of each stream (video,
 //!   each audio track of [`AudioTrackKind`]) in it (module `block`); beside the blocks the ring
 //!   keeps only the pts of every keyframe. A record is 16 bytes, so 144 fps with three tracks
@@ -74,7 +75,7 @@ mod ring;
 mod snapshot;
 mod spill;
 
-pub use ring::{FrameKind, Released, ReplayRing, RingStats};
+pub use ring::{CutGap, FrameKind, Released, ReplayRing, RingStats};
 pub use snapshot::{PacketKind, PacketReader, Packets, READ_CACHE, Snapshot, SnapshotPacket};
 pub use spill::{SPILL_ALIGN, SPILL_QUEUE, SlotStore, SpillWorker, spill_slots};
 

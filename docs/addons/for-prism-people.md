@@ -12,6 +12,10 @@ You know most of this already. The names differ, and several steps are gone beca
 | `RegisterViewWithRegion("Side", typeof(X))` | `app.player_panel("X", Self::x)` | A view that returns `None` is not there at all. Each region is a method with the arguments that belong there; the editor lists them after `app.` |
 | `prism:RegionManager.RegionName="Tips"` | `app.opens("tips")` and `region("tips")` in the view | Others fill it with `app.region("your-add-on/tips", Self::view)` |
 | `RegionContext` | `region("tips").about(&id)` | It arrives as a typed argument: `fn view(&self, id: MatchId) -> View` |
+| The shell with its regions | `area::PLAYER`, `area::PLAYER_CONTROLS`, .. | Backspin's own window is made of regions too, and `app.region(..)` adds to each ([regions.md](regions.md)) |
+| `region.RemoveAll()`, then a view of your own | `app.replace(area::PLAYER, "Coach", Self::player)` | The user picks who has it. Your view can hold the parts of what it replaces: `region(area::PLAYER_PICTURE)` |
+| A `RegionAdapter` or a behaviour that puts something around a view | `app.wrap(area::PLAYER, "Banner", Self::banner)` | `original()` is what was there |
+| A default view in a region | `region("tips").or(self.no_tips())` | It stands there until somebody replaces it |
 | `[ObservableProperty]`, `INotifyPropertyChanged` | `State<T>` | Whoever reads it is drawn again. There is no name to raise and no binding path to mistype |
 | `ObservableCollection<T>` | `State<Vec<T>>` | The view is a function of the list; only what changed is sent |
 | A value in the user's settings file | `Saved<T>`, `SavedMap<T>` | Loaded at the first read, written at every change |

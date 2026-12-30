@@ -49,7 +49,7 @@ fn a_finder_shows_lines_of_any_kind_and_walks_those_that_do_something() {
     };
     let [save, export] = ["Save the last minute", "Export"].map(action);
     let mut harness = bench(tree);
-    shots::save(&mut harness, "finder-any-dark").expect("the shot is written");
+    shots::save(&harness, "finder-any-dark").expect("the shot is written");
     assert!(harness.query_by_label("Recording").is_some(), "a head");
     let heard = |harness: &_| done(harness).into_iter().map(|own| own.0).collect::<Vec<_>>();
     press(&mut harness, egui::Key::ArrowDown);

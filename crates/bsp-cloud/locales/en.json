@@ -130,7 +130,6 @@
     "create": "create the file",
     "write": "write the file",
     "finish": "finish the file",
-    "pace": "pace the download",
     "write_journal": "write the journal",
     "remove_journal": "remove the journal",
     "start_thread": "start a part's thread"

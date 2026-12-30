@@ -160,6 +160,27 @@ fn the_decode_thread_is_wanted_for_a_segment_for_each_20_ms_and_for_a_short_ring
     assert!(!wants(&mut rig, 480), "an ended track needs no more");
 }
 
+/// A paused clip's stream stops: the callback says once that the pause has faded out, not before.
+#[test]
+fn a_pause_is_told_once_when_its_fade_has_sounded() {
+    let mut rig = rig(1);
+    let wants =
+        |rig: &mut Rig, frames: usize| rig.feed.fill(&mut vec![0.0; frames * 2], TimeSpan::ZERO);
+    rig.shared.begin_segment(1, TimeSpan::ZERO, &[0], &[false]);
+    push(&mut rig.rings[0], 4000, (0.5, 0.5));
+    rig.shared.expect_sound();
+    rig.shared.play(1);
+    assert!(wants(&mut rig, 0), "the segment");
+    assert!(!wants(&mut rig, FADE_FRAMES) && !rig.shared.is_silent());
+    rig.shared.pause();
+    assert!(!wants(&mut rig, FADE_FRAMES) && !rig.shared.is_silent(), "it fades out");
+    assert!(wants(&mut rig, 480) && rig.shared.is_silent());
+    assert!(!wants(&mut rig, 480), "told already");
+    rig.shared.expect_sound();
+    rig.shared.play(1);
+    assert!(!wants(&mut rig, 480) && !rig.shared.is_silent(), "it sounds again");
+}
+
 #[test]
 fn away_from_normal_speed_the_mix_goes_through_the_stretch_and_counts_clip_frames() {
     let mut rig = rig(1);

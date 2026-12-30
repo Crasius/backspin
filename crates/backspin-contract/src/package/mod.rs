@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use crate::op::{Op, SignIn};
 use crate::place::{Contribution, Does, Place, Topic};
 use crate::view::Icon;
-use crate::{Blob, decode, icons, is_default, keys, name_of};
+use crate::{Blob, area, decode, icons, is_default, keys, name_of};
 pub(crate) use permission::is_host;
 pub use permission::{Entered, Permission, Wish, is_this_pc, missing_for, reaches};
 pub use rule::{Matter, Rule};
@@ -39,8 +39,8 @@ pub const CODE_FILE: &str = "addon.wasm";
 pub const COMPILED_FILE: &str = "addon.cwasm";
 
 /// Whether `id` can name an add-on: words of small letters and digits with `-` between them, at
-/// most 48 characters, and no name Windows keeps for a device. It is then safe as a folder, a
-/// file and a part of a name.
+/// most 48 characters, no name Windows keeps for a device, and not the app's own
+/// ([`area::OWNER`]). It is then safe as a folder, a file and a part of a name.
 pub fn is_id(id: &str) -> bool {
     let is_word = |word: &str| {
         !word.is_empty() && word.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
@@ -49,7 +49,7 @@ pub fn is_id(id: &str) -> bool {
         || id.len() == 4
             && (id.starts_with("com") || id.starts_with("lpt"))
             && id.ends_with(|c: char| c.is_ascii_digit());
-    id.len() <= 48 && id.split('-').all(is_word) && !is_device
+    id.len() <= 48 && id.split('-').all(is_word) && !is_device && id != area::OWNER
 }
 
 /// `addon.json`.
@@ -314,15 +314,7 @@ impl Setup {
         if reads_a_game && !self.permissions.iter().any(|own| own.permission == Permission::Game) {
             problems.push("who reads a game needs `app.may(Permission::Game, \"..\")`".to_owned());
         }
-        for own in &self.contributions {
-            if let crate::place::Place::Region(name) = &own.place
-                && !name.contains('/')
-            {
-                problems.push(format!(
-                    "`{name}` is no place of another add-on: write its id before it, `<add-on>/{name}`"
-                ));
-            }
-        }
+        problems.extend(self.contributions.iter().filter_map(area::problem));
         for wish in self.permissions.iter().filter(|wish| wish.reason.trim().is_empty()) {
             let call = wish.permission.asked_with("");
             problems
@@ -745,11 +737,13 @@ mod tests {
     }
 
     #[test]
-    fn an_id_is_never_the_name_of_a_device() {
-        for id in ["con", "nul", "prn", "aux", "com1", "lpt9", "", "a--b", "../x", "Tags"] {
+    fn an_id_is_never_the_name_of_a_device_or_the_apps_own() {
+        for id in
+            ["backspin", "con", "nul", "prn", "aux", "com1", "lpt9", "", "a--b", "../x", "Tags"]
+        {
             assert!(!is_id(id), "{id}");
         }
-        for id in ["tags", "com", "com12", "console", "con-man", "cs2"] {
+        for id in ["tags", "backspin-tags", "com", "com12", "console", "con-man", "cs2"] {
             assert!(is_id(id), "{id}");
         }
     }

@@ -15,6 +15,7 @@
 //! A method that shows a view returns a [`View`] or an `Option` of one: `None` leaves the place
 //! as if the add-on were not there.
 
+mod areas;
 mod faces;
 mod more;
 mod names;
@@ -25,14 +26,15 @@ use std::rc::Rc;
 use backspin_contract::clip::{Clip, Span};
 use backspin_contract::drawing::Drawing;
 use backspin_contract::package::{Matter, Permission, Rule, Theme, Wish};
-use backspin_contract::place::{Card, Content, Contribution, Does, Place, Subject, WallFilter};
+use backspin_contract::place::{
+    Card, Content, Contribution, Does, Place, Stands, Subject, WallFilter,
+};
 use backspin_contract::view::{Kind, Node};
 use backspin_contract::{Blob, package};
 
 use crate::action::{Action, Handler, Task};
 use crate::event::Event;
 use crate::interface::{Asked, Provide};
-use crate::region::{self, Fills};
 use crate::run::Calling;
 use crate::settings::Settings;
 use crate::storage::{STORAGE, Storage};
@@ -44,7 +46,7 @@ use names::{Name, given, handler_name, joined, method_name, named};
 pub use picked::{OnWall, Picked};
 
 type Drawn<T> = Rc<dyn Fn(&Rc<T>, &Subject, &mut Vec<Handler>) -> Content>;
-type Stands<T> = Rc<dyn Fn(&T) -> bool>;
+type When<T> = Rc<dyn Fn(&T) -> bool>;
 type Runs<T> = Rc<dyn Fn(Rc<T>, Subject) -> Option<Task>>;
 type Heard<T> = Rc<dyn Fn(Rc<T>, &Blob) -> Option<Task>>;
 type Served<T> = Rc<dyn Fn(Rc<T>, Asked) -> Option<Calling>>;
@@ -58,7 +60,7 @@ pub(crate) struct Added<T> {
     pub(crate) method: String,
     pub(crate) drawn: Option<Drawn<T>>,
     /// Whether it is there now ([`AddedPage::when`]).
-    pub(crate) stands: Option<Stands<T>>,
+    pub(crate) stands: Option<When<T>>,
     pub(crate) runs: Option<Runs<T>>,
     /// What happens when the user left it ([`More::on_close`]).
     pub(crate) closes: Option<Handler>,
@@ -464,21 +466,6 @@ impl<T: 'static> Setup<T> {
 
     // Other add-ons.
 
-    /// Adds to a place another add-on opened: `app.region("league-of-legends/match", Self::tips)`.
-    /// The method can take what the place is about ([`crate::region`]).
-    pub fn region<M>(&mut self, name: &str, view: impl Fills<T, M>) -> More<'_> {
-        let region = name.to_owned();
-        self.show(named(&view), Place::Region(name.to_owned()), "", move |this, about, handlers| {
-            let view = view.view(this, &region, about);
-            view.map_or(Content::Nothing, |view| Content::View(view.into_node(handlers)))
-        })
-    }
-
-    /// Opens a place to others by its short name; [`crate::region::region`] puts it into a view.
-    pub fn opens(&mut self, region: &str) {
-        self.says.regions.extend(region::full_name(region));
-    }
-
     /// Provides an interface to other add-ons ([`crate::interface`]).
     pub fn provide<I: Provide<T>>(&mut self) {
         self.says.provides.push(I::NAME.to_owned());
@@ -592,9 +579,13 @@ fn shown(view: impl IntoView, handlers: &mut Vec<Handler>) -> Content {
 
 impl<T> Added<T> {
     fn new(name: Name, place: Place, title: impl Into<String>) -> Self {
+        Self::standing(name, (place, Stands::Beside), title)
+    }
+
+    fn standing(name: Name, (place, stands): (Place, Stands), title: impl Into<String>) -> Self {
         let has_own_id = name.id.is_some();
-        let id = name.id.unwrap_or_else(|| joined(&place, handler_name(&name.handler)));
-        let contribution = Contribution::new(id, place, title);
+        let id = name.id.unwrap_or_else(|| joined(&place, stands, handler_name(&name.handler)));
+        let contribution = Contribution { stands, ..Contribution::new(id, place, title) };
         let method = method_name(&name.handler);
         let (drawn, stands, runs, closes) = (None, None, None, None);
         Self { contribution, has_own_id, method, drawn, stands, runs, closes }

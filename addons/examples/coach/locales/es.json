@@ -1,0 +1,10 @@
+{
+  "addon": {
+    "name": "Coach",
+    "description": "Un ejemplo: un reproductor propio con notas junto al clip."
+  },
+  "player": "Un reproductor con tus notas",
+  "notes": "Notas",
+  "new": "¿Qué ves aquí?",
+  "remove": "Quitar esta nota"
+}

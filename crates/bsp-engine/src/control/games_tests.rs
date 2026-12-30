@@ -41,7 +41,7 @@ impl Harness {
         let sink = Box::new(move |event| {
             let _gone = publish.send(event);
         });
-        let shared = Arc::new(Shared::new());
+        let shared = Arc::new(Shared::new(Devices::default()));
         let clock_handle = SharedClock::new(Arc::new(clock.clone()));
         let mut control =
             Control::new(paths, clock_handle, sink, shared, sender, (disk, no_host()));

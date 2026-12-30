@@ -57,10 +57,10 @@
 //!   the first half second. A phase that settles on the wrap bound wraps once at an arbitrary time
 //!   and drops a frame (2 of the 41 runs).
 //!
-//! Frames are opaque `Copy` tokens (a pooled texture's slot index in the engine). Every pushed token
-//! comes back exactly once as [`Paced::Dropped`] or as a fresh [`Paced::Frame`] (`repeat` false),
-//! which may be followed by repeats; the caller recycles a dropped token at once and a shown one
-//! when the next fresh frame replaces it.
+//! Frames are opaque `Copy` tokens (a pooled texture's slot index in the engine). Every pushed
+//! token comes back exactly once as [`Paced::Dropped`] or as a fresh [`Paced::Frame`] (`repeat`
+//! false), which may be followed by repeats; the caller recycles a dropped token at once and a
+//! shown one when the next fresh frame replaces it.
 //!
 //! Bounds (RS-ENG-03): the pacer holds at most one pending arrival and the last shown token; it
 //! queues nothing. Output goes to the caller's closure as it is decided, so a stall of any length
@@ -209,14 +209,27 @@ impl<F: Copy> FramePacer<F> {
     }
 
     /// Closes every slot whose window and slack ended [`DELIVERY_ALLOWANCE`] before `now`: the
-    /// pending arrival is shown, slots without one repeat the last frame. Call it on the
-    /// consumer's tick so a stall still yields the constant rate.
+    /// pending arrival is shown, slots without one repeat the last frame. Call it whenever
+    /// [`FramePacer::next_close`] has passed, so a stall still yields the constant rate.
     pub fn advance(&mut self, now: Timestamp, out: &mut impl FnMut(Paced<F>)) {
         let Some(origin) = self.origin else { return };
         let Some(horizon) = self.window_of((now - self.close_after).since(origin).as_hns()) else {
             return;
         };
         self.close_before(horizon, out);
+    }
+
+    /// The first moment at which [`FramePacer::advance`] closes a slot, unless an arrival closes
+    /// it before: the one time the consumer has to wake without an arrival. It moves with each
+    /// push and each advance; `None` before the first arrival, when no slot is open.
+    pub fn next_close(&self) -> Option<Timestamp> {
+        let origin = self.origin?;
+        // The first 100 ns past the middle between the next slot's stamp and the one after it:
+        // the smallest `t` with `2 * t * num > (2 * slot + 1) * den` (`window_of`).
+        let numerator = (2 * i128::from(self.next_slot) + 1) * self.den_hns;
+        let past_window = numerator / (2 * self.num) + 1;
+        let past_window = i64::try_from(past_window).ok()?;
+        Some(origin + TimeSpan::from_hns(past_window + self.phase()) + self.close_after)
     }
 
     /// Closes the slot of the pending arrival, and every slot before it, now: the end of a session.

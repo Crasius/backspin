@@ -47,8 +47,8 @@ use bsp_cloud::http::{
 use bsp_cloud::journal::{self, Journal};
 use bsp_cloud::measure;
 use bsp_cloud::target::{
-    ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, RemoteRef, RemoteStat,
-    Resume, Session, Target, TargetError, TargetTraits,
+    ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, RemoteRef,
+    RemoteStat, Resume, Session, Target, TargetError, TargetTraits,
 };
 use bsp_cloud::verify::bare_etag;
 use bsp_i18n::{Kept, Text, kept, text};
@@ -480,7 +480,7 @@ impl Target for SignedTarget {
 
     fn check(&self) -> Result<Probe, TargetError> {
         let _ended: Vec<String> = self.call(text!("storage.call.unfinished"), "ended", ())?;
-        Ok(Probe { can_delete: true, stores_crc64nvme: false })
+        Ok(Probe { can_delete: true, stores_crc64nvme: false, proof: Proof::Ahead })
     }
 
     fn begin(&self, object: &ObjectPlan, resume: Option<&Resume>) -> Result<Session, TargetError> {
@@ -533,11 +533,11 @@ impl Target for SignedTarget {
             let why = text!("storage.signed.other_length");
             return Err(TargetError::of_call(Problem::Rejected, WHAT, why));
         }
-        let request = Request::builder()
-            .method("PUT")
-            .uri(&address.url)
-            .header("content-length", piece.len)
-            .header("content-md5", piece.md5.to_base64());
+        let mut request =
+            Request::builder().method("PUT").uri(&address.url).header("content-length", piece.len);
+        if let Some(md5) = piece.md5 {
+            request = request.header("content-md5", md5.to_base64());
+        }
         let sent = self.store(WHAT, request, SendBody::from_reader(piece.body));
         let (mut answer, _line) = sent.map_err(|(status, error)| {
             if matches!(status, 401 | 403)

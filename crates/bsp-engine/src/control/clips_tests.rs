@@ -348,7 +348,7 @@ fn a_games_own_kind_makes_a_clip_named_by_its_words_and_none_when_switched_off()
 }
 
 /// Starts the holder's long recording at `secs`: its session records, and a writer runs on feeds
-/// the test holds (the harness has no encoder thread to take them, and a writer whose feeds end
+/// the test holds (the harness has no video thread to take them, and a writer whose feeds end
 /// before a frame ends the recording). The test reads the marker log instead of a file
 /// (`recording::writer`'s tests write the sidecar from the log); dropping the feeds ends it.
 fn record(harness: &mut Harness, secs: i64) -> Feeds {

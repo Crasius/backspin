@@ -9,12 +9,14 @@
 //!   [`NalConfig::parameter_sets`].
 //! - **The record** ([`NalConfig`]): `avcC` (`AVCDecoderConfigurationRecord`, 5.3.3.1) or
 //!   `hvcC` (`HEVCDecoderConfigurationRecord`, 8.3.3.1), built from the encoder's parameter
-//!   sets or read from a file, with the picture facts of its sequence parameter set (`sps`).
+//!   sets or read from a file, with the picture facts of its sequence parameter set ([`h264`], [`hevc`]).
 //!
 //! Nothing here decodes.
 
 #![warn(clippy::string_slice, clippy::indexing_slicing)]
 
+pub mod h264;
+pub mod hevc;
 mod sps;
 
 use bsp_model::clip::VideoCodec;
@@ -215,9 +217,9 @@ impl NalConfig {
         let sps = sets.sps.ok_or(MediaError::InvalidInput("no sequence parameter set"))?;
         let pps = sets.pps.ok_or(MediaError::InvalidInput("no picture parameter set"))?;
         let mut record = Vec::with_capacity(64 + sps.len() + pps.len());
-        let (parsed, units) = match codec {
+        let (info, units) = match codec {
             VideoCodec::H264 => {
-                let parsed = sps::h264(sps)?;
+                let parsed = h264::sps(sps)?;
                 record.push(1); // configurationVersion
                 record.extend_from_slice(&parsed.profile);
                 record.push(0xFF); // reserved, lengthSizeMinusOne 3
@@ -232,11 +234,11 @@ impl NalConfig {
                     record.push(0xF8 | (parsed.bit_depth_chroma - 8));
                     record.push(0); // no sequence parameter set extensions
                 }
-                (parsed, vec![sps, pps])
+                (parsed.info, vec![sps, pps])
             }
             VideoCodec::Hevc => {
                 let vps = sets.vps.ok_or(MediaError::InvalidInput("no video parameter set"))?;
-                let parsed = sps::hevc(sps)?;
+                let parsed = hevc::sps(sps)?;
                 let (sub_layers, nesting) = parsed.sub_layers;
                 record.push(1); // configurationVersion
                 record.extend_from_slice(&parsed.profile);
@@ -254,7 +256,7 @@ impl NalConfig {
                     record.extend_from_slice(&[0, 1]); // numNalus
                     push_unit(&mut record, nal)?;
                 }
-                (parsed, vec![vps, sps, pps])
+                (parsed.info, vec![vps, sps, pps])
             }
             VideoCodec::Av1 => return Err(MediaError::InvalidInput("AV1 has no NAL units")),
         };
@@ -263,7 +265,7 @@ impl NalConfig {
             byte_stream.extend_from_slice(&START_CODE);
             byte_stream.extend_from_slice(nal);
         }
-        Ok(Self { codec, record, sets: byte_stream, info: parsed.info })
+        Ok(Self { codec, record, sets: byte_stream, info })
     }
 
     pub fn codec(&self) -> VideoCodec {

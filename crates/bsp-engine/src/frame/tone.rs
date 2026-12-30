@@ -16,7 +16,7 @@
 //!   A BGRA8 capture's alpha is 0, so it never latches.
 //! - **Ease.** From the frame time of the thumbnail that latched, the state moves to HDR over
 //!   [`EASE`] by `smoothstep`, the source peak's PQ code from the white's to the display peak's
-//!   (`bsp_gpu::ToneState::between`). The conversion thread hands the same state to all three
+//!   (`bsp_gpu::ToneState::between`). The video thread hands the same state to all three
 //!   passes (conversion, region pass, thumbnails) at each arrival, so their constant buffers
 //!   change only during the ease.
 //! - **Scope.** One latch per run (`control::live`): it outlives the capture's rebuilds, the
@@ -70,7 +70,7 @@ impl Highlights {
     }
 }
 
-/// A run's latch (module doc), written by its conversion threads and kept by the run.
+/// A run's latch (module doc), written by its video threads and kept by the run.
 #[derive(Debug)]
 pub(crate) struct ToneLatch {
     /// The frame time of the thumbnail that latched in 100 ns, or [`ToneLatch::OPEN`].

@@ -62,7 +62,7 @@ fn cut(ring: &mut ReplayRing, seconds: i64) -> Duration {
             let start = Instant::now();
             let clip = ring.snapshot(end - TimeSpan::from_secs(seconds), end, end);
             let took = start.elapsed();
-            assert!(clip.is_some(), "the ring holds its last {seconds} s");
+            assert!(clip.is_ok(), "the ring holds its last {seconds} s");
             took
         })
         .collect();

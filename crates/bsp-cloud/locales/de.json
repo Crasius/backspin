@@ -130,7 +130,6 @@
     "create": "Datei anlegen",
     "write": "Datei schreiben",
     "finish": "Datei abschließen",
-    "pace": "Download bremsen",
     "write_journal": "Upload-Protokoll schreiben",
     "remove_journal": "Upload-Protokoll entfernen",
     "start_thread": "Upload eines Teils starten"

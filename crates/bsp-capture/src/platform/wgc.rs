@@ -18,8 +18,8 @@ use bsp_model::time::Timestamp;
 use bsp_model::units::{CaptureFormat, FrameSize};
 use windows::Foundation::{TimeSpan as WinrtTimeSpan, TypedEventHandler};
 use windows::Graphics::Capture::{
-    Direct3D11CaptureFrame, Direct3D11CaptureFramePool, GraphicsCaptureAccess,
-    GraphicsCaptureAccessKind, GraphicsCaptureItem, GraphicsCaptureSession,
+    Direct3D11CaptureFramePool, GraphicsCaptureAccess, GraphicsCaptureAccessKind,
+    GraphicsCaptureItem, GraphicsCaptureSession,
 };
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
@@ -37,11 +37,11 @@ use windows::core::{AgileReference, IInspectable, Interface, Ref};
 use super::colour;
 use super::desktop::window_of;
 use crate::session::{
-    BorderAccess, CaptureCounters, CaptureError, CaptureOptions, CaptureTarget, CapturedFrame,
-    FrameFit, SessionSetup,
+    BorderAccess, CaptureBuffer, CaptureCounters, CaptureError, CaptureOptions, CaptureTarget,
+    CapturedFrame, FrameFit, LentFrame, SessionSetup,
 };
 
-pub(crate) type Sink = Box<dyn FnMut(&CapturedFrame<'_>) + Send>;
+pub(crate) type Sink = Box<dyn FnMut(CapturedFrame) + Send>;
 
 /// What the frame callback needs, behind the one lock: the sink until `close` drops it, and
 /// what a pool recreation needs.
@@ -314,7 +314,7 @@ fn frame_handler(
 fn on_frame(
     pool: &Direct3D11CaptureFramePool,
     delivery: &Mutex<Delivery>,
-    counters: &CaptureCounters,
+    counters: &Arc<CaptureCounters>,
 ) {
     let mut delivery = delivery.lock().unwrap_or_else(PoisonError::into_inner);
     let (pool_size, format) = (delivery.pool_size, delivery.format);
@@ -335,15 +335,14 @@ fn on_frame(
         counters.failure();
         return;
     };
-    let delivered = deliver(&frame, frame_size(pool_size), format, sink);
-    // The buffer goes back to the pool before a recreation may replace the pool's buffers.
-    if frame.Close().is_err() {
-        counters.failure();
-    }
-    let Ok(Delivered { fit, content, time }) = delivered else {
+    let lent = LentFrame { frame, counters: Arc::clone(counters) };
+    let Ok(delivered) = received(lent, frame_size(pool_size), format) else {
         counters.failure();
         return;
     };
+    let Received { captured, fit, content } = delivered;
+    let time = captured.time;
+    sink(captured);
     counters.frame(time);
     if fit.stale {
         counters.stale();
@@ -358,31 +357,32 @@ fn on_frame(
     }
 }
 
-/// A frame the sink got: how it fitted, its content size and its stamp.
-struct Delivered {
+/// A frame for the sink, how it fits and its content size.
+struct Received {
+    captured: CapturedFrame,
     fit: FrameFit,
     content: SizeInt32,
-    time: Timestamp,
 }
 
-/// Hands `frame` to the sink with its picture cut to its own surface (`session` module doc,
+/// `frame` as the sink gets it, with its picture cut to its own surface (`session` module doc,
 /// Pool), never to `pool`: a frame in flight while the pool was recreated has the old size.
-fn deliver(
-    frame: &Direct3D11CaptureFrame,
+fn received(
+    lent: LentFrame,
     pool: FrameSize,
     format: CaptureFormat,
-    sink: &mut Sink,
-) -> windows::core::Result<Delivered> {
+) -> windows::core::Result<Received> {
+    let frame = &lent.frame;
+    let surface = frame.Surface()?;
+    let access: IDirect3DDxgiInterfaceAccess = surface.cast()?;
+    let texture = texture_of(&access)?;
     let content = frame.ContentSize()?;
     let time = Timestamp::from_hns(frame.SystemRelativeTime()?.Duration);
-    let surface = frame.Surface()?;
     let described = surface.Description()?;
     let surface_size = SizeInt32 { Width: described.Width, Height: described.Height };
     let fit = FrameFit::of(frame_size(content), frame_size(surface_size), pool);
-    let access: IDirect3DDxgiInterfaceAccess = surface.cast()?;
-    let texture = texture_of(&access)?;
-    sink(&CapturedFrame { texture: &texture, size: fit.picture, format, time });
-    Ok(Delivered { fit, content, time })
+    let buffer = CaptureBuffer::lent(texture, lent);
+    let captured = CapturedFrame { buffer, size: fit.picture, format, time };
+    Ok(Received { captured, fit, content })
 }
 
 fn recreate(

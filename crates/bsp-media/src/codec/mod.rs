@@ -1,10 +1,13 @@
 //! The codec bytes the container must understand without decoding: AV1 OBUs and sequence
 //! headers ([`av1`]), the NAL units and parameter sets of H.264 and HEVC ([`nal`]), and the AAC
-//! `AudioSpecificConfig` ([`aac`]). [`VideoConfig`] is a video track's codec configuration for
+//! `AudioSpecificConfig` ([`aac`]), all read through one bit reader ([`bits`]). The headers of the
+//! frames themselves (`av1::frame`, `nal::h264`, `nal::hevc`) are for the graphics card's decoder.
+//! [`VideoConfig`] is a video track's codec configuration for
 //! any of the three codecs, and [`names`] says what a browser calls a file's codecs.
 
 pub mod aac;
 pub mod av1;
+pub mod bits;
 pub mod nal;
 pub mod names;
 

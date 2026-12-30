@@ -127,7 +127,7 @@ fn a_refused_open_toasts_copy_link() {
 
 fn shoot(stage: &mut Stage, name: &str) {
     stage.harness.run();
-    if let Some(path) = shots::save(&mut stage.harness, name).unwrap() {
+    if let Some(path) = shots::save(&stage.harness, name).unwrap() {
         assert!(path.is_file(), "{}", path.display());
     }
 }

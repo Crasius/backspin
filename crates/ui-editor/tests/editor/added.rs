@@ -84,14 +84,14 @@ impl Kept for Nothing {
     fn keep(&self, _: &str, _: &[u8]) {}
 }
 
-fn contribution(id: &str, place: &Place, title: &str) -> Contribution {
+pub fn contribution(id: &str, place: &Place, title: &str) -> Contribution {
     let json = serde_json::json!({ "id": id, "place": place, "title": title, "game": "cs2" });
     serde_json::from_value(json).unwrap()
 }
 
 impl Host {
     /// Says that "Matches" is on and shows each content at its place.
-    fn with(shows: Vec<(Contribution, Content)>) -> Self {
+    pub fn with(shows: Vec<(Contribution, Content)>) -> Self {
         let host = Self::default();
         let mut package =
             Package { id: "matches".into(), name: "Matches".into(), ..Default::default() };
@@ -103,7 +103,7 @@ impl Host {
         host
     }
 
-    fn say(&self, addons: Vec<AddonState>) {
+    pub fn say(&self, addons: Vec<AddonState>) {
         self.0.borrow_mut().queue.push_back(FromHost::Addons(addons));
     }
 
@@ -112,11 +112,11 @@ impl Host {
     }
 }
 
-fn text(words: &str, style: TextStyle) -> Node {
+pub fn text(words: &str, style: TextStyle) -> Node {
     Node::from(Kind::text(words, style))
 }
 
-fn column(children: Vec<Node>) -> Node {
+pub fn column(children: Vec<Node>) -> Node {
     Node { children, ..Node::from(Kind::Column) }
 }
 
@@ -188,7 +188,7 @@ fn of_a_match() -> Vec<(Contribution, Content)> {
 }
 
 /// The sample clip in `mode` with `host`'s add-on on it.
-fn open(name: &str, mode: Mode, host: &Host) -> (Rig, impl Sized + use<>) {
+pub fn open(name: &str, mode: Mode, host: &Host) -> (Rig, impl Sized + use<>) {
     let (mut rig, dir) = board(name, mode, None, BOARD_KINDS);
     rig.harness.state_mut().added = Some(host.places());
     // The add-on is known, its answers arrive, and they are drawn.
@@ -339,7 +339,7 @@ fn a_click_on_a_lane_goes_to_what_is_under_it() {
 }
 
 fn shot(rig: &mut Rig, name: &str) {
-    shots::save(&mut rig.harness, name).unwrap();
+    shots::save(&rig.harness, name).unwrap();
 }
 
 /// The same scene in the light theme and in the themes that come with Backspin, for people.

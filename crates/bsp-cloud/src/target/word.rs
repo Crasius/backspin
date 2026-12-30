@@ -8,7 +8,7 @@
 use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
-use super::{ObjectPlan, Piece, Problem, Recorded, RemoteStat, Target, TargetError};
+use super::{ObjectPlan, Over, Piece, Problem, Recorded, RemoteStat, Target, TargetError};
 use crate::verify::Md5;
 
 /// A word that lies at a place.
@@ -35,7 +35,7 @@ pub fn write(
         size,
         part_size: size,
         checksum: false,
-        over: before.map(|own| own.stat.clone()),
+        over: before.map(|own| Over::One(own.stat.clone())),
     };
     let session = target.begin(&plan, None)?;
     let mut body = text.as_bytes();

@@ -45,7 +45,7 @@ use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock, TimeSpan};
 use bsp_store::AppPaths;
 use bsp_store::library::picture::{Moment, PICTURE_WIDTH, Stamp};
-use bsp_store::library::{self, ClipEntry, CopyPatch, input, picture, strip};
+use bsp_store::library::{self, ClipEntry, CopyPatch, picture, strip};
 
 use super::mailbox::{Mail, Post};
 use super::{Files, Sweep, Words};
@@ -242,17 +242,11 @@ fn copy(bench: &Bench, entry: &ClipEntry) -> Result<Stored, Failure> {
     if bench.words.kind().makes_pictures() {
         keep_picture(bench.clock.as_ref(), entry, "the upload");
     }
-    let picture = picture::picture_path(&entry.video_path);
-    let input = input::input_path(&entry.video_path);
-    let has_input = !entry.sidecar.input_removed && input.is_file();
     let copy = transfer
         .upload_clip(&ClipUpload {
             clip: entry.id,
             target: &bench.target_id,
             video: &entry.video_path,
-            picture: picture.is_file().then_some(picture.as_path()),
-            input: has_input.then_some(input.as_path()),
-            sidecar: &entry.sidecar_path,
             recording: entry.sidecar.kind == ClipKind::Recording,
             journal: &journal,
             checksum: bench.checksum,

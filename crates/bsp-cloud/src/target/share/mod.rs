@@ -642,6 +642,11 @@ impl Target for ShareTarget {
         self.held_as(own, DELETE)?.delete().map_err(|error| self.failed(&error, DELETE))
     }
 
+    /// Any may: what goes is told by the very file it is, not by its name.
+    fn retires(&self, _object: &str) -> bool {
+        true
+    }
+
     fn retire(&self, own: &Recorded) -> Result<(), TargetError> {
         self.connect()?;
         let held = self.held_if(own, DELETE, |file| files::is_of(file, own))?;

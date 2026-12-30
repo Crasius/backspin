@@ -10,7 +10,8 @@ use std::sync::mpsc::channel;
 use bsp_cloud::beside::SIDECAR;
 use bsp_cloud::target::fake::{Call, FakeTarget};
 use bsp_cloud::target::share::ShareTarget;
-use bsp_cloud::target::{Problem, Recorded, RemoteRef, Target as _, TargetError};
+use bsp_cloud::target::{Problem, Recorded, RemoteRef, Target as _, TargetError, names};
+use bsp_cloud::{CloudCopy, Objects, TargetId};
 use bsp_i18n::{kept, text};
 use bsp_model::clip::Sidecar;
 use bsp_store::library::clip_move::order::{Goes, Order, Out, Stand};
@@ -79,8 +80,9 @@ const MOMENTS: [(bool, Call); 7] = [
 ];
 
 /// Another PC that knows the clip at both places moves it the other way, all of it in one moment of the
-/// first one's move, whichever that is. Its new copy at X is whole. This PC has one of its own too when it
-/// had read the clip by then, and else says that the clip did not move; it deletes nothing for that.
+/// first one's move, whichever that is. Its new copy at X is whole. This PC has one of its own too when the
+/// old one at X was still to be read, for it had been by then or stays there, and else says that the clip did
+/// not move; it deletes nothing for that.
 #[test]
 fn two_pcs_that_move_a_clip_past_each_other_never_lose_it() {
     for (kind, set_up) in KINDS {
@@ -93,6 +95,7 @@ fn two_pcs_that_move_a_clip_past_each_other_never_lose_it() {
                 order.list.retain(|(clip, _)| *clip == town.clips[2].0);
                 order
             };
+            let stays = !town.x.retires(&town.copy(2, "x").unwrap().object);
             let other = Arc::new(town.other_pc(&format!("rule-other-{kind}-{at}")));
             let mut back = only(other.order(Goes::Place(addon("x"))));
             back.from = addon("y");
@@ -105,7 +108,7 @@ fn two_pcs_that_move_a_clip_past_each_other_never_lose_it() {
             assert_eq!((past.done, past.stand), (1, Stand::Ended), "{name}: {:?}", past.failed);
             assert!(other.held(2) == ["x"] && is_whole(&other, 2, ("x", &town.x)), "{name}");
             let had_read_it =
-                matches!((is_at_x, call), (true, Call::Delete) | (false, Call::Finish));
+                stays || matches!((is_at_x, call), (true, Call::Delete) | (false, Call::Finish));
             assert_eq!(
                 (shown.done == 1, shown.failed.len(), shown.stand),
                 (had_read_it, usize::from(!had_read_it), Stand::Ended),
@@ -202,12 +205,20 @@ fn another_version_on_this_pc_stops_its_clip_alone() {
 }
 
 /// A copy that was in Y before is enough for a mere copy, and nothing is sent; a move makes its own beside
-/// it, and the older one goes last.
+/// it. The older one goes last when this library sent it; one that another PC may count on stays, and the
+/// clip names it on.
 #[test]
 fn a_copy_that_was_there_before_is_enough_for_a_copy_alone() {
-    let town = Town::new("rule-there", 1);
+    a_copy_was_there("cs2/clip 0.mp4", true);
+    a_copy_was_there(&names::once("cs2/clip 0.mp4").unwrap(), false);
+}
+
+fn a_copy_was_there(object: &str, stays: bool) {
+    let town = Town::new(&format!("rule-there-{stays}"), 1);
     town.comes("y", &town.y);
-    town.is_in_both(0, &bytes(0));
+    let stored = town.y.put_object(object, &bytes(0));
+    let copy = CloudCopy { target: TargetId::new("y").unwrap(), ..town.copy(0, "x").unwrap() };
+    town.records(0, "y", CloudCopy { object: stored.object, etag: stored.stat.etag, ..copy });
     let before = town.copy(0, "y").unwrap();
     let shown = moved(&town, Order { delete: false, ..town.order(y()) });
     assert_eq!((shown.done, shown.stand, town.y.sent_parts()), (1, Stand::Ended, Vec::new()));
@@ -216,7 +227,9 @@ fn a_copy_that_was_there_before_is_enough_for_a_copy_alone() {
     assert_eq!((shown.done, shown.stand), (1, Stand::Ended), "{:?}", shown.failed);
     let now = town.copy(0, "y").unwrap();
     assert!(now.object != before.object && is_whole(&town, 0, ("y", &town.y)));
-    assert_eq!((now.left, town.y.object(&before.object)), (Vec::new(), None));
+    let left: Vec<_> = now.left.iter().map(|own| (&*own.object, own.objects.stays)).collect();
+    assert_eq!(left, if stays { vec![(&*before.object, true)] } else { Vec::new() });
+    assert_eq!(town.y.object(&before.object).is_some(), stays);
     assert_eq!((town.held(0), town.x.objects().len()), (vec!["y".into()], 0));
 }
 
@@ -445,4 +458,50 @@ fn a_share_shows_its_own_bytes_before_the_copy_goes() {
     let own = town.copy(0, "y").unwrap();
     assert_eq!(fs::read(root.join(own.object)).unwrap(), bytes(0));
     assert_eq!((town.held(0), town.x.objects().len()), (vec!["y".into()], 0));
+}
+
+/// A clip that this PC found at X, where another one sent it, goes to Y: the user asked for that. The other PC
+/// loses only the old place, and the whole clip is at Y.
+#[test]
+fn a_clip_of_another_pc_moves_and_only_its_old_place_is_gone() {
+    for (kind, set_up) in KINDS {
+        let town = Town::of(&format!("rule-found-{kind}"), 1, set_up);
+        town.comes("y", &town.y);
+        town.puts_beside(0, "bspinput", b"keys");
+        let other = town.other_pc(&format!("rule-found-other-{kind}"));
+        let mut found = town.copy(0, "x").unwrap();
+        found.objects.stays = true;
+        town.records(0, "x", found);
+        let shown = moved(&town, town.order(y()));
+        assert_eq!((shown.done, shown.stand), (1, Stand::Ended), "{kind}: {:?}", shown.failed);
+        assert!(town.held(0) == ["y"] && is_whole(&town, 0, ("y", &town.y)), "{kind}");
+        assert_eq!(beside(&town, ("y", &town.y), "bspinput").as_deref(), Some(&b"keys"[..]));
+        assert!(!town.copy(0, "y").unwrap().objects.stays, "{kind}: this PC sent it");
+        assert_eq!((other.held(0), town.x.objects().len()), (vec!["x".to_owned()], 0), "{kind}");
+    }
+}
+
+/// What X's copy came in the place of never went to Y. One that another PC may have as its only copy stays
+/// there, the clip names it on, and the user hears of it; one that this library sent goes along.
+#[test]
+fn an_older_copy_that_another_pc_may_have_does_not_go_with_a_move() {
+    let town = Town::new("rule-before-it", 1);
+    town.comes("y", &town.y);
+    let mut copy = town.copy(0, "x").unwrap();
+    let before = |object: &str| {
+        let stored = town.x.put_object(object, &cut(0));
+        let objects = Objects { version: stored.stat.version, ..Objects::default() };
+        CloudCopy { object: stored.object, etag: stored.stat.etag, objects, ..copy.clone() }
+    };
+    let theirs = before("cs2/theirs.mp4");
+    let ours = before(&names::once("cs2/ours.mp4").unwrap());
+    copy.left = vec![theirs.clone(), ours];
+    town.records(0, "x", copy);
+    let shown = moved(&town, town.order(y()));
+    assert_eq!((shown.done, shown.stand), (1, Stand::Ended), "{:?}", shown.failed);
+    assert_eq!(town.held(0), ["y"]);
+    assert_eq!(all(&town.x), BTreeMap::from([(theirs.object.clone(), cut(0))]));
+    let named = town.copy(0, "x").unwrap();
+    assert!(named.objects.gone && named.left.iter().any(|own| own.object == theirs.object));
+    assert_eq!(shown.left_there.0, 1, "the user hears of it");
 }

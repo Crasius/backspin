@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs;
+use std::path::PathBuf;
 
 use super::*;
 use crate::beside::{INPUT, PICTURE, SIDECAR};
@@ -18,13 +19,19 @@ fn clip(bench: &Bench, target: &FakeTarget) -> (CloudCopy, Vec<(&'static str, Pa
     let copy = bench.upload_to(target, &bench.file("cs2/clip.mp4", 1500));
     // The user renamed the clip here since.
     let sidecar = bench.path("cs2/Ace.json");
-    fs::write(&sidecar, Bench::SIDECAR.replace("\"kind\"", "\"title\":\"Ace\",\"kind\"")).unwrap();
+    fs::write(&sidecar, Bench::sidecar().replace("\"kind\"", "\"title\":\"Ace\",\"kind\""))
+        .unwrap();
     let files = vec![
         (PICTURE, bench.file("cs2/Ace.jpg", 30)),
         (INPUT, bench.file("cs2/Ace.bspinput", 2500)),
         (SIDECAR, sidecar),
     ];
     (copy, files)
+}
+
+/// The extensions of `files`.
+fn named(files: &[(&'static str, PathBuf)]) -> Vec<&'static str> {
+    files.iter().map(|(extension, _path)| *extension).collect()
 }
 
 /// The changed files take the names of the video's object, whatever the clip is called here and
@@ -48,7 +55,10 @@ fn follow_under_the_name_of_the_video(target: &FakeTarget, then: fn(&FakeTarget)
     for object in target.objects() {
         let moved = object.replace("fake-root", "old folder");
         let moved = target.put_object(&moved, &target.object(&object).unwrap());
-        if let Some(own) = copy.objects.beside.values_mut().find(|own| own.object == object) {
+        if object == copy.object {
+            copy.etag = moved.stat.etag;
+        } else if let Some(own) = copy.objects.beside.values_mut().find(|own| own.object == object)
+        {
             *own = moved;
         }
     }
@@ -56,10 +66,10 @@ fn follow_under_the_name_of_the_video(target: &FakeTarget, then: fn(&FakeTarget)
     let before = (target.sent_parts().len(), target.object(&copy.object));
     let video = bench.path("cs2/Ace.mp4");
     let upload = BesideUpload {
-        clip: Bench::CLIP,
+        clip: Bench::clip(),
         copy: &copy,
         video: &video,
-        files: &files,
+        files: &named(&files),
         checksum: true,
     };
     let sent = bench.progress.sent();
@@ -99,8 +109,13 @@ fn a_target_with_names_of_its_own_gets_new_objects() {
     let refused = TargetError::new(Problem::Rejected, "no");
     // The track's begin passes, the sidecar's does not.
     let send = |files: &[(&'static str, PathBuf)]| {
-        let upload =
-            BesideUpload { clip: Bench::CLIP, copy: &copy, video: &video, files, checksum: false };
+        let upload = BesideUpload {
+            clip: Bench::clip(),
+            copy: &copy,
+            video: &video,
+            files: &named(files),
+            checksum: false,
+        };
         bench.with(&target, |transfer| transfer.upload_beside(&upload))
     };
     let (now, ended) = send(&files[..2]);
@@ -126,11 +141,11 @@ fn a_file_takes_the_place_of_the_clips_own_and_of_no_other() {
         ("as it was recorded", true, |_, _| {}),
         ("from before it was recorded", true, |_, copy| copy.objects.beside.clear()),
         ("replaced by another PC with the clip", true, |target, _| {
-            let own = Bench::SIDECAR.replace("\"kind\"", "\"title\":\"There\",\"kind\"");
+            let own = Bench::sidecar().replace("\"kind\"", "\"title\":\"There\",\"kind\"");
             target.put_object("fake-root/cs2/clip.json", own.as_bytes());
         }),
         ("another clip's", false, |target, _| {
-            let theirs = Bench::SIDECAR.replace(r#""id":"7""#, r#""id":"8""#);
+            let theirs = Bench::theirs();
             target.put_object("fake-root/cs2/clip.json", theirs.as_bytes());
         }),
         ("one that does not read", false, |target, copy| {
@@ -173,7 +188,8 @@ fn send(
     (copy, files): (&CloudCopy, &[(&'static str, PathBuf)]),
 ) -> (CloudCopy, Result<(), TransferError>) {
     let video = bench.path("cs2/Ace.mp4");
-    let upload = BesideUpload { clip: Bench::CLIP, copy, video: &video, files, checksum: true };
+    let files = &named(files);
+    let upload = BesideUpload { clip: Bench::clip(), copy, video: &video, files, checksum: true };
     bench.with(target, |transfer| transfer.upload_beside(&upload))
 }
 
@@ -223,7 +239,7 @@ fn a_file_another_pc_wrote_in_between_is_looked_at_again() {
         target.names_as_a_folder();
         let (copy, files) = clip(&bench, target);
         then(target);
-        let theirs = Bench::SIDECAR.replace(r#""id":"7""#, r#""id":"8""#).into_bytes();
+        let theirs = Bench::theirs().into_bytes();
         let there = theirs.clone();
         target.meanwhile(Call::Send, move |target| {
             target.put_object("fake-root/cs2/clip.json", &there);
@@ -257,6 +273,47 @@ fn somebody_elses_file_holds_up_no_other() {
         assert_eq!(now.stored(INPUT).unwrap().stat.version, None, "it was only found there");
         assert_eq!((now.sent[PICTURE], now.sent[INPUT]), (30, 2500));
     });
+}
+
+/// Beside a video an earlier build sent to a bucket a file that is missing goes only while the video is the
+/// clip's: not beside another one, not without the sidecar that says whose it is, and not where a file came
+/// meanwhile. The others count as sent, and nobody hears of them. In a folder on a share, where a file
+/// replaces none, they go.
+#[test]
+fn a_missing_file_goes_beside_an_old_video_only_when_that_is_the_clips() {
+    type Bend = fn(&FakeTarget);
+    let cases: [(&str, bool, Bend); 4] = [
+        ("the clip's", true, |_| {}),
+        ("another video", false, |target| {
+            target.put_object("fake-root/cs2/clip.mp4", b"of another PC");
+        }),
+        ("another clip's sidecar", false, |target| {
+            let theirs = Bench::theirs();
+            target.put_object("fake-root/cs2/clip.json", theirs.as_bytes());
+        }),
+        ("no sidecar", false, |target| {
+            let sidecar = "fake-root/cs2/clip.json".to_owned();
+            let stat = target.stat(&RemoteRef::named(sidecar.clone())).unwrap();
+            target.delete(&Recorded { object: sidecar, stat }).unwrap();
+        }),
+    ];
+    for (name, goes, bend) in cases {
+        with_old_names(|target, then| {
+            let bench = Bench::new("later-missing");
+            target.names_as_a_folder();
+            let (copy, files) = clip(&bench, target);
+            then(target);
+            bend(target);
+            let is_folder = target.may_go_on(&copy.object);
+            let (now, ended) = send(&bench, target, (&copy, &files[..2]));
+            ended.unwrap();
+            for (extension, len) in [(PICTURE, 30), (INPUT, 2500)] {
+                let there = target.object(&copy.sibling(extension).unwrap()).is_some();
+                assert_eq!((there, now.sent[extension]), (goes || is_folder, len), "{name}");
+                assert_eq!(there, now.stored(extension).is_some(), "{name}");
+            }
+        });
+    }
 }
 
 /// Under a name that was given once whatever lies beside the video is the copy's: another PC with the same

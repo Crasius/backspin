@@ -98,7 +98,7 @@ fn clear(target: &S3Target, made: Vec<Recorded>) -> Result<(), TargetError> {
     made.into_iter()
         .enumerate()
         .filter(is_there)
-        .try_for_each(|(_, own)| versions::delete(target, &own, |_now| false))
+        .try_for_each(|(_, own)| versions::delete(target, &own))
 }
 
 /// The object an upload in parts makes, with the checksum the target has of it by itself (module doc,

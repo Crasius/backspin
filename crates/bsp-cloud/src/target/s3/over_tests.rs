@@ -4,7 +4,7 @@ use super::super::store::{Act, Store, Ways};
 use super::*;
 use crate::secret::S3Keys;
 use crate::settings::S3Target as S3Settings;
-use crate::target::{ObjectPlan, Piece, Recorded, Target as _};
+use crate::target::{ObjectPlan, Piece, Recorded, RemoteStat, Target as _};
 use crate::verify::Md5;
 use bsp_i18n::text;
 use bsp_model::units::ByteSize;
@@ -24,11 +24,15 @@ fn target(endpoint: &str) -> S3Target {
 #[test]
 fn a_write_names_the_object_it_replaces_where_that_is_documented() {
     let own = RemoteStat { etag: "\"tag\"".to_owned(), ..RemoteStat::default() };
+    let own = Over::One(own);
     for endpoint in
         ["https://s3.eu-central-1.amazonaws.com", "https://account.r2.cloudflarestorage.com"]
     {
         let named = condition(&target(endpoint), text!("call.object"), ("clips/a.json", &own));
         assert_eq!(named, Ok(Some(("if-match", "\"tag\""))), "{endpoint}");
+        let what = text!("call.object");
+        let new = condition(&target(endpoint), what, ("clips/a.json", &Over::Nothing));
+        assert_eq!(new, Ok(Some(("if-none-match", "*"))), "{endpoint}");
     }
 }
 
@@ -44,7 +48,7 @@ fn a_file_goes_in_the_place_of_the_one_that_is_meant() {
             size: ByteSize::from_bytes(bytes.len() as u64),
             part_size: ByteSize::from_bytes(1000),
             checksum: false,
-            over: over.map(|own| own.stat.clone()),
+            over: over.map(|own| Over::One(own.stat.clone())),
         };
         let session = target.begin(&plan, None).unwrap();
         let mut body = bytes;

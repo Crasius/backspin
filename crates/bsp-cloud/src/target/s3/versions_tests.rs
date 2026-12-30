@@ -4,7 +4,7 @@ use super::super::store::{Act, Reply, Store, Ways};
 use super::*;
 use crate::secret::S3Keys;
 use crate::settings::S3Target as S3Settings;
-use crate::target::{Problem, RemoteRef, Target as _};
+use crate::target::{Problem, RemoteRef, RemoteStat, Target as _};
 
 const CLIP: &str = "clips/cs2/a.mp4";
 
@@ -103,28 +103,6 @@ fn a_bucket_without_versions_gives_up_the_recorded_object_alone() {
     assert!(store.object(CLIP).is_none());
     assert_eq!(delete(&target, &theirs).unwrap_err().problem, Problem::Missing);
     assert_eq!(deletes(&store), 1, "nothing is asked for what is not there");
-}
-
-/// Regression: an old copy went from a bucket without versions, and the program died before it had noted
-/// that. Another PC put its video under the free name, the very same one. The next start deleted it as the
-/// old copy. What goes by itself has to be the object that was stored then; what the user deletes has only
-/// to be the same.
-#[test]
-fn an_object_that_was_stored_again_does_not_go_by_itself() {
-    let (store, target) = bucket(false);
-    let own = sent(&store, &target, b"one");
-    target.retire(&own).unwrap();
-    let theirs = sent(&store, &target, b"one");
-    assert!(own.stat.matches(&theirs.stat) && own.stat.written.is_some());
-    assert_eq!(target.retire(&own).unwrap_err().problem, Problem::Replaced);
-    assert!(store.object(CLIP).is_some());
-    // A record from before the time was kept.
-    let mut before = own.clone();
-    before.stat.written = None;
-    target.retire(&before).unwrap();
-    sent(&store, &target, b"one");
-    target.delete(&own).unwrap();
-    assert!(store.object(CLIP).is_none());
 }
 
 /// Where the service takes the `ETag` as a condition, an object that comes between the look and the
@@ -245,7 +223,8 @@ fn a_service_that_does_not_take_the_call_is_asked_for_each() {
     }
 }
 /// Under a name that was given once whatever lies there is the upload's: the object goes though its record
-/// says other sums, another time or no version, and by its version where there is one.
+/// says other sums or no version, and by its version where there is one. What has another name stays until
+/// the user deletes it.
 #[test]
 fn under_a_name_that_was_given_once_nothing_is_compared() {
     const ONCE: &str = "clips/cs2/a (x0123456789abcdef).mp4";
@@ -254,29 +233,13 @@ fn under_a_name_that_was_given_once_nothing_is_compared() {
             let (store, target) = bucket(keeps_versions);
             store.put(ONCE, b"one".to_vec());
             let etag = "\"what another service said\"".to_owned();
-            let written = Some("Sun, 01 Nov 2020 00:00:00 GMT".to_owned());
-            let own = Recorded {
-                object: ONCE.to_owned(),
-                stat: RemoteStat { etag, written, ..RemoteStat::default() },
-            };
+            let stat = RemoteStat { etag, ..RemoteStat::default() };
+            let own = Recorded { object: ONCE.to_owned(), stat };
+            assert!(target.retires(ONCE) && !target.retires(CLIP));
             if by_itself { target.retire(&own) } else { target.delete(&own) }.unwrap();
             assert_eq!((store.object(ONCE), store.versions(ONCE)), (None, Vec::new()));
             assert_eq!(target.delete(&own).unwrap_err().problem, Problem::Missing);
             assert_eq!(deletes(&store), 1);
         }
     }
-}
-
-/// Regression: a bucket began to keep versions after a copy went there. The record of that copy had a time,
-/// the object another PC put under the same name since had a version and none, and nothing was compared.
-#[test]
-fn an_object_with_a_version_is_not_the_one_from_before_there_were_any() {
-    let (store, target) = bucket(false);
-    let own = sent(&store, &target, b"one");
-    assert!(own.stat.written.is_some());
-    target.delete(&own).unwrap();
-    store.keep_versions();
-    sent(&store, &target, b"one");
-    assert_eq!(target.retire(&own).unwrap_err().problem, Problem::Replaced);
-    assert_eq!(store.versions(CLIP).len(), 1);
 }

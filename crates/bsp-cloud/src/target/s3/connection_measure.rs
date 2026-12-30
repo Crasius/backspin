@@ -238,7 +238,7 @@ fn clip_in(bench: &Bench, usual: usize) -> (PathBuf, usize) {
     let video = bench.path("clip.mp4");
     let len = number("BSP_CLIP", usual) * MB;
     fs::write(&video, crate::transfer::test_support::bytes(len)).unwrap();
-    fs::write(video.with_extension("json"), Bench::SIDECAR).unwrap();
+    fs::write(video.with_extension("json"), Bench::sidecar()).unwrap();
     (video, len)
 }
 
@@ -272,12 +272,9 @@ pub(super) fn uploaded(
     let pace = Pace::new(&QpcClock, &stop);
     let transfer = Transfer::new(target, &pace, &progress).sharing(Arc::clone(lanes), true);
     let copy = transfer.upload_clip(&ClipUpload {
-        clip: Bench::CLIP,
+        clip: Bench::clip(),
         target: &Bench::target_id(),
         video,
-        picture: None,
-        input: None,
-        sidecar: &video.with_extension("json"),
         recording: false,
         journal: &bench.journal(),
         checksum: false,
@@ -310,7 +307,7 @@ fn a_clip_over_a_line() {
 
 /// How the app reads a clip that is only at the store.
 fn plays(store: &Other, cache: &Arc<Cache>, copy: &CloudCopy) -> Near {
-    let clip = StreamedClip { clip: Bench::CLIP, copy, bitrate: Bitrate::from_mbps(50) };
+    let clip = StreamedClip { clip: Bench::clip(), copy, bitrate: Bitrate::from_mbps(50) };
     let env = StreamEnv {
         clock: Arc::new(QpcClock),
         timing: Timing::real(),

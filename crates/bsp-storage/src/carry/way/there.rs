@@ -10,7 +10,7 @@ use bsp_cloud::transfer::{ClipUpload, Stored, Transfer};
 use bsp_cloud::{CloudCopy, transfer::TransferError};
 use bsp_i18n::kept;
 use bsp_model::clip::ClipKind;
-use bsp_store::library::{ClipEntry, CopyPatch, input, patch_copy, picture};
+use bsp_store::library::{ClipEntry, CopyPatch, patch_copy};
 
 use super::super::ends::{End, Takes};
 use super::unable::{unmarked, unsaved};
@@ -34,9 +34,6 @@ impl Way {
         let journal = end.journal(entry.id);
         let before = end.copy_of(entry).map_err(Unable::Move)?;
         begin_journal(before.as_ref(), &journal).map_err(|error| unsaved(&error))?;
-        let picture = picture::picture_path(&entry.video_path);
-        let input = input::input_path(&entry.video_path);
-        let has_input = !entry.sidecar.input_removed && input.exists();
         let pace = self.pace();
         let mut transfer = Transfer::new(target, &pace, &seat.progress)
             .sharing(std::sync::Arc::clone(&self.lanes), false)
@@ -48,9 +45,6 @@ impl Way {
             clip: entry.id,
             target: &takes.id,
             video: &entry.video_path,
-            picture: picture.exists().then_some(&picture),
-            input: has_input.then_some(&input),
-            sidecar: &entry.sidecar_path,
             recording: entry.sidecar.kind == ClipKind::Recording,
             journal: &journal,
             checksum: takes.checksum,

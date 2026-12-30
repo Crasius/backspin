@@ -1,6 +1,7 @@
 //! What an upload does with the journal of an earlier one (`super`, One file, step 1; A stuck
 //! upload): it goes on with it, finds its object made, or ends the unfinished upload and starts over.
-//! One that went to another place is none: nothing there is asked or touched.
+//! One that went to another place is none: nothing there is asked or touched. One of an earlier build that
+//! may not go on starts over whatever the target says to its end: a key may upload and still not end one.
 //! An object that is whole stays (`crate::journal`, What it leaves).
 
 use bsp_i18n::text;
@@ -10,7 +11,7 @@ use super::super::{Backoff, PartPlan, TransferError};
 use super::{FileUpload, Run, Uploaded, Uploading, object_plan};
 use crate::CloudCopy;
 use crate::journal::{Journal, MAX_STALLED};
-use crate::target::{Problem, Proof, RemoteRef, Resume, Session, there};
+use crate::target::{ErrorClass, Problem, Proof, RemoteRef, Resume, Session, there};
 use crate::verify::{FileStamp, Sent, Verdict, crc64_of_parts, etag_of_parts, judge};
 
 /// What the look at the journal led to.
@@ -50,11 +51,7 @@ impl Resuming<'_, '_, '_> {
             return Ok(None);
         }
         let Some(plan) = self.plan_of(upload, stamp, &journal) else {
-            tracing::info!(
-                "The upload of clip {} starts over: its file or its journal changed.",
-                upload.clip
-            );
-            self.abort(&session_of(&journal), backoff)?;
+            self.end(upload, &session_of(&journal), "its file or its journal changed", backoff)?;
             journal.say_left();
             return Ok(None);
         };
@@ -71,11 +68,7 @@ impl Resuming<'_, '_, '_> {
             return Ok(Some(Start::Run(Box::new(run))));
         };
         if let Some(why) = stuck(&journal) {
-            tracing::info!(
-                "The upload of clip {} starts over with a new upload: {why} (upload {upload_id}).",
-                upload.clip
-            );
-            self.abort(&session_of(&journal), backoff)?;
+            self.end(upload, &session_of(&journal), &why, backoff)?;
             return Ok(None);
         }
         let resume = Resume { upload_id };
@@ -90,22 +83,14 @@ impl Resuming<'_, '_, '_> {
             Err(error) => return Err(error),
         };
         if !journal.agrees_with(&session.held) {
-            tracing::info!(
-                "The upload of clip {} starts over: the target holds other parts than its journal.",
-                upload.clip
-            );
-            self.abort(&session, backoff)?;
+            self.end(upload, &session, "the target holds other parts than its journal", backoff)?;
             return Ok(None);
         }
         let kept = u32::try_from(journal.parts.len()).unwrap_or(u32::MAX);
         let proof = journal.proof;
         let is_summed = session.checksum || proof == Proof::Checksum;
         if is_summed && journal.parts.iter().any(|part| part.crc64nvme.is_none()) {
-            tracing::info!(
-                "The upload of clip {} starts over: its journal lacks a part's checksum.",
-                upload.clip
-            );
-            self.abort(&session, backoff)?;
+            self.end(upload, &session, "its journal lacks a part's checksum", backoff)?;
             return Ok(None);
         }
         tracing::info!(
@@ -136,6 +121,29 @@ impl Resuming<'_, '_, '_> {
             .filter(|_| self.target.may_go_on(&journal.object))
     }
 
+    /// Ends `session`, the unfinished upload of an earlier try that does not go on because of `why`. One of
+    /// an earlier build stays unfinished where the target refuses to end it (module doc); an error that
+    /// passes is one for the new upload too.
+    fn end(
+        &self,
+        upload: &FileUpload<'_>,
+        session: &Session,
+        why: &str,
+        backoff: &mut Backoff,
+    ) -> Result<(), TransferError> {
+        tracing::info!("The upload of clip {} starts over: {why}.", upload.clip);
+        match self.abort(session, backoff) {
+            Err(TransferError::Target(error))
+                if !self.target.may_go_on(&session.object)
+                    && error.class() != ErrorClass::Later =>
+            {
+                tracing::warn!("An upload of an earlier build stays unfinished: {error}");
+                Ok(())
+            }
+            ended => ended,
+        }
+    }
+
     /// A journal with every part whose upload the target no longer knows, or one piece that went: the
     /// object may have been made and the journal outlived it (`super`). It has to be this upload's
     /// (`crate::journal`, Whose the object is) and hold the journal's parts. Anything else starts the upload
@@ -164,7 +172,6 @@ impl Resuming<'_, '_, '_> {
         );
         let uploaded = Uploaded {
             remote: RemoteRef { etag: Some(stat.etag), version: stat.version, ..remote },
-            written: stat.written,
             file: stamp,
             crc64nvme: sent.crc64nvme,
             verdict: Verdict::Verified,

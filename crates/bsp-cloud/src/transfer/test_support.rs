@@ -32,11 +32,28 @@ pub(crate) struct Bench {
 }
 
 impl Bench {
-    /// A sidecar every version of the reader takes.
-    pub const SIDECAR: &str = r#"{"version":3,"id":"7","game":"cs2","game_name":"CS2",
-        "kind":"auto","created":1,"duration":10,"video":{"codec":"av1","width":1,"height":1,
-        "frame_rate":{"num":60,"den":1},"bitrate":1}}"#;
-    pub const CLIP: ClipId = ClipId::from_u128(7);
+    /// The clip. Its lock is named by its id and shared by the whole session, so each process has its own.
+    pub fn clip() -> ClipId {
+        ClipId::from_u128(u128::from(std::process::id()) << 64 | 7)
+    }
+
+    /// Its sidecar, in words every version of the reader takes.
+    pub fn sidecar() -> String {
+        Self::sidecar_of(Self::clip())
+    }
+
+    pub fn sidecar_of(clip: ClipId) -> String {
+        format!(
+            r#"{{"version":3,"id":"{clip}","game":"cs2","game_name":"CS2",
+            "kind":"auto","created":1,"duration":10,"video":{{"codec":"av1","width":1,"height":1,
+            "frame_rate":{{"num":60,"den":1}},"bitrate":1}}}}"#
+        )
+    }
+
+    /// The one of another clip.
+    pub fn theirs() -> String {
+        Self::sidecar_of(ClipId::from_u128(8))
+    }
 
     pub fn new(name: &str) -> Self {
         // The bench's folder is a test's own: no flush to the disk.
@@ -113,7 +130,7 @@ impl Bench {
         let (id, journal) = (Self::target_id(), self.journal());
         self.with(target, |transfer| {
             transfer.upload_file(&FileUpload {
-                clip: Self::CLIP,
+                clip: Self::clip(),
                 target: &id,
                 path: video,
                 name: "cs2/clip.mp4",
@@ -125,17 +142,13 @@ impl Bench {
 
     /// Uploads `video` as a clip without picture, with a sidecar written beside it; the copy.
     pub fn upload_to(&self, target: &dyn Target, video: &Path) -> CloudCopy {
-        let sidecar = video.with_extension("json");
-        fs::write(&sidecar, Self::SIDECAR).unwrap();
+        fs::write(video.with_extension("json"), Self::sidecar()).unwrap();
         let (id, journal) = (Self::target_id(), self.journal());
         self.with(target, |transfer| {
             transfer.upload_clip(&ClipUpload {
-                clip: Self::CLIP,
+                clip: Self::clip(),
                 target: &id,
                 video,
-                picture: None,
-                input: None,
-                sidecar: &sidecar,
                 recording: false,
                 journal: &journal,
                 checksum: false,

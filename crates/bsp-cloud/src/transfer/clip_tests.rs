@@ -149,7 +149,7 @@ fn journal_before(bench: &Bench, video: &Path, upload_id: Option<&str>, version:
         done["version"] = version.into();
     }
     let journal = serde_json::json!({
-        "version": 2, "clip": Bench::CLIP, "target": Bench::target_id(), "name": "cs2/Ace.mp4",
+        "version": 2, "clip": Bench::clip(), "target": Bench::target_id(), "name": "cs2/Ace.mp4",
         "object": PLAIN, "upload_id": upload_id, "part_size": 1000,
         "file_size": stamp.size, "file_modified": stamp.modified,
         "started": 1_794_499_940_000_i64, "checksum": false, "proof": "ahead",
@@ -181,10 +181,23 @@ fn a_journal_of_the_build_before_gives_nobody_elses_object_away() {
     assert_eq!((store.versions(PLAIN), store.object(PLAIN).unwrap().len()), (theirs, 700));
 }
 
-/// The same of an upload in parts: what the target holds of it is given up, and all of it goes again.
+/// The same of an upload in parts: what the target holds of it is given up, and all of it goes again. Also
+/// where the key may not give one up. Regression: the clip never went up then.
 #[test]
 fn an_upload_in_parts_of_the_build_before_is_given_up_and_begins_again() {
+    for may_abort in [true, false] {
+        gives_up_the_one_before(may_abort);
+    }
+}
+
+fn gives_up_the_one_before(may_abort: bool) {
     let store = bucket(false);
+    store.meets(move |asked| {
+        if may_abort || asked.method != "DELETE" {
+            return Act::Serve;
+        }
+        Act::Answer(Reply::error("403 Forbidden", "AccessDenied"))
+    });
     let (bench, video) = pc("once-parts", 3500);
     let target = way(&store);
     let plan = crate::target::ObjectPlan {
@@ -205,7 +218,7 @@ fn an_upload_in_parts_of_the_build_before_is_given_up_and_begins_again() {
     journal_before(&bench, &video, begun.upload_id.as_deref(), None);
     let copy = bench.upload_to(&target, &video);
     assert_whole(&store, &copy, &video);
-    assert_eq!(store.unfinished(), 0, "what the build before had begun is given up");
+    assert_eq!(store.unfinished() == 0, may_abort, "what the build before had begun is given up");
     assert_eq!(*store.object(PLAIN).unwrap(), b"another PC's");
     let parts = store.asked().iter().filter(|asked| asked.part().is_some()).count();
     assert_eq!(parts, 1 + 4, "each part once more");
@@ -251,15 +264,15 @@ fn a_changed_file_goes_over_the_one_before_without_a_look() {
     let track = bench.file("cs2/Ace.bspinput", 2500);
     fs::write(
         video.with_extension(SIDECAR),
-        Bench::SIDECAR.replace("\"kind\"", "\"title\":\"A\",\"kind\""),
+        Bench::sidecar().replace("\"kind\"", "\"title\":\"A\",\"kind\""),
     )
     .unwrap();
     let files = [(INPUT, track), (SIDECAR, video.with_extension(SIDECAR))];
     let upload = BesideUpload {
-        clip: Bench::CLIP,
+        clip: Bench::clip(),
         copy: &copy,
         video: &video,
-        files: &files,
+        files: &[INPUT, SIDECAR],
         checksum: false,
     };
     let before = store.asked().len();
@@ -283,7 +296,7 @@ fn a_sweep_leaves_what_is_on_its_way_alone() {
     store.meets(|asked| if asked.finishes() { Act::HangUp } else { Act::Serve });
     let (id, journal) = (Bench::target_id(), bench.journal());
     let upload = FileUpload {
-        clip: Bench::CLIP,
+        clip: Bench::clip(),
         target: &id,
         path: &video,
         name: "cs2/Ace.mp4",

@@ -1,8 +1,6 @@
 use std::fs;
 use std::path::PathBuf;
 
-use bsp_model::ids::ClipId;
-
 use super::super::test_support::{Bench, PART, bytes};
 use super::super::{ClipUpload, Transfer, TransferError};
 use super::*;
@@ -47,12 +45,9 @@ impl Away {
         self.bench.with(&self.y, |transfer| {
             let lanes = std::sync::Arc::clone(&transfer.lanes);
             Transfer { lanes, like: Some(&self.copy), ..*transfer }.upload_clip(&ClipUpload {
-                clip: ClipId::from_u128(7),
+                clip: Bench::clip(),
                 target: &id,
                 video: file,
-                picture: None,
-                input: None,
-                sidecar: &file.with_extension("json"),
                 recording: false,
                 journal: &journal,
                 checksum: false,
@@ -77,12 +72,9 @@ impl Away {
             let lanes = std::sync::Arc::clone(&transfer.lanes);
             let like = Some(copy);
             Transfer { lanes, stored, like, ..*transfer }.upload_clip(&ClipUpload {
-                clip: ClipId::from_u128(7),
+                clip: Bench::clip(),
                 target: &id,
                 video: &video,
-                picture: None,
-                input: None,
-                sidecar: &video.with_extension("json"),
                 recording: false,
                 journal: &journal,
                 checksum: true,
@@ -206,7 +198,7 @@ fn a_target_that_wants_the_md5_ahead_gets_it() {
 }
 
 fn sidecar_len() -> u64 {
-    u64::try_from(Bench::SIDECAR.len()).unwrap()
+    u64::try_from(Bench::sidecar().len()).unwrap()
 }
 
 /// What is at the target already is neither read nor sent again.
@@ -333,4 +325,18 @@ fn copies_of_other_kinds_are_compared_by_their_bytes() {
     let mut other = away.bytes.clone();
     other[4400] ^= 1;
     assert!(!is_same(&other));
+}
+
+/// A copy that does not say how it was cut has no sum to hold a video against: nobody can tell, and the two
+/// count as two videos, though they are one.
+#[test]
+fn a_copy_whose_sums_nobody_can_make_again_is_another_video() {
+    let away = Away::new("stored-no-sum", 4500);
+    for etag in ["", "0123456789abcdef0123456789abcdef-3", "\"not-a-sum\""] {
+        let unclear = CloudCopy { etag: etag.to_owned(), ..away.copy.clone() };
+        let is_same = away.bench.with(&away.x, |transfer| {
+            transfer.is_same(Stored { at: &away.x, copy: &away.copy }, &unclear).unwrap()
+        });
+        assert!(!is_same, "{etag:?}");
+    }
 }

@@ -38,7 +38,7 @@
 //! - under a name that was given once ([`Target::is_once`]) the name says it, whatever the size, the sums,
 //!   the version and the clocks say: nobody else writes there;
 //! - under any other name its version does, where the target recorded one;
-//! - with neither, nothing does. Size, `ETag`, checksum and time ([`RemoteStat`]) say that two objects
+//! - with neither, nothing does. Size, `ETag` and checksum ([`RemoteStat`]) say that two objects
 //!   hold the same bytes, and another PC with the same clip writes the same bytes.
 //!
 //! # A name that is taken
@@ -50,8 +50,8 @@
 //!   nothing has it, and the transfer starts over under another name.
 //! - **In a bucket, the names of copies that earlier builds sent.** Nothing new comes there. An upload such
 //!   a build began there is given up and begins again ([`Target::may_go_on`]). Only a file beside such a
-//!   video may still change: what takes the place of an object says which ([`ObjectPlan::over`]), and only
-//!   that one goes.
+//!   video may still change: what takes the place of an object says which ([`Over::One`]), and only
+//!   that one goes; one that is new there is made only where nothing is ([`Over::Nothing`]).
 //!
 //! # Errors
 //! [`TargetError`] says what failed in the target's own words and sorts every failure into one
@@ -67,7 +67,10 @@
 //! [`Problem::Missing`]: nothing is asked for then.
 //!
 //! What another object came in the place of goes by itself ([`Target::retire`]), and only while that
-//! one is there and held ([`Target::hold`]).
+//! one is there and held ([`Target::hold`]). **In a bucket only what has a name that was given once goes so**
+//! ([`Target::retires`]). Under any other name two PCs may have the same clip, no record says whose write
+//! lies there, and nobody is there to ask: it stays until the user deletes it. A folder on a share tells
+//! the very file ([`share`]).
 
 mod blocks;
 #[cfg(any(test, feature = "test-support"))]
@@ -234,8 +237,13 @@ pub trait Target: Send + Sync {
     fn delete_many(&self, own: &[Recorded]) -> Vec<Result<(), TargetError>> {
         own.iter().map(|own| self.delete(own)).collect()
     }
-    /// The same with nobody who asked for it, because another one came in its place. A target whose
-    /// place the user may swap for a copy of it takes only what it knows for the very one.
+    /// Whether an object of the name `object` that was sent from here may go by itself (module doc,
+    /// Deleting).
+    fn retires(&self, object: &str) -> bool {
+        self.is_once(object)
+    }
+    /// The same as [`Self::delete`] with nobody who asked for it, because another one came in its place. A
+    /// target whose place the user may swap for a copy of it takes only what it knows for the very one.
     fn retire(&self, own: &Recorded) -> Result<(), TargetError> {
         self.delete(own)
     }
@@ -326,9 +334,18 @@ pub struct ObjectPlan {
     pub part_size: ByteSize,
     /// The upload sends a CRC64NVME with every piece and for the whole object.
     pub checksum: bool,
-    /// What the target said of the object it takes the place of, under a name that others may have; `None`
-    /// for a new one, and for one whose name was given once (module doc, A name that is taken).
-    pub over: Option<RemoteStat>,
+    /// What has to be there under a name that others may have; `None` where nobody asks (module doc, A name
+    /// that is taken).
+    pub over: Option<Over>,
+}
+
+/// What lies under the name of an object that is about to be made there ([`ObjectPlan::over`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Over {
+    /// Nothing. [`Problem::Unsupported`] from a target that cannot hold to it.
+    Nothing,
+    /// The object the target said this of, whose place it takes.
+    One(RemoteStat),
 }
 
 impl ObjectPlan {
@@ -355,7 +372,7 @@ pub struct Session {
     pub held: Vec<HeldPiece>,
     pub checksum: bool,
     /// As in its plan ([`ObjectPlan::over`]); `None` for an upload that is only given up.
-    pub over: Option<RemoteStat>,
+    pub over: Option<Over>,
 }
 
 /// An upload the target holds unfinished, whoever began it.
@@ -444,10 +461,6 @@ pub struct RemoteStat {
     /// bucket's version id; in a folder, which file it is and when it was changed last.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
-    /// When it was stored, in the target's own words, where that is all that tells it from another one of
-    /// the same bytes: in a bucket without versions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub written: Option<String>,
 }
 
 impl RemoteStat {
@@ -456,12 +469,6 @@ impl RemoteStat {
         self.size == now.size
             && bare_etag(&self.etag) == bare_etag(&now.etag)
             && (self.crc64nvme.is_none() || self.crc64nvme == now.crc64nvme)
-    }
-
-    /// Whether `now` was stored at another time than this one, as far as this one says: also when `now` has
-    /// a version instead, because the bucket keeps them since.
-    pub fn is_another_write(&self, now: &Self) -> bool {
-        self.written.is_some() && self.written != now.written
     }
 }
 

@@ -16,8 +16,6 @@
 //!   older upload's), is `None`: the recording then opens by its walk, slower and still right.
 //!   A layout that does not decode is `None` too, with a line in the log.
 
-use std::path::Path;
-
 use crate::CloudCopy;
 use bsp_media::{FileSource, Layout, MediaError, SourceIdentity};
 
@@ -40,10 +38,10 @@ pub fn identity_of(copy: &CloudCopy) -> Option<SourceIdentity> {
     SourceIdentity::new(bare_etag(&copy.etag).as_bytes())
 }
 
-/// The bytes of the layout object for the verified `copy` of the file at `video` (module doc,
-/// The uploader's half).
-pub fn layout_to_store(video: &Path, copy: &CloudCopy) -> Result<Vec<u8>, MediaError> {
-    layout_from(Layout::walk(&FileSource::open(video)?)?, copy)
+/// The bytes of the layout object for the verified `copy` of the file `video` (module doc, The uploader's
+/// half).
+pub fn layout_to_store(video: &FileSource, copy: &CloudCopy) -> Result<Vec<u8>, MediaError> {
+    layout_from(Layout::walk(video)?, copy)
 }
 
 /// The same from the `layout` of another copy of that video ([`fetch_layout`]).

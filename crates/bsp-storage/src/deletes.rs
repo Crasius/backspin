@@ -5,21 +5,29 @@
 //!   else's, and then so is what lies beside it: all of it stays ([`Deleted::Replaced`]). One that is
 //!   gone is no reason to leave the rest.
 //! - **Beside a video whose name was given once** ([`Target::is_once`]) all of it is the clip's, also what
-//!   another PC with the same clip put there since: it goes, whatever is recorded of it.
+//!   another PC with the same clip put there since, or a try whose answer was lost: it goes, whatever is
+//!   recorded of it. A key that may not list is told nothing of what is not there. The place is asked to
+//!   delete it all the same, by its name, and that answer counts.
 //! - **Elsewhere each file goes by its own record** ([`delete_beside`]). Another one in the place of the
 //!   recorded one stays, and so does one without a record, from before records were kept: a sidecar that
 //!   names the clip says nothing about what lies beside it. Only the sidecar says itself whose it is, so it
 //!   goes without a record too, and when another PC with the same clip replaced it since. It goes as the
 //!   very object that was looked at, and last.
-//! - **A copy that another one came in the place of** goes the same way, once the new one is recorded
-//!   and verified ([`delete_left`]), or together with it. By itself it goes only while the new one is
-//!   there, and held where the place can hold it: the old one may be the last that is left. And only as
-//!   the very objects that were recorded ([`Target::retire`]): the place may be a copy of the one they were
-//!   sent to. A sidecar without a record goes then only right after its video.
+//! - **A copy that another one came in the place of** goes the same way together with the new one, and
+//!   by itself once that is recorded and verified ([`delete_left`]): only a copy that was sent from here
+//!   under a name nobody else ever had ([`Target::retires`]). Any other stays until the user deletes the clip
+//!   there, and is marked so ([`bsp_cloud::Objects::stays`]): another PC may have it as its only one. By
+//!   itself a copy goes only while the new one is there, and held where the place can hold it: the old one
+//!   may be the last that is left. And only as the very objects that were recorded ([`Target::retire`]): the
+//!   place may be a copy of the one they were sent to. A sidecar without a record goes then only right after
+//!   its video.
 //! - **A copy that leaves in a move** goes by its records alone ([`delete_recorded`]), the sidecar too, also
 //!   beside a name that was given once: nobody asked for the files of another PC, and what that one wrote is
-//!   not at the other place yet. Many of them go in three steps ([`delete_copies`]): the videos, then what
-//!   lies beside those the place says are gone, then the sidecars of those that left nothing else.
+//!   not at the other place yet. It goes though it may be another PC's only one: the user asked for the
+//!   move, and the clip is at the other place. What it came in the place of never went there, so of those
+//!   only the ones go that would go by themselves. Many copies go in three steps ([`delete_copies`]): the
+//!   videos, then what lies beside those the place says are gone, then the sidecars of those that left
+//!   nothing else.
 //! - **What nobody can tell stays**, and the user hears it ([`Deleted::Video`]). So does what the place
 //!   did not delete once the video was gone, after a second try.
 
@@ -84,11 +92,15 @@ fn delete_all(
 ) -> Result<Deleted, TargetError> {
     let mut all_of_it = copy.clone();
     // The new one goes too, so nobody has to ask for it.
-    let is_whole = match delete_before(line, clip, &mut all_of_it, None) {
+    let is_whole = match delete_before(line, clip, &mut all_of_it, (by, None)) {
         Err(error) if !all_of_it.left.is_empty() => return Err(error),
         left => left.is_ok(),
     };
     match delete_one(line, clip, copy, by)? {
+        // The copy names them for the day the user deletes the clip there.
+        Deleted::Whole if !all_of_it.left.is_empty() => {
+            Ok(Deleted::Video(Some(text!("deletes.left_stays").into())))
+        }
         Deleted::Whole if !is_whole => Ok(Deleted::Video(None)),
         came_to => Ok(came_to),
     }
@@ -171,23 +183,25 @@ fn delete_all_beside(
 }
 
 /// Deletes the copies of `clip` that `copy` came in the place of, each while `copy` is there and held,
-/// and takes them off it (module doc). What the place did not delete now stays on it for the
-/// next time. An error says why, or that something stays for good because nobody can tell whose it is.
+/// and takes them off it; one that does not go by itself is marked on it (module doc). What the place did
+/// not delete now stays on it for the next time. An error says why, or that something stays for good because
+/// nobody can tell whose it is.
 pub fn delete_left(
     line: &dyn Target,
     clip: ClipId,
     copy: &mut CloudCopy,
 ) -> Result<(), TargetError> {
     let own = copy.video();
-    delete_before(line, clip, copy, Some(&own))
+    delete_before(line, clip, copy, (By::Itself, Some(&own)))
 }
 
-/// [`delete_left`], each while `now` is there and held; `None` when the user deletes that one too.
+/// [`delete_left`] for the one who wants it gone, each while `now` is there and held; `None` when that one
+/// goes too.
 fn delete_before(
     line: &dyn Target,
     clip: ClipId,
     copy: &mut CloudCopy,
-    now: Option<&Recorded>,
+    (by, now): (By, Option<&Recorded>),
 ) -> Result<(), TargetError> {
     let mut came_to = Ok(());
     let name = copy.object.clone();
@@ -195,7 +209,11 @@ fn delete_before(
         Some(None) => Err(TargetError::new(Problem::Rejected, text!("deletes.new_one_gone"))),
         held => Ok(held.flatten()),
     };
-    copy.left.retain(|before| {
+    copy.left.retain_mut(|before| {
+        if by != By::User && (before.objects.stays || !line.retires(&before.object)) {
+            before.objects.stays = true;
+            return true;
+        }
         let held = line.is_one(&before.object, &name).and_then(|is_one| {
             // Nothing of it was there any more when the new one got its name.
             if is_one { Ok(None) } else { look().map(Some) }
@@ -289,19 +307,24 @@ pub fn delete_beside(
     extension: &str,
     delete: &Delete<'_>,
 ) -> Result<bool, TargetError> {
-    let once = copy.sibling(extension).filter(|object| line.is_once(object));
-    let Some(object) = once else { return delete_own(line, copy, extension, delete) };
     let own = copy.stored(extension);
     let gone = own.as_ref().map(|own| is_gone(delete(own))).transpose()?;
-    if let Some(gone) = gone.filter(|_| own.is_some_and(|own| own.stat.version.is_none())) {
-        return Ok(gone);
+    // None where the place names its objects and has none of it.
+    let Some(object) = copy.sibling(extension) else { return Ok(true) };
+    // The list that a copy was found in names no versions.
+    let may_have_more = copy.objects.stays || own.is_none_or(|own| own.stat.version.is_some());
+    if !line.is_once(&object) || !may_have_more {
+        return gone.map_or_else(|| Ok(there(line, &object)?.is_none()), Ok);
     }
     // A place that keeps versions has the one before when the newest is gone.
     loop {
         match there(line, &object) {
             Ok(Some(stat)) => is_gone(delete(&Recorded { object: object.clone(), stat }))?,
-            // It says no more of what is not there to a key that may not list.
-            Err(error) if gone.is_some() && error.is(Problem::KeysRefused) => return Ok(true),
+            Err(error) if error.is(Problem::KeysRefused) => {
+                let by_name =
+                    || delete(&Recorded { object: object.clone(), ..Recorded::default() });
+                return gone.map_or_else(|| is_gone(by_name()), Ok);
+            }
             Ok(None) => return Ok(true),
             Err(error) => return Err(error),
         };

@@ -25,7 +25,8 @@
 //!    (`bsp_cloud::target`, `Target::prove`).
 //! 6. X's copy goes, that very one (`crate::deletes`), with those of the clips that come to it at the
 //!    same time (`together`), and then its entry in the sidecar. What X refuses to delete stays named there.
-//! 7. An older copy at Y goes, one that was the same video, and then the journal.
+//! 7. An older copy at Y, which was the same video, goes when it may go by itself (`crate::deletes`), and
+//!    then the journal.
 //!
 //! Two clips share no step, so many at once change nothing in this order. A crash after 2 goes on with
 //! the journal; after 3 it finds the object there and proves it; after 4 it finds the receipt, looks at Y

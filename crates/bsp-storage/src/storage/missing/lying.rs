@@ -3,14 +3,13 @@
 //!
 //! - **A bucket** names a file by its path, so what belongs to a video has its stem.
 //! - **A service** names a file by an id of its own and has the path as a label, which is not
-//!   unique. A file beside a video names that video in its label (`bsp_cloud::beside`, Labels), and
-//!   the newest one holds. Up to version 0.8.0 one that went up with its video did not: it belongs to
-//!   the video of its name that began before it, was whole by then and has no sidecar yet, for the ids
-//!   are in the order the uploads began. Where that is true of more than one, because two went up side by
-//!   side or one was given up and sent again, nobody can tell, and none of them gets a file by its order:
-//!   another clip's title or input track beside a video would be worse than a clip that stays where it is.
+//!   unique. So the label of what lies beside a video names the video (`bsp_cloud::beside`, Labels), and the
+//!   newest one holds. An earlier build gave what went up with a video its name alone. The ids are in the
+//!   order the uploads began, so such a file belongs to the video of its name before it, when only one is
+//!   without a sidecar yet. Two PCs with a clip of one name may have sent them at once: then nobody can
+//!   tell, and neither clip is one here. Its video stays there, and the service shows it.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use backspin_contract::storage::ReadAddress;
@@ -134,11 +133,9 @@ fn by_path(files: Vec<File>) -> Vec<Lying> {
 fn by_order(mut files: Vec<File>) -> Vec<Lying> {
     files.sort_by(|a, b| a.object.cmp(&b.object));
     let mut clips: Vec<Lying> = Vec::new();
-    // The videos of each name without a sidecar so far.
-    let mut open: HashMap<String, Vec<usize>> = HashMap::new();
-    let mut unclear: HashSet<usize> = HashSet::new();
     let mut videos: HashMap<String, usize> = HashMap::new();
-    let mut told = Vec::new();
+    // By their name the videos whose sidecar did not come yet: nothing goes up with a video after that.
+    let mut open: HashMap<String, Vec<usize>> = HashMap::new();
     for file in files {
         let Some((name, extension)) = split(&file.name) else { continue };
         if extension == "mp4" {
@@ -148,35 +145,22 @@ fn by_order(mut files: Vec<File>) -> Vec<Lying> {
             continue;
         }
         let extension = extension.to_owned();
-        if let Some(at) = video_of(&name).and_then(|video| videos.get(video)) {
-            told.push((*at, extension, file));
-            continue;
-        }
-        let Some(own) = open.get_mut(&name) else { continue };
-        let was_whole = |at: &usize| {
-            clips
-                .get(*at)
-                .is_some_and(|clip| clip.video.at.zip(file.at).is_none_or(|(a, b)| a <= b))
+        let named = video_of(&name).and_then(|video| videos.get(video)).copied();
+        let alone = || match open.get(&name).map(Vec::as_slice) {
+            Some([only]) => Some(*only),
+            _ => None,
         };
-        let able: Vec<usize> = own.iter().copied().filter(was_whole).collect();
-        let [at] = *able else {
-            unclear.extend(able);
-            continue;
-        };
-        if extension == SIDECAR {
-            own.retain(|own| *own != at);
-        }
-        if let Some(clip) = clips.get_mut(at) {
-            clip.beside.entry(extension).or_insert(file);
-        }
-    }
-    for at in unclear {
+        let Some(at) = named.or_else(alone) else { continue };
         let Some(clip) = clips.get_mut(at) else { continue };
-        tracing::warn!("Which files belong to {} nobody can tell.", clip.video.object);
-        clip.beside.clear();
-    }
-    for (at, extension, file) in told {
-        clips.get_mut(at).map(|clip| clip.beside.insert(extension, file));
+        if extension == SIDECAR
+            && let Some((name, _)) = split(&clip.video.name)
+            && let Some(open) = open.get_mut(&name)
+        {
+            open.retain(|own| *own != at);
+        }
+        if named.is_some() || !clip.beside.contains_key(&extension) {
+            clip.beside.insert(extension, file);
+        }
     }
     clips.reverse();
     clips
@@ -300,50 +284,41 @@ mod tests {
         assert_eq!(clips.iter().map(of).collect::<Vec<_>>(), [vec!["04"], vec!["05", "07"]]);
     }
 
-    /// Clips that went up side by side under one name: what names its video is that one's in whatever
-    /// order it came. What 0.8.0 sent names none, and is nobody's when it cannot be told apart.
+    /// Regression: two PCs sent different clips of one name at once, with labels of an earlier build. The
+    /// sidecar of the first was taken for the second one's, and with the first clip the user deleted the
+    /// video of the other PC. Nobody can tell there, so neither is a clip here; labels that name the video
+    /// always can. What came whole before and after is told as ever, also beside a clip of this build.
     #[test]
-    fn files_of_videos_that_went_up_side_by_side_are_never_mixed_up() {
+    fn of_two_uploads_at_once_nobody_takes_the_others_sidecar() {
         let label =
             |video: &str, extension: &str| bsp_cloud::beside::label("G/a", video, extension);
-        let of = |clips: Vec<Lying>| -> Vec<Vec<String>> {
-            let beside =
-                |clip: &Lying| clip.beside.values().map(|own| own.object.clone()).collect();
-            clips.iter().map(beside).collect()
+        let of = |clips: Vec<Lying>| -> Vec<(String, String)> {
+            let sidecar = |clip: &Lying| clip.beside[SIDECAR].object.clone();
+            whole(clips).iter().map(|clip| (clip.video.object.clone(), sidecar(clip))).collect()
         };
-        let clips = of(by_order(vec![
+        let at_once = of(by_order(vec![
+            file("01", "G/a.mp4"),
+            file("02", "G/a.json"),
+            file("03", "G/a.mp4"),
+            file("04", "G/a.mp4"),
+            file("05", "G/a.jpg"),
+            file("06", "G/a.json"),
+            file("07", "G/a.json"),
+            file("08", "G/b.mp4"),
+            file("09", "G/b.json"),
+        ]));
+        let pair = |video: &str, sidecar: &str| (video.to_owned(), sidecar.to_owned());
+        assert_eq!(at_once, [pair("08", "09"), pair("01", "02")]);
+
+        let named = of(by_order(vec![
             file("01", "G/a.mp4"),
             file("02", "G/a.mp4"),
-            file("03", &label("02", "bspinput")),
-            file("04", &label("01", "bspinput")),
-            file("05", &label("01", "json")),
-            file("06", &label("02", "json")),
+            file("03", &label("02", "json")),
+            file("04", &label("01", "json")),
+            file("05", "G/a.mp4"),
+            file("06", "G/a.json"),
         ]));
-        assert_eq!(clips, [["03", "06"], ["04", "05"]]);
-        let before = of(by_order(vec![
-            file("01", "G/a.mp4"),
-            file("02", "G/a.mp4"),
-            file("03", "G/a.bspinput"),
-            file("04", "G/a.json"),
-            file("05", "G/a.json"),
-        ]));
-        assert_eq!(before, [Vec::<String>::new(), Vec::new()], "whose they are nobody can tell");
-        let given_up = of(by_order(vec![
-            file("01", "G/a.mp4"),
-            file("02", "G/a.mp4"),
-            file("03", "G/a.json"),
-        ]));
-        assert_eq!(given_up, [Vec::<String>::new(), Vec::new()], "a video that was sent again");
-        let at = |object: &str, name: &str, at: i64| File {
-            at: Some(WallTime::from_unix_millis(at)),
-            ..file(object, name)
-        };
-        let early = of(by_order(vec![
-            at("01", "G/a.mp4", 10),
-            at("02", "G/a.mp4", 30),
-            at("03", "G/a.json", 20),
-        ]));
-        assert_eq!(early, [Vec::new(), vec!["03".to_owned()]], "the second was not whole yet");
+        assert_eq!(named, [pair("05", "06"), pair("02", "03"), pair("01", "04")]);
     }
 
     /// In a bucket the path decides, in whatever order they are listed.

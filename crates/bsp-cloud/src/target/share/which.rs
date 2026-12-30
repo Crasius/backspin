@@ -69,7 +69,7 @@ impl ShareTarget {
             mark_of(back.crc64nvme)
         };
         let size = ByteSize::from_bytes(back.size);
-        Ok(RemoteStat { size, etag, crc64nvme: Some(back.crc64nvme), version, written: None })
+        Ok(RemoteStat { size, etag, crc64nvme: Some(back.crc64nvme), version })
     }
 
     /// The file `own` was recorded of, held, once all of it was read back from the share's disk; `None`

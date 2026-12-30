@@ -154,8 +154,6 @@ pub struct FileUpload<'a> {
 pub struct Uploaded {
     /// The object with the `ETag` the target reports for it.
     pub remote: RemoteRef,
-    /// [`crate::target::RemoteStat::written`] of it.
-    pub written: Option<String>,
     /// The file as it was read.
     pub file: FileStamp,
     pub crc64nvme: Option<u64>,
@@ -562,7 +560,6 @@ impl Uploading<'_, '_> {
         );
         Ok(Uploaded {
             remote: RemoteRef { etag: Some(stat.etag), version: stat.version, ..remote },
-            written: stat.written,
             file: stamp,
             crc64nvme: stat.crc64nvme.filter(|_| crc64nvme.is_some()),
             verdict,

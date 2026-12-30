@@ -131,7 +131,7 @@ fn listed_etag(bytes: &[u8]) -> String {
     Md5::of(bytes).to_string()
 }
 
-fn sidecar(id: u128, title: &str) -> Vec<u8> {
+pub(super) fn sidecar(id: u128, title: &str) -> Vec<u8> {
     let id = ClipId::from_u128(id);
     format!(
         r#"{{"version":3,"id":"{id}","game":"test","game_name":"Test Game","kind":"auto",
@@ -143,7 +143,7 @@ fn sidecar(id: u128, title: &str) -> Vec<u8> {
 }
 
 /// The bucket at `endpoint`, whose clips go to the folder `prefix`.
-fn target_of(endpoint: &str, prefix: &str) -> Arc<S3Target> {
+pub(super) fn target_of(endpoint: &str, prefix: &str) -> Arc<S3Target> {
     let place = Place {
         endpoint: endpoint.to_owned(),
         bucket: "bucket".to_owned(),
@@ -154,12 +154,12 @@ fn target_of(endpoint: &str, prefix: &str) -> Arc<S3Target> {
     Arc::new(S3Target::new(&place, &keys, false).unwrap())
 }
 
-fn main_target() -> TargetId {
+pub(super) fn main_target() -> TargetId {
     TargetId::new("main").unwrap()
 }
 
 /// What a click on the page's button does.
-fn restored(paths: &AppPaths, target: &Arc<S3Target>) -> Vec<Step> {
+pub(super) fn restored(paths: &AppPaths, target: &Arc<S3Target>) -> Vec<Step> {
     let look = Look {
         paths: paths.clone(),
         addon: AddonId::cloud_s3(),
@@ -185,14 +185,14 @@ fn restored(paths: &AppPaths, target: &Arc<S3Target>) -> Vec<Step> {
 }
 
 /// How many clips a click added that got to its end.
-fn added(steps: &[Step]) -> Option<usize> {
+pub(super) fn added(steps: &[Step]) -> Option<usize> {
     match steps.last() {
         Some(Step::Ended(Looked { added, why: None, .. })) => Some(*added),
         _ => None,
     }
 }
 
-fn uploader<'a>(paths: &'a AppPaths, target: &Arc<S3Target>) -> Uploader<'a> {
+pub(super) fn uploader<'a>(paths: &'a AppPaths, target: &Arc<S3Target>) -> Uploader<'a> {
     Uploader {
         paths,
         addon: AddonId::cloud_s3(),

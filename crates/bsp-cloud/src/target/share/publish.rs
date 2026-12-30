@@ -13,7 +13,7 @@ use bsp_model::units::ByteSize;
 use bsp_store::library::{FileIdentity, HeldFile};
 
 use super::{ShareTarget, files, mark_of, unfinished};
-use crate::target::{PieceDone, Problem, Recorded, RemoteStat, Session, TargetError, names};
+use crate::target::{Over, PieceDone, Problem, Recorded, RemoteStat, Session, TargetError, names};
 use crate::verify::crc64_of_parts;
 
 const WHAT: Text = text!("share.name");
@@ -61,7 +61,7 @@ pub(super) fn publish(
     let failed = |error| target.failed(&error, WHAT);
     let place = target.path_of(&session.object)?;
     let mut aside = None;
-    if let Some(stat) = session.over.clone() {
+    if let Some(Over::One(stat)) = session.over.clone() {
         let before = Recorded { object: session.object.clone(), stat };
         let held = target.held_as(&before, WHAT);
         let is_other = |error: &TargetError| error.is(Problem::Replaced);
@@ -97,7 +97,6 @@ pub(super) fn publish(
         etag: crc64nvme.map(mark_of).unwrap_or_default(),
         crc64nvme,
         version: files::version_of(&file),
-        written: None,
     };
     let own = Recorded { object: session.object.clone(), stat };
     Ok(Made { own, modified: meta.modified().map_err(failed)? })

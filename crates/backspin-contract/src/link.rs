@@ -269,6 +269,14 @@ pub enum FromHost {
     Release(String),
     /// To the recorder: this add-on stopped, and nothing it said holds any more.
     Silent(String),
+    /// To the recorder: what the add-on called `from` says about its entry of the tray menu that the
+    /// user picked ([`ToHost::Run`]), while no window is open to show it.
+    Say {
+        from: String,
+        text: String,
+        /// Something did not work.
+        is_warning: bool,
+    },
 }
 
 /// The answer to a [`ToHost::Heard`]: an encoded `bsp_integration::GameAnswer`.

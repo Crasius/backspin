@@ -204,7 +204,8 @@ impl Places {
             | FromHost::Step { .. }
             | FromHost::Order { .. }
             | FromHost::Release(_)
-            | FromHost::Silent(_) => return false,
+            | FromHost::Silent(_)
+            | FromHost::Say { .. } => return false,
             FromHost::Ask { ask, addon, op } => {
                 self.waiting.borrow_mut().insert(ask);
                 self.asked.borrow_mut().push(Asked { ask, addon, what: Wanted::Op(op) });

@@ -2,16 +2,18 @@
 //! the click behind it.
 
 use std::path::PathBuf;
+use std::sync::PoisonError;
 use std::sync::mpsc::{Sender, SyncSender};
 
 use backspin_contract::clip::ClipId;
-use backspin_contract::link::FromHost;
+use backspin_contract::link::{FromHost, Who};
 use backspin_contract::op::{Fault, FaultKind, Op};
+use backspin_contract::view::Tone;
 use backspin_contract::{Blob, decode};
 use bsp_ipc::ClientId;
 
-use super::Core;
 use super::operations::Doing;
+use super::{Core, Own};
 use crate::library::fault;
 use crate::work::Key;
 
@@ -44,6 +46,10 @@ impl Core {
     /// The app does something for an add-on, in the window of the click behind it.
     pub(super) fn ask_app(&mut self, key: Key, op: Op) {
         let Some(client) = self.window(self.behind) else {
+            if let Op::Tell { text, tone, .. } = &op {
+                let is_warning = matches!(tone, Tone::Bad | Tone::Warning);
+                self.say_at_the_tray(&key.addon, text, is_warning);
+            }
             return self.answer(&key, without_a_window(&op));
         };
         let ask = self.next_number();
@@ -53,6 +59,20 @@ impl Core {
         let asker = if is_question { Asker::Confirm(key) } else { Asker::Addon(key) };
         self.asks.insert(ask, Ask { asker, client });
         self.send(client, &FromHost::Ask { ask, addon, op });
+    }
+
+    /// Tells the user at the tray's icon what came of the entry they picked in its menu, while no
+    /// window is open that shows it.
+    pub(super) fn say_at_the_tray(&self, id: &str, text: &str, is_warning: bool) {
+        let Some(client) = self.behind.map(|click| click.window) else { return };
+        let is_recorder = self.clients.get(&client) == Some(&Some(Who::Recorder));
+        if is_recorder && self.newest(Who::App).is_none() {
+            let language = &self.parts.shared.language;
+            let language = language.read().unwrap_or_else(PoisonError::into_inner);
+            let name = |own: &Own| own.package.in_language(&language).name;
+            let from = self.addons.get(id).map(name).unwrap_or_default();
+            self.send(client, &FromHost::Say { from, text: text.to_owned(), is_warning });
+        }
     }
 
     /// Asks the user once whether clips may go to a place (`http`, Where clips go).

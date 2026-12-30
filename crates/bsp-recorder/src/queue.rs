@@ -41,6 +41,8 @@ use bsp_model::settings::HotkeyAction;
 use bsp_model::time::{Clock, Timestamp};
 
 use crate::control::{CodecStep, PresenceEvent};
+use crate::tray::Balloon;
+use crate::tray::added::Added;
 
 /// Messages queued before input is refused. Our own limit: the control thread handles a message
 /// in microseconds, so 64 waiting means it is stuck.
@@ -81,6 +83,10 @@ pub enum ControlMsg {
         game: GameId,
         record: bool,
     },
+    /// The entry of an add-on in the tray menu.
+    Added(Added),
+    /// Something an add-on says about that entry, for the user.
+    Said(Balloon),
     /// Quit from the tray menu, a `WM_CLOSE` to the recorder's window (the shell) or the end of
     /// the Windows session.
     Quit,

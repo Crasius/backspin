@@ -103,6 +103,7 @@ impl Core {
                 }
                 FromAddon::Failed { what, text, detail } => {
                     tracing::warn!("{id}: `{what}` failed: {detail}");
+                    self.say_at_the_tray(id, &text, true);
                     self.everyone(&FromHost::Failed { addon: id.to_owned(), what, text, detail });
                 }
                 // For whoever develops it; the log has it already.

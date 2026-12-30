@@ -22,7 +22,8 @@
 //! while a game the user switched off runs (`PipelineStatus::switched_off`), "Record `<name>`"
 //! turns it back on and its session starts with the next scan. The game that records comes
 //! first; the item has its own group after the recording commands, since it is no toggle of the
-//! session. When "Open Backspin" cannot start the app, a balloon of the icon says why
+//! session. What add-ons put there follows as one more group ([`added`]). When "Open Backspin"
+//! cannot start the app, a balloon of the icon says why
 //! ([`open_app_balloon`]): the recorder has no window, so a log line alone would leave the click
 //! unanswered.
 
@@ -36,6 +37,7 @@ use bsp_model::ids::RecordingId;
 use bsp_model::settings::{Hotkey, HotkeyAction, Settings};
 use bsp_model::stats::{FullChromaBlock, HealthIssue, RecorderState};
 
+pub mod added;
 pub mod menu;
 
 /// What the icon shows, from most to least urgent.
@@ -140,6 +142,8 @@ pub enum MenuCommand {
     Quit,
     /// Switch the recording of a detected game ([`TrayView::game_switch`]).
     GameSwitch,
+    /// The entry of an add-on at this place of the list the menu was opened with ([`added`]).
+    Added(usize),
 }
 
 impl MenuCommand {
@@ -149,7 +153,7 @@ impl MenuCommand {
             Self::SaveClip => Some(HotkeyAction::SaveClip),
             Self::ToggleReplayBuffer => Some(HotkeyAction::ToggleReplayBuffer),
             Self::StartRecording | Self::StopRecording(_) => Some(HotkeyAction::ToggleRecording),
-            Self::OpenApp | Self::Quit | Self::GameSwitch => None,
+            Self::OpenApp | Self::Quit | Self::GameSwitch | Self::Added(_) => None,
         }
     }
 }
@@ -185,6 +189,8 @@ pub enum MenuIcon {
     Replay,
     Record,
     Prohibit,
+    /// What an add-on does.
+    Added,
     Quit,
 }
 
@@ -303,6 +309,8 @@ fn menu_name(name: &str) -> String {
 pub struct Balloon {
     pub title: String,
     pub text: String,
+    /// Something did not work; else it only tells.
+    pub is_warning: bool,
 }
 
 /// What the user sees after "Open Backspin": nothing when the app started, else a balloon
@@ -316,7 +324,8 @@ pub fn open_app_balloon(started: &io::Result<()>) -> Option<Balloon> {
         _ => t!("app.failed", app, error = error.to_string()),
     };
     let title = clip_utf16(t!("app.title"), MAX_BALLOON_TITLE_UNITS);
-    Some(Balloon { title, text: clip_utf16(&text, MAX_BALLOON_TEXT_UNITS) })
+    let text = clip_utf16(&text, MAX_BALLOON_TEXT_UNITS);
+    Some(Balloon { title, text, is_warning: true })
 }
 
 fn state_text(state: &RecorderState, catalog: &GameCatalog) -> String {

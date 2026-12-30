@@ -37,6 +37,7 @@ use windows::core::PCWSTR;
 use super::icons::coverage;
 use super::paint::{Painter, target_properties};
 use crate::platform::{size_u32, wide};
+use crate::tray::added::{self, Added};
 use crate::tray::menu::{Menu, MenuInput, Row};
 use crate::tray::{MenuEntry, MenuIcon, TrayView};
 
@@ -63,14 +64,24 @@ fn aim_trainer() -> DetectedGame {
 }
 
 /// The three states of the brief: CS2 buffering with the pointer on Save clip, no game, and a
-/// detected game with its "Don't record"; each at 100 % and 150 %.
+/// detected game with its "Don't record"; and the entries of two add-ons beside the latter. Each at
+/// 100 % and 150 %.
 fn cases() -> Vec<(&'static str, Vec<MenuEntry>, Option<usize>)> {
     let cs2 = RecorderState::Buffering { game: GameId::new("cs2") };
     let aim = RecorderState::Buffering { game: GameId::new("FPSAimTrainer") };
+    let own = |addon: &str, title: &str| Added {
+        addon: addon.to_owned(),
+        contribution: "go".to_owned(),
+        title: title.to_owned(),
+    };
+    let added = [own("lamp", "Lamp off"), own("discord", "Send the last clip to Discord")];
+    let dont_record = entries(aim, &[aim_trainer()]);
+    let with_added = added::beside(&dont_record, &added);
     vec![
         ("cs2-buffering-hover-save", entries(cs2, &[]), Some(2)),
         ("no-game", entries(RecorderState::WaitingForGame, &[]), None),
-        ("detected-dont-record", entries(aim, &[aim_trainer()]), None),
+        ("detected-dont-record", dont_record, None),
+        ("add-ons", with_added, None),
     ]
 }
 
@@ -146,6 +157,7 @@ fn every_menu_icon_is_drawn_inside_its_box_with_its_cut_outs() {
         MenuIcon::Replay,
         MenuIcon::Record,
         MenuIcon::Prohibit,
+        MenuIcon::Added,
         MenuIcon::Quit,
     ];
     for icon in icons {

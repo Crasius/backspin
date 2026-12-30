@@ -3,6 +3,7 @@
 
 use std::sync::atomic::AtomicUsize;
 
+use backspin_contract::link::About;
 use backspin_contract::op::{Fault, FaultKind, RecorderOp};
 use bsp_integration::{LogQuery, PollMemory, Reach, Reached, Said};
 use bsp_ipc::{ClientId, HostServer};
@@ -104,6 +105,12 @@ fn manual() -> Arc<ManualClock> {
 
 fn runs() -> ToHost {
     ToHost::Running(vec![GameRun { game: "kovaaks".to_owned(), ..GameRun::default() }])
+}
+
+/// The entry of an add-on in the tray menu.
+fn picked() -> ToHost {
+    let (addon, contribution) = ("lamp".to_owned(), "on".to_owned());
+    ToHost::Run { addon, contribution, about: About::None }
 }
 
 /// The first word starts the host; it hears who is there and which game runs, answers a question,
@@ -269,9 +276,9 @@ fn a_host_on_its_way_out_holds_up_no_question() {
     assert!(matches!(waits.join().unwrap(), GameAnswer::Silent(_)));
 }
 
-/// While a host that died young is not started again, a clip is saved and the game ends. The end of
-/// the pause brings one, although nothing more is said, and an add-on hears of both once, in their
-/// order, with the game they belong to before them.
+/// While a host that died young is not started again, a clip is saved, the user picks an add-on's
+/// entry in the tray menu and the game ends. The end of the pause brings one, although nothing more is
+/// said, and an add-on hears of each once, in their order, with the game they belong to before them.
 #[test]
 fn what_an_add_on_must_not_miss_waits_for_the_next_host() {
     let clock = manual();
@@ -287,6 +294,7 @@ fn what_an_add_on_must_not_miss_waits_for_the_next_host() {
 
     let saved = ToHost::Saved("clip.mp4".to_owned());
     stage.link.tell(saved.clone());
+    stage.link.tell(picked());
     stage.link.tell(ToHost::Running(Vec::new()));
     clock.advance(LIVES - TimeSpan::from_millis(1));
     stage.look();
@@ -298,6 +306,7 @@ fn what_an_add_on_must_not_miss_waits_for_the_next_host() {
     assert!(matches!(next(&heard).1, ToHost::Hello { .. }));
     assert_eq!(next(&heard).1, runs());
     assert_eq!(next(&heard).1, saved);
+    assert_eq!(next(&heard).1, picked());
     assert_eq!(next(&heard).1, ToHost::Running(Vec::new()));
     stage.look();
     let another = ToHost::Saved("another.mp4".to_owned());
@@ -396,4 +405,28 @@ fn the_background_add_ons_are_asked_for_only_while_one_is_switched_on() {
     let _host = up.recv().unwrap();
     assert_eq!(started(&stage, Needs::Always), 0, "still on: the one that runs");
     assert_eq!(started(&stage, Needs::Nothing), 0, "switched off: the host ends itself");
+}
+
+/// The user picks an add-on's entry in the tray menu while no game runs: that starts the host, which
+/// is asked to run it, and what the add-on says comes to the tray under its name.
+#[test]
+fn an_entry_of_the_tray_menu_starts_the_host_and_its_word_comes_back() {
+    let (serves, up) = mpsc::channel();
+    let stage = Stage::new(move |name| serves.send(server(name)).unwrap());
+    let (says, said) = mpsc::channel();
+    stage.link.tells(move |balloon| says.send(balloon).unwrap());
+    stage.link.needs(Needs::Games);
+    stage.link.tell(picked());
+    stage.starts.recv().unwrap();
+    let (host, heard) = up.recv().unwrap();
+    let client = loop {
+        if let (client, message @ ToHost::Run { .. }) = next(&heard) {
+            assert_eq!(message, picked());
+            break client;
+        }
+    };
+    let (from, text) = ("Lamp".to_owned(), "The lamp is on.".to_owned());
+    host.send(client, &FromHost::Say { from, text, is_warning: false }).unwrap();
+    let Balloon { title, text, is_warning } = said.recv().unwrap();
+    assert_eq!((title.as_str(), text.as_str(), is_warning), ("Lamp", "The lamp is on.", false));
 }

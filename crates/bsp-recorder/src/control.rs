@@ -66,6 +66,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use backspin_contract::link::{About, ToHost};
 use bsp_i18n::{Language, t};
 use bsp_input::{Capture, LogReader};
 use bsp_ipc::{ClientId, Command, Notice, NoticeSender};
@@ -85,7 +86,8 @@ use tracing::{debug, error, info, warn};
 use crate::beside;
 use crate::host::HostLink;
 use crate::queue::{ControlMsg, ControlQueue};
-use crate::tray::TrayView;
+use crate::tray::added::Added;
+use crate::tray::{Balloon, TrayView};
 
 pub mod codecs;
 mod games;
@@ -128,6 +130,8 @@ pub type StartPipeline =
 /// recorder, a fake in tests.
 pub trait Desktop: Send {
     fn show_tray(&mut self, view: &TrayView);
+    /// A line of an add-on at the tray icon (`crate::tray::added`).
+    fn show_balloon(&mut self, balloon: Balloon);
     fn bind_hotkeys(&mut self, hotkeys: &HotkeySettings);
     /// The process of the game the pipeline runs for changed (`None`: no game runs); the game
     /// hotkeys act only while it is in front.
@@ -142,9 +146,9 @@ pub trait Desktop: Send {
     fn set_autostart(&mut self, on: bool);
     fn play_clip_sound(&mut self);
     /// An add-on may have been switched on or off: the games are read anew from the packages
-    /// (`bsp_games::load`), and the add-on host runs if one of them works in the background
+    /// (`bsp_games::load`), the tray menu has the entries of those that are on, and the add-on host runs if one of them works in the background
     /// (`crate::host`). Called on every settings reload.
-    fn load_games(&mut self);
+    fn load_addons(&mut self);
 }
 
 /// Everything the control loop owns.
@@ -346,6 +350,13 @@ impl ControlLoop {
                 info!("{verb} {} (Tray)", game.as_str());
                 games::set_recording(self, None, &game, record);
             }
+            ControlMsg::Added(Added { addon, contribution, .. }) => {
+                info!("`{contribution}` of the add-on {addon} (Tray)");
+                if let Some(host) = &self.host {
+                    host.tell(ToHost::Run { addon, contribution, about: About::None });
+                }
+            }
+            ControlMsg::Said(balloon) => self.desktop.show_balloon(balloon),
             ControlMsg::Quit => {
                 info!("quit");
                 return Flow::Stop;
@@ -557,7 +568,7 @@ impl ControlLoop {
             self.desktop.bind_hotkeys(&self.settings.hotkeys);
         }
         self.desktop.set_autostart(self.settings.general.start_with_windows);
-        self.desktop.load_games();
+        self.desktop.load_addons();
         match &mut self.pipeline {
             Some(pipeline) => pipeline.apply_settings(&self.settings),
             // While the user is away the settings wait for their return.

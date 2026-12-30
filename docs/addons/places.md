@@ -207,6 +207,9 @@ fn paint(&self, _: &Clip, frame: &Frame) -> Drawing {
 | `app.quick("Title", Self::row)` | A row of the quick settings | `fn row(&self) -> View` |
 | `app.tray("Title", Self::run)` | An entry in the tray's menu | `fn run(&self)` |
 
+The tray's menu is there while no window of Backspin is open. What your method tells the user then,
+and what fails in it, comes up at the tray's icon.
+
 ## A place of another add-on
 
 An add-on can open places in its own views:

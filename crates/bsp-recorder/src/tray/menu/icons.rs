@@ -116,6 +116,7 @@ fn svg(icon: MenuIcon) -> &'static [u8] {
         MenuIcon::Replay => include_bytes!("../../../../../assets/ui-icons/replay.svg"),
         MenuIcon::Record => include_bytes!("../../../../../assets/ui-icons/record.svg"),
         MenuIcon::Prohibit => include_bytes!("../../../../../assets/ui-icons/prohibit.svg"),
+        MenuIcon::Added => include_bytes!("../../../../../assets/ui-icons/lightning.svg"),
         MenuIcon::Quit => include_bytes!("../../../../../assets/ui-icons/x.svg"),
     }
 }

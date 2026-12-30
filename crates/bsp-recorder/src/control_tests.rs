@@ -35,7 +35,7 @@ use crate::control::{
 };
 use crate::queue::{ActionSource, ControlMsg, ControlQueue};
 use crate::scratch::Scratch;
-use crate::tray::{MenuEntry, TrayIcon, TrayView};
+use crate::tray::{Balloon, MenuEntry, TrayIcon, TrayView};
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum Call {
@@ -127,8 +127,9 @@ enum DesktopCall {
     Efficiency(bool),
     Autostart(bool),
     Sound,
-    /// The games were read anew.
-    Games,
+    Balloon(Balloon),
+    /// The add-ons were read anew.
+    Addons,
     /// The desktop was dropped; whether the pipeline had shut down by then.
     Gone {
         pipeline_down: bool,
@@ -185,8 +186,12 @@ impl Desktop for FakeDesktop {
         self.record(DesktopCall::Sound);
     }
 
-    fn load_games(&mut self) {
-        self.record(DesktopCall::Games);
+    fn show_balloon(&mut self, balloon: Balloon) {
+        self.record(DesktopCall::Balloon(balloon));
+    }
+
+    fn load_addons(&mut self) {
+        self.record(DesktopCall::Addons);
     }
 }
 
@@ -978,4 +983,18 @@ fn running_programs_are_listed_off_the_control_thread_once_per_listing() {
     let next = harness.notice(|n| matches!(n, Notice::RunningPrograms(_) | Notice::Status { .. }));
     assert!(matches!(next, Notice::Status { .. }), "one answer per listing");
     harness.stop(|h| h.send(&Command::Shutdown));
+}
+
+/// What an add-on says about its entry of the tray menu reaches the tray as it is.
+#[test]
+fn what_an_add_on_says_at_the_tray_is_shown_there() {
+    let harness = Harness::start("said", 0);
+    let said =
+        Balloon { title: "Lamp".to_owned(), text: "The lamp is on.".to_owned(), is_warning: false };
+    harness.push(ControlMsg::Said(said.clone()));
+    let shown = harness.desktop.iter().find_map(|call| match call {
+        DesktopCall::Balloon(balloon) => Some(balloon),
+        _ => None,
+    });
+    assert_eq!(shown, Some(said));
 }

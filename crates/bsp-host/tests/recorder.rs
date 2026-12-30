@@ -10,7 +10,7 @@ use backspin_contract::message::{FromAddon, GameRun, RunId, Ticket, ViewId};
 use backspin_contract::op::{FaultKind, Op, RecorderOp};
 use backspin_contract::package::{Permission, Setup, Wish};
 use backspin_contract::place::{Content, Contribution, Place as Where};
-use backspin_contract::view::Value;
+use backspin_contract::view::{Tone, Value};
 use backspin_contract::{Blob, encode};
 use bsp_host::{Host, Seams};
 use bsp_wasm::Limits;
@@ -153,4 +153,68 @@ fn a_recording_is_let_go_by_its_own_name_when_its_add_on_is_switched_off() {
         _ => None,
     });
     assert_eq!(released, order);
+}
+
+/// An add-on with an entry of the tray menu that says something and then fails.
+fn talks_at_the_tray() -> Module {
+    let setup =
+        Setup { contributions: vec![Contribution::new("go", Where::Tray, "Go")], ..setup() };
+    let text = "The lamp is on.".to_owned();
+    let tell = Op::Tell { text, tone: Tone::Good, opens: None, asks_again: false };
+    let failed = FromAddon::Failed {
+        what: "go".to_owned(),
+        text: "The other lamp is broken.".to_owned(),
+        detail: String::new(),
+    };
+    let said = vec![FromAddon::Do { ticket: Ticket(7), op: tell }, failed];
+    Module::new(setup).on("Run", "", said)
+}
+
+fn pick_at_the_tray(recorder: &App) {
+    let (addon, contribution) = ("game".to_owned(), "go".to_owned());
+    recorder.send(ToHost::Run { addon, contribution, about: About::None });
+}
+
+/// The user picks an entry of the tray menu while no window of Backspin is open: what the add-on
+/// says and what does not work are told at the tray.
+#[test]
+fn what_an_entry_of_the_tray_says_comes_to_the_tray_without_a_window() {
+    let place = Place::new("tray");
+    place.package("game", &talks_at_the_tray().made(), None);
+    let _host = place.host(Limits::default(), Seams::default());
+    let recorder = place.app(Who::Recorder);
+    recorder.switch("game", true);
+    pick_at_the_tray(&recorder);
+    let say = || {
+        recorder.until(|notice| match notice {
+            FromHost::Say { from, text, is_warning } => Some((from, text, is_warning)),
+            _ => None,
+        })
+    };
+    assert_eq!(say(), ("game".to_owned(), "The lamp is on.".to_owned(), false));
+    assert_eq!(say(), ("game".to_owned(), "The other lamp is broken.".to_owned(), true));
+}
+
+/// With a window open the same comes up there, and only there.
+#[test]
+fn what_an_entry_of_the_tray_says_comes_to_the_window_that_is_open() {
+    let place = Place::new("tray-window");
+    place.package("game", &talks_at_the_tray().made(), None);
+    let _host = place.host(Limits::default(), Seams::default());
+    let (app, recorder) = (place.app(Who::App), place.app(Who::Recorder));
+    app.switch("game", true);
+    pick_at_the_tray(&recorder);
+    app.until(|notice| match notice {
+        FromHost::Ask { op: Op::Tell { text, .. }, .. } => {
+            assert_eq!(text, "The lamp is on.");
+            Some(())
+        }
+        _ => None,
+    });
+    let is_said_too = recorder.until(|notice| match notice {
+        FromHost::Say { .. } => Some(true),
+        FromHost::Failed { .. } => Some(false),
+        _ => None,
+    });
+    assert!(!is_said_too, "the tray says it too");
 }

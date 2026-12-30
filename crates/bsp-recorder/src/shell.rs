@@ -68,9 +68,10 @@ use crate::platform::{
     self, HiddenWindow, Icon, MenuWindow, NotifyIcon, WindowEvent, WindowHandle,
 };
 use crate::queue::{ActionSource, ControlMsg, ControlQueue};
+use crate::tray::added::{self, Added};
 use crate::tray::menu::{Menu, MenuInput, MenuOutcome};
 use crate::tray::{
-    GameSwitch, MenuCommand, TrayIcon, TrayView, icon_pixels, icon_size, open_app_balloon,
+    Balloon, GameSwitch, MenuCommand, TrayIcon, TrayView, icon_pixels, icon_size, open_app_balloon,
 };
 
 mod bindings;
@@ -87,6 +88,10 @@ pub const MAILBOX: usize = 16;
 #[derive(Debug)]
 pub enum ShellMail {
     Tray(TrayView),
+    /// What add-ons have in the menu, whenever they may have changed.
+    Added(Vec<Added>),
+    /// Something an add-on says about an entry the user picked.
+    Balloon(Balloon),
     Hotkeys(HotkeySettings),
     /// The process id of the game the pipeline runs for, on every change; `None` while no game
     /// runs (`PipelineStatus::game_pid`).
@@ -220,17 +225,25 @@ struct ShellState {
     icons: Vec<(TrayIcon, Icon)>,
     notify: NotifyIcon,
     view: Option<TrayView>,
+    /// The entries of add-ons, which stand in the menu from its next opening on.
+    added: Vec<Added>,
     /// The tray menu while it is open.
     menu: Option<OpenMenu>,
     bindings: Bindings,
     app_dir: Option<PathBuf>,
 }
 
-/// The open tray menu: its window, its layout and the game its switch names.
+/// The open tray menu: its window, its layout and what its lines name.
 struct OpenMenu {
     window: MenuWindow,
     menu: Menu,
+    named: Named,
+}
+
+/// What a menu named when it opened; either may be another one by the time of the click.
+struct Named {
     game_switch: Option<GameSwitch>,
+    added: Vec<Added>,
 }
 
 impl ShellState {
@@ -255,6 +268,7 @@ impl ShellState {
             icons,
             notify: NotifyIcon::new(),
             view: None,
+            added: Vec::new(),
             menu: None,
             bindings: Bindings::new(),
             app_dir,
@@ -306,6 +320,8 @@ impl ShellState {
                     self.view = Some(view);
                     new_view = true;
                 }
+                Ok(ShellMail::Added(added)) => self.added = added,
+                Ok(ShellMail::Balloon(balloon)) => self.balloon(window, &balloon),
                 Ok(ShellMail::Hotkeys(hotkeys)) => {
                     let taken = self.bindings.bind(&mut WindowInput(window), hotkeys);
                     self.report_taken(taken);
@@ -344,10 +360,12 @@ impl ShellState {
     fn open_menu(&mut self, window: &HiddenWindow, x: i32, y: i32) {
         self.menu = None;
         let Some(view) = &self.view else { return };
-        match MenuWindow::open(&view.menu, x, y, window.hwnd()) {
+        let entries = added::beside(&view.menu, &self.added);
+        match MenuWindow::open(&entries, x, y, window.hwnd()) {
             Ok((window, menu)) => {
                 let game_switch = view.game_switch.clone();
-                self.menu = Some(OpenMenu { window, menu, game_switch });
+                let named = Named { game_switch, added: self.added.clone() };
+                self.menu = Some(OpenMenu { window, menu, named });
             }
             Err(e) => warn!("the tray menu did not open: {e}"),
         }
@@ -372,26 +390,27 @@ impl ShellState {
             }
             MenuOutcome::Chosen(command) => {
                 info!("the tray menu closes on the choice {command:?}");
-                let game_switch = self.menu.take().and_then(|open| open.game_switch);
-                self.run_command(window, command, game_switch);
+                if let Some(OpenMenu { named, .. }) = self.menu.take() {
+                    self.run_command(window, command, named);
+                }
             }
         }
     }
 
-    /// Runs a command the user chose in the menu; `game_switch` is the game the menu named.
-    fn run_command(
-        &self,
-        window: &HiddenWindow,
-        command: MenuCommand,
-        game_switch: Option<GameSwitch>,
-    ) {
+    /// Runs a command the user chose in the menu, about what that menu `named`.
+    fn run_command(&self, window: &HiddenWindow, command: MenuCommand, named: Named) {
         let at = self.clock.now();
         match command {
             MenuCommand::OpenApp => self.open_app(window),
             MenuCommand::Quit => self.push(ControlMsg::Quit),
             MenuCommand::GameSwitch => {
-                if let Some(GameSwitch { game, record }) = game_switch {
+                if let Some(GameSwitch { game, record }) = named.game_switch {
                     self.push(ControlMsg::SetGameRecording { game, record });
+                }
+            }
+            MenuCommand::Added(index) => {
+                if let Some(own) = named.added.into_iter().nth(index) {
+                    self.push(ControlMsg::Added(own));
                 }
             }
             MenuCommand::StartRecording => self.push(ControlMsg::Record { stop: None, at }),
@@ -417,10 +436,14 @@ impl ShellState {
         if let Err(e) = &started {
             warn!("Backspin was not started from the recorder's folder: {e}");
         }
-        if let Some(balloon) = open_app_balloon(&started)
-            && !self.notify.balloon(window, &balloon)
-        {
-            debug!("the balloon about the app did not show");
+        if let Some(balloon) = open_app_balloon(&started) {
+            self.balloon(window, &balloon);
+        }
+    }
+
+    fn balloon(&self, window: &HiddenWindow, balloon: &Balloon) {
+        if !self.notify.balloon(window, balloon) {
+            debug!("a balloon of the tray icon did not show");
         }
     }
 

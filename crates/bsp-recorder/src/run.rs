@@ -72,7 +72,8 @@ use crate::process::{self, CpuSetChoice};
 use crate::queue::{ControlMsg, ControlQueue};
 use crate::shell::{Shell, ShellMail};
 use crate::sound::ClipSound;
-use crate::tray::TrayView;
+use crate::tray::added::{self, Added};
+use crate::tray::{Balloon, TrayView};
 
 /// What the process starts with.
 pub struct Launch {
@@ -122,7 +123,7 @@ pub fn run(
     bsp_i18n::set_language(loaded.settings.general.language.over(system));
     let programs_dir = programs_dir();
     let host = start_host_link(programs_dir.clone(), &clock);
-    load_games(&paths, &programs_dir, host.as_ref());
+    let added = load_addons(&paths, &programs_dir, host.as_ref());
     let detected = games_file::load(&paths);
     if let Some(note) = &detected.note {
         warn!("games.json: {note:?}");
@@ -144,6 +145,7 @@ pub fn run(
             None
         }
     };
+    bring_to_the_tray(added, shell.as_ref(), host.as_ref(), &queue);
     // Without the window thread nobody opens the depth's gate, so no keyboard is read either.
     let analog = shell.as_ref().and_then(|_| {
         Analog::start(depth, reader.clone(), Arc::clone(&clock), queue.clone())
@@ -211,6 +213,26 @@ fn start_host_link(programs: PathBuf, clock: &Arc<dyn Clock>) -> Option<HostLink
         .ok()
 }
 
+/// What add-ons have in the tray menu goes there, and what they say about it to the icon.
+fn bring_to_the_tray(
+    added: Vec<Added>,
+    shell: Option<&Shell>,
+    host: Option<&HostLink>,
+    queue: &ControlQueue,
+) {
+    if let Some(shell) = shell {
+        shell.send(ShellMail::Added(added));
+    }
+    if let Some(host) = host {
+        let queue = queue.clone();
+        host.tells(move |balloon| {
+            if let Err(dropped) = queue.push(ControlMsg::Said(balloon)) {
+                warn!(?dropped, "the control queue is full");
+            }
+        });
+    }
+}
+
 /// The folder this program lies in, with the other programs of the app.
 fn programs_dir() -> PathBuf {
     let own = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.to_owned()));
@@ -226,8 +248,8 @@ fn tested_codecs(paths: &AppPaths) -> Vec<TestedGpu> {
     tested
 }
 
-/// Reads the games from the packages that are on (`bsp_games`).
-fn load_games(paths: &AppPaths, programs: &Path, host: Option<&HostLink>) {
+/// Reads the games from the packages that are on (`bsp_games`); what these have in the tray menu.
+fn load_addons(paths: &AppPaths, programs: &Path, host: Option<&HostLink>) -> Vec<Added> {
     let (on, problems) = bsp_games::load_installed(paths, programs);
     for problem in problems {
         warn!("a game was not read: {problem}");
@@ -235,6 +257,7 @@ fn load_games(paths: &AppPaths, programs: &Path, host: Option<&HostLink>) {
     if let Some(host) = host {
         host.needs(bsp_games::Needs::of(on.iter().map(|own| &own.package)));
     }
+    added::entries(on.iter().map(|own| &own.package), bsp_i18n::language().tag)
 }
 
 fn log_tuning(tuning: &process::Tuning) {
@@ -334,7 +357,16 @@ impl Desktop for WindowsDesktop {
         self.sound.play();
     }
 
-    fn load_games(&mut self) {
-        load_games(&self.paths, &self.programs_dir, self.host.as_ref());
+    fn show_balloon(&mut self, balloon: Balloon) {
+        if let Some(shell) = &self.shell {
+            shell.send(ShellMail::Balloon(balloon));
+        }
+    }
+
+    fn load_addons(&mut self) {
+        let added = load_addons(&self.paths, &self.programs_dir, self.host.as_ref());
+        if let Some(shell) = &self.shell {
+            shell.send(ShellMail::Added(added));
+        }
     }
 }

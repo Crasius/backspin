@@ -366,6 +366,7 @@ FromHost
   | Order order: String addon: String op: RecorderOp
   | Release (String)
   | Silent (String)
+  | Say from: String text: String is_warning: bool
 Answered
   ask: u64
   result: Result<Blob, Fault>

@@ -186,7 +186,7 @@ mod tests {
     use crate::control::{ControlSetup, Desktop};
     use crate::queue::{ControlMsg, ControlQueue};
     use crate::scratch::Scratch;
-    use crate::tray::TrayView;
+    use crate::tray::{Balloon, TrayView};
 
     /// The desktop of a loop that never runs.
     struct NoDesktop;
@@ -200,7 +200,8 @@ mod tests {
         fn set_efficiency_mode(&mut self, _on: bool) {}
         fn set_autostart(&mut self, _on: bool) {}
         fn play_clip_sound(&mut self) {}
-        fn load_games(&mut self) {}
+        fn load_addons(&mut self) {}
+        fn show_balloon(&mut self, _: Balloon) {}
     }
 
     /// A running pipeline that hands every list of remembered games it gets to the test.

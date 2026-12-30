@@ -26,8 +26,8 @@
 //!   clients, and they go one after the other. A line it took although nobody started it, and that
 //!   ends soon, says nothing of the next host, so that is started at once and no question counts it
 //!   as one that ended on it; [`MOST_LEAVING`] in a row at most.
-//! - **What waits for a host.** A clip that was saved and the end of a game are said once and an
-//!   add-on may live on them, so they are kept while there is no line ([`Keeper::kept`]) and go out
+//! - **What waits for a host.** A clip that was saved, the end of a game and an entry of the tray menu
+//!   the user picked are said once, so they are kept while there is no line ([`Keeper::kept`]) and go out
 //!   in their order when there is one. The first of them that comes sets a deadline for the end of
 //!   that pause; nothing looks at a clock otherwise. When no host is there then either, they wait for
 //!   the next thing to say. Bound (our own): [`MOST_KEPT`], the oldest goes first.
@@ -48,6 +48,9 @@ use bsp_games::Needs;
 use bsp_integration::{Game, GameAnswer, GameAsk, GameCode};
 use bsp_ipc::{DisconnectReason, HostClient, HostEvent, IpcError};
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
+
+use crate::tray::Balloon;
+use crate::tray::added;
 
 /// The longest a source waits for an answer (our own number): a host that starts anew needs a
 /// second or two, one that died young [`LIVES`] more, and an add-on that hangs is ended long before.
@@ -73,6 +76,8 @@ const MAX_PAUSE: Duration = Duration::from_secs(1);
 pub type StartHost = Box<dyn Fn() -> io::Result<()> + Send>;
 /// Takes what add-ons say and want, and numbers it.
 type Heard = Box<dyn Fn(FromHost) -> u64 + Send + Sync>;
+/// Shows the user what an add-on says at the tray.
+type Told = Box<dyn Fn(Balloon) + Send + Sync>;
 
 /// The line (module doc); cheap to clone.
 #[derive(Clone)]
@@ -84,6 +89,7 @@ struct Line {
     waiting: Mutex<HashMap<u64, Sender<GameAnswer>>>,
     asked: AtomicU64,
     heard: Mutex<Option<Heard>>,
+    told: Mutex<Option<Told>>,
 }
 
 enum Do {
@@ -111,6 +117,7 @@ impl HostLink {
             waiting: Mutex::default(),
             asked: AtomicU64::new(0),
             heard: Mutex::default(),
+            told: Mutex::default(),
         });
         let keeper = Keeper {
             name,
@@ -137,6 +144,11 @@ impl HostLink {
     /// What add-ons say goes to `heard` from now on, which gives the number of the newest message.
     pub fn listen(&self, heard: impl Fn(FromHost) -> u64 + Send + Sync + 'static) {
         *self.0.heard.lock().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(heard));
+    }
+
+    /// What add-ons say to the user while no window is open goes to `told` from now on.
+    pub fn tells(&self, told: impl Fn(Balloon) + Send + Sync + 'static) {
+        *self.0.told.lock().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(told));
     }
 
     /// What the add-ons that are on need.
@@ -213,6 +225,12 @@ impl Line {
             }
             FromHost::Order { .. } | FromHost::Release(_) | FromHost::Silent(_) => {
                 self.hear(said);
+            }
+            FromHost::Say { from, text, is_warning } => {
+                let told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
+                if let Some(told) = told.as_ref() {
+                    told(added::balloon(&from, &text, is_warning));
+                }
             }
             _ => {}
         }
@@ -438,7 +456,8 @@ impl Keeper {
             ToHost::Running(runs) => std::mem::replace(&mut self.running, runs.clone()),
             _ => self.running.clone(),
         };
-        let is_lasting = matches!(message, ToHost::Running(_) | ToHost::Saved(_));
+        let is_lasting =
+            matches!(message, ToHost::Running(_) | ToHost::Saved(_) | ToHost::Run { .. });
         if self.client.is_none() && is_lasting {
             // That no game runs is no reason to start a host, but for the end of one.
             let is_silence = before.is_empty() && self.running.is_empty();

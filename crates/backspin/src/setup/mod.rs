@@ -441,7 +441,8 @@ impl<T: 'static> Setup<T> {
         self.view(named(&view), Place::Quick, title, view)
     }
 
-    /// An entry in the recorder's tray menu.
+    /// An entry in the recorder's tray menu, there whether a window of Backspin is open or not. What
+    /// the add-on tells the user then ([`crate::app::tell`]) comes up at the tray's icon while none is.
     pub fn tray<M>(&mut self, title: &str, action: impl Action<T, (), M>) -> More<'_> {
         self.do_it(named(&action), Place::Tray, title, move |this, _| action.start(this, ()))
     }

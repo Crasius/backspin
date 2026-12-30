@@ -101,11 +101,12 @@ use bsp_ipc::{APP, SingleInstance};
 use bsp_store::AppPaths;
 use bsp_store::logging::{self, APP_LOG};
 use tracing::{info, warn};
+use ui_shell::Ahead;
 
 fn main() -> ExitCode {
     // A shot start holds no marker: it runs beside the user's app and never hands over to it.
     if let Some(paths) = shot::paths() {
-        return run(app::Parts::for_shot(paths), shot::TITLE);
+        return run(Ahead::begin(), app::Parts::for_shot(paths), shot::TITLE);
     }
     // A second start brings the running window forward and exits. When the marker cannot be made
     // at all, the app runs: a second window is better than none.
@@ -114,6 +115,8 @@ fn main() -> ExitCode {
         second_start::hand_over(std::env::args_os().skip(1));
         return ExitCode::SUCCESS;
     }
+    // The driver takes longest of all before the first frame, so it begins first.
+    let ahead = Ahead::begin();
     // Right after the marker (`second_start`, While the first instance starts). Without the event
     // a second start finds only a window that is up already.
     let window_up = second_start::WindowUp::of_first().ok();
@@ -121,7 +124,7 @@ fn main() -> ExitCode {
     let Ok(paths) = AppPaths::for_user() else { return ExitCode::FAILURE };
     let mut parts = app::Parts::for_user(paths);
     parts.window_up = window_up;
-    let code = run(parts, &app::window_title());
+    let code = run(ahead, parts, &app::window_title());
     drop(instance);
     code
 }
@@ -136,7 +139,7 @@ fn load_games(paths: &AppPaths) {
 }
 
 /// Opens the window titled `title` on `parts` and runs it to its close.
-fn run(parts: app::Parts, title: &str) -> ExitCode {
+fn run(ahead: Ahead, parts: app::Parts, title: &str) -> ExitCode {
     // Without a log there is nowhere to report why; the app runs on (crate doc, The log).
     let log = logging::init(&parts.paths, APP_LOG, Arc::clone(&parts.clock)).ok();
     info!("Backspin {} starting", env!("CARGO_PKG_VERSION"));
@@ -147,7 +150,7 @@ fn run(parts: app::Parts, title: &str) -> ExitCode {
         warn!("ui-state.json: {note:?}");
     }
     load_games(&parts.paths);
-    let run = window::run(parts, title);
+    let run = window::run(ahead, parts, title);
     if let Err(error) = &run {
         warn!("the window stopped: {error}");
     }

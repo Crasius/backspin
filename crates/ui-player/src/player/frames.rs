@@ -35,6 +35,8 @@ pub(super) struct Frames {
     upload: Option<Picture>,
     /// While playing, the highest index queued.
     queued: Option<usize>,
+    /// Queued frames that were late: a newer one was due before they could show.
+    late: u64,
 }
 
 impl Frames {
@@ -45,6 +47,7 @@ impl Frames {
             shown: None,
             upload: None,
             queued: None,
+            late: 0,
         }
     }
 
@@ -60,6 +63,11 @@ impl Frames {
 
     pub(super) fn take_upload(&mut self) -> Option<Picture> {
         self.upload.take()
+    }
+
+    /// How many frames were late since the last call.
+    pub(super) fn take_late(&mut self) -> u64 {
+        std::mem::take(&mut self.late)
     }
 
     /// Keeps a paused frame's neighbour for stepping.
@@ -95,7 +103,11 @@ impl Frames {
                 progress.released();
             }
         };
-        let due = self.due.take_due(position, |frame| release(&frame));
+        let late = &mut self.late;
+        let due = self.due.take_due(position, |frame| {
+            release(&frame);
+            *late += 1;
+        });
         if let Some(frame) = due {
             release(&frame);
             self.show(frame.index, frame.picture);

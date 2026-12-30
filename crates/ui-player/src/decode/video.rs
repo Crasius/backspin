@@ -40,13 +40,17 @@
 //!   whose add-on stopped, a drive that went away), and skipping on would read nothing further
 //!   and race the clip to its end without a picture.
 //!
+//! - **Rest** ([`VideoPart::rest`]). The decoder goes with everything it holds on the graphics card; the
+//!   next show or play opens one on the card there is then. A clip that card does not take fails as
+//!   at its open.
+//!
 //! The sample index is the pts sent with each sample, so each frame names its own sample.
 
 use std::sync::Arc;
 
 use bsp_decode::{Backend, DecodeError, Decoded, Decoder, Gpu};
 use bsp_media::codec::av1::Chroma;
-use bsp_media::{MediaError, Mp4File};
+use bsp_media::{MediaError, Mp4File, VideoConfig};
 use bsp_model::time::TimeSpan;
 
 use super::worker::Outbox;
@@ -61,6 +65,8 @@ enum SampleError {
     /// The sample's bytes did not read (module doc, Errors).
     Read(MediaError),
     Decode(DecodeError),
+    /// No decoder takes the clip any more (module doc, Rest).
+    Refused(DecodeError),
 }
 
 impl From<DecodeError> for SampleError {
@@ -73,7 +79,7 @@ impl std::fmt::Display for SampleError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Read(error) => error.fmt(f),
-            Self::Decode(error) => error.fmt(f),
+            Self::Decode(error) | Self::Refused(error) => error.fmt(f),
         }
     }
 }
@@ -96,7 +102,11 @@ pub(super) struct VideoPart {
     track: usize,
     index: Arc<VideoIndex>,
     colour: Colour,
-    decoder: Decoder,
+    config: VideoConfig,
+    /// The GPU the caller named; `None` for the process's (`bsp_decode::open`).
+    gpu: Option<Gpu>,
+    /// None while it rests.
+    decoder: Option<Decoder>,
     backend: Backend,
     sample: Vec<u8>,
     /// The decoder header went in since the last flush.
@@ -113,9 +123,9 @@ pub(super) struct VideoPart {
 }
 
 impl VideoPart {
-    /// Opens the clip's video on `gpu`'s decoder, or fails with why it does not decode there:
-    /// nothing else decodes it.
-    pub(super) fn open(file: &Mp4File, gpu: &Gpu) -> Result<Self, FailReason> {
+    /// Opens the clip's video on the decoder of `gpu`, or of the process's, or fails with why it does
+    /// not decode there: nothing else decodes it.
+    pub(super) fn open(file: &Mp4File, gpu: Option<Gpu>) -> Result<Self, FailReason> {
         let track = file.video_track().ok_or(FailReason::NoVideo)?;
         let source = file.track(track).ok_or(FailReason::NoVideo)?;
         let spec = source.spec.as_video().ok_or(FailReason::NoVideo)?;
@@ -124,13 +134,15 @@ impl VideoPart {
             return Err(FailReason::Unsupported);
         }
         let index = VideoIndex::new(&Timing::of(source)).ok_or(FailReason::Damaged)?;
-        let decoder = Decoder::open(gpu, &spec.config, POOL_FRAMES).map_err(FailReason::Video)?;
+        let (decoder, backend) = decoder(gpu.as_ref(), &spec.config).map_err(FailReason::Video)?;
         Ok(Self {
             track,
             index: Arc::new(index),
             colour: Colour::of(Some(&info)),
-            decoder,
-            backend: gpu.backend(),
+            config: spec.config.clone(),
+            gpu,
+            decoder: Some(decoder),
+            backend,
             sample: Vec::new(),
             primed: false,
             fed: 0,
@@ -174,6 +186,13 @@ impl VideoPart {
         self.starting && matches!(self.job, Job::Play { .. })
     }
 
+    /// Lets go of the decoder (module doc, Rest).
+    pub(super) fn rest(&mut self) {
+        self.decoder = None;
+        self.primed = false;
+        self.job = Job::Idle;
+    }
+
     pub(super) fn pause(&mut self, generation: u64) {
         self.job = Job::Pause { generation };
     }
@@ -191,6 +210,11 @@ impl VideoPart {
             Err(SampleError::Read(error)) => {
                 tracing::warn!(%error, sample = self.fed.saturating_sub(1), "player: clip lost");
                 self.lost = Some(FailReason::of(&error));
+                self.job = Job::Idle;
+                false
+            }
+            Err(SampleError::Refused(error)) => {
+                self.lost = Some(FailReason::Video(error));
                 self.job = Job::Idle;
                 false
             }
@@ -258,7 +282,7 @@ impl VideoPart {
     }
 
     fn restart_at(&mut self, keyframe: usize) {
-        if let Err(error) = self.decoder.flush() {
+        if let Some(Err(error)) = self.decoder.as_mut().map(Decoder::flush) {
             // The next send fails too and skips on through `recover`.
             tracing::warn!(%error, "player: video decoder flush failed");
         }
@@ -280,8 +304,14 @@ impl VideoPart {
     }
 
     fn feed(&mut self, file: &Mp4File, sink: &mut Sink<'_>) -> Result<(), SampleError> {
+        if self.decoder.is_none() {
+            let (opened, backend) =
+                decoder(self.gpu.as_ref(), &self.config).map_err(SampleError::Refused)?;
+            (self.decoder, self.backend) = (Some(opened), backend);
+        }
+        let Some(decoder) = &mut self.decoder else { return Ok(()) };
         if !self.primed {
-            self.decoder.prime()?;
+            decoder.prime()?;
             self.primed = true;
         }
         let index = self.fed;
@@ -290,7 +320,7 @@ impl VideoPart {
         file.read_sample(self.track, index, &mut self.sample).map_err(SampleError::Read)?;
         let pts = i64::try_from(index).unwrap_or(i64::MAX);
         let routes = Routes { index: &self.index, job: self.job, progress: sink.progress };
-        self.decoder.send(&mut self.sample, pts, &|pts| routes.wants(pts))?;
+        decoder.send(&mut self.sample, pts, &|pts| routes.wants(pts))?;
         while let Some(output) = self.receive(sink.progress)? {
             self.take(output, sink);
         }
@@ -299,12 +329,17 @@ impl VideoPart {
 
     fn receive(&mut self, progress: &Progress) -> Result<Option<bsp_decode::Output>, DecodeError> {
         let routes = Routes { index: &self.index, job: self.job, progress };
-        self.decoder.receive(&|pts| routes.wants(pts))
+        let Some(decoder) = &mut self.decoder else { return Ok(None) };
+        decoder.receive(&|pts| routes.wants(pts))
     }
 
     fn drain_one(&mut self, sink: &mut Sink<'_>) -> Result<(), SampleError> {
         let routes = Routes { index: &self.index, job: self.job, progress: sink.progress };
-        match self.decoder.drain(&|pts| routes.wants(pts))? {
+        let drained = match &mut self.decoder {
+            Some(decoder) => decoder.drain(&|pts| routes.wants(pts))?,
+            None => None,
+        };
+        match drained {
             Some(output) => self.take(output, sink),
             // The decoder holds nothing more: the frames it did not return are not coming.
             None => self.out = self.fed,
@@ -325,13 +360,14 @@ impl VideoPart {
             sink.progress.sent();
         }
         let picture = match frame {
-            Decoded::Video { frame, .. } => Picture::video(frame, self.colour, index),
+            Decoded::Texture { picture, .. } => Picture::card(picture, self.colour, index),
+            #[cfg(any(test, feature = "test-support"))]
             Decoded::Host(frame) => Picture::host(frame, self.colour, index),
-            // The player opens its decoders with `Decoder::open`, which hands out none.
-            Decoded::Texture { .. } => return,
+            // `Decoder::textures` hands out no others.
+            _ => return,
         };
         sink.outbox.push(Output::Frame(Delivered { generation, index, role, picture }));
-        if role == Role::Play && std::mem::take(&mut self.starting) {
+        if role == Role::Play && (std::mem::take(&mut self.starting) || sink.progress.is_hungry()) {
             sink.outbox.wake();
         }
     }
@@ -341,6 +377,15 @@ impl VideoPart {
         tracing::warn!(%error, sample = failed, "player: video sample skipped");
         let past_end = *self.index.presented().end() + 1;
         self.restart_at(self.index.keyframe_after(failed).unwrap_or(past_end));
+    }
+}
+
+/// A decoder on `gpu`, or on one of the process's (`bsp_decode::open`), whose pictures lie on the
+/// graphics card, and whose it is.
+fn decoder(gpu: Option<&Gpu>, config: &VideoConfig) -> Result<(Decoder, Backend), DecodeError> {
+    match gpu {
+        Some(gpu) => Ok((Decoder::textures(gpu, config, POOL_FRAMES)?, gpu.backend())),
+        None => bsp_decode::open(config, POOL_FRAMES).map(|(made, gpu)| (made, gpu.backend())),
     }
 }
 

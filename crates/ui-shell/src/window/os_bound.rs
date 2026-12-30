@@ -218,6 +218,16 @@ impl Rig {
         lost.recv().expect("the window's thread took the device");
     }
 
+    /// Has the display take no frame any more, until there is another device.
+    fn stall(&self) {
+        let (done, stalled) = channel();
+        self.meddle(move |open| {
+            open.stall();
+            done.send(()).expect("the test waits");
+        });
+        stalled.recv().expect("the window's thread took the slots");
+    }
+
     /// Closes the window, which ends it without a problem.
     fn close(self) {
         let (done, is_told) = channel();
@@ -304,8 +314,9 @@ fn a_window_minimized_for_the_grace_comes_back_with_a_new_device_and_its_picture
 fn a_lost_device_is_made_anew_with_every_picture_on_it() {
     let rig = Rig::open();
     rig.lose_device();
-    let drawn = rig.until(|pass| pass.page.is_some());
-    assert!(drawn.is_new_picture && drawn.starts > 0, "{drawn:?}");
+    // The first frame asked for another one, which may still have been drawn on the old device.
+    let drawn = rig.until(|pass| pass.page.is_some() && pass.starts > 0);
+    assert!(drawn.is_new_picture, "{drawn:?}");
     rig.close();
 }
 
@@ -381,12 +392,7 @@ fn a_loop_of_windows_own_holds_up_neither_a_worker_s_frame_nor_a_timed_one() {
 #[test]
 fn without_slots_the_logic_runs_for_each_request_and_the_window_rests() {
     let rig = Rig::open();
-    let (done, stalled) = channel();
-    rig.meddle(move |open| {
-        open.stall();
-        done.send(()).expect("the test waits");
-    });
-    stalled.recv().expect("the window's thread took the slots");
+    rig.stall();
     rig.settle();
     for _request in 0..3 {
         rig.ask();
@@ -395,5 +401,19 @@ fn without_slots_the_logic_runs_for_each_request_and_the_window_rests() {
         assert!((1..=2).contains(&passes.len()), "{passes:?}");
         assert!(passes.iter().all(|pass| pass.page.is_none()), "{passes:?}");
     }
+    rig.close();
+}
+
+/// Regression: a click was lost when the desktop took no frame for a tenth of a second after it.
+#[test]
+fn what_reaches_a_window_whose_frame_is_late_acts_with_the_next_one() {
+    let rig = Rig::open();
+    rig.stall();
+    rig.window.turn_wheel();
+    rig.until(|pass| pass.page.is_none());
+    rig.settle();
+    rig.lose_device();
+    let drawn = rig.until(|pass| pass.page.is_some());
+    assert_eq!(drawn.wheel, 1);
     rig.close();
 }

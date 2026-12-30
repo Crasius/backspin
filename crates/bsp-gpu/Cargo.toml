@@ -10,6 +10,10 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+# A picture of given samples, for the tests of what shows one (`PictureLease::of_samples`).
+test-support = []
+
 [dependencies]
 bsp-model.workspace = true
 thiserror.workspace = true

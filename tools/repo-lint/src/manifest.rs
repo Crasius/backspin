@@ -197,7 +197,8 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     ),
     (
         "ui-player",
-        &["bsp-model", "bsp-media", "bsp-decode", "ui-theme", "ui-base"],
+        // `bsp-gpu` for the texture a decoded picture lies in, `ui-shell` for the film that shows it.
+        &["bsp-gpu", "bsp-model", "bsp-media", "bsp-decode", "ui-shell", "ui-theme", "ui-base"],
         &["bsp-testkit"],
     ),
     // How the user moves and sizes a layer on the player's picture: no window, no player, no store.

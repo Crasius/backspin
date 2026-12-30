@@ -24,7 +24,6 @@ test-support = []
 bsp-i18n.workspace = true
 bsp-model.workspace = true
 ui-theme.workspace = true
-eframe.workspace = true
 egui.workspace = true
 serde.workspace = true
 # The app is Windows only (docs/product.md), like bsp-model: no cfg(windows) split.

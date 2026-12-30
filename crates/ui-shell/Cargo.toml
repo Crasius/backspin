@@ -30,6 +30,7 @@ tracing.workspace = true
 winit.workspace = true
 windows = { workspace = true, features = [
     "Win32_Foundation",
+    "Win32_Graphics_Direct2D_Common",
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11",
     "Win32_Graphics_DirectComposition",
@@ -37,14 +38,16 @@ windows = { workspace = true, features = [
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
+    "Win32_Security",
     "Win32_System_Threading",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+windows-numerics.workspace = true
 
 [dev-dependencies]
+bsp-gpu = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }
 egui_kittest.workspace = true
-# The compiler that writes the shaders' bytecode (src/shaders.rs) and the attributes of an event
-# (src/platform/chain.rs).
-windows = { workspace = true, features = ["Win32_Graphics_Direct3D_Fxc", "Win32_Security"] }
+# The compiler that writes the shaders' bytecode (src/shaders.rs).
+windows = { workspace = true, features = ["Win32_Graphics_Direct3D_Fxc"] }

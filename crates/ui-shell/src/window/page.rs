@@ -2,10 +2,11 @@
 //! input and facts in, its commands out. It neither knows what paints nor when.
 //!
 //! - **A pass** is one of two. [`Page::draw`] runs the app's logic and its page. [`Page::tick`] runs
-//!   the logic alone, for a window nobody sees; egui keeps its state for the next drawn pass.
+//!   the logic alone, when nothing can be drawn; egui keeps its state for the next drawn pass.
 //! - **Input that arrives while nobody sees the window** is not kept for later: a key pressed or a file
 //!   dropped then would act when the window comes back. What lets go is ([`lets_go`]): without it a
-//!   button or key would stay pressed for egui.
+//!   button or key would stay pressed for egui. A window in sight whose frame is late keeps all of it
+//!   ([`Unseen`]) for that frame.
 //! - **The window's facts** (place, size, focus, maximized) cost a dozen system calls, so they are read
 //!   only for a pass after an event that may have changed them, or on another scale.
 //! - **Pictures.** egui names a picture once, when it is made. One that never reached a device, or was
@@ -64,6 +65,15 @@ pub(crate) struct Facts<'a> {
     pub(crate) card: Option<&'a CardInfo>,
     /// The largest side of a picture the card takes.
     pub(crate) largest: usize,
+}
+
+/// Why a pass draws nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unseen {
+    /// Nobody sees the window.
+    Minimized,
+    /// The desktop takes no frame at the moment.
+    Late,
 }
 
 impl Page {
@@ -154,16 +164,18 @@ impl Page {
     }
 
     /// A pass that draws nothing: the app's logic alone.
-    pub(crate) fn tick(&mut self, window: &Window) {
+    pub(crate) fn tick(&mut self, window: &Window, why: Unseen) {
         // Nobody tells of what changes on a window out of sight.
         self.read_at = None;
         let mut raw = self.input(window);
         let is_close = raw.viewport().close_requested();
         let app = &mut self.app;
         let mut out = self.ctx.run_logic(&raw, |ctx| app.logic(ctx));
-        raw.events.retain(lets_go);
-        raw.hovered_files.clear();
-        raw.dropped_files.clear();
+        if why == Unseen::Minimized {
+            raw.events.retain(lets_go);
+            raw.hovered_files.clear();
+            raw.dropped_files.clear();
+        }
         self.left = raw;
         let commands = out.viewport_commands.remove(&ViewportId::ROOT).unwrap_or_default();
         self.follow(window, commands, is_close);

@@ -45,9 +45,8 @@ ui-player.workspace = true
 ui-library.workspace = true
 ui-settings.workspace = true
 ui-editor.workspace = true
-eframe.workspace = true
 egui.workspace = true
-# The pictures of an add-on's package (src/app/host/pictures.rs).
+# The pictures of an add-on's package (src/app/host/pictures.rs) and the app's own mark.
 image.workspace = true
 serde.workspace = true
 # The fields of `ui-state.json` that the app does not read itself.

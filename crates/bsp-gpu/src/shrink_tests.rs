@@ -62,7 +62,7 @@ fn picture(device: &Arc<GpuDevice>, format: PictureFormat) -> PictureLease {
         }
     };
     array.upload(1, &bytes, pitch);
-    array.take(1).unwrap()
+    array.take(1).unwrap().unwrap()
 }
 
 /// The small picture by the rules of the module doc.

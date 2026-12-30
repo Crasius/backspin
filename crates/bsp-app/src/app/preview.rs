@@ -49,11 +49,7 @@
 //!
 //! The shell ends every drawn frame with [`PlayerPreview::end_frame`]: a clip the overlay did not
 //! paint in that frame closes too (the stage or Settings stand over the library, a tile's menu is
-//! open, the wall scrolled the tile away), and a player the overlay did not show gets its frame
-//! there, which frees the GL objects of its last clip even though it is no longer drawn. Without
-//! that the renderer kept the GL interop, and with it the CUDA context of NVDEC, until the next
-//! preview. A player the overlay showed is not shown a second time: that would take the decode
-//! thread's frames and the next upload twice in one frame.
+//! open, the wall scrolled the tile away).
 
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -68,7 +64,7 @@ use bsp_store::library::ClipEntry;
 use egui::{Rect, Ui};
 use ui_editor::{Buffered, Fare, RemoteStream};
 use ui_library::HoverPreview;
-use ui_player::{ClipSource, Env, Player, PlayerState, Sound};
+use ui_player::{ClipSource, Env, Place, Player, PlayerState, Sound};
 
 mod feed;
 mod gate;
@@ -188,7 +184,7 @@ impl PlayerPreview {
     /// A preview that reads the kept strips under `paths` (`bsp_store::library::strip`).
     pub fn new(ctx: &egui::Context, clock: Arc<dyn Clock>, paths: &AppPaths) -> Self {
         Self {
-            player: Player::new(Env::new(ctx, clock, Sound::Off)),
+            player: Player::new(Env::new(ctx, clock, Sound::Off), Place::Within),
             clip: None,
             piece: 0,
             painted: false,
@@ -204,21 +200,17 @@ impl PlayerPreview {
         }
     }
 
-    /// The end of a drawn frame (module doc): a clip the overlay did not paint closes, and a
-    /// player the overlay did not show frees what a closed clip left in GL.
-    pub fn end_frame(&mut self, ui: &mut Ui) {
+    /// The end of a drawn frame (module doc): a clip the overlay did not paint closes.
+    pub fn end_frame(&mut self) {
         let was_painted = std::mem::take(&mut self.painted);
-        if self.clip.is_some() {
-            if was_painted {
-                return;
-            }
+        if self.clip.is_some() && !was_painted {
             self.release();
         }
-        self.player.show(ui, Rect::NOTHING);
     }
 
     /// Lets the slides' textures go; they are read anew when they are drawn next.
     pub fn forget_pictures(&mut self) {
+        self.player.forget_pictures();
         self.slides.release();
     }
 
@@ -432,6 +424,7 @@ impl HoverPreview for PlayerPreview {
             return self.fixed;
         }
         self.painted = true;
+        self.player.update();
         if self.clip != Some(clip.id) {
             self.release();
             // One look at the disk per rest on a tile.
@@ -453,7 +446,7 @@ impl HoverPreview for PlayerPreview {
         if matches!(self.player.state(), PlayerState::Ready | PlayerState::Ended) {
             self.player.play();
         }
-        self.player.show(ui, frame);
+        self.player.show(ui, frame, ui_library::HOVER_CORNERS);
         let shown = self.player.shown().map(|_| self.player.position());
         let Some(Copy::Playing(streamed)) = &mut self.copy else { return shown };
         streamed.started |= shown.is_some() && waits.is_none() && !self.player.waits_for_picture();

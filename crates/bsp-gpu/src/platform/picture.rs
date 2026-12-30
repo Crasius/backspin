@@ -6,14 +6,15 @@
 //! - **A picture that is used** is copied on the card into a texture of its own, at the size that is
 //!   shown ([`PictureArray::take`]): one command, nothing waits. The decoder may write its slot again
 //!   at once, so the array holds what the stream refers to and nothing more.
-//! - **A lease** ([`PictureLease`]) keeps such a texture until it drops, on any thread. The pool is as
-//!   large as its owner said; the copy, whoever reads it and the next copy into the same texture go
-//!   through the one immediate context, which keeps their order.
+//! - **A lease** ([`PictureLease`]) keeps such a texture until it drops, on any thread. Its owner says
+//!   how many there are at most, and one is made when a picture first needs it: a player may hold thirty
+//!   and plays with nine, which is 50 MB in place of 166 at 1440p. The copy, whoever reads it and the
+//!   next copy into the same texture go through the one immediate context, which keeps their order.
 //! - **The views** give a value as a fraction of its format's largest code (`UNORM`), so one pass can
 //!   filter while another gets the exact code back by rounding.
 #![expect(unsafe_code, reason = "D3D11 texture and view creation and the copy between them")]
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use bsp_model::units::FrameSize;
 use windows::Win32::Graphics::Direct3D::D3D11_SRV_DIMENSION_TEXTURE2D;
@@ -83,7 +84,7 @@ pub struct PictureArray {
     device: Arc<GpuDevice>,
     texture: ID3D11Texture2D,
     slots: u8,
-    taken: TexturePool<PictureTexture>,
+    taken: TexturePool<Taken>,
     shown: FrameSize,
 }
 
@@ -138,14 +139,19 @@ impl PictureArray {
 
     /// Queues the copy of the picture in `slot` into a texture of its own (module doc); `None` when
     /// every one is leased, or for a slot the array does not have.
-    pub fn take(&self, slot: u8) -> Option<PictureLease> {
-        if slot >= self.slots {
-            return None;
-        }
-        let picture = self.taken.acquire()?;
-        let FrameSize { width, height } = self.taken.size();
+    ///
+    /// # Errors
+    ///
+    /// The card gave no texture for it.
+    pub fn take(&self, slot: u8) -> Result<Option<PictureLease>, GpuError> {
+        let Some(place) = (slot < self.slots).then(|| self.taken.acquire()).flatten() else {
+            return Ok(None);
+        };
+        let size = self.taken.size();
+        let picture = place.texture().made(&self.device, size, self.taken.format())?;
+        let FrameSize { width, height } = size;
         let region = D3D11_BOX { left: 0, top: 0, front: 0, right: width, bottom: height, back: 1 };
-        let target = &picture.texture().texture;
+        let target = &picture.texture;
         // SAFETY: two textures of this device in one format; the box is the target's size, even, and
         // lies inside the array's (`new`); `slot` is one of its slices, checked above, and a slice's
         // number is its subresource (one mip level).
@@ -154,11 +160,40 @@ impl PictureArray {
             let context = self.device.context();
             context.CopySubresourceRegion(target, 0, 0, 0, 0, &self.texture, slot, region);
         };
-        Some(PictureLease { device: Arc::clone(&self.device), picture, shown: self.shown })
+        let device = Arc::clone(&self.device);
+        Ok(Some(PictureLease { device, picture, shown: self.shown, _place: place }))
+    }
+}
+
+/// The place of a texture in the pool, empty until a picture needs it.
+struct Taken(OnceLock<PictureTexture>);
+
+impl PoolTexture for Taken {
+    type Format = PictureFormat;
+
+    fn create(_: &GpuDevice, _: FrameSize, _: PictureFormat) -> Result<Self, GpuError> {
+        Ok(Self(OnceLock::new()))
+    }
+}
+
+impl Taken {
+    /// The texture, made now if there is none.
+    fn made(
+        &self,
+        device: &GpuDevice,
+        size: FrameSize,
+        format: PictureFormat,
+    ) -> Result<PictureTexture, GpuError> {
+        if let Some(texture) = self.0.get() {
+            return Ok(texture.clone());
+        }
+        let made = PictureTexture::new(device, size, format)?;
+        Ok(self.0.get_or_init(|| made).clone())
     }
 }
 
 /// A texture a decoded picture is copied into, with a view for each of its planes.
+#[derive(Clone)]
 struct PictureTexture {
     texture: ID3D11Texture2D,
     /// The packed formats leave the second empty.
@@ -167,14 +202,8 @@ struct PictureTexture {
     format: PictureFormat,
 }
 
-impl PoolTexture for PictureTexture {
-    type Format = PictureFormat;
-
-    fn create(
-        device: &GpuDevice,
-        size: FrameSize,
-        format: PictureFormat,
-    ) -> Result<Self, GpuError> {
+impl PictureTexture {
+    fn new(device: &GpuDevice, size: FrameSize, format: PictureFormat) -> Result<Self, GpuError> {
         let texture = create_texture(device, format, size, 1, D3D11_BIND_SHADER_RESOURCE.0)?;
         let mut views = [None, None];
         for ((view, plane), at) in views.iter_mut().zip(format.planes()).zip(0..) {
@@ -189,18 +218,50 @@ impl PoolTexture for PictureTexture {
 /// One picture of a video, which nothing writes until this drops.
 pub struct PictureLease {
     device: Arc<GpuDevice>,
-    picture: Lease<PictureTexture>,
+    picture: PictureTexture,
     shown: FrameSize,
+    /// Keeps the texture its own until this drops.
+    _place: Lease<Taken>,
 }
 
 impl PictureLease {
+    /// A picture of `samples`, the rows of `format`'s planes one behind the other, for a test without a
+    /// decoder.
+    ///
+    /// # Errors
+    ///
+    /// There are not as many samples as the picture has, or the card has no such texture.
+    #[cfg(feature = "test-support")]
+    pub fn of_samples(
+        device: &Arc<GpuDevice>,
+        format: PictureFormat,
+        shown: FrameSize,
+        samples: &[u8],
+    ) -> Result<Self, GpuError> {
+        let (pitch, rows) = match format {
+            PictureFormat::Nv12 => (shown.width, shown.height * 3 / 2),
+            PictureFormat::P010 => (shown.width * 2, shown.height * 3 / 2),
+            PictureFormat::Ayuv | PictureFormat::Y410 => (shown.width * 4, shown.height),
+        };
+        if samples.len() != (pitch * rows) as usize {
+            return Err(GpuError::InvalidSize { size: shown, why: "it has other samples" });
+        }
+        let place = TexturePool::<Taken>::new(device, shown, format, 1)?.acquire();
+        let place = place.ok_or(GpuError::PoolCapacity(0))?;
+        let picture = place.texture().made(device, shown, format)?;
+        let (texture, from) = (&picture.texture, samples.as_ptr().cast());
+        // SAFETY: the samples hold every row of the texture (above), and the call copies them.
+        unsafe { device.context().UpdateSubresource(texture, 0, None, from, pitch, 0) };
+        Ok(Self { device: Arc::clone(device), picture, shown, _place: place })
+    }
+
     /// The device the picture lies on.
     pub fn device(&self) -> &Arc<GpuDevice> {
         &self.device
     }
 
     pub fn format(&self) -> PictureFormat {
-        self.picture.texture().format
+        self.picture.format
     }
 
     /// The picture's size.
@@ -210,16 +271,16 @@ impl PictureLease {
 
     /// The size of its texture: the picture's, with even sides.
     pub fn stored(&self) -> FrameSize {
-        self.picture.texture().size
+        self.picture.size
     }
 
     pub fn texture(&self) -> &ID3D11Texture2D {
-        &self.picture.texture().texture
+        &self.picture.texture
     }
 
     /// The views of the picture's planes for a shader; the packed formats have one.
     pub fn views(&self) -> &[Option<ID3D11ShaderResourceView>; 2] {
-        &self.picture.texture().views
+        &self.picture.views
     }
 }
 

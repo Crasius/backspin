@@ -42,7 +42,7 @@ use ui_library::{
     Unplayable, View,
 };
 use ui_theme::keys;
-use ui_theme::test_support::wait::Wakes;
+use ui_theme::test_support::wait::{Wakes, is_at_once};
 use ui_theme::toasts::Toasts;
 use ui_view::Places;
 
@@ -502,7 +502,7 @@ impl App {
         let background = app.background.get_or_insert_with(|| {
             let wake = app.wakes.wake();
             ui.ctx().set_repaint_observer(move |info| {
-                if info.delay.is_zero() {
+                if is_at_once(&info) {
                     wake();
                 }
             });

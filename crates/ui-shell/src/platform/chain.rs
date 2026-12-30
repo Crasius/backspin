@@ -1,5 +1,5 @@
-//! The buffers the interface is drawn into and the desktop reads: a flip-model swap chain of two for
-//! a `DirectComposition` visual (`super::tree`).
+//! The buffers a layer of the window is drawn into and the desktop reads, the interface's or a film's:
+//! a flip-model swap chain of two for a `DirectComposition` visual (`super::tree`).
 //!
 //! - **A frame needs a slot.** The chain holds one finished frame at most and gives a slot when the
 //!   desktop took it ([`Chain::wait`]), for the first frame too. So a frame is drawn as late as it can
@@ -7,6 +7,8 @@
 //!   is shown with it.
 //! - **A display that is off gives no slots**, and neither does a locked PC. A wait ends then without
 //!   one ([`Woke::Late`]), which is no slot.
+//! - **Alpha.** The interface has it only while a film stands below it: the desktop puts an opaque
+//!   layer on the screen without mixing it with anything.
 //! - The slot's handle belongs to the chain and is closed with it.
 #![expect(unsafe_code, reason = "DXGI swap chain calls and the wait for its slot")]
 
@@ -17,7 +19,8 @@ use windows::Win32::Graphics::Direct3D11::{
     ID3D11DepthStencilView, ID3D11Device, ID3D11RenderTargetView, ID3D11Texture2D,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
-    DXGI_ALPHA_MODE_IGNORE, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC,
+    DXGI_ALPHA_MODE_IGNORE, DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_R8G8B8A8_UNORM,
+    DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::{
     DXGI_ERROR_WAS_STILL_DRAWING, DXGI_PRESENT_DO_NOT_WAIT, DXGI_SCALING_STRETCH,
@@ -54,6 +57,21 @@ pub(crate) enum Shown {
     NotYet,
 }
 
+/// Whether what lies below a chain's layer shows through it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Alpha {
+    Opaque,
+    /// With colours multiplied by it.
+    Premultiplied,
+}
+
+/// What a visual shows: a chain and how large its pictures are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Content {
+    pub(crate) chain: IDXGISwapChain2,
+    pub(crate) size: [u32; 2],
+}
+
 pub(crate) struct Chain {
     buffers: IDXGISwapChain2,
     slot: Owned<HANDLE>,
@@ -63,8 +81,12 @@ pub(crate) struct Chain {
     target: Option<ID3D11RenderTargetView>,
 }
 
+// SAFETY: one thread at a time has the chain, and calls it while it holds the device
+// (`bsp_gpu::GpuDevice::hold`); the slot's handle is the process's, whatever thread waits for it.
+unsafe impl Send for Chain {}
+
 impl Chain {
-    pub(crate) fn new(card: &Card, size: [u32; 2]) -> Result<Self, DrawError> {
+    pub(crate) fn new(card: &Card, size: [u32; 2], alpha: Alpha) -> Result<Self, DrawError> {
         let desc = DXGI_SWAP_CHAIN_DESC1 {
             Width: size[0],
             Height: size[1],
@@ -75,7 +97,10 @@ impl Chain {
             BufferCount: 2,
             Scaling: DXGI_SCALING_STRETCH,
             SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
-            AlphaMode: DXGI_ALPHA_MODE_IGNORE,
+            AlphaMode: match alpha {
+                Alpha::Opaque => DXGI_ALPHA_MODE_IGNORE,
+                Alpha::Premultiplied => DXGI_ALPHA_MODE_PREMULTIPLIED,
+            },
             Flags: FLAGS.0.cast_unsigned(),
             ..DXGI_SWAP_CHAIN_DESC1::default()
         };
@@ -103,8 +128,22 @@ impl Chain {
     }
 
     /// The chain as a visual's content.
-    pub(crate) fn content(&self) -> &IDXGISwapChain2 {
-        &self.buffers
+    pub(crate) fn content(&self) -> Content {
+        Content { chain: self.buffers.clone(), size: self.size }
+    }
+
+    /// What is signalled when a frame may be drawn, for a sleep that ends with it; whoever's did calls
+    /// [`Self::take_slot`].
+    pub(crate) fn slot(&self) -> HANDLE {
+        *self.slot
+    }
+
+    pub(crate) fn has_slot(&self) -> bool {
+        self.has_slot
+    }
+
+    pub(crate) fn take_slot(&mut self) {
+        self.has_slot = true;
     }
 
     pub(crate) fn size(&self) -> [u32; 2] {

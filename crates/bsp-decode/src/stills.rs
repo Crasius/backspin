@@ -2,7 +2,8 @@
 //! film strip and the picture of a saved trim.
 //!
 //! - **One recipe.** bsp-media chooses the frames (a keyframe, or the exact frame behind an in
-//!   point) and the size (`bsp_media::still`). This module decodes them on the process's GPU.
+//!   point) and the size (`bsp_media::still`). This module decodes them on the process's GPUs
+//!   ([`crate::open`]).
 //! - **Made on the card.** The card averages and converts the frame and hands back the small picture
 //!   alone (`bsp_gpu::Shrinker`): tens of KB per still in place of a frame of megabytes, and no
 //!   conversion on the CPU.
@@ -15,7 +16,7 @@
 //!   next file is read. At most `bsp_gpu::IN_FLIGHT` wait for the card.
 //! - **Every clip, every chroma.** 4:2:0 and 4:4:4 decode the same way; there is no other decoder.
 //! - **A refusal** comes back as [`StillError::Decode`] with its sentence, so the card says why
-//!   ("Can't play" and the sentence); nothing falls back.
+//!   ("Can't play" and the sentence).
 //!
 //! Call them off the UI thread: a still waits for the card.
 
@@ -32,7 +33,7 @@ use bsp_model::units::FrameSize;
 
 use crate::decoder::{Decoded, Decoder};
 use crate::error::DecodeError;
-use crate::gpu::{Backend, Gpu, process};
+use crate::gpu::{self, Backend, Gpu};
 
 /// Pictures a still holds at once beside the decoder's own: the one the card averages, for each still
 /// in flight.
@@ -80,14 +81,14 @@ pub struct Still<'a> {
     pub width: u32,
 }
 
-/// [`Maker::still`] on the process's GPU, for a caller that needs one.
+/// [`Maker::still`] on the process's GPUs, for a caller that needs one.
 pub fn thumbnail(
     path: &Path,
     at: TimeSpan,
     earliest: TimeSpan,
     width: u32,
 ) -> Result<RgbaImage, StillError> {
-    thumbnail_on(&process()?, path, at, earliest, width)
+    Maker::new().still(Still { path, at, earliest, width })
 }
 
 /// [`thumbnail`] on `gpu`.
@@ -101,7 +102,7 @@ pub fn thumbnail_on(
     Maker::on(gpu.clone()).still(Still { path, at, earliest, width })
 }
 
-/// [`Maker::strip`] of the clip at `path` on the process's GPU.
+/// [`Maker::strip`] of the clip at `path` on the process's GPUs.
 pub fn filmstrip(path: &Path, count: usize, height: u32) -> Result<Vec<RgbaImage>, StillError> {
     filmstrip_from(&Mp4File::open(path)?, count, height)
 }
@@ -113,12 +114,13 @@ pub fn filmstrip_from(
     count: usize,
     height: u32,
 ) -> Result<Vec<RgbaImage>, StillError> {
-    Maker::on(process()?).strip(file, count, height)
+    Maker::new().strip(file, count, height)
 }
 
 /// Makes stills one after the other (module doc).
 pub struct Maker {
-    gpu: Gpu,
+    /// The GPU the caller named; none for the process's ([`crate::open`]).
+    gpu: Option<Gpu>,
     card: Option<Card>,
     decoder: Option<(VideoConfig, Decoder)>,
 }
@@ -144,10 +146,21 @@ enum Made {
     OnTheCard,
 }
 
+impl Default for Maker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Maker {
-    /// Stills on `gpu`; nothing is opened before the first.
-    pub fn on(gpu: Gpu) -> Self {
-        Self { gpu, card: None, decoder: None }
+    /// Stills on the process's GPUs; nothing is opened before the first.
+    pub const fn new() -> Self {
+        Self { gpu: None, card: None, decoder: None }
+    }
+
+    /// Stills on `gpu` and no other.
+    pub const fn on(gpu: Gpu) -> Self {
+        Self { gpu: Some(gpu), card: None, decoder: None }
     }
 
     /// One still.
@@ -309,7 +322,10 @@ impl Maker {
                 decoder.flush()?;
                 decoder
             }
-            _ => Decoder::textures(&self.gpu, config, HELD)?,
+            _ => match &self.gpu {
+                Some(gpu) => Decoder::textures(gpu, config, HELD)?,
+                None => gpu::open(config, HELD)?.0,
+            },
         };
         decoder.prime()?;
         let wanted = i64::try_from(shown.frame).unwrap_or(i64::MAX);
@@ -327,7 +343,8 @@ impl Maker {
             found = output.frame;
         }
         self.decoder = Some((config.clone(), decoder));
+        let backend = self.gpu.as_ref().map_or(Backend::D3d11, Gpu::backend);
         let call = "the requested frame";
-        Ok(found.ok_or(DecodeError::Failed { backend: self.gpu.backend(), call, code: 0 })?)
+        Ok(found.ok_or(DecodeError::Failed { backend, call, code: 0 })?)
     }
 }

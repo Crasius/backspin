@@ -48,7 +48,7 @@ fn a_decoder_slower_than_the_clip_shows_a_new_frame_for_each_one_and_stays_withi
     write_clip(&path, &[], None);
     let file = Mp4File::open(&path).unwrap();
     // Each frame right after its sample, as NVDEC hands them out: a step is one frame.
-    let mut video = VideoPart::open(&file, &bsp_decode::test_support::pattern()).unwrap();
+    let mut video = VideoPart::open(&file, Some(bsp_decode::test_support::pattern())).unwrap();
     let (sender, outputs) = mpsc::sync_channel(OUTPUTS);
     let mut outbox = Outbox::new(sender, Arc::new(|| {}));
     let progress = Progress::default();
@@ -103,7 +103,7 @@ fn a_step_that_takes_over_a_drain_under_way_gets_the_frames_in_flight_without_de
     let file = Mp4File::open(&path).unwrap();
     // Four frames in flight, as where it hung (a decoder that holds frames, as AMF and oneVPL
     // may).
-    let mut video = VideoPart::open(&file, &bsp_decode::test_support::delayed(4)).unwrap();
+    let mut video = VideoPart::open(&file, Some(bsp_decode::test_support::delayed(4))).unwrap();
     let (sender, outputs) = mpsc::sync_channel(OUTPUTS);
     let mut outbox = Outbox::new(sender, Arc::new(|| {}));
     let progress = Progress::default();
@@ -151,7 +151,7 @@ fn an_exact_seek_late_in_a_gop_takes_out_only_the_frames_it_sends() {
     for delay in [0, 4] {
         DRAWN.store(0, Ordering::Relaxed);
         let gpu = bsp_decode::test_support::counting(delay, &DRAWN);
-        let mut video = VideoPart::open(&file, &gpu).unwrap();
+        let mut video = VideoPart::open(&file, Some(gpu)).unwrap();
         let (sender, outputs) = mpsc::sync_channel(OUTPUTS);
         let mut outbox = Outbox::new(sender, Arc::new(|| {}));
         let progress = Progress::default();

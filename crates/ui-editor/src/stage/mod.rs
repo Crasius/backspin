@@ -55,6 +55,7 @@ mod kept;
 mod lanes;
 mod language;
 pub mod layout;
+mod marks;
 mod mode;
 mod on_copy;
 mod opening;
@@ -262,8 +263,16 @@ impl Editor {
         }
     }
 
-    /// Lets the strips and the first frames go; those that are drawn next are made anew.
+    /// Whether anybody sees the window: while nobody does the clip's sound plays on, and no picture is
+    /// made.
+    pub fn set_unseen(&mut self, is_unseen: bool) {
+        self.player.set_unseen(is_unseen);
+    }
+
+    /// Lets the strips, the first frames and the player's pictures go; those that are drawn next are
+    /// made anew.
     pub fn forget_pictures(&mut self) {
+        self.player.forget_pictures();
         self.strips.clear();
         self.firsts.clear();
     }
@@ -329,6 +338,7 @@ impl Editor {
     ) -> Shown {
         let ctx = ui.ctx().clone();
         let tick = Tick { pass: ctx.cumulative_pass_nr(), now: ctx.input(|input| input.time) };
+        self.player.update();
         language::follow(self);
         receive::receive(self, &ctx, toasts, tick);
         if let Some(remote) = self.remote.as_mut() {
@@ -390,26 +400,20 @@ impl Editor {
                 viewer::added::settle(self, places);
             }
             act::ask_to_play(self, &ctx);
+            marks::watch(self, &places, &ctx);
             ahead::strip(self);
             ahead::neighbours(self);
             ahead::keep(self, tick);
-        } else {
-            // Lets the player free its GL objects after a close.
-            self.player.show(ui, Rect::NOTHING);
         }
         self.fullscreen.send(&ctx);
         Shown { actions: std::mem::take(&mut self.actions), places, toasts: places.toasts }
     }
 
-    /// Takes finished jobs on frames the stage is not drawn (a save that ends after the user left)
-    /// and lets the player free its GL objects after a close.
+    /// Takes finished jobs on frames the stage is not drawn (a save that ends after the user left).
     pub fn poll(&mut self, ui: &mut Ui, toasts: &mut Toasts) -> Vec<EditorAction> {
         let ctx = ui.ctx().clone();
         let tick = Tick { pass: ctx.cumulative_pass_nr(), now: ctx.input(|input| input.time) };
         receive::receive(self, &ctx, toasts, tick);
-        if self.session.is_none() {
-            self.player.show(ui, Rect::NOTHING);
-        }
         self.fullscreen.send(&ctx);
         std::mem::take(&mut self.actions)
     }

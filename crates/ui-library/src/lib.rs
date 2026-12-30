@@ -80,6 +80,6 @@ bsp_i18n::catalog!("en", "de", "es");
 pub use page::Library;
 pub use sources::{DiskWrites, PictureSource, Sources, Unplayable, Writes};
 pub use ui::{
-    Action, AddonAsk, Choices, Copies, DELETE_REMOTE, DrawnCard, HEAD_DRAG_ROOM, HoverPreview,
-    Live, Offer, RailDrawn, SettingsSection, Upload, View, upload_icon,
+    Action, AddonAsk, Choices, Copies, DELETE_REMOTE, DrawnCard, HEAD_DRAG_ROOM, HOVER_CORNERS,
+    HoverPreview, Live, Offer, RailDrawn, SettingsSection, Upload, View, upload_icon,
 };

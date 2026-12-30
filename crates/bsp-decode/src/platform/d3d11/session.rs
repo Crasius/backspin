@@ -67,7 +67,10 @@ impl Session for D3d11Session {
             match step {
                 Step::Decode(picture) => self.decoder.decode(&picture, sample)?,
                 Step::Show(slot) if wanted(pts) => {
-                    let picture = self.decoder.pictures().take(slot);
+                    let picture = self.decoder.pictures().take(slot).map_err(|error| {
+                        tracing::warn!(%error, "decode: no texture for a picture");
+                        empty("the picture's texture")
+                    })?;
                     let picture = picture.ok_or_else(|| empty("a texture for the picture"))?;
                     self.ready.push_back(Output::of(Decoded::Texture { pts, picture }));
                 }

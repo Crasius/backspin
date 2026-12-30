@@ -5,11 +5,13 @@ pub(crate) mod compile;
 #[cfg(test)]
 pub(crate) mod hand;
 
+pub(crate) mod bell;
 pub(crate) mod chain;
 pub(crate) mod edge;
 pub(crate) mod meshes;
 pub(crate) mod pictures;
 pub(crate) mod pipeline;
+pub(crate) mod press;
 pub(crate) mod tree;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -22,6 +24,13 @@ use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11DeviceContext};
 pub(crate) struct Card {
     pub(crate) device: ID3D11Device,
     pub(crate) context: ID3D11DeviceContext,
+}
+
+impl Card {
+    /// The card of a device that others draw with too: whoever draws holds it (`GpuDevice::hold`).
+    pub(crate) fn of(gpu: &bsp_gpu::GpuDevice) -> Self {
+        Self { device: gpu.device().clone(), context: gpu.context().clone() }
+    }
 }
 
 /// The byte size of a Direct3D struct or buffer element as the `u32` the API takes.

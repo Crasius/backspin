@@ -13,7 +13,7 @@
 //! output are pipes to the app: the progress and the result come out, the cancel goes in, and
 //! the input's end tells the worker that the app is gone (`crate::app` `exports`).
 //!
-//! The window's `HWND` ([`window_handle`]) is read from eframe's frame each pass: the library's
+//! The window's `HWND` ([`window_handle`]) is read from the frame each pass: the library's
 //! Copy file puts files on the clipboard, which needs the window that owns it.
 
 pub mod event;

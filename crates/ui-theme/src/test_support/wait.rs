@@ -10,8 +10,9 @@
 
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
-use egui::Context;
+use egui::{Context, RequestRepaintInfo};
 
 /// Calls `wake` for each request of `ctx` for a frame at once, and `later` (when given) for
 /// each request for a frame later (a toast's or a tooltip's time, a caret's blink). The later
@@ -20,12 +21,18 @@ use egui::Context;
 /// harness's time with them, while a worker's result is still on its way.
 pub fn tap(ctx: &Context, wake: Wake, later: Option<Wake>) {
     ctx.set_request_repaint_callback(move |info| {
-        if info.delay.is_zero() {
+        if is_at_once(&info) {
             wake();
         } else if let Some(later) = &later {
             later();
         }
     });
+}
+
+/// Whether `info` asks for the next frame, not for a later one. A delay far below any screen's
+/// frame counts: egui draws one frame for it, and two for a request without a delay.
+pub fn is_at_once(info: &RequestRepaintInfo) -> bool {
+    info.delay < Duration::from_millis(1)
 }
 
 /// A wake a test's stand-in sends (a fake recorder took a command, a stand-in add-on answered).

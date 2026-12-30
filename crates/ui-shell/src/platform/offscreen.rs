@@ -15,8 +15,10 @@ use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_SA
 use windows::Win32::Graphics::Dxgi::IDXGIAdapter;
 
 use super::Card;
+use crate::canvas::Canvas;
 use crate::error::{CallContext as _, DrawError, created};
-use crate::painter::{Canvas, Painter};
+use crate::films::Films;
+use crate::painter::Painter;
 
 pub(crate) struct Offscreen {
     card: Card,
@@ -25,7 +27,11 @@ pub(crate) struct Offscreen {
 
 impl Offscreen {
     pub(crate) fn new() -> Result<Self, DrawError> {
-        let card = software()?;
+        Self::on(software()?)
+    }
+
+    /// On a device that others draw with too: a film's.
+    pub(crate) fn on(card: Card) -> Result<Self, DrawError> {
         let painter = Painter::exact(card.clone())?;
         Ok(Self { card, painter })
     }
@@ -70,7 +76,8 @@ impl Offscreen {
         unsafe { self.card.device.CreateRenderTargetView(&drawn, None, Some(&raw mut target)) }
             .context("CreateRenderTargetView(offscreen)")?;
         let target = created("CreateRenderTargetView(offscreen)", target)?;
-        self.painter.paint(&target, canvas, jobs)?;
+        let films = Films::of(&self.card, canvas, jobs);
+        self.painter.paint(&target, canvas, (jobs, &films))?;
         // SAFETY: two textures of this device with the same size and format.
         unsafe { self.card.context.CopyResource(&read, &drawn) };
         self.rows(&read, canvas.size)

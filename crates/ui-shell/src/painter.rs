@@ -3,75 +3,37 @@
 //!
 //! - **Colors** are multiplied and blended in gamma space with premultiplied alpha, as egui expects
 //!   them and its other painters do it. The target therefore has no sRGB format.
-//! - **The hole.** A page that shows a video paints [`hole`] where the picture belongs. The painter
-//!   takes away what the interface drew there before, so the picture below the interface shows, and
-//!   what the page paints afterwards (a popup, the transport) stands above it.
+//! - **A film below** the interface ([`crate::film`]) leaves a hole: the painter takes away what the
+//!   interface drew there before, so the film shows, and what the page paints afterwards (a popup, the
+//!   transport) stands above it. A film without a picture leaves the page as it is.
+//! - **A film within** is a picture like egui's own, under a number of its film's.
 //! - **A picture nobody made** (a fault of its owner's, or one that got lost with the device) skips
 //!   its mesh and says so once; it never draws with the picture bound before.
 //! - Every frame starts from nothing, whatever its target held.
 
 use std::collections::HashSet;
-use std::sync::Arc;
 
 use egui::epaint::{ClippedPrimitive, Mesh, Primitive, Vertex};
-use egui::{Color32, PaintCallback, Rect, Shape, TextureId, TexturesDelta, pos2};
+use egui::{Color32, TextureId, TextureOptions, TexturesDelta, pos2};
 use windows::Win32::Foundation::RECT;
-use windows::Win32::Graphics::Direct3D11::ID3D11RenderTargetView;
+use windows::Win32::Graphics::Direct3D11::{ID3D11RenderTargetView, ID3D11SamplerState};
 
+use crate::canvas::Canvas;
 use crate::error::DrawError;
+use crate::films::Films;
 use crate::platform::Card;
 use crate::platform::meshes::{Meshes, Places};
-use crate::platform::pictures::Pictures;
-use crate::platform::pipeline::{self, Blend, Pipeline};
+use crate::platform::pictures::{Pictures, sampler};
+use crate::platform::pipeline::{self, Blend, Pipeline, Slot};
 use crate::shaders;
-
-/// What a frame is drawn onto: its size in pixels and how many of them make one of egui's points.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Canvas {
-    pub(crate) size: [u32; 2],
-    pub(crate) pixels_per_point: f32,
-}
-
-impl Canvas {
-    #[expect(clippy::cast_precision_loss, reason = "a canvas has at most 16384 pixels a side")]
-    fn pixels(&self) -> [f32; 2] {
-        self.size.map(|side| side as f32)
-    }
-
-    fn points(&self) -> [f32; 2] {
-        self.pixels().map(|side| side / self.pixels_per_point)
-    }
-
-    /// `rect` in whole pixels of the canvas, rounded as egui's own painters round it; none when
-    /// nothing of it lies on the canvas.
-    fn area(&self, rect: Rect) -> Option<RECT> {
-        let [width, height] = self.pixels();
-        #[expect(clippy::cast_possible_truncation, reason = "a whole number up to 16384")]
-        let at = |points: f32, most: f32| {
-            (points * self.pixels_per_point).round().clamp(0.0, most) as i32
-        };
-        let area = RECT {
-            left: at(rect.min.x, width),
-            top: at(rect.min.y, height),
-            right: at(rect.max.x, width),
-            bottom: at(rect.max.y, height),
-        };
-        (area.left < area.right && area.top < area.bottom).then_some(area)
-    }
-}
-
-/// The place of a picture that lies below the interface, for `Painter::add` (module doc).
-pub fn hole(rect: Rect) -> Shape {
-    Shape::Callback(PaintCallback { rect, callback: Arc::new(Hole) })
-}
-
-struct Hole;
 
 pub(crate) struct Painter {
     card: Card,
     pipeline: Pipeline,
     meshes: Meshes,
     pictures: Pictures,
+    /// How a film within the interface is read.
+    smooth: Slot<ID3D11SamplerState>,
     /// The pictures a mesh asked for in vain, each said once.
     missed: HashSet<TextureId>,
     /// One of them came to it since [`Painter::missed_one`] was asked last.
@@ -91,8 +53,17 @@ impl Painter {
 
     fn with(card: Card, pixel: &[u8]) -> Result<Self, DrawError> {
         let pipeline = Pipeline::new(&card, pixel)?;
+        let smooth = [Some(sampler(&card, TextureOptions::LINEAR)?)];
         let (meshes, pictures) = (Meshes::default(), Pictures::default());
-        Ok(Self { card, pipeline, meshes, pictures, missed: HashSet::new(), has_missed: false })
+        Ok(Self {
+            card,
+            pipeline,
+            meshes,
+            pictures,
+            smooth,
+            missed: HashSet::new(),
+            has_missed: false,
+        })
     }
 
     /// Takes the pictures egui made or changed for the next frame.
@@ -111,16 +82,19 @@ impl Painter {
         std::mem::take(&mut self.has_missed)
     }
 
-    /// Draws `jobs` onto `target`, which is `canvas` large.
+    /// Draws `jobs` with their `films` onto `target`, which is `canvas` large.
     pub(crate) fn paint(
         &mut self,
         target: &ID3D11RenderTargetView,
         canvas: Canvas,
-        jobs: &[ClippedPrimitive],
+        (jobs, films): (&[ClippedPrimitive], &Films),
     ) -> Result<(), DrawError> {
         let card = &self.card;
-        let whole = nothing_over(canvas.points());
-        let parts = || jobs.iter().filter_map(|job| part(job, canvas, &whole));
+        let whole = &nothing_over(canvas.points());
+        let parts = || {
+            let mut holes = films.holes.iter().copied();
+            jobs.iter().filter_map(move |job| part(job, canvas, whole, &mut holes))
+        };
         self.meshes.fill(card, parts().map(|part| part.mesh))?;
         pipeline::empty(card, target);
         let Some((vertices, indices)) = self.meshes.buffers() else { return Ok(()) };
@@ -129,16 +103,20 @@ impl Painter {
         let (mut places, mut bound) = (Places::default(), Bound::default());
         for part in parts() {
             let place = places.next(part.mesh)?;
-            if part.blend == Blend::Over && bound.picture.set(part.mesh.texture_id) {
-                let Some(picture) = self.pictures.get(part.mesh.texture_id) else {
+            let id = part.mesh.texture_id;
+            if part.blend == Blend::Over && bound.picture.set(id) {
+                let own = self.pictures.get(id).map(|picture| (&picture.view, &picture.sampler));
+                let film = || films.view(id).map(|view| (view, &self.smooth));
+                let Some((view, sampler)) = own.or_else(film) else {
                     bound.picture = Last::default();
-                    if self.missed.insert(part.mesh.texture_id) {
+                    // A film without a picture shows nothing, which is no fault.
+                    if matches!(id, TextureId::Managed(_)) && self.missed.insert(id) {
                         self.has_missed = true;
-                        tracing::warn!(id = ?part.mesh.texture_id, "a mesh without its picture");
+                        tracing::warn!(?id, "a mesh without its picture");
                     }
                     continue;
                 };
-                pipeline::bind_picture(card, picture);
+                pipeline::bind_picture(card, view, sampler);
             }
             if bound.area.set(part.area) {
                 pipeline::clip(card, part.area);
@@ -159,20 +137,21 @@ struct Part<'a> {
     mesh: &'a Mesh,
 }
 
-/// What is drawn of `job`; none when nothing of it shows. `whole` covers the canvas with nothing.
-fn part<'a>(job: &'a ClippedPrimitive, canvas: Canvas, whole: &'a Mesh) -> Option<Part<'a>> {
+/// What is drawn of `job`; none when nothing of it shows. `whole` covers the canvas with nothing, and
+/// `holes` has the next callback's hole.
+fn part<'a>(
+    job: &'a ClippedPrimitive,
+    canvas: Canvas,
+    whole: &'a Mesh,
+    holes: &mut impl Iterator<Item = Option<RECT>>,
+) -> Option<Part<'a>> {
     match &job.primitive {
         Primitive::Mesh(mesh) if mesh.indices.is_empty() => None,
         Primitive::Mesh(mesh) => {
             Some(Part { area: canvas.area(job.clip_rect)?, blend: Blend::Over, mesh })
         }
-        Primitive::Callback(call) if call.callback.is::<Hole>() => {
-            let area = canvas.area(call.rect.intersect(job.clip_rect))?;
-            Some(Part { area, blend: Blend::Clear, mesh: whole })
-        }
         Primitive::Callback(_) => {
-            tracing::warn!("a paint callback this painter does not know");
-            None
+            Some(Part { area: holes.next()??, blend: Blend::Clear, mesh: whole })
         }
     }
 }
@@ -218,7 +197,7 @@ impl<T: Copy + PartialEq> Last<T> {
 #[cfg(test)]
 mod tests {
     use egui::epaint::ImageDelta;
-    use egui::{ColorImage, TextureOptions};
+    use egui::{ColorImage, Rect};
 
     use super::*;
     use crate::platform::offscreen::Offscreen;
@@ -267,30 +246,11 @@ mod tests {
     }
 
     #[test]
-    fn what_is_painted_after_the_hole_stands_above_the_picture_below() {
-        let mut card = Offscreen::new().expect("Windows' software renderer");
-        let clip_rect = square(0.0, 40.0);
-        let Shape::Callback(call) = hole(square(16.0, 48.0)) else { unreachable!("a callback") };
-        let hole = ClippedPrimitive { clip_rect, primitive: Primitive::Callback(call) };
-        let jobs = [shown(square(0.0, 64.0), id(1)), hole, shown(square(28.0, 36.0), id(2))];
-        let set = vec![(id(1), plain(RED, 2)), (id(2), plain(BLUE, 2))];
-        let at = frame(&mut card, (set, &[]), &jobs);
-        assert_eq!(at(4, 4), RED, "the interface");
-        assert_eq!(at(20, 20), NOTHING, "the hole");
-        assert_eq!(at(32, 32), BLUE, "what lies over the picture");
-        assert_eq!(at(44, 44), RED, "the hole ends at its clip rectangle");
-    }
-
-    #[test]
     fn a_frame_starts_from_nothing_also_when_it_draws_no_mesh() {
         let mut card = Offscreen::new().expect("Windows' software renderer");
         let set = vec![(id(1), plain(RED, 2))];
         assert_eq!(frame(&mut card, (set, &[]), &[shown(square(0.0, 64.0), id(1))])(32, 32), RED);
         assert_eq!(frame(&mut card, (vec![], &[]), &[])(32, 32), NOTHING);
-        let Shape::Callback(call) = hole(square(0.0, 64.0)) else { unreachable!("a callback") };
-        let primitive = Primitive::Callback(call);
-        let only_hole = [ClippedPrimitive { clip_rect: square(0.0, 64.0), primitive }];
-        assert_eq!(frame(&mut card, (vec![], &[]), &only_hole)(32, 32), NOTHING);
     }
 
     /// Regression: the mesh of a picture that was not there was drawn with the one bound before.
@@ -318,25 +278,5 @@ mod tests {
         assert_eq!([at(16, 20), at(23, 27)], [BLUE, BLUE]);
         assert_eq!([at(15, 20), at(16, 19), at(24, 27), at(23, 28)], [RED; 4]);
         assert_eq!(at(62, 62), RED, "a change that does not fit is left out");
-    }
-
-    #[test]
-    fn a_clip_rectangle_rounds_to_pixels_and_never_leaves_the_canvas() {
-        let canvas = Canvas { size: [150, 100], pixels_per_point: 1.5 };
-        let area = |min: [f32; 2], max: [f32; 2]| {
-            let area = canvas.area(Rect::from_min_max(min.into(), max.into()));
-            area.map(|area| [area.left, area.top, area.right, area.bottom])
-        };
-        let cases = [
-            ([1.0, 1.0], [2.0, 3.0], Some([2, 2, 3, 5])),
-            ([-5.0, 10.0], [1000.0, 20.0], Some([0, 15, 150, 30])),
-            ([10.0, 10.0], [10.2, 20.0], None),
-            ([20.0, 10.0], [10.0, 20.0], None),
-            ([-9.0, -9.0], [-1.0, 20.0], None),
-            ([200.0, 0.0], [300.0, 20.0], None),
-        ];
-        for (min, max, expected) in cases {
-            assert_eq!(area(min, max), expected, "{min:?} to {max:?}");
-        }
     }
 }

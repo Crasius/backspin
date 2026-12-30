@@ -44,7 +44,7 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) -> PageOut {
             let body = ui.max_rect();
             if app.host.first.is_open() {
                 host::first::show(app, ui, body);
-                app.preview.end_frame(ui);
+                app.preview.end_frame();
                 return out;
             }
             let is_open = app.stage.is_open();
@@ -95,7 +95,7 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) -> PageOut {
                 // Toasts stand in the page's corner, never over the title bar (UL-14).
                 app.exports.show_with(ui.ctx(), &mut app.toasts, body);
             }
-            app.preview.end_frame(ui);
+            app.preview.end_frame();
             out
         })
         .inner

@@ -28,7 +28,7 @@ use super::due::{Due, Next};
 use super::life::{Answer, Life, Made, Make};
 use super::make::{Ahead, Outcome, Place};
 use super::pace::Pace;
-use super::page::{Facts, Page};
+use super::page::{Facts, Page, Unseen};
 use super::screen::{LARGEST, Screen};
 use super::{icon, make};
 use crate::platform::chain::{Shown, When, Woke};
@@ -168,7 +168,7 @@ impl Open {
             Woke::Late if next == Next::Frame => {
                 self.owes_frame = true;
                 self.due.begin();
-                self.page.tick(&self.window);
+                self.page.tick(&self.window, Unseen::Late);
             }
             Woke::Late | Woke::Message => {}
         }
@@ -188,7 +188,7 @@ impl Open {
                 if self.page.is_wanted() {
                     self.pass_unseen(events)?;
                 } else {
-                    self.page.tick(&self.window);
+                    self.page.tick(&self.window, Unseen::Minimized);
                 }
                 Ok(ControlFlow::Poll)
             }

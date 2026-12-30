@@ -3,7 +3,7 @@
 
 /// Why a picture could not be drawn.
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum DrawError {
+pub enum DrawError {
     /// A Direct3D, DXGI or `DirectComposition` call returned a failure `HRESULT`.
     #[error("{call} failed: {source}")]
     Call {

@@ -7,7 +7,7 @@ use bsp_model::time::Clock;
 use bsp_store::json_file::LoadNote;
 use raw_window_handle::HasWindowHandle;
 use ui_base::frame_stats::FrameStats;
-use ui_base::platform::{self, PlacedWindow, gl::Renderer};
+use ui_base::platform::{self, PlacedWindow};
 use ui_base::runtime::Background;
 use ui_library::Sources;
 use ui_settings::{Frames, Level, SettingsPage, Setup};
@@ -38,12 +38,8 @@ fn host_of(parts: &mut Parts, ctx: &egui::Context) -> Host {
     host
 }
 
-/// The app before its first frame, in `window`, drawn by `renderer`.
-pub fn start(
-    (ctx, window): (&egui::Context, &impl HasWindowHandle),
-    renderer: Renderer,
-    mut parts: Parts,
-) -> App {
+/// The app before its first frame, in `window`.
+pub fn start((ctx, window): (&egui::Context, &impl HasWindowHandle), mut parts: Parts) -> App {
     // Before the first word.
     set_language(parts.settings.settings.general.language.over(parts.language));
     let moves = addons::moving::Moves::new(&mut parts);
@@ -63,7 +59,7 @@ pub fn start(
     let workers = (background.spawner(), parts.strips, paths.kept_strips_dir().ok());
     let files = Arc::clone(&parts.editor_files);
     let editor = stage::env(&clock, workers, utc_offset_minutes(), labels, parts.editor_files);
-    // Every clip decodes on the adapter that records: the settings' GPU.
+    // A clip the window's card refuses decodes on the one that records (`App::follow_card`).
     bsp_decode::select(settings.settings.general.gpu.as_ref());
     let setup = Setup {
         paths: paths.clone(),
@@ -94,7 +90,7 @@ pub fn start(
         splits: split::Splits::new(files),
         recodes: recodes::Recodes::new(paths.local_dir()),
         exports: exports::Exports::new(ctx, &clock, paths.local_dir(), parts.layers),
-        stage: Stage::new(ctx, editor, parts.editor_out, &ui_state.value),
+        stage: Stage::new(ctx, editor, parts.editor_sound, &ui_state.value),
         clock,
         background,
         library: ui_state.value.library(sources.clone()),
@@ -109,7 +105,7 @@ pub fn start(
         link: Link::start(recorder, ctx),
         toasts: Toasts::default(),
         zoom: Zoom::default(),
-        frame_stats: FrameStats::new(renderer),
+        frame_stats: FrameStats::default(),
         ui_state: ui_state.value,
         window: WindowWatch::new(placed),
         retention: Retention::new(parts.delete),
@@ -121,6 +117,7 @@ pub fn start(
         usage_of: None,
         system_language: parts.language,
         window_up: parts.window_up,
+        card: None,
     };
     app.addons_kept.missing = parts.addons.missing;
     app.follow_storages(parts.addons.storages);

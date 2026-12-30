@@ -5,7 +5,10 @@
 //! The painter (`painter`) draws what egui made of a frame with Direct3D 11. The pictures of the
 //! tests are drawn by the same one.
 
+mod canvas;
 mod error;
+pub mod film;
+mod films;
 mod painter;
 mod platform;
 mod shaders;
@@ -17,7 +20,7 @@ use std::time::Duration;
 
 use raw_window_handle::{HandleError, HasWindowHandle, WindowHandle};
 
-pub use painter::hole;
+pub use error::DrawError;
 pub use window::{Ahead, CardInfo, MakeApp, Problem, Setup, run};
 pub use winit::window::Window;
 

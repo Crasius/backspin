@@ -77,15 +77,14 @@ impl Av1Stream {
             }
             match obu.kind {
                 OBU_SEQUENCE_HEADER => self.change_sequence(obu.payload)?,
-                // Between a header and its last tile it is a copy of that header.
-                OBU_FRAME_HEADER if self.open.is_none() => {
-                    steps.extend(self.header(&obu)?.0.map(Step::Show));
+                OBU_FRAME_HEADER | OBU_FRAME if self.open.is_some() => {
+                    return Err(MediaError::Malformed("AV1 frame inside another").into());
                 }
-                OBU_FRAME if self.open.is_none() => {
+                OBU_FRAME_HEADER => steps.extend(self.header(&obu)?.0.map(Step::Show)),
+                OBU_FRAME => {
                     let (_, rest) = self.header(&obu)?;
                     self.tiles(sample, rest)?;
                 }
-                OBU_FRAME => return Err(MediaError::Malformed("AV1 frame inside another").into()),
                 OBU_TILE_GROUP => self.tiles(sample, obu.payload)?,
                 _ => {}
             }

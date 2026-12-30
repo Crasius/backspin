@@ -194,7 +194,7 @@ impl Worker {
                         part.play(&self.file, sound.at, sound.epoch);
                     }
                 }
-                Ok(Command::Pause { generation }) => self.video.pause(generation),
+                Ok(Command::Pause) => self.video.pause(),
                 Ok(Command::Rest) => self.video.rest(),
                 Err(TryRecvError::Empty) => return true,
                 Err(TryRecvError::Disconnected) => return false,

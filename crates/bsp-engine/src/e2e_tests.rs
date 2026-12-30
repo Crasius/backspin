@@ -130,9 +130,9 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 
-use bsp_decode::{Decoder, EVERY, Gpu};
+use bsp_decode::{Decoder, Gpu, Room};
 use bsp_media::codec::av1::Chroma;
-use bsp_media::{Frame, Mp4File, Plane};
+use bsp_media::{Frame, FrameData, Mp4File, Plane};
 use bsp_model::clip::{ClipKind, Sidecar, VideoCodec};
 use bsp_model::control::{
     AskedDecoder, CodecSupport, FullChroma, Pipeline, PipelineCommand, PipelineEvent,
@@ -487,25 +487,20 @@ pub(crate) fn read_back(path: &Path) -> ReadBack {
     let info = config.info();
     let is_full_chroma = matches!(info.chroma, Chroma::Yuv444);
     assert_eq!(is_full_chroma, full_chroma(), "{}: the file's chroma format", path.display());
-    let (mut counters, mut unreadable, mut rgb, mut buf) = (Vec::new(), 0, Vec::new(), Vec::new());
+    let (mut counters, mut unreadable, mut rgb) = (Vec::new(), 0, Vec::new());
     let gpu = Gpu::of(crate::e2e_gpu::adapter()).expect("the run's adapter decodes");
-    let mut decoder = Decoder::open(&gpu, config, 4).expect("the GPU decodes the run's file");
+    let room = Room { held: 1, is_reordered: false };
+    let mut decoder = Decoder::open(&gpu, config, room).expect("the GPU decodes the run's file");
     decoder.prime().unwrap();
-    let mut read = |frame: Frame| match counter_of(&frame, &mut rgb) {
-        Some(counter) => counters.push(counter),
-        None => unreadable += 1,
-    };
-    for (index, sample) in samples.iter().enumerate() {
-        file.read_sample(video, index, &mut buf).unwrap();
-        decoder.send(&mut buf, sample.pts, EVERY).unwrap();
-        while let Some(output) = decoder.receive(EVERY).unwrap() {
-            read(output.into_host().unwrap().unwrap());
+    let mut data = FrameData::default();
+    for index in 0..samples.len() {
+        file.read_frame(video, index, &mut data).unwrap();
+        let frame = decoder.send(&data, true).unwrap().unwrap().into_host().unwrap();
+        match counter_of(&frame, &mut rgb) {
+            Some(counter) => counters.push(counter),
+            None => unreadable += 1,
         }
     }
-    while let Some(output) = decoder.drain(EVERY).unwrap() {
-        read(output.into_host().unwrap().unwrap());
-    }
-    assert_eq!(counters.len() + unreadable, samples.len(), "the GPU decoded every sample");
     let video_start = track.presentation_time(samples.first().unwrap().pts);
     let audio_offset = file.audio_tracks().next().and_then(|audio| {
         let first = file.samples(audio).first()?;

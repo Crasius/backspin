@@ -2,14 +2,13 @@
 //!
 //! - **The contract** the caller keeps: after the open and after each
 //!   flush, [`Decoder::prime`] (the stream's decoder header: AV1's config OBUs, the parameter
-//!   sets of HEVC and H.264), then a keyframe, then the samples in decode order without a gap,
-//!   one MP4 sample per [`Decoder::send`] with the pts it comes out with. The pattern backend
-//!   checks this contract (`pattern`).
-//! - **Frames** come out by pts: [`Decoder::receive`] without waiting, [`Decoder::drain`] the
-//!   frames still in flight.
-//! - **Asked before it is copied** ([`Wanted`]). Every frame of a GOP is decoded, since the later
-//!   ones refer to it, but only a wanted one leaves the decoder, as a copy on the card. An unwanted frame still comes out as an
-//!   [`Output`] without a picture, so a seek and a drain count on exactly.
+//!   sets of HEVC and H.264), then a keyframe ([`bsp_media::Mp4File::read_start`]), then the frames in
+//!   the order shown without a gap ([`bsp_media::Mp4File::read_frame`]). The pattern backend checks this
+//!   contract (`pattern`).
+//! - **Each frame comes with its send**: nothing is ever in flight. The picture that comes is that
+//!   frame's own, or the send fails (`crate::stream`).
+//! - **Only a wanted frame is copied.** Every frame of a GOP is decoded, since the later ones refer to
+//!   it, but only one that is wanted leaves the decoder, as a copy on the card.
 //! - **Where a frame lies** ([`Decoded`]): in a D3D11 texture of the device its decoder runs on; the
 //!   pattern backend's in system memory.
 //! - **Several samples at each wake.** A caller that plays sends a few and then sleeps: at 1440p144 the
@@ -19,56 +18,33 @@
 use std::sync::Arc;
 
 use bsp_gpu::{GpuDevice, PictureLease};
-use bsp_media::{Frame, VideoConfig};
+use bsp_media::{Frame, FrameData, VideoConfig};
 
 use crate::error::DecodeError;
 use crate::gpu::Gpu;
 use crate::host::HostPicture;
 use crate::platform::d3d11;
 
-/// Whether the frame of the sample sent with a pts is wanted (module doc, Asked before it is
-/// copied).
-pub type Wanted<'a> = &'a dyn Fn(i64) -> bool;
-
-/// Every frame is wanted.
-pub const EVERY: Wanted<'static> = &|_| true;
+/// What a decoder keeps pictures for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Room {
+    /// The frames that came out and are held at once.
+    pub held: usize,
+    /// Whether the file stores the frames in another order than they are shown in
+    /// (`bsp_media::Track::is_reordered`). Only then does a picture wait for others behind it.
+    pub is_reordered: bool,
+}
 
 /// What the card's session does, and the pattern backend's in its place (module doc, The contract).
 pub(crate) trait Session {
     fn prime(&mut self, header: &[u8]) -> Result<(), DecodeError>;
-    /// One MP4 sample. It asks `wanted` about the frames it has to take out for the sample to go in.
-    fn send(&mut self, sample: &mut [u8], pts: i64, wanted: Wanted<'_>) -> Result<(), DecodeError>;
-    fn receive(&mut self, wanted: Wanted<'_>) -> Result<Option<Output>, DecodeError>;
-    fn drain(&mut self, wanted: Wanted<'_>) -> Result<Option<Output>, DecodeError>;
-    fn flush(&mut self) -> Result<(), DecodeError>;
+    fn send(&mut self, data: &FrameData, is_wanted: bool) -> Result<Option<Decoded>, DecodeError>;
+    fn flush(&mut self);
 }
 
-/// One frame that came out of the decoder.
-pub struct Output {
-    /// The pts its sample was sent with.
-    pub pts: i64,
-    /// `None` for a frame that was not wanted (module doc, Asked before it is copied).
-    pub frame: Option<Decoded>,
-}
-
-impl Output {
-    /// The wanted frame in system memory ([`Decoded::into_host`]).
-    pub fn into_host(self) -> Result<Option<Frame>, DecodeError> {
-        self.frame.map(Decoded::into_host).transpose()
-    }
-
-    pub(crate) fn of(frame: Decoded) -> Self {
-        Self { pts: frame.pts(), frame: Some(frame) }
-    }
-
-    pub(crate) fn unwanted(pts: i64) -> Self {
-        Self { pts, frame: None }
-    }
-}
-
-/// A decoded frame and where it lies (module doc).
+/// A decoded frame and where it lies (module doc). Its pts is its place among the track's samples.
 pub enum Decoded {
-    /// In a texture of the device its decoder runs on, with the pts its sample was sent with.
+    /// In a texture of the device its decoder runs on.
     Texture { pts: i64, picture: PictureLease },
     /// In system memory.
     Host(Frame),
@@ -110,24 +86,23 @@ pub struct Decoder {
 
 impl Decoder {
     /// The decoder of `config`'s stream on the process's device on `gpu` ([`Self::on`]).
-    pub fn open(gpu: &Gpu, config: &VideoConfig, frames: usize) -> Result<Self, DecodeError> {
+    pub fn open(gpu: &Gpu, config: &VideoConfig, room: Room) -> Result<Self, DecodeError> {
         #[cfg(any(test, feature = "test-support"))]
         if let Some(plan) = gpu.plan() {
             let session = Sessions::Pattern(crate::pattern::PatternSession::open(*plan, config)?);
             return Ok(Self { session, header: config.decoder_header().to_vec() });
         }
-        Self::on(&gpu.device()?, config, frames)
+        Self::on(&gpu.device()?, config, room)
     }
 
     /// The decoder of `config`'s stream on `device`, whatever card it is, or why that card does not
-    /// decode it. Its frames are textures of that device, with room for `frames` of them held at once.
-    /// The caller primes it.
+    /// decode it. Its frames are textures of that device. The caller primes it.
     pub fn on(
         device: &Arc<GpuDevice>,
         config: &VideoConfig,
-        frames: usize,
+        room: Room,
     ) -> Result<Self, DecodeError> {
-        let session = d3d11::D3d11Session::open(device, config, frames)?;
+        let session = d3d11::D3d11Session::open(device, config, room)?;
         Ok(Self { session: Sessions::D3d11(session), header: config.decoder_header().to_vec() })
     }
 
@@ -147,31 +122,17 @@ impl Decoder {
         primed
     }
 
-    /// Sends one MP4 sample whose frame comes out with `pts`. `wanted` is asked about the frames that
-    /// have to leave the decoder for the sample to go in.
+    /// Decodes the frame of `data` and gives its picture when it `is_wanted`.
     pub fn send(
         &mut self,
-        sample: &mut [u8],
-        pts: i64,
-        wanted: Wanted<'_>,
-    ) -> Result<(), DecodeError> {
-        self.session().send(sample, pts, wanted)
+        data: &FrameData,
+        is_wanted: bool,
+    ) -> Result<Option<Decoded>, DecodeError> {
+        self.session().send(data, is_wanted)
     }
 
-    /// A frame that is ready, without waiting; with its picture when it is `wanted`.
-    pub fn receive(&mut self, wanted: Wanted<'_>) -> Result<Option<Output>, DecodeError> {
-        self.session().receive(wanted)
-    }
-
-    /// The next frame in flight, waiting for it, with its picture when it is `wanted`; `None`
-    /// once none is left.
-    pub fn drain(&mut self, wanted: Wanted<'_>) -> Result<Option<Output>, DecodeError> {
-        self.session().drain(wanted)
-    }
-
-    /// Forgets the frames in flight; the next send follows a [`Decoder::prime`] and starts at a
-    /// keyframe.
-    pub fn flush(&mut self) -> Result<(), DecodeError> {
-        self.session().flush()
+    /// Forgets the frames before; the next send follows a [`Decoder::prime`] and starts at a keyframe.
+    pub fn flush(&mut self) {
+        self.session().flush();
     }
 }

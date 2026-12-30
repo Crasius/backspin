@@ -383,9 +383,10 @@ impl Core {
         self.is_resting
     }
 
-    /// The clip does not play, and why.
+    /// The clip does not play, and why. A play that waits for its first picture waits no more.
     pub(super) fn fail(&mut self, reason: FailReason) {
         self.state = PlayerState::Failed(reason);
+        self.held = None;
     }
 
     /// Lets go of the decoder and every picture (module doc): their device is gone or is given back.

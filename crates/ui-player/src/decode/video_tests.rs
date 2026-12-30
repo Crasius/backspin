@@ -4,18 +4,19 @@
 //!   three frames for each sample (a decoder at a third of the clip's rate), and the test paints
 //!   like the UI: what arrived joins the due queue, the newest due frame shows and every frame that
 //!   leaves the queue is released.
-//! - A job that takes over a drain under way (module doc, Taking over a drain) gets the frames in
-//!   flight, then the rest, without decoding again from the keyframe.
+//! - A job that waits for a frame of a damaged group fails the clip, and no other does (module doc,
+//!   Errors).
 //! - An exact seek late in a GOP decodes it from the keyframe and takes out of the decoder only the
 //!   frames it sends (`Routes`).
 //!
-//! They run on bsp-decode's pattern backend: it decodes nothing, hands out frames as the plan says,
-//! and fails a send that breaks the decode contract.
+//! They run on bsp-decode's pattern backend: it decodes nothing, fails the frames its plan names
+//! and a send that breaks the decode contract.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 
+use bsp_decode::DecodeError;
 use bsp_media::Mp4File;
 use bsp_media::test_support::{FPS, FRAMES, TempDir, frames, write_clip};
 use bsp_model::time::TimeSpan;
@@ -24,6 +25,7 @@ use super::{Sink, VideoPart};
 use crate::decode::worker::Outbox;
 use crate::decode::{AHEAD, BEHIND, LEAD, OUTPUTS, Output, Progress, Role};
 use crate::due::{DueQueue, Timed};
+use crate::state::FailReason;
 
 /// Clock frames per decoded frame.
 const SLOWER: i64 = 3;
@@ -95,49 +97,49 @@ fn sent(outputs: &Receiver<Output>) -> Vec<(u64, usize, Role)> {
         .collect()
 }
 
-#[test]
-fn a_step_that_takes_over_a_drain_under_way_gets_the_frames_in_flight_without_decoding_again() {
-    let dir = TempDir::new("drain-taken-over");
+/// Runs the job `start` gives a player whose decoder fails the frames from `damaged.0` to before
+/// `damaged.1`, on a UI that takes every frame at once: the frames it brought and why the clip failed.
+fn outcome(
+    damaged: (usize, usize),
+    start: impl FnOnce(&mut VideoPart),
+) -> (Vec<usize>, Option<FailReason>) {
+    let dir = TempDir::new(&format!("damaged-{}-{}", damaged.0, damaged.1));
     let path = dir.join("clip.mp4");
     write_clip(&path, &[], None);
     let file = Mp4File::open(&path).unwrap();
-    // Four frames in flight, as where it hung.
-    let mut video = VideoPart::open(&file, Some(bsp_decode::test_support::delayed(4))).unwrap();
+    let gpu = bsp_decode::test_support::failing(damaged, DecodeError::Damaged);
+    let mut video = VideoPart::open(&file, Some(gpu)).unwrap();
     let (sender, outputs) = mpsc::sync_channel(OUTPUTS);
     let mut outbox = Outbox::new(sender, Arc::new(|| {}));
     let progress = Progress::default();
-    let mut step = |video: &mut VideoPart| {
-        let worked = video.step(&file, &mut Sink { outbox: &mut outbox, progress: &progress });
-        (worked, sent(&outputs))
-    };
-    // The editor's steps: an exact seek to 45, then back to 38, which decodes again from the
-    // keyframe at 30 and drains its neighbours up to 41.
-    video.show(1, 45, true);
-    while step(&mut video).0 {}
-    video.show(2, 38, true);
-    // The step forward from 43 to 44 lands while the drain is under way: 40 is out, 41 in flight.
-    loop {
-        let (worked, frames) = step(&mut video);
-        if frames.contains(&(2, 40, Role::Neighbour)) {
-            break;
-        }
-        assert!(worked, "the job for 38 ended before frame 40 came out");
-    }
-    video.show(3, 44, true);
-    let mut taken = Vec::new();
-    loop {
-        let (worked, frames) = step(&mut video);
-        taken.extend(frames);
-        if !worked {
-            break;
+    start(&mut video);
+    let mut brought = Vec::new();
+    while video.step(&file, &mut Sink { outbox: &mut outbox, progress: &progress }) {
+        for (_, index, role) in sent(&outputs) {
+            brought.push(index);
+            if role == Role::Play {
+                progress.released();
+            }
         }
     }
-    // The decoder went on from where it stood: the frame in flight, then the rest up to three
-    // after the target, each once; a new decode from the keyframe at 30 would send 38 to 40 again.
-    let expected: Vec<_> = (41..=47)
-        .map(|index| (3, index, if index == 44 { Role::Shown } else { Role::Neighbour }))
-        .collect();
-    assert_eq!(taken, expected);
+    (brought, video.lost())
+}
+
+/// The clip's groups start at 0, 30 and 60.
+#[test]
+fn a_job_that_waits_for_a_frame_of_a_damaged_group_fails_the_clip_and_no_other_does() {
+    let end = (60, FRAMES);
+    let lost = (Vec::new(), Some(FailReason::Damaged));
+    assert_eq!(outcome(end, |video| video.show(1, 75, true)), lost);
+    assert_eq!(outcome(end, |video| video.play(1, 75)), lost);
+    let (brought, why) = outcome(end, |video| video.play(1, 40));
+    assert_eq!((brought, why), ((40..60).collect(), None), "it plays up to the damage");
+    let one = (30, 31);
+    assert_eq!(outcome(one, |video| video.show(1, 45, true)), lost, "a group between others");
+    let (brought, why) = outcome(one, |video| video.play(1, 45));
+    assert_eq!((brought, why), ((60..FRAMES).collect(), None), "it goes on at the next group");
+    let (brought, why) = outcome((56, 57), |video| video.show(1, 55, true));
+    assert_eq!((brought.last(), why), (Some(&55), None), "its own frame came before the damage");
 }
 
 #[test]
@@ -147,21 +149,18 @@ fn an_exact_seek_late_in_a_gop_takes_out_only_the_frames_it_sends() {
     let path = dir.join("clip.mp4");
     write_clip(&path, &[], None);
     let file = Mp4File::open(&path).unwrap();
-    for delay in [0, 4] {
-        DRAWN.store(0, Ordering::Relaxed);
-        let gpu = bsp_decode::test_support::counting(delay, &DRAWN);
-        let mut video = VideoPart::open(&file, Some(gpu)).unwrap();
-        let (sender, outputs) = mpsc::sync_channel(OUTPUTS);
-        let mut outbox = Outbox::new(sender, Arc::new(|| {}));
-        let progress = Progress::default();
-        // 24 frames behind the keyframe at 30.
-        video.show(1, 54, true);
-        let mut shown = Vec::new();
-        while video.step(&file, &mut Sink { outbox: &mut outbox, progress: &progress }) {
-            shown.extend(sent(&outputs).into_iter().map(|(_, index, _)| index));
-        }
-        let wanted: Vec<usize> = (54 - BEHIND..=54 + AHEAD).collect();
-        assert_eq!(shown, wanted, "{delay} frames in flight");
-        assert_eq!(DRAWN.load(Ordering::Relaxed), wanted.len(), "{delay} frames in flight");
+    let gpu = bsp_decode::test_support::counting(&DRAWN);
+    let mut video = VideoPart::open(&file, Some(gpu)).unwrap();
+    let (sender, outputs) = mpsc::sync_channel(OUTPUTS);
+    let mut outbox = Outbox::new(sender, Arc::new(|| {}));
+    let progress = Progress::default();
+    // 24 frames behind the keyframe at 30.
+    video.show(1, 54, true);
+    let mut shown = Vec::new();
+    while video.step(&file, &mut Sink { outbox: &mut outbox, progress: &progress }) {
+        shown.extend(sent(&outputs).into_iter().map(|(_, index, _)| index));
     }
+    let wanted: Vec<usize> = (54 - BEHIND..=54 + AHEAD).collect();
+    assert_eq!(shown, wanted);
+    assert_eq!(DRAWN.load(Ordering::Relaxed), wanted.len());
 }

@@ -15,6 +15,9 @@ pub enum DecodeError {
     Driver { version: u64 },
     /// The stream is not decoded: `why` names the part.
     Refused { codec: VideoCodec, full_chroma: bool, bit_depth: u8, why: Refusal },
+    /// A frame's data contradict themselves, or the order the file says: no picture comes of them. From the
+    /// next keyframe on the stream may go on.
+    Damaged,
     /// A call failed while decoding, with its code.
     Failed { call: &'static str, code: i64 },
 }
@@ -33,7 +36,7 @@ pub enum Refusal {
     Size,
     /// Colours stored neither in 4:2:0 nor in 4:4:4.
     Chroma,
-    /// Pictures that are shown at the same time as another, or not at all.
+    /// Pictures that are never shown, or stored in an order their codec does not have.
     Order,
     /// A picture that is shown at another size than it has.
     Crop,
@@ -58,6 +61,7 @@ impl DecodeError {
             Self::NoAdapter => t!("decode.no_adapter"),
             Self::Driver { .. } => t!("decode.driver"),
             Self::Refused { codec, why, .. } => refusal_sentence(codec, why),
+            Self::Damaged => t!("decode.damaged"),
             Self::Failed { .. } => t!("decode.failed"),
         }
     }
@@ -65,7 +69,7 @@ impl DecodeError {
     /// Whether the decoder failed on the way rather than refusing the clip: a player skips on
     /// after such a sample, a still fails.
     pub fn is_failure(&self) -> bool {
-        matches!(self, Self::Failed { .. })
+        matches!(self, Self::Damaged | Self::Failed { .. })
     }
 }
 
@@ -104,6 +108,7 @@ impl std::fmt::Display for DecodeError {
                 let codec = codec_name(*codec);
                 write!(f, "the decoder refuses {codec} {chroma} at {bit_depth} bits: {why:?}")
             }
+            Self::Damaged => f.write_str("the stream contradicts itself"),
             Self::Failed { call, code } => write!(f, "{call} failed with {code}"),
         }
     }

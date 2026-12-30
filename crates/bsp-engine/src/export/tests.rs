@@ -57,7 +57,7 @@ use bsp_model::units::{Bitrate, ByteSize, FrameRate, FrameSize};
 use super::pass::beside::Packets;
 use super::pass::card::{Card, line_of};
 use super::pass::encode::{Stage, Stream};
-use super::pass::{decode, opened};
+use super::pass::{decode, opened, room_of};
 use super::pick::Pick;
 use super::platform::{Event as Ended, Line};
 use super::spool::{Spool, SpoolReader};
@@ -212,7 +212,7 @@ impl Shown {
 fn decoded(path: &Path, wanted: &[usize]) -> Vec<Shown> {
     let clip = Clip::open(path, None).unwrap();
     let gpu = Gpu::of(AdapterChoice::HighPerformance).unwrap();
-    let decoder = opened(Decoder::open(&gpu, &clip.spec.config, 2));
+    let decoder = opened(Decoder::open(&gpu, &clip.spec.config, room_of(&clip)));
     let mut decoder = decoder.unwrap_or_else(|error| panic!("the card decodes it: {error}"));
     let last = clip.first + wanted.iter().max().copied().unwrap_or(0);
     let clip = Clip { last: last.min(clip.last), ..clip };
@@ -254,10 +254,10 @@ fn the_decode_hands_on_each_frame_the_pick_shows_from_the_keyframe_before_the_pa
     let pick = Pick::at_rate(&starts, end, clip.track.timescale(), rate);
     let shown: Vec<usize> = (0..clip.frames()).filter(|frame| pick.shows(*frame) > 0).collect();
     assert_eq!(shown.len(), 15);
-    // A decoder that hands each frame out two sends late, as one may; the pattern backend fails a
-    // send that breaks the contract (a sample before the header or the keyframe, a gap).
-    let gpu = decode_support::counting(2, &DRAWN);
-    let mut decoder = Decoder::open(&gpu, &clip.spec.config, 2).unwrap();
+    // The pattern backend fails a send that breaks the contract (a sample before the header or the
+    // keyframe, a gap).
+    let gpu = decode_support::counting(&DRAWN);
+    let mut decoder = Decoder::open(&gpu, &clip.spec.config, room_of(&clip)).unwrap();
     // The second pass of a size's fit loop runs on the same decoder, flushed.
     for again in [false, true] {
         let mut got = Vec::new();
@@ -299,7 +299,7 @@ fn a_clip_the_graphics_card_does_not_decode_fails_with_the_decoders_refusal() {
         why: Refusal::FullChroma,
     };
     let refusing = decode_support::refusing(refusal);
-    let Err(failed) = opened(Decoder::open(&refusing, &clip.spec.config, 2)) else {
+    let Err(failed) = opened(Decoder::open(&refusing, &clip.spec.config, room_of(&clip))) else {
         panic!("{refusal}: the open is refused");
     };
     assert!(matches!(failed, ExportError::Decode(error) if error == refusal), "{failed}");

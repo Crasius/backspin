@@ -28,12 +28,12 @@ use std::sync::Arc;
 use bsp_gpu::{Colours, GpuDevice, GpuError, IN_FLIGHT, PictureLease, Shrinker};
 pub use bsp_media::RgbaImage;
 use bsp_media::still::{self, Fit, Shown};
-use bsp_media::{MediaError, Mp4File, VideoConfig};
+use bsp_media::{FrameData, MediaError, Mp4File, VideoConfig};
 use bsp_model::time::TimeSpan;
 use bsp_model::units::FrameSize;
 
 use crate::contract::check;
-use crate::decoder::{Decoded, Decoder};
+use crate::decoder::{Decoded, Decoder, Room};
 use crate::error::DecodeError;
 use crate::gpu::{self, Gpu};
 use queue::{Made as Heard, Press, Queue};
@@ -125,7 +125,8 @@ pub struct Maker {
     /// The GPU the caller named; none for the process's ([`crate::open`]).
     gpu: Option<Gpu>,
     card: Option<Card>,
-    decoder: Option<(VideoConfig, Decoder)>,
+    /// The last one, with the stream and the room it was opened for.
+    decoder: Option<(VideoConfig, Room, Decoder)>,
 }
 
 /// What makes the small pictures on the card.
@@ -243,7 +244,8 @@ impl Maker {
         let (index, track) = still::video(file)?;
         let config = &track.spec.as_video().ok_or(MediaError::NoVideo)?.config;
         check(file, index)?;
-        let decoded = self.decode(file, index, config, shown)?;
+        let room = Room { held: HELD, is_reordered: track.is_reordered() };
+        let decoded = self.decode((file, index), (config, room), shown)?;
         let info = config.info();
         match decoded {
             Decoded::Texture { picture, .. } => {
@@ -261,41 +263,31 @@ impl Maker {
     /// failed is not kept.
     fn decode(
         &mut self,
-        file: &Mp4File,
-        index: usize,
-        config: &VideoConfig,
+        (file, index): (&Mp4File, usize),
+        (config, room): (&VideoConfig, Room),
         shown: Shown,
     ) -> Result<Decoded, StillError> {
         let mut decoder = match self.decoder.take() {
-            Some((own, mut decoder)) if own == *config => {
-                decoder.flush()?;
+            Some((own, had, mut decoder)) if own == *config && had == room => {
+                decoder.flush();
                 decoder
             }
             _ => match &self.gpu {
-                Some(gpu) => Decoder::open(gpu, config, HELD)?,
-                None => gpu::open(config, HELD)?,
+                Some(gpu) => Decoder::open(gpu, config, room)?,
+                None => gpu::open(config, room)?,
             },
         };
         decoder.prime()?;
-        let wanted = i64::try_from(shown.frame).unwrap_or(i64::MAX);
-        let is_wanted = |pts| pts == wanted;
-        let (mut sample, mut found) = (Vec::new(), None);
+        let (mut data, mut found) = (FrameData::default(), None);
         for at in shown.key..=shown.frame {
             if at == shown.key {
-                file.read_start(index, at, &mut sample)?;
+                file.read_start(index, at, &mut data)?;
             } else {
-                file.read_sample(index, at, &mut sample)?;
+                file.read_frame(index, at, &mut data)?;
             }
-            decoder.send(&mut sample, i64::try_from(at).unwrap_or(i64::MAX), &is_wanted)?;
-            while let Some(output) = decoder.receive(&is_wanted)? {
-                found = found.or(output.frame);
-            }
+            found = decoder.send(&data, at == shown.frame)?;
         }
-        while found.is_none() {
-            let Some(output) = decoder.drain(&is_wanted)? else { break };
-            found = output.frame;
-        }
-        self.decoder = Some((config.clone(), decoder));
+        self.decoder = Some((config.clone(), room, decoder));
         Ok(found.ok_or(DecodeError::Failed { call: "the requested frame", code: 0 })?)
     }
 }

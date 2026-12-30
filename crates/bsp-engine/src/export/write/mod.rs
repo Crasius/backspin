@@ -230,12 +230,11 @@ impl NewFile<'_> {
             return Err(MediaError::Unsupported(why).into());
         }
         let kept = track.samples.get(self.clip.key..=self.clip.last).unwrap_or(&[]);
-        let origin = track.samples.get(self.clip.first).map_or(0, |sample| sample.pts);
         let video: Vec<SampleMeta> = kept
             .iter()
             .map(|sample| SampleMeta {
                 size: sample.size,
-                pts: sample.pts - origin,
+                pts: self.clip.time_of(sample),
                 duration: sample.duration,
                 keyframe: sample.keyframe,
             })

@@ -23,16 +23,14 @@ pub fn pattern() -> Gpu {
     Gpu::pattern(Plan::default())
 }
 
-/// The pattern backend holding `delay` frames in flight, as a decoder that hands frames out a few
-/// sends later or at the drain.
-pub fn delayed(delay: usize) -> Gpu {
-    Gpu::pattern(Plan { delay, ..Plan::default() })
+/// The pattern backend failing with `error` at the frames from `from` to before `to`.
+pub fn failing((from, to): (usize, usize), error: DecodeError) -> Gpu {
+    Gpu::pattern(Plan { fault: Some((from, to, error)), ..Plan::default() })
 }
 
-/// The pattern backend holding `delay` frames in flight that counts in `drawn` every frame that
-/// left the decoder with its picture: what a real backend maps, copies or reads back.
-pub fn counting(delay: usize, drawn: &'static AtomicUsize) -> Gpu {
-    Gpu::pattern(Plan { delay, drawn: Some(drawn), ..Plan::default() })
+/// The pattern backend counting in `drawn` every frame that left the decoder: what a card copies.
+pub fn counting(drawn: &'static AtomicUsize) -> Gpu {
+    Gpu::pattern(Plan { drawn: Some(drawn), ..Plan::default() })
 }
 
 /// A GPU whose every open fails with `error`.

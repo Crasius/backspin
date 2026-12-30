@@ -283,8 +283,8 @@ debug = "line-tables-only"
 opt-level = 2
 debug = false
 
-# Optimise the sample and pixel loops exercised by the resampler, detector
-# and export tests. Keep debug assertions and incremental builds everywhere.
+# Optimise the sample and pixel loops exercised by the resampler, detector,
+# decoder and export tests. Keep debug assertions and incremental builds everywhere.
 [profile.dev.package.bsp-model]
 opt-level = 1
 [profile.dev.package.bsp-detect]
@@ -294,6 +294,8 @@ opt-level = 1
 [profile.dev.package.bsp-input]
 opt-level = 1
 [profile.dev.package.bsp-engine]
+opt-level = 1
+[profile.dev.package.bsp-decode]
 opt-level = 1
 
 # Test players convert each pattern frame. Every allocation in a UI test goes through ui-base's

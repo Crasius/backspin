@@ -114,7 +114,7 @@ const fn undecodable(error: DecodeError) -> Undecodable {
             };
             Undecodable::Refused { codec, full_chroma, bit_depth, lacks }
         }
-        DecodeError::Failed { .. } => Undecodable::Failed,
+        DecodeError::Damaged | DecodeError::Failed { .. } => Undecodable::Failed,
     }
 }
 

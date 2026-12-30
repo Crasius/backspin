@@ -234,7 +234,7 @@ fn a_seek_before_the_start_while_playing_starts_the_sound_at_zero() {
         .try_iter()
         .filter_map(|command| match command {
             Command::Play { sound, .. } => sound,
-            Command::Show { .. } | Command::Pause { .. } | Command::Rest => None,
+            Command::Show { .. } | Command::Pause | Command::Rest => None,
         })
         .last()
         .unwrap();

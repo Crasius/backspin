@@ -6,10 +6,9 @@
 //!   high-performance adapter (`gpu`).
 //! - **One way for every card**: Windows' decoder interface (`ID3D11VideoDevice`), which every vendor's
 //!   driver has. No vendor's own library is loaded.
-//! - **A stream** decodes through [`Decoder`]: prime, one MP4 sample per send, frames out by pts
-//!   ([`Output`]), the wanted ones with their picture ([`Decoded`]). A frame that is used stays on the
-//!   card, in a D3D11 texture a shader reads (`bsp_gpu::PictureLease`): the player, the stills and the
-//!   export work on it there.
+//! - **A stream** decodes through [`Decoder`]: prime, then what the file has for each frame, whose picture
+//!   ([`Decoded`]) comes back at once. A picture that is used stays on the card, in a D3D11 texture a
+//!   shader reads (`bsp_gpu::PictureLease`): the player, the stills and the export work on it there.
 //! - **Stills** ([`stills`]) take bsp-media's choice of the frame; the card makes the small picture.
 //! - **A clip that would be shown wrong** ([`check`]) is refused before anything opens for it.
 //! - **A driver known to crash or to draw wrong pictures** (`drivers`) is refused before a decoder
@@ -41,8 +40,8 @@ mod stream;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 
-pub use contract::{FirstSample, check};
-pub use decoder::{Decoded, Decoder, EVERY, Output, Wanted};
+pub use contract::check;
+pub use decoder::{Decoded, Decoder, Room};
 pub use error::{DecodeError, Refusal};
 pub use gpu::{Gpu, draw_with, full_chroma, open, process, recording, select};
 pub use host::HostPicture;

@@ -22,7 +22,7 @@ use bsp_media::VideoConfig;
 use bsp_model::control::FullChroma;
 use bsp_model::settings::GpuChoice;
 
-use crate::decoder::Decoder;
+use crate::decoder::{Decoder, Room};
 use crate::error::DecodeError;
 
 /// The adapter a process decodes on. Cheap to clone.
@@ -150,16 +150,15 @@ pub fn recording() -> Result<Gpu, DecodeError> {
     look_up(&mut RECORDS.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
-/// A decoder of `config`'s stream with room for `frames` of its frames held at once, on [`process`], or
-/// on [`recording`] when that one refuses the clip.
-pub fn open(config: &VideoConfig, frames: usize) -> Result<Decoder, DecodeError> {
+/// A decoder of `config`'s stream on [`process`], or on [`recording`] when that one refuses the clip.
+pub fn open(config: &VideoConfig, room: Room) -> Result<Decoder, DecodeError> {
     let first = process()?;
-    let refused = match Decoder::open(&first, config, frames) {
+    let refused = match Decoder::open(&first, config, room) {
         Err(refused) if !refused.is_failure() => refused,
         opened => return opened,
     };
     match recording() {
-        Ok(other) if other.luid() != first.luid() => Decoder::open(&other, config, frames),
+        Ok(other) if other.luid() != first.luid() => Decoder::open(&other, config, room),
         _ => Err(refused),
     }
 }

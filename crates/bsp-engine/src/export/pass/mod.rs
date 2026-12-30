@@ -27,7 +27,7 @@ pub(super) mod layers;
 use std::path::Path;
 use std::thread::Scope;
 
-use bsp_decode::{DecodeError, Decoded, Decoder, Output, Wanted};
+use bsp_decode::{DecodeError, Decoded, Decoder, Room};
 use bsp_gpu::{Composer, Composition, PictureLease};
 use bsp_media::{TrackSpec, VideoSpec};
 use bsp_model::settings::GpuChoice;
@@ -46,7 +46,7 @@ use encode::Stage;
 use layers::{Ahead, Painted};
 
 /// Decoded pictures held at once beside those the stream refers to: the one that is made into a new
-/// one, and one more a sample may show.
+/// one, and the next.
 const HELD: usize = 2;
 
 /// What a pass works with on the card, one device under all of it. It is closed in this order.
@@ -93,9 +93,14 @@ pub(crate) fn opened(decoder: Result<Decoder, DecodeError>) -> Result<Decoder, E
     })
 }
 
+/// The room its decoder has for `clip`.
+pub(crate) fn room_of(clip: &Clip) -> Room {
+    Room { held: HELD, is_reordered: clip.track.is_reordered() }
+}
+
 /// The decoder of `clip` on `card`.
 pub(crate) fn decoder_on(card: &Card, clip: &Clip) -> Result<Decoder, ExportError> {
-    opened(Decoder::on(card.device(), &clip.spec.config, HELD))
+    opened(Decoder::on(card.device(), &clip.spec.config, room_of(clip)))
 }
 
 impl Pipeline {
@@ -254,34 +259,21 @@ pub(crate) fn decode<'scope>(
     take: &mut dyn FnMut(usize, Decoded) -> Result<(), ExportError>,
 ) -> Result<(), ExportError> {
     if again {
-        decoder.flush()?;
+        decoder.flush();
     }
     decoder.prime()?;
-    // The number in the part of the frame sent with `pts`, when `pick` shows it.
-    let shown = |pts: i64| {
-        let sample = usize::try_from(pts).ok();
-        let presented = sample.and_then(|sample| sample.checked_sub(clip.first));
-        presented.filter(|presented| pick.shows(*presented) > 0)
-    };
-    let wanted: Wanted<'_> = &|pts| shown(pts).is_some();
-    let mut hand_on = |output: Output| match shown(output.pts).zip(output.frame) {
-        Some((presented, frame)) => take(presented, frame),
-        None => Ok(()),
-    };
     let samples = Samples::of(clip, files, turn)?;
     for index in clip.key..=clip.last {
-        let mut sample = samples.next()?;
+        let data = samples.next()?;
         // After the wait: nothing more goes to the card once the try is over.
         turn.check()?;
-        decoder.send(&mut sample, i64::try_from(index).unwrap_or(i64::MAX), wanted)?;
-        samples.give_back(sample);
-        while let Some(output) = decoder.receive(wanted)? {
-            hand_on(output)?;
+        // Its number in the part, when `pick` shows it.
+        let presented = index.checked_sub(clip.first).filter(|number| pick.shows(*number) > 0);
+        let frame = decoder.send(&data, presented.is_some())?;
+        samples.give_back(data);
+        if let Some((presented, frame)) = presented.zip(frame) {
+            take(presented, frame)?;
         }
-    }
-    while let Some(output) = decoder.drain(wanted)? {
-        turn.check()?;
-        hand_on(output)?;
     }
     Ok(())
 }

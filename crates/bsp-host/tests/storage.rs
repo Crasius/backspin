@@ -522,7 +522,7 @@ fn a_removed_storage_ends_and_can_be_installed_again() {
 
     let from = place.paths.local_dir().join("theirs");
     write(&from);
-    app.send(ToHost::Install { path: from.display().to_string(), agreed: Vec::new() });
+    app.send(ToHost::Install { path: from.display().to_string(), agreed: None });
     app.state("theirs", |_| true);
     app.send(ToHost::Switch { addon: "theirs".to_owned(), is_on: true });
     let ask = asked(&app).0;

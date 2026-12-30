@@ -166,12 +166,17 @@ fn installs_two_add_ons_keeps_one_on_a_rerun_and_uninstalls_from_the_installed_c
     for updated in ["alpha", "beta"] {
         sign(&user.join(updated));
     }
+    // The host was ended while a newer one of beta was about to take the place of its update.
+    let aside = world.root.join(r"data\local\addons.new\0\before~");
+    std::fs::create_dir_all(&aside).unwrap();
+    std::fs::rename(user.join("beta"), aside.join("beta")).unwrap();
 
     // The downloaded setup again, without a folder: it finds the install by its entry.
     world.run(&setup, &["--addons", "alpha", "--quiet"]);
     assert_files(&user, &[r"alpha\addon.json", r"network-share\addon.json"], &["beta"]);
     assert_files(&dir, &["Backspin.exe", alpha], &[beta, r"addons2\beta"]);
     assert_files(&dir, &[game], &[]);
+    assert!(!world.root.join(r"data\local\addons.new").exists(), "beta would come back");
 
     // An update of an install from before Backspin 2: its share stays installed, as the add-on that
     // came after it; what was uninstalled there stays away, and the old folders go. An add-on of

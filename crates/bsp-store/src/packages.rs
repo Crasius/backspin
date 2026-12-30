@@ -21,7 +21,8 @@
 //!   recorder read them, also while no host runs. An add-on nobody switched is
 //!   off, but for a shipped one that says it stands for something Backspin did before
 //!   (`Setup::enabled_by_default`), and a storage that was on before Backspin 2 ([`name_in_sidecars`]):
-//!   the clips that lie there still play before the host first ran.
+//!   the clips that lie there still play before the host first ran. An update leaves that as it was:
+//!   what it says of itself switches nothing on.
 //! - **One order** ([`in_order`]) for everything several add-ons fill together, in the host, the app
 //!   and the tray: as the user put them, then by their ids, so nothing moves with a new language or
 //!   a new name.
@@ -48,6 +49,7 @@ use self::proof::Keys;
 use crate::AppPaths;
 use crate::json_file::{self, LoadNote};
 
+pub mod arriving;
 pub mod needs;
 pub mod proof;
 
@@ -83,8 +85,8 @@ pub struct Found {
     pub came_with: Option<String>,
     /// Why it cannot be used, in words for the user.
     pub problem: Option<String>,
-    /// It is a storage that was on before Backspin 2.
-    pub was_on: bool,
+    /// It is on until the user says otherwise (module doc).
+    starts_on: bool,
 }
 
 /// Where a package lies, which says whose it can be (module doc).
@@ -123,22 +125,17 @@ pub fn is_reserved(id: &str) -> bool {
 /// The packages of this PC, by their names (module doc). `programs` is the folder of the
 /// running program.
 pub fn find(paths: &AppPaths, programs: &Path) -> Vec<Found> {
-    let mut found = in_folder(&programs.join(SHIPPED_FOLDER), Lies::BesidePrograms);
-    for own in in_folder(&paths.user_packages_dir(), Lies::WithUser(&Keys::of(paths))) {
-        match found.iter_mut().find(|shipped| shipped.package.id == own.package.id) {
-            Some(shipped) if own.takes_the_place_of(shipped) => {
-                let came_with = shipped.problem.is_none().then(|| shipped.package.version.clone());
-                *shipped = Found { came_with, ..own };
-            }
-            Some(_) => {}
-            None if is_reserved(&own.package.id) => {}
-            None => found.push(own),
-        }
-    }
     let before = old_switches(paths);
-    for own in found.iter_mut().filter(|own| own.is_ours && own.is_storage()) {
-        own.was_on = before.enabled(name_in_sidecars(&own.package.id));
-    }
+    let own = in_folder(&paths.user_packages_dir(), Lies::WithUser(&Keys::of(paths)));
+    let own = own.into_iter().map(|own| (own.package.id.clone(), own));
+    let mut own: BTreeMap<String, Found> = own.collect();
+    let shipped = in_folder(&programs.join(SHIPPED_FOLDER), Lies::BesidePrograms).into_iter();
+    let shipped = shipped.filter_map(|shipped| {
+        let own = own.remove(&shipped.package.id);
+        counting(Some(shipped), own, &before)
+    });
+    let mut found: Vec<Found> = shipped.collect();
+    found.extend(own.into_values().filter_map(|own| counting(None, Some(own), &before)));
     found.sort_by(|a, b| {
         let name = |own: &Found| (own.package.name.to_lowercase(), own.package.id.clone());
         name(a).cmp(&name(b))
@@ -148,7 +145,37 @@ pub fn find(paths: &AppPaths, programs: &Path) -> Vec<Found> {
 
 /// The package of the add-on `id` that counts on this PC ([`find`]).
 pub fn one(paths: &AppPaths, programs: &Path, id: &str) -> Option<Found> {
-    find(paths, programs).into_iter().find(|own| own.package.id == id)
+    let own = read(&paths.user_packages_dir().join(id), Lies::WithUser(&Keys::of(paths)));
+    counting(shipped(programs, id), own, &old_switches(paths))
+}
+
+/// The package of its add-on that counts once `new` lies among the user's.
+pub fn with(paths: &AppPaths, programs: &Path, new: Found) -> Option<Found> {
+    counting(shipped(programs, &new.package.id), Some(new), &old_switches(paths))
+}
+
+/// The add-on `id` as it came with Backspin.
+pub fn shipped(programs: &Path, id: &str) -> Option<Found> {
+    read(&programs.join(SHIPPED_FOLDER).join(id), Lies::BesidePrograms)
+}
+
+/// Which of the shipped package of an add-on and the user's one counts (module doc), and whether it
+/// is on `before` the user said anything.
+fn counting(shipped: Option<Found>, own: Option<Found>, before: &AddonSettings) -> Option<Found> {
+    let starts_on = shipped.as_ref().is_some_and(|own| own.package.setup.enabled_by_default);
+    let mut counts = match (shipped, own) {
+        (Some(shipped), Some(own)) if own.takes_the_place_of(&shipped) => {
+            let came_with = shipped.problem.is_none().then_some(shipped.package.version);
+            Found { came_with, ..own }
+        }
+        (Some(shipped), _) => shipped,
+        (None, own) => own.filter(|own| !is_reserved(&own.package.id))?,
+    };
+    let was_on = counts.is_ours
+        && counts.is_storage()
+        && before.enabled(name_in_sidecars(&counts.package.id));
+    counts.starts_on = starts_on || was_on;
+    Some(counts)
 }
 
 /// The switches from before Backspin 2. The file is the app's: one that does not read is left to it.
@@ -174,6 +201,11 @@ pub fn uninstall(folder: &Path) -> io::Result<()> {
     fs::rename(folder.join(PACKAGE_FILE), folder.join(UNINSTALLED_FILE))
 }
 
+/// Takes an [`uninstall`] back.
+pub fn install_again(folder: &Path) -> io::Result<()> {
+    fs::rename(folder.join(UNINSTALLED_FILE), folder.join(PACKAGE_FILE))
+}
+
 /// Uninstalls the update of the add-on `id`, if there is one (module doc): the add-on that came with
 /// Backspin goes.
 pub fn remove_update(paths: &AppPaths, id: &str) {
@@ -193,8 +225,7 @@ pub fn sweep(paths: &AppPaths, programs: &Path) {
     let mut updates = in_folder(&paths.user_packages_dir(), Lies::WithUser(&Keys::of(paths)));
     updates.retain(|own| own.is_ours);
     for update in updates {
-        let shipped =
-            read(&programs.join(SHIPPED_FOLDER).join(&update.package.id), Lies::BesidePrograms);
+        let shipped = shipped(programs, &update.package.id);
         if !shipped.is_some_and(|shipped| shipped.is_level_with(&update)) {
             continue;
         }
@@ -319,13 +350,14 @@ pub fn read(folder: &Path, lies: Lies<'_>) -> Option<Found> {
     let description = description(folder)?;
     let (is_shipped, proof) = match lies {
         Lies::BesidePrograms => (true, None),
-        Lies::WithUser(keys) => (false, proof::of(folder, keys)),
+        Lies::WithUser(keys) => (false, proof::of(folder, keys, description.as_deref().ok())),
     };
     let is_ours = is_shipped || matches!(proof, Some(Ok(_)));
+    // Before what else is wrong with it: one for a later Backspin may say things nobody knows here.
     let not_ours = proof.and_then(|proof| match proof {
         Ok(proof) => (proof.backspin > this_version())
             .then(|| t!("package.needs", version = proof.backspin.to_string())),
-        Err(why) => Some(why),
+        Err(why) => Some(why.text().to_owned()),
     });
     let stamp = description.as_ref().map_or(0, |bytes| stamp(folder, bytes));
     let (package, problem) = match description.and_then(|bytes| understood(folder, &bytes)) {
@@ -334,7 +366,7 @@ pub fn read(folder: &Path, lies: Lies<'_>) -> Option<Found> {
             let problem = not_ours.or_else(|| problem_of(&package, folder, &name, is_ours));
             (package, problem)
         }
-        Err(problem) => (Package::default(), Some(problem)),
+        Err(problem) => (Package::default(), Some(not_ours.unwrap_or(problem))),
     };
     // A package that cannot be used is known by its folder: its own words may be anybody's.
     let package = match &problem {
@@ -342,8 +374,8 @@ pub fn read(folder: &Path, lies: Lies<'_>) -> Option<Found> {
         _ => package,
     };
     let folder = folder.to_owned();
-    let (came_with, was_on) = (None, false);
-    Some(Found { package, stamp, folder, is_ours, is_shipped, came_with, problem, was_on })
+    let (came_with, starts_on) = (None, false);
+    Some(Found { package, stamp, folder, is_ours, is_shipped, came_with, problem, starts_on })
 }
 
 /// The version of this Backspin.
@@ -489,14 +521,14 @@ impl Choices {
     /// Whether an add-on is on (module doc).
     pub fn is_on(&self, found: &Found) -> bool {
         let choice = self.addons.get(&found.package.id).and_then(|choice| choice.is_on);
-        choice.unwrap_or(found.is_on_by_default())
+        choice.unwrap_or(found.starts_on)
     }
 }
 
 impl Choice {
     /// Whether the add-on `found`, which this choice is about, is on.
     pub fn is_on(&self, found: &Found) -> bool {
-        self.is_on.unwrap_or(found.is_on_by_default())
+        self.is_on.unwrap_or(found.starts_on)
     }
 }
 
@@ -517,11 +549,6 @@ impl Found {
     /// none, and older than every other.
     pub fn is_newer_than(&self, version: &str) -> bool {
         Version::parse(&self.package.version).ok() > Version::parse(version).ok()
-    }
-
-    /// Whether it is on until the user says otherwise.
-    fn is_on_by_default(&self) -> bool {
-        self.is_ours && (self.package.setup.enabled_by_default || self.was_on)
     }
 
     /// Whether it keeps clips elsewhere.

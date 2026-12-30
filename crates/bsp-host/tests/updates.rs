@@ -7,10 +7,11 @@ mod support;
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::os::windows::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
-use backspin_contract::link::{About, AddonState, FromHost, ToHost, Who};
-use backspin_contract::package::{Permission, Wish};
+use backspin_contract::link::{About, AddonState, Agreed, FromHost, ToHost, Who};
+use backspin_contract::package::{Package, Permission, Wish};
 use backspin_contract::place::Content;
 use backspin_contract::view::Kind;
 use backspin_contract::{Blob, encode};
@@ -44,8 +45,29 @@ fn with_update(place: &Place) -> PathBuf {
     update
 }
 
-fn install(app: &App, from: &Path, agreed: Vec<Permission>) {
+fn install(app: &App, from: &Path, agreed: Option<Agreed>) {
     app.send(ToHost::Install { path: from.display().to_string(), agreed });
+}
+
+/// Waits for the question whether an update may do more; the yes to it.
+fn asked(app: &App, from: &Path) -> Agreed {
+    app.until(|notice| match notice {
+        FromHost::WantsMore { path, addon, version, sum, wishes, .. } => {
+            assert_eq!((path, addon.as_str()), (from.display().to_string(), "own"));
+            assert!(wishes.iter().all(|own| own.reason == "to tag clips"));
+            let permissions = wishes.into_iter().map(|own| own.permission).collect();
+            Some(Agreed { addon, version, sum, permissions })
+        }
+        _ => None,
+    })
+}
+
+/// What the user reads when `what` does not work.
+fn fails(app: &App, what: &str) -> String {
+    app.until(|notice| match notice {
+        FromHost::Failed { what: own, text, .. } if own == what => Some(text),
+        _ => None,
+    })
 }
 
 /// How many letters the add-on shows in a new view.
@@ -73,18 +95,21 @@ fn an_update_takes_over_after_a_yes_and_the_version_that_came_with_backspin_come
     let kept = app.state("own", |own| own.settings != none).settings;
     assert_eq!(letters(&app, 1), 1);
 
-    install(&app, &update, Vec::new());
-    let (path, wishes) = app.until(|notice| match notice {
-        FromHost::WantsMore { path, version, wishes, .. } if version == "1.1.0" => {
-            Some((path, wishes))
-        }
-        _ => None,
-    });
-    assert_eq!(path, update.display().to_string());
-    assert_eq!(wishes[0].reason, "to tag clips");
+    install(&app, &update, None);
+    let yes = asked(&app, &update);
+    assert_eq!(
+        (yes.version.as_str(), &yes.permissions[..]),
+        ("1.1.0", &[Permission::ChangeClips][..])
+    );
     assert_eq!(letters(&app, 2), 1, "nothing changed yet");
+    // Another one of the same version lies there by now: the yes was not to that.
+    version(&update, "1.1.0", 2, &[Permission::ChangeClips, Permission::Sound]);
+    sign(&update);
+    install(&app, &update, Some(yes));
+    let yes = asked(&app, &update);
+    assert_eq!(yes.permissions, [Permission::ChangeClips, Permission::Sound]);
 
-    install(&app, &update, wishes.into_iter().map(|own| own.permission).collect());
+    install(&app, &update, Some(yes));
     let now = app.state("own", |own| is_version(own, "1.1.0", Some("1.0.0")));
     assert!(now.is_ours && now.is_on);
     assert_eq!(now.settings, kept);
@@ -112,11 +137,8 @@ fn an_older_tool_hears_that_an_update_wants_more() {
     let app = place.app(Who::App);
     app.start("own");
     let tool = place.older_tool();
-    install(&tool, &update, Vec::new());
-    let text = tool.until(|notice| match notice {
-        FromHost::Failed { text, .. } => Some(text),
-        _ => None,
-    });
+    install(&tool, &update, None);
+    let text = fails(&tool, "install");
     assert!(text.contains("wants to do more"), "{text}");
 }
 
@@ -127,7 +149,7 @@ fn an_update_goes_with_the_version_it_came_for() {
     let host = place.host(Limits::default(), Seams::default());
     let app = place.app(Who::App);
     app.state("own", |own| !own.is_on);
-    install(&app, &update, Vec::new());
+    install(&app, &update, None);
     app.state("own", |own| is_version(own, "1.1.0", Some("1.0.0")));
     app.send(ToHost::Remove { addon: "own".to_owned() });
     app.until(|notice| match notice {
@@ -143,4 +165,53 @@ fn an_update_goes_with_the_version_it_came_for() {
     for folder in folders {
         assert!(!folder.join("own").join(CODE_FILE).exists());
     }
+}
+
+/// The setup took the add-on out while it was on, and the user puts a newer one in by a file: it would
+/// start by the switch of before, so it asks for all it wants.
+#[test]
+fn an_add_on_that_was_on_before_it_went_asks_when_it_comes_back() {
+    let place = Place::new("update-back");
+    let update = with_update(&place);
+    let host = place.host(Limits::default(), Seams::default());
+    place.app(Who::App).start("own");
+    drop(host);
+    fs::remove_dir_all(place.programs.join(SHIPPED_FOLDER).join("own")).unwrap();
+    let _host = place.host(Limits::default(), Seams::default());
+    let app = place.app(Who::App);
+    install(&app, &update, None);
+    let yes = asked(&app, &update);
+    install(&app, &update, Some(yes));
+    let now = app.state("own", |own| is_version(own, "1.1.0", None));
+    assert!(now.is_on, "the user's switch stays");
+}
+
+/// Windows holds a file of the update, or the version it came for is damaged: what works goes on.
+#[test]
+fn an_update_that_cannot_go_leaves_the_version_it_came_for() {
+    let place = Place::new("update-held");
+    let update = with_update(&place);
+    let _host = place.host(Limits::default(), Seams::default());
+    let app = place.app(Who::App);
+    install(&app, &update, None);
+    app.state("own", |own| is_version(own, "1.1.0", Some("1.0.0")));
+    let shipped = place.programs.join(SHIPPED_FOLDER).join("own").join(PACKAGE_FILE);
+    let installed = place.paths.user_packages_dir().join("own").join(PACKAGE_FILE);
+    let held = fs::OpenOptions::new().read(true).share_mode(1).open(&installed).unwrap();
+    app.send(ToHost::Remove { addon: "own".to_owned() });
+    let text = fails(&app, "uninstall");
+    assert!(text.contains("restart Backspin") && !text.contains("os error"), "{text}");
+    assert!(shipped.exists(), "it is there to go back to");
+    app.send(ToHost::GoBack { addon: "own".to_owned() });
+    assert!(fails(&app, "back").contains("restart Backspin"));
+    drop(held);
+
+    let whole = fs::read(&shipped).unwrap();
+    fs::write(&shipped, "{").unwrap();
+    app.send(ToHost::GoBack { addon: "own".to_owned() });
+    assert!(fails(&app, "back").contains("is damaged"));
+    assert!(installed.exists());
+    fs::write(&shipped, whole).unwrap();
+    app.send(ToHost::GoBack { addon: "own".to_owned() });
+    app.state("own", |own| is_version(own, "1.0.0", None));
 }

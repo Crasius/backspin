@@ -339,6 +339,11 @@ Whose
   contribution?: String
   about?: About
   job?: Option<u64>
+Agreed
+  addon: String
+  version: String
+  sum: String
+  permissions: Vec<Permission>
 Who
   | App
   | Recorder
@@ -360,7 +365,7 @@ ToHost
   | SaveSettings addon: String game?: Option<String> values: Blob
   | SetSecrets addon: String values: Vec<(String, String)>
   | CancelJob (u64)
-  | Install path: String agreed?: Vec<Permission>
+  | Install path: String agreed?: Option<Agreed>
   | GoBack addon: String
   | Remove addon: String
   | Reload addon: String
@@ -386,7 +391,7 @@ FromHost
   | PictureKept addon: String name: String
   | Jobs (Vec<JobState>)
   | Failed addon: String what: String text: String detail?: String
-  | WantsMore path: String addon: String name: String version: String wishes: Vec<Wish>
+  | WantsMore path: String addon: String name: String version: String sum: String wishes: Vec<Wish>
   | Log addon: String level: crate::message::Level text: String
   | Step addon: String ops: Vec<RecorderOp> answer?: Option<Answered>
   | Order order: String addon: String op: RecorderOp

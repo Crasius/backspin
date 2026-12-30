@@ -110,6 +110,16 @@ pub struct Whose {
     pub job: Option<u64>,
 }
 
+/// What the user let an add-on do beyond the version before, and to which package they said yes: to
+/// the one [`FromHost::WantsMore`] named, and to no other that lies there by then.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Agreed {
+    pub addon: String,
+    pub version: String,
+    pub sum: String,
+    pub permissions: Vec<Permission>,
+}
+
 /// Who opened the pipe.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Who {
@@ -200,9 +210,9 @@ pub enum ToHost {
     /// Puts a package into the user's add-ons: a folder, or a `.bspaddon` file of ours.
     Install {
         path: String,
-        /// What the user let it do beyond the version that is on ([`FromHost::WantsMore`]).
-        #[serde(default)]
-        agreed: Vec<Permission>,
+        /// The user's yes to a [`FromHost::WantsMore`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agreed: Option<Agreed>,
     },
     /// Takes the update of an add-on out: the version that came with Backspin counts again.
     GoBack {
@@ -323,14 +333,16 @@ pub enum FromHost {
         #[serde(default, skip_serializing_if = "String::is_empty")]
         detail: String,
     },
-    /// A package that was to be installed ([`ToHost::Install`]) wants to do this too, beyond what
-    /// the version that is on may. Nothing was changed; it is installed when the same comes again with
-    /// a yes to these.
+    /// A package that was to be installed ([`ToHost::Install`]) would be on and wants to do this too,
+    /// beyond what the one before may. Nothing was changed; it is installed when the same comes again
+    /// with a yes to these ([`Agreed`]).
     WantsMore {
         path: String,
         addon: String,
         name: String,
         version: String,
+        /// What tells this package from every other one of its version.
+        sum: String,
         wishes: Vec<Wish>,
     },
     /// A line an add-on wrote, for `backspin dev`.

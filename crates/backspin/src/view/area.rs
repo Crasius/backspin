@@ -2,10 +2,10 @@
 //! and dragged, and has a name for a screen reader.
 //!
 //! ```ignore
-//! drawing(map).area("a", |own| {
-//!     own.polygon(SITE_A)
+//! drawing(map).area("a", |area| {
+//!     area.polygon(SITE_A)
 //!         .fill(Color::Tone(Tone::Accent).faded(0.2))
-//!         .when(Hover, |own| own.fill(Color::Tone(Tone::Accent).faded(0.4)))
+//!         .when(Hover, |look| look.fill(Color::Tone(Tone::Accent).faded(0.4)))
 //!         .named("Site A, 14 kills")
 //!         .on_click(Self::site.with(Site::A))
 //! })

@@ -7,8 +7,8 @@
 //!     .by(Turn::Drag(140.0))
 //!     .face(|at| stack((dial(), needle().turn(at.over(-135.0, 135.0)))))
 //!
-//! walk(Walk::Across, each(Mode::ALL, |own| own.id(), |own| {
-//!     pickable(own.name(), self.mode.get() == own, tile(own)).on_click(Self::pick.with(own))
+//! walk(Walk::Across, each(Mode::ALL, |mode| mode.id(), |mode| {
+//!     pickable(mode.name(), self.mode.get() == mode, tile(mode)).on_click(Self::pick.with(mode))
 //! }))
 //! ```
 //!

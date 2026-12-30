@@ -44,7 +44,7 @@ pub fn grid(columns: u16, children: impl Children) -> View {
 }
 
 /// Rows below each other whose parts line up in columns, each as wide as it needs to be:
-/// `table(players.iter().map(|own| row((label(&own.name), text(own.kda)))).collect::<Vec<_>>())`.
+/// `table(players.iter().map(|player| row((label(&player.name), text(player.kda)))).collect::<Vec<_>>())`.
 /// The rows of a [`list`] line up by themselves.
 #[track_caller]
 pub fn table(rows: impl Children) -> View {

@@ -4,7 +4,7 @@ use backspin_contract::view::Corners;
 use crate::view::{IntoView, Painted, View, column, share, stack};
 
 /// Things at their place along a line, from 0 at its start to 1 at its end: the kills of a match, the
-/// rounds of a map. `track(kills.map(|own| (own.at / length, icon(Icon::SKULL).hint(own.words))))`.
+/// rounds of a map. `track(kills.map(|kill| (kill.at / length, icon(Icon::SKULL).hint(kill.words))))`.
 ///
 /// Whatever stands there does what it does elsewhere: a tip, a click, a menu.
 #[track_caller]

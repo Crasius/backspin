@@ -229,7 +229,7 @@ pub fn within<C: Condition>(group: impl Into<String>, condition: C) -> While<C::
 
 /// It holds for one of all views and areas that say `.group(name)`, wherever they stand: a line of a
 /// chart and its word below it, all the matches of one team in a draw.
-/// `line.group("Tide").when(anywhere("Tide", Hover), |own| own.edge(3.0, Tone::Accent))`.
+/// `line.group("Tide").when(anywhere("Tide", Hover), |look| look.edge(3.0, Tone::Accent))`.
 pub fn anywhere<C: Condition>(group: impl Into<String>, condition: C) -> While<C::Changes> {
     let condition = condition.into_cond().unwrap_or_else(never);
     While::of(Cond::Anywhere(group.into(), Box::new(condition)))

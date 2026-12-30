@@ -180,7 +180,7 @@ impl<T: 'static> Setup<T> {
     /// app.wall("league-of-legends", "By match", Self::match_of, Self::heading);
     ///
     /// fn match_of(&self, clip: &Clip) -> Option<String> {
-    ///     clip.fact::<Match>().map(|own| own.id)
+    ///     clip.fact::<Match>().map(|played| played.id)
     /// }
     /// fn heading(&self, clips: &[&Clip]) -> Heading { .. }
     /// ```

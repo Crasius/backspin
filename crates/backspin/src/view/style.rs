@@ -4,8 +4,8 @@
 //! column(face)
 //!     .fill(Color::Surface)
 //!     .corners(Corners::Card)
-//!     .when(Hover, |own| own.fill(Color::HOVER).edge(1.0, Tone::Accent))
-//!     .when(narrow(520.0), |own| own.pad(Space::Small))
+//!     .when(Hover, |look| look.fill(Color::HOVER).edge(1.0, Tone::Accent))
+//!     .when(narrow(520.0), |look| look.pad(Space::Small))
 //!     .eases(120)
 //! ```
 //!
@@ -13,7 +13,7 @@
 //!   `.when(Hover, ..)` hands you have them.
 //! - The words of [`Roomed`] change where things stand: a view has them, and what a `when` hands you
 //!   that waits for no hand. A card that grew under the pointer would push its neighbour under it,
-//!   so `.when(Hover, |own| own.width(..))` does not compile.
+//!   so `.when(Hover, |look| look.width(..))` does not compile.
 //! - **The later line wins.** Nothing else weighs.
 
 use backspin_contract::drawing::Color;
@@ -59,8 +59,8 @@ pub trait Painted: Sized {
     /// Its ground: `.fill(Tone::Accent)`, `.fill(Color::Surface)`, `.fill(asset("splash.png"))`,
     /// `.fill(Fill::along(90.0, [(0.0, top), (1.0, foot)]))`. A list lies one over the other.
     #[must_use]
-    fn fill(mut self, own: impl Into<Fills>) -> Self {
-        self.paint_mut().fill = Some(own.into().0);
+    fn fill(mut self, ground: impl Into<Fills>) -> Self {
+        self.paint_mut().fill = Some(ground.into().0);
         self
     }
 
@@ -73,8 +73,8 @@ pub trait Painted: Sized {
 
     /// The colour of its words and icons, and of all in it that say none of their own.
     #[must_use]
-    fn ink(mut self, own: impl Into<Color>) -> Self {
-        self.paint_mut().ink = Some(own.into());
+    fn ink(mut self, color: impl Into<Color>) -> Self {
+        self.paint_mut().ink = Some(color.into());
         self
     }
 
@@ -94,8 +94,8 @@ pub trait Painted: Sized {
 
     /// How round it is: `.corners(8.0)`, `.corners(Corners::Card)`.
     #[must_use]
-    fn corners(mut self, own: impl Into<Corners>) -> Self {
-        self.paint_mut().corners = Some(own.into());
+    fn corners(mut self, corners: impl Into<Corners>) -> Self {
+        self.paint_mut().corners = Some(corners.into());
         self
     }
 
@@ -122,8 +122,8 @@ pub trait Painted: Sized {
 
     /// From 0, gone, to 1.
     #[must_use]
-    fn opacity(mut self, own: impl Into<Amount>) -> Self {
-        self.paint_mut().opacity = Some(own.into());
+    fn opacity(mut self, amount: impl Into<Amount>) -> Self {
+        self.paint_mut().opacity = Some(amount.into());
         self
     }
 
@@ -136,8 +136,8 @@ pub trait Painted: Sized {
 
     /// 1 is its own size.
     #[must_use]
-    fn scale(mut self, own: impl Into<Amount>) -> Self {
-        self.paint_mut().scale = Some(own.into());
+    fn scale(mut self, amount: impl Into<Amount>) -> Self {
+        self.paint_mut().scale = Some(amount.into());
         self
     }
 
@@ -204,8 +204,8 @@ pub trait Painted: Sized {
 
     /// The pointer over it.
     #[must_use]
-    fn cursor(mut self, own: Cursor) -> Self {
-        self.paint_mut().cursor = Some(own);
+    fn cursor(mut self, cursor: Cursor) -> Self {
+        self.paint_mut().cursor = Some(cursor);
         self
     }
 }
@@ -220,8 +220,8 @@ pub trait Roomed: Sized {
 
     /// Between its children: `.gap(Space::Small)`, `.gap(6.0)`.
     #[must_use]
-    fn gap(mut self, own: impl Into<Dist>) -> Self {
-        self.room_mut().gap = Some([own.into(); 2]);
+    fn gap(mut self, distance: impl Into<Dist>) -> Self {
+        self.room_mut().gap = Some([distance.into(); 2]);
         self
     }
 
@@ -234,22 +234,22 @@ pub trait Roomed: Sized {
 
     /// Around its children: `.pad(Space::Large)`, `.pad(Pads::of(12.0, 6.0))`.
     #[must_use]
-    fn pad(mut self, own: impl Into<Pads>) -> Self {
-        self.room_mut().pad = Some(own.into());
+    fn pad(mut self, pads: impl Into<Pads>) -> Self {
+        self.room_mut().pad = Some(pads.into());
         self
     }
 
     /// `.width(240.0)`, or a share of the room it is given: `.width(share(0.5))`.
     #[must_use]
-    fn width(mut self, own: impl Into<Length>) -> Self {
-        self.room_mut().width = Some(own.into());
+    fn width(mut self, width: impl Into<Length>) -> Self {
+        self.room_mut().width = Some(width.into());
         self
     }
 
     /// As [`Roomed::width`].
     #[must_use]
-    fn height(mut self, own: impl Into<Length>) -> Self {
-        self.room_mut().height = Some(own.into());
+    fn height(mut self, height: impl Into<Length>) -> Self {
+        self.room_mut().height = Some(height.into());
         self
     }
 
@@ -283,8 +283,8 @@ pub trait Roomed: Sized {
 
     /// Its width by its height: `.ratio(16.0 / 9.0)`.
     #[must_use]
-    fn ratio(mut self, own: f32) -> Self {
-        self.room_mut().ratio = Some(own);
+    fn ratio(mut self, ratio: f32) -> Self {
+        self.room_mut().ratio = Some(ratio);
         self
     }
 
@@ -311,30 +311,30 @@ pub trait Roomed: Sized {
 
     /// Where its children stand in the direction they run in: `.spread(Spread::Between)`.
     #[must_use]
-    fn spread(mut self, own: Spread) -> Self {
-        self.room_mut().spread = Some(own);
+    fn spread(mut self, spread: Spread) -> Self {
+        self.room_mut().spread = Some(spread);
         self
     }
 
     /// Where its children stand across the direction they run in: `.align(Align::Center)`.
     #[must_use]
-    fn align(mut self, own: Align) -> Self {
-        self.room_mut().align = Some(own);
+    fn align(mut self, align: Align) -> Self {
+        self.room_mut().align = Some(align);
         self
     }
 
     /// Where it stands itself across the direction it runs in, whatever its parent says.
     #[must_use]
-    fn stands(mut self, own: Align) -> Self {
-        self.room_mut().stands = Some(own);
+    fn stands(mut self, align: Align) -> Self {
+        self.room_mut().stands = Some(align);
         self
     }
 
     /// The columns of a [`grid`](super::grid) or a [`table`](super::table):
     /// `.columns([Column::Points(40.0), Column::Share(1.0), Column::Fit])`.
     #[must_use]
-    fn columns(mut self, own: impl IntoIterator<Item = Column>) -> Self {
-        self.room_mut().columns = Some(own.into_iter().collect());
+    fn columns(mut self, columns: impl IntoIterator<Item = Column>) -> Self {
+        self.room_mut().columns = Some(columns.into_iter().collect());
         self
     }
 
@@ -369,8 +369,8 @@ pub trait Roomed: Sized {
     /// How a [`scroll`](super::scroll) scrolls: `.scrolls(Scrolls::across())`, or
     /// `.scrolls(Scrolls::down().following())` for a chat.
     #[must_use]
-    fn scrolls(mut self, own: Scrolls) -> Self {
-        self.room_mut().scrolls = Some(own);
+    fn scrolls(mut self, way: Scrolls) -> Self {
+        self.room_mut().scrolls = Some(way);
         self
     }
 
@@ -391,19 +391,19 @@ pub trait Roomed: Sized {
     /// How its words are set: `.letters(32.0)` for their size alone,
     /// `.letters(Letters::default().weight(800).spacing(-0.02))` for the rest.
     #[must_use]
-    fn letters(mut self, own: impl Into<Letters>) -> Self {
-        self.room_mut().letters.get_or_insert_default().lay(own.into());
+    fn letters(mut self, letters: impl Into<Letters>) -> Self {
+        self.room_mut().letters.get_or_insert_default().lay(letters.into());
         self
     }
 
-    /// Bolder, in a `when`: `.when(Selected, |own| own.strong())`.
+    /// Bolder, in a `when`: `.when(Selected, |look| look.strong())`.
     #[must_use]
     fn strong(self) -> Self {
         self.letters(Letters { weight: Some(STRONG), ..Letters::default() })
     }
 }
 
-/// The paint a `.when(Hover, |own| ..)` changes.
+/// The paint a `.when(Hover, |look| ..)` changes.
 #[derive(Clone, Debug, Default)]
 pub struct Paints(pub(crate) Paint);
 
@@ -413,11 +413,11 @@ impl Painted for Paints {
     }
 }
 
-/// A whole look: what a `.when(narrow(520.0), |own| ..)` changes, and a look with a name:
+/// A whole look: what a `.when(narrow(520.0), |look| ..)` changes, and a look with a name:
 ///
 /// ```ignore
-/// fn tile(own: Style) -> Style {
-///     own.fill(Color::Surface).corners(Corners::Tile).pad(Space::Medium)
+/// fn tile(look: Style) -> Style {
+///     look.fill(Color::Surface).corners(Corners::Tile).pad(Space::Medium)
 /// }
 ///
 /// column(face).styled(tile)

@@ -325,8 +325,8 @@ impl<V> View<V> {
     /// states, is clicked and dragged, and has a name. It lies over what is drawn before it.
     ///
     /// ```ignore
-    /// drawing(map).area("a", |own| {
-    ///     own.polygon(SITE_A).fill(Tone::Accent).named("Site A").on_click(Self::site)
+    /// drawing(map).area("a", |area| {
+    ///     area.polygon(SITE_A).fill(Tone::Accent).named("Site A").on_click(Self::site)
     /// })
     /// ```
     #[must_use]

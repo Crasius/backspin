@@ -151,7 +151,7 @@ where
 }
 
 /// A closure that holds what it needs, for a part that belongs to no struct:
-/// `.on_click(move || count.update(|own| *own += 1))`.
+/// `.on_click(move || count.update(|count| *count += 1))`.
 impl<A: 'static, F, O> Action<(), A, way::Bare> for F
 where
     F: Fn() -> O + 'static,

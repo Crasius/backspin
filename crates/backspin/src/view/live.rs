@@ -583,7 +583,7 @@ pub trait Read {
 /// fn counter() -> View {
 ///     let count = local("count", 0);
 ///     let more = count.clone();
-///     button(count.get().to_string()).on_click(move || more.update(|own| *own += 1))
+///     button(count.get().to_string()).on_click(move || more.update(|count| *count += 1))
 /// }
 /// ```
 ///
@@ -608,7 +608,7 @@ pub fn scope<R>(id: impl ToString, make: impl FnOnce() -> R) -> R {
 /// turned in it when others come and go.
 ///
 /// ```ignore
-/// column(each(&matches, |own| own.id, |own| self.card(own)))
+/// column(each(&matches, |played| played.id, |played| self.card(played)))
 /// ```
 pub fn each<T, V: IntoView, K: ToString>(
     items: impl IntoIterator<Item = T>,

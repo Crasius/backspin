@@ -61,7 +61,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `column(children: impl Children) -> View` | Below each other. |
 | `wrap(children: impl Children) -> View` | Side by side, going on in the next line. |
 | `grid(columns: u16, children: impl Children) -> View` | In so many columns, line after line. |
-| `table(rows: impl Children) -> View` | Rows below each other whose parts line up in columns, each as wide as it needs to be: `table(players.iter().map(\|own\| row((label(&own.name), text(own.kda)))).collect::<Vec<_>>())`. |
+| `table(rows: impl Children) -> View` | Rows below each other whose parts line up in columns, each as wide as it needs to be: `table(players.iter().map(\|player\| row((label(&player.name), text(player.kda)))).collect::<Vec<_>>())`. |
 | `stack(children: impl Children) -> View` | Over each other. |
 | `split(share: f32, first: impl IntoView, second: impl IntoView) -> View` | Two parts with a handle between them; the first gets this share of the width. |
 | `columns(least: f32, first: impl IntoView, second: impl IntoView) -> View` | Two halves of a page of settings, side by side; below each other where one of them would get less than `least`. |
@@ -391,18 +391,18 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 
 | | |
 |---|---|
-| `.fill(own: impl Into<Fills>)` | Its ground: `.fill(Tone::Accent)`, `.fill(Color::Surface)`, `.fill(asset("splash.png"))`, `.fill(Fill::along(90.0, [(0.0, top), (1.0, foot)]))`. |
+| `.fill(ground: impl Into<Fills>)` | Its ground: `.fill(Tone::Accent)`, `.fill(Color::Surface)`, `.fill(asset("splash.png"))`, `.fill(Fill::along(90.0, [(0.0, top), (1.0, foot)]))`. |
 | `.no_fill()` | No ground, for what has one by itself: a button, a card. |
-| `.ink(own: impl Into<Color>)` | The colour of its words and icons, and of all in it that say none of their own. |
+| `.ink(color: impl Into<Color>)` | The colour of its words and icons, and of all in it that say none of their own. |
 | `.muted()` | One step back, for words that matter less, in a `when`. |
 | `.edge(width: impl Into<Sides>, color: impl Into<Color>)` | The line around it, inside its room: `.edge(1.0, Color::Line)`, or on one side, `.edge(Sides::bottom(1.0), Color::Line)`. |
-| `.corners(own: impl Into<Corners>)` | How round it is: `.corners(8.0)`, `.corners(Corners::Card)`. |
+| `.corners(corners: impl Into<Corners>)` | How round it is: `.corners(8.0)`, `.corners(Corners::Card)`. |
 | `.raised()` | It stands a little over what is under it. |
 | `.floating()` | It floats far over what is under it. |
 | `.flat()` | It lies flat, for what stands higher by itself. |
-| `.opacity(own: impl Into<Amount>)` | From 0, gone, to 1. |
+| `.opacity(amount: impl Into<Amount>)` | From 0, gone, to 1. |
 | `.turn(degrees: impl Into<Amount>)` | In degrees, the way a clock runs. |
-| `.scale(own: impl Into<Amount>)` | 1 is its own size. |
+| `.scale(amount: impl Into<Amount>)` | 1 is its own size. |
 | `.shift(right: impl Into<Amount>, down: impl Into<Amount>)` | So many points to the right and down from where it stands. |
 | `.at(across: impl Into<Amount>, down: impl Into<Amount>)` | Where it stands in its `stack`, across and down: 0 at the start, 1 at the end, `.at(0.5, 0.5)` in the middle. |
 | `.by(across: f32, down: f32)` | Which point of itself stands at `Painted::at`, in shares of itself: words that begin at a third of a time line, `.at(0.33, 0.5).by(0.0, 0.5)`, a mark whose middle is on the place of a value, `.at(x.over(0.0, 1.0), 0.0).by(0.5, 0.0)`. |
@@ -410,7 +410,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.part(left: impl Into<Amount>, top: impl Into<Amount>, right: impl Into<Amount>, foot: impl Into<Amount>)` | Only this part of it is seen, in shares of it: from the left and the top to the right and the foot. |
 | `.hidden()` | Not seen and not to be clicked, and its place stays. |
 | `.shown()` | Seen again, in a `when`. |
-| `.cursor(own: Cursor)` | The pointer over it. |
+| `.cursor(cursor: Cursor)` | The pointer over it. |
 
 ## The room of a view, and of a `when(..)` that is not of the hand
 
@@ -418,32 +418,32 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 
 | | |
 |---|---|
-| `.gap(own: impl Into<Dist>)` | Between its children: `.gap(Space::Small)`, `.gap(6.0)`. |
+| `.gap(distance: impl Into<Dist>)` | Between its children: `.gap(Space::Small)`, `.gap(6.0)`. |
 | `.gaps(across: impl Into<Dist>, down: impl Into<Dist>)` | Between its children beside each other, and below each other. |
-| `.pad(own: impl Into<Pads>)` | Around its children: `.pad(Space::Large)`, `.pad(Pads::of(12.0, 6.0))`. |
-| `.width(own: impl Into<Length>)` | `.width(240.0)`, or a share of the room it is given: `.width(share(0.5))`. |
-| `.height(own: impl Into<Length>)` | As `Roomed::width`. |
+| `.pad(pads: impl Into<Pads>)` | Around its children: `.pad(Space::Large)`, `.pad(Pads::of(12.0, 6.0))`. |
+| `.width(width: impl Into<Length>)` | `.width(240.0)`, or a share of the room it is given: `.width(share(0.5))`. |
+| `.height(height: impl Into<Length>)` | As `Roomed::width`. |
 | `.max_width(points: f32)` | No wider than this, in points. |
 | `.max_height(points: f32)` | No higher than this, in points. |
 | `.min_width(points: f32)` | At least so wide, in points. |
 | `.min_height(points: f32)` | At least so high, in points. |
-| `.ratio(own: f32)` | Its width by its height: `.ratio(16.0 / 9.0)`. |
+| `.ratio(ratio: f32)` | Its width by its height: `.ratio(16.0 / 9.0)`. |
 | `.grow_by(shares: f32)` | Takes so many shares of the space left over; 0 takes none. |
 | `.across()` | Its children run across: a column that is a row where it is wide. |
 | `.down()` | Its children run down: a row that is a column where it is narrow. |
-| `.spread(own: Spread)` | Where its children stand in the direction they run in: `.spread(Spread::Between)`. |
-| `.align(own: Align)` | Where its children stand across the direction they run in: `.align(Align::Center)`. |
-| `.stands(own: Align)` | Where it stands itself across the direction it runs in, whatever its parent says. |
-| `.columns(own: impl IntoIterator<Item = Column>)` | The columns of a `grid` or a `table`: `.columns([Column::Points(40.0), Column::Share(1.0), Column::Fit])`. |
+| `.spread(spread: Spread)` | Where its children stand in the direction they run in: `.spread(Spread::Between)`. |
+| `.align(align: Align)` | Where its children stand across the direction they run in: `.align(Align::Center)`. |
+| `.stands(align: Align)` | Where it stands itself across the direction it runs in, whatever its parent says. |
+| `.columns(columns: impl IntoIterator<Item = Column>)` | The columns of a `grid` or a `table`: `.columns([Column::Points(40.0), Column::Share(1.0), Column::Fit])`. |
 | `.cells_from(least_width: f32)` | A `grid` with as many equal columns as have at least this width. |
 | `.span(columns: u16)` | Takes so many columns of the grid it is in. |
 | `.sticks()` | Stays at the top of what scrolls while its part passes. |
 | `.goes_first(rank: u16)` | In a row without room for all, those with the highest number go first, whole. |
-| `.scrolls(own: Scrolls)` | How a `scroll` scrolls: `.scrolls(Scrolls::across())`, or `.scrolls(Scrolls::down().following())` for a chat. |
+| `.scrolls(way: Scrolls)` | How a `scroll` scrolls: `.scrolls(Scrolls::across())`, or `.scrolls(Scrolls::down().following())` for a chat. |
 | `.gone()` | Not there: no place, no gap. |
 | `.there()` | There again, in a `when`. |
-| `.letters(own: impl Into<Letters>)` | How its words are set: `.letters(32.0)` for their size alone, `.letters(Letters::default().weight(800).spacing(-0.02))` for the rest. |
-| `.strong()` | Bolder, in a `when`: `.when(Selected, \|own\| own.strong())`. |
+| `.letters(letters: impl Into<Letters>)` | How its words are set: `.letters(32.0)` for their size alone, `.letters(Letters::default().weight(800).spacing(-0.02))` for the rest. |
+| `.strong()` | Bolder, in a `when`: `.when(Selected, \|look\| look.strong())`. |
 
 ## States, motion, hands, drag and drop, of a view and an area
 
@@ -452,9 +452,9 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | | |
 |---|---|
 | `.when(on: C, change: impl FnOnce(C::Changes) -> C::Changes)` | Changes the look for as long as something holds. |
-| `.styled(look: impl FnOnce(Style) -> Style)` | A look with a name, `fn tile(own: Style) -> Style`: `.styled(tile)`. |
+| `.styled(look: impl FnOnce(Style) -> Style)` | A look with a name, `fn tile(look: Style) -> Style`: `.styled(tile)`. |
 | `.eases(ease: impl Into<Ease>)` | Runs to another look instead of jumping there, in so many milliseconds: `.eases(120)`, `.eases(Ease::spring(240))`. |
-| `.appears(ease: impl Into<Ease>, from: impl FnOnce(Paints) -> Paints)` | Comes from this look when it was not there before: `.appears(160, \|own\| own.opacity(0.0).shift(0.0, 6.0))`. |
+| `.appears(ease: impl Into<Ease>, from: impl FnOnce(Paints) -> Paints)` | Comes from this look when it was not there before: `.appears(160, \|look\| look.opacity(0.0).shift(0.0, 6.0))`. |
 | `.appears_after(ms: u16, ease: impl Into<Ease>, from: impl FnOnce(Paints) -> Paints)` | `Alive::appears`, so many milliseconds later: `.appears_after(30 * at, ..)` for one row after the other. |
 | `.group(name: impl ToString)` | Gives it a name for what stands in it, `.when(within("card", Hover), ..)`, and for a `pointer` over it. |
 | `.on(trigger: G, a handler that gets what the trigger brings)` | What a hand does, and what happens then: a method, something in the app, or both. |
@@ -1216,7 +1216,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.other(work: impl Future<Output = crate::Result<R>> + 'static) -> crate::Result<R>` | What another add-on does with this one, over an interface it provides. |
 | `.game_closes(game: &str)` | A game closes while its last clips are still being written: it runs no more, and that it ended is told at `TestApp::game_ends`. |
 | `.game_ends(game: &str)` | The end of a game is told: of the run that closed before (`TestApp::game_closes`), else of the one that runs, which closes with this. |
-| `.addon(use_it: impl FnOnce(&T) -> R) -> R` | Does something with the add-on itself that no place leads to, or looks at what it holds: `app.addon(\|own\| own.count.get())`. |
+| `.addon(use_it: impl FnOnce(&T) -> R) -> R` | Does something with the add-on itself that no place leads to, or looks at what it holds: `app.addon(\|counter\| counter.count.get())`. |
 | `.game_starts(game: &str)` |  |
 | `.pick(title: &str, clips: impl IntoIterator<Item = ClipId>)` | Picks an entry of a clip's menu, a command, a tool, by its title or its words for standing alone. |
 | `.pick_entry(label: &str, clips: impl IntoIterator<Item = ClipId>)` | Picks an entry from a menu the add-on makes for these clips (`clip_entries`). |

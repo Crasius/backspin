@@ -518,13 +518,13 @@ fn a_retarget_during_a_recording_keeps_the_new_file_waiting_for_a_refused_resume
     let now = harness.control.clock.now();
     harness.control.runs[run].session.apply(Input::ToggleRecording { at: now }, true, now).unwrap();
     harness.control.runs[run].live.as_mut().unwrap().refuse_resumes(1);
-    let recordings = harness.control.last_recording;
+    let recordings = harness.control.writes.recordings();
 
     harness.see(&finals(), 7);
     let waiting = live(&harness, &finals());
     assert!(waiting.parked_since().is_some(), "the first resume try failed");
     assert!(waiting.feed.is_some() && !waiting.audio_feeds.is_empty(), "the new file's feeds wait");
-    assert_eq!(harness.control.last_recording, recordings + 1, "a new file");
+    assert_eq!(harness.control.writes.recordings(), recordings + 1, "a new file");
     assert!(harness.control.recording.is_some(), "it runs");
     assert!(harness.run(&finals()).session.recording(), "the session records on");
     assert_eq!(harness.failures(), [], "no CommandFailed");

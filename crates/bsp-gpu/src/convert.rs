@@ -16,7 +16,8 @@
 //!   dB), so the pass stays as it is. What a one-pixel coloured line loses is the 4:2:0 format's,
 //!   not this filter's.
 //! - **Scaling:** the [`ScalePlan`] of the source and output sizes (`size.rs`): texel loads when
-//!   both axes are 1:1, bilinear taps over each output pixel's footprint otherwise.
+//!   both axes are 1:1, bilinear taps over each output pixel's footprint otherwise. A source of
+//!   another shape than the output lies in its middle between black bars.
 //! - **HDR capture, SDR clip**: an FP16 scRGB source is tone-mapped to SDR in the same
 //!   dispatch (module `tone`), each output pixel once, after its scaling taps, which the sampler
 //!   averages in linear light; then the colour math above. The engine sets the map's state
@@ -39,8 +40,8 @@ use crate::shaders;
 use crate::size::ScalePlan;
 use crate::tone::{self, ToneState};
 
-/// 32-bit words of the shader's `Params` constant buffer (four 16-byte registers).
-const WORDS: usize = 16;
+/// 32-bit words of the shader's `Params` constant buffer (five 16-byte registers).
+const WORDS: usize = 20;
 
 /// Threads per group side (`numthreads(8, 8, 1)`); each thread writes a 2x2 block.
 const GROUP_SIDE: u32 = 8;
@@ -90,7 +91,7 @@ impl Converter {
         self.tone = state;
     }
 
-    /// Queues the conversion of `source` into `target`, scaled to `target`'s size. Nothing waits;
+    /// Queues the conversion of `source` into `target`, scaled to fit it. Nothing waits;
     /// NVENC reads `target` after the dispatch because both use the one immediate context.
     pub fn convert(
         &mut self,
@@ -166,5 +167,9 @@ fn constants(
         t1,
         t2,
         t3,
+        plan.at[0],
+        plan.at[1],
+        plan.picture.width,
+        plan.picture.height,
     ]
 }

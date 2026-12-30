@@ -64,7 +64,9 @@ fn extra(t: i64) -> Option<RawReport> {
 const GAME: u32 = 40;
 
 fn front() -> Arc<Front> {
-    let front = Front::new(Box::new(|| Some(GAME)));
+    // Its clock stands: no look comes too late.
+    let clock = ManualClock::new(Timestamp::default(), WallTime::default());
+    let front = Front::new(Arc::new(clock), Box::new(|| Some(GAME)));
     front.follow(GAME);
     Arc::new(front)
 }
@@ -80,6 +82,7 @@ fn poll(capture: &mut InputCapture, t: i64, in_front: &mut bool) {
         let ended =
             capture.keep(at_us(t * 1000), recorded(), in_front.then_some(GAME), || Duration::ZERO);
         assert_eq!(ended, None, "the session runs on");
+        capture.emptied(at_us(t * 1000));
     }
 }
 
@@ -113,7 +116,7 @@ fn drain(capture: &mut InputCapture, batch: &mut RawBatch, t: i64, in_front: &mu
         }
     }
     let mut heard = 0;
-    capture.drained(at_us((t + 2) * 1000), batch.reports(), |_, _| heard += 1);
+    capture.drained(at_us((t + 2) * 1000), (batch.reports(), false), |_, _| heard += 1);
     assert_eq!(heard, batch.reports().len());
     poll(capture, t + 2, in_front);
 }
@@ -201,6 +204,7 @@ impl HidApi for RidingKeyboard {
             self.next = (self.next + 1) % self.reports.len();
             assert!(reports.push(self.reports.get(self.next).map_or(&[][..], Vec::as_slice)));
         }
+        reports.complete();
         Wait::Reports
     }
 }

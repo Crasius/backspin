@@ -552,7 +552,7 @@ pub fn finder(value: &impl Bind<String>, lines: impl Children) -> View<String> {
 }
 
 /// Parts the user moves and sizes, on a board of `size` in units of your own. The app does the
-/// dragging and says where a part ends (`on_place`).
+/// dragging, and `.on_change(..)` gets where a part ends: keep the place and show the part there.
 #[track_caller]
 pub fn board(size: [f32; 2], parts: impl IntoIterator<Item = BoardPart>) -> View<Placed> {
     let parts = parts.into_iter().collect();

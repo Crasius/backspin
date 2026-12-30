@@ -74,7 +74,7 @@ board([660.0, 264.0], parts)
     .step(11.0)
     .picked(self.chosen.get())
     .on_pick(Self::choose)
-    .on_place(Self::placed)
+    .on_change(Self::placed)
 ```
 
 `placed` gets a `Placed` with the part's key, corner and size. Keep them and show the part there; a place you do not keep springs back.
@@ -92,7 +92,7 @@ A field writes into its `State` by itself, and every view that reads it follows.
 ```rust
 button("Reload").on_click(Self::reload),
 button("Open").on_click(Self::open.with(own.id)),
-item(&own.champion, ()).renamed(Self::rename.with(own.id)),
+item(&own.champion, ()).on_rename(Self::rename.with(own.id)),
 ```
 
 The methods get what stands in the brackets, and behind it what the user did: `fn reload(&self)`, `fn open(&self, id: Id)`, `fn rename(&self, id: Id, name: String)`.

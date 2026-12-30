@@ -80,7 +80,7 @@ impl Gallery {
     }
 
     fn renaming(&self) -> View {
-        item("Aces", ()).renamed(Self::typed).renaming(true)
+        item("Aces", ()).on_rename(Self::typed).renaming(true)
     }
 
     fn selected(&self) -> View {

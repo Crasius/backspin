@@ -72,6 +72,8 @@
 //!   a [`PictureLease`]: a copy on the card in a texture a shader reads, from a bounded pool.
 //! - **An export** in the worker process makes each frame of a new video from it with a
 //!   [`Composer`]: layers, size, bars, fade, in one pass into the encoder's input.
+//! - **A film**, a picture or a video laid over a clip, is drawn by a [`FilmPass`]: for the interface
+//!   into a texture, for an export into a layer's place in the [`Composer`].
 //! - **A still** is averaged and converted by a [`Shrinker`]; only the small RGBA picture comes
 //!   back. [`Shrinker::take`] is the one call here that waits for the GPU, on an event and without
 //!   holding the device: the thread that makes stills has nothing else to do. None of this runs in
@@ -82,6 +84,7 @@
 mod compose;
 mod convert;
 mod error;
+mod film;
 mod later;
 mod platform;
 mod pool;
@@ -100,12 +103,14 @@ mod measure_tests;
 pub use compose::{Colour, ColourRange, Composer, Composition, Layer, MAX_LAYERS};
 pub use convert::Converter;
 pub use error::GpuError;
+pub use film::{FilmBox, FilmPass, FilmPicture, Stands};
 pub use later::reads::Reads;
 pub use platform::texture::surface_size;
 pub use platform::{
     Adapter, AdapterChoice, AdapterInfo, CaptureTexture, DeviceRemoval, Fence, GPU_CLASS, GpuClass,
     GpuDevice, Hold, OutputFormat, OutputTexture, PictureArray, PictureFormat, PictureLayout,
-    PictureLease, Topology, card_of_display, gpu_class, list_adapters, software_device,
+    PictureLease, Sheet, Still, Topology, card_of_display, gpu_class, list_adapters,
+    software_device,
 };
 pub use pool::{Lease, MAX_SLOTS, PoolTexture, TexturePool};
 pub use regions::{MAX_REGIONS, READBACK_SLOTS, RegionStats};

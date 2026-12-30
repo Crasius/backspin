@@ -14,6 +14,8 @@
 //!   filter while another gets the exact code back by rounding.
 #![expect(unsafe_code, reason = "D3D11 texture and view creation and the copy between them")]
 
+pub(crate) mod sheet;
+
 use std::sync::{Arc, OnceLock};
 
 use bsp_model::units::FrameSize;
@@ -255,7 +257,7 @@ impl PictureLease {
     /// # Errors
     ///
     /// There are not as many samples as the picture has, or the card has no such texture.
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn of_samples(
         device: &Arc<GpuDevice>,
         format: PictureFormat,

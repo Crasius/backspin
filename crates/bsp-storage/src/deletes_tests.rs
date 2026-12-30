@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use bsp_cloud::target::fake::{Call, FakeTarget};
+use bsp_cloud::target::fake::{Call, FakeTarget, marked};
 use bsp_cloud::target::share::ShareTarget;
 use bsp_cloud::target::{
     ByteRange, Hold, ObjectPlan, Piece, PieceDone, Probe, RemoteRef, RemoteStat, Resume, Session,
@@ -35,20 +35,30 @@ fn beside(extension: &str) -> String {
 
 /// One PC sends the clip: a video, what lies beside it, and a sidecar that names the clip `id`.
 /// What its copy records.
-fn send(place: &FakeTarget, (id, video): (u32, &[u8]), files: &[&str]) -> CloudCopy {
-    let own = place.put_object(VIDEO, video);
+fn send(place: &FakeTarget, sent: (u32, &[u8]), files: &[&str]) -> CloudCopy {
+    send_as(place, VIDEO, sent, files)
+}
+
+/// The same with the video as `object`.
+fn send_as(
+    place: &FakeTarget,
+    object: &str,
+    (id, video): (u32, &[u8]),
+    files: &[&str],
+) -> CloudCopy {
+    let own = place.put_object(object, video);
     let mut objects = Objects { version: own.stat.version.clone(), ..Objects::default() };
     for extension in files {
         let bytes = match *extension {
             SIDECAR => sidecar(id, "sent"),
             other => [other.as_bytes(), video].concat(),
         };
-        let stored = place.put_object(&beside(extension), &bytes);
+        let stored = place.put_object(&object.replace("mp4", extension), &bytes);
         objects.beside.insert((*extension).to_owned(), stored);
     }
     CloudCopy {
         target: TargetId::new("main").unwrap(),
-        object: VIDEO.to_owned(),
+        object: object.to_owned(),
         beside: BTreeMap::new(),
         sent: BTreeMap::new(),
         objects,
@@ -65,6 +75,42 @@ fn send(place: &FakeTarget, (id, video): (u32, &[u8]), files: &[&str]) -> CloudC
 /// The same copy as a build before this one recorded it.
 fn of_before(copy: &CloudCopy) -> CloudCopy {
     CloudCopy { objects: Objects::default(), ..copy.clone() }
+}
+
+/// Under a name that was given once all of it is the clip's, and nobody has to tell: what the copy recorded,
+/// what another PC with the same clip put there since, what a build that kept no record sent, and where
+/// versions are kept what lay there before. Also with a key that is told nothing of what is not there.
+#[test]
+fn beside_a_name_that_was_given_once_all_of_it_goes() {
+    for (keeps_versions, is_recorded, may_list) in [
+        (false, true, true),
+        (false, false, true),
+        (true, true, true),
+        (true, false, true),
+        (true, true, false),
+    ] {
+        let place = FakeTarget::new();
+        if keeps_versions {
+            place.keep_versions();
+        }
+        let own = send_as(&place, &marked("Test/clip.mp4", 1), (7, b"one"), &BESIDE);
+        let copy = if is_recorded { own.clone() } else { of_before(&own) };
+        if may_list {
+            for extension in [PICTURE, SIDECAR] {
+                let object = own.sibling(extension).unwrap();
+                for of in [7, 8] {
+                    place.put_object(&object, &sidecar(of, "of another PC"));
+                }
+            }
+        } else {
+            let refused = TargetError::new(Problem::KeysRefused, "no list");
+            place.fail_next(Call::Stat, BESIDE.len(), &refused);
+        }
+        let other = send_as(&place, &marked("Test/clip.mp4", 2), (7, b"one"), &BESIDE);
+        assert_eq!(delete_copy(&place, CLIP, &copy), Ok(Deleted::Whole));
+        assert_eq!(place.objects().len(), 5, "another PC's upload stays whole");
+        assert!(place.object(&other.object).is_some() && place.object(&own.object).is_none());
+    }
 }
 
 /// Regression: what lay beside the video went by its name before anybody looked, and the video by

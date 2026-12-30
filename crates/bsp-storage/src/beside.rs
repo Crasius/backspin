@@ -10,9 +10,9 @@
 //!   went since it last had none, for the page.
 //! - **Sending them** ([`send`]) is a job of the storage's own (`crate::uploads::jobs`): the video
 //!   never goes again. The new copy is recorded before what it replaced is deleted, and only while
-//!   the clip still has the copy the job began with ([`CopyPatch::Renew`]); a copy deleted meanwhile
-//!   takes what was sent with it. When the clip itself is not where it was, it may only have got another
-//!   name: what was sent stays. So nobody else may record what a job sends: a storage that looks
+//!   the clip still has the copy the job began with ([`CopyPatch::Renew`]). When it is not recorded, what
+//!   was sent goes only where the video is gone too ([`delete_unowned`]): a clip that only got another name
+//!   still has its copy. So nobody else may record what a job sends: a storage that looks
 //!   at the place for the files of other PCs leaves those of its own jobs alone.
 //! - **An input track that was removed** (`Sidecar::input_removed`) goes from the place in the same
 //!   job, before anything is sent, and the copy recorded then no longer names it. One that somebody else
@@ -26,14 +26,14 @@
 //! - **Deleting any of them** takes the object that was sent and no other one (`crate::deletes`).
 //! - **What a new copy came in the place of** ([`CloudCopy::left`]) goes in the same job, when it could
 //!   not go right after the upload. When the place lacks the new one and the clip's video is here, the copy
-//!   it had before is the one it has again, unchecked: the video goes up once more as after any cut.
+//!   is noted as gone and the video goes up once more, as one without a copy.
 
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::io;
 use std::path::{Path, PathBuf};
 
 use bsp_cloud::beside::{INPUT, PICTURE, SIDECAR, behind, digest, holds_removed_input};
-use bsp_cloud::target::{ErrorClass, Problem, Recorded, Target, TargetError, read_whole};
+use bsp_cloud::target::{ErrorClass, Problem, Recorded, Target, TargetError, read_whole, there};
 use bsp_cloud::transfer::{BesideUpload, TransferError};
 use bsp_cloud::{CloudCopy, TargetId};
 use bsp_i18n::{Kept, text};
@@ -229,14 +229,14 @@ pub fn send(with: &Sender<'_>, video: &Path) -> Result<(), TransferError> {
     let drops = holds_removed_input(&entry, &copy);
     let dropped = if drops { drop_input(with.target, &mut copy) } else { Ok(()) };
     let tidied = if copy.verified { delete_left(with.target, entry.id, &mut copy) } else { Ok(()) };
-    if tidied.is_err()
-        && let Some(before) = before_lost(with.target, &entry, &copy)
-    {
-        let now = before.into_copy_of(with.addon.clone(), &was.label);
+    if tidied.is_err() && is_lost(with.target, &entry, &copy) {
+        let now = copy.lost().into_copy_of(with.addon.clone(), &was.label);
         let patch = CopyPatch::Renew { was: was.clone(), now };
-        patch_copy(&entry.sidecar_path, entry.id, &patch).map_err(not_recorded)?;
+        let is_noted = patch_copy(&entry.sidecar_path, entry.id, &patch).map_err(not_recorded)?;
         let why = text!("beside.goes_again");
-        return Err(TransferError::Target(TargetError::new(Problem::Rejected, why)));
+        let said = || Err(TransferError::Target(TargetError::new(Problem::Rejected, why)));
+        // Somebody else changed the copy meanwhile: the next look at the library sees which it is.
+        return if is_noted { said() } else { Ok(()) };
     }
     let dropped = dropped.and(tidied.map_err(|error| TransferError::Target(of_one_clip(error))));
     if files.is_empty() && copy == on_file {
@@ -254,9 +254,9 @@ pub fn send(with: &Sender<'_>, video: &Path) -> Result<(), TransferError> {
     let patch = CopyPatch::Renew { was: was.clone(), now: renewed };
     match patch_copy(&entry.sidecar_path, entry.id, &patch) {
         Ok(true) => delete_replaced(with, &copy, &now),
-        Ok(false) => delete_unowned(with, video, (&copy, &now)),
+        Ok(false) => delete_unowned(with, (&copy, &now)),
         Err(source) => {
-            delete_unowned(with, video, (&copy, &now));
+            delete_unowned(with, (&copy, &now));
             return Err(not_recorded(source));
         }
     }
@@ -267,16 +267,11 @@ fn not_recorded(source: io::Error) -> TransferError {
     TransferError::File { what: text!("beside.not_recorded").into(), source }
 }
 
-/// The copy that `copy` of the clip of `entry` came in the place of, when the place says that `copy` is not
-/// there and the clip's video is here (module doc). It stands for nothing.
-fn before_lost(line: &dyn Target, entry: &ClipEntry, copy: &CloudCopy) -> Option<CloudCopy> {
+/// Whether the place says that `copy` of the clip of `entry` is not there while its video is here (module
+/// doc).
+fn is_lost(line: &dyn Target, entry: &ClipEntry, copy: &CloudCopy) -> bool {
     let is_here = entry.video_path.exists() && copy.matches_video(entry.size, entry.modified);
-    if !is_here || !matches!(line.hold(&copy.video()), Ok(None)) {
-        return None;
-    }
-    let mut left = copy.left.clone();
-    let before = left.pop()?;
-    Some(CloudCopy { verified: false, left, ..before })
+    is_here && matches!(line.hold(&copy.video()), Ok(None))
 }
 
 /// Deletes the input track beside the video of `copy`, which then names it no more, and goes on
@@ -327,25 +322,20 @@ fn others<'a>(one: &'a CloudCopy, other: &'a CloudCopy) -> impl Iterator<Item = 
     extensions.filter_map(|own| one.stored(own).filter(|_| one.stored(own) != other.stored(own)))
 }
 
-/// Deletes what was sent for a copy that is not recorded any more, or could not be recorded (module
-/// doc). A file that took another's name stays while a copy here has the video beside it, and when nobody
-/// can say whether one has.
-fn delete_unowned(with: &Sender<'_>, video: &Path, (before, now): (&CloudCopy, &CloudCopy)) {
+/// Deletes what was sent for a copy that could not be recorded, or was deleted meanwhile (module doc). Where
+/// the place names its objects nobody else knows of them. Elsewhere they took the names beside the video:
+/// they stay while the place has that one, or does not say, and then only those go that are surely what was
+/// sent. A file that was only found there, or is of a place that tells no two of the same bytes apart, stays.
+fn delete_unowned(with: &Sender<'_>, (before, now): (&CloudCopy, &CloudCopy)) {
     if !now.beside.is_empty() {
         return delete_replaced(with, now, before);
     }
-    if !video.with_extension(SIDECAR).exists() {
-        tracing::warn!("The files beside {} stay at the place: their clip moved.", now.object);
+    if !matches!(there(with.target, &now.object), Ok(None)) {
+        tracing::warn!("The files beside {} stay at the place with it.", now.object);
         return;
     }
-    let is_ours = |entry: ClipEntry| {
-        CloudCopy::on_addon(&entry.sidecar, with.addon.as_str(), with.target_id)
-            .is_some_and(|copy| copy.object == now.object)
-    };
-    if read_listed(video).is_ok_and(is_ours) {
-        return;
-    }
-    for own in others(now, before) {
+    let is_sure = |own: &Recorded| with.target.is_once(&own.object) || own.stat.version.is_some();
+    for own in others(now, before).filter(is_sure) {
         delete_or_say(with.target, &own);
     }
 }

@@ -15,7 +15,8 @@
 //! - A file that is gone here stays on the target: the copy is there to bring it back. An input track
 //!   the sidecar says was removed (`Sidecar::input_removed`) is the exception: it has to go there
 //!   too ([`holds_removed_input`]), whatever became of the video here.
-//! - A video here that is not the copy's any more takes its files along when it goes up itself.
+//! - A video here that is not the copy's any more, or whose copy is gone, takes its files along when it goes
+//!   up itself.
 //!
 //! # Labels
 //! A target that names objects by itself takes a name as a label, and two uploads may have the
@@ -63,7 +64,7 @@ pub(crate) fn mark_of(extension: &str, path: &Path) -> Option<u64> {
 /// The files of `entry` that changed since `copy` took them, in the order they are sent, by their
 /// extension; `is_here` while its video is on this PC (module doc).
 pub fn behind(entry: &ClipEntry, copy: &CloudCopy, is_here: bool) -> Vec<(&'static str, PathBuf)> {
-    if is_here && !copy.matches_video(entry.size, entry.modified) {
+    if is_here && (copy.objects.gone || !copy.matches_video(entry.size, entry.modified)) {
         return Vec::new();
     }
     let sent = |extension: &str| copy.sent.get(extension).copied();

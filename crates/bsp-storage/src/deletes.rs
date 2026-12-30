@@ -4,7 +4,9 @@
 //! - **The video decides, and it goes first.** One that is not the one that was sent is somebody
 //!   else's, and then so is what lies beside it: all of it stays ([`Deleted::Replaced`]). One that is
 //!   gone is no reason to leave the rest.
-//! - **Each file beside it goes by its own record** ([`delete_beside`]). Another one in the place of the
+//! - **Beside a video whose name was given once** ([`Target::is_once`]) all of it is the clip's, also what
+//!   another PC with the same clip put there since: it goes, whatever is recorded of it.
+//! - **Elsewhere each file goes by its own record** ([`delete_beside`]). Another one in the place of the
 //!   recorded one stays, and so does one without a record, from before records were kept: a sidecar that
 //!   names the clip says nothing about what lies beside it. Only the sidecar says itself whose it is, so it
 //!   goes without a record too, and when another PC with the same clip replaced it since. It goes as the
@@ -152,20 +154,32 @@ fn delete_one(
 /// How an object goes: [`Target::delete`] or [`Target::retire`].
 pub type Delete<'a> = dyn Fn(&Recorded) -> Result<(), TargetError> + 'a;
 
-/// Deletes the file of `copy` with `extension` beside its video by its record (module doc). Whether
-/// nothing is left under its name.
+/// Deletes the file of `copy` with `extension` beside its video (module doc). Whether nothing is left under
+/// its name.
 pub fn delete_beside(
     line: &dyn Target,
     copy: &CloudCopy,
     extension: &str,
     delete: &Delete<'_>,
 ) -> Result<bool, TargetError> {
-    if let Some(own) = copy.stored(extension) {
-        return is_gone(delete(&own));
-    }
+    let own = copy.stored(extension);
+    let gone = own.as_ref().map(|own| is_gone(delete(own))).transpose()?;
     // None where the place names its objects and has none of it.
     let Some(object) = copy.sibling(extension) else { return Ok(true) };
-    Ok(there(line, &object)?.is_none())
+    let may_have_more = own.is_none_or(|own| own.stat.version.is_some());
+    if !line.is_once(&object) || !may_have_more {
+        return gone.map_or_else(|| Ok(there(line, &object)?.is_none()), Ok);
+    }
+    // A place that keeps versions has the one before when the newest is gone.
+    loop {
+        match there(line, &object) {
+            Ok(Some(stat)) => is_gone(delete(&Recorded { object: object.clone(), stat }))?,
+            // It says no more of what is not there to a key that may not list.
+            Err(error) if gone.is_some() && error.is(Problem::KeysRefused) => return Ok(true),
+            Ok(None) => return Ok(true),
+            Err(error) => return Err(error),
+        };
+    }
 }
 
 /// Deletes the sidecar beside the video of `copy`, which is gone, when it says that it is `clip`'s. Whether

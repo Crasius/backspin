@@ -51,7 +51,7 @@ use bsp_model::clip::Sidecar;
 use bsp_model::ids::ClipId;
 use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
-use bsp_store::library::{self, Beside, ClipEntry, CopyPatch, add_remote};
+use bsp_store::library::{self, Beside, ClipEntry, add_remote};
 use bsp_store::{AppPaths, settings_file};
 
 use self::known::Memory;
@@ -239,10 +239,9 @@ impl Look {
         let is_gone = |entry: &&ClipEntry| {
             self.copy_of(entry).is_some_and(|copy| !there.contains(&*copy.object))
         };
-        let addon = self.addon.clone();
-        let patch = CopyPatch::Remove { addon, target: self.place.as_str().to_owned() };
         let forget = |entry: &ClipEntry| {
-            let patched = patch_own_copy(&entry.sidecar_path, entry.id, &patch);
+            let copy = self.copy_of(entry)?;
+            let patched = patch_own_copy(entry, &self.addon, &copy, |_gone| None);
             if let Err(error) = &patched {
                 tracing::warn!("The sidecar of clip {} still names its copy: {error}", entry.id);
             }

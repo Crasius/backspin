@@ -168,8 +168,10 @@ impl Yard {
             }
             DELETE_REMOTE => {
                 self.there.lock().unwrap().remove(&object);
-                let gone = CopyPatch::Remove { addon, target: "main".to_owned() };
-                patch_copy(&entry.sidecar_path, entry.id, &gone).unwrap();
+                let copies = read_listed(&entry.video_path).unwrap().sidecar.copies;
+                if let Some(was) = copies.into_iter().find(|copy| copy.addon == addon) {
+                    patch_copy(&entry.sidecar_path, entry.id, &CopyPatch::Remove { was }).unwrap();
+                }
             }
             REMOVE_FROM_PC => {
                 assert!(self.has(place, n), "a removal without a copy");

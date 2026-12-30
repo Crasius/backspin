@@ -36,7 +36,7 @@ pub mod fake;
 pub mod s3;
 pub mod share;
 
-use std::io::Read;
+use std::io::{self, Read};
 
 use bsp_i18n::{Kept, kept, text};
 use serde::{Deserialize, Serialize};
@@ -44,9 +44,10 @@ use serde::{Deserialize, Serialize};
 use crate::CloudCopy;
 use bsp_model::ids::ClipId;
 use bsp_model::time::TimeSpan;
+use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
-use crate::verify::Md5;
+use crate::verify::{Md5, bare_etag};
 
 /// Bytes of one ranged read of [`read_whole`] (our own).
 const READ: u64 = 4 << 20;
@@ -79,7 +80,7 @@ pub trait Target: Send + Sync {
     /// The unfinished uploads of `object` (its name under the target's root), or with `None`
     /// every one under the root, whoever began them. A target may answer the second with
     /// fewer than there are: `MinIO` lists unfinished uploads by their object's whole name only.
-    fn unfinished(&self, object: Option<&str>) -> Result<Vec<Session>, TargetError>;
+    fn unfinished(&self, object: Option<&str>) -> Result<Vec<Unfinished>, TargetError>;
     /// What the target holds for a finished upload: size and checksum, as far as it tells.
     fn stat(&self, remote: &RemoteRef) -> Result<RemoteStat, TargetError>;
     /// Bytes of a stored object from `range.start`, at most `into.len()` and `range.len` of
@@ -91,7 +92,34 @@ pub trait Target: Send + Sync {
         range: ByteRange,
         into: &mut [u8],
     ) -> Result<usize, TargetError>;
-    /// Deletes a stored object (module doc, Deleting).
+    /// The same for a range that is too long for one piece of memory: `into` takes the bytes as they
+    /// come. How many did; fewer than asked for is no failure, the rest is asked for again.
+    fn fetch(
+        &self,
+        remote: &RemoteRef,
+        range: ByteRange,
+        into: &mut dyn Sink,
+    ) -> Result<u64, TargetError> {
+        let room = into.room();
+        let len = u64::try_from(room.len()).unwrap_or(u64::MAX).min(range.len);
+        let read = self.read(remote, ByteRange { len, ..range }, room)?;
+        into.came(read).map_err(|_told_by_the_sink| TargetError::stopped(text!("call.read")))?;
+        Ok(u64::try_from(read).unwrap_or(0))
+    }
+    /// Whether something else took the place of the object `remote` names, a file of `clip`; asked
+    /// before it is deleted. One that is gone was not replaced.
+    fn is_replaced(&self, remote: &RemoteRef, _clip: ClipId) -> Result<bool, TargetError> {
+        match self.stat(remote) {
+            Ok(stat) => {
+                let differs = |own: &String| bare_etag(own) != bare_etag(&stat.etag);
+                Ok(remote.etag.as_ref().is_some_and(differs))
+            }
+            Err(error) if error.is(Problem::Missing) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+    /// Deletes a stored object (module doc, Deleting). With an `ETag` in `remote`, one that took its
+    /// place stays, and the answer is [`Problem::Replaced`].
     fn delete(&self, remote: &RemoteRef) -> Result<(), TargetError>;
     /// Closes every connection to the target now; a call in flight on another thread fails at
     /// once instead of waiting on its socket. Later calls connect anew.
@@ -195,6 +223,14 @@ pub struct Session {
     pub clip: Option<ClipId>,
 }
 
+/// An upload the target holds unfinished, whoever began it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unfinished {
+    pub session: Session,
+    /// When it began, or was written to last; `None` where the target does not say.
+    pub since: Option<WallTime>,
+}
+
 /// A piece the target holds of an unfinished upload.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HeldPiece {
@@ -257,6 +293,14 @@ pub struct RemoteStat {
     pub size: ByteSize,
     pub etag: String,
     pub crc64nvme: Option<u64>,
+}
+
+/// Takes the bytes of a range as they come ([`Target::fetch`]).
+pub trait Sink {
+    /// Memory for the next bytes: never none before the range is whole.
+    fn room(&mut self) -> &mut [u8];
+    /// `count` bytes came into it. A failure ends the call.
+    fn came(&mut self, count: usize) -> io::Result<()>;
 }
 
 /// `len` bytes from `start`.

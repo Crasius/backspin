@@ -53,7 +53,13 @@ const WHOLE: [&str; 4] = ["Round 1.bspinput", "Round 1.jpg", "Round 1.json", "Ro
 fn a_copied_clip_is_whole_and_the_folder_opens_as_a_clips_folder() {
     let (scratch, entry, root) = world("folder-copy");
     assert_eq!(find_in_folder(&root, &entry).unwrap(), None);
-    let video = copy_to_folder(&root, &entry, &entry.sidecar, &on).unwrap();
+    let told = Cell::new(0);
+    let counts = |_| {
+        told.set(told.get() + 1);
+        true
+    };
+    let video = copy_to_folder(&root, &entry, &entry.sidecar, &counts).unwrap();
+    assert_eq!(told.get(), 2, "two steps of writing, and nothing is read back");
     assert_eq!(files(&root), WHOLE);
     assert_eq!(fs::read(&video).unwrap(), fs::read(&entry.video_path).unwrap());
     assert_eq!(find_in_folder(&root, &entry).unwrap(), Some(video));

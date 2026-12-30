@@ -1,12 +1,13 @@
 //! Moving the clips of one storage place away: to another storage place, back to this PC, or into a
 //! folder of the user's choice. The app takes the clips one after another through jobs the add-ons
-//! already have, so no add-on knows another one, and does itself what no add-on is there for.
+//! already have, so no add-on knows another one, and does itself what no add-on is there for. While
+//! one goes up, the next one's video is fetched (`ahead`).
 //!
 //! | Step | Who | What |
 //! |---|---|---|
 //! | Getting the video | the place the clips leave ([`FETCH_VIDEO`]) | only where the video is not on this PC |
 //! | Copying to a place | the place they go to ([`UPLOAD_NOW`]) | done once the clip's sidecar names a checked copy there |
-//! | Copying to a folder | the app (`bsp_store::library::clip_move::folder`) | done once the video was read back and has its name |
+//! | Copying to a folder | the app (`bsp_store::library::clip_move::folder`) | done once the video is written, flushed and has its name |
 //! | Checking the copy | the place they go to ([`CHECK_COPY`]), the app in a folder | directly before a delete, and for a copy a place had before the move |
 //! | Deleting | the place they leave ([`DELETE_REMOTE`]) | only when the user chose it |
 //! | Removing | the place whose copy stays ([`REMOVE_FROM_PC`]) | only a video the move fetched |
@@ -26,11 +27,11 @@
 //!   neither the limits nor an add-on takes it later.
 //! - **To a folder** the copy has the same mark for the day the folder is opened as a clips folder.
 //!   A folder that is away or full holds the move.
-//! - **The check** (`check`) asks the second place at that moment, on the folder, bucket or account
+//! - **The check** asks the second place at that moment, on the folder, bucket or account
 //!   it has now, whether it holds the copy that is recorded. Its yes counts for the step that
 //!   follows at once; whatever holds the move back in between ends it. Its no sends the clip up
 //!   again. No answer is neither: nothing is deleted and nothing goes up again, the card says why,
-//!   and the move asks again after [`check::ASK_AGAIN`] s.
+//!   and the move asks again after [`jobs::ASK_AGAIN`] s.
 //! - **One step at a time** ([`Doing`]): the worker's look or copy (`worker`), an add-on's job or
 //!   an upload (`jobs`). The end of each comes with an event: the worker's wake, the job's note,
 //!   the add-on's slots. A place that is switched off ends its job without one
@@ -49,13 +50,13 @@
 //!   PC ([`Way::needs`]), and a clip whose video the move did not fetch needs none.
 //! - **The place the clips left** does not upload them again by itself: the look that decides on
 //!   the delete writes `Sidecar::moved_from` first.
-//! - **A clip on its way** is the move's alone ([`holds`]): no trim and no re-encode starts on it, it
+//! - **A clip on its way**, and the next one once it is fetched, is the move's alone ([`holds`]): no trim and no re-encode starts on it, it
 //!   is not renamed or deleted (`writes`), and the move passes over a clip one of them works on. The
 //!   storage add-ons' own rules leave it alone too (`bsp_store::library::clip_move`), so a video that was
 //!   on this PC before the move stays there.
 //! - **What the user sees**: `view` has the move that runs, `plan` the next one.
 
-mod check;
+mod ahead;
 mod ends;
 mod gate;
 mod ground;
@@ -119,6 +120,8 @@ pub struct Moves {
     doing: Doing,
     /// What the move knows of the clip on its way beside its files.
     way: Way,
+    /// The clip after it, whose video is fetched meanwhile.
+    ahead: Option<ahead::Ahead>,
     in_a_row: u8,
     /// The second try of a step waits until this input time.
     again_at: Option<f64>,
@@ -195,7 +198,7 @@ impl Moves {
         let (paths, free) = (parts.paths.clone(), parts.free_space);
         let (run, is_unread) = run::load(&paths.clip_move_file());
         let held = writes::Held::guarding(parts);
-        held.set(run.as_ref().and_then(|run| run.current));
+        held.set(run.as_ref().and_then(|run| run.current).into_iter().collect());
         Self {
             run,
             paths,
@@ -207,6 +210,7 @@ impl Moves {
             left: Vec::new(),
             doing: Doing::Idle,
             way: Way::default(),
+            ahead: None,
             in_a_row: 0,
             again_at: None,
             quiet: Vec::new(),
@@ -221,6 +225,7 @@ impl Moves {
     #[cfg(test)]
     pub fn is_working(&self) -> bool {
         matches!(self.doing, Doing::Working { .. })
+            || self.is_looking_ahead()
             || self.window.as_ref().is_some_and(plan::Window::is_asking_disk)
     }
 
@@ -242,6 +247,23 @@ impl Moves {
         self.run.as_ref()?.current
     }
 
+    /// The clips that are the move's alone now: the one on its way, and the next one when its video
+    /// is or was fetched.
+    fn clips(&self) -> impl Iterator<Item = ClipId> {
+        self.clip().into_iter().chain(self.next_clip())
+    }
+
+    /// The clip whose turn is next because the move fetches its video, or did.
+    fn next_clip(&self) -> Option<ClipId> {
+        let (ahead, run) = (self.ahead.as_ref()?, self.run.as_ref()?);
+        (ahead.is_busy() || run.fetched.contains(&ahead.clip)).then_some(ahead.clip)
+    }
+
+    /// Whether the look at the next clip may write the move now.
+    fn is_looking_ahead(&self) -> bool {
+        self.ahead.as_ref().is_some_and(ahead::Ahead::is_looking)
+    }
+
     fn is_stopping(&self) -> bool {
         self.run.as_ref().is_some_and(|run| run.stopping)
     }
@@ -256,6 +278,7 @@ impl Moves {
 
     /// The move is over for good: another one takes its place, or the user closed it.
     fn put_down(&mut self) {
+        self.quiet.extend(self.ahead.take().and_then(|ahead| ahead.job()));
         self.left.extend(self.run.take().into_iter().flat_map(|run| run.fetched));
         self.unsaved = true;
     }
@@ -282,7 +305,7 @@ impl Moves {
 
 /// Whether the move works on `clip` now (module doc).
 pub fn holds(app: &App, clip: ClipId) -> bool {
-    app.moves.clip() == Some(clip)
+    app.moves.clips().any(|held| held == clip)
 }
 
 /// Once a pass: what a worker found, the upload under way, and the next step (module doc).
@@ -293,7 +316,7 @@ pub fn follow(app: &mut App, ctx: &Context) {
     }
     take_worked(app, ctx);
     go(app, ctx);
-    app.moves.held.set(app.moves.clip());
+    app.moves.held.set(app.moves.clips().collect());
     save(app, ctx);
 }
 
@@ -302,6 +325,7 @@ fn go(app: &mut App, ctx: &Context) {
     if !app.moves.left.is_empty() {
         return;
     }
+    ahead::follow(app, ctx);
     if app.moves.going().is_none() {
         app.moves.waits = None;
         app.moves.way.is_proven = false;
@@ -313,7 +337,8 @@ fn go(app: &mut App, ctx: &Context) {
     }
     jobs::follow_upload(app);
     jobs::follow_job(app);
-    if matches!(app.moves.doing, Doing::Idle) && !stop_now(app) {
+    let is_free = matches!(app.moves.doing, Doing::Idle) && !app.moves.is_looking_ahead();
+    if is_free && !stop_now(app) {
         advance(app, ctx);
     }
     let part = view::part_of_way(app);
@@ -348,7 +373,7 @@ fn advance(app: &mut App, ctx: &Context) {
     let left = app.moves.again_at.map(|at| at - now).filter(|left| *left > 0.0 && !is_cut);
     if let Some(left) = left {
         app.moves.way.is_proven = false;
-        app.moves.waits = check::unanswered(app);
+        app.moves.waits = jobs::unanswered(app);
         return ctx.request_repaint_after(Duration::from_secs_f64(left));
     }
     app.moves.again_at = None;
@@ -356,8 +381,9 @@ fn advance(app: &mut App, ctx: &Context) {
     next(app, ctx);
 }
 
-/// Ends a stopped move at once when no clip is on its way; whether it did. One whose video the move
-/// did not fetch is put away in any case, whatever its next step was.
+/// Ends a stopped move at once when no clip is on its way and none is left whose video the move
+/// fetched; whether nothing more starts in this pass. A clip whose video the move did not fetch is
+/// put away in any case, whatever its next step was.
 fn stop_now(app: &mut App) -> bool {
     let Some(run) = app.moves.going().filter(|run| run.stopping) else { return false };
     if run.current.is_some() {
@@ -365,6 +391,12 @@ fn stop_now(app: &mut App) -> bool {
             app.moves.way.gives_up.get_or_insert(GivesUp::Stopped);
         }
         return false;
+    }
+    if let Some(at) = run.waiting.iter().position(|clip| run.fetched.contains(clip)) {
+        run.current = run.waiting.remove(at);
+        app.moves.way = Way { gives_up: Some(GivesUp::Stopped), ..Way::default() };
+        app.moves.unsaved = true;
+        return ahead::take(app);
     }
     run.ended = true;
     run.stopping = false;
@@ -376,7 +408,8 @@ fn stop_now(app: &mut App) -> bool {
 /// Writes the move down when it changed and no other task of it runs, so two writes never race.
 fn save(app: &mut App, ctx: &Context) {
     let is_reading = !app.moves.left.is_empty() && app.library.is_loading();
-    if !app.moves.unsaved || !matches!(app.moves.doing, Doing::Idle) || is_reading {
+    let is_free = matches!(app.moves.doing, Doing::Idle) && !app.moves.is_looking_ahead();
+    if !app.moves.unsaved || !is_free || is_reading {
         return;
     }
     app.moves.unsaved = false;
@@ -398,7 +431,9 @@ fn next(app: &mut App, ctx: &Context) {
         if run.waiting.is_empty() {
             return end(app, ctx);
         }
-        let Some(at) = run.waiting.iter().position(|clip| !is_busy(app, *clip)) else {
+        let next = app.moves.next_clip();
+        let is_next = |clip: &ClipId| next.map_or_else(|| !is_busy(app, *clip), |own| own == *clip);
+        let Some(at) = run.waiting.iter().position(is_next) else {
             app.moves.waits = Some(gate::wait(t!("moves.clips_busy")));
             return;
         };
@@ -406,6 +441,9 @@ fn next(app: &mut App, ctx: &Context) {
         app.moves.unsaved = true;
         if let Some(run) = &mut app.moves.run {
             run.current = run.waiting.remove(at);
+        }
+        if ahead::take(app) {
+            return;
         }
     }
     look(app, ctx);

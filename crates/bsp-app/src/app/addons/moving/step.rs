@@ -29,7 +29,7 @@
 //! | its video here is another one (it was cut since) | [`Step::Differs`]: the copy stays |
 //! | its video here, nothing left | [`Step::Done`] |
 //!
-//! **To a folder** the app itself copies and reads back:
+//! **To a folder** the app itself copies, and reads back before something is deleted:
 //!
 //! | The clip | Step |
 //! |---|---|

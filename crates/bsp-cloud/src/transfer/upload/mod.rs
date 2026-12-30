@@ -83,7 +83,6 @@
 
 mod book;
 
-use std::collections::BTreeSet;
 use std::io;
 use std::path::Path;
 
@@ -94,7 +93,7 @@ use bsp_model::ids::ClipId;
 use self::book::Book;
 use super::file::Source;
 use super::summing::{Sum, Summing, unread_as};
-use super::{Lane, PartPlan, Transfer, TransferError, abort_leftovers, spawn};
+use super::{Lane, PartPlan, Transfer, TransferError, abort_leftovers, is_over, spawn};
 use crate::journal::{self, Journal, MAX_STALLED, Opening};
 use crate::pace::Watched;
 use crate::target::{
@@ -258,15 +257,16 @@ impl Uploading<'_, '_> {
         if plan.is_single() { Proof::Ahead } else { self.target.proof() }
     }
 
-    /// Aborts what is unfinished of this upload's object: uploads whose journal was lost
-    /// (`super::leftovers`). No journal names one of them, since this upload starts fresh. A
-    /// target that cannot list them keeps them until they expire there.
+    /// Aborts what is unfinished of this upload's object and nobody goes on with
+    /// (`super::leftovers`). A target that cannot list them keeps them until they expire there.
     fn abort_strays(
         &self,
         upload: &FileUpload<'_>,
         backoff: &mut Backoff,
     ) -> Result<(), TransferError> {
-        let sweep = || abort_leftovers(self.target, Some(upload.name), &BTreeSet::new());
+        let now = self.pace.clock.wall_now();
+        let sweep =
+            || abort_leftovers(self.target, Some(upload.name), &|other| is_over(other, now));
         match self.attempt_on_lane(backoff, text!("call.sweep"), sweep) {
             Err(TransferError::Target(error)) if error.is(Problem::Unsupported) => Ok(()),
             other => other.map(|_aborted| ()),

@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 use bsp_cloud::TargetId;
 use bsp_cloud::pace::{Pace, Progress};
 use bsp_cloud::target::s3::S3Target;
-use bsp_cloud::target::{Probe, Session, Target};
+use bsp_cloud::target::{Probe, Target, Unfinished};
 use bsp_cloud::transfer::{FileUpload, Transfer, TransferError, Uploaded};
 use bsp_cloud::verify::{Md5, expected_etag};
 use bsp_cloud::wait::StopSignal;
@@ -162,6 +162,6 @@ pub fn etag_of(bytes: &[u8], part_size: u64) -> String {
     expected_etag(&md5s, false)
 }
 
-pub fn ids(uploads: &[Session]) -> BTreeSet<String> {
-    uploads.iter().filter_map(|upload| upload.upload_id.clone()).collect()
+pub fn ids(uploads: &[Unfinished]) -> BTreeSet<String> {
+    uploads.iter().filter_map(|upload| upload.session.upload_id.clone()).collect()
 }

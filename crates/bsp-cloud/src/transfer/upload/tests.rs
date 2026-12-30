@@ -15,7 +15,7 @@ use crate::journal::{Journal, MAX_AGE, MAX_STALLED};
 use crate::target::fake::{Call, FakeTarget, ROOT};
 use crate::target::{
     ByteRange, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, RemoteRef, RemoteStat, Resume,
-    Session, Target, TargetError, TargetTraits,
+    Session, Target, TargetError, TargetTraits, Unfinished,
 };
 use crate::verify::{Crc64Nvme, Doubt, Md5, Mismatch, Verdict, expected_etag};
 
@@ -93,7 +93,7 @@ impl Target for Bent<'_> {
     fn abort(&self, session: &Session) -> Result<(), TargetError> {
         self.inner.abort(session)
     }
-    fn unfinished(&self, object: Option<&str>) -> Result<Vec<Session>, TargetError> {
+    fn unfinished(&self, object: Option<&str>) -> Result<Vec<Unfinished>, TargetError> {
         self.inner.unfinished(object)
     }
     fn stat(&self, remote: &RemoteRef) -> Result<RemoteStat, TargetError> {
@@ -458,6 +458,7 @@ fn a_target_with_another_kind_of_etag_gives_an_unverified_copy() {
     assert_eq!(uploaded.verdict, Verdict::Unverified(Doubt::OtherKindOfEtag));
     let copy = bench.upload_to(&target, &video);
     assert!(!copy.verified, "recorded, and never a reason to remove the file");
+    assert_eq!(target.objects(), [OBJECT], "no sidecar tells other PCs of it");
     assert_eq!(copy.etag, "\"opaque-4\"", "the ETag the target reports, for the reads");
 }
 

@@ -8,7 +8,8 @@
 //! A long recording that went up verified gets its layout object right after the video
 //! (`crate::source::layout`), so the app opens it from the cloud without reading a fragment.
 //! The layout is a help and not part of the copy: a video it cannot be made from goes up
-//! without one and opens slower.
+//! without one and opens slower. A copy without a proof goes up without its sidecar: another PC would
+//! take the clip into its library as one that is safe there.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -98,7 +99,9 @@ impl UploadingClip<'_, '_> {
         }
         let files = [(PICTURE, clip.picture), (INPUT, clip.input), (SIDECAR, Some(clip.sidecar))];
         for (extension, file) in files {
-            let Some(file) = file.filter(|_| !held(&copy, extension)) else { continue };
+            // A sidecar tells other PCs that there is a copy to rely on.
+            let goes = !held(&copy, extension) && (copy.verified || extension != SIDECAR);
+            let Some(file) = file.filter(|_| goes) else { continue };
             let name = object_name(file)?;
             let sent =
                 Small(&self.0, clip.clip).file((extension, file), Name::New(&name), clip.checksum);

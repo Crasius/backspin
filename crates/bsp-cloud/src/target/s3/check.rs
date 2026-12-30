@@ -72,7 +72,7 @@ pub(super) fn probe(target: &S3Target) -> Result<Probe, TargetError> {
 
     let proof = if stores_crc64nvme { proof_of_parts(target, &object, crc) } else { Proof::Ahead };
 
-    let can_delete = match versions::delete_all(target, &object) {
+    let can_delete = match versions::delete_all(target, &object, None) {
         Ok(()) => true,
         Err(error) if error.is(Problem::KeysRefused) => false,
         Err(error) => return Err(error),

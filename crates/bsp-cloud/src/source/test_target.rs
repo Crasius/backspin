@@ -16,7 +16,7 @@ use bsp_model::units::{Bitrate, ByteSize};
 use super::{Cache, Placement, RemoteSource, Stream, StreamEnv, StreamSetup, StreamedClip};
 use crate::target::{
     ByteRange, ObjectPlan, Piece, PieceDone, Probe, Problem, RemoteRef, RemoteStat, Resume,
-    Session, Target, TargetError, TargetTraits,
+    Session, Target, TargetError, TargetTraits, Unfinished,
 };
 use crate::verify::Md5;
 use crate::wait::StepClock;
@@ -121,7 +121,7 @@ impl<T: Target> Target for Slow<T> {
     fn abort(&self, session: &Session) -> Result<(), TargetError> {
         self.inner.abort(session)
     }
-    fn unfinished(&self, object: Option<&str>) -> Result<Vec<Session>, TargetError> {
+    fn unfinished(&self, object: Option<&str>) -> Result<Vec<Unfinished>, TargetError> {
         self.inner.unfinished(object)
     }
     fn stat(&self, remote: &RemoteRef) -> Result<RemoteStat, TargetError> {

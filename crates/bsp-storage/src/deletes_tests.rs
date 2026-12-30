@@ -36,7 +36,7 @@ fn beside(extension: &str) -> String {
 /// What its copy records.
 fn send(place: &FakeTarget, (id, video): (u32, &[u8]), files: &[&str]) -> CloudCopy {
     let own = place.put_object(VIDEO, video);
-    let mut objects = Objects { version: own.stat.version.clone(), beside: BTreeMap::new() };
+    let mut objects = Objects { version: own.stat.version.clone(), ..Objects::default() };
     for extension in files {
         let bytes = match *extension {
             SIDECAR => sidecar(id, "sent"),
@@ -433,7 +433,7 @@ fn send_to(share: &ShareTarget, name: &str, video: &[u8]) -> CloudCopy {
     };
     let own = write("mp4", video);
     let beside = BTreeMap::from([(SIDECAR.to_owned(), write(SIDECAR, &sidecar(7, "sent")))]);
-    let objects = Objects { version: own.stat.version, beside };
+    let objects = Objects { version: own.stat.version, beside, ..Objects::default() };
     let copy = of_before(&send(&FakeTarget::new(), (7, video), &[]));
     let (etag, crc64nvme) = (own.stat.etag, own.stat.crc64nvme);
     CloudCopy { object: own.object, objects, etag, crc64nvme, ..copy }

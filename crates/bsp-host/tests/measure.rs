@@ -516,7 +516,7 @@ fn fill(paths: &AppPaths, count: u128, storages: [&str; 2]) {
                 target: TargetId::new("share").unwrap(),
                 beside: BTreeMap::new(),
                 sent: ["jpg", "json", "bspinput"].map(|ends| (ends.to_owned(), 7)).into(),
-                objects: Objects { version: None, beside: beside.into() },
+                objects: Objects { beside: beside.into(), ..Objects::default() },
                 object: object("mp4"),
                 size: ByteSize::from_bytes(5),
                 file_modified: modified,

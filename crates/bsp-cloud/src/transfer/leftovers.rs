@@ -134,6 +134,7 @@ mod tests {
             Journal::open(Opening {
                 clip: ClipId::from_u128(clip),
                 target: TargetId::new("fake").unwrap(),
+                place: None,
                 name: session.object.clone(),
                 object: session.object.clone(),
                 upload_id: session.upload_id.clone(),

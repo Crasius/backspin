@@ -129,6 +129,7 @@ impl State {
             etag: stored.etag.clone(),
             crc64nvme: (!self.no_checksums).then(|| Crc64Nvme::of(&stored.bytes)),
             version: stored.version.clone(),
+            written: None,
         }
     }
 }

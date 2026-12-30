@@ -5,12 +5,14 @@
 //! - **What changed** ([`Behind`]) is a list each read of the library makes anew, of the clips whose
 //!   video is here and of those only on their copy. It holds the ids and the paths of clips, so at
 //!   most as many as the library has, and nothing once all is sent. A clip whose files did not go
-//!   is left alone for a while, or until the user asks to try again; its clip's own state does not
-//!   change by it. The list also knows how many clips went since it last had none, for the page.
+//!   is left alone for a while, until something else of it is to go than what failed, or until the user
+//!   asks to try again; its clip's own state does not change by it. The list also knows how many clips
+//!   went since it last had none, for the page.
 //! - **Sending them** ([`send`]) is a job of the storage's own (`crate::uploads::jobs`): the video
 //!   never goes again. The new copy is recorded before what it replaced is deleted, and only while
 //!   the clip still has the copy the job began with ([`CopyPatch::Renew`]); a copy deleted meanwhile
-//!   takes what was sent with it. So nobody else may record what a job sends: a storage that looks
+//!   takes what was sent with it. When the clip itself is not where it was, it may only have got another
+//!   name: what was sent stays. So nobody else may record what a job sends: a storage that looks
 //!   at the place for the files of other PCs leaves those of its own jobs alone.
 //! - **An input track that was removed** (`Sidecar::input_removed`) goes from the place in the same
 //!   job, before anything is sent, and the copy recorded then no longer names it. One that somebody else
@@ -23,11 +25,14 @@
 //!   while it still lies there.
 //! - **Deleting any of them** takes the object that was sent and no other one (`crate::deletes`).
 //! - **What a new copy came in the place of** ([`CloudCopy::left`]) goes in the same job, when it could
-//!   not go right after the upload.
+//!   not go right after the upload. When the place lacks the new one and the clip's video is here, the copy
+//!   it had before is the one it has again, unchecked: the video goes up once more as after any cut.
 
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+use std::io;
 use std::path::{Path, PathBuf};
 
-use bsp_cloud::beside::{INPUT, PICTURE, SIDECAR, behind, holds_removed_input};
+use bsp_cloud::beside::{INPUT, PICTURE, SIDECAR, behind, digest, holds_removed_input};
 use bsp_cloud::target::{ErrorClass, Problem, Recorded, Target, TargetError, read_whole};
 use bsp_cloud::transfer::{BesideUpload, TransferError};
 use bsp_cloud::{CloudCopy, TargetId};
@@ -50,12 +55,33 @@ pub type StaysInUse = dyn Fn(&str) -> bool + Send + Sync;
 /// The clips whose files changed since they were sent (module doc).
 #[derive(Debug, Default)]
 pub struct Behind {
-    /// Each with where its video is or was.
-    clips: Vec<(ClipId, PathBuf)>,
-    /// The clips whose files did not go, each until when and why.
-    resting: Vec<(ClipId, WallTime, Kept)>,
+    clips: Vec<Listed>,
+    /// What of the clips whose files are on their way was listed, by [`wants`].
+    going: Vec<(ClipId, u64)>,
+    /// The clips whose files did not go.
+    resting: Vec<Resting>,
     /// The clips whose files went since nothing was left.
     done: usize,
+}
+
+/// A clip with something to do.
+#[derive(Clone, Debug)]
+pub struct Listed {
+    pub clip: ClipId,
+    /// Where its video is or was.
+    pub video: PathBuf,
+    /// What is to be done, by [`wants`].
+    wants: u64,
+}
+
+/// A clip whose files did not go.
+#[derive(Debug)]
+struct Resting {
+    clip: ClipId,
+    until: WallTime,
+    why: Kept,
+    /// What did not go, by [`wants`]; none until the next read when that is not known.
+    failed: Option<u64>,
 }
 
 impl Behind {
@@ -71,28 +97,44 @@ impl Behind {
         if self.left() == 0 {
             self.done = 0;
         }
-        self.resting.retain(|(_, until, _)| *until > now);
-        let is_behind = |entry: &ClipEntry, is_here| {
-            CloudCopy::on_addon(&entry.sidecar, addon.as_str(), target).is_some_and(|copy| {
-                let has_left = copy.verified && !copy.left.is_empty();
-                has_left
-                    || holds_removed_input(entry, &copy)
-                    || !behind(entry, &copy, is_here).is_empty()
-            })
-        };
-        let resting = |clip| self.resting.iter().any(|(held, ..)| *held == clip);
+        self.resting.retain(|own| own.until > now);
+        self.clips.clear();
         let all = here.iter().map(|entry| (entry, true));
-        self.clips = all
-            .chain(away.iter().map(|entry| (entry, false)))
-            .filter(|(entry, _)| !left_alone(entry.id) && !resting(entry.id))
-            .filter(|(entry, is_here)| is_behind(entry, *is_here))
-            .map(|(entry, _)| (entry.id, entry.video_path.clone()))
-            .collect();
+        for (entry, is_here) in all.chain(away.iter().map(|entry| (entry, false))) {
+            let copy = CloudCopy::on_addon(&entry.sidecar, addon.as_str(), target);
+            let copy = copy.filter(|_| !left_alone(entry.id));
+            let Some(wants) = copy.and_then(|copy| wants(entry, &copy, is_here)) else { continue };
+            if self.rests_for(entry.id, wants) {
+                continue;
+            }
+            self.clips.push(Listed { clip: entry.id, video: entry.video_path.clone(), wants });
+        }
+        let clips = &self.clips;
+        self.going.retain(|(going, _)| clips.iter().any(|own| own.clip == *going));
+    }
+
+    /// Whether the clip goes on resting, which `wants` this; it does not when that is something else
+    /// than what did not go.
+    fn rests_for(&mut self, clip: ClipId, wants: u64) -> bool {
+        let Some(at) = self.resting.iter().position(|own| own.clip == clip) else { return false };
+        let is_same =
+            self.resting.get_mut(at).is_some_and(|own| *own.failed.get_or_insert(wants) == wants);
+        if !is_same {
+            self.resting.remove(at);
+        }
+        is_same
     }
 
     /// The clips in the order they go.
-    pub fn clips(&self) -> &[(ClipId, PathBuf)] {
+    pub fn clips(&self) -> &[Listed] {
         &self.clips
+    }
+
+    /// The files of `clip` are on their way.
+    pub fn goes(&mut self, clip: ClipId) {
+        self.going.retain(|(own, _)| *own != clip);
+        self.going
+            .extend(self.clips.iter().find(|own| own.clip == clip).map(|own| (clip, own.wants)));
     }
 
     /// The clips whose files went since nothing was left.
@@ -112,25 +154,51 @@ impl Behind {
 
     /// Why the last of them did not go.
     pub fn why(&self) -> Option<String> {
-        self.resting.last().map(|(.., why)| why.said())
+        self.resting.last().map(|own| own.why.said())
     }
 
     /// The files of `clip` went.
     pub fn sent(&mut self, clip: ClipId) {
-        self.clips.retain(|(held, _)| *held != clip);
+        self.clips.retain(|own| own.clip != clip);
+        self.going.retain(|(own, _)| *own != clip);
         self.done += 1;
     }
 
-    /// The files of `clip` did not go, for `why`; no read before `until` lists it.
+    /// The files of `clip` did not go, for `why`; no read before `until` lists it for the same.
     pub fn rests(&mut self, clip: ClipId, until: WallTime, why: Kept) {
-        self.clips.retain(|(held, _)| *held != clip);
-        self.resting.push((clip, until, why));
+        let going = self.going.iter().position(|(own, _)| *own == clip);
+        let failed = going.map(|at| self.going.swap_remove(at).1);
+        self.clips.retain(|own| own.clip != clip);
+        self.resting.retain(|own| own.clip != clip);
+        self.resting.push(Resting { clip, until, why, failed });
     }
 
     /// The user asks to try again: the next read lists what rests.
     pub fn go_again(&mut self) {
         self.resting.clear();
     }
+}
+
+/// What is to be done for the clip of `entry` at its `copy`, as a number that is another one for anything
+/// else; none when nothing is.
+fn wants(entry: &ClipEntry, copy: &CloudCopy, is_here: bool) -> Option<u64> {
+    let files = behind(entry, copy, is_here);
+    let left = if copy.verified { copy.left.as_slice() } else { &[] };
+    let drops = holds_removed_input(entry, copy);
+    if files.is_empty() && left.is_empty() && !drops {
+        return None;
+    }
+    let mut wants = DefaultHasher::new();
+    (drops, left.len()).hash(&mut wants);
+    for (extension, path) in &files {
+        let is = if *extension == SIDECAR {
+            digest(&entry.sidecar)
+        } else {
+            std::fs::metadata(path).map_or(0, |meta| meta.len())
+        };
+        (extension, is).hash(&mut wants);
+    }
+    Some(wants.finish())
 }
 
 /// What a job sends changed files with.
@@ -161,6 +229,15 @@ pub fn send(with: &Sender<'_>, video: &Path) -> Result<(), TransferError> {
     let drops = holds_removed_input(&entry, &copy);
     let dropped = if drops { drop_input(with.target, &mut copy) } else { Ok(()) };
     let tidied = if copy.verified { delete_left(with.target, entry.id, &mut copy) } else { Ok(()) };
+    if tidied.is_err()
+        && let Some(before) = before_lost(with.target, &entry, &copy)
+    {
+        let now = before.into_copy_of(with.addon.clone(), &was.label);
+        let patch = CopyPatch::Renew { was: was.clone(), now };
+        patch_copy(&entry.sidecar_path, entry.id, &patch).map_err(not_recorded)?;
+        let why = text!("beside.goes_again");
+        return Err(TransferError::Target(TargetError::new(Problem::Rejected, why)));
+    }
     let dropped = dropped.and(tidied.map_err(|error| TransferError::Target(of_one_clip(error))));
     if files.is_empty() && copy == on_file {
         return dropped;
@@ -180,11 +257,26 @@ pub fn send(with: &Sender<'_>, video: &Path) -> Result<(), TransferError> {
         Ok(false) => delete_unowned(with, video, (&copy, &now)),
         Err(source) => {
             delete_unowned(with, video, (&copy, &now));
-            let what = text!("beside.not_recorded").into();
-            return Err(TransferError::File { what, source });
+            return Err(not_recorded(source));
         }
     }
     sent.and(dropped)
+}
+
+fn not_recorded(source: io::Error) -> TransferError {
+    TransferError::File { what: text!("beside.not_recorded").into(), source }
+}
+
+/// The copy that `copy` of the clip of `entry` came in the place of, when the place says that `copy` is not
+/// there and the clip's video is here (module doc). It stands for nothing.
+fn before_lost(line: &dyn Target, entry: &ClipEntry, copy: &CloudCopy) -> Option<CloudCopy> {
+    let is_here = entry.video_path.exists() && copy.matches_video(entry.size, entry.modified);
+    if !is_here || !matches!(line.hold(&copy.video()), Ok(None)) {
+        return None;
+    }
+    let mut left = copy.left.clone();
+    let before = left.pop()?;
+    Some(CloudCopy { verified: false, left, ..before })
 }
 
 /// Deletes the input track beside the video of `copy`, which then names it no more, and goes on
@@ -236,10 +328,15 @@ fn others<'a>(one: &'a CloudCopy, other: &'a CloudCopy) -> impl Iterator<Item = 
 }
 
 /// Deletes what was sent for a copy that is not recorded any more, or could not be recorded (module
-/// doc). A file that took another's name stays while a copy here has the video beside it.
+/// doc). A file that took another's name stays while a copy here has the video beside it, and when nobody
+/// can say whether one has.
 fn delete_unowned(with: &Sender<'_>, video: &Path, (before, now): (&CloudCopy, &CloudCopy)) {
     if !now.beside.is_empty() {
         return delete_replaced(with, now, before);
+    }
+    if !video.with_extension(SIDECAR).exists() {
+        tracing::warn!("The files beside {} stay at the place: their clip moved.", now.object);
+        return;
     }
     let is_ours = |entry: ClipEntry| {
         CloudCopy::on_addon(&entry.sidecar, with.addon.as_str(), with.target_id)

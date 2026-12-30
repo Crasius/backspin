@@ -102,7 +102,11 @@ impl UploadingClip<'_, '_> {
             object: uploaded.remote.object,
             beside: BTreeMap::new(),
             sent: BTreeMap::new(),
-            objects: Objects { version: uploaded.remote.version, ..Objects::default() },
+            objects: Objects {
+                version: uploaded.remote.version,
+                written: uploaded.written,
+                ..Objects::default()
+            },
             size: uploaded.file.size,
             file_modified: uploaded.file.modified,
             etag: uploaded.remote.etag.unwrap_or_default(),

@@ -19,7 +19,7 @@ use bsp_gpu::{
     DecoderShape, Fence, GpuDevice, Hold, PictureArray, PictureFormat, PictureLayout, SpareDecoder,
 };
 use bsp_model::clip::VideoCodec;
-use bsp_model::time::{QpcClock, TimeSpan};
+use bsp_model::time::{Clock as _, QpcClock, TimeSpan};
 use bsp_model::units::FrameSize;
 use windows::Win32::Foundation::E_POINTER;
 use windows::Win32::Graphics::Direct3D11::{
@@ -261,7 +261,7 @@ pub(super) struct VideoDecoder {
 impl Drop for VideoDecoder {
     fn drop(&mut self) {
         if !self.has_failed.get() && self.gpu.removal().is_none() {
-            self.gpu.decoders().keep(self.shape, self.parts.clone());
+            self.gpu.decoders().keep(self.shape, self.parts.clone(), QpcClock.now());
         }
     }
 }
@@ -285,6 +285,8 @@ impl VideoDecoder {
     /// held until the answer drops, so a copy of the picture can go right behind it.
     pub(super) fn decode(&self, picture: &Picture, sample: &[u8]) -> Result<Hold<'_>, DecodeError> {
         let view = self.parts.views.get(usize::from(picture.slot)).ok_or_else(|| empty("slot"))?;
+        // While this one plays the window never rests, which lets go of the others.
+        self.gpu.decoders().let_go(QpcClock.now());
         let held = submit::decode(&Card { decoder: self, view }, &QpcClock, picture, sample);
         self.has_failed.set(self.has_failed.get() || held.is_err());
         held

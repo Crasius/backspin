@@ -348,8 +348,8 @@ fn a_clip_comes_back_with_everything_that_belonged_to_it() {
     assert_eq!(added(&steps), Some(0), "{steps:?}");
     assert_eq!(fs::read(input_path(&back.video_path)).unwrap(), track, "in the same look");
 
-    // Removed for good: it still lies there, and neither a clip that is here nor a library that
-    // comes back takes it; then it goes, and the clip stays without one.
+    // Removed for good: it still lies there, and a clip that is here does not take it; then it goes, and
+    // the clip stays without one.
     remove_input(&read_listed(&old.video_path).unwrap()).unwrap();
     let steps = restored(&paths, &target);
     assert_eq!(added(&steps), Some(0), "{steps:?}");
@@ -363,11 +363,13 @@ fn a_clip_comes_back_with_everything_that_belonged_to_it() {
     let steps = restored(&paths, &target);
     assert_eq!(added(&steps), Some(2), "{steps:?}");
     assert!(!input_path(&old.video_path).exists());
-    assert_eq!((uploader.follow(), uploader.follow()), (1, 0), "the copy that came back names it");
+    // Regression: one that lies there when the library comes back was recorded as the clip's by its name
+    // and deleted, whoever had put it there.
+    assert_eq!(uploader.follow(), 0, "nobody knows whose it is");
 
     let copy = CloudCopy::on(&read_listed(&back.video_path).unwrap().sidecar, &main_target());
     delete_copy(target.as_ref(), back.id, &copy.unwrap()).unwrap();
-    assert_eq!(names(), ["my/test/Old.json", "my/test/Old.mp4"]);
+    assert_eq!(names(), ["my/test/Old.bspinput", "my/test/Old.json", "my/test/Old.mp4"]);
     drop(fs::remove_dir_all(&dir));
 }
 

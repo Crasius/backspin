@@ -18,7 +18,7 @@
 //!
 //! # Resume
 //! A journal found at start may be picked up only when it still describes this upload
-//! ([`Journal::describes`]): the same target and object, the file's length and time unchanged,
+//! ([`Journal::describes`]): the same target, place and object, the file's length and time unchanged,
 //! not older than [`MAX_AGE`], its parts proven as the target proves them now. The transfer then asks the target which parts it holds
 //! ([`Journal::agrees_with`]) and sends exactly the parts the journal lacks. Anything else
 //! aborts the upload at the target and starts over.
@@ -28,6 +28,12 @@
 //! (`crate::transfer::upload`, A stuck upload). The journal counts the rounds in a row that
 //! reached the parts and landed none ([`Journal::stalled`]); a landed part sets it back to
 //! zero. A journal of an earlier build has no count and starts at zero.
+//!
+//! # Whose the object is
+//! An object that is whole is this upload's when the target said so and the journal holds that answer:
+//! the one to its only part, or to the finish ([`Journal::stored`]). One with the very same bytes proves
+//! nothing: another PC with the same clip may have put it there, and deletes it when its own clip is cut.
+//! So an upload whose last answer was lost goes up a second time, under a name of its own.
 //!
 //! # What it leaves
 //! A journal never deletes an object that is whole, not even one its own upload made: another PC with
@@ -51,7 +57,7 @@ use crate::TargetId;
 use bsp_model::ids::ClipId;
 use bsp_model::time::{TimeSpan, WallTime};
 
-use crate::target::{HeldPiece, PieceDone, Proof, Recorded, Session};
+use crate::target::{HeldPiece, PieceDone, Proof, Recorded, RemoteRef, Session};
 use crate::verify::{FileStamp, bare_etag};
 
 /// The version this build writes and reads.
@@ -71,6 +77,10 @@ pub struct Journal {
     version: u32,
     pub clip: ClipId,
     pub target: TargetId,
+    /// Where the target was ([`crate::target::Target::place`]). What lies under the same name in another
+    /// folder, such as a mirror of this one, is not this upload's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
     /// The object's name under the target's root, as the upload was asked for.
     pub name: String,
     /// The object's full name on the target.
@@ -90,6 +100,9 @@ pub struct Journal {
     pub proof: Proof,
     /// The finished parts by rising number, each once (module doc, A set of parts).
     pub parts: Vec<PieceDone>,
+    /// What the target answered when it made the object of the parts (module doc, Whose the object is).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stored: Option<Stored>,
     /// Rounds in a row that reached the parts and landed none (module doc, Rounds without
     /// progress).
     #[serde(default)]
@@ -106,11 +119,20 @@ pub struct Journal {
     pub sent: BTreeMap<String, u64>,
 }
 
+/// What a target said of an object it made.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Stored {
+    etag: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    version: Option<String>,
+}
+
 /// What a new journal starts with.
 #[derive(Clone, Debug)]
 pub struct Opening {
     pub clip: ClipId,
     pub target: TargetId,
+    pub place: Option<String>,
     pub name: String,
     pub object: String,
     pub upload_id: Option<String>,
@@ -128,6 +150,7 @@ impl Journal {
             version: VERSION,
             clip: opening.clip,
             target: opening.target,
+            place: opening.place,
             name: opening.name,
             object: opening.object,
             upload_id: opening.upload_id,
@@ -138,6 +161,7 @@ impl Journal {
             checksum: opening.checksum,
             proof: opening.proof,
             parts: Vec::new(),
+            stored: None,
             stalled: 0,
             beside: BTreeMap::new(),
             objects: BTreeMap::new(),
@@ -217,6 +241,21 @@ impl Journal {
     pub fn record(&mut self, part: PieceDone) {
         place(&mut self.parts, part);
         self.stalled = 0;
+    }
+
+    /// Records that the target made the object, as it answered (module doc, Whose the object is).
+    pub fn made(&mut self, own: &RemoteRef) {
+        let etag = own.etag.clone().unwrap_or_default();
+        self.stored = Some(Stored { etag, version: own.version.clone() });
+    }
+
+    /// The object, when the target said that this upload made it (module doc, Whose the object is).
+    pub fn object_made(&self) -> Option<RemoteRef> {
+        let only = self.parts.first().filter(|_| self.upload_id.is_none());
+        let only = only.map(|part| (part.etag.clone(), part.version.clone()));
+        let of_parts = || self.stored.clone().map(|own| (own.etag, own.version));
+        let (etag, version) = only.or_else(of_parts)?;
+        Some(RemoteRef { object: self.object.clone(), etag: Some(etag), version })
     }
 
     /// Whether part `number` is finished.

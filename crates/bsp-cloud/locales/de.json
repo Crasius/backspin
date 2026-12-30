@@ -27,6 +27,7 @@
     "tls": "TLS ist fehlgeschlagen: {error}",
     "not_http": "die Antwort war kein HTTP",
     "no_call": "der Endpunkt lässt sich nicht aufrufen",
+    "no_random": "Windows lieferte keine Zufallszahlen",
     "no_request": "die Anfrage ließ sich nicht erstellen",
     "request_failed": "die Anfrage ist fehlgeschlagen",
     "answer_broke_off": "die Antwort brach ab",

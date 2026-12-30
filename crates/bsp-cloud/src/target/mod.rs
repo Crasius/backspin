@@ -21,6 +21,19 @@
 //! [`Target::delete`] take. What goes beside a video that is there already is named in full
 //! ([`ObjectPlan::is_full_name`]): the root may be another one by now.
 //!
+//! # A name that is given once
+//! A bucket keeps an object by its name alone, and two PCs, other programs and earlier builds write to one
+//! bucket. A name that can have first this and then that video makes every delete and every resume guess
+//! whose write lies there now. So [`names::once`] gives a name nobody ever had and nobody will have: the
+//! one the clip has, and behind it 64 bits of the system's random numbers.
+//!
+//! **Which write a [`Recorded`] object is** follows from it, and there is no other rule:
+//! - under a name that was given once ([`Target::is_once`]) the name says it, whatever the size, the sums,
+//!   the version and the clocks say: nobody else writes there;
+//! - under any other name its version does, where the target recorded one;
+//! - with neither, nothing does. Size, `ETag`, checksum and time ([`RemoteStat`]) say that two objects
+//!   hold the same bytes, and another PC with the same clip writes the same bytes.
+//!
 //! # A name that is taken
 //! Nothing is written over something that is there. Two PCs write to one place, other programs put
 //! files into a folder, and what lies under a name may be the only copy of a clip.
@@ -90,6 +103,11 @@ pub trait Target: Send + Sync {
     fn guard(&self) -> Guard {
         Guard::Condition
     }
+    /// Where its objects lie, for one whose id does not say it: what is known of an upload to another
+    /// place is no use here.
+    fn place(&self) -> Option<String> {
+        None
+    }
     /// Starts an upload, or picks up the one the journal names. A `resume` the target no longer
     /// knows is [`Problem::Missing`].
     fn begin(&self, object: &ObjectPlan, resume: Option<&Resume>) -> Result<Session, TargetError>;
@@ -150,10 +168,20 @@ pub trait Target: Send + Sync {
     fn names_objects(&self) -> bool {
         false
     }
+    /// Whether the name `object` was given to one upload alone, ever (module doc, A name that is given
+    /// once). What lies under it, and beside it, is that upload's.
+    fn is_once(&self, _object: &str) -> bool {
+        self.names_objects()
+    }
     /// Whether what lies under the name of `video` and beside it says that it is `clip`'s; asked before
     /// that video is deleted. Only a place where other programs put clips too has to look.
     fn names(&self, _video: &str, _clip: ClipId) -> Result<bool, TargetError> {
         Ok(true)
+    }
+    /// Whether `own`, which was just stored, lies over an object that somebody else put there after the
+    /// name was found free. Only a target that keeps versions can say so.
+    fn covers(&self, _own: &RemoteRef) -> Result<bool, TargetError> {
+        Ok(false)
     }
     /// Whether two full names are one object's now.
     fn is_one(&self, one: &str, other: &str) -> Result<bool, TargetError> {
@@ -400,6 +428,10 @@ pub struct RemoteStat {
     /// bucket's version id; in a folder, which file it is and when it was changed last.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
+    /// When it was stored, in the target's own words, where that is all that tells it from another one of
+    /// the same bytes: in a bucket without versions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub written: Option<String>,
 }
 
 impl RemoteStat {
@@ -408,6 +440,11 @@ impl RemoteStat {
         self.size == now.size
             && bare_etag(&self.etag) == bare_etag(&now.etag)
             && (self.crc64nvme.is_none() || self.crc64nvme == now.crc64nvme)
+    }
+
+    /// Whether `now` was stored at another time than this one, as far as both say.
+    pub fn is_another_write(&self, now: &Self) -> bool {
+        self.written.as_ref().zip(now.written.as_ref()).is_some_and(|(own, now)| own != now)
     }
 }
 

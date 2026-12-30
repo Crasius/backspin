@@ -27,6 +27,7 @@
     "tls": "TLS failed: {error}",
     "not_http": "the answer was not HTTP",
     "no_call": "the endpoint cannot be called",
+    "no_random": "Windows gave no random numbers",
     "no_request": "the request could not be built",
     "request_failed": "the request failed",
     "answer_broke_off": "the answer broke off",

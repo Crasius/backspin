@@ -145,10 +145,14 @@ struct Object {
     etag: String,
     crc: Option<u64>,
     version: Option<String>,
+    /// The second of its minute in which it was stored.
+    at: usize,
 }
 
 #[derive(Default)]
 struct Inside {
+    /// The objects stored so far: each a second after the one before.
+    stored: usize,
     /// The objects under each name, the newest last; more than one where versions are kept.
     objects: BTreeMap<String, Vec<Object>>,
     /// The versions so far, where they are kept.
@@ -165,6 +169,8 @@ struct Inside {
 impl Inside {
     /// Puts `object` under `name`; the version it became.
     fn store(&mut self, name: &str, mut object: Object) -> Option<String> {
+        self.stored += 1;
+        object.at = self.stored % 60;
         object.version = self.versions.as_mut().map(|versions| {
             *versions += 1;
             format!("v{versions}")
@@ -309,6 +315,12 @@ impl Store {
         (etag, self.inside().store(name, object))
     }
 
+    /// Puts a delete marker in front of the versions of `name`.
+    pub fn hide(&self, name: &str) {
+        let marker = Object { bytes: None, etag: String::new(), crc: None, version: None, at: 0 };
+        self.inside().store(name, marker);
+    }
+
     /// Deletes what `asked` means: the version it names, else what has the name, in front of which a
     /// store that keeps versions puts a marker.
     fn delete(&self, asked: &Asked) -> Reply {
@@ -321,8 +333,8 @@ impl Store {
             return Reply::error("412 Precondition Failed", "PreconditionFailed");
         }
         if inside.versions.is_some() && !asked.query.contains_key("versionId") {
-            let marker = Object { bytes: None, etag: String::new(), crc: None, version: None };
-            inside.store(&asked.object, marker);
+            drop(inside);
+            self.hide(&asked.object);
         } else if let Some((at, _)) = meant
             && let Some(under) = inside.objects.get_mut(&asked.object)
         {
@@ -375,7 +387,7 @@ impl Store {
         };
         let crc = matches!(self.0.ways, Ways::Crc | Ways::CrcOfParts);
         let crc = crc.then(|| Crc64Nvme::of(&bytes));
-        Object { bytes: Some(Arc::new(bytes)), etag, crc, version: None }
+        Object { bytes: Some(Arc::new(bytes)), etag, crc, version: None, at: 0 }
     }
 
     fn take(&self, stream: TcpStream, connection: usize) {
@@ -551,6 +563,7 @@ impl Store {
             }
             ("DELETE", None) => self.delete(&asked),
             _ if asked.query.contains_key("uploads") => self.uploads(&asked),
+            _ if asked.query.contains_key("versions") => self.list_versions(&asked),
             _ if asked.query.contains_key("list-type") => self.list(&asked),
             _ => self.reads(&asked),
         }
@@ -619,7 +632,7 @@ impl Store {
             Ways::Md5 | Ways::Opaque => false,
         };
         let crc = has_crc.then(|| Crc64Nvme::of(&bytes));
-        let object = Object { bytes: Some(Arc::new(bytes)), etag, crc, version: None };
+        let object = Object { bytes: Some(Arc::new(bytes)), etag, crc, version: None, at: 0 };
         if let (Some(told), Some(own)) = (asked.header(CRC).and_then(crc64_from_base64), object.crc)
             && told != own
         {
@@ -688,6 +701,26 @@ impl Store {
         Reply::new("200 OK").with(body + "</ListBucketResult>")
     }
 
+    /// Every version whose object's name begins as asked, the newest first.
+    fn list_versions(&self, asked: &Asked) -> Reply {
+        let prefix = asked.query.get("prefix").cloned().unwrap_or_default();
+        let mut body = String::from("<ListVersionsResult><IsTruncated>false</IsTruncated>");
+        let inside = self.inside();
+        for (name, under) in inside.objects.iter().filter(|(own, _)| own.starts_with(&prefix)) {
+            for own in under.iter().rev() {
+                let tag = if own.bytes.is_some() { "Version" } else { "DeleteMarker" };
+                let (version, at) = (own.version.as_deref().unwrap_or("null"), own.at);
+                write!(
+                    body,
+                    "<{tag}><Key>{name}</Key><VersionId>{version}</VersionId>\
+                     <LastModified>2026-11-01T00:00:{at:02}.000Z</LastModified></{tag}>"
+                )
+                .expect(OWN);
+            }
+        }
+        Reply::new("200 OK").with(body + "</ListVersionsResult>")
+    }
+
     fn reads(&self, asked: &Asked) -> Reply {
         let inside = self.inside();
         let meant = inside.meant(asked).and_then(|(_, own)| Some((own, own.bytes.clone()?)));
@@ -699,8 +732,10 @@ impl Store {
             return Reply::error("412 Precondition Failed", "PreconditionFailed");
         }
         let (etag, crc, version) = (object.etag.clone(), object.crc, object.version.clone());
+        let written = format!("Sun, 01 Nov 2026 00:00:{:02} GMT", object.at);
         drop(inside);
         let mut reply = Reply::new("200 OK").header("etag", etag).of_version(version);
+        reply = reply.header("last-modified", written);
         if let Some(crc) = crc.filter(|_| asked.header("x-amz-checksum-mode").is_some()) {
             reply = reply.header(CRC, crc64_to_base64(crc));
         }

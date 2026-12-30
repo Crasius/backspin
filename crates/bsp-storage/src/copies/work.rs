@@ -474,6 +474,7 @@ mod tests {
             let journal = Journal::open(Opening {
                 clip: ClipId::from_u128(1),
                 target: target.clone(),
+                place: None,
                 name: "Test/clip.mp4".to_owned(),
                 object: object.to_owned(),
                 upload_id: None,

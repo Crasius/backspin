@@ -8,6 +8,7 @@
   },
   "beside": {
     "not_recorded": "Noting which files were sent",
+    "goes_again": "the newer version of this clip was not found there, so it has to be uploaded again",
     "input_stays": "the input data there is not what was sent, so it stays"
   },
   "card": {
@@ -43,6 +44,7 @@
     "bring_back": "Bring back to this PC",
     "delete": "Delete {at}",
     "stopped": "The download was stopped; nothing changed on this PC.",
+    "gone_again": "its video did not stay on this PC",
     "not_brought_back": "The clip was not brought back: {error}.",
     "back_copy_stays": "The clip is on this PC again. Its copy stays {at}: {why}.",
     "moved_back": "The clip is on this PC again and gone from {place}.",
@@ -64,6 +66,8 @@
     "and_rest": "{done} {rest}"
   },
   "deletes": {
+    "changed": "the clip's copy there is another one by now",
+    "not_noted": "the clip's file could not be written: {error}",
     "not_named": "no sidecar beside the video there names this clip",
     "left_stays": "of an earlier version of this clip nobody can tell whose the files there are, so they stay",
     "new_one_gone": "the newer version of this clip was not found there, so the earlier one stays"

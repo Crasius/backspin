@@ -361,7 +361,9 @@ impl S3Target {
         };
         let crc64nvme = answer.header(CHECKSUM_HEADER).and_then(crc64_from_base64);
         let version = version_in(&answer);
-        Ok(RemoteStat { size: ByteSize::from_bytes(size), etag, crc64nvme, version })
+        let written = answer.header("last-modified").filter(|_| version.is_none());
+        let written = written.map(str::to_owned);
+        Ok(RemoteStat { size: ByteSize::from_bytes(size), etag, crc64nvme, version, written })
     }
 
     /// `GetObject` of a range into `into`.
@@ -608,8 +610,17 @@ impl Target for S3Target {
         Ok(Box::new(self.range_of(remote, range)?.opened(text!("call.read"), range)?))
     }
 
+    fn covers(&self, own: &RemoteRef) -> Result<bool, TargetError> {
+        let version = own.version.as_ref().filter(|_| self.guard == Guard::Versions);
+        version.map_or(Ok(false), |version| versions::covers(self, &own.object, version))
+    }
+
     fn delete(&self, own: &Recorded) -> Result<(), TargetError> {
-        versions::delete(self, own)
+        versions::delete(self, own, |_now| false)
+    }
+
+    fn retire(&self, own: &Recorded) -> Result<(), TargetError> {
+        versions::delete(self, own, |now| own.stat.is_another_write(now))
     }
 
     fn deletes_many(&self) -> bool {
@@ -639,6 +650,10 @@ impl Target for S3Target {
             }
             Err(error) => Err(error),
         }
+    }
+
+    fn is_once(&self, object: &str) -> bool {
+        names::is_once(object)
     }
 
     fn hang_up(&self) {

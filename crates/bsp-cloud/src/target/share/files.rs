@@ -6,7 +6,9 @@ use std::io::{self, Read};
 use std::os::windows::fs::{FileExt, OpenOptionsExt};
 use std::path::Path;
 
+use bsp_model::ids::ClipId;
 use bsp_store::library::{FileIdentity, HeldFile};
+use serde::Deserialize;
 
 use windows::Win32::Storage::FileSystem::{
     FILE_FLAG_NO_BUFFERING, FILE_FLAG_SEQUENTIAL_SCAN, FILE_FLAG_WRITE_THROUGH,
@@ -24,6 +26,13 @@ pub(super) const STEP: usize = 1 << 20;
 /// The same when a file is read back (our own): Windows asks a share for the pieces of it side by
 /// side, so the round trip of a step counts for little.
 const FAR_STEP: usize = 4 << 20;
+
+/// Whose clip a sidecar is.
+#[derive(Deserialize)]
+pub(super) struct Named {
+    pub(super) id: ClipId,
+}
+
 /// How the bytes of a call go: in steps, each paid for (`crate::limit`), what
 /// is written before and what is read after it, until the target hangs up.
 pub(super) struct Going<'a> {

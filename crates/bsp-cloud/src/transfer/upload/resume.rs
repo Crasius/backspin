@@ -1,5 +1,6 @@
 //! What an upload does with the journal of an earlier one (`super`, One file, step 1; A stuck
 //! upload): it goes on with it, finds its object made, or ends the unfinished upload and starts over.
+//! One that went to another place is none: nothing there is asked or touched.
 //! An object that is whole stays (`crate::journal`, What it leaves).
 
 use bsp_i18n::text;
@@ -39,6 +40,14 @@ impl Resuming<'_, '_, '_> {
         journal: Journal,
         backoff: &mut Backoff,
     ) -> Result<Option<Start>, TransferError> {
+        if journal.place != self.target.place() {
+            tracing::info!(
+                "The upload of clip {} starts over: it went to another folder.",
+                upload.clip
+            );
+            journal.say_left();
+            return Ok(None);
+        }
         let now = self.pace.clock.wall_now();
         let plan = PartPlan::with_part_size(stamp.size, journal.part_size)
             .filter(|_| journal.describes(upload.target, upload.name, stamp, now))
@@ -56,7 +65,7 @@ impl Resuming<'_, '_, '_> {
         };
         let object = object_plan(upload, journal.object.clone(), &plan);
         let Some(upload_id) = journal.upload_id.clone() else {
-            if !journal.parts.is_empty() {
+            if journal.object_made().is_some() {
                 return self.finished_before(upload, stamp, plan, journal, backoff);
             }
             // Its answer may have been lost: the send looks first.
@@ -115,8 +124,9 @@ impl Resuming<'_, '_, '_> {
     }
 
     /// A journal with every part whose upload the target no longer knows, or one piece that went: the
-    /// object was made and the journal outlived it (`super`). It is held against the journal's parts;
-    /// anything but a copy of them starts the upload over.
+    /// object may have been made and the journal outlived it (`super`). It has to be the one the target
+    /// answered with (`crate::journal`, Whose the object is) and hold the journal's parts. Anything else
+    /// starts the upload over.
     fn finished_before(
         &self,
         upload: &FileUpload<'_>,
@@ -126,12 +136,18 @@ impl Resuming<'_, '_, '_> {
         backoff: &mut Backoff,
     ) -> Result<Option<Start>, TransferError> {
         let Some(sent) = whole(&journal) else { return Ok(None) };
+        let made = journal.object_made();
+        if made.is_none() && !self.target.names_objects() {
+            return Ok(None);
+        }
         let remote = RemoteRef::named(journal.object.clone());
         let look = || there(self.target, &remote.object);
         let Some(stat) = self.attempt_on_lane(backoff, text!("call.ask"), look)? else {
             return Ok(None);
         };
-        if judge(&sent, &stat) != Verdict::Verified {
+        let version = made.and_then(|own| own.version);
+        let is_other = version.is_some() && version != stat.version;
+        if is_other || judge(&sent, &stat) != Verdict::Verified {
             return Ok(None);
         }
         tracing::info!(
@@ -140,6 +156,7 @@ impl Resuming<'_, '_, '_> {
         );
         let uploaded = Uploaded {
             remote: RemoteRef { etag: Some(stat.etag), version: stat.version, ..remote },
+            written: stat.written,
             file: stamp,
             crc64nvme: sent.crc64nvme,
             verdict: Verdict::Verified,

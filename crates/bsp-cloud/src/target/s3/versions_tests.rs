@@ -32,6 +32,10 @@ fn sent(store: &Store, target: &S3Target, bytes: &[u8]) -> Recorded {
     Recorded { object: CLIP.to_owned(), stat }
 }
 
+fn delete(target: &S3Target, own: &Recorded) -> Result<(), TargetError> {
+    target.delete(own)
+}
+
 fn deletes(store: &Store) -> usize {
     store.asked().iter().filter(|asked| asked.method == "DELETE").count()
 }
@@ -99,6 +103,28 @@ fn a_bucket_without_versions_gives_up_the_recorded_object_alone() {
     assert!(store.object(CLIP).is_none());
     assert_eq!(delete(&target, &theirs).unwrap_err().problem, Problem::Missing);
     assert_eq!(deletes(&store), 1, "nothing is asked for what is not there");
+}
+
+/// Regression: an old copy went from a bucket without versions, and the program died before it had noted
+/// that. Another PC put its video under the free name, the very same one. The next start deleted it as the
+/// old copy. What goes by itself has to be the object that was stored then; what the user deletes has only
+/// to be the same.
+#[test]
+fn an_object_that_was_stored_again_does_not_go_by_itself() {
+    let (store, target) = bucket(false);
+    let own = sent(&store, &target, b"one");
+    target.retire(&own).unwrap();
+    let theirs = sent(&store, &target, b"one");
+    assert!(own.stat.matches(&theirs.stat) && own.stat.written.is_some());
+    assert_eq!(target.retire(&own).unwrap_err().problem, Problem::Replaced);
+    assert!(store.object(CLIP).is_some());
+    // A record from before the time was kept.
+    let mut before = own.clone();
+    before.stat.written = None;
+    target.retire(&before).unwrap();
+    sent(&store, &target, b"one");
+    target.delete(&own).unwrap();
+    assert!(store.object(CLIP).is_none());
 }
 
 /// Where the service takes the `ETag` as a condition, an object that comes between the look and the

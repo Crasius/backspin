@@ -272,6 +272,34 @@ pub(super) fn objects_page(xml: &str) -> Option<ObjectsPage> {
     Some(ObjectsPage { objects, next })
 }
 
+/// One version of an object, or a delete marker.
+pub(super) struct Version {
+    pub object: String,
+    pub id: String,
+    /// As the service spells it (ISO 8601 in UTC, so the text sorts by time).
+    pub modified: String,
+    pub is_marker: bool,
+}
+
+/// The versions of a `ListObjectVersions` answer; `None` when it is not one.
+pub(super) fn versions_in(xml: &str) -> Option<Vec<Version>> {
+    if !xml.contains("<ListVersionsResult") {
+        return None;
+    }
+    let of = |tag: &str, is_marker: bool| {
+        let read = |own: &str| {
+            Some(Version {
+                object: field(own, "Key")?,
+                id: field(own, "VersionId")?,
+                modified: field(own, "LastModified")?.trim().to_owned(),
+                is_marker,
+            })
+        };
+        elements(xml, tag).map(read).collect::<Option<Vec<_>>>()
+    };
+    Some([of("Version", false)?, of("DeleteMarker", true)?].into_iter().flatten().collect())
+}
+
 /// One page of a `ListParts` answer.
 pub(super) struct HeldPage {
     pub held: Vec<HeldPiece>,

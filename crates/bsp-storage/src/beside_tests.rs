@@ -85,6 +85,13 @@ impl Shelf {
         CloudCopy::on_addon(&entry.sidecar, "shelf", &self.target).unwrap()
     }
 
+    /// The copy once the clip is called `stem`.
+    fn copy_at(&self, stem: &str) -> CloudCopy {
+        let video = self.entry.video_path.with_file_name(format!("{stem}.mp4"));
+        let entry = library::read_listed(&video).unwrap();
+        CloudCopy::on_addon(&entry.sidecar, "shelf", &self.target).unwrap()
+    }
+
     fn is_behind(&self) -> bool {
         let away = [library::read_listed(&self.entry.video_path).unwrap()];
         let mut list = Behind::default();
@@ -204,6 +211,58 @@ fn what_was_sent_for_a_copy_that_is_gone_goes_with_it() {
     }
 }
 
+/// Regression: the clip got another name while its files went. Its copy could not be found under the old
+/// one and counted as deleted, and with it went the sidecar that had lain there before and was only looked
+/// at. What lies there stays, and the clip records it under its new name.
+#[test]
+fn what_was_sent_stays_when_its_clip_got_another_name_meanwhile() {
+    let shelf = Shelf::new("renamed", &[]);
+    let object = shelf.copy().sibling(SIDECAR).unwrap();
+    let sidecar = fs::read(&shelf.entry.sidecar_path).unwrap();
+    shelf.place.put_object(&object, &sidecar);
+    shelf.write("bspinput", b"track");
+    let entry = shelf.entry.clone();
+    let renames = move |_: &FakeTarget| {
+        library::rename(&entry, "clutch").unwrap();
+    };
+    shelf.place.meanwhile(Call::Send, renames);
+    shelf.send(&|_| false).unwrap_err();
+    let (there, track) = (shelf.place.objects(), shelf.copy_at("clutch").sibling(INPUT).unwrap());
+    assert_eq!(there, [track, object]);
+}
+
+/// A clip that rests after a failure rests for what failed. Regression: a title that was set after somebody
+/// else's picture was found in the place of the clip's waited a day.
+#[test]
+fn a_clip_rests_until_something_else_of_it_is_to_go() {
+    let shelf = Shelf::new("rests", &[]);
+    let (now, until) = (WallTime::from_unix_millis(2), WallTime::from_unix_millis(1_000));
+    let mut list = Behind::default();
+    let read = |list: &mut Behind| {
+        let away = [library::read_listed(&shelf.entry.video_path).unwrap()];
+        list.read((&[], &away), (&shelf.addon, &shelf.target), now, |_| false);
+        (list.clips().len(), list.resting())
+    };
+    let title = |title: &str| {
+        let entry = library::read_listed(&shelf.entry.video_path).unwrap();
+        library::update_sidecar(&entry, |own| own.title = Some(title.to_owned())).unwrap();
+    };
+    let clip = shelf.entry.id;
+    assert_eq!(read(&mut list), (1, 0));
+    list.goes(clip);
+    list.rests(clip, until, "the first".into());
+    assert_eq!((read(&mut list), read(&mut list)), ((0, 1), (0, 1)), "nothing else is to go");
+    title("Ace");
+    assert_eq!(read(&mut list), (1, 0));
+    list.goes(clip);
+    // While it is on its way the library is read once more.
+    title("Clutch");
+    assert_eq!(read(&mut list), (1, 0));
+    list.rests(clip, until, "the second".into());
+    assert_eq!(list.why().as_deref(), Some("the second"));
+    assert_eq!(read(&mut list), (1, 0), "the later title never went");
+}
+
 /// Bringing back fills in what is missing and leaves what is here; a file the place does not have
 /// fails nothing, a place that does not answer does.
 #[test]
@@ -266,6 +325,40 @@ fn the_copy_another_came_in_the_place_of_goes_later() {
     shelf.send(&|_| false).unwrap();
     assert_eq!((shelf.place.objects(), shelf.copy().left.len()), (sent, 0));
     assert!(!shelf.is_behind() && shelf.place.sent_parts().len() == parts, "nothing was sent");
+}
+
+/// Regression: a copy that came in the place of another one and is lost at the place stayed the clip's
+/// checked copy, so its video never went up again and only the version from before was left. The clip has
+/// that one again, which is not of its video. Without the video here, or while nobody can say whether the
+/// new one is there, nothing changes.
+#[test]
+fn a_new_copy_that_is_lost_gives_way_to_the_one_before() {
+    for (is_here, is_known) in [(true, true), (false, true), (true, false)] {
+        let shelf = Shelf::new("lost", &[]);
+        let old = shelf.place.put_object("clips/Test/clip.mp4", b"a longer video");
+        let mut before = CloudCopy { object: old.object.clone(), ..shelf.copy() };
+        (before.size, before.etag) = (old.stat.size, old.stat.etag.clone());
+        if is_here {
+            shelf.write("mp4", b"video");
+        }
+        let modified = library::read_listed(&shelf.entry.video_path).unwrap().modified;
+        let now = CloudCopy { file_modified: modified, left: vec![before.clone()], ..shelf.copy() };
+        let recorded = CopyPatch::Record(now.clone().into_copy_of(shelf.addon.clone(), "Shelf"));
+        library::patch_copy(&shelf.entry.sidecar_path, shelf.entry.id, &recorded).unwrap();
+        if !is_known {
+            shelf.place.fail_next(Call::Stat, 9, &TargetError::new(Problem::Unreachable, "away"));
+        }
+        assert!(shelf.send(&|_| false).is_err());
+        let copy = shelf.copy();
+        if is_here && is_known {
+            assert_eq!(copy, CloudCopy { verified: false, ..before });
+            let entry = library::read_listed(&shelf.entry.video_path).unwrap();
+            assert!(!copy.matches_video(entry.size, entry.modified), "it goes up again");
+        } else {
+            assert_eq!((copy.object, copy.left), (now.object, now.left));
+        }
+        assert_eq!(shelf.place.deleted(), 0);
+    }
 }
 
 /// Regression: "Remove input data" left the track at the place, and it came back from there. It goes

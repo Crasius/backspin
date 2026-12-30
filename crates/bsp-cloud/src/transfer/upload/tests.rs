@@ -516,16 +516,15 @@ fn a_journal_that_outlived_its_finished_upload_is_held_against_the_object() {
     assert_eq!((anew.remote.object.as_str(), target.object(NEXT)), (NEXT, Some(bytes(LEN))));
 }
 
-/// Regression: two PCs with the same video. This one stopped after its journal was written, and the other
-/// one put the very bytes there. This one goes on, finds them, takes them for its copy and lets its file go.
-/// Then the video of the other PC becomes another one before its copy was recorded: its own journal
-/// deleted the object it had made, by its version where there is one, and nobody had the video any more.
-/// No journal deletes an object that is whole, whoever made it, and the new cut goes beside it.
+/// Regression: two PCs with the same video. This one stopped before its last answer came, and the other one
+/// put the very bytes there. This one went on, found them, took them for its copy and let its file go. Then
+/// the clip of the other PC was cut and its old video went from the storage, and nobody had it any more. An
+/// object is this upload's when the target said so and never for its bytes: this one goes up under a name of
+/// its own.
 #[test]
-fn no_journal_deletes_an_object_another_pc_took_for_its_copy() {
-    let cases = [(800, false, false), (800, true, true), (LEN, true, false), (LEN, false, true)];
-    for (len, keeps_versions, is_told) in cases {
-        let (here, there) = (Bench::new("the-finder"), Bench::new("the-maker"));
+fn two_pcs_with_the_same_video_never_share_an_object() {
+    for (len, keeps_versions) in [(800, false), (800, true), (LEN, false), (LEN, true)] {
+        let (here, there) = (Bench::new("one-pc"), Bench::new("the-other-pc"));
         let target = FakeTarget::new();
         if keeps_versions {
             target.keep_versions();
@@ -533,24 +532,43 @@ fn no_journal_deletes_an_object_another_pc_took_for_its_copy() {
         let video = here.file(VIDEO, len);
         let call = if len == LEN { Call::Finish } else { Call::Send };
         target.fail_next(call, usize::try_from(TRIES).unwrap(), &error(Problem::Unreachable));
-        assert!(here.upload(&target, &video, true).is_err());
+        assert!(here.upload(&target, &video, false).is_err());
         assert!(here.journal().exists());
         target.forget_uploads();
-        let theirs = there.file(VIDEO, len);
-        let made = there.upload(&target, &theirs, true).unwrap();
-        let sent = target.sent_parts().len();
-        let found = here.upload(&target, &video, true).unwrap();
-        assert_eq!((found.remote, target.sent_parts().len()), (made.remote, sent), "{len} bytes");
+        let theirs = there.upload(&target, &there.file(VIDEO, len), true).unwrap();
+        assert_eq!(theirs.remote.object, OBJECT);
 
-        let time = fs::metadata(&theirs).unwrap().modified().unwrap();
-        fs::write(&theirs, vec![9; len]).unwrap();
+        let copy = here.upload_to(&target, &video);
+        assert_eq!((copy.object.as_str(), copy.verified), (NEXT, true), "{len} bytes");
+        let stat = target.stat(&theirs.remote).unwrap();
+        target.delete(&Recorded { object: OBJECT.to_owned(), stat }).unwrap();
+        assert_eq!(target.object(NEXT), Some(bytes(len)), "{len} bytes: their cut takes theirs");
+    }
+}
+
+/// Regression: a video that changed before its copy was recorded made its own journal delete the object that
+/// was up, by its version where there is one. Another PC may have it for its copy. No journal deletes an object
+/// that is whole, and the new cut goes beside it.
+#[test]
+fn no_journal_deletes_an_object_that_is_whole() {
+    let cases = [(800, false, false), (800, true, true), (LEN, true, false), (LEN, false, true)];
+    for (len, keeps_versions, is_told) in cases {
+        let bench = Bench::new("the-maker");
+        let target = FakeTarget::new();
+        if keeps_versions {
+            target.keep_versions();
+        }
+        let video = bench.file(VIDEO, len);
+        bench.upload(&target, &video, true).unwrap();
+        let time = fs::metadata(&video).unwrap().modified().unwrap();
+        fs::write(&video, vec![9; len]).unwrap();
         let time = time + std::time::Duration::from_secs(if is_told { 5 } else { 0 });
-        fs::File::options().write(true).open(&theirs).unwrap().set_modified(time).unwrap();
+        fs::File::options().write(true).open(&video).unwrap().set_modified(time).unwrap();
         if !is_told {
-            let failed = there.upload(&target, &theirs, true);
+            let failed = bench.upload(&target, &video, true);
             assert!(matches!(failed, Err(TransferError::FileChanged)), "{failed:?}");
         }
-        let next = there.upload(&target, &theirs, true).unwrap();
+        let next = bench.upload(&target, &video, true).unwrap();
         assert_eq!((next.remote.object.as_str(), target.deleted()), (NEXT, 0), "{len} bytes");
         assert_eq!(target.object(OBJECT), Some(bytes(len)), "{len} bytes");
         assert_eq!((target.versions_of(OBJECT), unfinished(&target)), (1, 0));
@@ -689,10 +707,10 @@ fn a_clip_goes_as_a_whole_when_the_name_of_its_sidecar_is_taken() {
     assert_eq!(target.object(&sidecar), Some(b"theirs".to_vec()));
 }
 
-/// An answer that was lost is not another one's clip: the object is this upload's own, in this run and
-/// in the next one, and does not go again.
+/// The answer that made the object was lost, in this run or before the program died. Nobody can tell the object
+/// from one of another PC with the same clip: it stays, and the clip goes up once more under the next name.
 #[test]
-fn an_object_whose_answer_was_lost_is_the_uploads_own() {
+fn an_object_whose_answer_was_lost_stays_and_the_clip_goes_beside_it() {
     for (len, call) in [(800, Call::Send), (LEN, Call::Finish)] {
         for is_this_run in [true, false] {
             let bench = Bench::new("lost-answer");
@@ -700,18 +718,52 @@ fn an_object_whose_answer_was_lost_is_the_uploads_own() {
             let video = bench.file(VIDEO, len);
             target.lose_answer(call);
             if !is_this_run {
-                // The line stays away until the tries are over.
-                let tries = usize::try_from(TRIES).unwrap();
-                target.fail_next(Call::Stat, tries, &error(Problem::Unreachable));
-                assert!(bench.upload(&target, &video, false).is_err());
+                // The object is made, and the line stays away until the tries are over.
+                let away = |target: &FakeTarget, call: Call| {
+                    let tries = usize::try_from(TRIES).unwrap();
+                    target.fail_next(call, tries, &error(Problem::Unreachable));
+                };
+                if len == LEN {
+                    target.meanwhile(call, move |target| {
+                        target.meanwhile(call, move |target| away(target, call));
+                    });
+                } else {
+                    away(&target, Call::Stat);
+                }
+                let failed = bench.upload(&target, &video, false).unwrap_err();
+                assert!(
+                    matches!(failed, TransferError::Target(own) if own.is(Problem::Unreachable))
+                );
             }
             let copy = bench.upload_to(&target, &video);
             let name = format!("{len} bytes, this run: {is_this_run}");
-            assert_eq!((copy.object.as_str(), copy.verified), (OBJECT, true), "{name}");
-            assert_eq!(target.objects().len(), 2, "{name}");
+            assert_eq!((copy.object.as_str(), copy.verified), (NEXT, true), "{name}");
+            assert_eq!(target.objects().len(), 3, "{name}");
+            assert_eq!(target.object(OBJECT), Some(bytes(len)), "{name}");
             let parts = if len == LEN { 4 } else { 1 };
-            assert_eq!(target.sent_parts().len(), parts + 1, "{name}: once, and the sidecar");
+            assert_eq!(target.sent_parts().len(), 2 * parts + 1, "{name}");
         }
+    }
+}
+
+/// The answer that made the object is in the journal: a program that died before it recorded the copy goes on
+/// with that object. One that another PC made since, of the very same bytes, has another version.
+#[test]
+fn an_object_whose_answer_is_in_the_journal_is_the_uploads_own() {
+    for len in [800, LEN] {
+        let bench = Bench::new("told-answer");
+        let target = FakeTarget::new();
+        target.keep_versions();
+        let video = bench.file(VIDEO, len);
+        let first = bench.upload(&target, &video, false).unwrap();
+        let again = bench.upload(&target, &video, false).unwrap();
+        assert_eq!((again.remote, again.parts_sent), (first.remote.clone(), 0), "{len} bytes");
+        let stat = target.stat(&first.remote).unwrap();
+        target.delete(&Recorded { object: OBJECT.to_owned(), stat }).unwrap();
+        let other = Bench::new("told-answer-other");
+        other.upload(&target, &other.file(VIDEO, len), false).unwrap();
+        let anew = bench.upload(&target, &video, false).unwrap();
+        assert_eq!(anew.remote.object, NEXT, "{len} bytes");
     }
 }
 

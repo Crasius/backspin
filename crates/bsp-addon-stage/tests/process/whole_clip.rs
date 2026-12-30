@@ -9,6 +9,7 @@ use bsp_cloud::beside::behind;
 use bsp_ipc::storage::message::action::{BRING_BACK, DELETE_REMOTE};
 use bsp_model::stats::RecorderState;
 use bsp_storage::testing::await_files;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::input::{input_path, remove_input};
 use bsp_store::library::{self, ClipEntry, CopyPatch, update_sidecar};
 
@@ -54,12 +55,13 @@ fn clip(rig: &Rig, number: u128) -> ClipEntry {
 }
 
 /// Makes the copy of `video` one of before the add-on kept what it sent of the files beside it.
-fn forget_what_was_sent(video: &Path) {
+fn forget_what_was_sent(rig: &Rig, video: &Path) {
     let mut copy = Rig::copy(video).expect("it is up");
     copy.sent.clear();
     let entry = library::read_entry(video).expect(OWN);
     let patch = CopyPatch::Record(copy.into_copy_of(addon_id(), "Backspin Cloud"));
-    library::patch_copy(&entry.sidecar_path, entry.id, &patch).expect(OWN);
+    library::patch_copy(&Catalogue::of(&rig.paths), &entry.sidecar_path, entry.id, &patch)
+        .expect(OWN);
 }
 
 /// Regression: the recorded input stayed on this PC, and a title or a tag set after the upload never
@@ -83,13 +85,17 @@ fn net_a_clip_comes_back_with_everything_that_belonged_to_it() {
     assert_eq!(before.len(), 3, "clip 2 has no track yet: {before:?}");
 
     let first = Rig::copy(&videos[0]).expect("it is up");
-    update_sidecar(&library::read_entry(&videos[0]).expect(OWN), |sidecar| {
-        sidecar.title = Some("Ace".to_owned());
-        sidecar.tags = vec!["clutch".to_owned()];
-    })
+    update_sidecar(
+        &Catalogue::of(&rig.paths),
+        &library::read_entry(&videos[0]).expect(OWN),
+        |sidecar| {
+            sidecar.title = Some("Ace".to_owned());
+            sidecar.tags = vec!["clutch".to_owned()];
+        },
+    )
     .expect(OWN);
     fs::write(input_path(&videos[1]), b"a track").expect(OWN);
-    forget_what_was_sent(&videos[1]);
+    forget_what_was_sent(&rig, &videos[1]);
     let begun = begun_of(&rig);
     let running = sending(&rig);
     let label = format!("Test Game/clip 1.{}.json", first.object);
@@ -166,9 +172,13 @@ fn net_a_look_leaves_what_is_just_sent_from_here_to_its_upload() {
     running.changed(1);
     running.stop();
     let first = Rig::copy(&video).expect("it is up");
-    update_sidecar(&library::read_entry(&video).expect(OWN), |sidecar| {
-        sidecar.title = Some("Ace".to_owned());
-    })
+    update_sidecar(
+        &Catalogue::of(&rig.paths),
+        &library::read_entry(&video).expect(OWN),
+        |sidecar| {
+            sidecar.title = Some("Ace".to_owned());
+        },
+    )
     .expect(OWN);
 
     rig.service.set(|state| state.holds = Holds::Completions);
@@ -210,7 +220,8 @@ fn net_removed_input_goes_from_the_cloud_and_never_comes_back() {
     running.stop();
     let track = Rig::copy(&video).expect("it is up").beside["bspinput"].clone();
 
-    remove_input(&library::read_entry(&video).expect(OWN)).expect("it goes here");
+    remove_input(&Catalogue::of(&rig.paths), &library::read_entry(&video).expect(OWN))
+        .expect("it goes here");
     // With the track still in the cloud, for the game holds the job that deletes it, a look there
     // brings back the picture that was lost and not the track.
     let picture = video.with_extension("jpg");

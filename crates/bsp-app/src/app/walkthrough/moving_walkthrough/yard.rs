@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use backspin_contract::link::AddonState;
 use bsp_ipc::storage::message::action::{
@@ -14,6 +14,7 @@ use bsp_ipc::storage::message::{ClipSlot, FromStorage, Outcome, ToStorage};
 use bsp_model::addon::AddonId;
 use bsp_model::clip::ClipCopy;
 use bsp_model::stats::RecorderState;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::{ClipEntry, CopyPatch, patch_copy, read_entry, read_listed};
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -71,6 +72,8 @@ pub struct Mood {
 
 /// The add-ons, the clips they hold and what was asked of them.
 pub struct Yard {
+    /// The library of the clips, from the first one that is put there.
+    library: OnceLock<Arc<Catalogue>>,
     pub clips: Mutex<BTreeMap<String, (u128, ClipEntry)>>,
     /// The objects in the places, by place and clip, whatever the clips' files say of them.
     pub there: Mutex<BTreeSet<(String, u128)>>,
@@ -86,6 +89,7 @@ pub struct Yard {
 impl Yard {
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
+            library: OnceLock::new(),
             clips: Mutex::default(),
             there: Mutex::default(),
             log: Mutex::default(),
@@ -103,13 +107,36 @@ impl Yard {
 
     /// [`Self::clip`] with another `clip`.
     pub fn put(&self, world: &World, n: u128, clip: &Clip, place: &str, is_here: bool) {
+        self.library.get_or_init(|| world.library());
         let entry = clip.write(&world.scratch.paths());
-        record(&entry, place, true);
+        self.record(&entry, place, true);
         self.there.lock().unwrap().insert((place.to_owned(), n));
         if !is_here {
             std::fs::remove_file(&entry.video_path).unwrap();
         }
         self.clips.lock().unwrap().insert(entry.id.to_string(), (n, entry));
+    }
+
+    /// Records a copy of the video of `entry` at `place` in the clip's files, one that `stands` for the
+    /// video or not.
+    pub fn record(&self, entry: &ClipEntry, place: &str, stands: bool) {
+        let copy = ClipCopy {
+            addon: AddonId::new(place).unwrap(),
+            label: place.to_owned(),
+            target: "main".to_owned(),
+            size: entry.size,
+            file_modified: entry.modified,
+            recorded: entry.modified,
+            stands_for_video: stands,
+            plays: true,
+            detail: serde_json::Value::Null,
+        };
+        patch_copy(&self.library(), &entry.sidecar_path, entry.id, &CopyPatch::Record(copy))
+            .unwrap();
+    }
+
+    fn library(&self) -> Arc<Catalogue> {
+        self.library.get().expect("a clip was put there").clone()
     }
 
     pub fn mood(&self) -> MutexGuard<'_, Mood> {
@@ -150,7 +177,7 @@ impl Yard {
         match action {
             CHECK_COPY if self.has(place, n) => outcome = Outcome::Nothing,
             CHECK_COPY => {
-                record(&entry, place, false);
+                self.record(&entry, place, false);
                 outcome = Outcome::NotThere;
             }
             FETCH_VIDEO => {
@@ -164,12 +191,12 @@ impl Yard {
             }
             UPLOAD_NOW => {
                 self.there.lock().unwrap().insert(object);
-                record(&read_entry(&entry.video_path).unwrap(), place, true);
+                self.record(&read_entry(&entry.video_path).unwrap(), place, true);
             }
             DELETE_REMOTE => {
                 self.there.lock().unwrap().remove(&object);
                 let gone = CopyPatch::Remove { addon, target: "main".to_owned() };
-                patch_copy(&entry.sidecar_path, entry.id, &gone).unwrap();
+                patch_copy(&self.library(), &entry.sidecar_path, entry.id, &gone).unwrap();
             }
             REMOVE_FROM_PC => {
                 assert!(self.has(place, n), "a removal without a copy");
@@ -254,23 +281,6 @@ pub fn done(job: u64, outcome: Outcome) -> FromStorage {
 
 pub fn failed(job: u64, why: &str) -> FromStorage {
     FromStorage::Failed { job, sentence: why.to_owned() }
-}
-
-/// Records a copy of the video of `entry` at `place` in the clip's files, one that `stands` for the
-/// video or not.
-pub fn record(entry: &ClipEntry, place: &str, stands: bool) {
-    let copy = ClipCopy {
-        addon: AddonId::new(place).unwrap(),
-        label: place.to_owned(),
-        target: "main".to_owned(),
-        size: entry.size,
-        file_modified: entry.modified,
-        recorded: entry.modified,
-        stands_for_video: stands,
-        plays: true,
-        detail: serde_json::Value::Null,
-    };
-    patch_copy(&entry.sidecar_path, entry.id, &CopyPatch::Record(copy)).unwrap();
 }
 
 pub struct Dials(pub Vec<(&'static str, Arc<FakeDial>)>);

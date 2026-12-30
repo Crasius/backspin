@@ -30,11 +30,12 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 # Known folders (AppData, Videos), the clips' pictures through WIC, files on the clipboard (Copy
 # file) and dragged out as files (the shell's data object of item ids, SHDoDragDrop), the Steam folder from the registry, a drive's free space and its SSD check through
-# IOCTL_STORAGE_QUERY_PROPERTY, the clip's named mutex, a program file's icon
+# IOCTL_STORAGE_QUERY_PROPERTY, a name's capitals (LCMapStringEx), the clip's named mutex, a program file's icon
 # (SHDefExtractIconW and WIC's CreateBitmapFromHICON) (src/platform/; the JPEG encoder's quality
 # option is a property bag of VARIANTs).
 windows = { workspace = true, features = [
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_Graphics_Imaging",
     "Win32_Security",
     "Win32_Storage_FileSystem",

@@ -6,6 +6,7 @@ use std::io::Write as _;
 use bsp_model::clip::ClipKind;
 
 use super::*;
+use crate::library::catalogue::Catalogue;
 use crate::library::rename;
 use crate::scratch::{Scratch, copy_of, sidecar, write_clip};
 
@@ -111,7 +112,7 @@ fn a_clip_is_held_only_when_its_files_say_that_it_is_the_one() {
     let own = clip.video().unwrap().identity().unwrap();
     drop(clip);
 
-    let renamed = rename(&entry, "Ace").unwrap();
+    let renamed = rename(&Catalogue::of(&paths), &entry, "Ace").unwrap();
     assert!(matches!(HeldClip::of(id, &video), Err(NotProven::NotThere)));
     let clip = HeldClip::of(id, &renamed.video_path).unwrap();
     assert_eq!(clip.video().unwrap().identity().unwrap(), own, "its video by another name");
@@ -129,13 +130,13 @@ fn a_clip_is_held_only_when_its_files_say_that_it_is_the_one() {
 
     // Only on a copy, and nowhere at all.
     let standing = |s: &mut Sidecar| s.copies.push(copy_of(&renamed, true));
-    crate::library::update_sidecar(&renamed, standing).unwrap();
+    crate::library::update_sidecar(&Catalogue::of(&paths), &renamed, standing).unwrap();
     fs::remove_file(&renamed.video_path).unwrap();
     let clip = HeldClip::of(id, &renamed.video_path).unwrap();
     assert!(clip.video().is_none());
     assert_eq!(clip.entry().size, renamed.size);
     drop(clip);
-    crate::library::update_sidecar(&renamed, |s| s.copies.clear()).unwrap();
+    crate::library::update_sidecar(&Catalogue::of(&paths), &renamed, |s| s.copies.clear()).unwrap();
     let clip = HeldClip::of(id, &renamed.video_path).unwrap();
     assert_eq!(clip.entry().size, ByteSize::ZERO);
 }

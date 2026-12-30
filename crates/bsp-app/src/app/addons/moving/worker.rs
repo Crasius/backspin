@@ -11,6 +11,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
 
 use bsp_i18n::{Kept, kept};
 use bsp_model::ids::ClipId;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::clip_move::folder::{copy_to_folder, prove_in_folder, renew_in_folder};
 use bsp_store::library::{ClipEntry, KeptReason, Trigger, delete_clips_if, read_listed};
 use egui::Context;
@@ -116,12 +117,17 @@ impl Drop for Worker {
 }
 
 /// Takes `step`, one of the app's own, for `entry` in the folder of `run`.
-pub fn own_work(step: Step, run: &Run, entry: &ClipEntry, heard: &Heard) -> Worked {
+pub fn own_work(
+    step: Step,
+    (library, run): (&Catalogue, &Run),
+    entry: &ClipEntry,
+    heard: &Heard,
+) -> Worked {
     let Some(folder) = run.to.folder() else { return Worked::Lost };
     let size = entry.size.as_bytes();
     let told = |gone| heard.told(size, gone);
     if step == Step::Leave {
-        return Worked::Left(leave((run, folder), entry));
+        return Worked::Left(leave(library, (run, folder), entry));
     }
     let sidecar = run::sidecar_there(run, entry);
     match step {
@@ -141,7 +147,11 @@ pub fn own_work(step: Step, run: &Run, entry: &ClipEntry, heard: &Heard) -> Work
 /// may have tagged the clip since it was copied and proven, so the folder gets the clip
 /// as it is now first, and the clip goes only while it is still that one (`delete_clips_if`): a
 /// change in between is taken over and the delete tried again.
-fn leave((run, folder): (&Run, &Path), seen: &ClipEntry) -> Result<bool, Unable> {
+fn leave(
+    library: &Catalogue,
+    (run, folder): (&Run, &Path),
+    seen: &ClipEntry,
+) -> Result<bool, Unable> {
     let not_left = |why: String| Unable::Clip(kept!("moves.not_left", error = why));
     let mut why = KeptReason::Changed;
     for _ in 0..TRIES {
@@ -154,9 +164,10 @@ fn leave((run, folder): (&Run, &Path), seen: &ClipEntry) -> Result<bool, Unable>
         } else {
             Trigger::MovedOut
         };
-        let outcome = delete_clips_if(std::slice::from_ref(&now), trigger, &|taken, now| {
-            taken == now.entry()
-        });
+        let outcome =
+            delete_clips_if(library, std::slice::from_ref(&now), trigger, &|taken, now| {
+                taken == now.entry()
+            });
         match outcome.kept_reason(now.id) {
             None => return Ok(!is_elsewhere),
             Some(KeptReason::Changed) => {}
@@ -189,15 +200,19 @@ mod tests {
     fn a_clip_leaves_with_what_the_user_changed_meanwhile() {
         let world = World::new("moving-leave");
         let paths = world.scratch.paths();
+        let library = Catalogue::of(&paths);
         let entry = Clip::new(1).write(&paths);
         let folder = paths.local_dir().with_file_name("nas");
         std::fs::create_dir_all(&folder).unwrap();
         let to = Goes::Out(Out::Folder(folder.clone()));
         let from = AddonId::new("cloud-s3").unwrap();
         let run = Run::of((from, to, true), vec![entry.id], entry.size.as_bytes());
-        assert!(matches!(own_work(Step::Copy, &run, &entry, &heard()), Worked::Copied(Ok(()))));
-        set_tags(&entry, &["ace".to_owned()]).unwrap();
-        let left = own_work(Step::Leave, &run, &entry, &heard());
+        assert!(matches!(
+            own_work(Step::Copy, (&library, &run), &entry, &heard()),
+            Worked::Copied(Ok(()))
+        ));
+        set_tags(&library, &entry, &["ace".to_owned()]).unwrap();
+        let left = own_work(Step::Leave, (&library, &run), &entry, &heard());
         assert!(matches!(left, Worked::Left(Ok(true))));
         assert!(!entry.video_path.exists() && !entry.sidecar_path.exists());
         let game = entry.video_path.parent().unwrap().file_name().unwrap();

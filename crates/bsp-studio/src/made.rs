@@ -236,7 +236,7 @@ fn add(
         let stamp = Stamp { moment: picture::moment(&sidecar), video_bytes: made.bytes.as_bytes() };
         let written = picture::decode(shown, picture::PICTURE_WIDTH)
             .and_then(|own| picture::encode(own.width, own.height, &own.pixels, stamp))
-            .and_then(|jpeg| picture::write_picture(video, &jpeg));
+            .and_then(|jpeg| picture::write_first(video, &jpeg));
         if let Err(error) = written {
             // The app then makes one from the video, which starts with the same picture.
             tracing::warn!("studio: the cover is not the clip's picture: {error}");
@@ -244,7 +244,7 @@ fn add(
     }
     let written = match track {
         Some(track) => input::write_new_with(sidecar, video, track),
-        None => write_new(&sidecar, video),
+        None => write_new(&studio.library.catalogue(), &sidecar, video),
     };
     match written {
         Ok(entry) => {

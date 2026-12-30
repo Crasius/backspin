@@ -52,7 +52,9 @@ fn is_asking(rig: &Rig) -> bool {
 fn names(rig: &Rig) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(rig.dir.path())
         .unwrap()
-        .map(|item| item.unwrap().file_name().into_string().unwrap())
+        .map(Result::unwrap)
+        .filter(|item| item.path().is_file())
+        .map(|item| item.file_name().into_string().unwrap())
         .collect();
     names.sort();
     names
@@ -240,7 +242,7 @@ fn a_tag_written_right_before_save_as_new_clip_is_in_the_new_clip() {
     let mut rig = Rig::trim("trim-tagged", Labels::Off);
     keep_a_second(&mut rig, 0);
     let tag = |sidecar: &mut Sidecar| sidecar.tags = vec!["ace".to_owned()];
-    bsp_store::library::update_sidecar(&rig.entry, tag).unwrap();
+    bsp_store::library::update_sidecar(&fixture::library(rig.dir.path()), &rig.entry, tag).unwrap();
     assert!(rig.shell().editor().clip().unwrap().sidecar.tags.is_empty(), "not heard of yet");
     click(&mut rig, Role::Button, "Save as new clip");
     rig.settle("the new clip", |shell| shell.library.len() == 2);

@@ -151,6 +151,7 @@ use bsp_model::time::{Clock, TimeSpan, Timestamp, WallTime};
 use bsp_model::units::{Bitrate, ByteSize, FrameRate};
 use bsp_store::AppPaths;
 use bsp_store::library;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_testkit::cpu::{self, CpuLoad, HeldPlacement, Mark, ProcessorMask};
 use bsp_testkit::gpu::{GpuLoad, GpuLoadConfig, ProcessGpu};
 use bsp_testkit::pattern::{PatternWindow, Present, decode_counter};
@@ -568,7 +569,7 @@ fn check_frames(name: &str, back: &ReadBack) {
 }
 
 fn sidecar_of(paths: &AppPaths, video: &Path) -> Sidecar {
-    let scan = library::scan(paths);
+    let scan = library::scan(&Catalogue::of(paths));
     scan.entries.into_iter().find(|e| e.video_path == video).unwrap().sidecar
 }
 

@@ -15,8 +15,9 @@ use bsp_ipc::storage::message::{self, FromStorage, ToStorage};
 use bsp_model::addon::AddonId;
 use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock, TimeSpan, WallTime};
+use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::{self, ClipEntry};
-use bsp_store::{AppPaths, settings_file};
 
 use super::asked::{Asked, asked, not_offered};
 use super::due::{Due, after};
@@ -40,6 +41,7 @@ const NEVER: WallTime = WallTime::from_unix_millis(i64::MAX);
 /// The loop's state of the copies (module doc).
 pub struct Moves<M> {
     pub(super) paths: AppPaths,
+    pub(super) library: Arc<Catalogue>,
     pub(super) files: Files,
     pub(super) clock: Arc<dyn Clock>,
     pub(super) timing: Timing,
@@ -76,6 +78,10 @@ impl<M: Send + 'static> Moves<M> {
 
     pub fn paths(&self) -> &AppPaths {
         &self.paths
+    }
+
+    pub fn library(&self) -> &Arc<Catalogue> {
+        &self.library
     }
 
     pub fn wall(&self) -> WallTime {
@@ -332,8 +338,7 @@ impl<M: Send + 'static> Moves<M> {
     /// Reads the library now, for something the user asked for: how many clips live only on a copy
     /// of this storage.
     pub fn count_only_copies(&self) -> usize {
-        let storage = settings_file::load(&self.paths).settings.storage;
-        let scan = library::scan(&self.paths.clone().with_storage(&storage));
+        let scan = library::scan(self.library.now());
         let ours = |entry: &&ClipEntry| {
             let mut copies = entry.sidecar.copies.iter();
             copies.any(|copy| copy.stands_for_video && copy.addon == self.addon)
@@ -343,8 +348,6 @@ impl<M: Send + 'static> Moves<M> {
 
     /// Reads the library and plans (`super::due`).
     pub(super) fn scan<D: Desk>(&mut self, desk: &D) {
-        let storage = settings_file::load(&self.paths).settings.storage;
-        self.due.set_paths(self.paths.clone().with_storage(&storage));
         let target = desk.target_id();
         let (here, away) = self.due.read(&desk.rules(), &target, self.clock.wall_now());
         // The clips only on a copy too, where their video was: the front reads them without a
@@ -409,6 +412,7 @@ impl<M: Send + 'static> Moves<M> {
         let seat = self.row.seat(self.timing.clone(), by_hand);
         let bench = Bench {
             paths: self.paths.clone(),
+            library: Arc::clone(&self.library),
             files: self.files.clone(),
             clock: Arc::clone(&self.clock),
             target: Arc::clone(&target),

@@ -21,7 +21,7 @@ The layer table. A crate depends only on the crates its row allows (normal, opti
 | 0 | `backspin-contract` | The add-on contract as plain data: what crosses between Backspin and an add-on (clips, views, places, operations, messages), the permissions and their check, a package's manifest, the limits; the whole of it on one page in `contract.txt`, which a test holds | none |
 | 0 | `bsp-model` | Time base (QPC ticks, the injectable clock), ids, clip, bookmark and event types (the event definitions games declare), the game catalog's types and match modes (`ModeDef`), settings schema, the add-on ids and switches, a clip's copies | none |
 | 0 | `bsp-process` | How a program behaves beside a game: priority, the processors its threads run on by the L3 caches, `EcoQoS`; the recorder, its workers and the add-on host go by this one rule | none |
-| 1 | `bsp-testkit` | Test support: `assert_hermetic`, the counting allocator, the pattern-window source, synthetic media fixtures | model |
+| 1 | `bsp-testkit` | Test support: `assert_hermetic`, the counting allocator, the pattern-window source, a program killed at its work, synthetic media fixtures | model |
 | 1 | `bsp-ring` | The replay buffer: GOP-aligned packet ring with a byte budget | model |
 | 0 | `bsp-sqlite` | The SQLite of Windows (`winsqlite3.dll`) behind safe calls: a database, its statements, their rows | none |
 | 1 | `bsp-store` | Data folders (`AppPaths`), settings, the clip library and its catalogue, the clip's lock, the packages of add-ons, retention | model, integration, sqlite, backspin-contract |

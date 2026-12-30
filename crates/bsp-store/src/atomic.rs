@@ -68,12 +68,16 @@ pub fn write_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
     write(path, &bytes)
 }
 
-/// [`write_json`] for a file that must not be there yet: `AlreadyExists` when it is, also when it
-/// came while this one was written.
+/// [`write_json`] for a file that must not be there yet ([`write_new`]).
 pub fn write_new_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
-    let bytes = serde_json::to_vec_pretty(value)?;
+    write_new(path, &serde_json::to_vec_pretty(value)?)
+}
+
+/// [`write`](fn@write) of a file that must not be there yet: `AlreadyExists` when it is, also when it
+/// came while this one was written.
+pub fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let temp = temp_path(path)?;
-    let written = write_durably(&temp, &bytes).and_then(|()| platform::rename_new(&temp, path));
+    let written = write_durably(&temp, bytes).and_then(|()| platform::rename_new(&temp, path));
     if written.is_err() {
         // As in `write`.
         let _left_behind = fs::remove_file(&temp);

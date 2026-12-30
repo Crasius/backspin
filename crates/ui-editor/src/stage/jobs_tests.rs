@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use bsp_media::test_support::{TempDir, write_clip};
 use bsp_model::clip::{AudioTrackKind, ClipKind};
 use bsp_model::time::{TimeSpan, WallTime};
+use bsp_store::AppPaths;
 use bsp_store::library::input::input_path;
 
 use super::*;
@@ -30,6 +31,7 @@ pub(crate) fn recording(kind: ClipKind) -> Sidecar {
 /// a second each.
 struct Split {
     dir: TempDir,
+    library: Arc<Catalogue>,
     clip: ClipEntry,
     plans: Vec<ExportPlan>,
 }
@@ -41,10 +43,13 @@ impl Split {
 
     fn of(name: &str, details: &Sidecar) -> Self {
         let dir = TempDir::new(name);
+        let own = |name| dir.path().join(name);
+        let paths = AppPaths::new(own("config"), own("local"), dir.path().to_path_buf());
+        let library = Catalogue::of(&paths);
         let video = dir.path().join("recording.mp4");
         write_clip(&video, &[AudioTrackKind::Game], None);
         fs::write(input_path(&video), bsp_input::synthetic::file(13, 3)).unwrap();
-        let clip = library::write_new(details, &video).unwrap();
+        let clip = library::write_new(&library, details, &video).unwrap();
         let created = WallTime::from_unix_millis(0);
         let part = |at| {
             let made = Made { id: unique(), created, local: created };
@@ -52,14 +57,12 @@ impl Split {
             ExportPlan::part((&clip.sidecar, &video), range, made)
         };
         let plans = [0, 1, 2].map(part).into();
-        Self { dir, clip, plans }
+        Self { dir, library, clip, plans }
     }
 
     /// The editor's writes in this folder, which export through `export`.
     fn files(&self, export: Exporter) -> DiskFiles {
-        let own = |name| self.dir.path().join(name);
-        let paths = AppPaths::new(own("config"), own("local"), self.dir.path().to_path_buf());
-        DiskFiles { paths, export }
+        DiskFiles { library: Arc::clone(&self.library), export }
     }
 
     /// Makes the parts; `made` hears each of them.
@@ -96,7 +99,7 @@ fn the_parts_of_a_recording_that_is_renamed_meanwhile_keep_their_input() {
     let mut parts = Vec::new();
     let mut made = |part: ClipEntry| {
         if parts.is_empty() {
-            library::rename(&split.clip, "Another name").unwrap();
+            library::rename(&split.library, &split.clip, "Another name").unwrap();
         }
         parts.push((input_path(&part.video_path).exists(), part.sidecar.overlay.is_some()));
     };
@@ -109,10 +112,10 @@ fn the_parts_of_a_recording_that_is_renamed_meanwhile_keep_their_input() {
 #[test]
 fn a_split_is_of_the_recording_it_was_planned_for() {
     let split = Split::new("split-replaced");
-    library::rename(&split.clip, "Another name").unwrap();
+    library::rename(&split.library, &split.clip, "Another name").unwrap();
     let other = &split.clip.video_path;
     write_clip(other, &[AudioTrackKind::Game, AudioTrackKind::Microphone], None);
-    library::write_new(&recording(ClipKind::Recording), other).unwrap();
+    library::write_new(&split.library, &recording(ClipKind::Recording), other).unwrap();
     let mut parts = Vec::new();
     let mut made = |part: ClipEntry| {
         let tracks = bsp_media::probe(&part.video_path).unwrap().audio.len();
@@ -155,9 +158,10 @@ fn copies(job: &OverlayExport) -> Result<ExportDone, ExportFailure> {
 fn a_save_with_the_overlay_is_of_the_clip_it_was_planned_for() {
     let split = Split::new("overlay-replaced");
     let whole = fs::read(&split.clip.video_path).unwrap();
-    library::rename(&split.clip, "Another name").unwrap();
-    fs::write(&split.clip.video_path, b"another clip").unwrap();
-    library::write_new(&recording(ClipKind::Recording), &split.clip.video_path).unwrap();
+    library::rename(&split.library, &split.clip, "Another name").unwrap();
+    let other = &split.clip.video_path;
+    fs::write(other, b"another clip").unwrap();
+    library::write_new(&split.library, &recording(ClipKind::Recording), other).unwrap();
     let new = split.with_overlay(Arc::new(|job, _| copies(job))).unwrap();
     assert_eq!(new.sidecar.source_clip, Some(split.clip.id));
     assert!(fs::read(&new.video_path).unwrap() == whole, "the clip's own video");
@@ -168,12 +172,12 @@ fn a_save_with_the_overlay_is_of_the_clip_it_was_planned_for() {
 #[test]
 fn a_save_with_the_overlay_during_which_another_clip_got_the_name_is_no_clip() {
     let split = Split::new("overlay-renamed");
-    let clip = split.clip.clone();
+    let (library, clip) = (Arc::clone(&split.library), split.clip.clone());
     let before = fs::read_dir(split.dir.path()).unwrap().count();
     let export: Exporter = Arc::new(move |job, _| {
-        library::rename(&clip, "Another name").unwrap();
+        library::rename(&library, &clip, "Another name").unwrap();
         fs::write(&clip.video_path, b"another clip").unwrap();
-        library::write_new(&recording(ClipKind::Recording), &clip.video_path).unwrap();
+        library::write_new(&library, &recording(ClipKind::Recording), &clip.video_path).unwrap();
         copies(job)
     });
     assert_eq!(split.with_overlay(export).unwrap_err(), ExportFailure::Renamed);
@@ -191,21 +195,20 @@ fn a_save_with_the_overlay_during_which_another_clip_got_the_name_is_no_clip() {
 /// took the name from the next try.
 #[test]
 fn a_part_that_fails_leaves_none_of_its_files() {
-    let split = Split::new("split-fails");
-    let mut in_the_way = None;
-    let mut made = |part: ClipEntry| {
-        let name = part.video_path.file_stem().unwrap().to_str().unwrap();
-        let next =
-            part.video_path.with_file_name(format!("{name} (2).{}", library::input::EXTENSION));
-        fs::create_dir(&next).unwrap();
-        assert!(in_the_way.replace(next).is_none(), "only the first is made");
-    };
-    let said = split.run(&mut made).unwrap_err();
-    assert_eq!(said.said(), "The trimmed clip could not be saved. Check the drive and try again.");
-
-    let in_the_way = in_the_way.unwrap();
-    let is_of_it =
-        |own: &std::path::PathBuf| *own != in_the_way && own.to_string_lossy().contains("(2)");
-    let left = fs::read_dir(split.dir.path()).unwrap().map(|own| own.unwrap().path());
-    assert_eq!(left.filter(is_of_it).collect::<Vec<_>>(), Vec::<std::path::PathBuf>::new());
+    for has_input in [true, false] {
+        let mut split = Split::new("split-fails");
+        // A video may have this name. The hidden ones its input and its sidecar are written under are
+        // longer than Windows takes.
+        let stem = "long".repeat(60);
+        split.plans[1].stem.clone_from(&stem);
+        if !has_input {
+            fs::remove_file(input_path(&split.clip.video_path)).unwrap();
+        }
+        let mut count = 0;
+        split.run(&mut |_| count += 1).unwrap_err();
+        assert_eq!(count, 1, "only the first is made");
+        let left = fs::read_dir(split.dir.path()).unwrap().map(|own| own.unwrap().path());
+        let is_of_it = |own: &std::path::PathBuf| own.to_string_lossy().contains(&stem);
+        assert_eq!(left.filter(is_of_it).count(), 0, "with input: {has_input}");
+    }
 }

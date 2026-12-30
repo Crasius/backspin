@@ -10,8 +10,10 @@
 //!   ([`NotProven`]), and only a yes lets anybody touch a file. A sidecar that somebody has open, or
 //!   that a later Backspin wrote in a way this one does not read, is no "no".
 //! - **A file without an id of its own** (a video, a picture, an input track) is told by what it is
-//!   ([`FileIdentity`]), noted while it was the clip's: for what has to be ended after a program
-//!   died between two files.
+//!   ([`FileIdentity`]), noted while it was the clip's: so what a program left between two files can be
+//!   ended after it died ([`under_way`]).
+
+mod under_way;
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read as _};
@@ -32,6 +34,8 @@ use super::lock::ClipLock;
 use super::scan::of_video;
 use crate::{at_path, platform};
 
+pub(super) use under_way::{Change, Swapped, UnderWay, end_all, end_of, is_note};
+
 /// Which file one is, whatever it is called: two of these are equal only when they are of one file.
 /// It can be written down and compared after a program died.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,10 +51,22 @@ impl FileIdentity {
     pub fn of(file: &File) -> io::Result<Self> {
         let platform::FileFacts { volume, number, len, created, written } =
             platform::file_facts(file)?;
-        Ok(match number {
+        Ok(match number.filter(|_| platform::has_lasting_numbers(file)) {
             Some(number) => Self::Number { volume, number },
             None => Self::Looks { volume, len, created, written },
         })
+    }
+
+    /// Whether it is the file that was `noted` before it took another one's place. Windows gives it that
+    /// one's time of creation there \[docs: `ReplaceFileW`\].
+    pub(super) fn is_replacing(self, noted: Self) -> bool {
+        match (self, noted) {
+            (
+                Self::Looks { volume, len, created: _, written },
+                Self::Looks { volume: its_volume, len: its_len, created: _, written: its_written },
+            ) => (volume, len, written) == (its_volume, its_len, its_written),
+            _ => self == noted,
+        }
     }
 
     /// The one of the file at `path`, which stands in nobody's way for it.
@@ -144,6 +160,19 @@ impl HeldFile {
     }
 }
 
+/// The file `own` at `path`, held; `None` when none is there. Another one there is an error.
+pub(super) fn held_as(path: &Path, own: FileIdentity) -> io::Result<Option<HeldFile>> {
+    let held = match HeldFile::open(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        held => held.map_err(|error| at_path(error, path))?,
+    };
+    if held.identity()?.is_replacing(own) {
+        Ok(Some(held))
+    } else {
+        Err(at_path(io::Error::other("it is another file now"), path))
+    }
+}
+
 /// Why nobody may touch the files under a clip's name (module doc).
 #[derive(Debug)]
 pub enum NotProven {
@@ -151,7 +180,7 @@ pub enum NotProven {
     NotThere,
     /// They are another clip's, or a video's that is just being saved.
     Anothers,
-    /// Nobody can tell now.
+    /// Nobody can tell now. A file that did not open says so as Windows did, with its code.
     CannotTell(io::Error),
 }
 
@@ -181,24 +210,13 @@ pub struct HeldClip {
 
 impl HeldClip {
     /// The clip `clip`, whose video is, or was, at `video`; waits for another writer of the clip as
-    /// every write does (`super::lock`).
+    /// every write does (`super::lock`). What a program that died left of the clip is ended first: its
+    /// files are not all in their places before, and work on them would mix with it.
     pub fn of(clip: ClipId, video: &Path) -> Result<Self, NotProven> {
         let lock = ClipLock::take(clip).map_err(NotProven::CannotTell)?;
+        end_of(clip, video).map_err(NotProven::CannotTell)?;
         let sidecar_path = video.with_extension("json");
-        let sidecar = match HeldFile::open(&sidecar_path) {
-            Ok(sidecar) => sidecar,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Err(match FileIdentity::at(video) {
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => NotProven::NotThere,
-                    _ => NotProven::Anothers,
-                });
-            }
-            Err(error) => return Err(NotProven::CannotTell(error)),
-        };
-        let own = read(&sidecar).map_err(NotProven::CannotTell)?;
-        if own.id != clip {
-            return Err(NotProven::Anothers);
-        }
+        let (sidecar, own) = held_sidecar(clip, video)?;
         let held = match HeldFile::open(video) {
             Ok(held) => Some(held),
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
@@ -226,13 +244,58 @@ impl HeldClip {
     }
 }
 
-fn read(sidecar: &HeldFile) -> io::Result<Sidecar> {
+impl From<NotProven> for io::Error {
+    fn from(why: NotProven) -> Self {
+        match why {
+            NotProven::NotThere => io::ErrorKind::NotFound.into(),
+            NotProven::Anothers => Self::new(io::ErrorKind::InvalidData, why),
+            NotProven::CannotTell(error) => error,
+        }
+    }
+}
+
+/// The sidecar of the clip `clip`, whose video is, or was, at `video`, for a caller that has the
+/// clip's lock and changes no file of it by this alone.
+pub(super) fn read_own(clip: ClipId, video: &Path) -> Result<Sidecar, NotProven> {
+    let opened = File::open(video.with_extension("json"));
+    own_sidecar(clip, video, opened, |own| own).map(|(_file, own)| own)
+}
+
+/// [`read_own`], and the sidecar is held.
+pub(super) fn held_sidecar(clip: ClipId, video: &Path) -> Result<(HeldFile, Sidecar), NotProven> {
+    own_sidecar(clip, video, HeldFile::open(&video.with_extension("json")), HeldFile::file)
+}
+
+/// The one place that says whose the files under a name are: `opened` is the sidecar beside
+/// `video`, which `file` reads.
+fn own_sidecar<T>(
+    clip: ClipId,
+    video: &Path,
+    opened: io::Result<T>,
+    file: impl Fn(&T) -> &File,
+) -> Result<(T, Sidecar), NotProven> {
+    let is_gone = |error: &io::Error| {
+        matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory)
+    };
+    let opened = match opened {
+        Ok(opened) => opened,
+        Err(error) if is_gone(&error) => {
+            return Err(match FileIdentity::at(video) {
+                Err(error) if is_gone(&error) => NotProven::NotThere,
+                _ => NotProven::Anothers,
+            });
+        }
+        Err(error) => return Err(NotProven::CannotTell(error)),
+    };
     let mut bytes = Vec::new();
-    (&sidecar.file).read_to_end(&mut bytes).map_err(|error| at_path(error, &sidecar.path))?;
-    let own = serde_json::from_slice(&bytes);
-    own.map_err(|e| at_path(io::Error::new(io::ErrorKind::InvalidData, e), &sidecar.path))
+    file(&opened).read_to_end(&mut bytes).map_err(NotProven::CannotTell)?;
+    let own: Sidecar = serde_json::from_slice(&bytes).map_err(|error| {
+        let error = io::Error::new(io::ErrorKind::InvalidData, error);
+        NotProven::CannotTell(at_path(error, &video.with_extension("json")))
+    })?;
+    if own.id == clip { Ok((opened, own)) } else { Err(NotProven::Anothers) }
 }
 
 #[cfg(test)]
-#[path = "proven_tests.rs"]
+#[path = "proven/held_tests.rs"]
 mod tests;

@@ -52,6 +52,7 @@ use bsp_ipc::{PipeSender, StoragePipe};
 use bsp_model::addon::AddonId;
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
 use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 
 use super::asked::Asked;
 use super::due::Due;
@@ -81,6 +82,7 @@ const LOOK: TimeSpan = TimeSpan::from_secs(300);
 /// What the control thread starts with.
 pub(super) struct ControlSetup<D: Desk> {
     pub(super) paths: AppPaths,
+    pub(super) library: Arc<Catalogue>,
     pub(super) clock: Arc<dyn Clock>,
     /// How a job's waits follow `clock`.
     pub(super) timing: Timing,
@@ -126,8 +128,9 @@ impl<D: Desk> Control<D> {
         let gates = Gates::new(Arc::clone(&setup.clock), setup.recorder, connection, asks);
         let reads_again = setup.words.kind().reads_again();
         let moves = Moves {
-            due: Due::new(setup.paths.clone(), setup.addon.clone(), reads_again),
+            due: Due::new(Arc::clone(&setup.library), setup.addon.clone(), reads_again),
             paths: setup.paths,
+            library: setup.library,
             files,
             clock: setup.clock,
             timing: setup.timing,

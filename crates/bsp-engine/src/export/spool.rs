@@ -132,7 +132,8 @@ impl SpoolReader {
 
 #[cfg(test)]
 mod tests {
-    use bsp_media::test_support::{TempDir, at_work, killed_at_work, work_dir};
+    use bsp_media::test_support::TempDir;
+    use bsp_testkit::killed::{at_work, killed_at_work, part, work_dir};
 
     use super::*;
 
@@ -151,7 +152,7 @@ mod tests {
     fn a_worker_that_dies_leaves_no_spool() {
         let dir = TempDir::new("export-spool-killed");
         let test = "export::spool::tests::has_a_spool_until_it_is_killed";
-        assert_eq!(killed_at_work(test, &dir, || dir.names().len()), 1);
+        assert_eq!(killed_at_work(&mut part(test, dir.path()), || dir.names().len()), 1);
         assert_eq!(dir.names(), [""; 0]);
     }
 

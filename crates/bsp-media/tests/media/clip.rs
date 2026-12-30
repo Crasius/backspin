@@ -3,16 +3,14 @@
 use std::fs;
 
 use bsp_media::codec::av1::strip_temporal_delimiters;
-use bsp_media::test_support::{
-    PRIMING, TempDir, at_work, fixture, frames, killed_at_work, top_level_boxes, work_dir,
-    write_clip,
-};
+use bsp_media::test_support::{PRIMING, TempDir, fixture, frames, top_level_boxes, write_clip};
 use bsp_media::{
     AudioSpec, ClipTrack, ClipWriter, Edit, MediaError, MediaTime, Mp4File, Sample, SampleMeta,
     SampleSource, SourcedClip, SourcedTrack, TrackSpec, Window,
 };
 use bsp_model::clip::AudioTrackKind;
 use bsp_model::time::TimeSpan;
+use bsp_testkit::killed::{at_work, killed_at_work, part, work_dir};
 
 #[test]
 fn clip_round_trip_keeps_every_sample_with_moov_first() {
@@ -312,7 +310,7 @@ fn writes_a_clip_until_it_is_killed() {
 fn a_program_that_dies_while_it_writes_a_clip_leaves_nothing() {
     let dir = TempDir::new("clip-killed");
     let test = "clip::writes_a_clip_until_it_is_killed";
-    let there = killed_at_work(test, &dir, || dir.names());
+    let there = killed_at_work(&mut part(test, dir.path()), || dir.names());
     assert!(matches!(there.as_slice(), [half] if half != "Ace.mp4"), "{there:?}");
     assert_eq!(dir.names(), [""; 0]);
 }

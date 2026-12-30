@@ -2,11 +2,11 @@ use bsp_model::clip::{ClipKind, SIDECAR_VERSION};
 use bsp_model::ids::ClipId;
 
 use super::*;
-use crate::library::{CopyPatch, patch_copy, scan};
+use crate::library::{CopyPatch, input, patch_copy, picture, scan};
 use crate::scratch::{Scratch, copy_of, marker, sidecar, write_clip};
 
 fn only_entry(paths: &AppPaths) -> ClipEntry {
-    let scan = scan(paths);
+    let scan = scan(&Catalogue::of(paths));
     assert_eq!(scan.entries.len(), 1, "{:?}", scan.notes);
     scan.entries.into_iter().next().unwrap()
 }
@@ -17,10 +17,11 @@ fn a_sidecar_update_is_written_and_an_id_change_is_refused() {
     let paths = scratch.paths();
     write_clip(&paths, "a", &sidecar(1, "cs2", ClipKind::Auto, 1_000), b"a");
     let entry = only_entry(&paths);
-    let updated = update_sidecar(&entry, |s| s.favourite = true).unwrap();
+    let updated = update_sidecar(&Catalogue::of(&paths), &entry, |s| s.favourite = true).unwrap();
     assert!(updated.sidecar.favourite);
     assert_eq!(only_entry(&paths), updated);
-    let refused = update_sidecar(&updated, |s| s.id = ClipId::from_u128(2)).unwrap_err();
+    let refused = update_sidecar(&Catalogue::of(&paths), &updated, |s| s.id = ClipId::from_u128(2))
+        .unwrap_err();
     assert_eq!(refused.kind(), io::ErrorKind::InvalidInput);
     assert_eq!(only_entry(&paths), updated);
 }
@@ -32,7 +33,7 @@ fn a_rename_moves_the_pair_keeps_the_id_and_sets_the_title() {
     write_clip(&paths, "a", &sidecar(1, "cs2", ClipKind::Manual, 1_000), b"video");
     let entry = only_entry(&paths);
     fs::write(picture::picture_path(&entry.video_path), b"jpeg").unwrap();
-    let renamed = rename(&entry, " Ace: on Mirage?. ").unwrap();
+    let renamed = rename(&Catalogue::of(&paths), &entry, " Ace: on Mirage?. ").unwrap();
     assert_eq!(renamed.id, entry.id);
     assert_eq!(renamed.sidecar.title.as_deref(), Some("Ace: on Mirage?."));
     assert_eq!(renamed.video_path.file_name().unwrap(), "Ace_ on Mirage_.mp4");
@@ -43,7 +44,7 @@ fn a_rename_moves_the_pair_keeps_the_id_and_sets_the_title() {
     assert!(!input::input_path(&renamed.video_path).exists(), "a clip without input has none");
     assert_eq!(only_entry(&paths), renamed);
     // Only the case changes: the same file on NTFS, not a collision.
-    let recased = rename(&renamed, "ACE_ ON MIRAGE_").unwrap();
+    let recased = rename(&Catalogue::of(&paths), &renamed, "ACE_ ON MIRAGE_").unwrap();
     assert_eq!(recased.video_path.file_name().unwrap(), "ACE_ ON MIRAGE_.mp4");
 }
 
@@ -53,11 +54,17 @@ fn a_rename_onto_another_clip_fails_and_changes_nothing() {
     let paths = scratch.paths();
     write_clip(&paths, "first", &sidecar(1, "cs2", ClipKind::Manual, 1_000), b"1");
     write_clip(&paths, "second", &sidecar(2, "cs2", ClipKind::Manual, 2_000), b"2");
-    let before = scan(&paths).entries;
+    let before = scan(&Catalogue::of(&paths)).entries;
     let second = before.iter().find(|e| e.id.as_u128() == 2).unwrap();
-    assert_eq!(rename(second, "first").unwrap_err().kind(), io::ErrorKind::AlreadyExists);
-    assert_eq!(rename(second, " ... ").unwrap_err().kind(), io::ErrorKind::InvalidInput);
-    assert_eq!(scan(&paths).entries, before);
+    assert_eq!(
+        rename(&Catalogue::of(&paths), second, "first").unwrap_err().kind(),
+        io::ErrorKind::AlreadyExists
+    );
+    assert_eq!(
+        rename(&Catalogue::of(&paths), second, " ... ").unwrap_err().kind(),
+        io::ErrorKind::InvalidInput
+    );
+    assert_eq!(scan(&Catalogue::of(&paths)).entries, before);
 }
 
 #[test]
@@ -116,10 +123,10 @@ fn new_clips_get_readable_free_names_and_their_sidecar_next_to_the_video() {
     fs::write(&first, b"v").unwrap();
     let second = new_clip_path(&paths, &s, local).unwrap().video().to_owned();
     assert_eq!(second.file_name().unwrap(), "Game cs2 2026-11-06 22-30-15 Auto clip (2).mp4");
-    let entry = write_new(&s, &first).unwrap();
+    let entry = write_new(&Catalogue::of(&paths), &s, &first).unwrap();
     assert_eq!(entry.sidecar_path, first.with_extension("json"));
     assert_eq!(only_entry(&paths), entry);
-    assert!(write_new(&s, &second).is_err(), "the video must exist first");
+    assert!(write_new(&Catalogue::of(&paths), &s, &second).is_err(), "the video must exist first");
 }
 
 /// The recorder writes sidecars only through `write_new`, which never replaces one, so a
@@ -130,8 +137,12 @@ fn a_new_sidecar_never_replaces_one_the_app_edited() {
     let paths = scratch.paths();
     write_clip(&paths, "a", &sidecar(1, "cs2", ClipKind::Auto, 1_000), b"a");
     let entry = only_entry(&paths);
-    let tagged = set_tags(&entry, &["Funny".to_owned()]).unwrap();
-    let again = write_new(&sidecar(1, "cs2", ClipKind::Auto, 1_000), &entry.video_path);
+    let tagged = set_tags(&Catalogue::of(&paths), &entry, &["Funny".to_owned()]).unwrap();
+    let again = write_new(
+        &Catalogue::of(&paths),
+        &sidecar(1, "cs2", ClipKind::Auto, 1_000),
+        &entry.video_path,
+    );
     assert_eq!(again.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
     assert_eq!(only_entry(&paths), tagged, "the app's tags stay");
 }
@@ -145,7 +156,7 @@ fn tags_are_stored_in_their_one_spelling_and_the_files_keep_their_names() {
     write_clip(&paths, "a", &old, b"a");
     let entry = only_entry(&paths);
     let raw = [" For Video ", "clutch", "for-video", "  "].map(str::to_owned);
-    let tagged = set_tags(&entry, &raw).unwrap();
+    let tagged = set_tags(&Catalogue::of(&paths), &entry, &raw).unwrap();
     assert_eq!(tagged.sidecar.tags, ["for-video", "clutch"]);
     assert_eq!(tagged.sidecar.version, SIDECAR_VERSION, "written in today's version");
     assert_eq!(
@@ -153,7 +164,10 @@ fn tags_are_stored_in_their_one_spelling_and_the_files_keep_their_names() {
         (&entry.video_path, &entry.sidecar_path)
     );
     assert_eq!(only_entry(&paths).sidecar.tags, ["for-video", "clutch"], "read back");
-    assert_eq!(set_tags(&tagged, &[]).unwrap().sidecar.tags, Vec::<String>::new());
+    assert_eq!(
+        set_tags(&Catalogue::of(&paths), &tagged, &[]).unwrap().sidecar.tags,
+        Vec::<String>::new()
+    );
 }
 
 #[test]
@@ -178,16 +192,17 @@ fn edits_keep_the_copies_and_a_clip_only_on_a_copy_renames_without_its_video() {
     write_clip(&paths, "a", &sidecar(1, "cs2", ClipKind::Auto, 1_000), b"video");
     let entry = only_entry(&paths);
     let copy = copy_of(&entry, true);
-    let entry = update_sidecar(&entry, |s| s.copies.push(copy.clone())).unwrap();
-    let entry = set_tags(&entry, &["ace".to_owned()]).unwrap();
-    let entry = update_sidecar(&entry, |s| s.favourite = true).unwrap();
+    let entry =
+        update_sidecar(&Catalogue::of(&paths), &entry, |s| s.copies.push(copy.clone())).unwrap();
+    let entry = set_tags(&Catalogue::of(&paths), &entry, &["ace".to_owned()]).unwrap();
+    let entry = update_sidecar(&Catalogue::of(&paths), &entry, |s| s.favourite = true).unwrap();
     assert_eq!(entry.sidecar.copies, std::slice::from_ref(&copy));
     fs::remove_file(&entry.video_path).unwrap();
     fs::write(picture::picture_path(&entry.video_path), b"jpeg").unwrap();
-    let remote_only = scan(&paths).remote_only.remove(0);
-    let renamed = rename(&remote_only, "Ace").unwrap();
+    let remote_only = scan(&Catalogue::of(&paths)).remote_only.remove(0);
+    let renamed = rename(&Catalogue::of(&paths), &remote_only, "Ace").unwrap();
     assert_eq!(renamed.sidecar.copies, [copy], "the copy and its object stay");
-    let library = scan(&paths);
+    let library = scan(&Catalogue::of(&paths));
     assert_eq!((library.entries.len(), library.notes.len()), (0, 0), "{:?}", library.notes);
     let listed = &library.remote_only[0];
     assert_eq!(listed.sidecar_path.file_name().unwrap(), "Ace.json");
@@ -204,7 +219,7 @@ fn a_rename_takes_the_input_track_along_and_one_that_cannot_follow_leaves_the_cl
     let track = input::input_path(&entry.video_path);
     assert_eq!(track.file_name().unwrap(), "a.bspinput");
     fs::write(&track, b"BSPI").unwrap();
-    let renamed = rename(&entry, "Ace").unwrap();
+    let renamed = rename(&Catalogue::of(&paths), &entry, "Ace").unwrap();
     let moved = input::input_path(&renamed.video_path);
     assert_eq!(fs::read(&moved).unwrap(), b"BSPI", "the input track keeps its pair");
     assert!(!track.exists());
@@ -212,7 +227,7 @@ fn a_rename_takes_the_input_track_along_and_one_that_cannot_follow_leaves_the_cl
     // A folder under the next name's track: the track cannot follow, so nothing is renamed.
     let blocked = input::input_path(&renamed.video_path.with_file_name("Clutch.mp4"));
     fs::create_dir(&blocked).unwrap();
-    assert!(rename(&renamed, "Clutch").is_err());
+    assert!(rename(&Catalogue::of(&paths), &renamed, "Clutch").is_err());
     assert!(renamed.video_path.exists() && renamed.sidecar_path.exists(), "the pair stays");
     assert_eq!(fs::read(&moved).unwrap(), b"BSPI", "and so does its input track");
     assert!(!renamed.video_path.with_file_name("Clutch.mp4").exists());
@@ -225,11 +240,11 @@ fn a_clip_only_on_a_copy_renames_its_input_track_too() {
     write_clip(&paths, "a", &sidecar(1, "cs2", ClipKind::Auto, 1_000), b"video");
     let entry = only_entry(&paths);
     let copy = copy_of(&entry, true);
-    let entry = update_sidecar(&entry, |s| s.copies.push(copy)).unwrap();
+    let entry = update_sidecar(&Catalogue::of(&paths), &entry, |s| s.copies.push(copy)).unwrap();
     fs::write(input::input_path(&entry.video_path), b"BSPI").unwrap();
     fs::remove_file(&entry.video_path).unwrap();
-    let remote_only = scan(&paths).remote_only.remove(0);
-    let renamed = rename(&remote_only, "Ace").unwrap();
+    let remote_only = scan(&Catalogue::of(&paths)).remote_only.remove(0);
+    let renamed = rename(&Catalogue::of(&paths), &remote_only, "Ace").unwrap();
     assert_eq!(fs::read(input::input_path(&renamed.video_path)).unwrap(), b"BSPI");
 }
 
@@ -244,12 +259,13 @@ fn an_edit_in_the_app_keeps_a_copy_recorded_after_its_scan() {
     assert_eq!(scanned.sidecar.copies, []);
     let copy = copy_of(&scanned, true);
     let patch = CopyPatch::Record(copy.clone());
-    assert!(patch_copy(&scanned.sidecar_path, scanned.id, &patch).unwrap());
+    assert!(patch_copy(&Catalogue::of(&paths), &scanned.sidecar_path, scanned.id, &patch).unwrap());
 
-    let tagged = set_tags(&scanned, &["ace".to_owned()]).unwrap();
+    let tagged = set_tags(&Catalogue::of(&paths), &scanned, &["ace".to_owned()]).unwrap();
     assert_eq!(tagged.sidecar.copies, std::slice::from_ref(&copy), "the entry it returns");
-    let favourite = update_sidecar(&scanned, |s| s.favourite = true).unwrap();
-    let renamed = rename(&scanned, "Ace").unwrap();
+    let favourite =
+        update_sidecar(&Catalogue::of(&paths), &scanned, |s| s.favourite = true).unwrap();
+    let renamed = rename(&Catalogue::of(&paths), &scanned, "Ace").unwrap();
     assert!(favourite.sidecar.tags == ["ace"] && renamed.sidecar.favourite);
     let on_disk = only_entry(&paths);
     assert_eq!(on_disk.sidecar.copies, [copy], "the copy survived three stale edits");

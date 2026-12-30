@@ -1,7 +1,9 @@
 //! What the files of one clip hold now: the one way a row of the catalogue comes to be. A step of
 //! a writer, a look and a reader without a catalogue all read a clip here, so a row is what the
-//! disk said at one moment, never what a caller remembered.
+//! disk said at one moment, never what a caller remembered. That is also how the disk spells the
+//! names and which volume it was: a folder of the same path may be on another one a moment later.
 
+use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
@@ -10,10 +12,26 @@ use bsp_model::clip::Sidecar;
 
 use super::super::picture::{self, Stamp};
 use super::listing::FileStamp;
+#[cfg(test)]
+use super::seams::{self, volume_serial};
+#[cfg(not(test))]
+use crate::platform::volume_serial;
+use crate::platform::{self, FileFacts};
 
 /// How much of a picture is read for its stamp: the comment stands right behind the header
 /// (`super::super::picture`, Stale or not).
 const PICTURE_HEAD: u64 = 1024;
+
+/// What the disk said of one clip.
+#[derive(Debug)]
+pub(super) struct Read {
+    pub disk: OnDisk,
+    /// The volume that said it; `None` when nobody can tell, and then it says nothing.
+    pub volume: Option<u32>,
+    /// The clip's stem and its folder's name as the disk spells them.
+    pub stem: String,
+    pub folder: String,
+}
 
 /// What stands on the disk under the name of one clip.
 #[derive(Debug)]
@@ -65,11 +83,41 @@ pub(super) fn sidecar_path(video: &Path) -> PathBuf {
     video.with_extension("json")
 }
 
-/// Reads the clip whose video is, or was, at `video`.
-pub(super) fn read(video: &Path) -> OnDisk {
-    let (sidecar_stamp, bytes) = match read_stamped(&sidecar_path(video), u64::MAX) {
-        Ok(read) => read,
-        Err(error) if is_gone(&error) => return OnDisk::Nothing,
+/// Reads the clip whose video is, or was, at `video`, in or under the folder `root`.
+pub(super) fn read(video: &Path, root: &Path) -> Read {
+    let path = sidecar_path(video);
+    let name = |path: Option<&OsStr>| path.unwrap_or_default().to_string_lossy().into_owned();
+    let given = |disk, volume| {
+        let folder = video.parent().and_then(Path::file_name);
+        Read { disk, volume, stem: name(video.file_stem()), folder: name(folder) }
+    };
+    let (file, facts) = match open(&path) {
+        Ok(own) => own,
+        Err(error) if is_gone(&error) => {
+            return given(OnDisk::Nothing, volume_without(&path, root));
+        }
+        Err(error) => return given(OnDisk::Unreadable(error.to_string()), None),
+    };
+    let volume = Some(facts.volume);
+    // A test says itself which volume a folder is on.
+    #[cfg(test)]
+    let volume = seams::volume_of(root, || volume);
+    let own = given(OnDisk::Nothing, volume);
+    let own = match platform::spelled(&file) {
+        Some(path) => Read {
+            stem: name(path.file_stem()),
+            folder: name(path.parent().and_then(Path::file_name)),
+            ..own
+        },
+        None => own,
+    };
+    Read { disk: read_opened(video, (&file, FileStamp::of(&facts))), ..own }
+}
+
+/// Reads the clip at `video`, whose sidecar is open.
+fn read_opened(video: &Path, (file, sidecar_stamp): (&File, FileStamp)) -> OnDisk {
+    let bytes = match read_up_to(file, sidecar_stamp.len, u64::MAX) {
+        Ok(bytes) => bytes,
         Err(error) => return OnDisk::Unreadable(error.to_string()),
     };
     let sidecar: Sidecar = match serde_json::from_slice(&bytes) {
@@ -83,26 +131,39 @@ pub(super) fn read(video: &Path) -> OnDisk {
         Err(error) if is_gone(&error) => None,
         Err(error) => return OnDisk::Unreadable(error.to_string()),
     };
-    let picture = read_stamped(&picture::picture_path(video), PICTURE_HEAD).ok();
+    let picture = open(&picture::picture_path(video)).and_then(|(file, facts)| {
+        let head = read_up_to(&file, facts.len, PICTURE_HEAD)?;
+        Ok(Pictured { file: FileStamp::of(&facts), made_for: picture::stamp_of(&head) })
+    });
     OnDisk::Clip(Box::new(Clip {
         sidecar_stamp,
         sidecar,
         words: without_space(&bytes),
-        video: here.as_ref().map(FileStamp::of),
-        picture: picture.map(|(file, head)| Pictured { file, made_for: picture::stamp_of(&head) }),
+        video: here.as_ref().map(FileStamp::of_listed),
+        picture: picture.ok(),
     }))
 }
 
-/// The file's stamp and its first `limit` bytes, both of the one file that was opened.
-fn read_stamped(path: &Path, limit: u64) -> io::Result<(FileStamp, Vec<u8>)> {
+/// Opens the file at `path` with what Windows says of it.
+fn open(path: &Path) -> io::Result<(File, FileFacts)> {
     let file = File::open(path)?;
-    let own = file.metadata()?;
-    if !own.is_file() {
-        return Err(io::ErrorKind::NotFound.into());
-    }
-    let mut bytes = Vec::with_capacity(usize::try_from(own.len().min(limit)).unwrap_or(0));
+    let facts = platform::file_facts(&file)?;
+    Ok((file, facts))
+}
+
+/// The first `limit` bytes of `file`, which is `len` long.
+fn read_up_to(file: &File, len: u64, limit: u64) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::with_capacity(usize::try_from(len.min(limit)).unwrap_or(0));
     file.take(limit).read_to_end(&mut bytes)?;
-    Ok((FileStamp::of(&own), bytes))
+    Ok(bytes)
+}
+
+/// The volume that has no file at `path`, which is in or under `root`: the same one before it was
+/// looked for once more and after. A drive that was out for that moment has none.
+fn volume_without(path: &Path, root: &Path) -> Option<u32> {
+    let volume = volume_serial(root).ok()?;
+    let is_sure = File::open(path).is_err_and(|error| is_gone(&error));
+    (is_sure && volume_serial(root).ok() == Some(volume)).then_some(volume)
 }
 
 /// The file is not there, or its folder is not.

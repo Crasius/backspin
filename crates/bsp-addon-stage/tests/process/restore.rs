@@ -7,6 +7,7 @@ use std::path::Path;
 use bsp_ipc::storage::message::FromStorage;
 use bsp_ipc::storage::message::action::BRING_BACK;
 use bsp_model::stats::RecorderState;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::{self, LibraryScan, Trigger, delete_clips, set_tags};
 
 use super::page::Model;
@@ -17,7 +18,7 @@ use super::uploads::{first_block, ready};
 const GB: u64 = 1_000_000_000;
 
 pub fn library_of(rig: &Rig) -> LibraryScan {
-    library::scan(&rig.paths)
+    library::scan(&Catalogue::of(&rig.paths))
 }
 
 /// Uploads the clips `clips` of `rig`, which are due.
@@ -55,7 +56,7 @@ fn net_the_library_comes_back_on_a_pc_that_was_set_up_again() {
     let rig = Rig::signed_in(GB);
     let videos = [rig.clip(1, 300_000), rig.clip(2, 200_000), rig.clip(3, 1000)];
     let entry = library::read_entry(&videos[1]).expect(OWN);
-    set_tags(&entry, &["ace".to_owned()]).expect(OWN);
+    set_tags(&Catalogue::of(&rig.paths), &entry, &["ace".to_owned()]).expect(OWN);
     let bytes = fs::read(&videos[0]).expect(OWN);
     upload(&rig, 3);
     set_up_again(&rig);
@@ -85,9 +86,9 @@ fn net_the_library_comes_back_on_a_pc_that_was_set_up_again() {
     running.stop();
 }
 
-fn delete(video: &Path) {
+fn delete(rig: &Rig, video: &Path) {
     let entry = library::read_entry(video).expect(OWN);
-    assert_eq!(delete_clips(&[entry], Trigger::Owner).deleted.len(), 1);
+    assert_eq!(delete_clips(&Catalogue::of(&rig.paths), &[entry], Trigger::Owner).deleted.len(), 1);
 }
 
 /// A clip the user deleted here while its copy stayed does not come back by itself, also when it
@@ -97,7 +98,7 @@ fn net_a_clip_deleted_here_comes_back_only_when_the_user_asks() {
     let rig = Rig::signed_in(GB);
     let videos = [rig.clip(1, 300_000), rig.clip(2, 200_000)];
     upload(&rig, 2);
-    delete(&videos[0]);
+    delete(&rig, &videos[0]);
 
     let running = rig.run(Some(in_game()));
     shows_missing(&running, 1);
@@ -122,7 +123,7 @@ fn net_the_first_look_of_a_pc_in_use_only_counts_and_a_broken_one_goes_on() {
     let rig = Rig::signed_in(GB);
     let videos = [rig.clip(1, 300_000), rig.clip(2, 200_000)];
     upload(&rig, 2);
-    delete(&videos[0]);
+    delete(&rig, &videos[0]);
     forget(&rig);
     rig.service.set(|state| {
         let refused = ("POST", "/storage/read-urls", 503, problem("store-busy"));

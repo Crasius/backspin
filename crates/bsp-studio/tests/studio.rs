@@ -89,7 +89,9 @@ fn clip(dir: &Path, id: u128, facets: &str) -> ClipEntry {
         kill(10_000_000),
         kill(20_000_000),
     );
-    write_new(&serde_json::from_str(&text).unwrap(), &video).unwrap()
+    let clips = video.with_file_name("");
+    let paths = AppPaths::new(clips.join("config"), clips.join("local"), clips);
+    write_new(&Catalogue::of(&paths), &serde_json::from_str(&text).unwrap(), &video).unwrap()
 }
 
 type Act = dyn Fn() -> io::Result<Worker> + Send + Sync;
@@ -410,7 +412,9 @@ fn what_was_made_while_another_clip_took_the_name_is_no_clip() {
     }
     assert!(library.added.lock().unwrap().is_empty());
     let left = files(dir.path());
-    assert_eq!(left, ["away.json", "away.mp4", "clip 1.json", "clip 1.mp4", "on its way"]);
+    // `local` is the catalogue's.
+    let clips = ["away.json", "away.mp4", "clip 1.json", "clip 1.mp4"];
+    assert_eq!(left, [&clips[..], &["local", "on its way"]].concat());
     assert_eq!(files(&dir.join("on its way").join(ADDON)), NOTHING);
 }
 

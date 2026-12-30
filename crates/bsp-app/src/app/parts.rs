@@ -9,6 +9,7 @@ use bsp_model::profile::named;
 use bsp_model::time::{Clock, QpcClock};
 use bsp_store::AppPaths;
 use bsp_store::json_file::{self, JsonLoad};
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::picture::Moment;
 use bsp_store::packages::{self, Missing};
 use bsp_store::settings_file::{self, SettingsLoad};
@@ -59,6 +60,8 @@ impl AddonParts {
 pub struct Parts {
     /// The data folders without the settings' clips folder (the pages apply it).
     pub paths: AppPaths,
+    /// The app's one hold of the library, for all in it that read or change clips.
+    pub library: Arc<Catalogue>,
     pub settings: SettingsLoad,
     pub ui_state: JsonLoad<UiState>,
     pub clock: Arc<dyn Clock>,
@@ -184,14 +187,15 @@ impl Parts {
         let export =
             super::exports::overlay::exporter(paths.local_dir().to_path_buf(), layers.clone());
         Self {
-            paths: paths.clone(),
+            paths,
+            library: Arc::clone(&disk.library),
             settings,
             ui_state,
             clock,
             utc_offset_minutes: ui_base::platform::utc_offset_minutes,
             pictures: Arc::new(still_picture),
             writes: disk.writes,
-            editor_files: Arc::new(DiskFiles { paths, export }),
+            editor_files: Arc::new(DiskFiles { library: disk.library, export }),
             layers,
             delete: retention::delete_for_good,
             addons: AddonParts::none(),

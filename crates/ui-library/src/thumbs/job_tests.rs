@@ -9,12 +9,13 @@ use bsp_model::time::{Clock, ManualClock, Timestamp, WallTime};
 use bsp_model::units::ByteSize;
 use bsp_store::AppPaths;
 use bsp_store::library::ClipEntry;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::picture::{self, Moment, PICTURE_WIDTH, Stamp};
 use egui::ColorImage;
 
 use super::{DiskTier, Maker, Request, keep};
 use crate::logic::tests::clip;
-use crate::sources::{DiskWrites, PictureSource, Unplayable};
+use crate::sources::{DiskWrites, PictureSource, Unplayable, Writes as _};
 use crate::thumbs::key::ThumbKey;
 
 /// A folder of this test's own, gone when the test ends.
@@ -41,9 +42,18 @@ impl Scratch {
         let mut entry = clip(id, "cs2", ClipKind::Manual, &[]);
         entry.video_path = self.0.join("clips").join(format!("clip {id}.mp4"));
         fs::write(&entry.video_path, bytes).unwrap();
+        let own = serde_json::to_vec(&entry.sidecar).unwrap();
+        fs::write(entry.video_path.with_extension("json"), own).unwrap();
         entry.size = ByteSize::from_bytes(u64::try_from(bytes.len()).unwrap());
         entry
     }
+}
+
+/// The writes of the shipped app into the library of `scratch`.
+pub(in crate::thumbs) fn writes(scratch: &Scratch) -> Arc<DiskWrites> {
+    let own = |name| scratch.0.join(name);
+    let library = Catalogue::of(&AppPaths::new(own("config"), own("local"), own("clips")));
+    Arc::new(DiskWrites { library })
 }
 
 impl Drop for Scratch {
@@ -55,7 +65,7 @@ impl Drop for Scratch {
 
 /// A decoder that counts its calls and gives a blue picture of the asked width, kept beside the
 /// clip as the shipped app keeps it.
-pub(in crate::thumbs) fn counting() -> (Maker, Arc<AtomicUsize>) {
+pub(in crate::thumbs) fn counting(scratch: &Scratch) -> (Maker, Arc<AtomicUsize>) {
     let decodes = Arc::new(AtomicUsize::new(0));
     let counted = decodes.clone();
     let pictures: PictureSource = Arc::new(move |_: &Path, _: Moment, width: u32| {
@@ -64,7 +74,7 @@ pub(in crate::thumbs) fn counting() -> (Maker, Arc<AtomicUsize>) {
         let pixels = usize::try_from(width * height).unwrap_or(0);
         Ok(RgbaImage { width, height, pixels: [40, 120, 200, 255].repeat(pixels) })
     });
-    (Maker { pictures, writes: Arc::new(DiskWrites), clock: clock() }, decodes)
+    (Maker { pictures, writes: writes(scratch), clock: clock() }, decodes)
 }
 
 fn clock() -> Arc<dyn Clock> {
@@ -91,8 +101,8 @@ fn a_stored_picture_is_shown_without_the_decoder() {
     let stamp = Stamp::of(&entry);
     let grey = vec![90; usize::try_from(PICTURE_WIDTH * 459 * 4).unwrap()];
     let jpeg = picture::encode(PICTURE_WIDTH, 459, &grey, stamp).unwrap();
-    picture::write_picture(&entry.video_path, &jpeg).unwrap();
-    let (maker, decodes) = counting();
+    writes(&scratch).write_picture(entry.id, &entry.video_path, &jpeg).unwrap();
+    let (maker, decodes) = counting(&scratch);
     let shown = load(&request(&entry, 300.0), &scratch.tier(), &maker).unwrap();
     assert_eq!(decodes.load(Ordering::SeqCst), 0, "the stored picture, no video decode");
     assert_eq!(shown.size, [320, 180], "scaled to the card's bucket");
@@ -114,7 +124,7 @@ fn a_stored_picture_is_shown_without_the_decoder() {
 fn the_backfill_writes_a_picture_once_and_never_twice() {
     let scratch = Scratch::new("job-backfill");
     let entry = scratch.clip(2, b"video");
-    let (tier, (maker, decodes)) = (scratch.tier(), counting());
+    let (tier, (maker, decodes)) = (scratch.tier(), counting(&scratch));
     assert!(keep(&request(&entry, 300.0), &tier, &maker));
     let stored = picture::read_stored(&entry.video_path, Stamp::of(&entry));
     assert!(stored.is_some(), "beside the clip, with its stamp");
@@ -128,7 +138,7 @@ fn the_backfill_writes_a_picture_once_and_never_twice() {
 fn a_rewritten_video_gets_a_new_picture() {
     let scratch = Scratch::new("job-rewritten");
     let entry = scratch.clip(3, b"video");
-    let (tier, (maker, decodes)) = (scratch.tier(), counting());
+    let (tier, (maker, decodes)) = (scratch.tier(), counting(&scratch));
     load(&request(&entry, 300.0), &tier, &maker).unwrap();
     let rewritten = scratch.clip(3, b"a re-encoded video");
     load(&request(&rewritten, 300.0), &tier, &maker).unwrap();
@@ -143,7 +153,7 @@ fn a_folder_that_takes_no_picture_keeps_it_in_the_disk_cache() {
     let entry = scratch.clip(4, b"video");
     // A folder where the picture would go: the atomic rename onto it fails.
     fs::create_dir_all(picture::picture_path(&entry.video_path)).unwrap();
-    let (tier, (maker, decodes)) = (scratch.tier(), counting());
+    let (tier, (maker, decodes)) = (scratch.tier(), counting(&scratch));
     load(&request(&entry, 300.0), &tier, &maker).unwrap();
     load(&request(&entry, 600.0), &tier, &maker).unwrap();
     assert!(!keep(&request(&entry, 300.0), &tier, &maker), "none lies beside the clip");
@@ -152,7 +162,7 @@ fn a_folder_that_takes_no_picture_keeps_it_in_the_disk_cache() {
         Ok(RgbaImage { width: 4, height: 4, pixels: vec![0; 3] })
     });
     let other = scratch.clip(5, b"video");
-    let broken = Maker { pictures: broken, writes: Arc::new(DiskWrites), clock: clock() };
+    let broken = Maker { pictures: broken, writes: writes(&scratch), clock: clock() };
     let refused = load(&request(&other, 300.0), &tier, &broken).err();
     assert_eq!(refused, Some(Unplayable::Damaged), "a buffer that misses its size");
 }
@@ -163,7 +173,7 @@ fn a_folder_that_takes_no_picture_keeps_it_in_the_disk_cache() {
 fn a_stand_in_comes_from_the_stored_picture_only() {
     let scratch = Scratch::new("job-stand-in");
     let entry = scratch.clip(6, b"video");
-    let (tier, (maker, decodes)) = (scratch.tier(), counting());
+    let (tier, (maker, decodes)) = (scratch.tier(), counting(&scratch));
     let first = Request { wants_stand_in: true, ..request(&entry, 300.0) };
     let sizes = |request: &Request| {
         let mut sizes = Vec::new();

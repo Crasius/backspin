@@ -50,8 +50,8 @@ use bsp_model::clip::Sidecar;
 use bsp_model::ids::ClipId;
 use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::{self, Beside, ClipEntry, CopyPatch, add_remote};
-use bsp_store::{AppPaths, settings_file};
 
 use self::known::Memory;
 use self::lying::{Files, Lying};
@@ -113,7 +113,7 @@ impl Looked {
 
 /// One look (module doc).
 pub(super) struct Look {
-    pub(super) paths: AppPaths,
+    pub(super) library: Arc<Catalogue>,
     pub(super) addon: AddonId,
     pub(super) place: TargetId,
     /// The place's name on a copy.
@@ -137,10 +137,9 @@ impl Look {
     }
 
     fn look(&self, looked: &mut Looked, told: &(dyn Fn(Step) + Sync)) -> Result<(), Kept> {
-        let storage = settings_file::load(&self.paths).settings.storage;
-        let paths = self.paths.clone().with_storage(&storage);
+        let library = self.library.now();
         let is_judged = self.is_recheck && matches!(self.reach, Reach::Signed(_));
-        let before = is_judged.then(|| library::scan(&paths));
+        let before = is_judged.then(|| library::scan(library));
         let is_named = |scan: &library::LibraryScan| {
             let mut all = scan.entries.iter().chain(&scan.remote_only);
             all.any(|entry| self.copy_of(entry).is_some())
@@ -163,7 +162,7 @@ impl Look {
             return Ok(());
         }
         let clips = lying::clips(&self.reach, files);
-        let scan = library::scan(&paths);
+        let scan = library::scan(library);
         let mut here = HashSet::new();
         let mut named = HashMap::new();
         for entry in scan.entries.iter().chain(&scan.remote_only) {
@@ -206,8 +205,7 @@ impl Look {
                     told(Step::Adding { done, total, added: None });
                 }
             };
-            let mut batch =
-                Batch { look: self, paths: &paths, here: &mut here, clips: batch, told: &tell };
+            let mut batch = Batch { look: self, here: &mut here, clips: batch, told: &tell };
             let came = batch.run(adds)?;
             looked.count(&came);
             done += batch.clips.len();
@@ -241,7 +239,7 @@ impl Look {
         let addon = self.addon.clone();
         let patch = CopyPatch::Remove { addon, target: self.place.as_str().to_owned() };
         let forget = |entry: &ClipEntry| {
-            let patched = patch_own_copy(&entry.sidecar_path, entry.id, &patch);
+            let patched = patch_own_copy(&self.library, &entry.sidecar_path, entry.id, &patch);
             if let Err(error) = &patched {
                 tracing::warn!("The sidecar of clip {} still names its copy: {error}", entry.id);
             }
@@ -293,7 +291,6 @@ impl Look {
 /// The clips one call signs the addresses of.
 struct Batch<'a> {
     look: &'a Look,
-    paths: &'a AppPaths,
     /// The ids of the library's clips.
     here: &'a mut HashSet<ClipId>,
     clips: &'a [&'a Lying],
@@ -367,7 +364,7 @@ impl Batch<'_> {
             let input = files.read(input)?;
             let beside = Beside { picture: picture.as_deref(), input: input.as_deref() };
             let copy = look.copy(clip, sidecar).into_copy_of(look.addon.clone(), &look.label);
-            add_remote(self.paths, json, (stem_of(&clip.video.name), beside), &copy)
+            add_remote(&look.library, json, (stem_of(&clip.video.name), beside), &copy)
                 .map(|entry| entry.id)
                 .map_err(|error| kept!("storage.not_written", error = error.to_string()))
         });

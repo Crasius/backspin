@@ -43,6 +43,7 @@ use bsp_model::time::{Clock, ManualClock, QpcClock, TimeSpan, Timestamp, WallTim
 use bsp_model::units::{ByteSize, FrameRate};
 use bsp_ring::{FrameKind, ReplayRing};
 use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::{self, NewClipPath};
 use bsp_testkit::count_allocations;
 
@@ -238,7 +239,7 @@ fn job(ring: &mut ReplayRing, stream: &Stream1440, paths: &AppPaths, n: i64) -> 
         events: Vec::new(),
         labels: Vec::new(),
         input: None,
-        paths: paths.clone(),
+        library: Catalogue::of(paths),
         utc_offset_minutes: 0,
         end_missing: None,
     }
@@ -431,7 +432,7 @@ fn save_in_steps(job: ClipJob, mode: Mode) -> String {
         let mut sidecar = sidecar::draft(&job.draft, &job.tracks, job.snapshot.start());
         let local = job.draft.created.with_offset_minutes(0);
         let NewClipPath { name, .. } =
-            library::new_clip_path_or_fallback(&job.paths, &sidecar, local).unwrap();
+            library::new_clip_path_or_fallback(&job.library.paths(), &sidecar, local).unwrap();
         let path = name.video().to_owned();
         let specs = job.tracks.all();
         let (tracks, mut source) = sourced(&specs, &samples, &job.snapshot);
@@ -448,7 +449,7 @@ fn save_in_steps(job: ClipJob, mode: Mode) -> String {
             let written =
                 Written { duration: summary.duration, bytes: summary.bytes, samples: &counts };
             sidecar::complete(&mut sidecar, &job.tracks, &written, true);
-            library::write_new(&sidecar, &path).unwrap();
+            library::write_new(&job.library, &sidecar, &path).unwrap();
         });
         assert!(!library::picture::picture_path(&path).exists(), "the save writes no picture");
         let (priority, memory) = thread_priorities();
@@ -547,7 +548,7 @@ fn record_in_real_time(stream: &Stream1440, paths: &AppPaths, mode: Mode) -> Str
         audio: vec![audio_out],
         specs: Arc::new(specs),
         draft,
-        paths: paths.clone(),
+        library: Catalogue::of(paths),
         utc_offset_minutes: 0,
         markers: Arc::default(),
         rate_changed: Arc::default(),

@@ -39,6 +39,20 @@ fn host_of(parts: &mut Parts, ctx: &egui::Context) -> Host {
     host
 }
 
+/// What the library's page works with, over the clips folder of the settings.
+fn sources_of(parts: &Parts) -> Sources {
+    let storage = &parts.settings.settings.storage;
+    parts.library.follow(storage);
+    Sources {
+        library: Arc::clone(&parts.library),
+        paths: parts.paths.clone().with_storage(storage),
+        clock: Arc::clone(&parts.clock),
+        utc_offset_minutes: parts.utc_offset_minutes,
+        pictures: parts.pictures.clone(),
+        writes: Arc::clone(&parts.writes),
+    }
+}
+
 /// The app before its first frame, in `window`.
 pub fn start((ctx, window): (&egui::Context, &impl HasWindowHandle), mut parts: Parts) -> App {
     // Before the first word.
@@ -46,16 +60,9 @@ pub fn start((ctx, window): (&egui::Context, &impl HasWindowHandle), mut parts: 
     let moves = addons::moving::Moves::new(&mut parts);
     let host = host_of(&mut parts, ctx);
     let (is_caption, placed) = dress_window((ctx, window), &parts, &host.looks);
-    let Parts { paths, settings, ui_state, clock, utc_offset_minutes, pictures, recorder, .. } =
-        parts;
+    let sources = sources_of(&parts);
+    let Parts { paths, settings, ui_state, clock, utc_offset_minutes, recorder, .. } = parts;
     let background = Background::new(ctx.clone());
-    let sources = Sources {
-        paths: paths.clone().with_storage(&settings.settings.storage),
-        clock: Arc::clone(&clock),
-        utc_offset_minutes,
-        pictures,
-        writes: parts.writes,
-    };
     let labels = settings.settings.auto_clips.verdict_labels;
     let workers = (background.spawner(), parts.strips, paths.kept_strips_dir().ok());
     let files = Arc::clone(&parts.editor_files);
@@ -88,7 +95,7 @@ pub fn start((ctx, window): (&egui::Context, &impl HasWindowHandle), mut parts: 
         trims: addons::trim::Trims::new(Arc::clone(&files)),
         moves,
         splits: split::Splits::new(files),
-        recodes: recodes::Recodes::new(),
+        recodes: recodes::Recodes::new(Arc::clone(&parts.library)),
         exports: exports::Exports::new(ctx, &clock, paths.local_dir(), parts.layers),
         stage: Stage::new(ctx, editor, parts.editor_sound, &ui_state.value),
         clock,

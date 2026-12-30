@@ -34,6 +34,7 @@ use bsp_i18n::{Kept, text};
 use bsp_model::addon::AddonId;
 use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock, WallTime};
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::{ClipEntry, CopyPatch, input, patch_copy, read_listed};
 
 use crate::deletes::{delete_beside, delete_left};
@@ -134,6 +135,7 @@ impl Behind {
 
 /// What a job sends changed files with.
 pub struct Sender<'a> {
+    pub library: &'a Catalogue,
     pub addon: &'a AddonId,
     pub target_id: &'a TargetId,
     pub target: &'a dyn Target,
@@ -176,7 +178,7 @@ pub fn send(with: &Sender<'_>, video: &Path) -> Result<(), TransferError> {
     }
     let renewed = now.clone().into_copy_of(with.addon.clone(), &was.label);
     let patch = CopyPatch::Renew { was: was.clone(), now: renewed };
-    match patch_copy(&entry.sidecar_path, entry.id, &patch) {
+    match patch_copy(with.library, &entry.sidecar_path, entry.id, &patch) {
         Ok(true) => delete_replaced(with, &copy, &now),
         Ok(false) => delete_unowned(with, video, (&copy, &now)),
         Err(source) => {

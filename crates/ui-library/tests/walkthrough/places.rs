@@ -8,6 +8,7 @@ use bsp_model::clip::ClipCopy;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::Theme;
 use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::picture::{self, PICTURE_WIDTH, Stamp};
 use bsp_store::library::{self, ClipEntry};
 use egui::accesskit::Role;
@@ -27,7 +28,7 @@ fn id(n: u128) -> ClipId {
 }
 
 /// Gives `entry` a copy on [`LABEL`] that stands for its video.
-fn copy(entry: &ClipEntry) {
+fn copy(paths: &AppPaths, entry: &ClipEntry) {
     let copy = ClipCopy {
         addon: AddonId::cloud_s3(),
         label: LABEL.to_owned(),
@@ -39,19 +40,20 @@ fn copy(entry: &ClipEntry) {
         plays: true,
         detail: serde_json::Value::Null,
     };
-    library::update_sidecar(entry, |sidecar| sidecar.copies.push(copy)).unwrap();
+    library::update_sidecar(&Catalogue::of(paths), entry, |sidecar| sidecar.copies.push(copy))
+        .unwrap();
 }
 
 /// Round 1 only on this PC, Round 2 also on the copy, Round 3 only on the copy.
 fn library(paths: &AppPaths) {
     Clip::new(1).write(paths);
-    copy(&Clip::new(2).write(paths));
+    copy(paths, &Clip::new(2).write(paths));
     let only = Clip::new(3).write(paths);
-    copy(&only);
+    copy(paths, &only);
     // Its picture stays beside its sidecar when the video leaves, as the recorder wrote it.
     let grey = vec![120; usize::try_from(PICTURE_WIDTH * 459 * 4).unwrap()];
     let jpeg = picture::encode(PICTURE_WIDTH, 459, &grey, Stamp::of(&only)).unwrap();
-    picture::write_picture(&only.video_path, &jpeg).unwrap();
+    picture::write_picture(&Catalogue::of(paths), only.id, &only.video_path, &jpeg).unwrap();
     std::fs::remove_file(&only.video_path).unwrap();
 }
 

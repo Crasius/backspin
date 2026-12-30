@@ -217,8 +217,13 @@ impl Scratch {
 
     /// Data folders inside the scratch folder.
     pub(crate) fn paths(&self) -> AppPaths {
-        AppPaths::new(self.root.join("config"), self.root.join("local"), self.root.join("clips"))
+        paths_in(&self.root)
     }
+}
+
+/// The data folders inside the scratch folder `root` of a test, for the process it starts.
+pub(crate) fn paths_in(root: &Path) -> AppPaths {
+    AppPaths::new(root.join("config"), root.join("local"), root.join("clips"))
 }
 
 impl Drop for Scratch {

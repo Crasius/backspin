@@ -22,12 +22,13 @@
 //! - **What is cut of a track goes with it** ([`Part`]). A part lies in its new clip's folder under
 //!   a hidden name (`.….cut`) until that clip stands there. The program that writes it has it open
 //!   all the time, so one that nobody has open was left by a program that died, and the next look at
-//!   the folders deletes it: the user may have removed the track since, and would not know of it.
+//!   the folders ends what it began ([`end_part`]). Where the new clip stands and only its track has
+//!   not its name yet, it gets it: the clip was published with it. Any other part goes: the user may
+//!   have removed the track since, and would not know of it.
 //! - **No companion is a state**, not an error: clips from before the input layer, clips of a
 //!   game whose input recording is off. A companion alone is no clip; the scan never looks at
 //!   one.
 
-use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::os::windows::fs::OpenOptionsExt as _;
@@ -37,14 +38,12 @@ use std::time::Duration;
 
 use bsp_model::clip::Sidecar;
 use bsp_model::ids::ClipId;
-use windows::Win32::Storage::FileSystem::{
-    DELETE, FILE_FLAG_DELETE_ON_CLOSE, FILE_SHARE_DELETE, FILE_SHARE_READ,
-};
+use windows::Win32::Storage::FileSystem::{DELETE, FILE_SHARE_DELETE, FILE_SHARE_READ};
 
 use super::catalogue::{self, Catalogue};
 use super::lock::{self, ClipLock, Held};
 use super::ops::file_name;
-use super::{ClipEntry, ops};
+use super::{ClipEntry, ops, read_entry};
 use crate::{at_path, atomic, platform};
 
 /// The companion's file extension, without the dot (module doc).
@@ -78,10 +77,12 @@ pub fn remove_input(entry: &ClipEntry) -> io::Result<ClipEntry> {
     Ok(ClipEntry { sidecar, ..entry.clone() })
 }
 
-/// The input track of a clip that others are made of, while it is that clip's. The user may remove it
-/// at any time, which leaves the open file readable, rename the clip, or give its old name to another
-/// one; so every part asks anew ([`Self::track`]), and again when it is published
-/// ([`write_new_with`]). Once it was not the clip's, it is nobody's.
+/// A clip that others are made of, by its id: its video, and its input track while that is the clip's.
+/// The user may rename the clip at any time and give its old name to another one, or remove the
+/// track, which leaves the open file readable. So each part asks for the track anew
+/// ([`Self::track`]), and again when it is published ([`write_new_with`]). Once it was not the
+/// clip's, it is nobody's. Whoever asks waits until nobody writes to the clip any more, as
+/// [`Catalogue::find`] does: a wait with an end would be taken for a clip without a track.
 #[derive(Debug)]
 pub struct Source {
     library: Arc<Catalogue>,
@@ -106,23 +107,38 @@ impl Source {
         Self { library, clip, video: video.to_owned(), track: Track::None }
     }
 
+    /// Opens the clip's video and says where it lies. The clip keeps its name meanwhile, so no other
+    /// one's video is there.
+    pub fn video(&mut self) -> io::Result<(File, &Path)> {
+        let (_lock, clip) = self.library.find_locked(self.clip, &self.video)?;
+        let clip = clip.ok_or_else(|| at_path(io::ErrorKind::NotFound.into(), &self.video))?;
+        self.video = clip.entry.video_path;
+        let video = File::open(&self.video).map_err(|error| at_path(error, &self.video))?;
+        Ok((video, &self.video))
+    }
+
     /// The track, always the same open file, while the clip has it. It is read without a lock,
     /// however long that takes.
     pub fn track(&mut self) -> io::Result<Option<&File>> {
-        let _lock = ClipLock::take(self.clip)?;
-        self.ask()?;
+        drop(self.ask()?);
         Ok(match &self.track {
             Track::Open(track) => Some(track),
             Track::None | Track::Lost => None,
         })
     }
 
-    /// Looks whether the clip has the track; the caller holds the clip's lock.
-    fn ask(&mut self) -> io::Result<()> {
+    /// Looks whether the clip has the track. That holds as long as the caller keeps the clip's lock.
+    fn ask(&mut self) -> io::Result<ClipLock> {
+        let (lock, clip) = self.library.find_locked(self.clip, &self.video)?;
+        self.look(clip.map(|own| own.entry))?;
+        Ok(lock)
+    }
+
+    /// [`Self::ask`] of the clip as its files are now; the caller holds its lock.
+    fn look(&mut self, clip: Option<ClipEntry>) -> io::Result<()> {
         if matches!(self.track, Track::Lost) {
             return Ok(());
         }
-        let clip = self.library.find(self.clip, &self.video).map(|own| own.entry);
         let Some(clip) = clip.filter(|own| !own.sidecar.input_removed) else {
             self.track = Track::Lost;
             return Ok(());
@@ -155,7 +171,7 @@ pub struct Part {
 impl Part {
     /// An empty one for the new clip at `video`; the caller writes it to [`Self::file`].
     pub fn new(video: &Path) -> io::Result<Self> {
-        let path = atomic::temp_path(&input_path(video))?.with_extension(STAGED);
+        let path = staged_path(video)?;
         let mut file = OpenOptions::new();
         // Nobody writes it or takes it away meanwhile, but this may give it its name.
         file.write(true).create_new(true).share_mode((FILE_SHARE_READ | FILE_SHARE_DELETE).0);
@@ -180,24 +196,63 @@ impl Drop for Part {
     }
 }
 
-/// Whether `name` is the one of a [`Part`], and of no file somebody else may have there.
-pub(super) fn is_staged(name: &OsStr) -> bool {
-    if !name.as_encoded_bytes().starts_with(b".") {
-        return false;
-    }
-    // `.<stem>.bspinput.<process and number>.cut`.
-    let mut from_the_end = name.to_str().unwrap_or_default().rsplit('.');
-    from_the_end.next() == Some(STAGED) && from_the_end.nth(1) == Some(EXTENSION)
+/// The name of a new [`Part`] for the clip at `video`: `.<stem>.bspinput.<process>-<number>.cut`.
+fn staged_path(video: &Path) -> io::Result<PathBuf> {
+    Ok(atomic::temp_path(&input_path(video))?.with_extension(STAGED))
 }
 
-/// Deletes the [`Part`] at `path` that a program left when it died. One that is still being written
-/// does not open for this.
-pub(super) fn sweep(path: &Path) {
-    let mut alone = OpenOptions::new();
-    alone.access_mode(DELETE.0).share_mode(0).custom_flags(FILE_FLAG_DELETE_ON_CLOSE.0);
-    if alone.open(path).is_ok() {
-        tracing::info!("A part of an input track went, which a program left that died.");
+/// The video of the clip that the [`Part`] at `path` is for; `None` for every name
+/// [`staged_path`] does not give, which is somebody else's file.
+pub(super) fn staged_for(path: &Path) -> Option<PathBuf> {
+    let name = path.file_name()?.to_str()?.strip_prefix('.')?;
+    let (name, written) = name.strip_suffix(STAGED)?.strip_suffix('.')?.rsplit_once('.')?;
+    let stem = name.strip_suffix(EXTENSION)?.strip_suffix('.')?;
+    let (process, number) = written.split_once('-')?;
+    let is_ours = |own: &str| own.parse::<u64>().is_ok_and(|number| number.to_string() == own);
+    let is_part = !stem.is_empty() && is_ours(process) && is_ours(number);
+    is_part.then(|| path.with_file_name(format!("{stem}.mp4")))
+}
+
+/// Ends what a program that died began with the [`Part`] at `path` (module doc). One that somebody
+/// still writes does not open for this, and one whose clip somebody writes is the next look's.
+pub(super) fn end_part(path: &Path) {
+    let Some(video) = staged_for(path) else { return };
+    let mut nobody_writes = OpenOptions::new();
+    nobody_writes.access_mode(DELETE.0).share_mode(FILE_SHARE_DELETE.0);
+    let Ok(_held) = nobody_writes.open(path) else { return };
+    let ended = match complete(path, &video) {
+        Ok(true) => {
+            tracing::info!("{} has its input track, whose program died.", file_name(&video));
+            Ok(())
+        }
+        Ok(false) => delete(path),
+        Err(error) => Err(error),
+    };
+    if let Err(error) = ended {
+        tracing::warn!("A part of an input track is still in its clip's folder: {error}");
     }
+}
+
+/// Gives the part at `path` to the clip at `video` when that was published with it; whether it did.
+fn complete(path: &Path, video: &Path) -> io::Result<bool> {
+    let clip = match read_entry(video) {
+        Ok(clip) => clip.id,
+        Err(error)
+            if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::InvalidData) =>
+        {
+            return Ok(false);
+        }
+        Err(error) => return Err(error),
+    };
+    let _lock = ClipLock::take_within(clip, Some(Duration::ZERO))?;
+    let now = lock::read_now(&video.with_extension("json"), clip)?;
+    let track = input_path(video);
+    // Only a clip made of another one gets a part.
+    if now.source_clip.is_none() || now.input_removed || track.exists() {
+        return Ok(false);
+    }
+    platform::rename_new(path, &track).map_err(|error| at_path(error, &track))?;
+    Ok(true)
 }
 
 /// [`super::write_new`] for a clip made of the clip of `source`, with `part` as its input track. The
@@ -209,8 +264,7 @@ pub fn write_new_with(
     video: &Path,
     (source, part): (&mut Source, Option<Part>),
 ) -> io::Result<ClipEntry> {
-    let _lock = ClipLock::take(source.clip)?;
-    source.ask()?;
+    let _lock = source.ask()?;
     let part = part.filter(|_| matches!(source.track, Track::Open(_)));
     let Some(part) = part else {
         if !matches!(source.track, Track::None) {
@@ -220,8 +274,12 @@ pub fn write_new_with(
         return super::write_new(&sidecar, video);
     };
     let path = input_path(video);
-    // The sidecar first: a program that dies in between leaves the part under its hidden name.
-    let publish = || fs::rename(&part.path, &path).map_err(|error| at_path(error, &path));
+    // The sidecar first: when the program dies in between, the next look gives the part its name.
+    let publish = || {
+        #[cfg(test)]
+        catalogue::seams::at(catalogue::seams::Moment::Published);
+        fs::rename(&part.path, &path).map_err(|error| at_path(error, &path))
+    };
     ops::write_new_and(&sidecar, video, publish)
 }
 

@@ -18,7 +18,7 @@ use bsp_model::settings::{Limit, Picture, RateCap};
 use bsp_model::units::{Bitrate, ByteSize};
 
 use crate::worker;
-use crate::{Result, Studio, Work, failed};
+use crate::{Result, Studio, Work, failed, is_of};
 
 /// The video's bit rate without a size (ours): good 1080p60 of a fast game, a third of what the
 /// recorder writes.
@@ -75,7 +75,7 @@ pub(crate) fn portable(
     let (own, clip) = (clip, studio.library.clip(clip)?);
     let made = studio.scratch(work.addon, "mp4")?;
     let job = ExportJob {
-        source: clip.video_path,
+        source: clip.video_path.clone(),
         destination: made.0.clone(),
         range: None,
         video: ask(max_height, max_bytes),
@@ -103,6 +103,7 @@ pub(crate) fn portable(
             ExportNotice::Started { .. } => None,
         }
     })?;
+    is_of(&[clip])?;
     let name = made.0.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let mut copies = studio.copies.lock().unwrap_or_else(PoisonError::into_inner);
     copies.insert((work.addon.to_owned(), name.clone()), (made, own));

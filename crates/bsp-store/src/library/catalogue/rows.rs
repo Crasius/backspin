@@ -88,16 +88,21 @@ struct Known {
 }
 
 impl<'d> Step<'d> {
-    /// Begins the next step; the caller holds the write lock. `volume_of` says which volume a
-    /// root is on now.
+    /// Begins the next step of the library with these roots, `ours`; the caller holds the write lock.
+    /// `volume_of` says which volume a root is on now. A folder that was a root before the user
+    /// moved the clips folder up is one like any other in it, so no other root counts.
     pub fn begin(
         database: &'d Database,
+        ours: &[PathBuf],
         volume_of: impl Fn(&Path) -> Option<u32>,
     ) -> Result<Self, Error> {
         let mut roots = HashMap::new();
         let mut known = database.prepare("SELECT path, root, volume, away FROM roots")?;
         known.rows(&[], |row| {
             let path = PathBuf::from(row.text(0));
+            if !ours.contains(&path) {
+                return Ok(());
+            }
             let is_sure = volume_of(&path).map(i64::from) == Some(row.integer(2));
             let own = Root { id: row.integer(1), is_away: row.integer(3) != 0, is_sure };
             roots.insert(path, own);

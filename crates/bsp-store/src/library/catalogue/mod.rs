@@ -440,10 +440,9 @@ impl Catalogue {
         // A drive pulled out while it was read says of every clip that it is not there.
         let misses = read.iter().any(|disk| matches!(disk, OnDisk::Nothing));
         let volume_of = |root: &Path| {
-            let is_ours = misses && self.roots.iter().any(|own| own == root);
-            is_ours.then(|| volume_serial(root).ok()).flatten()
+            if misses { volume_serial(root).ok() } else { None }
         };
-        let mut step = Step::begin(own, volume_of)?;
+        let mut step = Step::begin(own, &self.roots, volume_of)?;
         let mut written = Written { are_clips: true, ..Written::default() };
         for (asked, disk) in asked.iter().zip(read) {
             let put = step.put(asked.video(), disk, seen)?;

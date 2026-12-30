@@ -18,6 +18,10 @@ use bsp_model::time::QpcClock;
 use bsp_store::logging::{self, HOST_LOG};
 
 /// The parts of the host that others make (`bsp_host::Seams`).
+#[cfg_attr(
+    not(feature = "test-support"),
+    expect(clippy::needless_update, reason = "the default has the parts for the tests")
+)]
 fn seams() -> Seams {
     let programs = std::env::current_exe().ok();
     let programs = programs.as_deref().and_then(Path::parent).unwrap_or(Path::new(""));

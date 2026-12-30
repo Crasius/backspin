@@ -18,7 +18,7 @@ use crate::library::{ClipEntry, input, lock, picture};
 /// Every file is held before the first one moves ([`HeldFile`]), so what another program has open
 /// stops the rename while nothing has happened, and each gets its name through that hold. A failure
 /// between two of them undoes the ones before. A program that dies there leaves a note, and the next
-/// look at the folder ends the rename ([`UnderWay`]). The clip's lock is held throughout, so no
+/// look at the folder ends the rename (`UnderWay`). The clip's lock is held throughout, so no
 /// other writer writes the old name meanwhile. A picture that somebody holds stays behind: it costs
 /// the library one decode.
 pub fn rename(library: &Catalogue, entry: &ClipEntry, title: &str) -> io::Result<ClipEntry> {

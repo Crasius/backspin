@@ -37,7 +37,7 @@ use crate::{at_path, platform};
 pub(super) use under_way::{Change, Swapped, UnderWay, end_all, end_of, end_rename_of, is_note};
 
 /// Which file one is, whatever it is called: two of these are equal only when they are of one file. What
-/// was written into it since is not in it ([`Noted`]).
+/// was written into it since is not in it (`Noted`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileIdentity {
     /// Its volume and its number there, which it keeps for its life.
@@ -217,7 +217,7 @@ pub struct HeldClip {
 
 impl HeldClip {
     /// The clip `clip`, whose video is, or was, at `video`; waits for another writer of the clip as
-    /// every write does ([`super::lock`]). What a program that died left of the clip is ended first: its
+    /// every write does (`super::lock`). What a program that died left of the clip is ended first: its
     /// files are not all in their places before, and work on them would mix with it.
     pub fn of(clip: ClipId, video: &Path) -> Result<Self, NotProven> {
         let lock = ClipLock::take(clip).map_err(NotProven::CannotTell)?;

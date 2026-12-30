@@ -47,7 +47,8 @@ pub(in crate::library) struct Swapped {
     becomes: Option<(String, Noted)>,
 }
 
-/// A [`Swapped`] on the disk, as a program that died left it.
+/// A [`Swapped`] on the disk, as a program that died left it. Its files are held, so what is found out
+/// of them is so until this is through.
 struct Found<'s> {
     place: PathBuf,
     of: &'s Swapped,
@@ -56,7 +57,7 @@ struct Found<'s> {
     /// The new one, which has its place not yet or not any more.
     new: Option<HeldFile>,
     /// The file that has the place now.
-    now: Option<Noted>,
+    now: Option<(HeldFile, Noted)>,
 }
 
 impl Swapped {
@@ -73,15 +74,21 @@ impl Swapped {
         let hidden = |own: &Option<(String, Noted)>| {
             own.as_ref().map_or(Ok(None), |(name, _)| held(&place.with_file_name(name)))
         };
-        let (old, new, now) = (hidden(&self.was)?, hidden(&self.becomes)?, Noted::at(&place)?);
+        let (old, new) = (hidden(&self.was)?, hidden(&self.becomes)?);
+        let now = held(&place)?.map(|own| Noted::of(own.file()).map(|is| (own, is))).transpose()?;
         Ok(Found { of: self, old, new, now, place })
     }
 }
 
 impl Found<'_> {
+    /// The file `noted` has the place.
+    fn is_in_place(&self, noted: &Noted) -> bool {
+        self.now.as_ref().is_some_and(|(_, now)| now == noted)
+    }
+
     /// The new file has the place, as it was noted. Where none was to come, that is always so.
     fn is_new(&self) -> bool {
-        self.of.becomes.as_ref().is_none_or(|(_, own)| self.now == Some(*own))
+        self.of.becomes.as_ref().is_none_or(|(_, own)| self.is_in_place(own))
     }
 
     /// The old file is all of the place there is, or the new one has it as it was noted.
@@ -97,16 +104,13 @@ impl Found<'_> {
 
     /// The old file is still there, under its hidden name or in its place.
     fn has_old(&self) -> bool {
-        self.old.is_some() || self.of.was.as_ref().is_some_and(|(_, own)| self.now == Some(*own))
+        self.old.is_some() || self.of.was.as_ref().is_some_and(|(_, own)| self.is_in_place(own))
     }
 
     /// The old file has the place again, and the new one is gone.
     fn go_back(mut self) -> io::Result<()> {
         if let Some(mut old) = self.old {
-            if self.now.is_some()
-                && let Some((from, _)) = &self.of.becomes
-                && let Some(mut new) = held(&self.place)?
-            {
+            if let (Some((mut new, _)), Some((from, _))) = (self.now, &self.of.becomes) {
                 // For its own name: while somebody reads it, some drives keep the one of a file that goes.
                 let from = self.place.with_file_name(from);
                 new.rename(&from).map_err(|error| at_path(error, &self.place))?;
@@ -197,25 +201,35 @@ impl Swap {
         track: Option<Found<'_>>,
     ) -> io::Result<()> {
         let place = video.place;
-        let dir = place.parent().unwrap_or(&place);
         let (track, new_track) = track.map_or((None, None), |own| (own.old, own.new));
-        if video.old.is_some() || track.is_some() {
-            let name = ClipName::take(dir, &self.of)?;
-            let free = name.video();
+        let was = self.sidecar_before(clip, &sidecar)?;
+        let name = ClipName::take(place.parent().unwrap_or(&place), &self.of)?;
+        let free = name.video();
+        let is_clip = video.old.is_some();
+        let mut moved: Vec<(HeldFile, PathBuf)> = Vec::new();
+        let publishes = || {
             for (old, to) in [(track, input_path(free)), (video.old, free.to_owned())] {
-                if let Some(mut old) = old {
-                    old.rename(&to).map_err(|error| at_path(error, &to))?;
+                let Some(mut old) = old else { continue };
+                let aside = old.path().to_owned();
+                old.rename(&to).map_err(|error| at_path(error, &to))?;
+                moved.push((old, aside));
+            }
+            if is_clip { ops::publish(&was, free).map(drop) } else { Ok(()) }
+        };
+        if let Err(error) = publishes() {
+            // They wait where they were for the next look.
+            for (mut old, aside) in moved {
+                if let Err(error) = old.rename(&aside) {
+                    tracing::error!("{} has no clip: {error}", old.path().display());
                 }
             }
-            if free.exists() {
-                ops::publish(&self.sidecar_before(clip, &sidecar)?, free)?;
-            }
-            tracing::warn!(
-                "Nobody can tell whether {} is whole. What it was before is {}.",
-                file_name(&place),
-                file_name(free)
-            );
+            return Err(error);
         }
+        tracing::warn!(
+            "Nobody can tell whether {} is whole. What it was before is {}.",
+            file_name(&place),
+            file_name(free)
+        );
         delete([video.new, new_track])
     }
 

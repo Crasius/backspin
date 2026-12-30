@@ -12,12 +12,12 @@ use bsp_model::time::TimeSpan;
 
 use super::super::{UnderWay, is_note};
 use super::*;
+use crate::atomic;
 use crate::library::catalogue::Catalogue;
 use crate::library::catalogue::seams::{self, Moment};
 use crate::library::ops::file_name;
 use crate::library::{ClipEntry, cut_video, read_entry, rename, scan, update_sidecar};
 use crate::scratch::{Scratch, sidecar, write_clip};
-use crate::{atomic, platform};
 
 const CUT: TimeSpan = TimeSpan::from_secs(4);
 
@@ -71,7 +71,8 @@ fn dies_in_a_swap(entry: &ClipEntry, (words, old_is_gone): (&[u8], bool)) {
     let [was, becomes] = [video, &new].map(|own| Noted::at(own).unwrap().unwrap());
     let own = Swapped::new(Some((&aside, was)), Some((&new, becomes))).unwrap();
     let _never_over = UnderWay::replace(entry.id, video, (own, None), Change::new()).unwrap();
-    platform::replace_file(video, &new, &aside).unwrap();
+    fs::rename(video, &aside).unwrap();
+    fs::rename(&new, video).unwrap();
     if old_is_gone {
         fs::remove_file(&aside).unwrap();
     }
@@ -111,6 +112,23 @@ fn an_old_video_that_is_back_already_stays() {
     fs::write(path, words).unwrap();
     look(&scratch);
     assert_eq!(folder(&entry), whole("a", "whole"));
+}
+
+/// The old video cannot become a clip of its own, because the name of its sidecar would be longer than
+/// Windows takes: it waits under its hidden name, and the note with it.
+#[test]
+fn an_old_video_that_cannot_become_a_clip_waits_on() {
+    let scratch = Scratch::new("swap-long");
+    let stem = "a".repeat(242 - std::process::id().to_string().len());
+    let own = sidecar(1, "cs2", ClipKind::Auto, 0);
+    let video = write_clip(&scratch.paths(), &stem, &own, b"whole video");
+    let entry = read_entry(&video).unwrap();
+    dies_in_a_silent_swap(&entry, false);
+    fs::write(&video, b"brought back").unwrap();
+    let before = folder(&entry);
+    assert_eq!(before.len(), 3, "{before:?}");
+    let told = scan(&Catalogue::of(&scratch.paths())).notes;
+    assert_eq!((folder(&entry), told.len()), (before, 1), "{told:?}");
 }
 
 /// Somebody took the clip's files elsewhere while its old video waited under a hidden name: that is all

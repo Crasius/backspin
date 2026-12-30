@@ -47,7 +47,7 @@ use bsp_store::library::{self, NewClipPath};
 use bsp_testkit::count_allocations;
 
 use crate::clips::check;
-use crate::clips::disk::{ClipJob, DiskJob, DiskReport, DiskThread, sourced};
+use crate::clips::disk::{ClipJob, DiskJob, DiskReport, DiskThread, Progress, sourced};
 use crate::clips::platform::begin_background_mode;
 use crate::clips::platform::probes::{
     end_background_mode, process_io, thread_cpu, thread_priorities,
@@ -385,11 +385,12 @@ fn per_write(writes: u64, bytes: u64) -> String {
 /// the report, the disk thread's CPU time and priorities, the process's write calls and bytes.
 fn save_on_disk_thread(job: ClipJob) -> String {
     let (sender, results) = mpsc::channel();
-    let disk = DiskThread::spawn(move |report| {
-        let ok = matches!(&report, DiskReport::Clip { result: Ok(_), .. });
-        sender.send((ok, thread_cpu(), thread_priorities())).unwrap();
-    })
-    .unwrap();
+    let report = move |report| {
+        if let DiskReport::Clip { result, .. } = &report {
+            sender.send((result.is_ok(), thread_cpu(), thread_priorities())).unwrap();
+        }
+    };
+    let disk = DiskThread::spawn(report, Progress::default()).unwrap();
     let clock = QpcClock;
     let io = process_io();
     let start = clock.now();
@@ -397,7 +398,7 @@ fn save_on_disk_thread(job: ClipJob) -> String {
     let (ok, cpu, (priority, memory)) = results.recv().unwrap();
     let wall = clock.now().since(start);
     let after = process_io();
-    disk.join();
+    drop(disk);
     assert!(ok, "the clip saved");
     let writes = per_write(
         after.WriteOperationCount - io.WriteOperationCount,

@@ -95,14 +95,15 @@
 //!   detector flag follows `detect::runs_for`, so `disabled_games` and the match report's switch
 //!   turn it without a restart; the poll threads follow then and after every change of the runs
 //!   (`sources::polls`).
-//! - **Auto clips per day.** A due auto clip of a game whose count is under its limit is cut as
-//!   always. One whose count is used up is cut too and goes to the disk thread with the limit: the
+//! - **Auto clips per day.** A due auto clip of a game whose count, with its clips that still wait for
+//!   the disk, is under its limit is cut as always. One whose count is used up is cut too and goes to the disk thread with the limit: the
 //!   library decides there, so clips the user deleted free the limit and the control thread reads
 //!   no disk (`crate::clips::budget`).
 //! - **Dates.** An auto clip is dated at its window's end, not at its cut: a match report's clips
 //!   are cut after the match (`super::report`), and a live one moves by its post-roll's
 //!   poll delay, under a second.
-//! - **Disk reports.** A written clip is announced (`ClipSaved`), counted, and an auto clip's bytes
+//! - **Disk reports**, also those of clips an engine before this one queued
+//!   (`crate::clips::disk::writes`). A written clip is announced (`ClipSaved`), counted, and an auto clip's bytes
 //!   go to its game's auto clips per day; a failed one is reported (`CommandFailed` under "Save
 //!   clip"), also one whose file failed its check after the write (`crate::clips::check`), which
 //!   names the file it kept. The library's sums of the day, from the start-up scan and from each
@@ -366,7 +367,6 @@ pub(super) fn cut_auto(
 pub(super) fn disk_report(control: &mut Control, report: DiskReport) {
     match report {
         DiskReport::Clip { id, kind, result: Ok(clip) } => {
-            control.disk.reported(id);
             report::cut_reported(control, id);
             follow_clips_folder(control, clip.fell_back.as_ref());
             saved(control, &clip.entry, kind);
@@ -376,7 +376,6 @@ pub(super) fn disk_report(control: &mut Control, report: DiskReport) {
             }
         }
         DiskReport::Clip { id, result: Err(reason), .. } => {
-            control.disk.reported(id);
             report::cut_reported(control, id);
             tracing::warn!("clip {id} was not written");
             control.fail(SAVE_CLIP.get(), reason);
@@ -395,8 +394,7 @@ pub(super) fn disk_report(control: &mut Control, report: DiskReport) {
             let local_now = control.local_now();
             control.budget.set(day, held, local_now);
         }
-        DiskReport::UsedUp { id, game, held, limit } => {
-            control.disk.reported(id);
+        DiskReport::UsedUp { game, held, limit, .. } => {
             report::cut_dropped(control, &game);
             tracing::info!(
                 "an auto clip was dropped: the auto clips per day of {} are used up, the library \
@@ -404,7 +402,7 @@ pub(super) fn disk_report(control: &mut Control, report: DiskReport) {
                 game.as_str()
             );
         }
-        DiskReport::Ended => control.disk.take_end(),
+        DiskReport::Done => {}
     }
 }
 

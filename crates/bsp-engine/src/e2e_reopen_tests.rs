@@ -24,7 +24,7 @@ use bsp_testkit::pattern::paint_pattern;
 use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 
 use super::*;
-use crate::clips::disk::{ClipJob, DiskJob, DiskReport, DiskThread};
+use crate::clips::disk::{ClipJob, DiskJob, DiskReport, DiskThread, Progress};
 use crate::clips::sidecar::Draft;
 use crate::clips::timeline::SessionSpecs;
 use crate::frame::capture::{CaptureHandOff, CaptureSink};
@@ -567,7 +567,8 @@ fn e2e_the_output_follows_a_larger_content_and_the_files_over_the_change_open() 
     let now = clock.now();
     let (tracks, snapshot) = path.ring.clip(&path.specs, Timestamp::default(), now, now).unwrap();
     let (reports, reported) = mpsc::channel();
-    let mut disk = DiskThread::spawn(move |report| drop(reports.send(report))).unwrap();
+    let report = move |report| drop(reports.send(report));
+    let disk = DiskThread::spawn(report, Progress::default()).unwrap();
     let job = ClipJob {
         snapshot,
         tracks,
@@ -584,8 +585,7 @@ fn e2e_the_output_follows_a_larger_content_and_the_files_over_the_change_open() 
         DiskReport::Clip { result, .. } => result.unwrap().entry.video_path,
         other => panic!("{other:?}"),
     };
-    disk.close();
-    disk.join();
+    drop(disk);
     let (clip_size, clip_back) = size_and_counters(&clip);
     describe("clip over the change", &clip_back);
     assert_eq!(clip_size, large);

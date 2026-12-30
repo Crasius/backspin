@@ -4,7 +4,8 @@
 //! - **Write.** The recording writer writes it (atomically) once the file exists, with the
 //!   sidecar drafted for it, and removes it after the sidecar is written, unless it is by then
 //!   the record of a recording that began since ([`finished`]).
-//! - **Recovery.** At the engine's start the disk thread reads it. A video whose sidecar is
+//! - **Recovery.** At the start of the program's first engine the disk thread reads it; later the
+//!   recording on record may still be written. A video whose sidecar is
 //!   missing was cut by a crash: its fragmented MP4 is playable to the last whole fragment, so
 //!   `bsp_media::probe` gives its duration, video and audio tracks, and the drafted sidecar with
 //!   those values becomes its sidecar. Markers of a recovered recording are lost (they lived in

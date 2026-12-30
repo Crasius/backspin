@@ -11,27 +11,27 @@
 //! ```
 //!
 //! - **A frame begins with who is there.** That and what each shows is found out once a frame for
-//!   each place an area stands in, at the width it has there ([`composed`]). A page that lays itself
+//!   each place an area stands in, at the width it has there (`composed`). A page that lays itself
 //!   out by it asks before it draws ([`resolve`]), then takes the keys of all that is there
-//!   ([`keys`], [`walk`]), and only then its own. Nobody asks who could be there, or who was.
+//!   ([`keys`], `walk`), and only then its own. Nobody asks who could be there, or who was.
 //! - **A step at a time.** The tree of an add-on is walked as every view is; when the walk reaches
 //!   its `original()`, the next step inward is drawn there. So what a tree draws after its original
 //!   lies over it, for the eye and for the pointer.
 //! - **There is always something.** A step whose add-on has not answered, stopped, or shows nothing
-//!   that can be drawn is not there in that frame ([`Places::stands_now`]). One that stands around
+//!   that can be drawn is not there in that frame (`Places::stands_now`). One that stands around
 //!   something in which that is not there would make it disappear, which only the user decides: it
 //!   is not there either. What counts is what is there in the end, with all its regions filled.
 //! - **Only painted** is a view about the clip before, for the moment until its add-on has answered
 //!   about this one, and everything in it, the app's own parts too: it takes no hand, no key and no
 //!   focus. What is behind its "More" rests with it.
-//! - **The areas inside** ([`area`](backspin_contract::area)): a view around or instead of an area
+//! - **The areas inside** ([`area`]): a view around or instead of an area
 //!   can put those that lie in it anywhere, once each. They are drawn by the same rules. A name the
 //!   app does not know draws nothing.
 //! - **What a replacement leaves out** and other add-ons stand in is found behind a quiet button at
-//!   its end ([`more`]).
-//! - A region an add-on opens is the same, with that add-on's own tree as the surface ([`region`]).
+//!   its end (`more`).
+//! - A region an add-on opens is the same, with that add-on's own tree as the surface (`region`).
 //! - **How the others stand to each other** is said by the add-on whose region it is, and by the one
-//!   that shows an area its own way ([`arranged`]).
+//!   that shows an area its own way (`arranged`).
 
 mod arranged;
 mod besides;

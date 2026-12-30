@@ -13,7 +13,7 @@
 //! - this PC began it and its journal is too old to resume (`crate::journal::MAX_AGE`; the journal
 //!   goes with it, so a clip that was deleted or never came back holds nothing at the target for
 //!   longer);
-//! - or it began longer ago than any PC resumes one ([`OVER`]), whatever became of its journal;
+//! - or it began longer ago than any PC resumes one (`OVER`), whatever became of its journal;
 //! - or it is a speed test's (`crate::measure`), which nobody resumes.
 //!
 //! Every other one stays: the clip's next try goes on with it, here or there.

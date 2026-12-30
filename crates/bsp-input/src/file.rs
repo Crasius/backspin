@@ -15,7 +15,7 @@
 //! | Depth sample | 6 | `dt_ms: u16`, `key: u16`, `depth: u16` (0 at rest, 65,535 bottomed out); a sample with key 0 is a mark: depth 1 says the depth is live from here, 0 that it is not |
 //!
 //! - **Flags.** Bit 0: keys were recorded. Bit 1: `auto_counts` holds the track's automatic
-//!   sensitivity ([`crate::reach`]); a cut writes its source's value, so a cut clip
+//!   sensitivity (`crate::reach`); a cut writes its source's value, so a cut clip
 //!   draws as its source did. Without the bit the reader computes it. Bit 2 (version 2): the
 //!   file has a depth track.
 //! - **Kind.** 0 a mouse chunk, 1 a key chunk, 3 a key chunk at whose start the typing guard

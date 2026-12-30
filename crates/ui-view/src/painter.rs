@@ -7,9 +7,9 @@
 //!   far it is scrolled) stands in egui's memory under the node's place in the tree, or under its
 //!   [`Node::key`], so it survives a new tree.
 //! - **A view may hold others** (`Kind::Region`), at most a few in each other and none in itself;
-//!   where one is refused a line says so ([`crate::limits`]). It may stand around or instead of
+//!   where one is refused a line says so (`crate::limits`). It may stand around or instead of
 //!   something, and holds that too (`Kind::Original`, [`crate::areas`]).
-//! - A place that is about something fills its room ([`fills_its_room`]): a list in it scrolls in
+//! - A place that is about something fills its room (`fills_its_room`): a list in it scrolls in
 //!   itself. Every other place is as high as its content.
 
 use std::cell::OnceCell;

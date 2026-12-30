@@ -13,8 +13,11 @@
 //!    the upload begins and after every part, in the order the parts finish.
 //! 3. stamps the file again: a file that changed meanwhile is no copy; the upload is aborted.
 //! 4. finishes the upload with the parts in their order and asks the target what it holds
-//!    (`crate::verify`). A copy that is not what was sent is an error, and the object goes; an
-//!    unverified one is returned as such.
+//!    (`crate::verify`). A copy that is not what was sent is an error; an unverified one is returned as
+//!    such.
+//!
+//! An upload that is given up is aborted, and no more than that: an object that is whole stays
+//! (`crate::journal`, What it leaves).
 //!
 //! # Under a name of its own
 //! Nothing is written over something that is there (`crate::target`, A name that is taken). When
@@ -107,12 +110,11 @@ use crate::journal::{self, Journal, Opening};
 use crate::pace::Watched;
 use crate::target::there;
 use crate::target::{
-    ByteRange, ErrorClass, Guard, ObjectPlan, Piece, PieceDone, Problem, Proof, Recorded,
-    RemoteRef, RemoteStat, Session, TargetError,
+    ByteRange, ErrorClass, Guard, ObjectPlan, Piece, PieceDone, Problem, Proof, RemoteRef, Session,
+    TargetError,
 };
 use crate::transfer::Backoff;
 use crate::verify::{FileStamp, Sent, Verdict, bare_etag, crc64_of_parts, etag_of_parts, judge};
-use bsp_model::units::ByteSize;
 
 /// One file on its way to a target.
 #[derive(Clone, Copy, Debug)]
@@ -155,8 +157,6 @@ struct Run {
     proof: Proof,
     /// It goes on with an earlier one: what lies under its name may be its own.
     is_resumed: bool,
-    /// The object the earlier one made already.
-    before: Option<Recorded>,
 }
 
 impl Run {
@@ -173,18 +173,6 @@ impl Run {
     fn etag(&self) -> Option<String> {
         let md5s: Vec<_> = self.parts.iter().map(|part| part.md5).collect();
         etag_of_parts(&md5s, self.session.upload_id.is_none())
-    }
-
-    /// The object there is of it before its finish: the one an earlier upload made, or one of a single
-    /// piece that went.
-    fn made(&self) -> Option<Recorded> {
-        if let Some(before) = &self.before {
-            return Some(before.clone());
-        }
-        let own = self.parts.first().filter(|_| self.session.upload_id.is_none())?;
-        let (size, etag) = (ByteSize::from_bytes(own.len), own.etag.clone());
-        let stat = RemoteStat { size, etag, crc64nvme: None, version: own.version.clone() };
-        Some(Recorded { object: self.session.object.clone(), stat })
     }
 }
 
@@ -268,8 +256,7 @@ impl Uploading<'_, '_> {
         });
         journal.save(upload.journal).map_err(TransferError::file(text!("file.write_journal")))?;
         let parts = Vec::new();
-        let run =
-            Run { plan, session, journal, parts, kept: 0, proof, is_resumed: false, before: None };
+        let run = Run { plan, session, journal, parts, kept: 0, proof, is_resumed: false };
         Ok(Start::Run(Box::new(run)))
     }
 
@@ -473,7 +460,6 @@ impl Uploading<'_, '_> {
         let stat = match asked {
             Err(TransferError::Target(error)) if error.is(Problem::Replaced) => {
                 // It was made, and another one came right after and has the name.
-                self.take_back(&made_as(&remote, stamp.size));
                 return Err(TargetError::taken(text!("call.ask")).into());
             }
             asked => asked?,
@@ -484,7 +470,6 @@ impl Uploading<'_, '_> {
             return Err(TargetError::taken(text!("call.finish")).into());
         }
         if let Verdict::Wrong(mismatch) = verdict {
-            self.take_back(&made_as(&remote, stat.size));
             return Err(TransferError::WrongCopy(mismatch));
         }
         let parts = run.plan.count();
@@ -526,22 +511,10 @@ impl Uploading<'_, '_> {
         Ok(Some(PieceDone { number: 1, len, md5, etag, crc64nvme, version }))
     }
 
-    /// Deletes the object `own`, which this upload made and nobody will name. Best effort.
-    pub(super) fn take_back(&self, own: &Recorded) {
-        if let Err(error) = self.target.delete(own)
-            && !error.is(Problem::Missing)
-        {
-            tracing::warn!("An object nobody names stays on the target: {error}");
-        }
-    }
-
-    /// Aborts an upload that will not be finished, or takes back the object of one piece it made, and
-    /// removes its journal, so the next try starts fresh. All of it is best effort: an upload that
-    /// stays is aborted by the sweep.
+    /// Aborts an upload that is given up and removes its journal, so the next try starts fresh. Both are
+    /// best effort: an upload that stays is aborted by the sweep.
     fn give_up(&self, upload: &FileUpload<'_>, run: &Run, backoff: &mut Backoff) {
-        if let Some(own) = run.made() {
-            self.take_back(&own);
-        }
+        run.journal.say_left();
         if let Err(error) = self.abort(&run.session, backoff) {
             tracing::warn!(
                 "An unfinished upload of clip {} stays on the target: {error}",
@@ -577,15 +550,6 @@ struct Sending<'a> {
     proof: Proof,
     /// As [`Run::is_resumed`].
     is_resumed: bool,
-}
-
-/// The object `remote` of `size` that an upload just made, as the target's answer named it.
-fn made_as(remote: &RemoteRef, size: ByteSize) -> Recorded {
-    let (etag, version) = (remote.etag.clone().unwrap_or_default(), remote.version.clone());
-    Recorded {
-        object: remote.object.clone(),
-        stat: RemoteStat { size, etag, crc64nvme: None, version },
-    }
 }
 
 /// A round that reached the parts landed none (module doc, A stuck upload): the journal

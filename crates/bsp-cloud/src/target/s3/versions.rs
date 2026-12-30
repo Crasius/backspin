@@ -1,8 +1,8 @@
 //! Deleting an object that was recorded, and no other one (`super::super`, Deleting).
 //!
 //! # A bucket that keeps versions
-//! Backblaze B2 keeps every version of an object, always; Amazon S3 and `MinIO` do on a bucket with
-//! versioning switched on. A `DeleteObject` by name frees nothing there: it puts a delete marker in
+//! Backblaze B2 keeps every version of an object, in a bucket without lifecycle rules for good; Amazon
+//! S3 and `MinIO` do on a bucket with versioning switched on. A `DeleteObject` by name frees nothing there: it puts a delete marker in
 //! front of the versions, which stay and are paid for. Only one with a `versionId` removes bytes, and
 //! it removes that version alone \[docs: <https://www.backblaze.com/apidocs/s3-delete-object>;
 //! <https://www.backblaze.com/apidocs/introduction-to-the-s3-compatible-api>, Differences from

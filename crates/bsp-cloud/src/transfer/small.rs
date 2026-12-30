@@ -24,8 +24,8 @@ use super::{Backoff, PartPlan, Transfer, TransferError};
 use crate::beside::{INPUT, SIDECAR, digest_of};
 use crate::pace::Watched;
 use crate::target::{
-    ObjectPlan, Piece, PieceDone, Problem, Recorded, RemoteRef, RemoteStat, Session, TargetError,
-    there,
+    Guard, ObjectPlan, Piece, PieceDone, Problem, Recorded, RemoteRef, RemoteStat, Session,
+    TargetError, there,
 };
 use crate::verify::{Crc64Nvme, Md5, bare_etag, crc64_of_parts, etag_of_parts};
 
@@ -50,7 +50,7 @@ struct Part {
 pub(super) struct Sent {
     pub(super) own: Recorded,
     /// What the copy records of it (`crate::CloudCopy::sent`); `None` for a sidecar that does not
-    /// read.
+    /// read, and for a layout.
     pub(super) mark: Option<u64>,
 }
 
@@ -79,7 +79,7 @@ impl Small<'_, '_> {
         let bytes = std::fs::read(path).map_err(TransferError::file(text!("file.read")))?;
         let mark =
             if extension == SIDECAR { digest_of(&bytes) } else { u64::try_from(bytes.len()).ok() };
-        Ok(Sent { own: self.bytes(bytes, place, checksum)?, mark })
+        Ok(Sent { mark, ..self.bytes(bytes, place, checksum)? })
     }
 
     /// Uploads the input track at `path`, which may be several parts long.
@@ -87,9 +87,9 @@ impl Small<'_, '_> {
         let file = File::open(path).map_err(TransferError::file(text!("file.open")))?;
         let len = file.metadata().map_err(TransferError::file(text!("file.stamp")))?.len();
         let plan = PartPlan::cut(ByteSize::from_bytes(len), self.part_size.as_bytes());
-        let own =
+        let sent =
             self.parts(&plan, place, checksum, |number| read_part(&file, &plan, number, checksum))?;
-        Ok(Sent { own, mark: Some(len) })
+        Ok(Sent { mark: Some(len), ..sent })
     }
 
     /// Uploads `bytes` in one piece; the object it became.
@@ -98,7 +98,7 @@ impl Small<'_, '_> {
         bytes: Vec<u8>,
         place: Place<'_>,
         checksum: bool,
-    ) -> Result<Recorded, TransferError> {
+    ) -> Result<Sent, TransferError> {
         let size = ByteSize::from_bytes(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
         let plan = PartPlan::cut(size, size.as_bytes());
         let crc64nvme = checksum.then(|| Crc64Nvme::of(&bytes));
@@ -113,7 +113,7 @@ impl Small<'_, '_> {
         place: Place<'_>,
         checksum: bool,
         mut read: impl FnMut(u32) -> Result<Part, TransferError>,
-    ) -> Result<Recorded, TransferError> {
+    ) -> Result<Sent, TransferError> {
         let (name, is_full_name, over) = match place {
             Place::Label(name) => (name, false, None),
             Place::Name(name, over) => (name, true, over.cloned()),
@@ -142,10 +142,8 @@ impl Small<'_, '_> {
         }
         sent.map(|RemoteRef { object, etag, version }| {
             let etag = etag.unwrap_or_default();
-            Recorded {
-                object,
-                stat: RemoteStat { size: plan.size(), etag, version, crc64nvme: None },
-            }
+            let stat = RemoteStat { size: plan.size(), etag, version, crc64nvme: None };
+            Sent { own: Recorded { object, stat }, mark: None }
         })
     }
 
@@ -159,9 +157,12 @@ impl Small<'_, '_> {
         let (number, md5, crc64nvme) = (part.number, Some(part.md5), part.crc64nvme);
         let is_whole = session.upload_id.is_none();
         let own = (len, Sum { md5, crc64nvme });
-        let mut is_again = false;
+        // Since the look for a free name the whole video went. Where nothing guards the name the place is
+        // asked once more; one of the clip's own is looked at by the target ([`ObjectPlan::over`]).
+        let mut looks =
+            is_whole && session.over.is_none() && self.target.guard() != Guard::Condition;
         self.attempt_on_lane(backoff, text!("call.file"), || {
-            if std::mem::replace(&mut is_again, is_whole)
+            if std::mem::replace(&mut looks, is_whole)
                 && let Some(own) = Uploading(self.0).lying(session, own)?
             {
                 return Ok(own);

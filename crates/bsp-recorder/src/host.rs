@@ -9,10 +9,10 @@
 //! - **A question outlives the host.** The code holds nothing between two questions
 //!   (`bsp_integration::Memory`), so one that was under way when the host or its add-on ended is
 //!   asked again as it was, in the order of all that are open, by the next host or the add-on's next
-//!   start. One that had [`keeper::MOST_TRIES`] of them end on it hears [`GameAnswer::Gone`], as does one
-//!   that waited [`PATIENCE`], that whoever asked no longer waits for ([`GameCode::stop`]), or that
+//!   start. One that had `keeper::MOST_TRIES` of them end on it hears [`GameAnswer::Gone`], as does one
+//!   that waited `PATIENCE`, that whoever asked no longer waits for ([`GameCode::stop`]), or that
 //!   no add-on that is on can answer. Bound: every source has one question open.
-//! - **One thread** (`bsp-host-link`, [`keeper`]) finds the host, starts it when none answers and
+//! - **One thread** (`bsp-host-link`, `keeper`) finds the host, starts it when none answers and
 //!   sends; nobody else waits for it but the threads that asked.
 
 mod keeper;
@@ -124,7 +124,7 @@ impl HostLink {
     }
 
     /// Whether `app` has a line to a host: it says so of every new one, and leaves. One more place
-    /// to say which games run ([`keeper`], A host that runs already).
+    /// to say which games run (`keeper`, A host that runs already).
     pub fn app_has_host(&self, app: ClientId, is_there: bool) {
         self.0.does(Do::App(app, is_there));
     }

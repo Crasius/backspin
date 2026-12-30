@@ -1,5 +1,5 @@
 //! What an add-on remembers: [`State`] while it runs, [`Saved`] for good, [`SavedMap`] for many of
-//! one kind, and [`Memo`] for what it worked out of them.
+//! one kind, and [`Memo`](crate::Memo) for what it worked out of them.
 //!
 //! The first two are read with `get` and changed with `set` or `update`, and every view that read one is
 //! drawn again when it changes. An add-on is one thread, so there is no lock.

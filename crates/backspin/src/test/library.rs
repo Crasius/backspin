@@ -69,7 +69,7 @@ pub(super) struct Library {
     pub(super) may: RefCell<Vec<Permission>>,
     /// The clips of every wall the test showed, the first one with the number 1.
     pub(super) walls: RefCell<Vec<Vec<ClipId>>>,
-    /// Whether the add-on heard or saw something of the user ([`Op::needs`]).
+    /// Whether the add-on heard or saw something of the user (`Op::needs`).
     pub(super) knows_user: Cell<bool>,
 }
 

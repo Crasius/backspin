@@ -1,4 +1,4 @@
-//! The export worker as the studio uses it: a process per job ([`run`]), which holds the name of the clip
+//! The export worker as the studio uses it: a process per job (`run`), which holds the name of the clip
 //! it writes for as long as it runs. It hears a cancel on the thread that cancels, and it never outlives
 //! the host (`bsp_ipc::protocol::worker`).
 

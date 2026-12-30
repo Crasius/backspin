@@ -260,15 +260,16 @@ fn named(dir: &Path, sidecar: &Sidecar, local_created: WallTime) -> io::Result<C
 }
 
 /// A file stem for a user's title: the characters Windows forbids become `_`, trailing dots
-/// and spaces go, device names get a leading `_`, and the length is capped. `None` when nothing
-/// is left.
+/// and spaces go, device names and those with a leading dot, which other systems hide, get a leading
+/// `_`, and the length is capped. `None` when nothing is left.
 pub(super) fn file_stem_for(title: &str) -> Option<String> {
     let mapped: String = file_name_chars(title).take(MAX_STEM_CHARS).collect();
     let stem = mapped.trim().trim_end_matches(['.', ' ']);
     if stem.is_empty() {
         return None;
     }
-    Some(if is_device_name(stem) { format!("_{stem}") } else { stem.to_owned() })
+    let is_special = is_device_name(stem) || stem.starts_with('.');
+    Some(if is_special { format!("_{stem}") } else { stem.to_owned() })
 }
 
 /// Two names of one file that differ only in case (NTFS ignores case), so a rename that only

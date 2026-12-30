@@ -8,9 +8,9 @@
 //!   whether its service answers.
 //! - **A place without room** lets no further clip start. The copies go on when the add-on says
 //!   that something changed about its space, and are tried again every [`AGAIN`].
-//! - **Clips that are missing here** ([`missing`]) are looked for when the add-on asks. A place the
+//! - **Clips that are missing here** (`missing`) are looked for when the add-on asks. A place the
 //!   add-on signs in to is looked at by itself too, after the first test that passes and whenever
-//!   the account is another; one that broke off is made again after [`LOOK_AGAIN`]. One look runs
+//!   the account is another; one that broke off is made again after `LOOK_AGAIN`. One look runs
 //!   at a time, on a thread of its own.
 //! - **Copies whose clip is gone** are looked for when the add-on asks and when a clip was not there
 //!   to be read, also while the storage is closed.

@@ -1,5 +1,6 @@
 //! What an upload does with the journal of an earlier one (`super`, One file, step 1; A stuck
-//! upload): it goes on with it, finds its object made, or takes back what it left and starts over.
+//! upload): it goes on with it, finds its object made, or ends the unfinished upload and starts over.
+//! An object that is whole stays (`crate::journal`, What it leaves).
 
 use bsp_i18n::text;
 use bsp_model::units::ByteSize;
@@ -7,7 +8,7 @@ use bsp_model::units::ByteSize;
 use super::super::{Backoff, PartPlan, TransferError};
 use super::{FileUpload, Run, Uploaded, Uploading, object_plan};
 use crate::journal::{Journal, MAX_STALLED};
-use crate::target::{Problem, Proof, Recorded, RemoteRef, RemoteStat, Resume, Session, there};
+use crate::target::{Problem, Proof, RemoteRef, Resume, Session, there};
 use crate::verify::{FileStamp, Sent, Verdict, crc64_of_parts, etag_of_parts, judge};
 
 /// What the look at the journal led to.
@@ -29,8 +30,8 @@ impl<'t, 'a> std::ops::Deref for Resuming<'_, 't, 'a> {
 }
 
 impl Resuming<'_, '_, '_> {
-    /// The journal's upload, when it may go on; `None` when the upload starts over. What one that may
-    /// not go on left at the target goes first.
+    /// The journal's upload, when it may go on; `None` when the upload starts over. One that may not go
+    /// on is aborted first.
     pub(super) fn resume(
         &self,
         upload: &FileUpload<'_>,
@@ -49,7 +50,8 @@ impl Resuming<'_, '_, '_> {
                 "The upload of clip {} starts over: its file or its journal changed.",
                 upload.clip
             );
-            self.abandon((upload, &journal), backoff)?;
+            self.abort(&session_of(&journal), backoff)?;
+            journal.say_left();
             return Ok(None);
         };
         let object = object_plan(upload, journal.object.clone(), &plan);
@@ -61,16 +63,7 @@ impl Resuming<'_, '_, '_> {
             let begin = || self.target.begin(&object, None);
             let session = self.attempt_on_lane(backoff, text!("call.begin"), begin)?;
             let (parts, proof) = (Vec::new(), journal.proof);
-            let run = Run {
-                plan,
-                session,
-                journal,
-                parts,
-                kept: 0,
-                proof,
-                is_resumed: true,
-                before: None,
-            };
+            let run = Run { plan, session, journal, parts, kept: 0, proof, is_resumed: true };
             return Ok(Some(Start::Run(Box::new(run))));
         };
         if let Some(why) = stuck(&journal) {
@@ -78,7 +71,7 @@ impl Resuming<'_, '_, '_> {
                 "The upload of clip {} starts over with a new upload: {why} (upload {upload_id}).",
                 upload.clip
             );
-            self.abandon((upload, &journal), backoff)?;
+            self.abort(&session_of(&journal), backoff)?;
             return Ok(None);
         }
         let resume = Resume { upload_id };
@@ -117,8 +110,7 @@ impl Resuming<'_, '_, '_> {
             plan.count()
         );
         let parts = journal.parts.clone();
-        let run =
-            Run { plan, session, journal, parts, kept, proof, is_resumed: true, before: None };
+        let run = Run { plan, session, journal, parts, kept, proof, is_resumed: true };
         Ok(Some(Start::Run(Box::new(run))))
     }
 
@@ -142,7 +134,6 @@ impl Resuming<'_, '_, '_> {
         if judge(&sent, &stat) != Verdict::Verified {
             return Ok(None);
         }
-        let before = Recorded { object: journal.object.clone(), stat: stat.clone() };
         tracing::info!(
             "The upload of clip {} was finished before; its object is on the target.",
             upload.clip
@@ -157,37 +148,9 @@ impl Resuming<'_, '_, '_> {
         };
         let session = session_of(&journal);
         let (parts, proof) = (journal.parts.clone(), journal.proof);
-        let (kept, before) = (plan.count(), Some(before));
-        let run = Run { plan, session, journal, parts, kept, proof, is_resumed: true, before };
+        let kept = plan.count();
+        let run = Run { plan, session, journal, parts, kept, proof, is_resumed: true };
         Ok(Some(Start::Finished(Box::new(run), uploaded)))
-    }
-
-    /// Takes back what the upload of a journal that is not gone on with left at the target: the
-    /// unfinished upload, or the object it became and what went beside it, as far as it is known for
-    /// its own. The caller recorded none of it, or the journal would be gone.
-    fn abandon(
-        &self,
-        (upload, journal): (&FileUpload<'_>, &Journal),
-        backoff: &mut Backoff,
-    ) -> Result<(), TransferError> {
-        self.abort(&session_of(journal), backoff)?;
-        // At another target the name says nothing.
-        let sent = whole(journal).filter(|_| journal.target == *upload.target);
-        let Some(sent) = sent else { return Ok(()) };
-        let look = || there(self.target, &journal.object);
-        let found = self.attempt_on_lane(backoff, text!("call.ask"), look)?;
-        let Some(stat) = found.filter(|stat| judge(&sent, stat) == Verdict::Verified) else {
-            return Ok(());
-        };
-        self.take_back(&Recorded { object: journal.object.clone(), stat });
-        let by_id = journal
-            .beside
-            .values()
-            .map(|object| Recorded { object: object.clone(), stat: RemoteStat::default() });
-        for own in by_id.chain(journal.objects.values().cloned()) {
-            self.take_back(&own);
-        }
-        Ok(())
     }
 }
 

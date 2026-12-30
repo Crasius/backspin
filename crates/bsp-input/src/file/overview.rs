@@ -20,7 +20,7 @@ const STEP_MS: u32 = 60_000;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Overview {
     /// The track's automatic sensitivity in counts per pad: the header's when a cut carried one
-    /// over, else computed from the whole track ([`AutoCounts`]).
+    /// over, else computed from the whole track (`AutoCounts`).
     pub auto_counts: u32,
     /// The virtual key each key position was recorded with, for their names.
     pub names: KeyNames,

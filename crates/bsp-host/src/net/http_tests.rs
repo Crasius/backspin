@@ -475,7 +475,9 @@ fn a_request_that_changes_something_goes_over_the_connection_the_last_one_left_o
     assert_eq!(serving.join().unwrap(), [true; 4]);
 }
 
-/// The connection is taken and nobody ever says a word on it.
+/// The connection is taken and nobody ever says a word on it. Regression: a cancelled request that
+/// waited already ran on for its whole time; those here have a day, so with the fault the test does not
+/// end.
 #[test]
 fn a_request_nobody_answers_ends_with_its_time_and_with_its_add_on() {
     let silent = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -491,12 +493,17 @@ fn a_request_nobody_answers_ends_with_its_time_and_with_its_add_on() {
         drop(silent.accept().unwrap());
 
         let Setting { own, work, cancel, .. } = &setting;
+        let long = HttpRequest { timeout: Some(Span(24 * 60 * 60 * 1000)), ..request };
         let ended = thread::scope(|scope| {
-            let sending = scope.spawn(move || send_as(own, work, request));
-            let _open = silent.accept().unwrap();
+            // Several, so that some wait already when they are cancelled.
+            let sending = [(); 8].map(|()| scope.spawn(|| send_as(own, work, long.clone())));
+            let open = [(); 8].map(|()| silent.accept().unwrap().0);
+            for mut line in &open {
+                line.read_exact(&mut [0]).unwrap();
+            }
             cancel.set();
-            sending.join().unwrap().unwrap_err()
+            sending.map(|sending| sending.join().unwrap().unwrap_err().kind)
         });
-        assert_eq!(ended.kind, FaultKind::Declined);
+        assert_eq!(ended, [FaultKind::Declined; 8]);
     }
 }

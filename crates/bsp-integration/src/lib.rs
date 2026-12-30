@@ -34,7 +34,7 @@
 //!   file and no thread, and its trackers test with plain fixtures.
 //! - **Typed inside, erased outside.** A game implements typed traits ([`GsiTracker`],
 //!   [`PollRound`], [`PollTracker`]) over its own payload types; [`GsiTrackerDef::of`] and
-//!   [`PollTrackerDef::of`] erase them into the `Dyn*` traits [`Running`] holds. A stats file
+//!   [`PollTrackerDef::of`] erase them into the `Dyn*` traits a game that runs is held by. A stats file
 //!   needs no state of the game's: its reader is a plain function from a file's name and text to
 //!   a [`StatsRun`].
 //! - **Languages are data.** A HUD game ships one profile per HUD language it supports

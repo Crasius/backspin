@@ -11,6 +11,8 @@ use bsp_model::time::{TimeSpan, Timestamp};
 pub(crate) struct Pace {
     /// The time between two pictures of the display; none where the slots are the rhythm.
     period: Option<TimeSpan>,
+    /// The same wherever it is.
+    own: Option<TimeSpan>,
     next: Option<Timestamp>,
 }
 
@@ -19,9 +21,15 @@ impl Pace {
     pub(crate) fn of(own: Option<u32>, fastest: Option<u32>) -> Self {
         // 59,940 and 60,000 are one rhythm.
         let is_slower = |own: u32| fastest.is_some_and(|fastest| own < fastest - fastest / 50);
-        let period = own.filter(|own| *own > 0 && is_slower(*own));
-        let period = period.map(|own| TimeSpan::from_hns(10_000_000_000 / i64::from(own)));
-        Self { period, next: None }
+        let own = own.filter(|own| *own > 0);
+        let length = |own| TimeSpan::from_hns(10_000_000_000 / i64::from(own));
+        let period = own.filter(|own| is_slower(*own)).map(length);
+        Self { period, own: own.map(length), next: None }
+    }
+
+    /// How long the display shows a picture; one of 60 a second when Windows does not say.
+    pub(crate) fn period(&self) -> TimeSpan {
+        self.own.unwrap_or(TimeSpan::from_hns(10_000_000 / 60))
     }
 
     /// No frame is drawn before this.

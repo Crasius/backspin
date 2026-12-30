@@ -4,7 +4,7 @@
 //!
 //! `BSP_LOCAL_MASKS` names a folder of recorded masks, else the masks are synthetic;
 //! `BSP_LOCAL_GAME=<game id>` takes that game's shipped profile in place of THE FINALS'. Synthetic
-//! masks exist for THE FINALS and Battlefield 6 only.
+//! masks exist for THE FINALS, Battlefield 6 and Counter-Strike 2 only.
 
 use std::path::Path;
 
@@ -15,6 +15,7 @@ use super::Detector;
 use super::tests::{at, synthetic_masks, tag_masks};
 use crate::masklog::MaskReader;
 use crate::profile::{Profile, shipped};
+use crate::synthetic::row::{self, Ground, Row};
 
 /// Every fifth frame of the recorded sequences in `dir` (`tools/detect-eval --cache`) made with
 /// the profile's regions and colour classes; files of another shape or format are skipped.
@@ -47,6 +48,14 @@ fn recorded_masks(profile: &Profile, dir: &Path) -> Vec<Vec<ClassMasks>> {
     frames
 }
 
+/// Two minutes with both numbers on uneven ground, then two without a row, in which every tick
+/// looks for one.
+fn row_masks(profile: &Profile) -> Vec<Vec<ClassMasks>> {
+    let shown = vec![row::numbers(profile, Row::of(0), [4, 5], (215.0, Ground::Slope))];
+    let bare = vec![row::bare(profile, Ground::Slope)];
+    [vec![shown; 1200], vec![bare; 1200]].concat()
+}
+
 #[test]
 #[ignore = "measure: the CPU time of a detector tick; release mode, --nocapture"]
 fn tick_cost() {
@@ -56,6 +65,7 @@ fn tick_cost() {
         (Some(dir), _) => ("recorded", recorded_masks(&profile, Path::new(&dir))),
         (None, "battlefield-6") => ("synthetic", tag_masks(&profile)),
         (None, "the-finals") => ("synthetic", synthetic_masks(&profile)),
+        (None, "cs2") => ("synthetic", row_masks(&profile)),
         (None, _) => panic!("no synthetic masks for {game}: name recorded ones in BSP_LOCAL_MASKS"),
     };
     assert_ne!(frames.len(), 0, "no masks to replay");

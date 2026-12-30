@@ -6,81 +6,137 @@ use backspin::prelude::*;
 
 use crate::{BLUE, GOLD, MatchDay, heat, page};
 
-fn trail(mut v: View, i: usize, beat: &Clock, trails: bool) -> View {
-    let team = if i < 5 { BLUE } else { GOLD };
-    let lane = i % 5;
-    let y = [46., 104., 150., 195., 254.][lane];
-    let start = 114.0 + lane as f32 * 18.0;
-    let route =
-        [[44., start], [104., 150.], [104., y], [205. + lane as f32 * 18., y], [235., 150.]];
-    let points = route.map(|[a, b]| if i < 5 { [a, b] } else { [540.0 - a, 300.0 - b] });
-    let route = || path(points[0]).lines(points[1..].iter().copied());
-    if trails {
-        v = v.area(format!("path{i}"), |a| {
-            a.path(route())
-                .trim(beat.over(-0.25, 0.75), beat.over(0.0, 1.0))
-                .edge(3.5, team.faded(0.55))
-                .round_ends()
-        });
-    }
-    // Where it is after so much of its way: the trail is trimmed by the same measure.
-    let mut far = vec![0.0];
-    for [a, b] in points.array_windows() {
-        far.push(far[far.len() - 1] + (b[0] - a[0]).hypot(b[1] - a[1]));
-    }
-    let along = |axis: usize| {
-        let at = far.iter().zip(points).map(|(own, at)| (own / far[points.len() - 1], at[axis]));
-        beat.along(at)
-    };
-    v.area(format!("player{i}"), |a| {
-        a.circle([0.0, 0.0], 7.5).fill(team).shift(along(0), along(1)).hint(format!(
-            "{} {}",
-            if i < 5 { "Tide" } else { "Kiln" },
-            lane + 1
-        ))
-    })
+const PLAYERS_PER_TEAM: usize = 5;
+
+struct Player {
+    team: &'static str,
+    color: Color,
+    number: usize,
+    /// The points the player walks through.
+    route: [[f32; 2]; 5],
 }
 
 impl MatchDay {
     pub fn radar(&self) -> View {
-        let playing = self.playing.get();
-        let time = clock("round", secs(30)).runs(playing).repeats();
-        let trails = !self.no_trails.get();
-        let map = (0..10)
-            .fold(drawing(heat::Camera::default().arena()), |v, i| trail(v, i, &time, trails));
-        let scrub = range("Replay position", &time, 0.0..=1.0)
-            .face(|at| {
-                let track = column(()).height(5.0).width(share(1.0)).fill(Color::Line);
-                let progress = column(()).height(5.0).width(share(at.over(0.0, 1.0))).fill(BLUE);
-                let thumb = column(()).size(14.0).fill(BLUE).corners(Corners::Round);
-                stack((track.at(0.0, 0.5), progress.at(0.0, 0.5), thumb.at(at.over(0.0, 1.0), 0.5)))
-                    .height(32.0)
-            })
-            .grow();
-        let (word, icon) = if playing { ("Pause", Icon::PAUSE) } else { ("Play", Icon::PLAY) };
-        let toggle = button(word).icon(icon).room_for(["Pause"]).on_click(Self::run);
-        let switch = button(if trails { "Hide trails" } else { "Show trails" })
-            .quiet()
-            .on_click(Self::trails);
-        let legend = row((label("Tide").ink(BLUE), label("Kiln").ink(GOLD), spacer(), switch));
+        let is_playing = self.is_round_playing.get();
+        let round = clock("round", secs(30)).runs(is_playing).repeats();
+
+        let (play_word, play_icon) =
+            if is_playing { ("Pause", Icon::PAUSE) } else { ("Play", Icon::PLAY) };
+        let play_button = button(play_word)
+            .icon(play_icon)
+            .room_for(["Pause"])
+            .on_click(Self::play_or_pause_round);
+        let controls =
+            row((play_button, small("0:00"), replay_slider(&round).grow(), small("0:30")));
+
+        let arena = self.replayed_arena.get().unwrap_or("Harbour");
         page(
             "Round replay",
-            format!("{}   ·   Opening 30 seconds", self.replay.get().unwrap_or("Harbour")),
-            (
-                legend,
-                map.ratio(1.8).width(share(1.0)).max_width(880.0),
-                row((toggle, small("0:00"), scrub, small("0:30"))),
-            ),
+            format!("{arena}   ·   Opening 30 seconds"),
+            (self.replay_legend(), self.replay_map(&round), controls),
         )
-        .max_width(912.)
+        .max_width(912.0)
     }
 
-    fn run(&self) {
-        self.playing.update(|v| *v = !*v);
+    fn replay_legend(&self) -> View {
+        let words = if self.hides_trails.get() { "Show trails" } else { "Hide trails" };
+        let trails_button = button(words).quiet().on_click(Self::show_or_hide_trails);
+        row((label("Tide").ink(BLUE), label("Kiln").ink(GOLD), spacer(), trails_button))
     }
-    fn trails(&self) {
-        self.no_trails.update(|v| *v = !*v);
+
+    fn replay_map(&self, round: &Clock) -> View {
+        let has_trails = !self.hides_trails.get();
+        let mut map = drawing(heat::Camera::default().arena());
+        for (index, player) in players().iter().enumerate() {
+            if has_trails {
+                map = map.area(format!("path{index}"), |area| trail(area, player, round));
+            }
+            map = map.area(format!("player{index}"), |area| player_dot(area, player, round));
+        }
+        map.ratio(1.8).width(share(1.0)).max_width(880.0)
     }
+
+    fn play_or_pause_round(&self) {
+        self.is_round_playing.update(|is_playing| *is_playing = !*is_playing);
+    }
+
+    fn show_or_hide_trails(&self) {
+        self.hides_trails.update(|hides_trails| *hides_trails = !*hides_trails);
+    }
+}
+
+/// A slider that shows how far the round is and winds it.
+fn replay_slider(round: &Clock) -> View<f64> {
+    range("Replay position", round, 0.0..=1.0).face(|position| {
+        let share_played = position.over(0.0, 1.0);
+        let bar = |color: Color| column(()).height(5.0).fill(color);
+        let track = bar(Color::Line).width(share(1.0));
+        let played = bar(BLUE).width(share(share_played.clone()));
+        let thumb = column(()).size(14.0).fill(BLUE).corners(Corners::Round);
+        stack((track.at(0.0, 0.5), played.at(0.0, 0.5), thumb.at(share_played, 0.5))).height(32.0)
+    })
+}
+
+/// Five of Tide, who start on the left, and five of Kiln, who walk the same ways from the right.
+fn players() -> Vec<Player> {
+    let [map_width, map_height] = heat::MAP_SIZE;
+    let mut players = Vec::new();
+    for index in 0..PLAYERS_PER_TEAM {
+        players.push(Player {
+            team: "Tide",
+            color: BLUE,
+            number: index + 1,
+            route: route_from_left(index),
+        });
+    }
+    for index in 0..PLAYERS_PER_TEAM {
+        players.push(Player {
+            team: "Kiln",
+            color: GOLD,
+            number: index + 1,
+            route: route_from_left(index).map(|[left, top]| [map_width - left, map_height - top]),
+        });
+    }
+    players
+}
+
+/// Out of the base, to a lane of their own and along it to the middle.
+fn route_from_left(index: usize) -> [[f32; 2]; 5] {
+    let lane = [46.0, 104.0, 150.0, 195.0, 254.0][index];
+    let apart = index as f32 * 18.0;
+    [[44.0, 114.0 + apart], [104.0, 150.0], [104.0, lane], [205.0 + apart, lane], [235.0, 150.0]]
+}
+
+/// The last quarter of the way a player has walked so far.
+fn trail(area: Area, player: &Player, round: &Clock) -> Area {
+    let [start, corners @ ..] = player.route;
+    area.path(path(start).lines(corners))
+        .trim(round.over(-0.25, 0.75), round.over(0.0, 1.0))
+        .edge(3.5, player.color.faded(0.55))
+        .round_ends()
+}
+
+fn player_dot(area: Area, player: &Player, round: &Clock) -> Area {
+    // The trail is trimmed by the length of the way, so the dot goes by it too.
+    let shares = shares_walked(&player.route);
+    let across = shares.into_iter().zip(player.route.map(|[left, _]| left));
+    let down = shares.into_iter().zip(player.route.map(|[_, top]| top));
+    area.circle([0.0, 0.0], 7.5)
+        .fill(player.color)
+        .shift(round.along(across), round.along(down))
+        .hint(format!("{} {}", player.team, player.number))
+}
+
+/// How much of the whole way is walked at each point of a route, from 0 to 1.
+fn shares_walked(route: &[[f32; 2]; 5]) -> [f32; 5] {
+    let mut walked = [0.0; 5];
+    for (index, [from, to]) in route.array_windows().enumerate() {
+        let step_length = (to[0] - from[0]).hypot(to[1] - from[1]);
+        walked[index + 1] = walked[index] + step_length;
+    }
+    let whole_way = walked[4];
+    walked.map(|length| length / whole_way)
 }
 
 #[cfg(test)]
@@ -93,18 +149,18 @@ mod tests {
     #[test]
     fn pause_scrub_and_remove_trails() {
         let mut app = TestApp::<MatchDay>::new();
-        let mut p = app.page("radar");
-        p.click("Play").passes(secs(12)).shot("running");
-        assert!(p.sees("Pause"));
-        p.click("Pause").passes(secs(5)).shot("paused");
-        assert!(p.sees("Play"));
-        p.turns("Replay position", 0.67);
-        shots(&mut p, "radar");
-        p.click("Hide trails");
-        assert!(p.sees("Show trails"));
-        p.shot("no-trails");
-        p.click("Play").passes(secs(3)).shot("resumed");
-        p.click("Pause").turns("Replay position", 0.67).shot("revisited");
-        assert!(p.sees("Play") && p.sees("Show trails"));
+        let mut page = app.page("radar");
+        page.click("Play").passes(secs(12)).shot("running");
+        assert!(page.sees("Pause"));
+        page.click("Pause").passes(secs(5)).shot("paused");
+        assert!(page.sees("Play"));
+        page.turns("Replay position", 0.67);
+        shots(&mut page, "radar");
+        page.click("Hide trails");
+        assert!(page.sees("Show trails"));
+        page.shot("no-trails");
+        page.click("Play").passes(secs(3)).shot("resumed");
+        page.click("Pause").turns("Replay position", 0.67).shot("revisited");
+        assert!(page.sees("Play") && page.sees("Show trails"));
     }
 }

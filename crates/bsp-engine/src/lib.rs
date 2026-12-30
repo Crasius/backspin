@@ -93,7 +93,8 @@
 //! game's package) on the video thread (`frame::convert`, design in
 //! `detect`):
 //!
-//! - **Setup**, once per session on the control thread: `bsp_gpu::RegionStats::new` with the
+//! - **Setup** on the control thread, when the video stages begin and when the game's package brings
+//!   other rules while they run (`detect::renew`): `bsp_gpu::RegionStats::new` with the
 //!   profile's regions and colour classes, the masks from `RegionStats::masks` (allocated once)
 //!   and `bsp_detect::Detector::new`. A game change is a new session with its own detector or none.
 //! - **Per frame**, on each arrival's surface before its lease moves into the pacer:
@@ -199,6 +200,7 @@ mod e2e_tests;
 pub use bsp_capture::programs::{RunningProgram, running_programs};
 pub use clips::disk::writes::Writes;
 pub use control::{AddonDoor, RunBook, TellHost};
+pub use detect::reads_its_screen;
 pub use devices::recording_gpu;
 pub use engine::{Engine, EngineError, GameCodes, HostSide, Kept};
 

@@ -236,6 +236,11 @@ impl Fusion {
         Some(Event { confidence: self.confidence(), ..event })
     }
 
+    /// Whether the last banner is gone for so long that the next one is a new event.
+    pub(crate) const fn is_at_rest(&self) -> bool {
+        self.action.is_none()
+    }
+
     /// Which banner `seen` belongs to; counts the hits that look like another one (module doc).
     fn banner_of(&mut self, time: Timestamp, seen: &Observation) -> Banner {
         let Some(action) = self.action else { return Banner::Same };

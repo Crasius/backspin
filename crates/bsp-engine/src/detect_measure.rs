@@ -93,3 +93,37 @@ fn region_pass_gpu_time_of_every_shipped_profile() {
         );
     }
 }
+
+/// What a game's new rules cost the control thread, and what it holds of them, for every game whose
+/// moments are read from the screen: telling them from the ones before, the check that they load,
+/// and the detector that reads by them.
+#[test]
+#[ignore = "measure: making a detector anew; a D3D11 device on the high-performance adapter"]
+fn a_detector_made_anew_for_every_shipped_game() {
+    const TIMES: usize = 20;
+    let device = gpu();
+    let (wiring, _links) = wiring(CONTROL_MESSAGES, SharedClock::new(Arc::new(QpcClock)));
+    let fastest = |mut own: Box<dyn FnMut()>| {
+        let took = (0..TIMES).map(|_| {
+            let begun = QpcClock.now();
+            own();
+            QpcClock.now().since(begun)
+        });
+        took.min().unwrap().as_secs_f64() * 1e3
+    };
+    for game in bsp_games::games().into_iter().filter(|game| game.hud.is_some()) {
+        let folder = bsp_games::crates::folder(game.id);
+        let profile = bsp_games::catalog().by_id(&GameId::new(game.id)).cloned().unwrap();
+        let (wiring, device) = (wiring.clone(), Arc::clone(&device));
+        let told = fastest(Box::new(move || {
+            assert_ne!(bsp_store::packages::rules_stamp(&folder), 0);
+        }));
+        let checked = fastest(Box::new(move || reads_its_screen(game).unwrap()));
+        let made = fastest(Box::new(move || {
+            let hud = Hud { game, language: None };
+            let open = |profile: &_| GpuRegions::open(&device, profile);
+            assert!(setup(&profile, Some(hud), open, wiring.clone()).is_some());
+        }));
+        println!("{}: told {told:.2} ms, checked {checked:.2} ms, made {made:.2} ms", game.name);
+    }
+}

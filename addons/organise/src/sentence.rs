@@ -11,10 +11,12 @@ use backspin::prelude::*;
 use backspin::words::{Value, inside};
 
 use crate::index::Index;
-use crate::rules::{Created, Facet, Kept, MomentRule, Rules, SavedAs, TagRule};
+use crate::rules::{Created, Facet, Kept, Length, MomentRule, Rules, SavedAs, TagRule};
 
 /// The choices "in the last N days" offers.
 pub const LAST_DAYS: [u32; 4] = [7, 30, 90, 365];
+/// The one a new rule starts with.
+const FIRST_LAST_DAYS: u32 = 30;
 
 /// One part of the sentence: one field of the rules.
 #[data]
@@ -94,7 +96,7 @@ impl Part {
         format!("{self:?}")
     }
 
-    pub fn read(key: &str) -> Option<Self> {
+    pub fn from_key(key: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|part| part.key() == key)
     }
 
@@ -114,7 +116,7 @@ impl Part {
     }
 
     /// The parts `rules` set.
-    pub fn of(rules: &Rules) -> impl Iterator<Item = Self> {
+    pub fn set_in(rules: &Rules) -> impl Iterator<Item = Self> {
         Self::ALL.into_iter().filter(|part| part.is_set(rules))
     }
 
@@ -138,17 +140,17 @@ impl Part {
         match self {
             Self::Games => rules.games.extend(index.games.first().map(|(id, _)| id.clone())),
             Self::Moments => {
-                let first = index.kinds().next();
-                rules
-                    .events
-                    .extend(first.map(|own| MomentRule { kind: own.id.clone(), at_least: 1 }));
+                let first_kind = index.kinds_for_rules().next();
+                let first_rule =
+                    first_kind.map(|kind| MomentRule { kind: kind.id.clone(), at_least: 1 });
+                rules.events.extend(first_rule);
             }
             Self::Tags => {
                 rules.tags = index.tags.first().map(|tag| TagRule::AnyOf(vec![tag.clone()]));
             }
             Self::SavedAs => rules.saved_as.push(SavedAs::Manual),
             Self::Favourite => rules.favourite = Some(true),
-            Self::Created => rules.created = Some(Created::LastDays(30)),
+            Self::Created => rules.created = Some(Created::LastDays(FIRST_LAST_DAYS)),
             Self::Places => rules.places.push(Kept::ThisPcOnly),
             Self::Facets | Self::Duration | Self::Title => {}
         }
@@ -157,17 +159,19 @@ impl Part {
     /// Its value in the sentence.
     pub fn value(self, rules: &Rules, index: &Index) -> String {
         match self {
-            Self::Games => any_of(rules.games.iter().map(|game| game_name(index, game))),
-            Self::Moments => any_of(rules.events.iter().map(|rule| moment(index, rule))),
+            Self::Games => any_of(rules.games.iter().map(|id| game_name(index, id))),
+            Self::Moments => any_of(rules.events.iter().map(|rule| moment_words(index, rule))),
             Self::Tags => match &rules.tags {
                 Some(TagRule::AnyOf(tags)) => any_of(tags.iter().cloned()),
                 Some(TagRule::AllOf(tags)) => {
-                    let all = tags.iter().cloned();
-                    all.reduce(|left, right| t!("list.and", left, right)).unwrap_or_default()
+                    let tags = tags.iter().cloned();
+                    tags.reduce(|left, right| t!("list.and", left, right)).unwrap_or_default()
                 }
                 None => String::new(),
             },
-            Self::SavedAs => any_of(rules.saved_as.iter().map(|own| own.inside().to_owned())),
+            Self::SavedAs => {
+                any_of(rules.saved_as.iter().map(|saved_as| saved_as.in_sentence().to_owned()))
+            }
             Self::Favourite if rules.favourite == Some(false) => t!("rule.not_starred").to_owned(),
             Self::Favourite => t!("rule.starred").to_owned(),
             Self::Created => match rules.created {
@@ -175,12 +179,13 @@ impl Part {
                 Some(Created::Between { .. }) => t!("rule.set_dates").to_owned(),
                 None => String::new(),
             },
-            Self::Places => any_of(rules.places.iter().map(|own| own.inside().to_owned())),
+            Self::Places => any_of(rules.places.iter().map(|place| place.in_sentence().to_owned())),
             Self::Facets => {
-                let said = |own: &Facet| index.said(&own.kind, &own.value).to_owned();
-                any_of(rules.facets.iter().map(said))
+                let words =
+                    |facet: &Facet| index.session_words(&facet.kind, &facet.value).to_owned();
+                any_of(rules.facets.iter().map(words))
             }
-            Self::Duration => length(rules),
+            Self::Duration => rules.duration.map(length_words).unwrap_or_default(),
             Self::Title => {
                 rules.title.as_ref().map(|title| t!("rule.quoted", title)).unwrap_or_default()
             }
@@ -188,38 +193,36 @@ impl Part {
     }
 }
 
-fn game_name(index: &Index, game: &str) -> String {
-    let own = index.games.iter().find(|(id, _)| id == game);
-    own.map_or(game, |(_, name)| name).to_owned()
+fn game_name(index: &Index, game_id: &str) -> String {
+    let game = index.games.iter().find(|(id, _)| id == game_id);
+    game.map_or(game_id, |(_, name)| name).to_owned()
 }
 
 /// `an ace`, `3 kills`
-fn moment(index: &Index, rule: &MomentRule) -> String {
-    let (one, many) = match index.kind(&rule.kind) {
-        Some(own) => (inside(&own.one), inside(&own.many)),
-        None => (rule.kind.clone(), rule.kind.clone()),
-    };
+fn moment_words(index: &Index, rule: &MomentRule) -> String {
+    let kind = index.moment_kind(&rule.kind);
     if rule.at_least > 1 {
-        return format!("{} {many}", rule.at_least);
+        let plural = kind.map_or(rule.kind.clone(), |kind| inside(&kind.many));
+        return format!("{} {plural}", rule.at_least);
     }
-    let has_vowel = one.starts_with(['a', 'e', 'i', 'o', 'u']);
-    t!("rule.one", article = if has_vowel { "an" } else { "a" }, kind = one)
+    let singular = kind.map_or(rule.kind.clone(), |kind| inside(&kind.one));
+    let starts_with_vowel = singular.starts_with(['a', 'e', 'i', 'o', 'u']);
+    t!("rule.one", article = if starts_with_vowel { "an" } else { "a" }, kind = singular)
 }
 
 /// `a, b or c` as every language joins two at a time.
-fn any_of(all: impl Iterator<Item = String>) -> String {
-    all.reduce(|left, right| t!("list.or", left, right)).unwrap_or_default()
+fn any_of(values: impl Iterator<Item = String>) -> String {
+    values.reduce(|left, right| t!("list.or", left, right)).unwrap_or_default()
 }
 
-fn length(rules: &Rules) -> String {
-    let secs = |secs: f64| t!("rule.seconds", seconds = Value::decimal(secs, 0));
-    match rules.duration.map(crate::rules::Length::secs) {
-        Some([Some(least), Some(most)]) => {
-            t!("rule.between", least = secs(least), most = secs(most))
-        }
-        Some([Some(least), None]) => t!("rule.at_least", least = secs(least)),
-        Some([None, Some(most)]) => t!("rule.at_most", most = secs(most)),
-        Some([None, None]) | None => String::new(),
+/// `10 s to 60 s`, `at least 10 s`
+fn length_words(length: Length) -> String {
+    let in_words = |secs: f64| t!("rule.seconds", seconds = Value::decimal(secs, 0));
+    match length.secs().map(|end| end.map(in_words)) {
+        [Some(least), Some(most)] => t!("rule.between", least, most),
+        [Some(least), None] => t!("rule.at_least", least),
+        [None, Some(most)] => t!("rule.at_most", most),
+        [None, None] => String::new(),
     }
 }
 
@@ -235,8 +238,7 @@ impl SavedAs {
         }
     }
 
-    /// In the sentence.
-    fn inside(self) -> &'static str {
+    fn in_sentence(self) -> &'static str {
         match self {
             Self::Manual => t!("rule.kind.manual"),
             Self::Auto => t!("rule.kind.auto"),
@@ -257,8 +259,7 @@ impl Kept {
         }
     }
 
-    /// In the sentence.
-    fn inside(self) -> &'static str {
+    fn in_sentence(self) -> &'static str {
         match self {
             Self::ThisPcOnly => t!("place.inside.this_pc"),
             Self::AlsoCopied => t!("place.inside.also_copied"),
@@ -269,32 +270,38 @@ impl Kept {
 
 impl Rules {
     /// Takes a value in, or out again when it was in.
-    pub fn switch(&mut self, value: Switch) {
+    pub fn toggle(&mut self, value: RuleValue) {
         match value {
-            Switch::Game(own) => toggle(&mut self.games, own),
-            Switch::Moment(kind) => match self.events.iter().position(|own| own.kind == kind) {
-                Some(at) => drop(self.events.remove(at)),
-                None => self.events.push(MomentRule { kind, at_least: 1 }),
-            },
-            Switch::Tag(own) => {
-                let is_all = self.asks_all_tags();
-                let mut tags = self.tags.as_ref().map_or(&[][..], TagRule::tags).to_vec();
-                toggle(&mut tags, own);
-                self.tags = TagRule::new(tags, is_all);
+            RuleValue::Game(id) => toggle_in(&mut self.games, id),
+            RuleValue::Moment(kind) => {
+                match self.events.iter().position(|rule| rule.kind == kind) {
+                    Some(position) => drop(self.events.remove(position)),
+                    None => self.events.push(MomentRule { kind, at_least: 1 }),
+                }
             }
-            Switch::SavedAs(own) => toggle(&mut self.saved_as, own),
-            Switch::Starred(own) => {
-                self.favourite = Some(own).filter(|own| self.favourite != Some(*own));
+            RuleValue::Tag(tag) => {
+                let mut tags = self.asked_tags().to_vec();
+                toggle_in(&mut tags, tag);
+                self.tags = TagRule::new(tags, self.asks_all_tags());
             }
-            Switch::LastDays(days) => self.created = Some(Created::LastDays(days)),
-            Switch::Place(own) => toggle(&mut self.places, own),
+            RuleValue::SavedAs(saved_as) => toggle_in(&mut self.saved_as, saved_as),
+            RuleValue::Starred(is_starred) => {
+                let was_asked = self.favourite == Some(is_starred);
+                self.favourite = (!was_asked).then_some(is_starred);
+            }
+            RuleValue::LastDays(days) => self.created = Some(Created::LastDays(days)),
+            RuleValue::Place(place) => toggle_in(&mut self.places, place),
         }
     }
 
     pub fn set_at_least(&mut self, kind: &str, count: u32) {
-        if let Some(rule) = self.events.iter_mut().find(|own| own.kind == kind) {
+        if let Some(rule) = self.events.iter_mut().find(|rule| rule.kind == kind) {
             rule.at_least = count.max(1);
         }
+    }
+
+    pub fn asked_tags(&self) -> &[String] {
+        self.tags.as_ref().map_or(&[], TagRule::tags)
     }
 
     pub fn asks_all_tags(&self) -> bool {
@@ -302,14 +309,13 @@ impl Rules {
     }
 
     pub fn ask_all_tags(&mut self, is_all: bool) {
-        let tags = self.tags.as_ref().map_or(&[][..], TagRule::tags).to_vec();
-        self.tags = TagRule::new(tags, is_all);
+        self.tags = TagRule::new(self.asked_tags().to_vec(), is_all);
     }
 }
 
 /// A value of a list that the user clicked.
 #[data]
-pub enum Switch {
+pub enum RuleValue {
     Game(String),
     Moment(String),
     Tag(String),
@@ -319,36 +325,38 @@ pub enum Switch {
     Place(Kept),
 }
 
-impl Switch {
+impl RuleValue {
     /// Its name in a handler, unlike those of the other values of its part.
     pub fn key(&self) -> String {
         match self {
-            Self::Game(own) | Self::Moment(own) | Self::Tag(own) => own.clone(),
-            Self::SavedAs(own) => format!("{own:?}"),
-            Self::Starred(own) => own.to_string(),
+            Self::Game(id) => id.clone(),
+            Self::Moment(kind) => kind.clone(),
+            Self::Tag(tag) => tag.clone(),
+            Self::SavedAs(saved_as) => format!("{saved_as:?}"),
+            Self::Starred(is_starred) => is_starred.to_string(),
             Self::LastDays(days) => days.to_string(),
-            Self::Place(own) => format!("{own:?}"),
+            Self::Place(place) => format!("{place:?}"),
         }
     }
 
-    pub fn read(part: Part, key: String) -> Option<Self> {
-        let is_it = |own: &dyn std::fmt::Debug| format!("{own:?}") == key;
-        Some(match part {
-            Part::SavedAs => Self::SavedAs(SavedAs::ALL.into_iter().find(|own| is_it(own))?),
-            Part::Places => Self::Place(Kept::ALL.into_iter().find(|own| is_it(own))?),
-            Part::Favourite => Self::Starred(key == "true"),
-            Part::Created => Self::LastDays(key.parse().ok()?),
-            Part::Games => Self::Game(key),
-            Part::Moments => Self::Moment(key),
-            Part::Tags => Self::Tag(key),
-            Part::Facets | Part::Duration | Part::Title => return None,
-        })
+    pub fn from_key(part: Part, key: String) -> Option<Self> {
+        let find = |values: &[Self]| values.iter().find(|value| value.key() == key).cloned();
+        match part {
+            Part::Games => Some(Self::Game(key)),
+            Part::Moments => Some(Self::Moment(key)),
+            Part::Tags => Some(Self::Tag(key)),
+            Part::SavedAs => find(&SavedAs::ALL.map(Self::SavedAs)),
+            Part::Places => find(&Kept::ALL.map(Self::Place)),
+            Part::Favourite => Some(Self::Starred(key == "true")),
+            Part::Created => Some(Self::LastDays(key.parse().ok()?)),
+            Part::Facets | Part::Duration | Part::Title => None,
+        }
     }
 }
 
-fn toggle<T: PartialEq>(held: &mut Vec<T>, value: T) {
-    match held.iter().position(|own| *own == value) {
-        Some(at) => drop(held.remove(at)),
-        None => held.push(value),
+fn toggle_in<T: PartialEq>(list: &mut Vec<T>, value: T) {
+    match list.iter().position(|held| *held == value) {
+        Some(position) => drop(list.remove(position)),
+        None => list.push(value),
     }
 }

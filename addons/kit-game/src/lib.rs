@@ -65,9 +65,9 @@ pub struct Installed<T>(PhantomData<fn() -> T>);
 impl<T: Addon> Installed<T> {
     /// Hands `hook` everything the game says, in the turn it comes (crate doc, Listening along).
     pub fn seen(self, hook: impl Fn(&T, &Seen<'_>) + 'static) {
-        let hook: Hook = Rc::new(move |own, seen| {
-            if let Some(own) = own.downcast_ref::<T>() {
-                hook(own, seen);
+        let hook: Hook = Rc::new(move |addon, seen| {
+            if let Some(addon) = addon.downcast_ref::<T>() {
+                hook(addon, seen);
             }
         });
         *inject::<Reader>().hook.borrow_mut() = Some(hook);
@@ -101,7 +101,7 @@ struct Reader {
 }
 
 impl Reader {
-    fn answer(&self, own: &dyn Any, ask: GameAsk) -> GameAnswer {
+    fn answer(&self, addon: &dyn Any, ask: GameAsk) -> GameAnswer {
         let Some(game) = self.game.get() else {
             return GameAnswer::Gone("this add-on has no game with code".to_owned());
         };
@@ -109,7 +109,7 @@ impl Reader {
         let heard = hook.as_ref().map(|_| ask.clone());
         let answer = answer(game, ask);
         if let (Some(hook), Some(heard)) = (hook, heard) {
-            tell(own, &*hook, &heard, &answer);
+            tell(addon, &*hook, &heard, &answer);
         }
         answer
     }
@@ -117,9 +117,9 @@ impl Reader {
 
 /// Tells the hook what is new in `heard`. A round over the local API is asked about again with
 /// every body it needs, so its bodies are told once it is whole.
-fn tell(own: &dyn Any, hook: &dyn Fn(&dyn Any, &Seen<'_>), heard: &GameAsk, answer: &GameAnswer) {
+fn tell(addon: &dyn Any, hook: &dyn Fn(&dyn Any, &Seen<'_>), heard: &GameAsk, answer: &GameAnswer) {
     let say = |source, path: &str, body: &str| {
-        hook(own, &Seen { source, path, body: body.as_bytes(), at: app::now(), run: None });
+        hook(addon, &Seen { source, path, body: body.as_bytes(), at: app::now(), run: None });
     };
     match (heard, answer) {
         (GameAsk::Push { bodies, .. }, GameAnswer::Pushed(said, _)) => {
@@ -152,7 +152,7 @@ fn tell(own: &dyn Any, hook: &dyn Fn(&dyn Any, &Seen<'_>), heard: &GameAsk, answ
                 at: Time(written.as_unix_millis()),
                 run: Some(run),
             };
-            hook(own, &seen);
+            hook(addon, &seen);
         }
         _ => {}
     }

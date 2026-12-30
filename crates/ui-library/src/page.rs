@@ -30,7 +30,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use bsp_i18n::t;
 use bsp_model::ids::ClipId;
-use bsp_store::library::{self, ClipEntry, KeptReason, LibraryScan, ScanNote, Trigger};
+use bsp_store::library::{self, ClipEntry, KeptReason, ScanNote, Trigger};
 use egui::{Context, Id, Ui};
 use ui_base::platform::open_folder_action;
 use ui_base::runtime::{Background, LOST, Task, TaskPoll};
@@ -42,7 +42,7 @@ use self::batch::Batch;
 use crate::logic::derived::Derived;
 use crate::logic::filter::Filter;
 use crate::logic::words::{self, Day};
-use crate::logic::{Change, Epoch, Failure, Model, Notice, WriteJob, Written};
+use crate::logic::{Change, Epoch, Failure, Found, Model, Notice, WriteJob, Written};
 use crate::sources::{Sources, Writes};
 use crate::thumbs::ThumbStore;
 use crate::ui::{self, Action, DrawnCard, Page, View, ViewState};
@@ -81,7 +81,7 @@ pub struct Library {
 }
 
 struct Scan {
-    task: Task<LibraryScan>,
+    task: Task<Found>,
     started: u64,
 }
 
@@ -136,8 +136,9 @@ impl Library {
             return;
         }
         let started = self.model.scan_started();
-        let paths = self.sources.paths.clone();
-        self.scan = Some(Scan { task: background.spawn(move || library::scan(&paths)), started });
+        let (paths, known) = (self.sources.paths.clone(), self.model.known());
+        let task = background.spawn(move || Found::of(library::scan(&paths), &known));
+        self.scan = Some(Scan { task, started });
     }
 
     /// A clip the recorder saved after the last scan (`ClipSaved`): read on a worker, it joins
@@ -195,7 +196,7 @@ impl Library {
 
     /// The clips whose video is on this PC, newest first: what retention plans with and the
     /// storage figures count (a clip only on a copy is neither).
-    pub fn entries_here(&self) -> Vec<ClipEntry> {
+    pub fn entries_here(&self) -> Vec<Arc<ClipEntry>> {
         let model = &self.model;
         model.shown().iter().filter(|entry| model.is_here(entry.id)).cloned().collect()
     }
@@ -222,7 +223,7 @@ impl Library {
     }
 
     /// The clips as shown, the user's waiting edits included, newest first.
-    pub fn entries(&self) -> &[ClipEntry] {
+    pub fn entries(&self) -> &[Arc<ClipEntry>] {
         self.model.shown()
     }
 

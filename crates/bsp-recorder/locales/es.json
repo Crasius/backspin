@@ -56,6 +56,8 @@
     "missing": "No se encontró {path}. Elige el archivo .exe del propio juego en su carpeta de instalación.",
     "own": "{name} es el propio Backspin. Elige el archivo .exe del propio juego en su carpeta de instalación.",
     "unnamed": "Juego",
+    "new_rules": "Leer las reglas nuevas de {game}",
+    "old_rules": "{why}. Backspin sigue con las anteriores.",
     "not_written": "No se escribió games.json ({error}); el cambio dura hasta que se cierre el grabador"
   },
   "codecs": {

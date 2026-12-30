@@ -29,6 +29,12 @@ struct Prefs {
     key: Secret,
 }
 
+impl Prefs {
+    fn are_keys_stored(&self) -> bool {
+        self.key_id.is_set() && self.key.is_set()
+    }
+}
+
 impl Addon for S3Storage {
     fn setup(app: &mut Setup<Self>) {
         app.settings::<Prefs>();
@@ -51,12 +57,13 @@ impl S3Storage {
             return None;
         }
         let prefs = settings::<Prefs>();
+        let target = bucket.target(&prefs.key_id, &prefs.key);
         let chosen = self.page.chosen.get();
         Some(Storage {
             rules: chosen.rules,
             line: Some(chosen.line),
             cache: bucket.cache,
-            ..Storage::new(bucket.title(), bucket.target((&prefs.key_id, &prefs.key)))
+            ..Storage::new(bucket.title(), target)
         })
     }
 }

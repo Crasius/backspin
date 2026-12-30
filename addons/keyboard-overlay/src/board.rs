@@ -30,6 +30,8 @@ const SECOND: u16 = 0x8000;
 pub const SPACE: Key = Key(0x39);
 /// A usual key's side in quarter units.
 const KEY: u8 = 4;
+/// The same, for lengths.
+pub const CELLS_PER_KEY: f32 = 4.0;
 /// Where the mouse's group starts: two quarter units right of the arrow keys, which end at 74.
 const MOUSE_X: u16 = 76;
 /// The mouse's caps in the order they are listed: three buttons in a row, the side buttons under the
@@ -46,7 +48,7 @@ const MOUSE: [(&str, Cap, Cell); 7] = [
 
 /// What a piece's id stands for: `k17` is the key with the scan code 17.
 pub fn cap_of(id: &str) -> Option<Cap> {
-    if let Some((_, cap, _)) = MOUSE.iter().find(|(own, ..)| *own == id) {
+    if let Some((_, cap, _)) = MOUSE.iter().find(|(cap_id, ..)| *cap_id == id) {
         return Some(*cap);
     }
     id.strip_prefix('k')?.parse().ok().map(|code| Cap::Key(Key(code)))
@@ -59,8 +61,9 @@ fn id_of(key: Key) -> String {
 /// The board's cell of `key`: its row and its place in it; `None` for a key it does not have.
 fn home(key: Key) -> Option<Cell> {
     let code = key.0 & !SECOND;
-    let run = |first: u16, x: u16| x + u16::from(KEY) * (code - first);
-    let (row, x, w) = if key.0 & SECOND != 0 {
+    // Keys of one row whose codes follow each other: the first one stands at `left`.
+    let run = |first: u16, left: u16| left + u16::from(KEY) * (code - first);
+    let (row, left, width) = if key.0 & SECOND != 0 {
         match code {
             0x5B => (5, 5, 5),
             0x38 => (5, 40, 5),
@@ -98,7 +101,7 @@ fn home(key: Key) -> Option<Cell> {
             _ => return None,
         }
     };
-    Some(Cell(x, row * u16::from(KEY), w, KEY))
+    Some(Cell(left, row * u16::from(KEY), width, KEY))
 }
 
 /// Every key the board has a place for, by scan code, the second keys after the first ones.
@@ -175,7 +178,7 @@ pub fn groups() -> Vec<PieceGroup> {
     let ids = |caps: &[(Key, Cell)]| caps.iter().map(|(key, _)| id_of(*key)).collect::<Vec<_>>();
     let [letters, numbers, function, control, arrows] =
         [0, 1, 2, 3, 4].map(|at| std::mem::take(&mut members[at]));
-    let rows = letters.chunk_by(|(_, one), (_, other)| one.1 == other.1).map(ids).collect();
+    let rows = letters.chunk_by(|(_, cell), (_, next)| cell.1 == next.1).map(ids).collect();
     let is_digit = |(key, _): &(Key, Cell)| (0x02..=0x0B).contains(&key.0);
     let (digits, symbols): (Vec<_>, Vec<_>) = numbers.into_iter().partition(is_digit);
     let mouse = MOUSE.iter().map(|(id, ..)| (*id).to_owned()).collect();
@@ -250,7 +253,7 @@ mod tests {
             let cap = cap_of(&piece.id).unwrap();
             assert_eq!(piece.key, if let Cap::Key(key) = cap { Some(key) } else { None });
         }
-        let is_piece = |id: &String| pieces.iter().any(|own| own.id == *id);
+        let is_piece = |id: &String| pieces.iter().any(|piece| piece.id == *id);
         for set in sets() {
             assert!(set.pieces.iter().all(is_piece), "{}", set.id);
         }

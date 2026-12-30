@@ -45,8 +45,8 @@ impl PlaceDesk {
     /// Starts the look that is due, once the place is open.
     pub(super) fn look(&mut self, moves: &Moves<Mail>) {
         let Some(wanted) = self.next_wanted() else { return };
-        // Every look looks for those.
-        self.looks.is_recheck_due = false;
+        // Whatever is looked for, the copies are compared with it once that is due.
+        let is_recheck = std::mem::take(&mut self.looks.is_recheck_due);
         let (place, label) = (self.target_id(), self.way.standing().said.name.clone());
         let reach = match self.way.reach() {
             Ok(reach) => reach,
@@ -65,6 +65,7 @@ impl PlaceDesk {
             reach,
             known: Arc::clone(&self.way.known),
             wanted,
+            is_recheck,
             now: moves.wall(),
             stop,
             _alive: self.way.alive.clone(),

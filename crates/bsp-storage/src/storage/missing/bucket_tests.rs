@@ -157,6 +157,7 @@ fn restored(paths: &AppPaths, target: &Arc<S3Target>) -> Vec<Step> {
         reach: Reach::Bucket(Arc::clone(target)),
         known: Arc::new(Known::load(paths, &AddonId::cloud_s3())),
         wanted: Wanted::Everything,
+        is_recheck: false,
         now: NOW,
         stop: Arc::default(),
         _alive: std::sync::mpsc::channel().0,

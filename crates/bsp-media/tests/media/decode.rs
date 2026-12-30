@@ -45,24 +45,25 @@ impl StillDecoder for Pattern {
         Ok(())
     }
 
-    fn send(&mut self, _sample: &mut [u8], pts: i64) -> Result<(), MediaError> {
+    fn send(
+        &mut self,
+        _sample: &mut [u8],
+        pts: i64,
+        wanted: i64,
+    ) -> Result<Option<Frame>, MediaError> {
         assert!(self.primed, "a sample before the header");
         self.sent.borrow_mut().push(pts);
         self.ready = Some(pts);
-        Ok(())
+        self.drain(wanted)
     }
 
-    fn receive(&mut self) -> Result<Option<Frame>, MediaError> {
-        let Some(pts) = self.ready.take() else { return Ok(None) };
+    fn drain(&mut self, wanted: i64) -> Result<Option<Frame>, MediaError> {
+        let Some(pts) = self.ready.take().filter(|pts| *pts == wanted) else { return Ok(None) };
         let (width, height) = self.size;
         let chroma = width.div_ceil(2) * height.div_ceil(2);
         let mut data = vec![luma(pts); width * height];
         data.resize(width * height + 2 * chroma, 128);
         Ok(Frame::yuv420(width, height, 8, pts, data))
-    }
-
-    fn drain(&mut self) -> Result<Option<Frame>, MediaError> {
-        self.receive()
     }
 
     fn flush(&mut self) -> Result<(), MediaError> {

@@ -8,7 +8,7 @@
 //!   AMF and oneVPL load through `bsp_sdk`'s runtimes and answer [`DecodeError::Runtime`] when
 //!   the driver has none.
 //! - **A stream** decodes through [`Decoder`]: prime, one MP4 sample per send, frames out by pts
-//!   ([`Decoded`]): NVDEC's in video memory ([`VideoFrame`]), which the player draws through
+//!   ([`Output`]), the wanted ones with their picture ([`Decoded`]): NVDEC's in video memory ([`VideoFrame`]), which the player draws through
 //!   [`GlInterop`] without a copy, the others' in system memory as bsp-media's `Frame`.
 //! - **Stills** ([`stills`]) take bsp-media's recipe and conversion with this crate's frames.
 //! - **No decoder on the CPU**, not as a fallback and not in tests: a clip the GPU does
@@ -34,7 +34,7 @@ pub mod stills;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 
-pub use decoder::{Decoded, Decoder};
+pub use decoder::{Decoded, Decoder, EVERY, Output, Wanted};
 pub use error::{DecodeError, Refusal, RuntimeState};
 pub use gpu::{Backend, Gpu, full_chroma, process, select};
 pub use host::HostPicture;

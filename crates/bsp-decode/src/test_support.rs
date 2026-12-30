@@ -9,6 +9,7 @@
 //!   [`crate::process`] answers the settings' adapter. It is process-wide; run those tests alone
 //!   (`--ignored --test-threads=1`).
 
+use std::sync::atomic::AtomicUsize;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::error::DecodeError;
@@ -25,12 +26,18 @@ pub fn pattern() -> Gpu {
 /// The pattern backend holding `delay` frames in flight, as a decoder that hands frames out a few
 /// sends later (AMF, oneVPL) or at the drain.
 pub fn delayed(delay: usize) -> Gpu {
-    Gpu::pattern(Plan { delay, refusal: None })
+    Gpu::pattern(Plan { delay, ..Plan::default() })
+}
+
+/// The pattern backend holding `delay` frames in flight that counts in `drawn` every frame that
+/// left the decoder with its picture: what a real backend maps, copies or reads back.
+pub fn counting(delay: usize, drawn: &'static AtomicUsize) -> Gpu {
+    Gpu::pattern(Plan { delay, drawn: Some(drawn), ..Plan::default() })
 }
 
 /// A GPU whose every open fails with `error`.
 pub fn refusing(error: DecodeError) -> Gpu {
-    Gpu::pattern(Plan { delay: 0, refusal: Some(error) })
+    Gpu::pattern(Plan { refusal: Some(error), ..Plan::default() })
 }
 
 /// bsp-media's synthetic fixture streams whose frame hashes `FFmpeg` listed

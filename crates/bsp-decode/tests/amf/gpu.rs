@@ -3,7 +3,9 @@
 use std::fmt::Write as _;
 
 use bsp_decode::test_support::{Fixture, Hardware, frame_md5s, hardware};
-use bsp_decode::{Backend, DecodeError, Decoded, Decoder, Gpu, Refusal, process, select};
+use bsp_decode::{
+    Backend, DecodeError, Decoded, Decoder, EVERY, Gpu, Output, Refusal, process, select,
+};
 use bsp_media::{Frame, Plane};
 use md5::{Digest, Md5};
 
@@ -53,8 +55,10 @@ fn md5(frame: &Frame) -> String {
     })
 }
 
-fn keep(decoded: Decoded, hashes: &mut [String]) {
-    let Decoded::Host(frame) = decoded else { panic!("AMF hands frames out in host memory") };
+fn keep(output: Output, hashes: &mut [String]) {
+    let Some(Decoded::Host(frame)) = output.frame else {
+        panic!("AMF hands frames out in host memory")
+    };
     hashes[usize::try_from(frame.pts()).unwrap()] = md5(&frame);
 }
 
@@ -71,21 +75,21 @@ fn decode_from(
     decoder.prime().unwrap();
     let (mut held, mut out) = (0, 0);
     for index in from..clip.samples.len() {
-        decoder.send(&mut clip.sample(index), i64::try_from(index).unwrap()).unwrap();
-        while let Some(decoded) = decoder.receive().unwrap() {
-            keep(decoded, hashes);
+        decoder.send(&mut clip.sample(index), i64::try_from(index).unwrap(), EVERY).unwrap();
+        while let Some(output) = decoder.receive(EVERY).unwrap() {
+            keep(output, hashes);
             out += 1;
         }
         held = held.max(index + 1 - from - out);
         if drain_at == Some(index) {
-            while let Some(decoded) = decoder.drain().unwrap() {
-                keep(decoded, hashes);
+            while let Some(output) = decoder.drain(EVERY).unwrap() {
+                keep(output, hashes);
                 out += 1;
             }
         }
     }
-    while let Some(decoded) = decoder.drain().unwrap() {
-        keep(decoded, hashes);
+    while let Some(output) = decoder.drain(EVERY).unwrap() {
+        keep(output, hashes);
     }
     held
 }

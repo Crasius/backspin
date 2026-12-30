@@ -3,7 +3,7 @@
 //! system memory. No decoder on the CPU, not even in a test: a stream the adapter's decoder
 //! refuses fails the test, and nothing stands in for it.
 
-use bsp_decode::{Decoded, Decoder, Gpu};
+use bsp_decode::{Decoder, EVERY, Gpu, Output};
 use bsp_gpu::AdapterChoice;
 use bsp_media::codec::sample_of;
 use bsp_media::{Frame, Plane, VideoConfig};
@@ -34,8 +34,8 @@ pub fn frames<'a>(
     decoder.prime().expect("prime the decoder");
     let expected = packets.len();
     let mut count = 0_usize;
-    let mut take = |frame: Decoded| {
-        let frame = frame.into_host().expect("the frame in system memory");
+    let mut take = |output: Output| {
+        let frame = output.into_host().expect("the frame in system memory").expect("wanted");
         assert_eq!((frame.width(), frame.height()), size, "{codec:?}: the frame's size");
         each(usize::try_from(frame.pts()).expect("an index"), &frame);
         count += 1;
@@ -45,13 +45,13 @@ pub fn frames<'a>(
         sample.clear();
         sample.extend_from_slice(sample_of(codec, packet, &mut scratch));
         let pts = i64::try_from(index).expect("an index");
-        decoder.send(&mut sample, pts).expect("the decoder takes the sample");
-        while let Some(frame) = decoder.receive().expect("receive") {
-            take(frame);
+        decoder.send(&mut sample, pts, EVERY).expect("the decoder takes the sample");
+        while let Some(output) = decoder.receive(EVERY).expect("receive") {
+            take(output);
         }
     }
-    while let Some(frame) = decoder.drain().expect("drain") {
-        take(frame);
+    while let Some(output) = decoder.drain(EVERY).expect("drain") {
+        take(output);
     }
     assert_eq!(count, expected, "{codec:?}: the GPU decoded every packet");
 }

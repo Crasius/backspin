@@ -226,14 +226,10 @@ impl<M: Send + 'static> Moves<M> {
         tracing::warn!("The unfinished copies stay at {place}: {error}");
         self.sweep_at = Some(match error.class() {
             _ if again.is_none() => next,
-            ErrorClass::Unsupported => next,
+            // What is left there holds up nobody. Whether the keys may upload the first upload says.
+            ErrorClass::Unsupported | ErrorClass::Refused => next,
             // Stopped by a gate: due again once they open.
             _ if error.is(Problem::Stopped) => return,
-            ErrorClass::Refused => {
-                self.board.problem(wall, error.what.clone());
-                self.halted = Some(error.what);
-                return;
-            }
             _ => {
                 self.board.problem(wall, error.what);
                 after(wall, SWEEP_RETRY)

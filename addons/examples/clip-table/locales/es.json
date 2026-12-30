@@ -1,0 +1,11 @@
+{
+  "addon": {
+    "name": "Tabla de clips",
+    "description": "Un ejemplo: tu biblioteca como una tabla con una línea para cada clip."
+  },
+  "table": "Una tabla con una línea para cada clip",
+  "clip": "Clip",
+  "game": "Juego",
+  "time": "Grabado",
+  "length": "Duración"
+}

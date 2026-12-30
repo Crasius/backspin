@@ -10,11 +10,13 @@
 //! - **The keys sheet** (`.ovl`, `.sheet`): black at 62 % over everything and the 1000 wide sheet
 //!   with its three columns of keys from `logic::sheet`.
 
+use std::sync::Arc;
+
 use bsp_i18n::t;
 use egui::accesskit::Role;
 use egui::{
-    Area, Color32, Id, Order, Pos2, Rect, Sense, Stroke, StrokeKind, TextureId, Ui, WidgetInfo,
-    pos2, vec2,
+    Area, Color32, Galley, Id, Order, Pos2, Rect, Sense, Stroke, StrokeKind, TextureId, Ui,
+    WidgetInfo, pos2, vec2,
 };
 use ui_theme::text;
 use ui_theme::theme::icons::{self, Icon};
@@ -165,11 +167,7 @@ fn glyph_icon(glyph: Glyph) -> (Icon, Color32) {
 }
 
 /// The end card over `picture` (module doc).
-pub(super) fn end_card(ui: &mut Ui, stage: &mut Stage<'_>, picture: Rect) {
-    let room = Rect::from_min_max(
-        pos2(picture.left(), picture.top() + sizes::END_TOP),
-        pos2(picture.right(), picture.bottom() - sizes::END_BOTTOM),
-    );
+pub(super) fn end_card(ui: &mut Ui, stage: &mut Stage<'_>, room: Rect) {
     let next = stage.session.neighbours[Step::Next.slot()].as_ref();
     let frame = next.and_then(|next| {
         let first =
@@ -177,13 +175,7 @@ pub(super) fn end_card(ui: &mut Ui, stage: &mut Stage<'_>, picture: Rect) {
         first.map(|held| (held.texture.id(), held.size))
     });
     let card = next.map(|_| next_card_size(ui));
-    let replay_words = text::line(
-        ui,
-        t!("full.replay"),
-        TypeRole::Lead.font_at(14.0),
-        PALETTE.text_control,
-        f32::INFINITY,
-    );
+    let replay_words = replay_words(ui);
     let replay_height = sizes::REPLAY + REPLAY_GAP + replay_words.size().y;
     let width = sizes::REPLAY + card.map_or(0.0, |size| sizes::END_GAP + size.x);
     let left = room.center().x - width / 2.0;
@@ -215,6 +207,18 @@ pub(super) fn end_card(ui: &mut Ui, stage: &mut Stage<'_>, picture: Rect) {
         size,
     );
     next_card(ui, stage, rect, frame);
+}
+
+fn replay_words(ui: &Ui) -> Arc<Galley> {
+    let font = TypeRole::Lead.font_at(14.0);
+    text::line(ui, t!("full.replay"), font, PALETTE.text_control, f32::INFINITY)
+}
+
+/// How high the end card is.
+pub(super) fn end_height(ui: &Ui, stage: &Stage<'_>) -> f32 {
+    let has_next = stage.session.neighbours[Step::Next.slot()].is_some();
+    let replay = sizes::REPLAY + REPLAY_GAP + replay_words(ui).size().y;
+    if has_next { replay.max(next_card_size(ui).y) } else { replay }
 }
 
 /// The next clip's card's size: the frame, the words and the buttons inside its padding.

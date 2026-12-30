@@ -17,7 +17,7 @@ use ui_base::runtime::Background;
 use ui_library::Library;
 use ui_theme::toasts::Toasts;
 use ui_view::places::Wanted;
-use ui_view::{Added, NoPictures, Painter, Parts, Picked, Places, popup};
+use ui_view::{Added, NoPictures, Own, Painter, Parts, Picked, Places, popup};
 use ui_widgets::layout::dialog::{self, Answer, Focus, Question};
 
 use crate::support::NOW_MS;
@@ -51,13 +51,11 @@ struct Asked {
 }
 
 impl Parts for Asked {
-    fn clips(&mut self, _: &mut egui::Ui, _: &[Id], _: bool) {}
-
-    fn clips_height(&mut self, _: &Context, _: &[Id], _: bool, _: f32) -> f32 {
-        0.0
+    fn title_of(&self, _: Id) -> Option<String> {
+        None
     }
 
-    fn player(&mut self, _: &mut egui::Ui, _: Id) {}
+    fn touched(&mut self, _: Id, _: &egui::Response, _: Own) {}
 
     fn show_on_wall(&mut self, _: &str, shows: &Shows) {
         self.shows = Some(shows.clone());

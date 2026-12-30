@@ -3,11 +3,9 @@ use std::ops::RangeInclusive;
 use backspin_contract::drawing::{Color, Drawing};
 use backspin_contract::view::{Align, Tone, Turn};
 
-use super::{Example, example};
 use crate::state::Bind;
 use crate::view::{
-    Alive, Disabled, FocusSeen, Hover, Painted, Read, View, column, drawing, label, local, range,
-    text,
+    Alive, Disabled, FocusSeen, Hover, Painted, Read, View, column, drawing, label, range, text,
 };
 
 /// From its least to its most it turns so far to either side of the top, in degrees.
@@ -50,12 +48,4 @@ pub fn knob(
 /// The way around the cap, open at the foot.
 fn arc(own: crate::view::Area) -> crate::view::Area {
     own.ring([32.0, 32.0], (26.0, 26.0), (-SIDE, SIDE)).round_ends()
-}
-
-pub(super) fn examples() -> Vec<Example> {
-    let gain = local("gain", 40.0);
-    vec![
-        example("a number", knob("Gain", &gain, 0.0..=100.0)),
-        example("cannot be used", knob("Echo", &10.0, 0.0..=100.0).disabled("No microphone")),
-    ]
 }

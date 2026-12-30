@@ -28,7 +28,7 @@ use ui_theme::theme::Palette;
 
 use super::arranged::{Arranger, Guests, Shown};
 use super::nest::Nest;
-use super::{At, Level, Now, Spot, Stand, Surface, Walk, ask_view, besides, draw_view};
+use super::{At, Level, Now, Spot, Stand, Subject, Surface, Walk, ask_view, besides, draw_view};
 use crate::limits::{self, Refused};
 use crate::painter::{Drawer, Hand, Painter, done};
 use crate::places::{Added, Here};
@@ -402,9 +402,10 @@ fn inside<U: Deref<Target = Ui>, R: Default>(
     let nest = d.stage.nest();
     let here = d.stage.painter.places.here(name).unwrap_or_default();
     let (mut painter, Some(stand)) = lend(d) else { return R::default() };
-    let about = stand.surface.about(name);
-    let outer = stand.at.spot;
-    let spot = Spot { area: name, about: about.as_ref().unwrap_or(outer.about), ..outer };
+    let own = stand.surface.about(name);
+    let outer = stand.at.spot.at(name);
+    let spot =
+        own.as_ref().map_or(outer, |(about, game)| Spot { about, game: game.as_deref(), ..outer });
     let at = At { nest, ..At::lies_in(stand.at, spot) };
     at.stands(ui, &mut painter, &mut *stand.surface, (&here, width), then)
 }
@@ -521,9 +522,9 @@ impl Surface for Tree<'_> {
         })
     }
 
-    fn about(&self, area: &str) -> Option<About> {
+    fn about(&self, area: &str) -> Option<Subject> {
         match &find(&self.node, self.id, area)?.0.kind {
-            Kind::Region { subject, .. } => Some(About::Own(subject.clone())),
+            Kind::Region { subject, .. } => Some((About::Own(subject.clone()), None)),
             _ => None,
         }
     }

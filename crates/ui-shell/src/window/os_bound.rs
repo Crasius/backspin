@@ -259,10 +259,11 @@ impl Rig {
                     return passes;
                 }
                 // Not a moment more: the window counts from its last frame how long it rests, and the
-                // test from now on.
+                // test from now on. On the window's thread, or the time would go by in the middle of a
+                // frame the desktop just got room for, which would count as late.
                 (Next::Rest(Some(at)), _) => {
-                    self.clock.advance(at - self.clock.now());
-                    self.meddle(|_open| {});
+                    let clock = self.clock.clone();
+                    self.meddle(move |_open| clock.advance(at - clock.now()));
                 }
                 // It is drawn as soon as the desktop has room for it.
                 (Next::Rest(None) | Next::Frame | Next::Again, _) => {}
@@ -649,6 +650,28 @@ fn a_loop_of_windows_own_holds_up_neither_a_worker_s_frame_nor_a_timed_one() {
     rig.clock.advance(TimeSpan::from_millis(40));
     rig.until(|pass| pass.page.is_some());
     assert!(rig.window.is_in_loop());
+    rig.window.leave_loop();
+    rig.close();
+}
+
+/// Regression: egui took each paint message for news of the window, and the frame it asked for brought the
+/// next message. A page at rest was drawn without end while a hand held the title bar or a menu was open.
+#[test]
+fn a_page_at_rest_draws_nothing_in_a_loop_of_windows_own() {
+    let rig = Rig::open();
+    rig.window.enter_loop();
+    assert!(rig.window.is_in_loop());
+    for _message in 0..3 {
+        rig.window.paint();
+    }
+    let (tell, told) = channel();
+    rig.meddle(move |open| tell.send(open.rests().0).expect("the test waits"));
+    assert_eq!(told.recv().expect("the window runs"), Next::Rest(None), "nobody asks for a frame");
+    assert_eq!(rig.passes.try_iter().collect::<Vec<_>>(), []);
+    // One somebody does ask for brings no other.
+    rig.ask();
+    rig.until(|pass| pass.page.is_some());
+    assert_eq!(rig.settle(), []);
     rig.window.leave_loop();
     rig.close();
 }

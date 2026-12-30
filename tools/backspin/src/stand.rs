@@ -25,17 +25,15 @@ use backspin_contract::{Blob, encode};
 use bsp_view::{Drawn, Forced, Probe};
 use egui::accesskit::Role;
 use egui::{
-    Color32, ColorImage, Context, Rect, Sense, TextureHandle, TextureOptions, Ui, Vec2, WidgetInfo,
-    vec2,
+    Color32, ColorImage, Context, Rect, Response, Sense, TextureHandle, TextureOptions, Ui, Vec2,
+    WidgetInfo, vec2,
 };
 use ui_theme::text;
 use ui_theme::theme::{self, tokens, tokens::TypeRole};
 use ui_view::areas::{self, Spot, Surface};
-use ui_view::{Added, Kept, Link, Painter, Parts, Pick, Pictures, Places, Shown};
+use ui_view::{Added, Kept, Link, Own, Painter, Parts, Pick, Pictures, Places, Shown};
 use ui_widgets::layout::page;
 
-/// A clip on the wall.
-const CLIP: Vec2 = Vec2::new(208.0, 117.0);
 /// Around a view that is no page of its own.
 const PAD: f32 = tokens::SPACE_L;
 
@@ -372,33 +370,11 @@ fn painted(name: &str) -> ColorImage {
 struct Surfaces;
 
 impl Parts for Surfaces {
-    fn clips(&mut self, ui: &mut Ui, clips: &[ClipId], in_one_line: bool) {
-        let gap = 12.0;
-        let across = columns(ui.available_width(), gap);
-        let from = ui.max_rect().min;
-        for at in 0..if in_one_line { clips.len().min(across) } else { clips.len() } {
-            let step = CLIP + Vec2::splat(gap);
-            let place = [at % across, at / across].map(points);
-            let rect = Rect::from_min_size(from + vec2(place[0], place[1]) * step, CLIP);
-            let shade = 40 + u8::try_from(at % 5 * 9).unwrap_or(0);
-            ui.painter().rect_filled(rect, tokens::RADIUS_TILE, Color32::from_rgb(shade, 60, 84));
-        }
+    fn title_of(&self, clip: ClipId) -> Option<String> {
+        Some(format!("Clip {}", clip.0))
     }
 
-    fn clips_height(
-        &mut self,
-        _: &Context,
-        clips: &[ClipId],
-        in_one_line: bool,
-        width: f32,
-    ) -> f32 {
-        let lines = if in_one_line { 1 } else { clips.len().div_ceil(columns(width, 12.0)) };
-        points(lines) * (CLIP.y + 12.0)
-    }
-
-    fn player(&mut self, ui: &mut Ui, _: ClipId) {
-        ui.painter().rect_filled(ui.max_rect(), tokens::RADIUS_MEDIUM, Color32::BLACK);
-    }
+    fn touched(&mut self, _: ClipId, _: &Response, _: Own) {}
 
     fn show_on_wall(&mut self, _: &str, _: &Shows) {}
 
@@ -427,14 +403,4 @@ impl Surface for Surfaces {
         own.widget_info(|| WidgetInfo::labeled(Role::Label, true, area));
         ui.painter().galley(rect.center() - words.size() / 2.0, words, ink);
     }
-}
-
-/// A count of tiles as a factor of points.
-fn points(count: usize) -> f32 {
-    u16::try_from(count).unwrap_or(u16::MAX).into()
-}
-
-#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a few columns")]
-fn columns(width: f32, gap: f32) -> usize {
-    (((width + gap) / (CLIP.x + gap)) as usize).max(1)
 }

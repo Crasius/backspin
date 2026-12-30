@@ -1,10 +1,9 @@
 use backspin_contract::drawing::Color;
 use backspin_contract::view::{Align, Corners, Cursor, Icon};
 
-use super::{Example, example};
 use crate::view::{
-    Alive, FocusSeen, Hover, IntoView, Painted, Pressed, Read, View, column, icon, letters,
-    picture, range, share, stack, value,
+    Alive, FocusSeen, Hover, IntoView, Painted, Pressed, Read, View, column, icon, range, share,
+    stack, value,
 };
 
 /// Two of the same size over each other, and a line the user wipes from one to the other:
@@ -34,9 +33,4 @@ pub fn compare(name: impl Into<String>, before: impl IntoView, after: impl IntoV
         .when(Hover | Pressed | FocusSeen, |own| own.opacity(1.0))
     });
     face.into_view()
-}
-
-pub(super) fn examples() -> Vec<Example> {
-    let one = |name: &str| picture(letters(name)).height(140.0);
-    vec![example("two pictures", compare("Before and after", one("Before"), one("After")))]
 }

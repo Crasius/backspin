@@ -44,6 +44,11 @@ pub struct Arranged {
     /// Whom the add-on's own tree was made for, by [`Guest::name`]; that tree is the child of the node.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub known: Vec<String>,
+    /// With [`Arrange::Tabs`]: whose tab the add-on opens, by [`Guest::name`]. The user can pick
+    /// another one, which the node hears as its `Change` with that name; until this says something
+    /// else, theirs stands open.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub open: Option<String>,
 }
 
 /// Somebody who has something in a place, for the add-on that arranges them.

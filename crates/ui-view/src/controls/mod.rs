@@ -32,6 +32,7 @@ use ui_widgets::elide;
 use crate::look;
 use crate::nodes::words;
 use crate::painter::{Drawer, Hand};
+use crate::parts::Own;
 use crate::stage::{area, eid};
 
 /// Beside the words of a dropdown: 12 before them, 8 to the 12 wide chevron, 10 after it.
@@ -138,6 +139,11 @@ pub(crate) fn size(ui: &Ui, node: &Node) -> Vec2 {
         }
         Kind::Field { lines, .. } => field::size(ui, *lines),
         Kind::Secret { .. } => field::size(ui, 1),
+        // It keeps its room while it is not seen, so nothing beside it moves.
+        Kind::Flash { text, .. } if !text.is_empty() => {
+            let mark = ui.spacing().item_spacing.x + icons::SIZE_SMALL;
+            vec2((wide(text, TypeRole::Body) + mark).ceil(), tokens::ROW_CONTROL)
+        }
         Kind::Hour(_) => vec2(tokens::ROW_STEPPER_WIDTH, tokens::ROW_CONTROL),
         Kind::Rate { .. } => {
             let unit = tokens::SPACE_M + tokens::PANEL_DROPDOWN_WIDTH;
@@ -483,7 +489,8 @@ fn tab_row(
 /// The user chose the place `now`.
 fn choose(d: &mut Drawer<'_, '_>, ui: &Ui, node: &Node, id: Id, (theirs, now): (usize, usize)) {
     let painter = &d.stage.painter;
-    if painter.guests.is_some_and(|own| own.picks(ui, painter.places, (node, now))) {
+    if let Some(name) = painter.guests.and_then(|own| own.picks(ui, painter.places, (node, now))) {
+        d.act(node, On::Change, Value::Text(name.clone()));
         return;
     }
     d.changed(ui, id, (&theirs, now));
@@ -499,7 +506,7 @@ pub(crate) fn clicked(d: &mut Drawer<'_, '_>, ui: &Ui, node: &Node, response: &R
 }
 
 /// What everything a hand reaches can have beside what it is: a tooltip, a menu with its keys,
-/// and something to carry away. `is_said`: it says its hint itself.
+/// something to carry away, and a clip that it is. `is_said`: it says its hint itself.
 pub(crate) fn attend<'d>(
     hand: &mut Hand<'d, '_>,
     ui: &Ui,
@@ -514,9 +521,24 @@ pub(crate) fn attend<'d>(
     if look.drags.is_some() {
         drag::drags(hand, &response, look);
     }
+    if let Some(clip) = look.clip.filter(|_| !hand.is_resting()) {
+        let view = eid(hand.id);
+        let (has_menu, is_carried) = (!look.menu.is_empty(), look.drags.is_some());
+        let own = Own { view, has_menu, is_carried };
+        hand.has_clips = true;
+        hand.painter.parts.touched(clip, &response, own);
+    }
     if let Some(because) = &look.disabled_because {
         if !because.is_empty() {
             response.on_disabled_hover_text(because);
+        }
+    } else if let Some(because) = &look.invalid_because {
+        response.ctx.accesskit_node_builder(response.id, |own| {
+            own.set_invalid(egui::accesskit::Invalid::True);
+            own.set_description(because.as_str());
+        });
+        if !because.is_empty() {
+            response.on_hover_text(because);
         }
     } else if !is_said && !hint.is_empty() {
         response.on_hover_text(hint);

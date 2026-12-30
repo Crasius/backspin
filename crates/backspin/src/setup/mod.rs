@@ -437,8 +437,12 @@ impl<T: 'static> Setup<T> {
         &mut self,
         title: &str,
         view: impl Fn(&T) -> V + 'static,
-    ) -> More<'_> {
-        self.view(named(&view), Place::Settings, title, view)
+    ) -> More<'_, IsThere<'_, T, ()>> {
+        let mut added = Added::new(named(&view), Place::Settings, title);
+        added.drawn = Some(Rc::new(move |this: &Rc<T>, _: &Subject, handlers: &mut _| {
+            shown(view(this), handlers)
+        }));
+        More::about(&mut self.added, added)
     }
 
     /// A part of a game's page in the settings.

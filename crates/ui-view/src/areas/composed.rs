@@ -29,7 +29,7 @@ use egui::Ui;
 use super::arranged::{Arranged, Arranger, Says, Shown, Who, own_parts};
 use super::nest::Nest;
 use super::walk::There;
-use super::{At, Spot, Surface, more, region};
+use super::{At, Spot, Subject, Surface, more, region};
 use crate::limits::Refused;
 use crate::painter::Painter;
 use crate::places::{Added, Here, Places, Seen, Standing};
@@ -101,7 +101,7 @@ pub(crate) struct LeftOut {
     pub title: String,
     /// The area it stands in, and what it is about there.
     pub area: String,
-    pub about: About,
+    pub subject: Subject,
     /// Which of the replacement's own parts it is.
     pub part: Option<usize>,
     pub opens: Opens,
@@ -109,9 +109,9 @@ pub(crate) struct LeftOut {
 
 impl LeftOut {
     /// What `added` has in an area.
-    fn of(added: &Rc<Added>, (area, about): (&str, &About), opens: Opens) -> Self {
-        let (title, area) = (added.contribution.title.clone(), area.to_owned());
-        Self { added: Rc::clone(added), title, area, about: about.clone(), part: None, opens }
+    fn of(added: &Rc<Added>, spot: Spot<'_>, opens: Opens) -> Self {
+        let (title, area) = (added.contribution.title.clone(), spot.area.to_owned());
+        Self { added: Rc::clone(added), title, area, subject: spot.subject(), part: None, opens }
     }
 }
 
@@ -314,7 +314,7 @@ impl Composition {
     /// Those whom the user does not find where the add-on that arranges them put them are behind
     /// "More", as they were found out for the place.
     fn finds_the_rest(&mut self, places: &Places, at: &At<'_>) {
-        let area = at.spot.area;
+        let spot = at.spot;
         let Some(arranged) = &self.arranged else { return };
         for part in arranged.left_out() {
             let (added, about, opens) = match part.who {
@@ -338,8 +338,8 @@ impl Composition {
             self.left_out.push(LeftOut {
                 added: Rc::clone(added),
                 title: part.title.clone(),
-                area: area.to_owned(),
-                about: about.clone(),
+                area: spot.area.to_owned(),
+                subject: Spot { about, ..spot }.subject(),
                 part: if let Who::Own(index) = part.who { Some(index) } else { None },
                 opens,
             });
@@ -418,7 +418,8 @@ fn left_out(
     let places = painter.places;
     let is_put = |name: &str| areas.iter().any(|own| own == name || is_inside(name, own));
     let is_other = |added: &Added| added.addon != level.added.addon;
-    let by_an_older_way = |area: &str| -> Vec<LeftOut> {
+    let by_an_older_way = |spot: Spot<'_>| -> Vec<LeftOut> {
+        let area = spot.area;
         // Whoever arranges them asks them, or lets them wait behind a tab.
         let is_there =
             |own: &Added| area == at.spot.area && among.is_some_and(|among| among.has(own));
@@ -426,27 +427,29 @@ fn left_out(
         let held = held.filter(|own| is_other(&own.added) && !is_there(&own.added));
         let left_out = |own: Held| {
             let Held { added, about, seen_in } = own;
+            let spot = Spot { about: &about, ..spot };
             let opens = match seen_in {
                 SeenIn::Apps => Opens::Apps,
                 SeenIn::Itself => {
-                    let at = at.leaves_out(area, &about);
+                    let at = At::lies_in(at, spot);
                     Opens::Itself(Rc::new(Level::of(places, &at, &added, &at.nest)?))
                 }
             };
-            Some(LeftOut::of(&added, (area, &about), opens))
+            Some(LeftOut::of(&added, spot, opens))
         };
         held.filter_map(left_out).collect()
     };
     // What stands in the area itself by an older way is gone with it too.
-    let mut left = by_an_older_way(at.spot.area);
+    let mut left = by_an_older_way(at.spot);
     for name in surface.areas(at.spot.area) {
         if is_put(&name) {
             continue;
         }
-        left.extend(by_an_older_way(&name));
+        let (about, game) = surface.about(&name).unwrap_or_else(|| at.spot.subject());
+        let spot = Spot { area: &name, about: &about, game: game.as_deref() };
+        left.extend(by_an_older_way(spot));
         let Some(here) = places.here(&name) else { continue };
-        let about = surface.about(&name).unwrap_or_else(|| at.spot.about.clone());
-        let at = at.leaves_out(&name, &about);
+        let at = At::lies_in(at, spot);
         let all = Composition::of(ui, painter, surface, (&at, &here), more::width(ui));
         let in_it = all.around.iter().chain(&all.instead);
         let in_it = in_it.map(|own| (&own.added, Opens::Area(Rc::clone(&all))));
@@ -455,7 +458,7 @@ fn left_out(
             Err(_) => (added, Opens::Refused),
         });
         let in_it = in_it.chain(beside).filter(|(added, _)| is_other(added));
-        left.extend(in_it.map(|(added, opens)| LeftOut::of(added, (&name, &about), opens)));
+        left.extend(in_it.map(|(added, opens)| LeftOut::of(added, spot, opens)));
     }
     left
 }

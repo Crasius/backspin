@@ -309,6 +309,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.shows(key: impl ToString, title: impl Into<String>, clips: impl Lists<T, M>)` | Puts the clips on the wall that a method of yours says, `Self::best`, when it is clicked. |
 | `.showing(shows: Shows, clips: impl Lists<T, M>)` | `View::shows` with the words your handlers open too: `app::open(Target::Wall(shows))`. |
 | `.when_empty((icon, title): (Icon, impl Into<String>), text: impl Into<String>, way: impl Into<String>)` | What stands on the wall while `View::shows` has no clip: a title, how clips get there, and the button that leads back to all clips. |
+| `.clip(clip: ClipId)` | Makes it a clip of the app, whatever you draw: a click opens the clip, and in the library a right click brings the clip's menu, with what add-ons have there. |
 | `.renamed(action: impl Action<T, String, M>)` | Lets the user type over its label, with F2 or a double click; the handler gets the new one. |
 | `.renaming(is_renaming: bool)` | Asks for its name right now: the label is a field with the keyboard in it for as long as this says so. |
 | `.tools(tools: impl Children)` | Buttons at the end of an `item` while the pointer is over it; at the end of the heading of a `section` and of a rail section, always. |
@@ -317,7 +318,8 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.menu(entries: impl IntoIterator<Item = Entry>)` | Its menu on a right click. |
 | `.with(parts: impl Children)` | Parts of this view that stand with them and before them. |
 | `.titled(title: impl Into<String>)` | What the user calls it as one of several parts (`added`): on its tab, over it, on the line it folds behind. |
-| `.arrange(how: impl Arranges<M>)` | How those who stand here stand to each other: a way of `Arrange`, or a method of the add-on (module doc). |
+| `.arrange(how: impl Arranges<M> + 'static)` | How those who stand here stand to each other: a way of `Arrange`, or a method of the add-on (module doc). |
+| `.tab(value: &impl Bind<String>)` | Whose tab stands open with `Arrange::Tabs`, by `Part::id`: `.tab(&self.tab)`, a `State<String>`. |
 | `.titled()` | With the title of each over it. |
 | `.on_change(action: impl Action<T, V, M>)` | What a change does: the handler gets the new value. |
 | `.placeholder(own: impl Into<String>)` | What stands in it while it is empty. |
@@ -1230,6 +1232,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.leaves(place: &Place)` | The user leaves a place, as when they close the player: `app.leaves(&Place::PlayerDetails)`. |
 | `.clip_details(clip: ClipId) -> Shown<'_, T>` | Looks at what stands in the details of a clip beside the wall. |
 | `.has_page(id: &str) -> bool` | Whether the page is in the navigation now (`crate::setup::AddedPage::when`). |
+| `.has_settings_page(title: &str) -> bool` | Whether a page of the settings, by its title, stands there now (`when`). |
 | `.place(place: &Place, subject: Subject) -> Shown<'_, T>` | Any other place that shows a view: `app.place(&Place::GameSettings, Subject::Game("cs2".into()))`. |
 | `.fills(view: &Node) -> Option<Shown<'_, T>>` | What this add-on puts into the places that `view` of another one opens; `None` where it draws nothing. |
 | `.sheet() -> Shown<'_, T>` | The sheet that is open. |
@@ -1271,6 +1274,8 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.sized(width: f32, height: f32) -> &mut Self` | The view has so much room, in points. |
 | `.drags_over(item: &str, spot: Spot, name: &str) -> &mut Self` | The hand holds what is called `item`, and what is picked with it, over what is called `name`, and has not let go: the looks of a drag, and in a picture what is in the hand and the place that opens. |
 | `.less_motion() -> &mut Self` | The user asked Windows for less motion. |
+| `.in_picture(name: &str, trigger: impl Trigger) -> &mut Self` | In a picture (`Shown::shot`) the hand does this too: what the app opens by itself is open there, `page.in_picture("Quality", Click).shot("qualities")`. |
+| `.films(length: Span) -> &mut Self` | Its picture is a film this long, in which everything moves as it does in the app. |
 | `.passes(time: Span) -> &mut Self` | So much time goes by for what moves in the view, `page.passes(secs(2))`: a clock runs, and the add-on hears of its end. |
 | `.by_hand(name: &str, trigger: impl Trigger) -> &mut Self` | Does something with a hand to what is called so: `by_hand("Ace", Click.ctrl())`. |
 | `.by_hand_at(name: &str, trigger: impl Trigger, mut at: HandAt) -> &mut Self` | `Shown::by_hand` with what the handler gets: where, how far, which part of a drag. |
@@ -1283,6 +1288,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.outside(happens: impl FnOnce(&mut TestApp<T>)) -> &mut Self` | Something happens elsewhere while the view stays open. |
 | `.sees(words: &str) -> bool` | Whether the user sees these words in it. |
 | `.node(name: &str) -> &Node` | What is called so: a line, a button, a text; its hint and its name for a screen reader count too. |
+| `.clip_of(name: &str) -> Option<ClipId>` | The clip that what is called so is to the app (`.clip(..)`). |
 | `.click(name: &str) -> &mut Self` | Clicks what is called so, a button, a line, an entry. |
 | `.click_in(name: &str, what: &str) -> &mut Self` | Clicks an entry or a button that belongs to what is called `name`: `Delete` of a line. |
 | `.does(name: &str, on: On, value: Value) -> &mut Self` | Does anything a user can do to what is called so. |
@@ -1304,41 +1310,41 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 
 ## The areas of the app
 
-What `app.beside(..)`, `app.wrap(..)` and `app.replace(..)` take first: [regions.md](regions.md). Every one can be wrapped. One of a later version can be named already; until Backspin has it, nothing is shown there.
+What `app.beside(..)`, `app.wrap(..)` and `app.replace(..)` take first: [regions.md](regions.md). Every one can be wrapped.
 
-| `area::` | Name | About | Beside | Instead | |
-|---|---|---|---|---|---|
-| `PLAYER` | `backspin/player` | `&Clip` |  | yes |  |
-| `PLAYER_PICTURE` | `backspin/player/picture` | `&Clip` |  |  |  |
-| `PLAYER_TIMELINE` | `backspin/player/timeline` | `&Clip` | below | yes |  |
-| `PLAYER_CONTROLS` | `backspin/player/controls` | `&Clip` | in its row | yes |  |
-| `PLAYER_DETAILS` | `backspin/player/details` | `&Clip` | below | yes |  |
-| `PLAYER_ACTIONS` | `backspin/player/actions` | `&Clip` | in its row |  |  |
-| `TRIM` | `backspin/trim` | `&Clip` |  | yes | in a later version |
-| `TRIM_PICTURE` | `backspin/trim/picture` | `&Clip` |  |  | in a later version |
-| `TRIM_TIMELINE` | `backspin/trim/timeline` | `&Clip` | below | yes | in a later version |
-| `TRIM_CONTROLS` | `backspin/trim/controls` | `&Clip` | in its row | yes | in a later version |
-| `TRIM_DETAILS` | `backspin/trim/details` | `&Clip` | below | yes | in a later version |
-| `FULL_SCREEN_CONTROLS` | `backspin/full-screen/controls` | `&Clip` | in its row |  | in a later version |
-| `FULL_SCREEN_TITLE` | `backspin/full-screen/title` | `&Clip` | in its row |  | in a later version |
-| `FULL_SCREEN_END` | `backspin/full-screen/end` | `&Clip` | below | yes | in a later version |
-| `LIBRARY` | `backspin/library` | `&OnWall` |  | yes | in a later version |
-| `LIBRARY_CLIPS` | `backspin/library/clips` | `&OnWall` | above | yes | in a later version |
-| `LIBRARY_RAIL` | `backspin/library/rail` | `&OnWall` | below | yes | in a later version |
-| `LIBRARY_DETAILS` | `backspin/library/details` | `&Clip` | below | yes | in a later version |
-| `LIBRARY_EMPTY` | `backspin/library/empty` |  | below | yes | in a later version |
-| `LIBRARY_FILTERS` | `backspin/library/filters` | `&OnWall` | in its row |  | in a later version |
-| `LIBRARY_SELECTION` | `backspin/library/selection` | `&[Clip]` | in its row |  | in a later version |
-| `QUICK` | `backspin/quick` |  |  | yes |  |
-| `SETTINGS_RECORDING` | `backspin/settings/recording` |  | below | yes |  |
-| `SETTINGS_AUDIO` | `backspin/settings/audio` |  | below | yes |  |
-| `SETTINGS_KEYS` | `backspin/settings/keys` |  | below | yes |  |
-| `SETTINGS_GAMES` | `backspin/settings/games` | `&str` | below | yes |  |
-| `SETTINGS_STORAGE` | `backspin/settings/storage` |  | below | yes |  |
-| `SETTINGS_EXPORT` | `backspin/settings/export` |  | below | yes |  |
-| `SETTINGS_GENERAL` | `backspin/settings/general` |  | below | yes |  |
-| `SETTINGS_ABOUT` | `backspin/settings/about` |  | below | yes |  |
-| `SAVED` | `backspin/saved` | `&Clip` | below |  | in a later version |
+| `area::` | Name | About | Beside | Instead |
+|---|---|---|---|---|
+| `PLAYER` | `backspin/player` | `&Clip` |  | yes |
+| `PLAYER_PICTURE` | `backspin/player/picture` | `&Clip` |  |  |
+| `PLAYER_TIMELINE` | `backspin/player/timeline` | `&Clip` | below | yes |
+| `PLAYER_CONTROLS` | `backspin/player/controls` | `&Clip` | in its row | yes |
+| `PLAYER_DETAILS` | `backspin/player/details` | `&Clip` | below | yes |
+| `PLAYER_ACTIONS` | `backspin/player/actions` | `&Clip` | in its row |  |
+| `TRIM` | `backspin/trim` | `&Clip` |  | yes |
+| `TRIM_PICTURE` | `backspin/trim/picture` | `&Clip` |  |  |
+| `TRIM_TIMELINE` | `backspin/trim/timeline` | `&Clip` | below | yes |
+| `TRIM_CONTROLS` | `backspin/trim/controls` | `&Clip` | in its row | yes |
+| `TRIM_DETAILS` | `backspin/trim/details` | `&Clip` | below | yes |
+| `FULL_SCREEN_CONTROLS` | `backspin/full-screen/controls` | `&Clip` | in its row |  |
+| `FULL_SCREEN_TITLE` | `backspin/full-screen/title` | `&Clip` | in its row |  |
+| `FULL_SCREEN_END` | `backspin/full-screen/end` | `&Clip` | below | yes |
+| `LIBRARY` | `backspin/library` | `&OnWall` |  | yes |
+| `LIBRARY_CLIPS` | `backspin/library/clips` | `&OnWall` | above | yes |
+| `LIBRARY_RAIL` | `backspin/library/rail` | `&OnWall` | below | yes |
+| `LIBRARY_DETAILS` | `backspin/library/details` | `&Clip` | below | yes |
+| `LIBRARY_EMPTY` | `backspin/library/empty` |  | below | yes |
+| `LIBRARY_FILTERS` | `backspin/library/filters` | `&OnWall` | in its row |  |
+| `LIBRARY_SELECTION` | `backspin/library/selection` | `&[Clip]` | in its row |  |
+| `QUICK` | `backspin/quick` |  |  | yes |
+| `SETTINGS_RECORDING` | `backspin/settings/recording` |  | below | yes |
+| `SETTINGS_AUDIO` | `backspin/settings/audio` |  | below | yes |
+| `SETTINGS_KEYS` | `backspin/settings/keys` |  | below | yes |
+| `SETTINGS_GAMES` | `backspin/settings/games` | `&str` | below | yes |
+| `SETTINGS_STORAGE` | `backspin/settings/storage` |  | below | yes |
+| `SETTINGS_EXPORT` | `backspin/settings/export` |  | below | yes |
+| `SETTINGS_GENERAL` | `backspin/settings/general` |  | below | yes |
+| `SETTINGS_ABOUT` | `backspin/settings/about` |  | below | yes |
+| `SAVED` | `backspin/saved` | `&Clip` | below |  |
 
 ## Icons
 

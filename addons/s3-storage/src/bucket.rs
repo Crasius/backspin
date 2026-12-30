@@ -39,7 +39,7 @@ impl Provider {
     pub fn label(self) -> &'static str {
         match self {
             Self::Other => t!("place.other_provider"),
-            own => own.name(),
+            _ => self.name(),
         }
     }
 
@@ -123,7 +123,7 @@ impl Bucket {
         if self.name.is_empty() { self.provider.name().to_owned() } else { self.name.clone() }
     }
 
-    pub fn target(&self, (key_id, key): (&Secret, &Secret)) -> S3 {
+    pub fn target(&self, key_id: &Secret, key: &Secret) -> S3 {
         S3 {
             endpoint: self.endpoint.clone(),
             region: self.region.clone(),
@@ -138,14 +138,15 @@ impl Bucket {
     /// As it is kept: without the spaces and slashes somebody typed around it, with the region its
     /// endpoint names. `None` for an endpoint off its provider's pattern.
     pub fn tidy(mut self) -> Option<Self> {
-        self.region = self.region_of()?;
+        self.region = self.signing_region()?;
         self.endpoint = with_scheme(&self.endpoint);
         self.bucket = self.bucket.trim().to_owned();
         self.folder = self.folder.trim().trim_matches('/').to_owned();
         Some(self)
     }
 
-    fn region_of(&self) -> Option<String> {
+    /// The region requests are signed for; `None` for an endpoint that should name one and does not.
+    fn signing_region(&self) -> Option<String> {
         match self.provider {
             Provider::CloudflareR2 => Some("auto".to_owned()),
             Provider::AmazonS3 | Provider::BackblazeB2 => region_in_host(&host_of(&self.endpoint)),
@@ -170,24 +171,29 @@ fn region_in_host(host: &str) -> Option<String> {
     const AMAZON: &[&str] = &["s3.", "s3.dualstack.", "s3-fips.", "s3-fips.dualstack.", "s3-"];
     const B2: &[&str] = &["s3."];
     let host = host.trim_end_matches('.').to_ascii_lowercase();
-    let (prefixes, rest) = [(".amazonaws.com", AMAZON), (".backblazeb2.com", B2)]
-        .into_iter()
-        .find_map(|(domain, prefixes)| Some((prefixes, host.strip_suffix(domain)?)))?;
-    prefixes.iter().find_map(|prefix| {
-        let region = rest.strip_prefix(prefix)?;
-        let named = region.starts_with(|c: char| c.is_ascii_lowercase())
-            && region.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
-        named.then(|| region.to_owned())
-    })
+    let (subdomain, prefixes) = if let Some(subdomain) = host.strip_suffix(".amazonaws.com") {
+        (subdomain, AMAZON)
+    } else {
+        (host.strip_suffix(".backblazeb2.com")?, B2)
+    };
+    let mut candidates = prefixes.iter().filter_map(|prefix| subdomain.strip_prefix(prefix));
+    candidates.find(|candidate| is_region(candidate)).map(str::to_owned)
+}
+
+/// Whether `text` reads like a region: a lower-case letter, then letters, digits and dashes.
+fn is_region(text: &str) -> bool {
+    let fits =
+        |letter: char| letter.is_ascii_lowercase() || letter.is_ascii_digit() || letter == '-';
+    text.starts_with(|first: char| first.is_ascii_lowercase()) && text.chars().all(fits)
 }
 
 /// The host of `endpoint`: without its scheme, path and port.
 fn host_of(endpoint: &str) -> String {
     let endpoint = endpoint.trim();
-    let rest = endpoint.split_once("://").map_or(endpoint, |(_, rest)| rest);
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
-    host.split(':').next().unwrap_or_default().to_owned()
+    let without_scheme = endpoint.split_once("://").map_or(endpoint, |(_, rest)| rest);
+    let without_path = without_scheme.split(['/', '?', '#']).next().unwrap_or_default();
+    let host_and_port = without_path.rsplit_once('@').map_or(without_path, |(_, host)| host);
+    host_and_port.split(':').next().unwrap_or_default().to_owned()
 }
 
 #[cfg(test)]
@@ -195,20 +201,20 @@ mod tests {
     use super::*;
 
     fn region(provider: Provider, endpoint: &str) -> Option<String> {
-        let own = Bucket { provider, endpoint: endpoint.to_owned(), ..Bucket::default() };
-        own.region_of()
+        let bucket = Bucket { provider, endpoint: endpoint.to_owned(), ..Bucket::default() };
+        bucket.signing_region()
     }
 
     #[test]
     fn the_region_comes_from_the_endpoint_or_the_row_of_a_provider_without_a_pattern() {
         let place = |provider, endpoint: &str, region: &str| {
-            let own = Bucket {
+            let bucket = Bucket {
                 provider,
                 endpoint: endpoint.to_owned(),
                 region: region.to_owned(),
                 ..Bucket::default()
             };
-            (provider.asks_region(), own.region_of())
+            (provider.asks_region(), bucket.signing_region())
         };
         let b2 = place(Provider::BackblazeB2, "s3.eu-central-003.backblazeb2.com", "ignored");
         assert_eq!(b2, (false, Some("eu-central-003".to_owned())));

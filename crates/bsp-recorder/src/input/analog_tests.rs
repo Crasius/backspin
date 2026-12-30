@@ -72,6 +72,8 @@ fn mouse() -> Collection {
 /// What a wait of the fake returns next.
 pub(super) enum Step {
     Report(Vec<u8>),
+    /// The report that ends a rest: the driver may hold more.
+    First(Vec<u8>),
     /// Several reports that one wait brings.
     Reports(Vec<Vec<u8>>),
     Wake,
@@ -129,9 +131,10 @@ impl HidApi for FakeHid {
     fn wait(&mut self, open: Option<(&mut FakeDevice, &mut Reports)>) -> Wait {
         let (ms, step) = lock(&self.world).script.pop_front().expect("the script has a next step");
         self.clock.set(at(ms));
-        let brought = match step {
-            Step::Report(bytes) => vec![bytes],
-            Step::Reports(brought) => brought,
+        let (brought, is_all) = match step {
+            Step::Report(bytes) => (vec![bytes], true),
+            Step::First(bytes) => (vec![bytes], false),
+            Step::Reports(brought) => (brought, true),
             Step::Wake => return Wait::Woken,
             Step::Lost => return Wait::Lost(io::Error::other("the device is not connected")),
         };
@@ -139,6 +142,9 @@ impl HidApi for FakeHid {
         reports.clear();
         for bytes in &brought {
             assert!(reports.push(bytes), "the wait's reports have room");
+        }
+        if is_all {
+            reports.complete();
         }
         Wait::Reports
     }
@@ -159,6 +165,7 @@ pub(super) struct Rig {
     pub(super) reader: Reader<FakeHid>,
     writer: LogWriter,
     log: LogReader,
+    front: Arc<Front>,
     shown: Shown,
     told: Shared<Vec<Vec<AnalogKeyboard>>>,
     ended: Shared<Vec<DepthSummary>>,
@@ -184,7 +191,7 @@ impl Rig {
             clock: Arc::new(clock.clone()),
             depth,
             log: log.clone(),
-            front,
+            front: Arc::clone(&front),
             asked: Arc::clone(&asked),
             tell: Box::new(move |list| {
                 lock(&said).push(list.to_vec());
@@ -195,7 +202,7 @@ impl Rig {
         };
         let mut reader = Reader::new(FakeHid { world: Arc::clone(&world), clock }, parts);
         reader.find();
-        Self { world, asked, reader, writer, log, shown, told, ended, cpu_ms }
+        Self { world, asked, reader, writer, log, front, shown, told, ended, cpu_ms }
     }
 
     fn step(&mut self, ms: i64, step: Step) {
@@ -541,7 +548,8 @@ fn the_reports_of_one_wait_are_stamped_evenly_over_the_time_since_the_wait_befor
 }
 
 /// Regression: a key pressed a little in another program makes no report the window thread hears
-/// of, so until the next poll of the foreground its depth went into the track.
+/// of, so until the next poll of the foreground its depth went into the track. Back in the game
+/// the first report brought back what was pressed elsewhere.
 #[test]
 fn a_key_pressed_in_another_program_leaves_no_depth_before_the_poll_sees_the_switch() {
     let mut rig = Rig::new(vec![wooting(2)]);
@@ -552,8 +560,32 @@ fn a_key_pressed_in_another_program_leaves_no_depth_before_the_poll_sees_the_swi
     rig.reports(40, &[700, 800]);
     rig.report(50, &[]);
     rig.shown.switch_to(GAME);
-    rig.report(60, &[(A, 1023)]);
+    rig.shown.at(at(60));
+    rig.report(60, &[(W, 512), (A, 1023)]);
+    rig.report(62, &[(W, 512), (A, 1022)]);
+    rig.report(64, &[(A, 1023)]);
     let (keys, _) = rig.depths(100);
-    let expected = [(20, KeyPos::W, half()), (30, KeyPos::W, 0), (60, KeyPos::A, u16::MAX)];
-    assert_eq!(keys, expected, "W comes to rest where the switch was seen");
+    let expected = [(20, KeyPos::W, half()), (30, KeyPos::W, 0), (64, KeyPos::A, u16::MAX)];
+    assert_eq!(keys, expected, "W comes to rest where the switch was seen, and stays there");
+}
+
+/// Regression: this thread stood still while the window thread saw the user go and come back. The
+/// report that ends a rest comes alone, and what the driver held behind it was typed elsewhere too.
+#[test]
+fn what_the_driver_held_from_before_the_return_leaves_no_depth() {
+    let mut rig = Rig::new(vec![wooting(2)]);
+    rig.session(10, true);
+    rig.report(20, &[(W, 512)]);
+    for (ms, pid) in [(100, CHAT), (200, GAME)] {
+        rig.shown.switch_to(pid);
+        rig.shown.at(at(ms));
+        assert!(!rig.front.is_game_since(at(0)), "a poll of the window thread");
+    }
+    rig.shown.at(at(300));
+    rig.step(300, Step::First(wooting_bytes(&[(A, 300)])));
+    rig.report(302, &[(A, 400)]);
+    rig.report(304, &[(A, 1023)]);
+    let (keys, _) = rig.depths(400);
+    let expected = [(20, KeyPos::W, half()), (300, KeyPos::W, 0), (304, KeyPos::A, u16::MAX)];
+    assert_eq!(keys, expected);
 }

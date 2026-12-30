@@ -284,7 +284,7 @@ pub(in crate::stage) fn ended(
     let told = match result {
         Ok(entry) => {
             if !is_open {
-                toasts.success(now, t!("overlay.save.saved"), Some(folder));
+                toasts.saved(now, t!("overlay.save.saved"), Some(folder), entry.id);
             }
             editor.actions.push(EditorAction::Saved(*entry));
             Told::Done

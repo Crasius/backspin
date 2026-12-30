@@ -1,11 +1,10 @@
 use backspin_contract::drawing::Color;
 use backspin_contract::view::{Corners, Icon, Space, Tone, Walk};
 
-use super::{Example, example};
 use crate::state::Bind;
 use crate::view::{
     Alive, Checked, Disabled, Hover, IntoView, Painted, Pressed, Roomed, View, column, grid, icon,
-    label, local, pickable, row, small, spacer, walk, within,
+    label, pickable, row, small, spacer, walk, within,
 };
 
 /// A few ways side by side, each a tile with words, of which one is picked:
@@ -98,14 +97,4 @@ impl Tile {
             .eases(120);
         if self.because.is_empty() { own } else { own.disabled(self.because) }
     }
-}
-
-pub(super) fn examples() -> Vec<Example> {
-    let quality = local("quality", 1);
-    let all = [
-        tile("Small").line("Half the size, for the internet").icon(Icon::GLOBE),
-        tile("Original").line("As it was recorded").icon(Icon::FILM_STRIP),
-        tile("4K").line("For a large screen").disabled("Your graphics card cannot do that"),
-    ];
-    vec![example("one of three", tiles(&quality, all))]
 }

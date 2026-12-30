@@ -18,10 +18,11 @@
 use bsp_i18n::t;
 use egui::{Key, Modifiers, Rect, Ui, pos2, vec2};
 use ui_theme::theme::{icons, tokens};
+use ui_view::Painter;
 use ui_widgets::controls::dropdown::HeadButton;
 use ui_widgets::controls::field::{self, SearchLook};
 
-use super::{Page, filters};
+use super::{Page, areas, filters};
 
 /// The search's outer width: 300 and 12 of padding at either side, 324 across.
 const SEARCH_WIDTH: f32 = tokens::SEARCH_WIDTH + 2.0 * SEARCH_PAD;
@@ -39,7 +40,7 @@ pub const HEAD_DRAG_ROOM: f32 = 220.0;
 /// Draws the controls into `ui` from its cursor, on its height's centre line, and moves the
 /// cursor past them: the app's head gives the rest of the row to the recorder's state. The
 /// selection bar takes the whole row.
-pub(super) fn show(ui: &mut Ui, page: &mut Page<'_>) {
+pub(super) fn show(ui: &mut Ui, page: &mut Page<'_>, painter: Option<Painter<'_>>) {
     let room = ui.available_rect_before_wrap();
     let height = tokens::HEAD_CONTROL;
     let row = Rect::from_min_size(
@@ -48,7 +49,7 @@ pub(super) fn show(ui: &mut Ui, page: &mut Page<'_>) {
     );
     if !page.state.selection.is_empty() {
         page.state.filters.close();
-        super::select::bar(ui, row, page);
+        areas::bar(ui, row, page, painter);
         ui.advance_cursor_after_rect(row);
         return;
     }

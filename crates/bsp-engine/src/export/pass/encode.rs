@@ -78,6 +78,26 @@ fn encoder_failed(error: &EncodeError) -> ExportError {
     }
 }
 
+/// Has `drain` take out the frames an encoder still has, in rounds as every wait: it says how many came
+/// and how many are left. A round may bring none, and a pause during it is heard all the same.
+fn emptied(
+    (clock, turn): Watch<'_>,
+    mut drain: impl FnMut() -> Result<(usize, usize), ExportError>,
+) -> Result<(), ExportError> {
+    let mut heard = clock.now();
+    loop {
+        let (drained, left) = drain()?;
+        turn.check()?;
+        if left == 0 {
+            return Ok(());
+        } else if drained > 0 {
+            heard = clock.now();
+        } else if clock.now().since(heard) > STALL {
+            return Err(ExportError::Encoder("the encoder kept its last frames".to_owned()));
+        }
+    }
+}
+
 impl Stage {
     /// Opens the encoder for `stream` on `device`.
     pub(crate) fn open(stream: Stream, device: &Arc<GpuDevice>) -> Result<Self, ExportError> {
@@ -150,11 +170,12 @@ impl Stage {
     }
 
     /// Ends the stream: every frame still in the encoder goes to `packets`.
-    pub(crate) fn finish(mut self, packets: &Packets, turn: &Turn<'_>) -> Result<(), ExportError> {
-        // In rounds, as every wait: the end itself waits for all that is left in one go.
-        while self.drain(DrainWait::Oldest(ROUND), packets)? > 0 {
-            turn.check()?;
-        }
+    pub(crate) fn finish(mut self, packets: &Packets, watch: Watch<'_>) -> Result<(), ExportError> {
+        // The end itself waits for all that is left in one go.
+        emptied(watch, || {
+            let drained = self.drain(DrainWait::Oldest(ROUND), packets)?;
+            Ok((drained, self.encoder.in_flight()))
+        })?;
         let Self { encoder, held, .. } = self;
         let mut written = Ok(());
         let finished = encoder.finish(|packet| {
@@ -198,5 +219,53 @@ impl Stage {
         });
         let drained = drained.map_err(|e| encoder_failed(&e))?;
         written.map(|()| drained)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bsp_model::time::{ManualClock, WallTime};
+
+    use super::*;
+    use crate::export::Control;
+
+    /// What [`emptied`] makes of an encoder that answers `rounds` one after the other, and how many of
+    /// them it heard. `at` says something before a round, and each takes `takes`.
+    fn ended(
+        rounds: &[(usize, usize)],
+        takes: TimeSpan,
+        at: impl Fn(&Control, usize),
+    ) -> (Result<(), ExportError>, usize) {
+        let clock = ManualClock::new(Timestamp::default(), WallTime::default());
+        let (control, mut heard) = (Control::new(), 0);
+        let made = control.on_the_card(&mut None::<()>, |_, turn, _| {
+            // Once more after a pause that is over.
+            heard = 0;
+            emptied((&clock, turn), || {
+                at(&control, heard);
+                clock.advance(takes);
+                let round = rounds.get(heard).copied().unwrap_or((0, 1));
+                heard += 1;
+                Ok(round)
+            })
+        });
+        (made, heard)
+    }
+
+    #[test]
+    fn the_encoders_end_waits_for_every_frame_and_hears_a_cancel_in_a_round_without_one() {
+        let quiet = |_: &Control, _| {};
+        let slow = [(1, 2), (0, 2), (1, 1), (0, 1), (1, 0)];
+        let (made, heard) = ended(&slow, ROUND, quiet);
+        assert!(made.is_ok() && heard == slow.len(), "{heard}");
+        // The frame it waits for does not come: the cancel is heard after that round.
+        let (made, heard) = ended(&[(1, 1)], ROUND, |control, round| {
+            if round == 1 {
+                control.cancel();
+            }
+        });
+        assert!(matches!(made, Err(ExportError::Cancelled)) && heard == 2, "{made:?} {heard}");
+        let (made, heard) = ended(&[(1, 1)], STALL, quiet);
+        assert!(matches!(made, Err(ExportError::Encoder(_))) && heard <= 4, "{made:?} {heard}");
     }
 }

@@ -89,7 +89,7 @@ fn record(
                 (clock, turn),
             )?;
         }
-        stage.finish(&packets, turn)?;
+        stage.finish(&packets, (clock, turn))?;
         Ok((config, packets.finish()?))
     })
 }

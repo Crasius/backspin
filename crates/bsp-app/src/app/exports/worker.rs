@@ -3,26 +3,27 @@
 //! must not run an export inside itself, so exports have a process of their own.
 //!
 //! - **One worker for a queue** ([`Kept`]). Its start costs half a second, most of it the graphics
-//!   card's driver. So after a job it waits for the next, and the queue ends it as soon as none
-//!   follows or the next one waits: nothing of it stays beside a game. "Save with overlay" has a
+//!   card's driver. So after a job it waits for the next, and it ends as soon as none follows or
+//!   the next one is paused, also while that one is still being got ready ([`Said`]): nothing of it stays
+//!   beside a game. "Save with overlay" has a
 //!   worker for its one job ([`start`]), which holds the new clip's name for as long as it runs.
 //! - **The layers** add-ons draw over the clip are a file the worker reads ([`super::layers`]).
 //! - **The queue's worker** ([`Processes`], behind [`Workers`] so the tests start none): a thread per
 //!   export (`bsp-app-export`) picks the new file's free name in the Exports folder, gives the worker its
 //!   job and hears its notices. Everything it learns goes through [`Tell`], which wakes the window;
 //!   [`Told::Gone`] is the last. No file is touched and no process is started on the window's thread.
-//! - **The words** ([`Said`]) go to the job. One said before the worker has it is kept and written
-//!   behind it. The worker's input stays open while the app runs: its end means cancel, so an app that
-//!   exits or dies ends its export, and the worker removes what it wrote.
+//! - **The words** ([`Said`]) go to the job, which the worker gets with what was said before
+//!   (`bsp_ipc::Words`). The worker's input stays open while the app runs: its end means cancel, so an app
+//!   that exits or dies ends its export, and the worker removes what it wrote.
 //! - **The worker's own words** about a failure go to the app's log; the user reads the sentence of
 //!   its kind (UW-03).
 
 use std::io;
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use bsp_ipc::{ExportFailure, ExportJob, ExportNotice, ToWorker, Words, Worker as Process};
+use bsp_ipc::{Asked, ExportFailure, ExportJob, ExportNotice, Standing, Words, Worker as Process};
 use bsp_model::settings::export_file_name;
 use bsp_store::library::ClipName;
 
@@ -47,13 +48,14 @@ pub trait Worker {
     fn say(&self, word: Word);
 }
 
-/// Starts a worker for `job` alone, which holds `name` when it writes a clip of the library.
-pub fn start(job: ExportJob, name: Option<&ClipName>) -> io::Result<(Process, Words)> {
+/// Starts a worker for `job` alone, which holds `name` when it writes a clip of the library; `words` go to
+/// the job.
+pub fn start(job: ExportJob, name: Option<&ClipName>, words: &Words) -> io::Result<Process> {
     let started = platform::recorder_path().and_then(|exe| {
         let name = name.map_or_else(|| Ok(Stdio::null()), ClipName::for_the_writer)?;
         let mut worker = Process::start(&exe, name)?;
-        let words = worker.ask(ToWorker::Export(job))?;
-        Ok((worker, words))
+        worker.ask(Asked::Export(job), words)?;
+        Ok(worker)
     });
     started.inspect_err(|error| tracing::warn!(%error, "export: the worker did not start"))
 }
@@ -63,21 +65,24 @@ pub fn start(job: ExportJob, name: Option<&ClipName>) -> io::Result<(Process, Wo
 pub struct Kept(Arc<Mutex<Option<Process>>>);
 
 impl Kept {
-    /// Gives `job` to the worker that waits, else to a new one.
-    pub fn ask(&self, job: ExportJob) -> io::Result<(Process, Words)> {
+    /// Gives the job of `said` to the worker that waits, else to a new one.
+    pub fn ask(&self, job: ExportJob, said: &Said) -> io::Result<Process> {
         if let Some(mut worker) = self.take()
-            && let Ok(words) = worker.ask(ToWorker::Export(job.clone()))
+            && worker.ask(Asked::Export(job.clone()), &said.words).is_ok()
         {
-            return Ok((worker, words));
+            return Ok(worker);
         }
-        start(job, None)
+        start(job, None, &said.words)
     }
 
-    /// `worker`, which told the last of its job, waits for the next one; one that crashed ends.
-    pub fn keep(&self, worker: Process) {
-        if worker.is_free() {
-            *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(worker);
+    /// `worker`, which told the last of the job of `said`, waits for the next one. One that crashed ends,
+    /// and one whose job was paused meanwhile: the queue waits too, with nothing of it beside the game.
+    pub fn keep(&self, worker: Process, said: &Said) {
+        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if worker.is_free() && said.words.stands() != Standing::Paused {
+            *kept = Some(worker);
         } else {
+            drop(kept);
             end(worker);
         }
     }
@@ -122,13 +127,13 @@ impl Processes {
 
 impl Workers for Processes {
     fn start(&mut self, order: Order, tell: Tell) -> Box<dyn Worker> {
-        let said = Arc::new(Said::default());
+        let said = Arc::new(Said::over(&self.kept));
         let (heard, told) = (Arc::clone(&said), Arc::clone(&tell));
         let (dir, layers, kept) = (self.dir.clone(), self.layers.clone(), self.kept.clone());
         let thread =
             std::thread::Builder::new().name("bsp-app-export".to_owned()).spawn(move || {
                 if let Some(worker) = supervise(&order, (&dir, &layers, &kept), &told, &heard) {
-                    kept.keep(worker);
+                    kept.keep(worker, &heard);
                 }
                 told(Told::Gone);
             });
@@ -146,74 +151,63 @@ impl Workers for Processes {
 }
 
 /// The words to one job from the moment the user asked for it, shared by the window's thread, which says
-/// them, and the job's thread, which brings the way to the worker.
-#[derive(Default)]
-pub struct Said(Mutex<Way>);
-
-#[derive(Default)]
-struct Way {
-    words: Option<Words>,
-    /// Said before the worker had the job.
-    held: Vec<Word>,
+/// them, and the job's thread.
+///
+/// A pause also ends the worker that waits for the queue's next job: while this one is still being got
+/// ready, or its result is taken in, that worker hears nothing, and it holds a device on the graphics card.
+pub struct Said {
+    words: Words,
     /// What ends the wait for the layers of add-ons, before the worker.
-    stop: Option<Stop>,
-    is_cancelled: bool,
+    stop: Mutex<Option<Stop>>,
+    kept: Kept,
 }
 
 impl Said {
-    /// Says `word`, or keeps it for the worker.
+    /// The words to a job of the queue whose worker waits in `kept`.
+    pub fn over(kept: &Kept) -> Self {
+        Self { words: Words::default(), stop: Mutex::default(), kept: kept.clone() }
+    }
+
+    /// Says `word` to the job, wherever it is.
     pub fn say(&self, word: Word) {
-        // The other side holds the lock only to hand the way over.
-        let mut way = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        way.is_cancelled |= word == Word::Cancel;
-        if let Some(words) = &way.words {
-            return words.say(word.into());
-        }
-        way.held.push(word);
-        if word == Word::Cancel
-            && let Some(stop) = &way.stop
-        {
-            stop.now();
+        match word {
+            // The word first: `Kept::keep` sees it, or the worker is in there by now.
+            Word::Pause => {
+                self.words.pause();
+                self.kept.end();
+            }
+            Word::Resume => self.words.resume(),
+            Word::Cancel => {
+                self.words.cancel();
+                if let Some(stop) = &*self.stop() {
+                    stop.now();
+                }
+            }
         }
     }
 
     /// Whether a cancel was said, also one that came after the worker's result.
     pub fn is_cancelled(&self) -> bool {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).is_cancelled
+        self.words.stands() == Standing::Cancelled
     }
 
     /// The export waits for the layers of add-ons: a cancel ends that.
     fn waits(&self, stop: Stop) {
-        let mut way = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if way.is_cancelled {
+        let mut slot = self.stop();
+        if self.is_cancelled() {
             stop.now();
         }
-        way.stop = Some(stop);
+        *slot = Some(stop);
     }
 
-    /// The worker has the job: the kept words go first.
-    pub fn attach(&self, words: Words) {
-        let mut way = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        for word in way.held.drain(..) {
-            words.say(word.into());
-        }
-        way.words = Some(words);
+    fn stop(&self) -> MutexGuard<'_, Option<Stop>> {
+        self.stop.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 impl Worker for Arc<Said> {
     fn say(&self, word: Word) {
         Said::say(self, word);
-    }
-}
-
-impl From<Word> for ToWorker {
-    fn from(word: Word) -> Self {
-        match word {
-            Word::Pause => Self::Pause,
-            Word::Resume => Self::Resume,
-            Word::Cancel => Self::Cancel,
-        }
     }
 }
 
@@ -257,11 +251,10 @@ fn supervise(
         sound: make.sound.clone(),
         layers: drawn.as_ref().map(|file| file.path().to_path_buf()),
     };
-    let Ok((mut worker, words)) = kept.ask(job) else {
+    let Ok(mut worker) = kept.ask(job, said) else {
         tell(Told::NoWorker);
         return None;
     };
-    said.attach(words);
     follow(&mut worker, tell);
     Some(worker)
 }
@@ -278,9 +271,11 @@ fn follow(worker: &mut Process, tell: &Tell) {
 
 #[cfg(test)]
 pub(super) mod tests {
-    use std::io::{BufRead, BufReader, Cursor, pipe};
+    use std::io::{Cursor, empty, pipe};
+    use std::sync::mpsc::channel;
 
-    use bsp_ipc::{ExportStep, Line, SoundAsk, VideoAsk};
+    use bsp_ipc::test_support;
+    use bsp_ipc::{ExportStep, Line, SoundAsk, ToWorker, VideoAsk};
 
     use super::*;
 
@@ -300,7 +295,7 @@ pub(super) mod tests {
         let line = |says: &ExportNotice| Line { job: 1, says }.to_text().unwrap() + "\n";
         let said: String = notices.iter().map(line).collect();
         let mut worker = Process::over(io::sink(), Cursor::new(said), || Ok(()));
-        worker.ask(ToWorker::Export(job())).unwrap();
+        worker.ask(Asked::Export(job()), &Words::default()).unwrap();
         worker
     }
 
@@ -327,34 +322,67 @@ pub(super) mod tests {
     #[test]
     fn a_worker_waits_for_the_next_job_and_one_that_crashed_does_not() {
         let kept = Kept::default();
+        let said = Said::over(&kept);
         let mut crashed = telling(&[]);
         assert_eq!(crashed.hear::<ExportNotice>(), None);
-        kept.keep(crashed);
+        kept.keep(crashed, &said);
         assert!(kept.take().is_none());
         let mut done = telling(&[failed()]);
         assert!(done.hear::<ExportNotice>().is_some());
-        kept.keep(done);
-        let (worker, _) = kept.ask(job()).unwrap();
+        kept.keep(done, &said);
+        let worker = kept.ask(job(), &said).unwrap();
         assert!(!worker.is_free(), "the same one has the next job");
         assert!(kept.take().is_none());
     }
 
+    /// The queue's worker after a job: it says when it is gone, and holds a device until then.
+    fn parked(gone: impl FnOnce() + Send + 'static) -> Process {
+        let mut worker = test_support::worker(move |mut side| {
+            side.job();
+            side.tell(&failed());
+            assert_eq!(side.hear(), None, "no other job came");
+            gone();
+        })
+        .unwrap();
+        worker.ask(Asked::Export(job()), &Words::default()).unwrap();
+        assert!(worker.hear::<ExportNotice>().is_some());
+        worker
+    }
+
+    /// A game comes in front while the next export still waits for the layers of add-ons.
     #[test]
-    fn a_word_said_before_the_worker_has_the_job_is_kept_and_follows_it() {
-        let said = Said::default();
-        said.say(Word::Pause);
-        assert!(!said.is_cancelled());
+    fn a_pause_ends_the_worker_that_waits_and_goes_out_with_the_job() {
+        let (tell, gone) = channel();
+        let kept = Kept::default();
+        kept.keep(parked(move || tell.send(()).unwrap()), &Said::over(&kept));
+        let next = Said::over(&kept);
+        next.say(Word::Pause);
+        gone.recv().expect("it ended, before the next one was ready");
+        assert!(!next.is_cancelled());
+        // The new worker's job is paused from its first moment.
         let (heard, input) = pipe().unwrap();
-        let mut worker = Process::over(input, io::empty(), || Ok(()));
-        said.attach(worker.ask(ToWorker::Export(job())).unwrap());
-        said.say(Word::Resume);
-        said.say(Word::Cancel);
-        assert!(said.is_cancelled());
+        let mut worker = Process::over(input, empty(), || Ok(()));
+        worker.ask(Asked::Export(job()), &next.words).unwrap();
+        next.say(Word::Cancel);
+        assert!(next.is_cancelled());
         worker.end().unwrap();
-        let lines = BufReader::new(heard).lines();
+        let heard = io::read_to_string(heard).unwrap();
         let heard: Vec<_> =
-            lines.map(|line| Line::<ToWorker>::of_text(&line.unwrap()).unwrap().says).collect();
-        let words = [ToWorker::Export(job()), ToWorker::Pause, ToWorker::Resume, ToWorker::Cancel];
-        assert_eq!(heard, words);
+            heard.lines().map(|line| Line::<ToWorker>::of_text(line).unwrap().says).collect();
+        let paused = ToWorker::Job { asks: Asked::Export(job()), stands: Standing::Paused };
+        assert_eq!(heard, [paused, ToWorker::Cancel]);
+    }
+
+    /// The pause crossed the result: it finds the worker neither with a job nor waiting.
+    #[test]
+    fn a_worker_whose_job_was_paused_as_it_ended_does_not_wait() {
+        let (tell, gone) = channel();
+        let kept = Kept::default();
+        let said = Said::over(&kept);
+        let worker = parked(move || tell.send(()).unwrap());
+        said.say(Word::Pause);
+        kept.keep(worker, &said);
+        gone.recv().expect("it ended");
+        assert!(kept.take().is_none());
     }
 }

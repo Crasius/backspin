@@ -35,7 +35,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 
 use backspin_contract::drawing::{Color, Drawing};
 use bsp_decode::{Decoder, Gpu, test_support as decode_support};
@@ -494,7 +494,8 @@ fn the_written_file_holds_the_part_to_the_frame_and_a_mixed_track_that_hides_not
     let encoded = Encoded { spec: fixture().video.clone(), reader };
     let progress = Progress { step: Step::Writing, pass: 1, frames_done: 0, frames: 30 };
     let file = NewFile { clip: &clip, target: &target, tracks: &tracks, progress };
-    let summary = file.write(encoded, &destination, (&still(), &control), &mut told).unwrap();
+    let watch = (&still() as &dyn Clock, &control, &mut IdleCard::default());
+    let summary = file.write(encoded, &destination, watch, &mut told).unwrap();
     let reading = Progress { step: Step::Reading, pass: 1, frames_done: 30, frames: 30 };
     assert_eq!(heard.last(), Some(&Event::Progress(reading)), "the mix told its end");
     assert_eq!(files_in(&dir), ["clip.mp4", "part - Preset.mp4"], "the new file and no temp file");
@@ -558,11 +559,33 @@ fn a_cut_writes_frames_of_one_length_and_a_cancel_leaves_no_file() {
     let cancelled = Control::new();
     cancelled.cancel();
     let encoded = Encoded { spec: spec.clone(), reader: spooled(&destination, 0..45) };
-    assert!(file.write(encoded, &destination, (&still(), &cancelled), &mut |_| {}).is_err());
+    let watch = (&still() as &dyn Clock, &cancelled, &mut IdleCard::default());
+    assert!(file.write(encoded, &destination, watch, &mut |_| {}).is_err());
     assert_eq!(files_in(&dir), ["clip.mp4"]);
 
+    // Paused while it writes, it waits before the next sample.
     let encoded = Encoded { spec, reader: spooled(&destination, 0..45) };
-    let summary = file.write(encoded, &destination, (&still(), &control), &mut |_| {}).unwrap();
+    let (paused, is_paused) = mpsc::channel();
+    let seen = &Mutex::new(Vec::new());
+    let control = &control;
+    let summary = std::thread::scope(|scope| {
+        scope.spawn(move || {
+            is_paused.recv().unwrap();
+            seen.lock().unwrap().push(0);
+            control.resume();
+        });
+        let watch = (&Stepping(still()) as &dyn Clock, control, &mut IdleCard::default());
+        file.write(encoded, &destination, watch, &mut |event| {
+            let Event::Progress(Progress { frames_done, .. }) = event else { return };
+            seen.lock().unwrap().push(frames_done);
+            if frames_done == 2 {
+                control.pause();
+                paused.send(()).unwrap();
+            }
+        })
+    });
+    let summary = summary.unwrap();
+    assert_eq!(seen.lock().unwrap()[..4], [1, 2, 0, 3], "the third sample came after the pause");
     let after = Mp4File::open(&destination).unwrap();
     let video = after.track(after.video_track().unwrap()).unwrap();
     let ticks = 2 * fixture().frame_ticks();
@@ -766,9 +789,21 @@ fn an_export_leaves_its_device_to_the_next_which_takes_it_on_the_same_card_alone
         assert_eq!(export(&mut idle, on).unwrap(), test_support::FRAMES as u64);
         assert_eq!(device_of(&idle).map(|device| device.1), Some(first.1), "{}", other.name);
     }
-    on.cancel();
-    assert!(matches!(export(&mut idle, on), Err(ExportError::Cancelled)));
+    // Cancelled as its pictures were made and the file was to be written.
+    let cancelled = super::run(&job, &mut idle, &still(), on, &mut |event| {
+        if matches!(event, Event::Progress(Progress { step: Step::Writing, .. })) {
+            on.cancel();
+        }
+    });
+    assert!(matches!(cancelled, Err(ExportError::Cancelled)), "{cancelled:?}");
     assert_eq!(device_of(&idle), None, "only an export that ended well leaves it");
+    // One without a picture to make has no use for it, and one that fails keeps it from no game.
+    let gone = Job { source: dir.join("gone.mp4"), ..job.clone() };
+    for (job, is_made) in [(Job { video: Video::Keep, ..job.clone() }, true), (gone, false)] {
+        idle = IdleCard(Some(Arc::new(GpuDevice::new(AdapterChoice::Luid(first.1)).unwrap())));
+        let made = super::run(&job, &mut idle, &still(), &Control::new(), &mut |_| {});
+        assert_eq!((made.is_ok(), device_of(&idle)), (is_made, None));
+    }
 }
 
 /// The second pass opens an encoder of its own: when the card is gone by then, that failure is the
@@ -886,7 +921,7 @@ fn write_pattern_clip(path: &Path, clip: PatternClip) {
                 (&still(), turn),
             )?;
         }
-        stage.finish(&packets, turn)?;
+        stage.finish(&packets, (&still(), turn))?;
         Ok((header, packets.finish()?))
     });
     let (header, mut reader) = made.unwrap();

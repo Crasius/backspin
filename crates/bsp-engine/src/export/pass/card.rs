@@ -25,8 +25,9 @@ pub(crate) fn line_of(luid: u64) -> String {
 }
 
 /// The device of the last export, empty, for the next one of the same process: making one takes a fifth of
-/// a second. The next export takes it if it chooses the same card and closes it otherwise, and a
-/// pause or a failure leaves none. Whoever has no next export drops it.
+/// a second. The next export takes it if it chooses the same card and closes it otherwise. It is left once
+/// the new file stands: a pause, a cancel and a failure leave none, also while the file is written.
+/// Whoever has no next export drops it.
 #[derive(Default)]
 pub struct IdleCard(pub(crate) Option<Arc<GpuDevice>>);
 

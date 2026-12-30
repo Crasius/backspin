@@ -1,8 +1,8 @@
 use std::sync::Mutex;
-use std::sync::mpsc::channel;
+use std::sync::mpsc::{Sender, channel};
 
 use bsp_ipc::test_support::{self, Side};
-use bsp_ipc::{SoundAsk, VideoAsk};
+use bsp_ipc::{SoundAsk, Standing, ToWorker, VideoAsk};
 use bsp_model::time::TimeSpan;
 use bsp_model::units::ByteSize;
 
@@ -16,7 +16,7 @@ impl<F: Fn(&mut Side) + Clone + Send + Sync + 'static> Exporter for Threaded<F> 
     fn start(&self) -> io::Result<Worker> {
         let runs = self.0.clone();
         test_support::worker(move |mut side| {
-            assert_eq!(side.hear(), Some(ToWorker::Export(job())));
+            assert_eq!(side.job(), Asked::Export(job()));
             runs(&mut side);
         })
     }
@@ -66,26 +66,42 @@ fn an_exports_progress_never_falls() {
     assert_eq!(*heard.lock().unwrap(), [(475, WHOLE), (475, WHOLE), (WHOLE, WHOLE)]);
 }
 
+/// A worker that hands on every word it hears, its job's too, until it is cancelled.
+struct Heard(Sender<ToWorker>);
+
+impl Exporter for Heard {
+    fn start(&self) -> io::Result<Worker> {
+        let tell = self.0.clone();
+        test_support::worker(move |mut side| {
+            while let Some(word) = side.hear() {
+                let stands = Standing::Cancelled;
+                let is_end = matches!(&word, ToWorker::Cancel)
+                    || matches!(&word, ToWorker::Job { stands: is, .. } if *is == stands);
+                tell.send(word).unwrap();
+                if is_end {
+                    return side.tell(&failed(ExportFailure::Cancelled));
+                }
+            }
+        })
+    }
+}
+
+fn asked(stands: Standing) -> ToWorker {
+    ToWorker::Job { asks: Asked::Export(job()), stands }
+}
+
 /// A stop reaches a worker that says nothing, and a game in front pauses it until it leaves.
 #[test]
 fn a_stop_cancels_the_worker_and_a_game_in_front_pauses_it() {
     let (tell, words) = channel();
-    let exporter = Threaded(move |side: &mut Side| {
-        while let Some(word) = side.hear() {
-            let is_end = word == ToWorker::Cancel;
-            tell.send(word).unwrap();
-            if is_end {
-                return side.tell(&failed(ExportFailure::Cancelled));
-            }
-        }
-    });
+    let exporter = Heard(tell);
     let in_front = Arc::new(InFront::new(Arc::new(|| Some(40))));
     in_front.heard(&[game(40)]);
     let stop = StopSignal::new();
     let quiet = |_done, _total| {};
     let made = std::thread::scope(|scope| {
         let made = scope.spawn(|| run(&exporter, &in_front, (&stop, &quiet)));
-        assert_eq!(words.recv().unwrap(), ToWorker::Pause, "a game was in front at the start");
+        assert_eq!(words.recv().unwrap(), asked(Standing::Paused), "a game was in front before");
         in_front.heard(&[]);
         assert_eq!(words.recv().unwrap(), ToWorker::Resume);
         stop.stop();
@@ -93,6 +109,9 @@ fn a_stop_cancels_the_worker_and_a_game_in_front_pauses_it() {
         made.join().unwrap()
     });
     assert_eq!(made, Err(NotMade::Stopped));
+    // It was stopped before a worker had the job.
+    assert_eq!(run(&exporter, &in_front, (&stop, &quiet)), Err(NotMade::Stopped));
+    assert_eq!(words.recv().unwrap(), asked(Standing::Cancelled));
 }
 
 #[test]

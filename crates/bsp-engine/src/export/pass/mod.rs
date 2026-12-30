@@ -224,7 +224,7 @@ impl<'scope> Run<'scope, '_> {
             return Err(ExportError::Frames { decoded: done.frames, wanted });
         }
         let decoded = clock.now();
-        stage.finish(&packets, turn)?;
+        stage.finish(&packets, (clock, turn))?;
         timings.decode = timings.decode + decoded.since(started) - done.encoding;
         timings.encode = timings.encode + done.encoding + clock.now().since(decoded);
         let painted = ahead.map(Ahead::finish).transpose()?.unwrap_or_default();

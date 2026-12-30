@@ -4,7 +4,9 @@ use std::sync::{Arc, Mutex};
 
 use crate::export::Exporter;
 use bsp_cloud::wait::StopSignal;
-use bsp_ipc::{ExportFailure, ExportJob, ExportNotice, ToWorker, VideoAsk, Worker, test_support};
+use bsp_ipc::{
+    Asked, ExportFailure, ExportJob, ExportNotice, ToWorker, VideoAsk, Worker, test_support,
+};
 use bsp_media::test_support::{write_clip, write_nal_clip};
 use bsp_model::clip::{AudioTrackKind, VideoCodec};
 use bsp_model::time::TimeSpan;
@@ -59,7 +61,7 @@ impl Exporter for FakeWorker {
     fn start(&self) -> std::io::Result<Worker> {
         let (work, jobs) = (lock(&self.work).clone(), Arc::clone(&self.jobs));
         test_support::worker(move |mut side| {
-            let Some(ToWorker::Export(job)) = side.hear() else { panic!("a job first") };
+            let Asked::Export(job) = side.job() else { panic!("an export") };
             assert!(job.source.is_file(), "there is something to make it of");
             assert!(job.layers.as_ref().is_none_or(|file| file.is_file()), "what is drawn over it");
             lock(&jobs).push(job.clone());

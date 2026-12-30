@@ -78,6 +78,8 @@ mouse-overlay.workspace = true
 organise.workspace = true
 bsp-games = { workspace = true, features = ["from-crates"] }
 bsp-i18n = { workspace = true, features = ["test-support"] }
+# A thread in place of the export worker.
+bsp-ipc = { workspace = true, features = ["test-support"] }
 # A made-up companion file of recorded input (`host_circle`, `overlay_circle`).
 bsp-input = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }

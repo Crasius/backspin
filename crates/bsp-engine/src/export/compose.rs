@@ -290,7 +290,7 @@ impl Reel<'_> {
         if done != total {
             return Err(ExportError::Frames { decoded: done as u64, wanted: total as u64 });
         }
-        stage.finish(&packets, watch.1)?;
+        stage.finish(&packets, watch)?;
         packets.finish()
     }
 }
@@ -352,9 +352,8 @@ struct Samples<'a> {
 
 impl SampleSource for Samples<'_> {
     fn bytes(&mut self, track: usize, sample: usize) -> bsp_media::Result<&[u8]> {
-        if self.control.is_cancelled() {
-            return Err(MediaError::InvalidInput("the export was cancelled"));
-        }
+        let looked = self.control.checkpoint();
+        looked.map_err(|_| MediaError::InvalidInput("the export was cancelled"))?;
         let Some(sound) = track.checked_sub(1) else {
             let path = self.reader.path().to_path_buf();
             let failed = |source| MediaError::Io { action: "read", path, source };

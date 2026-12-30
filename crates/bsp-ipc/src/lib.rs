@@ -49,7 +49,7 @@ pub use protocol::export::{
     Undecodable, VideoAsk,
 };
 pub use protocol::media::{MEDIA_WHOLE, MediaNotice};
-pub use protocol::worker::{JobNotice, Line, ToWorker, WORKER_ARG};
+pub use protocol::worker::{Asked, JobNotice, Line, Standing, ToWorker, WORKER_ARG};
 pub use protocol::{Command, Notice, Protocol, RecorderPipe, RunningProgram};
 pub use server::{
     ClientId, FromClient, IpcServer, MAX_CLIENTS, NoticeSender, PipeSender, PipeServer,

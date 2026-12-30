@@ -9,8 +9,9 @@ use bsp_model::time::{TimeSpan, WallTime};
 use bsp_store::library::input::input_path;
 
 use super::*;
-use crate::logic::export::Made;
 use crate::logic::export::tests::source;
+use crate::logic::export::{Made, OverlayExportPlan};
+use crate::overlay_export::ExportDone;
 
 /// An id no other test of any process has: the clips' locks are the session's.
 fn unique() -> ClipId {
@@ -91,6 +92,64 @@ fn a_split_is_of_the_recording_it_was_planned_for() {
     };
     split.run(&mut made).unwrap();
     assert_eq!(parts, [(1, true); 3]);
+}
+
+impl Split {
+    /// Saves the recording with its overlay through `export`.
+    fn with_overlay(&self, export: Exporter) -> Result<ClipEntry, ExportFailure> {
+        let own = |name| self.dir.path().join(name);
+        let paths = AppPaths::new(own("config"), own("local"), self.dir.path().to_path_buf());
+        let created = WallTime::from_unix_millis(0);
+        let made = Made { id: unique(), created, local: created };
+        let of = (&self.clip.sidecar, self.clip.video_path.as_path());
+        let plan = OverlayExportPlan::new(of, InputOverlay::default(), made);
+        let watch = ExportWatch::new(|| {});
+        DiskFiles { paths, export }.export_overlay(plan, &self.clip.video_path, &watch)
+    }
+}
+
+/// An exporter that copies the clip, as the worker does it: by its name.
+fn copies(job: &OverlayExport) -> Result<ExportDone, ExportFailure> {
+    fs::copy(&job.source, job.name.video()).map_err(|_| ExportFailure::Source)?;
+    Ok(ExportDone { duration: TimeSpan::from_secs(3) })
+}
+
+/// Regression: "Save with overlay" of a clip that had got another name found no video, or took the one
+/// of the clip that had the old name by then.
+#[test]
+fn a_save_with_the_overlay_is_of_the_clip_it_was_planned_for() {
+    let split = Split::new("overlay-replaced");
+    let whole = fs::read(&split.clip.video_path).unwrap();
+    library::rename(&split.clip, "Another name").unwrap();
+    fs::write(&split.clip.video_path, b"another clip").unwrap();
+    library::write_new(&recording(ClipKind::Recording), &split.clip.video_path).unwrap();
+    let new = split.with_overlay(Arc::new(|job, _| copies(job))).unwrap();
+    assert_eq!(new.sidecar.source_clip, Some(split.clip.id));
+    assert!(fs::read(&new.video_path).unwrap() == whole, "the clip's own video");
+}
+
+/// Regression: the worker reads the clip by its name. What it made while another clip had that one
+/// became a clip of the first.
+#[test]
+fn a_save_with_the_overlay_during_which_another_clip_got_the_name_is_no_clip() {
+    let split = Split::new("overlay-renamed");
+    let clip = split.clip.clone();
+    let before = fs::read_dir(split.dir.path()).unwrap().count();
+    let export: Exporter = Arc::new(move |job, _| {
+        library::rename(&clip, "Another name").unwrap();
+        fs::write(&clip.video_path, b"another clip").unwrap();
+        library::write_new(&recording(ClipKind::Recording), &clip.video_path).unwrap();
+        copies(job)
+    });
+    assert_eq!(split.with_overlay(export).unwrap_err(), ExportFailure::Renamed);
+    // The other clip came with a video and a sidecar.
+    assert_eq!(
+        fs::read_dir(split.dir.path()).unwrap().count(),
+        before + 2,
+        "nothing of the export"
+    );
+    let gone = split.with_overlay(Arc::new(|_, _| Err(ExportFailure::Cancelled)));
+    assert_eq!(gone.unwrap_err(), ExportFailure::Cancelled, "the clip itself is found again");
 }
 
 /// Regression: a part whose sidecar or input did not get its place left its video, which is no clip and

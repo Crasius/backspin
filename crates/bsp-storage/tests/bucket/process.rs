@@ -17,7 +17,7 @@ use bsp_cloud::beside::INPUT;
 use bsp_cloud::gate::WaitReason;
 use bsp_cloud::settings::LineMeasurement;
 use bsp_cloud::target::Recorded;
-use bsp_cloud::target::s3::store::{Act, Reply, Store, Ways};
+use bsp_cloud::target::s3::store::{Act, Asked, Reply, Store, Ways};
 use bsp_cloud::{CloudCopy, Objects};
 use bsp_ipc::storage::message::action::{
     BRING_BACK, CHECK_COPY, DELETE_REMOTE, REMOVE_FROM_PC, UPLOAD_NOW,
@@ -510,6 +510,41 @@ fn waits(reason: Option<&str>) -> impl Fn(FromStorage) -> Option<()> + '_ {
         FromStorage::Status(status) if status.waits_for.as_deref() == reason => Some(()),
         _ => None,
     }
+}
+
+/// Regression: a key that may not list the unfinished uploads of its bucket sent no clip at all. What they
+/// leave there holds up nobody, and the user does not hear of it.
+#[test]
+fn a_key_that_may_not_list_unfinished_uploads_still_sends_clips() {
+    let rig = Rig::new("no-sweep");
+    let store = Store::start(Ways::Md5);
+    store.meets(|asked| {
+        if asked.method == "GET" && asked.query.contains_key("uploads") {
+            return Act::Answer(Reply::error("403 Forbidden", "AccessDenied"));
+        }
+        Act::Serve
+    });
+    rig.store_keys("test-access", "test-secret-0001");
+    let steps = steps();
+    rig.clip("old", 1, 4096, 40, steps.wall_now());
+    let recorder = recorder_at(&rig, RecorderState::WaitingForGame);
+    let uploader = rig.serve(&steps, &quiet(&rig, place(&store.endpoint(), "bucket", "clips")));
+    let app = FakeApp::connect(&rig, &uploader);
+    recorder.heard(&steps);
+    open_the_gates(&steps, &recorder);
+    let went = app.message(|message| match message {
+        FromStorage::ClipChanged { .. } => Some(Ok(())),
+        FromStorage::Status(status) if status.activity == Activity::Stopped => {
+            Some(Err(status.last_problem))
+        }
+        _ => None,
+    });
+    assert_eq!(went, Ok(()));
+    app.send(&ToStorage::QueryStatus);
+    let status = app.status(|status| status.in_flight.is_none() && status.waiting == 0);
+    assert_eq!(status.last_problem, None);
+    let is_sweep = |asked: &Asked| asked.query.contains_key("uploads");
+    assert_eq!(store.asked().iter().filter(|asked| is_sweep(asked)).count(), 1);
 }
 
 /// Clips go up side by side. Ten clips are due by their age and the target takes every

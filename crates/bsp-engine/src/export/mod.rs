@@ -35,7 +35,7 @@
 //!    rename).
 //!
 //! # Where it runs
-//! In a worker process: the recorder's binary started with `--export` (`bsp-recorder`), never
+//! In a worker process: the recorder's binary started with `--worker` (`bsp-recorder`), never
 //! inside the recorder that holds the replay buffer, so a fault here cannot end a recording.
 //! The process runs at the recorder's below-normal CPU priority and GPU class (PL-07).
 //! No thread here is a pipeline thread (PL-01): the export reads and writes files and waits

@@ -13,6 +13,7 @@ use super::*;
 ///
 /// `BSP_EXPORT_PRESETS` names what is exported, separated by commas: `overlay` ("Save with
 /// overlay", the default), `discord`, `youtube`, `compact` (the shipped presets by their id).
+/// `BSP_EXPORT_LAYERS=none` exports them without what add-ons draw.
 /// `BSP_EXPORT_KEEP=<folder>` keeps a copy of the pattern clip and every exported
 /// file there.
 #[test]
@@ -51,6 +52,7 @@ fn export_speed_against_real_time() {
         // For a run of the worker process on the same clip.
         std::fs::copy(&source, keep.join("pattern.mp4")).unwrap();
     }
+    let is_plain = std::env::var("BSP_EXPORT_LAYERS").is_ok_and(|layers| layers == "none");
     let shipped = ExportPreset::shipped();
     for name in presets.split(',') {
         let preset = shipped.iter().find(|preset| preset.id.as_str() == name);
@@ -62,6 +64,7 @@ fn export_speed_against_real_time() {
                 }
                 None => overlay_job(&source, destination.clone(), layers(&dir)),
             };
+            let job = if is_plain { Job { layers: None, ..job } } else { job };
             let mut peak = (0u64, 0u64);
             let report = run(&job, &QpcClock, &Control::new(), &mut |_| {
                 let (private, working) = crate::clips::platform::probes::process_memory();

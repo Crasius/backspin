@@ -2,10 +2,8 @@
 //! pipeline ([`bsp_engine::Engine`]). Release builds are GUI programs (rule `desktop`, Processes):
 //! problems show in the tray and the log under the local folder.
 //!
-//! Started with `--export <job file>` the binary is an export worker instead
-//! ([`bsp_recorder::worker::export`]): one export, then the end, and nothing of the recorder starts.
-//! Started with `--media <job file>` it makes something from clips for an add-on
-//! ([`bsp_recorder::worker::media`]), as a worker of the same kind.
+//! Started with `--worker` the binary makes exports and what add-ons ask of clips instead
+//! ([`bsp_recorder::worker`]), and nothing of the recorder starts.
 //! Started with `--check-codec` it tries one codec instead ([`bsp_recorder::control::codecs::check`]): the
 //! recorder starts itself so.
 
@@ -22,11 +20,8 @@ use bsp_recorder::host::HostLink;
 use bsp_recorder::{Launch, PipelineStart};
 
 fn main() -> ExitCode {
-    if let Some(job) = bsp_recorder::worker::export::job_file(std::env::args_os().skip(1)) {
-        return bsp_recorder::worker::export::run(&job);
-    }
-    if let Some(job) = bsp_recorder::worker::media::job_file(std::env::args_os().skip(1)) {
-        return bsp_recorder::worker::media::run(&job);
+    if bsp_recorder::worker::is_asked_for(std::env::args_os().skip(1)) {
+        return bsp_recorder::worker::run();
     }
     if let Some(tried) = bsp_recorder::control::codecs::check::run(std::env::args_os().skip(1)) {
         return tried;

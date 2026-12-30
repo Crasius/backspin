@@ -19,12 +19,12 @@
 //! [`Notice::Status`] lists no running games and names no switched-off game; the fields read as
 //! empty.
 //!
-//! - [`export`]: what the app and an export worker tell each other, over the worker's standard
-//!   streams, not this pipe.
-//! - [`media`]: the same between the add-on host and a worker that makes something from clips.
+//! - [`worker`]: what an export worker is told and tells, over its standard streams, not this pipe;
+//!   [`export`] and [`media`] have its two kinds of jobs and notices.
 
 pub mod export;
 pub mod media;
+pub mod worker;
 
 use std::fmt;
 use std::path::PathBuf;

@@ -386,7 +386,6 @@
     "no_start": "Backspin konnte das Neukodieren nicht starten. Versuche es erneut.",
     "no_name": "Die Datei des Clips hat keinen Namen, neben den geschrieben werden kann.",
     "no_worker": "Das Programm des Recorders fehlt, deshalb lässt sich nichts neu kodieren. Installiere Backspin neu.",
-    "no_job": "Backspin konnte den Auftrag nicht schreiben. Versuche es erneut.",
     "no_result": "Das Neukodieren endete ohne Ergebnis. Versuche es erneut.",
     "unread_back": "Das neue Video ließ sich nicht so zurücklesen, wie es geschrieben wurde, deshalb bleibt der Clip, wie er ist. Prüfe das Laufwerk und versuche es erneut.",
     "clip_open": "Ein anderes Programm hat den Clip geöffnet. Schließe ihn dort und versuche es erneut.",

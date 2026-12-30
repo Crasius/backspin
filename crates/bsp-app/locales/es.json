@@ -386,7 +386,6 @@
     "no_start": "Backspin no pudo iniciar la recodificación. Vuelve a intentarlo.",
     "no_name": "El archivo del clip no tiene un nombre junto al cual escribir.",
     "no_worker": "Falta el programa del grabador, así que no se puede recodificar nada. Reinstala Backspin.",
-    "no_job": "Backspin no pudo escribir la tarea. Vuelve a intentarlo.",
     "no_result": "La recodificación terminó sin resultado. Vuelve a intentarlo.",
     "unread_back": "Al leer el video nuevo, no coincidió con lo que se escribió, así que el clip se queda como está. Revisa la unidad y vuelve a intentarlo.",
     "clip_open": "Otro programa tiene abierto el clip. Ciérralo ahí y vuelve a intentarlo.",

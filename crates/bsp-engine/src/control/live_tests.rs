@@ -52,11 +52,11 @@ fn a_lost_device_is_retried_on_schedule_with_the_issue_and_given_up_with_the_rec
     let ring = Arc::new(SharedRing::new(ByteSize::from_mib(1), TimeSpan::from_secs(30)));
     let mut live = Live::without_threads(ring, Arc::new(SessionSpecs::default()));
     seam::refuse_rebuilds(REBUILD_TRIES);
-    assert_eq!(live.follow_device(start), None, "nothing is lost");
+    assert!(!live.follow_device(start), "nothing is lost");
     assert_eq!(live.encoder_health().failure(), None);
 
     live.loss.report(DeviceRemoval::Reset);
-    assert_eq!(live.follow_device(start), None, "the first try, refused");
+    assert!(!live.follow_device(start), "the first try, refused");
     let issue = live.encoder_health().failure().unwrap();
     assert!(issue.contains("the GPU was reset") && issue.contains("try 1 of 10"), "{issue}");
     // A recording that starts during the rebuild keeps its video feed here.
@@ -144,18 +144,18 @@ fn parks_and_resumes_keep_the_capture_session_and_a_failed_resume_leaves_it_park
     };
     for _ in 0..20 {
         switch(&mut live);
-        assert!(live.follow_device(start).is_some(), "resumed");
+        assert!(live.follow_device(start), "resumed");
         assert_eq!(live.fake_capture_runs(), Some(true), "running again");
     }
     assert_eq!(log.counts(), (1, 20, 0), "one session, 20 resumes, no stop");
 
     let at = switch(&mut live);
     live.refuse_resumes(1);
-    assert_eq!(live.follow_device(start), None, "the first try, refused");
+    assert!(!live.follow_device(start), "the first try, refused");
     assert_eq!(live.parked_since(), Some(at));
     assert_eq!(live.fake_capture_runs(), Some(false), "a failed resume leaves it parked");
     manual.set(at + TimeSpan::from_millis(500));
-    assert!(live.follow_device(start).is_some(), "the second try resumes");
+    assert!(live.follow_device(start), "the second try resumes");
     assert_eq!(log.counts(), (1, 21, 0));
 
     live.stop(&counters);
@@ -201,7 +201,7 @@ fn a_recording_waiting_for_a_resume_whose_tries_are_spent_ends_as_the_capture_lo
     // Every try is refused; the last waits about two minutes after the first.
     for after in [0, 500, 1_500, 3_500, 7_500, 15_500, 31_500, 61_500, 91_500, 121_500] {
         manual.set(parked_at + TimeSpan::from_millis(after));
-        assert_eq!(live.follow_device(start), None, "refused at {after} ms");
+        assert!(!live.follow_device(start), "refused at {after} ms");
     }
     assert!(live.feed.is_some(), "the recording still waits");
 

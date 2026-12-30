@@ -17,13 +17,13 @@
 //!   next wait asks without the flag, so it sleeps until something new comes. Such wake-ups are
 //!   counted in the session's line.
 //! - **The rest** (`crate::input`, submodule `drain`): after some ticks without a report the
-//!   timer stops and the wait listens for `QS_RAWINPUT` too. The report that ends it stays queued:
-//!   the timer starts again, and the loop first hands on a [`WindowEvent::Poll`], which reads the
-//!   foreground and ends the drain when the game has left it, before a tick reads the report.
+//!   timer stops and the wait listens for `QS_RAWINPUT` too. The report that ends it stays queued
+//!   for the first tick of the timer that starts again.
 //! - **The read**: every queued report through the [`RawQueue`] into the capture, which stamps
 //!   it; what the bindings hear goes into the inbox like an event of the window procedure.
 //!   Nothing here allocates: the batch and the queue's buffer were made when the first session
-//!   asked for the drain.
+//!   asked for the drain. What was queued when the capture begins to keep input was typed before
+//!   that, so the window has it read first ([`Drain::empty`]).
 //! - **A `WM_INPUT` that is dispatched all the same** (the reports still queued when the
 //!   drain stops) takes the window procedure's way as before.
 //! - \[untested\] with a real mouse: that a queued report sets no wake bit but `QS_RAWINPUT`.
@@ -44,7 +44,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::super::raw::binding_event;
 use super::super::timer::PeriodTimer;
-use super::{INPUT, WindowEvent, now, queue_event};
+use super::{INPUT, now, queue_event};
 use crate::input::{RawBatch, RawQueue, Rest};
 
 /// What a turn of the loop brought.
@@ -165,14 +165,22 @@ impl Drain {
 
     /// The timer runs again for the report that waits (module doc, The rest).
     fn end_rest(&self) -> io::Result<()> {
-        self.start(self.every.get())?;
         INPUT.with_borrow_mut(|input| {
             if let Some(input) = input {
                 input.woke(now());
             }
         });
-        queue_event(WindowEvent::Poll);
-        Ok(())
+        self.start(self.every.get())
+    }
+
+    #[cfg(test)]
+    pub(super) fn refuse_timer(&self) {
+        self.timer.refuse_start();
+    }
+
+    /// Reads what is queued before the capture begins to keep input (module doc, The read).
+    pub(super) fn empty(&self) -> io::Result<()> {
+        self.read().map(drop)
     }
 
     /// Reads every queued report into the capture (module doc, The read); how many there were.

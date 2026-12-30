@@ -28,7 +28,7 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
 use bsp_i18n::t;
-use bsp_ipc::{ClientId, Command, Notice};
+use bsp_ipc::{ClientId, Command};
 use bsp_model::clip::VideoCodec;
 use bsp_model::control::EncodeSupport;
 use bsp_model::control::codec_test::{CodecVerdict, TestedGpu};
@@ -38,7 +38,7 @@ use bsp_store::json_file::{self, LoadNote};
 use tracing::{info, warn};
 
 use self::check::{CodecCheck, Stop, TestCodecs};
-use super::ControlLoop;
+use super::{ControlLoop, cards};
 use crate::queue::{ControlMsg, ControlQueue};
 
 /// What the tests before this start found, from `codecs.json` in the local data folder: it speaks
@@ -313,7 +313,6 @@ fn publish(control: &mut ControlLoop) {
     let Some(pipeline) = &mut control.pipeline else { return };
     pipeline.set_tested_gpus(&control.codecs.tested);
     if control.codecs.is_listed {
-        let gpus = Notice::Gpus(pipeline.gpus());
-        control.broadcast(&gpus);
+        cards::tell_everyone(control);
     }
 }

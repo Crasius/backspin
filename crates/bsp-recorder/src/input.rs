@@ -17,9 +17,15 @@
 //!   its typing guard holds (`bsp_input::log`, What is kept). The window thread calls `keep` on
 //!   every change and from its 100 ms foreground poll, which also lets the log close a resting
 //!   mouse's last bin.
+//! - **Never another program's.** Between two polls the user may have switched away, so the
+//!   capture asks which program is in front with every report that came alone and every read of
+//!   the queue, before it keeps one ([`Front`]). When it is not the game, those reports are
+//!   dropped and what the track holds is released; only the next `keep` lets the log on again,
+//!   after the queue was emptied (`crate::platform`, window).
 //! - **Cost on the window thread (PL-01, PL-03).** A report is one call into the log: a few
 //!   additions and at most a handful of atomic stores, no lock, no allocation, no clock read
-//!   beyond the stamp (`tests/steady_state.rs`). The log was allocated once, before the window
+//!   beyond the stamp (`tests/steady_state.rs`); a read of the queue asks for the foreground
+//!   once. The log was allocated once, before the window
 //!   thread started. What the thread pays for is its wake-ups: one per drain while reports
 //!   come, whatever the mouse's polling rate, and none while nothing moves.
 //! - **The session's numbers.** While a session records, the capture counts the mouse reports
@@ -36,6 +42,7 @@
 //!   (`crate::input::analog::DepthSummary`), which shares the gap buckets and the CPU share below.
 
 use std::fmt;
+use std::sync::Arc;
 use std::time::Duration;
 
 use bsp_input::{Capture, KeyReport, LogReader, LogStats, LogWriter, MouseReport};
@@ -43,9 +50,13 @@ use bsp_model::time::{TimeSpan, Timestamp};
 
 pub mod analog;
 mod drain;
+mod front;
 
 pub use drain::{DRAIN_PERIOD, DrainStats, RawBatch, RawQueue, RawReport};
 pub(crate) use drain::{Rest, spread};
+#[cfg(test)]
+pub(crate) use front::Shown;
+pub use front::{Foreground, Front};
 
 /// The upper bounds of the gap histogram's buckets in microseconds (ours); one more bucket holds
 /// every longer gap. A mouse at 8 kHz reports every 125 µs, at 4 kHz every 250 µs, at 2 kHz
@@ -121,6 +132,10 @@ pub struct RawKey {
 pub struct InputCapture {
     writer: LogWriter,
     reader: LogReader,
+    front: Arc<Front>,
+    /// Something is recorded and the game was in front at the last look (module doc, Never
+    /// another program's).
+    keeps: bool,
     session: Option<Session>,
     /// The latest time it heard of: the span of the next drain's stamps starts here.
     since: Timestamp,
@@ -129,19 +144,39 @@ pub struct InputCapture {
 impl InputCapture {
     /// The capture over the log's writer; `reader` is a clone of the reader the engine gets, for
     /// the log's counters.
-    pub const fn new(writer: LogWriter, reader: LogReader) -> Self {
-        Self { writer, reader, session: None, since: Timestamp::from_hns(0) }
+    pub const fn new(writer: LogWriter, reader: LogReader, front: Arc<Front>) -> Self {
+        let since = Timestamp::from_hns(0);
+        Self { writer, reader, front, keeps: false, session: None, since }
+    }
+
+    /// Whether the log takes reports now (module doc, What is kept).
+    pub(crate) const fn keeps(&self) -> bool {
+        self.keeps
+    }
+
+    /// Reports came, the last one by `at`: nothing of them is kept unless the game is in front
+    /// (module doc, Never another program's).
+    fn look(&mut self, at: Timestamp) {
+        if self.keeps && !self.front.is_game() {
+            self.keeps = false;
+            self.writer.set_focus(at, false);
+            if let Some(session) = &mut self.session {
+                session.focus(at, false);
+            }
+        }
     }
 
     /// One mouse report that came as a message of its own, stamped `at`.
     pub fn mouse(&mut self, at: Timestamp, raw: RawMouse) {
         self.since = self.since.max(at);
+        self.look(at);
         self.push_mouse(at, raw, Arrival::Message);
     }
 
     /// One keyboard report that came as a message of its own, stamped `at`.
     pub fn key(&mut self, at: Timestamp, raw: RawKey) {
         self.since = self.since.max(at);
+        self.look(at);
         self.push_key(at, raw);
     }
 
@@ -159,6 +194,9 @@ impl InputCapture {
             session.drain.drains += 1;
             let brought = u64::try_from(reports.len()).unwrap_or(u64::MAX);
             session.drain.largest = session.drain.largest.max(brought);
+        }
+        if !reports.is_empty() {
+            self.look(now);
         }
         for (index, report) in reports.iter().enumerate() {
             let at = spread(self.since, now, index, reports.len());
@@ -209,19 +247,23 @@ impl InputCapture {
     }
 
     /// What is kept from `at` on (module doc, What is kept), and the passing of time for the
-    /// log. `thread_cpu` reads the CPU time the calling thread has used; it is called only when
-    /// a session starts or ends. The summary of the session that ended with this call, if one
-    /// did.
+    /// log; `front` is the recorded game's process while it is in front. `thread_cpu` reads the CPU
+    /// time the calling thread has used; it is called only when a session starts or ends. The
+    /// summary of the session that ended with this call, if one did.
     pub fn keep(
         &mut self,
         at: Timestamp,
         capture: Capture,
-        in_front: bool,
+        front: Option<u32>,
         thread_cpu: impl FnOnce() -> Duration,
     ) -> Option<SessionSummary> {
         self.since = self.since.max(at);
+        if let Some(game) = front {
+            self.front.follow(game);
+        }
         self.writer.set_capture(at, capture);
-        self.writer.set_focus(at, in_front);
+        self.writer.set_focus(at, front.is_some());
+        self.keeps = front.is_some() && capture != Capture::OFF;
         self.writer.tick(at);
         if capture == Capture::OFF {
             let session = self.session.take()?;
@@ -229,7 +271,7 @@ impl InputCapture {
         }
         let stats = self.reader.stats();
         let session = self.session.get_or_insert_with(|| Session::start(at, thread_cpu(), stats));
-        session.focus(at, in_front);
+        session.focus(at, front.is_some());
         None
     }
 }

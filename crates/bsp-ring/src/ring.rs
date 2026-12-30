@@ -10,7 +10,8 @@ use bsp_model::clip::AudioTrackKind;
 use bsp_model::time::{HNS_PER_SEC, TimeSpan, Timestamp};
 use bsp_model::units::ByteSize;
 
-use crate::arena::{Arena, Lost};
+use crate::arena::Arena;
+use crate::arena::limit::{self, Lost};
 use crate::block::{Block, NEVER, VIDEO};
 use crate::snapshot::{PacketKind, Snapshot};
 use crate::spill::{self, RamLimit, SlotStore, SpillWorker};
@@ -477,14 +478,14 @@ impl ReplayRing {
     /// all of it would not be enough.
     fn make_room(&mut self, pts: Timestamp, len: usize) -> bool {
         self.arena.take_completions();
-        let short = self.arena.short_of(pts, len);
+        let short = limit::short_of(&self.arena, pts, len);
         if short == 0 {
             return true;
         }
-        if self.arena.reclaimable() < short {
+        if limit::reclaimable(&mut self.arena) < short {
             return false;
         }
-        while self.arena.short_of(pts, len) > 0 {
+        while limit::short_of(&self.arena, pts, len) > 0 {
             if !self.give_up_oldest() {
                 return false;
             }
@@ -499,7 +500,7 @@ impl ReplayRing {
             let next = keyframes.partition_point(|key| key.pts <= lost_to);
             keyframes.get(next).map(|key| key.pts)
         };
-        let Some(lost) = self.arena.give_up(next_key) else { return false };
+        let Some(lost) = limit::give_up(&mut self.arena, next_key) else { return false };
         self.cut_out(lost);
         true
     }
@@ -509,7 +510,7 @@ impl ReplayRing {
     /// half the RAM they may. Frees it under the caller's lock, which no push waits for.
     pub fn make_way(&mut self) {
         self.arena.take_completions();
-        while self.arena.is_past_half() {
+        while limit::is_past_half(&self.arena) {
             // What was given up goes to the pool first.
             if !self.arena.empty_pool() && !self.give_up_oldest() {
                 return;

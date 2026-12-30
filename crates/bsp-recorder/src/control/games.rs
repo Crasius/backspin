@@ -177,7 +177,7 @@ mod tests {
 
     use bsp_ipc::{ClientEvent, Command, IpcClient, IpcServer};
     use bsp_model::control::codec_test::TestedGpu;
-    use bsp_model::control::{DeviceInfo, GpuInfo, Pipeline, PipelineStatus};
+    use bsp_model::control::{DeviceInfo, ListGpus, Pipeline, PipelineStatus};
     use bsp_model::game::GameStore;
     use bsp_model::settings::{HotkeySettings, Settings};
     use bsp_model::time::{Clock, ManualClock, Timestamp, WallTime};
@@ -227,8 +227,8 @@ mod tests {
             Vec::new()
         }
 
-        fn gpus(&self) -> Vec<GpuInfo> {
-            Vec::new()
+        fn gpus(&self) -> ListGpus {
+            Box::new(Vec::new)
         }
 
         fn shutdown(self: Box<Self>) {}

@@ -15,6 +15,11 @@ use bsp_model::settings::RecordingSettings;
 use bsp_model::time::{ManualClock, TimeSpan, Timestamp, WallTime};
 
 use super::*;
+use crate::input::Shown;
+
+/// The recorded game's process and another program's.
+const GAME: u32 = 40;
+const CHAT: u32 = 41;
 
 /// The HID usages of W and A on the keyboard page, and W's virtual key.
 pub(super) const W: u8 = 0x1A;
@@ -154,6 +159,7 @@ pub(super) struct Rig {
     pub(super) reader: Reader<FakeHid>,
     writer: LogWriter,
     log: LogReader,
+    shown: Shown,
     told: Shared<Vec<Vec<AnalogKeyboard>>>,
     ended: Shared<Vec<DepthSummary>>,
     cpu_ms: Shared<u64>,
@@ -166,6 +172,8 @@ impl Rig {
         let (mut writer, depth, log) = InputLog::start_with_depth(at(0), TimeSpan::from_secs(120));
         writer.set_capture(at(0), Capture::of(&RecordingSettings::default()));
         writer.set_focus(at(0), true);
+        let (shown, front) = Shown::new(GAME);
+        front.follow(GAME);
         let world = Arc::new(Mutex::new(World { present, ..World::default() }));
         let asked = Arc::new(Asked::default());
         let told = Shared::<Vec<Vec<AnalogKeyboard>>>::default();
@@ -176,6 +184,7 @@ impl Rig {
             clock: Arc::new(clock.clone()),
             depth,
             log: log.clone(),
+            front,
             asked: Arc::clone(&asked),
             tell: Box::new(move |list| {
                 lock(&said).push(list.to_vec());
@@ -186,7 +195,7 @@ impl Rig {
         };
         let mut reader = Reader::new(FakeHid { world: Arc::clone(&world), clock }, parts);
         reader.find();
-        Self { world, asked, reader, writer, log, told, ended, cpu_ms }
+        Self { world, asked, reader, writer, log, shown, told, ended, cpu_ms }
     }
 
     fn step(&mut self, ms: i64, step: Step) {
@@ -529,4 +538,22 @@ fn the_reports_of_one_wait_are_stamped_evenly_over_the_time_since_the_wait_befor
     let summary = ended.first().unwrap();
     assert_eq!((summary.reports, summary.reads, summary.largest), (7, 3, 4));
     assert_eq!(summary.gaps, [0, 0, 0, 2, 4, 0, 0, 0, 0], "four gaps of 2 ms, two of 1 ms");
+}
+
+/// Regression: a key pressed a little in another program makes no report the window thread hears
+/// of, so until the next poll of the foreground its depth went into the track.
+#[test]
+fn a_key_pressed_in_another_program_leaves_no_depth_before_the_poll_sees_the_switch() {
+    let mut rig = Rig::new(vec![wooting(2)]);
+    rig.session(10, true);
+    rig.report(20, &[(W, 512)]);
+    rig.shown.switch_to(CHAT);
+    rig.report(30, &[(W, 512), (A, 300)]);
+    rig.reports(40, &[700, 800]);
+    rig.report(50, &[]);
+    rig.shown.switch_to(GAME);
+    rig.report(60, &[(A, 1023)]);
+    let (keys, _) = rig.depths(100);
+    let expected = [(20, KeyPos::W, half()), (30, KeyPos::W, 0), (60, KeyPos::A, u16::MAX)];
+    assert_eq!(keys, expected, "W comes to rest where the switch was seen");
 }

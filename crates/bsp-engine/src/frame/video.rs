@@ -6,20 +6,22 @@
 //! at once: a second thread would wake for every frame and share the device's one immediate
 //! context with the first.
 //!
-//! - **A frame's packet is taken when the next frame comes.** The encoder works beside the
-//!   thread, so with frames coming nothing waits for it, and a frame costs one wake. Its packet
+//! - **A frame's packet is taken when the encoder gets the next frame.** The encoder works beside
+//!   the thread, so with frames coming nothing waits for it, and a frame costs one wake. Its packet
 //!   reaches the ring up to a frame period after the encoder finished it.
-//! - **Without a frame** (a still picture, a minimised game, a stall) the thread wakes when the
-//!   pacer closes its next slot (`FramePacer::next_close`), submits the repeat and waits for its
-//!   packet, so no packet stays in the encoder for want of a next frame. A wait ends up to a
-//!   millisecond late (at 60 fps, waits of 8.3 ms took 9.0 to 9.5 ms), which delays a repeat by as
-//!   much and moves no stamp, so nothing here raises the system timer's resolution.
+//! - **Without a frame** (a still picture, a minimised game, a stall) the thread wakes when a
+//!   packet is overdue (`Encoding::overdue`, a period and a half after its frame) and takes it, and
+//!   when the pacer closes its next slot (`FramePacer::next_close`), 62.5 ms after its frame at
+//!   60 fps, for the repeat. So no packet stays in the encoder for want of a next frame. A wait
+//!   ends up to a millisecond late (at 60 fps, waits of 8.3 ms took 9.0 to 9.5 ms), which delays a
+//!   repeat by as much and moves no stamp, so nothing here raises the system timer's resolution.
 //! - **One round** takes the frames that wait, at most as many as the hand-over holds, then closes
 //!   the slot that is due, then takes the commands: frames that come faster than they are encoded
 //!   hold up neither a cut nor a repeat, and a frame captured before a command comes before it.
 //! - **Boundaries.** A recording's start and end and a cut take effect behind the last frame the
 //!   encoder took (`frame::encode`, Boundaries), so none loses its last frames or gets another's.
-//!   While one waits for the encoder, the thread goes round without parking.
+//!   While one waits for the encoder, or a packet is overdue, the thread goes round without
+//!   parking and waits for the encoder, up to a period at a time.
 //! - **Commands** wake the thread ([`VideoStage::send`]). None is lost: with [`COMMANDS`] waiting,
 //!   the control thread waits for a place, and the thread takes what came before its stop.
 //! - **Device loss** (`frame::encode`, Device loss). The thread abandons the encoder, drops what
@@ -133,13 +135,13 @@ impl VideoThread {
                 self.conversion.publish();
                 self.encoding.publish();
             }
-            if self.encoding.owes() {
+            if self.encoding.owes(now) {
                 self.encoding.take_owed();
                 continue;
             }
+            let dues = [self.conversion.next_close(), self.encoding.overdue()];
             let statistics = published + PUBLISH_EVERY;
-            let due =
-                self.conversion.next_close().map_or(statistics, |close| close.min(statistics));
+            let due = dues.into_iter().flatten().fold(statistics, Timestamp::min);
             thread::park_timeout(until(due, now));
         }
         // What was sent before the stop; the loop may have looked just before both.
@@ -158,13 +160,11 @@ impl VideoThread {
         self.conversion.give_back();
         for _ in 0..CAPTURE_DEPTH {
             let Some(arrival) = self.conversion.next_arrival() else { break };
-            self.encoding.take_done();
             self.conversion.arrive(arrival, &mut |item| self.encoding.encode(item));
         }
         let now = self.clock.now();
         if self.conversion.next_close().is_some_and(|close| close <= now) {
             self.conversion.tick(now, &mut |item| self.encoding.encode(item));
-            self.encoding.take_all();
         }
     }
 }

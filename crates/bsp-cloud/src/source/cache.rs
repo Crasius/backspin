@@ -20,7 +20,7 @@
 //! than the budget together until each stores its next block.
 //!
 //! # One object
-//! The blocks are of one object ([`ObjectTag`]). A view of another one under the same clip (the
+//! The blocks are of one object (`ObjectTag`). A view of another one under the same clip (the
 //! clip was uploaded again) begins with nothing, and a view of the object before stores nothing any
 //! more.
 

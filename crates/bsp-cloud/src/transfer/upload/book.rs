@@ -12,7 +12,7 @@ use bsp_i18n::text;
 use super::super::TransferError;
 use super::super::summing::Sum;
 use crate::journal::{self, Journal};
-use crate::target::PieceDone;
+use crate::target::{PieceDone, Recorded};
 use crate::verify::Md5;
 
 /// The book of an upload (module doc).
@@ -53,11 +53,12 @@ impl<'r> Book<'r> {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Records a finished part and writes the journal.
-    pub(super) fn record(&self, done: PieceDone) {
+    /// Records a finished part, with the object it `made` alone, and writes the journal.
+    pub(super) fn record(&self, done: PieceDone, made: Option<Recorded>) {
         let mut kept = self.kept();
         journal::place(kept.parts, done.clone());
         kept.journal.record(done);
+        kept.journal.made.extend(made);
         if let Err(error) = kept.journal.save(self.journal_file) {
             let error = TransferError::file(text!("file.write_journal"))(error);
             kept.failure.get_or_insert(error);

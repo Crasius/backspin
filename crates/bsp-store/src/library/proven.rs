@@ -181,7 +181,7 @@ pub struct HeldClip {
 
 impl HeldClip {
     /// The clip `clip`, whose video is, or was, at `video`; waits for another writer of the clip as
-    /// every write does ([`super::lock`]).
+    /// every write does (`super::lock`).
     pub fn of(clip: ClipId, video: &Path) -> Result<Self, NotProven> {
         let lock = ClipLock::take(clip).map_err(NotProven::CannotTell)?;
         let sidecar_path = video.with_extension("json");

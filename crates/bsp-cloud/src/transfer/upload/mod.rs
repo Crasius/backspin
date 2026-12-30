@@ -155,8 +155,6 @@ struct Run {
     proof: Proof,
     /// It goes on with an earlier one: what lies under its name may be its own.
     is_resumed: bool,
-    /// The object the earlier one made already.
-    before: Option<Recorded>,
 }
 
 impl Run {
@@ -173,18 +171,6 @@ impl Run {
     fn etag(&self) -> Option<String> {
         let md5s: Vec<_> = self.parts.iter().map(|part| part.md5).collect();
         etag_of_parts(&md5s, self.session.upload_id.is_none())
-    }
-
-    /// The object there is of it before its finish: the one an earlier upload made, or one of a single
-    /// piece that went.
-    fn made(&self) -> Option<Recorded> {
-        if let Some(before) = &self.before {
-            return Some(before.clone());
-        }
-        let own = self.parts.first().filter(|_| self.session.upload_id.is_none())?;
-        let (size, etag) = (ByteSize::from_bytes(own.len), own.etag.clone());
-        let stat = RemoteStat { size, etag, crc64nvme: None, version: own.version.clone() };
-        Some(Recorded { object: self.session.object.clone(), stat })
     }
 }
 
@@ -220,7 +206,7 @@ impl Uploading<'_, '_> {
             note_stalled(upload, &mut run);
         }
         let finished = sent.and_then(|()| {
-            before.map_or_else(|| self.finish(upload, stamp, &run, &mut backoff), Ok)
+            before.map_or_else(|| self.finish(upload, stamp, &mut run, &mut backoff), Ok)
         });
         if let Err(error) = &finished
             && gives_up(error)
@@ -268,8 +254,7 @@ impl Uploading<'_, '_> {
         });
         journal.save(upload.journal).map_err(TransferError::file(text!("file.write_journal")))?;
         let parts = Vec::new();
-        let run =
-            Run { plan, session, journal, parts, kept: 0, proof, is_resumed: false, before: None };
+        let run = Run { plan, session, journal, parts, kept: 0, proof, is_resumed: false };
         Ok(Start::Run(Box::new(run)))
     }
 
@@ -388,6 +373,7 @@ impl Uploading<'_, '_> {
         let mut backoff = Backoff::new(seed);
         let mut unread = None;
         let mut may_be_there = sending.is_resumed;
+        let mut is_own = true;
         let sent = self.attempt(&mut backoff, text!("call.part"), || {
             // The name of a whole object.
             if sending.session.upload_id.is_none() {
@@ -395,7 +381,10 @@ impl Uploading<'_, '_> {
                 let found =
                     if looks { self.lying(sending.session, (range.len, sum))? } else { None };
                 match found {
-                    Some(own) if may_be_there => return Ok(own),
+                    Some(own) if may_be_there => {
+                        is_own = false;
+                        return Ok(own);
+                    }
                     Some(_) => return Err(TargetError::taken(text!("call.object"))),
                     None => may_be_there = true,
                 }
@@ -405,7 +394,11 @@ impl Uploading<'_, '_> {
             sent
         });
         match (sent, unread) {
-            (Ok(done), _) => book.record(done),
+            (Ok(done), _) => {
+                let is_whole = is_own && sending.session.upload_id.is_none();
+                let made = is_whole.then(|| made_of(sending.session, &done));
+                book.record(done, made);
+            }
             // A file that does not read says so itself.
             (Err(_), Some(error)) => book.fail(unread_as(error)),
             (Err(error), None) => book.fail(error),
@@ -448,7 +441,7 @@ impl Uploading<'_, '_> {
         &self,
         upload: &FileUpload<'_>,
         stamp: FileStamp,
-        run: &Run,
+        run: &mut Run,
         backoff: &mut Backoff,
     ) -> Result<Uploaded, TransferError> {
         // A session the target began without checksums is proven by size and ETag alone.
@@ -460,7 +453,12 @@ impl Uploading<'_, '_> {
             self.target.finish(&run.session, &run.parts, sent_too)
         });
         let (remote, may_be_anothers) = match finished {
-            Ok(remote) => (remote, false),
+            Ok(remote) => {
+                if run.session.upload_id.is_some() {
+                    note_made(upload, run, made_as(&remote, stamp.size));
+                }
+                (remote, false)
+            }
             // An earlier try finished it and its answer was lost; the object decides.
             Err(TransferError::Target(error))
                 if error.is(Problem::Missing) || tries > 1 && error.is(Problem::Taken) =>
@@ -473,7 +471,6 @@ impl Uploading<'_, '_> {
         let stat = match asked {
             Err(TransferError::Target(error)) if error.is(Problem::Replaced) => {
                 // It was made, and another one came right after and has the name.
-                self.take_back(&made_as(&remote, stamp.size));
                 return Err(TargetError::taken(text!("call.ask")).into());
             }
             asked => asked?,
@@ -484,7 +481,10 @@ impl Uploading<'_, '_> {
             return Err(TargetError::taken(text!("call.finish")).into());
         }
         if let Verdict::Wrong(mismatch) = verdict {
-            self.take_back(&made_as(&remote, stat.size));
+            // As the target has it: it goes as that.
+            for own in run.journal.made.iter_mut().filter(|own| own.object == remote.object) {
+                own.stat.size = stat.size;
+            }
             return Err(TransferError::WrongCopy(mismatch));
         }
         let parts = run.plan.count();
@@ -526,22 +526,22 @@ impl Uploading<'_, '_> {
         Ok(Some(PieceDone { number: 1, len, md5, etag, crc64nvme, version }))
     }
 
-    /// Deletes the object `own`, which this upload made and nobody will name. Best effort.
-    pub(super) fn take_back(&self, own: &Recorded) {
-        if let Err(error) = self.target.delete(own)
-            && !error.is(Problem::Missing)
-        {
-            tracing::warn!("An object nobody names stays on the target: {error}");
+    /// Deletes what the upload of `journal` made and nobody will name (`crate::journal`, What it made),
+    /// the last first. Best effort.
+    pub(super) fn take_all_back(&self, journal: &Journal) {
+        for own in journal.made.iter().rev() {
+            if let Err(error) = self.target.delete(own)
+                && !error.is(Problem::Missing)
+            {
+                tracing::warn!("An object nobody names stays on the target: {error}");
+            }
         }
     }
 
-    /// Aborts an upload that will not be finished, or takes back the object of one piece it made, and
-    /// removes its journal, so the next try starts fresh. All of it is best effort: an upload that
-    /// stays is aborted by the sweep.
+    /// Takes back what an upload that is given up made, aborts it and removes its journal, so the next
+    /// try starts fresh. All of it is best effort: an upload that stays is aborted by the sweep.
     fn give_up(&self, upload: &FileUpload<'_>, run: &Run, backoff: &mut Backoff) {
-        if let Some(own) = run.made() {
-            self.take_back(&own);
-        }
+        self.take_all_back(&run.journal);
         if let Err(error) = self.abort(&run.session, backoff) {
             tracing::warn!(
                 "An unfinished upload of clip {} stays on the target: {error}",
@@ -585,6 +585,21 @@ fn made_as(remote: &RemoteRef, size: ByteSize) -> Recorded {
     Recorded {
         object: remote.object.clone(),
         stat: RemoteStat { size, etag, crc64nvme: None, version },
+    }
+}
+
+/// The object of the one piece `done`, as the target's answer to it named it.
+fn made_of(session: &Session, done: &PieceDone) -> Recorded {
+    let (object, etag) = (session.object.clone(), Some(done.etag.clone()));
+    let remote = RemoteRef { object, etag, version: done.version.clone() };
+    made_as(&remote, ByteSize::from_bytes(done.len))
+}
+
+/// Writes down the object `own` that the upload just made (`crate::journal`, What it made).
+fn note_made(upload: &FileUpload<'_>, run: &mut Run, own: Recorded) {
+    run.journal.made.push(own);
+    if let Err(error) = run.journal.save(upload.journal) {
+        tracing::warn!("The journal of clip {} could not be written: {error}", upload.clip);
     }
 }
 

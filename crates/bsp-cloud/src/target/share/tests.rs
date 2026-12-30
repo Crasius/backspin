@@ -414,6 +414,53 @@ fn an_unfinished_copy_is_a_temp_file_the_sweep_finds_and_removes() {
     assert_eq!(target.abort(listed).unwrap_err().problem, Problem::Missing);
 }
 
+/// Regression: the user names a clip as they like, and the sweep took `Ace.bsppart-final.mp4` for the
+/// unfinished copy `final.mp4` of `Ace`: a week later the finished video and its sidecar were gone, and
+/// the look for a free name did not see them. The same for what other programs put there.
+#[test]
+fn the_sweep_takes_unfinished_copies_of_ours_and_no_other_file() {
+    let bench = Bench::new("share-sweep");
+    let (folder, target) = share(&bench);
+    fs::create_dir_all(folder.join("cs2")).unwrap();
+    let id = names::new_id();
+    let own = [
+        format!("cs2/a.mp4.bsppart-{id}"),
+        format!("cs2/Ace.bsppart-final.mp4.bsppart-{id}"),
+        format!("cs2/v1.2 b.json.bsppart-{id}"),
+        format!("c.bsplayout.bsppart-{id}"),
+        format!("cs2/a.JPG.bsppart-{id}"),
+        format!("cs2/a.bspinput.bsppart-{id}"),
+    ];
+    let mut stay = [
+        "cs2/Ace.bsppart-final.mp4".to_owned(),
+        "cs2/Ace.bsppart-final.json".to_owned(),
+        format!("cs2/Ace.bsppart-{id}.mp4"),
+        format!("cs2/Ace.mp4.bsppart-{id}.mp4"),
+        format!("cs2/Ace.bsppart-{id}"),
+        format!("cs2/notes.txt.bsppart-{id}"),
+        "cs2/b.mp4.bsppart-notes".to_owned(),
+        "cs2/b.mp4.bsppart-".to_owned(),
+        "cs2/b.mp4.bsppart-0123456789AB".to_owned(),
+        "cs2/b.mp4.bsppart-beef".to_owned(),
+    ];
+    stay.sort();
+    // Longer ago than any PC goes on with one.
+    let written = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    for name in own.iter().chain(&stay) {
+        let file = folder.join(name);
+        fs::write(&file, name).unwrap();
+        fs::File::options().write(true).open(&file).unwrap().set_modified(written).unwrap();
+    }
+    let journals = bench.path("journals");
+    let sweep =
+        || crate::transfer::sweep_leftovers(&target, &journals, bench.clock.wall_now()).unwrap();
+    assert_eq!(sweep(), 6);
+    assert_eq!(files_under(&folder), stay);
+    let free = target.free_name("cs2/Ace.bsppart-final.mp4").unwrap();
+    assert_eq!(free, "cs2/Ace.bsppart-final (2).mp4", "its name is taken");
+    assert_eq!(target.free_name("cs2/a.mp4").unwrap(), "cs2/a.mp4");
+}
+
 /// A folder that is not there cannot be reached: the test says so, and an upload waits as for
 /// a server that does not answer, instead of making the folder anew.
 #[test]

@@ -10,7 +10,7 @@ use std::sync::{Barrier, Condvar, Mutex};
 use bsp_model::time::TimeSpan;
 
 use super::super::test_support::{Bench, bytes};
-use super::super::{ClipUpload, FileUpload, TRIES, TransferError, Uploaded};
+use super::super::{ClipUpload, FileUpload, TRIES, TransferError, Uploaded, retry::FIRST_WAIT};
 use crate::TargetId;
 use crate::journal::{Journal, MAX_AGE, MAX_STALLED};
 use crate::target::fake::{Call, FakeTarget, ROOT};
@@ -377,7 +377,7 @@ fn a_failure_that_may_pass_is_waited_out_with_the_back_off() {
     assert_eq!(uploaded.verdict, Verdict::Verified);
     assert_eq!(target.sent_parts(), [1, 2, 3, 4], "each part arrived once");
     let waits = bench.wait.waits();
-    let fulls = [5, 10, 20].map(TimeSpan::from_secs);
+    let fulls = [1, 2, 4].map(|times| FIRST_WAIT.mul(times));
     assert_eq!(waits.len(), 3);
     for (wait, full) in waits.iter().zip(fulls) {
         let least = TimeSpan::from_hns(full.as_hns() / 4 * 3);
@@ -573,6 +573,107 @@ fn what_the_journal_does_not_prove_is_not_taken_back() {
         assert_eq!(target.object(&theirs.object), Some(b"their clip".to_vec()));
         assert_eq!(other.object(OBJECT), Some(bytes(LEN)));
     }
+}
+
+/// Regression: two PCs with the same video. This one stopped before the end of its parts, the other one
+/// put the very bytes there and let its file go, and then the file here became another one. The journal's
+/// parts prove those bytes and not who sent them: a journal took the other PC's object back by them, by
+/// its version where there is one. Nothing it did not make goes, in this run and by an earlier build's
+/// journal alike, and the new cut goes beside it.
+#[test]
+fn an_upload_that_made_nothing_takes_nothing_back() {
+    for (len, keeps_versions) in [(LEN, false), (LEN, true), (800, false), (800, true)] {
+        let bench = Bench::new("made-nothing");
+        let target = FakeTarget::new();
+        if keeps_versions {
+            target.keep_versions();
+        }
+        let video = bench.file(VIDEO, len);
+        // Every part went, and the end of them did not; of one piece the answer is all that is missing.
+        let call = if len == LEN { Call::Finish } else { Call::Send };
+        target.fail_next(call, usize::try_from(TRIES).unwrap(), &error(Problem::Unreachable));
+        assert!(bench.upload(&target, &video, true).is_err());
+        let theirs = Bench::new("the-other-pc");
+        let sent = theirs.upload(&target, &theirs.file(VIDEO, len), true).unwrap();
+        assert_eq!(sent.remote.object, OBJECT);
+        fs::write(&video, vec![9; 700]).unwrap();
+        let uploaded = bench.upload(&target, &video, true).unwrap();
+        let name = format!("{len} bytes, versions: {keeps_versions}");
+        assert_eq!(target.object(OBJECT), Some(bytes(len)), "{name}");
+        assert_eq!((uploaded.remote.object.as_str(), unfinished(&target)), (NEXT, 0), "{name}");
+    }
+}
+
+/// The same for an object that this upload took for its copy because it holds the very bytes: the
+/// answer to its own write was lost, or another PC was first. When the clip then has to go under another
+/// name, because somebody has that of its sidecar, or its file is another one by now, it stays.
+#[test]
+fn an_object_that_was_only_found_there_is_never_taken_back() {
+    for (len, call) in [(800, Call::Send), (LEN, Call::Finish)] {
+        let bench = Bench::new("only-found");
+        let target = FakeTarget::new();
+        let video = bench.file(VIDEO, len);
+        let sidecar = OBJECT.replace("mp4", "json");
+        target.lose_answer(call);
+        let there = sidecar.clone();
+        // Of the looks at the place the one for the found object comes first.
+        target.meanwhile(Call::Stat, move |target| {
+            target.put_object(&there, b"theirs");
+        });
+        let copy = bench.upload_to(&target, &video);
+        assert_eq!((copy.object.as_str(), copy.verified), (NEXT, true), "{len} bytes");
+        assert_eq!(target.object(OBJECT), Some(bytes(len)), "{len} bytes: nobody knows whose");
+        assert_eq!(target.object(&sidecar), Some(b"theirs".to_vec()));
+
+        // Found, and then the file changes before it is recorded.
+        let bench = Bench::new("only-found-changed");
+        let target = FakeTarget::new();
+        let video = bench.file(VIDEO, len);
+        target.lose_answer(call);
+        assert_eq!(bench.upload(&target, &video, true).unwrap().remote.object, OBJECT);
+        fs::write(&video, vec![9; 700]).unwrap();
+        assert_eq!(bench.upload(&target, &video, true).unwrap().remote.object, NEXT);
+        assert_eq!(target.object(OBJECT), Some(bytes(len)), "{len} bytes");
+    }
+}
+
+/// What went beside the video goes back with it, the last first, and none that was there already: a
+/// picture of the same bytes may be another PC's.
+#[test]
+fn what_went_beside_a_clip_goes_back_with_it_and_nothing_else() {
+    let bench = Bench::new("back-beside");
+    let target = FakeTarget::new();
+    let video = bench.file(VIDEO, 800);
+    let (picture, input) = (bench.file("cs2/clip.jpg", 300), bench.file("cs2/clip.bspinput", 500));
+    let sidecar = bench.path("cs2/clip.json");
+    fs::write(&sidecar, Bench::SIDECAR).unwrap();
+    let (id, journal) = (Bench::target_id(), bench.journal());
+    let clip = ClipUpload {
+        clip: Bench::CLIP,
+        target: &id,
+        video: &video,
+        picture: Some(&picture),
+        input: Some(&input),
+        sidecar: &sidecar,
+        recording: false,
+        journal: &journal,
+        checksum: false,
+    };
+    let beside = |extension: &str| OBJECT.replace("mp4", extension);
+    let taking = Bent::on_send(&target, |send| {
+        match send {
+            2 => drop(target.put_object(&beside("jpg"), &bytes(300))),
+            4 => drop(target.put_object(&beside("json"), b"theirs")),
+            _ => {}
+        }
+        Ok(())
+    });
+    let copy = bench.with(&taking, |transfer| transfer.upload_clip(&clip)).unwrap();
+    assert_eq!(copy.object, NEXT);
+    assert_eq!(target.object(&beside("jpg")), Some(bytes(300)), "it was there");
+    assert_eq!(target.object(&beside("json")), Some(b"theirs".to_vec()));
+    assert_eq!((target.object(OBJECT), target.object(&beside("bspinput"))), (None, None));
+    assert_eq!(target.objects().len(), 2 + 4);
 }
 
 /// Another PC's clip under the name this one is to have: a video and its sidecar. What lies there.

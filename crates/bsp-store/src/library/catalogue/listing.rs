@@ -160,8 +160,8 @@ fn take(clips: &mut HashMap<String, Files>, name: &OsStr, file: &Metadata) {
     // A name that is no Unicode is none a program of Windows writes, and no message to another
     // process could say it.
     let Some((stem, kind)) = name.to_str().and_then(|name| name.rsplit_once('.')) else { return };
-    // Temp files (`crate::atomic`) and hidden ones.
-    if stem.is_empty() || stem.starts_with('.') {
+    // What a Mac writes beside each file of a shared drive. Our own hidden files have other endings.
+    if stem.is_empty() || stem.starts_with("._") {
         return;
     }
     let is = |own: &str| kind.eq_ignore_ascii_case(own);

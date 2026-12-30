@@ -10,7 +10,7 @@
 //! ```
 //!
 //! - A value is there for as long as a view on the screen names it. What has to outlive that is a
-//!   [`State`](crate::State), which a flag can follow: `flag("more").of(&self.is_open)`.
+//!   [`State`], which a flag can follow: `flag("more").of(&self.is_open)`.
 //! - **The same name is the same value.** In [`each`] and [`list`](super::list) every row has its
 //!   own; elsewhere [`scope`] makes room for one more of the same.
 //! - [`local`] is a value of the add-on that belongs to the view: for a component that remembers
@@ -401,7 +401,7 @@ impl<T: 'static, M: 'static, F: Action<T, usize, M>> Action<T, HandAt, way::Pick
     }
 }
 
-/// See [`pointer`].
+/// See [`fn@pointer`].
 #[derive(Clone)]
 pub struct Pointer(Own);
 

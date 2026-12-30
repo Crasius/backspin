@@ -346,11 +346,12 @@ impl<M: Send + 'static> Moves<M> {
         let storage = settings_file::load(&self.paths).settings.storage;
         self.due.set_paths(self.paths.clone().with_storage(&storage));
         let target = desk.target_id();
-        self.due.read(&desk.rules(), &target, self.clock.wall_now());
+        let (here, away) = self.due.read(&desk.rules(), &target, self.clock.wall_now());
         // The clips only on a copy too, where their video was: the front reads them without a
         // scan (`super::clip::Site::entry`).
-        self.facts.set_clips(self.due.videos());
-        self.counting.read(self.due.clips(), (&self.addon, &target));
+        let all = here.iter().chain(&away);
+        self.facts.set_clips(all.map(|entry| (entry.id, entry.video_path.clone())).collect());
+        self.counting.read((&here, &away), (&self.addon, &target));
     }
 
     /// Starts the clips of the plan that the user asked for (`by_hand`) or that are due by their

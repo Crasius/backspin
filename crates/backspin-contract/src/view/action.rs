@@ -122,10 +122,10 @@ impl Takes {
 pub struct Drop {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub clips: Vec<ClipId>,
-    /// What a node of this add-on carries ([`Look::drags`]).
+    /// What a node of this add-on carries ([`Look::drags`](super::Look::drags)).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub item: Option<String>,
-    /// What went with it ([`Look::drags_too`]), in their order.
+    /// What went with it ([`Look::drags_too`](super::Look::drags_too)), in their order.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub others: Vec<String>,
     #[serde(skip_serializing_if = "is_default")]
@@ -175,10 +175,10 @@ pub struct MenuEntry {
     pub is_checked: bool,
     #[serde(skip_serializing_if = "is_default")]
     pub is_danger: bool,
-    /// Its key, `F2` or `Ctrl+Shift+N`, shown at its end. It works while the menu is open and
-    /// while the node that has it has the focus; for a [`Kind::Menu`] while anything in its view
-    /// has it. In [`crate::place::Place::Status`] it never does: a [`crate::place::Place::Command`]
-    /// has the keys that always work.
+    /// Its key, `F2` or `Ctrl+Shift+N`, shown at its end. It works while the menu is open and while
+    /// the node that has it has the focus; for a [`Kind::Menu`](super::Kind::Menu) while anything
+    /// in its view has it. In [`crate::place::Place::Status`] it never does: a
+    /// [`crate::place::Place::Command`] has the keys that always work.
     #[serde(skip_serializing_if = "is_default")]
     pub key: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -205,8 +205,8 @@ pub enum On {
     /// Something was dropped on it ([`Takes`]). [`Value::Drop`].
     Drop,
     /// Its label was typed over: F2, or a double click on it. [`Value::Text`] with the new one.
-    /// While [`Look::is_renaming`] is set it also comes when the user gives up, with the label as
-    /// it was.
+    /// While [`Look::is_renaming`](super::Look::is_renaming) is set it also comes when the user
+    /// gives up, with the label as it was.
     Rename,
     /// A row of a picker was switched.
     Pick,
@@ -217,11 +217,12 @@ pub enum On {
     /// The user came to it: with [`Value::Bool`] true once it is on the screen, with false when
     /// the pointer is back in the window, as after a look at the browser.
     Arrive,
-    /// The `×` of a chip, or of a word in [`Kind::Tokens`]; there with [`Value::Text`].
+    /// The `×` of a chip, or of a word in [`Kind::Tokens`](super::Kind::Tokens); there with
+    /// [`Value::Text`].
     Remove,
     /// The number or the choice of a picker's row. [`Value::Set`].
     Set,
-    /// The user is done with a [`Kind::Finder`], or its place closed.
+    /// The user is done with a [`Kind::Finder`](super::Kind::Finder), or its place closed.
     Leave,
 }
 

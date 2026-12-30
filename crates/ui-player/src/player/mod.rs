@@ -11,7 +11,7 @@
 //!   clip plays as often as it says ([`Player::watch`]). What changed since its frame began counts,
 //!   commands too: what the frame drew before them is old.
 //! - **Videos over the clip** follow it on threads of their own (`beside`).
-//! - **By hand** ([`Player::with_surface`]): under a test's clock no thread runs. The interface moves the
+//! - **By hand** (`Player::with_surface`): under a test's clock no thread runs. The interface moves the
 //!   same `core` on and asks for the frame at which the next picture is due.
 
 mod beside;

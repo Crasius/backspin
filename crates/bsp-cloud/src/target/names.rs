@@ -1,4 +1,4 @@
-//! Which names are free at a target ([`free_among`], [`own`]), and whose the file under one is
+//! Which names are free at a target (`free_among`, `own`), and whose the file under one is
 //! ([`whose`]) (`super`, A name that is taken).
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -44,6 +44,12 @@ pub(crate) fn new_id() -> String {
     let millis = QpcClock.wall_now().as_unix_millis();
     let count = COUNT.fetch_add(1, Ordering::Relaxed);
     format!("{:x}{:x}{count:x}", millis & 0xff_ffff_ffff, std::process::id())
+}
+
+/// Whether `id` is one that [`new_id`] gives, here or on another PC: the time has ten digits until 2039,
+/// the process and the count one at least.
+pub(crate) fn is_id(id: &str) -> bool {
+    id.len() >= 12 && id.bytes().all(|own| matches!(own, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// Whose the file is that lies beside a clip's video ([`whose`]).

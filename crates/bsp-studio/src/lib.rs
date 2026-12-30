@@ -9,15 +9,15 @@
 //!   an encoder session, of which the graphics card has few and the recorder needs one. So the
 //!   host has them wait in a line of their own (`bsp-host`, `work`).
 //! - **What comes out.** A new clip lies in the library with its sidecar and its picture before the
-//!   add-on hears its id ([`made`]). A copy to share is a file of the add-on that still says which
+//!   add-on hears its id (`made`). A copy to share is a file of the add-on that still says which
 //!   clip it shows ([`Studio::temp`]), until the add-on gives it back or ends
 //!   ([`Studio::forget`]).
-//! - **There is an end to it**: an add-on whose files here take [`MOST_MADE`] gets no more until
+//! - **There is an end to it**: an add-on whose files here take `MOST_MADE` gets no more until
 //!   it gives some back.
 //! - **Nothing stays behind.** A job that was cancelled or failed leaves no file; what a crashed
 //!   host left goes with the next start ([`Studio::new`]).
 //! - **Of the clip it was asked for.** The worker opens a clip's video by its name, which another
-//!   clip may have by then. So a job counts only when none has it at the end ([`is_of`]).
+//!   clip may have by then. So a job counts only when none has it at the end (`is_of`).
 //! - **What the host brings** ([`Library`]): where clips and pictures are.
 //!
 //! [`Studio::run`] blocks until the work is done; the host calls it on a thread for work.

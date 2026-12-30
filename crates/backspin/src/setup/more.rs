@@ -195,9 +195,9 @@ impl<W> More<'_, W> {
         self
     }
 
-    /// A wall tool that works with [`OnWall::filter`]: it stands in the filter, above Clear all,
-    /// and rests while nothing narrows the wall or the add-on's own list beside it has no menu,
-    /// so takes no new line.
+    /// A wall tool that works with [`OnWall::filter`](super::OnWall::filter): it stands in the
+    /// filter, above Clear all, and rests while nothing narrows the wall or the add-on's own list
+    /// beside it has no menu, so takes no new line.
     pub fn needs_filter(self) -> Self {
         self.0.needs_filter = true;
         self

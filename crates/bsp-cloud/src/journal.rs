@@ -29,6 +29,12 @@
 //! reached the parts and landed none ([`Journal::stalled`]); a landed part sets it back to
 //! zero. A journal of an earlier build has no count and starts at zero.
 //!
+//! # What it made
+//! An object the target's own answer said this upload made is written down as it was named there
+//! ([`Journal::made`]), and an upload that is given up takes back these and no other one. An object
+//! that is found under the name and holds the very bytes is taken for the copy, and stays whatever
+//! comes: another PC with the same clip may have made it. A journal of an earlier build names none.
+//!
 //! A journal that cannot be read (a damaged file, another version) is no journal: the upload
 //! starts over, and the upload the lost journal named is aborted by the sweep of unfinished
 //! uploads (`crate::transfer::leftovers`).
@@ -99,6 +105,9 @@ pub struct Journal {
     /// What of the files here they hold (`crate::CloudCopy::sent`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub sent: BTreeMap<String, u64>,
+    /// What this upload made, in the order it did (module doc, What it made).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub made: Vec<Recorded>,
 }
 
 /// What a new journal starts with.
@@ -137,6 +146,7 @@ impl Journal {
             beside: BTreeMap::new(),
             objects: BTreeMap::new(),
             sent: BTreeMap::new(),
+            made: Vec::new(),
         }
     }
 

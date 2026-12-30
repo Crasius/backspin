@@ -231,6 +231,7 @@ fn the_copy_another_came_in_the_place_of_goes_later() {
     let shelf = Shelf::new("left", &[]);
     shelf.write("bspinput", b"track");
     shelf.send(&|_| false).unwrap();
+    let there = shelf.place.put_object(VIDEO, b"video").stat;
     let sent = shelf.place.objects();
     let put = |object: &str| shelf.place.put_object(object, b"old");
     let (video, track) = (put("clips/Test/clip.mp4"), put("clips/Test/clip.bspinput"));
@@ -240,7 +241,9 @@ fn the_copy_another_came_in_the_place_of_goes_later() {
         before.crc64nvme = video.stat.crc64nvme;
         before.objects.beside = BTreeMap::from([(INPUT.to_owned(), track.clone())]);
         before.left.clear();
-        let now = CloudCopy { verified: is_verified, left: vec![before], ..shelf.copy() };
+        let (etag, crc64nvme) = (there.etag.clone(), there.crc64nvme);
+        let left = vec![before];
+        let now = CloudCopy { verified: is_verified, etag, crc64nvme, left, ..shelf.copy() };
         let recorded = CopyPatch::Record(now.into_copy_of(shelf.addon.clone(), "Shelf"));
         library::patch_copy(&shelf.entry.sidecar_path, shelf.entry.id, &recorded).unwrap();
     };

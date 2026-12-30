@@ -94,9 +94,15 @@ fn drop_block(arena: &mut Arena, index: usize) -> Option<Lost> {
     Some(Lost { from, to })
 }
 
-/// Whether the rings of this drive hold more than half the RAM they may.
-pub(crate) fn is_past_half(arena: &Arena) -> bool {
-    arena.limit.is_some_and(|limit| arena.total.bytes() > limit / 2)
+/// The RAM of this ring's own blocks and its pool; `None` in memory mode, which shares no limit.
+pub(crate) fn owned(arena: &Arena) -> Option<u64> {
+    arena.limit.map(|_| arena.ram + arena.pooled)
+}
+
+/// Whether the rings of this drive but the one that holds `owned` have more than half the RAM all
+/// of them may.
+pub(crate) fn is_past_half(arena: &Arena, owned: u64) -> bool {
+    arena.limit.is_some_and(|limit| arena.total.bytes().saturating_sub(owned) > limit / 2)
 }
 
 /// Whether a snapshot of the blocks `first..=last` leaves the ring enough RAM to go on at the

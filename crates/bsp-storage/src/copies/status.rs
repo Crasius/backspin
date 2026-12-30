@@ -260,7 +260,7 @@ fn overview<D: Desk>(desk: &D, moves: &mut Moves<D::Mail>, reason: Option<WaitRe
         now: moves.clock.now(),
         target: Some(&desk.target_id()),
         row: &moves.row,
-        entries: moves.due.clips().0,
+        entries: moves.due.clips(),
         plan: moves.due.plan().unwrap_or(&nothing),
         behind: &moves.due.behind,
         failed: (failed.len(), why),

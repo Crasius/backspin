@@ -5,7 +5,7 @@ use super::{Example, example};
 use crate::view::{Painted, Path, View, drawing, path};
 
 /// The run of a few numbers without a word, as wide as its room: `spark([3.0, 8.0, 5.0])`. For
-/// numbers one reads there is [`chart`](super::chart).
+/// numbers one reads there is [`chart`](fn@super::chart).
 #[track_caller]
 pub fn spark(points: impl IntoIterator<Item = f32>) -> View {
     let points: Vec<f32> = points.into_iter().collect();

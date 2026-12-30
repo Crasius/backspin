@@ -11,7 +11,7 @@ use bsp_i18n::{Text, text};
 use bsp_model::units::ByteSize;
 use bsp_store::library::{FileIdentity, HeldFile};
 
-use super::{Made, ShareTarget, files, mark_of};
+use super::{Made, ShareTarget, files, mark_of, unfinished};
 use crate::target::{PieceDone, Problem, Recorded, RemoteStat, Session, TargetError, names};
 use crate::verify::crc64_of_parts;
 
@@ -32,7 +32,7 @@ pub(super) fn publish(
         let is_other = |error: &TargetError| error.is(Problem::Replaced);
         let refused = |error| if is_other(&error) { TargetError::taken(WHAT) } else { error };
         let mut before = held.map_err(refused)?;
-        before.rename(&files::temp_of(&place, &names::new_id())).map_err(failed)?;
+        before.rename(&unfinished::temp_of(&place, &names::new_id())).map_err(failed)?;
         aside = Some(before);
     }
     if let Err(error) = own.rename(&place) {

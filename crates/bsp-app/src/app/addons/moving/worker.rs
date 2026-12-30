@@ -154,8 +154,9 @@ fn leave((run, folder): (&Run, &Path), seen: &ClipEntry) -> Result<bool, Unable>
         } else {
             Trigger::MovedOut
         };
-        let outcome =
-            delete_clips_if(std::slice::from_ref(&now), trigger, &|taken, now| taken == now);
+        let outcome = delete_clips_if(std::slice::from_ref(&now), trigger, &|taken, now| {
+            taken == now.entry()
+        });
         match outcome.kept_reason(now.id) {
             None => return Ok(!is_elsewhere),
             Some(KeptReason::Changed) => {}

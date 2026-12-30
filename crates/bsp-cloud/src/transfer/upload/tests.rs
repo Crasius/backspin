@@ -10,8 +10,7 @@ use std::sync::{Barrier, Condvar, Mutex};
 use bsp_model::time::TimeSpan;
 
 use super::super::test_support::{Bench, bytes};
-use super::super::{ClipUpload, FileUpload, TRIES, TransferError, Uploaded, retry::FIRST_WAIT};
-use crate::TargetId;
+use super::super::{ClipUpload, TRIES, TransferError, Uploaded, retry::FIRST_WAIT};
 use crate::journal::{Journal, MAX_AGE, MAX_STALLED};
 use crate::target::fake::{Call, FakeTarget, ROOT};
 use crate::target::{
@@ -517,131 +516,52 @@ fn a_journal_that_outlived_its_finished_upload_is_held_against_the_object() {
     assert_eq!((anew.remote.object.as_str(), target.object(NEXT)), (NEXT, Some(bytes(LEN))));
 }
 
-/// An object whose upload was finished and that no copy names goes when the file is another one by
-/// now, by its bytes or by its time: it would lie there for good.
+/// Regression: two PCs with the same video. This one stopped after its journal was written, and the other
+/// one put the very bytes there. This one goes on, finds them, takes them for its copy and lets its file go.
+/// Then the video of the other PC becomes another one before its copy was recorded: its own journal
+/// deleted the object it had made, by its version where there is one, and nobody had the video any more.
+/// No journal deletes an object that is whole, whoever made it, and the new cut goes beside it.
 #[test]
-fn an_object_nobody_will_name_is_taken_back() {
-    for (len, is_told) in [(LEN, false), (LEN, true), (800, false), (800, true)] {
-        let bench = Bench::new("taken-back");
-        let target = FakeTarget::new();
-        let video = bench.file(VIDEO, len);
-        bench.upload(&target, &video, true).unwrap();
-        let time = fs::metadata(&video).unwrap().modified().unwrap();
-        fs::write(&video, vec![9; len]).unwrap();
-        let time = time + std::time::Duration::from_secs(if is_told { 5 } else { 0 });
-        fs::File::options().write(true).open(&video).unwrap().set_modified(time).unwrap();
-        if !is_told {
-            let failed = bench.upload(&target, &video, true);
-            assert!(matches!(failed, Err(TransferError::FileChanged)), "{failed:?}");
-            assert_eq!((target.objects(), bench.journal().exists()), (Vec::new(), false));
-        }
-        let uploaded = bench.upload(&target, &video, true).unwrap();
-        assert_eq!(uploaded.remote.object, OBJECT, "{len} bytes, told: {is_told}");
-        assert_eq!((target.objects().len(), target.object(OBJECT)), (1, Some(vec![9; len])));
-    }
-}
-
-/// The same journal says nothing about what another PC put under the name since, nor about another
-/// target, though the very same clip has the name there: a copy that somebody recorded.
-#[test]
-fn what_the_journal_does_not_prove_is_not_taken_back() {
-    for is_elsewhere in [false, true] {
-        let bench = Bench::new("not-its-own");
-        let (target, other) = (FakeTarget::new(), FakeTarget::new());
-        let video = bench.file(VIDEO, LEN);
-        bench.upload(&target, &video, true).unwrap();
-        let there = Bench::new("the-same-elsewhere");
-        there.upload(&other, &there.file(VIDEO, LEN), true).unwrap();
-        let theirs = target.put_object(OBJECT, b"their clip");
-        fs::write(&video, vec![9; 800]).unwrap();
-        let (id, journal) = (TargetId::new("elsewhere").unwrap(), bench.journal());
-        let uploaded = if is_elsewhere {
-            bench.with(&other, |transfer| {
-                transfer.upload_file(&FileUpload {
-                    clip: Bench::CLIP,
-                    target: &id,
-                    path: &video,
-                    name: VIDEO,
-                    journal: &journal,
-                    checksum: true,
-                })
-            })
-        } else {
-            bench.upload(&target, &video, true)
-        };
-        assert_eq!(uploaded.unwrap().remote.object, NEXT, "elsewhere: {is_elsewhere}");
-        assert_eq!(target.object(&theirs.object), Some(b"their clip".to_vec()));
-        assert_eq!(other.object(OBJECT), Some(bytes(LEN)));
-    }
-}
-
-/// Regression: two PCs with the same video. This one stopped before the end of its parts, the other one
-/// put the very bytes there and let its file go, and then the file here became another one. The journal's
-/// parts prove those bytes and not who sent them: a journal took the other PC's object back by them, by
-/// its version where there is one. Nothing it did not make goes, in this run and by an earlier build's
-/// journal alike, and the new cut goes beside it.
-#[test]
-fn an_upload_that_made_nothing_takes_nothing_back() {
-    for (len, keeps_versions) in [(LEN, false), (LEN, true), (800, false), (800, true)] {
-        let bench = Bench::new("made-nothing");
+fn no_journal_deletes_an_object_another_pc_took_for_its_copy() {
+    let cases = [(800, false, false), (800, true, true), (LEN, true, false), (LEN, false, true)];
+    for (len, keeps_versions, is_told) in cases {
+        let (here, there) = (Bench::new("the-finder"), Bench::new("the-maker"));
         let target = FakeTarget::new();
         if keeps_versions {
             target.keep_versions();
         }
-        let video = bench.file(VIDEO, len);
-        // Every part went, and the end of them did not; of one piece the answer is all that is missing.
+        let video = here.file(VIDEO, len);
         let call = if len == LEN { Call::Finish } else { Call::Send };
         target.fail_next(call, usize::try_from(TRIES).unwrap(), &error(Problem::Unreachable));
-        assert!(bench.upload(&target, &video, true).is_err());
-        let theirs = Bench::new("the-other-pc");
-        let sent = theirs.upload(&target, &theirs.file(VIDEO, len), true).unwrap();
-        assert_eq!(sent.remote.object, OBJECT);
-        fs::write(&video, vec![9; 700]).unwrap();
-        let uploaded = bench.upload(&target, &video, true).unwrap();
-        let name = format!("{len} bytes, versions: {keeps_versions}");
-        assert_eq!(target.object(OBJECT), Some(bytes(len)), "{name}");
-        assert_eq!((uploaded.remote.object.as_str(), unfinished(&target)), (NEXT, 0), "{name}");
-    }
-}
+        assert!(here.upload(&target, &video, true).is_err());
+        assert!(here.journal().exists());
+        target.forget_uploads();
+        let theirs = there.file(VIDEO, len);
+        let made = there.upload(&target, &theirs, true).unwrap();
+        let sent = target.sent_parts().len();
+        let found = here.upload(&target, &video, true).unwrap();
+        assert_eq!((found.remote, target.sent_parts().len()), (made.remote, sent), "{len} bytes");
 
-/// The same for an object that this upload took for its copy because it holds the very bytes: the
-/// answer to its own write was lost, or another PC was first. When the clip then has to go under another
-/// name, because somebody has that of its sidecar, or its file is another one by now, it stays.
-#[test]
-fn an_object_that_was_only_found_there_is_never_taken_back() {
-    for (len, call) in [(800, Call::Send), (LEN, Call::Finish)] {
-        let bench = Bench::new("only-found");
-        let target = FakeTarget::new();
-        let video = bench.file(VIDEO, len);
-        let sidecar = OBJECT.replace("mp4", "json");
-        target.lose_answer(call);
-        let there = sidecar.clone();
-        // Of the looks at the place the one for the found object comes first.
-        target.meanwhile(Call::Stat, move |target| {
-            target.put_object(&there, b"theirs");
-        });
-        let copy = bench.upload_to(&target, &video);
-        assert_eq!((copy.object.as_str(), copy.verified), (NEXT, true), "{len} bytes");
-        assert_eq!(target.object(OBJECT), Some(bytes(len)), "{len} bytes: nobody knows whose");
-        assert_eq!(target.object(&sidecar), Some(b"theirs".to_vec()));
-
-        // Found, and then the file changes before it is recorded.
-        let bench = Bench::new("only-found-changed");
-        let target = FakeTarget::new();
-        let video = bench.file(VIDEO, len);
-        target.lose_answer(call);
-        assert_eq!(bench.upload(&target, &video, true).unwrap().remote.object, OBJECT);
-        fs::write(&video, vec![9; 700]).unwrap();
-        assert_eq!(bench.upload(&target, &video, true).unwrap().remote.object, NEXT);
+        let time = fs::metadata(&theirs).unwrap().modified().unwrap();
+        fs::write(&theirs, vec![9; len]).unwrap();
+        let time = time + std::time::Duration::from_secs(if is_told { 5 } else { 0 });
+        fs::File::options().write(true).open(&theirs).unwrap().set_modified(time).unwrap();
+        if !is_told {
+            let failed = there.upload(&target, &theirs, true);
+            assert!(matches!(failed, Err(TransferError::FileChanged)), "{failed:?}");
+        }
+        let next = there.upload(&target, &theirs, true).unwrap();
+        assert_eq!((next.remote.object.as_str(), target.deleted()), (NEXT, 0), "{len} bytes");
         assert_eq!(target.object(OBJECT), Some(bytes(len)), "{len} bytes");
+        assert_eq!((target.versions_of(OBJECT), unfinished(&target)), (1, 0));
     }
 }
 
-/// What went beside the video goes back with it, the last first, and none that was there already: a
-/// picture of the same bytes may be another PC's.
+/// The name of the sidecar is taken after the rest of the clip went: all of it goes under another name.
+/// What went stays there, for the same reason, and so does what the journal knows nothing of.
 #[test]
-fn what_went_beside_a_clip_goes_back_with_it_and_nothing_else() {
-    let bench = Bench::new("back-beside");
+fn a_clip_that_goes_under_another_name_leaves_what_went() {
+    let bench = Bench::new("left-beside");
     let target = FakeTarget::new();
     let video = bench.file(VIDEO, 800);
     let (picture, input) = (bench.file("cs2/clip.jpg", 300), bench.file("cs2/clip.bspinput", 500));
@@ -661,19 +581,18 @@ fn what_went_beside_a_clip_goes_back_with_it_and_nothing_else() {
     };
     let beside = |extension: &str| OBJECT.replace("mp4", extension);
     let taking = Bent::on_send(&target, |send| {
-        match send {
-            2 => drop(target.put_object(&beside("jpg"), &bytes(300))),
-            4 => drop(target.put_object(&beside("json"), b"theirs")),
-            _ => {}
+        if send == 4 {
+            target.put_object(&beside("json"), b"theirs");
         }
         Ok(())
     });
     let copy = bench.with(&taking, |transfer| transfer.upload_clip(&clip)).unwrap();
-    assert_eq!(copy.object, NEXT);
-    assert_eq!(target.object(&beside("jpg")), Some(bytes(300)), "it was there");
+    assert_eq!((copy.object.as_str(), copy.verified), (NEXT, true));
     assert_eq!(target.object(&beside("json")), Some(b"theirs".to_vec()));
-    assert_eq!((target.object(OBJECT), target.object(&beside("bspinput"))), (None, None));
-    assert_eq!(target.objects().len(), 2 + 4);
+    let left =
+        [OBJECT.to_owned(), beside("jpg"), beside("bspinput")].map(|own| target.object(&own));
+    assert_eq!(left, [800, 300, 500].map(|len| Some(bytes(len))));
+    assert_eq!((target.objects().len(), target.deleted()), (2 * 4, 0));
 }
 
 /// Another PC's clip under the name this one is to have: a video and its sidecar. What lies there.
@@ -703,7 +622,9 @@ fn a_clip_that_has_the_name_already_keeps_its_bytes_and_its_sidecar() {
             target.damage_next(false);
             let failed = bench.upload(&target, &video, false);
             assert!(matches!(failed, Err(TransferError::WrongCopy(_))), "{failed:?}");
-            assert_eq!((lying(&target), target.objects().len()), (theirs.clone(), 2));
+            assert_eq!((lying(&target), target.objects().len()), (theirs.clone(), 3));
+            let broken = target.stat(&RemoteRef::named(NEXT.to_owned())).unwrap();
+            target.delete(&Recorded { object: NEXT.to_owned(), stat: broken }).unwrap();
         }
         // It dies before it asks what the target holds, and the next run finds its own object.
         target.fail_next(Call::Stat, usize::try_from(TRIES).unwrap(), &error(Problem::Busy));
@@ -748,7 +669,7 @@ fn a_name_that_is_taken_while_the_clip_goes_up_stays_with_who_has_it() {
 }
 
 /// The name of a file beside the video is taken in between: the clip goes under another name as a
-/// whole, with its video, and nothing of it stays under the first.
+/// whole, with its video.
 #[test]
 fn a_clip_goes_as_a_whole_when_the_name_of_its_sidecar_is_taken() {
     let bench = Bench::new("taken-beside");
@@ -764,7 +685,7 @@ fn a_clip_goes_as_a_whole_when_the_name_of_its_sidecar_is_taken() {
     let copy = bench.upload_to(&taking, &video);
     assert_eq!((copy.object.as_str(), copy.verified), (NEXT, true));
     let next = NEXT.replace("mp4", "json");
-    assert_eq!(target.objects(), [next, NEXT.to_owned(), sidecar.clone()]);
+    assert_eq!(target.objects(), [next, NEXT.to_owned(), sidecar.clone(), OBJECT.to_owned()]);
     assert_eq!(target.object(&sidecar), Some(b"theirs".to_vec()));
 }
 

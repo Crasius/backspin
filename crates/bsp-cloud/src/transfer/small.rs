@@ -52,9 +52,6 @@ pub(super) struct Sent {
     /// What the copy records of it (`crate::CloudCopy::sent`); `None` for a sidecar that does not
     /// read, and for a layout.
     pub(super) mark: Option<u64>,
-    /// The target's answer said that this upload made it; `false` for one that was there with the very
-    /// bytes (`crate::journal`, What it made).
-    pub(super) is_own: bool,
 }
 
 /// The uploads of files beside the video of a clip, over a transfer (module doc).
@@ -129,15 +126,15 @@ impl Small<'_, '_> {
             checksum,
             over,
         };
-        let (mut backoff, mut is_own) = (self.backoff(), true);
+        let mut backoff = self.backoff();
         let session = self.attempt_on_lane(&mut backoff, text!("call.begin"), || {
             self.target.begin(&object, None)
         })?;
         self.progress.more(plan.size().as_bytes());
         let sent = (1..=plan.count())
-            .map(|number| self.part(&session, &read(number)?, (&mut backoff, &mut is_own)))
+            .map(|number| self.part(&session, &read(number)?, &mut backoff))
             .collect::<Result<Vec<_>, _>>()
-            .and_then(|parts| self.finish(&session, &parts, (&mut backoff, &mut is_own)));
+            .and_then(|parts| self.finish(&session, &parts, &mut backoff));
         if sent.is_err()
             && let Err(error) = Uploading(self.0).abort(&session, &mut backoff)
         {
@@ -146,7 +143,7 @@ impl Small<'_, '_> {
         sent.map(|RemoteRef { object, etag, version }| {
             let etag = etag.unwrap_or_default();
             let stat = RemoteStat { size: plan.size(), etag, version, crc64nvme: None };
-            Sent { own: Recorded { object, stat }, mark: None, is_own }
+            Sent { own: Recorded { object, stat }, mark: None }
         })
     }
 
@@ -154,7 +151,7 @@ impl Small<'_, '_> {
         &self,
         session: &Session,
         part: &Part,
-        (backoff, is_own): (&mut Backoff, &mut bool),
+        backoff: &mut Backoff,
     ) -> Result<PieceDone, TransferError> {
         let len = u64::try_from(part.bytes.len()).unwrap_or(u64::MAX);
         let (number, md5, crc64nvme) = (part.number, Some(part.md5), part.crc64nvme);
@@ -163,12 +160,11 @@ impl Small<'_, '_> {
         // Since the look for a free name the whole video went. Where nothing guards the name the place is
         // asked once more; one of the clip's own is looked at by the target ([`ObjectPlan::over`]).
         let mut looks =
-            is_whole && session.over.is_none() && self.target.guard() == Guard::Versions;
+            is_whole && session.over.is_none() && self.target.guard() != Guard::Condition;
         self.attempt_on_lane(backoff, text!("call.file"), || {
             if std::mem::replace(&mut looks, is_whole)
                 && let Some(own) = Uploading(self.0).lying(session, own)?
             {
-                *is_own = false;
                 return Ok(own);
             }
             let mut body =
@@ -180,7 +176,6 @@ impl Small<'_, '_> {
             }
             match sent {
                 Err(error) if is_whole && error.is(Problem::Taken) => {
-                    *is_own = false;
                     Uploading(self.0).lying(session, own)?.ok_or(error)
                 }
                 sent => sent,
@@ -192,14 +187,13 @@ impl Small<'_, '_> {
         &self,
         session: &Session,
         parts: &[PieceDone],
-        (backoff, is_own): (&mut Backoff, &mut bool),
+        backoff: &mut Backoff,
     ) -> Result<RemoteRef, TransferError> {
         let crc64nvme = crc64_of_parts(parts.iter().map(|part| (part.crc64nvme, part.len)))
             .filter(|_| session.checksum);
         self.attempt_on_lane(backoff, text!("call.finish"), || {
             match self.target.finish(session, parts, crc64nvme) {
                 Err(error) if matches!(error.problem, Problem::Missing | Problem::Taken) => {
-                    *is_own = false;
                     self.made(session, parts)?.ok_or(error)
                 }
                 finished => finished,

@@ -15,6 +15,7 @@ use windows::Win32::Storage::FileSystem::{
 use super::unfinished;
 use crate::limit::Limit;
 use crate::pages::{PAGE, Pages};
+use crate::target::Recorded;
 use crate::verify::{Crc64Nvme, Md5, PartHasher};
 
 /// Bytes moved per call (our own): small enough that a hang-up ends a call within one such
@@ -53,6 +54,15 @@ pub(super) fn version_of(file: &File) -> Option<String> {
     let Ok(FileIdentity::Number { volume, number }) = FileIdentity::of(file) else { return None };
     let (written, changed) = crate::platform::changed(file).ok()?;
     (changed != 0).then(|| format!("{volume:x}-{number:x}-{written:x}-{changed:x}"))
+}
+
+/// Whether the open `file` is the one that was recorded as `own`, changed since or not. A record without
+/// a version names no file.
+pub(super) fn is_of(file: &File, own: &Recorded) -> bool {
+    let which = |version: &String| version.rsplitn(3, '-').nth(2).map(str::to_owned);
+    let (own, now) = (own.stat.version.as_ref(), version_of(file));
+    let own = own.and_then(which);
+    own.is_some() && own == now.as_ref().and_then(which)
 }
 
 /// The names in `folder` in small letters, without the temp files of unfinished copies.

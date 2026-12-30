@@ -198,7 +198,11 @@ impl Samples {
         let work = move || {
             for index in clip.key..=clip.last {
                 let mut sample = samples.spare().unwrap_or_default();
-                clip.file.read_sample(clip.video, index, &mut sample)?;
+                if index == clip.key {
+                    clip.file.read_start(clip.video, index, &mut sample)?;
+                } else {
+                    clip.file.read_sample(clip.video, index, &mut sample)?;
+                }
                 if !samples.put(sample) {
                     break;
                 }

@@ -26,7 +26,9 @@
 //! - [`a_full_chroma_clip_exports_with_a_preset_as_420`]: a 4:4:4 clip through a preset in every
 //!   codec, `ffprobe` reading 4:2:0, its first frame's luma and chroma held against the clip's.
 //! - [`an_exported_part_holds_its_frames_to_the_frame`]: a part of the clip, each frame of the
-//!   result nearest to the clip's frame at its place, not to a neighbour.
+//!   result nearest to the clip's frame at its place, not to a neighbour. The same of clips that are
+//!   stored in another order than they are shown in
+//!   ([`an_exported_part_of_a_reordered_clip_holds_its_frames_to_the_frame`]).
 //!
 //! The export's speed is measured in `speed_measure`.
 
@@ -1150,17 +1152,40 @@ fn an_exported_part_holds_its_frames_to_the_frame() {
     let report = run(&job, &still(), &Control::new(), &mut |_| {}).expect("the export runs");
     assert_eq!(report.frames, 30);
     let all: Vec<usize> = (0..test_support::FRAMES).collect();
-    let clip = decoded(&source, &all);
-    let part = decoded(&destination, &(0..30).collect::<Vec<_>>());
-    for (number, exported) in part.iter().enumerate() {
-        let at = 30 + number;
-        let off = |frame: usize| luma_difference(exported, &clip[frame], &[], false);
+    assert_part(&destination, 30..60, &decoded(&source, &all));
+}
+
+/// The file at `part` holds the frames `of` of `clip`, each one nearer to its own than to those beside it.
+fn assert_part(part: &Path, of: std::ops::Range<usize>, clip: &[Shown]) {
+    let numbers: Vec<usize> = (0..of.len()).collect();
+    for (at, exported) in of.zip(decoded(part, &numbers)) {
+        let off = |frame: usize| luma_difference(&exported, &clip[frame], &[], false);
         let (own, before, after) = (off(at), off(at - 1), off(at + 1));
         assert!(
             own < before && own < after,
-            "frame {number} of the part is the clip's {at}: off by {own:.2}, its neighbours \
-             {before:.2} and {after:.2}"
+            "{}: the clip's frame {at}: off by {own:.2}, its neighbours {before:.2} and {after:.2}",
+            part.display()
         );
+    }
+}
+
+/// Clips other programs wrote (`bsp-decode/tests/fixtures/README.md`, The foreign clips), which are stored in
+/// another order than they are shown in. The part begins among the pictures that are shown before a
+/// keyframe and stored behind it.
+#[test]
+#[ignore = "gpu: a D3D11 device on the high-performance adapter, its hardware encoder and decoder"]
+fn an_exported_part_of_a_reordered_clip_holds_its_frames_to_the_frame() {
+    let dir = TempDir::new("export-reordered");
+    let tested = std::env::var_os("CARGO_MANIFEST_DIR").unwrap();
+    let clips = Path::new(&tested).join("../bsp-decode/tests/fixtures/foreign");
+    let plain = decoded(&clips.join("h264-plain.mp4"), &(0..24).collect::<Vec<_>>());
+    for name in ["h264-open.mp4", "hevc-open.mp4", "hevc-b.mp4"] {
+        let whole = overlay_job(&clips.join(name), dir.join(name), layers(&dir));
+        let range = Some(Trim { start: frames(10), end: frames(19) });
+        let job = Job { range, layers: None, ..whole };
+        let report = run(&job, &still(), &Control::new(), &mut |_| {}).expect("the export runs");
+        assert_eq!(report.frames, 10, "{name}");
+        assert_part(&job.destination, 10..20, &plain);
     }
 }
 

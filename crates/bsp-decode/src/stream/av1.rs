@@ -1,7 +1,7 @@
 //! The AV1 side of `super`: frames, tiles and the eight reference slots of the stream.
 
 use bsp_media::MediaError;
-use bsp_media::codec::av1::frame::{FrameHeader, FrameHeaders, Header, SLOTS, Tiles};
+use bsp_media::codec::av1::frame::{FilmGrain, FrameHeader, FrameHeaders, Header, SLOTS, Tiles};
 use bsp_media::codec::av1::{
     Chroma, OBU_FRAME, OBU_FRAME_HEADER, OBU_SEQUENCE_HEADER, OBU_TILE_GROUP, Obu, Sequence, obus,
 };
@@ -12,7 +12,7 @@ use super::{
     short,
 };
 use crate::error::Refusal;
-use crate::platform::d3d11::dxva::{Av1Parameters, Av1Reference, Plain};
+use crate::platform::d3d11::dxva::{Av1Grain, Av1Parameters, Av1Reference, Plain};
 
 /// No picture (`RefFrameMapTextureIndex`, `Index`).
 const NONE: u8 = 0xff;
@@ -157,8 +157,8 @@ impl Av1Stream {
         }
     }
 
-    /// Whether the picture of `header` is what the card writes: as large as the sequence says, shown
-    /// at that size and without grain.
+    /// Whether the picture of `header` is what the card writes: as large as the sequence says and shown at
+    /// that size.
     fn check(&self, header: &FrameHeader) -> Result<(), Refusal> {
         let own = (header.size.upscaled_width, header.size.height);
         if own != self.coded_size() {
@@ -172,7 +172,7 @@ impl Av1Stream {
             // picture before it once more and says nothing, for FFmpeg's decoder as for this one.
             return Err(Refusal::Kind);
         }
-        if header.film_grain { Err(Refusal::Grain) } else { Ok(()) }
+        Ok(())
     }
 
     /// Reads a tile group (AV1 spec 5.11.1) of the open frame.
@@ -263,6 +263,9 @@ impl Av1Stream {
         p.segmentation_flags =
             byte(flags(&[seg.enabled, seg.update_map, seg.update_data, seg.temporal_update]));
         (p.feature_mask, p.feature_data) = (seg.features, seg.data);
+        if let Some(grain) = &h.film_grain {
+            p.film_grain = film_grain(s, grain);
+        }
         p
     }
 
@@ -299,8 +302,7 @@ fn coding_tools(s: &Sequence, h: &FrameHeader) -> u32 {
         h.force_integer_mv,
         s.has_cdef,
         s.has_restoration,
-        // Film grain: a frame that asks for it is refused (`Av1Stream::check`).
-        false,
+        s.has_film_grain,
         h.allow_intrabc,
         h.allow_high_precision_mv,
         h.is_motion_mode_switchable,
@@ -310,7 +312,7 @@ fn coding_tools(s: &Sequence, h: &FrameHeader) -> u32 {
         h.reference_select,
         h.skip_mode_present,
         h.reduced_tx_set,
-        // Super-resolution: refused as the film grain is.
+        // Super-resolution: a frame that asks for it is refused (`Av1Stream::check`).
         false,
     ]);
     // reference_frame_update: a frame that is decoded always ends with it.
@@ -329,6 +331,27 @@ fn format(s: &Sequence, h: &FrameHeader) -> u8 {
         chroma == Chroma::Mono,
     ]);
     h.frame_type as u8 | byte(rest) << 2
+}
+
+/// The grain, which the card adds to the picture it writes and leaves out of the references it keeps.
+fn film_grain(s: &Sequence, g: &FilmGrain) -> Av1Grain {
+    let is_identity = s.info.color.is_some_and(|colour| colour.matrix == 0);
+    let low = u32::from(g.scaling_minus_8) << 1
+        | u32::from(g.chroma_from_luma) << 3
+        | u32::from(g.ar_coeff_lag) << 4
+        | u32::from(g.ar_coeff_shift_minus_6) << 6
+        | u32::from(g.scale_shift) << 8;
+    let mut p = Av1Grain::zeroed();
+    p.flags = short(1 | low | flags(&[g.has_overlap, g.is_clipped, is_identity]) << 10);
+    p.seed = g.seed;
+    (p.points_y, p.num_y_points) = (g.points_y, g.num_y_points);
+    (p.points_cb, p.num_cb_points) = (g.points_cb, g.num_cb_points);
+    (p.points_cr, p.num_cr_points) = (g.points_cr, g.num_cr_points);
+    (p.ar_coeffs_y, p.ar_coeffs_cb) = (g.ar_coeffs_y, g.ar_coeffs_cb);
+    p.ar_coeffs_cr = g.ar_coeffs_cr;
+    (p.cb_mult, p.cb_luma_mult, p.cb_offset) = (g.cb.mult, g.cb.luma_mult, g.cb.offset);
+    (p.cr_mult, p.cr_luma_mult, p.cr_offset) = (g.cr.mult, g.cr.luma_mult, g.cr.offset);
+    p
 }
 
 fn loop_filter(p: &mut Av1Parameters, h: &FrameHeader) {

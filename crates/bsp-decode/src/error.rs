@@ -58,8 +58,6 @@ pub enum Refusal {
     Crop,
     /// Pictures of another size or format on the way.
     Changes,
-    /// Pictures that were left out and that others refer to.
-    Gaps,
     /// A tool of the codec that no card is told about here: interlaced pictures, for one.
     Kind,
 }
@@ -101,7 +99,6 @@ fn refusal_sentence(codec: VideoCodec, why: Refusal) -> &'static str {
         (Refusal::Grain, _) => t!("refused.grain"),
         (Refusal::Crop, _) => t!("refused.crop"),
         (Refusal::Changes, _) => t!("refused.changes"),
-        (Refusal::Gaps, _) => t!("refused.gaps"),
         (Refusal::Kind, _) => t!("refused.kind"),
         (Refusal::Codec, VideoCodec::Av1) => t!("refused.av1.codec"),
         (Refusal::Codec, VideoCodec::Hevc) => t!("refused.hevc.codec"),

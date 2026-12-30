@@ -12,7 +12,6 @@
     "grain": "Dieses Video verlangt Filmkorn über dem Bild. Das kann Backspin nicht.",
     "crop": "Dieses Video beschneidet sein Bild auf eine Art, die Backspin nicht zeigen kann.",
     "changes": "Dieses Video wechselt unterwegs die Größe oder das Format seines Bildes. Das kann Backspin nicht abspielen.",
-    "gaps": "Dieses Video lässt Bilder aus, auf denen andere aufbauen. Das kann Backspin nicht abspielen.",
     "kind": "Diese Art von Video kann Backspin nicht abspielen.",
     "av1": {
       "codec": "Diese Grafikkarte kann AV1 nicht dekodieren.",

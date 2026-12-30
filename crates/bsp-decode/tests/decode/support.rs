@@ -19,6 +19,8 @@ pub struct Clip {
     pub path: PathBuf,
     pub config: VideoConfig,
     pub samples: Vec<Vec<u8>>,
+    /// Each keyframe's sample alone, for a decoder that starts there; empty for other frames.
+    pub starts: Vec<Vec<u8>>,
     pub keyframes: Vec<bool>,
     /// The folder of a clip that a test wrote.
     _dir: Option<TempDir>,
@@ -41,15 +43,18 @@ impl Clip {
         let track = file.video_track().unwrap();
         let config = file.track(track).unwrap().spec.as_video().unwrap().config.clone();
         let infos = file.samples(track);
-        let samples = (0..infos.len())
-            .map(|index| {
-                let mut sample = Vec::new();
-                file.read_sample(track, index, &mut sample).unwrap();
-                sample
-            })
-            .collect();
+        let (mut samples, mut starts) = (Vec::new(), Vec::new());
+        for (index, info) in infos.iter().enumerate() {
+            let (mut sample, mut start) = (Vec::new(), Vec::new());
+            file.read_sample(track, index, &mut sample).unwrap();
+            if info.keyframe {
+                file.read_start(track, index, &mut start).unwrap();
+            }
+            samples.push(sample);
+            starts.push(start);
+        }
         let keyframes = infos.iter().map(|info| info.keyframe).collect();
-        Self { path, config, samples, keyframes, _dir: None }
+        Self { path, config, samples, starts, keyframes, _dir: None }
     }
 
     /// The `index`th sample, as the player hands it to the decoder (it may be rewritten).

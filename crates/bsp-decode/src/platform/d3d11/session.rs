@@ -55,7 +55,7 @@ impl D3d11Session {
             tracing::info!(?why, ?shape, gpu = device.adapter_name(), "decode: refused");
             shape.refused(why)
         })?;
-        let shown = FrameSize::new(shape.width, shape.height);
+        let shown = (stream.origin(), FrameSize::new(shape.width, shape.height));
         let decoder = video.open(&offer, shown, stream.slots(), frames)?;
         Ok(Self { shape, stream, decoder, ready: VecDeque::new() })
     }

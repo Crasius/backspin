@@ -11,7 +11,7 @@ use bsp_media::test_support::{TempDir, write_clip, write_full_chroma_clip, write
 use bsp_media::{Mp4File, VideoConfig};
 use bsp_model::clip::VideoCodec;
 
-use super::{Parameters, Slice, Step, Stream};
+use super::{Parameters, Picture, Slice, Step, Stream};
 use crate::platform::d3d11::dxva::bytes;
 
 /// A clip's stream, its samples and which of them are keyframes.
@@ -19,7 +19,8 @@ struct Clip {
     config: VideoConfig,
     stream: Stream,
     samples: Vec<Vec<u8>>,
-    keyframes: Vec<bool>,
+    /// Each keyframe's sample alone, for a stream that starts there; `None` for other frames.
+    starts: Vec<Option<Vec<u8>>>,
 }
 
 fn open(path: &Path) -> Clip {
@@ -32,9 +33,14 @@ fn open(path: &Path) -> Clip {
         file.read_sample(track, index, &mut sample).unwrap();
         sample
     };
+    let start = |index: usize| {
+        let mut start = Vec::new();
+        file.read_start(track, index, &mut start).unwrap();
+        infos[index].keyframe.then_some(start)
+    };
     let samples = (0..infos.len()).map(sample).collect();
-    let keyframes = infos.iter().map(|info| info.keyframe).collect();
-    Clip { stream: Stream::of(&config).unwrap(), config, samples, keyframes }
+    let starts = (0..infos.len()).map(start).collect();
+    Clip { stream: Stream::of(&config).unwrap(), config, samples, starts }
 }
 
 fn clips() -> Vec<(&'static str, Clip)> {
@@ -131,10 +137,77 @@ fn a_flush_starts_again_at_a_keyframe_and_nowhere_else() {
         clip.stream.flush();
         assert!(clip.stream.read(&clip.samples[8]).is_err(), "{name}: without its references");
         clip.stream.flush();
-        let key = clip.keyframes.iter().rposition(|keyframe| *keyframe).unwrap();
+        let key = clip.starts.iter().rposition(Option::is_some).unwrap();
         for sample in &clip.samples[key..] {
             clip.stream.read(sample).unwrap();
         }
+    }
+}
+
+/// The place of a picture in the order shown, as the card is told it.
+fn order_of(picture: &Picture) -> i32 {
+    match &picture.parameters {
+        Parameters::Hevc(p) => p.curr_pic_order_cnt,
+        Parameters::H264(p) => {
+            let [top, _] = p.curr_field_order_cnt;
+            top
+        }
+        Parameters::Av1(_) | Parameters::HevcRange(_) => panic!("no such clip"),
+    }
+}
+
+/// Clips whose frames are stored in another order than shown: each sample shows the next frame, and none
+/// is decoded into a slot whose picture still waits.
+#[test]
+fn pictures_go_out_in_the_order_shown_and_wait_in_a_slot_of_their_own() {
+    // How many frames each count of the order has: an open group goes on with the one before.
+    let clips =
+        [("h264-b", 12), ("h264-open", 24), ("h264-gaps", 7), ("hevc-b", 12), ("hevc-open", 24)];
+    for (name, count) in clips {
+        let (_, mut clip) = foreign(name);
+        let (mut waiting, mut shown, mut most) = (Vec::<(u8, i32)>::new(), Vec::new(), 0);
+        for (index, sample) in clip.samples.iter().enumerate() {
+            for step in clip.stream.read(sample).unwrap() {
+                match step {
+                    Step::Decode(picture) => {
+                        let is_free = waiting.iter().all(|(slot, _)| *slot != picture.slot);
+                        assert!(is_free && picture.slot < clip.stream.slots(), "{name} {index}");
+                        waiting.push((picture.slot, order_of(&picture)));
+                    }
+                    Step::Show(slot) => {
+                        let at = waiting.iter().position(|(own, _)| *own == slot).unwrap();
+                        shown.push(waiting.swap_remove(at).1);
+                    }
+                }
+            }
+            assert_eq!(shown.len(), index + 1, "{name}: one a sample");
+            most = most.max(waiting.len());
+        }
+        assert!(waiting.is_empty() && (most > 0 || name == "h264-gaps"), "{name}: {most}");
+        let groups = shown.chunk_by(|before, after| before < after);
+        assert!(groups.into_iter().all(|group| group.len() == count), "{name}: {shown:?}");
+    }
+}
+
+/// A group whose keyframe others lead: from the keyframe on it decodes without them, and one that comes
+/// all the same is an error, since the frames it needs are not there.
+#[test]
+fn a_keyframe_that_others_lead_starts_a_stream_without_them() {
+    for name in ["h264-open", "hevc-open"] {
+        let (_, mut clip) = foreign(name);
+        let key = clip.starts.iter().rposition(Option::is_some).unwrap();
+        assert!(clip.samples[key].is_empty(), "{name}: it came along with the first that leads it");
+        let start = clip.starts[key].clone().unwrap();
+        clip.stream.read(&start).unwrap();
+        for sample in &clip.samples[key + 1..] {
+            clip.stream.read(sample).unwrap();
+        }
+        clip.stream.flush();
+        clip.stream.read(&start).unwrap();
+        let leads = clip.samples[..key].iter().rposition(|sample| !sample.is_empty()).unwrap();
+        assert!(clip.stream.read(&clip.samples[leads]).is_err(), "{name}");
+        clip.stream.flush();
+        assert!(clip.stream.read(&clip.samples[key - 2]).is_err(), "{name}: both at once");
     }
 }
 
@@ -142,8 +215,11 @@ fn a_flush_starts_again_at_a_keyframe_and_nowhere_else() {
 /// the process, which aborts on a panic.
 #[test]
 fn damaged_and_cut_samples_are_errors_never_panics() {
-    for (name, mut clip) in clips() {
+    for (name, mut clip) in clips().into_iter().chain(["h264-b", "hevc-b"].map(foreign)) {
         for (index, sample) in clip.samples.iter().enumerate().take(4) {
+            if sample.is_empty() {
+                continue;
+            }
             // Every bit of the headers, then bytes all over the sample.
             let bits = (0..sample.len().min(96) * 8).map(|bit| (bit / 8, 1_u8 << (bit % 8)));
             let spread = (0..400).map(|n| (n * 7919 % sample.len(), 0xff));
@@ -158,7 +234,9 @@ fn damaged_and_cut_samples_are_errors_never_panics() {
                 // What the damage left behind does not break the next one either.
                 drop(clip.stream.read(&clip.samples[index + 1]));
             }
-            for cut in 0..sample.len().min(200) {
+            // The first of two samples is a whole one, which only the reader of the file can miss.
+            let is_one = !name.ends_with("-b");
+            for cut in (0..sample.len().min(200)).filter(|_| is_one) {
                 clip.stream.flush();
                 for before in &clip.samples[..index] {
                     clip.stream.read(before).unwrap();
@@ -172,13 +250,14 @@ fn damaged_and_cut_samples_are_errors_never_panics() {
 /// Nothing of `clip` reads from sample `from` to its next keyframe, and from there on the card is told
 /// what a new stream tells it.
 fn waits_for_the_next_keyframe(name: &str, clip: &mut Clip, from: usize) {
-    let key = from + clip.keyframes[from..].iter().position(|key| *key).unwrap();
+    let key = from + clip.starts[from..].iter().position(Option::is_some).unwrap();
     for index in from..key {
         let read = clip.stream.read(&clip.samples[index]);
         assert!(read.is_err(), "{name} {index}: refers to what is not there");
     }
     let mut fresh = Stream::of(&clip.config).unwrap();
-    for (index, sample) in clip.samples.iter().enumerate().skip(key) {
+    let start = clip.starts[key].iter().chain(&clip.samples[key + 1..]);
+    for (index, sample) in (key..).zip(start) {
         let both = [&mut clip.stream, &mut fresh].map(|stream| told(&stream.read(sample).unwrap()));
         assert_eq!(both[0], both[1], "{name} {index}");
     }
@@ -188,6 +267,7 @@ fn waits_for_the_next_keyframe(name: &str, clip: &mut Clip, from: usize) {
 #[test]
 fn after_a_cut_sample_nothing_is_decoded_before_the_next_keyframe() {
     let names = ["av1-hidden", "av1-ids", "av1-tiles", "h264-slices", "hevc-slices"];
+    let names = names.into_iter().chain(["h264-b", "h264-open", "hevc-b", "hevc-open"]);
     for (name, mut clip) in clips().into_iter().chain(names.map(foreign)) {
         for lost in 0..4 {
             clip.stream = Stream::of(&clip.config).unwrap();
@@ -195,6 +275,9 @@ fn after_a_cut_sample_nothing_is_decoded_before_the_next_keyframe() {
                 clip.stream.read(sample).unwrap();
             }
             let whole = &clip.samples[lost];
+            if whole.is_empty() {
+                continue;
+            }
             let cut = clip.stream.read(&whole[..whole.len() - 1]);
             assert!(cut.is_err(), "{name} {lost}: without its last byte");
             waits_for_the_next_keyframe(name, &mut clip, lost + 1);

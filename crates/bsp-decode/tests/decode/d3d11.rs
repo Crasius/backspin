@@ -12,6 +12,7 @@ use bsp_decode::{DecodeError, Decoded, Decoder, EVERY, Gpu, Output, download};
 use bsp_gpu::{
     Adapter, AdapterChoice, ColourRange, Composer, Composition, GpuDevice, OutputFormat, OutputPool,
 };
+use bsp_media::RgbaImage;
 use bsp_media::codec::av1::Chroma;
 use bsp_media::codec::nal::annex_b_units;
 use bsp_model::time::TimeSpan;
@@ -36,7 +37,7 @@ fn is_due(device: &GpuDevice, clip: &Clip) -> bool {
     clip.config.info().chroma != Chroma::Yuv444 || device.adapter().vendor != 0x1002
 }
 
-/// Sends the samples from `from` on and gives `take` every frame that comes out, which is each one
+/// Sends the samples from the keyframe `from` on and gives `take` every frame that comes out, which is each one
 /// that is `wanted`, in their order.
 fn play(
     decoder: &mut Decoder,
@@ -56,7 +57,9 @@ fn play(
     };
     decoder.prime().unwrap();
     for index in from..clip.samples.len() {
-        decoder.send(&mut clip.sample(index), i64::try_from(index).unwrap(), wanted).unwrap();
+        let mut sample =
+            if index == from { clip.starts[index].clone() } else { clip.sample(index) };
+        decoder.send(&mut sample, i64::try_from(index).unwrap(), wanted).unwrap();
         while let Some(output) = decoder.receive(wanted).unwrap() {
             keep(output);
         }
@@ -122,11 +125,19 @@ fn every_frame_of_the_foreign_clips_matches_ffmpegs_hash_on_every_card() {
     let clips = [
         "h264-plain",
         "h264-slices",
+        "h264-b",
+        "h264-open",
+        "h264-crop",
+        "h264-gaps",
         "hevc-plain",
         "hevc-slices",
+        "hevc-b",
+        "hevc-open",
+        "hevc-crop",
         "av1-hidden",
         "av1-ids",
         "av1-tiles",
+        "av1-grain",
     ];
     let devices = devices();
     for name in clips {
@@ -216,6 +227,54 @@ fn decoders_stills_and_drawing_share_a_device_on_every_card() {
                 }
             });
         });
+    }
+}
+
+/// How far two stills are apart where `part` lies in `whole`, from its pixel `[left, top]` on.
+fn apart(whole: &RgbaImage, part: &RgbaImage, [left, top]: [usize; 2]) -> u64 {
+    let row = |image: &RgbaImage, y: usize, from: usize| {
+        let start = (y * image.width as usize + from) * 4;
+        image.pixels[start..start + part.width as usize * 4].to_vec()
+    };
+    let rows = (0..part.height as usize).map(|y| (row(whole, y + top, left), row(part, y, 0)));
+    let off = |(a, b): (Vec<u8>, Vec<u8>)| -> u64 {
+        a.iter().zip(&b).map(|(a, b)| u64::from(a.abs_diff(*b))).sum()
+    };
+    rows.map(off).sum()
+}
+
+/// A still of a clip that is stored in another order than it is shown in, or is cropped, is the picture
+/// shown then: nearer to the same one of the plain clip than to those beside it.
+#[test]
+#[ignore = "gpu: needs a graphics card; run alone without game mode"]
+fn a_still_of_a_foreign_clip_is_the_picture_shown_then_on_every_card() {
+    let tested = std::env::var_os("CARGO_MANIFEST_DIR").unwrap();
+    let folder = Path::new(&tested).join("tests/fixtures/foreign");
+    let foreign = [
+        ("h264-b", [0, 0]),
+        ("h264-open", [0, 0]),
+        ("hevc-open", [0, 0]),
+        ("h264-crop", [6, 4]),
+        ("hevc-crop", [6, 4]),
+    ];
+    for adapter in bsp_gpu::list_adapters().unwrap() {
+        let mut maker = Maker::on(Gpu::of(AdapterChoice::Luid(adapter.luid)).unwrap());
+        let mut stills = |name: &str| {
+            let path = folder.join(name).with_extension("mp4");
+            // Within each of the 24 frames, 30 a second.
+            let at = (0..24).map(|frame| TimeSpan::from_hns((frame * 2 + 1) * 10_000_000 / 60));
+            let mut still = |at| maker.still(Still { path: &path, at, earliest: at, width: 320 });
+            at.map(|at| still(at).unwrap()).collect::<Vec<_>>()
+        };
+        let plain = stills("h264-plain");
+        for (name, corner) in foreign {
+            for (at, own) in stills(name).iter().enumerate() {
+                let off = |other: usize| apart(&plain[other], own, corner);
+                let beside = [at.wrapping_sub(1), at + 1].into_iter().filter(|at| *at < 24);
+                let nearest = beside.map(off).min().unwrap();
+                assert!(off(at) < nearest, "{}: {name}: frame {at}", adapter.name);
+            }
+        }
     }
 }
 

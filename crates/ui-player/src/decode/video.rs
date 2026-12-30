@@ -122,7 +122,7 @@ impl VideoPart {
         let source = file.track(track).ok_or(FailReason::NoVideo)?;
         let spec = source.spec.as_video().ok_or(FailReason::NoVideo)?;
         let info = spec.config.info();
-        let first = bsp_decode::check(file, track).map_err(FailReason::Video)?;
+        let first = bsp_decode::check_plain(file, track).map_err(FailReason::Video)?;
         let index = VideoIndex::new(&Timing::of(source)).ok_or(FailReason::Damaged)?;
         let decoder = Decoder::open(gpu, &spec.config, POOL_FRAMES).map_err(FailReason::Video)?;
         Ok(Self {
@@ -285,15 +285,19 @@ impl VideoPart {
     }
 
     fn feed(&mut self, file: &Mp4File, sink: &mut Sink<'_>) -> Result<(), SampleError> {
-        if !self.primed {
+        let is_start = !std::mem::replace(&mut self.primed, true);
+        if is_start {
             self.decoder.prime()?;
-            self.primed = true;
         }
         let index = self.fed;
         // Counted before the send, so a failed sample is skipped by the recovery.
         self.fed += 1;
         match self.first.take() {
             Some(first) if first.index == index => self.sample = first.bytes,
+            _ if is_start => {
+                let read = file.read_start(self.track, index, &mut self.sample);
+                read.map_err(SampleError::Read)?;
+            }
             _ => {
                 let read = file.read_sample(self.track, index, &mut self.sample);
                 read.map_err(SampleError::Read)?;

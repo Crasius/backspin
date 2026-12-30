@@ -11,7 +11,6 @@
 //!   hints of all references in a frame that is resilient against errors, and whether a frame may be
 //!   shown again. A slot that holds another frame is empty from then on ([`FrameHeaders::is_empty`]), and
 //!   a header that refers to an empty slot is an error.
-//! - **Film grain** is read over: [`FrameHeader::film_grain`] says that a frame asks for it.
 //! - Written from the spec. The names are the spec's, in snake case, so a field can be looked up.
 //!
 //! A damaged header ends in an error, never in a panic (RS-DONT-04): slots, tiles and points are
@@ -178,6 +177,41 @@ impl Motion {
     }
 }
 
+/// `film_grain_params()` (5.9.30): the noise that is added to a picture as it is shown. The coefficients
+/// and offsets stand as they are coded.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FilmGrain {
+    pub seed: u16,
+    /// The scaling functions: a value and its scale at each point.
+    pub points_y: [[u8; 2]; 14],
+    pub num_y_points: u8,
+    pub points_cb: [[u8; 2]; 10],
+    pub num_cb_points: u8,
+    pub points_cr: [[u8; 2]; 10],
+    pub num_cr_points: u8,
+    pub chroma_from_luma: bool,
+    pub scaling_minus_8: u8,
+    pub ar_coeff_lag: u8,
+    pub ar_coeffs_y: [u8; 24],
+    pub ar_coeffs_cb: [u8; 25],
+    pub ar_coeffs_cr: [u8; 25],
+    pub ar_coeff_shift_minus_6: u8,
+    pub scale_shift: u8,
+    pub cb: GrainBlend,
+    pub cr: GrainBlend,
+    pub has_overlap: bool,
+    /// `clip_to_restricted_range`.
+    pub is_clipped: bool,
+}
+
+/// How a chroma plane's grain follows its own value and the luma's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GrainBlend {
+    pub mult: u8,
+    pub luma_mult: u8,
+    pub offset: u16,
+}
+
 /// One frame header (module doc).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[expect(clippy::struct_excessive_bools, reason = "the flags of the spec's syntax")]
@@ -219,8 +253,8 @@ pub struct FrameHeader {
     pub reduced_tx_set: bool,
     /// Towards each of the seven references.
     pub motion: [Motion; REFS],
-    /// `apply_grain`: noise is added to the picture that is shown.
-    pub film_grain: bool,
+    /// The noise that is added to the picture that is shown, if any is.
+    pub film_grain: Option<FilmGrain>,
 }
 
 /// What [`FrameHeaders::read`] found.
@@ -608,8 +642,15 @@ impl Reading<'_, '_> {
                 *motion = tools::motion(&mut self.b, previous, h.allow_high_precision_mv)?;
             }
         }
-        if s.has_film_grain && (h.show_frame || h.showable_frame) {
-            h.film_grain = tools::film_grain(&mut self.b, s, h.frame_type)?;
+        if s.has_film_grain && (h.show_frame || h.showable_frame) && self.b.flag()? {
+            let (slots, stale) = (self.slots, self.stale);
+            let of_reference = |slot: u8| {
+                let is_held = h.ref_frame_idx.contains(&slot) && stale >> slot & 1 == 0;
+                let held = slots.get(usize::from(slot)).and_then(Option::as_ref);
+                let held = held.filter(|_| is_held).ok_or_else(missing)?;
+                Ok(held.header.film_grain)
+            };
+            h.film_grain = tools::film_grain(&mut self.b, s, h.frame_type, of_reference)?;
         }
         Ok(())
     }

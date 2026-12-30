@@ -159,11 +159,11 @@ impl<'a> VideoDevice<'a> {
     }
 
     /// The decoder of `offer` with `slots` pictures, or as many as the card asks for at least, of
-    /// whose `shown` part `leases` may be out at once.
+    /// whose shown part, given by its first sample and its size, `leases` may be out at once.
     pub(super) fn open(
         &self,
         offer: &Offer,
-        shown: FrameSize,
+        ((left, top), shown): ((u32, u32), FrameSize),
         slots: u8,
         leases: usize,
     ) -> Result<VideoDecoder, DecodeError> {
@@ -173,7 +173,7 @@ impl<'a> VideoDevice<'a> {
             .map_err(|e| failed("CreateVideoDecoder", &e))?;
         let least = u8::try_from(config.ConfigMinRenderTargetBuffCount).unwrap_or(u8::MAX);
         let slots = slots.max(least);
-        let layout = PictureLayout { format, stored, shown, slots, leases };
+        let layout = PictureLayout { format, stored, shown, origin: [left, top], slots, leases };
         let pictures = PictureArray::new(Arc::clone(self.gpu), layout).map_err(|error| {
             tracing::warn!(%error, "decode: no textures for the pictures");
             empty("the pictures' textures")

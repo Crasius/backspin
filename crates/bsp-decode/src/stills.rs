@@ -265,7 +265,11 @@ impl Maker {
         let is_wanted = |pts| pts == wanted;
         let (mut sample, mut found) = (Vec::new(), None);
         for at in shown.key..=shown.frame {
-            file.read_sample(index, at, &mut sample)?;
+            if at == shown.key {
+                file.read_start(index, at, &mut sample)?;
+            } else {
+                file.read_sample(index, at, &mut sample)?;
+            }
             decoder.send(&mut sample, i64::try_from(at).unwrap_or(i64::MAX), &is_wanted)?;
             while let Some(output) = decoder.receive(&is_wanted)? {
                 found = found.or(output.frame);

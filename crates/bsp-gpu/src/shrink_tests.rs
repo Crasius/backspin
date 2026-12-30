@@ -21,7 +21,8 @@ fn value(x: usize, y: usize, channel: usize, bits: u32) -> u32 {
 
 /// The test's picture on the card in `format`.
 fn picture(device: &Arc<GpuDevice>, format: PictureFormat) -> PictureLease {
-    let layout = PictureLayout { format, stored: SIZE, shown: SIZE, slots: 2, leases: 1 };
+    let layout =
+        PictureLayout { format, stored: SIZE, shown: SIZE, origin: [0; 2], slots: 2, leases: 1 };
     let array = PictureArray::new(Arc::clone(device), layout).unwrap();
     let (width, height) = (SIZE.width as usize, SIZE.height as usize);
     let bits = u32::from(format.bit_depth());
@@ -162,7 +163,8 @@ fn one_pixel_of_a_large_picture_in_ten_bits_is_its_mean() {
     let device = Arc::new(device());
     let size = FrameSize::new(3840, 2160);
     let format = PictureFormat::P010;
-    let layout = PictureLayout { format, stored: size, shown: size, slots: 1, leases: 1 };
+    let layout =
+        PictureLayout { format, stored: size, shown: size, origin: [0; 2], slots: 1, leases: 1 };
     let array = PictureArray::new(Arc::clone(&device), layout).unwrap();
     let samples = 3840 * 2160 * 3 / 2;
     let bytes: Vec<u8> = std::iter::repeat_n([0, 0x80], samples).flatten().collect();

@@ -108,6 +108,9 @@ pub struct Sps {
     pub log2_max_poc_lsb: u8,
     /// `sps_max_dec_pic_buffering_minus1` of the highest layer.
     pub max_dec_pic_buffering_minus1: u8,
+    /// `sps_max_num_reorder_pics` of the highest layer: the most pictures that are decoded before one
+    /// and shown after it.
+    pub max_num_reorder: u8,
     pub log2_min_cb_minus3: u8,
     pub log2_diff_cb: u8,
     pub log2_min_tb_minus2: u8,
@@ -337,10 +340,10 @@ pub fn sps(nal: &[u8]) -> Result<Sps> {
     let height = cropped(coded.1, unit_y, top, bottom)?;
     let (luma, bit_depth_chroma) = (depth_of(b.ue()?)?, depth_of(b.ue()?)?);
     let log2_max_poc_lsb = b.ue_to(12)? + 4;
-    let mut max_dec_pic_buffering_minus1 = 0;
+    let (mut max_dec_pic_buffering_minus1, mut max_num_reorder) = (0, 0);
     for _ in if b.flag()? { 0 } else { sub_layers }..=sub_layers {
         max_dec_pic_buffering_minus1 = b.ue_to(15)?;
-        b.ue()?; // sps_max_num_reorder_pics
+        max_num_reorder = b.ue_to(15)?;
         b.ue()?; // sps_max_latency_increase_plus1
     }
     let (log2_min_cb_minus3, log2_diff_cb) = (b.ue_to(3)?, b.ue_to(3)?);
@@ -371,6 +374,7 @@ pub fn sps(nal: &[u8]) -> Result<Sps> {
         coded,
         log2_max_poc_lsb,
         max_dec_pic_buffering_minus1,
+        max_num_reorder,
         log2_min_cb_minus3,
         log2_diff_cb,
         log2_min_tb_minus2,

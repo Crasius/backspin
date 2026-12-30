@@ -146,7 +146,8 @@ impl Planes {
         let (width, height) = sides(self.size);
         let stored = FrameSize::new(self.size.width.next_multiple_of(128), self.size.height + 16);
         let format = PictureFormat::Nv12;
-        let layout = PictureLayout { format, stored, shown: self.size, slots: 3, leases: 1 };
+        let layout =
+            PictureLayout { format, stored, shown: self.size, origin: [0; 2], slots: 3, leases: 1 };
         let array = PictureArray::new(Arc::clone(device), layout).unwrap();
         let (wide, high) = sides(stored);
         let mut bytes = vec![77; wide * high * 3 / 2];
@@ -323,7 +324,8 @@ fn a_full_chroma_picture_takes_the_mean_of_each_block() {
     let size = FrameSize::new(128, 64);
     let packed = noise.bytes(128 * 64 * 4);
     let format = PictureFormat::Ayuv;
-    let layout = PictureLayout { format, stored: size, shown: size, slots: 1, leases: 1 };
+    let layout =
+        PictureLayout { format, stored: size, shown: size, origin: [0; 2], slots: 1, leases: 1 };
     let array = PictureArray::new(Arc::clone(&device), layout).unwrap();
     array.upload(0, &packed, 128 * 4);
     let source = array.take(0).unwrap();

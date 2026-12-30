@@ -200,7 +200,6 @@ const fn undecodable(error: DecodeError) -> Undecodable {
                 Refusal::Grain => DecodeLack::Grain,
                 Refusal::Crop => DecodeLack::Crop,
                 Refusal::Changes => DecodeLack::Changes,
-                Refusal::Gaps => DecodeLack::Gaps,
                 Refusal::Kind => DecodeLack::Kind,
             };
             Undecodable::Refused { codec, full_chroma, bit_depth, lacks }

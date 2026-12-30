@@ -45,7 +45,7 @@ mod stream;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 
-pub use contract::{FirstSample, check};
+pub use contract::{FirstSample, check, check_plain};
 pub use decoder::{Decoded, Decoder, EVERY, Output, Wanted};
 pub use error::{DecodeError, Refusal, RuntimeState};
 pub use gpu::{Backend, Gpu, full_chroma, process, select};

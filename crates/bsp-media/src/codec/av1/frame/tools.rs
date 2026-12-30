@@ -4,8 +4,8 @@
 //! global motion can warp (7.11.3.6).
 
 use super::{
-    Cdef, FEATURES, FrameSize, FrameType, LoopFilter, MAX_TILES, Motion, NO_PRIMARY, Quantization,
-    REFS, Restoration, SEGMENTS, SLOTS, Segmentation, Tiles,
+    Cdef, FEATURES, FilmGrain, FrameSize, FrameType, GrainBlend, LoopFilter, MAX_TILES, Motion,
+    NO_PRIMARY, Quantization, REFS, Restoration, SEGMENTS, SLOTS, Segmentation, Tiles,
 };
 use crate::codec::av1::Chroma;
 use crate::codec::av1::sequence::Sequence;
@@ -444,43 +444,70 @@ pub(super) fn is_warp_valid(params: &[i32; 6]) -> bool {
     4 * alpha + 7 * beta < one && 4 * gamma + 4 * delta < one
 }
 
-/// `film_grain_params()` (5.9.30), read over (module doc of `frame`); `apply_grain`.
-pub(super) fn film_grain(b: &mut Bits<'_>, s: &Sequence, frame: FrameType) -> Result<bool> {
-    if !b.flag()? {
-        return Ok(false);
-    }
-    b.bits(16)?; // grain_seed
-    // update_grain: without it the frame takes over the grain of a reference.
+/// `film_grain_params()` (5.9.30) behind `apply_grain`. `of_reference` finds the grain of the frame in a
+/// slot, which a frame may take over with a seed of its own.
+pub(super) fn film_grain(
+    b: &mut Bits<'_>,
+    s: &Sequence,
+    frame: FrameType,
+    of_reference: impl Fn(u8) -> Result<Option<FilmGrain>>,
+) -> Result<Option<FilmGrain>> {
+    let seed = u16::try_from(b.bits(16)?).unwrap_or(0);
+    // update_grain
     if frame == FrameType::Inter && !b.flag()? {
-        b.bits(3)?; // film_grain_params_ref_idx
-        return Ok(true);
+        let grain = of_reference(b.small(3)?)?;
+        return Ok(grain.map(|grain| FilmGrain { seed, ..grain }));
     }
-    let points = |b: &mut Bits<'_>| {
-        let count = b.bits(4)?;
-        b.skip(16 * usize::try_from(count).unwrap_or(0))?;
-        Ok::<bool, MediaError>(count > 0)
+    let mut g = FilmGrain { seed, ..FilmGrain::default() };
+    g.num_y_points = points(b, &mut g.points_y)?;
+    g.chroma_from_luma = has_colour(s) && b.flag()?;
+    let is_bare = !has_colour(s)
+        || g.chroma_from_luma
+        || (s.info.chroma == Chroma::Yuv420 && g.num_y_points == 0);
+    if !is_bare {
+        g.num_cb_points = points(b, &mut g.points_cb)?;
+        g.num_cr_points = points(b, &mut g.points_cr)?;
+    }
+    g.scaling_minus_8 = b.small(2)?;
+    g.ar_coeff_lag = b.small(2)?;
+    let lag = usize::from(g.ar_coeff_lag);
+    let (luma, has_luma) = (2 * lag * (lag + 1), g.num_y_points > 0);
+    let coeffs = |b: &mut Bits<'_>, all: &mut [u8], count: usize| -> Result<()> {
+        all.iter_mut().take(count).try_for_each(|coeff| b.byte().map(|read| *coeff = read))
     };
-    let y = points(b)?;
-    let from_luma = has_colour(s) && b.flag()?;
-    let bare = !has_colour(s) || from_luma || (s.info.chroma == Chroma::Yuv420 && !y);
-    let (cb, cr) = if bare { (false, false) } else { (points(b)?, points(b)?) };
-    b.bits(2)?; // grain_scaling_minus_8
-    let lag = usize::try_from(b.bits(2)?).unwrap_or(0);
-    let luma = 2 * lag * (lag + 1);
-    if y {
-        b.skip(8 * luma)?;
+    if has_luma {
+        coeffs(b, &mut g.ar_coeffs_y, luma)?;
     }
-    for coded in [cb, cr] {
-        if from_luma || coded {
-            b.skip(8 * (luma + usize::from(y)))?;
-        }
+    let (from_luma, chroma) = (g.chroma_from_luma, luma + usize::from(has_luma));
+    if from_luma || g.num_cb_points > 0 {
+        coeffs(b, &mut g.ar_coeffs_cb, chroma)?;
     }
-    b.bits(4)?; // ar_coeff_shift_minus_6, grain_scale_shift
-    for coded in [cb, cr] {
-        if coded {
-            b.bits(25)?; // the multipliers and the offset
-        }
+    if from_luma || g.num_cr_points > 0 {
+        coeffs(b, &mut g.ar_coeffs_cr, chroma)?;
     }
-    b.bits(2)?; // overlap_flag, clip_to_restricted_range
-    Ok(true)
+    (g.ar_coeff_shift_minus_6, g.scale_shift) = (b.small(2)?, b.small(2)?);
+    let blend = |b: &mut Bits<'_>| -> Result<GrainBlend> {
+        let (mult, luma_mult) = (b.byte()?, b.byte()?);
+        Ok(GrainBlend { mult, luma_mult, offset: u16::try_from(b.bits(9)?).unwrap_or(0) })
+    };
+    if g.num_cb_points > 0 {
+        g.cb = blend(b)?;
+    }
+    if g.num_cr_points > 0 {
+        g.cr = blend(b)?;
+    }
+    (g.has_overlap, g.is_clipped) = (b.flag()?, b.flag()?);
+    Ok(Some(g))
+}
+
+/// The points of a scaling function, a value and its scale each; how many there are.
+fn points<const N: usize>(b: &mut Bits<'_>, points: &mut [[u8; 2]; N]) -> Result<u8> {
+    let count = b.small(4)?;
+    if usize::from(count) > N {
+        return Err(MediaError::Malformed("AV1 film grain"));
+    }
+    for point in points.iter_mut().take(usize::from(count)) {
+        *point = [b.byte()?, b.byte()?];
+    }
+    Ok(count)
 }

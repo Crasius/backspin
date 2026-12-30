@@ -11,9 +11,9 @@ use super::dxva::{
 const FIXTURE: &str = include_str!("../../../tests/d3d11/dxva_layout.txt");
 
 macro_rules! layout {
-    ($facts:expr, $c:literal => $t:ty { $($cf:literal: $rf:ident),* $(,)? }) => {
+    ($facts:expr, $c:literal => $t:ty { $($cf:literal: $($rf:ident).+),* $(,)? }) => {
         $facts.push(format!("size {} {}", $c, size_of::<$t>()));
-        $($facts.push(format!("offset {} {} {}", $c, $cf, offset_of!($t, $rf)));)*
+        $($facts.push(format!("offset {} {} {}", $c, $cf, offset_of!($t, $($rf).+)));)*
     };
 }
 
@@ -51,6 +51,22 @@ fn av1(facts: &mut Vec<String>) {
         "segmentation.feature_mask": feature_mask,
         "segmentation.feature_data": feature_data,
         "film_grain.ControlFlags": film_grain,
+        "film_grain.grain_seed": film_grain.seed,
+        "film_grain.scaling_points_y": film_grain.points_y,
+        "film_grain.num_y_points": film_grain.num_y_points,
+        "film_grain.scaling_points_cb": film_grain.points_cb,
+        "film_grain.num_cb_points": film_grain.num_cb_points,
+        "film_grain.scaling_points_cr": film_grain.points_cr,
+        "film_grain.num_cr_points": film_grain.num_cr_points,
+        "film_grain.ar_coeffs_y": film_grain.ar_coeffs_y,
+        "film_grain.ar_coeffs_cb": film_grain.ar_coeffs_cb,
+        "film_grain.ar_coeffs_cr": film_grain.ar_coeffs_cr,
+        "film_grain.cb_mult": film_grain.cb_mult,
+        "film_grain.cb_luma_mult": film_grain.cb_luma_mult,
+        "film_grain.cr_mult": film_grain.cr_mult,
+        "film_grain.cr_luma_mult": film_grain.cr_luma_mult,
+        "film_grain.cb_offset": film_grain.cb_offset,
+        "film_grain.cr_offset": film_grain.cr_offset,
         "StatusReportFeedbackNumber": status_report_feedback_number,
     });
     layout!(facts, "DXVA_Tile_AV1" => Av1Tile {

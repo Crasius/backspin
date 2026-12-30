@@ -183,7 +183,6 @@ pub enum DecodeLack {
     Grain,
     Crop,
     Changes,
-    Gaps,
     Kind,
 }
 

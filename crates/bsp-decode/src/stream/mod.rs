@@ -4,12 +4,17 @@
 //! the card has to do ([`Step`]), for all three codecs and any vendor's card.
 //!
 //! - **Pictures live in slots** of the decoder's array, named by their number. A slot is free again
-//!   once no reference points at it: the recorder's encoders write no picture that is shown later
-//!   than it is decoded, so a picture that is used is copied out right after its decode, and no slot
-//!   waits for it.
+//!   once no reference points at it and its picture was shown: one that is used is copied out right
+//!   then.
 //! - **One sample, one shown picture.** AV1 may put hidden frames into a sample and show one of them
 //!   later without decoding (`show_existing_frame`); then the sample has other steps before its
 //!   picture, or none. A sample whose picture is not whole, or that shows none or two, is an error.
+//! - **Pictures that are shown later than others behind them** (HEVC, H.264). A sample is then what
+//!   `bsp_media::Mp4File::read_sample` gives for a frame: all the pictures it needs, several or none. They
+//!   are decoded, and of those that wait ([`Waiting`]) the first in the order shown goes out. More than
+//!   the stream says may wait are an error: pictures would come out late and nobody would know.
+//! - **A keyframe that others lead** starts a stream as any other. The container leaves those that lead it
+//!   out then (`bsp_media::Mp4File::read_start`); one that comes all the same is an error.
 //! - **After an error** the stream waits for a keyframe: what the sample would have left behind is
 //!   missing, and a picture that refers to it would come out wrong and say nothing.
 //! - **Every start is the same.** [`Stream::new`] reads the clip's own parameter sets; one that was
@@ -104,6 +109,14 @@ pub(crate) enum Step {
     Show(u8),
 }
 
+impl Step {
+    /// Whether the card adds film grain to the picture (AV1).
+    pub(crate) fn has_grain(&self) -> bool {
+        let Self::Decode(picture) = self else { return false };
+        matches!(&picture.parameters, Parameters::Av1(p) if { p.film_grain.flags } & 1 == 1)
+    }
+}
+
 /// The headers and references of one stream (module doc).
 pub(crate) enum Stream {
     Av1(Box<av1::Av1Stream>),
@@ -126,7 +139,8 @@ impl Stream {
         })
     }
 
-    /// The slots the stream needs: its references and the picture that is decoded.
+    /// The slots the stream needs: its references, the pictures that wait to be shown and the one that is
+    /// decoded.
     pub(crate) fn slots(&self) -> u8 {
         match self {
             Self::Av1(_) => av1::Av1Stream::slots(),
@@ -141,6 +155,15 @@ impl Stream {
             Self::Av1(stream) => stream.coded_size(),
             Self::Hevc(stream) => stream.coded_size(),
             Self::H264(stream) => stream.coded_size(),
+        }
+    }
+
+    /// The first sample of a picture that is shown.
+    pub(crate) fn origin(&self) -> (u32, u32) {
+        match self {
+            Self::Av1(_) => (0, 0),
+            Self::Hevc(stream) => stream.origin(),
+            Self::H264(stream) => stream.origin(),
         }
     }
 
@@ -162,6 +185,41 @@ impl Stream {
             Self::Hevc(stream) => stream.flush(),
             Self::H264(stream) => stream.flush(),
         }
+    }
+}
+
+/// The pictures that were decoded and not shown yet, each with its place in the order shown: how often the
+/// count of the order began anew before it, and its picture order.
+#[derive(Debug, Default)]
+struct Waiting {
+    round: u64,
+    pictures: Vec<((u64, i32), u8)>,
+}
+
+impl Waiting {
+    /// The count begins anew: whatever comes now is shown after all that waits.
+    fn restart(&mut self) {
+        self.round += 1;
+    }
+
+    fn put(&mut self, order: i32, slot: u8) {
+        self.pictures.push(((self.round, order), slot));
+    }
+
+    fn slots(&self) -> impl Iterator<Item = u8> {
+        self.pictures.iter().map(|(_, slot)| *slot)
+    }
+
+    /// The picture that is shown first, once all that a sample holds were decoded; `most` may wait
+    /// behind it.
+    fn show(&mut self, most: u8) -> Result<Step, MediaError> {
+        let first = (0..self.pictures.len()).min_by_key(|at| self.pictures.get(*at).map(|p| p.0));
+        let first = first.ok_or(MediaError::Malformed("a sample without a picture"))?;
+        let (_, slot) = self.pictures.swap_remove(first);
+        if self.pictures.len() > usize::from(most) {
+            return Err(MediaError::Malformed("more pictures than are shown"));
+        }
+        Ok(Step::Show(slot))
     }
 }
 

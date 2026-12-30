@@ -130,7 +130,7 @@ impl Converter {
     }
 
     /// The mean GPU time of the conversions timed since the last call, in microseconds
-    /// (`PipelineStats::convert_gpu_us`); `None` without a sample. The next [`TIMED`] ones are timed
+    /// (`PipelineStats::convert_gpu_us`); `None` without a sample. The next two are timed
     /// for the next call.
     pub fn take_mean_gpu_us(&mut self) -> Option<u32> {
         self.to_time = TIMED;

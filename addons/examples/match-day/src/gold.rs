@@ -3,15 +3,21 @@
 
 use backspin::prelude::*;
 
-use crate::{BLUE, GOLD, MatchDay, page};
+use crate::{BLUE, GOLD, page};
 
 /// Gold in thousands, a number every two minutes.
 pub const TIDE: [u16; 13] = [2, 6, 9, 12, 19, 21, 24, 34, 39, 43, 46, 56, 61];
 const KILN: [u16; 13] = [2, 4, 8, 15, 17, 24, 30, 31, 33, 37, 45, 47, 51];
 const MINUTES_PER_STEP: usize = 2;
 
-impl MatchDay {
-    pub fn gold(&self) -> View {
+/// Both teams' gold. A click on the chart picks a time.
+#[component]
+pub struct TeamGold {
+    replay_minute: State<Option<usize>>,
+}
+
+impl Component for TeamGold {
+    fn view(&self) -> View {
         let minutes = (0..TIDE.len()).map(|step| format!("Minute {}", step * MINUTES_PER_STEP));
         let chart = kit::chart("Team gold in thousands")
             .names(minutes)
@@ -26,7 +32,9 @@ impl MatchDay {
         let replay_line = row((icon(Icon::PLAY).ink(BLUE), label(replay_words)));
         page("Team gold", "Harbour   ·   Gold in thousands", (card(chart), replay_line))
     }
+}
 
+impl TeamGold {
     fn pick_replay_time(&self, step: usize) {
         self.replay_minute.set(Some(step * MINUTES_PER_STEP));
     }

@@ -513,7 +513,8 @@ fn a_recording_opens_from_its_layout_object_without_a_request_for_the_video() {
     assert_eq!(fetch_layout(rig.target.as_ref(), &rig.copy).unwrap(), None, "none stored yet");
 
     // The uploader's half: the walk of the local file, bound to the copy, beside the video.
-    let stored = layout_to_store(&rig.dir.join("clip.mp4"), &rig.copy).unwrap();
+    let whole = bsp_media::FileSource::open(&rig.dir.join("clip.mp4")).unwrap();
+    let stored = layout_to_store(&whole, &rig.copy).unwrap();
     let name = layout_object(&rig.copy).unwrap();
     assert_eq!(name, format!("{ROOT}/cs2/clip.bsplayout"));
     rig.slow.inner.put_object(&name, &stored);
@@ -539,7 +540,7 @@ fn a_recording_opens_from_its_layout_object_without_a_request_for_the_video() {
     // The layout of an earlier upload of the clip is not this copy's: the recording then
     // opens by its walk.
     let earlier = crate::CloudCopy { etag: "\"0123\"".to_owned(), ..rig.copy.clone() };
-    let stale = layout_to_store(&rig.dir.join("clip.mp4"), &earlier).unwrap();
+    let stale = layout_to_store(&whole, &earlier).unwrap();
     rig.slow.inner.put_object(&name, &stale);
     assert_eq!(fetch_layout(rig.target.as_ref(), &rig.copy).unwrap(), None);
     rig.slow.inner.put_object(&name, b"not a layout");

@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::io::Write as _;
+use std::time::Duration;
 
 use bsp_model::clip::ClipKind;
 
@@ -138,4 +139,32 @@ fn a_clip_is_held_only_when_its_files_say_that_it_is_the_one() {
     crate::library::update_sidecar(&renamed, |s| s.copies.clear()).unwrap();
     let clip = HeldClip::of(id, &renamed.video_path).unwrap();
     assert_eq!(clip.entry().size, ByteSize::ZERO);
+}
+
+/// Who reads a clip's files gets those of that clip, or none; and nobody renames or cuts it meanwhile.
+#[test]
+fn what_is_read_while_it_stays_is_the_clips() {
+    let scratch = Scratch::new("while-it-stays");
+    let paths = scratch.paths();
+    let id = ClipId::from_u128(1);
+    let video = write_clip(&paths, "a", &sidecar(1, "cs2", ClipKind::Auto, 0), b"video");
+    // A player that has the video open, and lets nobody change it, is in nobody's way.
+    let player = OpenOptions::new().read(true).share_mode(1).open(&video).unwrap();
+    let read = |clip: ClipId| {
+        while_it_stays(clip, &video, |(bytes, own), placed| {
+            assert_eq!(bytes, fs::read(video.with_extension("json")).unwrap());
+            let other = move || ClipLock::take_within(clip, Some(Duration::ZERO)).is_ok();
+            assert!(!std::thread::spawn(other).join().unwrap(), "it is held");
+            (own.id, placed.map(|(size, _)| size.as_bytes()))
+        })
+    };
+    assert_eq!(read(id).unwrap(), (id, Some(5)));
+    assert!(matches!(read(ClipId::from_u128(2)), Err(NotProven::Anothers)));
+    drop(player);
+    fs::remove_file(&video).unwrap();
+    assert_eq!(read(id).unwrap(), (id, None));
+    fs::write(video.with_extension("json"), b"{").unwrap();
+    assert!(matches!(read(id), Err(NotProven::CannotTell(_))));
+    fs::remove_file(video.with_extension("json")).unwrap();
+    assert!(matches!(read(id), Err(NotProven::NotThere)));
 }

@@ -46,7 +46,7 @@ fn a_clip_under_the_users_limit() {
         let video = bench.path("clip.mp4");
         // Three seconds of it.
         fs::write(&video, bytes(usize::try_from(mbps).unwrap() * 375_000)).unwrap();
-        fs::write(video.with_extension("json"), Bench::SIDECAR).unwrap();
+        fs::write(video.with_extension("json"), Bench::sidecar()).unwrap();
         let target = job_at(store.endpoint(), &lines, Proof::Ahead);
         let _copy = uploaded(&target, &bench, &video, &Arc::new(Lanes::default()));
         let came = arrivals.0.lock().unwrap_or_else(PoisonError::into_inner);

@@ -3,7 +3,7 @@
 
 use backspin::prelude::*;
 
-use crate::{Workbench, page_intro};
+use crate::page_intro;
 
 /// What a button of the pad does. A button without one is not assigned.
 #[derive(Clone, Copy, Debug)]
@@ -12,7 +12,7 @@ pub struct Assignment {
     action: &'static str,
 }
 
-pub fn first_assignments() -> Vec<Assignment> {
+fn first_assignments() -> Vec<Assignment> {
     vec![
         Assignment { button_id: "a", action: "Save clip" },
         Assignment { button_id: "lb", action: "Toggle mic" },
@@ -65,16 +65,28 @@ static BUTTONS: [PadButton; 12] = [
     PadButton::round("a", "A", [396.0, 146.0]),
 ];
 
-impl Workbench {
-    pub fn controller_page(&self) -> View {
+/// A pad whose buttons each get something to do.
+#[component]
+pub struct ControllerMapper {
+    /// The id of the button that is picked.
+    #[default("a")]
+    picked_button: State<&'static str>,
+    #[default(first_assignments())]
+    assignments: State<Vec<Assignment>>,
+    left_stick: State<[f64; 2]>,
+    right_stick: State<[f64; 2]>,
+}
+
+impl Component for ControllerMapper {
+    fn view(&self) -> View {
         let intro = page_intro(
             "Controller Mapper",
             "Hover or click any shape, walk buttons with arrow keys, drag the two analog sticks.",
         );
         let pad_with_sticks = stack((
             self.pad(),
-            stick("Left stick", &self.controller_left_stick).at(0.17, 0.34),
-            stick("Right stick", &self.controller_right_stick).at(0.65, 0.62),
+            stick("Left stick", &self.left_stick).at(0.17, 0.34),
+            stick("Right stick", &self.right_stick).at(0.65, 0.62),
         ))
         .width(share(1.0))
         .max_width(PAD_WIDTH)
@@ -86,7 +98,9 @@ impl Workbench {
             .when(wide(840.0), Roomed::across);
         scroll(column((intro, content)).gap(Space::Medium).pad(Space::Large))
     }
+}
 
+impl ControllerMapper {
     /// The pad as a drawing whose buttons are clicked. The arrow keys pick the next one.
     fn pad(&self) -> View {
         let mut pad = drawing(Drawing::new(PAD_WIDTH, PAD_HEIGHT)).area("body", pad_body);
@@ -130,7 +144,7 @@ impl Workbench {
             .when(Selected, |look| {
                 look.fill(Color::Tone(Tone::Accent).faded(0.45)).edge(2.5, Tone::Accent)
             })
-            .selected(self.controller_picked_button.get() == button.id)
+            .selected(self.picked_button.get() == button.id)
             .named(button.label)
             .draws(Drawing::new(PAD_WIDTH, PAD_HEIGHT).shape(label))
             .on_click(Self::pick_button.with(button.id))
@@ -143,7 +157,7 @@ impl Workbench {
     }
 
     fn strip_button(&self, button: &'static PadButton) -> View {
-        let is_picked = self.controller_picked_button.get() == button.id;
+        let is_picked = self.picked_button.get() == button.id;
         let face = small(button.label)
             .pad(Pads::of(8.0, 4.0))
             .corners(Corners::Control)
@@ -172,11 +186,11 @@ impl Workbench {
         .align(Align::Center);
         let actions = ACTIONS.map(|action| {
             action_line(action, action == current_action)
-                .on_click(Self::assign_action.with((picked_button.id, action)))
+                .on_click(Self::assign_to_picked_button.with(action))
         });
         let sticks = row((
-            stick_readout("L-Stick", self.controller_left_stick.get()).grow(),
-            stick_readout("R-Stick", self.controller_right_stick.get()),
+            stick_readout("L-Stick", self.left_stick.get()).grow(),
+            stick_readout("R-Stick", self.right_stick.get()),
         ));
         card((
             header,
@@ -191,18 +205,18 @@ impl Workbench {
     }
 
     fn action_of(&self, button_id: &str) -> &'static str {
-        let assignments = self.controller_assignments.get();
+        let assignments = self.assignments.get();
         let assignment = assignments.iter().find(|assignment| assignment.button_id == button_id);
         assignment.map_or(UNASSIGNED, |assignment| assignment.action)
     }
 
     fn picked_button_index(&self) -> usize {
-        let picked_id = self.controller_picked_button.get();
+        let picked_id = self.picked_button.get();
         BUTTONS.iter().position(|button| button.id == picked_id).unwrap_or(0)
     }
 
     fn pick_button(&self, button_id: &'static str) {
-        self.controller_picked_button.set(button_id);
+        self.picked_button.set(button_id);
     }
 
     fn pick_next_button(&self) {
@@ -216,8 +230,9 @@ impl Workbench {
         self.pick_button(BUTTONS[previous_index].id);
     }
 
-    fn assign_action(&self, (button_id, action): (&'static str, &'static str)) {
-        self.controller_assignments.update(|assignments| {
+    fn assign_to_picked_button(&self, action: &'static str) {
+        let button_id = BUTTONS[self.picked_button_index()].id;
+        self.assignments.update(|assignments| {
             assignments.retain(|assignment| assignment.button_id != button_id);
             assignments.push(Assignment { button_id, action });
         });

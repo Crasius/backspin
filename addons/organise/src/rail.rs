@@ -1,6 +1,8 @@
 //! The list left of the wall: the collections as a tree. What a line does with a click, the keys
 //! and a drag is the app's; what may go where is the tree's.
 
+use std::collections::HashMap;
+
 use backspin::contract::view::EmptyWall;
 use backspin::prelude::*;
 
@@ -8,10 +10,20 @@ use crate::index::Index;
 use crate::tree::{Collection, Id, Refusal, Tree};
 use crate::{Filing, Organise};
 
+/// What every line of the list is made from.
+struct Rail<'shelf> {
+    tree: &'shelf Tree,
+    index: &'shelf Index,
+    taken_names: TakenNames,
+}
+
 impl Organise {
     pub(crate) fn rail(&self) -> View {
         let index = self.index();
-        let lines = self.shelf.read(|shelf| self.lines(&shelf.tree, None, &index));
+        let lines = self.shelf.read(|shelf| {
+            let taken_names = TakenNames::of(&shelf.tree);
+            self.lines(&Rail { tree: &shelf.tree, index: &index, taken_names }, None)
+        });
         let names = Shelf {
             one: t!("field.collection").into(),
             all: t!("any.collection").into(),
@@ -41,20 +53,20 @@ impl Organise {
     }
 
     /// A line for each collection in `parent`, with those inside it as lines of its own.
-    fn lines(&self, tree: &Tree, parent: Option<Id>, index: &Index) -> Vec<View> {
+    fn lines(&self, rail: &Rail, parent: Option<Id>) -> Vec<View> {
         let mut lines = Vec::new();
-        for collection in tree.children(parent) {
-            let inside = self.lines(tree, Some(collection.id), index);
-            lines.push(self.line(tree, collection, index, inside));
+        for collection in rail.tree.children(parent) {
+            let inside = self.lines(rail, Some(collection.id));
+            lines.push(self.line(rail, collection, inside));
         }
         lines
     }
 
     // Not a part of `lines`: that one calls itself for each level, and an add-on's stack is small.
     #[inline(never)]
-    fn line(&self, tree: &Tree, collection: &Collection, index: &Index, inside: Vec<View>) -> View {
+    fn line(&self, rail: &Rail, collection: &Collection, inside: Vec<View>) -> View {
         let id = collection.id;
-        let count = index.clip_count(id);
+        let count = rail.index.clip_count(id);
         let has_rules = collection.rules.is_some();
         let new_inside = button("")
             .icon(Icon::PLUS)
@@ -69,12 +81,12 @@ impl Organise {
             .named(format!("{}, {}", collection.name, t!("clips", count)))
             .icon(if has_rules { Icon::FUNNEL_SIMPLE } else { Icon::STACK })
             .trailing(count)
-            .showing(wall_of(tree, collection), Self::clips_in.with(id))
+            .showing(wall_of(rail.tree, collection), Self::clips_in.with(id))
             .tools((new_inside, more))
             .menu(Self::entries(id))
             .on_rename(Self::rename_collection.with(id))
             .renaming(self.collection_being_named.get() == Some(id));
-        drops(line, tree, collection)
+        drops(line, rail, collection)
     }
 
     fn add_clips(&self, id: Id, clip_ids: Vec<ClipId>) -> Result {
@@ -124,9 +136,9 @@ const ON_LINE: bool = false;
 const BESIDE_LINE: bool = true;
 
 /// What can be dropped on the line of `collection`, and why something cannot.
-fn drops(line: View, tree: &Tree, collection: &Collection) -> View {
+fn drops(line: View, rail: &Rail, collection: &Collection) -> View {
     let id = collection.id;
-    let path = &tree.path(id);
+    let path = &rail.tree.path(id);
     let mut line = line
         .takes_clips(
             |count| t!("collections.drop.clips", moving = false, count, path),
@@ -140,35 +152,52 @@ fn drops(line: View, tree: &Tree, collection: &Collection) -> View {
         .takes_items(t!("collections.drop.into", path), Organise::put.with(id))
         .takes_beside(t!("collections.drop.here"));
 
-    let itself_and_outer: Vec<Id> = tree.up_from(id).map(|outer| outer.id).collect();
+    let itself_and_outer: Vec<Id> = rail.tree.up_from(id).map(|outer| outer.id).collect();
     let outer_only = itself_and_outer.iter().skip(1);
     let into_itself = Refusal::IntoItself.to_string();
     line = line.refuses(&itself_and_outer, ON_LINE, &into_itself);
     line = line.refuses(outer_only, BESIDE_LINE, &into_itself);
-    for (same_name, reason) in reasons_against_dropping(tree, Some(id)) {
-        line = line.refuses(same_name, ON_LINE, reason);
+    for taken in rail.taken_names.inside(Some(id)) {
+        line = line.refuses(&taken.same_name, ON_LINE, &taken.reason);
     }
-    for (same_name, reason) in reasons_against_dropping(tree, collection.parent) {
-        line = line.refuses(same_name, BESIDE_LINE, reason);
+    for taken in rail.taken_names.inside(collection.parent) {
+        line = line.refuses(&taken.same_name, BESIDE_LINE, &taken.reason);
     }
     line
 }
 
-/// For each collection in `parent` those that cannot join it because they are called the same, and
-/// why.
-fn reasons_against_dropping(tree: &Tree, parent: Option<Id>) -> Vec<(Vec<Id>, String)> {
-    let mut reasons = Vec::new();
-    for child in tree.children(parent) {
-        let name = child.name.to_lowercase();
-        let same_name: Vec<Id> = tree
-            .collections
-            .iter()
-            .filter(|other| other.id != child.id && other.name.to_lowercase() == name)
-            .map(|other| other.id)
-            .collect();
-        if !same_name.is_empty() {
-            reasons.push((same_name, Refusal::Taken(child.name.clone()).to_string()));
+/// The names that are taken, by the collection they stand in.
+struct TakenNames(HashMap<Option<Id>, Vec<TakenName>>);
+
+struct TakenName {
+    /// The collections elsewhere that are called the same, so they cannot come here.
+    same_name: Vec<Id>,
+    reason: String,
+}
+
+impl TakenNames {
+    /// Looks once at the whole tree. Every line asks for some of them.
+    fn of(tree: &Tree) -> Self {
+        let mut ids_by_name: HashMap<String, Vec<Id>> = HashMap::new();
+        for collection in &tree.collections {
+            ids_by_name.entry(collection.name.to_lowercase()).or_default().push(collection.id);
         }
+
+        let mut taken_names: HashMap<Option<Id>, Vec<TakenName>> = HashMap::new();
+        for collection in &tree.collections {
+            let mut same_name = ids_by_name[&collection.name.to_lowercase()].clone();
+            same_name.retain(|id| *id != collection.id);
+            if !same_name.is_empty() {
+                let reason = Refusal::Taken(collection.name.clone()).to_string();
+                let taken = TakenName { same_name, reason };
+                taken_names.entry(collection.parent).or_default().push(taken);
+            }
+        }
+        Self(taken_names)
     }
-    reasons
+
+    /// Those in `parent`, or at the top.
+    fn inside(&self, parent: Option<Id>) -> &[TakenName] {
+        self.0.get(&parent).map_or(&[], Vec::as_slice)
+    }
 }

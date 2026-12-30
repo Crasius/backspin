@@ -13,8 +13,11 @@
 use std::path::Path;
 
 use backspin_contract::storage::{Hours, Line, StorageOp};
+use bsp_cloud::beside::INPUT;
 use bsp_cloud::gate::WaitReason;
 use bsp_cloud::settings::LineMeasurement;
+use bsp_cloud::target::Recorded;
+use bsp_cloud::target::s3::store::{Act, Reply, Store, Ways};
 use bsp_cloud::{CloudCopy, Objects};
 use bsp_ipc::storage::message::action::{
     BRING_BACK, CHECK_COPY, DELETE_REMOTE, REMOVE_FROM_PC, UPLOAD_NOW,
@@ -222,26 +225,32 @@ fn an_upload_by_hand_starts_during_a_game_and_outside_the_hours() {
 /// Records a verified copy on the rig's target in the sidecar of the clip at `video`, as an
 /// upload leaves it; the clip's id.
 pub(crate) fn with_copy(rig: &Rig, video: &Path, now: &dyn Clock) -> ClipId {
-    with_copy_of(rig, video, now, now.wall_now())
+    with_copy_of(rig, video, now, |_copy| {})
 }
 
-/// [`with_copy`] of the video as it was written at `file_modified`.
-fn with_copy_of(rig: &Rig, video: &Path, now: &dyn Clock, file_modified: WallTime) -> ClipId {
+/// [`with_copy`] with what `is` says of the copy.
+fn with_copy_of(
+    rig: &Rig,
+    video: &Path,
+    now: &dyn Clock,
+    is: impl FnOnce(&mut CloudCopy),
+) -> ClipId {
     let mut sidecar = Rig::sidecar(video);
-    let copy = CloudCopy {
+    let mut copy = CloudCopy {
         beside: std::collections::BTreeMap::new(),
         sent: std::collections::BTreeMap::new(),
         objects: Objects::default(),
         target: rig.target.clone(),
         object: "Test Game/clip.mp4".to_owned(),
         size: ByteSize::from_bytes(4096),
-        file_modified,
+        file_modified: now.wall_now(),
         etag: "\"0\"".to_owned(),
         crc64nvme: None,
         uploaded: now.wall_now(),
         verified: true,
         left: Vec::new(),
     };
+    is(&mut copy);
     sidecar.copies.push(copy.into_copy("Test"));
     let json = serde_json::to_vec(&sidecar).expect("a sidecar is JSON");
     std::fs::write(video.with_extension("json"), json).expect("the test's own file");
@@ -323,6 +332,62 @@ fn every_action_on_a_copy_dials_during_a_game() {
     uploader.ends();
 }
 
+/// Regression: a key that may not list its bucket is told that the track may not be read which the clip
+/// never had, and the clip did not come back at all. It comes without one, and its copy goes. Where a track
+/// went up with the clip it stays there with the whole copy: it would go with that.
+#[test]
+fn a_clip_without_a_track_comes_back_with_a_key_that_may_not_list() {
+    for has_track in [false, true] {
+        let rig = Rig::new("no-list");
+        rig.store_keys("test-access", "test-secret-0001");
+        let (steps, store) = (steps(), Store::start(Ways::Md5));
+        let video = rig.clip("away", 1, 4096, 1, steps.wall_now());
+        let bytes = std::fs::read(&video).unwrap();
+        let object = "clips/Test Game/away (x0123456789abcdef).mp4".to_owned();
+        let etag = store.put(&object, bytes.clone());
+        let clip = with_copy_of(&rig, &video, &*steps, |own| {
+            (own.object, own.etag) = (object.clone(), etag);
+            if has_track {
+                let track = own.sibling(INPUT).unwrap();
+                let track = Recorded { object: track, ..Recorded::default() };
+                own.objects.beside.insert(INPUT.to_owned(), track);
+            }
+        });
+        let json = std::fs::read(video.with_extension("json")).unwrap();
+        store.put(&object.replace("mp4", "json"), json);
+        std::fs::remove_file(&video).unwrap();
+        let there = store.clone();
+        store.meets(move |asked| {
+            let is_told = asked.method == "DELETE" || there.object(&asked.object).is_some();
+            if is_told {
+                Act::Serve
+            } else {
+                Act::Answer(Reply::error("403 Forbidden", "AccessDenied"))
+            }
+        });
+
+        let recorder = recorder_at(&rig, in_game());
+        let cloud = rig.cloud(place(&store.endpoint(), "bucket", "clips"), Some(checked(false)));
+        let serving = rig.serve(&steps, &cloud);
+        let app = FakeApp::connect(&rig, &serving);
+        recorder.heard(&steps);
+        app.invoke(BRING_BACK, Some(clip));
+        let came = app.message(|message| match message {
+            FromStorage::Done { outcome, .. } => Some(Ok(outcome)),
+            FromStorage::Failed { sentence, .. } => Some(Err(sentence)),
+            _ => None,
+        });
+        if has_track {
+            assert!(came.is_err() && !video.exists() && store.object(&object).is_some());
+            continue;
+        }
+        assert_eq!(came, Ok(Outcome::Changed));
+        assert_eq!(std::fs::read(&video).unwrap(), bytes);
+        assert!(store.object(&object).is_none());
+        assert!(store.object(&object.replace("mp4", "json")).is_none());
+    }
+}
+
 /// While the uploads are paused the uploader still finds a recorder that came later: the user's
 /// action on a copy dials, and is not refused for a game that does not run.
 #[test]
@@ -335,7 +400,8 @@ fn a_paused_uploader_finds_the_recorder_that_came_later() {
     let now = steps.wall_now();
     // `Rig::clip` stamps its video a day before `now`: the copy is of the video as it is.
     let written = WallTime::from_unix_millis(now.as_unix_millis() - 86_400_000);
-    let clip = with_copy_of(&rig, &rig.clip("here", 1, 4096, 1, now), &*steps, written);
+    let video = rig.clip("here", 1, 4096, 1, now);
+    let clip = with_copy_of(&rig, &video, &*steps, |own| own.file_modified = written);
     let uploader = rig.serve(&steps, &cloud);
     let app = FakeApp::connect(&rig, &uploader);
     app.send(&ToStorage::Pause);
@@ -368,7 +434,8 @@ fn a_selections_jobs_end_without_a_word_where_they_do_not_fit_and_four_bring_bac
     let now = steps.wall_now();
     // `Rig::clip` stamps its video a day before `now`: the copy is of the video as it is.
     let written = WallTime::from_unix_millis(now.as_unix_millis() - 86_400_000);
-    let up = with_copy_of(&rig, &rig.clip("up", 1, 4096, 1, now), &*steps, written);
+    let video = rig.clip("up", 1, 4096, 1, now);
+    let up = with_copy_of(&rig, &video, &*steps, |own| own.file_modified = written);
     let away: Vec<ClipId> = (2..=7)
         .map(|id| {
             let video = rig.clip(&format!("away {id}"), id, 4096, 1, now);

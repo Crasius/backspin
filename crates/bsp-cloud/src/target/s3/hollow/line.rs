@@ -6,13 +6,13 @@
 //! each that follows, and from the start again after a rest \[docs: RFC 6928, RFC 5681 (4.1)\]. An
 //! answer comes a round trip after its request, and the service thinks before it.
 
-use std::sync::{Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// What goes in the first round trip of a connection.
 const FIRST: u64 = 14_600;
-/// What the system's timer wakes late is caught up with.
-const LATE: Duration = Duration::from_millis(20);
+/// A shorter pause than so many round trips, of this length at least, is no rest.
+const RESTS: u32 = 4;
+const SHORTEST: Duration = Duration::from_millis(20);
 
 /// So much for all, so much for one connection, a round trip and what the service needs for an answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,6 +55,11 @@ impl Line {
         self.all_mbps * 1_000_000
     }
 
+    /// How long `bytes` take on the whole line.
+    pub(super) fn takes(self, bytes: u64) -> Duration {
+        Duration::from_nanos(bytes * 8 * 1000 / self.all_mbps.max(1))
+    }
+
     pub(super) const fn round_trip(self) -> Duration {
         Duration::from_millis(self.round_trip_ms)
     }
@@ -71,12 +76,29 @@ pub(super) struct Flow {
     number: u64,
     /// Bytes it may have on their way.
     window: u64,
-    free_at: Option<Instant>,
+    /// When it is free again, since the line began.
+    free_at: Option<Duration>,
 }
 
 impl Flow {
     pub(super) const fn of(number: u64) -> Self {
         Self { number, window: FIRST, free_at: None }
+    }
+
+    /// When `bytes` that go at `now`, or went on a little earlier, `since`, are through this connection.
+    pub(super) fn crosses(
+        &mut self,
+        line: Line,
+        bytes: u64,
+        (since, now): (Duration, Duration),
+    ) -> Duration {
+        let rest = line.round_trip().max(SHORTEST) * RESTS;
+        if self.free_at.is_some_and(|at| at + rest < now) {
+            self.window = FIRST;
+        }
+        let end = self.free_at.unwrap_or(since).max(since) + self.takes(line, bytes);
+        self.free_at = Some(end);
+        end
     }
 
     /// How long `bytes` take on this connection alone, which goes on faster after them.
@@ -93,40 +115,6 @@ impl Flow {
             bytes -= goes;
         }
         Duration::from_micros(micros)
-    }
-}
-
-/// One direction of the line.
-#[derive(Default)]
-pub(super) struct Way {
-    free_at: Mutex<Option<Instant>>,
-}
-
-#[expect(clippy::disallowed_methods, reason = "the line of a measurement runs on real time")]
-impl Way {
-    /// Waits until `bytes` of `flow` have crossed the line.
-    pub(super) fn crosses(&self, line: Line, flow: &mut Flow, bytes: usize) {
-        let bytes = u64::try_from(bytes).unwrap_or(0);
-        let now = Instant::now();
-        let since = now.checked_sub(LATE).unwrap_or(now);
-        let rest = line.round_trip().max(LATE) * 4;
-        if flow.free_at.is_some_and(|at| at + rest < now) {
-            flow.window = FIRST;
-        }
-        let own = flow.free_at.unwrap_or(since).max(since) + flow.takes(line, bytes);
-        flow.free_at = Some(own);
-        let all = {
-            let mut free_at = self.free_at.lock().unwrap_or_else(PoisonError::into_inner);
-            let nanos = bytes * 8 * 1000 / line.all_mbps.max(1);
-            let end = free_at.unwrap_or(since).max(since) + Duration::from_nanos(nanos);
-            *free_at = Some(end);
-            end
-        };
-        // Shorter waits than the system's timer add up and are made up later.
-        let end = own.max(all);
-        if end.saturating_duration_since(now) > Duration::from_millis(2) {
-            std::thread::sleep(end.saturating_duration_since(Instant::now()));
-        }
     }
 }
 

@@ -29,12 +29,15 @@
 //! <https://www.backblaze.com/apidocs/s3-delete-objects>\]. Only what it names as gone counts as gone. A
 //! record without a version, an object the answer says nothing of, and every one at a service that
 //! refuses the call go one by one as above.
+//!
+//! A wrong word about what is gone would cost clips, so the call goes only to the services in
+//! [`PROVEN`], where `tests/b2_live.rs` held the answer against what the bucket had after it.
 
 use std::collections::BTreeMap;
 
 use bsp_i18n::{Text, text};
-use rusty_s3::S3Action as _;
 use rusty_s3::actions::ObjectIdentifier;
+use rusty_s3::{Bucket, S3Action as _};
 
 use super::answer::{deleted_in, error_in};
 use super::wire::Payload;
@@ -43,6 +46,13 @@ use crate::target::{ErrorClass, Recorded, TargetError};
 
 /// Objects of one `DeleteObjects` (module doc, Many at once).
 const MANY: usize = 1000;
+/// The ends of the hosts of the services whose `DeleteObjects` was proven (module doc, Many at once).
+const PROVEN: [&str; 0] = [];
+
+/// Whether many objects of `bucket` go with one call (module doc, Many at once).
+pub(super) fn is_proven(bucket: &Bucket) -> bool {
+    PROVEN.iter().any(|end| guard::host_of(bucket).ends_with(end))
+}
 
 /// Deletes the object `own` recorded (module doc).
 pub(super) fn delete(target: &S3Target, own: &Recorded) -> Result<(), TargetError> {

@@ -20,7 +20,7 @@ use bsp_cloud::{CloudCopy, Objects, TargetId};
 use bsp_i18n::Kept;
 use bsp_model::addon::AddonId;
 use bsp_model::ids::ClipId;
-use bsp_model::time::{QpcClock, WallTime};
+use bsp_model::time::{Clock, Timestamp, WallTime};
 use bsp_model::units::ByteSize;
 use bsp_store::AppPaths;
 use bsp_store::library::clip_move::order::{Goes, Order, Stand};
@@ -29,6 +29,7 @@ use bsp_store::library::{ClipEntry, CopyPatch, patch_copy};
 use super::ends::{End, Takes};
 use super::{Board, Told, Tools};
 use crate::claims::{Claim, Claims};
+use crate::pacing::{Pacing, Steps};
 
 const BUCKET: &str = "clips";
 /// Threads that lay the clips.
@@ -83,8 +84,9 @@ impl Rig {
         Order { from: addon("x"), to, delete: true, list, stand: Stand::Goes }
     }
 
-    pub(super) fn tools(&self, told: Told) -> Tools {
-        tools(&self.dir, [self.x.endpoint(), self.y.endpoint()], told)
+    /// [`tools`] over its buckets.
+    pub(super) fn tools(&self, takes_many: bool, how: (Time, Told)) -> Tools {
+        tools((&self.dir, takes_many), [self.x.endpoint(), self.y.endpoint()], how)
     }
 }
 
@@ -128,17 +130,48 @@ impl Drop for Rig {
     }
 }
 
-/// What a carrier works with over the buckets at `endpoints` and the library in `dir`.
-pub(super) fn tools(dir: &Path, endpoints: [&str; 2], told: Told) -> Tools {
-    let board = Arc::<Board>::default();
-    for (name, endpoint) in ["x", "y"].into_iter().zip(endpoints) {
+/// A clock, and how waits follow it.
+pub(super) type Time = (Arc<dyn Clock>, Timing);
+
+/// A time in which nothing passes.
+pub(super) fn still() -> Time {
+    let wall = WallTime::from_unix_millis(1_794_600_000_000);
+    let steps = Steps::new(Timestamp::from_hns(1), wall);
+    let timing = Pacing::Stepped(Arc::clone(&steps)).timing();
+    (steps, timing)
+}
+
+/// What a carrier works with over the buckets at `endpoints`, where many objects go with one call or not,
+/// and the library in `dir`.
+pub(super) fn tools(
+    (dir, takes_many): (&Path, bool),
+    endpoints: [&str; 2],
+    how: (Time, Told),
+) -> Tools {
+    let [x, y] = endpoints;
+    let ends = [("x", x), ("y", y)].map(|(name, endpoint)| {
         let (endpoint, limits) = (endpoint.to_owned(), Limits::default());
         let lines = Lines::new(false, s3::LINES, &limits);
-        let reach = Box::new(move || Arc::new(bucket(&endpoint).over(&lines)) as _);
-        board.comes(Arc::new(Bucket::new(name, dir.join("journals").join(name), reach)));
+        let reach = Box::new(move || {
+            let own = bucket(&endpoint).over(&lines);
+            Arc::new(if takes_many { own.deleting_many() } else { own }) as _
+        });
+        Bucket::new(name, dir.join("journals").join(name), reach)
+    });
+    tools_of(dir, ends, how)
+}
+
+/// [`tools`] over the buckets `ends`.
+pub(super) fn tools_of(
+    dir: &Path,
+    ends: [Bucket; 2],
+    ((clock, timing), told): (Time, Told),
+) -> Tools {
+    let board = Arc::<Board>::default();
+    for end in ends {
+        board.comes(Arc::new(end));
     }
     let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
-    let (clock, timing) = (Arc::new(QpcClock), Timing::real());
     Tools {
         paths,
         clock,

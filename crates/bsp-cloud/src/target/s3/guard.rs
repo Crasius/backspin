@@ -50,7 +50,7 @@ pub(super) fn documented(bucket: &Bucket) -> Option<Guard> {
     host_of(bucket).ends_with(".backblazeb2.com").then_some(Guard::Versions)
 }
 
-fn host_of(bucket: &Bucket) -> &str {
+pub(super) fn host_of(bucket: &Bucket) -> &str {
     bucket.base_url().host_str().unwrap_or_default()
 }
 

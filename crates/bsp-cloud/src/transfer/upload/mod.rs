@@ -110,7 +110,7 @@ use bsp_i18n::text;
 use bsp_model::ids::ClipId;
 
 use self::book::Book;
-use self::bytes::{Bytes, Unread};
+use self::bytes::{Bytes, Unread, held_against};
 use self::resume::{Resuming, Start};
 use super::stored::{Stored, room};
 use super::summing::{Sum, Summing};
@@ -123,9 +123,7 @@ use crate::target::{
     TargetError, failure_of,
 };
 use crate::transfer::Backoff;
-use crate::verify::{
-    FileStamp, Md5, Sent, Verdict, bare_etag, crc64_of_parts, etag_of_parts, judge,
-};
+use crate::verify::{FileStamp, Sent, Verdict, bare_etag, crc64_of_parts, etag_of_parts, judge};
 
 /// One file on its way to a target.
 #[derive(Clone, Copy, Debug)]
@@ -633,20 +631,6 @@ struct Sending<'a> {
     is_resumed: bool,
     /// The target wants the MD5 ahead of a part (`super::stored`, Sums).
     is_held: AtomicBool,
-}
-
-/// What the target says of a part, held against the sums of what went.
-fn held_against(done: PieceDone, own: Sum) -> Result<PieceDone, TargetError> {
-    let is_other = |came: u64| own.crc64nvme.is_some_and(|own| own != came);
-    let came = Md5::from_hex(&bare_etag(&done.etag));
-    if done.crc64nvme.is_some_and(is_other)
-        || own.md5.zip(came).is_some_and(|(own, came)| own != came)
-    {
-        let why = text!("s3.damaged");
-        return Err(TargetError::of_call(Problem::Damaged, text!("call.part"), why));
-    }
-    let (md5, crc64nvme) = (own.md5.or(done.md5), own.crc64nvme.or(done.crc64nvme));
-    Ok(PieceDone { md5, crc64nvme, ..done })
 }
 
 /// A round that reached the parts landed none (module doc, A stuck upload): the journal

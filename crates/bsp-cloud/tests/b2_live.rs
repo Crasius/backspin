@@ -18,10 +18,12 @@ mod live;
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::io::{self, Write};
 use std::os::windows::process::CommandExt as _;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 
 use bsp_cloud::CloudCopy;
 use bsp_cloud::journal::{self, Journal};
@@ -29,11 +31,11 @@ use bsp_cloud::secret::S3Keys;
 use bsp_cloud::settings::Addressing;
 use bsp_cloud::target::s3::S3Target;
 use bsp_cloud::target::{
-    ByteRange, Guard, ObjectPlan, Probe, Problem, Proof, RemoteRef, Resume, Session, Target,
-    Unfinished,
+    ByteRange, Guard, ObjectPlan, Piece, Probe, Problem, Proof, Recorded, RemoteRef, Resume,
+    Session, Target, Unfinished,
 };
 use bsp_cloud::transfer::{Bringing, ClipUpload, PART_SIZE, TransferError, abort_leftovers};
-use bsp_cloud::verify::{Crc64Nvme, Verdict, bare_etag};
+use bsp_cloud::verify::{Crc64Nvme, Md5, Verdict, bare_etag};
 use bsp_model::ids::ClipId;
 use bsp_model::units::ByteSize;
 
@@ -419,6 +421,97 @@ fn net_b2_8_unfinished_uploads_are_listed_and_aborted() {
     rig.end();
     assert!(by_name && after == keep && strays == keep && last.is_empty());
     assert_eq!(gone.map_err(|error| error.problem), Err(Problem::Missing));
+}
+
+/// The lines a call of ours writes into the log.
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let mut own = self.0.lock().map_err(|_| io::Error::other("a writer panicked"))?;
+        own.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Whether B2's word about many deletes holds (`bsp_cloud`'s `target::s3::versions`, Many at once): what
+/// it says is gone is gone, what came under the same name since stays, and one that is no version of
+/// the bucket costs no other one.
+#[test]
+#[ignore = "net: b2 live"]
+fn net_b2_9_many_versions_go_with_one_call_and_nothing_else_does() {
+    let rig = Rig::new("many");
+    let (live, s3) = (rig.live, rig.target().deleting_many());
+    let put = |name: &str, len: usize| {
+        let bytes = vec![b'b'; len];
+        let len = u64::try_from(len).unwrap();
+        let plan = ObjectPlan {
+            name: name.to_owned(),
+            is_full_name: false,
+            size: ByteSize::from_bytes(len),
+            part_size: ByteSize::from_bytes(SMALL_PART),
+            checksum: false,
+            over: None,
+        };
+        live::spend(len, 0, 3);
+        let session = live.hold("begin", s3.begin(&plan, None));
+        let (md5, mut body) = (Some(Md5::of(&bytes)), bytes.as_slice());
+        let piece = Piece { number: 1, len, md5, crc64nvme: None, body: &mut body };
+        let sent = live.hold("PutObject", s3.send(&session, piece));
+        let made = live.hold("finish", s3.finish(&session, &[sent], None));
+        let stat = live.hold("HeadObject", s3.stat(&made));
+        Recorded { object: made.object, stat }
+    };
+    let mut own: Vec<Recorded> =
+        (0..40).map(|at| put(&format!("cs2/Füße & Co <{at}>.jpg"), 1000 + at)).collect();
+    let newer = put("cs2/Füße & Co <0>.jpg", 77);
+    let theirs = put("cs2/theirs.jpg", 78);
+    // One that is gone already, and one whose version is another object's.
+    let raw = live.raw();
+    let gone = own[1].stat.version.clone().expect("B2 names the version");
+    assert!(raw.delete_version(&own[1].object, &gone).ok());
+    let mut wrong = own[2].clone();
+    wrong.stat.version.clone_from(&theirs.stat.version);
+    own.push(wrong);
+
+    let log = Log::default();
+    let writes = log.clone();
+    let hears = tracing_subscriber::fmt()
+        .with_max_level(tracing_subscriber::filter::LevelFilter::DEBUG)
+        .with_writer(move || writes.clone())
+        .finish();
+    live::spend(0, 0, 10);
+    let said = tracing::subscriber::with_default(hears, || s3.delete_many(&own));
+    let is_one_call = !String::from_utf8_lossy(&log.0.lock().unwrap()).contains("one by one");
+    let folder = format!("{}/", rig.prefix);
+    let left = live.hold("listing the versions", raw.versions(&folder));
+    let is_left = |own: &Recorded| {
+        left.iter()
+            .any(|left| left.key == own.object && own.stat.version.as_ref() == Some(&left.id))
+    };
+    let count = said.iter().filter(|own| own.is_ok()).count();
+    rig.say(format!(
+        "DeleteObjects of {} versions: taken as one call: {is_one_call}; said to be gone: {count}; \
+         one that was gone already: {:?}; one with another object's version: {:?}; left there: {} \
+         versions and {} markers",
+        own.len(),
+        said[1].as_ref().map_err(|error| error.problem),
+        said[40].as_ref().map_err(|error| error.problem),
+        left.iter().filter(|own| !own.marker).count(),
+        left.iter().filter(|own| own.marker).count(),
+    ));
+    let lied = own.iter().zip(&said).any(|(own, said)| said.is_ok() && is_left(own));
+    let (first, others) = (is_left(&newer), is_left(&theirs));
+    let whole = left.len() == 2 && said[..1].iter().chain(&said[2..40]).all(Result::is_ok);
+    rig.end();
+    assert!(is_one_call, "B2 took the call");
+    assert!(!lied, "what it said is gone is gone");
+    assert!(first && others, "what is not named stays");
+    assert!(whole, "and all that is named goes");
 }
 
 #[test]

@@ -5,7 +5,8 @@
 //!
 //! `BSP_LINE=<Mbit/s of all>,<of one connection>,<round trip in ms>,<thinks in ms>` (that of one
 //! connection as `<slowest>-<fastest>` too) or `BSP_LINE=none`,
-//! `BSP_SET=owner|<MB of each clip>`, `BSP_CLIPS=<n>`, `BSP_FAILS=<every so many requests>`.
+//! `BSP_SET=owner|<MB of each clip>`, `BSP_CLIPS=<n>`, `BSP_FAILS=<every so many requests>`,
+//! `BSP_DELETES=many` for a service that is known to delete many objects with one call.
 
 use std::fs;
 use std::sync::Arc;
@@ -15,7 +16,7 @@ use bsp_cloud::pace::{Pace, Progress};
 use bsp_cloud::target::s3::hollow::{Counts, Line, Setup};
 use bsp_cloud::target::{RemoteRef, Target as _};
 use bsp_cloud::transfer::{Bringing, ClipUpload, Lanes, PART_SIZE, Transfer};
-use bsp_cloud::wait::StopSignal;
+use bsp_cloud::wait::{StopSignal, Timing};
 use bsp_cloud::{TargetId, journal};
 use bsp_model::time::{Clock as _, QpcClock};
 use bsp_store::library::clip_move::order::Stand;
@@ -127,7 +128,10 @@ fn carried() {
     let (what, lens) = set();
     let rig = rig_of(&lens);
     let (told, hears) = channel();
-    let carrier = Carrier::new(rig.tools(Box::new(move |shown| drop(told.send(shown)))));
+    let time = (Arc::new(QpcClock) as _, Timing::real());
+    let told = Box::new(move |shown| drop(told.send(shown)));
+    let takes_many = said("BSP_DELETES").is_some_and(|own| own == "many");
+    let carrier = Carrier::new(rig.tools(takes_many, (time, told)));
     measured(&rig, &format!("carried, {what}"), |rig| {
         carrier.start(rig.order()).unwrap();
         carrier.rest();

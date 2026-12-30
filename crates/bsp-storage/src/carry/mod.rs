@@ -36,6 +36,8 @@ mod crew;
 mod crew_tests;
 pub(crate) mod ends;
 mod index;
+#[cfg(test)]
+mod live_measure;
 mod moving;
 #[cfg(test)]
 mod rig;
@@ -75,11 +77,13 @@ pub struct Shown {
     pub rate: u64,
     /// How long the rest takes at the pace so far; `None` while nobody can tell.
     pub left: Option<TimeSpan>,
+    /// How long a move took that ended; `None` where nobody can tell.
+    pub took: Option<TimeSpan>,
     pub under_way: Vec<UnderWay>,
     /// The clips that did not go, each with why.
     pub failed: Vec<(ClipId, Kept)>,
     pub stand: Stand,
-    /// What it waits for by itself.
+    /// What it waits for by itself, while nothing goes.
     pub waits: Option<Kept>,
     /// It was told to stop, and what is under way ends.
     pub is_stopping: bool,

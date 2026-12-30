@@ -11,6 +11,7 @@
 //! Whoever measures starts it with a test of its own that does nothing but [`serves`].
 
 mod line;
+mod line_measure;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -20,12 +21,12 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
-use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
+use self::line::Flow;
 pub use self::line::Line;
-use self::line::{Flow, Way};
+use self::line_measure::{Real, waits};
 use super::answer::{elements, field};
 use super::store::{Asked, asked_in};
 use crate::transfer::PART_SIZE;
@@ -146,9 +147,7 @@ struct Shared {
     requests: AtomicU64,
     /// Requests so far that [`Setup::holds`] is about.
     held: AtomicU64,
-    up: Way,
-    down: Way,
-    began: Instant,
+    real: Real,
 }
 
 /// What came with a request: its length and MD5, and its bytes when they are few.
@@ -207,16 +206,12 @@ pub fn serves() {
     writeln!(out, "{SAID}http://{}", listener.local_addr().expect(OWN)).expect(OWN);
     out.flush().expect(OWN);
     drop(out);
-    #[expect(clippy::disallowed_methods, reason = "a measurement's store runs on real time")]
-    let began = Instant::now();
     let shared = Arc::new(Shared {
         setup,
         inside: Mutex::default(),
         requests: AtomicU64::new(0),
         held: AtomicU64::new(0),
-        up: Way::default(),
-        down: Way::default(),
-        began,
+        real: Real::begins(),
     });
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
@@ -290,7 +285,7 @@ impl Shared {
 
     /// Counts `bytes` that crossed the line in this tenth of a second.
     fn crossed(&self, bytes: usize, is_up: bool) {
-        let at = usize::try_from(self.began.elapsed().as_millis() / 100).unwrap_or(0);
+        let at = self.real.tenths();
         let mut inside = self.inside();
         let slots = if is_up { &mut inside.counts.came } else { &mut inside.counts.went };
         if slots.len() <= at {
@@ -329,7 +324,7 @@ impl Shared {
             takes(&piece[..read]);
             came += read;
             if let Some(line) = self.setup.line {
-                self.up.crosses(line, flow, read);
+                self.real.crosses(line, flow, (read, true));
             }
             self.crossed(read, true);
         }
@@ -359,7 +354,7 @@ impl Shared {
             let from = at % all.len();
             let count = (end - at).min(PIECE).min(all.len() - from);
             if let Some(line) = self.setup.line {
-                self.down.crosses(line, flow, count);
+                self.real.crosses(line, flow, (count, false));
             }
             stream.write_all(&all[from..from + count])?;
             self.crossed(count, false);
@@ -613,13 +608,6 @@ fn read_head(
     };
     let head: Vec<u8> = rest.drain(..end).collect();
     Ok(Some(asked_in(&String::from_utf8_lossy(&head), 0)))
-}
-
-#[expect(clippy::disallowed_methods, reason = "the round trips of a measurement's line")]
-fn waits(span: std::time::Duration) {
-    if !span.is_zero() {
-        std::thread::sleep(span);
-    }
 }
 
 /// The store in a program of its own, so what it uses is not counted; it ends with this.

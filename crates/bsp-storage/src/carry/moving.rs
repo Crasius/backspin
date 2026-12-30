@@ -22,7 +22,7 @@ use bsp_i18n::{Kept, kept};
 use bsp_model::addon::AddonId;
 use bsp_model::ids::ClipId;
 use bsp_model::time::TimeSpan;
-use bsp_store::library::clip_move::order::{Book, Goes, Line, Order};
+use bsp_store::library::clip_move::order::{Book, Goes, Line, Order, Stand};
 
 use super::count::Count;
 use super::tally::Tally;
@@ -230,7 +230,9 @@ impl Moving {
             let (clip, bytes) = *self.order.list.get(*at)?;
             Some(UnderWay { clip, bytes, done: seat.progress.bytes().0.min(bytes) })
         });
-        let problem = || self.open.values().find_map(|seat| seat.progress.problem());
+        // One part that is sent again beside others that go is nothing the move waits for.
+        let mut problems = self.open.values().map(|seat| seat.progress.problem());
+        let problem = problems.next().flatten().filter(|_| problems.all(|own| own.is_some()));
         Shown {
             from: self.order.from.clone(),
             to: self.order.to.clone(),
@@ -241,10 +243,11 @@ impl Moving {
             done_bytes: bytes,
             rate: if is_moving { self.tally.rate() } else { 0 },
             left: self.tally.left(left).filter(|_| is_moving),
+            took: self.tally.took().filter(|_| self.order.stand == Stand::Ended),
             under_way: under_way.collect(),
             failed: self.failed.clone(),
             stand: self.order.stand.clone(),
-            waits: self.waits.clone().or_else(problem),
+            waits: if is_moving { problem } else { self.waits.clone() },
             is_stopping: !matches!(self.wish, Wish::Goes),
         }
     }

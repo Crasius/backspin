@@ -112,6 +112,8 @@ pub struct S3Target {
     checksum: AtomicBool,
     proof: Proof,
     guard: Guard,
+    /// Many objects go with one call (`versions`, Many at once).
+    takes_many: bool,
 }
 
 /// A header that makes a write only where it holds (`guard`).
@@ -140,6 +142,7 @@ impl S3Target {
         let https_only = bucket.base_url().scheme() == "https";
         let server = bucket.base_url().authority().to_owned();
         Ok(Self {
+            takes_many: versions::is_proven(&bucket),
             bucket,
             prefix: place.prefix.trim_matches('/').to_owned(),
             wire: Wire::new(keys, server, &Lines::new(https_only, LINES, &Limits::default())),
@@ -161,6 +164,14 @@ impl S3Target {
     #[must_use]
     pub fn guarded_by(mut self, found: Guard) -> Self {
         self.guard = guard::documented(&self.bucket).unwrap_or(found);
+        self
+    }
+
+    /// The same target, which deletes many objects with one call though nobody proved its service
+    /// (tests, and the live check that proves one).
+    #[must_use]
+    pub fn deleting_many(mut self) -> Self {
+        self.takes_many = true;
         self
     }
 
@@ -602,11 +613,14 @@ impl Target for S3Target {
     }
 
     fn deletes_many(&self) -> bool {
-        true
+        self.takes_many
     }
 
     fn delete_many(&self, own: &[Recorded]) -> Vec<Result<(), TargetError>> {
-        versions::delete_many(self, own)
+        if self.takes_many {
+            return versions::delete_many(self, own);
+        }
+        own.iter().map(|own| self.delete(own)).collect()
     }
 
     fn free_name(&self, name: &str) -> Result<String, TargetError> {

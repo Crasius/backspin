@@ -15,10 +15,10 @@ use bsp_store::library::clip_move::on_the_way;
 use bsp_store::library::clip_move::order::Stand;
 use bsp_store::library::read_listed;
 
-use super::rig::{Rig, addon, bucket, tools};
+use super::rig::{Rig, addon, bucket, still, tools};
 use super::{Carrier, count};
 
-/// What the program carries: `<folder>|<bucket X>|<bucket Y>`.
+/// What the program carries: `<folder>|<bucket X>|<bucket Y>|<how X deletes, "many" or "one">`.
 const CARRIES: &str = "BSP_CARRY";
 const PART: u64 = 64 << 10;
 const CLIPS: u64 = 48;
@@ -33,8 +33,9 @@ const fn len_of(at: u64) -> u64 {
 fn carries_until_it_is_ended() {
     let Ok(what) = std::env::var(CARRIES) else { return };
     let own: Vec<&str> = what.split('|').collect();
-    let [dir, x, y] = *own else { panic!("{what}") };
-    let tools = tools(Path::new(dir), [x, y], Box::new(|_shown| {}));
+    let [dir, x, y, deletes] = *own else { panic!("{what}") };
+    let how = (still(), Box::new(|_shown| {}) as _);
+    let tools = tools((Path::new(dir), deletes == "many"), [x, y], how);
     Carrier::cut_in(tools, ByteSize::from_bytes(PART)).rest();
 }
 
@@ -44,20 +45,28 @@ fn there(endpoint: &str) -> BTreeMap<String, u64> {
     objects.into_iter().map(|own| (own.object, own.size.as_bytes())).collect()
 }
 
-/// Ends the program at the request `hold` of the bucket X or Y, and has the next one go on.
-fn crashes(name: &str, (is_x, hold): (bool, Hold)) {
+/// Ends the program at the request `hold` of the bucket X or Y, which deletes `many` objects with one
+/// call or not, and has the next one go on.
+fn crashes(name: &str, many: bool, (is_x, hold): (bool, Hold)) {
     let holds = Setup { holds: Some(hold), ..Setup::default() };
-    let still = Setup::default();
-    let setups = if is_x { (&holds, &still) } else { (&still, &holds) };
+    let usual = Setup::default();
+    let setups = if is_x { (&holds, &usual) } else { (&usual, &holds) };
     let lens: Vec<u64> = (0..CLIPS).map(len_of).collect();
     let rig = Rig::new(name, setups, (&lens, PART));
-    let file = rig.tools(Box::new(|_shown| {})).paths.clip_move_file();
+    let how = || (still(), Box::new(|_shown| {}) as _);
+    let file = rig.tools(many, how()).paths.clip_move_file();
     bsp_store::library::clip_move::order::save(&file, Some(&rig.order())).unwrap();
     let mut program = Command::new(std::env::current_exe().unwrap())
         .args(["--ignored", "--exact", "carry::crash_tests::carries_until_it_is_ended"])
         .env(
             CARRIES,
-            [&rig.dir.display().to_string(), rig.x.endpoint(), rig.y.endpoint()].join("|"),
+            [
+                rig.dir.display().to_string().as_str(),
+                rig.x.endpoint(),
+                rig.y.endpoint(),
+                if many { "many" } else { "one" },
+            ]
+            .join("|"),
         )
         .stdout(Stdio::null())
         .spawn()
@@ -75,7 +84,7 @@ fn crashes(name: &str, (is_x, hold): (bool, Hold)) {
     }
     assert!(!on_the_way(&file).is_empty(), "{name}: the move is not over");
 
-    let carrier = Carrier::cut_in(rig.tools(Box::new(|_shown| {})), ByteSize::from_bytes(PART));
+    let carrier = Carrier::cut_in(rig.tools(many, how()), ByteSize::from_bytes(PART));
     carrier.rest();
     let shown = carrier.shown().unwrap();
     assert_eq!(
@@ -129,6 +138,15 @@ fn a_program_that_ends_at_any_point_loses_no_clip_and_sends_little_twice() {
         let (kind, name) = (kind.to_owned(), name.to_owned());
         Hold { kind, name, at, is_done }
     };
+    let deletes = [
+        ("before a delete", (true, hold("delete", "", 20, false))),
+        ("a video that left", (true, hold("delete", ".mp4", 10, true))),
+        ("a picture that left", (true, hold("delete", ".jpg", 10, true))),
+        ("a sidecar that left", (true, hold("delete", ".json", 10, true))),
+    ];
+    for (name, point) in deletes {
+        crashes(name, false, point);
+    }
     let points = [
         ("begun", (false, hold("begin", "", 20, true))),
         ("a part", (false, hold("part", "", 70, true))),
@@ -143,6 +161,6 @@ fn a_program_that_ends_at_any_point_loses_no_clip_and_sends_little_twice() {
         ("what lies beside them", (true, hold("deletes", "", 4, true))),
     ];
     for (name, point) in points {
-        crashes(name, point);
+        crashes(name, true, point);
     }
 }

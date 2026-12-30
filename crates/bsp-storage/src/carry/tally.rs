@@ -1,5 +1,5 @@
-//! How fast a move is and what is left of it ([`Tally`]), from how far it was at each moment it was
-//! asked. Pure: the caller hands in the time.
+//! How fast a move is, what is left of it and how long it took ([`Tally`]), from how far it was at each
+//! moment it was asked. Pure: the caller hands in the time.
 
 use std::collections::VecDeque;
 
@@ -20,22 +20,35 @@ struct Look {
     clips: u64,
 }
 
-/// The last looks at a move (module doc).
+/// The looks at a move (module doc).
 #[derive(Debug, Default)]
-pub(super) struct Tally(VecDeque<Look>);
+pub(super) struct Tally {
+    first: Option<Look>,
+    /// The last ones.
+    looks: VecDeque<Look>,
+}
 
 impl Tally {
     /// So many bytes and clips are done at `at`.
     pub(super) fn note(&mut self, at: Timestamp, (bytes, clips): (u64, u64)) {
         let now = Look { at, bytes, clips };
+        self.first.get_or_insert(now);
         // The first one stays: the time is counted from it.
-        if self.0.len() > 1 && self.0.back().is_some_and(|last| at.since(last.at) < APART) {
-            self.0.pop_back();
+        let looks = &mut self.looks;
+        if looks.len() > 1 && looks.back().is_some_and(|last| at.since(last.at) < APART) {
+            looks.pop_back();
         }
-        self.0.push_back(now);
-        while self.0.get(1).is_some_and(|second| at.since(second.at) >= WHILE) {
-            self.0.pop_front();
+        looks.push_back(now);
+        while looks.get(1).is_some_and(|second| at.since(second.at) >= WHILE) {
+            looks.pop_front();
         }
+    }
+
+    /// How long the move took until now; `None` for one that went on where an earlier run ended, of whose
+    /// time nobody knows.
+    pub(super) fn took(&self) -> Option<TimeSpan> {
+        let first = self.first.filter(|look| (look.bytes, look.clips) == (0, 0))?;
+        Some(self.looks.back()?.at.since(first.at))
     }
 
     /// Bytes a second now.
@@ -57,9 +70,9 @@ impl Tally {
 
     /// Bytes and clips done over the last `span`, or since the first look, and that time.
     fn over(&self, span: TimeSpan) -> Option<(u64, u64, TimeSpan)> {
-        let last = self.0.back()?;
-        let first = self.0.iter().rev().find(|look| last.at.since(look.at) >= span);
-        let first = first.or_else(|| self.0.front())?;
+        let last = self.looks.back()?;
+        let first = self.looks.iter().rev().find(|look| last.at.since(look.at) >= span);
+        let first = first.or_else(|| self.looks.front())?;
         let time = last.at.since(first.at);
         let done = last.bytes.saturating_sub(first.bytes);
         (time > TimeSpan::ZERO).then(|| (done, last.clips.saturating_sub(first.clips), time))
@@ -99,7 +112,8 @@ mod tests {
         // 120 MB in 20 s and a clip a second.
         assert_eq!(tally.left((60 * MB, 5)).unwrap().as_millis() / 1000, 10);
         assert_eq!(tally.left((60 * MB, 40)).unwrap().as_millis() / 1000, 40);
-        assert_eq!(tally.0.len(), 21, "looks close together are one");
+        assert_eq!(tally.looks.len(), 21, "looks close together are one");
+        assert_eq!(tally.took(), Some(TimeSpan::from_millis(20_040)), "from the first look on");
     }
 
     /// Nothing moves: no speed, and no time that would grow without end.
@@ -110,6 +124,7 @@ mod tests {
             tally.note(at(second * 1000), (MB, 1));
         }
         assert_eq!((tally.rate(), tally.left((MB, 1))), (0, None));
-        assert!(tally.0.len() <= 62, "{}", tally.0.len());
+        assert!(tally.looks.len() <= 62, "{}", tally.looks.len());
+        assert_eq!(tally.took(), None, "it went on from an earlier run");
     }
 }

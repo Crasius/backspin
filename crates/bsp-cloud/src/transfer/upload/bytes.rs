@@ -10,8 +10,8 @@ use super::super::file::{Body, Source};
 use super::super::stored::{Relayed, Stored};
 use super::super::summing::{Sum, unread_as};
 use super::FileUpload;
-use crate::target::{ByteRange, RemoteRef, TargetError};
-use crate::verify::{FileStamp, Mismatch};
+use crate::target::{ByteRange, PieceDone, Problem, RemoteRef, TargetError};
+use crate::verify::{FileStamp, Md5, Mismatch, bare_etag};
 
 /// What an upload reads.
 pub(super) enum Bytes<'a> {
@@ -105,4 +105,18 @@ impl Read for Passing<'_> {
             Self::Stored(body) => body.read(into),
         }
     }
+}
+
+/// What the target says of a part, held against the sums of what went.
+pub(super) fn held_against(done: PieceDone, own: Sum) -> Result<PieceDone, TargetError> {
+    let is_other = |came: u64| own.crc64nvme.is_some_and(|own| own != came);
+    let came = Md5::from_hex(&bare_etag(&done.etag));
+    if done.crc64nvme.is_some_and(is_other)
+        || own.md5.zip(came).is_some_and(|(own, came)| own != came)
+    {
+        let why = text!("s3.damaged");
+        return Err(TargetError::of_call(Problem::Damaged, text!("call.part"), why));
+    }
+    let (md5, crc64nvme) = (own.md5.or(done.md5), own.crc64nvme.or(done.crc64nvme));
+    Ok(PieceDone { md5, crc64nvme, ..done })
 }

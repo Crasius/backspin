@@ -121,6 +121,12 @@ fn an_object_that_comes_after_the_look_is_refused_by_its_tag() {
     assert_eq!(store.object(CLIP).unwrap().as_slice(), b"two");
 }
 
+/// [`bucket`] with versions, whose service is known to delete many objects with one call.
+fn many() -> (Store, S3Target) {
+    let (store, target) = bucket(true);
+    (store, target.deleting_many())
+}
+
 /// Three objects of a bucket that keeps versions, as their copies record them.
 fn three(store: &Store, target: &S3Target) -> [Recorded; 3] {
     ["clips/a & b.mp4", "clips/c.mp4", "clips/d.mp4"].map(|object| {
@@ -133,7 +139,7 @@ fn three(store: &Store, target: &S3Target) -> [Recorded; 3] {
 /// Many go with one call, and each as the version that was recorded.
 #[test]
 fn many_go_with_one_call_and_what_came_since_stays() {
-    let (store, target) = bucket(true);
+    let (store, target) = many();
     let own = three(&store, &target);
     store.put("clips/c.mp4", b"theirs".to_vec());
     assert_eq!(target.delete_many(&own), vec![Ok(()); 3]);
@@ -143,11 +149,21 @@ fn many_go_with_one_call_and_what_came_since_stays() {
     assert_eq!(left, [vec![], vec!["v4".to_owned()], vec![]]);
 }
 
+/// Nobody held the answer of this service against what its bucket has after it.
+#[test]
+fn a_service_that_was_not_proven_deletes_one_by_one() {
+    let (store, target) = bucket(true);
+    let own = three(&store, &target);
+    assert!(!target.deletes_many());
+    assert_eq!(target.delete_many(&own), vec![Ok(()); 3]);
+    assert_eq!((deletes(&store), store.asked().iter().any(|own| own.method == "POST")), (3, false));
+}
+
 /// An answer that is well and names one that stays: that one hears why. Of the others it says nothing, so
 /// they are asked for one by one.
 #[test]
 fn an_error_inside_the_answer_is_that_objects_own() {
-    let (store, target) = bucket(true);
+    let (store, target) = many();
     let own = three(&store, &target);
     store.meets(|asked| match asked.method.as_str() {
         "POST" => Act::Answer(Reply::new("200 OK").with(
@@ -171,7 +187,7 @@ fn a_service_that_does_not_take_the_call_is_asked_for_each() {
     for (status, code, expected) in
         [("501 Not Implemented", "NotImplemented", 3), ("503 Slow Down", "SlowDown", 0)]
     {
-        let (store, target) = bucket(true);
+        let (store, target) = many();
         let own = three(&store, &target);
         store.meets(move |asked| match asked.method.as_str() {
             "POST" => Act::Answer(Reply::error(status, code)),

@@ -189,7 +189,8 @@ impl Player {
         self.seen.shown
     }
 
-    /// When the output last took the mix, on the injected clock; `None` before its first take.
+    /// When the output last took the mix of what plays now, on the injected clock; `None` before its
+    /// first take of it.
     /// A test that drives the clock waits for this to reach the clock's moment before it draws
     /// (`audio::device`, the null output).
     #[cfg(feature = "test-support")]

@@ -229,12 +229,14 @@ impl Core {
         Some(Shown { index, at })
     }
 
-    /// When the output last took the mix, on the injected clock; `None` before its first take.
+    /// When the output last took the mix of the segment the clock follows, on the injected clock;
+    /// `None` before its first take of it. Its takes before that move no position: the output runs
+    /// before the segment of a play begins, and the position stands until then.
     /// A test that drives the clock waits for this to reach the clock's moment before it draws
     /// (`audio::device`, the null output).
     #[cfg(feature = "test-support")]
     pub(super) fn sound_taken_at(&self) -> Option<Timestamp> {
-        self.reading().map(|reading| reading.stamp)
+        self.reading().filter(|reading| reading.epoch == self.epoch).map(|reading| reading.stamp)
     }
 
     pub(super) fn tracks(&self) -> &[AudioTrack] {

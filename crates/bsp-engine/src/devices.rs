@@ -4,27 +4,89 @@
 //! - **Microphones** come from bsp-audio's endpoint list, the communications default marked.
 //! - **GPUs** come from bsp-gpu's adapter list, the one the recorder takes when the settings name
 //!   none marked (`GpuInfo::is_default`). Which backend records on one and which codecs it
-//!   encodes is asked once per adapter (`bsp_encode::encode_support`, the vendor's native SDK;
-//!   for NVENC a session that is opened, asked and closed without an encoder) and cached
-//!   for the engine's life. The adapter a session runs on is not asked again (encoder sessions
-//!   are a shared resource the game's stream may need): it reports what the session asked at its
-//!   start ([`EncoderHealth::support`]).
+//!   encodes ([`Answers`]) is asked once per card and driver version
+//!   (`bsp_encode::encode_support`, the vendor's native SDK; for NVENC a session that is opened,
+//!   asked and closed without an encoder) and kept in `encoders.json` in the local data folder.
+//!   The answers are read when somebody wants the list, never at the start: to ask a card loads
+//!   its whole driver into the process, which then stays, and a recorder in the tray needs none.
+//!   The adapter a session runs on is not asked again (encoder sessions are a shared resource the
+//!   game's stream may need): it reports what the session asked at its start
+//!   ([`EncoderHealth::support`]). A session asks its own card at each start and never trusts
+//!   the file.
 //! - **The codec test**'s verdicts are the recorder's ([`Devices::set_tested`]); they are laid over
 //!   each answer when it is given, so a new one counts for the list and for the next session.
 
-use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bsp_gpu::{Adapter, AdapterChoice, AdapterInfo, GpuDevice, GpuError};
 use bsp_model::control::codec_test::TestedGpu;
 use bsp_model::control::{DeviceInfo, EncodeSupport, GpuInfo};
 use bsp_model::settings::GpuChoice;
+use bsp_store::json_file;
+use serde::{Deserialize, Serialize};
 
 use crate::frame::encode::EncoderHealth;
 
+/// What the encoder of one card with one driver answered.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Answer {
+    gpu: String,
+    driver: u64,
+    encode: EncodeSupport,
+}
+
+/// The cards' answers (module doc, GPUs): one entry per card name, so bounded by the GPUs this PC
+/// ever had; at rest it holds nothing until somebody asked for the list.
+#[derive(Default)]
+struct Answers {
+    /// `None` keeps them in memory alone (the tests).
+    file: Option<PathBuf>,
+    known: Option<Vec<Answer>>,
+}
+
+impl Answers {
+    /// The answers, from the file the first time. A damaged file is an empty list.
+    fn known(&mut self) -> &mut Vec<Answer> {
+        self.known.get_or_insert_with(|| {
+            let Some(file) = &self.file else { return Vec::new() };
+            let loaded = json_file::load_json(file);
+            if let Some(note) = loaded.note {
+                tracing::warn!("encoders.json: {note:?}; the cards are asked again");
+            }
+            loaded.value
+        })
+    }
+
+    fn of(&mut self, adapter: &AdapterInfo) -> Option<EncodeSupport> {
+        let about = |own: &&Answer| own.gpu == adapter.name && own.driver == adapter.driver;
+        self.known().iter().find(about).map(|own| own.encode)
+    }
+
+    /// Keeps what `adapter`'s encoder answered in place of an older driver's answer. An answer
+    /// without a codec, or by a driver Windows names no version of, may be another one tomorrow
+    /// and stays out of the file.
+    fn keep(&mut self, adapter: &AdapterInfo, encode: EncodeSupport) {
+        if self.of(adapter) == Some(encode) {
+            return;
+        }
+        let (gpu, driver) = (adapter.name.clone(), adapter.driver);
+        let known = self.known();
+        known.retain(|own| own.gpu != gpu);
+        known.push(Answer { gpu, driver, encode });
+        let lasts = |own: &&Answer| own.driver != 0 && own.encode.offered().next().is_some();
+        let lasting: Vec<Answer> = known.iter().filter(lasts).cloned().collect();
+        if let Some(file) = &self.file
+            && let Err(error) = json_file::save_json(file, &lasting)
+        {
+            tracing::warn!("encoders.json was not saved, so the cards are asked again: {error}");
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Devices {
-    encode: Mutex<HashMap<u64, EncodeSupport>>,
+    answers: Mutex<Answers>,
     /// The adapter of the running session and its encoder's state.
     active: Mutex<Option<(u64, Arc<EncoderHealth>)>>,
     /// Bounded by the GPUs this PC ever had, one entry each.
@@ -51,6 +113,12 @@ pub(crate) fn audio() -> Vec<DeviceInfo> {
 }
 
 impl Devices {
+    /// Devices whose cards' answers are kept in `file` (module doc, GPUs).
+    pub(crate) fn kept_in(file: PathBuf) -> Self {
+        let answers = Answers { file: Some(file), known: None };
+        Self { answers: Mutex::new(answers), ..Self::default() }
+    }
+
     pub(crate) fn gpus(&self) -> Vec<GpuInfo> {
         let adapters = bsp_gpu::list_adapters().unwrap_or_else(|error| {
             tracing::warn!("the GPUs could not be listed: {error}");
@@ -65,8 +133,12 @@ impl Devices {
             .into_iter()
             .map(|adapter| {
                 let asked = match &active {
-                    Some((luid, health)) if *luid == adapter.luid => health.support(),
-                    _ => self.probe(adapter.luid),
+                    Some((luid, health)) if *luid == adapter.luid => {
+                        let answered = health.support();
+                        self.answers().keep(&adapter, answered);
+                        answered
+                    }
+                    _ => self.answer(&adapter, ask),
                 };
                 let encode = self.with_tests(asked, &adapter);
                 GpuInfo {
@@ -98,25 +170,95 @@ impl Devices {
         EncodeSupport { tests, ..asked }
     }
 
-    fn probe(&self, luid: u64) -> EncodeSupport {
-        // Held across the probe: a second caller waits for the answer instead of probing again.
-        let mut known = self.encode.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(support) = known.get(&luid) {
-            return *support;
+    fn answers(&self) -> std::sync::MutexGuard<'_, Answers> {
+        self.answers.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// What `adapter`'s encoder offers: the kept answer, else what `ask` learns from the card.
+    fn answer(
+        &self,
+        adapter: &AdapterInfo,
+        ask: impl FnOnce(u64) -> Result<EncodeSupport, String>,
+    ) -> EncodeSupport {
+        // Held across the question: a second caller waits for the answer instead of asking again.
+        let mut answers = self.answers();
+        if let Some(kept) = answers.of(adapter) {
+            return kept;
         }
-        let asked = GpuDevice::new(AdapterChoice::Luid(luid))
-            .map_err(|error| error.to_string())
-            .and_then(|device| asked_of(&device).map_err(|error| error.to_string()));
-        let support = asked.unwrap_or_else(|error| {
-            tracing::info!("no hardware encoder on adapter {luid:#x}: {error:?}");
+        let answered = ask(adapter.luid).unwrap_or_else(|error| {
+            tracing::info!("no hardware encoder on adapter {:#x}: {error:?}", adapter.luid);
             EncodeSupport::default()
         });
-        known.insert(luid, support);
-        support
+        answers.keep(adapter, answered);
+        answered
     }
+}
+
+/// Asks the encoder of the card `luid`, on a device of its own.
+fn ask(luid: u64) -> Result<EncodeSupport, String> {
+    let device = GpuDevice::new(AdapterChoice::Luid(luid)).map_err(|error| error.to_string())?;
+    asked_of(&device).map_err(|error| error.to_string())
 }
 
 /// What the encoder of `device` offers, through its vendor's native SDK.
 pub(crate) fn asked_of(device: &GpuDevice) -> Result<EncodeSupport, bsp_encode::EncodeError> {
     bsp_encode::encode_support(device.device())
+}
+
+#[cfg(test)]
+mod tests {
+    use bsp_model::control::CodecSupport;
+    use bsp_model::units::ByteSize;
+
+    use super::*;
+
+    fn card(name: &str, driver: u64) -> AdapterInfo {
+        AdapterInfo {
+            name: name.to_owned(),
+            luid: 7,
+            vendor: 0x10de,
+            dedicated_memory: ByteSize::from_gib(8),
+            driver,
+        }
+    }
+
+    fn av1() -> EncodeSupport {
+        EncodeSupport { av1: CodecSupport::TenBit, ..EncodeSupport::default() }
+    }
+
+    fn never(_: u64) -> Result<EncodeSupport, String> {
+        unreachable!("a kept answer asks no card")
+    }
+
+    /// Opening the settings loads a card's driver into the recorder for good, so each start
+    /// answers from the last one's file; a new driver or an answer without a codec is asked again.
+    #[test]
+    fn a_card_is_asked_once_per_driver_across_starts() {
+        let dir = std::env::temp_dir().join(format!("bsp-engine-encoders-{}", std::process::id()));
+        let file = dir.join("encoders.json");
+        let hevc = EncodeSupport { hevc: CodecSupport::EightBit, ..EncodeSupport::default() };
+        let first = Devices::kept_in(file.clone());
+        assert!(!file.exists(), "nothing is read or written before somebody asks");
+        assert_eq!(first.answer(&card("A", 1), |_| Ok(av1())), av1());
+        assert_eq!(first.answer(&card("B", 1), |_| Ok(hevc)), hevc);
+        assert_eq!(first.answer(&card("C", 1), |_| Err("no driver".to_owned())), nothing());
+
+        let second = Devices::kept_in(file.clone());
+        assert_eq!(second.answer(&card("A", 1), never), av1());
+        assert_eq!(second.answer(&card("B", 1), never), hevc);
+        assert_eq!(second.answer(&card("C", 1), |_| Ok(av1())), av1(), "a failure is not kept");
+        assert_eq!(second.answer(&card("A", 2), |_| Ok(hevc)), hevc, "a new driver is asked");
+
+        let third = Devices::kept_in(file.clone());
+        assert_eq!(third.answer(&card("A", 2), never), hevc);
+        assert_eq!(third.answer(&card("C", 1), never), av1());
+        std::fs::write(&file, "{ no list").unwrap();
+        let damaged = Devices::kept_in(file);
+        assert_eq!(damaged.answer(&card("A", 2), |_| Ok(av1())), av1());
+        let _absent = std::fs::remove_dir_all(dir);
+    }
+
+    fn nothing() -> EncodeSupport {
+        EncodeSupport::default()
+    }
 }

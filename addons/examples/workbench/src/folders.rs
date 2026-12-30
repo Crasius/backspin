@@ -98,7 +98,7 @@ impl Workbench {
             .trailing(folder.clip_count)
             .selected(selection.contains(id))
             .renaming(is_renaming)
-            .renamed(Self::rename_folder.with(id.clone()))
+            .on_rename(Self::rename_folder.with(id.clone()))
             .drags(id)
             .drags_with(&selection.ids)
             .takes_items(

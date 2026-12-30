@@ -3,9 +3,9 @@
 
 use std::collections::BTreeMap;
 
-use bsp_media::MediaError;
 use bsp_media::codec::nal::hevc::{self, Pps, PpsRange, ScalingLists, SliceHeader, Sps};
 use bsp_media::codec::nal::{annex_b_units, sample_units};
+use bsp_media::{FrameData, MediaError, still};
 
 use super::{
     Matrices, Parameters, Picture, Slice, Step, StreamError, Waiting, byte, flags, free_slot,
@@ -38,7 +38,7 @@ pub(crate) struct HevcStream {
 /// A picture while its slices come in.
 struct Open {
     picture: Picture,
-    /// Its sequence and the low bits of its picture order.
+    /// Its picture parameter set and the low bits of its picture order.
     key: (u8, u32),
     /// Where its last slice segment starts.
     last: u32,
@@ -78,12 +78,12 @@ struct Used {
 }
 
 impl HevcStream {
-    pub(super) fn new(header: &[u8]) -> Result<Self, StreamError> {
+    pub(super) fn new(header: &[u8], is_reordered: bool) -> Result<Self, StreamError> {
         let mut stream = Self {
             sps: BTreeMap::new(),
             pps: BTreeMap::new(),
             references: Vec::new(),
-            waiting: Waiting::default(),
+            waiting: Waiting::of(is_reordered),
             previous: None,
             is_led: false,
             slots: 0,
@@ -112,7 +112,7 @@ impl HevcStream {
 
     pub(super) fn flush(&mut self) {
         self.references.clear();
-        self.waiting = Waiting::default();
+        self.waiting = Waiting::of(self.waiting.is_reordered);
         self.previous = None;
     }
 
@@ -124,7 +124,8 @@ impl HevcStream {
                 check(&sps)?;
                 let shape = |sps: &Sps| {
                     let info = &sps.info;
-                    (sps.coded, info.width, info.height, sps.origin, info.chroma, info.bit_depth)
+                    let size = (sps.coded, info.width, info.height, sps.origin);
+                    (size, info.chroma, info.bit_depth, still::matrix(info.color), info.full_range)
                 };
                 let is_other =
                     self.sps.values().next().is_some_and(|old| shape(old) != shape(&sps));
@@ -142,8 +143,18 @@ impl HevcStream {
         Ok(())
     }
 
-    pub(super) fn read(&mut self, sample: &[u8]) -> Result<Vec<Step>, StreamError> {
+    pub(super) fn read(&mut self, data: &FrameData) -> Result<Vec<Step>, StreamError> {
         let mut steps = Vec::new();
+        for (sample, frame) in data.samples() {
+            let sample = data.bytes().get(sample).unwrap_or_default();
+            steps.push(self.picture(data.bytes(), sample, frame)?);
+        }
+        steps.push(self.waiting.show(data.frame())?);
+        Ok(steps)
+    }
+
+    /// The one picture of `sample`, a part of `data`, which is `frame` in the file.
+    fn picture(&mut self, data: &[u8], sample: &[u8], frame: usize) -> Result<Step, StreamError> {
         let mut open: Option<Open> = None;
         for nal in sample_units(sample) {
             let nal = nal?;
@@ -154,34 +165,30 @@ impl HevcStream {
             if kind >= NOT_A_SLICE {
                 continue;
             }
-            let slice = Slice { bytes: range_in(sample, nal), tile: (0, 0) };
+            let slice = Slice { bytes: range_in(data, nal), tile: (0, 0) };
             let header = hevc::slice(nal, |id| self.sets(id))?;
-            let sequence = self.sets(header.pps_id).map_or(0, |(sps, _)| sps.id);
-            let key = (sequence, header.pic_order_cnt_lsb);
+            let key = (header.pps_id, header.pic_order_cnt_lsb);
             match &mut open {
-                // A dependent segment names the sequence alone.
+                // A dependent segment names the parameter set alone.
                 Some(open)
                     if header.address > open.last
                         && (key == open.key
-                            || header.is_intra.is_none() && sequence == open.key.0) =>
+                            || header.is_intra.is_none() && key.0 == open.key.0) =>
                 {
                     open.picture.slices.push(slice);
                     open.last = header.address;
                     open.is_intra &= header.is_intra.unwrap_or(true);
                 }
-                _ if header.is_first => {
-                    let picture = self.begin((kind, layer), &header, slice)?;
+                None if header.is_first => {
+                    let picture = self.begin((kind, layer), frame, &header, slice)?;
                     let is_intra = header.is_intra.unwrap_or(false);
-                    let whole = open.replace(Open { picture, key, last: 0, is_intra });
-                    steps.extend(whole.map(Open::whole));
+                    open = Some(Open { picture, key, last: 0, is_intra });
                 }
-                _ => return Err(MediaError::Malformed("HEVC slice of no picture").into()),
+                _ => return Err(MediaError::Malformed("HEVC slice of another picture").into()),
             }
         }
-        steps.extend(open.map(Open::whole));
-        let most = self.sps.values().next().map_or(0, |sps| sps.max_num_reorder);
-        steps.push(self.waiting.show(most)?);
-        Ok(steps)
+        let open = open.ok_or(MediaError::Malformed("HEVC sample without a picture"))?;
+        Ok(open.whole())
     }
 
     fn sets(&self, id: u8) -> Option<(&Sps, &Pps)> {
@@ -189,10 +196,11 @@ impl HevcStream {
         Some((self.sps.get(&pps.sps_id)?, pps))
     }
 
-    /// The picture that starts with `header`; it is a reference from then on.
+    /// The picture that starts with `header`, `frame` in the file; it is a reference from then on.
     fn begin(
         &mut self,
         (kind, layer): (u8, u8),
+        frame: usize,
         header: &SliceHeader,
         slice: Slice,
     ) -> Result<Picture, StreamError> {
@@ -259,7 +267,7 @@ impl HevcStream {
             self.previous = Some(order);
         }
         references.push(Reference { order, slot, is_long: false });
-        self.waiting.put(order, slot);
+        self.waiting.put(frame, order, slot);
         self.references = references;
         self.status = status;
         Ok(Picture { parameters, matrices, slices: vec![slice], slot })

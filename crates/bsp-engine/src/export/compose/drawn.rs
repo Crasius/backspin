@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use bsp_audio::{AAC_FRAME, CHANNELS};
-use bsp_gpu::{ColourRange, Composer, Composition, Layer};
+use bsp_gpu::{Colour, Composer, Composition, Layer};
 use bsp_media::VideoSpec;
 use bsp_model::clip::{AudioTrackKind, VideoCodec};
 use bsp_model::media_job::MediaMade;
@@ -66,7 +66,7 @@ pub fn run(
         let spec =
             VideoSpec::from_encoder(video.codec, &stage.sequence_header()?, video.frame_rate)?;
         let new = (video.destination.to_path_buf(), video.codec, video.frames);
-        let own = Composition::whole(video.size, video.size, ColourRange::Limited);
+        let own = Composition::whole(video.size, video.size, Colour::RECORDED);
         let mut composer = Composer::new(card.device(), own)?;
         let mut reel = Reel {
             stage,

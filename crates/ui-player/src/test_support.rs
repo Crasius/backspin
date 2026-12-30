@@ -3,7 +3,7 @@
 //! index, its refusing GPUs, and the guard that puts the real adapter in its place for the
 //! ignored `gpu` tests (`bsp_decode::test_support`).
 
-pub use bsp_decode::test_support::{Hardware, delayed, hardware, pattern, refusing};
+pub use bsp_decode::test_support::{Hardware, failing, hardware, pattern, refusing};
 
 use crate::render::Samples;
 

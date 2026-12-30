@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use bsp_model::time::{ManualClock, Timestamp, WallTime};
+use bsp_model::time::{ManualClock, TimeSpan, Timestamp, WallTime};
 
 use super::*;
 use crate::gpu_tests::device;
@@ -178,27 +178,20 @@ fn one_pixel_of_a_large_picture_in_ten_bits_is_its_mean() {
     assert_eq!(pixel, [130, 130, 130, 255]);
 }
 
-/// A copy the driver still needs a moment for is asked for again behind another wait for the card, and
-/// not for ever. No card.
+/// A copy the driver still needs a moment for is asked for again after a rest, and not for ever. No card.
 #[test]
 fn a_picture_that_is_not_there_yet_is_waited_for_outside_the_context_and_for_a_time() {
     let clock = ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(0));
-    let waits = std::cell::Cell::new(0);
-    let catch_up = |by: TimeSpan| {
-        let (clock, waits) = (&clock, &waits);
-        move |left: TimeSpan| {
-            waits.set(waits.get() + 1);
-            clock.advance(by.min(left));
-            Ok(())
-        }
+    let rests = std::cell::Cell::new(0);
+    let rest = || {
+        rests.set(rests.get() + 1);
+        clock.advance(TimeSpan::from_secs(4));
     };
     let mut answers = [None, None, Some(7)].into_iter();
-    let read = || Ok(answers.next().unwrap());
-    assert_eq!(patiently(&clock, catch_up(TimeSpan::from_secs(1)), read).unwrap(), 7);
-    assert_eq!(waits.replace(0), 3, "one before each look");
-    let never = || Ok(None::<u8>);
-    assert!(patiently(&clock, catch_up(TimeSpan::from_secs(4)), never).is_err());
-    assert_eq!(waits.get(), 3, "4, 4 and the last 2 of 10 seconds");
+    assert_eq!(patiently(&clock, || Ok(answers.next().unwrap()), rest).unwrap(), 7);
+    assert_eq!(rests.replace(0), 2, "one between two looks");
+    assert!(patiently(&clock, || Ok(None::<u8>), rest).is_err());
+    assert_eq!(rests.get(), 3, "past ten seconds");
 }
 
 /// The small picture made alone.

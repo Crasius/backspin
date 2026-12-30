@@ -12,7 +12,7 @@ use std::sync::PoisonError;
 use backspin_contract::clip::ClipId;
 use backspin_contract::op::Media;
 use bsp_ipc::protocol::export::VideoAsk;
-use bsp_ipc::{ExportJob, ExportNotice, ExportStep, SoundAsk, ToWorker};
+use bsp_ipc::{Asked, ExportJob, ExportNotice, ExportStep, SoundAsk};
 use bsp_model::clip::VideoCodec;
 use bsp_model::settings::{Limit, Picture, RateCap};
 use bsp_model::units::{Bitrate, ByteSize};
@@ -85,7 +85,7 @@ pub(crate) fn portable(
     let mut furthest = 0.0;
     // Asked last: the host makes one after another, so those before it have made their files.
     studio.has_room(work.addon, max_bytes.unwrap_or_default())?;
-    let job = (ToWorker::Export(job), None);
+    let job = (Asked::Export(job), None);
     worker::run(&*studio.program, job, work.cancel, &mut |notice| {
         match notice {
             ExportNotice::Progress { step, frames_done, frames, .. } => {

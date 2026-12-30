@@ -1,7 +1,8 @@
 //! What the app may tell a running export: cancel, pause and resume.
 //!
 //! - **Work without the graphics card** (a block of sound, a sample written) looks at its [`Control`]
-//!   between two units: a cancel ends it there, a pause makes it wait there.
+//!   between two units: a cancel ends it there, a pause makes it wait there. What it still has on the
+//!   card for a later one goes before that wait ([`Control::checkpoint_with`]).
 //! - **Work on the card** is done in tries ([`Control::on_the_card`]). A game that starts wants the
 //!   whole card, and a decoder, an encoder session and their pictures hold hundreds of MB of its
 //!   memory also while they wait. So a pause ends the try, whose [`Turn`] is over, everything it had
@@ -87,7 +88,13 @@ impl Control {
     /// The export's look between two units of work without the card: waits while it is paused and
     /// fails once it is cancelled.
     pub(crate) fn checkpoint(&self) -> Result<(), ExportError> {
-        self.turn(&mut None::<()>).map(|_| ())
+        self.checkpoint_with(&mut None::<()>)
+    }
+
+    /// The same for work that has `kept` on the card, for whoever comes after it: that goes before the
+    /// wait.
+    pub(crate) fn checkpoint_with<K>(&self, kept: &mut Option<K>) -> Result<(), ExportError> {
+        self.turn(kept).map(|_| ())
     }
 
     /// Does `work` on the card, from its start again after a pause or a reset of the card (module

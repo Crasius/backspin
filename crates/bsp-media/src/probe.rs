@@ -34,8 +34,7 @@ pub fn probe(path: &Path) -> Result<ClipProbe> {
     let mut frames = 0;
     let video = file.video_track().and_then(|i| file.track(i)).and_then(|track| {
         let spec = track.spec.as_video()?;
-        let (start, end) = track.presented_range();
-        frames = track.samples.iter().filter(|s| s.pts >= start && s.pts < end).count();
+        frames = track.presented_samples().map_or(0, Iterator::count);
         let bytes: u64 = track.samples.iter().map(|s| u64::from(s.size)).sum();
         let hns = track.spec.span(track.media_end()).as_hns().max(1);
         let bps = u128::from(bytes) * 8 * u128::from(HNS_PER_SEC.unsigned_abs())

@@ -6,12 +6,15 @@
 //!
 //! - **Standard input** carries the words of whoever started it ([`ToWorker`]): a job, and what is
 //!   said to one. A job follows the one before when that has ended, so a queue pays once for the start of the
-//!   process and the graphics card's driver in it. A paused job gives the graphics card back at once and
-//!   tells nothing until it is resumed or cancelled; resumed, it begins the pass it was in again.
+//!   process and the graphics card's driver in it. A job says how things stand for it ([`Standing`]), so
+//!   one that was paused before it was asked for begins paused. A paused job gives the graphics card back
+//!   at once and tells nothing until it is resumed or cancelled; resumed, it begins the pass it was in
+//!   again.
 //! - **Standard output** carries the notices of the job, of the kind the job has ([`JobNotice`]). The
 //!   one with its result ends the job, not the worker.
 //! - **Every line names its job** by a number that the asking side counts. A word that crosses the
-//!   result of its job on the way reaches no other job.
+//!   result of its job on the way reaches no other job. A notice of a job nobody asked for is a fault
+//!   of the worker, which nobody hears any more.
 //! - **The end of the input** cancels the job and ends the worker: whoever asked has no more jobs, or is
 //!   gone and nobody would show the new file.
 //!
@@ -52,14 +55,36 @@ impl<T: DeserializeOwned> Line<T> {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "type", content = "body")]
 pub enum ToWorker {
-    /// Answered with [`ExportNotice`]s.
-    Export(ExportJob),
-    /// Answered with [`MediaNotice`]s.
-    Media(MediaJob),
+    /// Something to do, as things stand for it.
+    Job {
+        asks: Asked,
+        stands: Standing,
+    },
     /// Ends the job, which removes what it wrote.
     Cancel,
     Pause,
     Resume,
+}
+
+/// What a worker does.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "type", content = "body")]
+pub enum Asked {
+    /// Answered with [`ExportNotice`]s.
+    Export(ExportJob),
+    /// Answered with [`MediaNotice`]s.
+    Media(MediaJob),
+}
+
+/// How things stand for a job as it is asked for: what was said to it by then.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Standing {
+    #[default]
+    Running,
+    Paused,
+    /// It is not begun; its result says so.
+    Cancelled,
 }
 
 /// The notices of one kind of job.

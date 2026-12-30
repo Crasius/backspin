@@ -21,7 +21,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 
 use bsp_cloud::wait::{StopSignal, Wait as _};
-use bsp_ipc::{ExportFailure, ExportJob, ExportNotice, ExportStep, ToWorker, Worker};
+use bsp_ipc::{Asked, ExportFailure, ExportJob, ExportNotice, ExportStep, Words, Worker};
 
 /// All of an export, in the parts its progress counts.
 pub const WHOLE: u64 = 1000;
@@ -60,18 +60,20 @@ pub fn export(
     job: ExportJob,
     (stop, told): (&StopSignal, &dyn Fn(u64, u64)),
 ) -> Result<(), NotMade> {
+    let words = Words::default();
+    // Both before the worker has the job, so it begins none that a stop or a game came before.
+    let cancels = words.clone();
+    stop.on_stop(move || cancels.cancel());
+    let turns = words.clone();
+    let watch = in_front.watch(move |is| if is { turns.pause() } else { turns.resume() });
     let started = exporter.start().and_then(|mut worker| {
-        let words = worker.ask(ToWorker::Export(job))?;
-        Ok((worker, words))
+        worker.ask(Asked::Export(job), &words)?;
+        Ok(worker)
     });
-    let (mut worker, words) = started.map_err(|error| {
+    let mut worker = started.map_err(|error| {
         tracing::warn!("The export worker did not start: {error}");
         NotMade::NoWorker
     })?;
-    let cancels = words.clone();
-    stop.on_stop(move || cancels.say(ToWorker::Cancel));
-    let watch =
-        in_front.watch(move |is| words.say(if is { ToWorker::Pause } else { ToWorker::Resume }));
     let made = follow(&mut worker, told);
     drop(watch);
     if let Err(error) = worker.end() {

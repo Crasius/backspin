@@ -14,7 +14,7 @@ use bsp_model::time::Timestamp;
 use bsp_model::units::{CaptureFormat, FrameSize, HdrLevels};
 use bsp_testkit::count_allocations;
 
-use crate::platform::fence::PATIENCE;
+use crate::platform::fence::{Fence, PATIENCE};
 use crate::{
     Adapter, AdapterChoice, CaptureTexture, Converter, GpuDevice, MAX_REGIONS, OutputFormat,
     OutputPool, Reads, RegionStats, ToneState,
@@ -61,7 +61,7 @@ fn a_thing_the_card_reads_is_kept_until_the_card_is_past_the_pass() {
     }
     reads.give_back(&device);
     assert!(is_out(&first) && is_out(&second) && is_out(&third));
-    let settle = || device.catch_up(PATIENCE).unwrap();
+    let settle = || Fence::new(&device).unwrap().catch_up(&device, PATIENCE).unwrap();
     settle();
     reads.give_back(&device);
     assert!(!is_out(&first) && !is_out(&second), "the card is past them");

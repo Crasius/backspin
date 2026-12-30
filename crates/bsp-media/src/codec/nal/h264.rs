@@ -205,6 +205,8 @@ pub struct SliceHeader {
     pub is_intra: bool,
     pub pps_id: u8,
     pub is_idr: bool,
+    /// Tells an IDR picture from the one before it; 0 for any other picture.
+    pub idr_pic_id: u32,
     /// `nal_ref_idc` is not zero: later pictures may refer to this one.
     pub is_reference: bool,
     pub frame_num: u32,
@@ -481,9 +483,7 @@ pub fn slice(nal: &[u8], sps: &Sps, pps: &Pps) -> Result<SliceHeader> {
     if !sps.frame_mbs_only && b.flag()? {
         return Err(MediaError::Unsupported("H.264 fields"));
     }
-    if is_idr {
-        b.ue()?; // idr_pic_id
-    }
+    let idr_pic_id = if is_idr { b.ue()? } else { 0 };
     let (mut lsb, mut bottom, mut delta) = (0, 0, [0; 2]);
     match sps.order {
         PictureOrder::Lsb { log2_max } => {
@@ -507,6 +507,7 @@ pub fn slice(nal: &[u8], sps: &Sps, pps: &Pps) -> Result<SliceHeader> {
         is_intra: matches!(kind, 2 | 4),
         pps_id,
         is_idr,
+        idr_pic_id,
         is_reference,
         frame_num,
         pic_order_cnt_lsb: lsb,

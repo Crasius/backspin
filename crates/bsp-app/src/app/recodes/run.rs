@@ -69,7 +69,7 @@ pub struct Processes(Between);
 impl Runs for Processes {
     /// The clip is read on the run's own thread, as it is on the disk then.
     fn start(&mut self, video: PathBuf, recode: Recode, tell: Tell) -> Arc<dyn Say> {
-        let said = Arc::new(Said::default());
+        let said = Arc::new(Said::over(&self.0));
         let (heard, told, kept) = (Arc::clone(&said), Arc::clone(&tell), self.0.clone());
         let work = move || {
             let last = match read_entry(&video) {
@@ -138,8 +138,7 @@ fn encode(
     tell: &dyn Fn(Told),
 ) -> Result<ByteSize, Told> {
     let no_worker = |_| Told::Failed(text!("recode.no_worker").into());
-    let (mut worker, words) = kept.ask(job).map_err(no_worker)?;
-    said.attach(words);
+    let mut worker = kept.ask(job, said).map_err(no_worker)?;
     let mut last = Err(Told::Failed(text!("recode.no_result").into()));
     while let Some(notice) = worker.hear() {
         match notice {
@@ -159,7 +158,7 @@ fn encode(
             ExportNotice::Started { .. } | ExportNotice::Progress { .. } => {}
         }
     }
-    kept.keep(worker);
+    kept.keep(worker, said);
     if said.is_cancelled() && last.is_err() {
         return Err(Told::Cancelled);
     }

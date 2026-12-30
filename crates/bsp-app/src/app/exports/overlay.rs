@@ -15,7 +15,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use bsp_ipc::{ExportJob, ExportNotice, ExportStep, SoundAsk, ToWorker, VideoAsk, Worker};
+use bsp_ipc::{ExportJob, ExportNotice, ExportStep, SoundAsk, VideoAsk, Words, Worker};
 use ui_editor::overlay_export::{ExportDone, ExportFailure, ExportWatch, Exporter, OverlayExport};
 
 use super::layers::{ForClip, Layers, NoLayers};
@@ -58,9 +58,11 @@ fn export(
     // Without a layer the new clip would only be the old one encoded again.
     let drawn = drawn.ok_or(ExportFailure::NothingToDraw)?;
     let own = job_of(job, drawn.path().to_path_buf());
-    let started = worker::start(own, Some(&job.name));
-    let (mut worker, words) = started.map_err(|_| ExportFailure::NoWorker)?;
-    watch.on_cancel(move || words.say(ToWorker::Cancel));
+    let words = Words::default();
+    let cancels = words.clone();
+    watch.on_cancel(move || cancels.cancel());
+    let started = worker::start(own, Some(&job.name), &words);
+    let mut worker = started.map_err(|_| ExportFailure::NoWorker)?;
     let ended = follow(&mut worker, watch);
     worker::end(worker);
     drop(drawn);

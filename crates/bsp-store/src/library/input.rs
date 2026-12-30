@@ -59,9 +59,9 @@ pub fn input_path(video_path: &Path) -> PathBuf {
     video_path.with_extension(EXTENSION)
 }
 
-/// "Remove input data": deletes the companion of `entry` for good and takes the clip's own overlay
-/// out of its sidecar; the video stays (module doc, Removed for good). A companion that cannot be
-/// deleted, because a program holds it, leaves the clip as it was.
+/// "Remove input data": deletes the companion of `entry` for good; the video stays, and so does what else the
+/// user chose to lie over it (module doc, Removed for good). A companion that cannot be deleted, because a
+/// program holds it, leaves the clip as it was.
 pub fn remove_input(library: &Catalogue, entry: &ClipEntry) -> io::Result<ClipEntry> {
     let HeldClip { lock: _lock, entry: now, sidecar, .. } =
         HeldClip::of(entry.id, &entry.video_path)?;
@@ -70,7 +70,6 @@ pub fn remove_input(library: &Catalogue, entry: &ClipEntry) -> io::Result<ClipEn
     // Held before the mark, so nothing keeps it after it.
     let track = held(&input_path(&now.video_path))?;
     let sidecar = lock::change_file(&now.sidecar_path, now.id, |sidecar| {
-        sidecar.overlay = None;
         sidecar.input_removed = true;
     })?;
     let deleted = track.map_or(Ok(()), HeldFile::delete);
@@ -239,12 +238,11 @@ fn is_a_writers(written: &str) -> bool {
 
 /// [`super::write_new`] for a clip made of the clip of `source`, with `part` as its input track. The
 /// new clip is one nothing marks as without input, so it gets the part only while the other clip
-/// has the track ([`Source`]), and what was drawn of a track goes where there is none; an overlay that
-/// is off stays so, or the clip would follow its game's. No one can remove the track until the new
-/// clip stands with it, and nobody changes the new clip until its own track stands: both locks are
-/// held, the one of the clip that nobody knows yet last.
+/// has the track ([`Source`]). No one can remove the track until the new clip stands with it, and nobody
+/// changes the new clip until its own track stands: both locks are held, the one of the clip that nobody
+/// knows yet last.
 pub fn write_new_with(
-    mut sidecar: Sidecar,
+    sidecar: &Sidecar,
     video: &Path,
     (source, part): (&mut Source, Option<Part>),
 ) -> io::Result<ClipEntry> {
@@ -253,15 +251,14 @@ pub fn write_new_with(
     let Some(mut part) = part else {
         if !matches!(source.track, Track::None) {
             tracing::info!("{} gets no input track: its clip has none.", file_name(video));
-            sidecar.overlay = sidecar.overlay.filter(|own| !own.on);
         }
-        return super::write_new(&source.library, &sidecar, video);
+        return super::write_new(&source.library, sidecar, video);
     };
     // Only a look can have it, for a moment.
     let _own = ClipLock::take_within(sidecar.id, None)?;
     // The sidecar first: when the program dies in between, the next look gives the clip its track.
     let under_way = UnderWay::track(sidecar.id, video, part.path())?;
-    let published = ops::publish(&sidecar, video).and_then(|entry| {
+    let published = ops::publish(sidecar, video).and_then(|entry| {
         #[cfg(test)]
         catalogue::seams::at(catalogue::seams::Moment::Published);
         part.rename(&input_path(video)).inspect_err(|_| withdraw(&entry))?;

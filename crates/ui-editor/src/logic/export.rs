@@ -215,9 +215,8 @@ pub struct OverlayExportPlan {
     pub stem: String,
     /// The new clip's sidecar; its duration is the source's until the export reports its own.
     pub sidecar: Sidecar,
-    /// What is burnt in: the overlay the clip shows now, and its films.
+    /// What is burnt in: what the clip shows now.
     pub overlay: InputOverlay,
-    pub films: Films,
 }
 
 impl OverlayExportPlan {
@@ -238,8 +237,7 @@ impl OverlayExportPlan {
             moved_from: Vec::new(),
             input_removed: false,
             // Burnt in (module doc).
-            overlay: Some(InputOverlay { on: false, ..overlay.clone() }),
-            films: Films::default(),
+            overlay: Some(InputOverlay { on: false, films: Films::default(), ..overlay.clone() }),
             ..source.clone()
         };
         Self {
@@ -253,7 +251,6 @@ impl OverlayExportPlan {
             ),
             sidecar,
             overlay,
-            films: source.films.clone(),
         }
     }
 }
@@ -406,7 +403,6 @@ pub(crate) mod tests {
     pub(crate) fn source(kind: ClipKind) -> Sidecar {
         let mut source = Sidecar {
             overlay: None,
-            films: Films::default(),
             version: 1,
             id: ClipId::from_u128(7),
             game: GameId::new("cs2"),
@@ -592,7 +588,9 @@ pub(crate) mod tests {
             ],
             order: Vec::new(),
         };
-        let source = Sidecar { films: films(-1_250, [12_000, 40_000]), ..source(ClipKind::Manual) };
+        let look =
+            InputOverlay { films: films(-1_250, [12_000, 40_000]), ..InputOverlay::default() };
+        let source = Sidecar { overlay: Some(look.clone()), ..source(ClipKind::Manual) };
         let grid = Grid::new(FrameRate::fps(30), 45 * 30);
         let mut range = TrimRange::full(&grid);
         range.set_in(TimeSpan::from_secs(10), &grid);
@@ -604,18 +602,17 @@ pub(crate) mod tests {
         let part = ExportPlan::part((&source, path), span, made());
         for mut sidecar in [new.sidecar, part.sidecar] {
             written(&mut sidecar, &report);
-            assert_eq!(sidecar.films, films(-10_750, [2_500, 21_500]));
+            assert_eq!(*sidecar.films(), films(-10_750, [2_500, 21_500]));
         }
         let plan = CutPlan::new(&source, (range, &grid), vec![], Labels::Off);
         let mut cut = source.clone();
         plan.apply(&mut cut, &report);
-        assert_eq!(cut.films, films(-10_750, [2_500, 21_500]));
+        assert_eq!(*cut.films(), films(-10_750, [2_500, 21_500]));
 
-        let burnt = OverlayExportPlan::new((&source, path), InputOverlay::default(), made());
-        assert!(
-            burnt.sidecar.films.is_empty() && burnt.films == source.films,
-            "they are in the picture"
-        );
+        let burnt = OverlayExportPlan::new((&source, path), look.clone(), made());
+        let own =
+            burnt.sidecar.overlay.as_ref().expect("it follows no look, or they would show again");
+        assert!(own.films.is_empty() && burnt.overlay == look, "they are in the picture");
     }
 
     /// The version 5 fixture of the library's tests: a round of Counter-Strike 2 as the build

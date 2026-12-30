@@ -10,6 +10,7 @@ What changed for players in each release of Backspin. The newest release is on t
 - **Big clips use your whole line** when they upload or download. Your speed limit in the settings still counts.
 - **An upload no longer replaces another clip.** When a name is taken on your own S3 storage or your network share, the new clip gets a number, for example `clip (2).mp4`.
 - **Recording takes less from your game.** This helps most in AV1 at 1440p when the game already keeps your graphics card busy.
+- **Lay your own pictures over your clips,** such as a logo. Add a PNG or JPEG in the Overlay section beside a clip, drag it where you want it, and choose its size, its corners and when it shows. It stands in one list with the mouse and the keys, and "Save with overlay" puts it into the new video. Set it once for a game or for all games, in the clip with "Use for…" or in the settings.
 - **Every game, input overlay and storage is an add-on now.** Settings, Add-ons shows them by group, games with their picture, and you can switch off what you do not need. Your settings, keys, sign-ins and clips stay as they are.
 - **More clips from other programs play in Backspin,** and they keep their colours when you export or re-encode them.
 - When Backspin or your PC stops in the middle of an export, no half-finished video stays in your clips folder.

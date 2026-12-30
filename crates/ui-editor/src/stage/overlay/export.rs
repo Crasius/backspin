@@ -204,8 +204,12 @@ impl Exports {
     ) -> Option<Row> {
         let sidecar = &session.entry.sidecar;
         let whole = [TimeSpan::ZERO, sidecar.duration];
-        let has_film = sidecar.films.shown(whole, |addon| layers.hides(addon)).next().is_some();
-        let overlay = session.overlay.as_ref().filter(|_| has_film || !layers.is_empty())?;
+        let overlay = session.overlay.as_ref()?;
+        let shown = super::home(overlay.own.as_ref(), Whose::Clip, &sidecar.game, defaults);
+        let has_film = shown.films.shown(whole, |addon| layers.hides(addon)).next().is_some();
+        if !has_film && layers.is_empty() {
+            return None;
+        }
         let id = session.entry.id;
         if let Some(running) = self.running.as_ref().filter(|running| running.source.id == id) {
             let (fraction, is_cancelling) =
@@ -213,8 +217,7 @@ impl Exports {
             let blocker = Some(Blocker::Busy);
             return Some(Row { blocker, below: Below::Running { fraction, is_cancelling } });
         }
-        let shown = super::home(overlay.own.as_ref(), Whose::Clip, &sidecar.game, defaults);
-        let is_drawn = shown.on && layers.iter().any(|layer| layer.look(shown).on);
+        let is_drawn = layers.iter().any(|layer| layer.is_on(shown));
         let blocker = if self.running.is_some() {
             Some(Blocker::OtherBusy)
         } else if session.delete == Delete::Writing || session.cut == Cut::Writing {

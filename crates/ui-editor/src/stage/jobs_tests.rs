@@ -35,6 +35,7 @@ pub(crate) fn recording(kind: ClipKind) -> Sidecar {
 struct Split {
     dir: TempDir,
     library: Arc<Catalogue>,
+    shelf: Shelf,
     clip: ClipEntry,
     plans: Vec<ExportPlan>,
 }
@@ -49,6 +50,7 @@ impl Split {
         let own = |name| dir.path().join(name);
         let paths = AppPaths::new(own("config"), own("local"), dir.path().to_path_buf());
         let library = Catalogue::of(&paths);
+        let shelf = Shelf::of(&paths);
         let video = dir.path().join("recording.mp4");
         write_clip(&video, &[AudioTrackKind::Game], None);
         fs::write(input_path(&video), bsp_input::synthetic::file(13, 3)).unwrap();
@@ -60,12 +62,12 @@ impl Split {
             ExportPlan::part((&clip.sidecar, &video), range, made)
         };
         let plans = [0, 1, 2].map(part).into();
-        Self { dir, library, clip, plans }
+        Self { dir, library, shelf, clip, plans }
     }
 
     /// The editor's writes in this folder, which export through `export`.
     fn files(&self, export: Exporter) -> DiskFiles {
-        DiskFiles { library: Arc::clone(&self.library), export }
+        DiskFiles { library: Arc::clone(&self.library), shelf: self.shelf.clone(), export }
     }
 
     /// Makes the parts; `made` hears each of them.
@@ -168,7 +170,9 @@ fn what_is_cut_out_of_a_clip_keeps_the_films_that_show_in_it() {
         }))
     };
     let films = Films { all: vec![film(1, -500, 60_000), film(2, 0, 600)], order: Vec::new() };
-    let split = Split::of("films", &Sidecar { films, ..recording(ClipKind::Recording) });
+    let look = InputOverlay { films, ..InputOverlay::default() };
+    let split =
+        Split::of("films", &Sidecar { overlay: Some(look), ..recording(ClipKind::Recording) });
     let beside = |clip: &ClipEntry, id| film_path(&clip.video_path, FilmId::from_u32(id));
     for id in [1, 2] {
         fs::write(beside(&split.clip, id), id.to_string()).unwrap();
@@ -179,7 +183,8 @@ fn what_is_cut_out_of_a_clip_keeps_the_films_that_show_in_it() {
             Kind::Video { start, .. } => start,
             Kind::Picture {} => panic!("a video"),
         };
-        let named: Vec<_> = clip.sidecar.films.iter().map(|film| (film.id, start(film))).collect();
+        let named: Vec<_> =
+            clip.sidecar.films().iter().map(|film| (film.id, start(film))).collect();
         let there: Vec<_> = [1, 2].into_iter().filter(|id| beside(clip, *id).exists()).collect();
         (named, there)
     };

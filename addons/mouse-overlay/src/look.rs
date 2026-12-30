@@ -257,7 +257,6 @@ pub fn layer() -> Layer {
             customize: t!("customize").to_owned(),
             on_picture: t!("part.pad").to_owned(),
             corner: t!("part.size_pad").to_owned(),
-            sums_up: message!("tray.trail").to_owned(),
             no_keys: String::new(),
             search: t!("search").to_owned(),
         },

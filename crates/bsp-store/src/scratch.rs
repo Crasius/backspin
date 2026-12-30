@@ -15,7 +15,8 @@ use bsp_model::clip::kinds::{label_of, mark_of};
 use bsp_model::clip::overlay::films::test_support::picture;
 use bsp_model::clip::overlay::films::{Entry, FilmId};
 use bsp_model::clip::{
-    ClipCopy, ClipKind, ClipMarker, Films, SIDECAR_VERSION, Sidecar, VideoCodec, VideoInfo,
+    ClipCopy, ClipKind, ClipMarker, Films, InputOverlay, SIDECAR_VERSION, Sidecar, VideoCodec,
+    VideoInfo,
 };
 use bsp_model::event::{Confidence, EventSource, Mark};
 use bsp_model::game::GameId;
@@ -30,7 +31,6 @@ use crate::library::ClipEntry;
 pub(crate) fn sidecar(id: u128, game: &str, kind: ClipKind, created_ms: i64) -> Sidecar {
     Sidecar {
         overlay: None,
-        films: Films::default(),
         version: SIDECAR_VERSION,
         id: ClipId::from_u128(id),
         game: GameId::new(game),
@@ -68,10 +68,11 @@ pub(crate) fn sidecar(id: u128, game: &str, kind: ClipKind, created_ms: i64) -> 
     }
 }
 
-/// The pictures `ids` over a clip, as its sidecar names them.
-pub(crate) fn films(ids: &[FilmId]) -> Films {
+/// The look of a clip of its own with the pictures `ids`, as its sidecar names them.
+pub(crate) fn films(ids: &[FilmId]) -> InputOverlay {
     let film = |id: &FilmId| Entry::Film(Box::new(picture(*id, "Logo")));
-    Films { all: ids.iter().map(film).collect(), order: Vec::new() }
+    let films = Films { all: ids.iter().map(film).collect(), order: Vec::new() };
+    InputOverlay { films, ..InputOverlay::default() }
 }
 
 /// A marker of the kind `kind` at `secs`, from a game's API.

@@ -26,7 +26,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use bsp_i18n::Kept;
-use bsp_model::clip::Sidecar;
+use bsp_model::clip::overlay::films::FilmId;
+use bsp_model::clip::{Films, Sidecar};
 use bsp_model::ids::ClipId;
 use bsp_store::AppPaths;
 use bsp_store::library::catalogue::Catalogue;
@@ -121,6 +122,22 @@ impl ClipFiles for NoWrites {
     }
 
     fn remove_input(&self, _entry: &ClipEntry) -> io::Result<ClipEntry> {
+        Err(refused())
+    }
+
+    fn add_film(&self, _entry: &ClipEntry, _id: FilmId, _png: &[u8]) -> io::Result<()> {
+        Err(refused())
+    }
+
+    fn give_films(&self, _entry: &ClipEntry, _films: &Films) -> io::Result<()> {
+        Err(refused())
+    }
+
+    fn share_films(&self, _entry: &ClipEntry, _films: &Films) -> io::Result<()> {
+        Err(refused())
+    }
+
+    fn remove_films(&self, _entry: &ClipEntry, _films: &[FilmId]) -> io::Result<ClipEntry> {
         Err(refused())
     }
 

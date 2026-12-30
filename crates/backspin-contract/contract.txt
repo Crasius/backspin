@@ -195,7 +195,6 @@ LayerWords
   customize?: String
   on_picture?: String
   corner?: String
-  sums_up?: String
   no_keys?: String
   search?: String
 Look

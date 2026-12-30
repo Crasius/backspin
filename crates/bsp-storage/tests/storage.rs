@@ -390,7 +390,8 @@ fn net_a_picture_no_browser_shows_is_encoded_again() {
             let Entry::Film(film) = own else { continue };
             film.place.x = x;
         }
-        let set = |sidecar: &mut Sidecar| sidecar.films.clone_from(&films);
+        let look = InputOverlay { films, ..InputOverlay::default() };
+        let set = |sidecar: &mut Sidecar| sidecar.overlay = Some(look.clone());
         bsp_store::library::update_sidecar(&library, &entry, set).unwrap()
     };
     let draws = |entry: &ClipEntry| plays(&paths, entry, ("cloud", "ada")).layers;

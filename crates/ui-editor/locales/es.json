@@ -162,15 +162,9 @@
     "body": "Se quita de su archivo todo lo que está fuera de la parte conservada. Esto no se puede deshacer.",
     "yes": "Recortar clip"
   },
-  "picture_file": {
-    "unread": "No se pudo leer el archivo: {error}.",
-    "heavy": "El archivo es demasiado grande. Una imagen puede tener hasta {most} MB.",
-    "large": "La imagen es demasiado grande. Puede tener hasta {most} píxeles de ancho y de alto.",
-    "none": "Este archivo no es una imagen PNG o JPEG, o está dañado."
-  },
   "remove_input": {
     "title": "¿Quitar los datos de inputs de “{title}”?",
-    "body": "Se eliminan los movimientos del mouse y las teclas grabados con este clip, y con ellos su overlay. El video se queda. Esto no se puede deshacer.",
+    "body": "Se eliminan los movimientos del mouse y las teclas grabados con este clip. El video se queda. Esto no se puede deshacer.",
     "yes": "Quitar datos"
   },
   "copy": {
@@ -304,7 +298,16 @@
     "switch_key": "Overlay de inputs (T)",
     "picture": "Imagen del clip con el overlay",
     "name": "Overlay",
-    "show": "Mostrar el overlay de inputs en este clip"
+    "stays": "Las subidas aún no incluyen imágenes.",
+    "use_for": "Usar para…",
+    "used_for": "Usado para {name}",
+    "all_use": "Ahora vale para todos los juegos. {keep}",
+    "undo": "Deshacer",
+    "undo_tip": "Recuperar los estilos de antes",
+    "not_used_for": "No se pudo usar este estilo en otros clips. {reason}",
+    "settings": "Ajustes",
+    "settings_for": "Ajustes de {name}",
+    "settings_of_all": "Ajustes de Todos los juegos"
   },
   "menu": {
     "rename": "Cambiar nombre",

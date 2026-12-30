@@ -2,6 +2,7 @@
 //! their own (crate doc, Seams): [`Parts::for_user`] builds the shipped app's.
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use bsp_i18n::Language;
@@ -10,6 +11,7 @@ use bsp_model::time::{Clock, QpcClock};
 use bsp_store::AppPaths;
 use bsp_store::json_file::{self, JsonLoad};
 use bsp_store::library::catalogue::Catalogue;
+use bsp_store::library::films::shelf::Shelf;
 use bsp_store::library::picture::Moment;
 use bsp_store::packages::{self, Missing};
 use bsp_store::settings_file::{self, SettingsLoad};
@@ -184,6 +186,7 @@ impl Parts {
             .ok()
             .map(Arc::new);
         let layers = Layers::default();
+        let shelf = Shelf::of(&paths);
         let export =
             super::exports::overlay::exporter(paths.local_dir().to_path_buf(), layers.clone());
         Self {
@@ -195,7 +198,7 @@ impl Parts {
             utc_offset_minutes: ui_base::platform::utc_offset_minutes,
             pictures: Arc::new(still_picture),
             writes: disk.writes,
-            editor_files: Arc::new(DiskFiles { library: disk.library, export }),
+            editor_files: Arc::new(DiskFiles { library: disk.library, shelf, export }),
             layers,
             delete: retention::delete_for_good,
             addons: AddonParts::none(),
@@ -207,7 +210,7 @@ impl Parts {
             text_scale: ui_base::platform::text_scale(),
             pick_folder: Box::new(ui_base::platform::pick_folder),
             pick_exe: Box::new(ui_base::platform::pick_exe),
-            pick_picture: Box::new(ui_base::platform::pick_picture),
+            pick_picture: Rc::new(ui_base::platform::pick_picture),
             steam: bsp_store::steam::steam_folder(),
             about: about(),
             free_space: bsp_store::free_space,

@@ -22,7 +22,7 @@ fn library(scratch: &Scratch) -> Arc<Catalogue> {
 
 /// The clip `id` called `name` with the films `ids`, each file of which says its id.
 fn clip(scratch: &Scratch, (id, name): (u128, &str), ids: &[FilmId]) -> ClipEntry {
-    let own = Sidecar { films: films(ids), ..sidecar(id, "cs2", ClipKind::Auto, 0) };
+    let own = Sidecar { overlay: Some(films(ids)), ..sidecar(id, "cs2", ClipKind::Auto, 0) };
     let video = write_clip(&scratch.paths(), name, &own, format!("video {id}").as_bytes());
     for film in ids {
         fs::write(film_path(&video, *film), film.to_string()).unwrap();
@@ -235,10 +235,12 @@ fn a_new_clip_has_second_names_of_the_films_it_keeps_and_a_copy_where_none_is_le
     let dir = now.video_path.parent().unwrap();
     let name = ClipName::take(dir, "Ace").unwrap();
     fs::write(name.video(), b"a part").unwrap();
-    let own =
-        Sidecar { films: films(&[LOGO, FRIEND, STRAY]), ..sidecar(9, "cs2", ClipKind::Export, 0) };
+    let own = Sidecar {
+        overlay: Some(films(&[LOGO, FRIEND, STRAY])),
+        ..sidecar(9, "cs2", ClipKind::Export, 0)
+    };
     let from = (first.id, first.video_path.as_path());
-    let given = give(&library, from, (&own.films, name.video())).unwrap();
+    let given = give(&library, from, (own.films(), name.video())).unwrap();
     let new = write_new(&library, &own, name.video()).unwrap();
     given.stay();
     assert_eq!(
@@ -264,11 +266,11 @@ fn a_clip_that_was_not_made_leaves_none_of_its_films() {
     let whole = names(&clip);
     let (from, new) =
         ((clip.id, clip.video_path.as_path()), clip.video_path.with_file_name("b.mp4"));
-    drop(give(&library, from, (&clip.sidecar.films, &new)).unwrap());
+    drop(give(&library, from, (clip.sidecar.films(), &new)).unwrap());
     assert_eq!(names(&clip), whole);
     // The second one cannot be there.
     fs::create_dir(film_path(&new, FRIEND)).unwrap();
-    assert!(give(&library, from, (&clip.sidecar.films, &new)).is_err());
+    assert!(give(&library, from, (clip.sidecar.films(), &new)).is_err());
     fs::remove_dir(film_path(&new, FRIEND)).unwrap();
     assert_eq!(names(&clip), whole);
 }
@@ -279,7 +281,8 @@ fn a_removed_film_goes_from_beside_its_clip_unless_the_clip_has_it_again() {
     let scratch = Scratch::new("films-remove");
     let library = library(&scratch);
     let seen = clip(&scratch, (1, "a"), &[LOGO, FRIEND, STRAY]);
-    let without = update_sidecar(&library, &seen, |own| own.films = films(&[FRIEND])).unwrap();
+    let without =
+        update_sidecar(&library, &seen, |own| own.overlay = Some(films(&[FRIEND]))).unwrap();
     let now = rename(&library, &without, "Ace").unwrap();
     remove(&library, &seen, &[LOGO, FRIEND]);
     let left = ["Ace.film-0000000b", "Ace.film-0000000c", "Ace.json", "Ace.mp4"];

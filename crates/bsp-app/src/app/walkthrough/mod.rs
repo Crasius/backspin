@@ -54,6 +54,7 @@ mod host_circle;
 mod host_walkthrough;
 mod idle_walkthrough;
 mod language_walkthrough;
+mod layers_walkthrough;
 mod link_walkthrough;
 mod media_shots;
 mod memory_walkthrough;
@@ -97,6 +98,7 @@ use bsp_i18n::t;
 use bsp_model::settings::Settings;
 use bsp_model::time::{ManualClock, Timestamp, WallTime};
 use bsp_store::library::catalogue::Catalogue;
+use bsp_store::library::films::shelf::Shelf;
 use bsp_store::{AppPaths, json_file, settings_file};
 use egui::accesskit::Role;
 use egui::{Vec2, vec2};
@@ -222,7 +224,11 @@ impl World {
             utc_offset_minutes: || 0,
             pictures: clips::plain_pictures(),
             writes: Arc::new(DiskWrites { library: Arc::clone(&library) }),
-            editor_files: Arc::new(DiskFiles { library, export: no_worker() }),
+            editor_files: Arc::new(DiskFiles {
+                library,
+                shelf: Shelf::of(&paths),
+                export: no_worker(),
+            }),
             paths,
             layers: crate::app::exports::layers::Layers::default(),
             delete: super::retention::delete_for_good,
@@ -243,7 +249,7 @@ impl World {
                 answer.send(ui_base::platform::PickedExe::Cancelled).unwrap();
                 answered
             }),
-            pick_picture: Box::new(|_| {
+            pick_picture: Rc::new(|_| {
                 let (answer, answered) = std::sync::mpsc::channel();
                 answer.send(ui_base::platform::PickedPicture::Cancelled).unwrap();
                 answered

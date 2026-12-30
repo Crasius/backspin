@@ -162,15 +162,9 @@
     "body": "Alles außerhalb des behaltenen Teils wird aus der Datei entfernt. Das lässt sich nicht rückgängig machen.",
     "yes": "Clip zuschneiden"
   },
-  "picture_file": {
-    "unread": "Die Datei ließ sich nicht lesen: {error}.",
-    "heavy": "Die Datei ist zu groß. Ein Bild darf bis zu {most} MB haben.",
-    "large": "Das Bild ist zu groß. Es darf bis zu {most} Pixel breit und hoch sein.",
-    "none": "Diese Datei ist kein PNG- oder JPEG-Bild, oder sie ist beschädigt."
-  },
   "remove_input": {
     "title": "Eingabedaten von „{title}“ entfernen?",
-    "body": "Die mit diesem Clip aufgenommenen Mausbewegungen und Tastendrücke werden gelöscht, und damit sein Overlay. Das Video bleibt. Das lässt sich nicht rückgängig machen.",
+    "body": "Die mit diesem Clip aufgenommenen Mausbewegungen und Tastendrücke werden gelöscht. Das Video bleibt. Das lässt sich nicht rückgängig machen.",
     "yes": "Daten entfernen"
   },
   "copy": {
@@ -304,7 +298,16 @@
     "switch_key": "Eingabe-Overlay (T)",
     "picture": "Bild des Clips mit dem Overlay",
     "name": "Overlay",
-    "show": "Eingabe-Overlay bei diesem Clip zeigen"
+    "stays": "Uploads enthalten Bilder noch nicht.",
+    "use_for": "Verwenden für …",
+    "used_for": "Übernommen für {name}",
+    "all_use": "Das gilt jetzt für alle Spiele. {keep}",
+    "undo": "Rückgängig",
+    "undo_tip": "Die Looks von vorher zurückholen",
+    "not_used_for": "Dieser Look konnte nicht für andere Clips übernommen werden. {reason}",
+    "settings": "Einstellungen",
+    "settings_for": "Einstellungen für {name}",
+    "settings_of_all": "Einstellungen für alle Spiele"
   },
   "menu": {
     "rename": "Umbenennen",

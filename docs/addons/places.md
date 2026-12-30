@@ -264,7 +264,7 @@ fn paint(&self, _: &Clip, frame: &Frame) -> Drawing {
 
 ### A picture of the user's own
 
-`app.film(..)` lets the user lay files of their own over a clip, as many as they like. It has no method: the app takes the file, shows it in the player and in an export, and keeps with the clip where it stands, how large it is and when it shows.
+`app.film(..)` lets the user lay files of their own over a clip, over all clips of a game or over every clip, up to eight at once. It has no method: the app takes the file, shows it in the player and in an export, and keeps where it stands, how large it is and when it shows.
 
 ```rust
 app.film("logo", "Logo", Film::Picture).icon(Icon::IMAGE).layer(Layer {
@@ -275,7 +275,7 @@ app.film("logo", "Logo", Film::Picture).icon(Icon::IMAGE).layer(Layer {
 
 - The title is the thing the user adds: "Logo", "Picture".
 - The spot is where a new one stands until the user moves it. Without one it stands in the middle.
-- While your add-on is switched off its pictures are not shown. They stay with their clips.
+- While your add-on is switched off its pictures are not shown. They stay where the user laid them.
 
 ## Settings
 

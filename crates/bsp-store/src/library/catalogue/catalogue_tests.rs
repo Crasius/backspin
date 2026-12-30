@@ -171,7 +171,7 @@ fn child() {
             let own =
                 Sidecar { source_clip: Some(clip.id), ..sidecar(2, "cs2", ClipKind::Auto, 2_000) };
             dies_at(Moment::Published);
-            input::write_new_with(own, &video, (&mut source, Some(part))).unwrap();
+            input::write_new_with(&own, &video, (&mut source, Some(part))).unwrap();
         }
         Part::Holds | Part::Sleeps => {}
     }

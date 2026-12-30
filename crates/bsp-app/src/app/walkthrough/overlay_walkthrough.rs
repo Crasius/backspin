@@ -16,6 +16,7 @@ use bsp_model::clip::overlay::{KeyPos, LayerLook, Place};
 use bsp_model::clip::{Films, InputOverlay};
 use bsp_model::time::TimeSpan;
 use bsp_store::library::films::film_path;
+use bsp_store::library::films::shelf::Shelf;
 use bsp_store::library::input::input_path;
 
 use super::{Clip, Stage, World};
@@ -67,10 +68,11 @@ fn gathers(
     overlay: InputOverlay,
     films: Films,
 ) -> Result<Option<LayerFile>, NoLayers> {
+    let overlay = InputOverlay { films, ..overlay };
     let entry = &stage.harness.state().library.entries()[0];
     let (clip, source) = (entry.id, entry.video_path.clone());
     let folder = stage.world.scratch.paths().local_dir().join("layers");
-    let clip = ForClip { clip, source, range: None, overlay, films };
+    let clip = ForClip { clip, source, range: None, overlay };
     let (_, asked) = stage.harness.state().exports.layers().ask(clip);
     let (tell, told) = std::sync::mpsc::channel();
     let ctx = stage.harness.ctx.clone();
@@ -171,10 +173,15 @@ fn the_users_pictures_are_there_without_a_drawing_and_without_a_track() {
         ],
         order: Vec::new(),
     };
+    let video = stage.harness.state().library.entries()[0].video_path.clone();
+    let shelf = Shelf::of(&stage.world.scratch.paths());
+    let own = head(&mut stage, InputOverlay::default(), films.clone()).expect("a picture");
+    assert_eq!(own.films[0].file, shelf.path(id(1)), "the one of the settings' looks");
+    // The clip has its own.
+    std::fs::write(film_path(&video, id(1)), "a picture").unwrap();
     let own = head(&mut stage, InputOverlay::default(), films.clone()).expect("a picture");
     assert_eq!((own.layers, own.size), (0, [1920.0, 1080.0]));
     let [film] = &own.films[..] else { panic!("the one that is on and shows: {:?}", own.films) };
-    let video = stage.harness.state().library.entries()[0].video_path.clone();
     assert_eq!((film.id, film.over, &film.file), (1, 0, &film_path(&video, id(1))));
     assert_eq!((film.source, film.shown), (reel::Source::Picture, Some([10_000_000, 20_000_000])));
     let near = |own: f32, wanted: f32| (own - wanted).abs() < 0.01;

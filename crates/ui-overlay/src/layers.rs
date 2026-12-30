@@ -17,6 +17,7 @@ use backspin_contract::layer::{Film, Layer, Pieces, Value, Values as LookValues}
 use backspin_contract::link::AddonState;
 use backspin_contract::place::Place as At;
 use bsp_model::clip::InputOverlay;
+use bsp_model::clip::overlay::films::FilmId;
 use bsp_model::clip::overlay::{LayerLook, Place, Style, Values};
 use egui::Id;
 use ui_view::{Added, Places};
@@ -31,6 +32,11 @@ impl Part {
     /// The layer of `name`, `<add-on>/<contribution>`.
     pub fn of(name: &str) -> Self {
         Self(Id::unique(("overlay layer", name)))
+    }
+
+    /// The film `id` (`crate::film`).
+    pub fn of_film(id: FilmId) -> Self {
+        Self(Id::unique(("overlay film", id.as_u32())))
     }
 
     /// The id of something of the layer, `what` telling it from the rest.
@@ -82,6 +88,11 @@ impl LayerOf {
     /// The same, to be changed.
     pub fn look_mut<'a>(&self, overlay: &'a mut InputOverlay) -> &'a mut LayerLook {
         overlay.layers.entry(self.name.clone()).or_insert_with(|| self.first.clone())
+    }
+
+    /// Whether it shows with `overlay`, which has a switch for all that add-ons draw.
+    pub fn is_on(&self, overlay: &InputOverlay) -> bool {
+        overlay.on && self.look(overlay).on
     }
 
     /// The box of a layer without pieces: a square.
@@ -182,6 +193,11 @@ impl Layers {
 
     pub fn iter(&self) -> std::slice::Iter<'_, LayerOf> {
         self.all.iter()
+    }
+
+    /// Their names, under which the stack has them (`Films::stack`).
+    pub fn names(&self) -> Vec<&str> {
+        self.all.iter().map(|own| &*own.name).collect()
     }
 
     pub fn get(&self, part: Part) -> Option<&LayerOf> {

@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bsp_i18n::t;
-use bsp_model::clip::{Films, InputOverlay};
+use bsp_model::clip::InputOverlay;
 use bsp_model::ids::ClipId;
 use bsp_model::time::TimeSpan;
 use bsp_store::library::ClipName;
@@ -31,7 +31,6 @@ pub struct OverlayExport {
     /// The new clip's, a free one in the clip's folder: whoever writes it holds it too.
     pub name: ClipName,
     pub overlay: InputOverlay,
-    pub films: Films,
 }
 
 /// What a finished export reports.

@@ -67,6 +67,8 @@ mod export;
 #[expect(dead_code, reason = "the library's helpers; these walkthroughs only write the file")]
 mod file;
 #[cfg(test)]
+mod films;
+#[cfg(test)]
 mod fixture;
 #[cfg(test)]
 mod full;

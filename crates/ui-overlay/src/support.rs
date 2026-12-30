@@ -52,20 +52,43 @@ pub fn layers() -> Layers {
     ])
 }
 
-/// An app with the two add-ons at work, in a folder of its own that goes with it.
+/// A folder of a test's own that goes with it.
+pub struct Folder(PathBuf);
+
+impl Folder {
+    pub fn new(name: &str) -> Self {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let nr = NEXT.fetch_add(1, Ordering::Relaxed);
+        let root = format!("bsp-ui-overlay-{name}-{}-{nr}", std::process::id());
+        let root = std::env::temp_dir().join(root);
+        std::fs::create_dir_all(&root).expect("a folder of its own");
+        Self(root)
+    }
+
+    pub fn join(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        // A file still open keeps the folder; the next run picks a new name.
+        let _left_behind = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// An app with the two add-ons at work.
 pub struct Desk {
     pub places: Places,
-    root: PathBuf,
+    /// Goes after the add-ons.
+    _root: Folder,
 }
 
 impl Desk {
     pub fn new() -> Self {
-        static NEXT: AtomicU32 = AtomicU32::new(0);
         // The folder goes at the test's end: no flush to the disk.
         bsp_model::scratch::declare();
-        let nr = NEXT.fetch_add(1, Ordering::Relaxed);
-        let name = format!("bsp-ui-overlay-{}-{nr}", std::process::id());
-        let root = std::env::temp_dir().join(name);
+        let root = Folder::new("desk");
         let of = |folder: &str| root.join(folder);
         let paths = AppPaths::new(of("config"), of("local"), of("clips"));
         let stage = Stage::new(paths, Time(0))
@@ -73,7 +96,7 @@ impl Desk {
             .with::<keyboard_overlay::KeyboardOverlay>("keyboard-overlay", "Keys", "keyboard");
         let places = stage.places();
         places.begin_frame();
-        Self { places, root }
+        Self { places, _root: root }
     }
 
     /// The layers in the language `tag`.
@@ -81,13 +104,6 @@ impl Desk {
         self.places.send(ToHost::Language(tag.to_owned()));
         self.places.begin_frame();
         Layers::of(&self.places, None)
-    }
-}
-
-impl Drop for Desk {
-    fn drop(&mut self) {
-        // A file still open keeps the folder; the next run picks a new name.
-        let _left_behind = std::fs::remove_dir_all(&self.root);
     }
 }
 

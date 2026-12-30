@@ -16,16 +16,23 @@
 //! move on, do not follow how long a worker took. A walkthrough runs such a timer with
 //! `run_steps`.
 
+use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::rc::Rc;
+use std::sync::{Arc, Mutex, mpsc};
 
 use bsp_i18n::{Language, set_language};
 use bsp_media::test_support::TempDir;
+use bsp_model::game::GameId;
+use bsp_model::settings::OverlaySettings;
 use bsp_model::time::{Clock, ManualClock, Timestamp};
 use bsp_store::library::ClipEntry;
+use egui::accesskit::Role;
 use egui::{Key, Modifiers, Painter, Rect, UiBuilder, Vec2, pos2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
+use ui_base::platform::PickedPicture;
 use ui_base::runtime::{Background, ColdTier};
 use ui_editor::overlay_export::{ExportFailure, Exporter};
 use ui_editor::{DiskFiles, Editor, EditorAction, EditorEnv, Labels, Mode, OpenClip, Places};
@@ -40,6 +47,8 @@ use crate::overlays::Overlays;
 
 /// The shots' window without the caption strip.
 pub const BOARD: Vec2 = Vec2::new(1440.0, 900.0);
+/// One in which the Viewer's card is high enough for every moment without scrolling.
+pub const TALL_BOARD: Vec2 = Vec2::new(1920.0, 1200.0);
 
 /// What the recording surface was given.
 #[derive(Default)]
@@ -122,6 +131,8 @@ pub struct Rig {
     pub name: String,
     /// The fixture clip the rig wrote.
     pub entry: ClipEntry,
+    /// What the user answers in the next pickers for a picture; with none left they cancel.
+    pub picks: Rc<RefCell<VecDeque<PickedPicture>>>,
     _background: Background,
     wakes: Wakes,
 }
@@ -185,6 +196,9 @@ impl Rig {
             setup.surface.unwrap_or_else(|| Box::new(RecordingSurface(Arc::clone(&painted))));
         let player = Player::with_surface(env, surface);
         let background = Background::new(harness.ctx.clone());
+        let picks = Rc::<RefCell<VecDeque<PickedPicture>>>::default();
+        let answers = Rc::clone(&picks);
+        let of_looks = fixture::shelf(dir.path());
         let editor_env = EditorEnv {
             clock: Arc::clone(&clock) as Arc<dyn Clock>,
             spawner: background.spawner(),
@@ -194,12 +208,30 @@ impl Rig {
             labels: setup.labels,
             files: Arc::new(DiskFiles {
                 library: fixture::library(dir.path()),
+                shelf: of_looks.clone(),
                 export: setup.export,
+            }),
+            shelf: of_looks,
+            pick_picture: Rc::new(move |ctx| {
+                let (told, picker) = mpsc::channel();
+                let answer = answers.borrow_mut().pop_front();
+                told.send(answer.unwrap_or(PickedPicture::Cancelled)).unwrap();
+                ctx.request_repaint();
+                picker
             }),
         };
         let name = name.to_owned();
-        let mut rig =
-            Self { harness, clock, painted, dir, name, entry, _background: background, wakes };
+        let mut rig = Self {
+            harness,
+            clock,
+            painted,
+            dir,
+            name,
+            entry,
+            picks,
+            _background: background,
+            wakes,
+        };
         rig.harness.state_mut().editor = Some(Editor::new(editor_env, player));
         rig
     }
@@ -228,6 +260,22 @@ impl Rig {
 
     pub fn editor(&mut self) -> &mut Editor {
         self.harness.state_mut().editor.as_mut().unwrap()
+    }
+
+    /// Scrolls to `name` in the clip's details and clicks it.
+    pub fn reach(&mut self, role: Role, name: &str) {
+        self.harness.get_by_role_and_label(role, name).scroll_to_me();
+        self.rest();
+        self.harness.get_by_role_and_label(role, name).click();
+        self.harness.run_steps(2);
+    }
+
+    /// The looks of the settings, each game named as the rig's clip names its own.
+    pub fn follow(&mut self, looks: &OverlaySettings) {
+        let (own, name) = (self.entry.sidecar.game.clone(), self.entry.sidecar.game_name.clone());
+        let name_of =
+            |game: &GameId| if *game == own { name.clone() } else { game.as_str().to_owned() };
+        self.editor().set_overlay_defaults(looks, name_of);
     }
 
     pub fn shell(&self) -> &Shell {

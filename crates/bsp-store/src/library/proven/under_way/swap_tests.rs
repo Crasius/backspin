@@ -24,8 +24,8 @@ const CUT: TimeSpan = TimeSpan::from_secs(4);
 
 /// The clip 1 as "a", with an input track and a film, whose file no swap touches.
 fn clip(scratch: &Scratch) -> ClipEntry {
-    let films = films(&[FilmId::from_u32(0xa)]);
-    let own = Sidecar { films, ..sidecar(1, "cs2", ClipKind::Auto, 0) };
+    let overlay = Some(films(&[FilmId::from_u32(0xa)]));
+    let own = Sidecar { overlay, ..sidecar(1, "cs2", ClipKind::Auto, 0) };
     let video = write_clip(&scratch.paths(), "a", &own, b"whole video");
     fs::write(input_path(&video), b"whole track").unwrap();
     read_entry(&video).unwrap()
@@ -297,7 +297,7 @@ mod os_bound {
             let own = clips.iter().find(|own| own.video_path == free).unwrap();
             assert_eq!(own.sidecar.duration, entry.sidecar.duration, "{step} {kind}");
             assert_eq!((own.id == entry.id, own.sidecar.source_clip), (false, Some(entry.id)));
-            let with_films = clips.iter().filter(|own| !own.sidecar.films.is_empty());
+            let with_films = clips.iter().filter(|own| !own.sidecar.films().is_empty());
             assert_eq!(with_films.count(), usize::from(left[1].is_some()), "{step} {kind}");
             assert_eq!(clips.len(), 1 + usize::from(left[1].is_some()), "{step} {kind}");
         }

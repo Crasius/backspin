@@ -52,7 +52,6 @@ fn export(
         source: job.source.clone(),
         range: None,
         overlay: job.overlay.clone(),
-        films: job.films.clone(),
     };
     let drawn =
         layers.gather(clip, dir, |stop| watch.on_cancel(move || stop.now())).map_err(|why| {
@@ -70,7 +69,7 @@ fn export(
     watch.on_cancel(move || cancels.cancel());
     let started = worker::start(own, Some(&job.name), &words);
     let mut worker = started.map_err(|_| ExportFailure::NoWorker)?;
-    let ended = follow(&mut worker, watch, &job.films);
+    let ended = follow(&mut worker, watch, &job.overlay.films);
     worker::end(worker);
     drop(drawn);
     ended.unwrap_or_else(|| {

@@ -392,8 +392,7 @@ pub(crate) mod tests {
     use bsp_model::addon::AddonId;
     use bsp_model::clip::kinds::MarkerKind;
     use bsp_model::clip::{
-        ClipCopy, ClipKind, ClipMarker, ClipPlace, Films, SIDECAR_VERSION, Sidecar, VideoCodec,
-        VideoInfo,
+        ClipCopy, ClipKind, ClipMarker, ClipPlace, SIDECAR_VERSION, Sidecar, VideoCodec, VideoInfo,
     };
     use bsp_model::event::{Confidence, EventSource};
     use bsp_model::game::GameId;
@@ -420,7 +419,6 @@ pub(crate) mod tests {
         let created = WallTime::from_unix_millis(NEWEST_MS - minutes * 600_000);
         let mut sidecar = Sidecar {
             overlay: None,
-            films: Films::default(),
             version: SIDECAR_VERSION,
             id: ClipId::from_u128(id),
             game: GameId::new(game),

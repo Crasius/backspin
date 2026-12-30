@@ -142,6 +142,12 @@ impl AppPaths {
         self.game_pictures_dir().join(format!("{}.jpg", game_folder_name(game)))
     }
 
+    /// The user's own pictures in the looks for a game and for all games ([`crate::library::films::shelf`]), kept
+    /// with the settings that name them. Nothing is created.
+    pub fn look_pictures_dir(&self) -> PathBuf {
+        self.config.join("overlay-pictures")
+    }
+
     /// The program file of each game the user added by it ([`crate::game_picture`], Programs):
     /// the app is its only writer.
     pub fn game_programs_file(&self) -> PathBuf {

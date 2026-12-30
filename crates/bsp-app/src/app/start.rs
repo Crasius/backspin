@@ -1,10 +1,12 @@
 //! The start of the app: [`start`] puts the shell's parts together before the first frame.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use bsp_i18n::set_language;
 use bsp_model::time::Clock;
 use bsp_store::json_file::LoadNote;
+use bsp_store::library::films::shelf::Shelf;
 use raw_window_handle::HasWindowHandle;
 use ui_base::frame_stats::FrameStats;
 use ui_base::platform::{self, PlacedWindow};
@@ -66,7 +68,9 @@ pub fn start((ctx, window): (&egui::Context, &impl HasWindowHandle), mut parts: 
     let labels = settings.settings.auto_clips.verdict_labels;
     let workers = (background.spawner(), parts.strips, paths.kept_strips_dir().ok());
     let files = Arc::clone(&parts.editor_files);
-    let editor = stage::env(&clock, workers, utc_offset_minutes(), labels, parts.editor_files);
+    let pictures = (Shelf::of(&paths), Rc::clone(&parts.pick_picture));
+    let of_editor = (parts.editor_files, pictures);
+    let editor = stage::env(&clock, workers, utc_offset_minutes(), labels, of_editor);
     // A clip the window's card refuses decodes on the one that records (`App::follow_card`).
     bsp_decode::select(settings.settings.general.gpu.as_ref());
     let setup = Setup {
@@ -108,6 +112,7 @@ pub fn start((ctx, window): (&egui::Context, &impl HasWindowHandle), mut parts: 
         history: History::new(Page::Library),
         section: Section::Recording,
         settings_query: String::new(),
+        visit: None,
         recorder_exe: recorder.exe.clone(),
         link: Link::start(recorder, ctx),
         toasts: Toasts::default(),

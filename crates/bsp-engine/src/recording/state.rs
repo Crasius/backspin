@@ -84,7 +84,7 @@ pub(crate) fn finish_from_probe(
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use bsp_model::clip::{ClipKind, Films, SIDECAR_VERSION, VideoCodec, VideoInfo};
+    use bsp_model::clip::{ClipKind, SIDECAR_VERSION, VideoCodec, VideoInfo};
     use bsp_model::game::GameId;
     use bsp_model::ids::ClipId;
     use bsp_model::time::{TimeSpan, WallTime};
@@ -103,7 +103,6 @@ pub(crate) mod tests {
     pub(crate) fn sidecar() -> Sidecar {
         Sidecar {
             overlay: None,
-            films: Films::default(),
             version: SIDECAR_VERSION,
             id: ClipId::from_u128(7),
             game: GameId::new("cs2"),

@@ -9,7 +9,7 @@
 //! - **The overlay** whose layers are burnt in is the one the export was asked for with, as the clip
 //!   showed it then. Each layer is drawn for the clip's own pixels at the times of its own frames
 //!   (`ui_overlay::drawn::on_frames`): a smaller video is made from the finished picture.
-//! - **The films** ([`bsp_model::clip::Films`]) are the clip's own, so they are there also with the overlay off or
+//! - **The films** ([`bsp_model::clip::Films`]) are the user's own, so they are there also with the overlay off or
 //!   without a track. They stand in the file's head, as the clip had them when the export was asked for,
 //!   between the drawn layers in the user's order. Their files are the clip's as it is called now. One that is
 //!   gone is the worker's to say.
@@ -43,14 +43,14 @@ use backspin_contract::{Blob, encode};
 use bsp_draw::reel::{self, Reel, Stands, Stretch, Writer};
 use bsp_i18n::t;
 use bsp_input::shared::Recorded;
+use bsp_model::clip::Trim;
 use bsp_model::clip::overlay::InputOverlay;
 use bsp_model::clip::overlay::films::{Film, FilmId, Over, Source};
-use bsp_model::clip::{Films, Trim};
 use bsp_model::ids::ClipId as StoredId;
 use bsp_model::settings::OverlaySettings;
 use bsp_model::time::TimeSpan;
 use bsp_store::library::ClipEntry;
-use bsp_store::library::films::film_path;
+use bsp_store::library::films::shelf::Shelf;
 use bsp_store::library::input::input_path;
 use egui::{Context, Pos2, Rect, Vec2, vec2};
 use ui_overlay::drawn::{OnFrames, on_frames};
@@ -127,7 +127,7 @@ struct Wanted {
     to: Sender<Fed>,
 }
 
-/// The clip whose layers an export takes: its video, the part of it, its overlay and its films.
+/// The clip whose layers an export takes: its video, the part of it and what it shows over it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ForClip {
     /// It may be called something else by the time the export starts.
@@ -135,20 +135,19 @@ pub struct ForClip {
     pub source: PathBuf,
     pub range: Option<Trim>,
     pub overlay: InputOverlay,
-    pub films: Films,
 }
 
 impl ForClip {
     /// The one of `entry` as it is now, where `looks` are the overlays of the settings.
     pub fn of(entry: &ClipEntry, range: Option<Trim>, looks: &OverlaySettings) -> Self {
         let sidecar = &entry.sidecar;
-        let (overlay, films) = (looks.of_clip(sidecar).clone(), sidecar.films.clone());
-        Self { clip: entry.id, source: entry.video_path.clone(), range, overlay, films }
+        let overlay = looks.of_clip(sidecar).clone();
+        Self { clip: entry.id, source: entry.video_path.clone(), range, overlay }
     }
 
     /// Whether anything may lie over it.
     pub fn has_any(&self) -> bool {
-        self.overlay.on || self.films.iter().any(|film| film.on)
+        self.overlay.on || self.overlay.films.iter().any(|film| film.on)
     }
 }
 
@@ -443,7 +442,7 @@ pub(super) fn follow(app: &mut App, ctx: &Context) {
 
 /// The run for `wanted`, or what its thread hears when nothing lies over its clip.
 fn begin(app: &App, wanted: Wanted) -> Result<Run, Fed> {
-    let Wanted { clip: ForClip { clip, range, overlay, films, .. }, input, to } = wanted;
+    let Wanted { clip: ForClip { clip, range, overlay, .. }, input, to } = wanted;
     let entry = app.library.entry(clip).ok_or(Fed::End)?;
     let sidecar = &entry.sidecar;
     let clip = host::contract_id(entry.id);
@@ -452,6 +451,7 @@ fn begin(app: &App, wanted: Wanted) -> Result<Run, Fed> {
     let size = vec2(video.width as f32, video.height as f32);
     let part = range.map_or([TimeSpan::ZERO, sidecar.duration], |range| [range.start, range.end]);
     let shown = Shown::of(&app.host.places, Some(sidecar.game.as_str()));
+    let films = &overlay.films;
     let laid = films.shown(part, |addon| shown.hides(addon)).map(|film| film.id);
     let laid: Vec<FilmId> = laid.collect();
     let is_on = |layer: &&LayerOf| overlay.on && layer.look(&overlay).on;
@@ -465,6 +465,7 @@ fn begin(app: &App, wanted: Wanted) -> Result<Run, Fed> {
     let about = input.as_ref().unwrap_or(&nothing);
     let names: Vec<&str> = on.iter().map(|layer| layer.name.as_str()).collect();
     let (mut layers, mut under) = (Vec::new(), Vec::new());
+    let shelf = Shelf::of(&app.paths);
     for over in films.stack(&names) {
         match over {
             Over::Drawn(at) => {
@@ -476,7 +477,8 @@ fn begin(app: &App, wanted: Wanted) -> Result<Run, Fed> {
             }
             Over::Film(film) if laid.contains(&film.id) => {
                 let over = u32::try_from(layers.len()).unwrap_or(u32::MAX);
-                under.push(in_reel(film, over, (&entry.video_path, size)));
+                let path = shelf.film(&entry.video_path, film.id);
+                under.push(in_reel(film, over, path, size));
             }
             Over::Film(_) => {}
         }
@@ -501,13 +503,13 @@ fn stands(rect: Rect, size: Vec2) -> Stands {
     Stands { middle, size: rect.size().into() }
 }
 
-/// `film` over the clip of `video`, whose picture is `size` large, with `over` drawn layers under it.
-fn in_reel(film: &Film, over: u32, (video, size): (&Path, Vec2)) -> reel::Film {
+/// `film` out of the file at `path` over a picture of this `size`, with `over` drawn layers under it.
+fn in_reel(film: &Film, over: u32, path: PathBuf, size: Vec2) -> reel::Film {
     let rect = rules::film_rect(film, Rect::from_min_size(Pos2::ZERO, size));
     reel::Film {
         over,
         id: film.id.as_u32(),
-        file: film_path(video, film.id),
+        file: path,
         source: match film.source {
             Source::Picture {} => reel::Source::Picture,
             Source::Video { start, .. } => reel::Source::Video { start: start.as_hns() },

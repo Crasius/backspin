@@ -467,7 +467,7 @@ fn score_rect(rig: &Rig) -> Option<Rect> {
 pub fn switch_on(rig: &mut Rig) {
     let mut all = OverlaySettings::default();
     all.set_for_all(InputOverlay { on: true, ..InputOverlay::default() });
-    rig.editor().set_overlay_defaults(&all);
+    rig.follow(&all);
     rig.harness.run_steps(4);
 }
 

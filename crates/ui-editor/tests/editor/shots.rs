@@ -50,6 +50,10 @@ pub(crate) const EVENTS: &str = "3 kills, 2 headshots";
 /// The sixteen sample pictures (`ui_editor::test_support`), flat grey where one is missing.
 fn pictures() -> Vec<image::RgbaImage> {
     let grey = || image::RgbaImage::from_pixel(1280, 720, image::Rgba([72, 72, 78, 255]));
+    if let Ok(folder) = std::env::var("BSP_SHOT_PICTURES") {
+        let hero = image::open(Path::new(&folder).join("hero.png")).unwrap().to_rgba8();
+        return vec![hero; 16];
+    }
     let folder = test_support::picture_folder();
     (0..16)
         .map(|n| {
@@ -315,7 +319,7 @@ fn the_viewer_uses_the_height_of_the_card_and_scrolls_only_the_details() {
             (Role::Button, "Jump to the headshot at 0:32"),
             (Role::Button, "Jump to the round won at 0:40"),
             (Role::Heading, "Listening mix"),
-            (Role::Slider, "Microphone volume"),
+            (Role::Slider, "Game volume"),
             (Role::Button, "Export"),
         ];
         let mut top = rig.places().aside.top();
@@ -343,13 +347,13 @@ fn the_viewer_uses_the_height_of_the_card_and_scrolls_only_the_details() {
 }
 
 fn check_detail_spacing(rig: &Rig) {
-    let mouse = rect_of(rig, Role::ComboBox, "Mouse look");
-    let keys = rect_of(rig, Role::ComboBox, "Keys look");
+    let mouse = rect_of(rig, Role::Switch, "Mouse");
+    let keys = rect_of(rig, Role::Switch, "Keys");
     let assigned = rect_of(rig, Role::Label, "mirage");
     let field = rect_of(rig, Role::Button, "Find or create a tag");
     let suggestion = rect_of(rig, Role::Button, "+ clutch");
     let collections = rect_of(rig, Role::Button, "All Collections");
-    for (above, below) in [(mouse, keys), (assigned, field), (field, suggestion)] {
+    for (above, below) in [(keys, mouse), (assigned, field), (field, suggestion)] {
         assert!(below.top() - above.bottom() >= 12.0, "controls too close: {above:?} {below:?}");
     }
     assert!(collections.top() - suggestion.bottom() >= 28.0, "separate the two groups");
@@ -371,8 +375,8 @@ fn scroll_details(rig: &mut Rig, tone: &str) {
         ]
     };
     let before = fixed(rig);
-    let mouse = rect_of(rig, Role::ComboBox, "Mouse look");
-    assert!(mouse.bottom() < before[2].top(), "the first dropdown stays above Export");
+    let first = rect_of(rig, Role::Switch, "Keys");
+    assert!(first.bottom() < before[2].top(), "the first switch stays above Export");
     let mix = |rig: &Rig| rect_of(rig, Role::Slider, "Microphone volume");
     assert!(mix(rig).top() > before[2].bottom(), "the mix starts below the fold");
     rig.harness.hover_at(rig.places().aside.center());

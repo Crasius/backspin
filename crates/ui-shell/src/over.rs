@@ -198,6 +198,12 @@ impl Placed {
 }
 
 impl Call {
+    /// The device its picture lies on.
+    #[cfg(feature = "test-support")]
+    pub(crate) fn gpu(&self) -> Option<Arc<GpuDevice>> {
+        self.over.0.lock().picture.as_ref().map(|own| Arc::clone(own.gpu()))
+    }
+
     /// Its picture for a frame of `card`, drawn where the page painted it if it is not there yet; the
     /// number the painter looks for comes with it.
     pub(crate) fn view(&self, card: &Card) -> Option<(TextureId, Slot<ID3D11ShaderResourceView>)> {

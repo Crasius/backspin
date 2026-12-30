@@ -109,9 +109,9 @@ pub fn copy_to_folder(
     let dir = root.join(game_folder_name(&entry.sidecar.game));
     fs::create_dir_all(&dir).map_err(|error| failed(root, at_path(error, &dir)))?;
     let temp = dir.join(format!(".{}.tmp", entry.id));
-    let films: Vec<_> = sidecar.films.ids().map(|film| staged(&dir, entry.id, film)).collect();
+    let films: Vec<_> = sidecar.films().ids().map(|film| staged(&dir, entry.id, film)).collect();
     let stage = || {
-        let films = sidecar.films.ids().zip(&films);
+        let films = sidecar.films().ids().zip(&films);
         let films = films.map(|(film, temp)| (film_path(&entry.video_path, film), temp));
         let mut here = films.filter(|(film, _)| film.exists());
         here.try_for_each(|(film, temp)| write(&film, temp, &|_| told(entry.size.as_bytes())))
@@ -268,7 +268,7 @@ fn complete(
             return Err(unlike(&path));
         }
     }
-    for film in sidecar.films.ids() {
+    for film in sidecar.films().ids() {
         let (here, there) = (film_path(&entry.video_path, film), film_path(video, film));
         // One that is missing here is missing there.
         if !here.exists() || is_film(&here, &there)? {
@@ -312,7 +312,7 @@ fn settle(
 ) -> io::Result<()> {
     complete(video, clip, films)?;
     let beside = [video.with_extension("json"), picture_path(video), input_path(video)];
-    let films = clip.1.films.ids().map(|film| film_path(video, film));
+    let films = clip.1.films().ids().map(|film| film_path(video, film));
     for path in std::iter::once(video.to_owned()).chain(beside).chain(films) {
         // Windows flushes a file only through a handle that may write.
         match OpenOptions::new().write(true).open(&path) {

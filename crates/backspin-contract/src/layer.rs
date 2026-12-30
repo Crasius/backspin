@@ -88,10 +88,6 @@ pub struct LayerWords {
     pub on_picture: String,
     /// Its corner that sizes it: `Size the mouse overlay`.
     pub corner: String,
-    /// What it is in one line. A message: `{key}` is what the row of that key shows without its
-    /// unit, a number with the decimals its steps have, `{set}` the set of its pieces, `{count}`
-    /// how many of them are shown.
-    pub sums_up: String,
     /// What stands in place of its look for a clip without recorded keys. Empty for a layer that
     /// does without.
     pub no_keys: String,
@@ -533,7 +529,6 @@ impl Layer {
         each(&format!("{at}.customize"), &mut words.customize);
         each(&format!("{at}.on_picture"), &mut words.on_picture);
         each(&format!("{at}.corner"), &mut words.corner);
-        each(&format!("{at}.sums_up"), &mut words.sums_up);
         each(&format!("{at}.no_keys"), &mut words.no_keys);
         each(&format!("{at}.search"), &mut words.search);
         for look in &mut self.looks {

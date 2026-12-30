@@ -24,7 +24,7 @@ use backspin_contract::link::About;
 use backspin_contract::place::Content;
 use backspin_contract::{Blob, encode};
 use bsp_model::clip::overlay::LayerLook;
-use egui::{Rect, Response, Ui};
+use egui::{Rect, Response, Ui, UiBuilder};
 use ui_theme::theme::{self, motion};
 use ui_view::drawing::{Ink, Laid};
 use ui_view::{Pictures, Places};
@@ -40,11 +40,13 @@ use crate::{Ctx, Part, Target};
 /// The picture height a look's pixel sizes are stated for.
 pub(crate) const LOOK_HEIGHT: f32 = 1080.0;
 
+/// How strong the selected layer is drawn while it does not show, so that its options can be set (ours).
+const FAINT: f32 = 0.35;
+
 /// The places that show a layer at one time, each with a view of its own.
 const VIDEO: u8 = 0;
 pub(crate) const PICTURE: u8 = 1;
 pub(crate) const PREVIEWS: [u8; 2] = [2, 3];
-pub(crate) const TILE: u8 = 4;
 
 /// The clip the layers are drawn over: what its input holds and what of it is on the screen.
 #[derive(Clone, Copy)]
@@ -236,11 +238,6 @@ impl Drawn {
         self.laid.paint(&painter, (rect, drawing), &mut ink);
     }
 
-    /// How many pieces show as they were arranged last.
-    pub(crate) fn shown_pieces(&self) -> usize {
-        self.shows.shown().len()
-    }
-
     /// The layer on the last frame drawn, for the walkthroughs.
     pub fn shown(&self) -> LayerShown {
         let layout = &self.layout;
@@ -357,20 +354,28 @@ pub fn show<T: Target>(
     let extent = arrange_shown(ctx, part);
     let (layers, source) = (ctx.layers, ctx.source?);
     let layer = layers.get(part)?;
-    let mut place = layer.look(ctx.target.overlay()).place;
+    let place = layer.look(ctx.target.overlay()).place;
     // One that is not there is asked for again: the clip's input may have come.
     let rect = rules::part_rect(place, extent, picture);
     if !ctx.edit.drawn(part).is_there(layer, source) && !ask_shown(ui, ctx, layer, (rect, picture))
     {
         return None;
     }
-    let mut response = None;
-    if is_live {
-        let (moved, pressed) = part::interact(ui, ctx, layer, extent, (place, picture));
-        (place, response) = (moved, Some(pressed));
+    if !is_live {
+        paint(ui, ctx, layer, (rect, picture));
+        return None;
     }
-    paint(ui, ctx, layer, (rules::part_rect(place, extent, picture), picture));
-    response
+    let hand = (part::Hand::Layer(layer), extent);
+    let is_on = layer.is_on(ctx.target.overlay());
+    Some(part::interact(ui, ctx, hand, (place, picture), |ui, ctx, rect| {
+        if is_on {
+            paint(ui, ctx, layer, (rect, picture));
+            return;
+        }
+        let mut faint = ui.new_child(UiBuilder::new());
+        faint.set_opacity(FAINT);
+        paint(&faint, ctx, layer, (rect, picture));
+    }))
 }
 
 /// Arranges what `part` shows and forgets where it stood; its box.

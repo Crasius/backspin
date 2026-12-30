@@ -50,7 +50,7 @@
 //! too: a file without it loads as a clip nobody knows it of, and stays one. A reader of 0.7.3
 //! drops it when it rewrites the file, so what it cuts from the clip's start leaves no wrong time.
 //!
-//! The pictures and videos the user laid over the clip ([`Sidecar::films`]) came later without a new
+//! The pictures and videos in the clip's own look ([`Sidecar::films`]) came later without a new
 //! version as well: a file without them loads as a clip with none, and such a clip is written as before.
 //! A reader of 0.7.3 drops them when it rewrites the file, and their files stay beside the clip.
 //!
@@ -310,13 +310,6 @@ pub struct Sidecar {
     /// (`crate::settings::OverlaySettings::of_clip`). Only the app writes it.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "overlay::read")]
     pub overlay: Option<InputOverlay>,
-    /// The pictures and videos over the clip ([`overlay::films`]). Only the app writes them.
-    #[serde(
-        default,
-        skip_serializing_if = "Films::is_empty",
-        deserialize_with = "overlay::films::read"
-    )]
-    pub films: Films,
     /// The user brought the clip back to this PC from a copy (a clip brought back is
     /// pinned): retention and an add-on's automatic upload leave it alone until the user
     /// uploads it or removes it from this PC by hand. An add-on writes it, and the app's move of
@@ -375,7 +368,16 @@ impl Sidecar {
     pub fn cut_to(&mut self, from: TimeSpan, length: TimeSpan) {
         self.began = self.began.map(|began| began + from);
         self.duration = length;
-        self.films.cut_to(from, length);
+        if let Some(overlay) = &mut self.overlay {
+            overlay.films.cut_to(from, length);
+        }
+    }
+
+    /// The pictures and videos of the look the clip has of its own, whose files lie beside it
+    /// ([`overlay::films`]). One that follows another look has none, whatever it shows.
+    pub fn films(&self) -> &Films {
+        static NONE: Films = Films { all: Vec::new(), order: Vec::new() };
+        self.overlay.as_ref().map_or(&NONE, |own| &own.films)
     }
 
     /// Keeps the course of the part `start` to `end` of the file, moved to the part's first

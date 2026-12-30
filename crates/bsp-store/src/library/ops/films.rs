@@ -15,6 +15,9 @@
 //!   (`bsp_model::unfinished`).
 //! - **The file comes before its entry and goes after it.** Who dies in between leaves a file that goes with
 //!   its clip.
+//! - **A look many clips follow** has its files in one place for all of them ([`shelf`]).
+
+pub mod shelf;
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read as _, Write as _};
@@ -251,7 +254,7 @@ pub fn remove(library: &Catalogue, entry: &ClipEntry, films: &[FilmId]) {
     }
     let gone = library.find_locked(entry.id, &entry.video_path).map(|(_lock, now)| {
         let Some(now) = now.map(|now| now.entry) else { return };
-        for id in films.iter().filter(|id| now.sidecar.films.ids().all(|own| own != **id)) {
+        for id in films.iter().filter(|id| now.sidecar.films().ids().all(|own| own != **id)) {
             let film = film_path(&now.video_path, *id);
             match HeldFile::open(&film).and_then(HeldFile::delete) {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => {

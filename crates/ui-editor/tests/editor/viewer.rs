@@ -14,7 +14,7 @@ use ui_editor::{EditorAction, Labels, Mode, Neighbour, OpenClip, Shows};
 use ui_player::PlayerState;
 
 use crate::fixture;
-use crate::rig::{BOARD, Rig, Setup};
+use crate::rig::{BOARD, Rig, Setup, TALL_BOARD};
 
 const NAME: &str = "Clip name";
 /// The key hint line under the card, as screen readers hear it.
@@ -264,7 +264,7 @@ fn is_lit(rig: &Rig, name: &str) -> bool {
 /// 26.4 s, headshot 32.5 s at 30 fps), and the row gone to is lit while paused.
 #[test]
 fn j_and_l_and_the_moments_land_two_seconds_before_and_shift_with_an_arrow_seeks_five_seconds() {
-    let mut rig = Rig::new("viewer-moments", BOARD, Setup::labels(Labels::Off));
+    let mut rig = Rig::new("viewer-moments", TALL_BOARD, Setup::labels(Labels::Off));
     let entry = fixture::board_clip(rig.dir.path(), 21, None);
     rig.open_entry(entry);
     let (kill, later_kill, later_headshot) =

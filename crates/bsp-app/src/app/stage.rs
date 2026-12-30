@@ -50,9 +50,12 @@ use std::time::Duration;
 use super::addons::stream::strip::Viewed;
 
 use bsp_i18n::{Kept, t, text};
+use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
+use bsp_store::library::films::shelf::Shelf;
 use egui::{Id, ViewportCommand};
+use ui_base::platform::PickPicture;
 use ui_base::runtime::{ColdTier, Spawner};
 use ui_editor::strips::StripMaker;
 use ui_editor::{
@@ -68,6 +71,7 @@ use super::exports::Exports;
 use super::ui_state::UiState;
 use ui_library::logic::words;
 use ui_player::{Env, Place, Player, Sound};
+use ui_settings::SettingsPage;
 use ui_theme::toasts::Toasts;
 use ui_view::Painter;
 
@@ -80,18 +84,27 @@ struct Open {
     focus: Option<Id>,
 }
 
-/// The editor's environment: the app's clock and workers, the strip cache and its writes next to
-/// a clip. Verdict labels (DT-10) start as the settings' opt-in at start; [`Stage::set_labels`]
+/// The editor's environment: the app's clock and workers, the strip cache, its writes next to
+/// a clip and what it needs for the user's own pictures over one. Verdict labels (DT-10) start as the settings' opt-in at start; [`Stage::set_labels`]
 /// follows its changes.
 pub fn env(
     clock: &Arc<dyn Clock>,
     (spawner, cold, kept): (Spawner, Option<Arc<ColdTier>>, Option<PathBuf>),
     utc_offset_minutes: i32,
     verdict_labels: bool,
-    files: Arc<dyn ClipFiles>,
+    (files, (shelf, pick_picture)): (Arc<dyn ClipFiles>, (Shelf, PickPicture)),
 ) -> EditorEnv {
-    let labels = Labels::opted_in(verdict_labels);
-    EditorEnv { clock: Arc::clone(clock), spawner, cold, kept, utc_offset_minutes, labels, files }
+    EditorEnv {
+        clock: Arc::clone(clock),
+        spawner,
+        cold,
+        kept,
+        utc_offset_minutes,
+        labels: Labels::opted_in(verdict_labels),
+        files,
+        shelf,
+        pick_picture,
+    }
 }
 
 /// Where a close of the window stands.
@@ -208,9 +221,10 @@ impl Stage {
         self.editor.set_labels(Labels::opted_in(opted_in));
     }
 
-    /// The input overlay of the clips without their own, from the settings.
-    pub fn set_overlay_defaults(&mut self, defaults: &bsp_model::settings::OverlaySettings) {
-        self.editor.set_overlay_defaults(defaults);
+    /// The input overlay of the clips without their own, from the settings, with the names of their games.
+    pub fn set_overlay_defaults(&mut self, settings: &SettingsPage) {
+        let name_of = |game: &GameId| settings.game_name(game).to_owned();
+        self.editor.set_overlay_defaults(&settings.settings().overlay, name_of);
     }
 
     /// The export presets the editor's Export list offers, from the settings.
@@ -241,6 +255,11 @@ impl Stage {
         if self.load(library, id) {
             self.remember_focus(ctx);
         }
+    }
+
+    /// The open clip's inspector shows `part` of what lies over it.
+    pub fn customize(&mut self, part: ui_overlay::Part) {
+        self.editor.customize(part);
     }
 
     /// The open clip stands at `at`, once it is loaded.

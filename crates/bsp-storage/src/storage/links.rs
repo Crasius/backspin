@@ -234,8 +234,8 @@ impl Maker<'_> {
     /// The file with what lies over the clip; none when the user has it off, or there is nothing.
     fn layers(&self, entry: &ClipEntry, work: &WorkFolder) -> Result<Option<PathBuf>, Kept> {
         let settings = settings_file::load(self.paths).settings;
-        let shows = settings.overlay.of_clip(&entry.sidecar).on;
-        if !shows && films_over(self.paths, entry).next().is_none() {
+        let look = settings.overlay.of_clip(&entry.sidecar);
+        if !look.on && films_over(self.paths, look, entry).next().is_none() {
             return Ok(None);
         }
         let file = work.0.join("layers.bin");
@@ -317,8 +317,10 @@ impl Maker<'_> {
             layers,
         };
         let hears = (self.hands.stop, told.as_ref() as &dyn Fn(u64, u64));
-        export((self.exporter, self.hands.in_front()), job, hears)
-            .map_err(|why| not_made(why, quality, &entry.sidecar.films))?;
+        export((self.exporter, self.hands.in_front()), job, hears).map_err(|why| {
+            let looks = settings_file::load(self.paths).settings.overlay;
+            not_made(why, quality, &looks.of_clip(&entry.sidecar).films)
+        })?;
         let file = Mp4File::open(&destination)
             .map_err(|error| kept!("links.not_read", error = error.to_string()))?;
         let shape = shape_of(&file).ok_or(UNKNOWN)?;

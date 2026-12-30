@@ -27,6 +27,7 @@ pub(super) struct Saving {
 
 /// Takes every finished job.
 pub(super) fn receive(editor: &mut Editor, ctx: &Context, toasts: &mut Toasts, tick: Tick) {
+    overlay::films::follow(editor, ctx);
     while let Ok(done) = editor.inbox.try_recv() {
         match done {
             Done::Facts { id, frames } => {
@@ -47,6 +48,7 @@ pub(super) fn receive(editor: &mut Editor, ctx: &Context, toasts: &mut Toasts, t
             Done::Exported { source, result } => {
                 overlay::export::ended(editor, source, result, (toasts, tick.now));
             }
+            Done::Shared(shared) => overlay::share::arrived(editor, shared, (toasts, tick.now)),
             Done::Input { id, arrived } => overlay::arrived(editor, id, arrived),
         }
     }
@@ -174,7 +176,7 @@ fn not_changed(op: OpKind, (is_open, title): (bool, &str), reason: &Kept) -> Str
         OpKind::Delete => {
             t!("not_changed.delete", open = is_open, title = title, reason = reason)
         }
-        OpKind::Overlay => {
+        OpKind::Overlay | OpKind::Films => {
             t!("not_changed.overlay", open = is_open, title = title, reason = reason)
         }
         OpKind::RemoveInput => {

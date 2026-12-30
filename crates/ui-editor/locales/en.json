@@ -162,15 +162,9 @@
     "body": "Everything outside the kept part is removed from its file. This cannot be undone.",
     "yes": "Trim clip"
   },
-  "picture_file": {
-    "unread": "The file could not be read: {error}.",
-    "heavy": "The file is too large. A picture can have up to {most} MB.",
-    "large": "The picture is too large. It can be up to {most} pixels wide and high.",
-    "none": "This file is no PNG or JPEG picture, or it is damaged."
-  },
   "remove_input": {
     "title": "Remove the input data of “{title}”?",
-    "body": "The mouse movement and key presses recorded with this clip are deleted, and its overlay with them. The video stays. This cannot be undone.",
+    "body": "The mouse movement and key presses recorded with this clip are deleted. The video stays. This cannot be undone.",
     "yes": "Remove data"
   },
   "copy": {
@@ -304,7 +298,16 @@
     "switch_key": "Input overlay (T)",
     "picture": "Clip picture with the overlay",
     "name": "Overlay",
-    "show": "Show the input overlay on this clip"
+    "stays": "Uploads don't include pictures yet.",
+    "use_for": "Use for…",
+    "used_for": "Used for {name}",
+    "all_use": "All games use this now. {keep}",
+    "undo": "Undo",
+    "undo_tip": "Bring back the looks from before",
+    "not_used_for": "Could not use this look for other clips. {reason}",
+    "settings": "Settings",
+    "settings_for": "Settings for {name}",
+    "settings_of_all": "Settings for All games"
   },
   "menu": {
     "rename": "Rename",

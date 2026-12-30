@@ -7,6 +7,7 @@
 //!   describes them (`rows`). Inside its pieces a picked one adds its own section on top
 //!   (`crate::arrange::piece_rows`); nothing else is replaced. Where there is no tray (the editor)
 //!   the picker and "Reset all" are the last section while inside the pieces.
+//! - **The ready looks** of a layer stand before its sections ([`look_row`]).
 //! - **The row grid** ([`row`]): rows [`ROW`] high, the name in a `LABEL` wide column in 14/500,
 //!   the control, and a slider's value in a `VALUE` wide right-aligned field (`slide`) with
 //!   `VALUE_PAD` beside its words. A segmented control (`segments`) spans the control's and the
@@ -19,12 +20,14 @@
 //!
 //! The value texts are rewritten only when their value changes ([`Memo`], UR-02).
 
+pub mod film;
 mod rows;
 
 use std::collections::HashMap;
-use std::hash::{DefaultHasher, Hash, Hasher};
 
 use bsp_i18n::{Language, language, t};
+use bsp_model::clip::overlay::Style;
+use bsp_model::clip::overlay::films::FilmId;
 use egui::accesskit::Role;
 use egui::{
     Id, Key as Press, Rect, Response, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
@@ -32,10 +35,12 @@ use egui::{
 use ui_theme::text;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons};
-use ui_widgets::controls::slider;
+use ui_widgets::controls::{dropdown, slider};
 use ui_widgets::layout::row::state_fill;
 
-use crate::drawn::{Drawn, PREVIEWS, Scene, Source, TILE};
+use crate::adding::Adding;
+use crate::drawn::{Drawn, PREVIEWS, Scene, Source};
+use crate::film::Small;
 use crate::layers::LayerOf;
 use crate::{Ctx, Part, Target, arrange};
 
@@ -98,9 +103,6 @@ pub struct Texts {
     pub(crate) piece_height: Memo<u32>,
     /// The layers as drawn beside the picture, each by the place it is in.
     previews: HashMap<(Part, u8), Drawn>,
-    /// The tray's tiles: what each part's summary says (`crate::tray`).
-    summaries: HashMap<Part, Memo<u64>>,
-    sizes: HashMap<Part, Memo<u32>>,
 }
 
 impl Texts {
@@ -139,10 +141,9 @@ pub(crate) fn float(value: u32) -> f32 {
     ui_theme::narrow(f64::from(value))
 }
 
-/// The selected part's name as the inspector's title (module doc).
-pub fn title(ui: &mut Ui, layer: &LayerOf) {
+/// `words`, the selected part's name, as the inspector's title (module doc).
+pub fn title(ui: &mut Ui, words: &str) {
     let palette = theme::palette(ui.ctx());
-    let words = layer.title();
     let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), TITLE), Sense::hover());
     response.widget_info(|| WidgetInfo::labeled(Role::Heading, true, words));
@@ -150,6 +151,59 @@ pub fn title(ui: &mut Ui, layer: &LayerOf) {
         text::line(ui, words, TypeRole::Heading.font(), palette.text_primary, rect.width());
     let at = pos2(rect.left(), rect.top() + tokens::SPACE_L);
     ui.painter().galley(at, galley, palette.text_primary);
+}
+
+/// The ready looks of `layer` to choose from, in a row; "Custom" once a value differs, which is no choice.
+pub fn look_row<T: Target>(ui: &mut Ui, ctx: &mut Ctx<'_, T>, layer: &LayerOf) {
+    let looks = &layer.layer().looks;
+    if looks.is_empty() {
+        return;
+    }
+    let mut options: Vec<&str> = looks.iter().map(|look| look.label.as_str()).collect();
+    let chosen = layer.preset(&layer.look(ctx.target.overlay()).style);
+    if chosen.is_none() {
+        options.push(crate::rules::CUSTOM.get());
+    }
+    let mut to = chosen.unwrap_or(looks.len());
+    let is_picked = row(ui, t!("list.look"), |ui| {
+        let width = ui.available_width();
+        let name = &layer.layer().words.look;
+        dropdown::choose(ui, dropdown::Look::Panel(width), &options, &mut to, name)
+    });
+    ui.add_space(GAP);
+    if let Some(look) = looks.get(to).filter(|_| is_picked) {
+        let style = Style::Preset(look.id.clone());
+        ctx.target.change(|overlay| layer.look_mut(overlay).style = style);
+    }
+}
+
+/// All of the inspector's rows of `part`, with its title, and before them its preview where the page
+/// `has_preview`; `has_tray` says whether the picker is the tray's. What the user wants done with the file of a
+/// film; `adding` is the picture on its way.
+pub fn options<T: Target, W>(
+    ui: &mut Ui,
+    ctx: &mut Ctx<'_, T>,
+    adding: &Adding<W>,
+    part: Part,
+    (has_preview, has_tray): (bool, bool),
+) -> Option<(FilmId, film::Asked)> {
+    let layers = ctx.layers;
+    if let Some(layer) = layers.get(part) {
+        title(ui, layer.title());
+        if has_preview {
+            preview(ui, ctx, layer);
+            ui.add_space(GAP);
+        }
+        look_row(ui, ctx, layer);
+        sections(ui, ctx, layer, has_tray);
+        return None;
+    }
+    let own = crate::film::of(&ctx.target.overlay().films, part)?.clone();
+    title(ui, &own.title);
+    if matches!(ctx.films.screens.small(own.id), Small::Gone) {
+        note(ui, t!("list.gone"));
+    }
+    film::show(ui, ctx, adding, own.id).map(|asked| (own.id, asked))
 }
 
 /// The sections of `layer` (module doc); `has_tray` says whether the picker is the tray's.
@@ -186,22 +240,6 @@ fn shown_pieces<T: Target>(ui: &mut Ui, ctx: &mut Ctx<'_, T>, layer: &LayerOf) {
     );
 }
 
-/// The summary of `layer` and its size, as its tile reads them.
-pub(crate) fn summary<T: Target>(ctx: &mut Ctx<'_, T>, layer: &LayerOf) -> (String, String) {
-    let look = layer.look(ctx.target.overlay());
-    let texts = &mut *ctx.edit;
-    let mut hasher = DefaultHasher::new();
-    (&look.style, &look.set, &look.pieces).hash(&mut hasher);
-    let count = texts.drawn(layer.part).shown_pieces();
-    count.hash(&mut hasher);
-    let texts = &mut texts.texts;
-    let line = texts.summaries.entry(layer.part).or_default();
-    let line = line.of(hasher.finish(), |_| rows::sums_up(layer, look, count)).to_owned();
-    let size = u32::from(look.place.percent_of(layer.layer().spot.height.max(1)));
-    let sized = texts.sizes.entry(layer.part).or_default();
-    (line, sized.of(size, |size| t!("tray.size", percent = percent(size))).to_owned())
-}
-
 /// `words` in the section head's quiet weight at its right end.
 fn aside_words(ui: &mut Ui, words: &str) {
     let palette = theme::palette(ui.ctx());
@@ -231,8 +269,7 @@ pub(crate) fn section_head(ui: &mut Ui, name: &str, is_first: bool, aside: impl 
     let palette = theme::palette(ui.ctx());
     let width = ui.available_width();
     if !is_first {
-        let (line, _) = ui.allocate_exact_size(vec2(width, 1.0), Sense::hover());
-        ui.painter().hline(line.x_range(), line.center().y, Stroke::new(1.0, palette.line_soft));
+        hairline(ui);
     }
     let (head, response) = ui.allocate_exact_size(vec2(width, SECTION_HEAD), Sense::hover());
     let words = name.to_owned();
@@ -245,6 +282,13 @@ pub(crate) fn section_head(ui: &mut Ui, name: &str, is_first: bool, aside: impl 
     ui_widgets::within(ui, right, |ui| {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), aside);
     });
+}
+
+/// The line above a section.
+pub fn hairline(ui: &mut Ui) {
+    let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    let ink = theme::palette(ui.ctx()).line_soft;
+    ui.painter().hline(line.x_range(), line.center().y, Stroke::new(1.0, ink));
 }
 
 /// The room under a section's body.
@@ -450,15 +494,6 @@ pub fn preview<T: Target>(ui: &mut Ui, ctx: &mut Ctx<'_, T>, layer: &LayerOf) {
     }
 }
 
-/// `layer` at one size in `rect` (a tray's tile): fitted.
-pub(crate) fn thumbnail<T: Target>(ui: &Ui, ctx: &mut Ctx<'_, T>, layer: &LayerOf, rect: Rect) {
-    let room = rect.shrink(tokens::SPACE_M);
-    let extent = extent_beside(ctx, layer, TILE);
-    let unit = (room.width() / extent.across).min(room.height() / extent.down);
-    let at = Rect::from_center_size(room.center(), vec2(extent.across, extent.down) * unit);
-    beside(ui, ctx, (layer, TILE), (at, rect), unit);
-}
-
 /// The box of `layer` in the place `surface` beside the picture, its pieces arranged.
 fn extent_beside<T: Target>(
     ctx: &mut Ctx<'_, T>,
@@ -526,6 +561,19 @@ pub(crate) fn note(ui: &mut Ui, words_: &str) {
     let words = words_.to_owned();
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, words.clone()));
     ui.painter().galley(rect.min, galley, palette.text_secondary);
+}
+
+/// Why something the user asked for right above did not come, in words that begin `left` points in and end
+/// `right` points before the end.
+pub(crate) fn refused(ui: &mut Ui, why: &str, left: f32, right: f32) {
+    let ink = theme::palette(ui.ctx()).error;
+    let width = ui.available_width();
+    let room = (width - left - right, usize::MAX, egui::Align::LEFT);
+    let words = text::wrapped(ui, why, (TypeRole::Small.font(), ink), room);
+    let size = vec2(width, words.size().y + GAP);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, why));
+    ui.painter().galley(rect.min + vec2(left, 0.0), words, ink);
 }
 
 #[cfg(test)]

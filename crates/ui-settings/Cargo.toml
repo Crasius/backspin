@@ -49,4 +49,7 @@ ui-theme = { workspace = true, features = ["test-support"] }
 # The two layers the app ships, as their add-ons describe and draw them.
 keyboard-overlay.workspace = true
 mouse-overlay.workspace = true
+# What lets the user lay pictures over their clips, and a picture of theirs.
+beside.workspace = true
+image.workspace = true
 egui_kittest.workspace = true

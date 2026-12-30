@@ -232,7 +232,9 @@ impl Swap {
         (own.id, own.source_clip) = (ClipId::new(&QpcClock), Some(clip));
         // They are the other one's, and so are the films' files.
         own.copies.clear();
-        own.films = Films::default();
+        if let Some(overlay) = &mut own.overlay {
+            overlay.films = Films::default();
+        }
         Ok(own)
     }
 }

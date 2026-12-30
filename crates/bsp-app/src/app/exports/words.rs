@@ -334,7 +334,7 @@ pub fn failure(fault: Fault, order: &Order) -> (String, Vec<Act>) {
         Fault::Worker(ExportFailure::Source) => plain(t!("exports.source"), &[Act::ShowInFolder]),
         Fault::Worker(ExportFailure::Film(id)) => {
             let over = order.make.as_ref().and_then(|make| make.over.as_ref());
-            let title = over.map_or("", |over| over.films.title(id));
+            let title = over.map_or("", |over| over.overlay.films.title(id));
             (t!("exports.film", title), vec![Act::ShowInFolder])
         }
         // A preset's export makes 4:2:0 of a 4:4:4 clip, and a cancelled export leaves the batch:
@@ -443,8 +443,7 @@ mod tests {
             clip: ClipId::from_u128(1),
             source: "Ace.mp4".into(),
             range: None,
-            overlay: InputOverlay::default(),
-            films: picture_named(id, "Logo"),
+            overlay: InputOverlay { films: picture_named(id, "Logo"), ..InputOverlay::default() },
         }
     }
 

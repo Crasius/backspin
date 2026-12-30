@@ -21,7 +21,7 @@ use bsp_ipc::test_support::{self, Side};
 use bsp_ipc::{Asked, ExportFailure, ExportNotice, MediaNotice, ToWorker, Worker};
 use bsp_media::sound::SoundReader;
 use bsp_media::test_support::{TempDir, write_clip};
-use bsp_model::clip::{AudioTrackKind, ClipKind, Sidecar};
+use bsp_model::clip::{AudioTrackKind, ClipKind, InputOverlay, Sidecar};
 use bsp_model::media_job::{MediaJob, MediaMade, PlacedPart};
 use bsp_model::time::{ManualClock, TimeSpan};
 use bsp_model::units::ByteSize;
@@ -98,7 +98,8 @@ fn clip(dir: &Path, id: u128, facets: &str) -> ClipEntry {
 fn with_film(mut clip: ClipEntry) -> ClipEntry {
     let films = r#"{"all":[{"id":"0000000a","of":"beside/picture","title":"Logo","on":true,
         "place":{"x":8600,"y":1700,"height":2200},"size":[512,256],"source":{"picture":{}}}]}"#;
-    clip.sidecar.films = serde_json::from_str(films).unwrap();
+    let films = serde_json::from_str(films).unwrap();
+    clip.sidecar.overlay = Some(InputOverlay { films, ..InputOverlay::default() });
     fs::write(&clip.sidecar_path, serde_json::to_vec(&clip.sidecar).unwrap()).unwrap();
     fs::write(clip.video_path.with_extension("film-0000000a"), "logo").unwrap();
     clip
@@ -247,7 +248,7 @@ fn a_video_from_parts_is_a_clip_with_its_moments_its_cover_and_nothing_left_besi
     assert_eq!(sidecar.title.as_deref(), Some("Highlights"));
     assert_eq!((sidecar.favourite, sidecar.tags.len(), sidecar.audio.len()), (false, 0, 1));
     assert_eq!((sidecar.source_clip, sidecar.began), (Some(clips[0].id), None), "at no one time");
-    assert!(sidecar.films.is_empty(), "each lies over the clip it was laid over");
+    assert!(sidecar.films().is_empty(), "each lies over the clip it was laid over");
     let moments: Vec<_> =
         sidecar.markers.iter().map(|marker| (marker.kind.as_str(), marker.at)).collect();
     assert_eq!(moments, [("kill", hns(2_500)), ("kill", hns(3_500))]);
@@ -364,7 +365,7 @@ fn a_copy_gets_the_sound_an_addon_wrote_and_keeps_its_own_where_it_wrote_none() 
     assert_eq!(ClipId(entry.id.as_u128()), made);
     assert_eq!(entry.sidecar.markers, clips[0].sidecar.markers);
     assert_eq!(entry.sidecar.began, clips[0].sidecar.began);
-    assert_eq!(entry.sidecar.films, clips[0].sidecar.films);
+    assert_eq!(entry.sidecar.films(), clips[0].sidecar.films());
     assert_eq!(fs::read(dir.join("Clean.film-0000000a")).unwrap(), b"logo");
     assert_eq!((entry.sidecar.tags.len(), entry.sidecar.favourite), (1, false));
     assert_eq!(files(&dir.join("on its way").join(ADDON)), NOTHING);

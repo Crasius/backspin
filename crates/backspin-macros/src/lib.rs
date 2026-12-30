@@ -69,7 +69,7 @@ pub fn t(input: TokenStream) -> TokenStream {
 }
 
 /// A message as the language files have it, its places still in it, for the app to fill: the words
-/// of a layer (`backspin::contract::layer`) that name a key or an amount. `message!("sums_up")`.
+/// of a layer (`backspin::contract::layer`) that name a key or an amount. `message!("cap.shown")`.
 #[proc_macro]
 pub fn message(input: TokenStream) -> TokenStream {
     done(syn::parse(input).and_then(|key| words::message(&key)))

@@ -18,7 +18,7 @@
 
 use bsp_media::TrackSpec;
 use bsp_model::clip::{
-    AudioTrackInfo, ClipKind, Facet, Films, SIDECAR_VERSION, Sidecar, VideoCodec, VideoInfo,
+    AudioTrackInfo, ClipKind, Facet, SIDECAR_VERSION, Sidecar, VideoCodec, VideoInfo,
 };
 use bsp_model::event::{BOOKMARK, Event, EventDef, EventKind};
 use bsp_model::game::GameId;
@@ -74,7 +74,6 @@ pub(crate) fn draft(draft: &Draft, tracks: &Tracks, first: Timestamp) -> Sidecar
     let (at, wall) = draft.moment;
     Sidecar {
         overlay: None,
-        films: Films::default(),
         version: SIDECAR_VERSION,
         id: draft.id,
         game: draft.game.clone(),

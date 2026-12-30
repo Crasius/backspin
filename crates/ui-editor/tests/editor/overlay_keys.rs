@@ -1,4 +1,4 @@
-//! The keyboard part of the input overlay: its row and its switch; a preset, the inspector's values
+//! The keyboard part of the input overlay: its line and its switch; a preset, the inspector's values
 //! and the presets of shown keys; inside the keys on the picture the shown caps moving and sizing
 //! and the key picker showing and hiding keys; the keyboard moved and sized apart from the pad; the
 //! press depth at a seek and a clip without it; the caps' boxes over a clip's frames; the typing
@@ -88,7 +88,7 @@ fn told(rig: &Rig) -> Option<OverlaySettings> {
 }
 
 #[test]
-fn the_keys_row_and_its_switch_show_and_hide_the_keyboard() {
+fn the_keys_line_and_its_switch_show_and_hide_the_keyboard() {
     let mut rig = open_on("keys-switch");
     let picture = picture(&rig);
     let drawn = grid(&rig);
@@ -122,6 +122,7 @@ fn the_keys_row_and_its_switch_show_and_hide_the_keyboard() {
 fn a_preset_and_the_inspectors_values_set_the_keyboards_look() {
     let mut rig = open_on("keys-look");
     let before = keys(&rig);
+    click(&mut rig, Role::Button, CUSTOMIZE_KEYS);
     choose(&mut rig, "Keys look", "Rail");
     let style = |rig: &mut Rig| on_disk(rig).map(|overlay| overlay.keys.style);
     assert_eq!(style(&mut rig), Some(KeysStyle::Preset(KeysPreset::Rail)), "the preset");
@@ -131,8 +132,7 @@ fn a_preset_and_the_inspectors_values_set_the_keyboards_look() {
     choose(&mut rig, "Keys look", "Fill");
     assert_eq!(style(&mut rig), Some(KeysStyle::Preset(KeysPreset::Fill)));
 
-    // The inspector's Keys tab: a value of the user's own makes the look Custom.
-    click(&mut rig, Role::Button, CUSTOMIZE_KEYS);
+    // A value of the user's own makes the look Custom.
     let inspector = rig.harness.get_by_label("Look of").rect();
     assert!(rig.places().aside.contains_rect(inspector), "inside the details card: {inspector:?}");
     rig.harness.get_by_role_and_label(Role::Slider, "Gap between keys").focus();
@@ -608,6 +608,7 @@ fn applies_to_aims_the_inspector_at_the_game_or_at_all_games_and_tells_the_app()
 fn remove_input_data_asks_once_and_deletes_the_companion_file_only() {
     let mut rig = open_on("keys-remove");
     let track = input_path(rig.clip_path());
+    let own = on_disk(&mut rig);
     let asks =
         |rig: &Rig| rig.harness.query_by_role_and_label(Role::Button, "Remove data").is_some();
     let ask = |rig: &mut Rig| {
@@ -641,10 +642,10 @@ fn remove_input_data_asks_once_and_deletes_the_companion_file_only() {
     assert!(!track.exists(), "the companion file is gone");
     assert!(rig.clip_path().exists(), "the video stays");
     let sidecar = written(&mut rig).sidecar;
-    assert_eq!(sidecar.overlay, None, "and the clip's own overlay with the data");
+    assert_eq!(sidecar.overlay.as_ref().map(filed), own, "and the clip's own look");
     assert!(sidecar.input_removed, "no copy brings it back");
     assert_eq!(rig.places().lane, Rect::NOTHING, "the lane leaves");
-    assert!(rig.harness.query_by_role_and_label(Role::Heading, "Overlay").is_none());
+    assert!(rig.harness.query_by_label(CUSTOMIZE_KEYS).is_none(), "and what draws from it");
     assert!(rig.harness.query_by_label("Look of").is_none());
     assert_eq!(rig.shell().editor().mode(), Mode::Viewer, "the clip stays open");
 }
@@ -686,7 +687,7 @@ fn a_clip_without_its_own_overlay_shows_the_arrangement_of_all_games() {
     defaults.set_for_all(all.clone().into());
     let mut rig = Rig::new("keys-defaults", BOARD, Setup::labels(Labels::Off));
     fixture::add_input(&rig.entry, 3, 7);
-    rig.editor().set_overlay_defaults(&defaults);
+    rig.follow(&defaults);
     rig.open_entry(rig.entry.clone());
     rig.settle("the parts", |shell| overlay_of(shell.editor()).is_traced());
     let shown = shown(&rig);

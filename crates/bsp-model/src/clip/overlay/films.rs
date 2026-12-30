@@ -1,10 +1,11 @@
-//! The pictures and videos the user laid over a clip ([`Films`]): what each one is, where it stands, when it
-//! shows and who lies over whom.
+//! The pictures and videos the user laid over a clip, or over all clips of a game or of all games ([`Films`]):
+//! what each one is, where it stands, when it shows and who lies over whom.
 //!
 //! - **Its file** lies beside the clip's video as `<stem>.film-<id>` ([`FilmId::extension`]), in the
 //!   clip's own right: what the user chose may move or go. The library carries it with the clip
-//!   (`bsp_store::library::films`). An entry whose file is missing is a state and no error: a clip on
-//!   another PC has its entries and none of its films' files.
+//!   (`bsp_store::library::films`). One of a look many clips follow has one file for all of them
+//!   (`bsp_store::library::films::shelf`). An entry whose file is missing is a state and no error: a clip
+//!   on another PC has its entries and none of its films' files.
 //! - **Times** are the clip's, from its first picture. A film may begin before the clip and end after it.
 //!   Whoever cuts from the clip moves them along ([`crate::clip::Sidecar::cut_to`]).
 //! - **A place** is a layer's ([`Place`]); the width follows from the film's own size.
@@ -117,9 +118,43 @@ impl Films {
         })
     }
 
+    pub fn get(&self, id: FilmId) -> Option<&Film> {
+        self.iter().find(|film| film.id == id)
+    }
+
+    pub fn get_mut(&mut self, id: FilmId) -> Option<&mut Film> {
+        self.all.iter_mut().find_map(|entry| match entry {
+            Entry::Film(film) if film.id == id => Some(&mut **film),
+            Entry::Film(_) | Entry::Unknown(_) => None,
+        })
+    }
+
     /// What the user calls the film `id`; empty when it is none of these.
     pub fn title(&self, id: FilmId) -> &str {
-        self.iter().find(|film| film.id == id).map_or("", |film| &film.title)
+        self.get(id).map_or("", |film| &film.title)
+    }
+
+    /// Lays `film` over all that is there.
+    pub fn add(&mut self, film: Film) {
+        self.order.retain(|own| *own != film.id.to_string());
+        self.all.push(Entry::Film(Box::new(film)));
+    }
+
+    /// Puts `film` where the film `id` is, in the stack too; whether that one was there.
+    pub fn replace(&mut self, id: FilmId, film: Film) -> bool {
+        let new = film.id.to_string();
+        let Some(own) = self.get_mut(id) else { return false };
+        *own = film;
+        for name in self.order.iter_mut().filter(|own| **own == id.to_string()) {
+            name.clone_from(&new);
+        }
+        true
+    }
+
+    /// Takes the film `id` away; its file is the caller's.
+    pub fn remove(&mut self, id: FilmId) {
+        self.all.retain(|entry| !matches!(entry, Entry::Film(film) if film.id == id));
+        self.order.retain(|own| *own != id.to_string());
     }
 
     /// Those that show somewhere in `part` of the clip, whose add-on none `is_off` (module doc).
@@ -146,6 +181,29 @@ impl Films {
         all.extend(films.map(|(at, own)| (ranked(&own.id.to_string(), (2, at)), Over::Film(own))));
         all.sort_by_key(|(rank, _)| *rank);
         all.into_iter().map(|(_, over)| over).collect()
+    }
+
+    /// Puts the film `id` over the next one of the stack, or under it: of these films and the drawn layers
+    /// `drawn` ([`Films::stack`]). What the order names beyond them keeps its place.
+    pub fn step(&mut self, id: FilmId, drawn: &[&str], is_up: bool) {
+        let own = id.to_string();
+        let films: Vec<String> = self.iter().map(|film| film.id.to_string()).collect();
+        let is_unnamed = |name: &str| !self.order.iter().any(|own| own == name);
+        let below = drawn.iter().filter(|name| is_unnamed(name)).map(|name| (*name).to_owned());
+        let above = films.iter().filter(|name| is_unnamed(name)).cloned();
+        let mut all: Vec<String> = below.chain(self.order.iter().cloned()).chain(above).collect();
+        let is_there =
+            |name: &String| drawn.contains(&name.as_str()) || films.iter().any(|film| film == name);
+        let Some(from) = all.iter().position(|name| *name == own) else { return };
+        let to = if is_up {
+            (from + 1..all.len()).find(|at| is_there(&all[*at]))
+        } else {
+            (0..from).rev().find(|at| is_there(&all[*at]))
+        };
+        let Some(to) = to else { return };
+        let name = all.remove(from);
+        all.insert(to, name);
+        self.order = all;
     }
 
     /// A name for what `shown` of these films look like over the clip: another film, place, time or order gives
@@ -389,6 +447,29 @@ mod tests {
             let names: Vec<String> = films.stack(&drawn).iter().map(name).collect();
             assert_eq!(names.join(" "), stack, "{:?}", films.order);
         }
+    }
+
+    /// A new film lies over all others whatever the order names, and one that takes another's place takes its
+    /// place in the stack too.
+    #[test]
+    fn a_new_film_lies_on_top_and_another_one_where_the_old_one_was() {
+        let of = |id| film(id, Source::Picture {}, None);
+        let mut films = Films::default();
+        films.add(of(1));
+        films.step(FilmId(1), &["mouse/pad"], false);
+        films.add(of(2));
+        let names = |films: &Films| {
+            let name = |over: &Over<'_>| match over {
+                Over::Drawn(_) => 0,
+                Over::Film(film) => film.id.0,
+            };
+            films.stack(&["mouse/pad"]).iter().map(name).collect::<Vec<_>>()
+        };
+        assert_eq!(names(&films), [1, 0, 2]);
+        assert!(films.replace(FilmId(1), of(3)));
+        assert_eq!(names(&films), [3, 0, 2]);
+        assert!(!films.replace(FilmId(1), of(4)), "it is gone");
+        assert_eq!(names(&films), [3, 0, 2]);
     }
 
     #[test]

@@ -5757,6 +5757,7 @@ version = "0.8.0"
 dependencies = [
  "backspin-contract",
  "base64 0.23.1",
+ "beside",
  "bsp-addon-stage",
  "bsp-i18n",
  "bsp-input",
@@ -5818,9 +5819,12 @@ dependencies = [
  "bsp-model",
  "bsp-store",
  "egui",
+ "image",
  "keyboard-overlay",
  "mouse-overlay",
  "serde_json",
+ "tracing",
+ "ui-base",
  "ui-theme",
  "ui-view",
  "ui-widgets",
@@ -5851,6 +5855,7 @@ name = "ui-settings"
 version = "0.8.0"
 dependencies = [
  "backspin-contract",
+ "beside",
  "bsp-addon-stage",
  "bsp-games",
  "bsp-i18n",
@@ -5861,6 +5866,7 @@ dependencies = [
  "bsp-store",
  "egui",
  "egui_kittest",
+ "image",
  "keyboard-overlay",
  "mouse-overlay",
  "serde",

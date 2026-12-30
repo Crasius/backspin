@@ -58,6 +58,7 @@ egui_kittest.workspace = true
 serde_json.workspace = true
 # The add-ons of the viewer as the app ships them: the two overlays, the collections and the tags.
 bsp-addon-stage.workspace = true
+beside.workspace = true
 keyboard-overlay.workspace = true
 mouse-overlay.workspace = true
 organise.workspace = true

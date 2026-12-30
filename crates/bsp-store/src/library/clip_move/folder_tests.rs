@@ -178,7 +178,7 @@ fn with_films(name: &str) -> (Scratch, ClipEntry, PathBuf, PathBuf) {
     let (scratch, entry, root) = world(name);
     let ids = [1, 2].map(FilmId::from_u32);
     let catalogue = Catalogue::of(&scratch.paths());
-    let entry = update_sidecar(&catalogue, &entry, |own| own.films = films(&ids)).unwrap();
+    let entry = update_sidecar(&catalogue, &entry, |own| own.overlay = Some(films(&ids))).unwrap();
     let film = film_path(&entry.video_path, ids[0]);
     let bytes: Vec<u8> = (0..LENGTH + 7).map(|n| u8::try_from(n % 241).unwrap()).collect();
     fs::write(&film, bytes).unwrap();

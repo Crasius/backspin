@@ -21,9 +21,7 @@ use std::path::Path;
 use backspin_contract::clip::{ClipId, Span};
 use backspin_contract::op::{Compose, Cover, FaultKind, Track};
 use bsp_ipc::{Asked, MEDIA_WHOLE, MediaNotice};
-use bsp_model::clip::{
-    AudioTrackInfo, ClipKind, ClipMarker, Films, MarkerKind, SIDECAR_VERSION, Sidecar,
-};
+use bsp_model::clip::{AudioTrackInfo, ClipKind, ClipMarker, MarkerKind, SIDECAR_VERSION, Sidecar};
 use bsp_model::game::GameId;
 use bsp_model::ids;
 use bsp_model::media_job::{ComposeCover, ComposeJob, ComposePart, MediaJob, MediaMade};
@@ -114,7 +112,6 @@ pub(crate) fn compose(studio: &Studio, compose: &Compose, work: Work<'_>) -> Res
         began: None,
         tags: Vec::new(),
         overlay: None,
-        films: Films::default(),
         input_removed: false,
         collections: Vec::new(),
         rounds: Vec::new(),
@@ -157,7 +154,7 @@ pub(crate) fn compose(studio: &Studio, compose: &Compose, work: Work<'_>) -> Res
     sidecar.keep_markers(moments(&clips, &made));
     let shown = compose.cover.as_ref().is_some_and(|cover| cover.is_clip_picture);
     let shown = cover.filter(|_| shown).map(|(bytes, _)| bytes);
-    add(studio, sidecar, (destination, &made), shown.as_deref(), None)
+    add(studio, &sidecar, (destination, &made), shown.as_deref(), None)
 }
 
 /// The cover's picture: its bytes, and a file of them for the worker.
@@ -191,12 +188,12 @@ pub(crate) fn copied(
         None
     });
     let from = (clip.id, clip.video_path.as_path());
-    let films = films::give(&studio.library.catalogue(), from, (&sidecar.films, destination));
+    let films = films::give(&studio.library.catalogue(), from, (sidecar.films(), destination));
     let films = films.unwrap_or_else(|error| {
         tracing::warn!("studio: a copy has none of its clip's films: {error}");
         films::Given::default()
     });
-    let id = add(studio, sidecar, (destination, &made), None, Some((&mut track, copy)))?;
+    let id = add(studio, &sidecar, (destination, &made), None, Some((&mut track, copy)))?;
     films.stay();
     Ok(id)
 }
@@ -235,13 +232,13 @@ pub(crate) fn media(
 /// is a clip. A video that gets none goes, with what lies beside it.
 fn add(
     studio: &Studio,
-    sidecar: Sidecar,
+    sidecar: &Sidecar,
     (video, made): (&Path, &MediaMade),
     shown: Option<&[u8]>,
     track: Option<(&mut input::Source, Option<input::Part>)>,
 ) -> Result<ClipId> {
     if let Some(shown) = shown {
-        let stamp = Stamp { moment: picture::moment(&sidecar), video_bytes: made.bytes.as_bytes() };
+        let stamp = Stamp { moment: picture::moment(sidecar), video_bytes: made.bytes.as_bytes() };
         let written = picture::decode(shown, picture::PICTURE_WIDTH)
             .and_then(|own| picture::encode(own.width, own.height, &own.pixels, stamp))
             .and_then(|jpeg| picture::write_first(video, &jpeg));
@@ -252,7 +249,7 @@ fn add(
     }
     let written = match track {
         Some(track) => input::write_new_with(sidecar, video, track),
-        None => write_new(&studio.library.catalogue(), &sidecar, video),
+        None => write_new(&studio.library.catalogue(), sidecar, video),
     };
     match written {
         Ok(entry) => {

@@ -12,6 +12,8 @@
 //! the file keeps the newest. The window's placement counts once the window rested for
 //! [`PLACEMENT_REST`] after a move or resize, and in the pass that closes it.
 
+mod picks;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -28,6 +30,8 @@ use ui_settings::Backdrops;
 use ui_theme::zoom::DEFAULT_UI_SCALE;
 use ui_view::Pick;
 use ui_view::looks::Chosen;
+
+use picks::Picks;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -55,8 +59,7 @@ pub struct UiState {
     pub look: Option<Chosen>,
     /// The add-on's panel beside the player, by add-on and contribution; `None` is the details.
     pub player_panel: Option<(String, String)>,
-    /// The add-ons whose way of showing a part of the app the user picked.
-    pub areas: Vec<Pick>,
+    pub areas: Picks,
     /// The overlay page's backdrop per scope (`ui_settings::Backdrops`): a view preference of the
     /// overlay editor, so it lives here and not in the settings.
     pub overlay_backdrops: Backdrops,
@@ -87,7 +90,7 @@ impl Default for UiState {
             addon_keys: Vec::new(),
             look: None,
             player_panel: None,
-            areas: Vec::new(),
+            areas: Picks::default(),
             overlay_backdrops: Backdrops::default(),
             last_pages: BTreeMap::new(),
             setup_seen: true,
@@ -141,8 +144,8 @@ impl UiState {
 
     /// Takes what the user picked for the parts of the app; allocates nothing while it is the same.
     pub fn keep_areas(&mut self, picks: &[Pick]) {
-        if self.areas != picks {
-            self.areas = picks.to_vec();
+        if self.areas.in_force != picks {
+            self.areas.in_force = picks.to_vec();
         }
     }
 
@@ -359,7 +362,7 @@ mod tests {
         stats.frame_stats = true;
         changes.push(stats);
         let mut areas = saved.clone();
-        areas.areas.push(ui_view::Pick::default());
+        areas.areas.in_force.push(ui_view::Pick::default());
         changes.push(areas);
         for change in changes {
             assert!(saved.differs(&change), "{change:?}");

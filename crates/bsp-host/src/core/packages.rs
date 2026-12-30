@@ -25,6 +25,7 @@ impl Core {
         if let Some(note) = note {
             tracing::warn!("The switches of the add-ons start over: {note:?}");
         }
+        self.order = choices.order;
         let (mut choices, done) = (choices.addons, choices.taken_over);
         let mut new = Vec::new();
         for found in packages::find(&self.parts.paths, &self.parts.programs) {
@@ -97,6 +98,7 @@ impl Core {
         for (id, own) in &self.addons {
             choices.addons.insert(id.clone(), own.choice.clone());
         }
+        choices.order.clone_from(&self.order);
         choices.taken_over.extend(self.taken.iter().cloned());
         self.untold = self.untold.max(Untold::Stand);
         choices.save(&self.parts.paths)
@@ -187,6 +189,36 @@ impl Core {
         }
         self.show_again(id);
         self.storage_changed(id);
+    }
+
+    /// The user does not want to see `piece` of the add-on `id`, or does again; as before when the
+    /// disk does not keep it.
+    pub(super) fn hide_piece(&mut self, id: &str, piece: String, is_hidden: bool) {
+        // A window waits for the word, also when it was so already.
+        self.told.remove(id);
+        let Some(own) = self.addons.get_mut(id) else { return };
+        let before = own.choice.hidden.clone();
+        if is_hidden {
+            own.choice.hidden.insert(piece);
+        } else {
+            own.choice.hidden.remove(&piece);
+        }
+        if let Err(error) = self.keep_choices() {
+            self.not_kept(id, &error);
+            if let Some(own) = self.addons.get_mut(id) {
+                own.choice.hidden = before;
+            }
+        }
+    }
+
+    /// The user put the add-ons in this order; as before when the disk does not keep it.
+    pub(super) fn put_in_order(&mut self, order: Vec<String>) {
+        let before = std::mem::replace(&mut self.order, order);
+        if let Err(error) = self.keep_choices() {
+            tracing::error!("The order of the add-ons was not saved: {error}");
+            self.order = before;
+        }
+        self.untold = Untold::Packages;
     }
 
     /// The add-on `id` was on and is not installed any more: the user does without it.

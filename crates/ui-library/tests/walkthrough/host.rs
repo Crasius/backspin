@@ -115,6 +115,15 @@ impl Host {
         self.0.borrow_mut().to_app.push_back(FromHost::Addons(states.collect()));
     }
 
+    /// The user hid a piece of `addon`.
+    pub fn hides(&self, places: &Places, addon: &str, piece: &str) {
+        let mut addons = places.addons().to_vec();
+        for own in addons.iter_mut().filter(|own| own.package.id == addon) {
+            own.hidden = vec![piece.to_owned()];
+        }
+        self.0.borrow_mut().to_app.push_back(FromHost::Addons(addons));
+    }
+
     /// What a place shows from now on.
     pub fn show(&self, addon: &str, contribution: &str, about: About, content: Content) {
         let key = (addon.to_owned(), contribution.to_owned(), about);

@@ -170,6 +170,15 @@ pub enum ToHost {
         permission: crate::package::Permission,
         is_allowed: bool,
     },
+    /// The user does not want to see a piece of the add-on, or does again: a contribution by its id,
+    /// or its look (`:look`). It stands nowhere then.
+    HidePiece {
+        addon: String,
+        piece: String,
+        is_hidden: bool,
+    },
+    /// The user put the add-ons in this order, by their ids. Those it does not name come after them.
+    OrderAddons(Vec<String>),
     /// Changed values of the add-on's settings, as an encoded map from key to value; a null takes
     /// one back. They are for all or for a game.
     SaveSettings {
@@ -364,6 +373,9 @@ pub struct AddonState {
     /// The permissions the user took back.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub refused: Vec<crate::package::Permission>,
+    /// The pieces the user does not want to see ([`ToHost::HidePiece`]).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hidden: Vec<String>,
     /// Its settings now, an encoded map from key to value.
     pub settings: Blob,
     /// What the user set for a game alone, by game, each an encoded map as well.

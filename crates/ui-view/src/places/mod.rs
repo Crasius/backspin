@@ -112,13 +112,15 @@ pub struct Places {
     failed: RefCell<Vec<(String, String)>>,
     /// How often each add-on failed at something.
     failures: RefCell<HashMap<String, u64>>,
-    /// What the user hid, by `<add-on>/<contribution>`.
+    /// What the user hid, by `<add-on>/<piece>`, as the host said last.
     hidden: RefCell<Vec<String>>,
     /// Who stands in each region somebody stands in ([`Places::here`]).
     regions: RefCell<HashMap<String, Rc<Here>>>,
     /// The same by every name such a region is or lies in ([`Places::taken`]).
     within: RefCell<HashMap<String, areas::Within>>,
     picks: RefCell<Rc<Vec<Pick>>>,
+    /// Whose tab the user picked in each area and region ([`Places::tabs`]).
+    tabs: RefCell<Rc<BTreeMap<String, String>>>,
     /// The picks each switch took that the host has not confirmed.
     taken_by: RefCell<HashMap<String, Vec<Pick>>>,
     /// What the areas are composed of in this frame, each by its place and its width.
@@ -174,6 +176,7 @@ impl Places {
             regions: RefCell::default(),
             within: RefCell::default(),
             picks: RefCell::default(),
+            tabs: RefCell::default(),
             taken_by: RefCell::default(),
             composed: RefCell::default(),
             last: RefCell::default(),
@@ -451,6 +454,7 @@ impl Places {
         }
         self.end_runs(&addons);
         *self.added.borrow_mut() = added;
+        *self.hidden.borrow_mut() = hidden(&addons);
         self.settle_areas();
         let looks = looks::own(&addons, &self.looks.borrow());
         *self.looks.borrow_mut() = looks;
@@ -599,10 +603,17 @@ impl Places {
         (!self.hidden.borrow().iter().any(is_off)).then(|| Arc::clone(&own.look))
     }
 
-    /// What the user hid, by `<add-on>/<contribution>`.
-    pub fn set_hidden(&self, hidden: Vec<String>) {
-        *self.hidden.borrow_mut() = hidden;
-        self.settle_areas();
+    /// The user does not want to see a piece of an add-on, or does again: a contribution by its id, or
+    /// its look ([`looks::OWN`]). It holds once the host has kept it, for the recorder too.
+    pub fn hide(&self, addon: &str, piece: &str, is_hidden: bool) {
+        let (addon, piece) = (addon.to_owned(), piece.to_owned());
+        self.link.send(ToHost::HidePiece { addon, piece, is_hidden });
+    }
+
+    /// The user puts the add-ons in this order, by their ids; so stands what they have for one
+    /// place. The host answers with its list.
+    pub fn put_in_order(&self, order: Vec<String>) {
+        self.link.send(ToHost::OrderAddons(order));
     }
 
     /// The keys pieces have instead of the ones their add-ons ask for, by `add-on/piece`; one
@@ -616,6 +627,15 @@ impl Places {
         *self.added.borrow_mut() = added;
         self.settle_areas();
     }
+}
+
+/// What the user hid of these, by `<add-on>/<piece>`.
+fn hidden(addons: &[AddonState]) -> Vec<String> {
+    let of = |own: &AddonState| {
+        let id = own.package.id.clone();
+        own.hidden.clone().into_iter().map(move |piece| format!("{id}/{piece}"))
+    };
+    addons.iter().flat_map(of).collect()
 }
 
 #[cfg(test)]
@@ -903,15 +923,15 @@ mod tests {
 
         let runs = Choice { whose: whose.clone(), entry: None };
         assert_eq!(picks(&runs), (Some(0), 0));
-        places.set_hidden(vec!["matches/page".to_owned()]);
-        assert_eq!(picks(&runs), (None, 1), "the user hid it");
-        places.set_hidden(Vec::new());
         let told = |change: &dyn Fn(&mut AddonState)| {
             let mut addons = places.addons().to_vec();
             change(&mut addons[0]);
             host.next.borrow_mut().push_back(FromHost::Addons(addons));
             places.begin_frame();
         };
+        told(&|own| own.hidden = vec!["page".to_owned()]);
+        assert_eq!(picks(&runs), (None, 1), "the user hid it");
+        told(&|own| own.hidden = Vec::new());
         told(&|own| own.condition = Condition::Paused("too often".to_owned()));
         assert_eq!(picks(&runs), (None, 1), "it would not start");
         told(&|own| (own.condition, own.stamp) = (Condition::Working, 2));

@@ -9,6 +9,7 @@ use backspin_contract::message::{Level, ViewId};
 use backspin_contract::package::Package;
 use backspin_contract::place::{Content, Place};
 use backspin_contract::{Blob, answer, decode};
+use bsp_store::packages::in_order;
 
 use super::clients::{Open, show};
 use super::operations::Doing;
@@ -21,15 +22,21 @@ type Steps = Vec<Step<Key>>;
 
 #[expect(clippy::multiple_inherent_impl, reason = "the core's part for points")]
 impl Core {
-    /// Those that are on and `fits`, in the user's language and order.
+    /// Those that are on and `fits`, in the user's language and order, without what the user hid.
     pub(super) fn packages_on(&self, fits: impl Fn(&Own) -> bool) -> Vec<Package> {
         let shared = &self.parts.shared;
         let language = shared.language.read().unwrap_or_else(PoisonError::into_inner).clone();
         let is_there = |own: &&Own| own.choice.is_on(&own.found) && own.found.problem.is_none();
         let on = self.addons.values().filter(is_there).filter(|own| fits(own));
-        let mut on: Vec<Package> = on.map(|own| own.package.in_language(&language)).collect();
-        // As the app has them.
-        on.sort_by_key(|own| own.name.to_lowercase());
+        let mut on: Vec<Package> = on
+            .map(|own| {
+                let mut package = own.package.in_language(&language);
+                let hidden = &own.choice.hidden;
+                package.setup.contributions.retain(|own| !hidden.contains(&own.id));
+                package
+            })
+            .collect();
+        in_order(&mut on, &self.order, |own| &own.id);
         on
     }
 

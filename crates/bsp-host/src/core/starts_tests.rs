@@ -65,8 +65,9 @@ impl Compile for Slow {
     fn compile(&self, module: &[u8], code: &Path) -> Result<(), String> {
         let first = self.0.lock().ok().and_then(|mut first| first.take());
         if let Some((has_it, is_let_go)) = first {
-            has_it.send(()).unwrap();
-            return is_let_go.recv().map_err(|_| "nobody wants it any more".to_owned());
+            let is_gone = "nobody wants it any more";
+            has_it.send(()).map_err(|_| is_gone.to_owned())?;
+            return is_let_go.recv().map_err(|_| is_gone.to_owned());
         }
         Here.compile(module, code)
     }

@@ -11,11 +11,15 @@
 //!   is wrong with it and can remove it. Every read judges it (`Setup::problems`,
 //!   `bsp_integration::Description`, its size), so nothing rests on how it was made or came here.
 //! - **The choices** ([`Choices`], [`AppPaths::addon_choices_file`]): which add-ons are on, which
-//!   permissions the user took back, and where clips may be sent. The host is the only writer;
-//!   the app and the recorder read them, also while no host runs. An add-on nobody switched is
+//!   permissions the user took back, what of an add-on they do not want to see, in which order
+//!   they have them, and where clips may be sent. The host is the only writer; the app and the
+//!   recorder read them, also while no host runs. An add-on nobody switched is
 //!   off, but for a shipped one that says it stands for something Backspin did before
 //!   (`Setup::enabled_by_default`), and a storage that was on before Backspin 2 ([`name_in_sidecars`]):
 //!   the clips that lie there still play before the host first ran.
+//! - **One order** ([`in_order`]) for everything several add-ons fill together, in the host, the app
+//!   and the tray: as the user put them, then by their ids, so nothing moves with a new language or
+//!   a new name.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -325,6 +329,9 @@ pub fn missing(paths: &AppPaths, programs: &Path) -> Vec<Missing> {
 #[serde(default)]
 pub struct Choices {
     pub addons: BTreeMap<String, Choice>,
+    /// The ids of the add-ons the user put in an order, in that ([`in_order`]).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub order: Vec<String>,
     /// The storages that go on from what the programs before Backspin 2 knew, or had nothing to
     /// go on from. One that could not be read then is not among them, whatever the user chose.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
@@ -345,10 +352,20 @@ pub struct Choice {
     /// The permissions the user took back.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub refused: Vec<Permission>,
+    /// The pieces of it the user does not want to see, by their ids.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub hidden: BTreeSet<String>,
     /// Where the user let it send clips, each a place and a fingerprint of the secret in its
     /// address; the host makes and compares them.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub destinations: BTreeSet<String>,
+}
+
+/// Puts `all`, each of the add-on with this `id`, in the user's `order` of the add-ons, and those
+/// it does not name after them by their ids. Several of one add-on stay as they are.
+pub fn in_order<T>(all: &mut [T], order: &[String], id: impl Fn(&T) -> &str) {
+    let place = |own: &T| order.iter().position(|named| named == id(own)).unwrap_or(order.len());
+    all.sort_by(|a, b| (place(a), id(a)).cmp(&(place(b), id(b))));
 }
 
 impl Choices {

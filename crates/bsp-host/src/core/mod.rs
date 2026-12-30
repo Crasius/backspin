@@ -279,6 +279,8 @@ pub(crate) struct Core {
     parts: Parts,
     lanes: Lanes,
     addons: BTreeMap<String, Own>,
+    /// The order the user put them in (`bsp_store::packages::in_order`).
+    order: Vec<String>,
     clients: HashMap<ClientId, Peer>,
     /// By the host's own number.
     views: HashMap<ViewId, Open>,
@@ -339,6 +341,7 @@ impl Core {
             parts,
             lanes: Lanes::default(),
             addons: BTreeMap::new(),
+            order: Vec::new(),
             clients: HashMap::new(),
             views: HashMap::new(),
             view_of: HashMap::new(),

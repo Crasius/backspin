@@ -1,7 +1,6 @@
 //! A page with an area, a host that is played, and the add-ons that stand in it.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
 
 use backspin_contract::Blob;
@@ -21,7 +20,7 @@ use ui_theme::test_support;
 
 use crate::Painter;
 use crate::areas::{self, Held, SeenIn, Spot, Surface, Walk};
-use crate::places::{Added, Kept, Places};
+use crate::places::{Added, Places};
 use crate::tests::bench::{Host, NothingKept, Painted, Stage, node, on, text};
 
 pub(super) const PLAYER: &str = "backspin/player";
@@ -231,6 +230,14 @@ impl Town {
         self.is_now(id, &Condition::Working);
     }
 
+    pub fn hides(&self, id: &str, piece: &str) {
+        let mut addons = self.places.addons().to_vec();
+        for own in addons.iter_mut().filter(|own| own.package.id == id) {
+            own.hidden = vec![piece.to_owned()];
+        }
+        self.tell(FromHost::Addons(addons));
+    }
+
     pub fn tell(&self, message: FromHost) {
         self.host.to_app.borrow_mut().push_back(message);
     }
@@ -319,31 +326,12 @@ fn is_for_a_view(about: &About) -> bool {
     !matches!(about, About::Whether(_))
 }
 
-/// What the app keeps over its restarts.
-#[derive(Clone, Default)]
-pub(super) struct Memory(Rc<RefCell<HashMap<String, Vec<u8>>>>);
-
-impl Kept for Memory {
-    fn load(&self, key: &str) -> Option<Vec<u8>> {
-        self.0.borrow().get(key).cloned()
-    }
-
-    fn keep(&self, key: &str, content: &[u8]) {
-        self.0.borrow_mut().insert(key.to_owned(), content.to_vec());
-    }
-}
-
 pub(super) type Page = Harness<'static, Town>;
 
 /// The page before there is any add-on.
 pub(super) fn page() -> Page {
-    page_that(Box::new(NothingKept))
-}
-
-/// The same in an app that keeps this.
-pub(super) fn page_that(kept: Box<dyn Kept>) -> Page {
     let host = Host::default();
-    let places = Rc::new(Places::new(Box::new(host.clone()), kept));
+    let places = Rc::new(Places::new(Box::new(host.clone()), Box::new(NothingKept)));
     let about = About::Clip(ClipId(1));
     let own = Own { about, game: Some("league".to_owned()), ..Own::default() };
     let (pictures, parts) = (Painted::default(), Stage::default());

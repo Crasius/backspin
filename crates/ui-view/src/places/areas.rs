@@ -14,7 +14,7 @@
 //!   After that, and at once when the add-on stopped, the area is as it was without it
 //!   ([`Places::stands_now`]). What a run of an add-on showed ends with that run.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 use backspin_contract::area;
@@ -380,11 +380,23 @@ impl Places {
 
     /// Whose tab the user picked last in the area or region `name`.
     pub(crate) fn tab_of(&self, name: &str) -> Option<String> {
-        String::from_utf8(self.kept.load(&tab_of(name))?).ok()
+        self.tabs.borrow().get(name).cloned()
     }
 
     pub(crate) fn picks_tab(&self, name: &str, whose: &str) {
-        self.kept.keep(&tab_of(name), whose.as_bytes());
+        let mut tabs = self.tabs.borrow_mut();
+        Rc::make_mut(&mut tabs).insert(name.to_owned(), whose.to_owned());
+    }
+
+    /// The tabs the user picked, as the app kept them.
+    pub fn set_tabs(&self, tabs: BTreeMap<String, String>) {
+        self.tabs.replace(Rc::new(tabs));
+    }
+
+    /// Those that hold now, one for an area or region: whose part it is, or `#` and its number for one
+    /// of the view itself. The same `Rc` until one changes.
+    pub fn tabs(&self) -> Rc<BTreeMap<String, String>> {
+        Rc::clone(&self.tabs.borrow())
     }
 
     /// The view of `level` was drawn at the place `id`.
@@ -435,11 +447,6 @@ impl Places {
         let own = addons.iter().find(|own| own.package.id == addon);
         own.is_none_or(|own| is_stopped(&own.condition))
     }
-}
-
-/// What the pick of a tab is kept under, beside the views of the last run.
-fn tab_of(name: &str) -> String {
-    format!("tab/{name}")
 }
 
 /// What a contribution at a place is remembered by.

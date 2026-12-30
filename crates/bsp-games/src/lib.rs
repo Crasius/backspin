@@ -194,6 +194,12 @@ pub fn load_installed(paths: &AppPaths, programs: &Path) -> (Vec<Found>, Vec<Str
     }
     let problems = load(&brought);
     found.retain(is_on);
+    packages::in_order(&mut found, &choices.order, |own| &own.package.id);
+    for own in &mut found {
+        if let Some(choice) = choices.addons.get(&own.package.id) {
+            own.package.setup.contributions.retain(|own| !choice.hidden.contains(&own.id));
+        }
+    }
     (found, problems)
 }
 

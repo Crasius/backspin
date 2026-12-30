@@ -355,6 +355,8 @@ ToHost
   | Wall (Box<ShownWall>)
   | Switch addon: String is_on: bool
   | Allow addon: String permission: crate::package::Permission is_allowed: bool
+  | HidePiece addon: String piece: String is_hidden: bool
+  | OrderAddons (Vec<String>)
   | SaveSettings addon: String game?: Option<String> values: Blob
   | SetSecrets addon: String values: Vec<(String, String)>
   | CancelJob (u64)
@@ -400,6 +402,7 @@ AddonState
   is_on?: bool
   condition?: Condition
   refused?: Vec<crate::package::Permission>
+  hidden?: Vec<String>
   settings?: Blob
   games?: BTreeMap<String, Blob>
   secrets?: Vec<String>

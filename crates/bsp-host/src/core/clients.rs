@@ -26,6 +26,7 @@ use backspin_contract::package::Package;
 use backspin_contract::{CONTRACT, answer};
 use bsp_i18n::t;
 use bsp_ipc::ClientId;
+use bsp_store::packages::in_order;
 
 use super::asks::{Ask, Asker};
 use super::{Core, Own, Then, Untold};
@@ -141,6 +142,10 @@ impl Core {
             ToHost::Allow { addon, permission, is_allowed } => {
                 self.allow(&addon, permission, is_allowed);
             }
+            ToHost::HidePiece { addon, piece, is_hidden } => {
+                self.hide_piece(&addon, piece, is_hidden);
+            }
+            ToHost::OrderAddons(order) => self.put_in_order(order),
             ToHost::SaveSettings { addon, game, values } => {
                 let Some(own) = self.addons.get(&addon) else { return };
                 if let Err(error) = own.keep.change_settings(game.as_deref(), &values, By::User) {
@@ -148,16 +153,7 @@ impl Core {
                 }
                 self.changed(&addon, Changed::Settings);
             }
-            ToHost::SetSecrets { addon, values } => {
-                let Some(own) = self.addons.get(&addon) else { return };
-                let mut all = values.into_iter();
-                let kept = all.try_for_each(|(name, value)| own.keep.set_secret(&name, value));
-                if let Err(error) = kept {
-                    self.not_kept(&addon, &error);
-                }
-                self.changed(&addon, Changed::Settings);
-                self.storage_changed(&addon);
-            }
+            ToHost::SetSecrets { addon, values } => self.set_secrets(&addon, values),
             ToHost::CancelJob(job) => self.cancel_job(job),
             ToHost::Install { path } => self.install(client, Path::new(&path)),
             ToHost::Remove { addon } => self.remove(client, &addon),
@@ -187,6 +183,17 @@ impl Core {
             }
             ToHost::Day => self.everybody_hears(&ToAddon::Changed(Changed::Day)),
         }
+    }
+
+    fn set_secrets(&mut self, id: &str, values: Vec<(String, String)>) {
+        let Some(own) = self.addons.get(id) else { return };
+        let mut all = values.into_iter();
+        let kept = all.try_for_each(|(name, value)| own.keep.set_secret(&name, value));
+        if let Err(error) = kept {
+            self.not_kept(id, &error);
+        }
+        self.changed(id, Changed::Settings);
+        self.storage_changed(id);
     }
 
     /// The user did something in what the add-on `id` showed. It never starts one: what it means
@@ -442,7 +449,7 @@ impl Core {
         let language = language.read().unwrap_or_else(PoisonError::into_inner).clone();
         let state = |own: &Own| self.state(own, own.package.in_language(&language));
         let mut states: Vec<AddonState> = self.addons.values().map(state).collect();
-        states.sort_by_key(|state| state.package.name.to_lowercase());
+        in_order(&mut states, &self.order, |state| &state.package.id);
         states
     }
 
@@ -462,6 +469,7 @@ impl Core {
             is_on: own.choice.is_on(&own.found),
             condition: self.condition(own),
             refused: own.choice.refused.clone(),
+            hidden: own.choice.hidden.iter().cloned().collect(),
             settings: own.keep.settings(None).unwrap_or_default(),
             games: own.keep.games(),
             secrets: own.keep.secrets_set(),

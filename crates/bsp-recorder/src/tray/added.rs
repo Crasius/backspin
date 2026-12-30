@@ -39,16 +39,15 @@ pub struct Added {
     pub title: String,
 }
 
-/// What the add-ons `on` put into the menu, each with its stamp (`bsp_store::packages`), in the
-/// language `tag`.
+/// What the add-ons `on`, in the user's order of them, put into the menu, each with its stamp
+/// (`bsp_store::packages`), in the language `tag`.
 pub fn entries<'a>(on: impl IntoIterator<Item = (&'a Package, u64)>, tag: &str) -> Vec<Row<Added>> {
     let is_own = |own: &&Contribution| own.place == Place::Tray;
     let has_own =
         |(package, _): &(&Package, u64)| package.setup.contributions.iter().any(|own| is_own(&own));
     let on = on.into_iter().filter(has_own);
-    let mut packages: Vec<(Package, u64)> =
+    let packages: Vec<(Package, u64)> =
         on.map(|(own, stamp)| (own.in_language(tag), stamp)).collect();
-    packages.sort_by_key(|(own, _)| own.name.to_lowercase());
     let own = packages.iter().flat_map(|(package, stamp)| {
         let own = package.setup.contributions.iter().filter(is_own);
         own.map(move |own| (package, *stamp, own))
@@ -264,7 +263,7 @@ mod tests {
         [own.whose.addon, own.whose.contribution]
     }
 
-    /// Add-ons by their names, their entries by the order they give, and nothing of another place;
+    /// Add-ons as they come, their entries by the order they give, and nothing of another place;
     /// in the user's language, before Quit, each with a command that names it.
     #[test]
     fn entries_of_add_ons_stand_together_before_quit() {
@@ -275,7 +274,7 @@ mod tests {
         let lamp = package("Lamp", vec![entry("off", "Off", 2), page, entry("on", "On", 1)]);
 
         let menu = own_menu();
-        let pages = Pages::new(&menu, &entries([(&party, 1), (&lamp, 2)], "de"));
+        let pages = Pages::new(&menu, &entries([(&lamp, 2), (&party, 1)], "de"));
         let own = labels(&menu);
         let [head @ .., quit] = own.as_slice() else { panic!("a menu ends with Quit") };
         let expected = [head, &["On", "Off", "Party starten", "-"], &[*quit]].concat();
@@ -297,7 +296,7 @@ mod tests {
             within(Known::Uploads, "Cloud", "Upload to the cloud"),
         ];
         let lamp = package("Lamp", vec![entry("off", "Lamp off", 0)]);
-        let on = [&three[0], &lamp, &three[1], &three[2]];
+        let on = [&three[0], &three[2], &lamp, &three[1]];
         let mut pages = Pages::new(&own_menu(), &entries(on.map(|own| (own, 0)), "en"));
         assert_eq!(added(&pages), ["Uploads", "Lamp off", "-"], "where the first of them stands");
         let menu = pages.here().to_vec();

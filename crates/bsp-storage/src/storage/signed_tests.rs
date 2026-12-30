@@ -196,7 +196,8 @@ fn net_a_part_address_that_ran_out_is_asked_for_again() {
         let session = target.begin(&plan, None).expect("it begins");
         let send = || {
             let (md5, mut body) = (Md5::of(&bytes), &bytes[..]);
-            let piece = Piece { number: 1, len: 1000, md5, crc64nvme: None, body: &mut body };
+            let piece =
+                Piece { number: 1, len: 1000, md5: Some(md5), crc64nvme: None, body: &mut body };
             target.send(&session, piece)
         };
         // The first send keeps the address, which then runs out.

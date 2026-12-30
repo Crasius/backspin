@@ -76,8 +76,8 @@ mod tests {
     use super::*;
     use crate::TargetId;
     use crate::journal::{Journal, MAX_AGE, Opening};
-    use crate::target::ObjectPlan;
     use crate::target::fake::FakeTarget;
+    use crate::target::{ObjectPlan, Proof};
     use crate::verify::FileStamp;
 
     #[test]
@@ -139,6 +139,7 @@ mod tests {
                 file: FileStamp { size: ByteSize::from_bytes(100), modified: started },
                 started,
                 checksum: false,
+                proof: Proof::Ahead,
             })
             .save(&path)
             .unwrap();

@@ -319,6 +319,7 @@ impl PlaceDesk {
                     at: moves.wall(),
                     can_delete: found.can_delete,
                     stores_crc64nvme: found.stores_crc64nvme,
+                    proof: found.proof,
                 });
                 moves.go_on();
                 moves.sweep_again();

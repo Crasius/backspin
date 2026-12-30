@@ -134,6 +134,10 @@ impl<'a, R: Read> Watched<'a, R> {
     pub const fn passed(&self) -> u64 {
         self.passed
     }
+
+    pub fn into_inner(self) -> R {
+        self.inner
+    }
 }
 
 impl<R: Read> Read for Watched<'_, R> {

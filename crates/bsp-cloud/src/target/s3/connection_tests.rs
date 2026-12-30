@@ -58,7 +58,8 @@ pub(super) fn lines_held_to(client: &Arc<ClientConfig>, most: usize, limits: &Li
 }
 
 /// The bucket at `endpoint` for one job over `lines`.
-pub(super) fn job_at(endpoint: String, lines: &Lines) -> S3Target {
+/// One to a place whose connection test found `proof`.
+pub(super) fn job_at(endpoint: String, lines: &Lines, proof: Proof) -> S3Target {
     let place = S3Settings {
         endpoint,
         bucket: "bucket".to_owned(),
@@ -66,11 +67,12 @@ pub(super) fn job_at(endpoint: String, lines: &Lines) -> S3Target {
         ..S3Settings::default()
     };
     let keys = S3Keys::new("test-access".to_owned(), "test-secret-0001".to_owned()).unwrap();
-    S3Target::new(&place, &keys, false).unwrap().over(lines)
+    let target = S3Target::new(&place, &keys, proof == Proof::Checksum).unwrap();
+    target.proving(proof).over(lines)
 }
 
 fn job(store: &Store, lines: &Lines) -> S3Target {
-    job_at(store.endpoint(), lines)
+    job_at(store.endpoint(), lines, Proof::Ahead)
 }
 
 /// A store over TLS with one clip, the lines to it, and the clip.
@@ -132,7 +134,8 @@ fn an_upload_in_parts_begins_sends_and_ends_over_one_connection() {
     let session = target.begin(&plan, None).unwrap();
     let parts = [1_u32, 2].map(|number| {
         let mut body = &clip[..10];
-        let piece = Piece { number, len: 10, md5: Md5::of(body), crc64nvme: None, body: &mut body };
+        let piece =
+            Piece { number, len: 10, md5: Some(Md5::of(body)), crc64nvme: None, body: &mut body };
         target.send(&session, piece).unwrap()
     });
     let remote = target.finish(&session, &parts, None).unwrap();
@@ -156,7 +159,7 @@ fn a_body_goes_up_whole_over_tls_and_the_connection_serves_on() {
         let len = u64::try_from(clip.len()).unwrap();
         let mut body = clip.as_slice();
         let md5 = Md5::of(&clip);
-        let piece = Piece { number: 1, len, md5, crc64nvme: None, body: &mut body };
+        let piece = Piece { number: 1, len, md5: Some(md5), crc64nvme: None, body: &mut body };
         assert_eq!(target.send(&session, piece).unwrap().etag, format!("\"{md5}\""));
         assert_eq!(*store.object("clips/b.mp4").unwrap(), clip);
     }

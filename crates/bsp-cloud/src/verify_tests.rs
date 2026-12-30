@@ -7,7 +7,7 @@ fn stat(size: u64, etag: &str, crc64nvme: Option<u64>) -> RemoteStat {
 }
 
 fn sent(size: u64, etag: &str, crc64nvme: Option<u64>) -> Sent {
-    Sent { size: ByteSize::from_bytes(size), etag: etag.to_owned(), crc64nvme }
+    Sent { size: ByteSize::from_bytes(size), etag: Some(etag.to_owned()), crc64nvme }
 }
 
 #[test]

@@ -79,12 +79,12 @@ use bsp_model::units::ByteSize;
 use serde::Deserialize;
 
 use super::{
-    ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, RemoteRef, RemoteStat,
-    Resume, Session, Target, TargetError, TargetTraits,
+    ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, RemoteRef,
+    RemoteStat, Resume, Session, Target, TargetError, TargetTraits,
 };
 use crate::limit::Limits;
 use crate::transfer::{PART_SIZE, PartPlan};
-use crate::verify::{Md5, expected_etag};
+use crate::verify::{Md5, etag_of_parts, expected_etag};
 use errors::of_io;
 use files::Going;
 
@@ -360,7 +360,7 @@ impl Target for ShareTarget {
         let can_delete = std::fs::remove_file(&probe).is_ok();
         match read {
             Ok(back) if back.parts == [Md5::of(&bytes)] => {
-                Ok(Probe { can_delete, stores_crc64nvme: true })
+                Ok(Probe { can_delete, stores_crc64nvme: true, proof: Proof::Ahead })
             }
             Ok(_) => Err(TargetError::new(Problem::Damaged, kept!("share.test_differs", folder))),
             Err(error) => Err(self.stepped(&error, kept!("share.reading_test", folder))),
@@ -417,14 +417,14 @@ impl Target for ShareTarget {
         let (md5, crc) = files::write_piece(&mut file, offset, piece.len, piece.body, &going)
             .map_err(|error| self.stepped(&error, what()))?;
         let crc_differs = piece.crc64nvme.is_some_and(|sent| sent != crc);
-        if md5 != piece.md5 || crc_differs {
+        if piece.md5.is_some_and(|sent| sent != md5) || crc_differs {
             let why = text!("share.damaged");
             return Err(TargetError::of_call(Problem::Damaged, what(), why));
         }
         Ok(PieceDone {
             number: piece.number,
             len: piece.len,
-            md5,
+            md5: Some(md5),
             etag: md5.to_string(),
             crc64nvme: piece.crc64nvme,
         })
@@ -453,9 +453,9 @@ impl Target for ShareTarget {
         if let Some(id) = &session.upload_id {
             self.cuts().remove(id);
         }
-        let md5s: Vec<Md5> = pieces.iter().map(|piece| piece.md5).collect();
-        let etag = expected_etag(&md5s, session.upload_id.is_none());
-        Ok(RemoteRef { object: session.object.clone(), etag: Some(etag) })
+        let md5s: Vec<_> = pieces.iter().map(|piece| piece.md5).collect();
+        let etag = etag_of_parts(&md5s, session.upload_id.is_none());
+        Ok(RemoteRef { object: session.object.clone(), etag })
     }
 
     fn abort(&self, session: &Session) -> Result<(), TargetError> {

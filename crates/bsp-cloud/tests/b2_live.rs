@@ -29,7 +29,7 @@ use bsp_cloud::secret::S3Keys;
 use bsp_cloud::settings::Addressing;
 use bsp_cloud::target::s3::S3Target;
 use bsp_cloud::target::{
-    ByteRange, ObjectPlan, Probe, Problem, RemoteRef, Resume, Session, Target,
+    ByteRange, ObjectPlan, Probe, Problem, Proof, RemoteRef, Resume, Session, Target,
 };
 use bsp_cloud::transfer::{ClipUpload, PART_SIZE, TransferError, abort_leftovers};
 use bsp_cloud::verify::{Crc64Nvme, Verdict, bare_etag};
@@ -335,7 +335,11 @@ fn net_b2_child_upload_that_dies() {
         return;
     };
     let checksum = std::env::var(CHILD_CHECKSUM).is_ok_and(|value| value == "true");
-    assert!(PROBE.set(Probe { can_delete: true, stores_crc64nvme: checksum }).is_ok());
+    assert!(
+        PROBE
+            .set(Probe { can_delete: true, stores_crc64nvme: checksum, proof: Proof::Ahead })
+            .is_ok()
+    );
     let rig = Rig::at(PathBuf::from(dir), prefix, false);
     let s3 = rig.target();
     let dying = Metered::dying_at(&s3, 3);

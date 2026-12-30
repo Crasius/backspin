@@ -4,7 +4,7 @@
 //! One file per clip whose video is on its way, `<local folder>\cloud\uploads\<clip id>.json`
 //! (`crate::files::journal_file`): the target, the object, the upload id, the
 //! part size, the file's length and modified time when reading began, and each finished part
-//! with its number, length, MD5, its CRC64NVME when the upload sends checksums, and the `ETag`
+//! with its number, length, the sums its proof asks for ([`crate::target::Proof`]), and the `ETag`
 //! the target answered. It is written atomically (`bsp_store::atomic`) when the upload begins,
 //! so a crash right after leaves a file that names the upload, and again after every part. The
 //! caller deletes it once the copy is recorded in the clip's sidecar ([`remove`]).
@@ -19,7 +19,7 @@
 //! # Resume
 //! A journal found at start may be picked up only when it still describes this upload
 //! ([`Journal::describes`]): the same target and object, the file's length and time unchanged,
-//! not older than [`MAX_AGE`]. The transfer then asks the target which parts it holds
+//! not older than [`MAX_AGE`], its parts proven as the target proves them now. The transfer then asks the target which parts it holds
 //! ([`Journal::agrees_with`]) and sends exactly the parts the journal lacks. Anything else
 //! aborts the upload at the target and starts over.
 //!
@@ -46,7 +46,7 @@ use crate::TargetId;
 use bsp_model::ids::ClipId;
 use bsp_model::time::{TimeSpan, WallTime};
 
-use crate::target::{HeldPiece, PieceDone};
+use crate::target::{HeldPiece, PieceDone, Proof};
 use crate::verify::{FileStamp, bare_etag};
 
 /// The version this build writes and reads.
@@ -80,6 +80,9 @@ pub struct Journal {
     pub started: WallTime,
     /// The upload sends a CRC64NVME with every part and for the whole object.
     pub checksum: bool,
+    /// What proves the parts, and so which sums they carry.
+    #[serde(default)]
+    pub proof: Proof,
     /// The finished parts by rising number, each once (module doc, A set of parts).
     pub parts: Vec<PieceDone>,
     /// Rounds in a row that reached the parts and landed none (module doc, Rounds without
@@ -107,6 +110,7 @@ pub struct Opening {
     pub file: FileStamp,
     pub started: WallTime,
     pub checksum: bool,
+    pub proof: Proof,
 }
 
 impl Journal {
@@ -124,6 +128,7 @@ impl Journal {
             file_modified: opening.file.modified,
             started: opening.started,
             checksum: opening.checksum,
+            proof: opening.proof,
             parts: Vec::new(),
             stalled: 0,
             beside: BTreeMap::new(),

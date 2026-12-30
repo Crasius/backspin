@@ -20,6 +20,7 @@ fn s3_target(id: &str) -> CloudTarget {
             at: WallTime::from_unix_millis(1_794_000_000_000),
             can_delete: false,
             stores_crc64nvme: true,
+            proof: Proof::Ahead,
         }),
     }
 }

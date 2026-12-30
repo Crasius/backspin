@@ -2,19 +2,19 @@
 //! a finished upload is worth, and parts that go up side by side.
 
 use std::fs;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Barrier, Condvar, Mutex};
 
 use bsp_model::time::TimeSpan;
 
-use super::test_support::{Bench, bytes};
-use super::{ClipUpload, TransferError, Uploaded};
+use super::super::test_support::{Bench, bytes};
+use super::super::{ClipUpload, TRIES, TransferError, Uploaded};
 use crate::journal::{Journal, MAX_AGE, MAX_STALLED};
 use crate::target::fake::{Call, FakeTarget, ROOT};
 use crate::target::{
-    ByteRange, ObjectPlan, Piece, PieceDone, Probe, Problem, RemoteRef, RemoteStat, Resume,
+    ByteRange, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, RemoteRef, RemoteStat, Resume,
     Session, Target, TargetError, TargetTraits,
 };
 use crate::verify::{Crc64Nvme, Doubt, Md5, Mismatch, Verdict, expected_etag};
@@ -67,6 +67,9 @@ impl Target for Bent<'_> {
     }
     fn check(&self) -> Result<Probe, TargetError> {
         self.inner.check()
+    }
+    fn proof(&self) -> Proof {
+        self.inner.proof()
     }
     fn begin(&self, object: &ObjectPlan, resume: Option<&Resume>) -> Result<Session, TargetError> {
         self.inner.begin(object, resume)
@@ -237,22 +240,119 @@ fn a_journal_that_no_longer_fits_starts_the_upload_over_and_aborts_the_old_one()
     }
 }
 
+/// What is summed up and what goes are the same bytes: no program changes the clip meanwhile. It may
+/// still be renamed.
 #[test]
-fn a_file_that_changes_while_it_is_read_is_no_copy() {
-    let bench = Bench::new("changed-meanwhile");
+fn nobody_writes_to_a_file_while_it_goes_up() {
+    let bench = Bench::new("held");
     let target = FakeTarget::new();
     let video = bench.file(VIDEO, LEN);
-    let appending = Bent::on_send(&target, |send| {
+    let elsewhere = bench.path("cs2/other.mp4");
+    let writing = Bent::on_send(&target, |send| {
         if send == 2 {
-            fs::File::options().append(true).open(&video).unwrap().write_all(b"more").unwrap();
+            let refused = fs::File::options().append(true).open(&video).unwrap_err();
+            assert_eq!(refused.raw_os_error(), Some(32), "a sharing violation: {refused}");
+            fs::rename(&video, &elsewhere).unwrap();
+            fs::write(&video, b"another clip under the same name").unwrap();
         }
         Ok(())
     });
-    let failed = bench.upload(&appending, &video, false);
-    assert!(matches!(failed, Err(TransferError::FileChanged)), "{failed:?}");
-    assert!(target.objects().is_empty(), "no object was made");
-    assert_eq!(unfinished(&target), 0, "the upload was aborted");
+    let uploaded = bench.upload(&writing, &video, false).unwrap();
+    assert_eq!(uploaded.verdict, Verdict::Verified);
+    assert_eq!(target.object(OBJECT), Some(bytes(LEN)), "the clip it began with");
+}
+
+/// Puts another file of the same length and time in the place of `video`; its bytes.
+fn other_of_the_same_stamp(video: &Path) -> Vec<u8> {
+    let time = fs::metadata(video).unwrap().modified().unwrap();
+    let mut other = fs::read(video).unwrap();
+    other[1500] ^= 1;
+    fs::write(video, &other).unwrap();
+    fs::File::options().write(true).open(video).unwrap().set_modified(time).unwrap();
+    other
+}
+
+/// Regression: a resume took the parts that were up for those of the file as it is, by its length
+/// and its time alone.
+#[test]
+fn a_file_with_the_length_and_time_of_the_one_before_starts_over() {
+    for proof in [Proof::Ahead, Proof::Checksum] {
+        let bench = Bench::new("same-stamp");
+        let target = FakeTarget::new();
+        target.proves_by(proof);
+        let video = bench.file(VIDEO, LEN);
+        interrupt(&bench, &target, &video, true);
+        let other = other_of_the_same_stamp(&video);
+
+        let failed = bench.upload(&target, &video, true);
+        assert!(matches!(failed, Err(TransferError::FileChanged)), "{proof:?}: {failed:?}");
+        assert_eq!((unfinished(&target), bench.journal().exists()), (0, false), "{proof:?}");
+        assert_eq!(target.objects(), [""; 0], "{proof:?}");
+        let uploaded = bench.upload(&target, &video, true).unwrap();
+        assert_eq!((uploaded.parts_sent, uploaded.verdict), (4, Verdict::Verified), "{proof:?}");
+        assert_eq!(target.object(OBJECT), Some(other), "{proof:?}");
+    }
+}
+
+/// A target that sums up what it holds gets the bytes alone, and its sum is the proof, also where
+/// its `ETag` says nothing.
+#[test]
+fn a_target_with_a_checksum_of_its_own_gets_no_sums_and_proves_the_copy_by_it() {
+    let bench = Bench::new("own-checksum").lanes(3);
+    let target = FakeTarget::new();
+    target.proves_by(Proof::Checksum);
+    target.opaque_etags();
+    let video = bench.file(VIDEO, LEN);
+    let uploaded = bench.upload(&target, &video, true).unwrap();
+    assert_eq!(uploaded.verdict, Verdict::Verified);
+    assert_eq!(uploaded.crc64nvme, Some(Crc64Nvme::of(&bytes(LEN))));
+    let journal = Journal::load(&bench.journal()).unwrap();
+    assert!(journal.parts.iter().all(|part| part.md5.is_none() && part.crc64nvme.is_some()));
+
+    // One that no longer says a sum proves nothing.
+    fs::remove_file(bench.journal()).unwrap();
+    target.no_checksums();
+    let doubtful = bench.upload(&target, &video, true).unwrap();
+    assert_eq!(doubtful.verdict, Verdict::Unverified(Doubt::ChecksumMissing));
+}
+
+/// A part that arrives with a bit turned goes again when the target says what it got, and before
+/// there is an object. Where it says nothing the object tells, and there is no copy.
+#[test]
+fn a_part_that_arrives_damaged_never_becomes_a_copy() {
+    for (proof, is_told) in [(Proof::Ahead, true), (Proof::Checksum, true)] {
+        let bench = Bench::new("damaged");
+        let target = FakeTarget::new();
+        target.proves_by(proof);
+        target.damage_next(is_told);
+        let video = bench.file(VIDEO, LEN);
+        let uploaded = bench.upload(&target, &video, true).unwrap();
+        assert_eq!(uploaded.verdict, Verdict::Verified, "{proof:?}");
+        assert_eq!(bench.wait.waits().len(), 1, "{proof:?}: the part went once more");
+        assert_eq!(bench.progress.bytes(), (3500, 3500), "{proof:?}");
+        assert_eq!(target.object(OBJECT), Some(bytes(LEN)), "{proof:?}");
+    }
+    let bench = Bench::new("damaged-silently");
+    let target = FakeTarget::new();
+    target.proves_by(Proof::Checksum);
+    target.damage_next(false);
+    let video = bench.file(VIDEO, LEN);
+    let failed = bench.upload(&target, &video, true);
+    assert!(matches!(failed, Err(TransferError::WrongCopy(Mismatch::Checksum))), "{failed:?}");
     assert!(!bench.journal().exists(), "the next try starts fresh");
+}
+
+/// The parts of an upload carry the sums of one proof, so another test's finding ends it.
+#[test]
+fn an_upload_does_not_go_on_with_another_proof() {
+    let bench = Bench::new("other-proof");
+    let target = FakeTarget::new();
+    let video = bench.file(VIDEO, LEN);
+    interrupt(&bench, &target, &video, true);
+    target.proves_by(Proof::Checksum);
+    let uploaded = bench.upload(&target, &video, true).unwrap();
+    assert_eq!((uploaded.parts_sent, uploaded.parts_kept), (4, 0));
+    assert_eq!((uploaded.verdict, unfinished(&target)), (Verdict::Verified, 0));
 }
 
 #[test]
@@ -398,6 +498,13 @@ fn a_journal_that_outlived_its_finished_upload_is_held_against_the_object() {
     let anew = bench.upload(&target, &video, true).unwrap();
     assert_eq!((anew.parts_sent, anew.parts_kept), (4, 0));
     assert_eq!(target.object(OBJECT), Some(bytes(LEN)));
+
+    // The object is the one that went up, and the file is another one by now.
+    let other = other_of_the_same_stamp(&video);
+    let failed = bench.upload(&target, &video, true);
+    assert!(matches!(failed, Err(TransferError::FileChanged)), "{failed:?}");
+    bench.upload(&target, &video, true).unwrap();
+    assert_eq!(target.object(OBJECT), Some(other));
 }
 
 #[test]
@@ -448,7 +555,7 @@ fn a_clip_goes_up_with_all_that_belongs_to_it_and_its_sidecar_last() {
     assert_eq!(copy.size.as_bytes(), 3500);
     assert_eq!(copy.crc64nvme, Some(Crc64Nvme::of(&bytes(LEN))));
     assert_eq!(copy.uploaded, bsp_model::time::Clock::wall_now(&bench.clock));
-    let stamp = super::file_stamp(&video).unwrap();
+    let stamp = super::super::file_stamp(&video).unwrap();
     assert!(copy.matches_video(stamp.size, stamp.modified), "the copy is of the file as it is");
     assert_eq!(copy.sibling("json").as_deref(), Some(names[2].as_str()));
     let mark = crate::beside::digest_of(Bench::SIDECAR.as_bytes()).unwrap();
@@ -638,7 +745,7 @@ fn a_part_that_keeps_failing_ends_the_upload_after_its_tries_and_the_next_try_re
         "{failed:?}"
     );
     let waits = bench.wait.waits();
-    assert_eq!(waits.len(), usize::try_from(super::TRIES - 1).unwrap(), "{waits:?}");
+    assert_eq!(waits.len(), usize::try_from(TRIES - 1).unwrap(), "{waits:?}");
     let waited = waits.iter().fold(TimeSpan::ZERO, |sum, wait| sum + *wait);
     assert!(waited <= TimeSpan::from_secs(155), "a bad line holds a part {waited} at most");
     assert_eq!(target.sent_parts(), [1, 2], "part 4 never started");

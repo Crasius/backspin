@@ -134,7 +134,8 @@ fn check(copy: &CloudCopy, md5s: &[Md5], plan: &PartPlan, crc: u64) -> Result<bo
         return Err(TransferError::WrongCopy(Mismatch::Checksum));
     }
     let single = plan.is_single() && !is_of_parts(&copy.etag);
-    let proven = expected_etag(md5s, single) == bare_etag(&copy.etag);
+    // Its checksum proves a copy whose `ETag` says nothing about its bytes.
+    let proven = copy.crc64nvme.is_some() || expected_etag(md5s, single) == bare_etag(&copy.etag);
     if !proven && copy.verified {
         return Err(TransferError::WrongCopy(Mismatch::Etag));
     }

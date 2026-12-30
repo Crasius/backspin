@@ -17,8 +17,8 @@ use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use bsp_model::units::ByteSize;
 
 use super::{
-    ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, RemoteRef, RemoteStat,
-    Resume, Session, Target, TargetError, TargetTraits,
+    ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, RemoteRef,
+    RemoteStat, Resume, Session, Target, TargetError, TargetTraits,
 };
 use crate::verify::{Crc64Nvme, Md5, bare_etag, expected_etag};
 
@@ -46,6 +46,9 @@ struct State {
     next_upload: u32,
     opaque_etags: bool,
     no_checksums: bool,
+    proof: Proof,
+    /// The next part arrives damaged; whether the target says what it got.
+    damaged: Option<bool>,
     deleted: u32,
     hang_ups: u32,
 }
@@ -122,6 +125,17 @@ impl FakeTarget {
         self.state().no_checksums = true;
     }
 
+    /// Parts are proven by `proof` from now on, as a connection test found.
+    pub fn proves_by(&self, proof: Proof) {
+        self.state().proof = proof;
+    }
+
+    /// The next piece arrives with one bit turned. A target with checksums of its own says what it
+    /// got when `is_told`.
+    pub fn damage_next(&self, is_told: bool) {
+        self.state().damaged = Some(is_told);
+    }
+
     /// Replaces the bytes of the part `number` the target holds of every unfinished upload.
     pub fn replace_held_part(&self, number: u32, bytes: &[u8]) {
         for upload in self.state().uploads.values_mut() {
@@ -194,7 +208,11 @@ impl Target for FakeTarget {
     }
 
     fn check(&self) -> Result<Probe, TargetError> {
-        Ok(Probe { can_delete: true, stores_crc64nvme: true })
+        Ok(Probe { can_delete: true, stores_crc64nvme: true, proof: self.proof() })
+    }
+
+    fn proof(&self) -> Proof {
+        self.state().proof
     }
 
     fn begin(&self, object: &ObjectPlan, resume: Option<&Resume>) -> Result<Session, TargetError> {
@@ -205,7 +223,8 @@ impl Target for FakeTarget {
             format!("{ROOT}/{}", object.name)
         };
         let mut state = self.state();
-        let checksum = object.checksum && !state.no_checksums;
+        let is_sent = object.is_single() || state.proof == Proof::Ahead;
+        let checksum = object.checksum && is_sent && !state.no_checksums;
         let clip = object.clip;
         let session =
             |upload_id, held| Session { object: name.clone(), upload_id, held, checksum, clip };
@@ -239,23 +258,30 @@ impl Target for FakeTarget {
         piece.body.read_to_end(&mut bytes).map_err(|error| {
             TargetError::new(Problem::Unreachable, format!("the body failed: {error}"))
         })?;
+        let damaged = self.state().damaged.take();
+        if let Some(byte) = bytes.first_mut().filter(|_| damaged.is_some()) {
+            *byte ^= 1;
+        }
         let whole = u64::try_from(bytes.len()).is_ok_and(|len| len == piece.len);
         let checksum_holds = piece.crc64nvme.is_none_or(|crc| crc == Crc64Nvme::of(&bytes));
-        if !whole || Md5::of(&bytes) != piece.md5 || !checksum_holds {
+        let md5 = Md5::of(&bytes);
+        if !whole || piece.md5.is_some_and(|sent| sent != md5) || !checksum_holds {
             return Err(TargetError::new(Problem::Damaged, "the piece arrived damaged"));
         }
         let mut state = self.state();
-        let etag = format!("\"{}\"", piece.md5);
+        let is_silent = damaged == Some(false);
+        let own = (state.proof == Proof::Checksum && !is_silent).then(|| Crc64Nvme::of(&bytes));
+        let etag = format!("\"{md5}\"");
         if let Some(upload_id) = &session.upload_id {
             let upload = state.uploads.get_mut(upload_id).ok_or_else(|| missing("upload"))?;
             upload.parts.insert(piece.number, (bytes, etag.clone()));
         } else {
-            let etag = etag_for(&state, &[piece.md5], true);
+            let etag = etag_for(&state, &[md5], true);
             state.objects.insert(session.object.clone(), Stored { bytes, etag });
         }
         state.sent_parts.push(piece.number);
         self.arrived.notify_all();
-        let crc64nvme = piece.crc64nvme;
+        let crc64nvme = piece.crc64nvme.or(own);
         Ok(PieceDone { number: piece.number, len: piece.len, md5: piece.md5, etag, crc64nvme })
     }
 
@@ -275,13 +301,14 @@ impl Target for FakeTarget {
             });
         };
         let upload = state.uploads.get(upload_id).ok_or_else(|| missing("upload"))?;
-        let mut bytes = Vec::new();
+        let (mut bytes, mut md5s) = (Vec::new(), Vec::new());
         for piece in pieces {
             let held = upload.parts.get(&piece.number).filter(|(_, etag)| *etag == piece.etag);
             let (part, _) = held.ok_or_else(|| {
                 TargetError::new(Problem::Rejected, "a part is not the one that was sent")
             })?;
             bytes.extend_from_slice(part);
+            md5s.push(Md5::of(part));
         }
         if crc64nvme.is_some_and(|crc| crc != Crc64Nvme::of(&bytes)) {
             return Err(TargetError::new(
@@ -289,7 +316,6 @@ impl Target for FakeTarget {
                 "the object's checksum is not the one sent",
             ));
         }
-        let md5s: Vec<Md5> = pieces.iter().map(|piece| piece.md5).collect();
         let etag = etag_for(&state, &md5s, false);
         let object = upload.object.clone();
         state.uploads.remove(upload_id);

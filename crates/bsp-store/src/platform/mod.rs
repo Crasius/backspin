@@ -30,6 +30,7 @@ pub(crate) use known_folder::{KnownFolder, known_folder};
 pub(crate) use registry::steam_path;
 pub(crate) use replace::replace_file;
 pub use volume::free_space;
+pub use volume::is_on_ssd;
 pub(crate) use volume::ssd_check;
 
 /// The window `owner` (an `HWND` as the UI hands it over) as the calls take it.

@@ -3,15 +3,18 @@
 //!
 //! The network interface's counters (`net`) and the connection's cost (`net_cost`) are here
 //! too (`docs/architecture.md`, Cloud, The crate); both only read what Windows knows. A network
-//! share's connection with the user's sign-in and its free space are `share`'s.
+//! share's connection with the user's sign-in and its free space are `share`'s. MD5 in the lanes of an
+//! AVX2 register is `md5`'s.
 #![expect(
     unsafe_code,
     reason = "CredWriteW, CredReadW, CredDeleteW and CredFree for a target's keys in Windows' \
               Credential Manager; GetBestInterfaceEx and GetIfEntry2 for the line's counters; \
-              WNetAddConnection2W, GetDiskFreeSpaceExW and GetDriveTypeW for a network share"
+              WNetAddConnection2W, GetDiskFreeSpaceExW and GetDriveTypeW for a network share; \
+              the AVX2 instructions of the MD5s side by side"
 )]
 
 mod credentials;
+pub(crate) mod md5;
 mod net;
 mod net_cost;
 mod share;

@@ -13,7 +13,7 @@
 //! [`SMALL`] and double each time one read fills them. All go when the connection falls idle
 //! ([`Transport::is_open`], which `ureq` asks before it keeps one): a kept connection holds none.
 //!
-//! The buffer that goes out begins at a [`PAGE`], and a body is read right into it
+//! The buffer that goes out begins at a page's border (`crate::pages`), and a body is read right into it
 //! (`ureq`'s `send_body`), so a file can be read there without the system's cache.
 //!
 //! # The user's limits
@@ -40,14 +40,12 @@ use ureq::unversioned::transport::{
 use ureq::{Error, Timeout};
 
 use crate::limit::{Limit, Limits};
+use crate::pages::Pages;
 
 /// What goes to the socket or comes from it at once, at most (our own; module doc).
 pub const ROOM: usize = 256 << 10;
 /// What a buffer for incoming bytes begins with: the head of an answer and a small body.
 const SMALL: usize = 16 << 10;
-/// Where the buffer that goes out begins: a file read without the system's cache wants its
-/// memory at a sector's border, and no sector is larger.
-pub const PAGE: usize = 4 << 10;
 /// The least an address is waited for when a host has several.
 const LEAST: Duration = Duration::from_millis(10);
 
@@ -333,8 +331,7 @@ impl Filled {
 /// The buffers `ureq` works on.
 #[derive(Default)]
 struct Rooms {
-    /// One [`PAGE`] longer than it is used: it begins at the first page's border in it.
-    out: Vec<u8>,
+    out: Pages,
     plain: Filled,
     /// Whether the last look at what came took something of it (`Buffers::can_use_input`).
     moved: bool,
@@ -342,17 +339,7 @@ struct Rooms {
 
 impl Rooms {
     fn out(&mut self) -> &mut [u8] {
-        if self.out.is_empty() {
-            self.out = vec![0; ROOM + PAGE];
-        }
-        let from = self.out.as_ptr().align_offset(PAGE).min(PAGE);
-        self.out.get_mut(from..from + ROOM).unwrap_or_default()
-    }
-
-    fn out_and_plain(&mut self) -> (&mut [u8], &mut Filled) {
-        self.out();
-        let from = self.out.as_ptr().align_offset(PAGE).min(PAGE);
-        (self.out.get_mut(from..from + ROOM).unwrap_or_default(), &mut self.plain)
+        self.out.of(ROOM)
     }
 }
 
@@ -379,8 +366,7 @@ impl Buffers for Rooms {
     }
 
     fn tmp_and_output(&mut self) -> (&mut [u8], &mut [u8]) {
-        let (out, plain) = self.out_and_plain();
-        (plain.room(), out)
+        (self.plain.room(), self.out.of(ROOM))
     }
 
     fn can_use_input(&self) -> bool {

@@ -26,6 +26,7 @@ use bsp_cloud::gate::Connection;
 use bsp_cloud::limit::Limits;
 use bsp_cloud::secret::Secret;
 use bsp_cloud::settings::{LineMeasurement, TargetCheck};
+use bsp_cloud::target::Proof;
 use bsp_cloud::{LineCounters, TargetId};
 use bsp_ipc::storage::message::{FromStorage, Status, ToStorage};
 use bsp_ipc::{StorageClient, StorageEvent};
@@ -484,7 +485,7 @@ pub(crate) fn place(endpoint: &str, bucket: &str, folder: &str) -> S3 {
 
 /// A connection test that passed as the test's clock started.
 pub(crate) fn checked(stores_crc64nvme: bool) -> TargetCheck {
-    TargetCheck { at: WALL, can_delete: true, stores_crc64nvme }
+    TargetCheck { at: WALL, can_delete: true, stores_crc64nvme, proof: Proof::Ahead }
 }
 
 /// The interface that routes to this PC's own loopback.

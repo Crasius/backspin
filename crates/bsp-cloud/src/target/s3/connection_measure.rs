@@ -7,7 +7,8 @@
 //! machine can do. Nothing here leaves this PC.
 //!
 //! `BSP_LINE=<Mbit/s of all>,<of one connection>,<round trip in ms>` measures one line alone,
-//! `BSP_CLIP=<MB>` another clip, `BSP_LANES=<n>` another number of connections.
+//! `BSP_CLIP=<MB>` another clip, `BSP_WAYS=crc` a store that keeps checksums of its own,
+//! `BSP_LANES=<n>` another number of connections, and `BSP_CPU=1` says what each thread used.
 
 use std::collections::HashMap;
 use std::fs;
@@ -37,6 +38,10 @@ const MB: usize = 1_000_000;
 
 fn number(name: &str, usual: usize) -> usize {
     std::env::var(name).ok().map_or(usual, |own| own.parse().expect("a number"))
+}
+
+fn ways() -> String {
+    std::env::var("BSP_WAYS").unwrap_or_else(|_| "md5".to_owned())
 }
 
 /// A line: bits a second of all connections and of one, and a round trip.
@@ -120,6 +125,8 @@ struct Other {
     process: Child,
     endpoint: String,
     lines: Lines,
+    /// What proves an upload to it.
+    proof: Proof,
 }
 
 impl Other {
@@ -144,11 +151,12 @@ impl Other {
             .map(|at| u8::from_str_radix(&der[at..at + 2], 16).unwrap())
             .collect();
         let lines = lines_with(&trusting(CertificateDer::from(der)), LINES);
-        Self { process, endpoint, lines }
+        let proof = if ways == "crc" { Proof::Checksum } else { Proof::Ahead };
+        Self { process, endpoint, lines, proof }
     }
 
     fn job(&self) -> S3Target {
-        job_at(self.endpoint.clone(), &self.lines)
+        job_at(self.endpoint.clone(), &self.lines, self.proof)
     }
 
     /// The connections, those among them that resumed a session, and the requests so far.
@@ -217,6 +225,9 @@ fn told(what: &str, bytes: u64, before: ([usize; 3], cpu::Mark), store: &Other) 
         used.process_seconds() / gigabytes,
         requests - 1
     );
+    if number("BSP_CPU", 0) > 0 {
+        println!("{used}");
+    }
 }
 
 fn up_and_down(what: &str, ways: &str, line: Option<Line>) {
@@ -227,10 +238,11 @@ fn up_and_down(what: &str, ways: &str, line: Option<Line>) {
     fs::write(&video, crate::transfer::test_support::bytes(len)).unwrap();
     fs::write(video.with_extension("json"), Bench::SIDECAR).unwrap();
     let lanes = Arc::new(Lanes::new(number("BSP_LANES", crate::transfer::CONNECTIONS)));
-    println!("{what}, {} MB, {} lanes", len / MB, lanes.cap());
+    println!("{what}, {ways}, {} MB, {} lanes", len / MB, lanes.cap());
     let bytes = u64::try_from(len).unwrap();
     let before = (store.counts(), mark().unwrap());
     let copy = uploaded(&store.job(), &bench, &video, &lanes);
+    assert!(copy.verified);
     told("up", bytes, before, &store);
     let before = (store.counts(), mark().unwrap());
     let (stop, progress, target) = (StopSignal::new(), Progress::new(), store.job());
@@ -266,20 +278,22 @@ pub(super) fn uploaded(
 #[test]
 #[ignore = "measure: one clip up and down over the loopback, as fast as this PC can"]
 fn a_clip_over_the_loopback() {
-    up_and_down("loopback", "md5", None);
+    for ways in ["md5", "crc"] {
+        up_and_down("loopback", ways, None);
+    }
 }
 
 #[test]
 #[ignore = "measure: one clip up and down over lines of 1 and 2.5 Gbit/s; some minutes"]
 fn a_clip_over_a_line() {
     if let Ok(own) = std::env::var("BSP_LINE") {
-        return up_and_down(&format!("line {own}"), "md5", Some(Line::read(&own)));
+        return up_and_down(&format!("line {own}"), &ways(), Some(Line::read(&own)));
     }
     for all in [1000, 2500] {
         for round_trip in [20, 40, 80] {
             // One connection carries what a home line's to a bucket did (`transfer::lanes`).
             let line = Line::new(all, 121, round_trip);
-            up_and_down(&format!("{all} Mbit/s, {round_trip} ms"), "md5", Some(line));
+            up_and_down(&format!("{all} Mbit/s, {round_trip} ms"), &ways(), Some(line));
         }
     }
 }

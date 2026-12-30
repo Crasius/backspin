@@ -256,7 +256,7 @@ fn send(
     let piece = Piece {
         number,
         len: u64::try_from(bytes.len()).unwrap_or(u64::MAX),
-        md5: Md5::of(bytes),
+        md5: Some(Md5::of(bytes)),
         crc64nvme: Some(crate::verify::Crc64Nvme::of(bytes)),
         body: &mut body,
     };
@@ -279,7 +279,10 @@ fn a_piece_goes_out_signed_with_its_length_its_md5_and_its_bytes() {
     ]);
     let target = target(&canned, true);
     let whole = send(&target, &session(None, false), 1, b"hello").unwrap();
-    assert_eq!((whole.etag.as_str(), whole.len, whole.md5), ("\"one\"", 5, Md5::of(b"hello")));
+    assert_eq!(
+        (whole.etag.as_str(), whole.len, whole.md5),
+        ("\"one\"", 5, Some(Md5::of(b"hello")))
+    );
     let part = send(&target, &session(Some("up-1"), true), 3, b"part three").unwrap();
     assert_eq!(part.etag, "\"two\"");
 
@@ -447,7 +450,7 @@ fn a_finish_and_every_failure_are_read_as_what_they_mean() {
     let pieces = [1, 2].map(|number| PieceDone {
         number,
         len: 1000,
-        md5: Md5::of(b"x"),
+        md5: Some(Md5::of(b"x")),
         etag: format!("\"p{number}\""),
         crc64nvme: Some(u64::from(number)),
     });
@@ -671,6 +674,10 @@ fn the_connection_test_deletes_every_version_of_its_object() {
     let len = bytes.len().to_string();
     let held = format!("bytes 9-24/{len}");
     let object = "clips/.backspin-connection-test";
+    let begun = "<InitiateMultipartUploadResult><UploadId>up-1</UploadId>\
+        </InitiateMultipartUploadResult>";
+    let ended = "<CompleteMultipartUploadResult><ETag>&quot;e-1&quot;</ETag>\
+        </CompleteMultipartUploadResult>";
     let written = || {
         let of_object =
             [("Content-Length", len.as_str()), ("ETag", &etag), (CHECKSUM_HEADER, &crc)];
@@ -681,6 +688,11 @@ fn the_connection_test_deletes_every_version_of_its_object() {
                 &[("ETag", etag.as_str()), ("Content-Range", held.as_str())],
                 range,
             ),
+            answer("200 OK", &of_object, ""),
+            // The same as an upload in parts, without a sum.
+            answer("200 OK", &[], begun),
+            answer("200 OK", &[("ETag", etag.as_str())], ""),
+            answer("200 OK", &[], ended),
             answer("200 OK", &of_object, ""),
         ]
     };
@@ -695,12 +707,18 @@ fn the_connection_test_deletes_every_version_of_its_object() {
     let canned = serve(steps);
     let target = target(&canned, false);
 
-    assert_eq!(target.check().unwrap(), Probe { can_delete: true, stores_crc64nvme: true });
-    assert_eq!(target.check().unwrap(), Probe { can_delete: false, stores_crc64nvme: true });
+    let proof = Proof::Checksum;
+    assert_eq!(target.check().unwrap(), Probe { can_delete: true, stores_crc64nvme: true, proof });
+    assert_eq!(target.check().unwrap(), Probe { can_delete: false, stores_crc64nvme: true, proof });
     let requests = canned.requests();
-    assert_eq!(requests.len(), 11);
-    assert!(requests[4].contains("versionId=v2&") && requests[5].contains("versionId=v1&"));
-    assert!(requests[10].starts_with("DELETE ") && requests[10].contains("versionId=v3&"));
+    assert_eq!(requests.len(), 19);
+    for of_parts in &requests[3..7] {
+        let is_asked = of_parts.to_ascii_lowercase().contains("x-amz-checksum-mode");
+        assert_eq!(is_asked, of_parts.starts_with("HEAD "), "{of_parts}");
+        assert!(!of_parts.to_ascii_lowercase().contains("content-md5"), "{of_parts}");
+    }
+    assert!(requests[8].contains("versionId=v2&") && requests[9].contains("versionId=v1&"));
+    assert!(requests[18].starts_with("DELETE ") && requests[18].contains("versionId=v3&"));
 }
 
 #[test]

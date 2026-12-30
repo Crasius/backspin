@@ -124,6 +124,11 @@ impl<V> View<V> {
         run::misused(word, &self.kind, fits, Location::caller());
     }
 
+    /// Puts more into it.
+    pub(crate) fn add(&mut self, children: impl Children) {
+        self.children.extend(children.into_views());
+    }
+
     pub(crate) fn kind_mut(&mut self) -> &mut Kind {
         &mut self.kind
     }

@@ -26,6 +26,7 @@
 #![expect(clippy::panic, reason = "a sentence that ends the test is how it says what is wrong")]
 
 mod app_side;
+mod areas;
 mod bare;
 mod happens;
 mod known;
@@ -54,6 +55,7 @@ use crate::Addon;
 use crate::event::Event;
 use crate::run::Runtime;
 use crate::run::{self, program};
+pub use areas::AboutArea;
 pub use backspin_contract::op::Op;
 pub use backspin_contract::place::{Place, Subject};
 #[doc(hidden)]
@@ -61,8 +63,8 @@ pub use bare::Bare;
 use library::{Library, put};
 #[doc(hidden)]
 pub use seen::is_called;
+use shown::entry;
 pub use shown::{Shown, carries, takes_there};
-use shown::{entry, regions};
 
 /// A clip of a game, ready to be filled: `Clip { title: "Ace".into(), ..clip("cs2") }`.
 pub fn clip(game: &str) -> Clip {

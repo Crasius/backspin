@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::clip::{ClipId, Span};
 use crate::drawing::Shape;
-use crate::is_default;
+use crate::{Blob, is_default};
 pub use action::{
     Counted, Drop, EmptyWall, MenuEntry, On, Reaction, Refuses, Shows, Spot, Takes, Value,
 };
@@ -393,6 +393,27 @@ impl Node {
         }
     }
 
+    /// Whether what stood in an area before has a place in it ([`Kind::Original`]).
+    pub fn holds_original(&self) -> bool {
+        self.kind == Kind::Original || self.children.iter().any(Self::holds_original)
+    }
+
+    /// The regions and areas in it from top to bottom, each with what it is about.
+    pub fn regions(&self) -> Vec<(&str, &Blob)> {
+        let mut all = Vec::new();
+        self.gather_regions(&mut all);
+        all
+    }
+
+    fn gather_regions<'a>(&'a self, all: &mut Vec<(&'a str, &'a Blob)>) {
+        if let Kind::Region { name, subject } = &self.kind {
+            all.push((name, subject));
+        }
+        for child in &self.children {
+            child.gather_regions(all);
+        }
+    }
+
     /// Every number of an action in the tree ([`Reaction::action`] and wherever else one stands),
     /// for whoever puts a tree with numbers of its own into another.
     pub fn each_action(&mut self, change: &mut impl FnMut(&mut u32)) {
@@ -510,7 +531,9 @@ impl Node {
             | Kind::List { .. }
             | Kind::Clips { .. }
             | Kind::Player(_)
-            | Kind::Region { .. } => {}
+            | Kind::Region { .. }
+            | Kind::Original
+            | Kind::Newer => {}
         }
     }
 }

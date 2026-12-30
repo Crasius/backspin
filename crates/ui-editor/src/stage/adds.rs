@@ -1,7 +1,8 @@
 //! What add-ons add to the open clip: moments on its time ([`crate::logic::moments`], What add-ons
 //! tell), lanes under the filmstrip ([`super::lanes`]), panels beside the player and parts of the
 //! clip's details there ([`super::viewer`]). Their layers over the picture are the input overlay's
-//! parts ([`super::overlay`]).
+//! parts ([`super::overlay`]). What stands around and instead of the player's own parts is the
+//! areas' ([`super::viewer::areas`]).
 //!
 //! The stage asks for all of it in every frame it draws, which is what keeps it open at the host
 //! (`ui_view::places`, Asking is showing). Nothing here waits, and nothing makes room for a thing
@@ -15,7 +16,6 @@ use std::rc::Rc;
 use backspin_contract::clip;
 use backspin_contract::link::About;
 use backspin_contract::place::{Content, Place};
-use backspin_contract::view::Kind;
 use bsp_model::ids::ClipId;
 use ui_view::{Added, Places};
 
@@ -48,6 +48,10 @@ pub(super) struct Stands {
 /// What stands around the open clip this frame.
 #[derive(Default)]
 pub(super) struct Here {
+    /// The clip.
+    pub about: About,
+    /// Its game.
+    pub game: String,
     pub lanes: Vec<Stands>,
     pub panels: Vec<Stands>,
     /// Parts of the clip's details.
@@ -93,7 +97,7 @@ impl Adds {
         if !is_viewer {
             details.clear();
         }
-        let here = Here { lanes, panels, details };
+        let here = Here { about: about(id), game, lanes, panels, details };
         self.details.follow(&here);
         here
     }
@@ -104,7 +108,7 @@ impl Adds {
         let has_room = match content.as_deref() {
             None => self.stood.contains(&name),
             Some(Content::Marks(marks)) => !marks.is_empty(),
-            Some(Content::View(node)) => node.kind != Kind::Nothing,
+            Some(Content::View(node)) => !node.kind.is_nothing(),
             Some(_) => false,
         };
         if content.is_some() {

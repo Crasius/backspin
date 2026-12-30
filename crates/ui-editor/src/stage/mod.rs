@@ -97,7 +97,7 @@ pub use jobs::{ClipFiles, DiskFiles};
 use jobs::{Done, Writes};
 use kept::TrimSwitches;
 pub use kept::{Playback, TrackLevel};
-use layout::{Lanes, Places};
+use layout::{Lanes, More, Places};
 use mode::Fullscreen;
 pub use mode::{Mode, Shows};
 pub use on_copy::{CopyJob, CopySave, JobState};
@@ -320,7 +320,7 @@ impl Editor {
         &mut self,
         ui: &mut Ui,
         toasts: &mut Toasts,
-        painter: Option<Painter<'_>>,
+        mut painter: Option<Painter<'_>>,
     ) -> Shown {
         let ctx = ui.ctx().clone();
         let tick = Tick { pass: ctx.cumulative_pass_nr(), now: ctx.input(|input| input.time) };
@@ -350,10 +350,10 @@ impl Editor {
             input: self.has_lane(),
             added: u8::try_from(here.lanes.len()).unwrap_or(u8::MAX),
         };
-        let places = if self.fullscreen.is_on {
+        let mut places = if self.fullscreen.is_on {
             Places::full_screen(ui.max_rect())
         } else if self.mode == Mode::Viewer {
-            Places::overlay(ui.max_rect(), lanes)
+            Places::overlay(ui.max_rect(), lanes, More::default())
         } else {
             Places::laned(ui.max_rect(), lanes)
         };
@@ -365,8 +365,11 @@ impl Editor {
             if let Some(places) = at_host {
                 viewer::added::take_keys(self, &ctx, &here, places);
             }
+            if let Some(painter) = painter.as_mut().filter(|_| self.is_viewer()) {
+                viewer::areas::take_keys(ui, painter, &here);
+            }
             act::take_keys(self, &ctx);
-            self.draw(ui, &places, tick, (here, painter));
+            self.draw(ui, (&mut places, lanes), tick, (&here, painter));
             if let Some(remote) = self.remote.as_mut() {
                 remote::show(ui, remote, places.picture, &mut self.player);
             }
@@ -552,14 +555,19 @@ impl Editor {
         }
     }
 
+    /// Whether the Viewer's own page is drawn.
+    fn is_viewer(&self) -> bool {
+        self.mode == Mode::Viewer && !self.fullscreen.is_on
+    }
+
     /// Draws the page's parts in reading order (the keyboard's order too); they record what the
-    /// user did as intents.
+    /// user did as intents. `places` are those of its parts afterwards.
     fn draw(
         &mut self,
         ui: &mut Ui,
-        places: &Places,
+        (places, lanes): (&mut Places, Lanes),
         tick: Tick,
-        (here, mut painter): (adds::Here, Option<Painter<'_>>),
+        (here, mut painter): (&adds::Here, Option<Painter<'_>>),
     ) {
         let export_blocker = files::export_blocker(self);
         let list_blocker = presets::blocker(self);
@@ -571,7 +579,7 @@ impl Editor {
             || self.mode != Mode::Viewer
             || session.name.wants_focus
             || self.list.asked
-            || viewer::added::is_alone(&here)
+            || viewer::added::is_alone(here)
         {
             overlay::back_to_details(session);
         }
@@ -606,16 +614,12 @@ impl Editor {
             details: &mut self.adds.details,
             layers: &self.layers,
             // Lent anew: the page's borrow is shorter than the app's.
-            painter: painter.as_mut().map(|own| Painter {
-                places: own.places,
-                pictures: &mut *own.pictures,
-                parts: &mut *own.parts,
-            }),
+            painter: painter.as_mut().map(Painter::borrowed),
         };
         if stage.is_fullscreen {
             full::show(ui, &mut stage, places);
         } else if stage.mode == Mode::Viewer {
-            viewer::show(ui, &mut stage, places);
+            *places = viewer::show(ui, &mut stage, places, lanes);
         } else {
             parts::panels(ui, places);
             head::trim(ui, &mut stage, places.head);
@@ -666,7 +670,7 @@ struct Stage<'a> {
     /// The clip plays from a copy: its stream says what is wrong with it (`remote`).
     on_copy: bool,
     /// The add-ons' lanes and panels of this clip.
-    here: adds::Here,
+    here: &'a adds::Here,
     /// The panel beside the player the user chose ([`adds::Adds::panel`]).
     panel: &'a mut Option<adds::Name>,
     /// What the stage remembers of the add-ons' parts of the details.

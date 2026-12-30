@@ -8,11 +8,12 @@
 //! writes where it may only read, is found before anybody has the package.
 
 use backspin_contract::CONTRACT;
+use backspin_contract::area::{self, Gives};
 use backspin_contract::clip::{Clip, ClipId, Span, Time};
 use backspin_contract::message::{FromAddon, GameRun, Level, RunId, ToAddon, ViewId};
 use backspin_contract::op::{Answer, Question, Words};
 use backspin_contract::package::Setup;
-use backspin_contract::place::{Contribution, Does, Place, Subject};
+use backspin_contract::place::{Contribution, Does, Place, Subject, WallFilter};
 
 use crate::{Code, Engine, Instance, Limits, Unusable};
 
@@ -126,6 +127,19 @@ pub(crate) fn try_places(
     Ok(())
 }
 
+/// What an area of the app is about when it is tried; nothing for a region of another add-on.
+fn subject_of_area(name: &str, one: Clip) -> Option<Subject> {
+    Some(match area::named(name)?.gives {
+        Gives::Nothing => Subject::None,
+        Gives::Clip => Subject::Clip(Box::new(one)),
+        Gives::Clips => Subject::Clips(vec![one]),
+        Gives::Wall => {
+            let filter = WallFilter { game: Some(one.game.clone()), ..WallFilter::default() };
+            Subject::Wall { clips: vec![one], filter }
+        }
+    })
+}
+
 /// What a place is about when it is tried; nothing for one that only runs, or whose subject only
 /// another add-on knows.
 fn subject_for(own: &Contribution) -> Option<Subject> {
@@ -155,12 +169,10 @@ fn subject_for(own: &Contribution) -> Option<Subject> {
             let clip = Box::new(one);
             Subject::Frames { clip, from: Span(0), step_us: 16_667, count: 2, drawn }
         }
-        Place::Sheet
-        | Place::Command
-        | Place::ShownHead
-        | Place::WallTool
-        | Place::Tray
-        | Place::Region(_) => return None,
+        Place::Region(ref name) => return subject_of_area(name, one),
+        Place::Sheet | Place::Command | Place::ShownHead | Place::WallTool | Place::Tray => {
+            return None;
+        }
     })
 }
 

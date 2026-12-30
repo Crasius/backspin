@@ -751,9 +751,15 @@ Does
   | Shows
   | Runs
   | Asks
+Stands
+  | Beside
+  | Around
+  | Instead
+  | Newer (and whatever is newer)
 Contribution
   id: String
   place: Place
+  stands?: Stands
   title?: String
   icon?: Option<Icon>
   game?: Option<String>
@@ -1421,7 +1427,9 @@ Kind
   | Clips clips: Vec<ClipId> in_one_line?: bool
   | Player (ClipId)
   | Region name: String subject?: crate::Blob
+  | Original
   | Board size: [f32;2] step?: f32 parts: Vec<BoardPart> picked?: String may_overlap?: bool
+  | Newer (and whatever is newer)
 Run
   text?: String
   icon?: Option<Icon>

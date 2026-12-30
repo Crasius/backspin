@@ -24,6 +24,8 @@ pub(super) struct Live {
     pub(super) name: String,
     /// The method that draws it, for a message to the author; empty where there is none.
     pub(super) method: String,
+    /// The area it stands around or instead of, whose parts it can put into its view.
+    pub(super) area: Option<String>,
     pub(super) draw: Draw,
     pub(super) owner: Rc<dyn Any>,
     pub(super) subject: Rc<Subject>,
@@ -64,6 +66,7 @@ pub(super) fn show(
     };
     let live = Live {
         method: program.method(&contribution).unwrap_or_default(),
+        area: program.area(&contribution),
         name: contribution,
         draw,
         owner,

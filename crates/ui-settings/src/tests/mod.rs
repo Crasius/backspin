@@ -262,11 +262,8 @@ pub(crate) fn draw(ui: &mut Ui, state: &mut State) {
     let (which, query) = (state.which, state.query.clone());
     let overlays = state.overlays.get_or_insert_with(|| Overlays::new(state.paths.clone()));
     overlays.begin_frame();
-    let mut painter = Painter {
-        places: &overlays.places,
-        pictures: &mut ui_view::NoPictures,
-        parts: &mut ui_view::NoParts,
-    };
+    let (mut pictures, mut parts) = (ui_view::NoPictures, ui_view::NoParts);
+    let mut painter = Painter::new(&overlays.places, &mut pictures, &mut parts);
     let page = state.page.as_mut();
     let shown = page.and_then(|page| page.show(ui, which, &query, &state.link, &mut painter));
     state.actions.extend(shown);

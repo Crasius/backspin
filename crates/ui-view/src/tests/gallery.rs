@@ -527,7 +527,7 @@ impl Gallery {
 
 /// The tree of a page.
 pub(crate) fn page(id: &str) -> Node {
-    TestApp::<Gallery>::new().page(id).tree().clone()
+    TestApp::<Gallery>::named("sample").page(id).tree().clone()
 }
 
 /// The tree of the list on the left of the wall.

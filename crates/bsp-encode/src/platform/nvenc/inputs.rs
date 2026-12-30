@@ -7,9 +7,9 @@
 //! a render packet with every AV1 frame whose picture ends 1 to 32 rows into a block of 64: work
 //! on the engine the game draws with, which no setting of the session takes away. \[measured on
 //! an RTX 5090, driver 32.0.16.2101\] heights of 720, 900, 1416 to 1440: one packet a frame; 360,
-//! 1080, 1448 to 1472, 1600, 2160 and every height of HEVC and H.264: none. 1440p144 beside a load that keeps the
-//! card full cost it 2.3 % of its rate with the packets. With the rows every height submits none,
-//! and the stream is the same byte for byte (`tests/nvenc_gpu/padding.rs`).
+//! 1080, 1448 to 1472, 1600, 2160 and every height of HEVC and H.264: none. 1440p144 beside a load
+//! that keeps the card full cost it 2.3 % of its rate with the packets. With the rows every height
+//! submits none, and the stream is the same byte for byte (`tests/nvenc_gpu/padding.rs`).
 
 use std::ffi::c_void;
 

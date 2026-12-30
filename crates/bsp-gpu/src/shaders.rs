@@ -8,8 +8,8 @@
 //!   of both per shader; a test compares it with the sources of today, on any system, so a changed
 //!   source without its bytecode fails.
 //! - **After a change of a source**, on Windows:
-//!   `cargo test -p bsp-gpu --lib write_the_bytecode -- --ignored`, then the GPU tests of the crate,
-//!   which hold every pass against the CPU's own math.
+//!   `cargo test -p bsp-gpu --lib write_the_bytecode -- --ignored`, then the GPU tests of the
+//!   crate, which hold every pass against the CPU's own math.
 //! - The driver checks a bytecode when the shader is created from it; one it refuses fails the
 //!   start of the session, as a failed compile did.
 

@@ -64,10 +64,13 @@ pub(crate) struct Kept {
 unsafe impl Send for Kept {}
 
 #[derive(Clone, Debug, PartialEq)]
-struct Surface {
+pub(crate) struct Surface {
     surface: IDCompositionSurface,
     size: [u32; 2],
 }
+
+// SAFETY: as for `Kept`; one thread at a time has it.
+unsafe impl Send for Surface {}
 
 impl Picture for Surface {
     fn object(&self) -> windows::core::Result<IUnknown> {

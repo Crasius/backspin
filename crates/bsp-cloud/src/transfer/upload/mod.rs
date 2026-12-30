@@ -13,8 +13,11 @@
 //!    the upload begins and after every part, in the order the parts finish.
 //! 3. stamps the file again: a file that changed meanwhile is no copy; the upload is aborted.
 //! 4. finishes the upload with the parts in their order and asks the target what it holds
-//!    (`crate::verify`). A copy that is not what was sent is an error, and the object goes; an
-//!    unverified one is returned as such.
+//!    (`crate::verify`). A copy that is not what was sent is an error; an unverified one is returned as
+//!    such.
+//!
+//! An upload that is given up is aborted, and no more than that: an object that is whole stays
+//! (`crate::journal`, What it leaves).
 //!
 //! # Under a name of its own
 //! Nothing is written over something that is there (`crate::target`, A name that is taken). When
@@ -107,12 +110,11 @@ use crate::journal::{self, Journal, Opening};
 use crate::pace::Watched;
 use crate::target::there;
 use crate::target::{
-    ByteRange, ErrorClass, Guard, ObjectPlan, Piece, PieceDone, Problem, Proof, Recorded,
-    RemoteRef, RemoteStat, Session, TargetError,
+    ByteRange, ErrorClass, Guard, ObjectPlan, Piece, PieceDone, Problem, Proof, RemoteRef, Session,
+    TargetError,
 };
 use crate::transfer::Backoff;
 use crate::verify::{FileStamp, Sent, Verdict, bare_etag, crc64_of_parts, etag_of_parts, judge};
-use bsp_model::units::ByteSize;
 
 /// One file on its way to a target.
 #[derive(Clone, Copy, Debug)]
@@ -206,7 +208,7 @@ impl Uploading<'_, '_> {
             note_stalled(upload, &mut run);
         }
         let finished = sent.and_then(|()| {
-            before.map_or_else(|| self.finish(upload, stamp, &mut run, &mut backoff), Ok)
+            before.map_or_else(|| self.finish(upload, stamp, &run, &mut backoff), Ok)
         });
         if let Err(error) = &finished
             && gives_up(error)
@@ -373,7 +375,6 @@ impl Uploading<'_, '_> {
         let mut backoff = Backoff::new(seed);
         let mut unread = None;
         let mut may_be_there = sending.is_resumed;
-        let mut is_own = true;
         let sent = self.attempt(&mut backoff, text!("call.part"), || {
             // The name of a whole object.
             if sending.session.upload_id.is_none() {
@@ -381,10 +382,7 @@ impl Uploading<'_, '_> {
                 let found =
                     if looks { self.lying(sending.session, (range.len, sum))? } else { None };
                 match found {
-                    Some(own) if may_be_there => {
-                        is_own = false;
-                        return Ok(own);
-                    }
+                    Some(own) if may_be_there => return Ok(own),
                     Some(_) => return Err(TargetError::taken(text!("call.object"))),
                     None => may_be_there = true,
                 }
@@ -394,11 +392,7 @@ impl Uploading<'_, '_> {
             sent
         });
         match (sent, unread) {
-            (Ok(done), _) => {
-                let is_whole = is_own && sending.session.upload_id.is_none();
-                let made = is_whole.then(|| made_of(sending.session, &done));
-                book.record(done, made);
-            }
+            (Ok(done), _) => book.record(done),
             // A file that does not read says so itself.
             (Err(_), Some(error)) => book.fail(unread_as(error)),
             (Err(error), None) => book.fail(error),
@@ -441,7 +435,7 @@ impl Uploading<'_, '_> {
         &self,
         upload: &FileUpload<'_>,
         stamp: FileStamp,
-        run: &mut Run,
+        run: &Run,
         backoff: &mut Backoff,
     ) -> Result<Uploaded, TransferError> {
         // A session the target began without checksums is proven by size and ETag alone.
@@ -453,12 +447,7 @@ impl Uploading<'_, '_> {
             self.target.finish(&run.session, &run.parts, sent_too)
         });
         let (remote, may_be_anothers) = match finished {
-            Ok(remote) => {
-                if run.session.upload_id.is_some() {
-                    note_made(upload, run, made_as(&remote, stamp.size));
-                }
-                (remote, false)
-            }
+            Ok(remote) => (remote, false),
             // An earlier try finished it and its answer was lost; the object decides.
             Err(TransferError::Target(error))
                 if error.is(Problem::Missing) || tries > 1 && error.is(Problem::Taken) =>
@@ -481,10 +470,6 @@ impl Uploading<'_, '_> {
             return Err(TargetError::taken(text!("call.finish")).into());
         }
         if let Verdict::Wrong(mismatch) = verdict {
-            // As the target has it: it goes as that.
-            for own in run.journal.made.iter_mut().filter(|own| own.object == remote.object) {
-                own.stat.size = stat.size;
-            }
             return Err(TransferError::WrongCopy(mismatch));
         }
         let parts = run.plan.count();
@@ -526,22 +511,10 @@ impl Uploading<'_, '_> {
         Ok(Some(PieceDone { number: 1, len, md5, etag, crc64nvme, version }))
     }
 
-    /// Deletes what the upload of `journal` made and nobody will name (`crate::journal`, What it made),
-    /// the last first. Best effort.
-    pub(super) fn take_all_back(&self, journal: &Journal) {
-        for own in journal.made.iter().rev() {
-            if let Err(error) = self.target.delete(own)
-                && !error.is(Problem::Missing)
-            {
-                tracing::warn!("An object nobody names stays on the target: {error}");
-            }
-        }
-    }
-
-    /// Takes back what an upload that is given up made, aborts it and removes its journal, so the next
-    /// try starts fresh. All of it is best effort: an upload that stays is aborted by the sweep.
+    /// Aborts an upload that is given up and removes its journal, so the next try starts fresh. Both are
+    /// best effort: an upload that stays is aborted by the sweep.
     fn give_up(&self, upload: &FileUpload<'_>, run: &Run, backoff: &mut Backoff) {
-        self.take_all_back(&run.journal);
+        run.journal.say_left();
         if let Err(error) = self.abort(&run.session, backoff) {
             tracing::warn!(
                 "An unfinished upload of clip {} stays on the target: {error}",
@@ -577,30 +550,6 @@ struct Sending<'a> {
     proof: Proof,
     /// As [`Run::is_resumed`].
     is_resumed: bool,
-}
-
-/// The object `remote` of `size` that an upload just made, as the target's answer named it.
-fn made_as(remote: &RemoteRef, size: ByteSize) -> Recorded {
-    let (etag, version) = (remote.etag.clone().unwrap_or_default(), remote.version.clone());
-    Recorded {
-        object: remote.object.clone(),
-        stat: RemoteStat { size, etag, crc64nvme: None, version },
-    }
-}
-
-/// The object of the one piece `done`, as the target's answer to it named it.
-fn made_of(session: &Session, done: &PieceDone) -> Recorded {
-    let (object, etag) = (session.object.clone(), Some(done.etag.clone()));
-    let remote = RemoteRef { object, etag, version: done.version.clone() };
-    made_as(&remote, ByteSize::from_bytes(done.len))
-}
-
-/// Writes down the object `own` that the upload just made (`crate::journal`, What it made).
-fn note_made(upload: &FileUpload<'_>, run: &mut Run, own: Recorded) {
-    run.journal.made.push(own);
-    if let Err(error) = run.journal.save(upload.journal) {
-        tracing::warn!("The journal of clip {} could not be written: {error}", upload.clip);
-    }
 }
 
 /// A round that reached the parts landed none (module doc, A stuck upload): the journal

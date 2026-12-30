@@ -1,11 +1,13 @@
 use std::collections::BTreeMap;
 use std::fs;
+use std::os::windows::fs::OpenOptionsExt as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use bsp_cloud::Objects;
 use bsp_cloud::target::fake::{Call, FakeTarget};
 use bsp_cloud::target::share::ShareTarget;
+use bsp_cloud::verify::{Crc64Nvme, Md5};
 use bsp_cloud::wait::Timing;
 use bsp_model::time::{ManualClock, Timestamp};
 use bsp_store::AppPaths;
@@ -331,4 +333,116 @@ fn a_removed_input_track_goes_from_a_share() {
     assert!(!input::input_path(&entry.video_path).exists() && there.exists());
     shelf.send_to(&share, &|_| false).unwrap();
     assert!(!there.exists() && there.with_extension("json").exists() && !shelf.is_behind());
+}
+
+/// Regression: another program's track in the place of the clip's was told from it once, and the record that
+/// said so went. With the next title the sidecar beside it was enough to delete the track. The record stays:
+/// the user hears of it once, no later job touches the track, and neither does the delete of the copy.
+#[test]
+fn a_foreign_input_track_outlives_every_later_job() {
+    let shelf = Shelf::new("foreign-track", &[]);
+    shelf.write("bspinput", b"track");
+    shelf.send(&|_| false).unwrap();
+    let object = shelf.copy().sibling(INPUT).unwrap();
+    shelf.place.put_object(&object, b"another program's");
+    let entry = input::remove_input(&shelf.library, &shelf.entry).unwrap();
+    let said = shelf.send(&|_| false).unwrap_err();
+    assert!(matches!(said, TransferError::Target(error) if error.is(Problem::Rejected)));
+    assert!(!shelf.is_behind(), "nothing is to be done about it");
+    assert!(shelf.copy().stored(INPUT).is_some(), "and the record says why");
+
+    library::update_sidecar(&shelf.library, &entry, |sidecar| sidecar.title = Some("Ace".to_owned())).unwrap();
+    assert!(shelf.is_behind());
+    shelf.send(&|_| false).unwrap();
+    let copy = CloudCopy { etag: "gone".to_owned(), ..shelf.copy() };
+    let came_to = crate::deletes::delete_copy(&shelf.place, shelf.entry.id, &copy).unwrap();
+    assert_eq!(came_to, crate::deletes::Deleted::Video(None));
+    assert_eq!(shelf.place.objects(), std::slice::from_ref(&object), "the rest went");
+    assert_eq!(shelf.place.object(&object).unwrap(), b"another program's");
+}
+
+/// Regression: another program's picture in the place of the clip's was tried again each day, first of all,
+/// and no title after it ever reached the place. The user hears of it once; what else changes goes, and the
+/// picture is tried again when the clip gets another one.
+#[test]
+fn a_foreign_picture_is_said_once_and_holds_up_nothing() {
+    let shelf = Shelf::new("foreign-picture", &[]);
+    shelf.write("jpg", b"picture");
+    shelf.send(&|_| false).unwrap();
+    let object = shelf.copy().sibling(PICTURE).unwrap();
+    shelf.place.put_object(&object, b"another program's");
+    let title = |title: &str| {
+        let entry = library::read_listed(&shelf.entry.video_path).unwrap();
+        library::update_sidecar(&shelf.library, &entry, |own| own.title = Some(title.to_owned())).unwrap();
+        assert!(shelf.is_behind());
+    };
+    let there = || {
+        let sidecar = shelf.place.object(&shelf.copy().sibling(SIDECAR).unwrap()).unwrap();
+        String::from_utf8(sidecar).unwrap()
+    };
+    for (picture, name) in [(&b"another one"[..], "Ace"), (b"and one more", "Clutch")] {
+        shelf.write("jpg", picture);
+        title(name);
+        let said = shelf.send(&|_| false).unwrap_err();
+        assert!(matches!(said, TransferError::Target(error) if error.is(Problem::Taken)));
+        assert!(there().contains(name) && !shelf.is_behind(), "{name}");
+    }
+    title("Triple");
+    shelf.send(&|_| false).unwrap();
+    assert!(there().contains("Triple"));
+    assert_eq!(shelf.place.object(&object).unwrap(), b"another program's");
+}
+
+/// Regression: a copy that 0.7.3 made on a share is recorded with the MD5s of its video, and nothing beside
+/// it is recorded. The video there was asked for without that record, answered with another kind of sum and
+/// was taken for somebody else's: the sidecar never went, and each try read the whole video again. While
+/// nothing changed here the sidecar alone is looked at and recorded, and a changed one is held against
+/// the video's own record, once. The next look at the library asks for nothing.
+#[test]
+fn an_intact_copy_of_0_7_3_on_a_share_is_completed_once() {
+    let shelf = Shelf::new("share-0-7-3", &[]);
+    let folder = shelf.dir.join("share");
+    let there = folder.join(VIDEO);
+    fs::create_dir_all(there.parent().unwrap()).unwrap();
+    fs::write(&there, b"video").unwrap();
+    let as_it_went = bsp_model::clip::Sidecar { copies: Vec::new(), ..shelf.entry.sidecar.clone() };
+    fs::write(there.with_extension("json"), serde_json::to_vec(&as_it_went).unwrap()).unwrap();
+    let share = ShareTarget::new(&folder.to_string_lossy(), None).unwrap();
+    let (etag, crc) = (Md5::of(b"video").to_string(), Crc64Nvme::of(b"video"));
+    let copy = CloudCopy { etag, crc64nvme: Some(crc), ..shelf.copy() };
+    let recorded = CopyPatch::Record(copy.into_copy_of(shelf.addon.clone(), "Shelf"));
+    library::patch_copy(&shelf.library, &shelf.entry.sidecar_path, shelf.entry.id, &recorded)
+        .unwrap();
+    let entry = library::read_listed(&shelf.entry.video_path).unwrap();
+    let was = shelf.copy();
+
+    assert!(shelf.is_behind());
+    // Nobody could read the video now.
+    let open = fs::File::options().read(true).share_mode(0).open(&there).unwrap();
+    shelf.send_to(&share, &|_| false).unwrap();
+    drop(open);
+    let own = fs::read(there.with_extension("json")).unwrap();
+    assert!(own == serde_json::to_vec(&as_it_went).unwrap() && !shelf.is_behind());
+    assert!(shelf.copy().stored(SIDECAR).is_some(), "recorded from now on");
+
+    let recorded = CopyPatch::Record(was.into_copy_of(shelf.addon.clone(), "Shelf"));
+    library::patch_copy(&shelf.library, &shelf.entry.sidecar_path, shelf.entry.id, &recorded)
+        .unwrap();
+    library::update_sidecar(&shelf.library, &entry, |sidecar| sidecar.title = Some("Ace".to_owned())).unwrap();
+    assert!(shelf.is_behind());
+    shelf.send_to(&share, &|_| false).unwrap();
+    let sidecar = fs::read_to_string(there.with_extension("json")).unwrap();
+    assert!(sidecar.contains("Ace") && !shelf.is_behind());
+    assert!(shelf.copy().stored(SIDECAR).is_some(), "recorded from now on");
+
+    // Another cut in its place is somebody else's, and so is the sidecar beside it.
+    let mut copy = shelf.copy();
+    (copy.objects, copy.sent) = (Objects::default(), BTreeMap::new());
+    let recorded = CopyPatch::Record(copy.into_copy_of(shelf.addon.clone(), "Shelf"));
+    library::patch_copy(&shelf.library, &shelf.entry.sidecar_path, shelf.entry.id, &recorded)
+        .unwrap();
+    library::update_sidecar(&shelf.library, &entry, |sidecar| sidecar.title = Some("Clutch".to_owned())).unwrap();
+    fs::write(&there, b"other").unwrap();
+    assert!(shelf.send_to(&share, &|_| false).is_err());
+    assert_eq!(fs::read_to_string(there.with_extension("json")).unwrap(), sidecar);
 }

@@ -97,3 +97,75 @@ fn a_target_with_names_of_its_own_gets_new_objects() {
     assert!(matches!(ended, Err(TransferError::Target(error)) if error.is(Problem::Rejected)));
     assert_eq!(now, copy);
 }
+
+/// What the copy says of a file there holds, and else what lies there: the sidecar of the clip beside
+/// its own video, for a copy from before it was recorded and for a file that another PC with the same
+/// clip replaced since. Regression: anything else under the name was written over, also another clip's.
+#[test]
+fn a_file_takes_the_place_of_the_clips_own_and_of_no_other() {
+    type Bend = fn(&FakeTarget, &mut CloudCopy);
+    let sidecar = "fake-root/cs2/clip.json";
+    let cases: [(&str, bool, Bend); 6] = [
+        ("as it was recorded", true, |_, _| {}),
+        ("from before it was recorded", true, |_, copy| copy.objects.beside.clear()),
+        ("replaced by another PC with the clip", true, |target, _| {
+            let own = Bench::SIDECAR.replace("\"kind\"", "\"title\":\"There\",\"kind\"");
+            target.put_object("fake-root/cs2/clip.json", own.as_bytes());
+        }),
+        ("another clip's", false, |target, _| {
+            let theirs = Bench::SIDECAR.replace(r#""id":"7""#, r#""id":"8""#);
+            target.put_object("fake-root/cs2/clip.json", theirs.as_bytes());
+        }),
+        ("one that does not read", false, |target, copy| {
+            target.put_object("fake-root/cs2/clip.json", b"{");
+            copy.objects.beside.clear();
+        }),
+        ("beside another video", false, |target, copy| {
+            target.put_object("fake-root/cs2/clip.mp4", b"a newer cut of another PC");
+            copy.objects.beside.clear();
+        }),
+    ];
+    for (name, goes, bend) in cases {
+        let bench = Bench::new("later-whose");
+        let target = FakeTarget::new();
+        let (mut copy, files) = clip(&bench, &target);
+        bend(&target, &mut copy);
+        let before = target.object(sidecar);
+        let video = bench.path("cs2/Ace.mp4");
+        let files = &files[2..];
+        let upload =
+            BesideUpload { clip: Bench::CLIP, copy: &copy, video: &video, files, checksum: true };
+        let (now, ended) = bench.with(&target, |transfer| transfer.upload_beside(&upload));
+        let there = target.object(sidecar);
+        if goes {
+            ended.unwrap();
+            assert_eq!(there, Some(fs::read(&files[0].1).unwrap()), "{name}");
+            let stat = target.stat(&RemoteRef::named(sidecar.to_owned())).unwrap();
+            assert_eq!(now.stored(SIDECAR).unwrap().stat, RemoteStat { crc64nvme: None, ..stat });
+        } else {
+            let is_taken = |error: &TargetError| error.is(Problem::Taken);
+            assert!(matches!(&ended, Err(TransferError::Target(e)) if is_taken(e)), "{ended:?}");
+            assert_eq!((there, now), (before, copy), "{name}");
+        }
+    }
+}
+
+/// Another PC writes the sidecar between the look and the write: what it wrote is looked at too.
+#[test]
+fn a_file_another_pc_wrote_in_between_is_looked_at_again() {
+    let bench = Bench::new("later-between");
+    let target = FakeTarget::new();
+    let (copy, files) = clip(&bench, &target);
+    let theirs = Bench::SIDECAR.replace(r#""id":"7""#, r#""id":"8""#).into_bytes();
+    let there = theirs.clone();
+    target.meanwhile(Call::Send, move |target| {
+        target.put_object("fake-root/cs2/clip.json", &there);
+    });
+    let video = bench.path("cs2/Ace.mp4");
+    let files = &files[2..];
+    let upload =
+        BesideUpload { clip: Bench::CLIP, copy: &copy, video: &video, files, checksum: true };
+    let (now, ended) = bench.with(&target, |transfer| transfer.upload_beside(&upload));
+    assert!(ended.is_err() && now == copy);
+    assert_eq!(target.object("fake-root/cs2/clip.json"), Some(theirs));
+}

@@ -103,7 +103,6 @@ fn from_sections(mut sections: Map<String, Value>) -> (Settings, Vec<String>) {
         integrations: section(take("integrations"), &mut lost),
         general: section(take("general"), &mut lost),
         library: section(take("library"), &mut lost),
-        playback: section(take("playback"), &mut lost),
         addons: section(take("addons"), &mut lost),
         overlay: section(take("overlay"), &mut lost),
         export: section(take("export"), &mut lost),
@@ -542,10 +541,12 @@ mod tests {
     fn partial_and_newer_files_load_with_defaults_for_the_rest() {
         let scratch = Scratch::new("settings-partial");
         let paths = scratch.paths();
-        // No version (older), one field of one section, plus a section and a field we do not know.
+        // No version (older), one field of one section, plus sections and a field we do not know. In
+        // `playback` versions up to 0.7 kept what the player's decoder takes in 4:4:4.
         write_settings(
             &paths,
-            br#"{"recording":{"frame_rate":60,"av2":true},"rewind":{"on":true}}"#,
+            br#"{"recording":{"frame_rate":60,"av2":true},"rewind":{"on":true},"playback":[{"gpu":"A",
+                "driver":7,"full_chroma":{"av1":"no","hevc":"ten_bit","h264":"no"}}]}"#,
         );
         let loaded = load(&paths);
         assert_eq!(loaded.note, None);

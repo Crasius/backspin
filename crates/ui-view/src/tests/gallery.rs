@@ -133,7 +133,7 @@ impl Gallery {
             entry("Rename", Self::nothing).key("F2").icon(Icon::PENCIL_SIMPLE),
             entry("Pinned", Self::nothing).checked(true),
             separator(),
-            submenu("Move to", shelves),
+            Group::own("shelves", "Move to").of(shelves),
             entry("Share", Self::nothing).disabled("No clip in it"),
             entry("Delete", Self::nothing).danger().icon(Icon::TRASH).key("Ctrl+D"),
         ]

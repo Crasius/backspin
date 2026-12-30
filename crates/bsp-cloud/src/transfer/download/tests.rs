@@ -11,7 +11,7 @@ use super::super::{TransferError, file_stamp};
 use super::*;
 use crate::target::fake::{Call, FakeTarget};
 use crate::target::{
-    ObjectPlan, Piece, PieceDone, Probe, Recorded, RemoteStat, Resume, Session, Target,
+    Guard, ObjectPlan, Piece, PieceDone, Probe, Recorded, RemoteStat, Resume, Session, Target,
     TargetError, TargetTraits, Unfinished,
 };
 
@@ -102,6 +102,12 @@ impl Target for Watched<'_> {
     }
     fn delete(&self, own: &Recorded) -> Result<(), TargetError> {
         self.inner.delete(own)
+    }
+    fn free_name(&self, name: &str) -> Result<String, TargetError> {
+        self.inner.free_name(name)
+    }
+    fn guard(&self) -> Guard {
+        self.inner.guard()
     }
     fn hang_up(&self) {
         self.inner.hang_up();
@@ -203,6 +209,34 @@ fn a_download_with_a_map_goes_on_and_fetches_again_what_the_disk_does_not_hold()
         assert_eq!(fs::read(&dest).unwrap(), bytes(3500), "{is_summed}");
         assert_eq!((beside(&dest), map.exists()), (vec!["clip.mp4".to_owned()], false));
     }
+}
+
+/// A copy may be let go of for the file that came, so the file is what is proven, not the bytes on
+/// their way to it.
+#[test]
+fn a_file_that_does_not_hold_what_came_is_not_put_in_place() {
+    let bench = Bench::new("landed-wrong");
+    let target = FakeTarget::new();
+    let copy = bench.upload_to(&target, &bench.file(VIDEO, 3500));
+    let copy = CloudCopy { crc64nvme: Some(Crc64Nvme::of(&bytes(3500))), ..copy };
+    let dest = bench.path(BACK);
+    let mut other = bytes(3500);
+    other[1200] ^= 1;
+    let watched = Watched {
+        inner: &target,
+        on_read: Box::new(|range| {
+            if range.start == 3000 {
+                let partial = dest.with_file_name(&beside(&dest)[0]);
+                fs::rename(&partial, bench.path("aside.mp4")).unwrap();
+                fs::write(&partial, &other).unwrap();
+            }
+            Ok(())
+        }),
+    };
+    let bringing = Bringing { copy: &copy, dest: &dest, map: None, held: None };
+    let failed = bench.with(&watched, |own| own.download(bringing, &|_, _| {}));
+    assert!(matches!(failed, Err(TransferError::File { .. })), "{failed:?}");
+    assert_eq!(beside(&dest), [""; 0], "no file stays");
 }
 
 /// What came of one object is never used for another, and is not kept for ever.

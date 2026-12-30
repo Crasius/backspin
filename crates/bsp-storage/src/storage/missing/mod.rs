@@ -20,10 +20,12 @@
 //!   (`complete`); the counts are of the missing clips alone. An input track that was removed stays
 //!   out in both cases, and the copy names it until it is deleted there (`crate::beside`).
 //! - **Copies whose clip is gone** at a service, because a plan ended, leave the sidecars
-//!   ([`Look::forget_gone`]). The sidecars are read first and the list second, so a clip that goes
-//!   up meanwhile is not judged, and only a list that came whole decides. A folder or a bucket is
-//!   never judged so: an empty one may be another disk under the same name. [`Wanted::Gone`] looks
-//!   for them alone.
+//!   ([`Look::forget_gone`]), in a look that [`Look::is_recheck`] alone: the add-on said that files
+//!   may have been deleted, or a clip was not there. A clip that is only at the place leaves the
+//!   library with its copy, so a list without it decides nothing by itself. The sidecars are read
+//!   first and the list second, so a clip that goes up meanwhile is not judged, and only a list that
+//!   came whole decides. A folder or a bucket is never judged so: an empty one may be another disk
+//!   under the same name. [`Wanted::Gone`] looks for them alone.
 //! - **How.** The small files of [`BATCH`] clips are read side by side, newest clips first; the app
 //!   hears of each batch, so the library fills while it goes on. What was added stays when a call
 //!   fails, and the next look goes on from there. It never waits for a game.
@@ -119,6 +121,8 @@ pub(super) struct Look {
     pub(super) reach: Reach,
     pub(super) known: Arc<Known>,
     pub(super) wanted: Wanted,
+    /// The copies whose clip is gone are looked for too (module doc).
+    pub(super) is_recheck: bool,
     pub(super) now: WallTime,
     pub(super) stop: Arc<StopSignal>,
     pub(super) _alive: Alive,
@@ -135,7 +139,8 @@ impl Look {
     fn look(&self, looked: &mut Looked, told: &(dyn Fn(Step) + Sync)) -> Result<(), Kept> {
         let storage = settings_file::load(&self.paths).settings.storage;
         let paths = self.paths.clone().with_storage(&storage);
-        let before = matches!(self.reach, Reach::Signed(_)).then(|| library::scan(&paths));
+        let is_judged = self.is_recheck && matches!(self.reach, Reach::Signed(_));
+        let before = is_judged.then(|| library::scan(&paths));
         let is_named = |scan: &library::LibraryScan| {
             let mut all = scan.entries.iter().chain(&scan.remote_only);
             all.any(|entry| self.copy_of(entry).is_some())
@@ -280,6 +285,7 @@ impl Look {
             crc64nvme: None,
             uploaded: clip.video.at.unwrap_or(self.now),
             verified: true,
+            left: Vec::new(),
         }
     }
 }

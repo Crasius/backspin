@@ -691,6 +691,7 @@ mod tests {
             Setup { contributions: vec![own], ..Setup::default() }.problems()
         };
         assert_eq!(problems(Place::Page, Does::Asks), [""; 0]);
+        assert_eq!(problems(Place::Settings, Does::Asks), [""; 0]);
         assert_eq!(problems(Place::ClipMenu, Does::Runs), [""; 0]);
         let told = ["`own`: the place `Command` takes none that `Shows`"];
         assert_eq!(problems(Place::Command, Does::Shows), told);

@@ -41,7 +41,7 @@ fn player(&self, clip: &Clip) -> View {
 - Say `.grow()` for a part that takes the room there is, as the picture does.
 - What others have in an area you leave out stands behind a small "More" at the end of yours.
 - `original()` works here too: a banner over the player as it was.
-- An add-on that is switched on gets the areas nobody has. For any other the user picks.
+- An add-on that is switched on gets the areas nobody has. Where another one has it, yours waits, and gets it when that one is switched off or removed.
 
 `addons/examples/coach` is a whole player of this kind.
 
@@ -112,7 +112,7 @@ region("match").about(&own.id).arrange(Self::two_columns)
 ```
 
 - It runs again when an add-on comes or goes, and when a value it reads changes.
-- `part.addon()`, `part.icon()` and `part.is_in(group::UPLOADS)` say more about a part. What is in it nobody but the app sees.
+- `part.addon()`, `part.icon()` and `part.is_in(group::UPLOADS)` say more about a part. `Group::own(..)` there is a group of your own add-on; one of another is `Group::named("alpha/numbers", ..)`. What is in it nobody but the app sees.
 - A part you leave out stands behind "More", one you gave yourself too. What is in a line the user closed or behind a tab has its place there.
 - A key works for what the user can see: not in a closed line, not behind a tab.
 - The heading goes with its part: while that has nothing to show, neither is there.

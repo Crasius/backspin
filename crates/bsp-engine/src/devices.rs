@@ -13,6 +13,9 @@
 //!   game's stream may need): it reports what the session asked at its start
 //!   ([`EncoderHealth::asked`]). A session asks its own card at each start and never trusts
 //!   the file.
+//! - **4:4:4** is what a card records and plays: of what its encoder takes, what its decoder takes too
+//!   ([`played`]), since a clip plays on a graphics card alone. Both are asked at the same moment, so
+//!   nobody else keeps an answer.
 //! - **An answer names its card** ([`Asked`]). A session may go on another card than it started on,
 //!   after a loss or a resume; what it asked counts, here and in the file, for the card and the
 //!   driver that answered and for no other.
@@ -22,20 +25,28 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use bsp_decode::DecodeError;
 use bsp_gpu::{Adapter, AdapterChoice, AdapterInfo, GpuDevice, GpuError};
 use bsp_model::control::codec_test::TestedGpu;
-use bsp_model::control::{DeviceInfo, EncodeSupport, GpuInfo};
+use bsp_model::control::{DeviceInfo, EncodeSupport, FullChroma, GpuInfo};
 use bsp_model::settings::GpuChoice;
 use bsp_store::json_file;
 use serde::{Deserialize, Serialize};
 
 use crate::frame::encode::EncoderHealth;
 
-/// What the encoder of one card with one driver answered.
+/// What a card is asked, counted up when that changes: what was answered to another question is asked
+/// anew. 1: 4:4:4 is what the card's decoder plays too.
+const QUESTION: u32 = 1;
+
+/// What one card with one driver answered.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Answer {
     gpu: String,
     driver: u64,
+    /// The [`QUESTION`]; 0 in a file from before it was counted.
+    #[serde(default)]
+    question: u32,
     encode: EncodeSupport,
 }
 
@@ -62,7 +73,8 @@ impl Answers {
     fn known(&mut self) -> &mut Vec<Answer> {
         self.known.get_or_insert_with(|| {
             let Some(file) = &self.file else { return Vec::new() };
-            let loaded = json_file::load_json(file);
+            let mut loaded = json_file::load_json::<Vec<Answer>>(file);
+            loaded.value.retain(|own| own.question == QUESTION);
             if let Some(note) = loaded.note {
                 tracing::warn!("encoders.json: {note:?}; the cards are asked again");
             }
@@ -85,7 +97,7 @@ impl Answers {
         let (gpu, driver) = (adapter.name.clone(), adapter.driver);
         let known = self.known();
         known.retain(|own| own.gpu != gpu);
-        known.push(Answer { gpu, driver, encode });
+        known.push(Answer { gpu, driver, question: QUESTION, encode });
         let lasts = |own: &&Answer| own.driver != 0 && own.encode.offered().next().is_some();
         let lasting: Vec<Answer> = known.iter().filter(lasts).cloned().collect();
         if let Some(file) = &self.file
@@ -148,7 +160,6 @@ impl Devices {
                     luid: adapter.luid,
                     name: adapter.name,
                     dedicated_memory: adapter.dedicated_memory,
-                    driver: adapter.driver,
                     encode,
                     is_default: default == Some(adapter.luid),
                 }
@@ -220,12 +231,30 @@ impl Devices {
 /// Asks the encoder of the card `luid`, on a device of its own.
 fn ask(luid: u64) -> Result<EncodeSupport, String> {
     let device = GpuDevice::new(AdapterChoice::Luid(luid)).map_err(|error| error.to_string())?;
-    asked_of(&device).map_err(|error| error.to_string())
+    asked_of(&Arc::new(device)).map_err(|error| error.to_string())
 }
 
-/// What the encoder of `device` offers, through its vendor's native SDK.
-pub(crate) fn asked_of(device: &GpuDevice) -> Result<EncodeSupport, bsp_encode::EncodeError> {
-    bsp_encode::encode_support(device.device())
+/// What the card of `device` offers: its encoder, through its vendor's native SDK, and for 4:4:4 its
+/// decoder (module doc, 4:4:4).
+pub(crate) fn asked_of(device: &Arc<GpuDevice>) -> Result<EncodeSupport, bsp_encode::EncodeError> {
+    let encode = bsp_encode::encode_support(device.device())?;
+    Ok(played(encode, || bsp_decode::full_chroma(device)))
+}
+
+/// `encode` with the 4:4:4 that `plays` names too; a decoder that cannot be asked plays none. It is not
+/// asked where the encoder takes none.
+fn played(
+    encode: EncodeSupport,
+    plays: impl FnOnce() -> Result<FullChroma, DecodeError>,
+) -> EncodeSupport {
+    if !encode.full_chroma.any() {
+        return encode;
+    }
+    let plays = plays().unwrap_or_else(|error| {
+        tracing::warn!("no 4:4:4: the card's decoder was not asked: {error}");
+        FullChroma::default()
+    });
+    EncodeSupport { full_chroma: encode.full_chroma.both(plays), ..encode }
 }
 
 #[cfg(test)]
@@ -277,10 +306,31 @@ mod tests {
         let third = Devices::kept_in(file.clone());
         assert_eq!(third.answer(&card("A", 2), never), hevc);
         assert_eq!(third.answer(&card("C", 1), never), av1());
+        // What was answered before the decoder was asked too says nothing any more.
+        let older = std::fs::read_to_string(&file).unwrap().replace("\"question\": 1", "\"q\": 1");
+        std::fs::write(&file, older).unwrap();
+        let updated = Devices::kept_in(file.clone());
+        assert_eq!(updated.answer(&card("A", 2), |_| Ok(av1())), av1(), "asked again");
         std::fs::write(&file, "{ no list").unwrap();
         let damaged = Devices::kept_in(file);
         assert_eq!(damaged.answer(&card("A", 2), |_| Ok(av1())), av1());
         let _absent = std::fs::remove_dir_all(dir);
+    }
+
+    /// A clip nobody can play is never recorded: 4:4:4 needs both, and the decoder is asked only where
+    /// its answer counts.
+    #[test]
+    fn full_chroma_is_what_the_encoder_takes_and_the_decoder_plays() {
+        let (hevc, h264) = (CodecSupport::TenBit, CodecSupport::EightBit);
+        let encode = EncodeSupport {
+            full_chroma: FullChroma { hevc, h264, ..FullChroma::default() },
+            ..av1()
+        };
+        let plays = FullChroma { hevc, ..FullChroma::default() };
+        let both = EncodeSupport { full_chroma: plays, ..encode };
+        assert_eq!(played(encode, || Ok(plays)), both);
+        assert_eq!(played(encode, || Err(DecodeError::NoAdapter)), av1(), "no guess");
+        assert_eq!(played(av1(), || unreachable!("the encoder takes none")), av1());
     }
 
     /// Regression: a session that went on another card kept the first one's answers, and the

@@ -18,8 +18,8 @@ use bsp_cloud::journal::{self, Journal};
 use bsp_cloud::pace::{Pace, Progress};
 use bsp_cloud::target::s3::S3Target;
 use bsp_cloud::target::{
-    ByteRange, ObjectPlan, Piece, PieceDone, Probe, Problem, Recorded, RemoteRef, RemoteStat,
-    Resume, Session, Target, TargetError, TargetTraits, Unfinished,
+    ByteRange, Guard, ObjectPlan, Piece, PieceDone, Probe, Problem, Recorded, RemoteRef,
+    RemoteStat, Resume, Session, Target, TargetError, TargetTraits, Unfinished,
 };
 use bsp_cloud::transfer::{
     Bringing, ClipUpload, Downloaded, FileUpload, PART_SIZE, Transfer, TransferError, Uploaded,
@@ -233,6 +233,12 @@ impl Target for Counting<'_> {
     fn delete(&self, own: &Recorded) -> Result<(), TargetError> {
         self.inner.delete(own)
     }
+    fn free_name(&self, name: &str) -> Result<String, TargetError> {
+        self.inner.free_name(name)
+    }
+    fn guard(&self) -> Guard {
+        self.inner.guard()
+    }
     fn hang_up(&self) {
         self.inner.hang_up();
     }
@@ -439,7 +445,7 @@ fn net_unfinished_uploads_no_journal_names_are_aborted() {
         size: ByteSize::from_bytes(4 * SMALL_PART),
         part_size: ByteSize::from_bytes(SMALL_PART),
         checksum: false,
-        clip: None,
+        over: None,
     };
     let kept = target.begin(&plan("kept"), None).unwrap();
     let stray = target.begin(&plan("stray"), None).unwrap();

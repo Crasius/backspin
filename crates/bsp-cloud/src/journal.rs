@@ -1,7 +1,7 @@
 //! The state of a running upload on disk (`docs/architecture.md`, Cloud, The upload, safe
 //! against a crash).
 //!
-//! One file per clip whose video is on its way, `<local folder>\cloud\uploads\<clip id>.json`
+//! One file per clip that is on its way, `<local folder>\cloud\uploads\<clip id>.json`
 //! (`crate::files::journal_file`): the target, the object, the upload id, the
 //! part size, the file's length and modified time when reading began, and each finished part
 //! with its number, length, the sums its proof asks for ([`crate::target::Proof`]), and the `ETag`
@@ -46,7 +46,7 @@ use crate::TargetId;
 use bsp_model::ids::ClipId;
 use bsp_model::time::{TimeSpan, WallTime};
 
-use crate::target::{HeldPiece, PieceDone, Proof, Session};
+use crate::target::{HeldPiece, PieceDone, Proof, Recorded, Session};
 use crate::verify::{FileStamp, bare_etag};
 
 /// The version this build writes and reads.
@@ -93,6 +93,9 @@ pub struct Journal {
     /// objects by itself (`crate::CloudCopy::beside`): the next try stores no second one.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub beside: BTreeMap<String, String>,
+    /// The same on any other target, as it said of each (`crate::Objects::beside`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub objects: BTreeMap<String, Recorded>,
     /// What of the files here they hold (`crate::CloudCopy::sent`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub sent: BTreeMap<String, u64>,
@@ -132,6 +135,7 @@ impl Journal {
             parts: Vec::new(),
             stalled: 0,
             beside: BTreeMap::new(),
+            objects: BTreeMap::new(),
             sent: BTreeMap::new(),
         }
     }
@@ -259,12 +263,14 @@ pub fn remove_expired(dir: &Path, now: WallTime) -> Vec<Session> {
     let mut removed = Vec::new();
     for (path, journal) in journals(dir).filter(|(_, journal)| journal.expired(now)) {
         match remove(&path) {
+            // One piece leaves no upload behind.
+            Ok(()) if journal.upload_id.is_none() => {}
             Ok(()) => removed.push(Session {
                 object: journal.object,
                 upload_id: journal.upload_id,
                 held: Vec::new(),
                 checksum: false,
-                clip: None,
+                over: None,
             }),
             Err(error) => {
                 tracing::warn!("The expired journal of clip {} stays: {error}", journal.clip);

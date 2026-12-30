@@ -35,7 +35,6 @@
     "regions": "Esta GPU no da más nitidez a regiones en {codec}; se graba de forma uniforme",
     "chroma": {
       "codec": "Se graba en 4:2:0, no en 4:4:4: {codec} no tiene un 4:4:4 que esta GPU también reproduzca",
-      "playback": "Se graba en 4:2:0, no en 4:4:4: abre Backspin una vez para verificar su reproducción",
       "conversion": "Se graba en 4:2:0, no en 4:4:4: esta GPU no puede convertir a ese formato"
     },
     "clips_folder": "Carpeta de clips no disponible; los clips van a {folder}"

@@ -29,7 +29,8 @@ use bsp_cloud::secret::S3Keys;
 use bsp_cloud::settings::Addressing;
 use bsp_cloud::target::s3::S3Target;
 use bsp_cloud::target::{
-    ByteRange, ObjectPlan, Probe, Problem, Proof, RemoteRef, Resume, Session, Target, Unfinished,
+    ByteRange, Guard, ObjectPlan, Probe, Problem, Proof, RemoteRef, Resume, Session, Target,
+    Unfinished,
 };
 use bsp_cloud::transfer::{Bringing, ClipUpload, PART_SIZE, TransferError, abort_leftovers};
 use bsp_cloud::verify::{Crc64Nvme, Verdict, bare_etag};
@@ -341,7 +342,12 @@ fn net_b2_child_upload_that_dies() {
     let checksum = std::env::var(CHILD_CHECKSUM).is_ok_and(|value| value == "true");
     assert!(
         PROBE
-            .set(Probe { can_delete: true, stores_crc64nvme: checksum, proof: Proof::Ahead })
+            .set(Probe {
+                can_delete: true,
+                stores_crc64nvme: checksum,
+                proof: Proof::Ahead,
+                guard: Guard::Versions,
+            })
             .is_ok()
     );
     let rig = Rig::at(PathBuf::from(dir), prefix, false);
@@ -363,7 +369,7 @@ fn net_b2_8_unfinished_uploads_are_listed_and_aborted() {
         size: ByteSize::from_bytes(4 * SMALL_PART),
         part_size: ByteSize::from_bytes(SMALL_PART),
         checksum: false,
-        clip: None,
+        over: None,
     };
     let begin = |name: &str| live.hold("CreateMultipartUpload", target.begin(&plan(name), None));
     let (kept, stray, second) = (begin("kept"), begin("stray"), begin("stray"));

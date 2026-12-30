@@ -97,16 +97,20 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 
+use bsp_i18n::{Text, text};
 use bsp_ipc::{APP, SingleInstance};
 use bsp_store::AppPaths;
 use bsp_store::logging::{self, APP_LOG};
 use tracing::{info, warn};
-use ui_shell::Ahead;
+use ui_shell::{Ahead, Problem};
+
+/// What the user reads when neither the graphics card nor Windows' software renderer draws the window.
+const NO_WINDOW: Text = text!("no_window");
 
 fn main() -> ExitCode {
     // A shot start holds no marker: it runs beside the user's app and never hands over to it.
     if let Some(paths) = shot::paths() {
-        return run(Ahead::begin(), app::Parts::for_shot(paths), shot::TITLE);
+        return code_of(&run(Ahead::begin(), app::Parts::for_shot(paths), shot::TITLE));
     }
     // A second start brings the running window forward and exits. When the marker cannot be made
     // at all, the app runs: a second window is better than none.
@@ -124,9 +128,18 @@ fn main() -> ExitCode {
     let Ok(paths) = AppPaths::for_user() else { return ExitCode::FAILURE };
     let mut parts = app::Parts::for_user(paths);
     parts.window_up = window_up;
-    let code = run(ahead, parts, &app::window_title());
+    let title = app::window_title();
+    let ended = run(ahead, parts, &title);
     drop(instance);
-    code
+    if ended.is_err() {
+        // Nothing else says why no window came, or why it went.
+        platform::say(&title, NO_WINDOW.get());
+    }
+    code_of(&ended)
+}
+
+fn code_of(ended: &Result<(), Problem>) -> ExitCode {
+    if ended.is_ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 
 /// Reads the games from the packages beside the app and the user's own (`bsp_games`).
@@ -139,7 +152,7 @@ fn load_games(paths: &AppPaths) {
 }
 
 /// Opens the window titled `title` on `parts` and runs it to its close.
-fn run(ahead: Ahead, parts: app::Parts, title: &str) -> ExitCode {
+fn run(ahead: Ahead, parts: app::Parts, title: &str) -> Result<(), Problem> {
     // Without a log there is nowhere to report why; the app runs on (crate doc, The log).
     let log = logging::init(&parts.paths, APP_LOG, Arc::clone(&parts.clock)).ok();
     info!("Backspin {} starting", env!("CARGO_PKG_VERSION"));
@@ -156,5 +169,5 @@ fn run(ahead: Ahead, parts: app::Parts, title: &str) -> ExitCode {
     }
     info!("Backspin stopped");
     drop(log);
-    if run.is_ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+    run
 }

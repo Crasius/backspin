@@ -136,7 +136,6 @@ fn issue_text(issue: &HealthIssue, detected: &[DetectedGame]) -> String {
         HealthIssue::SharpRegionsOff { codec } => t!("issue.regions", codec = codec.label()),
         HealthIssue::FullChromaOff { why } => match why {
             FullChromaBlock::Codec(codec) => t!("issue.chroma.codec", codec = codec.label()),
-            FullChromaBlock::PlaybackUnknown => t!("issue.chroma.playback").to_owned(),
             FullChromaBlock::Conversion => t!("issue.chroma.conversion").to_owned(),
         },
         HealthIssue::ClipsFolderUnavailable { fallback, .. } => {

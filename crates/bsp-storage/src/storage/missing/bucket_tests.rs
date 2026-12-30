@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use bsp_cloud::secret::S3Keys;
 use bsp_cloud::settings::S3Target as Place;
+use bsp_cloud::target::Guard;
 use bsp_cloud::target::s3::S3Target;
 use bsp_cloud::verify::Md5;
 use bsp_model::scratch;
@@ -49,7 +50,7 @@ fn serve(mut stream: TcpStream, objects: &Objects) {
         }
         let request = String::from_utf8(std::mem::take(&mut head)).unwrap();
         let mut objects = objects.lock().unwrap();
-        let name = name_of(&request).to_owned();
+        let name = name_of(&request);
         let (status, mut body) = match request.split(' ').next() {
             Some("PUT") => {
                 let mut bytes = vec![0; length_of(&request)];
@@ -77,8 +78,10 @@ fn serve(mut stream: TcpStream, objects: &Objects) {
 }
 
 /// The object `request` is about.
-fn name_of(request: &str) -> &str {
-    request.split([' ', '?']).nth(1).unwrap_or_default().trim_start_matches("/bucket/")
+fn name_of(request: &str) -> String {
+    let name = request.split([' ', '?']).nth(1).unwrap_or_default().trim_start_matches("/bucket/");
+    let signs = [("%20", " "), ("%28", "("), ("%29", ")")];
+    signs.iter().fold(name.to_owned(), |name, (code, sign)| name.replace(code, sign))
 }
 
 fn length_of(request: &str) -> usize {
@@ -104,7 +107,7 @@ fn answer(request: &str, objects: &BTreeMap<String, Vec<u8>>) -> (&'static str, 
         }
         return ("200 OK", format!("{list}</ListBucketResult>").into_bytes());
     }
-    match objects.get(name_of(request)) {
+    match objects.get(&name_of(request)) {
         Some(bytes) if bytes == b"refused" => ("403 Forbidden", Vec::new()),
         Some(bytes) => ("200 OK", bytes.clone()),
         None => ("404 Not Found", Vec::new()),
@@ -140,7 +143,7 @@ fn target_of(endpoint: &str, prefix: &str) -> Arc<S3Target> {
         ..Place::default()
     };
     let keys = S3Keys::new("test-access".to_owned(), "test-secret-0001".to_owned()).unwrap();
-    Arc::new(S3Target::new(&place, &keys, false).unwrap())
+    Arc::new(S3Target::new(&place, &keys, false).unwrap().guarded_by(Guard::Condition))
 }
 
 fn main_target() -> TargetId {
@@ -157,6 +160,7 @@ fn restored(paths: &AppPaths, target: &Arc<S3Target>) -> Vec<Step> {
         reach: Reach::Bucket(Arc::clone(target)),
         known: Arc::new(Known::load(paths, &AddonId::cloud_s3())),
         wanted: Wanted::Everything,
+        is_recheck: false,
         now: NOW,
         stop: Arc::default(),
         _alive: std::sync::mpsc::channel().0,
@@ -368,7 +372,7 @@ fn a_clip_comes_back_with_everything_that_belonged_to_it() {
 }
 
 /// A video replaced by one without an input track gets none of the old one's from the bucket: not
-/// before it went up, not after, though a delete there broke off.
+/// before it went up, not after, though a delete there broke off and one lies beside the new one.
 #[test]
 fn a_new_video_never_gets_the_track_of_the_old_one() {
     scratch::declare();
@@ -397,8 +401,11 @@ fn a_new_video_never_gets_the_track_of_the_old_one() {
     };
     looks();
     upload();
-    assert!(!track_is_there());
-    objects.lock().unwrap().insert("my/test/Ace.bspinput".to_owned(), b"track".to_vec());
+    let names = objects.lock().unwrap().keys().cloned().collect::<Vec<_>>();
+    assert_eq!(names, ["my/test/Ace (2).json", "my/test/Ace (2).mp4"], "the old one went");
+    for name in ["my/test/Ace.bspinput", "my/test/Ace (2).bspinput"] {
+        objects.lock().unwrap().insert(name.to_owned(), b"track".to_vec());
+    }
     looks();
     drop(fs::remove_dir_all(&dir));
 }

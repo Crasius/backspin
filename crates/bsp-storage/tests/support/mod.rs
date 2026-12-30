@@ -165,6 +165,15 @@ impl Rig {
         });
     }
 
+    /// The clip's file is another one now, written a minute after the last.
+    pub(crate) fn recut(&mut self, bytes: &[u8]) {
+        let before = fs::metadata(&self.video).and_then(|file| file.modified()).expect(OWN);
+        fs::write(&self.video, bytes).expect(OWN);
+        let file = fs::File::options().write(true).open(&self.video).expect(OWN);
+        file.set_modified(before + Duration::from_secs(60)).expect(OWN);
+        self.bytes = bytes.to_vec();
+    }
+
     /// The storage ends.
     pub(crate) fn stop(&mut self) {
         self.storage = None;
@@ -204,6 +213,15 @@ impl Rig {
 
     /// The same for somebody who may `stop` it.
     pub(crate) fn ask_until(&self, op: StorageOp, stop: &Arc<StopSignal>) -> Result<Blob, Fault> {
+        self.asks(op, stop).recv().expect("the storage answers")
+    }
+
+    /// The same, and the answer comes when it does.
+    pub(crate) fn asks(
+        &self,
+        op: StorageOp,
+        stop: &Arc<StopSignal>,
+    ) -> Receiver<Result<Blob, Fault>> {
         let (answer, heard) = mpsc::sync_channel(1);
         let asker = Asked {
             told: Arc::new(|own| {
@@ -213,7 +231,7 @@ impl Rig {
             answer: Box::new(move |result| answer.send(result).expect(OWN)),
         };
         self.storage().ask(op, asker);
-        heard.recv().expect("the storage answers")
+        heard
     }
 
     /// The app at the storage's pipe, and what it hears.

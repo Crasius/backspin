@@ -37,6 +37,9 @@ struct Inside {
     unshared: Vec<(ClipId, String)>,
     /// The tries to delete a file.
     deletes: usize,
+    /// How often its files were listed, and whether the next lists wait.
+    lists: usize,
+    holds_lists: bool,
     /// How many uploads began.
     count: usize,
     /// How many parts came whole.
@@ -97,6 +100,26 @@ impl Cloud {
     /// Waits for the try `count` to delete a file.
     pub(crate) fn until_deletes(&self, count: usize) {
         self.until(|inside| inside.deletes >= count);
+    }
+
+    /// Its lists do not name the file any more, and it does not give it out.
+    pub(crate) fn loses(&self, object: &str) {
+        self.inside().held.remove(object).expect("it has the file");
+    }
+
+    /// Whoever asks for a list waits until it is let go.
+    pub(crate) fn holds_lists(&self, holds: bool) {
+        self.inside().holds_lists = holds;
+        self.changed.notify_all();
+    }
+
+    pub(crate) fn lists(&self) -> usize {
+        self.inside().lists
+    }
+
+    /// Waits for the list `count`.
+    pub(crate) fn until_lists(&self, count: usize) {
+        self.until(|inside| inside.lists >= count);
     }
 
     pub(crate) fn held(&self, object: &str) -> Option<Vec<u8>> {
@@ -354,6 +377,11 @@ impl Cloud {
 
 impl Signs for Cloud {
     fn call(&self, method: &str, args: Blob, answer: SyncSender<Result<Blob, Fault>>) {
+        if method == "list" {
+            self.inside().lists += 1;
+            self.changed.notify_all();
+            self.until(|inside| !inside.holds_lists);
+        }
         let _hung_up = answer.send(self.answer(method, &args).map(Blob));
     }
 

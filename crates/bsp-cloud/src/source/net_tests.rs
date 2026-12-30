@@ -70,6 +70,7 @@ impl Stored {
             crc64nvme: None,
             uploaded: clock.wall_now(),
             verified: true,
+            left: Vec::new(),
         };
         let bytes = fs::read(&path).unwrap();
         Self { server, prefix, dir, target, copy, bytes }

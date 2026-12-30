@@ -146,11 +146,12 @@ pub fn process() -> Result<Gpu, DecodeError> {
 }
 
 /// The adapter that records (module doc).
-pub fn recording() -> Result<Gpu, DecodeError> {
+fn recording() -> Result<Gpu, DecodeError> {
     look_up(&mut RECORDS.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
-/// A decoder of `config`'s stream on [`process`], or on [`recording`] when that one refuses the clip.
+/// A decoder of `config`'s stream on [`process`], or on the adapter that records when that one refuses the
+/// clip.
 pub fn open(config: &VideoConfig, room: Room) -> Result<Decoder, DecodeError> {
     let first = process()?;
     let refused = match Decoder::open(&first, config, room) {
@@ -178,17 +179,11 @@ fn look_up(selection: &mut Selection<Topology>) -> Result<Gpu, DecodeError> {
     })
 }
 
-/// What `gpu` plays in 4:4:4, per codec: the recorder records 4:4:4 only where this answer says the
-/// app plays it. Asked of the card itself, as a clip's open asks it, never a table of names; the app asks
-/// once per card and driver and keeps the answer (`bsp_model::settings::Settings::playback`). Call it off
-/// the UI thread.
-pub fn full_chroma(gpu: &Gpu) -> Result<FullChroma, DecodeError> {
-    #[cfg(any(test, feature = "test-support"))]
-    if gpu.plan().is_some() {
-        let all = bsp_model::control::CodecSupport::TenBit;
-        return Ok(FullChroma { av1: all, hevc: all, h264: all });
-    }
-    crate::platform::d3d11::full_chroma(&gpu.device()?)
+/// What the card of `device` plays in 4:4:4, per codec: the recorder records 4:4:4 only where this answer
+/// says the app plays it. Asked of the card itself, as a clip's open asks it, never a table of names; it
+/// makes nothing on the card and takes under a millisecond.
+pub fn full_chroma(device: &Arc<GpuDevice>) -> Result<FullChroma, DecodeError> {
+    crate::platform::d3d11::full_chroma(device)
 }
 
 #[cfg(test)]

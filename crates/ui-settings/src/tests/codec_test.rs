@@ -37,7 +37,6 @@ fn card(tests: CodecTests) -> Notice {
         luid: 1,
         name: "NVIDIA GeForce RTX 5090".to_owned(),
         dedicated_memory: ByteSize::from_gib(32),
-        driver: 7,
         is_default: true,
         encode: EncodeSupport {
             av1: CodecSupport::TenBit,

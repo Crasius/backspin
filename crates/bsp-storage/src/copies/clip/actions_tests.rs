@@ -154,6 +154,7 @@ fn with_copy_as(entry: &ClipEntry, etag: &str, verified: bool) -> ClipEntry {
         crc64nvme: None,
         uploaded: WALL,
         verified,
+        left: Vec::new(),
     };
     library::update_sidecar(entry, |s| s.copies.push(copy.into_copy("Backblaze B2"))).unwrap()
 }

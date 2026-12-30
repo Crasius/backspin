@@ -140,8 +140,8 @@ impl<T: Addon> TestApp<T> {
         self.choose(view, &menu, label);
     }
 
-    /// The words of the menu the add-on makes for these clips; a submenu says its own, a group
-    /// ([`Group::of`](crate::group::Group::of)) those of its entries.
+    /// The words of the menu the add-on makes for these clips; a group
+    /// ([`Group::of`](crate::group::Group::of)) says those of its entries.
     pub fn entries(&mut self, clips: impl IntoIterator<Item = ClipId>) -> Vec<String> {
         said(self.clip_menu(clips).1)
     }

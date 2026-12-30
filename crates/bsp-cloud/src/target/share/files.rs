@@ -5,10 +5,9 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Read};
 use std::os::windows::fs::{FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
-use bsp_model::time::{Clock as _, QpcClock, WallTime};
-use bsp_store::library::FileIdentity;
+use bsp_model::time::WallTime;
+use bsp_store::library::{FileIdentity, HeldFile};
 
 use windows::Win32::Storage::FileSystem::{
     FILE_FLAG_NO_BUFFERING, FILE_FLAG_SEQUENTIAL_SCAN, FILE_FLAG_WRITE_THROUGH,
@@ -59,24 +58,25 @@ pub(super) fn version_of(file: &File) -> Option<String> {
     (changed != 0).then(|| format!("{volume:x}-{number:x}-{written:x}-{changed:x}"))
 }
 
-/// The temp file of the upload `id` of `path`; `None` is a copy in one piece.
-pub(super) fn temp_of(path: &Path, id: Option<&str>) -> PathBuf {
+/// The temp file of the upload `id` of `path`.
+pub(super) fn temp_of(path: &Path, id: &str) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(PART_MARK);
-    if let Some(id) = id {
-        name.push("-");
-        name.push(id);
-    }
+    name.push("-");
+    name.push(id);
     PathBuf::from(name)
 }
 
-/// A new upload id: the time, the process and a count, so two programs and two calls never
-/// meet (our own).
-pub(super) fn new_id() -> String {
-    static COUNT: AtomicU64 = AtomicU64::new(0);
-    let millis = QpcClock.wall_now().as_unix_millis();
-    let count = COUNT.fetch_add(1, Ordering::Relaxed);
-    format!("{:x}{:x}{count:x}", millis & 0xff_ffff_ffff, std::process::id())
+/// The names in `folder` in small letters, without the temp files of unfinished copies.
+pub(super) fn names_in(folder: &Path) -> io::Result<Vec<String>> {
+    let mut names = Vec::new();
+    for entry in std::fs::read_dir(folder)? {
+        let name = entry?.file_name().to_string_lossy().to_lowercase();
+        if !name.contains(PART_MARK) {
+            names.push(name);
+        }
+    }
+    Ok(names)
 }
 
 /// Opens a temp file for a piece's write: past this PC's cache when it `is_direct`, else written
@@ -127,18 +127,19 @@ pub(super) fn write_piece(
 }
 
 /// Makes the temp file at `path` the `len` bytes that were written, without the rest of the last
-/// page, and has the share put them on its disk; the bytes it holds.
-pub(super) fn finish(path: &Path, len: u64) -> io::Result<u64> {
-    let file = OpenOptions::new().write(true).open(path)?;
-    let held = file.metadata()?.len();
-    if held < len || held > len.next_multiple_of(PAGE as u64) {
-        return Ok(held);
+/// page, has the share put them on its disk and goes on holding it. One of another length stays as it
+/// is: its length.
+pub(super) fn finish(path: &Path, len: u64) -> io::Result<Result<HeldFile, u64>> {
+    let own = HeldFile::open_to_write(path, &mut OpenOptions::new())?;
+    let there = own.file().metadata()?.len();
+    if there < len || there > len.next_multiple_of(PAGE as u64) {
+        return Ok(Err(there));
     }
-    if held > len {
-        file.set_len(len)?;
+    if there > len {
+        own.file().set_len(len)?;
     }
-    file.sync_all()?;
-    Ok(len)
+    own.file().sync_all()?;
+    Ok(Ok(own))
 }
 
 /// What a file holds, read back.

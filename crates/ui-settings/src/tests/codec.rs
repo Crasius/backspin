@@ -26,7 +26,6 @@ fn older_gpu() -> Notice {
         luid: 1,
         name: "NVIDIA GeForce RTX 3070".to_owned(),
         dedicated_memory: ByteSize::from_gib(8),
-        driver: 0,
         is_default: true,
         encode: EncodeSupport {
             av1: CodecSupport::No,

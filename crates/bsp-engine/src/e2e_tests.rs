@@ -26,10 +26,9 @@
 //! codec of the file's own sample entry, and holds the sidecar's codec against the choice.
 //!
 //! **4:4:4.** `BSP_E2E_CHROMA=444` asks for 4:4:4 (with `BSP_E2E_CODEC=hevc`, the codec
-//! that has it). The run stands in for the app and states that every adapter's decoder plays
-//! HEVC 4:4:4 (`Settings::playback`); the encoder's own answer still decides. The GPU's decoder
-//! reads such a file back like any other, and the check holds the
-//! file's chroma format against the run.
+//! that has it); the engine asks the card whether it records and plays it, as for a user. The
+//! GPU's decoder reads such a file back like any other, and the check holds the file's chroma
+//! format against the run.
 //!
 //! **Sharper regions.** `BSP_E2E_REGIONS=1` marks the Centre region at the highest strength in
 //! the session's settings, for the counters of a run with a QP delta map against one
@@ -134,10 +133,7 @@ use bsp_decode::{Decoder, Gpu, Room};
 use bsp_media::codec::av1::Chroma;
 use bsp_media::{Frame, FrameData, Mp4File, Plane};
 use bsp_model::clip::{ClipKind, Sidecar, VideoCodec};
-use bsp_model::control::{
-    AskedDecoder, CodecSupport, FullChroma, Pipeline, PipelineCommand, PipelineEvent,
-    PipelineStatus, PlaybackSupport,
-};
+use bsp_model::control::{Pipeline, PipelineCommand, PipelineEvent, PipelineStatus};
 use bsp_model::detect::{FrameView, PixelLayout};
 use bsp_model::event::{BOOKMARK, Confidence, Event, EventSource};
 use bsp_model::game::{GameId, GameProfile, GameSource};
@@ -326,9 +322,6 @@ pub(crate) fn settings() -> Settings {
     recording.buffer_storage = if ssd_ring() { BufferStorage::Ssd } else { BufferStorage::Memory };
     settings.audio.system = false;
     settings.audio.microphone = false;
-    if full_chroma() {
-        settings.playback = stated_playback();
-    }
     // Two kills make one auto clip from 4 s before the first to 1 s after the last (module doc);
     // the pattern itself shows no banner, so nothing else does. The fight span keeps the group
     // open until 4 s after the first kill, a second after the test hands both over: with 2 s the
@@ -362,22 +355,6 @@ pub(crate) fn full_chroma() -> bool {
         Some("444") => true,
         Some(other) => panic!("{CHROMA}={other}: 420 or 444"),
     }
-}
-
-/// The answer the app's player gives on a GPU that plays HEVC 4:4:4, stated for every adapter
-/// with its driver (module doc, 4:4:4).
-fn stated_playback() -> Vec<PlaybackSupport> {
-    let hevc = FullChroma { hevc: CodecSupport::TenBit, ..FullChroma::default() };
-    let adapters = bsp_gpu::list_adapters().expect("the adapters");
-    adapters
-        .into_iter()
-        .map(|adapter| PlaybackSupport {
-            gpu: adapter.name,
-            driver: adapter.driver,
-            asked: AskedDecoder::Windows,
-            full_chroma: hevc,
-        })
-        .collect()
 }
 
 /// The codec of the run (module doc, Codec).

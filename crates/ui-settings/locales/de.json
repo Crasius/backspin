@@ -342,7 +342,6 @@
     "codec_fallback": "Diese GPU hat keinen {wanted}-Encoder, Backspin nimmt {used} auf. Wähle einen Codec aus der Liste.",
     "regions_off": "Diese GPU schärft in {codec} keine Bereiche, das Bild wird gleichmäßig aufgenommen. Wähle einen anderen Codec.",
     "full_chroma_codec": "{codec} hat kein 4:4:4, das diese GPU aufnimmt und abspielt, das Bild wird in 4:2:0 aufgenommen.",
-    "full_chroma_unchecked": "Backspin hat die 4:4:4-Wiedergabe dieser GPU mit diesem Treiber noch nicht geprüft, das Bild wird in 4:2:0 aufgenommen. Ab dem nächsten Spielstart gilt 4:4:4.",
     "full_chroma_conversion": "Diese GPU kann das Bild nicht in 4:4:4 umwandeln, es wird in 4:2:0 aufgenommen."
   },
   "issue": {

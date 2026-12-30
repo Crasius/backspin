@@ -6,8 +6,8 @@
 //!   frames last one tick of the new rate each and the file starts at 0.
 //! - **The mixed track** starts at its first sample and hides nothing: its edit has no offset
 //!   and no empty lead, so a player that ignores edit lists plays it in step too.
-//! - **Between two samples** it hears a cancel, and the writer removes its `.part` file, and a pause: a
-//!   game wants the drive too, and the device that is left for the next export goes then.
+//! - **Between two samples** it hears a cancel, and the unfinished file goes with its writer, and a
+//!   pause: a game wants the drive too, and the device that is left for the next export goes then.
 
 pub(super) mod keep;
 

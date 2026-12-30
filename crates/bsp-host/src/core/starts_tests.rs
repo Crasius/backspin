@@ -29,6 +29,7 @@ use bsp_wasm::{Engine, Limits};
 use bsp_model::time::{ManualClock, TimeSpan, Timestamp, WallTime};
 use bsp_storage::pacing::Pacing;
 
+use crate::core::clients::Open;
 use crate::core::packages::seam;
 use crate::core::{Core, Event, Then};
 use crate::permission;
@@ -239,6 +240,37 @@ fn an_add_on_rests_a_while_after_its_last_word() {
     until_quiet(core);
     after_a_while(core);
     assert!(!runs(core));
+}
+
+/// Regression: a storage works in the background, so with one switched on some add-on was always awake,
+/// and the list of all clips stayed for as long as the host ran once somebody had looked at it.
+#[test]
+fn the_list_of_all_clips_goes_although_a_storage_runs_on() {
+    let setup = Setup { works_in_background: true, ..module::page() };
+    let mut stage = with_one("clips-rest", setup, &module::showing(1, ""));
+    let core = &mut stage.core;
+    core.parts.rests_after = RESTS_AFTER;
+    core.switch("bad", true);
+    assert!(core.addons["bad"].up.is_some());
+    let library = core.parts.shared.library.clone();
+    library.clips();
+
+    let (client, about) = (None, About::None);
+    let (addon, contribution) = ("bad".to_owned(), "page".to_owned());
+    core.views.insert(ViewId(7), Open { client, addon, contribution, about });
+    core.let_clips_rest_later();
+    assert_eq!(core.times.wait(core.now()), None, "its page is open");
+
+    core.views.clear();
+    core.let_clips_rest_later();
+    let then = core.now() + TimeSpan::from_secs(12);
+    assert!(matches!(core.times.take(then), Some(Then::RestClips)));
+    core.let_clips_rest();
+    let (done, is_done) = channel();
+    core.parts.librarian.after(move || done.send(()).unwrap());
+    is_done.recv().unwrap();
+    assert!(library.known().is_none());
+    assert!(core.addons["bad"].up.is_some(), "it runs on");
 }
 
 /// The code of an add-on is looked up once for a package that was read.

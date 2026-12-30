@@ -88,6 +88,11 @@ pub trait Target: Send + Sync {
     fn guard(&self) -> Guard {
         Guard::Condition
     }
+    /// Where its objects lie, for one whose id does not say it: what is known of an upload to another
+    /// place is no use here.
+    fn place(&self) -> Option<String> {
+        None
+    }
     /// Starts an upload, or picks up the one the journal names. A `resume` the target no longer
     /// knows is [`Problem::Missing`].
     fn begin(&self, object: &ObjectPlan, resume: Option<&Resume>) -> Result<Session, TargetError>;

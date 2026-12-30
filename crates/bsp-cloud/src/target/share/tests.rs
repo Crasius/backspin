@@ -97,6 +97,29 @@ fn a_cut_copy_resumes_from_the_parts_its_temp_file_holds() {
     assert_eq!(fs::read(folder.join("cs2").join("clip.mp4")).unwrap(), bytes(3500));
 }
 
+/// Regression: every folder an add-on ever had goes by one id. An upload to one of them was up and not
+/// recorded yet when the user took another folder, a mirror of the first, where the same clip lies: its
+/// video there was taken for the upload's own, and the next cut of the clip retired it.
+#[test]
+fn an_upload_to_one_folder_says_nothing_about_its_mirror() {
+    for len in [3500, 700] {
+        let bench = Bench::new("share-mirror");
+        let (folder, target) = share(&bench);
+        let video = bench.file("clips/cs2/clip.mp4", len);
+        let first = bench.upload(&target, &video, true).unwrap();
+        let (held, mirror) = (folder.join(&first.remote.object), bench.path("mirror"));
+        fs::create_dir_all(mirror.join("cs2")).unwrap();
+        fs::copy(&held, mirror.join("cs2/clip.mp4")).unwrap();
+        let other = ShareTarget::new(&mirror.to_string_lossy(), None).unwrap().with_part_size(PART);
+        let again = bench.upload(&other, &video, true).unwrap();
+        assert_eq!(again.remote.object, "cs2/clip (2).mp4", "{len}: what lies there stays");
+        assert_eq!(files_under(&mirror), ["cs2/clip (2).mp4", "cs2/clip.mp4"]);
+        // The same folder still finishes what it began.
+        let own = bench.upload(&other, &video, true).unwrap();
+        assert_eq!((own.remote, own.parts_sent), (again.remote, 0), "{len}");
+    }
+}
+
 /// Everything under the names of `folder`, with its bytes.
 fn held_in(folder: &Path) -> Vec<(String, Vec<u8>)> {
     let read = |name: String| (name.clone(), fs::read(folder.join(name)).unwrap());
@@ -285,6 +308,9 @@ struct Cut<'a> {
 impl Target for Cut<'_> {
     fn proof(&self) -> Proof {
         self.inner.proof()
+    }
+    fn place(&self) -> Option<String> {
+        self.inner.place()
     }
     fn traits(&self) -> TargetTraits {
         self.inner.traits()

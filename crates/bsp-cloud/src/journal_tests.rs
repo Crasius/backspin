@@ -32,6 +32,7 @@ fn journal() -> Journal {
     Journal::open(Opening {
         clip: ClipId::from_u128(7),
         target: target(),
+        place: None,
         name: NAME.to_owned(),
         object: "clips/cs2/clip.mp4".to_owned(),
         upload_id: Some("upload-1".to_owned()),

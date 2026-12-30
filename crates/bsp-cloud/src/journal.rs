@@ -18,7 +18,7 @@
 //!
 //! # Resume
 //! A journal found at start may be picked up only when it still describes this upload
-//! ([`Journal::describes`]): the same target and object, the file's length and time unchanged,
+//! ([`Journal::describes`]): the same target, place and object, the file's length and time unchanged,
 //! not older than [`MAX_AGE`], its parts proven as the target proves them now. The transfer then asks the target which parts it holds
 //! ([`Journal::agrees_with`]) and sends exactly the parts the journal lacks. Anything else
 //! aborts the upload at the target and starts over.
@@ -71,6 +71,10 @@ pub struct Journal {
     version: u32,
     pub clip: ClipId,
     pub target: TargetId,
+    /// Where the target was ([`crate::target::Target::place`]). What lies under the same name in another
+    /// folder, such as a mirror of this one, is not this upload's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
     /// The object's name under the target's root, as the upload was asked for.
     pub name: String,
     /// The object's full name on the target.
@@ -111,6 +115,7 @@ pub struct Journal {
 pub struct Opening {
     pub clip: ClipId,
     pub target: TargetId,
+    pub place: Option<String>,
     pub name: String,
     pub object: String,
     pub upload_id: Option<String>,
@@ -128,6 +133,7 @@ impl Journal {
             version: VERSION,
             clip: opening.clip,
             target: opening.target,
+            place: opening.place,
             name: opening.name,
             object: opening.object,
             upload_id: opening.upload_id,

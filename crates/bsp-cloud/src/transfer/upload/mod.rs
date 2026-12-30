@@ -245,6 +245,7 @@ impl Uploading<'_, '_> {
         let journal = Journal::open(Opening {
             clip: upload.clip,
             target: upload.target.clone(),
+            place: self.target.place(),
             name: upload.name.to_owned(),
             object: session.object.clone(),
             upload_id: session.upload_id.clone(),

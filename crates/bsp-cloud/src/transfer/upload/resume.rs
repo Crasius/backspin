@@ -1,5 +1,6 @@
 //! What an upload does with the journal of an earlier one (`super`, One file, step 1; A stuck
 //! upload): it goes on with it, finds its object made, or ends the unfinished upload and starts over.
+//! One that went to another place is none: nothing there is asked or touched.
 //! An object that is whole stays (`crate::journal`, What it leaves).
 
 use bsp_i18n::text;
@@ -39,6 +40,14 @@ impl Resuming<'_, '_, '_> {
         journal: Journal,
         backoff: &mut Backoff,
     ) -> Result<Option<Start>, TransferError> {
+        if journal.place != self.target.place() {
+            tracing::info!(
+                "The upload of clip {} starts over: it went to another folder.",
+                upload.clip
+            );
+            journal.say_left();
+            return Ok(None);
+        }
         let now = self.pace.clock.wall_now();
         let plan = PartPlan::with_part_size(stamp.size, journal.part_size)
             .filter(|_| journal.describes(upload.target, upload.name, stamp, now))

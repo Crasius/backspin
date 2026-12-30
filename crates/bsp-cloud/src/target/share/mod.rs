@@ -104,7 +104,6 @@ use bsp_i18n::{Kept, Text, kept, text};
 use bsp_model::ids::ClipId;
 use bsp_model::units::ByteSize;
 use bsp_store::library::{FileIdentity, HeldFile};
-use serde::Deserialize;
 
 use super::{
     ByteRange, HeldPiece, Hold, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, Recorded,
@@ -115,7 +114,7 @@ use crate::limit::Limits;
 use crate::transfer::{PART_SIZE, PartPlan};
 use crate::verify::{Crc64Nvme, bare_etag, expected_etag, md5_kind};
 use errors::of_io;
-use files::Going;
+use files::{Going, Named};
 
 const DELETE: Text = text!("share.delete");
 
@@ -124,12 +123,6 @@ struct Made {
     own: Recorded,
     /// When the share says it was written last.
     modified: SystemTime,
-}
-
-/// Whose clip a sidecar is.
-#[derive(Deserialize)]
-struct Named {
-    id: ClipId,
 }
 
 /// A folder on a share (module doc).
@@ -401,6 +394,11 @@ impl Target for ShareTarget {
     /// The checksum of what is written follows from the parts', and the file is held against it.
     fn proof(&self) -> Proof {
         Proof::Checksum
+    }
+
+    /// Every folder of an add-on goes by one id.
+    fn place(&self) -> Option<String> {
+        Some(self.root.to_string_lossy().into_owned())
     }
 
     fn traits(&self) -> TargetTraits {

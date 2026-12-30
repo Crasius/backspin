@@ -8,10 +8,10 @@
 //!    stays as it is ([`Told::NotSmaller`]): the point of a re-encode is the space.
 //! 3. **Check.** The new file is read back: a complete video and as many sound tracks as the
 //!    clip has, else it is thrown away.
-//! 4. **Swap.** The clip's input track is copied beside the new video, since every frame keeps
-//!    its time, and `bsp_store::library::replace_video` puts both in the clip's place and
-//!    writes the sidecar with the new video's facts, all or nothing. The clip keeps its id, its
-//!    name, its markers and its place in the library.
+//! 4. **Swap.** `bsp_store::library::replace_video` puts the new video in the clip's place and
+//!    writes the sidecar with its facts, all or nothing. The clip keeps its id, its name, its
+//!    markers and its place in the library. Every frame keeps its time, so the input track stays
+//!    where it is: no copy of the user's keys is made, which a program that dies would leave.
 //!
 //! Every failure leaves the clip as it was and removes what the run wrote.
 
@@ -23,7 +23,6 @@ use bsp_i18n::{Kept, kept, text};
 use bsp_ipc::{ExportFailure, ExportJob, ExportNotice, SoundAsk, VideoAsk};
 use bsp_model::settings::Recode;
 use bsp_model::units::ByteSize;
-use bsp_store::library::input::input_path;
 use bsp_store::library::{ClipEntry, VideoChanged, read_entry, replace_video};
 
 pub(super) use super::super::exports::Word;
@@ -127,7 +126,6 @@ fn run(
     };
     if !matches!(told, Told::Replaced(..)) {
         remove(&temp);
-        remove(&input_path(&temp));
     }
     told
 }
@@ -181,13 +179,6 @@ fn swap(entry: &ClipEntry, temp: &Path, bytes: ByteSize) -> Told {
     };
     if probe.audio.len() != entry.sidecar.audio.len() {
         return unreadable("the sound tracks");
-    }
-    let companion = input_path(&entry.video_path);
-    if companion.exists()
-        && let Err(error) = std::fs::copy(&companion, input_path(temp))
-    {
-        tracing::warn!(%error, "re-encode: the input track was not copied");
-        return Told::Failed(disk_sentence(&error));
     }
     let replaced = replace_video(entry, temp, |sidecar| {
         sidecar.video = bsp_model::clip::VideoInfo { hdr: sidecar.video.hdr, ..video };
@@ -259,9 +250,12 @@ fn remove(path: &Path) {
 
 #[cfg(test)]
 mod tests {
+    use std::os::windows::fs::OpenOptionsExt as _;
+
     use bsp_media::test_support::{self, TempDir};
     use bsp_model::clip::{AudioTrackKind, Sidecar};
     use bsp_store::library;
+    use bsp_store::library::input::input_path;
 
     use super::*;
 
@@ -296,16 +290,22 @@ mod tests {
         temp
     }
 
+    /// Regression: the clip's input track was copied beside the new video and put in with it. A
+    /// program that died meanwhile left the user's keys in a hidden file nobody looked at again.
     #[test]
-    fn a_smaller_video_takes_the_clips_place_with_its_input_track_and_new_facts() {
+    fn a_smaller_video_takes_the_clips_place_and_the_input_track_stays_where_it_is() {
         let dir = TempDir::new("recode-swap");
         let kinds = [AudioTrackKind::Game, AudioTrackKind::Microphone];
         let entry = clip(&dir, &kinds);
         let temp = made(&entry, &kinds);
         let smaller = ByteSize::from_bytes(entry.size.as_bytes() - 1);
+        // Others may read it, and nobody may rename it, write it or delete it.
+        let video = entry.video_path.clone();
+        let track = std::fs::OpenOptions::new().read(true).share_mode(1).open(input_path(&video));
         let Told::Replaced(new, before) = swap(&entry, &temp, smaller) else {
             panic!("replaced");
         };
+        drop(track.unwrap());
         assert_eq!((new.id, &new.video_path, before), (entry.id, &entry.video_path, entry.size));
         let read = library::read_entry(&entry.video_path).unwrap();
         let probe = bsp_media::probe(&entry.video_path).unwrap();
@@ -313,9 +313,9 @@ mod tests {
         assert_eq!(read.sidecar.duration, probe.duration);
         assert_eq!(read.sidecar.trim, entry.sidecar.trim, "every frame keeps its time");
         assert_eq!(read.sidecar.audio, entry.sidecar.audio, "every sound track stays");
-        let companion = std::fs::read(input_path(&entry.video_path)).unwrap();
-        assert_eq!(companion, b"input track", "the input track stays with the clip");
-        assert!(!temp.exists() && !input_path(&temp).exists(), "nothing left beside it");
+        assert_eq!(std::fs::read(input_path(&video)).unwrap(), b"input track");
+        assert!(!read.sidecar.input_removed);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 3, "nothing left beside it");
     }
 
     /// The point of a re-encode is the space: a result as large as the clip is not taken.

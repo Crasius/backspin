@@ -20,8 +20,9 @@
 //! - `lock`: every writer of an existing sidecar takes the clip's lock across processes and
 //!   changes the file as it is now, never the copy its caller holds.
 //! - [`input::remove_input`]: the clip's input track deleted for good, also on its copies.
-//! - [`replace_video`]: a shorter video in the place of a clip's own, with the cut input track
+//! - [`cut_video`]: a shorter video in the place of a clip's own, with the cut input track
 //!   and the sidecar that go with it, all of it or nothing (the trim that cuts the clip's file).
+//!   [`replace_video`]: the same for the clip's video encoded again, whose input track stays.
 //! - [`delete_clips`]: both files of a clip deleted for good without a dialog, never through the
 //!   Recycle Bin, or the clip stays whole with its reason ([`KeptReason`]). Its picture
 //!   and its input track go with it. A clip with a copy that stands for its video as it is now

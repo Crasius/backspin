@@ -236,13 +236,15 @@ fn a_new_mode_is_followed_within_the_frames_it_must_hold() {
     for (n, mode) in modes.into_iter().enumerate() {
         let before = session.stats();
         window.resize(mode).unwrap();
+        // The last picture of the size before; on a busy machine several are still on their way.
+        let former = window.presents().last().unwrap().presented;
         let mut cut = 0;
         let first = loop {
             let frame = frames.recv().unwrap();
             if surface(&frame) == mode {
                 break frame;
             }
-            (cut, newest) = (cut + 1, frame.time);
+            (cut, newest) = (cut + u64::from(frame.time > former), frame.time);
         };
         let after = session.stats();
         let (took, unseen) =
@@ -251,7 +253,7 @@ fn a_new_mode_is_followed_within_the_frames_it_must_hold() {
             "{mode:?}: {cut} pictures on the old surfaces, {unseen} unseen, {took:.0} ms without one"
         );
         assert_eq!((picture(&first), after.recreations), (mode, n as u64 + 1));
-        // One or two were on their way before the window had the size.
+        // One was composed before the window had the size, or waited for one that was out.
         assert!(cut + unseen <= HOLDS as u64 + 3, "{cut} and {unseen}");
     }
     drop(frames);

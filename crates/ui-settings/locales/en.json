@@ -587,6 +587,7 @@
   },
   "overlay": {
     "edit": "Open the overlay editor",
+    "back_clip": "Clip",
     "picture": "Overlay preview",
     "for": "Overlay for",
     "all_games": "All games",

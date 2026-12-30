@@ -27,8 +27,8 @@
 //!   acts on changed: an update of the player (it looked at the clock, or plays or pauses), a
 //!   segment that began, a ring the decode thread filled or a track it finished (the null output
 //!   waits for the mix it is due), the output's own end. Each changes the state first and notifies
-//!   then. A take of the null output that stamped a new moment wakes the UI, so a test that moves
-//!   the clock waits on that event.
+//!   then. A take of the null output that stamped a new moment or took on a segment wakes the UI, so
+//!   a test that moves the clock waits on that event.
 
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, AtomicU64, Ordering, fence};
 
@@ -173,7 +173,8 @@ impl Shared {
         *looks
     }
 
-    /// The null output took the mix of a new moment: the player's next frame follows it.
+    /// The null output took the mix of a new moment, or took on a segment: the player's next frame
+    /// follows it.
     #[cfg(feature = "test-support")]
     pub(crate) fn null_took(&self) {
         if let Some(wake) = self.null.ui.get() {

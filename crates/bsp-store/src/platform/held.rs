@@ -58,7 +58,7 @@ fn set(
 
 /// `path` whole and as Windows takes one longer than 260 characters [docs: Maximum Path Length
 /// Limitation].
-fn verbatim(path: &Path) -> io::Result<Vec<u16>> {
+pub(super) fn verbatim(path: &Path) -> io::Result<Vec<u16>> {
     let whole = std::path::absolute(path)?;
     let (head, skipped) = match whole.components().next() {
         Some(Component::Prefix(own)) => match own.kind() {

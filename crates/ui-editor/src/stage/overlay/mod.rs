@@ -1,5 +1,6 @@
-//! The input overlay on the stage: the user's own mouse movement and key presses of a clip, drawn
-//! live over the player from the clip's companion file, never burnt into the video.
+//! What lies over the clip on the stage: the user's own mouse movement and key presses, drawn live over
+//! the player from the clip's companion file, and their own pictures ([`films`]). None of it is burnt into
+//! the video.
 //!
 //! - **Only with input data.** A clip with a companion `<stem>.bspinput` gets the layer: the
 //!   lane under the filmstrip ([`lane`]), the Viewer's Overlay section ([`section`]) with its
@@ -8,11 +9,13 @@
 //!   sidecar is never touched, but for a layer that draws from something else than the input
 //!   (`backspin_contract::place::Contribution::needs_input`): it has all of it but the lane. While
 //!   no add-on that is on brings a layer only the lane stands.
-//!   "Remove input data" deletes the companion after one question and the layer leaves
-//!   ([`remove`]).
-//! - **One overlay with parts.** The layer has one switch (T, the lane's and the section's) and
-//!   inside it its parts (`ui_overlay::Part`), one for each layer add-ons bring, each with its own
-//!   switch, place, size and look; they move and size apart from each other. The canvas (selecting,
+//!   "Remove input data" deletes the companion after one question; the look stays ([`remove`]).
+//! - **Pictures need no input data**: a clip has the section while an add-on lets the user lay one over it, or
+//!   one lies there already ([`has_section`]).
+//! - **One overlay with parts** (`ui_overlay::Part`), one for each layer add-ons bring and one for each
+//!   picture, in one list and one stack, each with its own switch, place, size and look; they move and size
+//!   apart from each other. What add-ons draw has one switch beside (T and the lane's), which leaves the
+//!   pictures alone. The canvas (selecting,
 //!   moving, sizing, stepping into a layer's pieces, zoom) and the inspector's sections are `ui-overlay`'s, which the settings' overlay page
 //!   shares; this module is what only a clip has: its track, its own overlay, its sidecar and "Look
 //!   of".
@@ -21,13 +24,14 @@
 //! - **Whose look.** The clip shows its own overlay, else its game's, else the default for all
 //!   games (`ui_overlay::rules`); the app hands the two defaults in
 //!   ([`Editor::set_overlay_defaults`]). A change the user makes here makes the overlay the clip's
-//!   own; "Reset" takes its own away.
+//!   own; "Reset" takes its own away, and "Use for…" makes it the one of its game or of all games
+//!   ([`share`]).
 //! - **Look of.** The inspector can aim at the game's overlay or at the one for all games instead
 //!   ([`Overlay::scope`], [`Aim`]). The picture and every control then show that overlay and a
 //!   change goes into it; the stage tells the app, which writes the settings
-//!   ([`super::EditorAction::OverlayDefaults`]). Closing the inspector aims at the clip again. The
-//!   settings' overlay editor page cannot be opened from here: the app has no way from the editor
-//!   to a settings page and back to the clip.
+//!   ([`super::EditorAction::OverlayDefaults`]). Closing the inspector aims at the clip again.
+//!   "Settings" beside it opens the settings' page of the same look with the same part picked, whose way
+//!   back leads here again ([`super::EditorAction::OverlaySettings`]).
 //! - **One saving model.** A change shows at once and is saved at once: [`tick`] writes the
 //!   clip's sidecar (`overlay`) whenever the clip's own differs from the file, one write at a
 //!   time, and tells the app the defaults whenever they differ from the ones it knows; neither
@@ -40,22 +44,26 @@
 //!   the dwell that shows a part's outline (`ui_overlay::part`).
 
 pub(super) mod export;
+pub(super) mod films;
 pub(super) mod inspector;
 pub(super) mod lane;
 pub(super) mod section;
+pub(super) mod share;
 
 use std::rc::Rc;
 
 use backspin_contract::clip;
-use bsp_i18n::{Text, text};
+use bsp_i18n::{Text, t, text};
 use bsp_model::clip::{InputOverlay, Sidecar};
 use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::OverlaySettings;
 use bsp_model::time::TimeSpan;
 use egui::{Context, Rect, Ui};
+use ui_overlay::adding::{Adding, Seen, Wants};
 use ui_overlay::canvas::Ground;
 use ui_overlay::drawn::LayerShown;
+use ui_overlay::film;
 use ui_overlay::frames::{Moment, Runs, Steps};
 use ui_overlay::layers::{LayerOf, Layers};
 use ui_overlay::rules::{self, Whose};
@@ -74,8 +82,8 @@ use crate::logic::keys::Command;
 /// The picture while it is the canvas, as screen readers name it.
 pub(super) const PICTURE: Text = text!("overlay.picture");
 
-/// The overlays before a drag: Escape puts them back (UI-07).
-#[derive(Clone, Debug)]
+/// The overlays before a drag, which Escape puts back (UI-07), or before "Use for…".
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Before {
     own: Option<InputOverlay>,
     defaults: OverlaySettings,
@@ -101,6 +109,8 @@ pub(super) struct Words {
     pub reset_to_game: String,
     /// "Follows Counter-Strike 2".
     pub follows_game: String,
+    /// "Settings for Counter-Strike 2".
+    pub settings_of_game: String,
 }
 
 /// The open clip's input overlay: its track, its own look and what is in progress.
@@ -111,6 +121,15 @@ pub(super) struct Overlay {
     /// The clip's own overlay in its sidecar, as it is once the write on its way has landed.
     pub written: Option<InputOverlay>,
     pub is_writing: bool,
+    /// The pictures on the card, the one on its way and the one the user asks for ([`films`]).
+    pub shown: films::Shown,
+    pub adding: Adding<Whose>,
+    pub wants: Option<Wants>,
+    /// Those whose files lie beside the clip, as far as its look had them since it opened.
+    pub seen: Seen,
+    /// Whom the user wants to use the clip's look for, and what "Undo" takes back ([`share`]).
+    pub sharing: Option<Whose>,
+    pub shared: Option<share::Undo>,
     /// The parts' drags, the part the inspector shows, the canvas and the drawn parts.
     pub edit: Editing<Before>,
     /// The last page drawn in the inspector. A new part or stage starts at the top.
@@ -128,6 +147,7 @@ impl Words {
             game: game.to_owned(),
             reset_to_game: ui_overlay::whose::reset_to(game),
             follows_game: ui_overlay::whose::follows(game),
+            settings_of_game: t!("overlay.settings_for", name = game),
         }
     }
 }
@@ -139,6 +159,12 @@ impl Overlay {
             own: sidecar.overlay.clone(),
             written: sidecar.overlay.clone(),
             is_writing: false,
+            shown: films::Shown::default(),
+            adding: Adding::default(),
+            wants: None,
+            seen: Seen::default(),
+            sharing: None,
+            shared: None,
             edit: Editing::default(),
             scroll_page: None,
             scope: Whose::Clip,
@@ -151,6 +177,9 @@ impl Overlay {
     /// Writes its words again, in the language in use now.
     pub(super) fn write_words(&mut self) {
         self.words = Words::of(&self.words.game);
+        if let Some(shared) = &mut self.shared {
+            shared.write_words();
+        }
     }
 
     /// Closes the inspector; the next one aims at the clip again.
@@ -254,27 +283,29 @@ pub(super) fn change(stage: &mut Stage<'_>, change: impl FnOnce(&mut InputOverla
     }
 }
 
-/// The editing of the open clip's overlay for this frame (`ui_overlay::Ctx`); `None` while the app
-/// has no add-ons.
-pub(super) fn ctx<'s>(stage: &'s mut Stage<'_>) -> Option<Ctx<'s, Aim<'s>>> {
-    let moment = moment(stage);
+/// The editing of the open clip's overlay for this frame (`ui_overlay::Ctx`) and the picture on its way; `None`
+/// while the app has no add-ons.
+pub(super) fn ctx<'s>(stage: &'s mut Stage<'_>) -> Option<(Ctx<'s, Aim<'s>>, &'s Adding<Whose>)> {
+    let (moment, at) = (moment(stage), time_shown(stage.player));
     let painter = stage.painter.as_mut()?;
     let session = &mut *stage.session;
     let sidecar = &session.entry.sidecar;
-    let Overlay { layer, own, scope, edit, .. } = session.overlay.as_mut()?;
+    let Overlay { layer, own, shown, adding, scope, edit, .. } = session.overlay.as_mut()?;
     let clip = clip::ClipId(session.entry.id.as_u128());
     let places = painter.places;
     let source = |ready: &'s input::Ready| Source { clip, input: &ready.about, moment, places };
-    Some(Ctx {
+    let ctx = Ctx {
         target: Overlay::aim(own, *scope, sidecar, stage.overlay_defaults),
         edit,
         layers: stage.layers,
         source: layer.ready().map(source),
+        films: film::Shown { at: Some((at, sidecar.duration)), screens: shown },
         pictures: &mut *painter.pictures,
         sliders: &mut *stage.sliders,
         now: stage.tick.now,
         recorded: stage.recorded_keys,
-    })
+    };
+    Some((ctx, adding))
 }
 
 /// What of the open clip is on the screen, and how it runs.
@@ -292,7 +323,6 @@ fn moment(stage: &Stage<'_>) -> Moment {
 /// the canvas (module doc, The player is the canvas): a click selects a part, a double-click on one
 /// with pieces steps into them, and a click on the picture's ground plays and pauses as before.
 pub(super) fn parts(ui: &mut Ui, stage: &mut Stage<'_>, room: Rect, frame: Frame) {
-    let look = look(stage.session, stage.overlay_defaults);
     let mut is_editing = false;
     if let Some(overlay) = stage.session.overlay.as_mut() {
         overlay.edit.begin();
@@ -305,7 +335,7 @@ pub(super) fn parts(ui: &mut Ui, stage: &mut Stage<'_>, room: Rect, frame: Frame
     let can_play = !matches!(stage.player.state(), PlayerState::Failed(_) | PlayerState::Loading);
     if is_editing && is_live {
         let Some(fit) = picture_in(stage, room) else { return };
-        let Some(mut ctx) = ctx(stage) else { return };
+        let Some((mut ctx, _)) = ctx(stage) else { return };
         let frame = ui_overlay::canvas::Frame { room, fit };
         let shown = ui_overlay::canvas::show(ui, &mut ctx, frame, (Ground::Video, PICTURE.get()));
         let is_in = ctx.edit.inside().is_some();
@@ -316,18 +346,10 @@ pub(super) fn parts(ui: &mut Ui, stage: &mut Stage<'_>, room: Rect, frame: Frame
         }
         return;
     }
-    if !look.is_some_and(|look| look.is_on) {
-        return;
-    }
     let Some(picture) = picture_in(stage, room) else { return };
-    let Some(mut ctx) = ctx(stage) else { return };
-    let mut pressed = Vec::new();
-    for layer in ctx.layers {
-        if layer.look(ctx.target.overlay()).on {
-            pressed.extend(ui_overlay::drawn::show(ui, &mut ctx, layer.part, picture, is_live));
-        }
-    }
-    for response in pressed {
+    let Some((mut ctx, _)) = ctx(stage) else { return };
+    let pressed = ui_overlay::canvas::lying(ui, &mut ctx, picture, LayerOf::is_on, is_live);
+    for (_, response) in pressed {
         if response.double_clicked() {
             stage.intents.push(Intent::Fullscreen);
         }
@@ -483,10 +505,19 @@ pub(super) fn toggle(editor: &mut Editor) {
     }
 }
 
-/// The part the inspector shows, while its add-on is on.
+/// Whether the Viewer has the section: something lies over the clip, or the user can lay something there.
+pub(super) fn has_section(stage: &Stage<'_>) -> bool {
+    let has_kinds = !stage.layers.is_empty() || !stage.layers.films().is_empty();
+    overlay_of(stage).is_some_and(|look| has_kinds || look.films.iter().next().is_some())
+}
+
+/// The part the inspector shows, while its add-on is on and the look aimed at has it.
 pub(super) fn selected(stage: &Stage<'_>) -> Option<ui_overlay::Part> {
     let part = stage.session.overlay.as_ref()?.edit.selected?;
-    stage.layers.get(part).map(|layer| layer.part)
+    let is_there = stage.layers.get(part).is_some()
+        || film::of(&overlay_of(stage)?.films, part)
+            .is_some_and(|film| !stage.layers.hides(film.addon()));
+    is_there.then_some(part)
 }
 
 /// Leave the inspector and restore the clip's scope, keeping all edits.
@@ -522,6 +553,21 @@ pub(super) fn stands_over(editor: &Editor) -> bool {
     editor.layers.iter().any(is_seen)
 }
 
+/// The times at which a picture over the open clip comes and goes: the page draws then, also while nothing else
+/// of it moves.
+pub(super) fn changes(editor: &Editor) -> Vec<TimeSpan> {
+    let session = editor.session.as_ref();
+    let Some((session, overlay)) = session.and_then(|own| Some((own, own.overlay.as_ref()?)))
+    else {
+        return Vec::new();
+    };
+    let sidecar = &session.entry.sidecar;
+    let defaults = &editor.overlay_defaults;
+    let shows = home(overlay.own.as_ref(), overlay.scope, &sidecar.game, defaults);
+    let films = shows.films.iter().filter(|film| film.on);
+    films.filter_map(|film| film.shows_in(sidecar.duration)).flatten().collect()
+}
+
 /// The time on screen: the frame shown, else the player's position.
 pub(super) fn time_shown(player: &Player) -> TimeSpan {
     player.shown().map_or_else(|| player.position(), |shown| shown.at)
@@ -530,6 +576,8 @@ pub(super) fn time_shown(player: &Player) -> TimeSpan {
 /// The frame's end: writes the clip's own overlay when it differs from the file and tells the
 /// app the defaults when they differ from the ones it knows (module doc, One saving model).
 pub(super) fn tick(editor: &mut Editor, ctx: &Context) {
+    films::ask(editor, ctx);
+    share::ask(editor);
     let is_held = ctx.input(|input| input.pointer.any_down());
     if !is_held {
         flush(editor, false);
@@ -538,7 +586,7 @@ pub(super) fn tick(editor: &mut Editor, ctx: &Context) {
 
 /// Writes the clip's own overlay when the file holds another, and tells the app the defaults
 /// (module doc, One saving model). `is_leaving` writes behind a write on its way too: the
-/// session that would follow it up ends.
+/// session that would follow it up ends, and what nobody can bring back any more goes.
 pub(super) fn flush(editor: &mut Editor, is_leaving: bool) {
     if editor.overlay_defaults != editor.overlay_told {
         editor.overlay_told.clone_from(&editor.overlay_defaults);
@@ -553,13 +601,15 @@ pub(super) fn flush(editor: &mut Editor, is_leaving: bool) {
     {
         return;
     }
-    if (overlay.is_writing && !is_leaving) || overlay.own == overlay.written {
-        return;
+    if (!overlay.is_writing || is_leaving) && overlay.own != overlay.written {
+        overlay.written.clone_from(&overlay.own);
+        overlay.is_writing = true;
+        let op = Op::Overlay(overlay.own.clone().map(Box::new));
+        editor.writes.push(&session.entry, op, (&editor.env.spawner, &editor.done));
     }
-    overlay.written.clone_from(&overlay.own);
-    overlay.is_writing = true;
-    let op = Op::Overlay(overlay.own.clone().map(Box::new));
-    editor.writes.push(&session.entry, op, (&editor.env.spawner, &editor.done));
+    if is_leaving {
+        films::tidy(editor);
+    }
 }
 
 /// A write of the overlay landed (`is_written`) or failed: a failure puts the file's value back.
@@ -573,8 +623,8 @@ pub(super) fn settled(session: &mut Session, is_written: bool) {
     }
 }
 
-/// "Remove input data", answered with yes: the companion file goes, the clip stays (module doc,
-/// Only with input data).
+/// "Remove input data", answered with yes: the companion file goes, the clip and its look stay (module
+/// doc, Only with input data).
 pub(super) fn remove(editor: &mut Editor) {
     let Some(session) = editor.session.as_mut() else { return };
     let Some(overlay) = session.overlay.as_mut() else { return };
@@ -583,11 +633,12 @@ pub(super) fn remove(editor: &mut Editor) {
     editor.writes.push(&session.entry, Op::RemoveInput, (&editor.env.spawner, &editor.done));
 }
 
-/// The removal landed (`is_removed`: the layer leaves) or failed (the layer stays as it was).
+/// The removal landed (`is_removed`: what draws from the input leaves) or failed (it stays as it was).
 pub(super) fn removed(session: &mut Session, is_removed: bool) {
+    let Some(overlay) = session.overlay.as_mut() else { return };
+    overlay.removal = Removal::Idle;
     if is_removed {
-        session.overlay = Some(Overlay::new(Layer::missing(), &session.entry.sidecar));
-    } else if let Some(overlay) = session.overlay.as_mut() {
-        overlay.removal = Removal::Idle;
+        overlay.layer = Layer::missing();
+        overlay.lane = lane::Drawn::default();
     }
 }

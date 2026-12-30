@@ -6,6 +6,7 @@ use std::os::windows::fs::OpenOptionsExt as _;
 use std::path::PathBuf;
 
 use bsp_model::clip::ClipKind;
+use bsp_model::clip::overlay::films::FilmId;
 use bsp_model::time::TimeSpan;
 
 use super::super::{UnderWay, is_note};
@@ -15,16 +16,17 @@ use crate::library::catalogue::Catalogue;
 use crate::library::catalogue::seams::{self, Moment};
 use crate::library::ops::file_name;
 use crate::library::{ClipEntry, cut_video, read_entry, rename, scan, update_sidecar};
-use crate::scratch::{Scratch, copy_of, sidecar, write_clip};
+use crate::scratch::{Scratch, copy_of, films, sidecar, write_clip};
 
 /// How long the clip is, and what is cut of it.
 const WHOLE: TimeSpan = TimeSpan::from_secs(30);
 const CUT: TimeSpan = TimeSpan::from_secs(4);
 
-/// The clip 1 as "a", with an input track and a copy elsewhere.
+/// The clip 1 as "a", with an input track, a copy elsewhere and a film, whose file no swap touches.
 fn clip(scratch: &Scratch) -> ClipEntry {
-    let video =
-        write_clip(&scratch.paths(), "a", &sidecar(1, "cs2", ClipKind::Auto, 0), b"whole video");
+    let overlay = Some(films(&[FilmId::from_u32(0xa)]));
+    let own = Sidecar { overlay, ..sidecar(1, "cs2", ClipKind::Auto, 0) };
+    let video = write_clip(&scratch.paths(), "a", &own, b"whole video");
     fs::write(input_path(&video), b"whole track").unwrap();
     let entry = read_entry(&video).unwrap();
     let copy = copy_of(&entry, true);
@@ -66,6 +68,7 @@ fn stayed(clips: &[ClipEntry], entry: &ClipEntry, side: Interrupted) {
     assert_eq!((sidecar.interrupted, sidecar.duration), (Some(side), duration));
     assert_eq!((sidecar.source_clip, sidecar.copies.len()), (Some(entry.id), 0));
     assert!(sidecar.brought_back, "no limit takes it before the user did anything with it");
+    assert!(sidecar.films().is_empty(), "their files lie beside the other one");
 }
 
 fn look(scratch: &Scratch) -> Vec<ClipEntry> {

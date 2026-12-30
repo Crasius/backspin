@@ -11,7 +11,10 @@
 //! changes the file as it is now (`library::lock`), never the copy its caller holds.
 //!
 //! **Who takes a name** for a new clip holds it until the clip stands there: [`name`].
+//!
+//! **The files of a clip's films** follow it through all of this: [`films`].
 
+pub mod films;
 mod name;
 mod remote;
 mod rename;

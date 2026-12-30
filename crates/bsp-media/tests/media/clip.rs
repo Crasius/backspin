@@ -74,6 +74,47 @@ fn a_window_starts_presentation_inside_the_first_gop_and_ends_after_its_out_fram
     assert_eq!(audio.presentation_time(audio.edit.media_time), TimeSpan::ZERO);
 }
 
+/// A video that lies over a clip is asked for its picture at a time of the clip.
+#[test]
+fn a_picture_is_the_one_of_its_time_and_there_is_none_outside_the_video() {
+    let dir = TempDir::new("clip-shown-at");
+    let path = dir.join("clip.mp4");
+    let frame = fixture().frame_ticks();
+    let window = Window {
+        start: MediaTime::new(5 * frame, 90_000),
+        end: MediaTime::new(21 * frame, 90_000),
+    };
+    write_clip(&path, &[], Some(window));
+    let file = Mp4File::open(&path).unwrap();
+    let cut = file.track(0).unwrap();
+    // Two of three frames begin a third of 100 ns beside the time they are asked for with.
+    for (n, sample) in (0..16).zip(5..) {
+        assert_eq!(cut.shown_at(frames(n)), Some(sample), "frame {n}");
+        let before = frames(n) - TimeSpan::from_hns(1);
+        assert_eq!(cut.shown_at(before), (n > 0).then(|| sample - 1), "before frame {n}");
+    }
+    assert_eq!(cut.shown_at(frames(16)), None, "its end");
+
+    let mut late = cut.clone();
+    late.edit = Edit { empty: 500, ..Edit::IDENTITY };
+    let start = late.presentation_time(0);
+    assert!(start > TimeSpan::ZERO);
+    assert_eq!(late.shown_at(TimeSpan::ZERO), None, "not there yet");
+    assert_eq!((late.shown_at(start), late.shown_at(start + frames(1))), (Some(0), Some(1)));
+
+    // A file that counts in its frames: the second half of one is still that one.
+    let mut coarse = cut.clone();
+    coarse.edit = Edit::IDENTITY;
+    if let TrackSpec::Video(spec) = &mut coarse.spec {
+        spec.timescale = 30;
+    }
+    for (pts, sample) in (0..).zip(&mut coarse.samples) {
+        (sample.pts, sample.duration) = (pts, 1);
+    }
+    let halves = (0..6).map(|n| coarse.shown_at(TimeSpan::from_hns((n * 10_000_000 + 30) / 60)));
+    assert_eq!(halves.collect::<Vec<_>>(), [0, 0, 1, 1, 2, 2].map(Some));
+}
+
 #[test]
 fn three_audio_tracks_keep_their_kinds_and_only_the_first_plays_by_default() {
     let dir = TempDir::new("clip-three-audio");

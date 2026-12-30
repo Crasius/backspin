@@ -23,6 +23,7 @@ use bsp_model::time::{TimeSpan, WallTime};
 use bsp_model::units::{Bitrate, ByteSize, FrameRate};
 use bsp_store::AppPaths;
 use bsp_store::library::catalogue::Catalogue;
+use bsp_store::library::films::shelf::Shelf;
 use bsp_store::library::{ClipEntry, input, write_new};
 
 /// The rig's wall clock: 22:30 in the user's time zone (UTC+1).
@@ -43,7 +44,16 @@ pub const STREAK_KILLS: [i64; 4] = [29_000, 31_000, 37_000, 42_000];
 
 /// The library whose clips folder is `dir`.
 pub fn library(dir: &Path) -> Arc<Catalogue> {
-    Catalogue::of(&AppPaths::new(dir.join("config"), dir.join("local"), dir.to_owned()))
+    Catalogue::of(&paths(dir))
+}
+
+/// Where the looks of the settings have the pictures of the user, in the same app.
+pub fn shelf(dir: &Path) -> Shelf {
+    Shelf::of(&paths(dir))
+}
+
+fn paths(dir: &Path) -> AppPaths {
+    AppPaths::new(dir.join("config"), dir.join("local"), dir.to_owned())
 }
 
 /// The id of a fixture clip asked for as `id`: unique to this process and this call (module doc,

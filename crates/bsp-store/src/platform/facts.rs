@@ -1,22 +1,29 @@
 //! Which volume a folder is on (`GetFileInformationByHandle`), so a drive swapped for another one
 //! under the same letter is told from the one before (`crate::library::catalogue`, A look); what an open
 //! file is, whatever has its name by now (`crate::library::FileIdentity`); how the disk spells its name,
-//! however it was opened, and a name's capitals as the file system has them (`LCMapStringEx`).
+//! however it was opened, and a name's capitals as the file system has them (`LCMapStringEx`); which names
+//! in a folder begin alike (`FindFirstFileExW`), so a clip's own files are found without a look at the names
+//! of all the others.
 
+use std::ffi::OsString;
 use std::fs::{File, OpenOptions};
 use std::io;
+use std::os::windows::ffi::OsStringExt as _;
 use std::os::windows::fs::OpenOptionsExt as _;
 use std::os::windows::io::AsRawHandle as _;
 use std::path::{Path, PathBuf};
 
-use windows::Win32::Foundation::{FILETIME, HANDLE, LPARAM};
+use windows::Win32::Foundation::{
+    ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_FILES, FILETIME, HANDLE, LPARAM,
+};
 use windows::Win32::Globalization::{LCMAP_UPPERCASE, LCMapStringEx};
 use windows::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_NAME_NORMALIZED,
-    GETFINALPATHNAMEBYHANDLE_FLAGS, GetFileInformationByHandle, GetFinalPathNameByHandleW,
-    GetVolumeInformationByHandleW, VOLUME_NAME_NONE,
+    FIND_FIRST_EX_FLAGS, FindClose, FindExInfoBasic, FindExSearchNameMatch, FindFirstFileExW,
+    FindNextFileW, GETFINALPATHNAMEBYHANDLE_FLAGS, GetFileInformationByHandle,
+    GetFinalPathNameByHandleW, GetVolumeInformationByHandleW, VOLUME_NAME_NONE, WIN32_FIND_DATAW,
 };
-use windows::core::w;
+use windows::core::{PCWSTR, w};
 
 /// The file system gives a file a number it keeps for its life and no other file gets: one can be
 /// opened by it (`FILE_SUPPORTS_OPEN_BY_FILE_ID`, winnt.h; NTFS and `ReFS` have it, FAT and exFAT do not).
@@ -121,4 +128,50 @@ pub(crate) fn spelled(file: &File) -> Option<PathBuf> {
         path.resize(length, 0);
     }
     None
+}
+
+/// A search, closed with this.
+struct Search(HANDLE);
+
+impl Drop for Search {
+    fn drop(&mut self) {
+        // SAFETY: the handle is this search's own and closed once.
+        let _closed = unsafe { FindClose(self.0) };
+    }
+}
+
+/// The names in the folder `dir` that begin with `start`, in any case; `start` holds no character that
+/// Windows forbids in a name.
+pub(crate) fn names_from(dir: &Path, start: &str) -> io::Result<Vec<OsString>> {
+    let mut pattern = super::held::verbatim(&dir.join(format!("{start}*")))?;
+    pattern.push(0);
+    let mut found = WIN32_FIND_DATAW::default();
+    // SAFETY: `pattern` ends in a zero and outlives the call; `found` is a live structure of the kind that
+    // `FindExInfoBasic` fills; the filter is left out, as the plain search demands.
+    let search = unsafe {
+        FindFirstFileExW(
+            PCWSTR(pattern.as_ptr()),
+            FindExInfoBasic,
+            (&raw mut found).cast(),
+            FindExSearchNameMatch,
+            None,
+            FIND_FIRST_EX_FLAGS(0),
+        )
+    };
+    let search = match search {
+        Err(error) if error.code() == ERROR_FILE_NOT_FOUND.to_hresult() => return Ok(Vec::new()),
+        search => Search(search.map_err(|error| super::to_io(&error))?),
+    };
+    let mut names = Vec::new();
+    loop {
+        let length = found.cFileName.iter().position(|unit| *unit == 0);
+        let name = found.cFileName.get(..length.unwrap_or(found.cFileName.len()));
+        names.push(OsString::from_wide(name.unwrap_or_default()));
+        // SAFETY: the search is open, and `found` a live structure of the call's kind.
+        match unsafe { FindNextFileW(search.0, &raw mut found) } {
+            Ok(()) => {}
+            Err(error) if error.code() == ERROR_NO_MORE_FILES.to_hresult() => return Ok(names),
+            Err(error) => return Err(super::to_io(&error)),
+        }
+    }
 }

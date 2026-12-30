@@ -5,8 +5,8 @@
 //!   one segmented row that is always in view (`crate::canvas::Stage`); 1, 2 and 3 choose them too
 //!   while no field has the keys. Nothing else changes the stage but a double-click or Enter on a
 //!   layer of pieces (into them) and Escape (back to Layout).
-//! - **Layout** holds one tile per part with a small live preview, a line that sums the part up and
-//!   its size; a tile's click selects its part as a click on the picture does.
+//! - **Layout** is the head alone ([`BAR`]): the list in the inspector says what there is
+//!   (`crate::list`), and the picture gets the room.
 //! - **The pieces** have a line that says how many show and what a click does over the picker in two
 //!   columns (`crate::arrange::picker`), and "Reset all" while some piece has a place of its own.
 //! - **Background** is the caller's: the settings draw their sources and the frame strip in the
@@ -14,8 +14,8 @@
 //! - **Help without a paragraph.** The head's right end carries at most three key hints for the
 //!   stage and a `?` button that opens a sheet with every shortcut, a popover that blocks
 //!   nothing; a press outside it, the button again or Escape closes it.
-//! - **Cost.** The summaries are rewritten only when what they say changes (`crate::panel::Memo`);
-//!   the cross-fade asks for frames only while it runs, and not at all under reduced motion.
+//! - **Cost.** The fade of the pieces asks for frames only while it runs, and not at all under reduced
+//!   motion.
 
 use std::borrow::Cow;
 
@@ -38,7 +38,6 @@ use ui_widgets::layout::row::state_fill;
 
 use crate::canvas::Stage;
 use crate::layers::{LayerOf, Layers};
-use crate::panel;
 use crate::{Ctx, Target, arrange};
 
 /// The tray's padding, the tab row's top, its hints' middle and the body's top (16, 8, 25 and 52).
@@ -46,10 +45,8 @@ const PAD: f32 = tokens::SPACE_L;
 const TABS_TOP: f32 = 8.0;
 const HEAD_MIDDLE: f32 = 25.0;
 const BODY_TOP: f32 = 52.0;
-/// A tile at most this wide, its preview's inset and aspect.
-const TILE_MOST: f32 = 340.0;
-const TILE_PAD: f32 = 10.0;
-const PREVIEW_ASPECT: f32 = 1.3;
+/// The height of the head alone, the whole tray of Layout.
+pub const BAR: f32 = BODY_TOP;
 /// The `?` button and the sheet's width and row height (ours).
 const HELP: Vec2 = vec2(36.0, 32.0);
 const SHEET_WIDTH: f32 = 400.0;
@@ -199,16 +196,13 @@ pub fn show<T: Target>(
         return Some(body);
     }
     let inside = ctx.edit.inside().and_then(|part| layers.get(part));
-    let is_in = inside.is_some();
-    let shown = motion::fade(ui.ctx(), Id::unique("overlay tray stage"), is_in, motion::MEDIUM);
-    let opacity = if is_in { shown } else { 1.0 - shown };
-    let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(body));
-    inner.set_opacity(opacity);
-    inner.set_clip_rect(ui.clip_rect().intersect(body.expand(2.0)));
+    let id = Id::unique("overlay tray stage");
+    let opacity = motion::fade(ui.ctx(), id, inside.is_some(), motion::MEDIUM);
     if let Some(layer) = inside {
+        let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(body));
+        inner.set_opacity(opacity);
+        inner.set_clip_rect(ui.clip_rect().intersect(body.expand(2.0)));
         pieces_body(&mut inner, ctx, layer, body);
-    } else {
-        tiles(&mut inner, ctx, body);
     }
     None
 }
@@ -387,75 +381,6 @@ fn sheet<T: Target>(ui: &Ui, ctx: &mut Ctx<'_, T>, (button, stages): (Rect, usiz
     if Outside::read(&egui_ctx).closes(rect, Some(button)) {
         ctx.edit.canvas.is_sheet_open = false;
         egui_ctx.request_repaint();
-    }
-}
-
-/// The tiles of the parts (module doc, Layout), side by side.
-fn tiles<T: Target>(ui: &mut Ui, ctx: &mut Ctx<'_, T>, body: Rect) {
-    let layers = ctx.layers;
-    // Two of them have the room of two, and so has one alone.
-    let count = u16::try_from(layers.iter().count()).unwrap_or(u16::MAX).max(2);
-    let gaps = f32::from(count - 1) * tokens::SPACE_M;
-    let width = ((body.width() - gaps) / f32::from(count)).min(TILE_MOST);
-    let mut left = body.left();
-    for layer in layers {
-        let at = Rect::from_min_size(pos2(left, body.top()), vec2(width, body.height()));
-        tile(ui, ctx, layer, at);
-        left += width + tokens::SPACE_M;
-    }
-}
-
-/// The id of the tile of `part`.
-pub fn tile_id(part: crate::Part) -> Id {
-    part.id("tray tile")
-}
-
-/// Paints a tile's frame at `rect` for `response`; its preview's rect and the left of its words.
-fn tile_frame(ui: &Ui, response: &egui::Response, rect: Rect, is_selected: bool) -> (Rect, f32) {
-    let palette = theme::palette(ui.ctx());
-    let fill = state_fill(ui, response, palette.field);
-    let edge = Stroke::new(1.0, if is_selected { palette.inverse } else { palette.line_strong });
-    ui.painter().rect(rect, tokens::RADIUS_CONTROL, fill, edge, StrokeKind::Inside);
-    if is_selected {
-        let ring = Stroke::new(tokens::RING_WIDTH, palette.inverse);
-        ui.painter().rect_stroke(rect, tokens::RADIUS_CONTROL, ring, StrokeKind::Outside);
-    }
-    let side = (rect.height() - 2.0 * TILE_PAD).max(0.0);
-    let preview = Rect::from_min_size(
-        rect.min + Vec2::splat(TILE_PAD),
-        vec2((side * PREVIEW_ASPECT).min(rect.width() * 0.45), side),
-    );
-    ui.painter().rect_filled(preview, tokens::RADIUS_SMALL, ui_widgets::picture::PALETTE.deep);
-    (preview, preview.right() + tokens::GAP_14)
-}
-
-/// One part's tile at `rect`.
-fn tile<T: Target>(ui: &mut Ui, ctx: &mut Ctx<'_, T>, layer: &LayerOf, rect: Rect) {
-    let palette = theme::palette(ui.ctx());
-    let (name, part) = (layer.title(), layer.part);
-    let response = ui.interact(rect, tile_id(part), Sense::click());
-    let is_selected = ctx.edit.selected == Some(part);
-    response.widget_info(|| WidgetInfo::selected(Role::Button, true, is_selected, name));
-    let (preview, left) = tile_frame(ui, &response, rect, is_selected);
-    panel::thumbnail(ui, ctx, layer, preview);
-    let room = (rect.right() - TILE_PAD - left).max(0.0);
-    let title = text::line(ui, name, TypeRole::Label.font(), palette.text_primary, room);
-    let mut is_cut = title.elided;
-    ui.painter().galley(pos2(left, rect.top() + 12.0), title, palette.text_primary);
-    let (sums_up, sized) = panel::summary(ctx, layer);
-    let font = TypeRole::Small.font();
-    let ink = palette.text_secondary;
-    for (words, top) in [(&sums_up, 36.0), (&sized, 54.0)] {
-        let galley = text::line(ui, words, font.clone(), ink, room);
-        is_cut |= galley.elided;
-        ui.painter().galley(pos2(left, rect.top() + top), galley, ink);
-    }
-    ui_widgets::focus::ring_inside(ui, &response, rect, tokens::RADIUS_CONTROL);
-    if response.clicked() {
-        ctx.edit.select(part);
-    }
-    if is_cut {
-        response.on_hover_text(format!("{name}\n{sums_up}\n{sized}"));
     }
 }
 

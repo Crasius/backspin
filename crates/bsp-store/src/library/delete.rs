@@ -10,12 +10,13 @@
 //! drive that keeps a file until a player closes it, the check after the delete reports it the same way.
 //!
 //! Its picture ([`super::picture`]) and its input track ([`super::input`]) go with it. One that
-//! somebody holds does not keep the clip, since neither alone is a clip, and the log names it.
+//! somebody holds does not keep the clip, since neither alone is a clip, and the log names it. A film
+//! ([`super::films`]) that somebody holds does: it may be large, and nobody would find it without its clip.
 //!
 //! # The video only
 //! A clip with a copy that stands for its video as it is now
 //! (`ClipEntry::standing_copy_of_video`) loses only its video when retention removes it or an
-//! add-on does ([`Trigger::CopyStays`]): the sidecar, the picture and the input track stay, and
+//! add-on does ([`Trigger::CopyStays`]): the sidecar and all that is beside it stay, and
 //! the clip lives on only as that copy. [`Removes::of`] is the one home of that rule;
 //! the retention plan names it per clip. Nothing here ever deletes a copy. A clip
 //! [`Trigger::CopyStays`] names without such a copy stays whole, with its reason.
@@ -58,7 +59,7 @@ use bsp_model::units::ByteSize;
 
 use super::catalogue::Catalogue;
 use super::proven::{HeldClip, HeldFile, KnownFile, NotProven};
-use super::{ClipEntry, input, ops, picture};
+use super::{ClipEntry, films, input, ops, picture};
 
 /// What [`delete_clips`] did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -145,10 +146,9 @@ impl fmt::Display for Trigger<'_> {
 /// What a delete removes of one clip (module doc, The video only).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Removes {
-    /// The video, the sidecar, the picture and the input track.
+    /// The video, the sidecar, the picture, the input track and the films.
     WholeClip,
-    /// The video; the sidecar, the picture and the input track stay, and the clip lives only in
-    /// the cloud.
+    /// The video; the sidecar and what is beside it stay, and the clip lives only in the cloud.
     VideoOnly,
     /// Nothing: [`Trigger::CopyStays`] for a clip without a copy that stands for its video.
     Nothing,
@@ -322,6 +322,8 @@ fn delete_clip(clip: HeldClip, trigger: Trigger<'_>) -> Result<Removes, KeptReas
         Removes::VideoOnly => {}
         Removes::WholeClip => {
             going.push(sidecar);
+            let films = films::held(&entry.video_path);
+            going.extend(films.map_err(|error| KeptReason::Failed(error.to_string()))?);
             let track = input::input_path(&entry.video_path);
             for beside in [picture::picture_path(&entry.video_path), track.clone()] {
                 match HeldFile::open(&beside) {

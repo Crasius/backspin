@@ -9,6 +9,7 @@
     reason = "shell, COM, clipboard, registry, volume and mutex calls for known folders, WIC, a \
               program's icon, Copy file, the file drag, the Steam folder, a drive's free space, its SSD check, \
               the file replace, a held file's name and end, a name's capitals and spelling, the \
+              names that begin alike, the \
               clip's lock, a volume's number and the readers' event"
 )]
 
@@ -30,7 +31,8 @@ pub(crate) use clip_lock::HeldMutex;
 pub(crate) use clipboard::copy_files;
 pub(crate) use drag::drag_files;
 pub(crate) use facts::{
-    FileFacts, file_facts, has_lasting_numbers, open_to_ask, spelled, upper, volume_serial,
+    FileFacts, file_facts, has_lasting_numbers, names_from, open_to_ask, spelled, upper,
+    volume_serial,
 };
 pub(crate) use held::{rename_held, set_doomed};
 pub(crate) use icon::program_icon;

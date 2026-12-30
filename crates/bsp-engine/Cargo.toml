@@ -42,6 +42,8 @@ bsp-media.workspace = true
 bsp-model.workspace = true
 bsp-ring.workspace = true
 bsp-store.workspace = true
+# The still pictures a user lays over a clip, on the frames of an export.
+png.workspace = true
 rtrb.workspace = true
 serde.workspace = true
 thiserror.workspace = true

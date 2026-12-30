@@ -587,6 +587,7 @@
   },
   "overlay": {
     "edit": "Abrir el editor de overlay",
+    "back_clip": "Clip",
     "picture": "Vista previa del overlay",
     "for": "Overlay para",
     "all_games": "Todos los juegos",

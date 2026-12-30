@@ -18,18 +18,18 @@ const MOUSE: &str = "mouse-overlay/pad";
 const KEYS: &str = "keyboard-overlay/keys";
 
 impl From<File> for InputOverlay {
-    fn from(File { on, mouse, keys, mut layers }: File) -> Self {
+    fn from(File { on, mouse, keys, mut layers, films }: File) -> Self {
         layers.insert(MOUSE.to_owned(), of_mouse(&mouse));
         layers.insert(KEYS.to_owned(), of_keys(&keys));
-        Self { on, layers }
+        Self { on, layers, films }
     }
 }
 
 impl From<InputOverlay> for File {
-    fn from(InputOverlay { on, mut layers }: InputOverlay) -> Self {
+    fn from(InputOverlay { on, mut layers, films }: InputOverlay) -> Self {
         let mouse = layers.remove(MOUSE).map(|own| to_mouse(&own)).unwrap_or_default();
         let keys = layers.remove(KEYS).map(to_keys).unwrap_or_default();
-        Self { on, mouse, keys, layers }
+        Self { on, mouse, keys, layers, films }
     }
 }
 

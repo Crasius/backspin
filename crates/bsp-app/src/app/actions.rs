@@ -32,6 +32,7 @@ use bsp_i18n::t;
 use bsp_ipc::storage::message::Outcome;
 use bsp_ipc::storage::message::action::UPLOAD_NOW;
 use bsp_model::ids::ClipId;
+use bsp_model::time::TimeSpan;
 use ui_editor::EditorAction;
 use ui_library::{Action, AddonAsk, SettingsSection};
 use ui_settings::Section;
@@ -111,6 +112,7 @@ pub fn run_settings_action(app: &mut App, ctx: &egui::Context, action: ui_settin
             app.host.looks.choose(at);
             super::host::dress(app, ctx);
         }
+        ui_settings::Action::BackToClip => back_to_clip(app, ctx),
         ui_settings::Action::MoveClips => {
             app.settings_query.clear();
             let page = places::page_with_clips(app);
@@ -374,8 +376,31 @@ pub fn run_editor_actions(
                 exports::entries::from_editor(app, clip, (range, gains), &preset);
             }
             EditorAction::EditPresets => edit_presets(app, ctx),
+            EditorAction::OverlaySettings { clip, at, game, part } => {
+                let page = ui_settings::open_overlay(&mut app.settings, game, part);
+                app.settings_query.clear();
+                app.visit = Some(Visit { clip, at, part });
+                navigate(app, ctx, Move::Open(Page::Settings(page)));
+            }
         }
     }
+}
+
+/// The clip whose inspector opened the settings' overlay page: the time it stood at and the part picked.
+#[derive(Clone, Copy, Debug)]
+pub struct Visit {
+    clip: ClipId,
+    at: TimeSpan,
+    part: ui_overlay::Part,
+}
+
+/// The overlay page's way back to the clip it was opened from, as the user left it.
+fn back_to_clip(app: &mut App, ctx: &egui::Context) {
+    let Some(Visit { clip, at, part }) = app.visit.take() else { return };
+    navigate(app, ctx, Move::Back);
+    app.stage.open(ctx, &app.library, clip);
+    app.stage.seek(at);
+    app.stage.customize(part);
 }
 
 /// "Edit presets…": Settings, Export.

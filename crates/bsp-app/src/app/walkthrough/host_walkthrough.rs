@@ -995,8 +995,8 @@ fn an_export_gets_the_layers_the_player_shows() {
     let entry = stage.harness.state().library.entries()[0].clone();
     let layers = stage.harness.state().exports.layers();
     let of = |overlay: &InputOverlay| {
-        let source = entry.video_path.clone();
-        ForClip { source, range: None, overlay: overlay.clone() }
+        let (clip, source) = (entry.id, entry.video_path.clone());
+        ForClip { clip, source, range: None, overlay: overlay.clone() }
     };
     let gathered = |stage: &mut Stage, overlay: &InputOverlay| {
         let (_, asked) = layers.ask(of(overlay));

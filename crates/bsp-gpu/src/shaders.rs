@@ -42,6 +42,12 @@ pub(crate) const LAY: Shader =
 /// The small picture of a still (`shrink`).
 pub(crate) const SHRINK: Shader =
     Shader { name: "shrink", code: include_bytes!("shaders/bytecode/shrink.cso") };
+/// A film into a texture (`film`).
+pub(crate) const FILM: Shader =
+    Shader { name: "film", code: include_bytes!("shaders/bytecode/film.cso") };
+/// The same into a layer's place in the composer's buffer.
+pub(crate) const FILM_LAYER: Shader =
+    Shader { name: "film_layer", code: include_bytes!("shaders/bytecode/film_layer.cso") };
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -59,8 +65,11 @@ pub(crate) mod tests {
     /// The line that turns the composing pass into the one that only puts the layers on.
     const LAY_ALONE: &str = "#define LAY 1\n";
 
+    /// The line that has a film drawn into the composer's buffer.
+    const INTO_BUFFER: &str = "#define INTO_BUFFER 1\n";
+
     /// Every shader with the parts of its source in order and its float rules.
-    pub(crate) const SOURCES: [(Shader, &[&str], FloatRules); 7] = [
+    pub(crate) const SOURCES: [(Shader, &[&str], FloatRules); 9] = [
         (CONVERT, &[TONE_MAP, include_str!("shaders/convert.hlsl")], FloatRules::Fast),
         (
             CONVERT_444,
@@ -72,6 +81,8 @@ pub(crate) mod tests {
         (COMPOSE, &[include_str!("shaders/compose.hlsl")], FloatRules::Ieee),
         (LAY, &[LAY_ALONE, include_str!("shaders/compose.hlsl")], FloatRules::Ieee),
         (SHRINK, &[include_str!("shaders/shrink.hlsl")], FloatRules::Ieee),
+        (FILM, &[include_str!("shaders/film.hlsl")], FloatRules::Ieee),
+        (FILM_LAYER, &[INTO_BUFFER, include_str!("shaders/film.hlsl")], FloatRules::Ieee),
     ];
 
     /// `made_of.txt` for the sources of today: a line per shader with the FNV-1a hash of its float

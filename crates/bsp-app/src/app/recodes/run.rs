@@ -257,6 +257,7 @@ fn sentence(reason: ExportFailure) -> Kept {
         ExportFailure::Destination
         | ExportFailure::Cancelled
         | ExportFailure::TooLong
+        | ExportFailure::Film(_)
         | ExportFailure::Other => text!("recode.failed"),
     };
     kept!("recode.stays", why = &Kept::from(said))

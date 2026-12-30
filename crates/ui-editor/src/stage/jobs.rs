@@ -9,21 +9,19 @@
 //!   name whose video and sidecar are both free, then its sidecar through
 //!   `bsp_store::library::write_new` (RS-PERF-07) and its picture (`bsp_store::library::picture`).
 //!   A clip with input data gets the cut of its track with it (`crate::input::Carried`), and the
-//!   sidecar carries the overlay's look; a track that cannot be cut, and a sidecar or a track that
+//!   sidecar carries the overlay's look; the films it still shows come with it
+//!   (`bsp_store::library::films`). A track that cannot be cut, and a sidecar, a track or a film that
 //!   cannot be written, fail the save and leave no file. It is kept: an app that exits right after
 //!   waits up to `EXIT_WAIT` for it; a cut-off trim leaves no file, the writer is atomic.
 //! - **The parts of a split**: each a trimmed save, all from one opening of the recording
 //!   (`bsp_media::Trimmer`), since opening one walks every fragment. A save finds its clip by the
 //!   id in its plan: under the name the clip had then may lie another one.
-//! - **Writes to a clip's own files** ([`Writes`]): rename, the favourite, labels, its
-//!   own input overlay, the removal of its input data, the cut of its video and the delete. They
-//!   run one at a time in the order the user made them, each on the entry the previous one left (a
-//!   rename moves the files the next write touches), so no write undoes another (UW-05).
+//! - **Writes to a clip's own files** ([`Writes`]): one at a time.
 //! - **The cut** ("Trim this clip"): `bsp_media::trim` writes the kept part into a temp file beside
 //!   the clip's video, [`check_cut`] reads it back, and `bsp_store::library::cut_video` puts it
 //!   in the video's place with the cut of the clip's input track and rewrites the sidecar, all of
-//!   it or nothing; then the picture is made again. A failure removes the temp file and leaves the clip
-//!   as it was.
+//!   it or nothing; then the picture is made again and the file of a film goes of which nothing is left. A
+//!   failure removes the temp file and leaves the clip as it was.
 //!
 //! - **The export with the overlay** ([`export`]; `crate::overlay_export`): the app's
 //!   exporter writes the new video under the first free name, then the sidecar and the picture
@@ -40,19 +38,23 @@
 //! once (UR-05). The channel is unbounded: one message per job, and jobs come from the user's own
 //! actions and the clips on screen.
 
-use std::collections::{HashMap, VecDeque};
+mod writes;
+
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
 
 use bsp_i18n::{Kept, text};
 use bsp_media::MediaError;
-use bsp_model::clip::{InputOverlay, Label, Sidecar};
+use bsp_model::clip::Sidecar;
+use bsp_model::clip::overlay::films::{FilmId, Films};
 use bsp_model::ids::ClipId;
 use bsp_store::library::catalogue::Catalogue;
+use bsp_store::library::films::shelf::Shelf;
+use bsp_store::library::films::{self, Origin};
 use bsp_store::library::picture::{self, Moment, PICTURE_WIDTH, Stamp};
-use bsp_store::library::{self, ClipEntry, ClipName, DeleteOutcome, KeptReason, Trigger};
+use bsp_store::library::{self, ClipEntry, ClipName, DeleteOutcome, Trigger};
 use ui_base::runtime::Spawner;
 
 use crate::firsts::FirstKey;
@@ -60,6 +62,9 @@ use crate::input;
 use crate::logic::export::{CutPlan, ExportPlan, OverlayExportPlan, take_others, written};
 use crate::overlay_export::{ExportFailure, ExportWatch, Exporter, OverlayExport};
 use crate::strips::{StripImage, StripKey};
+
+use super::overlay::share;
+pub use writes::{Op, OpKind, Writes, Written};
 
 /// Every write the editor makes next to a clip (module doc). Called on a worker, one at a time;
 /// each returns the entry as the disk holds it afterwards.
@@ -92,9 +97,19 @@ pub trait ClipFiles: Send + Sync {
     /// (UW-03).
     fn cut(&self, entry: &ClipEntry, plan: &CutPlan) -> Result<ClipEntry, Kept>;
     /// "Remove input data": deletes the companion file of `entry` for good, on the clip's copies
-    /// too, and takes the clip's own overlay out of its sidecar; the clip's video stays
-    /// (`bsp_store::library::input::remove_input`).
+    /// too; the clip's video and its look stay (`bsp_store::library::input::remove_input`).
     fn remove_input(&self, entry: &ClipEntry) -> io::Result<ClipEntry>;
+    /// Keeps `png` as the file of the new picture `id` beside the video of `entry`
+    /// (`bsp_store::library::films::take`).
+    fn add_film(&self, entry: &ClipEntry, id: FilmId, png: &[u8]) -> io::Result<()>;
+    /// Has the files of `films` beside the video of `entry`, from the looks of the settings, before its own look
+    /// names them (`bsp_store::library::films::shelf`).
+    fn give_films(&self, entry: &ClipEntry, films: &Films) -> io::Result<()>;
+    /// Has the files of `films`, which lie beside the video of `entry`, for the looks of the settings too.
+    fn share_films(&self, entry: &ClipEntry, films: &Films) -> io::Result<()>;
+    /// Deletes the files of `films` beside the video of `entry`, but for one its look names
+    /// (`bsp_store::library::films::remove`).
+    fn remove_films(&self, entry: &ClipEntry, films: &[FilmId]) -> io::Result<ClipEntry>;
     /// "Save with overlay": writes the clip of `plan` from `source` beside it, the overlay burnt
     /// into its picture, with its sidecar and picture (module doc). It returns when the export has
     /// ended; `watch` hears how far it is and carries the user's Cancel.
@@ -110,6 +125,8 @@ pub trait ClipFiles: Send + Sync {
 pub struct DiskFiles {
     /// The app's hold of the library, which knows where a clip is by now and hears of each write.
     pub library: Arc<Catalogue>,
+    /// The files of the pictures many clips show.
+    pub shelf: Shelf,
     /// The export with the overlay.
     pub export: Exporter,
 }
@@ -133,7 +150,12 @@ impl ClipFiles for DiskFiles {
 
     fn save_trimmed(&self, plan: ExportPlan, source: &Path) -> Result<ClipEntry, Kept> {
         let mut source = Source::open(&self.library, source, &plan)?;
-        run_save(&mut source, plan)
+        let entry = run_save(&mut source, plan)?;
+        // The clip may have a look of its own only since a moment, with no file of it beside the clip yet.
+        if let Err(error) = self.give_films(&entry, entry.sidecar.films()) {
+            tracing::warn!(%error, "editor: a picture of the saved clip is missing");
+        }
+        Ok(entry)
     }
 
     fn save_parts(
@@ -159,6 +181,23 @@ impl ClipFiles for DiskFiles {
         library::input::remove_input(&self.library, entry)
     }
 
+    fn add_film(&self, entry: &ClipEntry, id: FilmId, png: &[u8]) -> io::Result<()> {
+        films::take(&self.library, entry, (id, Origin::Made(png)), &|_| true)
+    }
+
+    fn give_films(&self, entry: &ClipEntry, films: &Films) -> io::Result<()> {
+        self.shelf.give(&self.library, entry, films)
+    }
+
+    fn share_films(&self, entry: &ClipEntry, films: &Films) -> io::Result<()> {
+        self.shelf.take(&self.library, entry, films)
+    }
+
+    fn remove_films(&self, entry: &ClipEntry, films: &[FilmId]) -> io::Result<ClipEntry> {
+        films::remove(&self.library, entry, films);
+        Ok(entry.clone())
+    }
+
     fn export_overlay(
         &self,
         plan: OverlayExportPlan,
@@ -176,7 +215,7 @@ impl ClipFiles for DiskFiles {
             ExportFailure::NoName
         })?;
         let source = now.entry.video_path;
-        let job = OverlayExport { source, name, overlay: plan.overlay };
+        let job = OverlayExport { clip, source, name, overlay: plan.overlay };
         let exported = (self.export)(&job, watch);
         watch.ended();
         let mut sidecar = plan.sidecar;
@@ -225,6 +264,8 @@ pub enum Done {
         source: ClipId,
         result: Result<Box<ClipEntry>, ExportFailure>,
     },
+    /// The files of a clip's look are there for others ([`share`]).
+    Shared(share::Shared),
     /// The open clip's input track was opened (`crate::input`).
     Input {
         id: ClipId,
@@ -232,159 +273,8 @@ pub enum Done {
     },
 }
 
-/// What a write to a clip's own files does.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Op {
-    Rename(String),
-    /// Into the favourites, or out of them.
-    Favourite(bool),
-    /// "Trim this clip": the clip's video cut down to the kept part.
-    Cut(CutPlan),
-    Label(Label),
-    /// Deleted for good, after the label, if any.
-    Delete(Option<Label>),
-    /// The clip's own input overlay; `None` takes it away, and the clip follows its game's again.
-    Overlay(Option<Box<InputOverlay>>),
-    /// "Remove input data": the clip's companion file goes, and its own overlay with it.
-    RemoveInput,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OpKind {
-    Rename,
-    Favourite,
-    Cut,
-    Label,
-    Delete,
-    Overlay,
-    RemoveInput,
-}
-
-impl Op {
-    fn kind(&self) -> OpKind {
-        match self {
-            Self::Rename(_) => OpKind::Rename,
-            Self::Favourite(_) => OpKind::Favourite,
-            Self::Cut(_) => OpKind::Cut,
-            Self::Label(_) => OpKind::Label,
-            Self::Delete(_) => OpKind::Delete,
-            Self::Overlay(_) => OpKind::Overlay,
-            Self::RemoveInput => OpKind::RemoveInput,
-        }
-    }
-}
-
-pub enum Written {
-    Entry(Box<ClipEntry>),
-    Deleted(DeleteOutcome),
-    /// The files were not those the user had seen, so nothing was deleted; the clip as it is now, for
-    /// their next yes.
-    Changed(Box<ClipEntry>),
-}
-
-/// The writes to clips' own files, one at a time (module doc).
-pub struct Writes {
-    files: Arc<dyn ClipFiles>,
-    /// Those that wait for their turn.
-    queue: VecDeque<(ClipId, Op)>,
-    is_busy: bool,
-    /// The newest entry of each clip with writes queued or running.
-    latest: HashMap<ClipId, ClipEntry>,
-}
-
-impl Writes {
-    /// No writes yet; each goes through `files`.
-    pub fn new(files: Arc<dyn ClipFiles>) -> Self {
-        Self { files, queue: VecDeque::new(), is_busy: false, latest: HashMap::new() }
-    }
-
-    /// Queues `op` on the clip of `entry`.
-    pub fn push(&mut self, entry: &ClipEntry, op: Op, jobs: (&Spawner, &Sender<Done>)) {
-        self.latest.entry(entry.id).or_insert_with(|| entry.clone());
-        self.queue.push_back((entry.id, op));
-        self.next(jobs);
-    }
-
-    /// Takes the result of the running write: the newest entry of its clip is the one it left.
-    pub fn finished(
-        &mut self,
-        id: ClipId,
-        result: &Result<Written, Kept>,
-        jobs: (&Spawner, &Sender<Done>),
-    ) {
-        self.is_busy = false;
-        match result {
-            Ok(Written::Entry(entry)) => {
-                self.latest.insert(id, ClipEntry::clone(entry));
-            }
-            Ok(Written::Deleted(_) | Written::Changed(_)) | Err(_) => {
-                // A failed write leaves the next ones of this clip without a known state.
-                self.queue.retain(|(queued, _)| *queued != id);
-            }
-        }
-        if !self.queue.iter().any(|(queued, _)| *queued == id) {
-            self.latest.remove(&id);
-        }
-        self.next(jobs);
-    }
-
-    pub fn is_busy(&self) -> bool {
-        self.is_busy || !self.queue.is_empty()
-    }
-
-    fn next(&mut self, (spawner, done): (&Spawner, &Sender<Done>)) {
-        if self.is_busy {
-            return;
-        }
-        let Some((id, op)) = self.queue.pop_front() else { return };
-        let Some(entry) = self.latest.get(&id).cloned() else { return };
-        self.is_busy = true;
-        let (done, files) = (done.clone(), Arc::clone(&self.files));
-        spawner.spawn_kept(move || {
-            let kind = op.kind();
-            let result = write(&entry, op, files.as_ref());
-            // The editor is gone when nobody listens; the write is on disk either way.
-            let _editor_gone = done.send(Done::Wrote { id, op: kind, result });
-        });
-    }
-}
-
-fn write(entry: &ClipEntry, op: Op, files: &dyn ClipFiles) -> Result<Written, Kept> {
-    let labelled = |entry: &ClipEntry, label: Option<Label>| match label {
-        Some(label) => {
-            files.update_sidecar(entry, &mut |sidecar| sidecar.labels.push(label.clone()))
-        }
-        None => Ok(entry.clone()),
-    };
-    let written = |entry: ClipEntry| Written::Entry(Box::new(entry));
-    let result = match op {
-        Op::Rename(title) => files.rename(entry, &title).map(written),
-        Op::Favourite(is_favourite) => files
-            .update_sidecar(entry, &mut |sidecar| sidecar.favourite = is_favourite)
-            .map(written),
-        // The cut words its own failures: they come from the trim, the check or the swap.
-        Op::Cut(plan) => return files.cut(entry, &plan).map(written),
-        Op::Label(label) => labelled(entry, Some(label)).map(written),
-        Op::Overlay(overlay) => files
-            .update_sidecar(entry, &mut |sidecar| {
-                sidecar.overlay = overlay.as_deref().cloned();
-            })
-            .map(written),
-        Op::RemoveInput => files.remove_input(entry).map(written),
-        // The entry is the one the user saw, or what their own writes since made of it.
-        Op::Delete(label) => labelled(entry, label)
-            .and_then(|_| files.delete(entry, Trigger::Owner))
-            .map(|outcome| match outcome.kept_reason(entry.id) {
-                Some(KeptReason::Changed) => library::read_listed(&entry.video_path)
-                    .map_or(Written::Deleted(outcome), |now| Written::Changed(Box::new(now))),
-                _ => Written::Deleted(outcome),
-            }),
-    };
-    result.map_err(|error| write_sentence(&error))
-}
-
 /// The plain reason a write to a clip's files failed (UW-03).
-fn write_sentence(error: &io::Error) -> Kept {
+pub(super) fn write_sentence(error: &io::Error) -> Kept {
     match error.kind() {
         io::ErrorKind::AlreadyExists => text!("write.name_taken").into(),
         io::ErrorKind::InvalidInput => text!("write.name_empty").into(),
@@ -467,6 +357,8 @@ fn take_newest(sidecar: &mut Sidecar, (id, source): (ClipId, &Path)) {
 /// The clip that parts are saved of, opened once for all of them.
 struct Source<'l> {
     library: &'l Catalogue,
+    /// The clip, and where its video was.
+    clip: (ClipId, PathBuf),
     video: bsp_media::Trimmer,
     input: input::Carried,
 }
@@ -476,6 +368,7 @@ impl<'l> Source<'l> {
     fn open(library: &'l Arc<Catalogue>, video: &Path, plan: &ExportPlan) -> Result<Self, Kept> {
         // Every plan names the clip it is of.
         let clip = plan.sidecar.source_clip.unwrap_or(plan.sidecar.id);
+        let at = (clip, video.to_owned());
         let mut input = input::Carried::of(Arc::clone(library), clip, video);
         let opened = input.source.video().map_err(|source| MediaError::Io {
             action: "open",
@@ -483,7 +376,8 @@ impl<'l> Source<'l> {
             source,
         });
         let video = opened.and_then(|(file, path)| bsp_media::Trimmer::of_file(file, path));
-        Ok(Self { library, video: video.map_err(|error| save_sentence(&error))?, input })
+        let video = video.map_err(|error| save_sentence(&error))?;
+        Ok(Self { library, clip: at, video, input })
     }
 }
 
@@ -508,12 +402,19 @@ fn run_save(source: &mut Source<'_>, plan: ExportPlan) -> Result<ClipEntry, Kept
     })?;
     let mut sidecar = plan.sidecar;
     written(&mut sidecar, &report);
+    let from = (source.clip.0, source.clip.1.as_path());
+    let films = films::give(source.library, from, (sidecar.films(), dst));
+    let films = films.map_err(|source| {
+        remove_temp(dst);
+        save_sentence(&MediaError::Io { action: "write", path: dst.to_owned(), source })
+    })?;
     let input = (&mut source.input.source, part);
-    let entry = library::input::write_new_with(sidecar, dst, input).map_err(|error| {
+    let entry = library::input::write_new_with(&sidecar, dst, input).map_err(|error| {
         tracing::warn!(%error, "editor: the trimmed clip's sidecar was not written");
         remove_temp(dst);
         Kept::from(text!("write.trim_details"))
     })?;
+    films.stay();
     save_picture(source.library, &entry);
     Ok(entry)
 }
@@ -531,11 +432,13 @@ fn run_cut(library: &Arc<Catalogue>, entry: &ClipEntry, plan: &CutPlan) -> Resul
                 .map_err(|error| input::cut_sentence(&error))?;
             Ok((report, part))
         });
+    let films: Vec<_> = entry.sidecar.films().ids().collect();
     let (report, part) = cut.inspect_err(|_| remove_temp(&kept))?;
     // The kept part is the library's from here on.
     let change = |sidecar: &mut Sidecar| plan.apply(sidecar, &report);
     let entry = library::cut_video(library, entry, (&kept, part), change)
         .map_err(|error| cut_sentence(&error))?;
+    films::remove(library, &entry, &films);
     save_picture(library, &entry);
     Ok(entry)
 }

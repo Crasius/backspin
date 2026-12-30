@@ -70,7 +70,7 @@ fn aside(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             ui.set_width(rect.width());
             ui.add_space(tokens::SPACE_M);
-            if stage.session.overlay.is_some() && !stage.layers.is_empty() {
+            if overlay::has_section(stage) {
                 overlay::section::show(ui, stage);
                 if !stage.here.details.is_empty() {
                     divider(ui);

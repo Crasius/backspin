@@ -20,6 +20,11 @@
 //! WGC delivers twice or not at all depends on how busy the machine is, so the run prints them
 //! and asserts only that the counters rise.
 //!
+//! **When the first picture was taken.** A sidecar's `began` is a wall time worked out from the
+//! engine's clock. The run takes one moment on both clocks before it starts and holds each file
+//! against it: `began` with the place of the file's bookmark or kill is the wall time of that
+//! event, and the clip's end is the moment it was asked for ([`check_began`]).
+//!
 //! **Codec.** `BSP_E2E_CODEC=av1`, `hevc` or `h264` picks the codec the session asks for (AV1
 //! by default); every e2e check that reads its files back decodes them with the GPU's own
 //! decoder (`bsp_decode`) on the run's adapter (`crate::e2e_gpu::adapter`) for the
@@ -925,6 +930,7 @@ fn e2e_pattern_window_clip_and_recording_decode_with_every_frame_and_aligned_aud
     let paths = root.paths();
     let trace_dir = start_trace();
     let luid = crate::e2e_gpu::luid_or(crate::e2e_gpu::default_luid());
+    let started = moment();
     let Children { window, load, mut gpu, placement } = start_children_and_place();
     let (sender, events) = mpsc::channel();
     gpu_load_phase(gpu.as_mut(), "starting");
@@ -949,8 +955,8 @@ fn e2e_pattern_window_clip_and_recording_decode_with_every_frame_and_aligned_aud
     let span = Footprint::start(luid, &engine);
     gpu_load_phase(gpu.as_mut(), "recording");
     engine.command(PipelineCommand::ToggleRecording { at: start });
-    let at = metered(&mut recording, frames(8), seam::await_recorded);
-    engine.command(PipelineCommand::Bookmark { at });
+    let bookmark = metered(&mut recording, frames(8), seam::await_recorded);
+    engine.command(PipelineCommand::Bookmark { at: bookmark });
     let at = metered(&mut recording, frames(2), seam::await_recorded);
     let measured = span.end(&engine);
     gpu_load_phase(gpu.as_mut(), "saving");
@@ -992,8 +998,67 @@ fn e2e_pattern_window_clip_and_recording_decode_with_every_frame_and_aligned_aud
         seen.iter().filter(|e| matches!(e, PipelineEvent::CommandFailed { .. })).collect();
     assert!(failures.is_empty(), "{failures:?}");
     check_files(&seen, &paths, trace_dir.as_deref());
+    check_began(&seen, &paths, started, &Asked { start, bookmark, end: at });
     check_input(input, &seen, &paths);
     check_counters(&status.stats, expected, ring_files);
+}
+
+/// One moment on the engine's clock and on the wall clock.
+fn moment() -> (Timestamp, WallTime) {
+    let clock = SharedClock::default();
+    (clock.now(), clock.wall_now())
+}
+
+/// When the run asked for its recording, its bookmark and its files, on the engine's clock.
+struct Asked {
+    start: Timestamp,
+    bookmark: Timestamp,
+    end: Timestamp,
+}
+
+/// Each file's `began` is the wall time of its first picture (module doc, When the first picture
+/// was taken), held against `started`, one moment on both clocks from before the run.
+fn check_began(
+    seen: &[PipelineEvent],
+    paths: &AppPaths,
+    started: (Timestamp, WallTime),
+    asked: &Asked,
+) {
+    // Far more than the two clocks drift apart in a run, far less than a clip is long.
+    let near = 100;
+    let wall = |at: Timestamp| started.1 + at.since(started.0);
+    let off = |found: WallTime, wanted: WallTime| found.as_unix_millis() - wanted.as_unix_millis();
+    let first_kill = asked.end - TimeSpan::from_secs(3);
+    let (engine, wall_clock) = (started.0.as_hns(), started.1.as_unix_millis());
+    println!("one moment: engine {engine} hns, wall {wall_clock} ms");
+    let mut files = vec![
+        (ClipKind::Manual, BOOKMARK.id, asked.bookmark),
+        (ClipKind::Recording, BOOKMARK.id, asked.bookmark),
+    ];
+    if detector_runs() {
+        files.push((ClipKind::Auto, "kill", first_kill));
+    }
+    for (kind, event, at) in files {
+        let sidecar = sidecar_of(paths, &saved(seen, kind));
+        let began = sidecar.began.expect("a new file knows when it began");
+        let marker = sidecar.markers.iter().find(|marker| marker.kind == event);
+        let marker = marker.unwrap_or_else(|| panic!("{kind:?}: {event} in {:?}", sidecar.markers));
+        let event_off = off(began + marker.at, wall(at));
+        println!(
+            "{kind:?}: began at {} ms, {} ms after the run's start and {} ms after the recording \
+             was asked for, {} ms long; its {event} is {event_off} ms off, its end {} ms off the save",
+            began.as_unix_millis(),
+            off(began, started.1),
+            off(began, wall(asked.start)),
+            sidecar.duration.as_millis(),
+            off(began + sidecar.duration, wall(asked.end)),
+        );
+        assert!(event_off.abs() <= near, "{kind:?}: its {event} by the wall clock: {event_off} ms");
+        if kind == ClipKind::Manual {
+            let end_off = off(began + sidecar.duration, wall(asked.end));
+            assert!(end_off.abs() <= near, "the clip ends when it was asked for: {end_off} ms");
+        }
+    }
 }
 
 /// The run's files have their input tracks while the run fed an input log, and none otherwise

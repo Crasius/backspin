@@ -12,8 +12,11 @@ use tracing_subscriber::fmt::MakeWriter;
 
 use bsp_model::addon::AddonId;
 use bsp_model::clip::kinds::{label_of, mark_of};
+use bsp_model::clip::overlay::films::test_support::picture;
+use bsp_model::clip::overlay::films::{Entry, FilmId};
 use bsp_model::clip::{
-    ClipCopy, ClipKind, ClipMarker, SIDECAR_VERSION, Sidecar, VideoCodec, VideoInfo,
+    ClipCopy, ClipKind, ClipMarker, Films, InputOverlay, SIDECAR_VERSION, Sidecar, VideoCodec,
+    VideoInfo,
 };
 use bsp_model::event::{Confidence, EventSource, Mark};
 use bsp_model::game::GameId;
@@ -64,6 +67,13 @@ pub(crate) fn sidecar(id: u128, game: &str, kind: ClipKind, created_ms: i64) -> 
         rounds: Vec::new(),
         matches: Vec::new(),
     }
+}
+
+/// The look of a clip of its own with the pictures `ids`, as its sidecar names them.
+pub(crate) fn films(ids: &[FilmId]) -> InputOverlay {
+    let film = |id: &FilmId| Entry::Film(Box::new(picture(*id, "Logo")));
+    let films = Films { all: ids.iter().map(film).collect(), order: Vec::new() };
+    InputOverlay { films, ..InputOverlay::default() }
 }
 
 /// A marker of the kind `kind` at `secs`, from a game's API.

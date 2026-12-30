@@ -107,6 +107,8 @@ pub struct App {
     section: Section,
     /// What the settings sidebar's search holds.
     settings_query: String,
+    /// Where the overlay page's way back leads, once a clip's inspector opened it.
+    visit: Option<actions::Visit>,
     link: Link,
     recorder_exe: PathBuf,
     toasts: Toasts,
@@ -271,7 +273,8 @@ impl App {
         // A clip the window's card refuses decodes on the one that records.
         bsp_decode::select(self.settings.settings().general.gpu.as_ref());
         self.stage.set_labels(self.settings.settings().auto_clips.verdict_labels);
-        self.stage.set_overlay_defaults(&self.settings.settings().overlay);
+        self.stage.set_overlay_defaults(&self.settings);
+        ui_settings::tidy_pictures(&mut self.settings, self.stage.is_open());
         self.stage.set_presets(&self.settings.settings().export.presets);
         self.stage.set_recorded_keys(self.settings.settings());
         let storage = &self.settings.settings().storage;

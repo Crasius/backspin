@@ -40,7 +40,7 @@ fn a_removed_track_never_comes_back_and_a_lost_one_does() {
 
     let removed = remove_input(&Catalogue::of(&scratch.paths()), &entry).unwrap();
     assert!(removed.sidecar.input_removed && !track.exists());
-    assert_eq!(removed.sidecar.overlay, None);
+    assert_eq!(removed.sidecar.overlay, entry.sidecar.overlay, "what else lies over it stays");
     assert_eq!(read_entry(&entry.video_path).unwrap(), removed);
     assert!(!put_back(&entry, b"track").unwrap(), "though the caller read the clip before");
     assert!(!track.exists());
@@ -147,9 +147,8 @@ impl<'a> Split<'a> {
         meanwhile();
         let mut own = sidecar(number, "cs2", ClipKind::Auto, 2_000);
         own.overlay = self.clip.sidecar.overlay.clone();
-        let made = write_new_with(own, &video, (&mut self.source, part)).unwrap();
+        let made = write_new_with(&own, &video, (&mut self.source, part)).unwrap();
         let has_track = input_path(&video).exists();
-        assert_eq!(made.sidecar.overlay.is_some(), has_track, "nothing is drawn of no track");
         assert_eq!(read_entry(&video).unwrap(), made);
         has_track
     }
@@ -239,11 +238,10 @@ fn the_parts_of_a_clip_that_is_renamed_meanwhile_keep_their_input() {
     assert!(split.part(3, || {}));
 }
 
-/// A clip that never had a track may have an overlay all the same: some of what add-ons draw needs
-/// none. One that lost it before anybody opened it has none to draw of, but what is off stays off: a
+/// The user's own pictures need no track, and neither does some of what add-ons draw. What is off stays off: a
 /// clip with an overlay burnt into its picture would show its game's over that.
 #[test]
-fn a_part_keeps_the_overlay_of_a_clip_that_never_had_a_track() {
+fn a_part_keeps_the_overlay_of_a_clip_without_a_track() {
     for (is_removed, is_on) in [(false, true), (true, true), (false, false), (true, false)] {
         let scratch = Scratch::new("input-part-overlay");
         let entry = clip(&scratch);
@@ -259,9 +257,9 @@ fn a_part_keeps_the_overlay_of_a_clip_that_never_had_a_track() {
         fs::write(&video, b"a part").unwrap();
         let mut own = sidecar(2, "cs2", ClipKind::Auto, 2_000);
         own.overlay = Some(InputOverlay { on: is_on, ..InputOverlay::default() });
-        let made = write_new_with(own, &video, (&mut source, None)).unwrap();
+        let made = write_new_with(&own, &video, (&mut source, None)).unwrap();
         let kept = made.sidecar.overlay.map(|own| own.on);
-        assert_eq!(kept, (!is_removed || !is_on).then_some(is_on), "{is_removed} {is_on}");
+        assert_eq!(kept, Some(is_on), "{is_removed}");
     }
 }
 
@@ -276,7 +274,7 @@ fn a_part_without_a_sidecar_leaves_nothing() {
     fs::create_dir(video.with_extension("json")).unwrap();
     let part = Part::new(&video).unwrap();
     let own = sidecar(2, "cs2", ClipKind::Auto, 2_000);
-    write_new_with(own, &video, (&mut split.source, Some(part))).unwrap_err();
+    write_new_with(&own, &video, (&mut split.source, Some(part))).unwrap_err();
     let names = fs::read_dir(video.parent().unwrap()).unwrap().map(|own| own.unwrap().file_name());
     let mut names: Vec<_> = names.map(|own| own.into_string().unwrap()).collect();
     names.sort();
@@ -383,7 +381,7 @@ fn a_clip_that_stands_there_was_made_whatever_fails_after_that() {
         }
     });
     let new = sidecar(2, "cs2", ClipKind::Auto, 2_000);
-    let made = write_new_with(new, &video, (&mut source, Some(part))).unwrap();
+    let made = write_new_with(&new, &video, (&mut source, Some(part))).unwrap();
     seams::clear();
     reader.borrow_mut().take();
     assert_eq!(read_entry(&made.video_path).unwrap().id, made.id);
@@ -408,7 +406,7 @@ fn whoever_makes_something_of_a_clip_waits_until_nobody_writes_to_it() {
     source.video().unwrap();
     assert!(source.track().unwrap().is_some());
     let part = Some(Part::new(&video).unwrap());
-    write_new_with(sidecar(2, "cs2", ClipKind::Auto, 2_000), &video, (&mut source, part)).unwrap();
+    write_new_with(&sidecar(2, "cs2", ClipKind::Auto, 2_000), &video, (&mut source, part)).unwrap();
     assert_eq!(*waits.borrow(), [None; 4]);
 }
 
@@ -447,7 +445,7 @@ fn nobody_waits_for_a_clip_that_is_looked_for() {
     let video = entry.video_path.with_file_name("part.mp4");
     fs::write(&video, b"a part").unwrap();
     let part = Some(Part::new(&video).unwrap());
-    write_new_with(sidecar(2, "cs2", ClipKind::Auto, 2_000), &video, (&mut source, part)).unwrap();
+    write_new_with(&sidecar(2, "cs2", ClipKind::Auto, 2_000), &video, (&mut source, part)).unwrap();
     seams::clear();
     assert!(input_path(&video).exists());
     let free = free.borrow();

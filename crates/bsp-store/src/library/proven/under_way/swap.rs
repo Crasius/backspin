@@ -32,7 +32,7 @@ use std::io;
 use std::mem;
 use std::path::{Path, PathBuf};
 
-use bsp_model::clip::{Interrupted, Sidecar};
+use bsp_model::clip::{Films, Interrupted, Sidecar};
 use bsp_model::ids::ClipId;
 use bsp_model::time::QpcClock;
 use serde::{Deserialize, Serialize};
@@ -290,11 +290,10 @@ impl<'s> Found<'s> {
         let mut own = self.of.sidecar.clone();
         (own.id, own.source_clip) = (self.of.own, Some(clip));
         (own.interrupted, own.brought_back) = (Some(self.side), true);
-        // They are the other one's.
+        // They are the other one's, and so are the films' files.
         own.copies.clear();
-        if self.track.is_none() {
-            // As for each clip without a track (`crate::library::input::write_new_with`).
-            own.overlay = own.overlay.filter(|own| !own.on);
+        if let Some(overlay) = &mut own.overlay {
+            overlay.films = Films::default();
         }
         own
     }

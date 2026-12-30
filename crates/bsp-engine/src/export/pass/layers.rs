@@ -1,4 +1,4 @@
-//! The layers add-ons draw over the clip, on an exported frame: the same lists of shapes the player
+//! What add-ons draw over the clip, on an exported frame: the same lists of shapes the player
 //! showed, from the file the app gathered them in (`bsp_draw::reel`), drawn without the add-ons
 //! (`bsp_draw::layer`); the card lays them over the picture (`bsp_gpu::Composer`).
 //!
@@ -7,6 +7,7 @@
 //!   file (`super::beside`).
 //! - **Only what changed** goes to the card. A layer that looks as on the frame before is neither
 //!   painted nor sent again.
+//! - **Between the films** (`super::films`): each layer goes to its place in the stack the file's head tells.
 //! - A file that does not read fails the export: a video without the layers it was asked for would
 //!   look finished and is not.
 
@@ -17,7 +18,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::Scope;
 
 use bsp_draw::layer::Painter;
-use bsp_draw::reel::Reader;
+use bsp_draw::reel::{Reader, Reel};
 use bsp_gpu::{Composer, GpuDevice, Layer};
 use bsp_model::time::{Clock, TimeSpan};
 use bsp_model::units::FrameSize;
@@ -45,6 +46,8 @@ pub(crate) struct Painted {
 /// One layer while a pass is painted.
 #[derive(Default)]
 struct Shown {
+    /// Its place among all that lies over the clip.
+    place: usize,
     painter: Painter,
     on_card: OnCard,
 }
@@ -62,7 +65,8 @@ enum OnCard {
 
 /// What is new on one layer.
 struct Change {
-    layer: usize,
+    /// Its place in the stack.
+    place: usize,
     /// `None` when nothing of it shows any more.
     picture: Option<Placed>,
 }
@@ -73,9 +77,9 @@ struct Placed {
     pixels: Vec<u8>,
 }
 
-/// Whether `file` is one of layers, asked before anything else of an export begins.
-pub(crate) fn readable(file: &Path) -> Result<(), ExportError> {
-    Layers::open(file).map(drop)
+/// What the head of the layers' `file` says, asked before anything else of an export begins.
+pub(crate) fn head(file: &Path) -> Result<Reel, ExportError> {
+    Layers::open(file).map(|layers| layers.0.reel().clone())
 }
 
 impl Layers {
@@ -92,8 +96,9 @@ impl Layers {
         clock: &dyn Clock,
         (free, painted): (&Receiver<Vec<u8>>, &Giver<Vec<Change>>),
     ) -> Result<Painted, ExportError> {
-        let mut layers: Vec<Shown> = Vec::new();
-        layers.resize_with(self.0.reel().layers as usize, Shown::default);
+        let reel = self.0.reel();
+        let own = |layer| Shown { place: reel.place_of_layer(layer), ..Shown::default() };
+        let mut layers: Vec<Shown> = (0..reel.layers).map(own).collect();
         let mut worked = TimeSpan::ZERO;
         for at in times {
             let before = clock.now();
@@ -120,7 +125,7 @@ impl Layers {
         let whole = self.0.reel().size;
         let shown = self.0.at(at_us).map_err(ExportError::Layers)?;
         let mut changes = Vec::new();
-        for (layer, (own, shown)) in layers.iter_mut().zip(shown).enumerate() {
+        for (own, shown) in layers.iter_mut().zip(shown) {
             let painted = shown.and_then(|shown| own.painter.paint(shown, whole, frame));
             let now = painted.map_or(OnCard::Nothing, |painted| OnCard::Picture(painted.number));
             if now == own.on_card {
@@ -133,7 +138,7 @@ impl Layers {
                 pixels.extend_from_slice(painted.pixels);
                 Placed { origin: painted.origin, size: painted.size, pixels }
             });
-            changes.push(Change { layer, picture });
+            changes.push(Change { place: own.place, picture });
         }
         Ok(changes)
     }
@@ -171,13 +176,13 @@ impl Ahead {
         device: &GpuDevice,
         composer: &mut Composer,
     ) -> Result<(), ExportError> {
-        for Change { layer, picture } in self.next()? {
+        for Change { place, picture } in self.next()? {
             let own = picture.as_ref().map(|Placed { origin, size, pixels }| Layer {
                 origin: *origin,
                 size: *size,
                 pixels,
             });
-            composer.set_layer(device, layer, own)?;
+            composer.set_layer(device, place, own)?;
             if let Some(Placed { pixels, .. }) = picture {
                 // A painter that is done takes no buffer back.
                 let _painter_done = self.used.send(pixels);
@@ -227,7 +232,7 @@ mod tests {
                         let ([left, top], [width, height]) = (own.origin, own.size);
                         [left, top, width, height]
                     });
-                    (change.layer, placed)
+                    (change.place, placed)
                 };
                 changes.into_iter().map(place).collect()
             });
@@ -245,7 +250,7 @@ mod tests {
             let at = [left, 30.0];
             Drawing::new(160.0, 90.0).rect(at, [80.0, 30.0], 0.0, Color::Rgba(255, 255, 255, 255))
         };
-        let reel = Reel { size: [160.0, 90.0], rate: [50, 1], layers: 1 };
+        let reel = Reel { size: [160.0, 90.0], rate: [50, 1], layers: 1, films: Vec::new() };
         let mut writer = Writer::new(File::create(&file).unwrap(), &reel).unwrap();
         let frames = vec![Drawing::new(160.0, 90.0), white(40.0), white(40.0), white(20.0)];
         let stands = Stands { middle: [0.5, 0.5], size: [160.0, 90.0] };
@@ -266,6 +271,6 @@ mod tests {
 
         // A pass that begins in the middle knows nothing of the one before.
         assert_eq!(changes(&file, &times[2..4]).0[0], first[1]);
-        assert!(matches!(readable(&dir.join("gone.bin")), Err(ExportError::Layers(_))));
+        assert!(matches!(head(&dir.join("gone.bin")), Err(ExportError::Layers(_))));
     }
 }

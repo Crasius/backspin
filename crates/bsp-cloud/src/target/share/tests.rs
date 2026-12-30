@@ -114,6 +114,8 @@ fn a_file_of_another_clip_is_never_replaced() {
     let refused = refused.unwrap_err();
     assert!(matches!(refused, TransferError::Target(ref e) if e.is(Problem::Rejected)));
     assert_eq!(files_under(&folder), ["cs2/clip.json", "cs2/clip.mp4"], "nothing began");
+    let named = RemoteRef::named("cs2/clip.mp4".to_owned());
+    assert_eq!(target.is_replaced(&named, Bench::CLIP), Ok(true));
 
     // The other clip came while the upload was under way.
     fs::remove_file(there.join("clip.json")).unwrap();
@@ -136,6 +138,7 @@ fn a_file_of_another_clip_is_never_replaced() {
     target.abort(&session).unwrap();
 
     fs::write(there.join("clip.json"), Bench::SIDECAR).unwrap();
+    assert_eq!(target.is_replaced(&named, Bench::CLIP), Ok(false));
     bench.upload(&target, &video, true).unwrap();
     assert_eq!(fs::read(there.join("clip.mp4")).unwrap(), bytes(3500));
 }

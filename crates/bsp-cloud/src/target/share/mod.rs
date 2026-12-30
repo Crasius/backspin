@@ -23,7 +23,8 @@
 //! may have put one under the very name an upload wants. A rename would replace it without a word,
 //! and it may be the only copy. So the sidecar beside the place is read before the first byte and
 //! again before the rename: one that names another clip refuses the upload ([`Problem::Rejected`]),
-//! for the video and for everything beside it. The clip's own files are replaced.
+//! for the video and for everything beside it, and its files stay when our copy is deleted. The clip's
+//! own files are replaced.
 //!
 //! # Proof
 //! [`Target::stat`] reads the whole file back past Windows' cache (`FILE_FLAG_NO_BUFFERING`),
@@ -572,6 +573,17 @@ impl Target for ShareTarget {
             at += u64::try_from(read).unwrap_or(0);
         }
         Ok(at - range.start)
+    }
+
+    /// By the sidecar beside it (module doc, Another clip's files): a look at the bytes would read
+    /// all of them over the network.
+    fn is_replaced(&self, remote: &RemoteRef, clip: ClipId) -> Result<bool, TargetError> {
+        self.connect()?;
+        match self.is_ours(&self.path_of(&remote.object)?, Some(clip)) {
+            Ok(()) => Ok(false),
+            Err(error) if error.is(Problem::Rejected) => Ok(true),
+            Err(error) => Err(error),
+        }
     }
 
     fn delete(&self, remote: &RemoteRef) -> Result<(), TargetError> {

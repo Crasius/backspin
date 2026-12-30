@@ -578,6 +578,11 @@ impl Target for SignedTarget {
         self.told_of(fetched)
     }
 
+    /// Nothing takes an object's place: the service names each anew.
+    fn is_replaced(&self, _remote: &RemoteRef, _clip: ClipId) -> Result<bool, TargetError> {
+        Ok(false)
+    }
+
     fn delete(&self, remote: &RemoteRef) -> Result<(), TargetError> {
         self.remove(&remote.object)
     }

@@ -161,7 +161,7 @@ impl S3Target {
         self
     }
 
-    fn sends_checksums(&self) -> bool {
+    pub fn keeps_checksums(&self) -> bool {
         self.checksum.load(Ordering::Relaxed)
     }
 
@@ -351,7 +351,7 @@ impl Target for S3Target {
         let name = place::full_name(prefix, &object.name)?;
         // Where the target's own checksum is the proof, none is sent.
         let is_sent = object.is_single() || self.proof == Proof::Ahead;
-        let checksum = object.checksum && is_sent && self.sends_checksums();
+        let checksum = object.checksum && is_sent && self.keeps_checksums();
         let clip = object.clip;
         let session =
             |upload_id, held| Session { object: name.clone(), upload_id, held, checksum, clip };
@@ -472,7 +472,7 @@ impl Target for S3Target {
     }
 
     fn stat(&self, remote: &RemoteRef) -> Result<RemoteStat, TargetError> {
-        self.head(&remote.object, self.sends_checksums())
+        self.head(&remote.object, self.keeps_checksums())
     }
 
     fn read(
@@ -497,7 +497,7 @@ impl Target for S3Target {
     }
 
     fn delete(&self, remote: &RemoteRef) -> Result<(), TargetError> {
-        versions::delete_all(self, &remote.object)
+        versions::delete_all(self, &remote.object, remote.etag.as_deref())
     }
 
     fn hang_up(&self) {

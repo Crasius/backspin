@@ -168,7 +168,7 @@ pub fn bare_etag(etag: &str) -> String {
 
 /// Whether a bare `ETag` has the form an MD5 or a multipart `ETag` has, so a differing value
 /// means differing bytes, not another kind of `ETag`.
-fn md5_kind(bare: &str) -> bool {
+pub fn md5_kind(bare: &str) -> bool {
     let (digest, count) = bare.split_once('-').map_or((bare, None), |(d, c)| (d, Some(c)));
     let counted = count.is_none_or(|count| count.parse::<u32>().is_ok_and(|count| count > 0));
     Md5::from_hex(digest).is_some() && counted

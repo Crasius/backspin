@@ -173,7 +173,7 @@ fn bring_back(
     } else if let Err(error) = marked {
         Some(kept!("stays.not_marked", error = error.to_string()))
     } else {
-        let refused = delete_copy(line, copy).err();
+        let refused = delete_copy(line, entry.id, copy).err();
         refused.map(|error| words.stays_refused(error.what))
     };
     if let Some(why) = stays {
@@ -300,7 +300,8 @@ pub(in crate::copies) fn run(
                 return Err(words.nothing_deleted());
             }
             site.place.unshare(entry.id, &copy)?;
-            delete_copy(line.as_ref(), &copy).map_err(|error| words.not_deleted(error.what))?;
+            delete_copy(line.as_ref(), entry.id, &copy)
+                .map_err(|error| words.not_deleted(error.what))?;
             let message = forget_copy(site, (&entry, &copy))
                 .map_err(|error| words.deleted_still_named(error.to_string()))?;
             Ok((Outcome::Changed, Some(words.deleted()), message))

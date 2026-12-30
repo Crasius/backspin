@@ -632,6 +632,57 @@ fn a_delete_removes_every_version_and_marker_of_the_name_and_no_other() {
     }
 }
 
+/// Two PCs on one bucket: what the other one put under the name after our object stays.
+#[test]
+fn a_delete_leaves_what_another_pc_put_in_the_objects_place() {
+    let listed = |entries: &[(&str, &str)]| {
+        let mut body = "<ListVersionsResult><IsTruncated>false</IsTruncated>".to_owned();
+        for (id, etag) in entries {
+            write!(
+                body,
+                "<Version><Key>clips/cs2/a.mp4</Key><VersionId>{id}</VersionId>\
+                 <ETag>&quot;{etag}&quot;</ETag></Version>"
+            )
+            .unwrap();
+        }
+        body.push_str("<DeleteMarker><Key>clips/cs2/a.mp4</Key><VersionId>m</VersionId>");
+        body.push_str("</DeleteMarker></ListVersionsResult>");
+        answer("200 OK", &[], &body)
+    };
+    let gone = || answer("204 No Content", &[], "");
+    let canned = serve(vec![
+        // Ours is the newest: it goes with what it replaced and the marker.
+        listed(&[("v3", "ours"), ("v2", "before")]),
+        gone(),
+        gone(),
+        gone(),
+        // Another PC wrote after us.
+        listed(&[("v5", "theirs"), ("v4", "ours"), ("v2", "before")]),
+        gone(),
+        gone(),
+        // Ours is no longer there.
+        listed(&[("v5", "theirs")]),
+        // A target that lists no versions.
+        s3_error("501 Not Implemented", "NotImplemented"),
+        answer("200 OK", &[("Content-Length", "10"), ("ETag", "\"theirs\"")], ""),
+    ]);
+    let target = target(&canned, false);
+    let ours = remote(Some("\"ours\""));
+    target.delete(&ours).unwrap();
+    for _case in 0..3 {
+        assert_eq!(target.delete(&ours).unwrap_err().problem, Problem::Replaced);
+    }
+    let requests = canned.requests();
+    let deleted: Vec<_> = requests
+        .iter()
+        .filter(|request| request.starts_with("DELETE "))
+        .filter_map(|request| request.split("versionId=").nth(1)?.split('&').next())
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(deleted, ["v3", "v2", "m", "v4", "v2"]);
+    assert_eq!(requests.len(), 10);
+}
+
 #[test]
 fn a_target_that_lists_no_versions_deletes_the_version_the_object_names_or_by_name() {
     let canned = serve(vec![

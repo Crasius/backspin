@@ -77,6 +77,8 @@ fn only_what_is_here_and_changed_is_behind() {
     fs::remove_file(&input).unwrap();
     fs::remove_file(&picture).unwrap();
     assert_eq!(names(&entry, &copy, false), [SIDECAR], "what was lost here stays there");
+    let unproven = CloudCopy { verified: false, ..copy.clone() };
+    assert!(names(&entry, &unproven, false).is_empty(), "no word of a copy without a proof");
     entry.modified = WallTime::from_unix_millis(TimeSpan::from_secs(1).as_millis());
     assert!(names(&entry, &copy, true).is_empty(), "it goes with its new video");
 }

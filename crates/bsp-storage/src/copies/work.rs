@@ -243,8 +243,8 @@ fn copy(bench: &Bench, entry: &ClipEntry) -> Result<Stored, Failure> {
     if let Err(error) = journal::remove(&journal) {
         tracing::warn!("The journal of clip {} stays: {error}", entry.id);
     }
-    if let Some(before) = before.filter(|before| is_left_over(before, &copy))
-        && let Err(error) = delete_copy(bench.target.as_ref(), &before)
+    if let Some(before) = before.filter(|before| verified && is_left_over(before, &copy))
+        && let Err(error) = delete_copy(bench.target.as_ref(), entry.id, &before)
     {
         tracing::warn!("The replaced copy of clip {} stays: {error}", entry.id);
     }

@@ -403,6 +403,13 @@ impl Target for FakeTarget {
     fn delete(&self, remote: &RemoteRef) -> Result<(), TargetError> {
         self.failing(Call::Delete)?;
         let mut state = self.state();
+        let is_other = |own: &String| {
+            let found = state.objects.get(&remote.object);
+            found.is_some_and(|found| bare_etag(&found.etag) != bare_etag(own))
+        };
+        if remote.etag.as_ref().is_some_and(is_other) {
+            return Err(TargetError::new(Problem::Replaced, "another object took its place"));
+        }
         state.deleted += 1;
         state.objects.remove(&remote.object).map(|_| ()).ok_or_else(|| missing("object"))
     }

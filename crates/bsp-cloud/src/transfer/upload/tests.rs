@@ -458,6 +458,7 @@ fn a_target_with_another_kind_of_etag_gives_an_unverified_copy() {
     assert_eq!(uploaded.verdict, Verdict::Unverified(Doubt::OtherKindOfEtag));
     let copy = bench.upload_to(&target, &video);
     assert!(!copy.verified, "recorded, and never a reason to remove the file");
+    assert_eq!(target.objects(), [OBJECT], "no sidecar tells other PCs of it");
     assert_eq!(copy.etag, "\"opaque-4\"", "the ETag the target reports, for the reads");
 }
 

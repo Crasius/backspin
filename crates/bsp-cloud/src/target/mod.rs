@@ -47,7 +47,7 @@ use bsp_model::time::TimeSpan;
 use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
-use crate::verify::Md5;
+use crate::verify::{Md5, bare_etag};
 
 /// Bytes of one ranged read of [`read_whole`] (our own).
 const READ: u64 = 4 << 20;
@@ -106,7 +106,20 @@ pub trait Target: Send + Sync {
         into.came(read).map_err(|_told_by_the_sink| TargetError::stopped(text!("call.read")))?;
         Ok(u64::try_from(read).unwrap_or(0))
     }
-    /// Deletes a stored object (module doc, Deleting).
+    /// Whether something else took the place of the object `remote` names, a file of `clip`; asked
+    /// before it is deleted. One that is gone was not replaced.
+    fn is_replaced(&self, remote: &RemoteRef, _clip: ClipId) -> Result<bool, TargetError> {
+        match self.stat(remote) {
+            Ok(stat) => {
+                let differs = |own: &String| bare_etag(own) != bare_etag(&stat.etag);
+                Ok(remote.etag.as_ref().is_some_and(differs))
+            }
+            Err(error) if error.is(Problem::Missing) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+    /// Deletes a stored object (module doc, Deleting). With an `ETag` in `remote`, one that took its
+    /// place stays, and the answer is [`Problem::Replaced`].
     fn delete(&self, remote: &RemoteRef) -> Result<(), TargetError>;
     /// Closes every connection to the target now; a call in flight on another thread fails at
     /// once instead of waiting on its socket. Later calls connect anew.

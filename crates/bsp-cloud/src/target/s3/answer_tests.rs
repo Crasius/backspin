@@ -211,7 +211,12 @@ fn a_list_of_versions_gives_every_version_and_marker_with_its_id() {
     let page = versions_page(xml).unwrap();
     let name = "a & b.mp4".to_owned();
     let marker = "4_z61_f40_d2022_m23_c004_v04_t0050".to_owned();
-    assert_eq!(page.versions, [(name.clone(), "v1".to_owned()), (name.clone(), marker)]);
+    let of = |id: &str, etag: Option<&str>| Version {
+        key: name.clone(),
+        id: id.to_owned(),
+        etag: etag.map(str::to_owned),
+    };
+    assert_eq!(page.versions, [of("v1", Some("\"85f3\"")), of(&marker, None)]);
     assert_eq!(page.next, Some((name, "v1".to_owned())));
 
     let last = versions_page(

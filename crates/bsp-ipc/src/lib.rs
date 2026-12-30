@@ -17,6 +17,7 @@
 //!   the process token's SID and a medium integrity label), remote clients are rejected
 //!   (`PIPE_REJECT_REMOTE_CLIENTS`), the server creates the first instance exclusively and the
 //!   client checks the pipe's owner.
+//! - [`Worker`]: an export worker, whose lines over its standard streams are `protocol::worker`.
 //! - [`SingleInstance`]: one recorder, one app, one host and one keeper per storage per session.
 //!
 //! A server never waits on its clients: every queue towards a client is bounded and drops what
@@ -38,16 +39,17 @@ pub mod protocol;
 mod server;
 mod session;
 pub mod storage;
+mod worker;
 
 pub use client::{BUSY_WAIT, ClientEvent, DisconnectReason, IpcClient, PipeClient, PipeEvent};
 pub use host::{HostClient, HostEvent, HostPipe, HostServer, host_pipe_name};
 pub use instance::{APP, HOST, RECORDER, SingleInstance};
 pub use protocol::export::{
-    DecodeLack, EXPORT_PAUSE, EXPORT_RESUME, ExportStep, GAIN_UNCHANGED, SoundAsk, Undecodable,
-    VideoAsk,
+    DecodeLack, ExportFailure, ExportJob, ExportNotice, ExportStep, GAIN_UNCHANGED, SoundAsk,
+    Undecodable, VideoAsk,
 };
-pub use protocol::export::{EXPORT_ARG, EXPORT_CANCEL, ExportFailure, ExportJob, ExportNotice};
-pub use protocol::media::{MEDIA_ARG, MEDIA_WHOLE, MediaNotice};
+pub use protocol::media::{MEDIA_WHOLE, MediaNotice};
+pub use protocol::worker::{JobNotice, Line, ToWorker, WORKER_ARG};
 pub use protocol::{Command, Notice, Protocol, RecorderPipe, RunningProgram};
 pub use server::{
     ClientId, FromClient, IpcServer, MAX_CLIENTS, NoticeSender, PipeSender, PipeServer,
@@ -56,6 +58,9 @@ pub use storage::{
     StorageClient, StorageEvent, StoragePipe, StorageServer, storage_data_pipe_name,
     storage_instance, storage_pipe_name,
 };
+#[cfg(any(test, feature = "test-support"))]
+pub use worker::test_support;
+pub use worker::{Words, Worker};
 
 use frame::FrameError;
 

@@ -20,7 +20,7 @@ use std::path::Path;
 
 use backspin_contract::clip::{ClipId, Span};
 use backspin_contract::op::{Compose, Cover, FaultKind, Track};
-use bsp_ipc::{MEDIA_ARG, MEDIA_WHOLE, MediaNotice};
+use bsp_ipc::{MEDIA_WHOLE, MediaNotice, ToWorker};
 use bsp_model::clip::{AudioTrackInfo, ClipKind, ClipMarker, MarkerKind, SIDECAR_VERSION, Sidecar};
 use bsp_model::game::GameId;
 use bsp_model::ids;
@@ -147,7 +147,7 @@ pub(crate) fn compose(studio: &Studio, compose: &Compose, work: Work<'_>) -> Res
         tracks,
         fade_out: time(compose.fade_out),
     });
-    let made = media(studio, (&job, Some(&name)), &clips, work)?;
+    let made = media(studio, (job, Some(&name)), &clips, work)?;
     measured(&mut sidecar, &made);
     sidecar.kinds = kinds(&clips);
     sidecar.keep_markers(moments(&clips, &made));
@@ -179,7 +179,7 @@ pub(crate) fn copied(
     let name = name.map_err(|error| failed("The new clip has no place", &error))?;
     let destination = name.video();
     let of = std::slice::from_ref(clip);
-    let made = media(studio, (&job(destination), Some(&name)), of, work)?;
+    let made = media(studio, (job(destination), Some(&name)), of, work)?;
     measured(&mut sidecar, &made);
     let mut track = input::Source::of(studio.library.catalogue(), clip.id, &clip.video_path);
     let copy = copied_track(&mut track, destination).unwrap_or_else(|error| {
@@ -201,23 +201,19 @@ fn copied_track(track: &mut input::Source, destination: &Path) -> io::Result<Opt
 /// another clip goes.
 pub(crate) fn media(
     studio: &Studio,
-    (job, name): (&MediaJob, Option<&ClipName>),
+    (job, name): (MediaJob, Option<&ClipName>),
     clips: &[ClipEntry],
     work: Work<'_>,
 ) -> Result<MediaMade> {
-    let text = job.to_json().map_err(|error| failed("The job", &error))?;
-    let file = studio.scratch(work.addon, "json")?;
-    let job = (MEDIA_ARG, &*text, &file);
-    let made = worker::run(&*studio.program, job, name, work.cancel, &mut |line| {
-        match MediaNotice::from_line(line)? {
-            MediaNotice::Progress(done) => {
-                #[expect(clippy::cast_precision_loss, reason = "a part of a thousand")]
-                (work.told)(done.min(MEDIA_WHOLE) as f32 / MEDIA_WHOLE as f32);
-                None
-            }
-            MediaNotice::Made(made) => Some(Ok(made)),
-            MediaNotice::Failed { reason, detail } => Some(Err((reason, detail))),
+    let job = (ToWorker::Media(job), name);
+    let made = worker::run(&*studio.program, job, work.cancel, &mut |notice| match notice {
+        MediaNotice::Progress(done) => {
+            #[expect(clippy::cast_precision_loss, reason = "a part of a thousand")]
+            (work.told)(done.min(MEDIA_WHOLE) as f32 / MEDIA_WHOLE as f32);
+            None
         }
+        MediaNotice::Made(made) => Some(Ok(made)),
+        MediaNotice::Failed { reason, detail } => Some(Err((reason, detail))),
     })?;
     is_of(clips).inspect_err(|_| drop(name.map(|name| Scratch(name.video().to_path_buf()))))?;
     Ok(made)

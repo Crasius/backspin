@@ -55,6 +55,8 @@ mod areas;
 #[cfg(test)]
 mod areas_measure;
 #[cfg(test)]
+mod arranged;
+#[cfg(test)]
 mod audit;
 #[cfg(test)]
 mod export;

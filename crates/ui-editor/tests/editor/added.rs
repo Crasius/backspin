@@ -120,6 +120,11 @@ impl Host {
         told.sent.iter().filter(|message| matches!(message, ToHost::Act { .. })).count()
     }
 
+    /// Whether the app sent such a message.
+    pub fn sent(&self, is_it: impl Fn(&ToHost) -> bool) -> bool {
+        self.0.borrow().sent.iter().any(is_it)
+    }
+
     /// The add-on answers anew: `id`, wherever it was asked for last, shows this from now on.
     pub fn now_shows(&self, id: &str, content: Content) {
         let mut told = self.0.borrow_mut();
@@ -517,7 +522,7 @@ fn the_user_moves_a_layer_and_the_add_on_paints_nothing_again() {
 }
 
 /// A part of the clip's details: a heading, a field that opens its list, and a tool for the head.
-fn tags(is_alone: bool) -> Vec<(Contribution, Content)> {
+pub fn tags(is_alone: bool) -> Vec<(Contribution, Content)> {
     let click = |mut node: Node, on: On, action: u32| {
         node.on = vec![Reaction { on, action }];
         node
@@ -551,7 +556,7 @@ fn tags(is_alone: bool) -> Vec<(Contribution, Content)> {
 }
 
 /// The actions the user did since the last call.
-fn acted(host: &Host) -> Vec<u32> {
+pub fn acted(host: &Host) -> Vec<u32> {
     let sent = std::mem::take(&mut host.0.borrow_mut().sent);
     let actions = sent.into_iter().filter_map(|message| match message {
         ToHost::Act { action, .. } => Some(action),

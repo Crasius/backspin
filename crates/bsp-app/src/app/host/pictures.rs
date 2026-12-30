@@ -129,6 +129,19 @@ impl Shelf {
         });
     }
 
+    /// Lets every texture go; what is drawn next is read anew.
+    pub fn forget(&self) {
+        let Inner { slots, memory, games, .. } = &mut *self.0.borrow_mut();
+        slots.retain(|id, slot| {
+            let is_kept = !matches!(slot.state, State::Ready(_));
+            if !is_kept {
+                memory.remove(id);
+            }
+            is_kept
+        });
+        games.clear();
+    }
+
     /// These clips may have other pictures now; an empty list means any clip may.
     pub fn clips_changed(&self, clips: &[ClipId]) {
         self.0.borrow_mut().changed(|slot| match &slot.picture {

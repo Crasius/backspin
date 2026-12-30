@@ -113,9 +113,12 @@ pub fn content(content: &Content) -> Result<(), Refused> {
         }
         Content::Frames(drawings) => drawings.iter().try_for_each(alone),
         Content::Menu(all) => menu(all),
-        Content::Nothing | Content::Cards(_) | Content::Storage(_) | Content::Clips { .. } => {
-            Ok(())
-        }
+        // What a point takes has bounds of its own (`crate::point`), and nobody lays it out.
+        Content::Nothing
+        | Content::Cards(_)
+        | Content::Storage(_)
+        | Content::Value(_)
+        | Content::Clips { .. } => Ok(()),
     }
 }
 
@@ -358,7 +361,7 @@ fn kind(own: &Kind, level: usize, size: &mut Size) -> Result<(), Refused> {
             size.nodes += clips.len();
             true
         }
-        Kind::Player(_) | Kind::Region { .. } | Kind::Original => {
+        Kind::Player(_) | Kind::Region { .. } | Kind::Original | Kind::Added | Kind::Guest(_) => {
             size.nodes += PART;
             true
         }
@@ -383,6 +386,8 @@ fn kind(own: &Kind, level: usize, size: &mut Size) -> Result<(), Refused> {
         | Kind::Scroll
         | Kind::Card
         | Kind::Section { .. }
+        | Kind::Titled { .. }
+        | Kind::Arranged(_)
         | Kind::Setting { .. }
         | Kind::Spacer
         | Kind::Divider

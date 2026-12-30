@@ -83,6 +83,8 @@ mod tests {
     }
 
     impl App for Counting {
+        fn forget_pictures(&mut self, _ctx: &egui::Context) {}
+
         fn logic(&mut self, _ctx: &egui::Context) {
             self.logic += 1;
         }

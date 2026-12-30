@@ -1,5 +1,6 @@
 {
   "areas": {
+    "nothing": "Nothing here",
     "more": "More",
     "more_hint": "What other add-ons show here",
     "picture": "Picture",

@@ -1,0 +1,153 @@
+//! A turn of the player ([`turn`]): what the decode thread sent goes to its place, the clock moves on, and
+//! whoever drives it hears what to show, when to come again and whether the interface has something new.
+//!
+//! - **News** ([`Turn::is_news`]). The interface draws again only for what it shows: another state,
+//!   another picture while paused, and while playing the position's next mark ([`Core::watch`]) or, for
+//!   what lies over the picture, every picture. It is told once and then not again until it looked
+//!   ([`Core::look`]).
+
+use std::time::Duration;
+
+use bsp_model::time::TimeSpan;
+
+use super::core::{Core, REST};
+use super::{inbox, transport};
+use crate::clock::{repaint_after, span_to_duration};
+use crate::render::Picture;
+use crate::state::PlayerState;
+
+/// The shortest wait between two turns while playing. Our guard against a rate of nonsense.
+const MIN_INTERVAL: Duration = Duration::from_millis(1);
+
+/// What a turn leaves to whoever drives the player.
+pub(super) struct Turn {
+    /// The picture to show from now on, when it is another one.
+    pub(super) picture: Option<Picture>,
+    /// Pictures whose time was over before they could show.
+    pub(super) late: u64,
+    /// When the next turn is due; none until the decode thread or a command asks for one.
+    pub(super) next: Option<Duration>,
+    /// The interface has something to draw (module doc).
+    pub(super) is_news: bool,
+    /// The pictures' graphics device is to go ([`Core::rest`]).
+    pub(super) is_resting: bool,
+}
+
+/// What the interface shows of the player, as far as it draws anew when that changes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Glance {
+    state: PlayerState,
+    is_held: bool,
+    picture: Option<usize>,
+    mark: Option<i64>,
+}
+
+/// What the interface knows of the player, and what it wants to know (module doc).
+#[derive(Debug, Default)]
+pub(super) struct News {
+    /// The step of the position it shows; none: it draws with every picture.
+    pub(super) marks: Option<TimeSpan>,
+    seen: Glance,
+    /// It was told of something newer than `seen`.
+    is_told: bool,
+}
+
+impl News {
+    /// The interface looked and saw `seen`.
+    pub(super) fn look(&mut self, seen: Glance) {
+        (self.seen, self.is_told) = (seen, false);
+    }
+
+    /// Whether it has to be told of `now`.
+    fn tell(&mut self, now: Glance) -> bool {
+        let is_news = !self.is_told && now != self.seen;
+        self.is_told |= is_news;
+        is_news
+    }
+}
+
+impl Glance {
+    pub(super) fn of(core: &Core) -> Self {
+        let steps = core.news.marks.filter(|_| core.state == PlayerState::Playing);
+        let (picture, mark) = match steps {
+            // Its first picture counts, whatever the marks.
+            Some(step) => {
+                let is_there = core.frames.shown().map(|_| 0);
+                (is_there, Some(core.position().as_hns() / step.as_hns()))
+            }
+            None => (core.frames.shown(), None),
+        };
+        Self { state: core.state, is_held: core.held.is_some(), picture, mark }
+    }
+}
+
+/// Takes what the decode thread sent and moves the clock on.
+pub(super) fn turn(core: &mut Core) -> Turn {
+    if let Some(decode) = &core.decode {
+        // From here on a played frame rings, until one waits in the queue again (below): none is
+        // sent between the last look into the channel and the sleep that follows this turn.
+        decode.progress().set_hungry(true);
+    }
+    let received = inbox::receive(core);
+    let released = transport::release(core);
+    let consumed = core.state == PlayerState::Playing && inbox::advance(core);
+    rest_scrub(core);
+    if let Some(decode) = &core.decode {
+        decode.progress().set_hungry(core.frames.upcoming().is_none());
+        if received || released || consumed {
+            decode.unpark();
+        }
+    }
+    // After the read of the clock and the sound: the null output's take never meets it.
+    #[cfg(feature = "test-support")]
+    if let Some(audio) = &core.audio {
+        audio.null_look(&core.env.wake);
+    }
+    let is_news = core.news.tell(Glance::of(core));
+    Turn {
+        picture: core.frames.take_upload(),
+        late: core.frames.take_late(),
+        next: next_turn(core),
+        is_news,
+        is_resting: core.is_resting,
+    }
+}
+
+/// Asks for the exact frame once a scrub rested.
+fn rest_scrub(core: &mut Core) {
+    let now = core.env.clock.now();
+    let Some(scrub) = core.scrub.take_if(|scrub| now.since(scrub.since) >= REST) else { return };
+    if let Some(video) = core.paused_video() {
+        core.request(scrub.at, true, &video);
+    }
+}
+
+/// How long nothing changes by itself; none for as long as nobody asks.
+fn next_turn(core: &Core) -> Option<Duration> {
+    if let Some(scrub) = core.scrub {
+        let left = REST - core.env.clock.now().since(scrub.since);
+        return Some(span_to_duration(left).max(MIN_INTERVAL));
+    }
+    // A play that waits for its first picture: the decode thread rings with it.
+    if core.state != PlayerState::Playing || core.held.is_some() {
+        return None;
+    }
+    let (position, pace) = (core.position(), (core.rate, core.speed));
+    if core.rate.is_backward() {
+        return Some(interval(core));
+    }
+    let end = core.stop_at.map_or(core.duration(), |stop| stop.min(core.duration()));
+    let upcoming = core.frames.upcoming().filter(|_| !core.is_unseen);
+    let due = upcoming.map_or(end, |at| at.min(end));
+    Some(repaint_after(Some(due), position, pace, Duration::MAX))
+}
+
+/// The time between two of the clip's frames at the rate and speed it plays at.
+pub(super) fn interval(core: &Core) -> Duration {
+    let clip = core.clip.as_ref();
+    let frame = clip.map_or(TimeSpan::ZERO, |clip| clip.frame_rate.frame_duration());
+    // Percent of real time, at least the slowest speed's.
+    let pace = u32::try_from(core.rate.times().unsigned_abs()).unwrap_or(1).max(1)
+        * u32::from(core.speed.percent()).max(1);
+    (span_to_duration(frame) * 100 / pace).max(MIN_INTERVAL)
+}

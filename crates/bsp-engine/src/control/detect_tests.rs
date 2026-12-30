@@ -73,7 +73,7 @@ fn filled_ring() -> Arc<SharedRing> {
 }
 
 /// A session's live state on `ring`, its video 60 fps.
-fn live_on(ring: Arc<SharedRing>) -> Live {
+pub(super) fn live_on(ring: Arc<SharedRing>) -> Live {
     let specs = SessionSpecs::default();
     specs.set_video(video_spec(60));
     Live::without_threads(ring, Arc::new(specs))
@@ -82,9 +82,9 @@ fn live_on(ring: Arc<SharedRing>) -> Live {
 /// A control thread's state driven by the test: a run of `game` that holds the capture and
 /// buffers on a ring the test fills ([`Harness::new`]), or the runs the test's sightings begin
 /// ([`Harness::with_runs`]), each pipeline that starts a test stage (`Scope::with_test_stages`),
-/// so no test opens a device or a capture; their clips written by a real disk thread into a folder of the
-/// test's own. The push, poll, stats and runs tests use it too; it follows no watcher scan and
-/// no settings change, so it starts no listener.
+/// so no test opens a device or a capture; their clips written by a real disk thread into a folder
+/// of the test's own. The push, poll, stats and runs tests use it too; it follows no watcher scan
+/// and no settings change, so it starts no listener.
 pub(super) struct Harness {
     pub(super) control: Control,
     clock: ManualClock,
@@ -461,11 +461,17 @@ impl Harness {
     /// Stops the engine the way the control thread does (`Control::shutdown`), which waits for
     /// every queued clip, and returns everything published, from the harness's start on.
     pub(super) fn shutdown(self) -> Vec<PipelineEvent> {
+        let (seen, root) = self.stop();
+        std::fs::remove_dir_all(root).unwrap();
+        seen
+    }
+
+    /// [`Harness::shutdown`] with its folder left, for a disk thread that goes on writing.
+    pub(super) fn stop(self) -> (Vec<PipelineEvent>, PathBuf) {
         let Self { control, reports, published, mut seen, root, .. } = self;
         control.shutdown(&reports);
         seen.extend(published.try_iter());
-        std::fs::remove_dir_all(root).unwrap();
-        seen
+        (seen, root)
     }
 }
 

@@ -30,7 +30,10 @@
 //! - **What a replacement leaves out** and other add-ons stand in is found behind a quiet button at
 //!   its end ([`more`]).
 //! - A region an add-on opens is the same, with that add-on's own tree as the surface ([`region`]).
+//! - **How the others stand to each other** is said by the add-on whose region it is, and by the one
+//!   that shows an area its own way ([`arranged`]).
 
+mod arranged;
 mod besides;
 mod composed;
 mod more;
@@ -40,6 +43,7 @@ pub(crate) mod region;
 mod tests;
 mod walk;
 
+use std::iter::once;
 use std::ops::Deref;
 
 use backspin_contract::area::{self, Side};
@@ -50,6 +54,8 @@ use egui::{Rect, ScrollArea, Sense, Ui, UiBuilder, Vec2, vec2};
 use ui_theme::theme::tokens;
 use ui_theme::theme::{self, Palette};
 
+pub use arranged::Arranger;
+pub(crate) use arranged::Guests;
 pub(crate) use composed::{Composition, Level, is_for};
 pub use composed::{Held, SeenIn};
 pub(crate) use walk::Keys;
@@ -101,9 +107,15 @@ pub trait Surface {
         None
     }
 
-    /// What add-ons have in `area` now by an older way than an area ([`Held`]).
+    /// What add-ons have in `area` now by an older way than an area ([`Held`]). While that stands
+    /// elsewhere ([`Painter::has_moved`]) it draws `area` without it.
     fn held(&self, _area: &str) -> Vec<Held> {
         Vec::new()
+    }
+
+    /// The add-on that says how those beside what is in `area` stand to each other.
+    fn arranger(&self, _area: &str) -> Option<Arranger<'_>> {
+        None
     }
 }
 
@@ -201,7 +213,7 @@ pub fn resolve(
     Stood {
         is_replaced: own.instead.is_some(),
         is_wrapped: !own.around.is_empty(),
-        has_beside: !own.beside.is_empty(),
+        has_beside: own.has_beside(),
     }
 }
 
@@ -410,7 +422,7 @@ impl Stand<'_> {
 
     fn walk_middle(&mut self, ui: &Ui, painter: &mut Painter<'_>, width: f32, walk: &mut Walk<'_>) {
         let (at, composed) = (self.at, self.own);
-        let (own, beside) = besides::widths(ui, painter, (at, composed), width);
+        let (own, beside) = besides::widths(ui, painter, self, width);
         match &composed.instead {
             Some(level) => {
                 self.then(Next::Surface).walk_view(ui, painter, (level, own), walk);
@@ -419,6 +431,13 @@ impl Stand<'_> {
                 }
             }
             None => self.then(Next::Surface).walk(ui, painter, own, walk),
+        }
+        besides::arranged(painter, self, |d, (node, id)| {
+            d.begin(ui, node, id, width);
+            walk.tree(ui, d, once((node, id)), width);
+        });
+        if besides::more_high(composed) > 0.0 {
+            more::go(ui, painter, self, walk);
         }
         for ((_, shown), width) in composed.beside.iter().zip(beside) {
             let Ok(level) = shown else {
@@ -478,11 +497,15 @@ impl Stand<'_> {
             }
             None => self.then(Next::Surface).draw(ui, painter, own),
         }
-        besides::draw(ui, painter, (self.at, composed), &split.beside);
+        besides::draw(ui, painter, self, &split.beside);
+        let more = besides::more_high(composed);
+        if let Some(last) = split.beside.last().filter(|_| more > 0.0) {
+            more::show(ui, painter, self, (last.with_min_y(last.bottom() - more), false));
+        }
     }
 
     fn middle_high(&mut self, ui: &Ui, painter: &mut Painter<'_>, width: f32) -> f32 {
-        let beside = besides::sizes(ui, painter, (self.at, self.own), width);
+        let beside = besides::sizes(ui, painter, self, width);
         let own = self.inmost_high(ui, painter, beside.left(width));
         beside.high(own)
     }

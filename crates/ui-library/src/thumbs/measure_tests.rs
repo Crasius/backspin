@@ -58,7 +58,7 @@ fn work(queue: &Mutex<Vec<Request>>, tier: &Mutex<DiskTier>, maker: &Maker) {
             if queue.is_empty() { None } else { Some(queue.remove(0)) }
         };
         let Some(request) = next else { return };
-        load(&request, tier, maker).unwrap();
+        load(&request, tier, maker, drop).unwrap();
     }
 }
 

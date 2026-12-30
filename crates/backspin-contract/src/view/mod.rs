@@ -9,6 +9,7 @@
 //! to it ([`When`]), hands ([`Hand`]) and a behaviour of its own ([`Behaviour`]).
 
 mod action;
+mod arrange;
 mod fill;
 mod hands;
 pub mod icons;
@@ -26,6 +27,7 @@ use crate::{Blob, is_default};
 pub use action::{
     Counted, Drop, EmptyWall, MenuEntry, On, Reaction, Refuses, Shows, Spot, Takes, Value,
 };
+pub use arrange::{Arrange, Arranged, Guest};
 pub use fill::{Fill, Fit, Stop};
 pub use hands::{
     Above, Behaviour, Button, Effect, Gesture, Hand, HandAt, Held, Keys, Need, Phase, Place, Point,
@@ -466,7 +468,7 @@ impl Node {
             }
             Kind::Drawing(own) => own.each_part(&mut |part| words.push(part.look.said())),
             Kind::Tokens { tokens, .. } => words.extend(tokens.iter().map(String::as_str)),
-            Kind::Section { title } => words.push(title),
+            Kind::Section { title } | Kind::Titled { title } => words.push(title),
             Kind::Message { text } | Kind::Flash { text, .. } => words.push(text),
             Kind::Meter { text, detail, .. } => {
                 words.push(text);
@@ -533,6 +535,9 @@ impl Node {
             | Kind::Player(_)
             | Kind::Region { .. }
             | Kind::Original
+            | Kind::Added
+            | Kind::Arranged(_)
+            | Kind::Guest(_)
             | Kind::Newer => {}
         }
     }

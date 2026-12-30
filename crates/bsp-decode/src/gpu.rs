@@ -1,13 +1,15 @@
-//! The adapter a process decodes on and its vendor's backend.
+//! The adapters a process decodes on and their vendors' backends.
 //!
-//! - **The adapter rule:** the settings' `general.gpu` when set and there, else DXGI's
-//!   high-performance adapter (`bsp_gpu::AdapterChoice::of_setting`): the adapter that records,
-//!   so "this GPU records it and plays it" is one adapter's answer. Each binary names its choice
-//!   with [`select`] at its start and whenever the settings' GPU changes; every [`process`] after
-//!   that decodes there. The adapter is looked up at the first [`process`] after a [`select`], off
-//!   the UI thread, and kept until the next [`select`] or until a card comes, goes or gets another
-//!   driver (`bsp_gpu::Topology`). A lookup that found none is not kept. No second adapter is
-//!   tried when the first refuses a clip.
+//! - **Two adapters may decode**, and on most PCs they are one:
+//!   - The one that **draws** the window ([`draw_with`]). Its pictures lie on the device that shows them,
+//!     so the app has one device, and nothing is copied between two cards.
+//!   - The one that **records** ([`select`], [`recording`]): the settings' `general.gpu` when set and
+//!     there, else DXGI's high-performance adapter (`bsp_gpu::AdapterChoice::of_setting`). It plays
+//!     what it recorded, so a clip the first one refuses, such as AV1 on an old card, still plays
+//!     ([`open`]).
+//! - **Looked up late.** An adapter is looked up at the first [`process`] or [`recording`] after its
+//!   choice, off the UI thread, and kept until the next choice or until a card comes, goes or gets another
+//!   driver (`bsp_gpu::Topology`). A lookup that found none is not kept.
 //! - **The backend follows the vendor id alone:** `0x10de` NVDEC, `0x1002` AMF, `0x8086`
 //!   oneVPL, every other vendor [`DecodeError::NoBackend`]. Nothing stands in.
 //! - **Tests** (feature `test-support`): [`process`] answers the pattern backend, which decodes
@@ -17,9 +19,11 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bsp_gpu::{Adapter, AdapterChoice, GpuDevice, Topology};
+use bsp_media::VideoConfig;
 use bsp_model::control::FullChroma;
 use bsp_model::settings::GpuChoice;
 
+use crate::decoder::Decoder;
 use crate::error::DecodeError;
 
 /// NVIDIA's, AMD's and Intel's PCI vendor ids.
@@ -154,25 +158,60 @@ impl<T> Selection<T> {
     }
 }
 
-static SELECTION: Mutex<Selection<Topology>> =
+/// The adapter that records.
+static RECORDS: Mutex<Selection<Topology>> =
     Mutex::new(Selection { choice: AdapterChoice::HighPerformance, found: None });
+/// The adapter that draws the window; none before there is one, and where none draws it.
+static DRAWS: Mutex<Option<Selection<Topology>>> = Mutex::new(None);
 
-/// Decode on the settings' `gpu`, or the high-performance adapter without one (module doc).
+/// The settings' `gpu` records, or the high-performance adapter without one (module doc).
 pub fn select(gpu: Option<&GpuChoice>) {
     let choice = AdapterChoice::of_setting(gpu);
-    let mut selection = SELECTION.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut selection = RECORDS.lock().unwrap_or_else(PoisonError::into_inner);
     if selection.choice != choice {
         *selection = Selection { choice, found: None };
     }
 }
 
-/// The adapter the process decodes on (module doc); the first call after a [`select`] looks it up.
+/// The adapter with `luid` draws the window from now on, or none does (module doc).
+pub fn draw_with(luid: Option<u64>) {
+    let mut selection = DRAWS.lock().unwrap_or_else(PoisonError::into_inner);
+    *selection = luid.map(|luid| Selection { choice: AdapterChoice::Luid(luid), found: None });
+}
+
+/// The adapter the process's clips decode on first (module doc).
 pub fn process() -> Result<Gpu, DecodeError> {
+    let drawing = DRAWS.lock().unwrap_or_else(PoisonError::into_inner).as_mut().map(look_up);
+    // One without a decoder of ours, or gone since, leaves the clips to the other.
+    drawing.and_then(Result::ok).map_or_else(recording, Ok)
+}
+
+/// The adapter that records (module doc).
+pub fn recording() -> Result<Gpu, DecodeError> {
+    look_up(&mut RECORDS.lock().unwrap_or_else(PoisonError::into_inner))
+}
+
+/// A decoder of `config`'s stream whose frames are textures, with room for `frames` of them held at
+/// once, and the adapter it runs on: [`process`], or [`recording`] when that one refuses the clip.
+pub fn open(config: &VideoConfig, frames: usize) -> Result<(Decoder, Gpu), DecodeError> {
+    let on = |gpu: Gpu| Decoder::textures(&gpu, config, frames).map(|made| (made, gpu));
+    let first = process()?;
+    let luid = first.luid();
+    let refused = match on(first) {
+        Err(refused) if !refused.is_failure() => refused,
+        opened => return opened,
+    };
+    match recording() {
+        Ok(other) if other.luid() != luid => on(other),
+        _ => Err(refused),
+    }
+}
+
+fn look_up(selection: &mut Selection<Topology>) -> Result<Gpu, DecodeError> {
     #[cfg(any(test, feature = "test-support"))]
     if !crate::pattern::hardware_held() {
         return Ok(Gpu::pattern(crate::pattern::Plan::default()));
     }
-    let mut selection = SELECTION.lock().unwrap_or_else(PoisonError::into_inner);
     selection.gpu(Topology::is_current, |choice| {
         // The cards first: one that comes while the adapter is looked up is seen the next time.
         let cards = Topology::now().map_err(|error| {

@@ -57,6 +57,7 @@ mod select;
 mod tile;
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use backspin_contract::view::Shows;
 use bsp_model::clip::preview::PreviewPiece;
@@ -85,6 +86,7 @@ pub use self::grid::DrawnCard;
 pub(crate) use self::grid::Hand;
 pub use self::grid::rail::RailDrawn;
 pub use self::head::HEAD_DRAG_ROOM;
+pub use self::hover::overlay::CORNERS as HOVER_CORNERS;
 
 /// The settings the page links to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -207,6 +209,8 @@ pub struct View<'a> {
     pub has_pointer_come: bool,
     /// Something an add-on opened stands over the page and takes the keys first.
     pub is_covered: bool,
+    /// Pictures of clips off screen may be made now: nothing plays, on this page or in a game.
+    pub may_fill: bool,
     /// The export presets in menu order: the clip menu's Export; none without them.
     pub exports: &'a [ExportPreset],
     /// The recording settings a game runs on now: the clip menu's Re-encode; without them Re-encode
@@ -237,6 +241,7 @@ impl<'a> View<'a> {
             copies: None,
             has_pointer_come: true,
             is_covered: false,
+            may_fill: true,
             exports: &[],
             recordings: None,
             places: None,
@@ -285,6 +290,13 @@ impl<'a> View<'a> {
         self
     }
 
+    /// Whether pictures of clips off screen may be made now ([`Self::may_fill`]).
+    #[must_use]
+    pub fn with_fill(mut self, may_fill: bool) -> Self {
+        self.may_fill = may_fill;
+        self
+    }
+
     /// Whether the user brought the pointer to where it stands (`hover::rest`); a view that is not
     /// told takes every pointer as the user's.
     #[must_use]
@@ -307,8 +319,11 @@ pub(crate) struct ViewState {
     /// The clip the user opened last: its tile carries the accent ring (with the viewer as the full
     /// view, the clip it showed last).
     pub opened: Option<ClipId>,
-    /// The user's multi-selection (`select`).
+    /// The user's multi-selection (`select`), the order of the wall it was last held against, and
+    /// what the frame reads of it.
     pub selection: Selection,
+    pub held_against: u64,
+    pub(in crate::ui) picked: Option<Rc<card::answer::Picked>>,
     /// What add-ons put on the page.
     pub added: added::State,
     /// [`View::is_covered`] last frame, for the head, which is drawn before the page.
@@ -348,14 +363,17 @@ impl Page<'_> {
     }
 
     /// The clips in the wall's order: sorted, filtered, searched.
-    fn order(&self) -> Vec<ClipId> {
-        let shown = self.model.shown();
-        self.derived
-            .order()
-            .iter()
-            .filter_map(|&index| shown.get(index))
-            .map(|entry| entry.id)
-            .collect()
+    fn order(&self) -> Rc<[ClipId]> {
+        self.derived.clips().clone()
+    }
+
+    /// Lets go of the selected clips the wall does not show any more, once for each new order.
+    fn keep_selection(&mut self) {
+        let arranged = self.derived.arranged();
+        if self.state.selection.is_empty() || self.state.held_against != arranged {
+            self.state.selection.keep_shown(|clip| self.derived.place(clip).is_some());
+            self.state.held_against = arranged;
+        }
     }
 }
 
@@ -416,9 +434,8 @@ pub(crate) fn show(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) {
     page.state.is_covered = view.is_covered;
     added::walls::take(page);
     page.derive();
-    let order = page.order();
-    page.state.selection.keep_shown(&order);
-    select::keys(ui, page, &order);
+    page.keep_selection();
+    select::keys(ui, page, &page.order());
     added::rail::keys(ui, page, view);
     added::menu::keys(ui, page, ui_view::KeyTurn::Last);
     let panel_width = if page.state.details.is_open() { tokens::DETAILS_WIDTH } else { 0.0 };

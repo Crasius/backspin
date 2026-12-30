@@ -77,6 +77,7 @@ use ui_widgets::feedback::job_card::{self, Act};
 use ui_widgets::feedback::toast;
 
 use self::close::Close;
+pub(super) use self::queue::Word;
 use self::queue::{Effect, Event, JobId, Make, Order, Queue, Told};
 use self::worker::{Processes, Tell, Worker, Workers};
 use super::App;
@@ -136,19 +137,14 @@ pub struct Exports {
 }
 
 impl Exports {
-    /// An empty queue whose workers keep their job files in `job_dir`; every export's thread asks
-    /// for the layers of add-ons through `layers`.
-    pub fn new(
-        ctx: &Context,
-        clock: &Arc<dyn Clock>,
-        job_dir: &Path,
-        layers: layers::Layers,
-    ) -> Self {
+    /// An empty queue; every export's thread asks for the layers of add-ons through `layers`, which come
+    /// in a file in `dir`.
+    pub fn new(ctx: &Context, clock: &Arc<dyn Clock>, dir: &Path, layers: layers::Layers) -> Self {
         let (tell, told) = mpsc::channel();
         layers.wake_with(ctx);
         Self {
             queue: Queue::default(),
-            workers: Box::new(Processes::new(job_dir.to_path_buf(), layers.clone())),
+            workers: Box::new(Processes::new(dir.to_path_buf(), layers.clone())),
             worker: None,
             gatherer: layers::Gatherer::new(layers),
             tell,
@@ -357,7 +353,11 @@ fn tick(app: &mut App, ctx: &Context) {
         if told == Told::Gone && app.exports.worker.as_ref().is_some_and(|(of, _)| *of == id) {
             app.exports.worker = None;
         }
+        let has_ended = told == Told::Gone;
         feed(app, Event::Told(id, told));
+        if has_ended && app.exports.worker.is_none() {
+            app.exports.workers.rest();
+        }
     }
     let queue = &app.exports.queue;
     if is_watching(queue) {

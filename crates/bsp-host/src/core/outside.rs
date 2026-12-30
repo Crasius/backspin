@@ -115,7 +115,7 @@ impl Core {
         let library = self.parts.shared.library.known().unwrap_or_default();
         let ids: HashSet<&ClipId> = clips.iter().collect();
         let has = |own: &[ClipId]| ids.is_empty() || own.iter().any(|id| ids.contains(id));
-        let is_about = |about: &About| match about {
+        let is_about = |about: &About| match about.itself() {
             About::Clip(id) | About::Frames { clip: id, .. } => has(&[*id]),
             About::Clips(ids) => has(ids),
             About::Library(game) => {
@@ -127,7 +127,7 @@ impl Core {
             // Who asked for clips of the wall read them, and hears of it above.
             About::Wall
             | About::None
-            | About::Whether
+            | About::Whether(_)
             | About::Game(_)
             | About::Shown(_)
             | About::Own(_) => false,

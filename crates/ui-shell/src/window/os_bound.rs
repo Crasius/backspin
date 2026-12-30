@@ -1,0 +1,419 @@
+//! The window with Windows itself: a real one, its messages and Windows' own loops. The rules it
+//! follows are tested beside them (`due`, `life`, `pace`); here is what only the real system shows.
+//!
+//! The window is the test's own, takes no focus, has no place in the taskbar and stands beyond every
+//! display. It draws with Windows' software renderer (`super::make`), so no graphics card is needed.
+//! The window's thread runs [`run`]. The test is the hand: it hears of every pass and blocks on the
+//! one it waits for.
+
+mod measure_tests;
+
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use bsp_model::time::{ManualClock, TimeSpan, Timestamp, WallTime};
+use egui::{Color32, ColorImage, TextureHandle, TextureOptions, ViewportCommand};
+use winit::platform::windows::EventLoopBuilderExtWindows as _;
+
+use super::life::GRACE;
+use super::*;
+use crate::Frame;
+use crate::platform::hand::Hand;
+
+/// A pass as the app under test saw it.
+#[derive(Clone, Debug, PartialEq)]
+struct Pass {
+    /// The page's size, for a drawn pass; none for the logic alone.
+    page: Option<[u32; 2]>,
+    /// The window's size at that moment.
+    window: [u32; 2],
+    is_minimized: bool,
+    is_asked_to_close: bool,
+    /// The turns of the mouse wheel that came with it.
+    wheel: usize,
+    /// How often the pictures had started over.
+    starts: usize,
+    /// Whether the picture of the page is on its way to the device.
+    is_new_picture: bool,
+}
+
+/// What the app under test does in its next logic.
+type Deed = Box<dyn FnOnce(&mut Probe, &egui::Context) + Send>;
+
+/// A page with one picture, which tells of its passes and does what the test says.
+struct Probe {
+    window: Hand,
+    passes: Sender<Pass>,
+    deeds: Receiver<Deed>,
+    picture: Option<TextureHandle>,
+    /// How many times the pictures start over without this one, which is still on its way.
+    escapes: usize,
+    starts: usize,
+    /// It does not let the window close, and wants a drawn pass instead.
+    is_held_open: bool,
+}
+
+impl Probe {
+    fn pass(&self, ctx: &egui::Context, page: Option<[u32; 2]>) -> Pass {
+        let is_wheel = |event: &&egui::Event| matches!(event, egui::Event::MouseWheel { .. });
+        ctx.input(|input| Pass {
+            page,
+            window: self.window.inside(),
+            is_minimized: input.viewport().minimized == Some(true),
+            is_asked_to_close: input.viewport().close_requested(),
+            wheel: input.events.iter().filter(is_wheel).count(),
+            starts: self.starts,
+            is_new_picture: false,
+        })
+    }
+
+    fn tell(&self, pass: Pass) {
+        // The test is over when nobody listens.
+        let _is_over = self.passes.send(pass);
+    }
+}
+
+impl App for Probe {
+    fn logic(&mut self, ctx: &egui::Context) {
+        while let Ok(deed) = self.deeds.try_recv() {
+            deed(self, ctx);
+        }
+        if self.is_held_open && ctx.input(|input| input.viewport().close_requested()) {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
+        }
+        self.tell(self.pass(ctx, None));
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &Frame<'_>) {
+        let rect = ui.max_rect();
+        let is_new_picture = self.picture.is_none();
+        let picture = self.picture.get_or_insert_with(|| {
+            let image = ColorImage::filled([4, 4], Color32::GREEN);
+            ui.ctx().load_texture("probe", image, TextureOptions::LINEAR)
+        });
+        let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+        ui.painter().image(picture.id(), rect, uv, Color32::WHITE);
+        let size = rect.size() * ui.ctx().pixels_per_point();
+        #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a page")]
+        let page = [size.x.round() as u32, size.y.round() as u32];
+        self.tell(Pass { is_new_picture, ..self.pass(ui.ctx(), Some(page)) });
+    }
+
+    fn forget_pictures(&mut self, _ctx: &egui::Context) {
+        self.starts += 1;
+        match self.escapes.checked_sub(1) {
+            Some(left) => self.escapes = left,
+            None => self.picture = None,
+        }
+    }
+}
+
+/// A window that runs, and the test's hold on it.
+struct Rig {
+    clock: ManualClock,
+    ctx: egui::Context,
+    window: Hand,
+    tell: Tell,
+    passes: Receiver<Pass>,
+    deeds: Sender<Deed>,
+    thread: JoinHandle<Result<(), Problem>>,
+}
+
+impl Rig {
+    /// Opens the window and waits for its first frame.
+    fn open() -> Self {
+        let clock = ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(0));
+        let (passes, heard) = channel();
+        let (deeds, done) = channel();
+        let (opened, open) = channel();
+        let own = clock.clone();
+        let thread = std::thread::spawn(move || {
+            let viewport = ViewportBuilder::default()
+                .with_title("ui-shell test")
+                .with_inner_size([400.0, 300.0])
+                .with_position([-20_000.0, -20_000.0])
+                .with_active(false)
+                .with_taskbar(false);
+            let mut events = EventLoop::<Event>::with_user_event();
+            let events = events.with_any_thread(true).build()?;
+            let tell = Tell::to(&events);
+            let app = Box::new(move |ctx: &egui::Context, window: &Window| {
+                let window = Hand::on(window);
+                opened.send((ctx.clone(), window, tell)).expect("the test waits");
+                Box::new(Probe {
+                    window,
+                    passes,
+                    deeds: done,
+                    picture: None,
+                    escapes: 0,
+                    starts: 0,
+                    is_held_open: false,
+                }) as Box<dyn App>
+            });
+            let setup = Setup { viewport, clock: Arc::new(own), ahead: Ahead::none(), app };
+            run_on(events, setup)
+        });
+        let (ctx, window, tell) = open.recv().expect("the window opens");
+        let rig = Self { clock, ctx, window, tell, passes: heard, deeds, thread };
+        rig.until(|pass| pass.page.is_some());
+        rig
+    }
+
+    /// Blocks until a pass is as `is_wanted` says.
+    fn until(&self, is_wanted: impl Fn(&Pass) -> bool) -> Pass {
+        loop {
+            let pass = self.passes.recv().expect("the window runs");
+            // The output of a test that hangs here names what it heard last.
+            eprintln!("{pass:?}");
+            if is_wanted(&pass) {
+                return pass;
+            }
+        }
+    }
+
+    /// Asks for a pass, a second after the last one, so neither the display's rhythm nor that of a
+    /// window nobody sees holds it back.
+    fn ask(&self) {
+        self.clock.advance(TimeSpan::from_secs(1));
+        self.ctx.request_repaint();
+    }
+
+    /// Has the app do `deed` in its next logic, and asks for that.
+    fn have(&self, deed: impl FnOnce(&mut Probe, &egui::Context) + Send + 'static) {
+        self.deeds.send(Box::new(deed)).expect("the window runs");
+        self.ask();
+    }
+
+    /// Has the window's thread do `deed` to its window.
+    fn meddle(&self, deed: impl FnOnce(&mut Open) + Send + 'static) {
+        self.tell.tell(Event::Meddle(Box::new(deed)));
+    }
+
+    /// Blocks until nobody waits for a pass any more. The passes till then.
+    fn settle(&self) -> Vec<Pass> {
+        let mut passes = Vec::new();
+        loop {
+            let (tell, told) = channel();
+            self.meddle(move |open| tell.send(open.rests()).expect("the test waits"));
+            if told.recv().expect("the window runs") {
+                passes.extend(self.passes.try_iter());
+                return passes;
+            }
+            // One comes, or came just now.
+            self.clock.advance(TimeSpan::from_secs(1));
+            passes.push(self.until(|_pass| true));
+        }
+    }
+
+    /// Takes the window's device away, as a driver's update does.
+    fn lose_device(&self) {
+        let (done, lost) = channel();
+        self.meddle(move |open| {
+            // An end of the window would show in the test's next wait.
+            let _end = open.lose(&"a test took it");
+            done.send(()).expect("the test waits");
+        });
+        lost.recv().expect("the window's thread took the device");
+    }
+
+    /// Has the display take no frame any more, until there is another device.
+    fn stall(&self) {
+        let (done, stalled) = channel();
+        self.meddle(move |open| {
+            open.stall();
+            done.send(()).expect("the test waits");
+        });
+        stalled.recv().expect("the window's thread took the slots");
+    }
+
+    /// Closes the window, which ends it without a problem.
+    fn close(self) {
+        let (done, is_told) = channel();
+        self.have(move |_probe, ctx| {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+            done.send(()).expect("the test waits");
+        });
+        is_told.recv().expect("the window runs");
+        // The window hears of it with the pass after, whose time has come only when the clock goes on.
+        self.clock.advance(TimeSpan::from_secs(1));
+        assert!(self.end().is_none());
+    }
+
+    /// Blocks until the window has closed, and says what made it, if it was a problem.
+    fn end(self) -> Option<Problem> {
+        self.thread.join().expect("the window's thread does not panic").err()
+    }
+}
+
+/// Regression: the app's own Close only took effect with the next input.
+#[test]
+fn a_window_the_app_closes_ends_without_another_input() {
+    let rig = Rig::open();
+    rig.close();
+}
+
+/// A trim is saved while the window is minimized and closed from the taskbar: the app holds the
+/// window open, asks for a drawn pass, which alone ends the save, and closes then.
+#[test]
+fn a_minimized_window_held_open_gets_the_drawn_pass_it_asks_for_and_closes() {
+    let rig = Rig::open();
+    rig.have(|probe, _ctx| probe.is_held_open = true);
+    rig.window.minimize();
+    rig.until(|pass| pass.is_minimized);
+    rig.window.close();
+    rig.ask();
+    rig.until(|pass| pass.is_asked_to_close);
+    rig.ask();
+    let drawn = rig.until(|pass| pass.page.is_some());
+    assert!(drawn.is_minimized);
+    rig.have(|probe, _ctx| probe.is_held_open = false);
+    rig.close();
+}
+
+/// Regression: input that reached a minimized window was kept, given to every pass of the logic and
+/// acted when the window came back.
+#[test]
+fn what_reaches_a_minimized_window_does_not_act_when_it_comes_back() {
+    let rig = Rig::open();
+    rig.window.minimize();
+    rig.until(|pass| pass.is_minimized);
+    for _turn in 0..3 {
+        rig.window.turn_wheel();
+    }
+    // This one is asked for after the wheel turned, so the pass that does it had it before.
+    rig.have(|_probe, ctx| ctx.request_repaint());
+    for _pass in 0..3 {
+        rig.ask();
+        rig.until(|pass| pass.is_minimized);
+    }
+    rig.window.restore();
+    let drawn = rig.until(|pass| pass.page.is_some());
+    assert_eq!((drawn.wheel, drawn.is_minimized), (0, false));
+    rig.window.turn_wheel();
+    rig.until(|pass| pass.wheel == 1);
+    rig.close();
+}
+
+#[test]
+fn a_window_minimized_for_the_grace_comes_back_with_a_new_device_and_its_pictures() {
+    let rig = Rig::open();
+    rig.window.minimize();
+    rig.until(|pass| pass.is_minimized);
+    rig.clock.advance(GRACE);
+    rig.ctx.request_repaint();
+    rig.until(|pass| pass.starts == 1);
+    rig.window.restore();
+    let drawn = rig.until(|pass| pass.page.is_some());
+    assert!(drawn.is_new_picture && !drawn.is_minimized, "{drawn:?}");
+    rig.close();
+}
+
+#[test]
+fn a_lost_device_is_made_anew_with_every_picture_on_it() {
+    let rig = Rig::open();
+    rig.lose_device();
+    // The first frame asked for another one, which may still have been drawn on the old device.
+    let drawn = rig.until(|pass| pass.page.is_some() && pass.starts > 0);
+    assert!(drawn.is_new_picture, "{drawn:?}");
+    rig.close();
+}
+
+/// A worker's picture may still be on its way to its owner when all are let go of. It was on the
+/// device that is gone and would stay empty.
+#[test]
+fn a_picture_its_owner_got_too_late_is_noticed_and_made_anew() {
+    let rig = Rig::open();
+    let (done, is_told) = channel();
+    rig.have(move |probe, _ctx| {
+        // They start over with the device and once more before the next frame.
+        probe.escapes = 2;
+        done.send(()).expect("the test waits");
+    });
+    is_told.recv().expect("the window runs");
+    rig.lose_device();
+    let drawn = rig.until(|pass| pass.page.is_some());
+    assert!(!drawn.is_new_picture, "{drawn:?}");
+    rig.until(|pass| pass.is_new_picture);
+    rig.close();
+}
+
+/// Regression: a frame drawn when the window had its new size came a step behind the edge
+/// (`crate::platform::edge`).
+#[test]
+fn the_frame_of_a_new_size_is_drawn_before_the_window_has_it() {
+    let rig = Rig::open();
+    let was = rig.window.inside();
+    for (name, size) in [
+        ("grows", [was[0] + 60, was[1] + 40]),
+        ("shrinks", [was[0] - 60, was[1] - 40]),
+        ("one side each way", [was[0] + 30, was[1] - 60]),
+    ] {
+        let before = rig.window.inside();
+        rig.window.size_inside(size);
+        let drawn = rig.until(|pass| pass.page == Some(size));
+        assert_eq!(drawn.window, before, "{name}");
+        assert_eq!(rig.window.inside(), size, "{name}");
+    }
+    rig.close();
+}
+
+/// While a hand sizes the window or has its menu open, Windows runs a loop of its own inside one
+/// message, and winit's does not come round.
+///
+/// Regression: the frame after the first one there was asked for inside the paint message, which
+/// Windows took as answered with it, and the window stood still until the loop's end.
+#[test]
+fn a_loop_of_windows_own_holds_up_neither_a_worker_s_frame_nor_a_timed_one() {
+    let rig = Rig::open();
+    rig.window.enter_loop();
+    for _frame in 0..3 {
+        rig.have(|_probe, _ctx| {});
+        rig.until(|pass| pass.page.is_some());
+        assert!(rig.window.is_in_loop());
+    }
+    let (asked, is_asked) = channel();
+    rig.have(move |_probe, ctx| {
+        ctx.request_repaint_after(Duration::from_millis(40));
+        asked.send(()).expect("the test waits");
+    });
+    is_asked.recv().expect("the window runs");
+    rig.until(|pass| pass.page.is_some());
+    rig.clock.advance(TimeSpan::from_millis(40));
+    rig.until(|pass| pass.page.is_some());
+    assert!(rig.window.is_in_loop());
+    rig.window.leave_loop();
+    rig.close();
+}
+
+/// A display that is off gives no slot for a frame. The app's logic goes on for whoever asks, and the
+/// window rests then instead of asking the display again and again.
+#[test]
+fn without_slots_the_logic_runs_for_each_request_and_the_window_rests() {
+    let rig = Rig::open();
+    rig.stall();
+    rig.settle();
+    for _request in 0..3 {
+        rig.ask();
+        let passes = rig.settle();
+        // egui asks for another one after each.
+        assert!((1..=2).contains(&passes.len()), "{passes:?}");
+        assert!(passes.iter().all(|pass| pass.page.is_none()), "{passes:?}");
+    }
+    rig.close();
+}
+
+/// Regression: a click was lost when the desktop took no frame for a tenth of a second after it.
+#[test]
+fn what_reaches_a_window_whose_frame_is_late_acts_with_the_next_one() {
+    let rig = Rig::open();
+    rig.stall();
+    rig.window.turn_wheel();
+    rig.until(|pass| pass.page.is_none());
+    rig.settle();
+    rig.lose_device();
+    let drawn = rig.until(|pass| pass.page.is_some());
+    assert_eq!(drawn.wheel, 1);
+    rig.close();
+}

@@ -17,12 +17,18 @@
 //!   card, and only a layer that changed is sent again ([`Composer::set_layer`]).
 //! - **Order.** The layers stand on the picture at its own size and are scaled with it, so they are
 //!   where the editor shows them at any size.
+//! - **A second pass where layers are scaled.** The first puts them on the picture at its own size, in
+//!   the part they cover ([`Halfway`]), and the filter reads that part from there: asked at each step of
+//!   the filter, two layers took two thirds of the pass on a slow card \[measured\]. The bytes are the
+//!   same. The picture between the two is made with the first layer and stays as long as the composer.
 //! - **The filter** is `axis`: per axis whole weights that sum to 256.
 //! - **The fade** goes through a table of the 256 codes, made with the frame's share.
 
 mod axis;
 #[cfg(test)]
 mod gpu_tests;
+#[cfg(test)]
+mod measure_tests;
 
 use bsp_model::units::FrameSize;
 use windows::Win32::Graphics::Direct3D11::ID3D11ShaderResourceView;
@@ -30,6 +36,7 @@ use windows::Win32::Graphics::Direct3D11::ID3D11ShaderResourceView;
 use crate::error::GpuError;
 use crate::platform::buffers::RawBuffer;
 use crate::platform::compute::{ComputeShader, ConstantBuffer, Pass, dispatch};
+use crate::platform::texture::Halfway;
 use crate::platform::{GpuDevice, OutputFormat, OutputTexture, PictureFormat, PictureLease};
 use crate::shaders;
 use axis::Axis;
@@ -44,7 +51,8 @@ const TAPS: usize = 8;
 const AXIS_AT: usize = 12;
 const IS_FADED: usize = 16;
 const IS_FULL: usize = 17;
-const LAYERS: usize = 20;
+const LAID: usize = 20;
+const LAYERS: usize = 24;
 const LAYER_WORDS: usize = 8;
 const FADE: usize = LAYERS + LAYER_WORDS * MAX_LAYERS;
 const WORDS: usize = FADE + 128;
@@ -112,6 +120,12 @@ struct Place {
     room: u32,
 }
 
+/// The pass that puts the layers on, and where it leaves the picture (module doc).
+struct Laid {
+    shader: ComputeShader,
+    picture: Halfway,
+}
+
 /// Makes the pictures of one new video (module doc).
 pub struct Composer {
     composition: Composition,
@@ -123,6 +137,7 @@ pub struct Composer {
     axes: RawBuffer,
     pixels: RawBuffer,
     places: Vec<Place>,
+    laid: Option<Laid>,
 }
 
 impl Composer {
@@ -144,6 +159,7 @@ impl Composer {
             axes,
             pixels: RawBuffer::new(device, 0)?,
             places: Vec::new(),
+            laid: None,
         })
     }
 
@@ -228,7 +244,7 @@ impl Composer {
         kept: Option<f32>,
         target: &OutputTexture,
     ) -> Result<(), GpuError> {
-        let Composition { from, to, .. } = self.composition;
+        let Composition { from, to, size, .. } = self.composition;
         if target.format() != OutputFormat::Nv12 {
             return Err(GpuError::Unsupported("another output than NV12"));
         }
@@ -253,12 +269,18 @@ impl Composer {
         if let Some(kept) = kept {
             self.set(FADE, &fade(kept));
         }
+        let part = if from == size { None } else { self.covered() };
+        self.set(LAID, &part.unwrap_or_default());
         if std::mem::take(&mut self.is_stale) {
             self.constants.update(device, &self.words);
         }
         let [luma, chroma] = source.map_or([None, None], |picture| picture.views().clone());
-        let sources: [Option<ID3D11ShaderResourceView>; 4] =
-            [luma, chroma, Some(self.pixels.view().clone()), Some(self.axes.view().clone())];
+        let (pixels, axes) = (self.pixels.view().clone(), self.axes.view().clone());
+        let mut sources = [luma, chroma, Some(pixels), Some(axes), None, None];
+        if let Some([.., width, height]) = part {
+            let views = self.lay(device, &sources, [width, height])?;
+            sources[4..].clone_from_slice(&views);
+        }
         let pass = Pass {
             shader: &self.shader,
             constants: &self.constants,
@@ -269,6 +291,47 @@ impl Composer {
         let groups = [(to.width / 2).div_ceil(GROUP_SIDE), (to.height / 2).div_ceil(GROUP_SIDE)];
         dispatch(device, &pass, groups);
         Ok(())
+    }
+
+    /// The part of the picture that layers cover, its first pixel and its size; `None` without a layer.
+    fn covered(&self) -> Option<[u32; 4]> {
+        let FrameSize { width, height } = self.composition.from;
+        let mut part = None::<[u32; 4]>;
+        let entries = self.words.get(LAYERS..FADE)?.as_chunks::<LAYER_WORDS>().0;
+        for &[x, y, across, down, ..] in entries.iter().take(self.places.len()) {
+            let end = [x.saturating_add(across).min(width), y.saturating_add(down).min(height)];
+            if x < end[0] && y < end[1] {
+                let [left, top, right, bottom] = part.unwrap_or([x, y, end[0], end[1]]);
+                part = Some([left.min(x), top.min(y), right.max(end[0]), bottom.max(end[1])]);
+            }
+        }
+        part.map(|[left, top, right, bottom]| [left, top, right - left, bottom - top])
+    }
+
+    /// Queues the pass that puts the layers on the part of the picture of `size` the constants name; the
+    /// views of what it leaves.
+    fn lay(
+        &mut self,
+        device: &GpuDevice,
+        sources: &[Option<ID3D11ShaderResourceView>],
+        size: [u32; 2],
+    ) -> Result<[Option<ID3D11ShaderResourceView>; 2], GpuError> {
+        let laid = match &mut self.laid {
+            Some(laid) => laid,
+            none => none.insert(Laid {
+                shader: ComputeShader::new(device, shaders::LAY)?,
+                picture: Halfway::new(device, self.composition.from)?,
+            }),
+        };
+        let pass = Pass {
+            shader: &laid.shader,
+            constants: &self.constants,
+            sampler: None,
+            sources,
+            targets: laid.picture.uavs(),
+        };
+        dispatch(device, &pass, size.map(|side| (side / 2).div_ceil(GROUP_SIDE)));
+        Ok(laid.picture.views().clone())
     }
 
     /// Writes `values` into the constants from word `at` on, when they differ.

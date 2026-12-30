@@ -6,9 +6,11 @@
 //! accessibility check runs on every frame of every walkthrough
 //! (`ui_theme::test_support::install`).
 
+use bsp_model::clip::InputOverlay;
 use bsp_model::clip::overlay::{
     File, MouseLook as Look, MousePart, MousePreset, MouseStyle, Place, Rgb, TrailMode,
 };
+use bsp_model::settings::OverlaySettings;
 use bsp_model::time::TimeSpan;
 use bsp_store::library::input::input_path;
 use bsp_store::library::{ClipEntry, read_entry};
@@ -244,6 +246,23 @@ fn t_and_both_switches_turn_the_layer_on_and_off_and_the_sidecar_holds_it() {
     rig.press(Key::T);
     rig.harness.run_steps(2);
     assert!(has_pad(&rig), "the pad over Trim's picture");
+}
+
+/// Regression: every clip counted as one with a layer, so the page was drawn 144 times a second.
+#[test]
+fn the_page_is_drawn_with_every_picture_only_while_a_layer_stands_over_it() {
+    let mut rig = open_on("overlay-watched");
+    let step = |rig: &Rig| rig.shell().editor().player().watched();
+    assert_eq!(step(&rig), None);
+    rig.press(Key::T);
+    rig.harness.run_steps(2);
+    assert!(step(&rig).is_some(), "the layer is off");
+    let mut plain = Rig::open("no-overlay-watched", Labels::Off);
+    let mut all = OverlaySettings::default();
+    all.set_for_all(InputOverlay { on: true, ..InputOverlay::default() });
+    plain.editor().set_overlay_defaults(&all);
+    plain.harness.run_steps(2);
+    assert!(step(&plain).is_some(), "on for all clips, and this one has nothing to show");
 }
 
 #[test]

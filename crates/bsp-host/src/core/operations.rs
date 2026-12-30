@@ -22,6 +22,7 @@ use super::{Core, Event, Then};
 use crate::keep::By;
 use crate::library::fault;
 use crate::net::{http, offer, sign_in};
+use crate::points::Asked;
 use crate::runner::clicks::Click;
 use crate::runner::mail::Letter;
 use crate::work::{Cancel, Key, Pool, Work};
@@ -51,6 +52,8 @@ pub(super) enum Doing {
     Job(u64),
     /// Another add-on answers it.
     Call(u64),
+    /// It hears what others give to a point (`points`).
+    Point,
     /// The recorder does it, under this name (`FromHost::Order`).
     Order(String),
 }
@@ -111,14 +114,8 @@ impl Core {
                         detail,
                     });
                 }
-                // For whoever develops it; the log has it already.
-                FromAddon::Log { level, text } => {
-                    let line = FromHost::Log { addon: id.to_owned(), level, text };
-                    let tools = self.clients.iter().filter(|(_, own)| own.who == Who::Tool);
-                    for (&client, _) in tools {
-                        self.send(client, &line);
-                    }
-                }
+                // The log has it already.
+                FromAddon::Log { level, text } => self.tools_hear(id, level, text),
                 // The first says nothing the package does not; the other never comes this far.
                 FromAddon::Setup { .. } | FromAddon::Shown { .. } => {}
             }
@@ -264,6 +261,9 @@ impl Core {
             Op::Call { interface, method, args, shape } => {
                 self.call(key, interface, method, args, shape);
             }
+            Op::Point { point, about, within } => {
+                self.read_point(&key, Asked { point, about, within });
+            }
             // Its thread kept them already.
             Op::Save { .. } | Op::KeepPicture { .. } => {}
             Op::AskSecret { .. }
@@ -408,9 +408,14 @@ impl Core {
     }
 
     pub(super) fn mail(&self, key: &Key, message: ToAddon) {
+        self.post(key, Letter::Message(message));
+    }
+
+    /// Gives something to the start that has the operation, while it lives.
+    pub(super) fn post(&self, key: &Key, letter: Letter) {
         let up = self.addons.get(&key.addon).and_then(|own| own.up.as_ref());
         if let Some(up) = up.filter(|up| up.run == key.run) {
-            up.mail.send(Letter::Message(message));
+            up.mail.send(letter);
         }
     }
 
@@ -455,6 +460,7 @@ impl Core {
                 self.orders.remove(&order);
                 self.to_recorder(&FromHost::Release(order));
             }
+            Some(Doing::Point) => self.leave_point(key),
             Some(Doing::Sleep(due)) => self.times.cancel(due),
             Some(Doing::Held(_)) | None => {}
         }

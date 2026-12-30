@@ -125,6 +125,10 @@ pub struct Places {
     composed: RefCell<HashMap<(bsp_view::Id, u32), Rc<Composition>>>,
     /// What each contribution showed at its place in the last frame, and in this one so far.
     last: RefCell<HashMap<bsp_view::Id, areas::Last>>,
+    /// The areas whose older parts stand elsewhere, each with the frame that found it out.
+    moved: RefCell<HashMap<String, u64>>,
+    /// What each contribution that decides whether it is there said last ([`Places::stands`]).
+    stood: RefCell<HashMap<(String, String), bool>>,
     /// The keys the app gave pieces, by `add-on/piece` ([`Places::set_keys`]).
     shortcuts: RefCell<HashMap<String, Option<String>>>,
     /// The looks of the add-ons' own surfaces ([`crate::looks`]).
@@ -175,6 +179,8 @@ impl Places {
             taken_by: RefCell::default(),
             composed: RefCell::default(),
             last: RefCell::default(),
+            moved: RefCell::default(),
+            stood: RefCell::default(),
             shortcuts: RefCell::default(),
             looks: RefCell::default(),
             picked: Cell::new(None),
@@ -446,6 +452,9 @@ impl Places {
             self.close(&key);
         }
         self.end_runs(&addons);
+        self.stood
+            .borrow_mut()
+            .retain(|(addon, _), _| addons.iter().any(|own| own.is_on && own.package.id == *addon));
         *self.added.borrow_mut() = added;
         self.settle_areas();
         let looks = looks::own(&addons, &self.looks.borrow());
@@ -907,20 +916,21 @@ mod tests {
     #[test]
     fn a_page_that_decides_whether_it_is_there_stands_once_it_said_so() {
         let (host, places, added, _) = page();
-        assert!(places.stands(&added), "one that never said it would decide");
+        let is_there = |added: &Added| places.stands(added, &About::None);
+        assert!(is_there(&added), "one that never said it would decide");
         let mut contribution = added.contribution.clone();
         contribution.does = Does::Asks;
         let added = Added { contribution, ..added.as_ref().clone() };
-        assert!(!places.stands(&added));
+        assert!(!is_there(&added));
         let asked = host.said.borrow().last().cloned();
         let Some(ToHost::Show { view, about, .. }) = asked else { panic!("it is asked") };
-        assert_eq!(about, About::Whether);
+        assert_eq!(about, About::Whether(Box::default()));
         host.shows(view, 1, encode(&Content::View(Node::default())));
         places.begin_frame();
-        assert!(places.stands(&added));
+        assert!(is_there(&added));
         host.shows(view, 2, encode(&Content::Nothing));
         places.begin_frame();
-        assert!(!places.stands(&added), "its last match was deleted");
+        assert!(!is_there(&added), "its last match was deleted");
     }
 
     #[test]

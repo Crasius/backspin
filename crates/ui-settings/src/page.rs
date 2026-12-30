@@ -635,6 +635,12 @@ impl SettingsPage {
         self.screen
     }
 
+    /// Lets every picture go; what is drawn next is read anew.
+    pub fn forget_pictures(&mut self) {
+        self.art.forget_all();
+        self.backdrop.clear();
+    }
+
     /// Where the picture `game`'s tile shows came from (the user's own, Steam's or its program's
     /// icon), once it is read; `None` while it loads or when the tile shows the name. Starts no
     /// read: the walkthroughs check what the gallery drew.

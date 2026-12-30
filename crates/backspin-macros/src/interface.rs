@@ -108,8 +108,8 @@ fn one(
     Ok((call, serve))
 }
 
-/// The types of a method as one number, never 0: FNV-1a over how they are written.
-fn shape(types: &[&syn::Type], output: &syn::Type) -> u64 {
+/// The types of a method, or of a point, as one number, never 0: FNV-1a over how they are written.
+pub(crate) fn shape(types: &[&syn::Type], output: &syn::Type) -> u64 {
     let words = quote!(#(#types,)* -> #output).to_string();
     let bytes = words.bytes().filter(|byte| !byte.is_ascii_whitespace());
     let hash = bytes.fold(0xcbf2_9ce4_8422_2325, |hash: u64, byte| {

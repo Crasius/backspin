@@ -130,7 +130,9 @@ fn by_key(app: &mut App, ctx: &Context, asked: KeyTurn) {
     let action = app.host.places.at(&Place::Command, None).into_iter().find(is_pressed);
     let does = action.map(Does::Run).or_else(|| {
         let mut pages = app.host.places.at(&Place::Page, None);
-        pages.retain(|added| added.contribution.key.is_some() && app.host.places.stands(added));
+        pages.retain(|added| {
+            added.contribution.key.is_some() && app.host.places.stands(added, &About::None)
+        });
         let page = pages.into_iter().find(is_pressed)?;
         Some(Does::Open(Page::Own(app.host.slot(&page.addon, &page.contribution.id))))
     });

@@ -1,23 +1,28 @@
-//! The app's window as the app sees it. An [`App`] knows its frames ([`Frame`]) and nothing of what
-//! opens the window or paints it, so the window's code can change without it, and the walkthroughs
-//! open the same app without a window (`test_support`).
+//! The app's window ([`run`]): its loop, its device, its painter, and the app as they see it. An
+//! [`App`] knows its frames ([`Frame`]) and nothing of what opens the window or paints it, so the
+//! walkthroughs open the same app without a window (`test_support`).
 //!
-//! The painter ([`painter`]) draws what egui made of a frame with Direct3D 11. The pictures of the
+//! The painter (`painter`) draws what egui made of a frame with Direct3D 11. The pictures of the
 //! tests are drawn by the same one.
 
+mod canvas;
 mod error;
-pub mod painter;
+pub mod film;
+mod films;
+mod painter;
 mod platform;
 mod shaders;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
+mod window;
 
 use std::time::Duration;
 
 use raw_window_handle::{HandleError, HasWindowHandle, WindowHandle};
 
 pub use error::DrawError;
-pub use platform::Card;
+pub use window::{Ahead, CardInfo, MakeApp, Problem, Setup, run};
+pub use winit::window::Window;
 
 /// What a window shows.
 pub trait App {
@@ -26,6 +31,10 @@ pub trait App {
 
     /// What every pass does, also one that draws nothing because the window is minimized.
     fn logic(&mut self, ctx: &egui::Context);
+
+    /// Lets go of every picture the app holds (`TextureHandle`), because the device they were on is
+    /// gone. What a page draws next it makes anew.
+    fn forget_pictures(&mut self, ctx: &egui::Context);
 
     /// Draws the page into the root `ui`, after [`Self::logic`] in the same pass.
     fn ui(&mut self, ui: &mut egui::Ui, frame: &Frame<'_>);
@@ -37,12 +46,24 @@ pub trait App {
 pub struct Frame<'a> {
     window: Option<&'a dyn HasWindowHandle>,
     cpu: Option<Duration>,
+    card: Option<&'a CardInfo>,
 }
 
 impl<'a> Frame<'a> {
     /// A frame of `window`; `cpu` is the processor time of the one before it, none for the first.
     pub fn new(window: &'a dyn HasWindowHandle, cpu: Option<Duration>) -> Self {
-        Self { window: Some(window), cpu }
+        Self { window: Some(window), cpu, card: None }
+    }
+
+    /// The same frame, drawn by `card`.
+    #[must_use]
+    pub fn on(self, card: Option<&'a CardInfo>) -> Self {
+        Self { card, ..self }
+    }
+
+    /// What draws the window's pictures.
+    pub fn card(&self) -> Option<&CardInfo> {
+        self.card
     }
 
     /// The processor time the last frame took, without the wait for the display.

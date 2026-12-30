@@ -62,11 +62,19 @@ impl<T: Addon> Program for Runs<T> {
         Some(added.method.clone())
     }
 
-    fn area(&self, contribution: &str) -> Option<String> {
+    fn area(&self, contribution: &str) -> Option<(String, Stands)> {
         let mut added = self.setup.added.iter().map(|added| &added.contribution);
         let own = added.find(|own| own.id == contribution)?;
         match &own.place {
-            Place::Region(name) if own.stands != Stands::Beside => Some(name.clone()),
+            Place::Region(name) if own.stands != Stands::Beside => Some((name.clone(), own.stands)),
+            _ => None,
+        }
+    }
+
+    fn gives_to(&self, contribution: &str) -> Option<String> {
+        let mut added = self.setup.added.iter().map(|added| &added.contribution);
+        match &added.find(|own| own.id == contribution)?.place {
+            Place::Point(point) => Some(point.name.clone()),
             _ => None,
         }
     }
@@ -79,10 +87,18 @@ impl<T: Addon> Program for Runs<T> {
         let added = self.setup.added.iter().find(|added| added.contribution.id == contribution)?;
         let (this, drawn) = (Rc::clone(&self.this), Rc::clone(added.drawn.as_ref()?));
         let stands = added.stands.clone();
-        Some(Rc::new(move |subject, handlers| match (subject, &stands) {
-            (Subject::Whether, Some(stands)) if !stands(&this) => Content::Nothing,
-            (Subject::Whether, _) => Content::View(Node::default()),
-            _ => drawn(&this, subject, handlers),
+        // The page the user is on goes with its line in the navigation, not before it.
+        let is_page = added.contribution.place == Place::Page;
+        Some(Rc::new(move |subject, handlers| {
+            let asked = if let Subject::Whether(about) = subject { Some(&**about) } else { None };
+            let is_there =
+                || stands.as_ref().is_none_or(|own| own(&this, asked.unwrap_or(subject)));
+            match asked {
+                None if is_page => drawn(&this, subject, handlers),
+                _ if !is_there() => Content::Nothing,
+                None => drawn(&this, subject, handlers),
+                Some(_) => Content::View(Node::default()),
+            }
         }))
     }
 

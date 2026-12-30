@@ -386,7 +386,6 @@
     "no_start": "Backspin could not start the re-encode. Try again.",
     "no_name": "The clip's file has no name to write beside.",
     "no_worker": "The recorder's program is missing, so nothing can be re-encoded. Reinstall Backspin.",
-    "no_job": "Backspin could not write the job. Try again.",
     "no_result": "The re-encode ended without a result. Try again.",
     "unread_back": "The new video did not read back as it was written, so the clip stays as it is. Check the drive and try again.",
     "clip_open": "Another program has the clip open. Close it there and try again.",

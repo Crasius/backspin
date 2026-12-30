@@ -93,7 +93,7 @@ impl Stage<'_> {
             recorded_keys: self.recorded_keys,
             buffered: self.buffered.clone(),
             on_copy: self.on_copy,
-            here: self.here,
+            here: self.here.in_details(painter),
             panel: &mut *self.panel,
             details: &mut *self.details,
             layers: self.layers,

@@ -67,14 +67,22 @@ pub(super) fn subject(about: &About) -> About {
 /// about one clip or a stretch of frames. Of the lines of a rail the last one is kept, whichever it
 /// was ([`is_of`]).
 pub(super) fn kept_name((addon, contribution, about): &Key) -> Option<String> {
-    let about = match about {
+    let about = match about.itself() {
+        About::None if matches!(about, About::Whether(_)) => "?".to_owned(),
         About::None => String::new(),
-        About::Whether => "?".to_owned(),
-        About::Game(game) | About::Library(game) => game.clone(),
-        About::Shown(_) => "=".to_owned(),
-        About::Clip(_) | About::Clips(_) | About::Wall | About::Frames { .. } | About::Own(_) => {
+        About::Game(_) | About::Library(_) | About::Shown(_)
+            if matches!(about, About::Whether(_)) =>
+        {
             return None;
         }
+        About::Game(game) | About::Library(game) => game.clone(),
+        About::Shown(_) => "=".to_owned(),
+        About::Whether(_)
+        | About::Clip(_)
+        | About::Clips(_)
+        | About::Wall
+        | About::Frames { .. }
+        | About::Own(_) => return None,
     };
     (!contribution.starts_with("sheet:")).then(|| format!("{addon}/{contribution}/{about}"))
 }

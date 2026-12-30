@@ -6,12 +6,12 @@ use std::sync::Arc;
 
 use super::*;
 use crate::gpu_tests::device;
-use crate::platform::{PictureArray, PictureLayout};
+use crate::platform::{AdapterChoice, PictureArray, PictureLayout, list_adapters};
 use crate::pool::PoolTexture as _;
 
 /// A picture in memory: a luma plane and a plane of Cb and Cr pairs, `width` bytes a row.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Planes {
+pub(super) struct Planes {
     size: FrameSize,
     luma: Vec<u8>,
     chroma: Vec<u8>,
@@ -44,7 +44,7 @@ impl Noise {
 }
 
 impl Planes {
-    fn noise(size: FrameSize, seed: u64) -> Self {
+    pub(super) fn noise(size: FrameSize, seed: u64) -> Self {
         let (width, height) = sides(size);
         let mut noise = Noise(seed);
         Self { size, luma: noise.bytes(width * height), chroma: noise.bytes(width * height / 2) }
@@ -142,7 +142,7 @@ impl Planes {
     }
 
     /// The picture on the card, in the second slot of an array larger than it.
-    fn on(&self, device: &Arc<GpuDevice>) -> PictureLease {
+    pub(super) fn on(&self, device: &Arc<GpuDevice>) -> PictureLease {
         let (width, height) = sides(self.size);
         let stored = FrameSize::new(self.size.width.next_multiple_of(128), self.size.height + 16);
         let format = PictureFormat::Nv12;
@@ -158,7 +158,7 @@ impl Planes {
             bytes[(high + y) * wide..][..width].copy_from_slice(&self.chroma[y * width..][..width]);
         }
         array.upload(1, &bytes, stored.width);
-        array.take(1).unwrap()
+        array.take(1).unwrap().unwrap()
     }
 }
 
@@ -182,7 +182,7 @@ fn apart(a: &[u8], b: &[u8]) -> u8 {
 }
 
 /// A layer of noise with every kind of alpha, some of it clear.
-fn ink(size: [u32; 2], seed: u64) -> Vec<u8> {
+pub(super) fn ink(size: [u32; 2], seed: u64) -> Vec<u8> {
     let mut noise = Noise(seed);
     let pixel = |noise: &mut Noise| {
         let alpha = match noise.next() {
@@ -273,13 +273,11 @@ fn a_full_range_picture_goes_out_in_the_limited_one() {
 }
 
 /// Two layers over one another, one that moves, grows and goes: within one code of the CPU where a
-/// layer stands, every other byte the decoder's.
+/// layer stands, every other byte the decoder's. At another size it is that very picture, scaled.
 #[test]
 #[ignore = "gpu: needs a D3D11 device"]
 fn layers_stand_on_the_picture_and_are_scaled_with_it() {
-    let device = Arc::new(device());
     let picture = Planes::noise(FROM, 0xD1B5_4A32_D192_ED03);
-    let source = picture.on(&device);
     let (low, high) = (ink([128, 64], 7), ink([64, 96], 11));
     let grown = ink([200, 100], 13);
     let steps: [[Option<Layer<'_>>; 2]; 4] = [
@@ -295,23 +293,33 @@ fn layers_stand_on_the_picture_and_are_scaled_with_it() {
         ],
         [None, None],
     ];
-    for to in [FROM, FrameSize::new(212, 120)] {
-        let whole = Composition::whole(FROM, to, ColourRange::Limited);
-        let mut composer = Composer::new(&device, whole).unwrap();
+    for card in list_adapters().unwrap() {
+        let device = Arc::new(GpuDevice::new(AdapterChoice::Luid(card.luid)).unwrap());
+        let source = picture.on(&device);
+        let composer = |to| {
+            let whole = Composition::whole(FROM, to, ColourRange::Limited);
+            Composer::new(&device, whole).unwrap()
+        };
+        let sizes = [FrameSize::new(212, 120), FrameSize::new(106, 60), FrameSize::new(426, 240)];
+        let (mut whole, mut scaled) = (composer(FROM), sizes.map(composer));
         for (step, layers) in steps.iter().enumerate() {
             let mut expected = picture.clone();
             for (index, layer) in layers.iter().enumerate() {
-                composer.set_layer(&device, index, *layer).unwrap();
+                for composer in scaled.iter_mut().chain([&mut whole]) {
+                    composer.set_layer(&device, index, *layer).unwrap();
+                }
                 if let Some(layer) = layer {
                     expected.blend(layer);
                 }
             }
-            let expected = if to == FROM { expected } else { expected.scaled(to) };
-            let made = made(&device, &mut composer, Some(&source), None);
-            let most = apart(&made.luma, &expected.luma).max(apart(&made.chroma, &expected.chroma));
-            let count = made.luma.iter().zip(&expected.luma).filter(|(a, b)| a != b).count();
-            println!("{to}, step {step}: at most {most} apart, {count} luma values");
-            assert!(most <= 1, "{to}, step {step}: {most} apart");
+            let whole = made(&device, &mut whole, Some(&source), None);
+            let most =
+                apart(&whole.luma, &expected.luma).max(apart(&whole.chroma, &expected.chroma));
+            assert!(most <= 1, "{}, step {step}: {most} apart", card.name);
+            for (size, composer) in sizes.iter().zip(&mut scaled) {
+                let made = made(&device, composer, Some(&source), None);
+                assert!(made == whole.scaled(*size), "{}, step {step}, {size}", card.name);
+            }
         }
     }
 }
@@ -328,7 +336,7 @@ fn a_full_chroma_picture_takes_the_mean_of_each_block() {
         PictureLayout { format, stored: size, shown: size, origin: [0; 2], slots: 1, leases: 1 };
     let array = PictureArray::new(Arc::clone(&device), layout).unwrap();
     array.upload(0, &packed, 128 * 4);
-    let source = array.take(0).unwrap();
+    let source = array.take(0).unwrap().unwrap();
     let whole = Composition::whole(size, size, ColourRange::Limited);
     let mut composer = Composer::new(&device, whole).unwrap();
     let made = made(&device, &mut composer, Some(&source), None);

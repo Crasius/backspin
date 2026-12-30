@@ -64,6 +64,7 @@ mod notice_walkthrough;
 mod organised;
 mod overlay_circle;
 mod overlay_walkthrough;
+mod pictures_walkthrough;
 mod places_walkthrough;
 mod preview_walkthrough;
 mod quick_settings_walkthrough;
@@ -100,7 +101,6 @@ use egui::accesskit::Role;
 use egui::{Vec2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use ui_base::platform::gl::Renderer;
 use ui_base::platform::hit_test::{self, CaptionButton, Hit, WindowFrame};
 use ui_editor::DiskFiles;
 use ui_library::DiskWrites;
@@ -221,7 +221,7 @@ impl World {
             addons: super::parts::AddonParts::none(),
             host: self.host(NOW_MS),
             recorder: self.recorder.recorder(),
-            editor_out: (Sound::Off, Box::<ui_player::GlSurface>::default()),
+            editor_sound: Sound::Off,
             strips: None,
             reduced_motion: true,
             text_scale: 1.0,
@@ -272,7 +272,7 @@ impl World {
             let later = Some(later_wake(&asked_later));
             ui_theme::test_support::wait::tap(ctx, Arc::clone(&repaint), later);
             // A frame of the harness has no window.
-            crate::app::start((ctx, &ui_shell::Frame::default()), Renderer::default(), parts)
+            crate::app::start((ctx, &ui_shell::Frame::default()), parts)
         });
         harness.state_mut().integrate_for_test();
         let counted_out = wakes.wake();
@@ -366,7 +366,7 @@ impl Stage {
             if info.delay < Duration::from_secs(1) {
                 counted.fetch_add(1, Ordering::SeqCst);
             }
-            if info.delay.is_zero() {
+            if ui_theme::test_support::wait::is_at_once(&info) {
                 repaint();
             } else {
                 later();

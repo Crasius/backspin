@@ -118,7 +118,7 @@ impl<T: Addon> TestApp<T> {
 
     /// Whether the page is in the navigation now ([`crate::setup::AddedPage::when`]).
     pub fn has_page(&mut self, id: &str) -> bool {
-        let view = self.show(&Place::Page, Some(id), Subject::Whether);
+        let view = self.show(&Place::Page, Some(id), Subject::Whether(Box::default()));
         !matches!(self.shown.get(&view), Some((_, Content::Nothing)))
     }
 

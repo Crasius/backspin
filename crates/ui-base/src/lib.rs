@@ -1,7 +1,7 @@
 //! The app's window and what runs behind its views, on the `ui-theme` theme. `ui-theme` holds what
 //! egui code needs without a window (the theme, text, zoom, keys, the pointer rules, the toasts'
 //! model, the caption facts) and `ui-widgets` builds the atoms on it; this crate adds what only the
-//! app's own process has: its window through `eframe`, its worker threads and its caches. `bsp-app`
+//! app's own process has: its window's frame, its worker threads and its caches. `bsp-app`
 //! and the `ui-*` feature crates use all three. Nothing here talks to the recorder, the library on
 //! disk or any service: data comes in, pixels and responses go out.
 //!

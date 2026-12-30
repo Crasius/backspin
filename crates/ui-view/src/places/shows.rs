@@ -179,11 +179,38 @@ impl Places {
         }
     }
 
-    /// Whether a contribution is there now: one that decides it itself is asked, and is not there
-    /// until it has said so.
-    pub fn stands(&self, added: &Added) -> bool {
-        added.contribution.does != Does::Asks
-            || self.show(added, About::Whether).is_some_and(|said| *said != Content::Nothing)
+    /// Whether a contribution is there now, about this: one that decides it itself is asked, and is
+    /// not there until it has said so. While it thinks about something else than before, what it
+    /// said last holds.
+    pub fn stands(&self, added: &Added, about: &About) -> bool {
+        if added.contribution.does != Does::Asks {
+            return true;
+        }
+        let said = self.show(added, About::Whether(Box::new(about.clone())));
+        let name = (added.addon.clone(), added.contribution.id.clone());
+        let mut stood = self.stood.borrow_mut();
+        match said {
+            Some(said) => {
+                let is_there = *said != Content::Nothing;
+                stood.insert(name, is_there);
+                is_there
+            }
+            None => stood.get(&name).copied().unwrap_or_default(),
+        }
+    }
+
+    /// Whether `added` can have something about this now, for a place that says who is there before
+    /// it asks them what.
+    pub(crate) fn may_show(&self, added: &Added, about: &About) -> bool {
+        !self.around().is_host_gone && !self.is_stopped(&added.addon) && self.stands(added, about)
+    }
+
+    /// The place of a view stands while the view itself is not drawn: it stays open if it was.
+    pub(crate) fn keeps(&self, added: &Added, about: &About) {
+        let key = (added.addon.clone(), added.contribution.id.clone(), subject(about));
+        if let Some(open) = self.open.borrow_mut().get_mut(&key) {
+            open.asked_in = self.frame.get();
+        }
     }
 
     /// What an open sheet shows.

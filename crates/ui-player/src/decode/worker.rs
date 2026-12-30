@@ -19,7 +19,7 @@ use crate::state::{ByteTimes, ClipInfo, FailReason, TrackInfo};
 pub(super) struct Start {
     pub clip: ClipSource,
     pub sound: Sound,
-    /// The GPU to decode on; `None` for the process's (`bsp_decode::process`).
+    /// The GPU to decode on; `None` for the process's (`bsp_decode::open`).
     pub gpu: Option<Gpu>,
     pub clock: Arc<dyn Clock>,
     pub wake: Wake,
@@ -130,11 +130,7 @@ pub(super) fn run(
 impl Worker {
     fn open(start: Start, inbox: Receiver<Command>) -> Result<(Self, Opened), FailReason> {
         let file = start.clip.open().map_err(|error| FailReason::of(&error))?;
-        let gpu = match start.gpu {
-            Some(gpu) => gpu,
-            None => bsp_decode::process().map_err(FailReason::Video)?,
-        };
-        let video = VideoPart::open(&file, &gpu)?;
+        let video = VideoPart::open(&file, start.gpu)?;
         let sound = (start.sound != Sound::Off).then(|| {
             SoundPart::new(&file, start.sound, Arc::clone(&start.clock), std::thread::current())
         });
@@ -199,6 +195,7 @@ impl Worker {
                     }
                 }
                 Ok(Command::Pause { generation }) => self.video.pause(generation),
+                Ok(Command::Rest) => self.video.rest(),
                 Err(TryRecvError::Empty) => return true,
                 Err(TryRecvError::Disconnected) => return false,
             }

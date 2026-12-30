@@ -26,7 +26,7 @@
 //! another cell, and nothing is decoded for it.
 
 use bsp_i18n::t;
-use egui::{Color32, Id, Rect, Response, Sense, Ui, pos2};
+use egui::{Color32, CornerRadius, Id, Rect, Response, Sense, Ui, pos2};
 use ui_player::{FailReason, PlayerState, fit};
 use ui_theme::theme::tokens;
 use ui_widgets::controls::filmstrip;
@@ -93,7 +93,6 @@ pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect, frame: Frame)
     if let Reveal::Waiting { since } = stage.session.reveal {
         let opened = since.unwrap_or(now);
         stage.session.reveal = Reveal::Waiting { since: Some(opened) };
-        stage.player.update();
         let has_frame = stage.player.shown().is_some() || stage.firsts.has(&first);
         let waited = now - opened;
         if has_frame || waited >= REVEAL_WAIT {
@@ -120,7 +119,7 @@ pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect, frame: Frame)
         clipped.painter().image(held.texture.id(), place, uv, Color32::WHITE);
         is_held = true;
     }
-    stage.player.show(&mut clipped, place_in);
+    stage.player.show(&mut clipped, place_in, CornerRadius::ZERO);
     // What shows is decided after the show took what the decode thread sent: the frame that brings
     // the first picture draws the overlay over it too. Nothing asks for the next frame of a paused
     // clip, so the pad stayed away until the pointer moved.

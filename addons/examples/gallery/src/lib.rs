@@ -11,6 +11,7 @@
 //! `scripts/catalog.py` makes the pictures and the code for the documentation, and names what the
 //! SDK has and nothing here shows.
 
+mod component;
 mod drawing;
 mod hand;
 mod kit;
@@ -23,6 +24,7 @@ mod widget;
 
 use backspin::prelude::*;
 
+use component::Note;
 pub use specimen::{Chapter, Specimen};
 
 /// What the specimens work on, with something in it from the start.
@@ -41,6 +43,7 @@ pub struct Gallery {
     aim: State<[f64; 2]>,
     dragged: State<String>,
     key: Secret,
+    notes: State<Vec<Note>>,
 }
 
 impl Default for Gallery {
@@ -60,6 +63,7 @@ impl Default for Gallery {
             aim: State::new([0.6, 0.4]),
             dragged: State::new("Drag me".to_owned()),
             key: Secret::named("key"),
+            notes: State::new(component::first_notes()),
         }
     }
 }
@@ -68,6 +72,7 @@ impl Default for Gallery {
 pub const CHAPTERS: &[Chapter] = &[
     Chapter { id: "widget", title: "Widgets", icon: Icon::SLIDERS_HORIZONTAL, all: widget::ALL },
     Chapter { id: "kit", title: "Kit", icon: Icon::STACK, all: kit::ALL },
+    Chapter { id: "component", title: "Components", icon: Icon::COPY, all: component::ALL },
     Chapter { id: "layout", title: "Layout", icon: Icon::SIDEBAR_SIMPLE, all: layout::ALL },
     Chapter { id: "look", title: "Looks", icon: Icon::PALETTE, all: look::ALL },
     Chapter { id: "state", title: "States", icon: Icon::CHECK_SQUARE, all: state::ALL },

@@ -3,8 +3,9 @@
 //! the app stutters can send it, and it tells our own waits from a PC that is busy.
 //!
 //! - **Late** is a frame the desktop took more than two pictures of the display after it was due: one at
-//!   least went by without it. While the desktop takes none, for a display that is off or a window that is
-//!   covered, there are no late ones either (`Rang::Late` in `crate::window::open`).
+//!   least went by without it. While the desktop takes none, for a display that is off, there are no late
+//!   ones either (`Rang::Late` in `crate::window::open`). Neither is one that waited for the desktop below
+//!   other windows (`crate::platform::edge::is_covered`): the desktop is slow with those, and nobody sees it.
 //! - **Nothing to tell, no line:** a minute without a late frame and without a clip is forgotten.
 //! - **Bound:** the times of [`MOST`] clips of each kind a line; more are counted only. **At rest** it holds
 //!   what came since the last line, which the next one says.
@@ -138,17 +139,28 @@ impl Ledger {
         Self { since: None, frames: 0, late: 0, worst: None, viewer: NONE, previews: NONE }
     }
 
-    /// The desktop took the frame of `story`, on a display that shows one each `period`.
-    pub(crate) fn frame(&mut self, story: &Story, period: TimeSpan) {
+    /// The desktop took the frame of `story`, on a display that shows one each `period`. `is_covered` is
+    /// asked about one that waited for the desktop.
+    pub(crate) fn frame(
+        &mut self,
+        story: &Story,
+        period: TimeSpan,
+        is_covered: impl FnOnce() -> bool,
+    ) {
         self.frames += 1;
-        let whole = story.whole();
-        if whole <= period + period {
+        let (whole, longest) = (story.whole(), story.longest());
+        if whole <= period + period || (longest.0 == Step::Desktop && is_covered()) {
             return;
         }
         self.late += 1;
         if self.worst.as_ref().is_none_or(|worst| worst.whole < whole) {
-            self.worst = Some(Worst { whole, longest: story.longest() });
+            self.worst = Some(Worst { whole, longest });
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn late(&self) -> u64 {
+        self.late
     }
 
     /// A clip opened.
@@ -283,7 +295,7 @@ mod tests {
             (3, &[(Step::Page, 20)]),
             (2, &[(Step::Page, 9), (Step::Device, 7), (Step::Drawing, 1), (Step::Device, 6)]),
         ] {
-            ledger.frame(&story(&clock, desktop, steps), PERIOD);
+            ledger.frame(&story(&clock, desktop, steps), PERIOD, || false);
         }
         clock.advance(PAUSE);
         let line = ledger.line(clock.now()).expect("a minute is over");
@@ -291,6 +303,18 @@ mod tests {
             line,
             "in 60 s 3 frames, 2 late, the worst by 25 ms: 13 ms for the graphics device"
         );
+    }
+
+    /// Regression: a window below others had half a second "for the desktop's turn" in the log.
+    #[test]
+    fn a_frame_that_waited_for_the_desktop_where_nobody_saw_it_is_not_late() {
+        let (clock, mut ledger) = (clock(), Ledger::new());
+        for (desktop, page, is_covered, late) in
+            [(500, 1, true, 0), (500, 1, false, 1), (3, 500, true, 2)]
+        {
+            ledger.frame(&story(&clock, desktop, &[(Step::Page, page)]), PERIOD, || is_covered);
+            assert_eq!(ledger.late(), late, "{desktop} ms, then {page} for the page");
+        }
     }
 
     #[test]
@@ -313,7 +337,7 @@ mod tests {
         let previews = "; 2 previews opened, the first picture after 30 ms, at worst 30, 100 pictures, 2 left out";
         let line = format!("in 60 s 0 frames, 0 late{clips}{previews}");
         assert_eq!(ledger.line(clock.now()), Some(line));
-        ledger.frame(&story(&clock, 1, &[]), PERIOD);
+        ledger.frame(&story(&clock, 1, &[]), PERIOD, || false);
         clock.advance(PAUSE);
         assert_eq!(ledger.line(clock.now()), None, "nothing was late");
     }

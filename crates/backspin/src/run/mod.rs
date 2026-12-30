@@ -8,6 +8,7 @@
 mod ask;
 mod held;
 mod notes;
+mod points;
 pub(crate) mod program;
 mod subject;
 mod tasks;
@@ -45,6 +46,7 @@ pub(crate) use held::{
     rows_handler, rows_of, scoped,
 };
 pub(crate) use notes::{log, misused, out_of_place, say_once, warn_once};
+pub(crate) use points::gifts;
 use tasks::{Awake, Job, Waiting, done, poll, progress};
 pub(crate) use tasks::{cancel, spawn, watch};
 use views::{Live, act, draw, hide, show};
@@ -61,6 +63,8 @@ pub(crate) trait Program {
     fn method(&self, contribution: &str) -> Option<String>;
     /// The area it stands around or instead of, and which of the two.
     fn area(&self, contribution: &str) -> Option<(String, Stands)>;
+    /// The point it gives to, by its name.
+    fn gives_to(&self, contribution: &str) -> Option<String>;
     /// Whether `setup` opens the region of this full name.
     fn opens(&self, region: &str) -> bool;
     fn draw(&self, contribution: &str) -> Option<Draw>;
@@ -122,6 +126,7 @@ pub(crate) struct Runtime {
     scope: RefCell<String>,
     stale: RefCell<BTreeSet<ViewId>>,
     readers: RefCell<BTreeMap<Outside, BTreeSet<ViewId>>>,
+    readings: RefCell<Vec<points::Reading>>,
     words: Cell<InUse>,
     /// Every language it was asked in, so a switch back finds the same one.
     learned: RefCell<Vec<&'static Learned>>,
@@ -203,6 +208,7 @@ pub(crate) fn end() {
         own.tasks.take();
         own.sheets.take();
         own.views.take();
+        own.readings.take();
         own.program.take();
         own.instances.take();
     });

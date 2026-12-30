@@ -3,6 +3,7 @@
 
 mod event;
 mod interface;
+mod point;
 mod settings;
 mod words;
 
@@ -49,6 +50,14 @@ pub fn event(topic: TokenStream, input: TokenStream) -> TokenStream {
 pub fn interface(name: TokenStream, input: TokenStream) -> TokenStream {
     let parsed = syn::parse(name).and_then(|name| Ok((name, syn::parse(input)?)));
     done(parsed.and_then(|(name, input)| interface::write(&name, &input)))
+}
+
+/// A place that takes values from other add-ons: `#[point("league-of-legends.match-marks/1")] pub
+/// type MatchMarks = fn(MatchId) -> Vec<Mark>;`; see `backspin::point`.
+#[proc_macro_attribute]
+pub fn point(name: TokenStream, input: TokenStream) -> TokenStream {
+    let parsed = syn::parse(name).and_then(|name| Ok((name, syn::parse(input)?)));
+    done(parsed.and_then(|(name, input)| point::write(&name, &input)))
 }
 
 /// The words of a message in the user's language: `t!("save")`, `t!("sent", count, place = name)`.

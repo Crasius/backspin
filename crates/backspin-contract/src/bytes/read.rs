@@ -24,6 +24,14 @@ pub(crate) fn read<'de, T: Deserialize<'de>>(bytes: &'de [u8]) -> Result<T, Fail
     if reader.rest.is_empty() { Ok(value) } else { Err(fail("more behind the end")) }
 }
 
+/// How many elements the list in `bytes` has; one for anything else.
+pub(crate) fn elements(bytes: &[u8]) -> usize {
+    match (Reader { rest: bytes, depth: 0, parts: MOST_PARTS }).token() {
+        Ok(Token::List(len)) => len as usize,
+        _ => 1,
+    }
+}
+
 #[cold]
 fn fail(text: &str) -> Fail {
     Fail::new(format_args!("{text}"))

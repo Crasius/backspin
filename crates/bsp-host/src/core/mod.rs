@@ -5,7 +5,7 @@
 //! The state stands here; what is done with it, by topic, in the modules: [`packages`] and their
 //! [`starts`], the [`clients`], the [`operations`] of add-ons with their [`interfaces`] and what
 //! they ask the user ([`asks`]), the [`storage`] of those that keep clips elsewhere, who stands
-//! where ([`guests`]), and what changes [`outside`].
+//! where ([`guests`]), what they give to each other ([`points`]), and what changes [`outside`].
 
 mod asks;
 mod clients;
@@ -14,6 +14,7 @@ mod interfaces;
 mod operations;
 mod outside;
 mod packages;
+mod points;
 mod starts;
 mod storage;
 mod times;
@@ -43,6 +44,7 @@ use crate::manners::{Behave, Stance};
 use crate::net::http;
 use crate::net::places::Places;
 use crate::permission::Hosts;
+use crate::points::Points;
 use crate::runner::clicks::Click;
 use crate::runner::mail::Mail;
 use crate::runner::{Life, Shared, Usage};
@@ -57,6 +59,7 @@ use operations::Opened;
 pub(crate) use guests::Guests;
 #[cfg(feature = "test-support")]
 pub(crate) use guests::guests;
+pub(crate) use points::is_for_a_point;
 pub use storage::Storages;
 pub(crate) use storage::{STORAGE, Stored};
 use times::{Due, Times};
@@ -126,6 +129,13 @@ pub(crate) enum Event {
     Declared {
         addon: String,
         run: u64,
+        content: Blob,
+    },
+    /// What an add-on gives to a point (`points`).
+    Gave {
+        addon: String,
+        run: u64,
+        view: ViewId,
         content: Blob,
     },
     /// A storage does something else now, or (not `is_up`) its engine ended.
@@ -265,6 +275,7 @@ pub(crate) struct Core {
     asks: HashMap<u64, Ask>,
     jobs: BTreeMap<u64, (Key, JobState)>,
     calls: HashMap<u64, Call>,
+    points: Points<Key>,
     /// What the recorder does right now, by the orders' names.
     orders: HashMap<String, Key>,
     /// The storages of add-ons, by the add-on.
@@ -320,6 +331,7 @@ impl Core {
             asks: HashMap::new(),
             jobs: BTreeMap::new(),
             calls: HashMap::new(),
+            points: Points::default(),
             orders: HashMap::new(),
             storages: HashMap::new(),
             going: HashSet::new(),
@@ -449,6 +461,11 @@ impl Core {
             Event::Declared { addon, run, content } => {
                 if self.current(&addon, run).is_some() {
                     self.declared(&addon, &content);
+                }
+            }
+            Event::Gave { addon, run, view, content } => {
+                if self.current(&addon, run).is_some() {
+                    self.gave(view, &content);
                 }
             }
             Event::Stored { addon, is_up } => self.stored(&addon, is_up),

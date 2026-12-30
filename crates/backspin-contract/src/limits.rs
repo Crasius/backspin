@@ -113,7 +113,8 @@ pub fn content(content: &Content) -> Result<(), Refused> {
         }
         Content::Frames(drawings) => drawings.iter().try_for_each(alone),
         Content::Menu(all) => menu(all),
-        Content::Nothing | Content::Cards(_) | Content::Storage(_) => Ok(()),
+        // What a point takes has bounds of its own (`crate::point`), and nobody lays it out.
+        Content::Nothing | Content::Cards(_) | Content::Storage(_) | Content::Value(_) => Ok(()),
     }
 }
 

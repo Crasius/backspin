@@ -1,17 +1,19 @@
 //! What stands in the areas of the app and in the regions of other add-ons: beside what is there,
-//! around it or instead of it.
+//! around it or instead of it. And what is given to the points of others.
 
 use std::collections::BTreeSet;
 
 use backspin_contract::area::is_inside;
+use backspin_contract::decode;
 use backspin_contract::message::Level;
-use backspin_contract::place::{Content, Place, Stands};
+use backspin_contract::place::{Content, Place, Stands, Subject};
 use backspin_contract::view::{Kind, Node};
 
 use super::names::Name;
 use super::{Added, IsThere, More, Setup, named, shown};
 use crate::action::Handler;
 use crate::area::{AreaName, TakesBeside, TakesInstead};
+use crate::point::{self, Point};
 use crate::region::{self, Fills};
 use crate::run;
 use crate::view::IntoView;
@@ -89,6 +91,31 @@ impl<T: 'static> Setup<T> {
             content
         }));
         More::about(&mut self.added, added)
+    }
+
+    /// Gives values to a point of another add-on, which draws them its own way
+    /// ([`crate::point`]). The method is asked again when a value it read changes, as a view is.
+    ///
+    /// ```ignore
+    /// app.gives::<MatchMarks>(Self::marks);
+    /// fn marks(&self, id: MatchId) -> Vec<Mark> { .. }
+    /// ```
+    pub fn gives<P: Point>(
+        &mut self,
+        make: impl Fn(&T, P::About) -> P::Value + 'static,
+    ) -> More<'_> {
+        self.show(named(&make), Place::Point(point::of::<P>()), "", move |this, about, _| {
+            let Subject::Own(about) = about else { return Content::Nothing };
+            match decode(&about.0) {
+                Ok(about) => run::written(P::NAME, &make(this, about))
+                    .map_or(Content::Nothing, Content::Value),
+                Err(error) => {
+                    let says = format!("is about something else than this add-on expects: {error}");
+                    run::say_once(Level::Error, P::NAME, &says);
+                    Content::Nothing
+                }
+            }
+        })
     }
 
     /// Opens a region to others by its short name; [`crate::region::region`] puts it into a view.

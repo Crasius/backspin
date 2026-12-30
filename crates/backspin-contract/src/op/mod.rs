@@ -18,6 +18,7 @@ use crate::clip::{Clip, ClipId, Described, Span, Time};
 use crate::message::{GameRun, RunId, Ticket};
 use crate::package::Permission;
 pub use crate::package::address::{host_of, origin_of};
+use crate::point::Point;
 use crate::storage::{Plays, StorageOp, StorageState};
 use crate::view::{Guest, Picture, Shows, Tone};
 use crate::{Blob, input, is_default};
@@ -321,6 +322,16 @@ pub enum Op {
         /// built for different ones notice; 0 when the caller does not say.
         #[serde(default, skip_serializing_if = "is_default")]
         shape: u64,
+    },
+    /// Reads what add-ons give to a point about something, until the ticket is dropped
+    /// ([`crate::point`]). What there is comes on the way, all of it each time.
+    Point {
+        point: Point,
+        about: Blob,
+        /// The point it gives to with what it reads here, by its name; empty for a view. A reading
+        /// that would lead back to it is refused ([`FaultKind::NotAllowed`]).
+        #[serde(default, skip_serializing_if = "is_default")]
+        within: String,
     },
 }
 

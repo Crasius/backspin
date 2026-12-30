@@ -5,6 +5,14 @@ use backspin::region::{Others, Region};
 
 type MatchId = u64;
 
+#[data]
+pub struct Mark {
+    pub at: u32,
+}
+
+#[point("league-of-legends.match-marks/1")]
+pub type MatchMarks = fn(MatchId) -> Vec<Mark>;
+
 struct Match {
     id: MatchId,
 }
@@ -12,6 +20,7 @@ struct Match {
 #[derive(Default)]
 struct Coach {
     notes: SavedMap<String>,
+    wards: SavedMap<Vec<Mark>>,
 }
 
 impl Addon for Coach {
@@ -24,6 +33,7 @@ impl Addon for Coach {
         app.replace(area::LIBRARY_CLIPS, "Table", Self::table);
         app.replace(area::PLAYER_DETAILS, "Details as tabs", Self::details);
         app.beside(area::PLAYER_DETAILS, Self::notes).title("Notes").when(Self::has_notes);
+        app.gives::<MatchMarks>(Self::marks);
         app.opens("match");
         app.page("matches", "Matches", Self::matches);
     }
@@ -67,7 +77,19 @@ impl Coach {
     }
 
     fn matches(&self) -> View {
-        column([self.own_match(&Match { id: 1 })])
+        column((self.own_match(&Match { id: 1 }), self.marks_of_others(7)))
+    }
+
+    fn marks(&self, id: MatchId) -> Vec<Mark> {
+        self.wards.get(id.to_string()).unwrap_or_default()
+    }
+
+    fn marks_of_others(&self, id: MatchId) -> View {
+        let line = |gift: &Gift<Vec<Mark>>| match gift.value() {
+            Some(marks) => text(format!("{}: {}", gift.addon(), marks.len())),
+            None => small(format!("{} is on its way", gift.addon())).muted(),
+        };
+        column(gifts::<MatchMarks>(&id).iter().map(line))
     }
 
     fn own_match(&self, own: &Match) -> View<Region> {
@@ -109,4 +131,12 @@ fn a_test_sees_what_stands_in_an_area() {
     assert_eq!(player.leaves_out(), ["backspin/player/controls", "backspin/player/actions"]);
     let bracket = app.replaced("league-of-legends/match", &7);
     assert!(bracket.sees("Match 7"));
+}
+
+#[test]
+fn a_test_says_what_others_give() {
+    let mut app = backspin::test::TestApp::<Coach>::new();
+    app.has_gifts::<MatchMarks>(&7, [("Build tips", Some(vec![Mark { at: 62 }])), ("Notes", None)]);
+    assert!(app.page("matches").sees("Notes is on its way"));
+    assert_eq!(app.gives::<MatchMarks>(&7), []);
 }

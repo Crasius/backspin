@@ -20,18 +20,9 @@ impl Core {
     /// Those who arrange others hear of it when somebody comes, goes or is called something else.
     pub(super) fn tell_guests(&self) {
         let shared = &self.parts.shared;
-        let language = shared.language.read().unwrap_or_else(PoisonError::into_inner).clone();
-        let is_there =
-            |own: &&super::Own| own.choice.is_on(&own.found) && own.found.problem.is_none();
-        let on = self.addons.values().filter(is_there);
-        let has_guests = |own: &&super::Own| {
+        let now = guests(&self.packages_on(|own| {
             own.package.setup.contributions.iter().any(|own| stands_in(own).is_some())
-        };
-        let mut on: Vec<Package> =
-            on.filter(has_guests).map(|own| own.package.in_language(&language)).collect();
-        // As the app has them.
-        on.sort_by_key(|own| own.name.to_lowercase());
-        let now = guests(&on);
+        }));
         let mut told = shared.guests.write().unwrap_or_else(PoisonError::into_inner);
         if **told == now {
             return;

@@ -542,6 +542,7 @@ Op
   | Recorder (RecorderOp)
   | Storage (StorageOp)
   | Call interface: String method: String args: Blob shape?: u64
+  | Point point: Point about: Blob within?: String
 ClipOp
   | Tag clips: Vec<ClipId> add: Vec<String> remove: Vec<String>
   | SetTitle clip: ClipId title: String
@@ -761,6 +762,7 @@ Place
   | Tray
   | Storage
   | Region (String)
+  | Point (Point)
 Does
   | Shows
   | Runs
@@ -838,6 +840,7 @@ Content
   | Marks (Vec<Mark>)
   | Frames (Vec<Drawing>)
   | Storage (Box<Storage>)
+  | Value (Blob)
 Mark
   moment?: Moment
   detail?: Option<Node>
@@ -872,6 +875,12 @@ Badge
   hint?: String
   progress?: Option<f32>
   step?: Option<[u8;2]>
+Point
+  name: String
+  shape?: u64
+Gift
+  addon?: String
+  value?: Option<Blob>
 
 == storage, generation 2 of its own
 Storage

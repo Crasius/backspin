@@ -1,18 +1,21 @@
-//! An area of the app with the add-on in it, without the app.
+//! An area of the app with the add-on in it, without the app, and a point without the others.
+
+use std::collections::BTreeSet;
 
 use backspin_contract::area::{self, is_inside};
 use backspin_contract::clip::{Clip, ClipId};
 use backspin_contract::message::{Changed, ToAddon};
 use backspin_contract::op::Query;
-use backspin_contract::place::{Contribution, Stands, WallFilter};
+use backspin_contract::place::{Content, Contribution, Stands, WallFilter};
+use backspin_contract::point::{Gift, Point};
 use backspin_contract::view::Guest;
-use backspin_contract::{Blob, encode};
+use backspin_contract::{Blob, answer, decode, encode};
 use serde::Serialize;
 
-use super::{Place, Shown, Subject, TestApp};
-use crate::Addon;
+use super::{Op, Place, Shown, Subject, TestApp};
 use crate::area::{AnyArea, AreaName};
 use crate::setup::OnWall;
+use crate::{Addon, point};
 
 /// What a test can say an area is about: a clip for the player, `()` for a page of the settings.
 #[diagnostic::on_unimplemented(
@@ -152,6 +155,95 @@ impl<T: Addon> TestApp<T> {
     pub fn has_beside<N: AreaName>(&mut self, name: N, about: impl AboutArea<N::About>) -> bool {
         let about = Subject::Whether(Box::new(about.subject(self)));
         !self.standing(Stands::Beside, name.name(), about).is_empty()
+    }
+
+    /// What the add-on gives to a point of another one (`app.gives::<MatchMarks>(..)`), about what
+    /// that says it is about.
+    ///
+    /// ```ignore
+    /// assert_eq!(app.gives::<MatchMarks>(&MatchId(7)).len(), 2);
+    /// ```
+    ///
+    /// # Panics
+    /// When `setup` gives nothing to it.
+    pub fn gives<P: point::Point>(&mut self, about: &P::About) -> P::Value {
+        let about = Subject::Own(Blob(encode(about)));
+        let value = match self.look(&Place::Point(point::of::<P>()), about) {
+            Content::Value(value) => decode(&value.0).ok(),
+            _ => None,
+        };
+        value.unwrap_or_else(|| panic!("nothing was given to `{}`", P::NAME))
+    }
+
+    /// Other add-ons give to a point this one reads, each by its name; `None` is still on its way.
+    /// What was given before goes.
+    ///
+    /// ```ignore
+    /// app.has_gifts::<MatchMarks>(&MatchId(7), [("Build tips", Some(marks)), ("Notes", None)]);
+    /// assert!(app.page("matches").sees("Boots bought"));
+    /// ```
+    pub fn has_gifts<P: point::Point>(
+        &mut self,
+        about: &P::About,
+        gifts: impl IntoIterator<Item = (&'static str, Option<P::Value>)>,
+    ) {
+        let gifts = gifts.into_iter().map(|(addon, value)| Gift {
+            addon: addon.to_owned(),
+            value: value.map(|own| Blob(encode(&own))),
+        });
+        self.is_given((point::of::<P>(), encode(about)), gifts.collect());
+    }
+
+    fn is_given(&mut self, to: (Point, Vec<u8>), gifts: Vec<Gift>) {
+        let data = answer::GIFTS.write(&gifts);
+        let is_it = |op: &Op| matches!(op, Op::Point { point, about, .. } if (point, &about.0) == (&to.0, &to.1));
+        let reads = self.open.iter().filter(|(_, op)| is_it(op));
+        let reads: Vec<_> = reads.map(|(ticket, _)| *ticket).collect();
+        self.gifts.insert(to, gifts);
+        for ticket in reads {
+            self.tell(ToAddon::Progress { ticket, data: data.clone() });
+        }
+    }
+
+    /// Whether `other` gives something else than before to a point this one reads.
+    pub(super) fn takes_gifts_of<U: Addon>(&mut self, other: &mut TestApp<U>) -> bool {
+        let reads = self.open.iter().filter_map(|(_, op)| match op {
+            Op::Point { point, about, .. } => Some((point.clone(), about.0.clone())),
+            _ => None,
+        });
+        let mut is_new = false;
+        for to in reads.collect::<BTreeSet<_>>() {
+            let place = Place::Point(to.0.clone());
+            if !other.setup.contributions.iter().any(|own| own.place == place) {
+                continue;
+            }
+            let value = match other.look(&place, Subject::Own(Blob(to.1.clone()))) {
+                Content::Value(value) => Some(value),
+                _ => None,
+            };
+            let was = self.gifts.get(&to).cloned().unwrap_or_default();
+            let mut now: Vec<Gift> =
+                was.iter().filter(|own| own.addon != other.id).cloned().collect();
+            if value.is_some() {
+                now.push(Gift { addon: other.id.clone(), value });
+            }
+            now.sort_by(|one, two| one.addon.cmp(&two.addon));
+            if now != was {
+                self.is_given(to, now);
+                is_new = true;
+            }
+        }
+        is_new
+    }
+
+    /// What the add-on `id` gave goes with it.
+    pub(super) fn loses_gifts_of(&mut self, id: &str) {
+        for (to, was) in self.gifts.clone() {
+            let now: Vec<Gift> = was.iter().filter(|own| own.addon != id).cloned().collect();
+            if now.len() != was.len() {
+                self.is_given(to, now);
+            }
+        }
     }
 
     fn standing(&mut self, stands: Stands, area: &str, about: Subject) -> Shown<'_, T> {

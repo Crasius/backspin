@@ -171,9 +171,12 @@ fn subject_for(own: &Contribution) -> Option<Subject> {
             Subject::Frames { clip, from: Span(0), step_us: 16_667, count: 2, drawn }
         }
         Place::Region(ref name) => return subject_of_area(name, one),
-        Place::Sheet | Place::Command | Place::ShownHead | Place::WallTool | Place::Tray => {
-            return None;
-        }
+        Place::Sheet
+        | Place::Command
+        | Place::ShownHead
+        | Place::WallTool
+        | Place::Tray
+        | Place::Point(_) => return None,
     })
 }
 

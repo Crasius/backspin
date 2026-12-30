@@ -71,6 +71,14 @@ impl<T: Addon> Program for Runs<T> {
         }
     }
 
+    fn gives_to(&self, contribution: &str) -> Option<String> {
+        let mut added = self.setup.added.iter().map(|added| &added.contribution);
+        match &added.find(|own| own.id == contribution)?.place {
+            Place::Point(point) => Some(point.name.clone()),
+            _ => None,
+        }
+    }
+
     fn opens(&self, region: &str) -> bool {
         self.setup.says.regions.iter().any(|own| own == region)
     }

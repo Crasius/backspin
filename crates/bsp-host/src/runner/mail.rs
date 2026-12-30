@@ -6,7 +6,8 @@
 //!   kinds keep their own order.
 //! - **What is outdated is dropped before it starts**: a view shown again replaces its question
 //!   that still waits, a look whether one changed is there once, a hidden one takes its question
-//!   along, and changes of clips that nobody has heard yet become one.
+//!   along, changes of clips that nobody has heard yet become one, and of what a point has only the
+//!   newest waits.
 //! - **What the user did is never dropped**: it is done in its order, and only then its view goes, so
 //!   who chooses something and closes the app at once has chosen it.
 //! - **It has an end** ([`MOST`]): events beyond it are lost with a line in the log, and a game
@@ -24,9 +25,10 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
+use backspin_contract::Blob;
 use backspin_contract::clip::ClipId;
 use backspin_contract::link::{About, GAME_INTERFACE};
-use backspin_contract::message::{Changed, ToAddon, ViewId};
+use backspin_contract::message::{Changed, Ticket, ToAddon, ViewId};
 use backspin_contract::view::Value;
 
 use crate::runner::clicks::Click;
@@ -56,6 +58,11 @@ pub(crate) enum Letter {
         revision: u64,
         action: u32,
         value: Value,
+    },
+    /// All that is given to a point now, for the operation that reads it.
+    Gifts {
+        ticket: Ticket,
+        gifts: Blob,
     },
     /// `wall`: what the wall showed when the user picked it.
     Run {
@@ -214,6 +221,10 @@ fn drop_outdated(waiting: &mut VecDeque<Letter>, new: &Letter) -> bool {
         Letter::Message(ToAddon::Hide(view)) => {
             waiting.retain(|old| !matches!(old, Letter::Show { view: own, .. } if own == view));
         }
+        Letter::Gifts { ticket, .. } => {
+            waiting
+                .retain(|old| !matches!(old, Letter::Gifts { ticket: own, .. } if own == ticket));
+        }
         _ => {}
     }
     false
@@ -243,7 +254,6 @@ fn merge_clips(waiting: &mut VecDeque<Letter>, clips: Vec<ClipId>) {
 
 #[cfg(test)]
 mod tests {
-    use backspin_contract::Blob;
     use backspin_contract::link::GAME_ASK;
 
     use super::*;

@@ -52,7 +52,7 @@ use bsp_model::time::{WallTime, utc_offset_minutes_at};
 use bsp_store::{AppPaths, library};
 use bsp_wasm::{Limits, thread_time};
 
-use crate::core::{Event, Guests, STORAGE, Stored};
+use crate::core::{Event, Guests, STORAGE, Stored, is_for_a_point};
 use crate::keep::{self, Keep};
 use crate::library::pictures::Pictures;
 use crate::library::{Clips, Held, Library, clip_of};
@@ -348,7 +348,7 @@ impl Runner {
                 Some(Turn::of(*click, self.run.shared.world.now()))
             }
             Letter::Message(message) => self.clicks.turn(message, self.run.shared.world.now()),
-            Letter::Show { .. } => None,
+            Letter::Show { .. } | Letter::Gifts { .. } => None,
         }
     }
 
@@ -389,6 +389,7 @@ impl Runner {
                 self.sees(&subject);
                 Some(ToAddon::Run { contribution, subject })
             }
+            Letter::Gifts { ticket, gifts } => Some(ToAddon::Progress { ticket, data: gifts }),
             Letter::Act { view, revision, action, value, .. } => {
                 let revision = self.run.own(revision)?;
                 Some(ToAddon::Act { view, revision, action, value })
@@ -498,13 +499,17 @@ impl Runner {
 
     /// `revision` is the add-on's own.
     fn show(&self, view: ViewId, revision: u64, content: Blob) {
-        if view == STORAGE {
+        if view == STORAGE || is_for_a_point(view) {
             // It says what it said before.
             if content.0.is_empty() {
                 return;
             }
             let (addon, run) = (self.run.package.id.clone(), self.run.run);
-            return self.run.send(Event::Declared { addon, run, content });
+            return self.run.send(if view == STORAGE {
+                Event::Declared { addon, run, content }
+            } else {
+                Event::Gave { addon, run, view, content }
+            });
         }
         let told = self.run.told(revision);
         self.run.life.while_living(|| self.run.shared.windows.show(view, told, content));

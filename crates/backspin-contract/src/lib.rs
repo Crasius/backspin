@@ -13,6 +13,7 @@
 //! - [`place`]: where an add-on can add something, and what it answers there.
 //! - [`group`]: what belongs together, whichever add-on it is from.
 //! - [`area`]: the parts of the app an add-on can stand beside, around or instead of.
+//! - [`point`]: values add-ons give to a place of another one.
 //! - [`storage`]: a place that keeps clips elsewhere.
 //! - [`op`]: what an add-on can ask for: the services.
 //! - [`answer`]: what each of them answers with.
@@ -61,6 +62,7 @@ pub mod storage;
 pub mod view;
 
 pub use bytes::packed;
+pub use place::point;
 pub use view::icons;
 
 use serde::Serialize;

@@ -140,6 +140,48 @@ fn has_notes(&self, clip: &Clip) -> bool {
 
 It has the arguments of your view. As long as it says no, there is no tab, no line and no heading, and the view is not asked.
 
+## Values instead of views
+
+A region takes views, and each add-on draws its own. When you want to draw what the others know, such as their marks on your timeline, open a point: a place for values of one type. It is a line in a small crate that all sides use, and says what it is about and what each add-on gives:
+
+```rust
+#[point("league-of-legends.match-marks/1")]
+pub type MatchMarks = fn(MatchId) -> Vec<Mark>;
+```
+
+Whoever has some says so in `setup`, with a method of these types:
+
+```rust
+app.gives::<MatchMarks>(Self::marks);
+```
+
+```rust
+fn marks(&self, id: MatchId) -> Vec<Mark> {
+    self.wards.get(id.to_string()).unwrap_or_default()
+}
+```
+
+You read it in a view, one `Gift` for each add-on that is on:
+
+```rust
+fn marks_of_others(&self, id: MatchId) -> View {
+    let line = |gift: &Gift<Vec<Mark>>| match gift.value() {
+        Some(marks) => text(format!("{}: {}", gift.addon(), marks.len())),
+        None => small(format!("{} is on its way", gift.addon())).muted(),
+    };
+    column(gifts::<MatchMarks>(&id).iter().map(line))
+}
+```
+
+- It works like a `State`: your view is drawn again when somebody answers, comes or goes, and when a value that the other method reads changes.
+- Nobody waits for anybody. Whoever has not answered yet is there without a value.
+- An add-on that is switched off or stops takes its own values with it, and nothing else.
+- When you change the type, raise the number: `match-marks/2`. Whoever still gives to the old one is left out, and `backspin dev` says so to both of you.
+- 2,000 elements and 256 KB are the most one add-on gives.
+- The method that gives can read other points. Two that read each other would never end, so the second reading is refused.
+
+`addons/examples/match-timeline` is a timeline of this kind, and `match-notes` puts notes on it.
+
 ## The library
 
 An area of the library is about the wall: how the user narrowed it, how many clips that leaves, and the clips by their places. A list asks for those in view, so it is as quick with ten thousand clips as with ten:
@@ -164,4 +206,12 @@ assert_eq!(player.leaves_out(), ["backspin/player/controls", "backspin/player/ac
 ```rust
 let bracket = app.replaced("league-of-legends/match", &7);
 assert!(bracket.sees("Match 7"));
+```
+
+What others give to a point you say yourself, `None` for what is still on its way, and what yours gives you ask for:
+
+```rust
+app.has_gifts::<MatchMarks>(&7, [("Build tips", Some(vec![Mark { at: 62 }])), ("Notes", None)]);
+assert!(app.page("matches").sees("Notes is on its way"));
+assert_eq!(app.gives::<MatchMarks>(&7), []);
 ```

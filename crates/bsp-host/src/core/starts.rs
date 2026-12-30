@@ -174,7 +174,9 @@ impl Core {
         }
         self.untold = self.untold.max(Untold::Stand);
         for (view, open) in self.views.iter().filter(|(_, open)| open.addon == id) {
-            self.parts.shared.windows.forget(open.client, *view);
+            if let Some(client) = open.client {
+                self.parts.shared.windows.forget(client, *view);
+            }
         }
         self.drop_open(id, up.run);
     }
@@ -218,10 +220,11 @@ impl Core {
         self.untold = self.untold.max(Untold::Stand);
         for open in self.views.iter().filter(|(_, open)| open.addon == id) {
             let (view, open) = open;
-            if let Some(own) = self.parts.shared.windows.own(*view) {
-                self.send(open.client, &FromHost::Resting(own));
+            if let (Some(client), Some(own)) = (open.client, self.parts.shared.windows.own(*view)) {
+                self.send(client, &FromHost::Resting(own));
             }
         }
+        self.gives_no_more(id, !is_paused);
         if is_paused {
             return;
         }

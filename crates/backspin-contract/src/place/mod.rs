@@ -5,6 +5,8 @@
 //! with [`Content`], and answers again by itself whenever what it read has changed, until
 //! `Hide`. The app never waits for the answer inside a frame.
 
+pub mod point;
+
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -17,6 +19,7 @@ use crate::op::Track;
 use crate::storage::Storage;
 use crate::view::{Icon, MenuEntry, Node, Picture, Tone};
 use crate::{Blob, is_default};
+use point::Point;
 
 /// A place in Backspin.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -91,6 +94,9 @@ pub enum Place {
     /// `backspin/player`, `league/match-heading`. How it stands there says [`Contribution::stands`].
     /// Subject: what the area is about, or what the region was opened with. Content: a view.
     Region(String),
+    /// A place another add-on draws itself, from the values that are given to it
+    /// ([`crate::point`]). Subject: what it is about, the reader's own data. Content: a value.
+    Point(Point),
 }
 
 impl Place {
@@ -319,7 +325,7 @@ pub enum Subject {
         count: u32,
         drawn: Box<Drawn>,
     },
-    /// What a sheet or a region was opened with; the add-on's own data.
+    /// What a sheet, a region or a point was opened with; the add-on's own data.
     Own(Blob),
     /// Something this version does not know yet, so it has nothing to show for it.
     #[serde(other)]
@@ -401,6 +407,8 @@ pub enum Content {
     /// One per frame asked for.
     Frames(Vec<Drawing>),
     Storage(Box<Storage>),
+    /// What it gives to a point, in the type of that.
+    Value(Blob),
 }
 
 /// What an add-on puts on the timeline: a moment of its own, or more about one that is there

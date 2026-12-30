@@ -16,6 +16,7 @@ use serde::de::DeserializeOwned;
 
 use crate::clip::ClipId;
 use crate::op::{HttpReply, Media, Offer, Samples};
+use crate::point::Gift;
 use crate::storage::{Making, Published};
 use crate::{Blob, Malformed, decode, encode};
 
@@ -78,6 +79,8 @@ pub const PART: Kind<f32> = kind();
 pub const MAKING: Kind<Making> = kind();
 /// On the way of `Op::Offer`: it is there to fetch now.
 pub const OFFER: Kind<Offer> = kind();
+/// On the way of `Op::Point`: everything that is given to it now.
+pub const GIFTS: Kind<Vec<Gift>> = kind();
 /// On the way of `RecorderOp::Record`: it records now.
 pub const RECORDS: Kind<bool> = kind();
 

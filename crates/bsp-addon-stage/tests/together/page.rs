@@ -19,7 +19,26 @@ use ui_view::{Painter, Parts, Pictures, Places, Shown};
 const AT: Time = Time(1_794_519_000_000);
 
 /// A folder of one test, gone with it.
-struct Scratch(PathBuf);
+pub struct Scratch(pub PathBuf);
+
+impl Scratch {
+    pub fn new() -> Self {
+        static COUNT: AtomicU32 = AtomicU32::new(0);
+        let count = COUNT.fetch_add(1, Ordering::Relaxed);
+        let name = format!("backspin-together-{}-{count}", std::process::id());
+        Self(std::env::temp_dir().join(name))
+    }
+
+    /// Its own name, which no other test has.
+    pub fn name(&self) -> String {
+        self.0.file_name().unwrap_or_default().display().to_string()
+    }
+
+    pub fn paths(&self) -> AppPaths {
+        let at = |name: &str| self.0.join(name);
+        AppPaths::new(at("config"), at("local"), at("clips"))
+    }
+}
 
 impl Drop for Scratch {
     fn drop(&mut self) {
@@ -66,13 +85,8 @@ pub struct Page(Harness<'static, Window>);
 impl Page {
     /// With the add-ons `with` puts on the stage, all switched on.
     pub fn open(with: impl FnOnce(Stage) -> Stage) -> Self {
-        static COUNT: AtomicU32 = AtomicU32::new(0);
-        let count = COUNT.fetch_add(1, Ordering::Relaxed);
-        let name = format!("backspin-together-{}-{count}", std::process::id());
-        let scratch = Scratch(std::env::temp_dir().join(name));
-        let at = |name: &str| scratch.0.join(name);
-        let paths = AppPaths::new(at("config"), at("local"), at("clips"));
-        let stage = with(Stage::new(paths, AT));
+        let scratch = Scratch::new();
+        let stage = with(Stage::new(scratch.paths(), AT));
         let own = Window { places: stage.places(), stage, _scratch: scratch };
         let page = Harness::builder()
             .with_size(vec2(900.0, 600.0))

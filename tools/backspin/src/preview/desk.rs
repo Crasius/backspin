@@ -200,7 +200,7 @@ impl Desk {
                 }
             }
             let pose = view.pose.clone();
-            let stand = Stand::new(author, (&view.place, &node), pose.forced());
+            let stand = Stand::new(author, (&view.place, view.stands, &node), pose.forced());
             let size = pose.size.map(|own| own + around(&view.place));
             Some(Open { chosen: chosen.clone(), stand, answers, node, pose, size, board: None })
         };
@@ -337,6 +337,7 @@ impl Desk {
             let view = View {
                 name: open.chosen.name.clone(),
                 place: open.stand.place().clone(),
+                stands: open.stand.stands(),
                 node: open.node.clone(),
                 pose: open.pose.clone(),
             };

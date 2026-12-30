@@ -36,7 +36,7 @@ impl Board {
             let forced = Forced::all(states);
             let forced = only.iter().fold(forced, |own, line| own.only(line));
             let forced = view.pose.forced().and(forced);
-            Cell { name, stand: Stand::new(author, (&view.place, &view.node), forced) }
+            Cell { name, stand: Stand::new(author, (&view.place, view.stands, &view.node), forced) }
         };
         let mut cells = vec![one("rest".to_owned(), None)];
         for state in applies(&view.node).into_iter().filter(|own| *own != State::Open) {

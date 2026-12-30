@@ -4,11 +4,13 @@ Every part of Backspin is an area with a name: the player, its picture, its time
 
 | Line | What the user sees |
 |---|---|
-| `app.region(area::PLAYER_CONTROLS, Self::again)` | Yours beside what is there |
+| `app.beside(area::PLAYER_CONTROLS, Self::again)` | Yours beside what is there |
 | `app.wrap(area::PLAYER_CONTROLS, "Key guide", Self::keys)` | What is there, with yours around it |
 | `app.replace(area::PLAYER, "Coach", Self::player)` | Yours instead of it, once the user picked it |
 
-All areas stand in the [reference](reference.md#the-areas-of-the-app), with what each takes. Type `area::` and the editor lists them.
+All areas stand in the [reference](reference.md#the-areas-of-the-app), with what each takes. Type `area::` and the editor lists them. A line an area does not take does not compile: the picture is wrapped, never replaced.
+
+What stands beside an area has no title to show there. Say one all the same, `app.beside(..).title("Build tips")`: the user reads it where only the name of yours fits, as behind "More".
 
 ## Around an area
 
@@ -65,7 +67,7 @@ region("match").about(&own.id).or(self.scoreboard(own))
 Anybody can now add to it, wrap it or replace it, and you do nothing more for that:
 
 ```rust
-app.region("league-of-legends/match", Self::tips);
+app.beside("league-of-legends/match", Self::tips);
 app.replace("league-of-legends/match", "Bracket", Self::bracket);
 ```
 
@@ -99,4 +101,9 @@ assert!(player.areas().contains(&"backspin/player/picture"));
 assert_eq!(player.leaves_out(), ["backspin/player/controls", "backspin/player/actions"]);
 ```
 
-`app.wrapped(..)` and `app.docked(..)` look at what stands around an area and beside it, and `.has_original()` says whether the area itself is still in it.
+`app.wrapped(..)` and `app.beside(..)` look at what stands around an area and beside it, and `.has_original()` says whether the area itself is still in it. For a region of another add-on, say what that is about:
+
+```rust
+let bracket = app.replaced("league-of-legends/match", &7);
+assert!(bracket.sees("Match 7"));
+```

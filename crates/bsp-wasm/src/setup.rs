@@ -131,6 +131,7 @@ pub(crate) fn try_places(
 fn subject_of_area(name: &str, one: Clip) -> Option<Subject> {
     Some(match area::named(name)?.gives {
         Gives::Nothing => Subject::None,
+        Gives::Game => Subject::Game(one.game),
         Gives::Clip => Subject::Clip(Box::new(one)),
         Gives::Clips => Subject::Clips(vec![one]),
         Gives::Wall => {

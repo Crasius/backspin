@@ -8,7 +8,7 @@
 
 use backspin_contract::clip::Span;
 use backspin_contract::drawing::{Part, Shape};
-use backspin_contract::place::{Content, Place};
+use backspin_contract::place::{Content, Place, Stands};
 use backspin_contract::view::{
     Around, Behaviour, Button, Cond, Effect, Gesture, Hand, HandAt, Heard, Keys, Kind, Live,
     LiveValue, Lives, Look, MenuEntry, Need, Node, On, Point, Range, Reaction, Spot, State, Takes,
@@ -66,14 +66,14 @@ impl Eyes {
     }
 
     /// `tree` as it is seen now, for somebody who was not there: each value begins where it is.
-    pub fn hands_over(&self, place: Place, mut tree: Node) -> Shot {
+    pub fn hands_over(&self, (place, stands): (Place, Stands), mut tree: Node) -> Shot {
         for own in &mut tree.look.lives {
             self.begins_here(own);
         }
         let (hovered, focused) = (self.hovered.clone(), self.focused.clone());
         let held = self.held.as_ref().map(|own| own.0.clone());
         let (content, size, is_still) = (Content::View(tree), self.size, self.is_still);
-        Shot { place, content, size, hovered, focused, held, is_still }
+        Shot { place, stands, content, size, hovered, focused, held, is_still }
     }
 
     #[expect(clippy::cast_possible_truncation, reason = "a clock's share is drawn with it")]
@@ -546,7 +546,11 @@ mod tests {
             live("open", LiveValue::Flag(false)),
         ];
         let mut eyes = Eyes::default();
-        assert_eq!(eyes.hands_over(Place::Page, tree.clone()).size, None, "nobody gave it a room");
+        assert_eq!(
+            eyes.hands_over((Place::Page, Stands::Beside), tree.clone()).size,
+            None,
+            "nobody gave it a room"
+        );
         eyes.look_at(&tree.look.lives);
         eyes.does(&[Effect::Flip("open".into())]);
         eyes.now = 2.0;
@@ -554,7 +558,7 @@ mod tests {
         eyes.now = 4.0;
         let ace = Some(OnIt { name: "Ace".into(), at: None });
         (eyes.size, eyes.hovered) = (Some([380.0, 700.0]), ace.clone());
-        let shot = eyes.hands_over(Place::Page, tree);
+        let shot = eyes.hands_over((Place::Page, Stands::Beside), tree);
         assert_eq!((shot.size, shot.hovered), (Some([380.0, 700.0]), ace));
         let Content::View(tree) = shot.content else { panic!("a view") };
         let values: Vec<LiveValue> = tree.look.lives.into_iter().map(|own| own.value).collect();

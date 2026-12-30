@@ -2,7 +2,7 @@
 //! it:
 //!
 //! ```ignore
-//! app.region(area::PLAYER_CONTROLS, Self::loop_button);
+//! app.beside(area::PLAYER_CONTROLS, Self::loop_button);
 //! app.wrap(area::PLAYER_CONTROLS, "Key guide", Self::keys);
 //! app.replace(area::PLAYER, "Coach", Self::player);
 //!
@@ -15,7 +15,8 @@
 //! }
 //! ```
 //!
-//! A constant knows what its area is about, and the method can take that: `&Clip` for the player.
+//! A constant knows what its area is about, and the method can take that: `&Clip` for the player. It
+//! knows what the area takes too: `app.replace(area::PLAYER_PICTURE, ..)` does not compile.
 //! The name as a text works wherever a constant does: `"backspin/player"`, and
 //! `"league-of-legends/match"` for a region another add-on opened ([`crate::region`]).
 
@@ -24,42 +25,42 @@ use std::marker::PhantomData;
 
 use backspin_contract::area::{ALL, AppArea, Gives};
 use backspin_contract::clip::Clip;
-use backspin_contract::place::Subject;
+use backspin_contract::place::{Stands, Subject};
 
 use crate::setup::OnWall;
 
-/// The name of an area of the app that is about an `S`.
-pub struct AreaOf<S: ?Sized> {
+/// The name of an area of the app that is about an `S`, and whether something can stand `BESIDE` it
+/// and `INSTEAD` of it. Every one can be wrapped.
+pub struct AreaOf<S: ?Sized, const BESIDE: bool = true, const INSTEAD: bool = true> {
     name: &'static str,
     about: PhantomData<fn(&S)>,
 }
 
-impl<S: ?Sized> Clone for AreaOf<S> {
+impl<S: ?Sized, const BESIDE: bool, const INSTEAD: bool> Clone for AreaOf<S, BESIDE, INSTEAD> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<S: ?Sized> Copy for AreaOf<S> {}
+impl<S: ?Sized, const BESIDE: bool, const INSTEAD: bool> Copy for AreaOf<S, BESIDE, INSTEAD> {}
 
-impl<S: Given + ?Sized> AreaOf<S> {
-    /// One of the catalogue; any other name does not compile, nor one about something else.
+impl<S: Given + ?Sized, const BESIDE: bool, const INSTEAD: bool> AreaOf<S, BESIDE, INSTEAD> {
+    /// One of the catalogue; any other name does not compile, nor one that is there otherwise.
     const fn named(name: &'static str) -> Self {
-        assert!(
-            is_about::<S>(ALL, name),
-            "Backspin has no such area, or it is about another thing"
-        );
+        assert!(Self::is_in(ALL, name), "Backspin has no such area, or it is another one");
         Self { name, about: PhantomData }
     }
-}
 
-const fn is_about<S: Given + ?Sized>(all: &[AppArea], name: &str) -> bool {
-    match all {
-        [first, ..] if is_same(first.name.as_bytes(), name.as_bytes()) => {
-            first.gives as u8 == S::GIVES as u8
+    const fn is_in(all: &[AppArea], name: &str) -> bool {
+        match all {
+            [first, ..] if is_same(first.name.as_bytes(), name.as_bytes()) => {
+                first.gives as u8 == S::GIVES as u8
+                    && first.takes(Stands::Beside) == BESIDE
+                    && first.takes(Stands::Instead) == INSTEAD
+            }
+            [_, rest @ ..] => Self::is_in(rest, name),
+            [] => false,
         }
-        [_, rest @ ..] => is_about::<S>(rest, name),
-        [] => false,
     }
 }
 
@@ -83,6 +84,16 @@ impl Given for () {
     const GIVES: Gives = Gives::Nothing;
     fn given(_: &Subject) -> Option<Cow<'_, Self>> {
         Some(Cow::Owned(()))
+    }
+}
+
+impl Given for str {
+    const GIVES: Gives = Gives::Game;
+    fn given(about: &Subject) -> Option<Cow<'_, Self>> {
+        match about {
+            Subject::Game(game) => Some(Cow::Borrowed(game)),
+            _ => None,
+        }
     }
 }
 
@@ -133,7 +144,31 @@ pub trait AreaName {
     fn name(&self) -> &str;
 }
 
-impl<S: ?Sized> AreaName for AreaOf<S> {
+/// An area something can stand beside.
+#[diagnostic::on_unimplemented(
+    message = "nothing stands beside this area",
+    note = "wrap it, and put yours beside its `original()`: `app.wrap(area, \"Title\", Self::view)`"
+)]
+pub trait TakesBeside: AreaName {}
+
+/// An area something can stand instead of.
+#[diagnostic::on_unimplemented(
+    message = "this area cannot be replaced",
+    note = "wrap it, or replace the area it lies in and put this one into yours: \
+            `region(area::PLAYER_PICTURE)`"
+)]
+pub trait TakesInstead: AreaName {}
+
+impl<S: ?Sized, const INSTEAD: bool> TakesBeside for AreaOf<S, true, INSTEAD> {}
+impl<S: ?Sized, const BESIDE: bool> TakesInstead for AreaOf<S, BESIDE, true> {}
+impl TakesBeside for &str {}
+impl TakesInstead for &str {}
+impl TakesBeside for String {}
+impl TakesInstead for String {}
+impl TakesBeside for &String {}
+impl TakesInstead for &String {}
+
+impl<S: ?Sized, const BESIDE: bool, const INSTEAD: bool> AreaName for AreaOf<S, BESIDE, INSTEAD> {
     type About = S;
     fn name(&self) -> &str {
         self.name
@@ -162,9 +197,9 @@ impl AreaName for &String {
 }
 
 /// All of the player over the library: the picture, the timeline, the controls and the details.
-pub const PLAYER: AreaOf<Clip> = AreaOf::named("backspin/player");
+pub const PLAYER: AreaOf<Clip, false> = AreaOf::named("backspin/player");
 /// The picture of the player. It is wrapped, never replaced.
-pub const PLAYER_PICTURE: AreaOf<Clip> = AreaOf::named("backspin/player/picture");
+pub const PLAYER_PICTURE: AreaOf<Clip, false, false> = AreaOf::named("backspin/player/picture");
 /// The strip of frames with the moments on it, the times above and the lanes below.
 pub const PLAYER_TIMELINE: AreaOf<Clip> = AreaOf::named("backspin/player/timeline");
 /// Play, the steps, the sound, the speed and full screen, in one row.
@@ -172,12 +207,12 @@ pub const PLAYER_CONTROLS: AreaOf<Clip> = AreaOf::named("backspin/player/control
 /// The column beside the picture: the clip's name, its facts, its moments and its sound.
 pub const PLAYER_DETAILS: AreaOf<Clip> = AreaOf::named("backspin/player/details");
 /// The buttons below the details: delete, export, copy, show in the folder.
-pub const PLAYER_ACTIONS: AreaOf<Clip> = AreaOf::named("backspin/player/actions");
+pub const PLAYER_ACTIONS: AreaOf<Clip, true, false> = AreaOf::named("backspin/player/actions");
 
 /// All of the page that trims a clip.
-pub const TRIM: AreaOf<Clip> = AreaOf::named("backspin/trim");
+pub const TRIM: AreaOf<Clip, false> = AreaOf::named("backspin/trim");
 /// The picture of the Trim page. It is wrapped, never replaced.
-pub const TRIM_PICTURE: AreaOf<Clip> = AreaOf::named("backspin/trim/picture");
+pub const TRIM_PICTURE: AreaOf<Clip, false, false> = AreaOf::named("backspin/trim/picture");
 /// The line with the handles.
 pub const TRIM_TIMELINE: AreaOf<Clip> = AreaOf::named("backspin/trim/timeline");
 /// Play and what stands in its row.
@@ -186,14 +221,16 @@ pub const TRIM_CONTROLS: AreaOf<Clip> = AreaOf::named("backspin/trim/controls");
 pub const TRIM_DETAILS: AreaOf<Clip> = AreaOf::named("backspin/trim/details");
 
 /// The controls over a clip in full screen.
-pub const FULL_SCREEN_CONTROLS: AreaOf<Clip> = AreaOf::named("backspin/full-screen/controls");
+pub const FULL_SCREEN_CONTROLS: AreaOf<Clip, true, false> =
+    AreaOf::named("backspin/full-screen/controls");
 /// The row at the top of a clip in full screen.
-pub const FULL_SCREEN_TITLE: AreaOf<Clip> = AreaOf::named("backspin/full-screen/title");
+pub const FULL_SCREEN_TITLE: AreaOf<Clip, true, false> =
+    AreaOf::named("backspin/full-screen/title");
 /// What stands there when a clip in full screen is over.
 pub const FULL_SCREEN_END: AreaOf<Clip> = AreaOf::named("backspin/full-screen/end");
 
 /// All of the library: the list on the left, the clips, the details.
-pub const LIBRARY: AreaOf<OnWall> = AreaOf::named("backspin/library");
+pub const LIBRARY: AreaOf<OnWall, false> = AreaOf::named("backspin/library");
 /// The wall of clips.
 pub const LIBRARY_CLIPS: AreaOf<OnWall> = AreaOf::named("backspin/library/clips");
 /// The list on the left.
@@ -203,20 +240,21 @@ pub const LIBRARY_DETAILS: AreaOf<Clip> = AreaOf::named("backspin/library/detail
 /// What stands there while there is no clip.
 pub const LIBRARY_EMPTY: AreaOf<()> = AreaOf::named("backspin/library/empty");
 /// The row above the wall.
-pub const LIBRARY_FILTERS: AreaOf<OnWall> = AreaOf::named("backspin/library/filters");
+pub const LIBRARY_FILTERS: AreaOf<OnWall, true, false> = AreaOf::named("backspin/library/filters");
 /// The bar that shows while clips are selected.
-pub const LIBRARY_SELECTION: AreaOf<[Clip]> = AreaOf::named("backspin/library/selection");
+pub const LIBRARY_SELECTION: AreaOf<[Clip], true, false> =
+    AreaOf::named("backspin/library/selection");
 
 /// The quick settings.
-pub const QUICK: AreaOf<()> = AreaOf::named("backspin/quick");
+pub const QUICK: AreaOf<(), false> = AreaOf::named("backspin/quick");
 /// The settings page Recording.
 pub const SETTINGS_RECORDING: AreaOf<()> = AreaOf::named("backspin/settings/recording");
 /// The settings page Audio.
 pub const SETTINGS_AUDIO: AreaOf<()> = AreaOf::named("backspin/settings/audio");
 /// The settings page Keys.
 pub const SETTINGS_KEYS: AreaOf<()> = AreaOf::named("backspin/settings/keys");
-/// The settings page Games.
-pub const SETTINGS_GAMES: AreaOf<()> = AreaOf::named("backspin/settings/games");
+/// The settings page of a game, about the game's id.
+pub const SETTINGS_GAMES: AreaOf<str> = AreaOf::named("backspin/settings/games");
 /// The settings page Storage.
 pub const SETTINGS_STORAGE: AreaOf<()> = AreaOf::named("backspin/settings/storage");
 /// The settings page Export.
@@ -227,4 +265,4 @@ pub const SETTINGS_GENERAL: AreaOf<()> = AreaOf::named("backspin/settings/genera
 pub const SETTINGS_ABOUT: AreaOf<()> = AreaOf::named("backspin/settings/about");
 
 /// What Backspin says after a clip was saved.
-pub const SAVED: AreaOf<Clip> = AreaOf::named("backspin/saved");
+pub const SAVED: AreaOf<Clip, true, false> = AreaOf::named("backspin/saved");

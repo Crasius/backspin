@@ -7,7 +7,7 @@ use backspin::view::kit::{ALL, Gallery};
 use backspin_contract::decode;
 use backspin_contract::message::{FromAddon, ToAddon, ViewId};
 use backspin_contract::op::{Answer, Question};
-use backspin_contract::place::{Content, Place, Subject};
+use backspin_contract::place::{Content, Place, Stands, Subject};
 use backspin_contract::view::{Node, Value};
 
 use crate::shot::{Pose, View};
@@ -36,6 +36,7 @@ pub(super) fn views() -> Vec<View> {
     let of = |(name, _): &(&str, _)| View {
         name: (*name).to_owned(),
         place: Place::Page,
+        stands: Stands::Beside,
         node: Open::of(name).1,
         pose: Pose::default(),
     };

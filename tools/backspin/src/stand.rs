@@ -19,7 +19,11 @@ use backspin_contract::place::{Content, Contribution, Place, Stands};
 use backspin_contract::view::{Node, Picture, Shows, Value};
 use backspin_contract::{Blob, encode};
 use bsp_view::{Drawn, Forced, Probe};
-use egui::{Color32, ColorImage, Context, Rect, TextureHandle, TextureOptions, Ui, Vec2, vec2};
+use egui::accesskit::Role;
+use egui::{
+    Color32, ColorImage, Context, Rect, Sense, TextureHandle, TextureOptions, Ui, Vec2, WidgetInfo,
+    vec2,
+};
 use ui_theme::text;
 use ui_theme::theme::{self, tokens, tokens::TypeRole};
 use ui_view::areas::{self, Spot, Surface};
@@ -62,16 +66,17 @@ pub(crate) struct Stand {
 
 impl Stand {
     /// Shows `node` at `place`, in the states that are `forced`.
-    pub fn new(author: &Author, (place, node): (&Place, &Node), forced: Forced) -> Self {
+    pub fn new(
+        author: &Author,
+        (place, stands, node): (&Place, Stands, &Node),
+        forced: Forced,
+    ) -> Self {
         let host = Rc::new(Host::default());
         let places = Places::new(Box::new(Line(Rc::clone(&host))), Box::new(NothingKept));
         let probe = Rc::new(Probe::new(forced.clone()));
         places.watch(Rc::clone(&probe));
-        let mut contribution = Contribution::new("view", place.clone(), author.name.as_str());
-        if matches!(place, Place::Region(_)) {
-            let is_around = node.holds_original();
-            contribution.stands = if is_around { Stands::Around } else { Stands::Instead };
-        }
+        let own = Contribution::new("view", place.clone(), author.name.as_str());
+        let contribution = Contribution { stands, ..own };
         let id = opens(place, node).unwrap_or(&author.id).to_owned();
         let added = Added { addon: id, addon_name: author.name.clone(), contribution };
         host.has(&added);
@@ -91,6 +96,11 @@ impl Stand {
 
     pub const fn place(&self) -> &Place {
         &self.added.contribution.place
+    }
+
+    /// How it stands there, in an area.
+    pub const fn stands(&self) -> Stands {
+        self.added.contribution.stands
     }
 
     /// What the user did since the last time that an add-on hears of: the number of the action, and
@@ -330,6 +340,8 @@ impl Surface for Surfaces {
         ui.painter().rect_filled(rect, tokens::RADIUS_MEDIUM, palette.field);
         let ink = palette.text_secondary;
         let words = text::line(ui, area, TypeRole::Small.font(), ink, rect.width());
+        let own = ui.interact(rect, ui.scope_id().with(area), Sense::hover());
+        own.widget_info(|| WidgetInfo::labeled(Role::Label, true, area));
         ui.painter().galley(rect.center() - words.size() / 2.0, words, ink);
     }
 }

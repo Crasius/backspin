@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 use backspin_contract::clip::ClipId;
 use backspin_contract::encode;
 use backspin_contract::message::{ToAddon, ViewId};
-use backspin_contract::place::Content;
+use backspin_contract::place::{Content, Stands};
 use backspin_contract::view::{
     self, BoardPart, Kind, MenuEntry, Node, On, PickRow, Spot, Takes, Value,
 };
@@ -76,11 +76,12 @@ impl<T: Addon> Shown<'_, T> {
             let contribution = self.app.subjects.get(&self.view).map(|(own, _)| own);
             let mut added = self.app.setup.contributions.iter();
             let own = added.find(|own| Some(&own.id) == contribution);
-            let place = own.map_or(Place::Page, |own| own.place.clone());
+            let at =
+                own.map_or((Place::Page, Stands::Beside), |own| (own.place.clone(), own.stands));
             let tree = self.tree().clone();
             let shot = match self.app.eyes.get(&self.view) {
-                Some(eyes) => eyes.hands_over(place, tree),
-                None => Eyes::default().hands_over(place, tree),
+                Some(eyes) => eyes.hands_over(at, tree),
+                None => Eyes::default().hands_over(at, tree),
             };
             let written = std::fs::create_dir_all(&folder)
                 .and_then(|()| std::fs::write(folder.join(format!("{name}.view")), encode(&shot)));

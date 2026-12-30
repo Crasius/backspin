@@ -21,7 +21,7 @@ impl Addon for Coach {
     fn setup(app: &mut Setup<Self>) {
         app.replace(area::PLAYER, "Coach", Self::player);
         app.wrap(area::PLAYER_CONTROLS, "Key guide", Self::keys);
-        app.region(area::PLAYER_CONTROLS, Self::again);
+        app.beside(area::PLAYER_CONTROLS, Self::again);
         app.wrap(area::QUICK, "Greeting", Self::greeting);
         app.replace(area::LIBRARY, "List", Self::list);
         app.wrap(area::LIBRARY_SELECTION, "Length", Self::length);
@@ -97,6 +97,7 @@ impl Addon for Lost {
         app.wrap(area::PLAYER_CONTROLS, "Rude", Self::rude);
         app.wrap(area::PLAYER, "Twice", Self::twice);
         app.page("page", "Page", Self::page);
+        app.page("closed", "Closed", Self::closed);
         app.opens("cs2/match");
     }
 }
@@ -114,12 +115,37 @@ impl Lost {
         column((original(), region(area::PLAYER_PICTURE), "Page"))
     }
 
+    fn closed(&self) -> View {
+        region("notes").or("Notes").into_view()
+    }
+
     fn rude(&self) -> View {
         text("Me")
     }
 
     fn twice(&self) -> View {
         column((original(), region(area::PLAYER_ACTIONS)))
+    }
+}
+
+/// Puts things into its views more than once.
+#[derive(Default)]
+struct Echo;
+
+impl Addon for Echo {
+    fn setup(app: &mut Setup<Self>) {
+        app.replace(area::PLAYER, "Two pictures", Self::player);
+        app.wrap(area::QUICK, "Two originals", Self::quick);
+    }
+}
+
+impl Echo {
+    fn player(&self) -> View {
+        column((region(area::PLAYER_PICTURE), region(area::PLAYER_PICTURE)))
+    }
+
+    fn quick(&self) -> View {
+        column((original(), original()))
     }
 }
 
@@ -161,7 +187,7 @@ fn a_wrap_has_the_original_in_it_and_leaves_nothing_out() {
     let keys = app.wrapped(area::PLAYER_CONTROLS, clip);
     assert!(keys.has_original() && keys.sees("Space plays"));
     assert_eq!(keys.leaves_out(), [""; 0]);
-    assert!(app.docked(area::PLAYER_CONTROLS, clip).sees("Again: Ace"));
+    assert!(app.beside(area::PLAYER_CONTROLS, clip).sees("Again: Ace"));
 }
 
 #[test]
@@ -197,7 +223,7 @@ fn what_an_add_on_adds_says_how_it_stands_there() {
         setup.contributions.iter().map(|own| (own.id.as_str(), own.stands)).collect();
     assert_eq!(added[0], ("replace-backspin-player-player", Stands::Instead));
     assert_eq!(added[1], ("wrap-backspin-player-controls-keys", Stands::Around));
-    assert_eq!(added[2], ("region-backspin-player-controls-again", Stands::Beside));
+    assert_eq!(added[2], ("beside-backspin-player-controls-again", Stands::Beside));
 }
 
 #[test]
@@ -208,6 +234,7 @@ fn an_area_stands_only_in_what_it_lies_in() {
     assert_eq!(player.areas(), ["backspin/player/details"]);
     assert_eq!(player.text(), "");
     assert_eq!(app.page("page").text(), "Page");
+    assert_eq!(app.page("closed").text(), "Notes");
     app.wrapped(area::PLAYER_CONTROLS, clip);
     app.wrapped(area::PLAYER, clip);
     let said: Vec<&str> = app.logged().iter().map(|(_, line)| line.as_str()).collect();
@@ -218,6 +245,7 @@ fn an_area_stands_only_in_what_it_lies_in() {
         "`backspin/player/details` belongs to whoever opens it, and `.about(..)`",
         "`original()` is what an area showed before",
         "`backspin/player/picture` is a place of `backspin`",
+        "`notes` is not opened to others, who cannot stand in it: write `app.opens(\"notes\")`",
         "`backspin/player/controls` is wrapped by a view without `original()`",
         "`backspin/player/actions` stands in `original()` already",
     ]
@@ -226,4 +254,23 @@ fn an_area_stands_only_in_what_it_lies_in() {
     {
         assert!(said.get(at).is_some_and(|own| own.starts_with(words)), "{words}: {said:#?}");
     }
+}
+
+#[test]
+fn what_stands_in_a_view_twice_is_said_to_the_author() {
+    let mut app = TestApp::<Echo>::new();
+    let clip = app.clip(clip("cs2"));
+    app.replaced(area::PLAYER, clip);
+    app.wrapped(area::QUICK, ());
+    let said: Vec<&str> = app.logged().iter().map(|(_, line)| line.as_str()).collect();
+    let twice = "stands in this view twice, and only the first one is shown";
+    let told = [format!("`backspin/player/picture` {twice}"), format!("`original()` {twice}")];
+    assert_eq!(said, told);
+}
+
+#[test]
+fn a_region_of_another_add_on_is_looked_at_by_what_that_says_it_is_about() {
+    let mut app = TestApp::<Coach>::new();
+    let id = MatchId("EUW1_7".into());
+    assert!(app.replaced("league-of-legends/match", &id).sees("Bracket of EUW1_7"));
 }

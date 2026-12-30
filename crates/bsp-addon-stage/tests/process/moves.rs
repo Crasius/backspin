@@ -11,7 +11,7 @@ use bsp_ipc::storage::message::{FromStorage, Outcome, ToStorage};
 use bsp_model::addon::AddonId;
 use bsp_model::stats::RecorderState;
 use bsp_storage::recorder::RECONNECT;
-use bsp_store::library::clip_move::order::{self, Goes, Order, Stand as Moves};
+use bsp_store::library::clip_move::order::{self, Goes, Order};
 use bsp_store::library::{self, CopyPatch};
 use serde_json::Value;
 
@@ -176,7 +176,7 @@ fn net_a_clip_of_a_move_is_left_to_the_move() {
     let (moved, other) = (rig.clip(1, 300_000), rig.clip(2, 300_000));
     let list = vec![(clip_id(1), 300_000)];
     let from = AddonId::cloud_s3();
-    let order = Order { from, to: Goes::THIS_PC, delete: true, list, stand: Moves::Goes };
+    let order = Order::new(from, Goes::THIS_PC, true, list);
     order::save(&rig.paths.clip_move_file(), Some(&order)).expect(OWN);
     let running = rig.run(Some(RecorderState::WaitingForGame));
     ready(&running);

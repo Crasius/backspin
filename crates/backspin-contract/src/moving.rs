@@ -67,6 +67,9 @@ pub struct MoveState {
     pub failed: u64,
     #[serde(default, skip_serializing_if = "is_default")]
     pub why: Vec<(ClipId, String)>,
+    /// How many clips went though a file of theirs is still where they were, and why it is of the last one.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub left_there: Option<(u64, String)>,
     pub stand: MoveStand,
     /// What it waits for by itself while nothing goes, as a storage that is off or a line that is down.
     #[serde(default, skip_serializing_if = "is_default")]

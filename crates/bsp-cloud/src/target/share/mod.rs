@@ -56,6 +56,8 @@
 //!   holds and not this PC's cached pages. So a video leaves this PC only after its copy was opened
 //!   anew and read back whole, and a file changed since its copy was made is found then. It costs one
 //!   read of the file over the network.
+//! - **Before another copy goes** because of this one ([`Target::prove`]) the file is read back the same
+//!   way, and held from before that read until the other copy is gone.
 //!
 //! **No conditional read.** A share cannot refuse a read of a replaced file the way S3's
 //! `If-Match` does, so [`Target::read`] reads the file as it is. A file replaced on the share
@@ -89,7 +91,9 @@ mod files;
 mod login;
 mod publish;
 mod unfinished;
+mod which;
 
+pub(crate) use files::{Going, read_back};
 pub use login::ShareLogin;
 
 use std::collections::HashMap;
@@ -102,7 +106,6 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use bsp_i18n::{Kept, Text, kept, text};
 use bsp_model::ids::ClipId;
 use bsp_model::units::ByteSize;
-use bsp_store::library::{FileIdentity, HeldFile};
 
 use super::{
     ByteRange, HeldPiece, Hold, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, Recorded,
@@ -111,9 +114,10 @@ use super::{
 };
 use crate::limit::Limits;
 use crate::transfer::{PART_SIZE, PartPlan};
-use crate::verify::{Crc64Nvme, bare_etag, expected_etag, md5_kind};
+use crate::verify::Crc64Nvme;
+use crate::word::Word;
 use errors::of_io;
-use files::{Going, Named};
+use files::Named;
 use publish::Made;
 
 const DELETE: Text = text!("share.delete");
@@ -236,57 +240,6 @@ impl ShareTarget {
             return Err(TargetError::new(Problem::Rejected, why));
         }
         Ok(parts.iter().fold(self.root.clone(), |path, part| path.join(part)))
-    }
-
-    /// The recorded file `own`, held so that nobody writes to it or takes its name (module doc,
-    /// Deleting); [`Problem::Replaced`] when another one has the name.
-    fn held_as(&self, own: &Recorded, what: Text) -> Result<HeldFile, TargetError> {
-        self.held_if(own, what, |_file| true)
-    }
-
-    /// The same for a file that `may_be` it, which is asked before any of it is read back.
-    fn held_if(
-        &self,
-        own: &Recorded,
-        what: Text,
-        may_be: impl Fn(&File) -> bool,
-    ) -> Result<HeldFile, TargetError> {
-        let path = self.path_of(&own.object)?;
-        let failed = |error| self.failed(&error, what);
-        let held = HeldFile::open(&path).map_err(failed)?;
-        let len = held.file().metadata().map_err(failed)?.len();
-        let may_be = len == own.stat.size.as_bytes() && may_be(held.file());
-        let version = files::version_of(held.file()).filter(|_| may_be);
-        let is_known = version.is_some() && version == own.stat.version;
-        let is_it =
-            is_known || may_be && own.stat.matches(&self.read_back(&path, Some(&own.stat.etag))?);
-        if is_it {
-            return Ok(held);
-        }
-        Err(TargetError::of_call(Problem::Replaced, what, text!("s3.replaced")))
-    }
-
-    /// What the file at `path` holds, all of it read back past Windows' cache (module doc, Proof),
-    /// named the way `etag` is.
-    fn read_back(&self, path: &Path, etag: Option<&str>) -> Result<RemoteStat, TargetError> {
-        let failed = |error| self.failed(&error, text!("share.read_back"));
-        let going = Going { limit: &self.limits.down, is_hung_up: &self.hung_up() };
-        let file = File::open(path).map_err(failed)?;
-        let version = files::version_of(&file);
-        // A copy of an earlier build is named by the MD5s of its parts.
-        let is_by_md5 = etag.is_some_and(|etag| md5_kind(&bare_etag(etag)));
-        let size = ByteSize::from_bytes(file.metadata().map_err(failed)?.len());
-        let plan = PartPlan::cut(size, self.part_size);
-        let cut = is_by_md5.then(|| plan.part_size().as_bytes());
-        let back = files::read_back(path, cut, &going)
-            .map_err(|error| self.stepped(&error, text!("share.read_back")))?;
-        let etag = if is_by_md5 {
-            expected_etag(&back.parts, plan.is_single())
-        } else {
-            mark_of(back.crc64nvme)
-        };
-        let size = ByteSize::from_bytes(back.size);
-        Ok(RemoteStat { size, etag, crc64nvme: Some(back.crc64nvme), version, written: None })
     }
 
     /// Whether the target hung up since now.
@@ -645,12 +598,7 @@ impl Target for ShareTarget {
 
     fn is_one(&self, one: &str, other: &str) -> Result<bool, TargetError> {
         self.connect()?;
-        let which = |name| match FileIdentity::at(&self.path_of(name)?) {
-            Ok(own) => Ok(Some(own)),
-            Err(error) if errors::problem_of(&error) == Problem::Missing => Ok(None),
-            Err(error) => Err(self.failed(&error, text!("share.read"))),
-        };
-        let (one, other) = (which(one)?, which(other)?);
+        let (one, other) = (self.which(&self.path_of(one)?)?, self.which(&self.path_of(other)?)?);
         Ok(one.is_some() && one == other)
     }
 
@@ -658,10 +606,36 @@ impl Target for ShareTarget {
     fn hold(&self, own: &Recorded) -> Result<Option<Hold>, TargetError> {
         self.connect()?;
         match self.held_as(own, text!("share.read")) {
-            Ok(held) => Ok(Some(Hold { _file: Some(held) })),
+            Ok(held) => Ok(Some(Hold { file: Some(held) })),
             Err(error) if matches!(error.problem, Problem::Missing | Problem::Replaced) => Ok(None),
             Err(error) => Err(error),
         }
+    }
+
+    fn prove(&self, own: &Recorded) -> Result<Option<Hold>, TargetError> {
+        self.connect()?;
+        self.proves(own)
+    }
+
+    fn reads_to_prove(&self) -> bool {
+        true
+    }
+
+    fn is_at(&self, own: &str, path: &Path) -> Result<bool, TargetError> {
+        self.connect()?;
+        let here = self.which(path)?;
+        Ok(here.is_some() && here == self.which(&self.path_of(own)?)?)
+    }
+
+    fn meets(&self, folder: &Path) -> Result<bool, TargetError> {
+        self.connect()?;
+        Ok(self.lies_in(folder, &self.root)? || self.lies_in(&self.root, folder)?)
+    }
+
+    fn words(&self, start: &str) -> Result<Vec<Word>, TargetError> {
+        self.connect()?;
+        let words = files::words_in(&self.root, start);
+        words.map_err(|error| self.failed(&error, text!("share.list_folder")))
     }
 
     fn delete(&self, own: &Recorded) -> Result<(), TargetError> {

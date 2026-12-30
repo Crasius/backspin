@@ -73,6 +73,7 @@ pub mod target;
 pub mod transfer;
 pub mod verify;
 pub mod wait;
+pub mod word;
 
 bsp_i18n::catalog!("en", "de", "es");
 

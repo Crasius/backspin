@@ -17,7 +17,7 @@ use bsp_cloud::wait::{StopSignal, Wait as _};
 use bsp_i18n::text;
 use bsp_model::ids::ClipId;
 
-use crate::deletes::{Deleted, delete_copies, delete_copy};
+use crate::deletes::{Deleted, delete_copies, delete_recorded};
 
 type CameTo = Result<Deleted, TargetError>;
 
@@ -37,15 +37,17 @@ struct State {
 }
 
 impl Together {
-    /// Deletes `copy` of `clip` at its place `line` (`crate::deletes::delete_copy`).
+    /// Deletes `copy` of `clip` at its place `line` (`crate::deletes::delete_recorded`). Nothing is asked
+    /// for once `stop` came.
     pub(super) fn delete(
         &self,
         line: &dyn Target,
         (clip, copy): (ClipId, &CloudCopy),
         stop: &StopSignal,
     ) -> CameTo {
+        let stopped = || TargetError::stopped(text!("storage.call.delete"));
         if !line.deletes_many() {
-            return delete_copy(line, clip, copy);
+            return if stop.stopped() { Err(stopped()) } else { delete_recorded(line, clip, copy) };
         }
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let own = state.next;
@@ -63,7 +65,7 @@ impl Together {
             }
             if stop.stopped() {
                 state.waits.retain(|(at, _)| *at != own);
-                return Err(TargetError::stopped(text!("storage.call.delete")));
+                return Err(stopped());
             }
             // Those at another place, which the user set meanwhile, ask for themselves.
             let is_there =

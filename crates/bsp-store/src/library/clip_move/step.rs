@@ -3,42 +3,55 @@
 //!
 //! Nothing here remembers what the move did before. [`Facts`] are read from the disk when the clip's
 //! turn comes, so a move that goes on after a crash decides as one that never stopped. What the disk
-//! does not tell is in [`Case`]: what Y answered about its copy, which holds only for the moment and
-//! is asked again after a crash.
+//! does not tell is in [`Case`]: what came of the comparison of two videos, which holds only for the
+//! moment and is made again after a crash.
 //!
 //! X is a storage place. Y is one too, or this PC or a folder ([`Goal`]). The bytes go from where they
 //! are, the video on this PC or the copy in X ([`Source`]), right to Y.
 //!
-//! **To a storage place or a folder**
+//! # The copy in X goes only behind a copy of our own
+//! A copy in X is deleted only when **this PC wrote the one in Y itself, from the very object X has**
+//! ([`Facts::is_ours`]). So a delete always rests on a copy that is younger than what its PC knew of the
+//! clip. Whatever other PCs do meanwhile, also the opposite move, one of these copies is the youngest,
+//! and nobody deleted that one. A copy that was in Y before may be gone a moment after it was looked at,
+//! so it lets nothing go, and a move that deletes makes one of its own beside it.
+//!
+//! A folder and this PC are other places: no program of ours deletes in a folder, and the videos here are
+//! this PC's alone. There a file that was there before counts as well, once its bytes were compared.
+//!
+//! # Two videos of one clip both stay
+//! A clip that was cut at one place alone is two videos: the cut there, the whole one elsewhere. Only the
+//! user can say which one is wanted, so none takes the other's place and none is deleted
+//! ([`Step::Differs`]). Whether two are the same their bytes say or the sums of them, never their time and
+//! never their length alone: a copy that was found at a place has the clip's time.
+//!
+//! # To a storage place
 //!
 //! | The clip | Step |
 //! |---|---|
-//! | not in Y as it is | [`Step::Carry`], from its video here, else from X |
-//! | recorded in Y before the move, or the copy in X is to go on a word that is not fresh | [`Step::Prove`] |
-//! | proven in Y, the copy in X is to go | [`Step::Delete`] |
-//! | in a folder and nowhere else any more | [`Step::Leave`]: it leaves the library |
-//! | nothing left | [`Step::Done`] |
+//! | X has no copy (any more): in Y, or neither here nor there | [`Step::Done`], [`Step::Nowhere`] |
+//! | its video here has another length than X's | [`Step::Differs`] |
+//! | nothing in Y | [`Step::Carry`], from its video here, else from X |
+//! | in Y, written by us from X's object | [`Step::Delete`] when X's is to go, else [`Step::Done`] |
+//! | in Y from before | [`Step::Compare`] |
+//! | .. and it is not there any more | [`Step::Carry`] |
+//! | .. and it is another video | [`Step::Differs`] |
+//! | .. and it is the same one | [`Step::Carry`] when X's is to go, else [`Step::Done`] |
 //!
-//! **To this PC** the video in the library's folder is the goal itself:
+//! # To a folder
+//! The same, but what is there and the same lets X's go. Another video there is left alone too, and the
+//! clip goes beside it. A clip that is in the folder and nowhere else any more leaves the library
+//! ([`Step::Leave`]).
+//!
+//! # To this PC
 //!
 //! | The clip | Step |
 //! |---|---|
 //! | no video here, a copy in X | [`Step::Carry`]; the video stays |
-//! | its video here is the one X has a copy of, and that copy is to go | [`Step::Delete`] |
-//! | its video here is another one (it was cut since) | [`Step::Differs`]: the copy stays |
+//! | its video here, X's is to go | [`Step::Compare`], then [`Step::Delete`] or [`Step::Differs`] |
 //! | its video here, nothing left | [`Step::Done`] |
-//!
-//! **The clip is never without its video or a checked copy.** Y's copy counts only when it stands
-//! for the video ([`Facts::is_in_y`]): checked by its add-on, of the video as it is on this PC or,
-//! without one, of the same video as X's. A copy that is only younger may be of the clip before it was
-//! cut. That is what the clip's files say, and they may be wrong: Y's
-//! folder, bucket or account may be another one now, and an object may be gone. So a copy that is
-//! recorded there already is asked for directly before the delete at X, and also when nothing is
-//! deleted. One that this very move made was proven then, and that word is fresh. Y says that it is
-//! not there: the clip goes there again.
 
 use bsp_model::clip::ClipCopy;
-use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
 use super::super::ClipEntry;
@@ -47,37 +60,25 @@ use super::super::ClipEntry;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Held {
     pub size: ByteSize,
-    pub modified: WallTime,
-    pub recorded: WallTime,
     /// It is checked and stands for the video.
     pub stands: bool,
 }
 
 impl Held {
-    pub fn of(copy: &ClipCopy) -> Self {
-        Self {
-            size: copy.size,
-            modified: copy.file_modified,
-            recorded: copy.recorded,
-            stands: copy.stands_for_video,
-        }
-    }
-
-    /// The size and time of the video it is a copy of.
-    const fn video(&self) -> (ByteSize, WallTime) {
-        (self.size, self.modified)
+    pub const fn of(copy: &ClipCopy) -> Self {
+        Self { size: copy.size, stands: copy.stands_for_video }
     }
 }
 
 /// What a clip's files say.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Facts {
-    /// The size and time of the video on this PC.
-    pub here: Option<(ByteSize, WallTime)>,
+    /// The length of the video on this PC.
+    pub here: Option<ByteSize>,
     pub in_x: Option<Held>,
     pub in_y: Option<Held>,
-    /// Whether the copies in X and Y are of the same bytes, where the places said enough to tell.
-    pub is_same: Option<bool>,
+    /// This PC wrote the copy in Y from the object X has now (module doc).
+    pub is_ours: bool,
     /// A place that is neither X nor Y holds a checked copy.
     pub elsewhere: bool,
 }
@@ -98,19 +99,21 @@ pub struct Case {
     pub goal: Goal,
     /// The copies in X are to go.
     pub delete: bool,
-    /// What Y said of the copy the files name, a moment ago.
+    /// What came of the comparison, a moment ago.
     pub said: Said,
 }
 
-/// What Y said of its copy ([`Case::said`]).
+/// What is in Y, held against X's copy.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Said {
     #[default]
     Nothing,
-    /// It has it.
-    Has,
-    /// It does not have it.
-    HasNot,
+    /// The same video.
+    Same,
+    /// Another one, or nobody can tell.
+    Other,
+    /// Nothing is there, whatever the clip's files say.
+    Gone,
 }
 
 /// Where the bytes come from.
@@ -122,16 +125,16 @@ pub enum Source {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
-    /// The clip goes to Y, which says then what it has.
+    /// The clip goes to Y, under a name of its own.
     Carry(Source),
-    /// Y is asked whether it has the copy the files name.
-    Prove,
+    /// What is in Y is held against X's copy.
+    Compare,
     /// X's copy goes.
     Delete,
     /// The clip leaves the library: it is only in the folder now.
     Leave,
     Done,
-    /// The video here is not the one X has a copy of, so the copy stays.
+    /// Two of its videos are not the same: every copy stays.
     Differs,
     /// The clip has neither its video here nor a checked copy in X.
     Nowhere,
@@ -139,225 +142,75 @@ pub enum Step {
 
 impl Facts {
     /// The facts of `entry`, its video on this PC when it `is_here`, for a move from the add-on
-    /// `x` to the add-on `y`.
+    /// `x` to the add-on `y`, as far as its files tell without the two places.
     pub fn of(entry: &ClipEntry, is_here: bool, (x, y): (&str, &str)) -> Self {
-        let here = is_here.then_some((entry.size, entry.modified));
+        let here = is_here.then_some(entry.size);
         let copies = &entry.sidecar.copies;
         let held = |addon: &str| {
             let own = copies.iter().filter(|copy| copy.addon.as_str() == addon);
-            // An add-on that had another target before may have left that one's entry: the one of
-            // the video as it is comes first.
-            own.map(Held::of)
-                .max_by_key(|held| (held.stands, Some(held.video()) == here, held.recorded))
+            // An add-on that had another target before may have left that one's entry.
+            own.max_by_key(|copy| (copy.stands_for_video, copy.recorded)).map(Held::of)
         };
         let is_other = |copy: &&ClipCopy| ![x, y].contains(&copy.addon.as_str());
         let elsewhere = copies.iter().filter(is_other).any(|copy| copy.stands_for_video);
-        Self { here, in_x: held(x), in_y: held(y), is_same: None, elsewhere }
+        Self { here, in_x: held(x), in_y: held(y), is_ours: false, elsewhere }
     }
 
-    /// Whether Y holds the clip as it is now, by the clip's files (module doc).
+    /// Whether Y seems to have the clip already: for the user, before anybody asked Y.
     pub fn is_in_y(&self) -> bool {
-        let Some(y) = self.in_y.filter(|y| y.stands) else { return false };
-        match (self.here, self.in_x) {
-            (Some(video), _) => y.video() == video,
-            (None, Some(x)) => self.is_same.unwrap_or(y.video() == x.video()),
-            (None, None) => true,
-        }
+        let x = self.in_x.filter(|x| x.stands);
+        self.in_y.is_some_and(|y| y.stands && x.is_none_or(|x| x.size == y.size))
     }
 
-    /// Whether a move takes the clip: X holds a checked copy. One that is recorded in Y as well
-    /// comes along, because only Y can say whether it is still there (module doc).
+    /// Whether a move takes the clip: X holds a checked copy.
     pub fn moves(&self) -> bool {
         self.in_x.is_some_and(|x| x.stands)
     }
 
     pub fn next(&self, case: Case) -> Step {
-        let x = self.in_x.filter(|x| x.stands);
-        let source = self.here.map(|_| Source::Here).or_else(|| x.map(|_| Source::X));
-        let carry = source.map_or(Step::Nowhere, Step::Carry);
+        let source = if self.here.is_some() { Source::Here } else { Source::X };
+        let Some(x) = self.in_x.filter(|x| x.stands) else { return self.without_x(case) };
+        let gone = if case.delete { Step::Delete } else { Step::Done };
         if case.goal == Goal::ThisPc {
-            return match (self.here, x) {
-                (None, _) => carry,
-                (Some(video), Some(x)) if case.delete && x.video() == video => Step::Delete,
-                (Some(_), Some(_)) if case.delete => Step::Differs,
-                (Some(_), _) => Step::Done,
+            return match (self.here, case.said) {
+                (None, _) => Step::Carry(Source::X),
+                (Some(_), Said::Same) => gone,
+                (Some(_), _) if !case.delete => Step::Done,
+                (Some(here), Said::Nothing) if here == x.size => Step::Compare,
+                (Some(_), _) => Step::Differs,
             };
         }
-        if case.said == Said::HasNot || !self.is_in_y() {
-            return carry;
+        if self.here.is_some_and(|here| here != x.size) {
+            return Step::Differs;
         }
-        if self.in_x.is_some() {
-            return match case.said {
-                Said::Has if case.delete => Step::Delete,
-                Said::Has => Step::Done,
-                _ => Step::Prove,
-            };
+        let Some(y) = self.in_y else { return Step::Carry(source) };
+        let is_folder = case.goal == Goal::Folder;
+        if self.is_ours && y.stands {
+            return gone;
         }
-        // A copy that was to go went, and with it the last of the clip in the library.
+        match case.said {
+            Said::Nothing => Step::Compare,
+            Said::Same if y.stands && (is_folder || !case.delete) => gone,
+            Said::Other if !is_folder => Step::Differs,
+            Said::Same | Said::Other | Said::Gone => Step::Carry(source),
+        }
+    }
+
+    /// X has no copy that counts: it went as it should, or somebody else took it away.
+    fn without_x(&self, case: Case) -> Step {
+        let is_in_y = self.in_y.is_some_and(|y| y.stands);
+        // With the copy that was to go went the last of the clip in the library.
         let is_last = self.here.is_none() && !self.elsewhere && case.delete;
-        if case.goal == Goal::Folder && is_last { Step::Leave } else { Step::Done }
+        match (case.goal, self.here) {
+            (Goal::Folder, _) if is_in_y && is_last => Step::Leave,
+            (Goal::ThisPc, Some(_)) => Step::Done,
+            (_, _) if is_in_y => Step::Done,
+            (Goal::Place | Goal::Folder, Some(_)) => Step::Carry(Source::Here),
+            (_, None) => Step::Nowhere,
+        }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const SIZE: ByteSize = ByteSize::from_mib(100);
-    const FROM_X: Step = Step::Carry(Source::X);
-    const FROM_HERE: Step = Step::Carry(Source::Here);
-    const KEEP: Case = Case { goal: Goal::Place, delete: false, said: Said::Nothing };
-    const DELETE: Case = Case { delete: true, ..KEEP };
-
-    fn at(millis: i64) -> WallTime {
-        WallTime::from_unix_millis(millis)
-    }
-
-    /// A checked copy, recorded at `recorded`, of the video written at time 1.
-    fn copy(recorded: i64) -> Held {
-        Held { size: SIZE, modified: at(1), recorded: at(recorded), stands: true }
-    }
-
-    fn only_in_x() -> Facts {
-        Facts { in_x: Some(copy(10)), ..Facts::default() }
-    }
-
-    fn on_this_pc_too() -> Facts {
-        Facts { here: Some((SIZE, at(1))), ..only_in_x() }
-    }
-
-    /// The files after `step` went well.
-    fn after(facts: Facts, step: Step, goal: Goal) -> Facts {
-        match step {
-            Step::Carry(_) if goal == Goal::ThisPc => Facts { here: Some((SIZE, at(1))), ..facts },
-            Step::Carry(_) => Facts { in_y: Some(copy(20)), ..facts },
-            Step::Delete => Facts { in_x: None, ..facts },
-            _ => facts,
-        }
-    }
-
-    /// The steps from `facts` to the end; the clip has its video or a checked copy after each.
-    fn steps(mut facts: Facts, mut case: Case) -> Vec<Step> {
-        let mut steps = Vec::new();
-        loop {
-            let step = facts.next(case);
-            if matches!(step, Step::Carry(_) | Step::Prove) {
-                case.said = Said::Has;
-            }
-            facts = after(facts, step, case.goal);
-            let mut copies = [facts.in_x, facts.in_y].into_iter().flatten();
-            let is_safe = facts.here.is_some() || copies.any(|copy| copy.stands);
-            assert!(is_safe, "{step:?} left {facts:?}");
-            if matches!(step, Step::Done | Step::Differs) {
-                return steps;
-            }
-            steps.push(step);
-            if step == Step::Leave {
-                return steps;
-            }
-            assert!(steps.len() < 8, "{steps:?}");
-        }
-    }
-
-    /// The video on this PC goes up; one that is only in X goes right from there. It never touches
-    /// this PC, and the video that was here stays.
-    #[test]
-    fn a_clip_goes_to_a_place_from_where_its_bytes_are() {
-        assert_eq!(steps(only_in_x(), KEEP), [FROM_X]);
-        assert_eq!(steps(only_in_x(), DELETE), [FROM_X, Step::Delete]);
-        assert_eq!(steps(on_this_pc_too(), KEEP), [FROM_HERE]);
-        assert_eq!(steps(on_this_pc_too(), DELETE), [FROM_HERE, Step::Delete]);
-        assert_eq!(Facts::default().next(DELETE), Step::Nowhere);
-    }
-
-    /// A crash after any step: the move goes on from the files alone and does no step twice but
-    /// the question to Y, whose answer does not outlive the program.
-    #[test]
-    fn a_move_cut_off_after_any_step_goes_on_with_the_next_one() {
-        for goal in [Goal::Place, Goal::ThisPc, Goal::Folder] {
-            for delete in [false, true] {
-                let case = Case { goal, delete, ..KEEP };
-                let whole = steps(only_in_x(), case);
-                let mut facts = only_in_x();
-                for (done, step) in whole.iter().enumerate() {
-                    facts = after(facts, *step, goal);
-                    let mut rest = whole[done + 1..].to_vec();
-                    if goal != Goal::ThisPc && facts.in_x.is_some() {
-                        rest.insert(0, Step::Prove);
-                    }
-                    // The clip that left is gone from the library; the move knows it did.
-                    if *step != Step::Leave {
-                        assert_eq!(steps(facts, case), rest, "{goal:?}, {delete}, {step:?}");
-                    }
-                }
-            }
-        }
-    }
-
-    /// Nothing is deleted at X on the word of a copy that is not checked or is of another video, however
-    /// young it is; and Y is asked first for a copy that was recorded before.
-    #[test]
-    fn the_copy_in_x_goes_only_after_the_copy_in_y_is_proven() {
-        let here = Some((SIZE, at(1)));
-        let unchecked = Held { stands: false, ..copy(20) };
-        let other = Held { modified: at(2), ..copy(20) };
-        for y in [None, Some(unchecked), Some(other)] {
-            let facts = Facts { here, in_y: y, ..only_in_x() };
-            assert_eq!(facts.next(DELETE), FROM_HERE, "{y:?}");
-        }
-        for y in [None, Some(unchecked), Some(other)] {
-            let facts = Facts { in_y: y, ..only_in_x() };
-            assert_eq!(facts.next(DELETE), FROM_X, "{y:?}");
-        }
-        let both = Facts { in_y: Some(copy(20)), ..only_in_x() };
-        // What the places say of the bytes counts more than the time of a file.
-        assert_eq!(Facts { is_same: Some(false), ..both }.next(DELETE), FROM_X);
-        let touched = Facts { in_y: Some(other), is_same: Some(true), ..only_in_x() };
-        assert_eq!(steps(touched, DELETE), [Step::Prove, Step::Delete]);
-        assert_eq!(steps(both, DELETE), [Step::Prove, Step::Delete]);
-        assert_eq!(steps(both, KEEP), [Step::Prove], "kept: is it still there?");
-        assert_eq!(steps(Facts { here, ..both }, DELETE), [Step::Prove, Step::Delete]);
-    }
-
-    /// What the files say of Y is no more than a claim: Y says that the copy is not there, and the
-    /// clip goes there again, whatever becomes of the copy in X.
-    #[test]
-    fn a_copy_that_is_not_there_is_made_again() {
-        let both = Facts { in_y: Some(copy(20)), ..only_in_x() };
-        for case in [KEEP, DELETE] {
-            let absent = Case { said: Said::HasNot, ..case };
-            assert_eq!(both.next(absent), FROM_X);
-            assert_eq!(Facts { here: Some((SIZE, at(1))), ..both }.next(absent), FROM_HERE);
-        }
-    }
-
-    /// To this PC: the video comes and stays, a clip that is here counts at once, and the copy goes
-    /// only while the video here is the one it is of.
-    #[test]
-    fn to_this_pc_the_video_stays_and_only_its_own_copy_goes() {
-        let keep = Case { goal: Goal::ThisPc, ..KEEP };
-        let delete = Case { goal: Goal::ThisPc, ..DELETE };
-        assert_eq!(steps(only_in_x(), keep), [FROM_X]);
-        assert_eq!(steps(only_in_x(), delete), [FROM_X, Step::Delete]);
-        assert_eq!(steps(on_this_pc_too(), keep), []);
-        assert_eq!(steps(on_this_pc_too(), delete), [Step::Delete]);
-        let cut = Facts { here: Some((ByteSize::from_mib(1), at(9))), ..only_in_x() };
-        assert_eq!((cut.next(keep), cut.next(delete)), (Step::Done, Step::Differs));
-        assert_eq!(Facts::default().next(delete), Step::Nowhere);
-    }
-
-    /// To a folder: the clip leaves the library only where its copies were to go, and while neither
-    /// its video nor another place holds it.
-    #[test]
-    fn a_clip_leaves_the_library_only_when_it_is_in_the_folder_alone() {
-        let keep = Case { goal: Goal::Folder, ..KEEP };
-        let delete = Case { goal: Goal::Folder, ..DELETE };
-        assert_eq!(steps(only_in_x(), keep), [FROM_X]);
-        assert_eq!(steps(only_in_x(), delete), [FROM_X, Step::Delete, Step::Leave]);
-        assert_eq!(steps(on_this_pc_too(), delete), [FROM_HERE, Step::Delete]);
-        let elsewhere = Facts { elsewhere: true, ..only_in_x() };
-        assert_eq!(steps(elsewhere, delete), [FROM_X, Step::Delete]);
-        let there = Facts { in_y: Some(copy(20)), ..only_in_x() };
-        assert_eq!(steps(there, delete), [Step::Prove, Step::Delete, Step::Leave]);
-    }
-}
+#[path = "step_tests.rs"]
+mod tests;

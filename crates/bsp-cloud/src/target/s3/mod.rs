@@ -88,6 +88,7 @@ use crate::http::Lines;
 use crate::limit::Limits;
 use crate::secret::S3Keys;
 use crate::verify::{Md5, bare_etag, crc64_from_base64, crc64_to_base64};
+use crate::word::Word;
 
 /// How long a signed URL is taken (our own; module doc).
 const SIGNED_FOR: Duration = Duration::from_secs(3600);
@@ -621,6 +622,17 @@ impl Target for S3Target {
 
     fn retire(&self, own: &Recorded) -> Result<(), TargetError> {
         versions::delete(self, own, |now| own.stat.is_another_write(now))
+    }
+
+    fn words(&self, start: &str) -> Result<Vec<Word>, TargetError> {
+        let start = place::full_name(&self.prefix, start)?;
+        let folder = start.rfind('/').map_or(0, |at| at + 1);
+        let word = |own: list::Listed| {
+            let name = own.object.get(folder..)?.to_owned();
+            let written = answer::moment(&own.modified)?;
+            Some(Word { name, object: own.object, written })
+        };
+        Ok(list::under(self, &start)?.into_iter().filter_map(word).collect())
     }
 
     fn deletes_many(&self) -> bool {

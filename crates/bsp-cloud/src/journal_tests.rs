@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use bsp_model::units::ByteSize;
 
 use super::*;
+use crate::target::RemoteStat;
 use crate::verify::Md5;
 
 const STARTED: i64 = 1_794_500_000_000;
@@ -38,6 +39,7 @@ fn journal() -> Journal {
         upload_id: Some("upload-1".to_owned()),
         part_size: 1000,
         file: stamp(),
+        like: None,
         started: WallTime::from_unix_millis(STARTED),
         checksum: true,
         proof: Proof::Ahead,
@@ -182,4 +184,46 @@ fn parts_recorded_in_any_order_are_kept_by_number_with_their_gaps() {
     assert!(journal.agrees_with(&[held(9), held(5), held(3), again_held]));
     assert!(!journal.agrees_with(&[held(2), held(3), held(5)]), "part 9 is missing there");
     fs::remove_dir_all(&dir).unwrap();
+}
+
+/// What a move deletes a copy on: this PC made the very object the clip's files name, and made it of the
+/// very video that is to go.
+#[test]
+fn a_journal_is_the_receipt_for_the_copy_it_made_of_the_video_it_read() {
+    let video = |object: &str, etag: &str| Recorded {
+        object: object.to_owned(),
+        stat: RemoteStat { etag: etag.to_owned(), ..RemoteStat::default() },
+    };
+    let read = video("x.mp4", "1");
+    let mut own = Journal { like: Some(read.clone()), ..journal() };
+    let object = |version: &str| RemoteRef {
+        object: own.object.clone(),
+        etag: Some("\"2\"".to_owned()),
+        version: Some(version.to_owned()),
+    };
+    let copy = |object: &str, version: &str| CloudCopy {
+        target: target(),
+        object: object.to_owned(),
+        beside: BTreeMap::new(),
+        sent: BTreeMap::new(),
+        objects: crate::Objects { version: Some(version.to_owned()), ..crate::Objects::default() },
+        size: ByteSize::from_bytes(3500),
+        file_modified: stamp().modified,
+        etag: "2".to_owned(),
+        crc64nvme: None,
+        uploaded: WallTime::from_unix_millis(STARTED),
+        verified: true,
+        left: Vec::new(),
+    };
+    let (made, mine) = (object("v1"), copy(&own.object, "v1"));
+    assert!(!own.is_receipt(&mine, &read), "it is not finished");
+    own.made(&made);
+    assert!(own.is_receipt(&mine, &read));
+    assert!(!own.is_receipt(&mine, &video("x.mp4", "3")), "another video lies there since");
+    assert!(!own.is_receipt(&copy(&own.object, "v2"), &read), "somebody else's under the name");
+    assert!(!own.is_receipt(&copy("clips/cs2/other.mp4", "v1"), &read));
+    let elsewhere = CloudCopy { target: TargetId::new("r2").unwrap(), ..mine.clone() };
+    assert!(!own.is_receipt(&elsewhere, &read), "the user set up another place");
+    own.like = None;
+    assert!(!own.is_receipt(&mine, &read), "an upload that nobody held against it");
 }

@@ -26,6 +26,7 @@ use super::{
     RemoteRef, RemoteStat, Resume, Session, Target, TargetError, TargetTraits, Unfinished, names,
 };
 use crate::verify::{Crc64Nvme, Md5, bare_etag, expected_etag};
+use crate::word::Word;
 
 /// The calls a test can make fail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,6 +84,8 @@ struct Stored {
     bytes: Vec<u8>,
     etag: String,
     version: Option<String>,
+    /// When it came, by the target's clock.
+    written: WallTime,
 }
 
 impl State {
@@ -101,7 +104,8 @@ impl State {
         if version.is_none() {
             under.clear();
         }
-        under.push(Stored { bytes, etag, version: version.clone() });
+        let written = self.now;
+        under.push(Stored { bytes, etag, version: version.clone(), written });
         version
     }
 
@@ -281,8 +285,14 @@ impl FakeTarget {
     /// Stores `bytes` as `object` (its full name), in place of what was there; what a copy records of
     /// it.
     pub fn put_object(&self, object: &str, bytes: &[u8]) -> Recorded {
+        self.put_in_parts(object, bytes, None)
+    }
+
+    /// The same as an upload in parts of `len` bytes stores it.
+    pub fn put_in_parts(&self, object: &str, bytes: &[u8], len: Option<usize>) -> Recorded {
         let mut state = self.state();
-        let etag = etag_for(&state, &[Md5::of(bytes)], true);
+        let md5s: Vec<Md5> = bytes.chunks(len.unwrap_or(bytes.len()).max(1)).map(Md5::of).collect();
+        let etag = etag_for(&state, &md5s, len.is_none());
         state.store(object, bytes.to_vec(), etag);
         let stat = state.current(object).map(|stored| state.stat(stored));
         Recorded { object: object.to_owned(), stat: stat.unwrap_or_default() }
@@ -570,6 +580,16 @@ impl Target for FakeTarget {
         state.objects.retain(|_, under| !under.is_empty());
         state.deleted += 1;
         Ok(())
+    }
+
+    fn words(&self, start: &str) -> Result<Vec<Word>, TargetError> {
+        let folder = format!("{ROOT}/");
+        let word = |(object, under): (&String, &Vec<Stored>)| {
+            let name = object.strip_prefix(&folder).filter(|own| own.starts_with(start))?;
+            let (name, object) = (name.to_owned(), object.clone());
+            Some(Word { name, object, written: under.last()?.written })
+        };
+        Ok(self.state().objects.iter().filter_map(word).collect())
     }
 
     fn deletes_many(&self) -> bool {

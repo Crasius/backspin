@@ -3,7 +3,8 @@
 //!
 //! - **The clips** are those the first place has a checked copy of ([`Facts::moves`]), oldest first,
 //!   counted once per choice and per change of the library ([`Load`]). Those that are where they go
-//!   already count as done at once, and only the others need room.
+//!   already count as done at once, and only the others need room. Before a copy is deleted the other
+//!   storage gets a new one of its own, so then each of them needs it.
 //! - **The room** comes from the place's own word or from the drive (`super::ground`), asked when
 //!   the window opens, when the choice changes, and when the app gets the focus back: the user may
 //!   have made room meanwhile. The clips' own drive keeps [`RESERVE`] free. A place that says nothing
@@ -54,7 +55,7 @@ pub struct Window {
     picking: Option<Receiver<PickedFolder>>,
     load: Load,
     /// What `load` was counted for: the choice and the library's revision.
-    counted: Option<(AddonId, Option<Goes>, u64)>,
+    counted: Option<(AddonId, Option<Goes>, bool, u64)>,
     this_pc: Reading,
     in_folder: Reading,
     is_focused: bool,
@@ -191,7 +192,7 @@ pub fn follow(app: &mut App, ctx: &Context) {
     let Some(mut window) = app.moves.window.take() else { return };
     take_folder(app, ctx, &mut window);
     let revision = app.addons_kept.storage.revision();
-    let now = (window.from.clone(), window.to.clone(), revision);
+    let now = (window.from.clone(), window.to.clone(), window.delete, revision);
     let is_new = window.counted.as_ref() != Some(&now) && !app.library.is_loading();
     if is_new {
         window.load = load(app, &window);
@@ -258,7 +259,7 @@ fn load(app: &App, window: &Window) -> Load {
         clips.push((entry.sidecar.created, entry.id, bytes));
         load.bytes = load.bytes.saturating_add(bytes);
         let arrived = match &window.to {
-            Some(Goes::Place(_)) => facts.is_in_y(),
+            Some(Goes::Place(_)) => facts.is_in_y() && !window.delete,
             Some(Goes::Out(Out::ThisPc {})) => is_here,
             Some(Goes::Out(Out::Folder(_))) | None => false,
         };

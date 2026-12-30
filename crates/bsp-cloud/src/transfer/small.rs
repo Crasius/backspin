@@ -18,6 +18,7 @@ use std::path::Path;
 use bsp_i18n::text;
 use bsp_model::units::ByteSize;
 
+use super::memory::{HELD, Holding};
 use super::summing::Sum;
 use super::upload::Uploading;
 use super::{Backoff, PartPlan, Transfer, TransferError};
@@ -44,6 +45,8 @@ struct Part {
     md5: Md5,
     crc64nvme: Option<u64>,
     bytes: Vec<u8>,
+    /// Its share of the memory for files, while it lives.
+    _held: Option<Holding<'static>>,
 }
 
 /// A file that went up.
@@ -87,8 +90,11 @@ impl Small<'_, '_> {
         let file = File::open(path).map_err(TransferError::file(text!("file.open")))?;
         let len = file.metadata().map_err(TransferError::file(text!("file.stamp")))?.len();
         let plan = PartPlan::cut(ByteSize::from_bytes(len), self.part_size.as_bytes());
-        let sent =
-            self.parts(&plan, place, checksum, |number| read_part(&file, &plan, number, checksum))?;
+        let sent = self.parts(&plan, place, checksum, |number| {
+            let len = plan.part(number).map_or(0, |part| part.len);
+            let held = HELD.take(self.pace.wait, len).ok_or(TransferError::Stopped)?;
+            Ok(Part { _held: Some(held), ..read_part(&file, &plan, number, checksum)? })
+        })?;
         Ok(Sent { mark: Some(len), ..sent })
     }
 
@@ -102,7 +108,8 @@ impl Small<'_, '_> {
         let size = ByteSize::from_bytes(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
         let plan = PartPlan::cut(size, size.as_bytes());
         let crc64nvme = checksum.then(|| Crc64Nvme::of(&bytes));
-        let mut whole = Some(Part { number: 1, md5: Md5::of(&bytes), crc64nvme, bytes });
+        let mut whole =
+            Some(Part { number: 1, md5: Md5::of(&bytes), crc64nvme, bytes, _held: None });
         self.parts(&plan, place, checksum, |_one| whole.take().ok_or(TransferError::FileChanged))
     }
 
@@ -259,5 +266,5 @@ fn read_part(
         _ => TransferError::file(text!("file.read"))(error),
     })?;
     let crc64nvme = checksum.then(|| Crc64Nvme::of(&bytes));
-    Ok(Part { number, md5: Md5::of(&bytes), crc64nvme, bytes })
+    Ok(Part { number, md5: Md5::of(&bytes), crc64nvme, bytes, _held: None })
 }

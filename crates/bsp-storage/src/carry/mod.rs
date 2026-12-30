@@ -42,8 +42,13 @@ mod moving;
 #[cfg(test)]
 mod rig;
 mod room;
+#[cfg(test)]
+mod rule_tests;
 mod tally;
+#[cfg(test)]
+pub(crate) mod town;
 mod way;
+mod word;
 
 use std::io;
 use std::path::Path;
@@ -81,7 +86,9 @@ pub struct Shown {
     pub took: Option<TimeSpan>,
     pub under_way: Vec<UnderWay>,
     /// The clips that did not go, each with why.
-    pub failed: Vec<(ClipId, Kept)>,
+    pub failed: Arc<Vec<(ClipId, Kept)>>,
+    /// How many clips are where they go and left something at the place they left, and why the last did.
+    pub left_there: (u64, Option<Kept>),
     pub stand: Stand,
     /// What it waits for by itself, while nothing goes.
     pub waits: Option<Kept>,
@@ -97,7 +104,8 @@ pub struct UnderWay {
     pub done: u64,
 }
 
-/// Hears how the move stands, at most five times a second; `None` once there is none.
+/// Hears how the move stands: when a clip ended or it stands another way, and else at most five times a
+/// second; `None` once there is none.
 pub type Told = Box<dyn Fn(Option<Shown>) + Send + Sync>;
 
 /// Hears which clips are other ones now.
@@ -116,6 +124,9 @@ pub struct Tools {
     pub told: Told,
     /// Hears whose files the move changed, for whoever shows them.
     pub changed: Changed,
+    /// The next clip gets no thread.
+    #[cfg(test)]
+    pub starts_none: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// The move of clips, one at a time (module doc).

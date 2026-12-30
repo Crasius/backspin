@@ -207,6 +207,25 @@ fn an_error_inside_the_answer_is_that_objects_own() {
     assert_eq!(left, [0, 1, 0]);
 }
 
+/// Regression: an answer that spoke of another version or of an object nobody asked for was taken for an
+/// answer about the one that was meant. Each that it does not name is asked for by itself.
+#[test]
+fn a_word_about_another_object_counts_for_none() {
+    let (store, target) = many();
+    let own = three(&store, &target);
+    store.meets(|asked| match asked.method.as_str() {
+        "POST" => Act::Answer(Reply::new("200 OK").with(
+            "<DeleteResult><Deleted><Key>clips/a &amp; b.mp4</Key><VersionId>v9</VersionId></Deleted>\
+             <Deleted><Key>clips/c.mp4</Key></Deleted><Deleted><Key>other.mp4</Key>\
+             <VersionId>v3</VersionId></Deleted></DeleteResult>",
+        )),
+        _ => Act::Serve,
+    });
+    assert_eq!(target.delete_many(&own), vec![Ok(()); 3]);
+    assert_eq!(deletes(&store), 3);
+    assert!(own.iter().all(|own| store.versions(&own.object).is_empty()));
+}
+
 /// A service without the call gives up each by itself. One that is busy is not asked three times more.
 #[test]
 fn a_service_that_does_not_take_the_call_is_asked_for_each() {

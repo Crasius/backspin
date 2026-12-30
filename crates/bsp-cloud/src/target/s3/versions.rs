@@ -42,7 +42,7 @@
 //! A wrong word about what is gone would cost clips, so the call goes only to the services in
 //! [`PROVEN`], where `tests/b2_live.rs` held the answer against what the bucket had after it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use bsp_i18n::{Text, text};
 use rusty_s3::actions::ObjectIdentifier;
@@ -111,7 +111,11 @@ pub(super) fn delete_many(target: &S3Target, own: &[Recorded]) -> Vec<Result<(),
     let mut said = BTreeMap::new();
     for many in versions.chunks(MANY) {
         match delete_these(target, many) {
-            Ok(own) => said.extend(own),
+            // A word about an object nobody asked for says nothing of the one that was meant.
+            Ok(own) => {
+                let asked: BTreeSet<_> = many.iter().map(named).collect();
+                said.extend(own.into_iter().filter(|(own, _)| asked.contains(own)));
+            }
             // Asked for one by one it would be no better now.
             Err(error) if error.class() == ErrorClass::Later => {
                 said.extend(many.iter().map(|own| (named(own), Err(error.clone()))));
@@ -123,9 +127,9 @@ pub(super) fn delete_many(target: &S3Target, own: &[Recorded]) -> Vec<Result<(),
         }
     }
     let each = own.iter().map(|own| {
-        let version = own.stat.version.clone().unwrap_or_default();
-        let said = said.remove(&(own.object.clone(), version));
-        said.unwrap_or_else(|| delete(target, own))
+        let version = own.stat.version.clone();
+        let said = version.and_then(|own_id| said.remove(&(own.object.clone(), own_id)));
+        said.unwrap_or_else(|| delete(target, own, |_now| false))
     });
     each.collect()
 }

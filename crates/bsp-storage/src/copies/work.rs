@@ -405,6 +405,7 @@ pub(super) fn failure_of(error: &TransferError) -> Failure {
         TransferError::Target(_)
         | TransferError::Source(_)
         | TransferError::WrongCopy(_)
+        | TransferError::OtherVideo(_)
         | TransferError::Stopped => CLIP_SKIP,
     };
     Failure::Skipped { reason: error.words().sentence(), retry_in }
@@ -480,6 +481,7 @@ mod tests {
                 upload_id: None,
                 part_size: 5,
                 file: FileStamp { size, modified: started },
+                like: None,
                 started,
                 checksum: true,
                 proof: Proof::Ahead,

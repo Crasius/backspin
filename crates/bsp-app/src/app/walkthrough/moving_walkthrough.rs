@@ -148,6 +148,12 @@ fn stop_continue_and_try_again_go_to_the_host() {
     press(&mut stage, "Try again: move clips");
     stage.settle();
     assert_eq!(asked(&host), [MoveAsk::GoOn]);
+
+    let left_there = Some((2, "The files are locked.".to_owned()));
+    let all = MoveState { done: 2, left_there, ..to_cloud(true, MoveStand::Ended) };
+    says(&mut stage, &host, Some(all));
+    let left = "Files of 2 clips are still in Private Cloud. The files are locked.";
+    assert!(has(&stage, "2 clips moved") && has(&stage, left));
 }
 
 /// Whoever looks at another page hears that the move holds; the page says it too.

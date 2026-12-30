@@ -8,6 +8,7 @@ use bsp_model::units::ByteSize;
 
 use super::super::{Backoff, PartPlan, TransferError};
 use super::{FileUpload, Run, Uploaded, Uploading, object_plan};
+use crate::CloudCopy;
 use crate::journal::{Journal, MAX_STALLED};
 use crate::target::{Problem, Proof, RemoteRef, Resume, Session, there};
 use crate::verify::{FileStamp, Sent, Verdict, crc64_of_parts, etag_of_parts, judge};
@@ -52,6 +53,7 @@ impl Resuming<'_, '_, '_> {
         let plan = PartPlan::with_part_size(stamp.size, journal.part_size)
             .filter(|_| journal.describes(upload.target, upload.name, stamp, now))
             .filter(|_| journal.checksum == upload.checksum)
+            .filter(|_| journal.like == self.like.map(CloudCopy::video))
             // Its parts carry the sums of that proof.
             .filter(|plan| journal.proof == self.proof_of(plan));
         let Some(plan) = plan else {

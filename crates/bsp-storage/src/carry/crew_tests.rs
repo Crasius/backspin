@@ -2,173 +2,25 @@
 //! places in memory and to this PC and a folder. The clock is the test's: nothing passes by itself.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::os::windows::fs::OpenOptionsExt as _;
 use std::sync::atomic::Ordering;
-use std::sync::mpsc::{Receiver, channel};
-use std::sync::{Arc, OnceLock};
+use std::sync::mpsc::channel;
+use std::sync::{Arc, Mutex, OnceLock};
 
-use bsp_cloud::target::fake::{Call, FakeTarget};
-use bsp_cloud::target::{Problem, Recorded, RemoteRef, Target as _, TargetError};
-use bsp_cloud::{CloudCopy, Objects, TargetId};
-use bsp_media::test_support::TempDir;
+use bsp_cloud::target::fake::Call;
+use bsp_cloud::target::{Recorded, RemoteRef, Target as _};
 use bsp_model::clip::Sidecar;
 use bsp_model::ids::ClipId;
-use bsp_model::time::{TimeSpan, Timestamp, WallTime};
+use bsp_model::settings::StorageSettings;
+use bsp_model::time::{TimeSpan, WallTime};
 use bsp_model::units::ByteSize;
-use bsp_store::AppPaths;
-use bsp_store::library::clip_move::order::{Goes, Order, Out, Stand};
-use bsp_store::library::{ClipEntry, CopyPatch, patch_copy, read_listed};
+use bsp_store::library::ClipEntry;
+use bsp_store::library::clip_move::order::{self, Goes, Order, Out, Stand};
+use bsp_store::retention::{Limits, UsableAddons, plan};
 
-use super::rig::{Bucket, addon, new_clip, sidecar};
-use super::{Board, Carrier, Shown, Tools};
-use crate::pacing::{Pacing, Steps};
-
-const PART: u64 = 1000;
-
-/// Clips in a bucket in memory, and another one beside it.
-struct Town {
-    dir: TempDir,
-    paths: AppPaths,
-    board: Arc<Board>,
-    steps: Arc<Steps>,
-    x: Arc<FakeTarget>,
-    y: Arc<FakeTarget>,
-    clips: Vec<(ClipId, PathBuf)>,
-}
-
-impl Town {
-    /// `count` clips of one to three parts, only in X. Y is not there yet.
-    fn new(name: &str, count: u32) -> Self {
-        let dir = TempDir::new(name);
-        let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
-        let (x, y) = (Arc::new(FakeTarget::new()), Arc::new(FakeTarget::new()));
-        fs::create_dir_all(paths.clips_dir().join("cs2")).unwrap();
-        let clips = (0..count).map(|at| {
-            let id = new_clip();
-            let video = paths.clips_dir().join(format!("cs2/clip {at}.mp4"));
-            fs::write(video.with_extension("json"), sidecar(id)).unwrap();
-            let stored = x.put_object(&format!("cs2/clip {at}.mp4"), &bytes(at));
-            let copy = CloudCopy {
-                target: TargetId::new("x").unwrap(),
-                object: stored.object,
-                beside: std::collections::BTreeMap::new(),
-                sent: std::collections::BTreeMap::new(),
-                objects: Objects::default(),
-                size: stored.stat.size,
-                file_modified: WallTime::from_unix_millis(1_794_500_000_000),
-                etag: stored.stat.etag,
-                crc64nvme: stored.stat.crc64nvme,
-                uploaded: WallTime::from_unix_millis(1_794_500_000_000),
-                verified: true,
-                left: Vec::new(),
-            };
-            let own = copy.into_copy_of(addon("x"), "x");
-            patch_copy(&video.with_extension("json"), id, &CopyPatch::Record(own)).unwrap();
-            (id, video)
-        });
-        let clips = clips.collect();
-        let wall = WallTime::from_unix_millis(1_794_600_000_000);
-        let steps = Steps::new(Timestamp::from_hns(1), wall);
-        let own = Self { dir, paths, board: Arc::default(), steps, x, y, clips };
-        own.comes("x", &own.x);
-        own
-    }
-
-    /// The clip `at` is in Y as well, and its files say so.
-    fn is_in_both(&self, at: usize) {
-        let own = self.entry(at).sidecar.copies.remove(0);
-        let mut copy = CloudCopy::of_addon(&own, "x").unwrap();
-        let stored = self.y.put_object(&copy.object, &bytes(u32::try_from(at).unwrap()));
-        copy.target = TargetId::new("y").unwrap();
-        copy.object = stored.object;
-        let own = CopyPatch::Record(copy.into_copy_of(addon("y"), "y"));
-        let sidecar = self.clips[at].1.with_extension("json");
-        patch_copy(&sidecar, self.clips[at].0, &own).unwrap();
-    }
-
-    /// Another PC with the same clips and the same storages.
-    fn other_pc(&self, name: &str) -> Self {
-        let dir = TempDir::new(name);
-        let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
-        fs::create_dir_all(paths.clips_dir().join("cs2")).unwrap();
-        let clips = self.clips.iter().map(|(id, video)| {
-            let own = paths.clips_dir().join("cs2").join(video.file_name().unwrap());
-            fs::copy(video.with_extension("json"), own.with_extension("json")).unwrap();
-            (*id, own)
-        });
-        let (clips, board) = (clips.collect(), Arc::default());
-        let (steps, x, y) = (Arc::clone(&self.steps), Arc::clone(&self.x), Arc::clone(&self.y));
-        let own = Self { dir, paths, board, steps, x, y, clips };
-        own.comes("x", &own.x);
-        own.comes("y", &own.y);
-        own
-    }
-
-    fn end(&self, name: &'static str, target: &Arc<FakeTarget>) -> Bucket {
-        let target = Arc::clone(target);
-        let journals = self.dir.join("journals").join(name);
-        Bucket::new(name, journals, Box::new(move || Arc::clone(&target) as _))
-    }
-
-    fn comes(&self, name: &'static str, target: &Arc<FakeTarget>) {
-        self.board.comes(Arc::new(self.end(name, target)));
-    }
-
-    fn carrier(&self) -> (Carrier, Receiver<Option<Shown>>) {
-        let (told, hears) = channel();
-        let tools = Tools {
-            paths: self.paths.clone(),
-            clock: Arc::clone(&self.steps) as _,
-            timing: Pacing::Stepped(Arc::clone(&self.steps)).timing(),
-            board: Arc::clone(&self.board),
-            free_space: |_folder| Ok(ByteSize::from_bytes(u64::MAX)),
-            told: Box::new(move |shown| drop(told.send(shown))),
-            changed: Box::new(drop),
-        };
-        (Carrier::cut_in(tools, ByteSize::from_bytes(PART)), hears)
-    }
-
-    fn order(&self, to: Goes) -> Order {
-        let list = self.clips.iter().map(|(id, _)| (*id, 1)).collect();
-        Order { from: addon("x"), to, delete: true, list, stand: Stand::Goes }
-    }
-
-    fn entry(&self, at: usize) -> ClipEntry {
-        read_listed(&self.clips[at].1).unwrap()
-    }
-
-    /// The storages that have a checked copy of the clip `at`, by its files.
-    fn held(&self, at: usize) -> Vec<String> {
-        let copies = self.entry(at).sidecar.copies;
-        copies.iter().filter(|own| own.stands_for_video).map(|own| own.addon.to_string()).collect()
-    }
-}
-
-/// Whether the bytes of the clip `at` are in `target`.
-fn is_in(target: &FakeTarget, at: usize) -> bool {
-    let name = format!("cs2/clip {at}.mp4");
-    let own = target.objects().into_iter().find(|own| own.ends_with(&name));
-    own.and_then(|own| target.object(&own)) == Some(bytes(u32::try_from(at).unwrap()))
-}
-
-/// The bytes of the clip `at`: no two alike.
-fn bytes(at: u32) -> Vec<u8> {
-    let len = usize::try_from(PART).unwrap() * usize::try_from(at % 3).unwrap() + 700;
-    (0_u32..).map(|own| (own * 7 + at).to_le_bytes()[0]).take(len).collect()
-}
-
-fn y() -> Goes {
-    Goes::Place(addon("y"))
-}
-
-fn refused() -> TargetError {
-    TargetError::new(Problem::KeysRefused, "the key is not valid")
-}
-
-/// The next word of the carrier that `is_it`.
-fn until(hears: &Receiver<Option<Shown>>, is_it: impl Fn(&Shown) -> bool) -> Shown {
-    hears.iter().flatten().find(is_it).unwrap()
-}
+use super::Carrier;
+use super::rig::addon;
+use super::town::{Town, bytes, is_here, is_in, refused, until, y};
 
 #[test]
 fn a_move_waits_for_a_storage_that_is_not_there_and_goes_on_once_it_is() {
@@ -286,21 +138,33 @@ fn a_clip_that_does_not_go_is_told_and_the_others_go() {
     assert!([0, 1, 3, 5].iter().all(|at| town.held(*at) == ["y"]));
 }
 
-/// To this PC the video stays, marked so that no limit of Storage takes it.
+/// To this PC the video stays: the limits of Storage are reached, and none of them takes it.
 #[test]
 fn clips_that_come_to_this_pc_stay_there() {
     let town = Town::new("carry-here", 4);
     let (carrier, _hears) = town.carrier();
-    carrier.start(town.order(Goes::Out(Out::ThisPc {}))).unwrap();
+    carrier.start(town.order(Goes::THIS_PC)).unwrap();
     carrier.rest();
     let shown = carrier.shown().unwrap();
     assert_eq!((shown.done, shown.stand), (4, Stand::Ended), "{:?}", shown.failed);
+    assert_eq!(town.x.objects().len(), 0);
+    let full = StorageSettings {
+        auto_clip_budget: ByteSize::ZERO,
+        max_age_days: Some(1),
+        ..StorageSettings::default()
+    };
+    let (usable, moving) = (UsableAddons::from_ids(["x", "y"]), town.paths.clip_move_file());
+    let limits = Limits { usable, moving, rule: String::new() };
+    let entries: Vec<ClipEntry> = (0..4).map(|at| town.entry(at)).collect();
+    let now = WallTime::from_unix_millis(1_794_600_000_000);
+    assert_eq!(plan(&entries, &full, &limits.usable, now).remove, []);
+    // A plan of the time before the move does not take them either.
+    drop(limits.enforce(&entries));
     for at in 0..4 {
         assert_eq!(fs::read(&town.clips[at].1).unwrap(), bytes(u32::try_from(at).unwrap()));
         let sidecar = town.entry(at).sidecar;
         assert!(sidecar.brought_back && sidecar.copies.is_empty(), "{sidecar:?}");
     }
-    assert_eq!(town.x.objects().len(), 0);
 }
 
 /// A video that was on its way when the move stopped is gone on with, and nothing of it stays behind.
@@ -317,7 +181,7 @@ fn a_video_that_was_half_here_goes_on() {
     let (carrier, _hears) = town.carrier();
     let carrier = own.get_or_init(|| carrier);
     let map = town.dir.join(&format!("journals/x/{}-down.json", town.clips[0].0));
-    carrier.start(town.order(Goes::Out(Out::ThisPc {}))).unwrap();
+    carrier.start(town.order(Goes::THIS_PC)).unwrap();
     carrier.rest();
     assert_eq!(carrier.shown().unwrap().stand, Stand::Stopped);
     assert!(map.exists() && !town.clips[0].1.exists());
@@ -353,10 +217,6 @@ fn clips_that_go_into_a_folder_leave_the_library() {
     assert_eq!(town.x.objects().len(), 0);
 }
 
-fn is_here(video: &Path) -> bool {
-    video.exists() || video.with_extension("json").exists()
-}
-
 /// A copy somebody watches right now stays; the clip rests, and goes by the clock.
 #[test]
 fn a_copy_that_is_watched_is_asked_for_again_after_a_rest() {
@@ -376,34 +236,106 @@ fn a_copy_that_is_watched_is_asked_for_again_after_a_rest() {
     assert_eq!((shown.done, shown.stand, town.held(0)), (1, Stand::Ended, vec!["y".to_owned()]));
 }
 
-/// Two PCs know a clip at X and at Y and move it, each the other way, right when the first one is about
-/// to delete: the second hears of it and waits, and the clip is whole at every moment.
+/// The stop is on the disk before the clips under way end, so a program that ends with them stays stopped, and
+/// a host that ends then does not take it back.
 #[test]
-fn two_pcs_that_move_a_clip_past_each_other_do_not_lose_it() {
-    let town = Town::new("carry-one-pc", 1);
+fn a_stop_is_written_before_anything_ends() {
+    let town = Town::new("carry-stop-written", 3);
     town.comes("y", &town.y);
-    town.is_in_both(0);
-    let other = town.other_pc("carry-other-pc");
+    let (carrier, _hears) = town.carrier();
+    let carrier = Arc::new(carrier);
+    let file = town.paths.clip_move_file();
+    let (stops, asks) = (Arc::downgrade(&carrier), file.clone());
+    town.x.meanwhile(Call::Delete, move |_x| {
+        let carrier = stops.upgrade().unwrap();
+        carrier.stop();
+        assert_eq!(order::load(&asks).0.unwrap().stand, Stand::Stopped);
+        // The host ends too.
+        carrier.0.leave();
+    });
+    carrier.start(town.order(y())).unwrap();
+    carrier.rest();
+    assert_eq!(carrier.shown().unwrap().stand, Stand::Stopped);
+    drop(carrier);
+    let (next, _hears) = town.carrier();
+    next.rest();
+    let shown = next.shown().unwrap();
+    assert_eq!(
+        (shown.stand, order::load(&file).0.unwrap().stand),
+        (Stand::Stopped, Stand::Stopped)
+    );
+    assert!(shown.done < 3 && !town.x.objects().is_empty(), "nothing went on by itself");
+}
+
+/// A stop that cannot be written says so instead of looking like one.
+#[test]
+fn a_stop_that_cannot_be_written_is_told() {
+    let town = Town::new("carry-stop-unwritten", 1);
+    town.comes("y", &town.y);
+    let (carrier, _hears) = town.carrier();
+    let carrier = Arc::new(carrier);
+    let (stops, file) = (Arc::downgrade(&carrier), town.paths.clip_move_file());
+    let held = Arc::<Mutex<Option<fs::File>>>::default();
+    let holds = Arc::clone(&held);
+    town.x.meanwhile(Call::Delete, move |_x| {
+        // Another program has the file, so nothing takes its place.
+        let own = fs::OpenOptions::new().read(true).share_mode(0).open(&file).unwrap();
+        *holds.lock().unwrap() = Some(own);
+        stops.upgrade().unwrap().stop();
+    });
+    carrier.start(town.order(y())).unwrap();
+    carrier.rest();
+    let stand = carrier.shown().unwrap().stand;
+    assert!(matches!(stand, Stand::Holds(_)), "{stand:?}");
+    drop(held);
+}
+
+/// Windows gives a clip no thread: the clip waits for a rest as one whose failure may pass, and the move
+/// neither hangs nor counts it as gone.
+#[test]
+fn a_clip_that_gets_no_thread_goes_later() {
+    let town = Town::new("carry-no-thread", 1);
+    town.comes("y", &town.y);
+    town.starts_none.store(true, Ordering::SeqCst);
+    let (carrier, hears) = town.carrier();
+    carrier.start(town.order(y())).unwrap();
+    let rests = until(&hears, |shown| shown.waits.is_some() && shown.under_way.is_empty());
+    assert_eq!((rests.done, rests.stand, town.held(0)), (0, Stand::Goes, vec!["x".into()]));
+    town.steps.advance(TimeSpan::from_secs(30));
+    carrier.rest();
+    let shown = carrier.shown().unwrap();
+    assert_eq!((shown.done, shown.stand), (1, Stand::Ended), "{:?}", shown.failed);
+}
+
+/// While another PC moves clips at one of the two places the move waits and says so, and it begins by itself
+/// once that one is done. Nothing of what they tell each other stays there.
+#[test]
+fn a_move_begins_once_another_pc_is_done() {
+    let town = Town::new("carry-words", 2);
+    let other = town.other_pc("carry-words-other");
+    for own in [&town, &other] {
+        own.board.comes(Arc::new(own.end("x", &own.x).telling(&own.x)));
+        own.board.comes(Arc::new(own.end("y", &own.y).telling(&own.y)));
+    }
     let (theirs, hears) = other.carrier();
     let theirs = Arc::new(theirs);
-    let (starts, y_too) = (Arc::clone(&theirs), Arc::clone(&town.y));
-    let back = Order { from: addon("y"), ..other.order(Goes::Place(addon("x"))) };
-    town.x.meanwhile(Call::Delete, move |_x| {
-        starts.start(back).unwrap();
-        let waits = until(&hears, |shown| shown.waits.is_some() && shown.under_way.is_empty());
-        assert_eq!((waits.done, waits.failed.len()), (0, 0));
-        assert!(is_in(&y_too, 0), "the other PC deleted the copy the first one relies on");
+    let starts = Arc::clone(&theirs);
+    let nothing = Order::new(addon("x"), Goes::THIS_PC, true, Vec::new());
+    let (says, said) = channel();
+    // The first clip's bytes: until then the words of this PC are there.
+    town.x.meanwhile(Call::Read, move |_x| {
+        starts.start(nothing).unwrap();
+        says.send(until(&hears, |shown| shown.waits.is_some())).unwrap();
     });
     let (carrier, _hears) = town.carrier();
     carrier.start(town.order(y())).unwrap();
     carrier.rest();
-    assert_eq!(carrier.shown().unwrap().done, 1);
-    assert!(is_in(&town.y, 0) && !is_in(&town.x, 0));
-    // Its turn comes: X has nothing any more, so the clip goes there before Y's copy goes.
-    town.steps.advance(TimeSpan::from_secs(30));
+    assert_eq!(carrier.shown().unwrap().done, 2);
+    let waits = said.recv().unwrap();
+    assert_eq!((waits.stand, waits.under_way.len()), (Stand::Goes, 0));
+    town.steps.advance(TimeSpan::from_secs(60));
     theirs.rest();
-    assert_eq!(theirs.shown().unwrap().done, 1);
-    assert!(is_in(&town.x, 0) && !is_in(&town.y, 0));
+    assert_eq!(theirs.shown().unwrap().stand, Stand::Ended);
     let names = [town.x.objects(), town.y.objects()].concat();
-    assert!(!names.iter().any(|own| own.ends_with(".leaving")), "{names:?}");
+    assert!(!names.iter().any(|own| own.contains("backspin-move")), "{names:?}");
 }

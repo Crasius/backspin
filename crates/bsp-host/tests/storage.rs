@@ -272,15 +272,8 @@ fn a_yes_to_a_strangers_storage_ends_when_it_may_reach_another_host() {
     let (seams, _pipe) = storages("hosts-2");
     let _host: Host = place.host(Limits::default(), seams);
     let app = place.app(Who::App);
-    let to = app.until(|notice| match notice {
-        FromHost::AskToSend { to, .. } => Some(to),
-        FromHost::Addons(own) | FromHost::Welcome { addons: own, .. } => {
-            assert!(own.iter().all(|own| own.storage.is_none()), "it goes on without a question");
-            None
-        }
-        _ => None,
-    });
-    assert_eq!(to, "more.example, store.example");
+    // The storage may be listed before that: it is closed until the user answers.
+    assert_eq!(asked(&app).1, "more.example, store.example");
 }
 
 /// What an add-on heard or saw may go along with the clips, so the question says it.

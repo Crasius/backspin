@@ -197,16 +197,16 @@ fn what_the_place_did_not_delete_goes_with_the_next_try() {
     assert_eq!(place.objects(), [""; 0]);
 }
 
-/// Many copies at once come to what each would come to alone, and to two calls for all that is recorded
-/// and as it was: the videos, then what lies beside those that are gone. Beside a video that stays, all of
-/// it stays.
+/// Many copies that leave in a move come to what each would come to alone, and to three calls for all that is
+/// recorded and as it was: the videos, what lies beside those that are gone, their sidecars. Beside a video
+/// that stays, all of it stays, and so does what another PC wrote since.
 #[test]
-fn many_copies_go_in_two_calls_and_each_comes_to_its_own() {
+fn many_copies_go_in_three_calls_and_each_comes_to_its_own() {
     let (place, refused) = (FakeTarget::new(), TargetError::new(Problem::KeysRefused, "locked"));
     place.takes_many();
     let copies: Vec<_> = (0..5).map(|at| (CLIP, send_as(&place, &format!("{at}"), 7))).collect();
     assert_eq!(delete_copies(&place, &copies), vec![Ok(Deleted::Whole); 5]);
-    assert_eq!((place.objects(), place.many()), (Vec::new(), vec![5, 20]));
+    assert_eq!((place.objects(), place.many()), (Vec::new(), vec![5, 15, 5]));
 
     let own = |name: &str| (CLIP, send_as(&place, name, 7));
     let theirs = |name: &str, extension: &str| {
@@ -228,7 +228,7 @@ fn many_copies_go_in_two_calls_and_each_comes_to_its_own() {
             Ok(Deleted::Whole),
             Ok(Deleted::Replaced),
             some_stays(),
-            Ok(Deleted::Whole),
+            some_stays(),
             some_stays()
         ]
     );
@@ -237,12 +237,12 @@ fn many_copies_go_in_two_calls_and_each_comes_to_its_own() {
         place.objects().iter().filter(|there| there.starts_with(&own)).count()
     };
     let names = ["stays", "whole", "video", "picture", "newer", "old"];
-    // Of the one from before records its sidecar went, and three files nobody can tell are there.
-    assert_eq!(names.map(left), [5, 0, 5, 1, 0, 3]);
+    // Of the one from before records only its video is known.
+    assert_eq!(names.map(left), [5, 0, 5, 1, 1, 4]);
 }
 
 /// The place stops answering once the videos are gone: what lies beside them is asked for once more, all of
-/// it with one call, and what is still there is named.
+/// it with one call, and what is still there is named. The sidecar stays with it: it says whose that is.
 #[test]
 fn what_many_copies_leave_is_asked_for_twice_and_named() {
     let (place, away) = (FakeTarget::new(), TargetError::new(Problem::Unreachable, "no answer"));
@@ -251,14 +251,15 @@ fn what_many_copies_leave_is_asked_for_twice_and_named() {
     for _video in &copies {
         place.meanwhile(Call::Delete, |_place| {});
     }
-    // The picture of the first one twice, and the seven others once.
+    // The picture of the first one twice, and the five others once.
     place.meanwhile(Call::Delete, {
         let away = away.clone();
-        move |place| place.fail_next(Call::Delete, 9, &away)
+        move |place| place.fail_next(Call::Delete, 7, &away)
     });
     let came_to = delete_copies(&place, &copies);
     assert_eq!(came_to, [Ok(Deleted::Video(Some(away.what))), Ok(Deleted::Whole)]);
-    assert_eq!((place.many(), place.objects()), (vec![2, 8, 8], vec!["clips/Test/one.jpg".into()]));
+    let stays = ["clips/Test/one.jpg", "clips/Test/one.json"].map(str::to_owned).to_vec();
+    assert_eq!((place.many(), place.objects()), (vec![2, 6, 6, 1], stays));
 }
 
 /// Regression: in a folder the id in the sidecar was all that was asked. A newer cut of the same clip

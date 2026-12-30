@@ -1,7 +1,7 @@
 //! An add-on's place as an end of a move ([`PlaceEnd`], `crate::carry`): the same place its own loop
 //! sends clips to and the app plays them from.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use backspin_contract::storage::Target as Said;
@@ -12,8 +12,9 @@ use bsp_i18n::{Kept, text};
 use bsp_model::addon::AddonId;
 use bsp_model::ids::ClipId;
 use bsp_store::library::ClipEntry;
+use bsp_store::library::clip_move::order::Pin;
 
-use super::place::{Reached, Way};
+use super::place::{Reach, Reached, Way};
 use crate::carry::ends::{End, Takes};
 use crate::claims::Claim;
 use crate::copies::clip::Site;
@@ -63,17 +64,32 @@ impl End for PlaceEnd {
         }
     }
 
+    fn pin(&self) -> Result<Pin, Kept> {
+        let (id, reach) = self.way.named()?;
+        Ok(Pin { target: id.as_str().to_owned(), place: reach.target().place() })
+    }
+
+    fn meets(&self, folder: &Path) -> Result<bool, Kept> {
+        self.way.reach()?.target().meets(folder).map_err(|error| error.what)
+    }
+
+    /// What lies at a service counts for the user's storage and has to belong to a clip.
+    fn words(&self) -> Option<Arc<dyn Target>> {
+        let (_, reach) = self.way.named().ok()?;
+        (!matches!(reach, Reach::Signed(_))).then(|| reach.into_target())
+    }
+
     fn takes(&self) -> Result<Takes, Kept> {
-        let (id, label, checksum) = {
+        let (label, checksum) = {
             let standing = self.way.standing();
             if let Some(why) = standing.takes_none() {
                 return Err(why);
             }
             let check = standing.memory.check();
-            let checksum = check.is_some_and(|check| check.stores_crc64nvme);
-            (standing.target_id(), standing.said.name.clone(), checksum)
+            (standing.said.name.clone(), check.is_some_and(|check| check.stores_crc64nvme))
         };
-        Ok(Takes { target: self.way.target()?, id, label, checksum })
+        let (id, reach) = self.way.named()?;
+        Ok(Takes { target: reach.into_target(), id, label, checksum })
     }
 
     fn copy_of(&self, entry: &ClipEntry) -> Result<Option<CloudCopy>, Kept> {

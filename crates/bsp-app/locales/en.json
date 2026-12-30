@@ -120,6 +120,7 @@
     "close": "Close the {deletes, select, true {move} other {copy}}",
     "does": "{label}: {deletes, select, true {move} other {copy}} clips",
     "continue": "Continue",
+    "left_there": "{count, plural, one {A file of # clip is} other {Files of # clips are}} still in {from}.",
     "failed": "{count, plural, one {# clip was} other {# clips were}} not {deletes, select, true {moved} other {copied}}.",
     "this_pc": "This PC",
     "folder": "Folder…",

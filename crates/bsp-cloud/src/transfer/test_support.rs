@@ -98,6 +98,7 @@ impl Bench {
             first: false,
             asks_freely: false,
             stored: None,
+            like: None,
         };
         work(&transfer)
     }

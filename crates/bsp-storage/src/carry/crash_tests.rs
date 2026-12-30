@@ -88,8 +88,8 @@ fn crashes(name: &str, many: bool, (is_x, hold): (bool, Hold)) {
     carrier.rest();
     let shown = carrier.shown().unwrap();
     assert_eq!(
-        (shown.done, shown.failed, shown.stand),
-        (CLIPS, Vec::new(), Stand::Ended),
+        (shown.done, shown.failed.as_slice(), shown.stand),
+        (CLIPS, [].as_slice(), Stand::Ended),
         "{name}"
     );
     is_moved(&rig, name);

@@ -1,4 +1,5 @@
 use std::fs;
+use std::path::PathBuf;
 
 use bsp_model::ids::ClipId;
 
@@ -33,6 +34,32 @@ impl Away {
         Self { bench, x, y, copy, bytes: bytes(len) }
     }
 
+    /// The video here has these bytes from now on.
+    fn has_here(&self, video: &[u8]) -> PathBuf {
+        let file = self.bench.file("cs2/clip.mp4", 1);
+        fs::write(&file, video).unwrap();
+        file
+    }
+
+    /// The `file` here goes to `y`, as one that has to be the video of the copy.
+    fn goes_from_here(&self, file: &Path) -> Result<CloudCopy, TransferError> {
+        let (id, journal) = (Bench::target_id(), self.bench.journal());
+        self.bench.with(&self.y, |transfer| {
+            let lanes = std::sync::Arc::clone(&transfer.lanes);
+            Transfer { lanes, like: Some(&self.copy), ..*transfer }.upload_clip(&ClipUpload {
+                clip: ClipId::from_u128(7),
+                target: &id,
+                video: file,
+                picture: None,
+                input: None,
+                sidecar: &file.with_extension("json"),
+                recording: false,
+                journal: &journal,
+                checksum: false,
+            })
+        })
+    }
+
     /// The clip goes from `x` to `y`.
     fn goes(&self) -> Result<CloudCopy, TransferError> {
         self.relays((&self.x, &self.copy), &self.y)
@@ -48,7 +75,8 @@ impl Away {
         self.bench.with(to, |transfer| {
             let stored = Some(Stored { at, copy });
             let lanes = std::sync::Arc::clone(&transfer.lanes);
-            Transfer { lanes, stored, ..*transfer }.upload_clip(&ClipUpload {
+            let like = Some(copy);
+            Transfer { lanes, stored, like, ..*transfer }.upload_clip(&ClipUpload {
                 clip: ClipId::from_u128(7),
                 target: &id,
                 video: &video,
@@ -148,7 +176,7 @@ fn bytes_that_are_not_the_copys_make_no_object() {
         let etag = std::mem::replace(&mut away.copy.etag, object.stat.etag.clone());
         away.copy.crc64nvme = Some(Crc64Nvme::of(&away.bytes));
         let error = away.goes().unwrap_err();
-        assert!(matches!(error, TransferError::WrongCopy(_)), "{error:?}");
+        assert!(matches!(error, TransferError::OtherVideo(_)), "{error:?}");
         assert_eq!(away.lies_at_y(), None);
         assert_eq!(away.y.unfinished(None).unwrap().len(), 0);
         assert_ne!(etag, object.stat.etag);
@@ -217,4 +245,92 @@ fn a_file_is_held_against_what_the_copy_records() {
         fs::write(&video, &other[..4499]).unwrap();
         assert!(!holds(&video), "a byte less");
     }
+}
+
+/// Regression: the video on this PC was cut since, or is another one of the same length. A move sent it
+/// and deleted the copy that had the whole one. It makes no object, of one piece or of several, whatever
+/// the copy records of its bytes.
+#[test]
+fn a_video_here_that_is_not_the_copys_makes_no_object() {
+    for (len, is_checked) in [(700, false), (4500, false), (700, true), (4500, true)] {
+        let mut away = Away::new("stored-here", len);
+        if is_checked {
+            away.copy.crc64nvme = Some(Crc64Nvme::of(&away.bytes));
+            away.copy.etag = "opaque".to_owned();
+        }
+        let mut other = away.bytes.clone();
+        other[600] ^= 1;
+        for video in [&other[..], &away.bytes[..len - 1]] {
+            let error = away.goes_from_here(&away.has_here(video)).unwrap_err();
+            assert!(matches!(error, TransferError::OtherVideo(_)), "{len}: {error:?}");
+            assert_eq!(away.y.objects(), [""; 0]);
+            assert_eq!(away.y.unfinished(None).unwrap().len(), 0);
+        }
+        assert!(
+            away.goes_from_here(&away.has_here(&away.bytes)).unwrap().verified,
+            "{len}, sum: {is_checked}"
+        );
+    }
+}
+
+/// Regression: the program ended after the last answer was written down and before what went was held
+/// against the copy, and the next one took the object for the clip's.
+#[test]
+fn an_upload_that_was_finished_is_held_against_the_copy_too() {
+    for len in [700, 4500] {
+        let away = Away::new("stored-finished", len);
+        let mut other = away.bytes.clone();
+        other[600] ^= 1;
+        let file = away.bench.file("cs2/clip.mp4", len);
+        fs::write(&file, &other).unwrap();
+        away.bench.upload(&away.y, &file, false).unwrap();
+        fs::remove_file(&file).unwrap();
+        let mut journal = Journal::load(&away.bench.journal()).unwrap();
+        journal.like = Some(away.copy.video());
+        journal.file_modified = away.copy.file_modified;
+        journal.checksum = true;
+        journal.proof = if len == 700 { Proof::Ahead } else { Proof::Passing };
+        journal.save(&away.bench.journal()).unwrap();
+        let error = away.goes().unwrap_err();
+        assert!(matches!(error, TransferError::OtherVideo(_)), "{len}: {error:?}");
+        assert!(!away.bench.journal().exists(), "nobody takes it for a receipt");
+        assert!(away.goes().unwrap().verified, "{len}: the next one sends it anew");
+    }
+}
+
+/// An upload that began for another video of the clip is none this one goes on with.
+#[test]
+fn an_upload_goes_on_only_for_the_copy_it_began_for() {
+    let mut away = Away::new("stored-like", 4500);
+    away.x.meanwhile(Call::Read, |_| {});
+    away.x.meanwhile(Call::Read, |x| x.fail_next(Call::Read, 1, &failed(Problem::KeysRefused)));
+    away.goes().unwrap_err();
+    let before = Journal::load(&away.bench.journal()).unwrap();
+    assert_eq!(before.parts.len(), 1);
+    // The same bytes under another name: another PC sent them.
+    let stored = away.x.put_in_parts("clips/cs2/again.mp4", &away.bytes, Some(1000));
+    assert_eq!(bare_etag(&stored.stat.etag), bare_etag(&away.copy.etag));
+    (away.copy.object, away.copy.etag) = (stored.object, stored.stat.etag);
+    assert!(away.goes().unwrap().verified);
+    assert_eq!(away.y.sent_parts(), [1, 1, 2, 3, 4, 5, 1], "the last one is the sidecar");
+}
+
+/// Two copies whose sums say nothing about each other are compared by their bytes, those of the one as
+/// the other was cut.
+#[test]
+fn copies_of_other_kinds_are_compared_by_their_bytes() {
+    let away = Away::new("stored-same", 4500);
+    let is_same = |bytes: &[u8]| {
+        let stored = away.y.put_object("clips/cs2/there.mp4", bytes);
+        let etag = stored.stat.etag;
+        let there = CloudCopy { object: stored.object, etag, crc64nvme: None, ..away.copy.clone() };
+        assert_eq!(there.is_of_the_same_bytes(&away.copy), None);
+        away.bench.with(&away.y, |transfer| {
+            transfer.is_same(Stored { at: &away.y, copy: &there }, &away.copy).unwrap()
+        })
+    };
+    assert!(is_same(&away.bytes));
+    let mut other = away.bytes.clone();
+    other[4400] ^= 1;
+    assert!(!is_same(&other));
 }

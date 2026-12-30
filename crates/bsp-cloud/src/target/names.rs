@@ -22,7 +22,7 @@ const ONCE: char = 'x';
 /// The first digit of that one, from the time those builds ran.
 const BEFORE: char = 'a';
 /// The largest sidecar that is read to see whose it is (our own).
-pub(crate) const LARGEST_SIDECAR: u64 = 16 << 20;
+pub const LARGEST_SIDECAR: u64 = 16 << 20;
 
 /// An object's name without its extension, and that with its dot.
 pub(crate) fn split(name: &str) -> (&str, &str) {

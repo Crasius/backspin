@@ -2,62 +2,77 @@
 //! a thread of its own. What comes next is decided from the clip's files each time
 //! (`bsp_store::library::clip_move::step`), so a move that goes on after a crash repeats nothing.
 //!
-//! # The order of a clip
-//! 1. The bytes go to Y, right from X or from the video on this PC (`bsp_cloud::transfer`). Its journal
-//!    is on the disk before the first byte, so what a crash leaves there is gone on with.
-//! 2. Y proves what it has against what passed by, and that is held against what X had recorded.
-//! 3. **One write into the clip's sidecar**: the copy at Y, and that the clip was moved away from X, so X
-//!    does not take it again by itself. From here on Y's copy counts.
-//! 4. X's copy goes, that very one (`crate::deletes`), with those of the clips that come to it at the
-//!    same time (`together`), and then its entry in the sidecar.
+//! # The rule
+//! **A copy at X is deleted only behind a copy at Y that this PC made itself, from that very object of X.**
+//! Its name was given to it alone, its bytes were held against what X records, and it is looked at once more
+//! right before the delete, which names exactly the object that was read. So whatever other PCs do with the
+//! same clip meanwhile, each delete rests on a copy that is younger than all its PC knew, and the youngest
+//! one of all nobody deleted. No PC has to hear of another one for that, and it holds beside a version that
+//! knows nothing of it.
 //!
-//! Two clips share no step, so many at once change nothing in this order. A crash after 1 goes on with
-//! the journal; after 2 it finds the object there and proves it; after 3 it asks Y once more and
-//! deletes at X; after 4 a copy that is gone already counts as deleted.
+//! That this PC made the copy at Y, and of which object, the journal of its upload says
+//! (`bsp_cloud::journal`, A receipt). It is there before the first byte and stays until X's copy is gone.
+//!
+//! # The order of a clip
+//! 1. A move that deletes looks at what lies beside the video at X first: title and tags that another PC
+//!    changed there come here, and files that are missing here too (`companions`).
+//! 2. The journal, then the bytes, right from X or from the video on this PC (`bsp_cloud::transfer`). Y
+//!    makes no object of another video than X's.
+//! 3. Y proves what it has against what passed by. The files beside the video follow, the sidecar last.
+//! 4. **One write into the clip's sidecar**: the copy at Y, and that the clip was moved away from X, so X
+//!    does not take it again by itself. From here on Y's copy counts.
+//! 5. Y is asked for that copy and holds it where it can; a share reads it back from its disk
+//!    (`bsp_cloud::target`, `Target::prove`).
+//! 6. X's copy goes, that very one (`crate::deletes`), with those of the clips that come to it at the
+//!    same time (`together`), and then its entry in the sidecar. What X refuses to delete stays named there.
+//! 7. An older copy at Y goes, one that was the same video, and then the journal.
+//!
+//! Two clips share no step, so many at once change nothing in this order. A crash after 2 goes on with
+//! the journal; after 3 it finds the object there and proves it; after 4 it finds the receipt, looks at Y
+//! and deletes at X; after 6 a copy that is gone already counts as deleted.
 //!
 //! # The last video
 //! Before X's copy goes, what stays on this PC is made safe from the limits of Storage and from the
 //! add-ons' own rules, in an order that leaves no gap (`bsp_store::retention`, Decided again): the mark
 //! is written (`Sidecar::brought_back`), then the video is looked for once more, and only then the
 //! delete is asked for. So is a video that came to this PC, and one whose clip is in the folder and
-//! nowhere else.
-//!
+//! nowhere else. Until X's copy is gone nobody can change such a video or take it away: it is held.
+
+mod companions;
+mod compare;
 mod leave;
 mod out;
+mod there;
 mod together;
 mod unable;
 
-use std::io;
-use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use bsp_cloud::pace::{Pace, Progress};
 use bsp_cloud::target::{Target, TargetError};
-use bsp_cloud::transfer::{Backoff, ClipUpload, Lanes, Next, Stored, Transfer, TransferError};
+use bsp_cloud::transfer::{Backoff, HELD, Lanes, Next, Stored, TransferError};
 use bsp_cloud::wait::{StopSignal, Wait as _};
-use bsp_cloud::{CloudCopy, journal};
-use bsp_i18n::kept;
-use bsp_model::addon::AddonId;
-use bsp_model::clip::ClipKind;
+use bsp_cloud::{CloudCopy, journal::Journal};
+use bsp_i18n::{Kept, kept};
+use bsp_model::clip::ClipCopy;
 use bsp_model::ids::ClipId;
 use bsp_model::time::Clock;
 use bsp_model::units::ByteSize;
-use bsp_store::library::clip_move::folder::find_in_folder;
+use bsp_store::library::clip_move::folder::lies_in_folder;
+use bsp_store::library::clip_move::order::Pins;
 use bsp_store::library::clip_move::step::{Case, Facts, Goal, Held, Said, Source, Step};
-use bsp_store::library::{ClipEntry, CopyPatch, input, patch_copy, picture};
+use bsp_store::library::{ClipEntry, HeldFile};
 
-use self::leave::{Word, tidy};
+use self::leave::Gone;
 use self::out::keep;
-use self::unable::{unable, unmarked, unsaved};
-use super::ends::End;
+use self::unable::unable;
+use super::ends::{End, Takes};
 use super::index::Index;
 use super::room::Room;
 use crate::beside::bring;
 use crate::claims::Claim;
-use crate::copies::forget_journal_of;
-use crate::deletes::delete_copy;
 
-pub(super) use self::leave::name_of_this_pc;
+pub(super) use self::out::Folder;
 pub(super) use self::together::Together;
 pub(super) use self::unable::Unable;
 
@@ -65,7 +80,7 @@ pub(super) use self::unable::Unable;
 pub(super) enum To {
     Place(Arc<dyn End>),
     ThisPc,
-    Folder(PathBuf),
+    Folder(Folder),
 }
 
 impl To {
@@ -83,6 +98,8 @@ pub(super) struct Way {
     pub(super) clock: Arc<dyn Clock>,
     pub(super) from: Arc<dyn End>,
     pub(super) to: To,
+    /// The very places the move is between.
+    pub(super) pins: Pins,
     pub(super) delete: bool,
     /// The connections that carry the clips' bytes.
     pub(super) lanes: Arc<Lanes>,
@@ -91,8 +108,6 @@ pub(super) struct Way {
     pub(super) room: Arc<Room>,
     pub(super) stop: StopSignal,
     pub(super) index: Index,
-    /// What this PC calls itself to others (`leave`).
-    pub(super) name: String,
     /// The deletes at X.
     pub(super) together: Together,
     /// The targets the clips talk to now, for a stop.
@@ -102,6 +117,34 @@ pub(super) struct Way {
 /// How far a clip is, and what of it is on the disk.
 pub(super) struct Seat {
     pub(super) progress: Progress,
+}
+
+/// A clip that is where it goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Arrived {
+    /// `None`: it is not in the library any more.
+    pub(super) bytes: Option<u64>,
+    /// Why something of it is still at X though its copy went.
+    pub(super) left: Option<Kept>,
+}
+
+/// X's copy, with what lies beside its video now (`companions`).
+struct Leaves {
+    copy: CloudCopy,
+    /// A file lies beside it that nobody can tell the owner of.
+    is_unsure: bool,
+}
+
+/// What is known of a clip for the length of its turn.
+#[derive(Default)]
+struct Turn {
+    leaves: Option<Leaves>,
+    /// The video on this PC or in the folder that X's delete rests on.
+    rests: Option<HeldFile>,
+    /// The bytes went to Y in this turn.
+    is_fresh: bool,
+    /// Y had lost its copy once already.
+    is_lost: bool,
 }
 
 impl Way {
@@ -119,6 +162,7 @@ impl Way {
         let calls = std::mem::take(&mut *self.calls.lock().unwrap_or_else(PoisonError::into_inner));
         calls.iter().filter_map(Weak::upgrade).for_each(|target| target.hang_up());
         self.lanes.wake();
+        HELD.wake();
     }
 
     fn talks(&self, target: Arc<dyn Target>) -> Arc<dyn Target> {
@@ -132,28 +176,22 @@ impl Way {
         target
     }
 
-    /// Takes `clip` where it goes (module doc); its bytes. `None`: it is not in the library any more.
-    pub(super) fn go(&self, clip: ClipId, seat: &Seat) -> Result<Option<u64>, Unable> {
+    /// Takes `clip` where it goes (module doc).
+    pub(super) fn go(&self, clip: ClipId, seat: &Seat) -> Result<Arrived, Unable> {
         let _ours = self.claims(clip)?;
-        let mut word = None;
-        let went = self.steps(clip, seat, &mut word);
-        if let Some(word) = word {
-            self.takes_back(&word);
-        }
+        let went = self.steps(clip, seat);
         if went.is_err() {
             self.unmarks(clip);
         }
         went
     }
 
-    fn steps(
-        &self,
-        clip: ClipId,
-        seat: &Seat,
-        word: &mut Option<Word>,
-    ) -> Result<Option<u64>, Unable> {
-        let Some(mut entry) = self.index.entry(clip) else { return Ok(None) };
-        let size = entry.size.as_bytes();
+    fn steps(&self, clip: ClipId, seat: &Seat) -> Result<Arrived, Unable> {
+        let nobodys = Arrived { bytes: None, left: None };
+        let Some(entry) = self.index.entry(clip) else { return Ok(nobodys) };
+        let mut turn = Turn::default();
+        let mut entry = if self.delete { self.agrees(entry, &mut turn)? } else { entry };
+        let mut arrived = Arrived { bytes: Some(entry.size.as_bytes()), left: None };
         let mut case = Case { goal: self.to.goal(), delete: self.delete, said: Said::Nothing };
         loop {
             if self.stop.stopped() {
@@ -162,33 +200,38 @@ impl Way {
             let is_here = entry.video_path.exists();
             match self.facts(&entry, is_here)?.next(case) {
                 Step::Carry(source) => {
-                    self.carry(&entry, source, seat)?;
-                    case.said = Said::Has;
+                    turn.rests = self.carry(&entry, source, seat)?;
+                    turn.is_fresh = true;
+                    // What this PC or the folder has was held against X's copy just now.
+                    case.said = if turn.rests.is_some() { Said::Same } else { Said::Nothing };
                 }
-                Step::Prove => {
-                    let has_it = self.proves(&entry, is_here, word)?;
-                    case.said = if has_it { Said::Has } else { Said::HasNot };
-                }
-                Step::Delete => {
-                    if self.delete(&entry, is_here, word)? {
-                        return Ok(Some(size));
+                Step::Compare => case.said = self.compares(&entry, &mut turn)?,
+                Step::Delete => match self.delete(&entry, is_here, &mut turn)? {
+                    Gone::Copy(left) => arrived.left = left,
+                    Gone::Clip(left) => return Ok(Arrived { left, ..arrived }),
+                    // It goes once more, under another name.
+                    Gone::Lost(_) if !turn.is_lost => {
+                        (turn.is_lost, case.said) = (true, Said::Nothing);
                     }
-                }
+                    Gone::Lost(why) => return Err(Unable::Again(why)),
+                },
                 Step::Leave => {
-                    self.leave(&entry)?;
-                    return Ok(Some(size));
+                    self.leave(&entry, &turn)?;
+                    return Ok(arrived);
                 }
                 Step::Done => {
-                    if case.goal == Goal::ThisPc {
-                        keep(&entry)?;
+                    match &self.to {
+                        To::Place(end) => self.closes(end.as_ref(), &entry),
+                        To::ThisPc => keep(&entry)?,
+                        To::Folder(_) => {}
                     }
-                    return Ok(Some(size));
+                    return Ok(arrived);
                 }
-                Step::Differs => return Err(self.of_x("carry.differs")),
-                Step::Nowhere => return Err(self.of_x("carry.nowhere")),
+                Step::Differs => return Err(self.differs(case.said)),
+                Step::Nowhere => return Err(self.nowhere()),
             }
             // As its files are now.
-            let Some(now) = self.index.entry(clip) else { return Ok(None) };
+            let Some(now) = self.index.entry(clip) else { return Ok(nobodys) };
             entry = now;
         }
     }
@@ -204,152 +247,100 @@ impl Way {
         claims.collect::<Option<_>>().ok_or(Unable::Stopped)
     }
 
-    fn of_x(&self, words: &'static str) -> Unable {
-        let name = self.from.name();
-        Unable::Clip(match words {
-            "carry.differs" => kept!("carry.differs", name = name),
-            _ => kept!("carry.nowhere", name = name),
-        })
+    fn nowhere(&self) -> Unable {
+        Unable::Clip(kept!("carry.nowhere", name = self.from.name()))
     }
 
     /// What the files of `entry` say; a folder is asked for its own copy.
     fn facts(&self, entry: &ClipEntry, is_here: bool) -> Result<Facts, Unable> {
-        let x = self.from.addon();
+        let x = self.from.copy_of(entry).map_err(Unable::Move)?;
+        let held = |copy: &CloudCopy| Held { size: copy.size, stands: copy.verified };
+        let (mut in_y, mut is_ours, mut own) = (None, false, vec![(self.from.addon(), x.as_ref())]);
         let y = match &self.to {
-            To::Place(end) => Some(end.addon()),
-            To::ThisPc | To::Folder(_) => None,
+            To::Place(end) => {
+                let y = end.copy_of(entry).map_err(Unable::Move)?;
+                in_y = y.as_ref().map(held);
+                let receipt = Journal::load(&end.journal(entry.id));
+                let both = receipt.zip(x.as_ref().zip(y.as_ref()));
+                is_ours = both.is_some_and(|(own, (x, y))| own.is_receipt(y, &x.video()));
+                Some((end.addon(), y))
+            }
+            To::Folder(folder) => {
+                let there = lies_in_folder(&folder.at, entry);
+                let there = there.map_err(|why| unable(&folder.at, why))?;
+                in_y = there.map(|_| Held { size: entry.size, stands: true });
+                None
+            }
+            To::ThisPc => None,
         };
-        let y = y.as_ref().map_or("", AddonId::as_str);
-        let mut facts = Facts::of(entry, is_here, (x.as_str(), y));
-        if let To::Place(end) = &self.to {
-            let copies = self.from.copy_of(entry).map_err(Unable::Move)?;
-            let copies = copies.zip(end.copy_of(entry).map_err(Unable::Move)?);
-            facts.is_same = copies.and_then(|(x, y)| x.is_of_the_same_bytes(&y));
-        }
-        if let To::Folder(folder) = &self.to {
-            let found = find_in_folder(folder, entry).map_err(|why| unable(folder, why))?;
-            // It is there as the clip is now, whatever the drive made of its time.
-            facts.in_y = found.map(|_| Held {
-                size: entry.size,
-                modified: entry.modified,
-                recorded: entry.modified,
-                stands: true,
-            });
-        }
-        Ok(facts)
+        own.extend(y.as_ref().map(|(addon, y)| (addon.clone(), y.as_ref())));
+        let is_one = |copy: &ClipCopy| {
+            let is_it = |own: &CloudCopy| own.target.as_str() == copy.target;
+            own.iter().any(|(addon, own)| copy.addon == *addon && own.is_some_and(is_it))
+        };
+        let mut copies = entry.sidecar.copies.iter();
+        let elsewhere = copies.any(|copy| copy.stands_for_video && !is_one(copy));
+        let here = is_here.then_some(entry.size);
+        Ok(Facts { here, in_x: x.as_ref().map(held), in_y, is_ours, elsewhere })
     }
 
-    /// The bytes of `entry` go to Y (module doc, steps 1 to 3).
-    fn carry(&self, entry: &ClipEntry, source: Source, seat: &Seat) -> Result<(), Unable> {
-        let copy = match source {
-            Source::Here => None,
-            Source::X => Some(self.at_x(entry)?),
-        };
-        let x = copy.as_ref().map(|copy| self.reach(self.from.as_ref(), copy)).transpose()?;
-        let stored = x.as_deref().zip(copy.as_ref()).map(|(at, copy)| Stored { at, copy });
-        if let Some(Stored { at, copy }) = stored {
+    /// The bytes of `entry` go to Y (module doc, steps 2 to 4). The file they became on this PC or in the
+    /// folder, held.
+    fn carry(
+        &self,
+        entry: &ClipEntry,
+        source: Source,
+        seat: &Seat,
+    ) -> Result<Option<HeldFile>, Unable> {
+        let x = self.from.copy_of(entry).map_err(Unable::Move)?.filter(|copy| copy.verified);
+        let at = x.as_ref().map(|copy| self.reach(copy)).transpose()?;
+        let own = at.as_deref().zip(x.as_ref()).map(|(at, copy)| Stored { at, copy });
+        if let Some(Stored { at, copy }) = own
+            && !self.delete
+        {
             // What lies beside the video goes from here, as with any clip.
             bring(at, copy, entry).map_err(TransferError::Source)?;
         }
-        let _room = match (&self.to, entry.video_path.parent()) {
-            (To::ThisPc, Some(folder)) => Some(self.makes_room(folder, entry)?),
-            (To::Folder(folder), _) => Some(self.makes_room(folder, entry)?),
-            _ => None,
-        };
+        let stored = own.filter(|_| source == Source::X);
         match &self.to {
-            To::Place(end) => self.to_a_place(end.as_ref(), (entry, stored), seat),
+            To::Place(end) => {
+                self.to_a_place(end.as_ref(), entry, (x.as_ref(), stored), seat)?;
+                Ok(None)
+            }
             To::ThisPc => {
-                let Some(stored) = stored else { return Ok(()) };
-                self.download((entry.id, stored), &entry.video_path, seat)?;
-                keep(entry)
+                let stored = stored.ok_or_else(|| self.nowhere())?;
+                self.to_this_pc(entry, stored, seat).map(Some)
             }
-            To::Folder(folder) => self.to_a_folder(folder, (entry, stored), seat),
-        }
-    }
-
-    fn to_a_place(
-        &self,
-        end: &dyn End,
-        (entry, stored): (&ClipEntry, Option<Stored<'_>>),
-        seat: &Seat,
-    ) -> Result<(), Unable> {
-        let takes = end.takes().map_err(Unable::Move)?;
-        let target = self.talks(Arc::clone(&takes.target));
-        let journal = end.journal(entry.id);
-        let before = end.copy_of(entry).map_err(Unable::Move)?;
-        begin_journal(before.as_ref(), &journal).map_err(|error| unsaved(&error))?;
-        let picture = picture::picture_path(&entry.video_path);
-        let input = input::input_path(&entry.video_path);
-        let has_input = !entry.sidecar.input_removed && input.exists();
-        let pace = Pace::new(self.clock.as_ref(), &self.stop);
-        let mut transfer = Transfer::new(target.as_ref(), &pace, &seat.progress)
-            .sharing(Arc::clone(&self.lanes), false)
-            .asking_freely()
-            .reading(stored);
-        transfer.part_size = self.part_size;
-        let copy = transfer.upload_clip(&ClipUpload {
-            clip: entry.id,
-            target: &takes.id,
-            video: &entry.video_path,
-            picture: picture.exists().then_some(&picture),
-            input: has_input.then_some(&input),
-            sidecar: &entry.sidecar_path,
-            recording: entry.sidecar.kind == ClipKind::Recording,
-            journal: &journal,
-            checksum: takes.checksum,
-        })?;
-        let is_checked = copy.verified;
-        // What Y had of the clip before goes once the new copy is there and checked.
-        let mut copy = copy.in_place_of(before);
-        self.record(end, (entry, &copy), (target.as_ref(), &takes.label))?;
-        if let Err(error) = journal::remove(&journal) {
-            tracing::warn!("The journal of clip {} stays: {error}", entry.id);
-        }
-        if is_checked && !copy.left.is_empty() {
-            tidy(end, (entry, &mut copy), (target.as_ref(), &takes.label));
-        }
-        let name = end.name();
-        if is_checked { Ok(()) } else { Err(Unable::Clip(kept!("carry.unproven", name = name))) }
-    }
-
-    /// Writes down that Y has `copy` of the clip (module doc, step 3). Where the clip is gone, so is
-    /// what was sent of it.
-    fn record(
-        &self,
-        end: &dyn End,
-        (entry, copy): (&ClipEntry, &CloudCopy),
-        (target, label): (&dyn Target, &str),
-    ) -> Result<(), Unable> {
-        let now = copy.clone().into_copy_of(end.addon(), label);
-        let patch = if self.delete && copy.verified {
-            CopyPatch::Moved { now, from: self.from.addon() }
-        } else {
-            CopyPatch::Record(now)
-        };
-        let mut recorded = patch_copy(&entry.sidecar_path, entry.id, &patch);
-        if recorded.is_err()
-            && let Some(renamed) = self.index.look_again(entry)
-        {
-            recorded = patch_copy(&renamed.sidecar_path, entry.id, &patch);
-        }
-        let Err(error) = recorded else { return Ok(()) };
-        if self.index.entry(entry.id).is_none() {
-            tracing::info!("Clip {} was deleted while it was carried.", entry.id);
-            if let Err(error) = delete_copy(target, entry.id, copy) {
-                tracing::warn!("What was sent of clip {} stays: {error}", entry.id);
+            To::Folder(folder) => {
+                self.to_a_folder(folder, entry, (x.as_ref(), stored), seat).map(Some)
             }
         }
-        Err(unmarked(&error))
     }
 
-    /// The copy X has of `entry` on the place as it is now.
+    /// The copy X has of `entry`.
     fn at_x(&self, entry: &ClipEntry) -> Result<CloudCopy, Unable> {
         let copy = self.from.copy_of(entry).map_err(Unable::Move)?;
-        copy.ok_or_else(|| self.of_x("carry.nowhere"))
+        copy.ok_or_else(|| self.nowhere())
     }
 
-    fn reach(&self, end: &dyn End, copy: &CloudCopy) -> Result<Arc<dyn Target>, Unable> {
-        end.reach(copy).map(|target| self.talks(target)).map_err(Unable::Move)
+    /// The way to `copy`, which X has.
+    fn reach(&self, copy: &CloudCopy) -> Result<Arc<dyn Target>, Unable> {
+        let target = self.from.reach(copy).map_err(Unable::Move)?;
+        let pin = &self.pins.from;
+        let is_it = pin.target == copy.target.as_str() && pin.place == target.place();
+        is_it
+            .then(|| self.talks(target))
+            .ok_or_else(|| Unable::Move(other_place(self.from.as_ref())))
+    }
+
+    /// The way to Y, for a new copy and for the one it has.
+    fn takes(&self, end: &dyn End) -> Result<Takes, Unable> {
+        let takes = end.takes().map_err(Unable::Move)?;
+        if self.pins.to != Some(takes.pin()) {
+            return Err(Unable::Move(other_place(end)));
+        }
+        let target = self.talks(takes.target);
+        Ok(Takes { target, ..takes })
     }
 
     /// Asks a place, and waits out what may pass, as the transfers do.
@@ -368,13 +359,14 @@ impl Way {
             }
         }
     }
+
+    /// How the calls of a clip go that carry none of its video.
+    fn pace(&self) -> Pace<'_> {
+        Pace::new(self.clock.as_ref(), &self.stop)
+    }
 }
 
-/// Makes room for the `journal` of an upload. One that a crash left right after the copy `before` was
-/// recorded is over: its objects are that copy's.
-fn begin_journal(before: Option<&CloudCopy>, journal: &Path) -> io::Result<()> {
-    if let Some(folder) = journal.parent() {
-        std::fs::create_dir_all(folder)?;
-    }
-    forget_journal_of(before, journal)
+/// The storage `end` leads to another place than the move began with.
+pub(super) fn other_place(end: &dyn End) -> Kept {
+    kept!("carry.other_place", name = end.name())
 }

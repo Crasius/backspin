@@ -46,7 +46,7 @@ use crate::deletes::{delete_beside, delete_left};
 use crate::uploads::jobs::Seat;
 
 /// The largest picture or input track that is brought back (our own): a recording of a day.
-const LARGEST: u64 = 256 << 20;
+pub const LARGEST: u64 = 256 << 20;
 
 /// Whether an object that was replaced stays, because work of the storage's own uses it (a link's
 /// picture). The storage deletes it itself then.

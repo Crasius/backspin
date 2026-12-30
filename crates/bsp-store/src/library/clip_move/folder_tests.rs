@@ -25,6 +25,27 @@ fn on(_: u64) -> bool {
     true
 }
 
+/// The clip goes into the folder `root` from its video here, and is held against that.
+fn copy(
+    root: &Path,
+    (entry, sidecar): (&ClipEntry, &Sidecar),
+    told: Told<'_>,
+) -> Result<PathBuf, CopyError> {
+    let here = &entry.video_path;
+    let put = put_in_folder(
+        root,
+        (entry, sidecar, "own"),
+        |temp| copy_video(here, temp, told),
+        |temp| is_same_video(here, temp, told),
+    );
+    put.map(|held| held.unwrap().path().to_owned())
+}
+
+fn is_proven(root: &Path, (entry, sidecar): (&ClipEntry, &Sidecar)) -> Result<bool, CopyError> {
+    let proves = |video: &Path| is_same_video(&entry.video_path, video, &on);
+    prove_in_folder(root, (entry, sidecar), proves).map(|held| held.is_some())
+}
+
 /// A clip with a picture and an input track, and an empty folder for it.
 fn world(name: &str) -> (Scratch, ClipEntry, PathBuf) {
     let scratch = Scratch::new(name);
@@ -58,8 +79,8 @@ fn a_copied_clip_is_whole_and_the_folder_opens_as_a_clips_folder() {
         told.set(told.get() + 1);
         true
     };
-    let video = copy_to_folder(&root, &entry, &entry.sidecar, &counts).unwrap();
-    assert_eq!(told.get(), 2, "two steps of writing, and nothing is read back");
+    let video = copy(&root, (&entry, &entry.sidecar), &counts).unwrap();
+    assert_eq!(told.get(), 4, "two steps of writing, and two of the proof");
     assert_eq!(files(&root), WHOLE);
     assert_eq!(fs::read(&video).unwrap(), fs::read(&entry.video_path).unwrap());
     assert_eq!(find_in_folder(&root, &entry).unwrap(), Some(video));
@@ -76,7 +97,7 @@ fn a_foreign_file_keeps_its_name_and_its_content() {
         let (_scratch, entry, root) = world("folder-foreign");
         fs::create_dir_all(root.join("cs2")).unwrap();
         fs::write(root.join("cs2").join(name), b"theirs").unwrap();
-        let video = copy_to_folder(&root, &entry, &entry.sidecar, &on).unwrap();
+        let video = copy(&root, (&entry, &entry.sidecar), &on).unwrap();
         assert_eq!(video.file_name().unwrap(), "Round 1 (2).mp4", "{name}");
         assert_eq!(fs::read(root.join("cs2").join(name)).unwrap(), b"theirs", "{name}");
         assert_eq!(find_in_folder(&root, &entry).unwrap(), Some(video), "{name}");
@@ -91,7 +112,7 @@ fn a_half_copy_is_never_taken_for_a_whole_one() {
         let (_scratch, entry, root) = world("folder-crash");
         let dir = root.join("cs2");
         fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join(format!(".{}.tmp", entry.id)), b"half").unwrap();
+        fs::write(dir.join(format!(".{}.own.tmp", entry.id)), b"half").unwrap();
         if step > 0 {
             fs::copy(&entry.sidecar_path, dir.join("Round 1.json")).unwrap();
         }
@@ -99,10 +120,10 @@ fn a_half_copy_is_never_taken_for_a_whole_one() {
             fs::write(dir.join("Round 1.mp4"), b"").unwrap();
         }
         assert_eq!(find_in_folder(&root, &entry).unwrap(), None, "{cut}");
-        assert!(!prove_in_folder(&root, &entry, &entry.sidecar, &on).unwrap(), "{cut}");
-        copy_to_folder(&root, &entry, &entry.sidecar, &on).unwrap();
+        assert!(!is_proven(&root, (&entry, &entry.sidecar)).unwrap(), "{cut}");
+        copy(&root, (&entry, &entry.sidecar), &on).unwrap();
         assert_eq!(files(&root), WHOLE, "{cut}");
-        assert!(prove_in_folder(&root, &entry, &entry.sidecar, &on).unwrap(), "{cut}");
+        assert!(is_proven(&root, (&entry, &entry.sidecar)).unwrap(), "{cut}");
     }
 }
 
@@ -111,28 +132,28 @@ fn a_half_copy_is_never_taken_for_a_whole_one() {
 #[test]
 fn a_proof_reads_every_byte() {
     let (_scratch, entry, root) = world("folder-proof");
-    let video = copy_to_folder(&root, &entry, &entry.sidecar, &on).unwrap();
+    let video = copy(&root, (&entry, &entry.sidecar), &on).unwrap();
     let mut bytes = fs::read(&video).unwrap();
     *bytes.last_mut().unwrap() ^= 1;
     let time = fs::metadata(&video).unwrap().modified().unwrap();
     fs::write(&video, &bytes).unwrap();
     File::options().write(true).open(&video).unwrap().set_modified(time).unwrap();
     assert!(find_in_folder(&root, &entry).unwrap().is_some());
-    assert!(!prove_in_folder(&root, &entry, &entry.sidecar, &on).unwrap());
-    let again = copy_to_folder(&root, &entry, &entry.sidecar, &on).unwrap();
+    assert!(!is_proven(&root, (&entry, &entry.sidecar)).unwrap());
+    let again = copy(&root, (&entry, &entry.sidecar), &on).unwrap();
     assert_eq!(again.file_name().unwrap(), "Round 1 (2).mp4");
     assert_eq!(fs::read(&video).unwrap(), bytes, "nothing is overwritten");
-    assert!(prove_in_folder(&root, &entry, &entry.sidecar, &on).unwrap());
+    assert!(is_proven(&root, (&entry, &entry.sidecar)).unwrap());
 }
 
 /// The proof before a delete brings what belongs to the clip there up to date.
 #[test]
 fn a_proof_completes_what_belongs_to_the_clip() {
     let (_scratch, entry, root) = world("folder-complete");
-    let video = copy_to_folder(&root, &entry, &entry.sidecar, &on).unwrap();
+    let video = copy(&root, (&entry, &entry.sidecar), &on).unwrap();
     fs::remove_file(input_path(&video)).unwrap();
     let tagged = Sidecar { tags: vec!["ace".to_owned()], ..entry.sidecar.clone() };
-    assert!(prove_in_folder(&root, &entry, &tagged, &on).unwrap());
+    assert!(is_proven(&root, (&entry, &tagged)).unwrap());
     assert_eq!(files(&root), WHOLE);
     assert_eq!(read_entry(&video).unwrap().sidecar.tags, ["ace"]);
 }
@@ -140,15 +161,64 @@ fn a_proof_completes_what_belongs_to_the_clip() {
 /// The copy at the place the clip leaves goes on this yes, so what the folder holds is on its disk
 /// under its names by then, not only in a cache.
 #[test]
-fn a_proof_flushes_the_placed_clip_first() {
+fn what_is_in_the_folder_is_on_its_disk_before_anybody_relies_on_it() {
     let (_scratch, entry, root) = world("folder-flush");
-    copy_to_folder(&root, &entry, &entry.sidecar, &on).unwrap();
+    let flushed = || {
+        let name = |path: &PathBuf| path.file_name().unwrap().to_string_lossy().into_owned();
+        let mut flushed: Vec<String> = FLUSHED.take().iter().map(name).collect();
+        flushed.sort();
+        flushed
+    };
     FLUSHED.take();
-    assert!(prove_in_folder(&root, &entry, &entry.sidecar, &on).unwrap());
-    let name = |path: &PathBuf| path.file_name().unwrap().to_string_lossy().into_owned();
-    let mut flushed: Vec<String> = FLUSHED.take().iter().map(name).collect();
-    flushed.sort();
-    assert_eq!(flushed, WHOLE);
+    copy(&root, (&entry, &entry.sidecar), &on).unwrap();
+    let temp = format!(".{}.own.tmp", entry.id);
+    assert_eq!(flushed(), [vec![temp.as_str()], WHOLE.to_vec()].concat());
+    assert!(is_proven(&root, (&entry, &entry.sidecar)).unwrap());
+    assert_eq!(flushed(), WHOLE);
+}
+
+/// Regression: the video was proven, and another program could still change it or take it away before the
+/// copy at the place the clip leaves was deleted because of it.
+#[test]
+fn a_video_that_was_put_there_or_proven_is_held() {
+    let (_scratch, entry, root) = world("folder-held");
+    let here = &entry.video_path;
+    let is_held = |held: Option<HeldFile>| {
+        let held = held.unwrap();
+        let video = held.path().to_owned();
+        assert_eq!(video.file_name().unwrap(), "Round 1.mp4");
+        fs::write(&video, b"other").unwrap_err();
+        fs::remove_file(&video).unwrap_err();
+        fs::rename(&video, root.join("away.mp4")).unwrap_err();
+        assert_eq!(fs::read(&video).unwrap(), fs::read(here).unwrap(), "others read it");
+    };
+    let own = (&entry, &entry.sidecar, "own");
+    let same = |video: &Path| is_same_video(here, video, &on);
+    is_held(put_in_folder(&root, own, |temp| copy_video(here, temp, &on), same).unwrap());
+    is_held(prove_in_folder(&root, (&entry, &entry.sidecar), same).unwrap());
+}
+
+/// Regression: two PCs copied one clip into the same folder through one temp file, and what one of them
+/// deletes there may be the other one's.
+#[test]
+fn a_move_touches_no_temp_file_of_another_one() {
+    let (_scratch, entry, root) = world("folder-two");
+    let theirs = root.join("cs2").join(format!(".{}.theirs.tmp", entry.id));
+    fs::create_dir_all(root.join("cs2")).unwrap();
+    fs::write(&theirs, b"half").unwrap();
+    copy(&root, (&entry, &entry.sidecar), &on).unwrap();
+    assert_eq!(fs::read(&theirs).unwrap(), b"half");
+}
+
+/// What is not the clip's video gets no name and stays nowhere.
+#[test]
+fn a_video_that_does_not_prove_leaves_nothing() {
+    let (_scratch, entry, root) = world("folder-other");
+    let own = (&entry, &entry.sidecar, "own");
+    let write = |temp: &Path| fs::write(temp, b"other").map_err(CopyError::Failed);
+    let same = |video: &Path| is_same_video(&entry.video_path, video, &on);
+    assert!(put_in_folder(&root, own, write, same).unwrap().is_none());
+    assert_eq!(files(&root), [""; 0]);
 }
 
 #[test]
@@ -156,14 +226,14 @@ fn a_stop_leaves_nothing_and_a_folder_that_is_away_is_named_as_such() {
     let (_scratch, entry, root) = world("folder-stop");
     let asked = Cell::new(0);
     let once = |_| asked.replace(asked.get() + 1) == 0;
-    let stopped = copy_to_folder(&root, &entry, &entry.sidecar, &once);
+    let stopped = copy(&root, (&entry, &entry.sidecar), &once);
     assert!(matches!(stopped, Err(CopyError::Stopped)), "{stopped:?}");
     assert_eq!(files(&root), [""; 0]);
     let away = root.join("gone");
     for result in [
-        copy_to_folder(&away, &entry, &entry.sidecar, &on).map(drop),
+        copy(&away, (&entry, &entry.sidecar), &on).map(drop),
         find_in_folder(&away, &entry).map(drop),
-        prove_in_folder(&away, &entry, &entry.sidecar, &on).map(drop),
+        is_proven(&away, (&entry, &entry.sidecar)).map(drop),
     ] {
         assert!(matches!(result, Err(CopyError::Away(_))), "{result:?}");
     }

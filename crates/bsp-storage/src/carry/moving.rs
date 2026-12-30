@@ -4,6 +4,8 @@
 //! # What fails
 //! - **A clip alone** (`Unable::Clip`) is told with its reason, and the others go on. [`IN_A_ROW`] of them
 //!   without one that went between them are no accident: the move waits for the user.
+//! - **A clip that stays** (`Unable::Stays`), because only the user can say which of two versions is
+//!   wanted, is told the same way, and any number of them stops nothing: nothing failed.
 //! - **A clip that may go another time** (`Unable::Again`) is tried [`TRIES`] times.
 //! - **What passes by itself** (`Unable::Later`), a line that is down or a place that is busy, is no
 //!   clip's fault and counts for none, so a night without a line ends no move.
@@ -22,11 +24,11 @@ use bsp_i18n::{Kept, kept};
 use bsp_model::addon::AddonId;
 use bsp_model::ids::ClipId;
 use bsp_model::time::TimeSpan;
-use bsp_store::library::clip_move::order::{Book, Goes, Line, Order, Stand};
+use bsp_store::library::clip_move::order::{Book, Goes, Line, Order, Pins, Stand};
 
 use super::count::Count;
 use super::tally::Tally;
-use super::way::{Seat, Unable};
+use super::way::{Arrived, Seat, Unable};
 use super::{Shown, UnderWay};
 
 /// Failed clips in a row that stop a move (our own).
@@ -49,11 +51,19 @@ pub(super) enum Wish {
     Leave,
 }
 
-/// How a clip's way ended; with its bytes when it is where it goes.
-pub(super) type Went = Result<Option<u64>, Unable>;
+/// How a clip's way ended.
+pub(super) type Went = Result<Arrived, Unable>;
 
 /// What a move is about, without its clips.
-pub(super) type Between = (AddonId, Goes, bool);
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Between {
+    pub(super) id: String,
+    pub(super) from: AddonId,
+    pub(super) to: Goes,
+    pub(super) delete: bool,
+    /// The very places, once they are known.
+    pub(super) pins: Option<Pins>,
+}
 
 /// A move, its clips and how they went (module doc).
 pub(super) struct Moving {
@@ -66,9 +76,14 @@ pub(super) struct Moving {
     /// What the leader has not looked at yet.
     pub(super) ended: Vec<(usize, Went)>,
     tries: HashMap<usize, u32>,
-    failed: Vec<(ClipId, Kept)>,
+    /// Shared with everybody who is told, so a word of the move copies none of it.
+    failed: Arc<Vec<(ClipId, Kept)>>,
+    /// Clips that arrived and of which something is still at X, and why it is of the last one.
+    left: (u64, Option<Kept>),
     pub(super) done: u64,
     pub(super) done_bytes: u64,
+    /// The bytes of the clips that wait, those that wait for a rest among them.
+    waiting_bytes: u64,
     /// Clips that wait for the end of the next rest.
     pub(super) later: Vec<usize>,
     /// Failures without a clip that went between them: of a clip alone, and those that may pass.
@@ -95,9 +110,11 @@ impl Moving {
             open: BTreeMap::new(),
             ended: Vec::new(),
             tries: HashMap::new(),
-            failed: Vec::new(),
+            failed: Arc::default(),
+            left: (0, None),
             done: 0,
             done_bytes: 0,
+            waiting_bytes: 0,
             later: Vec::new(),
             in_a_row: 0,
             passing: 0,
@@ -108,21 +125,50 @@ impl Moving {
             sent: 0,
             count: Count::default(),
         };
+        let mut failed = Vec::new();
         for (at, (clip, bytes)) in own.order.list.iter().enumerate() {
             match said.get(clip) {
-                Some(Line::Done(_)) => {
+                Some(line @ (Line::Done(_) | Line::Left(..))) => {
                     own.done += 1;
                     own.done_bytes += bytes;
+                    if let Line::Left(_, why) = line {
+                        own.left = (own.left.0 + 1, Some(why.clone()));
+                    }
                 }
-                Some(Line::Failed(why)) => own.failed.push((*clip, why.clone())),
-                Some(Line::Again) | None => own.waiting.push_back(at),
+                Some(Line::Failed(why)) => failed.push((*clip, why.clone())),
+                Some(Line::Again) | None => {
+                    own.waiting.push_back(at);
+                    own.waiting_bytes += bytes;
+                }
             }
         }
+        own.failed = Arc::new(failed);
         own
     }
 
     pub(super) fn between(&self) -> Between {
-        (self.order.from.clone(), self.order.to.clone(), self.order.delete)
+        let own = &self.order;
+        let (from, to) = (own.from.clone(), own.to.clone());
+        Between { id: own.id.clone(), from, to, delete: own.delete, pins: own.pins.clone() }
+    }
+
+    /// The next clip that is to go, on its `seat`.
+    pub(super) fn opens(&mut self, seat: impl FnOnce() -> Arc<Seat>) -> Option<(usize, Arc<Seat>)> {
+        let at = self.waiting.pop_front()?;
+        self.waiting_bytes -= self.bytes_of(at);
+        let seat = seat();
+        self.open.insert(at, Arc::clone(&seat));
+        Some((at, seat))
+    }
+
+    fn bytes_of(&self, at: usize) -> u64 {
+        self.order.list.get(at).map_or(0, |(_, bytes)| *bytes)
+    }
+
+    /// The clip at `at` of the list waits for its turn once more, before the others.
+    fn waits_again(&mut self, at: usize) {
+        self.waiting.push_front(at);
+        self.waiting_bytes += self.bytes_of(at);
     }
 
     pub(super) fn write(&mut self, clip: Option<ClipId>, line: &Line) {
@@ -138,16 +184,22 @@ impl Moving {
         self.sent += self.open.remove(&at).map_or(0, |seat| seat.progress.sent());
         match went {
             // A clip that is not in the library any more is nobody's to move.
-            Ok(size) => {
+            Ok(arrived) => {
                 self.done += 1;
                 self.done_bytes += bytes;
                 (self.in_a_row, self.passing, self.rests) = (0, 0, 0);
                 self.waits = None;
-                self.write(Some(clip), &Line::Done(size.unwrap_or(bytes)));
+                let size = arrived.bytes.unwrap_or(bytes);
+                let Some(why) = arrived.left else {
+                    return self.write(Some(clip), &Line::Done(size));
+                };
+                self.write(Some(clip), &Line::Left(size, why.clone()));
+                self.left = (self.left.0 + 1, Some(why));
             }
-            Err(Unable::Stopped) => self.waiting.push_front(at),
+            Err(Unable::Stays(why)) => self.fails(clip, why),
+            Err(Unable::Stopped) => self.waits_again(at),
             Err(Unable::Move(why)) => {
-                self.waiting.push_front(at);
+                self.waits_again(at);
                 if self.wish == Wish::Goes {
                     self.wish = Wish::Hold(why);
                 }
@@ -171,6 +223,7 @@ impl Moving {
     /// The clip at `at` of the list waits for the end of the next rest.
     fn puts_off(&mut self, at: usize, why: Kept) {
         self.later.push(at);
+        self.waiting_bytes += self.bytes_of(at);
         self.passing += 1;
         self.waits = Some(why);
     }
@@ -194,7 +247,7 @@ impl Moving {
     fn fails(&mut self, clip: ClipId, why: Kept) {
         tracing::warn!("Clip {clip} is not moved: {}", why.source());
         self.write(Some(clip), &Line::Failed(why.clone()));
-        self.failed.push((clip, why));
+        Arc::make_mut(&mut self.failed).push((clip, why));
     }
 
     /// The bytes of the clips under way that are there, and what is left of them.
@@ -222,9 +275,8 @@ impl Moving {
         let (bytes, clips) = (self.done_bytes + there, u64::try_from(self.order.list.len()));
         let clips = clips.unwrap_or(u64::MAX);
         let waits = self.waiting.len() + self.later.len() + self.open.len();
-        let rest = self.waiting.iter().chain(&self.later);
-        let rest: u64 = rest.filter_map(|at| self.order.list.get(*at)).map(|own| own.1).sum();
-        let left = (rest + self.under_way().1, u64::try_from(waits).unwrap_or(u64::MAX));
+        let left = self.waiting_bytes + self.under_way().1;
+        let left = (left, u64::try_from(waits).unwrap_or(u64::MAX));
         let is_moving = !self.open.is_empty();
         let under_way = self.open.iter().filter_map(|(at, seat)| {
             let (clip, bytes) = *self.order.list.get(*at)?;
@@ -245,7 +297,8 @@ impl Moving {
             left: self.tally.left(left).filter(|_| is_moving),
             took: self.tally.took().filter(|_| self.order.stand == Stand::Ended),
             under_way: under_way.collect(),
-            failed: self.failed.clone(),
+            failed: Arc::clone(&self.failed),
+            left_there: self.left.clone(),
             stand: self.order.stand.clone(),
             waits: if is_moving { problem } else { self.waits.clone() },
             is_stopping: !matches!(self.wish, Wish::Goes),

@@ -6,21 +6,20 @@
 //!   ... (`Slot`). A name belongs to the clip when the sidecar there has its id. A name with any
 //!   other file is someone else's and stays as it is, and so does a video of the clip that is not
 //!   the one that goes there now.
-//! - **Whole or not there.** The video goes to a temp name, written past Windows' cache, and is
-//!   flushed and looked at: its length and its time ([`copy_to_folder`]). Then the sidecar takes the
-//!   name, the picture and the input track follow, and the video's rename comes last. So a video under
-//!   a clip's name is a whole one, whatever cut the copy off, and a copy that starts again goes on
-//!   under the name it took. The names are taken with `create_new`, which never replaces a file
-//!   another program put there meanwhile.
+//! - **Whole or not there** ([`put_in_folder`]). The video goes to a temp name of this move's own, written
+//!   past Windows' cache, is flushed and then held: nobody writes to it or takes its place until
+//!   whoever put it there lets go. So what its proof read is what gets the name, and what still lies there
+//!   when the copy at the place the clip leaves is deleted because of it. Before it gets its name the
+//!   sidecar takes that, and the picture and the input track follow. So a video under a clip's name is a
+//!   whole one, whatever cut the copy off, and a copy that starts again goes on under the name it took. No
+//!   name is ever taken from another file.
 //! - **There already** ([`find_in_folder`]): the clip's own sidecar with a video of the same length
 //!   and time. The time tells it from a copy another program did not finish, and may be
-//!   `TIME_SLACK_MS` off, since a FAT drive keeps two seconds.
-//! - **Proven** ([`prove_in_folder`]) before anything is deleted because of the copy, and only then:
-//!   the video in the folder is read whole past Windows' cache and compared with the one here at that
-//!   moment, what belongs to the clip is made complete, and all of it is flushed
-//!   under its names. A rename alone may still be in a cache when the power goes, and the copy at
-//!   the place the clip leaves is deleted on this yes.
-//! - **Brought up to date** ([`renew_in_folder`]) before the clip leaves the library: the user may
+//!   `TIME_SLACK_MS` off, since a FAT drive keeps two seconds. It is what the user is told.
+//! - **Proven** ([`prove_in_folder`]) before anything is deleted because of a copy that was there before: a
+//!   video of the clip's length is held and the caller holds its bytes against what it knows of them. What
+//!   belongs to the clip is made complete, and all of it is flushed under its names.
+//! - **Brought up to date** ([`complete_in_folder`]) before the clip leaves the library: the user may
 //!   have tagged it since the proof.
 //! - **The folder that is away** ([`CopyError::Away`]) is told from a clip that does not go: the
 //!   folder itself is never created.
@@ -38,7 +37,7 @@ use serde::Deserialize;
 
 use crate::library::input::input_path;
 use crate::library::picture::picture_path;
-use crate::library::{ClipEntry, wall_time};
+use crate::library::{ClipEntry, HeldFile, wall_time};
 use crate::paths::game_folder_name;
 use crate::{at_path, atomic};
 
@@ -92,84 +91,94 @@ pub fn find_in_folder(root: &Path, entry: &ClipEntry) -> Result<Option<PathBuf>,
     Ok(taken(root, entry).find(|video| is_whole(&slot(video, entry.id), entry)))
 }
 
-/// Copies the clip `entry`, whose video is here, into the folder `root` with `sidecar` as its
-/// sidecar there (module doc); where its video is then.
-pub fn copy_to_folder(
-    root: &Path,
-    entry: &ClipEntry,
-    sidecar: &Sidecar,
-    told: Told<'_>,
-) -> Result<PathBuf, CopyError> {
+/// The first video of the clip `entry` in the folder `root` that has its length: what [`prove_in_folder`]
+/// asks first.
+pub fn lies_in_folder(root: &Path, entry: &ClipEntry) -> Result<Option<PathBuf>, CopyError> {
     reach_folder(root)?;
-    let dir = root.join(game_folder_name(&entry.sidecar.game));
-    fs::create_dir_all(&dir).map_err(|error| failed(root, at_path(error, &dir)))?;
-    let temp = dir.join(format!(".{}.tmp", entry.id));
-    let placed =
-        write(&entry.video_path, &temp, told).and_then(|()| place(root, (entry, sidecar), &temp));
-    if placed.is_err() {
-        // The next copy of the clip writes over it, and every reader skips the name.
-        let _left_behind = fs::remove_file(&temp);
-    }
-    placed.map_err(|error| failed(root, error))
+    Ok(taken(root, entry).find(|video| slot(video, entry.id).len() == Some(entry.size)))
 }
 
-/// The same for a clip whose video is not here: `write` brings its bytes to the path it gets, proven
-/// and with the video's time, before they take their name.
-pub fn take_into_folder(
+/// Puts the clip `entry` into the folder `root` with `sidecar` as its sidecar there (module doc). `write`
+/// brings the video's bytes and its time to the path it gets, which is of the move `own` alone, and
+/// `proves` says whether that is the clip's video; if not, nothing stays. The video under its name, held.
+pub fn put_in_folder<E: From<CopyError>>(
     root: &Path,
-    entry: &ClipEntry,
-    sidecar: &Sidecar,
-    write: impl FnOnce(&Path) -> Result<(), CopyError>,
-) -> Result<PathBuf, CopyError> {
+    (entry, sidecar, own): (&ClipEntry, &Sidecar, &str),
+    write: impl FnOnce(&Path) -> Result<(), E>,
+    proves: impl FnOnce(&Path) -> Result<bool, E>,
+) -> Result<Option<HeldFile>, E> {
     reach_folder(root)?;
+    let failed = |error| E::from(failed(root, error));
     let dir = root.join(game_folder_name(&entry.sidecar.game));
-    fs::create_dir_all(&dir).map_err(|error| failed(root, at_path(error, &dir)))?;
-    let temp = dir.join(format!(".{}.tmp", entry.id));
+    fs::create_dir_all(&dir).map_err(|error| failed(at_path(error, &dir)))?;
+    // Every reader skips the name.
+    let temp = dir.join(format!(".{}.{own}.tmp", entry.id));
     // What an earlier try left is not known to be whole.
     let _absent = fs::remove_file(&temp);
-    let taken = write(&temp).and_then(|()| {
-        let settle = || -> io::Result<PathBuf> {
-            let file = OpenOptions::new().write(true).open(&temp)?;
-            flush(&temp, &file)?;
-            drop(file);
-            place(root, (entry, sidecar), &temp)
-        };
-        settle().map_err(|error| failed(root, error))
+    let put = write(&temp).and_then(|()| {
+        let mut held = hold(&temp).map_err(failed)?;
+        if !proves(&temp)? {
+            return Ok(None);
+        }
+        place(root, (entry, sidecar), &mut held).map_err(failed)?;
+        Ok(Some(held))
     });
-    if taken.is_err() {
+    if !matches!(put, Ok(Some(_))) {
         let _left_behind = fs::remove_file(&temp);
     }
-    taken
+    put
 }
 
-/// Whether the folder `root` holds the video of `entry` byte by byte as it is here (module doc);
-/// if so, `sidecar` and what else belongs to the clip are there too.
-pub fn prove_in_folder(
+/// Holds the file at `path`, which this move just wrote, once it is on its disk.
+fn hold(path: &Path) -> io::Result<HeldFile> {
+    let held = HeldFile::open_to_write(path, &mut OpenOptions::new());
+    let held = held.map_err(|error| at_path(error, path))?;
+    flush(path, held.file())?;
+    Ok(held)
+}
+
+/// The video of the clip `entry` in the folder `root` that `proves` to be the one that is meant, held
+/// (module doc). If there is one, `sidecar` and what else belongs to the clip are there too.
+pub fn prove_in_folder<E: From<CopyError>>(
     root: &Path,
-    entry: &ClipEntry,
-    sidecar: &Sidecar,
-    told: Told<'_>,
-) -> Result<bool, CopyError> {
+    (entry, sidecar): (&ClipEntry, &Sidecar),
+    mut proves: impl FnMut(&Path) -> Result<bool, E>,
+) -> Result<Option<HeldFile>, E> {
     reach_folder(root)?;
-    let prove = || -> io::Result<bool> {
-        for video in taken(root, entry) {
-            let is_there = is_whole(&slot(&video, entry.id), entry);
-            if is_there && is_same(&entry.video_path, &video, told)? {
-                settle(&video, entry, sidecar)?;
-                return Ok(true);
-            }
+    let failed = |error| E::from(failed(root, error));
+    for video in taken(root, entry) {
+        if slot(&video, entry.id).len() != Some(entry.size) {
+            continue;
         }
-        Ok(false)
-    };
-    prove().map_err(|error| failed(root, error))
+        flush_all(&[&video]).map_err(failed)?;
+        let held = HeldFile::open(&video).map_err(|error| failed(at_path(error, &video)))?;
+        if proves(&video)? {
+            settle_beside(&video, entry, sidecar).map_err(failed)?;
+            return Ok(Some(held));
+        }
+    }
+    Ok(None)
 }
 
-/// Writes `sidecar` and what else belongs to the clip `entry` to its copy in the folder `root` as
-/// it is here now (module doc); fails when the folder does not have the clip.
-pub fn renew_in_folder(root: &Path, entry: &ClipEntry, sidecar: &Sidecar) -> Result<(), CopyError> {
-    let video = find_in_folder(root, entry)?
-        .ok_or_else(|| CopyError::Failed(at_path(io::ErrorKind::NotFound.into(), root)))?;
-    settle(&video, entry, sidecar).map_err(|error| failed(root, error))
+/// Writes `sidecar` and what else belongs to the clip `entry` beside its `video` in the folder `root` as
+/// it is here now (module doc).
+pub fn complete_in_folder(
+    root: &Path,
+    (entry, sidecar): (&ClipEntry, &Sidecar),
+    video: &Path,
+) -> Result<(), CopyError> {
+    settle_beside(video, entry, sidecar).map_err(|error| failed(root, error))
+}
+
+/// Copies the video `from` to `temp` with its time, past Windows' cache: a share that goes away takes no
+/// bytes with it that Windows still held.
+pub fn copy_video(from: &Path, temp: &Path, told: Told<'_>) -> Result<(), CopyError> {
+    write(from, temp, told).map_err(of)
+}
+
+/// Whether `copy`, read from its disk and not from Windows' cache, holds what `from` holds.
+pub fn is_same_video(from: &Path, copy: &Path, told: Told<'_>) -> Result<bool, CopyError> {
+    is_same(from, copy, told).map_err(of)
 }
 
 /// The videos the clip `entry` may be in the folder `root`, by its names there in order.
@@ -210,18 +219,25 @@ fn slot(video: &Path, id: ClipId) -> Slot {
     if is_taken { Slot::Other } else { Slot::Free }
 }
 
+impl Slot {
+    /// The length of the clip's video, when one is there.
+    fn len(&self) -> Option<ByteSize> {
+        if let Self::Own(Some((len, _))) = self { Some(*len) } else { None }
+    }
+}
+
 fn is_whole(slot: &Slot, entry: &ClipEntry) -> bool {
     let Slot::Own(Some((size, modified))) = slot else { return false };
     let off = modified.as_unix_millis().abs_diff(entry.modified.as_unix_millis());
     *size == entry.size && off <= TIME_SLACK_MS
 }
 
-/// Gives the whole copy `temp` its name in the folder, after what belongs to it (module doc).
+/// Gives the whole copy `held` its name in the folder, after what belongs to it (module doc).
 fn place(
     root: &Path,
     (entry, sidecar): (&ClipEntry, &Sidecar),
-    temp: &Path,
-) -> io::Result<PathBuf> {
+    held: &mut HeldFile,
+) -> io::Result<()> {
     for video in names(root, entry) {
         let is_ours = match slot(&video, entry.id) {
             Slot::Own(there) => there.is_none(),
@@ -231,14 +247,18 @@ fn place(
         if !is_ours {
             continue;
         }
-        complete(&video, entry, sidecar)?;
-        let is_taken_before = fs::metadata(&video).is_ok_and(|found| found.len() == 0);
-        if is_taken_before || takes(&video)? {
-            fs::rename(temp, &video).map_err(|error| at_path(error, &video))?;
-            return Ok(video);
+        settle_beside(&video, entry, sidecar)?;
+        if fs::metadata(&video).is_ok_and(|found| found.len() == 0) {
+            // An earlier version took the name with an empty file.
+            fs::remove_file(&video).map_err(|error| at_path(error, &video))?;
+        }
+        match held.rename(&video) {
+            Ok(()) => return flush(&video, held.file()).map_err(|error| at_path(error, &video)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(at_path(error, &video)),
         }
     }
-    Err(at_path(io::ErrorKind::AlreadyExists.into(), temp))
+    Err(at_path(io::ErrorKind::AlreadyExists.into(), held.path()))
 }
 
 /// Takes the name `path` with an empty file; whether it was free.
@@ -274,23 +294,26 @@ fn complete(video: &Path, entry: &ClipEntry, sidecar: &Sidecar) -> io::Result<()
     Ok(())
 }
 
-/// [`complete`], and everything of the clip at `video` is on the folder's disk under its names.
-fn settle(video: &Path, entry: &ClipEntry, sidecar: &Sidecar) -> io::Result<()> {
+/// [`complete`], and all of that is on the folder's disk under its names.
+fn settle_beside(video: &Path, entry: &ClipEntry, sidecar: &Sidecar) -> io::Result<()> {
     complete(video, entry, sidecar)?;
-    let beside = [video.with_extension("json"), picture_path(video), input_path(video)];
-    for path in std::iter::once(video.to_owned()).chain(beside) {
+    flush_all(&[&video.with_extension("json"), &picture_path(video), &input_path(video)])
+}
+
+/// Has the folder put those of `files` on its disk that are there.
+fn flush_all(files: &[&Path]) -> io::Result<()> {
+    for path in files {
         // Windows flushes a file only through a handle that may write.
-        match OpenOptions::new().write(true).open(&path) {
-            Ok(file) => flush(&path, &file).map_err(|error| at_path(error, &path))?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound && path != video => {}
-            Err(error) => return Err(at_path(error, &path)),
+        match OpenOptions::new().write(true).open(path) {
+            Ok(file) => flush(path, &file).map_err(|error| at_path(error, path))?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(at_path(error, path)),
         }
     }
     Ok(())
 }
 
-/// Copies `from` to `temp` and flushes it (module doc). What was written is at the folder or fails
-/// at once: a share that goes away takes no bytes with it that Windows still held.
+/// [`copy_video`].
 fn write(from: &Path, temp: &Path, told: Told<'_>) -> io::Result<()> {
     let mut source = past_the_cache(OpenOptions::new().read(true), from)?;
     let found = source.metadata()?;
@@ -314,7 +337,6 @@ fn write(from: &Path, temp: &Path, told: Told<'_>) -> io::Result<()> {
     let copy = OpenOptions::new().write(true).open(temp).map_err(|error| at_path(error, temp))?;
     copy.set_len(gone)?;
     copy.set_modified(found.modified()?)?;
-    flush(temp, &copy)?;
     if gone == found.len() && copy.metadata()?.len() == gone { Ok(()) } else { Err(unlike(temp)) }
 }
 
@@ -345,7 +367,7 @@ fn flush(path: &Path, file: &File) -> io::Result<()> {
     file.sync_all()
 }
 
-/// Whether `copy`, read from its disk and not from Windows' cache, holds what `from` holds.
+/// [`is_same_video`].
 fn is_same(from: &Path, copy: &Path, told: Told<'_>) -> io::Result<bool> {
     let mut source = File::open(from).map_err(|error| at_path(error, from))?;
     let mut there = past_the_cache(OpenOptions::new().read(true), copy)?;
@@ -383,15 +405,23 @@ fn unlike(path: &Path) -> io::Error {
     at_path(io::Error::new(io::ErrorKind::InvalidData, what), path)
 }
 
-/// Why the work in the folder `root` ended with `error` (module doc, The folder that is away).
-fn failed(root: &Path, error: io::Error) -> CopyError {
+/// Why the work on a file in the folder ended with `error`.
+fn of(error: io::Error) -> CopyError {
     match error.kind() {
         io::ErrorKind::Interrupted => CopyError::Stopped,
         io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => CopyError::Full,
-        _ => match reach_folder(root) {
+        _ => CopyError::Failed(error),
+    }
+}
+
+/// The same for the folder `root`, which may be away (module doc).
+fn failed(root: &Path, error: io::Error) -> CopyError {
+    match of(error) {
+        CopyError::Failed(error) => match reach_folder(root) {
             Err(away) => away,
             Ok(()) => CopyError::Failed(error),
         },
+        why => why,
     }
 }
 

@@ -16,6 +16,7 @@
 //!   a file beside the target path, held against the copy, then renamed.
 //! - [`parts`]: how a file is cut ([`PartPlan`]).
 //! - [`lanes`]: the connections uploads may hold at once, and with them their memory.
+//! - `memory`: what they hold of files beside that.
 //! - `file`: a video as its transfers read it.
 //! - `stored`: a video that goes up right from its copy at another target.
 //! - `summing`: the sums of its parts, read from the disk.
@@ -36,8 +37,8 @@ pub mod download;
 mod file;
 pub mod lanes;
 pub mod later;
-mod leaving;
 pub mod leftovers;
+mod memory;
 pub mod parts;
 pub mod release;
 pub mod retry;
@@ -62,6 +63,7 @@ pub use download::{Bringing, Downloaded, forget_download, forget_expired_downloa
 pub use lanes::{CONNECTIONS, Lane, Lanes};
 pub use later::BesideUpload;
 pub use leftovers::{abort_leftovers, is_over, sweep_leftovers};
+pub use memory::{HELD, Holding, Memory};
 pub use parts::{PART_SIZE, PartPlan};
 pub use release::{Kept, release_copy, still_holds};
 pub use retry::{Backoff, Next, TRIES};
@@ -90,6 +92,8 @@ pub struct Transfer<'a> {
     pub asks_freely: bool,
     /// The copy its uploads read the video from, in the place of the file (`stored`).
     pub stored: Option<Stored<'a>>,
+    /// The copy whose bytes the video has to be, wherever it is read from (`stored`, Sums).
+    pub like: Option<&'a CloudCopy>,
 }
 
 /// Why a transfer ended without its result.
@@ -105,6 +109,8 @@ pub enum TransferError {
     FileChanged,
     /// The target holds something else than what was sent or recorded.
     WrongCopy(Mismatch),
+    /// What was read is another video than the copy it has to be of ([`Transfer::like`]).
+    OtherVideo(Mismatch),
     /// The transfer was told to stop; an upload's journal stays for the resume.
     Stopped,
 }
@@ -123,6 +129,7 @@ impl TransferError {
             }
             Self::FileChanged => kept!("transfer.file_changed"),
             Self::WrongCopy(mismatch) => kept!("transfer.wrong_copy", why = mismatch.words()),
+            Self::OtherVideo(mismatch) => kept!("transfer.other_video", why = mismatch.words()),
             Self::Stopped => kept!("transfer.stopped"),
         }
     }
@@ -146,6 +153,7 @@ impl<'a> Transfer<'a> {
             first: false,
             asks_freely: false,
             stored: None,
+            like: None,
         }
     }
 
@@ -155,6 +163,20 @@ impl<'a> Transfer<'a> {
     pub const fn reading(mut self, copy: Option<Stored<'a>>) -> Self {
         self.stored = copy;
         self
+    }
+
+    /// The same transfer, whose uploads make no object of another video than the one of `copy`
+    /// ([`TransferError::OtherVideo`]).
+    #[must_use]
+    pub const fn like(mut self, copy: Option<&'a CloudCopy>) -> Self {
+        self.like = copy;
+        self
+    }
+
+    /// Whether the video of `own`, read whole, is the one of `other` (`stored`, Sums); not when `other`
+    /// does not record enough to tell.
+    pub fn is_same(&self, own: Stored<'_>, other: &CloudCopy) -> Result<bool, TransferError> {
+        stored::is_same(self, own, other)
     }
 
     /// The same transfer on `lanes`, which other transfers share; `first` for an upload the

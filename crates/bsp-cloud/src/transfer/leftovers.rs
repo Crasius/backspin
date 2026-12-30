@@ -140,6 +140,7 @@ mod tests {
                 upload_id: session.upload_id.clone(),
                 part_size: 10,
                 file: FileStamp { size: ByteSize::from_bytes(100), modified: started },
+                like: None,
                 started,
                 checksum: false,
                 proof: Proof::Ahead,

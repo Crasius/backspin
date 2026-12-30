@@ -14,6 +14,9 @@ use bsp_store::library::clip_move::folder::CopyError;
 pub(in crate::carry) enum Unable {
     /// This clip does not go; the others may.
     Clip(Kept),
+    /// Nothing failed: the clip stays, for deleting its copy would lose something only the user can
+    /// decide about.
+    Stays(Kept),
     /// Nothing is wrong with it: the line is down, a place is busy, somebody watches it.
     Later(Kept),
     /// It may go another time: its file changed meanwhile or is another program's just now, or its
@@ -35,7 +38,7 @@ impl From<TransferError> for Unable {
                 ErrorClass::Refused => Self::Move(words),
                 ErrorClass::Clip | ErrorClass::Unsupported => Self::Clip(words),
             },
-            TransferError::File { .. } => Self::Clip(words),
+            TransferError::File { .. } | TransferError::OtherVideo(_) => Self::Clip(words),
             // What was read is another file by now, or arrived as something else.
             TransferError::FileChanged | TransferError::WrongCopy(_) => Self::Again(words),
             TransferError::Stopped => Self::Stopped,

@@ -262,7 +262,7 @@ fn moves(name: &str, takes_many: bool) {
     let list = clips.iter().map(|(id, copy)| (*id, copy.size.as_bytes())).collect();
     let to = Goes::Place(addon("y"));
     let since = QpcClock.now();
-    carrier.start(Order { from: addon("x"), to, delete: true, list, stand: Stand::Goes }).unwrap();
+    carrier.start(Order::new(addon("x"), to, true, list)).unwrap();
     // Stopped in the middle, it goes on where it was.
     until(&hears, |shown| shown.done > 0);
     carrier.stop();

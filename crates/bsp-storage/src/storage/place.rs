@@ -59,7 +59,7 @@ impl Reach {
         }
     }
 
-    fn into_target(self) -> Arc<dyn Target> {
+    pub(super) fn into_target(self) -> Arc<dyn Target> {
         match self {
             Self::Bucket(own) => own,
             Self::Folder(own) => own,
@@ -164,14 +164,21 @@ impl Way {
 
     /// The same by its kind.
     pub(super) fn reach(&self) -> Result<Reach, Kept> {
-        let (target, check, name) = {
+        self.named().map(|(_, reach)| reach)
+    }
+
+    /// The same with the id copies there are recorded under: both of one moment, for the user may set up
+    /// another place at any.
+    pub(super) fn named(&self) -> Result<(TargetId, Reach), Kept> {
+        let (id, target, check, name) = {
             let standing = self.standing();
             if let Some(why) = standing.why_not() {
                 return Err(why);
             }
-            (standing.said.target.clone(), standing.memory.check(), standing.said.name.clone())
+            let (said, check) = (&standing.said, standing.memory.check());
+            (standing.target_id(), said.target.clone(), check, said.name.clone())
         };
-        Ok(match &target {
+        let reach = match &target {
             said::Target::S3(own) => {
                 let stores = check.is_some_and(|check| check.stores_crc64nvme);
                 let proof = check.map_or(Proof::Ahead, |check| check.proof);
@@ -184,7 +191,8 @@ impl Way {
                 let lines = self.lines(&target);
                 Reach::Signed(Arc::new(SignedTarget::new(self.signed.clone(), name, &lines)))
             }
-        })
+        };
+        Ok((id, reach))
     }
 
     fn bucket(&self, own: &said::S3, stores: bool) -> Result<S3Target, Kept> {

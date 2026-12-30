@@ -5,13 +5,14 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 
 use bsp_cloud::http::Lines;
 use bsp_cloud::limit::Limits;
 use bsp_cloud::secret::S3Keys;
 use bsp_cloud::settings::{Addressing, S3Provider, S3Target as Place};
+use bsp_cloud::target::fake::FakeTarget;
 use bsp_cloud::target::s3::hollow::{self, Apart, Setup};
 use bsp_cloud::target::s3::{self, S3Target};
 use bsp_cloud::target::{Guard, Recorded, RemoteStat, Target};
@@ -23,7 +24,7 @@ use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock, Timestamp, WallTime};
 use bsp_model::units::ByteSize;
 use bsp_store::AppPaths;
-use bsp_store::library::clip_move::order::{Goes, Order, Stand};
+use bsp_store::library::clip_move::order::{Goes, Order, Pin};
 use bsp_store::library::{ClipEntry, CopyPatch, patch_copy};
 
 use super::ends::{End, Takes};
@@ -80,8 +81,7 @@ impl Rig {
     /// All clips from the first bucket to the second.
     pub(super) fn order(&self) -> Order {
         let list = self.clips.iter().map(|(id, copy)| (*id, copy.size.as_bytes())).collect();
-        let to = Goes::Place(addon("y"));
-        Order { from: addon("x"), to, delete: true, list, stand: Stand::Goes }
+        Order::new(addon("x"), Goes::Place(addon("y")), true, list)
     }
 
     /// [`tools`] over its buckets.
@@ -102,7 +102,7 @@ fn lay(x: &Apart, dir: &Path, (at, len, part): (usize, u64, u64)) -> (ClipId, Cl
         let object = format!("cs2/clip {at}.{extension}");
         let (etag, version) = x.lay(BUCKET, &object, (len, part.max(len)));
         let (size, version) = (ByteSize::from_bytes(len), Some(version));
-        let stat = RemoteStat { size, etag, crc64nvme: None, version };
+        let stat = RemoteStat { size, etag, version, ..RemoteStat::default() };
         (extension.to_owned(), Recorded { object, stat })
     });
     let copy = CloudCopy {
@@ -110,7 +110,11 @@ fn lay(x: &Apart, dir: &Path, (at, len, part): (usize, u64, u64)) -> (ClipId, Cl
         object,
         beside: BTreeMap::new(),
         sent: BTreeMap::new(),
-        objects: Objects { version: Some(version), beside: BTreeMap::from(beside) },
+        objects: Objects {
+            version: Some(version),
+            beside: BTreeMap::from(beside),
+            ..Objects::default()
+        },
         size: ByteSize::from_bytes(len),
         file_modified: WallTime::from_unix_millis(1_794_500_000_000),
         etag,
@@ -180,6 +184,7 @@ pub(super) fn tools_of(
         free_space: bsp_store::free_space,
         told,
         changed: Box::new(drop),
+        starts_none: Arc::default(),
     }
 }
 
@@ -222,15 +227,39 @@ pub(super) struct Bucket {
     claims: Arc<Claims>,
     /// How often a copy stays because somebody watches it.
     pub(super) watched: AtomicU32,
+    /// Which account it is, or which bucket.
+    place: &'static str,
+    /// Where the PCs tell each other of their moves.
+    words: Option<Arc<dyn Target>>,
+    /// What happens before the next copy there goes.
+    meanwhile: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl Bucket {
     pub(super) fn new(name: &'static str, journals: PathBuf, reach: Reaches) -> Self {
-        Self { name, reach, journals, claims: Arc::default(), watched: AtomicU32::new(0) }
+        let (claims, watched, meanwhile) = (Arc::default(), AtomicU32::new(0), Mutex::default());
+        Self { name, reach, journals, claims, watched, place: name, words: None, meanwhile }
+    }
+
+    /// The same storage set up for another `place`.
+    pub(super) fn at(mut self, place: &'static str) -> Self {
+        self.place = place;
+        self
+    }
+
+    /// The same storage with the words of the user's PCs at `words`.
+    pub(super) fn telling(mut self, words: &Arc<FakeTarget>) -> Self {
+        self.words = Some(Arc::clone(words) as _);
+        self
+    }
+
+    /// Has `does` happen before the next copy goes, once the new one is recorded.
+    pub(super) fn before_delete(&self, does: impl FnOnce() + Send + 'static) {
+        *self.meanwhile.lock().unwrap() = Some(Box::new(does));
     }
 
     fn id(&self) -> TargetId {
-        TargetId::new(self.name).unwrap()
+        TargetId::new(self.place).unwrap()
     }
 }
 
@@ -247,6 +276,18 @@ impl End for Bucket {
         Ok(())
     }
 
+    fn pin(&self) -> Result<Pin, Kept> {
+        self.takes().map(|own| own.pin())
+    }
+
+    fn meets(&self, folder: &Path) -> Result<bool, Kept> {
+        (self.reach)().meets(folder).map_err(|error| error.what)
+    }
+
+    fn words(&self) -> Option<Arc<dyn Target>> {
+        self.words.clone()
+    }
+
     fn takes(&self) -> Result<Takes, Kept> {
         let (target, id) = ((self.reach)(), self.id());
         Ok(Takes { target, id, label: self.name(), checksum: false })
@@ -261,6 +302,10 @@ impl End for Bucket {
     }
 
     fn keeps(&self, _entry: &ClipEntry) -> Option<Kept> {
+        let meanwhile = self.meanwhile.lock().unwrap().take();
+        if let Some(does) = meanwhile {
+            does();
+        }
         let less = |left: u32| left.checked_sub(1);
         let is_watched = self.watched.try_update(Ordering::SeqCst, Ordering::SeqCst, less);
         is_watched.is_ok().then(|| "It is watched.".into())

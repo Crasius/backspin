@@ -225,7 +225,7 @@ pub(super) fn unfinished_page(xml: &str) -> Option<UnfinishedPage> {
 }
 
 /// The moment of `2026-12-30T04:35:08.000Z`; `None` for anything else.
-fn moment(text: &str) -> Option<WallTime> {
+pub(super) fn moment(text: &str) -> Option<WallTime> {
     let (date, time) = text.trim().strip_suffix('Z')?.split_once('T')?;
     let numbers = |text: &str, between| -> Option<[i64; 3]> {
         let own = text.split(between).map(|own| own.parse().ok()).collect::<Option<Vec<i64>>>()?;

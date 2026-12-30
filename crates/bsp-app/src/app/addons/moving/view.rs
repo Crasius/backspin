@@ -199,7 +199,7 @@ fn in_the_way(app: &App, state: &MoveState, from: &AddonId) -> Option<Line> {
         MoveStand::Goes => state.waits.clone().map(|why| line(why, Tone::Quiet)),
         MoveStand::Stopped => None,
         MoveStand::Holds(why) => Some(line(why.clone(), Tone::Warning)),
-        MoveStand::Ended if state.failed == 0 => None,
+        MoveStand::Ended if state.failed == 0 => left_there(app, state, from),
         MoveStand::Ended => {
             let (count, deletes) = (state.failed, state.way.deletes);
             let words = t!("moves.stayed", count, deletes, from = name_of(&app.addons, from));
@@ -207,6 +207,13 @@ fn in_the_way(app: &App, state: &MoveState, from: &AddonId) -> Option<Line> {
             Some(Line { words, more: reasons(state), tone: Tone::Warning, which })
         }
     }
+}
+
+/// Files that are still where their clips were though those went.
+fn left_there(app: &App, state: &MoveState, from: &AddonId) -> Option<Line> {
+    let (count, why) = state.left_there.clone()?;
+    let words = t!("moves.left_there", count, from = name_of(&app.addons, from));
+    Some(Line { words, more: why, tone: Tone::Quiet, which: None })
 }
 
 /// Why clips failed, each reason once.

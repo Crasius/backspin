@@ -15,7 +15,7 @@ use crate::limit::Limit;
 use crate::target::Guard;
 use crate::transfer::TransferError;
 use crate::transfer::test_support::{Bench, PART, bytes};
-use crate::verify::{Crc64Nvme, Md5, Mismatch, Sent, Verdict, judge};
+use crate::verify::{Crc64Nvme, Md5, Mismatch, Sent, Verdict, expected_etag, judge};
 use crate::wait::StepClock;
 
 /// The bench's share folder and a target on it that cuts as the bench does.
@@ -763,5 +763,58 @@ fn a_folder_is_a_unc_path_with_a_share_or_a_drives_folder() {
     assert_eq!(target.path_of("cs2/a.mp4").unwrap(), PathBuf::from(r"\\nas\clips\cs2\a.mp4"));
     for name in ["../x.mp4", "cs2//a.mp4", "./a.mp4", ""] {
         assert_eq!(target.path_of(name).unwrap_err().problem, Problem::Rejected, "{name:?}");
+    }
+}
+
+/// Regression: what a copy elsewhere is deleted on was the sum of what was sent. Here it is what the share
+/// has on its disk, also right after the upload, and nobody changes it while the answer is held.
+#[test]
+fn a_proof_is_read_from_the_share_and_holds_the_file() {
+    let bench = Bench::new("share-prove");
+    let (folder, target) = share(&bench);
+    let video = bench.file("clips/cs2/clip.mp4", 2500);
+    let copy = bench.upload_to(&target, &video);
+    let own = copy.video();
+    let there = folder.join("cs2").join("clip.mp4");
+    let held = target.prove(&own).unwrap();
+    assert!(held.is_some());
+    fs::write(&there, b"other").unwrap_err();
+    fs::remove_file(&there).unwrap_err();
+    drop(held);
+    let mut changed = fs::read(&there).unwrap();
+    changed[1500] ^= 0xff;
+    let modified = fs::metadata(&there).unwrap().modified().unwrap();
+    fs::write(&there, &changed).unwrap();
+    fs::File::options().write(true).open(&there).unwrap().set_modified(modified).unwrap();
+    assert!(target.prove(&own).unwrap().is_none(), "a byte was changed under its time");
+    fs::remove_file(&there).unwrap();
+    assert!(target.prove(&own).unwrap().is_none(), "it is gone");
+}
+
+/// Regression: a move into the share's own folder found the clip there, took it for the copy it had made
+/// and deleted it.
+#[test]
+fn a_share_knows_its_own_folder_and_files_by_whatever_way_somebody_comes() {
+    let bench = Bench::new("share-own");
+    let (folder, target) = share(&bench);
+    let copy = bench.upload_to(&target, &bench.file("clips/cs2/clip.mp4", 700));
+    let there = folder.join("cs2/clip.mp4");
+    // Another name for the same file and folder, as a mapped drive gives one.
+    let (beside, elsewhere) = (bench.path("again.mp4"), bench.path("elsewhere"));
+    fs::hard_link(&there, &beside).unwrap();
+    fs::create_dir_all(&elsewhere).unwrap();
+    assert!(target.is_at(&copy.object, &there).unwrap());
+    assert!(target.is_at(&copy.object, &beside).unwrap());
+    fs::copy(&there, elsewhere.join("clip.mp4")).unwrap();
+    assert!(!target.is_at(&copy.object, &elsewhere.join("clip.mp4")).unwrap(), "a copy of it");
+    assert!(!target.is_at(&copy.object, &elsewhere.join("none.mp4")).unwrap());
+    for (path, meets) in [
+        (folder.clone(), true),
+        (folder.join("cs2"), true),
+        (folder.parent().unwrap().to_path_buf(), true),
+        (folder.join("CS2/../CS2"), true),
+        (elsewhere, false),
+    ] {
+        assert_eq!(target.meets(&path).unwrap(), meets, "{}", path.display());
     }
 }

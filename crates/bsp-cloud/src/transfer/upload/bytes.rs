@@ -77,7 +77,7 @@ impl From<Unread> for TransferError {
         match unread {
             Unread::File(error) => unread_as(error),
             Unread::Copy(error) => Self::Source(error),
-            Unread::Other => Self::WrongCopy(Mismatch::Etag),
+            Unread::Other => Self::OtherVideo(Mismatch::Etag),
         }
     }
 }

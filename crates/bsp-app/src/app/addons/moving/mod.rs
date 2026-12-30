@@ -109,6 +109,7 @@ fn order(app: &mut App, (from, to, deletes): (AddonId, Goes, bool), clips: &[(Cl
         under_way: Vec::new(),
         failed: 0,
         why: Vec::new(),
+        left_there: None,
         stand: MoveStand::Goes,
         waits: None,
         is_stopping: false,

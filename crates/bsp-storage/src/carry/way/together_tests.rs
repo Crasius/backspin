@@ -18,7 +18,7 @@ fn copy_at(place: &FakeTarget, at: u128) -> (ClipId, CloudCopy) {
         object,
         beside: BTreeMap::new(),
         sent: BTreeMap::new(),
-        objects: Objects { version: stat.version, beside },
+        objects: Objects { version: stat.version, beside, ..Objects::default() },
         size: stat.size,
         file_modified: WallTime::from_unix_millis(1),
         etag: stat.etag,

@@ -51,8 +51,12 @@
 //! # From another target
 //! A video that is not on this PC goes up right from a copy of it elsewhere ([`Transfer::reading`],
 //! `super::stored`), through the same journal and the same parts. The copy names its object, so nothing
-//! has to be read again when the upload goes on. Before the object is made, what came is held against
-//! what the copy records.
+//! has to be read again when the upload goes on.
+//!
+//! # A video that has to be a certain one
+//! Before the object is made, and before one that was made earlier counts, the parts are held against the
+//! sums of the copy the video has to be of ([`Transfer::like`]). The journal names that copy too, so an
+//! upload goes on only for the same one.
 //!
 //! # A stuck upload
 //! A target can refuse the parts of one upload for good while it answers that upload's other calls
@@ -106,14 +110,14 @@ use std::io::Read as _;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::TargetId;
+use crate::{CloudCopy, TargetId};
 use bsp_i18n::text;
 use bsp_model::ids::ClipId;
 
 use self::book::Book;
 use self::bytes::{Bytes, Unread, held_against};
 use self::resume::{Resuming, Start};
-use super::stored::{Stored, room};
+use super::stored::{cut_of, holds, holds_piece, room};
 use super::summing::{Sum, Summing};
 use super::{Lane, PartPlan, Transfer, TransferError, abort_leftovers, is_over, spawn};
 use crate::journal::{self, Journal, Opening};
@@ -124,7 +128,7 @@ use crate::target::{
     RemoteRef, RemoteStat, Session, TargetError, failure_of,
 };
 use crate::transfer::Backoff;
-use crate::verify::{FileStamp, Sent, Verdict, crc64_of_parts, etag_of_parts, judge};
+use crate::verify::{FileStamp, Mismatch, Sent, Verdict, crc64_of_parts, etag_of_parts, judge};
 
 /// One file on its way to a target.
 #[derive(Clone, Copy, Debug)]
@@ -220,6 +224,8 @@ impl Uploading<'_, '_> {
         {
             note_stalled(upload, &mut run);
         }
+        // Also of an upload that was finished before: the program may have ended before this look.
+        let sent = sent.and_then(|()| self.like.map_or(Ok(()), |copy| holds(copy, &run.parts)));
         let finished = sent.and_then(|()| {
             before.map_or_else(|| self.finish(upload, stamp, &run, &mut backoff), Ok)
         });
@@ -246,8 +252,15 @@ impl Uploading<'_, '_> {
                 .map_err(TransferError::file(text!("file.remove_journal")))?;
         }
         let part_size = self.part_size.as_bytes();
-        let cut = |stored: Stored<'_>| stored.cut(part_size);
-        let plan = self.stored.map_or_else(|| PartPlan::cut(stamp.size, part_size), cut);
+        let plan = match self.like {
+            Some(copy) if copy.size != stamp.size => {
+                return Err(TransferError::OtherVideo(Mismatch::Size));
+            }
+            Some(copy) => {
+                cut_of(copy, part_size).ok_or(TransferError::OtherVideo(Mismatch::Etag))?
+            }
+            None => PartPlan::cut(stamp.size, part_size),
+        };
         let proof = self.proof_of(&plan);
         // Of a move of many clips the sweep of the day finds what is left.
         if !plan.is_single() && self.stored.is_none() {
@@ -267,6 +280,7 @@ impl Uploading<'_, '_> {
             upload_id: session.upload_id.clone(),
             part_size: plan.part_size().as_bytes(),
             file: stamp,
+            like: self.like.map(CloudCopy::video),
             started: self.pace.clock.wall_now(),
             checksum: upload.checksum,
             proof,
@@ -282,6 +296,8 @@ impl Uploading<'_, '_> {
     fn proof_of(&self, plan: &PartPlan) -> Proof {
         match self.stored {
             Some(stored) => stored.proof(plan, self.target),
+            // The copy it has to be like is known by its `ETag` alone, which takes MD5s.
+            None if self.like.is_some_and(|copy| copy.crc64nvme.is_none()) => Proof::Ahead,
             None if plan.is_single() => Proof::Ahead,
             None => self.target.proof(),
         }
@@ -337,7 +353,9 @@ impl Uploading<'_, '_> {
                 source,
                 plan,
                 is_md5: is_ahead,
-                is_crc: !is_ahead || upload.checksum,
+                is_crc: !is_ahead
+                    || upload.checksum
+                    || self.like.is_some_and(|copy| copy.crc64nvme.is_some()),
                 is_over: &is_over,
             };
             let is_near = |group: &[u32]| group.first().is_some_and(|own| book.waits_for(*own));
@@ -401,6 +419,13 @@ impl Uploading<'_, '_> {
         let Some(range) = sending.plan.part(number) else {
             return book.fail(TransferError::FileChanged);
         };
+        // A whole object is there after a try whose answer was lost.
+        let is_whole = sending.session.upload_id.is_none();
+        // What goes as one piece is an object at once.
+        let like = self.like.filter(|_| is_whole && sending.proof == Proof::Ahead);
+        if let Err(error) = like.map_or(Ok(()), |copy| holds_piece(copy, (range.len, sum))) {
+            return book.fail(error);
+        }
         let seed = self.pace.clock.now().as_hns().cast_unsigned() ^ u64::from(number);
         let mut backoff = Backoff::new(seed);
         let mut unread = None;
@@ -486,7 +511,7 @@ impl Uploading<'_, '_> {
         sending: &Sending<'_>,
         (number, range): (u32, ByteRange),
     ) -> (Result<PieceDone, TargetError>, Option<Unread>) {
-        let Some(_room) = room(self.pace.wait) else {
+        let Some(_room) = room(self.pace.wait, range.len) else {
             return (Err(TargetError::stopped(text!("call.part"))), None);
         };
         let held = sending.bytes.part(range, true).and_then(|mut passing| {
@@ -516,9 +541,6 @@ impl Uploading<'_, '_> {
         run: &Run,
         backoff: &mut Backoff,
     ) -> Result<Uploaded, TransferError> {
-        if let Some(stored) = self.stored {
-            stored.holds(&run.parts)?;
-        }
         // A session the target began without checksums is proven by size and ETag alone.
         let crc64nvme = run.crc64nvme();
         let sent_too = crc64nvme.filter(|_| run.session.checksum);
@@ -695,7 +717,9 @@ fn gives_up(error: &TransferError) -> bool {
         TransferError::Target(error) | TransferError::Source(error) => {
             error.class() == ErrorClass::Clip
         }
-        TransferError::FileChanged | TransferError::WrongCopy(_) => true,
+        TransferError::FileChanged | TransferError::WrongCopy(_) | TransferError::OtherVideo(_) => {
+            true
+        }
         TransferError::File { .. } | TransferError::Stopped => false,
     }
 }

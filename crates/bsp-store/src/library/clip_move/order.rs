@@ -4,9 +4,13 @@
 //! - **The order is written when the user decides something**: at its start, a stop, a "Continue", and
 //!   when the move holds or ends. Thousands of clips are in it once and are never written again for one
 //!   of them.
+//! - **The order says which places it is for** ([`Pins`]), not only whose they are: the user may set up
+//!   another bucket, folder or account before the move is over, and a clip that went to the first one is
+//!   not in the second.
 //! - **The book gets one line for each clip** that ended, at its end, so a thousand clips cost a
-//!   thousand short writes. A line that a power cut takes with it costs one look at that clip's own
-//!   files, which say how far it is ([`super::step`]), and nothing else.
+//!   thousand short writes, and every [`FLUSHED`] of them go to the disk. A line that a power cut takes
+//!   with it costs one look at that clip's own files, which say how far it is ([`super::step`]), and
+//!   nothing else.
 //! - **A move of a version up to 0.8.0**, whose app moved one clip after another, is taken over: what
 //!   waited, was on its way or failed is what is left.
 
@@ -22,6 +26,9 @@ use serde::{Deserialize, Serialize};
 
 use super::step::Goal;
 use crate::json_file;
+
+/// Lines of the book that go to the disk together (our own).
+const FLUSHED: u32 = 64;
 
 /// Where a move goes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,9 +82,34 @@ pub enum Stand {
     Ended,
 }
 
+/// Which place of a storage it is: the bucket, the folder or the account.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pin {
+    /// The id copies there are recorded under.
+    pub target: String,
+    /// Where it lies, for a folder: its id does not say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
+}
+
+/// The places a move is between (module doc).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pins {
+    pub from: Pin,
+    /// None where the clips go to no storage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<Pin>,
+}
+
 /// What the user ordered.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Order {
+    /// Which move it is, among those of every PC; empty until it began.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub id: String,
+    /// `None` until both places were there once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pins: Option<Pins>,
     pub from: AddonId,
     pub to: Goes,
     /// The copies in `from` go once `to` has its own.
@@ -85,6 +117,13 @@ pub struct Order {
     /// The clips in the order they go, each with its bytes.
     pub list: Vec<(ClipId, u64)>,
     pub stand: Stand,
+}
+
+impl Order {
+    /// A move of the clips of `list` that has not begun.
+    pub const fn new(from: AddonId, to: Goes, delete: bool, list: Vec<(ClipId, u64)>) -> Self {
+        Self { id: String::new(), pins: None, from, to, delete, list, stand: Stand::Goes }
+    }
 }
 
 /// The file of a version up to 0.8.0. What it lacks has its default.
@@ -124,7 +163,7 @@ impl From<Old> for Order {
             None if old.ended || old.stopping => Stand::Stopped,
             None => Stand::Goes,
         };
-        Self { from: old.from, to: old.to, delete: old.delete, list, stand }
+        Self { stand, ..Self::new(old.from, old.to, old.delete, list) }
     }
 }
 
@@ -159,6 +198,8 @@ pub fn save(file: &Path, order: Option<&Order>) -> io::Result<()> {
 pub enum Line {
     /// It is where it goes, with so many bytes.
     Done(u64),
+    /// The same, and something of it is still at the place it left, for this reason.
+    Left(u64, Kept),
     Failed(Kept),
     /// What failed gets another turn.
     Again,
@@ -168,12 +209,14 @@ pub enum Line {
 pub struct Book {
     path: PathBuf,
     file: Option<File>,
+    /// Lines since the last flush.
+    lines: u32,
 }
 
 impl Book {
     /// The book beside the order's `file`.
     pub fn beside(file: &Path) -> Self {
-        Self { path: file.with_extension("log"), file: None }
+        Self { path: file.with_extension("log"), file: None, lines: 0 }
     }
 
     /// A new move begins, or none is there any more.
@@ -211,11 +254,17 @@ impl Book {
             Some(file) => file,
             none => none.insert(open(&self.path)?),
         };
-        file.write_all(&text)
+        file.write_all(&text)?;
+        self.lines += 1;
+        if self.lines == FLUSHED {
+            self.flush();
+        }
+        Ok(())
     }
 
     /// What was written outlives a power cut.
-    pub fn flush(&self) {
+    pub fn flush(&mut self) {
+        self.lines = 0;
         if let Some(Err(error)) = self.file.as_ref().map(File::sync_data) {
             tracing::warn!("The book of the move was not flushed: {error}");
         }
@@ -297,6 +346,12 @@ mod tests {
             crate::atomic::write(&file, old(rest).as_bytes()).unwrap();
             assert_eq!(load(&file).0.unwrap().stand, wanted);
         }
+        let pin = |place: Option<&str>| Pin {
+            target: "share".to_owned(),
+            place: place.map(str::to_owned),
+        };
+        let pins = Pins { from: pin(None), to: Some(pin(Some("Z:"))) };
+        let order = Order { id: "7".to_owned(), pins: Some(pins), ..order };
         save(&file, Some(&order)).unwrap();
         assert_eq!(load(&file), (Some(order), false));
         save(&file, None).unwrap();

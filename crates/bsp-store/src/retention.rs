@@ -172,7 +172,7 @@ fn is_held(entry: &ClipEntry, usable: &UsableAddons) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::library::clip_move::order::{self, Goes, Order, Out, Stand};
+    use crate::library::clip_move::order::{self, Goes, Order};
     use crate::library::{KeptReason, scan, update_sidecar};
     use crate::scratch::{Scratch, copy_of, entry, sidecar, write_clip};
 
@@ -326,13 +326,8 @@ mod tests {
             update_sidecar(&seen, change).unwrap();
             let moving = paths.clip_move_file();
             if is_moving {
-                let order = Order {
-                    from: bsp_model::addon::AddonId::cloud_s3(),
-                    to: Goes::Out(Out::ThisPc {}),
-                    delete: true,
-                    list: vec![(seen.id, 5)],
-                    stand: Stand::Goes,
-                };
+                let from = bsp_model::addon::AddonId::cloud_s3();
+                let order = Order::new(from, Goes::THIS_PC, true, vec![(seen.id, 5)]);
                 order::save(&moving, Some(&order)).unwrap();
             }
             let usable = UsableAddons::from_ids([bsp_model::addon::CLOUD_S3]);

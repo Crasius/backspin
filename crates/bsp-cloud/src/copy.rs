@@ -48,7 +48,7 @@ use serde::{Deserialize, Serialize};
 use crate::beside::SIDECAR;
 use crate::settings::TargetId;
 use crate::target::{Recorded, RemoteStat};
-use crate::verify::{bare_etag, md5_kind};
+use crate::verify::{bare_etag, is_of_parts, md5_kind};
 
 /// One finished upload of a clip's video to one target (module doc, A copy).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -149,9 +149,13 @@ impl CloudCopy {
         if let Some((one, other)) = self.crc64nvme.zip(other.crc64nvme) {
             return Some(one == other);
         }
-        // Two different ones may still be of the same bytes.
-        let own = bare_etag(&self.etag);
-        (md5_kind(&own) && own == bare_etag(&other.etag)).then_some(true)
+        let (own, other) = (bare_etag(&self.etag), bare_etag(&other.etag));
+        if !md5_kind(&own) || !md5_kind(&other) {
+            return None;
+        }
+        // Of parts, two different ones may still be of the same bytes.
+        let is_whole = !is_of_parts(&own) && !is_of_parts(&other);
+        (own == other || is_whole).then_some(own == other)
     }
 
     /// The video's object as it was stored.
@@ -325,6 +329,24 @@ mod tests {
         assert_eq!(by_id.sibling("json"), None, "none was recorded");
         let entry = by_id.clone().into_copy("By id");
         assert_eq!(CloudCopy::of(&entry), Some(by_id));
+    }
+
+    /// Regression: two videos of one length with another sum each counted as one that nobody can tell
+    /// apart, and then their time decided. Only two that were cut another way are not told apart.
+    #[test]
+    fn two_sums_of_one_piece_say_whether_two_copies_are_of_the_same_video() {
+        let of = |etag: &str| CloudCopy { etag: etag.to_owned(), ..copy(true) };
+        let (one, other) = ("9b2cf535f27731c974343645a3985328", "0b2cf535f27731c974343645a3985328");
+        let is_same = |own: &str, other: &str| of(own).is_of_the_same_bytes(&of(other));
+        assert_eq!(is_same(one, one), Some(true));
+        assert_eq!(is_same(one, other), Some(false));
+        assert_eq!(is_same(&format!("{one}-3"), &format!("{one}-3")), Some(true));
+        assert_eq!(is_same(&format!("{one}-3"), &format!("{other}-4")), None, "cut another way");
+        assert_eq!(is_same(one, "opaque"), None);
+        let longer = CloudCopy { size: ByteSize::from_mib(301), ..of(one) };
+        assert_eq!(of(one).is_of_the_same_bytes(&longer), Some(false));
+        let summed = |crc: u64| CloudCopy { crc64nvme: Some(crc), ..of(one) };
+        assert_eq!(summed(1).is_of_the_same_bytes(&summed(2)), Some(false), "the checksum decides");
     }
 
     /// A copy goes into the sidecar's generic shape and comes back the same; only a verified

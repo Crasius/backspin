@@ -109,7 +109,7 @@ fn order(way: MoveWay, clips: Vec<(ClipId, u64)>) -> Option<Order> {
     let own = |clip: ClipId| bsp_model::ids::ClipId::from_u128(clip.0);
     let list = clips.into_iter().map(|(clip, bytes)| (own(clip), bytes)).collect();
     let (from, delete) = (AddonId::new(&way.from)?, way.deletes);
-    Some(Order { from, to, delete, list, stand: Stand::Goes })
+    Some(Order::new(from, to, delete, list))
 }
 
 fn told(shown: Shown) -> MoveState {
@@ -138,6 +138,7 @@ fn told(shown: Shown) -> MoveState {
         under_way: under_way.collect(),
         failed: u64::try_from(shown.failed.len()).unwrap_or(u64::MAX),
         why: why.map(|(own, why)| (clip(*own), why.said())).collect(),
+        left_there: shown.left_there.1.map(|why| (shown.left_there.0, why.said())),
         stand: match shown.stand {
             Stand::Goes => MoveStand::Goes,
             Stand::Holds(why) => MoveStand::Holds(why.said()),

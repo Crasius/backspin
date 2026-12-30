@@ -35,6 +35,12 @@
 //! nothing: another PC with the same clip may have put it there, and deletes it when its own clip is cut.
 //! So an upload whose last answer was lost goes up a second time, under a name of its own.
 //!
+//! # A receipt
+//! An upload that has to be a certain copy's video names that copy ([`Journal::like`]). So the journal of
+//! a finished one says that this PC made the object, and of which video ([`Journal::is_receipt`]). A move of
+//! clips deletes a copy only on such a word, so it keeps the journal until then
+//! (`bsp_storage::carry`).
+//!
 //! # What it leaves
 //! A journal never deletes an object that is whole, not even one its own upload made: another PC with
 //! the same clip may have found it there since, taken it for its copy and let its video go. So an upload
@@ -53,7 +59,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::TargetId;
+use crate::{CloudCopy, TargetId};
 use bsp_model::ids::ClipId;
 use bsp_model::time::{TimeSpan, WallTime};
 
@@ -92,6 +98,9 @@ pub struct Journal {
     pub file_size: u64,
     /// The file's modified time when reading began.
     pub file_modified: WallTime,
+    /// The video of another target's copy that this one has to be (module doc, A receipt).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub like: Option<Recorded>,
     pub started: WallTime,
     /// The upload sends a CRC64NVME with every part and for the whole object.
     pub checksum: bool,
@@ -138,6 +147,7 @@ pub struct Opening {
     pub upload_id: Option<String>,
     pub part_size: u64,
     pub file: FileStamp,
+    pub like: Option<Recorded>,
     pub started: WallTime,
     pub checksum: bool,
     pub proof: Proof,
@@ -157,6 +167,7 @@ impl Journal {
             part_size: opening.part_size,
             file_size: opening.file.size.as_bytes(),
             file_modified: opening.file.modified,
+            like: opening.like,
             started: opening.started,
             checksum: opening.checksum,
             proof: opening.proof,
@@ -256,6 +267,17 @@ impl Journal {
         let of_parts = || self.stored.clone().map(|own| (own.etag, own.version));
         let (etag, version) = only.or_else(of_parts)?;
         Some(RemoteRef { object: self.object.clone(), etag: Some(etag), version })
+    }
+
+    /// Whether this upload made `copy`.
+    pub fn is_of(&self, copy: &CloudCopy) -> bool {
+        let made = self.object_made().filter(|_| self.target == copy.target);
+        made.is_some_and(|own| own.object == copy.object && own.version == copy.objects.version)
+    }
+
+    /// Whether this upload made `copy`, and made it of the very video `like` (module doc, A receipt).
+    pub fn is_receipt(&self, copy: &CloudCopy, like: &Recorded) -> bool {
+        self.like.as_ref() == Some(like) && self.is_of(copy)
     }
 
     /// Whether part `number` is finished.

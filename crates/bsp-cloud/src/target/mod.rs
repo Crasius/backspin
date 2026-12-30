@@ -71,11 +71,13 @@ pub mod s3;
 pub mod share;
 
 use std::io::{self, Read};
+use std::path::Path;
 
 use bsp_i18n::{Kept, kept, text};
 use serde::{Deserialize, Serialize};
 
 use crate::CloudCopy;
+use crate::word::Word;
 use bsp_model::ids::ClipId;
 use bsp_model::time::TimeSpan;
 use bsp_model::time::WallTime;
@@ -196,6 +198,28 @@ pub trait Target: Send + Sync {
             Err(error) => Err(error),
         }
     }
+    /// The same with its bytes looked at once more, where all that is known of them is what was sent:
+    /// what another copy's delete rests on.
+    fn prove(&self, own: &Recorded) -> Result<Option<Hold>, TargetError> {
+        self.hold(own)
+    }
+    /// Whether [`Target::prove`] reads all of the object.
+    fn reads_to_prove(&self) -> bool {
+        false
+    }
+    /// Whether the file at `path` is the very one that is stored as `own` here.
+    fn is_at(&self, _own: &str, _path: &Path) -> Result<bool, TargetError> {
+        Ok(false)
+    }
+    /// Whether `folder` is where the objects lie, or in it, or holds it.
+    fn meets(&self, _folder: &Path) -> Result<bool, TargetError> {
+        Ok(false)
+    }
+    /// The words that lie right under the target's folder and whose names begin with `start`
+    /// ([`crate::word`]); none where it has none to show.
+    fn words(&self, _start: &str) -> Result<Vec<Word>, TargetError> {
+        Ok(Vec::new())
+    }
     /// Deletes the object that was recorded and no other one (module doc, Deleting).
     fn delete(&self, own: &Recorded) -> Result<(), TargetError>;
     /// Whether it deletes many objects with one call ([`Target::delete_many`]).
@@ -221,7 +245,14 @@ pub trait Target: Send + Sync {
 /// name while this lives; elsewhere nothing can be held.
 #[derive(Debug, Default)]
 pub struct Hold {
-    _file: Option<HeldFile>,
+    file: Option<HeldFile>,
+}
+
+impl Hold {
+    /// Whether a file is held: it is there as long as this lives.
+    pub const fn is_of_a_file(&self) -> bool {
+        self.file.is_some()
+    }
 }
 
 /// What a kind of target can do.
@@ -588,6 +619,19 @@ pub fn there(target: &dyn Target, object: &str) -> Result<Option<RemoteStat>, Ta
         Err(error) if error.is(Problem::Missing) => Ok(None),
         Err(error) => Err(error),
     }
+}
+
+/// The bytes of an object as it was recorded, at most `largest`; `None` when it is longer, or not there any
+/// more under its name.
+pub fn read_recorded(
+    target: &dyn Target,
+    own: &Recorded,
+    largest: u64,
+) -> Result<Option<Vec<u8>>, TargetError> {
+    let read = read_named(target, &own.object, largest)?;
+    // A target that names its objects by itself gives a name to one alone, and none of the rest is known.
+    let is_it = |now: &RemoteStat| own.stat.etag.is_empty() || own.stat.matches(now);
+    Ok(read.filter(|(now, _)| is_it(now)).map(|(_, bytes)| bytes))
 }
 
 /// The bytes of the stored object `object` of at most `largest` bytes; `None` when it is not there or

@@ -32,7 +32,7 @@ pub fn on_the_way(file: &Path) -> Vec<ClipId> {
 mod tests {
     use bsp_model::addon::AddonId;
 
-    use super::order::{Goes, Order, Out};
+    use super::order::{Goes, Order};
     use super::*;
     use crate::scratch::Scratch;
 
@@ -43,13 +43,8 @@ mod tests {
         let file = scratch.paths().clip_move_file();
         assert_eq!(on_the_way(&file), [], "no move");
         let [a, b, c] = [1, 2, 3].map(ClipId::from_u128);
-        let mut order = Order {
-            from: AddonId::cloud_s3(),
-            to: Goes::Out(Out::ThisPc {}),
-            delete: true,
-            list: vec![(a, 1), (b, 2), (c, 3)],
-            stand: Stand::Goes,
-        };
+        let list = vec![(a, 1), (b, 2), (c, 3)];
+        let mut order = Order::new(AddonId::cloud_s3(), Goes::THIS_PC, true, list);
         order::save(&file, Some(&order)).unwrap();
         let mut book = Book::beside(&file);
         book.write(Some(a), &Line::Done(1)).unwrap();

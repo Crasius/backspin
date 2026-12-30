@@ -5,7 +5,7 @@
 //! ends, so a move that waits for one hears of it and asks nobody by the clock.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 use bsp_cloud::target::Target;
@@ -15,6 +15,7 @@ use bsp_i18n::{Kept, text};
 use bsp_model::addon::AddonId;
 use bsp_model::ids::ClipId;
 use bsp_store::library::ClipEntry;
+use bsp_store::library::clip_move::order::Pin;
 
 use crate::claims::Claim;
 
@@ -28,6 +29,15 @@ pub(crate) trait End: Send + Sync {
 
     /// Whether clips can be read there, and deleted when they are to `leave`.
     fn gives(&self, leave: bool) -> Result<(), Kept>;
+
+    /// Which place it is now. A move goes on only between those it began with.
+    fn pin(&self) -> Result<Pin, Kept>;
+
+    /// Whether `folder` is where its clips lie, or in it, or holds it.
+    fn meets(&self, folder: &Path) -> Result<bool, Kept>;
+
+    /// The place, for the words of the user's PCs there (`super::word`); `None` where none belongs.
+    fn words(&self) -> Option<Arc<dyn Target>>;
 
     /// The way for a new copy.
     fn takes(&self) -> Result<Takes, Kept>;
@@ -70,6 +80,13 @@ pub(crate) struct Takes {
     pub(crate) checksum: bool,
 }
 
+impl Takes {
+    /// The place it leads to.
+    pub(crate) fn pin(&self) -> Pin {
+        Pin { target: self.id.as_str().to_owned(), place: self.target.place() }
+    }
+}
+
 type Hears = Arc<dyn Fn() + Send + Sync>;
 
 /// The storages that are there now (module doc).
@@ -109,6 +126,14 @@ impl Board {
     /// Has `hears` hear every change from now on, instead of whoever did before.
     pub(super) fn tells(&self, hears: Hears) {
         *self.hears.write().unwrap_or_else(PoisonError::into_inner) = Some(hears);
+    }
+
+    /// The storage that has its clips in `folder`, or around it, by its name; one that does not say so
+    /// now has none.
+    pub(super) fn met_by(&self, folder: &Path) -> Option<String> {
+        let ends: Vec<_> = self.ends().values().cloned().collect();
+        let own = ends.into_iter().find(|end| end.meets(folder).unwrap_or(false));
+        own.map(|end| end.name())
     }
 
     /// The storage of `addon`; the user's words for one that is not there.

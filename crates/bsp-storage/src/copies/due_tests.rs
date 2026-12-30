@@ -5,7 +5,7 @@ use bsp_ipc::storage::message::status::MAX_FAILED_LISTED;
 use bsp_model::addon::AddonId;
 use bsp_model::clip::Sidecar;
 use bsp_model::units::ByteSize;
-use bsp_store::library::clip_move::order::{self, Goes, Order, Stand};
+use bsp_store::library::clip_move::order::{self, Goes, Order};
 
 use super::*;
 use crate::copies::status::failed_clips;
@@ -283,13 +283,8 @@ fn a_clip_on_its_way_to_another_place_goes_only_when_asked_for() {
     }
     let video = paths.clips_dir().join("1.mp4");
     let (moved, other) = (ClipId::from_u128(1), ClipId::from_u128(2));
-    let order = Order {
-        from: AddonId::new("share").unwrap(),
-        to: Goes::Place(AddonId::cloud_s3()),
-        delete: true,
-        list: vec![(moved, 5)],
-        stand: Stand::Goes,
-    };
+    let (from, to) = (AddonId::new("share").unwrap(), Goes::Place(AddonId::cloud_s3()));
+    let order = Order::new(from, to, true, vec![(moved, 5)]);
     order::save(&paths.clip_move_file(), Some(&order)).unwrap();
     let mut due = new(paths);
     let target = TargetId::new("r2").unwrap();

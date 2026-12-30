@@ -5,10 +5,10 @@
 //! - **A service** names a file by an id of its own and has the path as a label, which is not
 //!   unique. A file beside a video names that video in its label (`bsp_cloud::beside`, Labels), and
 //!   the newest one holds. Up to version 0.8.0 one that went up with its video did not: it belongs to
-//!   the newest video of its name that began before it and was whole by then, for the ids are in the
-//!   order the uploads began. Two videos of one name that went up side by side, each with a sidecar
-//!   that followed both, cannot be told apart by that, so neither gets a file by its order: an input
-//!   track beside another clip's video would be worse than a clip that stays where it is.
+//!   the video of its name that began before it, was whole by then and has no sidecar yet, for the ids
+//!   are in the order the uploads began. Where that is true of more than one, because two went up side by
+//!   side or one was given up and sent again, nobody can tell, and none of them gets a file by its order:
+//!   another clip's title or input track beside a video would be worse than a clip that stays where it is.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
@@ -130,20 +130,12 @@ fn by_path(files: Vec<File>) -> Vec<Lying> {
     clips
 }
 
-/// The videos of one name whose files name none, in the order they began.
-#[derive(Default)]
-struct OneName {
-    /// Those without a sidecar so far.
-    open: Vec<usize>,
-    /// Those that were open when the newest of them got its sidecar.
-    passed: Vec<usize>,
-}
-
 /// What belongs to a video names it, or came after it (module doc).
 fn by_order(mut files: Vec<File>) -> Vec<Lying> {
     files.sort_by(|a, b| a.object.cmp(&b.object));
     let mut clips: Vec<Lying> = Vec::new();
-    let mut names: HashMap<String, OneName> = HashMap::new();
+    // The videos of each name without a sidecar so far.
+    let mut open: HashMap<String, Vec<usize>> = HashMap::new();
     let mut unclear: HashSet<usize> = HashSet::new();
     let mut videos: HashMap<String, usize> = HashMap::new();
     let mut told = Vec::new();
@@ -151,7 +143,7 @@ fn by_order(mut files: Vec<File>) -> Vec<Lying> {
         let Some((name, extension)) = split(&file.name) else { continue };
         if extension == "mp4" {
             videos.insert(file.object.clone(), clips.len());
-            names.entry(name).or_default().open.push(clips.len());
+            open.entry(name).or_default().push(clips.len());
             clips.push(Lying { video: file, beside: BTreeMap::new() });
             continue;
         }
@@ -160,26 +152,21 @@ fn by_order(mut files: Vec<File>) -> Vec<Lying> {
             told.push((*at, extension, file));
             continue;
         }
-        let Some(own) = names.get_mut(&name) else { continue };
+        let Some(own) = open.get_mut(&name) else { continue };
         let was_whole = |at: &usize| {
             clips
                 .get(*at)
                 .is_some_and(|clip| clip.video.at.zip(file.at).is_none_or(|(a, b)| a <= b))
         };
-        let Some(at) = own.open.iter().rposition(was_whole) else { continue };
-        let is_sidecar = extension == SIDECAR;
-        let clip = if is_sidecar { own.open.remove(at) } else { own.open[at] };
-        if is_sidecar {
-            if own.passed.contains(&clip) {
-                // Two videos were open, and two sidecars came: whose is whose nobody can tell.
-                unclear.extend(own.passed.iter().copied());
-            }
-            if !own.open.is_empty() {
-                own.passed.clone_from(&own.open);
-                own.passed.push(clip);
-            }
+        let able: Vec<usize> = own.iter().copied().filter(was_whole).collect();
+        let [at] = *able else {
+            unclear.extend(able);
+            continue;
+        };
+        if extension == SIDECAR {
+            own.retain(|own| *own != at);
         }
-        if let Some(clip) = clips.get_mut(clip) {
+        if let Some(clip) = clips.get_mut(at) {
             clip.beside.entry(extension).or_insert(file);
         }
     }
@@ -346,7 +333,7 @@ mod tests {
             file("02", "G/a.mp4"),
             file("03", "G/a.json"),
         ]));
-        assert_eq!(given_up, [vec!["03".to_owned()], Vec::new()], "a video that was sent again");
+        assert_eq!(given_up, [Vec::<String>::new(), Vec::new()], "a video that was sent again");
         let at = |object: &str, name: &str, at: i64| File {
             at: Some(WallTime::from_unix_millis(at)),
             ..file(object, name)

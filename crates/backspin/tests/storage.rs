@@ -15,6 +15,8 @@ use backspin::test::{TestApp, clip};
 struct Prefs {
     /// Folder
     path: String,
+    /// User
+    user: String,
     /// Password
     password: Secret,
 }
@@ -36,7 +38,7 @@ impl Nas {
     fn place(&self) -> Option<Storage> {
         let prefs = settings::<Prefs>();
         let password = prefs.password.name();
-        let folder = Folder { path: prefs.path, password, ..Folder::default() };
+        let folder = Folder { path: prefs.path, user: prefs.user, password };
         (!folder.path.is_empty()).then(|| Storage::new("NAS", folder))
     }
 

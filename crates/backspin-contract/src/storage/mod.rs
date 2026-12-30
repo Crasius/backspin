@@ -141,10 +141,18 @@ pub struct S3 {
 pub struct Folder {
     /// `\\nas\clips`, or a folder of a drive.
     pub path: String,
-    /// Who signs in there; empty for whoever Windows knows.
+    /// Who signs in there.
     pub user: String,
-    /// The secret with the password.
+    /// The secret with the password; empty for whoever Windows knows. Once it is named the clips
+    /// wait for the user and the password when one is missing.
     pub password: String,
+}
+
+impl Folder {
+    /// Whether the user signs in with a name and a password of their own, there or not.
+    pub fn signs_in(&self) -> bool {
+        !self.password.is_empty()
+    }
 }
 
 /// A place whose addresses this add-on hands out ([`SIGNS`]).

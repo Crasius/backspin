@@ -98,7 +98,9 @@ impl Way {
         let is_set = |name: &str| matches!((self.secret)(name), Ok(Some(_)));
         let has_secrets = match &target {
             said::Target::S3(own) => is_set(&own.key_id) && is_set(&own.key),
-            said::Target::Folder(own) => own.user.is_empty() || is_set(&own.password),
+            said::Target::Folder(own) => {
+                !own.signs_in() || !own.user.is_empty() && is_set(&own.password)
+            }
             said::Target::Signed(_) => true,
         };
         self.standing().has_secrets = has_secrets;
@@ -109,7 +111,7 @@ impl Way {
             let standing = self.standing();
             words_of(&standing.said).not_returned(&standing.said.name, error.to_string())
         })?;
-        read.map(|secret| secret.expose().trim().to_owned()).ok_or_else(|| self.no_secret())
+        read.map(|secret| secret.expose().to_owned()).ok_or_else(|| self.no_secret())
     }
 
     fn no_secret(&self) -> Kept {
@@ -144,19 +146,25 @@ impl Way {
     }
 
     fn bucket(&self, own: &said::S3, stores: bool) -> Result<S3Target, Kept> {
-        let keys = S3Keys::new(self.secret(&own.key_id)?, self.secret(&own.key)?)
-            .ok_or_else(|| self.no_secret())?;
+        // A key is copied from a page, with a space at its end; no key has one.
+        let half = |name| Ok::<_, Kept>(self.secret(name)?.trim().to_owned());
+        let keys =
+            S3Keys::new(half(&own.key_id)?, half(&own.key)?).ok_or_else(|| self.no_secret())?;
         S3Target::new(&bucket_of(own), &keys, stores).map_err(|error| error.what)
     }
 
     fn folder(&self, own: &said::Folder) -> Result<ShareTarget, Kept> {
-        let login = if own.user.is_empty() {
-            None
-        } else {
-            let login = ShareLogin::new(&own.user, self.secret(&own.password)?);
-            Some(login.ok_or_else(|| self.no_secret())?)
-        };
-        ShareTarget::new(&own.path, login).map_err(|error| error.what)
+        ShareTarget::new(&own.path, self.login(own)?).map_err(|error| error.what)
+    }
+
+    /// Who signs in to the folder; none for whoever Windows knows.
+    fn login(&self, own: &said::Folder) -> Result<Option<ShareLogin>, Kept> {
+        if !own.signs_in() {
+            return Ok(None);
+        }
+        // The password as it was typed: a space may be part of it.
+        let login = ShareLogin::new(&own.user, self.secret(&own.password)?);
+        login.ok_or_else(|| self.no_secret()).map(Some)
     }
 
     /// Tests the place: whether it takes, returns and gives up a small file, and what is free there.
@@ -331,7 +339,59 @@ pub(super) fn words_of(said: &said::Storage) -> Words {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::mpsc::SyncSender;
+
+    use backspin_contract::Blob;
+    use backspin_contract::op::Fault;
+    use bsp_cloud::KeyStore;
+    use bsp_cloud::secret::Secret;
+    use bsp_model::time::{ManualClock, Timestamp, WallTime};
+    use bsp_store::AppPaths;
+
+    use super::super::Signs;
+    use super::super::memory::Memory;
     use super::*;
+
+    /// For a place that signs nothing.
+    struct NoSigns;
+
+    impl Signs for NoSigns {
+        fn call(&self, _: &str, _: Blob, _: SyncSender<Result<Blob, Fault>>) {}
+
+        fn may_reach(&self, _: &str) -> bool {
+            false
+        }
+
+        fn home(&self) -> String {
+            String::new()
+        }
+    }
+
+    /// Regression (a share refused the right password): a space at its start or end is part of it.
+    #[test]
+    fn a_shares_password_is_the_one_the_user_typed() {
+        let dir = std::env::temp_dir().join(format!("bsp-login-{}", std::process::id()));
+        let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
+        let id = AddonId::new("share").unwrap();
+        let (user, password) = ("ada".to_owned(), "password".to_owned());
+        let own = said::Folder { path: r"\\nas\clips".to_owned(), user, password };
+        let memory = Memory::load(&paths, &id, &own.clone().into());
+        let standing = Standing::new(said::Storage::new("NAS", own.clone()), memory);
+        let known = Arc::new(Known::load(&paths, &id));
+        let clock = ManualClock::new(Timestamp::from_hns(1), WallTime::from_unix_millis(1));
+        let notes = (dir.join("journals"), dir.join("speed-test.json"));
+        let gone = (Arc::clone(&known), Box::new(|| {}) as Box<dyn Fn() + Send + Sync>);
+        let way = Way {
+            id,
+            standing: Arc::new(Mutex::new(standing)),
+            secret: Arc::new(|_name| Ok(Some(Secret::new(" hush ".to_owned())))),
+            signed: Shared::new(Arc::new(NoSigns), Arc::new(clock), notes, gone),
+            known,
+        };
+        let (keys, share) = (KeyStore::in_memory(), TargetId::new("share").unwrap());
+        way.login(&own).unwrap().expect("the user signs in").store(&keys, &share).unwrap();
+        assert_eq!(keys.load_secret("share").unwrap().unwrap().expose(), "ada\n hush ");
+    }
 
     /// The user copies the endpoint from the provider's page and leaves the region empty.
     #[test]

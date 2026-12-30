@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use backspin_contract::storage::{
-    Age, AgeUnit, Doing, Folder, Rules, Signed, Storage as Said, StorageOp,
+    Age, AgeUnit, Check, Doing, Folder, Rules, Signed, Storage as Said, StorageOp,
 };
 use bsp_ipc::storage::message::Outcome;
 use bsp_ipc::storage::message::action::{
@@ -133,6 +133,27 @@ fn net_a_copy_is_deleted_only_after_the_links_of_its_clip_ended() {
     assert_eq!((service.files(), rig.copy()), (0, None));
     let object = copy.detail["object"].as_str().expect(OWN).to_owned();
     assert_eq!(service.unshared(), [(rig.clip(), object)]);
+}
+
+/// Regression (clips went with Windows' own sign-in): the user signs in to the share with a name and
+/// a password, and the login is not on this PC. Nothing reaches the share, although Windows could,
+/// and the user reads what is missing.
+#[test]
+fn net_a_share_whose_login_is_missing_is_not_reached_without_it() {
+    for user in ["", r"NAS\ada"] {
+        let rig = Rig::new("network-share", Arc::new(NoSigns));
+        let nas = rig.dir.join("nas");
+        let (path, user) = (nas.display().to_string(), user.to_owned());
+        let folder = Folder { path, user, password: "password".to_owned() };
+        rig.storage().declare(Some(Said::new("NAS", folder)));
+        rig.recorder.heard(&rig.clock);
+        let state = rig.until(|state| state.doing == Doing::NotReady);
+        assert_eq!(state.because, "The share's password is missing.");
+        assert_eq!(state.check, Check::None, "it is not even tested");
+        rig.ask(StorageOp::Check).unwrap_err();
+        rig.ask(StorageOp::Send(vec![rig.clip()])).unwrap_err();
+        assert_eq!(fs::read_dir(&nas).expect(OWN).count(), 0);
+    }
 }
 
 /// Backspin ends with the first part of a clip up. The next start goes on with that upload, and

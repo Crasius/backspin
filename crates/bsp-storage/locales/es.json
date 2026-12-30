@@ -7,7 +7,8 @@
     "other_version": "La app tiene otra versión que el programa de los add-ons. Reinicia Backspin."
   },
   "beside": {
-    "not_recorded": "Anotar qué archivos se enviaron"
+    "not_recorded": "Anotar qué archivos se enviaron",
+    "input_stays": "los datos de inputs de ahí no son los que se enviaron, así que se quedan"
   },
   "card": {
     "queued": "En cola para {name}"
@@ -37,7 +38,16 @@
     "nothing_deleted": "{why} No se eliminó nada.",
     "not_deleted": "{place} no lo hizo: {error}.",
     "deleted": "El clip se eliminó {at}.",
-    "deleted_still_named": "El clip se eliminó {at}, pero su archivo de datos aún menciona la copia: {error}."
+    "deleted_still_named": "El clip se eliminó {at}, pero su archivo de datos aún menciona la copia: {error}.",
+    "other_there": "Lo que hay ahora {at} no es la copia que se envió. Se queda ahí.",
+    "rest_unknown": "Un archivo que la acompaña no es el que se envió. Se queda {at}.",
+    "rest_left": "Los archivos que la acompañan siguen {at}: {error}.",
+    "rest_again": "Los archivos que la acompañan siguen {at}: {error}. Elimina la copia otra vez para quitarlos.",
+    "back_here": "El clip está de nuevo en esta PC.",
+    "and_rest": "{done} {rest}"
+  },
+  "deletes": {
+    "not_named": "junto al video de ahí ningún archivo de datos menciona este clip"
   },
   "library": {
     "gone": "El clip ya no está en la biblioteca.",

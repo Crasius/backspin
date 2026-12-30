@@ -14,7 +14,6 @@
     "sweep": "Unfertige Uploads abbrechen",
     "unfinished": "Unfertige Uploads auflisten",
     "objects": "Objekte im Bucket auflisten",
-    "versions": "Versionen des Objekts auflisten",
     "delete": "Objekt löschen",
     "read_test": "Testobjekt lesen",
     "ask_test": "Testobjekt abfragen"
@@ -63,7 +62,6 @@
     "answer": "die Antwort war nicht zu verstehen ({why})",
     "other_bytes": "ein gelesener Teilbereich enthielt andere Daten",
     "not_written": "Größe oder ETag stimmen nicht mit dem Geschriebenen überein",
-    "no_version_list": "keine Liste von Versionen",
     "no_part_list": "keine Liste von Teilen",
     "no_upload_list": "keine Liste von Uploads",
     "no_object_list": "keine Liste von Objekten",

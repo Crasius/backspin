@@ -4,6 +4,7 @@ use std::fs;
 use super::*;
 use crate::beside::{INPUT, PICTURE, SIDECAR};
 use crate::target::fake::{Call, FakeTarget};
+use crate::target::{RemoteRef, Target as _};
 use crate::transfer::test_support::Bench;
 
 /// A clip on the target and what of it changed since: a new picture and an input track.
@@ -57,7 +58,13 @@ fn changed_files_follow_under_the_name_of_the_video() {
     assert_eq!(bench.progress.bytes(), (all, all));
     assert_eq!((now.sent[PICTURE], now.sent[INPUT]), (30, 2500));
     assert_ne!(now.sent[SIDECAR], copy.sent[SIDECAR]);
-    assert_eq!(CloudCopy { sent: copy.sent.clone(), ..now }, copy, "nothing else changed");
+    for (extension, _) in &files {
+        let own = now.stored(extension).unwrap();
+        let there = target.stat(&RemoteRef::named(own.object.clone())).unwrap();
+        assert!(own.stat.matches(&there), "{extension}: what is recorded is what is there");
+    }
+    let (sent, objects) = (copy.sent.clone(), copy.objects.clone());
+    assert_eq!(CloudCopy { sent, objects, ..now }, copy, "nothing else changed");
 }
 
 /// Where the target names objects, each becomes a new one under a label that names its video, and

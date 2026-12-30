@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use bsp_cloud::CloudCopy;
+use bsp_cloud::{CloudCopy, Objects};
 use bsp_ipc::storage::message::status::MAX_FAILED_LISTED;
 use bsp_model::clip::Sidecar;
 use bsp_model::units::ByteSize;
@@ -89,6 +89,7 @@ fn an_ask_the_plan_has_nothing_for_is_used_up_at_the_read() {
     let copy = CloudCopy {
         beside: std::collections::BTreeMap::new(),
         sent: std::collections::BTreeMap::new(),
+        objects: Objects::default(),
         target: target.clone(),
         object: "backspin/cs2/2.mp4".to_owned(),
         size: uploaded.size,

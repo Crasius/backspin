@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use bsp_cloud::TargetId;
-use bsp_cloud::target::{ErrorClass, Problem, RemoteRef, Target};
+use bsp_cloud::target::{ErrorClass, Problem, Recorded, Target};
 use bsp_model::addon::AddonId;
 use bsp_store::AppPaths;
 use bsp_store::json_file::{load_json, save_json};
@@ -102,7 +102,8 @@ impl LinkFiles {
             own.map(|own| own.object.clone()).filter(|own| pages.due.contains(own)).collect()
         };
         for object in due {
-            match target.delete(&RemoteRef::named(object.clone())) {
+            // Only a service that names each object by itself makes links.
+            match target.delete(&Recorded { object: object.clone(), ..Recorded::default() }) {
                 Err(error) if !error.is(Problem::Missing) => {
                     tracing::info!("A link's file stays for now: {error}");
                     // One the place refuses is no reason to leave the others.

@@ -41,7 +41,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use bsp_cloud::beside::{INPUT, PICTURE, SIDECAR, digest};
 use bsp_cloud::verify::bare_etag;
 use bsp_cloud::wait::{StopSignal, Wait as _};
-use bsp_cloud::{CloudCopy, TargetId};
+use bsp_cloud::{CloudCopy, Objects, TargetId};
 use bsp_i18n::{Kept, kept};
 use bsp_model::addon::AddonId;
 use bsp_model::clip::Sidecar;
@@ -254,6 +254,13 @@ impl Look {
             let named = clip.beside.iter();
             beside.extend(named.map(|(extension, file)| (extension.clone(), file.object.clone())));
         }
+        let mut objects = Objects::default();
+        if beside.is_empty() {
+            let own = clip.beside.iter();
+            objects
+                .beside
+                .extend(own.map(|(extension, file)| (extension.clone(), file.recorded())));
+        }
         let mark = |extension: &str| match extension {
             SIDECAR => Some(digest(sidecar)),
             _ => clip.beside.get(extension).map(|file| file.bytes),
@@ -266,6 +273,7 @@ impl Look {
             object: clip.video.object.clone(),
             beside,
             sent: sent.collect(),
+            objects,
             size: ByteSize::from_bytes(clip.video.bytes),
             file_modified: sidecar.created,
             etag: bare_etag(&clip.video.etag),

@@ -38,6 +38,7 @@ fn a_running_jobs_files_are_left_alone_and_known_after_a_crash() {
     let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
     let (addon, account) = (AddonId::cloud_s3(), TargetId::new("account-1").unwrap());
     let place = FakeTarget::new();
+    place.go_by_id();
     for object in ["a", "b", "clip"] {
         place.put_object(object, b"bytes");
     }
@@ -74,6 +75,7 @@ fn a_file_is_due_until_the_place_confirms_that_it_went() {
     let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
     let account = TargetId::new("account-1").unwrap();
     let place = FakeTarget::new();
+    place.go_by_id();
     let files = LinkFiles::load(&paths, &AddonId::cloud_s3(), &[]);
     let all = ["a", "b", "c"].map(str::to_owned);
     for object in &all {

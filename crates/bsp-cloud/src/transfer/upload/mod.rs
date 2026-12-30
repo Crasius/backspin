@@ -404,7 +404,7 @@ impl Uploading<'_, '_> {
             upload.clip
         );
         let uploaded = Uploaded {
-            remote: RemoteRef { object: remote.object, etag: Some(stat.etag) },
+            remote: RemoteRef { etag: Some(stat.etag), version: stat.version, ..remote },
             file: stamp,
             crc64nvme,
             verdict,
@@ -586,7 +586,7 @@ impl Uploading<'_, '_> {
             parts.saturating_sub(run.kept)
         );
         Ok(Uploaded {
-            remote: RemoteRef { object: remote.object, etag: Some(stat.etag) },
+            remote: RemoteRef { etag: Some(stat.etag), version: stat.version, ..remote },
             file: stamp,
             crc64nvme: stat.crc64nvme.filter(|_| crc64nvme.is_some()),
             verdict,

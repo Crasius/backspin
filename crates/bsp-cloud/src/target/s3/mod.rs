@@ -19,7 +19,7 @@
 //! | `stat` | `HeadObject` |
 //! | `read` | `GetObject` with `Range` and `If-Match` |
 //! | `S3Target::objects` | `ListObjectsV2` under the prefix (`list`) |
-//! | `delete` | `DeleteObject` of every version (`versions`) |
+//! | `delete` | `DeleteObject` of the recorded version (`versions`) |
 //! | `check` | the probe of `check` |
 //!
 //! `rusty-s3` has no `ListMultipartUploads`, and its `ListObjectsV2` asks for an encoding of the
@@ -76,7 +76,7 @@ use bsp_model::units::ByteSize;
 
 use self::wire::{Answer, Call, Payload, Wire};
 use super::{
-    ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, RemoteRef,
+    ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, Recorded, RemoteRef,
     RemoteStat, Resume, Session, Sink, Target, TargetError, TargetTraits, Unfinished,
 };
 use crate::http::Lines;
@@ -91,6 +91,10 @@ const SIGNED_FOR: Duration = Duration::from_secs(3600);
 pub const LINES: usize = 64;
 
 const CHECKSUM_HEADER: &str = "x-amz-checksum-crc64nvme";
+/// The header a bucket that keeps versions names an object's version in.
+const VERSION_HEADER: &str = "x-amz-version-id";
+/// The id of the one version an object has in a bucket that keeps none.
+const NO_VERSION: &str = "null";
 
 /// An S3 bucket as a target (module doc).
 pub struct S3Target {
@@ -200,15 +204,15 @@ impl S3Target {
         self.wire.send(Call { what, method: method_of(A::METHOD), url, headers, payload })
     }
 
-    /// `PutObject` or `UploadPart` of one piece; the `ETag` the target answers, and the checksum of
-    /// what it got when it says one.
+    /// `PutObject` or `UploadPart` of one piece; the `ETag` the target answers, the checksum of what
+    /// it got when it says one, and the version an object became.
     fn put(
         &self,
         object: &str,
         part: Option<(&str, u16)>,
         piece: Piece<'_>,
         checksum: bool,
-    ) -> Result<(String, Option<u64>), TargetError> {
+    ) -> Result<Put, TargetError> {
         let Piece { len, md5, crc64nvme, body, .. } = piece;
         let md5 = md5.map(Md5::to_base64);
         let crc = crc64nvme.filter(|_| checksum).map(crc64_to_base64);
@@ -226,7 +230,8 @@ impl S3Target {
         };
         let etag = answer.header("etag").map(str::to_owned);
         let etag = etag.ok_or_else(|| odd(text!("call.part"), text!("odd.no_etag")))?;
-        Ok((etag, answer.header(CHECKSUM_HEADER).and_then(crc64_from_base64)))
+        let crc64nvme = answer.header(CHECKSUM_HEADER).and_then(crc64_from_base64);
+        Ok(Put { etag, crc64nvme, version: version_in(&answer) })
     }
 
     /// `ListParts`, every page.
@@ -264,7 +269,8 @@ impl S3Target {
             return Err(odd(WHAT, text!("odd.no_length")));
         };
         let crc64nvme = answer.header(CHECKSUM_HEADER).and_then(crc64_from_base64);
-        Ok(RemoteStat { size: ByteSize::from_bytes(size), etag, crc64nvme })
+        let version = version_in(&answer);
+        Ok(RemoteStat { size: ByteSize::from_bytes(size), etag, crc64nvme, version })
     }
 
     /// `GetObject` of a range into `into`.
@@ -304,10 +310,27 @@ impl S3Target {
         if let (Some(stored), Some(found)) = (&remote.etag, answer.header("etag"))
             && bare_etag(stored) != bare_etag(found)
         {
-            return Err(TargetError::of_call(Problem::Replaced, WHAT, text!("s3.replaced")));
+            return Err(replaced(WHAT));
         }
         Ok(answer)
     }
+}
+
+/// What a `PutObject` or an `UploadPart` made.
+struct Put {
+    etag: String,
+    crc64nvme: Option<u64>,
+    version: Option<String>,
+}
+
+/// The version of the object an answer is of, in a bucket that keeps them.
+fn version_in(answer: &Answer) -> Option<String> {
+    answer.header(VERSION_HEADER).filter(|own| *own != NO_VERSION).map(str::to_owned)
+}
+
+/// Another object took the place of the one that is meant.
+fn replaced(what: Text) -> TargetError {
+    TargetError::of_call(Problem::Replaced, what, text!("s3.replaced"))
 }
 
 fn method_of(method: rusty_s3::Method) -> &'static str {
@@ -391,9 +414,9 @@ impl Target for S3Target {
             }
             None => None,
         };
-        let (etag, came) = self.put(&session.object, part, piece, session.checksum)?;
-        let crc64nvme = crc64nvme.or(came);
-        Ok(PieceDone { number, len, md5, etag, crc64nvme })
+        let put = self.put(&session.object, part, piece, session.checksum)?;
+        let crc64nvme = crc64nvme.or(put.crc64nvme);
+        Ok(PieceDone { number, len, md5, etag: put.etag, crc64nvme, version: put.version })
     }
 
     fn finish(
@@ -404,8 +427,10 @@ impl Target for S3Target {
     ) -> Result<RemoteRef, TargetError> {
         const WHAT: Text = text!("call.finish");
         let Some(upload_id) = &session.upload_id else {
-            let etag = pieces.first().map(|piece| piece.etag.clone());
-            return Ok(RemoteRef { object: session.object.clone(), etag });
+            let only = pieces.first();
+            let etag = only.map(|piece| piece.etag.clone());
+            let version = only.and_then(|piece| piece.version.clone());
+            return Ok(RemoteRef { object: session.object.clone(), etag, version });
         };
         let crc = crc64nvme.filter(|_| session.checksum).map(crc64_to_base64);
         let headers: Vec<(&str, &str)> = match &crc {
@@ -419,14 +444,15 @@ impl Target for S3Target {
         let action =
             self.bucket.complete_multipart_upload(credentials, &session.object, upload_id, etags);
         let body = answer::complete_body(pieces, session.checksum);
-        let text =
-            self.call(WHAT, action, &headers, Payload::Bytes(body.as_bytes()))?.text(WHAT)?;
+        let answer = self.call(WHAT, action, &headers, Payload::Bytes(body.as_bytes()))?;
+        let version = version_in(&answer);
+        let text = answer.text(WHAT)?;
         // The service may answer 200 and name a failure in the body.
         if let Some(error) = answer::error_in(WHAT, 200, &text) {
             return Err(error);
         }
         let etag = answer::field(&text, "ETag").ok_or_else(|| odd(WHAT, text!("odd.no_etag")))?;
-        Ok(RemoteRef { object: session.object.clone(), etag: Some(etag) })
+        Ok(RemoteRef { object: session.object.clone(), etag: Some(etag), version })
     }
 
     fn abort(&self, session: &Session) -> Result<(), TargetError> {
@@ -472,7 +498,12 @@ impl Target for S3Target {
     }
 
     fn stat(&self, remote: &RemoteRef) -> Result<RemoteStat, TargetError> {
-        self.head(&remote.object, self.keeps_checksums())
+        let stat = self.head(&remote.object, self.keeps_checksums())?;
+        let is_other = |(own, now): (&String, &String)| own != now;
+        if remote.version.as_ref().zip(stat.version.as_ref()).is_some_and(is_other) {
+            return Err(replaced(text!("call.ask")));
+        }
+        Ok(stat)
     }
 
     fn read(
@@ -496,8 +527,8 @@ impl Target for S3Target {
         self.range_of(remote, range)?.fetch_range(text!("call.read"), range, into)
     }
 
-    fn delete(&self, remote: &RemoteRef) -> Result<(), TargetError> {
-        versions::delete_all(self, &remote.object, remote.etag.as_deref())
+    fn delete(&self, own: &Recorded) -> Result<(), TargetError> {
+        versions::delete(self, own)
     }
 
     fn hang_up(&self) {

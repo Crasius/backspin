@@ -12,9 +12,13 @@ use std::path::Path;
 
 use backspin_contract::storage::ReadAddress;
 use bsp_cloud::beside::{SIDECAR, video_of};
-use bsp_cloud::target::{ByteRange, ErrorClass, Problem, RemoteRef, TargetError, read_whole};
+use bsp_cloud::target::{
+    ByteRange, ErrorClass, Problem, Recorded, RemoteRef, RemoteStat, TargetError, read_whole,
+};
+use bsp_cloud::verify::bare_etag;
 use bsp_i18n::{Kept, text};
 use bsp_model::time::WallTime;
+use bsp_model::units::ByteSize;
 
 use super::super::place::Reach;
 
@@ -33,6 +37,15 @@ pub(super) struct File {
     pub(super) bytes: u64,
     pub(super) etag: String,
     pub(super) at: Option<WallTime>,
+}
+
+impl File {
+    /// What a copy records of it.
+    pub(super) fn recorded(&self) -> Recorded {
+        let (size, etag) = (ByteSize::from_bytes(self.bytes), bare_etag(&self.etag));
+        let stat = RemoteStat { size, etag, ..RemoteStat::default() };
+        Recorded { object: self.object.clone(), stat }
+    }
 }
 
 /// A clip as it lies there.
@@ -188,7 +201,7 @@ impl<'a> Files<'a> {
 
     fn small(&self, file: &File) -> Result<Option<Vec<u8>>, TargetError> {
         let etag = (!file.etag.is_empty()).then(|| file.etag.clone());
-        let remote = RemoteRef { object: file.object.clone(), etag };
+        let remote = RemoteRef { etag, ..RemoteRef::named(file.object.clone()) };
         let mut bytes = vec![0; usize::try_from(file.bytes).unwrap_or_default()];
         let range = ByteRange { start: 0, len: file.bytes };
         let read = self.reach.target().read(&remote, range, &mut bytes)?;

@@ -116,6 +116,7 @@ fn the_list_of_parts_at_the_finish_names_each_etag_and_checksum() {
         md5: Some(crate::verify::Md5::of(b"x")),
         etag: etag.to_owned(),
         crc64nvme,
+        version: None,
     };
     let pieces = [piece(1, "\"a&b\"", Some(0xAE8B_1486_0A79_9888)), piece(2, "c", None)];
     let with = "<CompleteMultipartUpload>\
@@ -197,39 +198,4 @@ fn a_list_of_unfinished_uploads_is_read_page_by_page() {
     let no_marker = "<ListMultipartUploadsResult><IsTruncated>true</IsTruncated>\
         </ListMultipartUploadsResult>";
     assert!(unfinished_page(no_marker).is_none(), "truncated without a marker would loop");
-}
-
-#[test]
-fn a_list_of_versions_gives_every_version_and_marker_with_its_id() {
-    let xml = "<ListVersionsResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">\
-        <DeleteMarker><IsLatest>true</IsLatest><Key>a &amp; b.mp4</Key>\
-        <VersionId>4_z61_f40_d2022_m23_c004_v04_t0050</VersionId></DeleteMarker>\
-        <IsTruncated>true</IsTruncated><NextKeyMarker>a &amp; b.mp4</NextKeyMarker>\
-        <NextVersionIdMarker>v1</NextVersionIdMarker>\
-        <Version><ETag>\"85f3\"</ETag><Key>a &amp; b.mp4</Key><Size>7</Size>\
-        <VersionId> v1 </VersionId></Version></ListVersionsResult>";
-    let page = versions_page(xml).unwrap();
-    let name = "a & b.mp4".to_owned();
-    let marker = "4_z61_f40_d2022_m23_c004_v04_t0050".to_owned();
-    let of = |id: &str, etag: Option<&str>| Version {
-        key: name.clone(),
-        id: id.to_owned(),
-        etag: etag.map(str::to_owned),
-    };
-    assert_eq!(page.versions, [of("v1", Some("\"85f3\"")), of(&marker, None)]);
-    assert_eq!(page.next, Some((name, "v1".to_owned())));
-
-    let last = versions_page(
-        "<ListVersionsResult><IsTruncated>false</IsTruncated>\
-        </ListVersionsResult>",
-    );
-    assert!(last.is_some_and(|page| page.versions.is_empty() && page.next.is_none()));
-    // A list of objects, which a service without versions may answer, is not one.
-    assert!(
-        versions_page("<ListBucketResult><Contents><Key>a</Key></Contents></ListBucketResult>")
-            .is_none()
-    );
-    // A version without its id would stay after a delete.
-    let no_id = "<ListVersionsResult><Version><Key>a</Key></Version></ListVersionsResult>";
-    assert!(versions_page(no_id).is_none());
 }

@@ -114,8 +114,7 @@ fn a_file_of_another_clip_is_never_replaced() {
     let refused = refused.unwrap_err();
     assert!(matches!(refused, TransferError::Target(ref e) if e.is(Problem::Rejected)));
     assert_eq!(files_under(&folder), ["cs2/clip.json", "cs2/clip.mp4"], "nothing began");
-    let named = RemoteRef::named("cs2/clip.mp4".to_owned());
-    assert_eq!(target.is_replaced(&named, Bench::CLIP), Ok(true));
+    assert_eq!(target.names("cs2/clip.mp4", Bench::CLIP), Ok(false));
 
     // The other clip came while the upload was under way.
     fs::remove_file(there.join("clip.json")).unwrap();
@@ -138,9 +137,88 @@ fn a_file_of_another_clip_is_never_replaced() {
     target.abort(&session).unwrap();
 
     fs::write(there.join("clip.json"), Bench::SIDECAR).unwrap();
-    assert_eq!(target.is_replaced(&named, Bench::CLIP), Ok(false));
+    assert_eq!(target.names("cs2/clip.mp4", Bench::CLIP), Ok(true));
     bench.upload(&target, &video, true).unwrap();
     assert_eq!(fs::read(there.join("clip.mp4")).unwrap(), bytes(3500));
+}
+
+/// Regression: a delete took what lay under the name. A newer cut of the same clip that another PC put
+/// there stays, also one as long and written at the same time, and so does whatever anybody writes to
+/// the file; the recorded file goes, and without a word of its sum where nobody touched it.
+#[test]
+fn a_delete_takes_the_recorded_file_and_no_other_one() {
+    let bench = Bench::new("share-delete");
+    let (folder, target) = share(&bench);
+    let there = folder.join("cs2").join("clip.mp4");
+    let send = |len| {
+        let video = bench.file("clips/cs2/clip.mp4", len);
+        let remote = bench.upload(&target, &video, true).unwrap().remote;
+        let stat = target.stat(&remote).unwrap();
+        assert!(remote.version.is_some() && stat.version == remote.version);
+        Recorded { object: remote.object, stat }
+    };
+    let first = send(3500);
+    let second = send(1800);
+    assert_eq!(target.delete(&first).unwrap_err().problem, Problem::Replaced);
+    assert_eq!(fs::read(&there).unwrap(), bytes(1800), "the newer cut is another PC's");
+
+    let mut other = bytes(1800);
+    other[1200] ^= 1;
+    let written = fs::metadata(&there).unwrap().modified().unwrap();
+    fs::write(&there, &other).unwrap();
+    fs::File::options().write(true).open(&there).unwrap().set_modified(written).unwrap();
+    assert_eq!(target.delete(&second).unwrap_err().problem, Problem::Replaced);
+    assert_eq!(fs::read(&there).unwrap(), other, "as long and as old, and another one");
+
+    // A backup program that touches the file leaves its bytes, and those are what was recorded.
+    fs::write(&there, bytes(1800)).unwrap();
+    target.delete(&second).unwrap();
+    assert!(!there.exists());
+    assert_eq!(target.delete(&second).unwrap_err().problem, Problem::Missing);
+
+    // Nobody touched this one: a record whose sum is nonsense shows that it is not read back.
+    let mut own = send(1800);
+    own.stat.crc64nvme = Some(1);
+    target.delete(&own).unwrap();
+    assert!(!there.exists());
+    fs::write(&there, b"").unwrap();
+    let nothing = Recorded { object: own.object, ..Recorded::default() };
+    assert_eq!(target.delete(&nothing).unwrap_err().problem, Problem::Replaced, "says nothing");
+}
+
+/// While somebody writes the file, it is neither deleted nor taken for the recorded one.
+#[test]
+fn a_file_somebody_has_open_stays() {
+    let bench = Bench::new("share-open");
+    let (folder, target) = share(&bench);
+    let video = bench.file("clips/cs2/clip.mp4", 1800);
+    let remote = bench.upload(&target, &video, true).unwrap().remote;
+    let own = Recorded { object: remote.object.clone(), stat: target.stat(&remote).unwrap() };
+    let there = folder.join("cs2").join("clip.mp4");
+    let open = fs::File::options().write(true).open(&there).unwrap();
+    assert_eq!(target.delete(&own).unwrap_err().class(), crate::target::ErrorClass::Later);
+    assert!(there.exists());
+    drop(open);
+    target.delete(&own).unwrap();
+    assert!(!there.exists());
+}
+
+/// Whose a video is says the sidecar beside it alone; without one, or with one that does not read, it
+/// is somebody else's.
+#[test]
+fn a_video_without_a_sidecar_that_reads_is_nobodys() {
+    let bench = Bench::new("share-names");
+    let (folder, target) = share(&bench);
+    let there = folder.join("cs2");
+    let names = || target.names("cs2/clip.mp4", Bench::CLIP);
+    assert_eq!(names(), Ok(true), "nothing is there");
+    fs::create_dir_all(&there).unwrap();
+    fs::write(there.join("clip.mp4"), b"video").unwrap();
+    assert_eq!(names(), Ok(false));
+    fs::write(there.join("clip.json"), b"{\"id\":").unwrap();
+    assert_eq!(names(), Ok(false));
+    fs::write(there.join("clip.json"), Bench::SIDECAR).unwrap();
+    assert_eq!(names(), Ok(true));
 }
 
 /// The share target with part `at` refused as a cut line would: the transfer stops there and
@@ -189,8 +267,8 @@ impl Target for Cut<'_> {
     fn read(&self, r: &RemoteRef, range: ByteRange, into: &mut [u8]) -> Result<usize, TargetError> {
         self.inner.read(r, range, into)
     }
-    fn delete(&self, remote: &RemoteRef) -> Result<(), TargetError> {
-        self.inner.delete(remote)
+    fn delete(&self, own: &Recorded) -> Result<(), TargetError> {
+        self.inner.delete(own)
     }
     fn hang_up(&self) {
         self.inner.hang_up();
@@ -228,7 +306,7 @@ fn a_copy_of_an_earlier_build_is_still_proven_by_the_name_it_has() {
     bench.file("share/cs2/one.mp4", 800);
     bench.file("share/cs2/two.mp4", 1800);
     let stat = |name: &str, etag: Option<String>| {
-        target.stat(&RemoteRef { object: format!("cs2/{name}.mp4"), etag }).unwrap()
+        target.stat(&RemoteRef { etag, ..RemoteRef::named(format!("cs2/{name}.mp4")) }).unwrap()
     };
     let one = expected_etag(&[Md5::of(&data)], true);
     let more = bytes(1800);

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
-use crate::{CloudCopy, TargetId};
+use crate::{CloudCopy, Objects, TargetId};
 use bsp_media::test_support::{AAC_FRAME, PRIMING, fixture};
 use bsp_media::{ClipTrack, ClipWriter, Mp4File, Sample};
 use bsp_model::ids::ClipId;
@@ -15,8 +15,8 @@ use bsp_model::units::{Bitrate, ByteSize};
 
 use super::{Cache, Near, Placement, Stream, StreamEnv, StreamSetup, StreamedClip};
 use crate::target::{
-    ByteRange, ObjectPlan, Piece, PieceDone, Probe, Problem, RemoteRef, RemoteStat, Resume,
-    Session, Sink, Target, TargetError, TargetTraits, Unfinished,
+    ByteRange, ObjectPlan, Piece, PieceDone, Probe, Problem, Recorded, RemoteRef, RemoteStat,
+    Resume, Session, Sink, Target, TargetError, TargetTraits, Unfinished,
 };
 use crate::verify::Md5;
 use crate::wait::StepClock;
@@ -181,8 +181,8 @@ impl<T: Target> Target for Slow<T> {
         }
         Ok(came)
     }
-    fn delete(&self, remote: &RemoteRef) -> Result<(), TargetError> {
-        self.inner.delete(remote)
+    fn delete(&self, own: &Recorded) -> Result<(), TargetError> {
+        self.inner.delete(own)
     }
     fn hang_up(&self) {
         self.gate().hang_ups += 1;
@@ -254,6 +254,7 @@ pub fn copy_of(object: &str, bytes: &[u8]) -> CloudCopy {
     CloudCopy {
         beside: std::collections::BTreeMap::new(),
         sent: std::collections::BTreeMap::new(),
+        objects: Objects::default(),
         target: TargetId::new("fake").unwrap(),
         object: object.to_owned(),
         size: ByteSize::from_bytes(u64::try_from(bytes.len()).unwrap()),

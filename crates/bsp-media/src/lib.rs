@@ -14,6 +14,8 @@
 //!   lists that hide the audio priming.
 //! - Reader ([`read`]): [`Mp4File`] opens both layouts into sample tables and reads samples on
 //!   demand; truncated and garbage input ends in typed errors ([`MediaError`]).
+//! - A clip that comes in parts ([`held`]): the map of what is here and the source that plays from
+//!   the files the parts lie in.
 //! - [`trim`](mod@trim): from the keyframe before the in point, with an edit list that starts presentation
 //!   exactly at the in frame and ends after the out frame; audio cut to match.
 //! - [`decode`]: AAC through symphonia, and [`Frame`], the picture a GPU decoder hands over.
@@ -27,6 +29,7 @@ pub mod codec;
 pub mod decode;
 mod edit;
 mod error;
+pub mod held;
 pub mod probe;
 pub mod read;
 pub mod sound;

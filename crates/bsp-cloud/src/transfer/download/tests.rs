@@ -24,7 +24,9 @@ fn download(
     copy: &CloudCopy,
 ) -> Result<Downloaded, TransferError> {
     let dest = &bench.path(BACK);
-    bench.with(target, |transfer| transfer.download(Bringing { copy, dest, map: None }, &|_, _| {}))
+    bench.with(target, |transfer| {
+        transfer.download(Bringing { copy, dest, map: None, held: None }, &|_, _| {})
+    })
 }
 
 /// The files in the folder of `path`.
@@ -129,7 +131,7 @@ fn a_download_tells_how_far_it_is_up_to_the_copys_size() {
         heard.lock().unwrap().push((done, total));
         more.notify_all();
     };
-    let bringing = Bringing { copy: &copy, dest: &bench.path(BACK), map: None };
+    let bringing = Bringing { copy: &copy, dest: &bench.path(BACK), map: None, held: None };
     bench.with(&watched, |transfer| transfer.download(bringing, &told)).unwrap();
     let heard = heard.lock().unwrap();
     assert_eq!((heard.first(), heard.last()), (Some(&(0, 3500)), Some(&(3500, 3500))));
@@ -153,7 +155,7 @@ fn ranges_come_side_by_side_on_every_lane() {
             Ok(())
         }),
     };
-    let bringing = Bringing { copy: &copy, dest: &bench.path(BACK), map: None };
+    let bringing = Bringing { copy: &copy, dest: &bench.path(BACK), map: None, held: None };
     let back = bench.with(&watched, |transfer| transfer.download(bringing, &|_, _| {})).unwrap();
     assert!(back.proven);
     assert_eq!(fs::read(bench.path(BACK)).unwrap(), bytes(8500));
@@ -172,7 +174,7 @@ fn a_download_with_a_map_goes_on_and_fetches_again_what_the_disk_does_not_hold()
         let crc64nvme = is_summed.then(|| Crc64Nvme::of(&bytes(3500)));
         let copy = CloudCopy { crc64nvme, ..copy };
         let (dest, map) = (bench.path(BACK), bench.path("downloads/7.json"));
-        let bringing = Bringing { copy: &copy, dest: &dest, map: Some(&map) };
+        let bringing = Bringing { copy: &copy, dest: &dest, map: Some(&map), held: None };
         let reads = Mutex::new(Vec::new());
         let bring = |last: u64| {
             let on_read = Box::new(|range: ByteRange| {
@@ -212,7 +214,7 @@ fn what_came_goes_when_the_object_is_another_or_the_map_is_old() {
     let (dest, map) = (bench.path(BACK), bench.path("downloads/7.json"));
     let begin = |copy: &CloudCopy| {
         target.fail_next(Call::Read, 1, &TargetError::new(Problem::KeysRefused, "test"));
-        let bringing = Bringing { copy, dest: &dest, map: Some(&map) };
+        let bringing = Bringing { copy, dest: &dest, map: Some(&map), held: None };
         assert!(bench.with(&target, |own| own.download(bringing, &|_, _| {})).is_err());
         beside(&dest)
     };
@@ -254,7 +256,7 @@ fn a_download_replaces_no_file() {
                 Ok(())
             }),
         };
-        let bringing = Bringing { copy: &copy, dest: &dest, map: None };
+        let bringing = Bringing { copy: &copy, dest: &dest, map: None, held: None };
         let failed = bench.with(&watched, |own| own.download(bringing, &|_, _| {}));
         assert!(matches!(failed, Err(TransferError::File { .. })), "{failed:?}");
         assert_eq!(fs::read(&dest).unwrap(), b"what was there");

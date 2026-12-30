@@ -13,9 +13,9 @@ use std::io;
 use bsp_model::clip::{ClipCopy, Sidecar};
 use serde_json::{Map, Value};
 
-use super::ops::file_stem_for;
-use super::patch::{BROUGHT_BACK, came_back, raise_version};
-use super::{ClipEntry, ClipName, catalogue, input, picture, read_listed};
+use super::{ClipName, file_stem_for};
+use crate::library::patch::{BROUGHT_BACK, came_back, raise_version};
+use crate::library::{ClipEntry, catalogue, input, picture, read_listed};
 use crate::{AppPaths, atomic};
 
 /// What lies beside the video of a clip on a target, as far as it is there.

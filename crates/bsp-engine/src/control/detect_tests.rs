@@ -11,6 +11,7 @@ use std::sync::{Weak, mpsc};
 use bsp_capture::{GameSighting, WatchEvent};
 use bsp_i18n::Text;
 use bsp_integration::Game;
+use bsp_media::codec::FrameSample;
 use bsp_model::clip::Sidecar;
 use bsp_model::event::{ClipDefault, Confidence, EventDef, EventSource, Mark, Role, Words};
 use bsp_model::game::GameIntegration;
@@ -67,7 +68,7 @@ fn frame_pts(n: i64) -> Timestamp {
 fn filled_ring() -> Arc<SharedRing> {
     let ring = SharedRing::new(ByteSize::from_mib(64), TimeSpan::from_secs(300));
     for n in 0..RING_FRAMES {
-        ring.push_video(frame_pts(n), n % 60 == 0, &[7; 64]);
+        ring.push_video(frame_pts(n), n % 60 == 0, FrameSample::Whole(&[7; 64]));
     }
     Arc::new(ring)
 }
@@ -479,7 +480,7 @@ impl Harness {
 /// every second.
 fn fill(ring: &SharedRing, next: &mut i64, now: Timestamp) {
     while frame_pts(*next) <= now {
-        ring.push_video(frame_pts(*next), *next % 60 == 0, &[7; 64]);
+        ring.push_video(frame_pts(*next), *next % 60 == 0, FrameSample::Whole(&[7; 64]));
         *next += 1;
     }
 }

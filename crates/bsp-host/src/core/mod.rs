@@ -456,6 +456,7 @@ impl Core {
                 } else {
                     self.ended(&start.0, run, why, true);
                 }
+                self.let_clips_rest();
             }
             Event::Finished { key, result } => self.finish(&key, result),
             Event::Progress { key, data } => {

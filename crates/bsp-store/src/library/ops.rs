@@ -13,6 +13,7 @@
 //! **Who takes a name** for a new clip holds it until the clip stands there: [`name`].
 
 mod name;
+mod remote;
 
 use std::fs;
 use std::io;
@@ -25,6 +26,7 @@ use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
 pub use name::ClipName;
+pub use remote::{Beside, add_remote};
 
 use super::lock::{self, ClipLock};
 use super::scan::wall_time;

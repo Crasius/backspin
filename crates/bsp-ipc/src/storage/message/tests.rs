@@ -26,6 +26,7 @@ fn every_to_storage() -> Vec<ToStorage> {
         ToStorage::Invoke { job: 7, action: action::DELETE_REMOTE.to_owned(), clip: Some(clip()) },
         ToStorage::Cancel { job: 7 },
         ToStorage::OpenStream { stream: 2, clip: clip(), near: true },
+        ToStorage::ReadStream { stream: 2, track: 0, want: Want::Waits { offset: 7, len: 9 } },
         ToStorage::CloseStream { stream: 2 },
     ]
 }
@@ -67,8 +68,8 @@ fn every_from_storage() -> Vec<FromStorage> {
     let track = Track {
         len: 9,
         identity: "e".to_owned(),
-        pipes: vec!["p".to_owned()],
-        layout_pipe: Some("l".to_owned()),
+        folder: "f".to_owned(),
+        layout: Some("l".to_owned()),
     };
     vec![
         FromStorage::Welcome { version: VERSION, id: "cloud-s3".to_owned() },
@@ -88,6 +89,7 @@ fn every_from_storage() -> Vec<FromStorage> {
         },
         FromStorage::Failed { job: 7, sentence: "The bucket did not answer.".to_owned() },
         FromStorage::Opened { stream: 2, tracks: vec![track] },
+        FromStorage::Held { stream: 2, track: 0, map: vec![1, 2] },
         FromStorage::StreamFailed { stream: 2, sentence: "No copy.".to_owned(), retry: false },
         FromStorage::StreamState {
             stream: 2,

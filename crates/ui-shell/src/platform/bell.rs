@@ -1,19 +1,33 @@
-//! What a player's thread sleeps on ([`Bell`]): until a time, until another thread rings, or until
-//! the desktop took the last picture. The time is exact to a fraction of a millisecond; the standard
-//! library's waits end with the system's timer, up to 16 ms late, which is two pictures at 144 a
-//! second.
+//! What a player's thread and the window's sleep on ([`Bell`]): until a time, until another thread
+//! rings, or until the desktop took the last picture. The time is exact to a fraction of a millisecond;
+//! the standard library's waits end with the system's timer, up to 16 ms late, which is two pictures at
+//! 144 a second.
+//!
+//! The window's thread sleeps here rather than in winit's loop because a ring costs both sides less than
+//! a message to the window, a third of what a playhead that moves had cost.
 #![expect(unsafe_code, reason = "Windows events, a timer and the wait for them")]
 
 use std::time::Duration;
 
-use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
+use windows::Win32::Foundation::{HANDLE, WAIT_EVENT, WAIT_OBJECT_0};
 use windows::Win32::System::Threading::{
     CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateEventW, CreateWaitableTimerExW, INFINITE,
     SetEvent, SetWaitableTimer, TIMER_ALL_ACCESS, WaitForMultipleObjects,
 };
+use windows::Win32::UI::WindowsAndMessaging::{
+    MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, QS_ALLINPUT,
+};
 use windows::core::Owned;
 
 use crate::error::{CallContext as _, DrawError};
+
+/// What ended a sleep of the window's thread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Woke {
+    Rang(Rang),
+    /// The window has a message to take.
+    Message,
+}
 
 /// What ended a sleep.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +50,22 @@ pub(crate) struct Bell {
 unsafe impl Send for Bell {}
 // SAFETY: as above.
 unsafe impl Sync for Bell {}
+
+impl Rang {
+    fn of(woke: WAIT_EVENT) -> Self {
+        match woke.0.wrapping_sub(WAIT_OBJECT_0.0) {
+            0 => Self::Bell,
+            2 => Self::Slot,
+            // The timer, or a wait that failed, which must not become a sleep without end.
+            _ => Self::Late,
+        }
+    }
+}
+
+/// The handles to wait for: the last only with a slot.
+fn some_of(all: &[HANDLE; 3], slot: Option<HANDLE>) -> &[HANDLE] {
+    if slot.is_some() { all } else { &all[..2] }
+}
 
 impl Bell {
     pub(crate) fn new() -> Result<Self, DrawError> {
@@ -61,23 +91,33 @@ impl Bell {
 
     /// Sleeps until somebody rings, `slot` is free or `most` is over; none sleeps as long as it takes.
     pub(crate) fn listen(&self, slot: Option<HANDLE>, most: Option<Duration>) -> Rang {
-        let mut all = [*self.rung, *self.timer, HANDLE::default()];
-        let mut count = 2;
-        if let Some(slot) = slot {
-            all[2] = slot;
-            count = 3;
-        }
         if !self.set(most) {
             return Rang::Late;
         }
+        let all = self.handles(slot);
         // SAFETY: live handles of ours or the caller's.
-        let woke = unsafe { WaitForMultipleObjects(&all[..count], false, INFINITE) };
-        match woke.0.wrapping_sub(WAIT_OBJECT_0.0) {
-            0 => Rang::Bell,
-            2 => Rang::Slot,
-            // The timer, or a wait that failed, which must not become a sleep without end.
-            _ => Rang::Late,
+        let woke = unsafe { WaitForMultipleObjects(some_of(&all, slot), false, INFINITE) };
+        Rang::of(woke)
+    }
+
+    /// The same on a thread with a window, whose messages end the sleep too; those that came before
+    /// count.
+    pub(crate) fn attend(&self, slot: Option<HANDLE>, most: Option<Duration>) -> Woke {
+        if !self.set(most) {
+            return Woke::Rang(Rang::Late);
         }
+        let all = self.handles(slot);
+        let some = some_of(&all, slot);
+        // SAFETY: as above; the call takes no message out of the queue.
+        let woke = unsafe {
+            MsgWaitForMultipleObjectsEx(Some(some), INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
+        };
+        let is_message = woke.0.wrapping_sub(WAIT_OBJECT_0.0) as usize == some.len();
+        if is_message { Woke::Message } else { Woke::Rang(Rang::of(woke)) }
+    }
+
+    fn handles(&self, slot: Option<HANDLE>) -> [HANDLE; 3] {
+        [*self.rung, *self.timer, slot.unwrap_or_default()]
     }
 
     /// Sets the timer to end in `most`, or never; false when that is over or cannot be.

@@ -8,7 +8,8 @@
 //!   makes the link [`LinkState::Ready`]; anything else makes it [`LinkState::Refused`] and the
 //!   connection is dropped. Before `Ready` the app sends nothing else.
 //! - **What the add-on pushes** (status, slots, a job's progress and end, a stream's tracks and
-//!   state, a changed clip) lands on the board under one short lock; the frame reads it.
+//!   state, a changed clip) lands on the board under one short lock; the frame reads it. What came of
+//!   an open clip goes straight to its reader (`super::stream`).
 //! - **A menu's ask** ([`Board::ask`]): the board keeps the offers of the last ask, of every clip
 //!   it named, and the clips whose offer has not come; an offer of an older ask, or of a clip the
 //!   ask did not name, is dropped. So what a board keeps is bounded by the selection.
@@ -35,10 +36,10 @@ use bsp_ipc::storage::message::slot::{MAX_SLOTS, Phase};
 use bsp_ipc::storage::message::{
     ClipOffer, ClipSlot, FromStorage, Outcome, Progress, Status, StreamState, ToStorage, Track,
 };
+use bsp_media::held::{HeldMap, HeldStream};
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
 
 use super::Storage;
-use super::stream::PipeStream;
 
 /// What a transport hands the link.
 pub enum Incoming {
@@ -108,7 +109,7 @@ pub struct Board {
     pub notes: Vec<Note>,
     /// Streams waiting for `Opened`, and the tracks of open ones.
     pub opening: Vec<(u32, Sender<Opened>)>,
-    pub streams: Vec<(u32, Vec<PipeStream>)>,
+    pub streams: Vec<(u32, Vec<HeldStream>)>,
     /// The number of the app's last `ClipActions` ask (`super::Addons::ask_offers`; module doc).
     pub ask: u64,
     /// The offers of the clips of the last ask, by clip: those that came for it, and those of
@@ -179,9 +180,18 @@ impl Board {
                 tracing::warn!("add-on {id}: {what} failed: {reason}");
             }
             FromStorage::Actions { ask, offers } => self.offered(ask, offers),
-            FromStorage::Started { .. } | FromStorage::StreamState { .. } => {}
+            // A map goes to its track without the board (`LinkThread::connect`).
+            FromStorage::Started { .. }
+            | FromStorage::StreamState { .. }
+            | FromStorage::Held { .. } => {}
         }
         true
+    }
+
+    /// The reader of track `track` of the open stream `stream`.
+    fn reader(&self, stream: u32, track: u32) -> Option<HeldStream> {
+        let (_, tracks) = self.streams.iter().find(|(open, _)| *open == stream)?;
+        tracks.get(usize::try_from(track).ok()?).cloned()
     }
 
     /// The clips' slots as they are now; the ones that got done since the last are noted.
@@ -424,6 +434,14 @@ impl LinkThread {
             (Arc::clone(&self.shared), Arc::clone(&self.wake), self.control.clone());
         let id = self.storage.id.to_string();
         let deliver: Deliver = Box::new(move |incoming| {
+            if let Incoming::Message(FromStorage::Held { stream, track, map }) = &incoming {
+                // For the reader alone, who wakes the app when the timeline shows another part.
+                let reader = shared.board().reader(*stream, *track);
+                if let Some((reader, map)) = reader.zip(HeldMap::decode(map)) {
+                    reader.came(map);
+                }
+                return;
+            }
             let mut board = shared.board();
             if !board.take(&id, incoming) {
                 // Before a waiter sees the end: its redial comes after this drop.

@@ -33,6 +33,7 @@ pub(super) fn player(clock: &Arc<ManualClock>, audio: &Arc<Shared>) -> Core {
         clock: Arc::clone(clock) as Arc<dyn Clock>,
         sound: Sound::Off,
         wake: Arc::new(|| {}),
+        redraw: Arc::new(|| {}),
     };
     let mut player = Core::new(env, None);
     let samples: Vec<SampleInfo> = (0..90_u32)

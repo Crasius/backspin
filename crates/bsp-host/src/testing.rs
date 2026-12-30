@@ -3,7 +3,6 @@
 
 use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use backspin_contract::Blob;
@@ -75,8 +74,8 @@ pub struct Clips {
 impl Clips {
     pub fn read(paths: AppPaths) -> Self {
         let library = Library::default();
-        let mut desk = Desk::new(paths, PathBuf::new(), library.clone(), Box::new(|_| {}));
-        desk.scan();
+        let mut desk = Desk::new(paths, None, library.clone(), Box::new(|_| {}));
+        desk.load();
         Self { library, desk, wall: Wall::default() }
     }
 
@@ -88,11 +87,14 @@ impl Clips {
     /// Reads these again; an empty list means all.
     pub fn look(&mut self, clips: &[ClipId]) {
         self.desk.look(clips);
+        self.desk.tell_news(&[]);
     }
 
     /// Changes clips for the add-on `addon`: which ones changed, and how it went.
     pub fn change(&mut self, addon: &str, op: &ClipOp) -> (Vec<ClipId>, Result<(), Fault>) {
-        self.desk.change(addon, op)
+        let done = self.desk.change(addon, op);
+        self.desk.tell_news(&[]);
+        done
     }
 
     /// What a view of `addon` about `about` gets; `None` when its one clip is gone.

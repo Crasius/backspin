@@ -33,7 +33,7 @@ use serde::{Deserialize, Serialize};
 pub use action::{Action, ClipOffer, Outcome};
 pub use slot::{ClipSlot, Phase, Progress};
 pub use status::Status;
-pub use stream::{StreamState, Track};
+pub use stream::{StreamState, Track, Want};
 
 /// What the app asks a storage.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,6 +93,12 @@ pub enum ToStorage {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         near: bool,
     },
+    /// The reader of track `track` of stream `stream` says where it is or what it waits for.
+    ReadStream {
+        stream: u32,
+        track: u32,
+        want: Want,
+    },
     CloseStream {
         stream: u32,
     },
@@ -112,6 +118,7 @@ impl ToStorage {
             Self::Invoke { .. } => "Run the action",
             Self::Cancel { .. } => "Cancel",
             Self::OpenStream { .. } => "Open stream",
+            Self::ReadStream { .. } => "Read stream",
             Self::CloseStream { .. } => "Close stream",
         }
     }
@@ -153,6 +160,9 @@ pub enum FromStorage {
     Failed { job: u64, sentence: String },
     /// Stream `stream` is open: its one or two tracks.
     Opened { stream: u32, tracks: Vec<Track> },
+    /// What is on this PC of track `track` of stream `stream` by now, as `bsp_media::held::HeldMap`
+    /// writes it (`stream`, The map).
+    Held { stream: u32, track: u32, map: Vec<u8> },
     /// Stream `stream` could not be opened; `retry` says whether "Try again" makes sense.
     StreamFailed { stream: u32, sentence: String, retry: bool },
     StreamState {

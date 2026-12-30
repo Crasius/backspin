@@ -6,7 +6,6 @@ use std::path::Path;
 use bsp_cloud::CloudCopy;
 use bsp_cloud::gate::WaitReason;
 use bsp_cloud::target::{RemoteRef, Target};
-use bsp_ipc::storage::block::{ANSWER_HEAD, BLOCK_LEN, BlockStatus};
 use bsp_ipc::storage::message::action::{BRING_BACK, UPLOAD_NOW};
 use bsp_ipc::storage::message::{FromStorage, ToStorage};
 use bsp_model::ids::ClipId;
@@ -14,7 +13,7 @@ use bsp_model::stats::RecorderState;
 use bsp_storage::pacing::Steps;
 use bsp_storage::testing::{Recorder, in_game};
 
-use crate::net::{Server, ask_block, changed, cloud_on, copy_is_up, open_cold};
+use crate::net::{Server, changed, cloud_on, copy_is_up, play};
 use crate::proxy::Proxy;
 use crate::rig::{FakeApp, Rig, WALL, open_the_gates, recorder as recorder_at, steps, walk};
 
@@ -116,13 +115,8 @@ fn net_while_a_game_is_reported_only_the_owners_upload_and_stream_dial() {
     the_owners_upload_goes((&app, steps), &recorder, &proxy, own_id);
     assert_eq!(Rig::sidecar(&big).copies, [], "the big clip, due by its age, is not up");
 
-    let mut into = vec![0_u8; BLOCK_LEN + ANSWER_HEAD];
-    let (now, _ahead) = open_cold(&rig, &app, 1, &small_id.to_string());
-    let answer = ask_block(&now, 1, 0, &mut into).expect("the storage serves the pipe");
-    assert_eq!(answer.status, BlockStatus::Ok, "the stream the app opened is served");
-    let len = usize::try_from(answer.len).unwrap();
     let local = std::fs::read(&small).expect("the video stays");
-    assert_eq!(&into[ANSWER_HEAD..ANSWER_HEAD + len], &local[..len], "the clip's own bytes");
+    assert!(play(&app, 1, &small_id.to_string(), MIB) == local, "the clip's own bytes");
     app.send(&ToStorage::CloseStream { stream: 1 });
 
     let target = server.target(&prefix, false);

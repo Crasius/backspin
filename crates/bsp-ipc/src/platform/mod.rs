@@ -3,13 +3,11 @@
 //! call of the crate lives here behind a safe function; raw handles never leave the module.
 #![expect(unsafe_code, reason = "Win32 pipe, event, token and mutex calls; one call per block")]
 
-mod data_pipe;
 mod handle;
 mod mutex;
 mod pipe;
 mod security;
 
-pub(crate) use data_pipe::{accept as accept_data, listen as listen_data};
 pub(crate) use handle::{Event, EventReset, wait_any};
 pub(crate) use mutex::NamedMutex;
 pub(crate) use pipe::{Connect, Instance, Open, Pipe, ReadEnd, WriteEnd, is_name_taken};

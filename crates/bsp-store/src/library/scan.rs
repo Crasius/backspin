@@ -71,7 +71,7 @@ fn read_at(video_path: &Path, on_copy: bool) -> io::Result<ClipEntry> {
 }
 
 /// The size and time of a clip whose video is here: the video's.
-fn of_video(video: &Metadata) -> (ByteSize, WallTime) {
+pub(super) fn of_video(video: &Metadata) -> (ByteSize, WallTime) {
     (ByteSize::from_bytes(video.len()), video.modified().map_or(WallTime::default(), wall_time))
 }
 

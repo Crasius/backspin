@@ -84,12 +84,9 @@ fn the_storage_pipe_carries_its_messages() {
 fn the_names_are_by_the_storages_id() {
     let control = storage_pipe_name("cloud-s3").unwrap();
     assert!(control.starts_with(r"\\.\pipe\Backspin-Addon.cloud-s3."), "{control}");
-    let data = storage_data_pipe_name("share", 3, 1).unwrap();
-    assert!(data.starts_with(r"\\.\pipe\Backspin-AddonData.share.3.1."), "{data}");
     assert_eq!(storage_instance("cloud-s3").unwrap(), "Addon.cloud-s3");
     for bad in ["", "..", r"a\b", "Cloud", "a.b"] {
         assert!(storage_pipe_name(bad).is_err(), "{bad:?}");
-        assert!(storage_data_pipe_name(bad, 0, 0).is_err(), "{bad:?}");
         assert!(storage_instance(bad).is_err(), "{bad:?}");
     }
 }

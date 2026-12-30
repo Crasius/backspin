@@ -12,7 +12,7 @@ use std::io;
 use std::path::Path;
 
 use super::database;
-use crate::platform::{NamedEvent, set_named};
+use crate::platform::{End, NamedEvent, set_named};
 
 /// Who follows the library while it runs. Everybody else reads the catalogue when it needs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,28 +36,31 @@ impl Reader {
 
 /// A reader's bell (module doc).
 #[derive(Debug)]
-pub struct Bell(NamedEvent);
+pub struct Bell {
+    event: NamedEvent,
+    end: End,
+}
 
 impl Bell {
     /// The bell of `reader` of the catalogue at `file`.
     pub(super) fn of(reader: Reader, file: &Path) -> io::Result<Self> {
-        NamedEvent::make(&reader.event(file)).map(Self)
+        Ok(Self { event: NamedEvent::make(&reader.event(file))?, end: End::new()? })
     }
 
-    /// Blocks until somebody rang since the last wait.
-    pub fn wait(&self) -> io::Result<()> {
-        self.0.wait()
+    /// Blocks until somebody rang since the last wait; false once the bell is [`Self::silence`]d.
+    pub fn wait(&self) -> io::Result<bool> {
+        self.event.wait_until(&self.end)
+    }
+
+    /// Ends the wait for good. A ring that comes now is the next reader's.
+    pub fn silence(&self) {
+        self.end.come();
     }
 
     /// Whether somebody rang since the last wait.
     #[cfg(test)]
     pub(super) fn has_rung(&self) -> bool {
-        self.0.is_set()
-    }
-
-    /// Wakes the reader from its own process.
-    pub fn ring(&self) {
-        self.0.set();
+        self.event.is_set()
     }
 }
 

@@ -1,3 +1,4 @@
+use bsp_media::codec::FrameSample;
 use bsp_media::{AudioSpec, TrackSpec, VideoSpec};
 use bsp_model::clip::AudioTrackKind;
 use bsp_model::time::{TimeSpan, Timestamp};
@@ -156,7 +157,7 @@ fn a_clip_while_an_audio_spec_changes_pairs_each_spec_with_its_own_packets() {
         AudioPublished::First
     );
     for n in 0..60 {
-        ring.push_video(slot(origin, n), n == 0, &[1; 500]);
+        ring.push_video(slot(origin, n), n == 0, FrameSample::Whole(&[1; 500]));
     }
     for k in 0..40 {
         ring.push_audio(AudioTrackKind::Game, aac(origin, k), &[2; 100]);
@@ -186,7 +187,7 @@ fn a_clip_while_an_audio_spec_changes_pairs_each_spec_with_its_own_packets() {
     assert!(cleared, "the generation began");
     // The new spec over the new packets only.
     for n in 60..120 {
-        ring.push_video(slot(origin, n), n == 60, &[1; 500]);
+        ring.push_video(slot(origin, n), n == 60, FrameSample::Whole(&[1; 500]));
     }
     ring.push_audio(AudioTrackKind::Game, aac(origin, 50), &[3; 100]);
     let end = slot(origin, 119);

@@ -33,6 +33,7 @@ use ui_widgets::controls::filmstrip::preview::{UNDER_CARD, UNDER_POPUP, preview_
 use ui_widgets::controls::filmstrip::{self, Look, Strip, Tick};
 
 use super::act::{self, Intent};
+use super::marks::Playhead;
 use super::session::Grab;
 use super::{Mode, Stage, details};
 use crate::logic::moments::{self, Detail};
@@ -93,6 +94,7 @@ pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect, look: Look) {
     let held = stage.strips.drawn(&key, (stage.tick.pass, stage.tick.now));
     let (cells, aspect) =
         held.map_or((&[][..], 16.0 / 9.0), |strip| (&strip.cells[..], strip.aspect));
+    let line = Playhead::of(stage.player, stage.session);
     let shown = Strip {
         frames: cells,
         frame_aspect: aspect,
@@ -100,15 +102,14 @@ pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect, look: Look) {
         ticks: &ticks,
         kept: is_trim.then_some(kept_at),
         playhead: Some(playhead),
+        follow: Some(&|painter, rect, shapes| line.paint(painter, rect, shapes)),
         hover,
         look,
     };
     let palette = palette_of(ui, look);
     shown.paint(ui.painter(), rect, &palette);
     if let Some(buffered) = &stage.buffered {
-        // Above the kept part's border where the strip draws one (module doc).
-        let raised = if is_trim && look == Look::Panel { tokens::KEPT_BORDER } else { 0.0 };
-        band(ui.painter(), rect, (&buffered.spans, raised), palette.accent);
+        band(ui.painter(), rect, (&buffered.spans, is_trim && look == Look::Panel), palette.accent);
     }
 
     let Some((at, edge, time)) = popup else { return };
@@ -164,9 +165,15 @@ fn event_ticks(stage: &Stage<'_>) -> Vec<Tick> {
     ticks.collect()
 }
 
-/// Paints the buffered band along the foot of the strip at `rect`, `raised` points above it
-/// (module doc).
-fn band(painter: &Painter, rect: Rect, (spans, raised): (&[(f32, f32)], f32), ink: egui::Color32) {
+/// Paints the buffered band along the foot of the strip at `rect`, above the kept part's border when the
+/// strip has one there (module doc).
+fn band(
+    painter: &Painter,
+    rect: Rect,
+    (spans, has_border): (&[(f32, f32)], bool),
+    ink: egui::Color32,
+) {
+    let raised = if has_border { tokens::KEPT_BORDER } else { 0.0 };
     let edge = egui::Color32::BLACK.gamma_multiply(BAND_EDGE);
     let bottom = rect.bottom() - raised;
     let top = bottom - BAND;

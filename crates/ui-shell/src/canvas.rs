@@ -50,6 +50,27 @@ impl Canvas {
     }
 }
 
+/// What `area` and `other` share, if anything.
+pub(crate) fn shared(area: RECT, other: RECT) -> Option<RECT> {
+    let both = RECT {
+        left: area.left.max(other.left),
+        top: area.top.max(other.top),
+        right: area.right.min(other.right),
+        bottom: area.bottom.min(other.bottom),
+    };
+    (both.left < both.right && both.top < both.bottom).then_some(both)
+}
+
+/// The smallest area around `other` and what there is of `area`.
+pub(crate) fn around(area: Option<RECT>, other: RECT) -> RECT {
+    area.map_or(other, |area| RECT {
+        left: area.left.min(other.left),
+        top: area.top.min(other.top),
+        right: area.right.max(other.right),
+        bottom: area.bottom.max(other.bottom),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

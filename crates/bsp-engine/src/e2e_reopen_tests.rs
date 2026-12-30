@@ -744,6 +744,23 @@ fn e2e_a_cut_learns_that_a_lost_device_took_the_last_frame() {
     path.stop();
 }
 
+/// Before its first picture a window brings no frame whose work could fail: the look at the device
+/// once a second finds that it is gone.
+#[test]
+#[ignore = "e2e: GPU"]
+fn e2e_a_device_lost_before_the_first_frame_is_noticed() {
+    let clock = ManualClock::new(Timestamp::default(), CREATED);
+    let mut path = FramePath::start(SharedClock::new(Arc::new(clock.clone())));
+    seam::inject(LossStage::Capture);
+    // Each cut wakes the thread once, and nothing it waits for is out.
+    assert_eq!(path.cut(), Settled::Whole);
+    assert!(seam::pending(), "no look before the second is over");
+    clock.set(Timestamp::default() + TimeSpan::from_secs(1));
+    assert_eq!(path.cut(), Settled::Whole);
+    seam::await_until(|| !seam::pending());
+    path.stop();
+}
+
 /// An encoder that gives nothing any more ends the cut's wait after [`STUCK`] on the clock, and
 /// the next frame opens a new one.
 #[test]

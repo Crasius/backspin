@@ -116,8 +116,6 @@ pub struct Ground {
     pub recorder_pipe: String,
     /// The pipe the app plays from and asks about clips on.
     pub app_pipe: String,
-    /// What the data pipes are named by.
-    pub data_pipes: String,
     /// The marker that lets one at a time look after this place.
     pub instance: String,
     pub secret: Secrets,
@@ -324,7 +322,6 @@ fn serve(
         clock: Arc::clone(&ground.clock),
         recorder_pipe: ground.recorder_pipe.clone(),
         app_pipe: ground.app_pipe.clone(),
-        data_pipes: ground.data_pipes.clone(),
         instance: ground.instance.clone(),
         pacing: ground.pacing.clone(),
     };

@@ -1,14 +1,15 @@
 //! A named event one process waits on and every other may set (`crate::library::catalogue::Bell`).
-//! It resets itself when the waiter wakes, and set twice before that it wakes the waiter once.
+//! It resets itself when the waiter wakes, and set twice before that it wakes the waiter once. And
+//! the event that ends such a wait for good ([`End`]).
 
 use std::io;
 use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
 
-use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
+use windows::Win32::Foundation::{HANDLE, WAIT_EVENT, WAIT_OBJECT_0};
 use windows::Win32::System::Threading::{
-    CreateEventW, EVENT_MODIFY_STATE, INFINITE, OpenEventW, SetEvent, WaitForSingleObject,
+    CreateEventW, EVENT_MODIFY_STATE, INFINITE, OpenEventW, SetEvent, WaitForMultipleObjects,
 };
-use windows::core::HSTRING;
+use windows::core::{HSTRING, PCWSTR};
 
 /// The event as its waiter holds it.
 #[derive(Debug)]
@@ -24,22 +25,41 @@ impl NamedEvent {
         own.map(|own| Self(owned(own))).map_err(|error| super::to_io(&error))
     }
 
-    /// Blocks until the event is set, and resets it.
-    pub(crate) fn wait(&self) -> io::Result<()> {
-        // SAFETY: the handle is this value's own, open until it drops.
-        let waited = unsafe { WaitForSingleObject(HANDLE(self.0.as_raw_handle()), INFINITE) };
-        if waited == WAIT_OBJECT_0 { Ok(()) } else { Err(io::Error::last_os_error()) }
-    }
-
-    pub(crate) fn set(&self) {
-        set(&self.0);
+    /// Blocks until the event is set, and resets it, or until `end`, which it leaves as it is;
+    /// whether it was the event.
+    pub(crate) fn wait_until(&self, end: &End) -> io::Result<bool> {
+        let both = [HANDLE(end.0.as_raw_handle()), HANDLE(self.0.as_raw_handle())];
+        // SAFETY: both handles are open for the call, their owners are borrowed. With both set
+        // the first one counts, and the second stays set.
+        match unsafe { WaitForMultipleObjects(&both, false, INFINITE) } {
+            WAIT_OBJECT_0 => Ok(false),
+            WAIT_EVENT(1) => Ok(true),
+            _ => Err(io::Error::last_os_error()),
+        }
     }
 
     /// Whether the event is set, and resets it.
     #[cfg(test)]
     pub(crate) fn is_set(&self) -> bool {
-        // SAFETY: as in `wait`.
+        use windows::Win32::System::Threading::WaitForSingleObject;
+        // SAFETY: the handle is this value's own, open until it drops.
         unsafe { WaitForSingleObject(HANDLE(self.0.as_raw_handle()), 0) == WAIT_OBJECT_0 }
+    }
+}
+
+/// The end of a wait, for good: nothing resets it.
+#[derive(Debug)]
+pub(crate) struct End(OwnedHandle);
+
+impl End {
+    pub(crate) fn new() -> io::Result<Self> {
+        // SAFETY: no name and default security, an event that stays set and starts unset.
+        let own = unsafe { CreateEventW(None, true, false, PCWSTR::null()) };
+        own.map(|own| Self(owned(own))).map_err(|error| super::to_io(&error))
+    }
+
+    pub(crate) fn come(&self) {
+        set(&self.0);
     }
 }
 

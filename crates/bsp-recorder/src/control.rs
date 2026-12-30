@@ -607,7 +607,8 @@ impl ControlLoop {
         if let Some(capture) = self.report.input_change(self.input_in_force()) {
             self.desktop.record_input(capture);
         }
-        if broadcast {
+        // The notice is a copy of the whole status: made only while an app is connected.
+        if broadcast && self.notices.as_ref().is_some_and(NoticeSender::is_heard) {
             self.broadcast(&self.report.notice());
         }
         if let Some(state) = state {

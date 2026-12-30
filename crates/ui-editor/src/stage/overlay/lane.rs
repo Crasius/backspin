@@ -25,6 +25,7 @@ use ui_theme::theme::{self, tokens};
 use ui_widgets::controls::{filmstrip, toggles};
 
 use crate::stage::Stage;
+use crate::stage::marks::Playhead;
 
 /// A dimmed lane's strength: the layer is off.
 const DIM: f32 = 0.45;
@@ -138,7 +139,6 @@ pub(crate) fn show(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
     let strength = if look.is_on || !has_switch { 1.0 } else { DIM };
     let inks =
         [palette.text_secondary, palette.text_primary].map(|ink| ink.gamma_multiply(strength));
-    let playhead = stage.session.fraction(stage.player.position());
     if let Some(overlay) = stage.session.overlay.as_mut()
         && let Some(ready) = overlay.layer.ready()
     {
@@ -158,9 +158,7 @@ pub(crate) fn show(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
         overlay.lane.build(key, overview, rect);
         painter.add(Shape::mesh(Arc::clone(&overlay.lane.shape)));
     }
-    let x = filmstrip::x_at(rect, playhead);
-    let head = Rect::from_min_max(pos2(x - 1.0, rect.top()), pos2(x, rect.bottom()));
-    painter.rect_filled(head, 0, palette.inverse);
+    Playhead::of(stage.player, stage.session).line(&painter, rect, palette.inverse);
     if !has_switch {
         return;
     }

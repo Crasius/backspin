@@ -275,19 +275,23 @@ impl Arena {
         self.entries.binary_search_by_key(&seq, |entry| entry.seq).ok()
     }
 
-    /// Copies the packet `data` into the arena.
-    pub(crate) fn write(&mut self, kind: PacketKind, pts: Timestamp, data: &[u8]) {
-        let offset = if data.len() > self.block_size {
-            self.open_jumbo(pts, data);
-            0
-        } else {
-            if !self.head_takes(pts, data.len()) {
-                self.open_block(pts);
-            }
-            self.append(data)
-        };
+    /// Makes a place of `len` bytes for a packet, which `fill` writes.
+    pub(crate) fn write(
+        &mut self,
+        kind: PacketKind,
+        pts: Timestamp,
+        len: usize,
+        fill: impl FnOnce(&mut [u8]),
+    ) {
+        if len > self.block_size {
+            self.open_jumbo(pts, len);
+        } else if !self.head_takes(pts, len) {
+            self.open_block(pts);
+        }
+        let (offset, place) = self.append(len);
+        fill(place);
         let offset = u32::try_from(offset).expect("offsets stay below the block size of 16 MiB");
-        let len = u32::try_from(data.len()).expect("the ring takes no packet above 4 GiB");
+        let len = u32::try_from(len).expect("the ring takes no packet above 4 GiB");
         let head = self.entries.back_mut().expect("the packet's block was just written");
         let delta = head.index.delta(pts);
         let delta = delta.expect("a packet out of the block's reach opens the next one");
@@ -296,22 +300,22 @@ impl Arena {
         self.payload += u64::from(len);
     }
 
-    /// Copies `data` to the end of the head, which has room for it; where it starts there.
-    fn append(&mut self, data: &[u8]) -> usize {
+    /// The next `len` bytes of the head, which has room for them; where they start there.
+    fn append(&mut self, len: usize) -> (usize, &mut [u8]) {
         let head = self.entries.back_mut();
         let offset = head.as_ref().map_or(0, |entry| entry.used);
-        let end = offset + data.len();
-        head.and_then(|entry| {
-            entry.used = end;
-            match &mut entry.stored {
-                Stored::Ram { block } => block.bytes_mut(),
-                Stored::Writing { .. } | Stored::Disk { .. } => None,
-            }
-        })
-        .and_then(|block| block.get_mut(offset..end))
-        .expect("an open head block is in RAM, owned by the arena alone and has room")
-        .copy_from_slice(data);
-        offset
+        let end = offset + len;
+        let place = head
+            .and_then(|entry| {
+                entry.used = end;
+                match &mut entry.stored {
+                    Stored::Ram { block } => block.bytes_mut(),
+                    Stored::Writing { .. } | Stored::Disk { .. } => None,
+                }
+            })
+            .and_then(|block| block.get_mut(offset..end));
+        let place = place.expect("an open head is in RAM, owned by the arena alone, with room");
+        (offset, place)
     }
 
     /// Frees every block whose packets are all older than `pts`; how many packets that were.
@@ -450,23 +454,22 @@ impl Arena {
         self.head_closed = false;
     }
 
-    /// A block of exactly `data`, already in it; at the RAM limit it takes the place of pooled
-    /// ones.
-    fn open_jumbo(&mut self, base: Timestamp, data: &[u8]) {
+    /// A block for one packet of `len` bytes; at the RAM limit it takes the place of pooled ones.
+    fn open_jumbo(&mut self, base: Timestamp, len: usize) {
         self.close_head();
-        while self.limit.is_some_and(|limit| self.total.bytes() + byte_len(data.len()) > limit)
+        while self.limit.is_some_and(|limit| self.total.bytes() + byte_len(len) > limit)
             && let Some(pooled) = self.pool.pop()
         {
             self.pooled -= pooled.heap();
         }
         let index = self.next_index(base);
-        let block = Block::of(data, &self.total);
+        let block = Block::new(len, 1, &self.total);
         self.counts.blocks_allocated += 1;
         self.counts.jumbo_blocks += 1;
-        let size = byte_len(data.len());
+        let size = byte_len(len);
         self.ram += block.heap();
         self.in_use += size;
-        self.push_entry(Stored::Ram { block }, index, (data.len(), size));
+        self.push_entry(Stored::Ram { block }, index, (0, size));
         self.head_closed = true;
     }
 

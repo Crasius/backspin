@@ -188,7 +188,7 @@ fn made(bytes: &[u8], film: &Path) -> io::Result<()> {
     let write = || {
         let mut own = Unfinished::beside(film, &mut OpenOptions::new())?;
         own.write_all(bytes)?;
-        Ok(own)
+        Ok::<_, io::Error>(own)
     };
     named(write().map_err(|error| at_path(error, film))?, film)
 }

@@ -141,12 +141,8 @@ fn child() {
             tag();
         }
         Part::DiesInARename => {
-            let _lock = lock::ClipLock::take(clip.id).unwrap();
-            let becomes = clip.video_path.with_file_name("b.mp4");
-            let _begun = Renaming::begin(clip.id, &clip.video_path, &becomes);
-            fs::rename(&clip.video_path, &becomes).unwrap();
-            say("done");
-            std::process::exit(0);
+            dies_at(Moment::Moved);
+            rename(&clip, "b").unwrap();
         }
         Part::DiesInAPublish => {
             let mut source = input::Source::of(Arc::clone(&library), clip.id, &clip.video_path);
@@ -346,7 +342,8 @@ fn a_rename_that_died_is_taken_back_by_the_next_look() {
     assert!(!entry.video_path.exists());
     library.look();
     assert_eq!(fs::read(&entry.video_path).unwrap(), b"video");
-    assert_eq!(known(&library), [(1, entry.sidecar, entry.video_path)]);
+    let titled = Sidecar { title: Some("b".to_owned()), ..entry.sidecar };
+    assert_eq!(known(&library), [(1, titled, entry.video_path)]);
     says_what_the_disk_says(&library);
 }
 

@@ -2,7 +2,7 @@ use bsp_model::clip::{ClipKind, SIDECAR_VERSION};
 use bsp_model::ids::ClipId;
 
 use super::*;
-use crate::library::{CopyPatch, patch_copy, scan};
+use crate::library::{CopyPatch, input, patch_copy, picture, scan};
 use crate::scratch::{Scratch, copy_of, marker, sidecar, write_clip};
 
 fn only_entry(paths: &AppPaths) -> ClipEntry {

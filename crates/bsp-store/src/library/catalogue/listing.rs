@@ -10,9 +10,11 @@
 //! is out, or the folder does not exist. A root that is another volume after its listing than
 //! before it was swapped underneath and counts as away too, since nobody knows which of the two
 //! the names are of. A subfolder that fails midway keeps what is known of it ([`Folder::is_whole`]).
+//!
+//! **What dead programs left** is ended here (`super::super::proven`, Work under way), from the
+//! files alone: whoever lists the folders does it, with a catalogue or without one.
 
 use std::collections::HashMap;
-use std::ffi::OsStr;
 use std::fs::{self, Metadata};
 use std::io;
 use std::os::windows::fs::MetadataExt as _;
@@ -21,7 +23,7 @@ use std::path::{Path, PathBuf};
 use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
-use super::super::{ScanNote, ScanProblem, input};
+use super::super::{ScanNote, ScanProblem, input, picture, proven};
 #[cfg(test)]
 use super::seams::{self, volume_serial};
 #[cfg(not(test))]
@@ -69,15 +71,17 @@ pub(super) struct Folder {
     pub path: PathBuf,
     /// By the files' stem, as the folder spells it.
     pub clips: HashMap<String, Files>,
-    /// Parts of input tracks on their way to a clip, or left by a program that died.
-    pub staged: Vec<PathBuf>,
+    /// Parts of input tracks on their way to a clip, and the notes of work under way.
+    parts: Vec<PathBuf>,
+    notes: Vec<PathBuf>,
     /// The listing came to its end: a name that is not in it is not in the folder.
     pub is_whole: bool,
 }
 
 impl Folder {
     fn new(path: &Path, is_whole: bool) -> Self {
-        Self { path: path.to_owned(), clips: HashMap::new(), staged: Vec::new(), is_whole }
+        let (parts, notes) = (Vec::new(), Vec::new());
+        Self { path: path.to_owned(), clips: HashMap::new(), parts, notes, is_whole }
     }
 }
 
@@ -88,9 +92,23 @@ pub(super) enum Place {
     Away,
 }
 
-/// Lists `root`, one of `roots`, and its game folders; what failed is in `notes`. A folder that is
-/// a root itself is listed as that one only.
+/// Lists `root`, one of `roots`, and its game folders, after what dead programs left there was ended
+/// (module doc); what failed is in `notes`. A folder that is a root itself is listed as that one
+/// only.
 pub(super) fn of_root(root: &Path, roots: &[PathBuf], notes: &mut Vec<ScanNote>) -> Place {
+    let place = list_root(root, roots, notes);
+    let Place::Here { folders, .. } = &place else { return place };
+    let ended = folders.iter().map(|folder| proven::end_all(&folder.notes, &folder.parts));
+    // Each folder's, not only the first one's.
+    if ended.fold(false, |any, ended| any | ended) {
+        // Files have other names now.
+        notes.clear();
+        return list_root(root, roots, notes);
+    }
+    place
+}
+
+fn list_root(root: &Path, roots: &[PathBuf], notes: &mut Vec<ScanNote>) -> Place {
     let mut note = |path: &Path, error: &io::Error| {
         if error.kind() != io::ErrorKind::NotFound {
             let problem = ScanProblem::Unreadable(error.to_string());
@@ -145,10 +163,15 @@ fn list(path: &Path, mut subfolders: Option<&mut Vec<PathBuf>>) -> io::Result<Fo
             }
         } else if file.is_file() {
             let name = item.file_name();
-            if input::staged_for(Path::new(&name)).is_some() {
-                folder.staged.push(item.path());
+            // A name that is no Unicode is none a program of Windows writes, and no message to another
+            // process could say it.
+            let Some(name) = name.to_str() else { continue };
+            if input::is_part(name) {
+                folder.parts.push(item.path());
+            } else if proven::is_note(name) {
+                folder.notes.push(item.path());
             } else {
-                take(&mut folder.clips, &name, &file);
+                take(&mut folder.clips, name, &file);
             }
         }
     }
@@ -156,10 +179,8 @@ fn list(path: &Path, mut subfolders: Option<&mut Vec<PathBuf>>) -> io::Result<Fo
 }
 
 /// Files the file `name` under its clip, when it is one of a clip's.
-fn take(clips: &mut HashMap<String, Files>, name: &OsStr, file: &Metadata) {
-    // A name that is no Unicode is none a program of Windows writes, and no message to another
-    // process could say it.
-    let Some((stem, kind)) = name.to_str().and_then(|name| name.rsplit_once('.')) else { return };
+fn take(clips: &mut HashMap<String, Files>, name: &str, file: &Metadata) {
+    let Some((stem, kind)) = name.rsplit_once('.') else { return };
     // Temp files (`crate::atomic`) and hidden ones.
     if stem.is_empty() || stem.starts_with('.') {
         return;
@@ -170,7 +191,7 @@ fn take(clips: &mut HashMap<String, Files>, name: &OsStr, file: &Metadata) {
         clips.entry(stem.to_owned()).or_default().sidecar = stamp;
     } else if is("mp4") {
         clips.entry(stem.to_owned()).or_default().video = stamp;
-    } else if is("jpg") {
+    } else if is(picture::EXTENSION) {
         clips.entry(stem.to_owned()).or_default().picture = stamp;
     } else if is(input::EXTENSION) {
         clips.entry(stem.to_owned()).or_default().has_input = true;

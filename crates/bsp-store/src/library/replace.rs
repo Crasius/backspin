@@ -30,9 +30,11 @@
 //!
 //! **A video changed since.** The caller made the replacement from the video `entry` names, and
 //! a long job (a re-encode) leaves time for another writer: the editor's cut, a fetch
-//! that brought the video back. Under the lock the video on the disk must still have the size
-//! and the modified time `entry` was read with; a changed one is refused ([`VideoChanged`]) and
-//! stays, since the replacement was made from a video that is no longer the clip's.
+//! that brought the video back. Under the lock the files must still be the clip's
+//! ([`super::HeldClip`]) and the video must have the size and the modified time `entry` was read with; a
+//! changed one is refused ([`VideoChanged`]) and stays, since the replacement was made from a video
+//! that is no longer the clip's. What went aside in step 1 is then compared with the video that was
+//! proven, for Windows replaces by name: another one goes back to its place.
 //!
 //! **Open files.** The app's player, strips and thumbnails read a clip through `std::fs::File`,
 //! which lets others rename and delete the file, so they do not stop the swap; what they hold
@@ -41,7 +43,7 @@
 
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use bsp_i18n::t;
 use bsp_model::clip::Sidecar;
@@ -49,8 +51,9 @@ use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
 use super::input::{InputSwap, Part, input_path};
-use super::lock::{ClipLock, Held};
+use super::lock::Held;
 use super::ops::file_name;
+use super::proven::{FileIdentity, HeldClip, HeldFile};
 use super::scan::wall_time;
 use super::{ClipEntry, catalogue};
 use crate::{at_path, atomic, platform};
@@ -65,7 +68,11 @@ pub fn replace_video(
     replacement: &Path,
     change: impl FnOnce(&mut Sidecar),
 ) -> io::Result<ClipEntry> {
-    replace(entry, (replacement, input_path(replacement)), change)
+    let track = match HeldFile::open(&input_path(replacement)) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        track => Some(track?),
+    };
+    replace(entry, (replacement, track), change)
 }
 
 /// [`replace_video`] by a part of the clip's own, `cut`, with the same part of its input track. The
@@ -75,35 +82,44 @@ pub fn cut_video(
     (cut, part): (&Path, Option<Part>),
     change: impl FnOnce(&mut Sidecar),
 ) -> io::Result<ClipEntry> {
-    let track = part.as_ref().map_or_else(|| input_path(cut), |part| part.path().to_owned());
-    replace(entry, (cut, track), change)
+    let track = part.map(Part::into_held);
+    let staged = track.as_ref().map(|track| track.path().to_owned());
+    let cut = replace(entry, (cut, track), change);
+    if let Some(staged) = staged.filter(|_| cut.is_err())
+        && let Err(error) = HeldFile::open(&staged).and_then(HeldFile::delete)
+        && error.kind() != io::ErrorKind::NotFound
+    {
+        tracing::warn!("A part of an input track stays in its clip's folder: {error}");
+    }
+    cut
 }
 
 fn replace(
     entry: &ClipEntry,
-    replacement: (&Path, PathBuf),
+    replacement: (&Path, Option<HeldFile>),
     change: impl FnOnce(&mut Sidecar),
 ) -> io::Result<ClipEntry> {
-    let _lock = ClipLock::take(entry.id)?;
-    let replaced = replace_files(entry, replacement, change);
+    let HeldClip { lock: _lock, entry: now, video, sidecar } =
+        HeldClip::of(entry.id, &entry.video_path)?;
+    let video = video.filter(|_| (now.size, now.modified) == (entry.size, entry.modified));
+    let was = video.ok_or_else(|| io::Error::other(VideoChanged))?.identity()?;
+    // Windows replaces the video by its name, and the sidecar is written anew.
+    drop(sidecar);
+    let replaced = replace_files(entry, was, replacement, change);
     // Whatever came of it: a failure may have left the clip without its video.
     catalogue::step(&[&entry.video_path]);
     replaced
 }
 
-/// [`replace_video`]'s steps on the disk, with the new companion at `track`; the caller holds the
-/// clip's lock.
+/// [`replace_video`]'s steps on the disk, for the video that `was` proven, with the new companion
+/// `track`; the caller holds the clip's lock.
 fn replace_files(
     entry: &ClipEntry,
-    (replacement, track): (&Path, PathBuf),
+    was: FileIdentity,
+    (replacement, track): (&Path, Option<HeldFile>),
     change: impl FnOnce(&mut Sidecar),
 ) -> io::Result<ClipEntry> {
     let mut held = Held::read(&entry.sidecar_path, entry.id)?;
-    let now = fs::metadata(&entry.video_path).map_err(|e| at_path(e, &entry.video_path))?;
-    let modified = now.modified().map_or(WallTime::default(), wall_time);
-    if now.len() != entry.size.as_bytes() || modified != entry.modified {
-        return Err(io::Error::other(VideoChanged));
-    }
     held.change(change)?;
     let video_path = &entry.video_path;
     let old = atomic::temp_path(video_path)?;
@@ -117,19 +133,25 @@ fn replace_files(
     }
     // The new video goes back to where the caller wrote it, then the old one to its name.
     let undo_video = || {
-        if let Err(kept) = fs::rename(video_path, replacement) {
+        if let Err(kept) = platform::rename_new(video_path, replacement) {
             tracing::warn!("{} stays in the clip's place: {kept}", replacement.display());
         }
         put_back(&old, video_path);
     };
-    // What a removal that died left here is no track of the clip, and neither is a part of it.
-    if held.sidecar.input_removed
-        && let Err(error) = fs::remove_file(&track)
-        && error.kind() != io::ErrorKind::NotFound
-    {
+    if FileIdentity::at(&old).ok() != Some(was) {
         undo_video();
-        return Err(error);
+        return Err(io::Error::other(VideoChanged));
     }
+    // What a removal that died left here is no track of the clip, and neither is a part of it.
+    let track = if held.sidecar.input_removed {
+        if let Some(Err(error)) = track.map(HeldFile::delete) {
+            undo_video();
+            return Err(error);
+        }
+        None
+    } else {
+        track
+    };
     let input = match InputSwap::begin(video_path, track) {
         Ok(input) => input,
         Err(error) => {
@@ -183,7 +205,7 @@ impl VideoChanged {
 /// Gives the old video its name back. A failure leaves it under its temp name, where the user
 /// finds it; the log names it.
 fn put_back(old: &Path, video_path: &Path) {
-    if let Err(error) = fs::rename(old, video_path) {
+    if let Err(error) = platform::rename_new(old, video_path) {
         tracing::error!(
             "The clip's video before the trim is {} and could not take its name back: {error}",
             old.display()

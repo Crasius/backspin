@@ -37,6 +37,8 @@ use bsp_model::time::TimeSpan;
 use super::{ClipEntry, catalogue};
 use crate::{atomic, platform};
 
+/// The extension of a stored picture, without the dot.
+pub(super) const EXTENSION: &str = "jpg";
 /// The stored picture's width in pixels (module doc, Size).
 pub const PICTURE_WIDTH: u32 = 816;
 /// The JPEG quality of a stored picture, 0 to 1 (WIC's `ImageQuality`; module doc, Size).
@@ -118,7 +120,7 @@ pub struct Picture {
 
 /// Where the picture of the clip whose video is `video_path` lies: `<stem>.jpg` beside it.
 pub fn picture_path(video_path: &Path) -> PathBuf {
-    video_path.with_extension("jpg")
+    video_path.with_extension(EXTENSION)
 }
 
 /// `rgba` (`width` x `height`) as a stored picture's JPEG carrying `stamp`.

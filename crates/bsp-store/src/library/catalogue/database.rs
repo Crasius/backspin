@@ -24,7 +24,7 @@ use super::rows::read_anew;
 use crate::platform::HeldMutex;
 
 /// The layout of the tables; rises with every change of them or of what a column holds.
-pub(crate) const LAYOUT: i64 = 1;
+pub(crate) const LAYOUT: i64 = 2;
 /// How long a step or a read waits for another process's transaction (our own bound: one is over
 /// in milliseconds).
 const BUSY: Duration = Duration::from_secs(2);
@@ -58,7 +58,6 @@ CREATE INDEX files_without_picture ON files(created, id) WHERE needs_picture;
 CREATE TABLE sidecars(file INTEGER PRIMARY KEY, words BLOB NOT NULL);
 CREATE TABLE left_behind(id BLOB PRIMARY KEY, seq INTEGER NOT NULL) WITHOUT ROWID;
 CREATE INDEX left_by_seq ON left_behind(seq);
-CREATE TABLE renames(id BLOB PRIMARY KEY, was TEXT NOT NULL, becomes TEXT NOT NULL) WITHOUT ROWID;
 ";
 
 /// Opens the catalogue at `path`, making it when it is missing or anew when it is damaged.

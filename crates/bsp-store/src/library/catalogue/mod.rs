@@ -53,7 +53,6 @@ mod database;
 mod disk;
 mod listing;
 mod look;
-mod renames;
 mod rows;
 #[cfg(test)]
 pub(super) mod seams;
@@ -68,7 +67,7 @@ use bsp_sqlite::{Database, Error};
 
 use super::lock::ClipLock;
 use super::view::sort_newest_first;
-use super::{ClipEntry, LibraryScan, ScanNote, ScanProblem, scan};
+use super::{ClipEntry, LibraryScan, ScanNote, ScanProblem, input, scan};
 #[cfg(not(test))]
 use crate::platform::volume_serial;
 use crate::{AppPaths, settings_file};
@@ -80,7 +79,6 @@ use seams::volume_serial;
 
 pub use bell::{Bell, Reader};
 pub(crate) use database::LAYOUT;
-pub(super) use renames::Renaming;
 pub use rows::Mark;
 
 /// How often a step reads a clip while others keep writing it, before it holds everybody off.
@@ -387,11 +385,18 @@ impl Catalogue {
             let Place::Here { folders, .. } = place else { continue };
             for folder in folders {
                 for (stem, files) in &folder.clips {
-                    if files.sidecar.is_some() {
-                        let video = folder.path.join(format!("{stem}.mp4"));
-                        let disk = disk::read(&video);
-                        each(video, disk);
+                    if files.sidecar.is_none() {
+                        continue;
                     }
+                    let video = folder.path.join(format!("{stem}.mp4"));
+                    let disk = disk::read(&video);
+                    if let OnDisk::Clip(clip) = &disk
+                        && clip.sidecar.input_removed
+                        && files.has_input
+                    {
+                        input::finish_removal(clip.sidecar.id, &video);
+                    }
+                    each(video, disk);
                 }
             }
         }

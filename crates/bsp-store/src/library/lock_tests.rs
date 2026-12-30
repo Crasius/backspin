@@ -36,6 +36,11 @@ const GO: &str = "go";
 /// The race's clip; each test has its own id, since the lock's name is the id's.
 const RACE_CLIP: u128 = 0x7ace;
 
+/// The sidecar at `path` as it is now.
+fn read_now(path: &Path, clip: ClipId) -> io::Result<Sidecar> {
+    Held::read(path, clip).map(|own| own.sidecar)
+}
+
 /// The scope of this test process's lock names: the parent's in a race's child, else its own
 /// process id (module doc of `super`, This crate's tests).
 pub(in crate::library) fn scope() -> String {

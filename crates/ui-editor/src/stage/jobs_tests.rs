@@ -97,21 +97,20 @@ fn a_split_is_of_the_recording_it_was_planned_for() {
 /// took the name from the next try.
 #[test]
 fn a_part_that_fails_leaves_none_of_its_files() {
-    let split = Split::new("split-fails");
-    let mut in_the_way = None;
-    let mut made = |part: ClipEntry| {
-        let name = part.video_path.file_stem().unwrap().to_str().unwrap();
-        let next =
-            part.video_path.with_file_name(format!("{name} (2).{}", library::input::EXTENSION));
-        fs::create_dir(&next).unwrap();
-        assert!(in_the_way.replace(next).is_none(), "only the first is made");
-    };
-    let said = split.run(&mut made).unwrap_err();
-    assert_eq!(said.said(), "The trimmed clip could not be saved. Check the drive and try again.");
-
-    let in_the_way = in_the_way.unwrap();
-    let is_of_it =
-        |own: &std::path::PathBuf| *own != in_the_way && own.to_string_lossy().contains("(2)");
-    let left = fs::read_dir(split.dir.path()).unwrap().map(|own| own.unwrap().path());
-    assert_eq!(left.filter(is_of_it).collect::<Vec<_>>(), Vec::<std::path::PathBuf>::new());
+    for has_input in [true, false] {
+        let mut split = Split::new("split-fails");
+        // A video may have this name. The hidden ones its input and its sidecar are written under are
+        // longer than Windows takes.
+        let stem = "long".repeat(60);
+        split.plans[1].stem.clone_from(&stem);
+        if !has_input {
+            fs::remove_file(input_path(&split.clip.video_path)).unwrap();
+        }
+        let mut count = 0;
+        split.run(&mut |_| count += 1).unwrap_err();
+        assert_eq!(count, 1, "only the first is made");
+        let left = fs::read_dir(split.dir.path()).unwrap().map(|own| own.unwrap().path());
+        let is_of_it = |own: &std::path::PathBuf| own.to_string_lossy().contains(&stem);
+        assert_eq!(left.filter(is_of_it).count(), 0, "with input: {has_input}");
+    }
 }

@@ -120,11 +120,16 @@ fn a_new_video_without_an_input_track_leaves_the_clip_without_one() {
 #[test]
 fn a_sidecar_that_cannot_be_written_puts_the_old_input_track_back_with_the_video() {
     let scratch = Scratch::new("replace-input-sidecar");
-    let (mut entry, replacement) = clip_with_input(&scratch, true);
-    // A folder under the sidecar's name: the write's rename onto it fails.
-    entry.sidecar_path = entry.video_path.with_extension("blocked");
-    fs::create_dir(&entry.sidecar_path).unwrap();
+    let (entry, replacement) = clip_with_input(&scratch, true);
+    // Nothing takes the name of a file that is only to be read.
+    let only_read = |is_so| {
+        let mut own = fs::metadata(&entry.sidecar_path).unwrap().permissions();
+        own.set_readonly(is_so);
+        fs::set_permissions(&entry.sidecar_path, own).unwrap();
+    };
+    only_read(true);
     let failed = replace_video(&entry, &replacement, |s| s.duration = TimeSpan::from_secs(4));
+    only_read(false);
     assert!(failed.is_err());
     assert_eq!(fs::read(&entry.video_path).unwrap(), b"whole video");
     assert_eq!(fs::read(input_path(&entry.video_path)).unwrap(), b"whole track");

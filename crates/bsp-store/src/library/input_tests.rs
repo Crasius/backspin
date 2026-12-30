@@ -1,6 +1,7 @@
 use std::cell::RefCell;
+use std::fs;
 use std::io::Write as _;
-use std::os::windows::fs::FileTimesExt as _;
+use std::os::windows::fs::{FileTimesExt as _, OpenOptionsExt as _};
 use std::rc::Rc;
 
 use bsp_model::clip::{ClipKind, InputOverlay};
@@ -306,52 +307,18 @@ fn a_look_leaves_the_files_nobody_here_made() {
         fs::write(own, b"the user's").unwrap();
     }
     let made = staged_path(&entry.video_path).unwrap();
-    assert_eq!(staged_for(&made), Some(entry.video_path));
+    assert!(is_part(made.file_name().unwrap().to_str().unwrap()));
 
     scan(&scratch.paths());
     let gone: Vec<_> = files.iter().filter(|own| !own.exists()).collect();
     assert_eq!(gone, Vec::<&PathBuf>::new());
 }
 
-/// What was left of a cut is the track of a clip that was made with it, and of no other.
+/// Another program looks between the sidecar of a part and its input track: the part is left to the
+/// one that publishes it. Regression (review of 30 December): in that moment anybody could change the
+/// new clip. A track that was removed then came back a moment later.
 #[test]
-fn a_part_that_was_left_goes_to_no_clip_that_was_not_made_with_it() {
-    let scratch = Scratch::new("input-part-whose");
-    let whole = clip(&scratch);
-    let of_another = |own: &mut Sidecar| own.source_clip = Some(ClipId::from_u128(7));
-    // As the recorder saves one, as a cut whose input the user removed, and as one that has its own.
-    fs::remove_file(input_path(&whole.video_path)).unwrap();
-    let mut left = Vec::new();
-    let mut leaves = |video: &Path| {
-        let own = staged_path(video).unwrap();
-        fs::write(&own, b"keys").unwrap();
-        left.push(own);
-    };
-    leaves(&whole.video_path);
-    let made = |id, name: &str, change: &dyn Fn(&mut Sidecar)| {
-        let mut own = sidecar(id, "cs2", ClipKind::Auto, 2_000);
-        change(&mut own);
-        write_clip(&scratch.paths(), name, &own, b"a part")
-    };
-    let removed = made(2, "removed", &|own| {
-        of_another(own);
-        own.input_removed = true;
-    });
-    leaves(&removed);
-    let has_one = made(3, "has one", &of_another);
-    fs::write(input_path(&has_one), b"its own").unwrap();
-    leaves(&has_one);
-
-    scan(&scratch.paths());
-    assert_eq!(left.iter().filter(|own| own.exists()).count(), 0);
-    assert!(!input_path(&whole.video_path).exists() && !input_path(&removed).exists());
-    assert_eq!(fs::read(input_path(&has_one)).unwrap(), b"its own");
-}
-
-/// Another program looks between the sidecar of a part and its input track: the part is open, so it is
-/// left to the one that publishes it.
-#[test]
-fn a_look_leaves_a_part_that_is_being_published() {
+fn nobody_touches_a_part_that_is_being_published() {
     let scratch = Scratch::new("input-part-seen");
     let entry = clip(&scratch);
     let mut split = Split::of(&scratch, &entry);
@@ -360,6 +327,9 @@ fn a_look_leaves_a_part_that_is_being_published() {
     seams::set(move |moment| {
         if moment == Moment::Published {
             assert_eq!(scan(&paths).entries.len(), 2, "the part is a clip already");
+            let is_free =
+                || ClipLock::take_within(ClipId::from_u128(2), Some(Duration::ZERO)).is_ok();
+            assert!(!std::thread::spawn(is_free).join().unwrap(), "nobody changes it yet");
             *own.borrow_mut() += 1;
         }
     });
@@ -384,7 +354,7 @@ fn whoever_makes_something_of_a_clip_waits_until_nobody_writes_to_it() {
     assert!(source.track().unwrap().is_some());
     let part = Some(Part::new(&video).unwrap());
     write_new_with(sidecar(2, "cs2", ClipKind::Auto, 2_000), &video, (&mut source, part)).unwrap();
-    assert_eq!(*waits.borrow(), [None; 3]);
+    assert_eq!(*waits.borrow(), [None; 4]);
 }
 
 /// Regression: a clip that has another name since Explorer gave it one is looked for in all folders,

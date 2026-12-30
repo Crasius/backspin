@@ -14,7 +14,7 @@ use bsp_sqlite::{Database, Error, Value};
 use super::super::{ScanNote, ScanProblem, input};
 use super::disk::{self, OnDisk};
 use super::listing::{self, FileStamp, Files, Folder, Place};
-use super::{Asked, Catalogue, renames, rows};
+use super::{Asked, Catalogue, rows};
 
 /// How many clips one transaction takes: it holds the write lock for some milliseconds only, and
 /// no more sidecars than these are in memory at once when a library is read for the first time.
@@ -43,14 +43,13 @@ struct Known {
 
 /// Looks at the folders (module doc); `None` without a catalogue.
 pub(super) fn at_folders(library: &Catalogue) -> Option<Look> {
-    let mut look = Look { has_changed: renames::end_all(library)?, ..Look::default() };
+    let mut look = Look::default();
     let (mark, _floor) = library.with(rows::mark)?;
     let mut leftovers = Vec::new();
     for root in &library.roots {
         let place = listing::of_root(root, &library.roots, &mut look.notes);
         look.has_changed |= library.with(|own| own.write(|own| settle_root(own, root, &place)))?;
         if let Place::Here { folders, .. } = place {
-            folders.iter().flat_map(|folder| &folder.staged).for_each(|own| input::end_part(own));
             let asked = library.with(|own| differing(own, root, &folders))?;
             for asked in asked.chunks(AT_ONCE) {
                 read_again(library, asked, mark.seq, &mut look)?;

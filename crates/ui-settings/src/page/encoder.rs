@@ -20,7 +20,7 @@ pub(crate) fn codecs(page: &SettingsPage) -> Vec<VideoCodec> {
 /// The 4:4:4 the page offers (`fields::full_chroma_offer`): the 4:4:4 row shows while it
 /// offers any.
 pub(crate) fn full_chroma_offer(page: &SettingsPage) -> FullChroma {
-    fields::full_chroma_offer(page.settings(), page.gpus())
+    fields::full_chroma_offer(encoder(page))
 }
 
 /// Why the 4:4:4 switch is off for the recording settings the rows show, if it is

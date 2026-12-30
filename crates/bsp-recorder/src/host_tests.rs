@@ -83,6 +83,19 @@ impl Stage {
         self.link.0.does(Do::Look(done));
         is_done.recv().unwrap()
     }
+
+    /// The host ended, and the line with it. A host on its way out may take the line once more by a
+    /// place it has not closed yet ([`keeper`], A host reads what comes once it said Welcome): then
+    /// the engine hears of that end too.
+    fn is_left(&self) {
+        let is_over = || {
+            assert_eq!(self.engine.recv().unwrap(), FromHost::Silent(String::new()));
+        };
+        is_over();
+        while self.look() {
+            is_over();
+        }
+    }
 }
 
 /// What the one add-on needs that is on: it has code and brings `game`.
@@ -444,9 +457,8 @@ fn beside_a_game_no_add_on_reads_only_a_host_that_runs_already_hears_of_it() {
         assert_eq!(next(&heard).1, saved(clip));
         assert!(stage.look(), "it stays while the game runs");
         drop(host);
-        assert_eq!(stage.engine.recv().unwrap(), FromHost::Silent(String::new()));
+        stage.is_left();
     }
-    assert!(!stage.look());
     assert_eq!(stage.starts.try_iter().count(), 0, "the app starts its own");
 }
 

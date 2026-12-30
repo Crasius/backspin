@@ -24,8 +24,8 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::{
-    DXGI_ERROR_WAS_STILL_DRAWING, DXGI_PRESENT_DO_NOT_WAIT, DXGI_PRESENT_PARAMETERS,
-    DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1,
+    DXGI_ERROR_WAS_STILL_DRAWING, DXGI_FRAME_STATISTICS, DXGI_PRESENT_DO_NOT_WAIT,
+    DXGI_PRESENT_PARAMETERS, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1,
     DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
     DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIAdapter, IDXGIDevice, IDXGIFactory2, IDXGIOutput,
     IDXGISwapChain2,
@@ -80,6 +80,15 @@ impl Content {
         // SAFETY: a live chain.
         unsafe { self.chain.GetLastPresentCount() }.context("GetLastPresentCount")
     }
+}
+
+/// What a display had of a chain's frames when the desktop said so last.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Seen {
+    /// The number of the frame.
+    pub(crate) pictures: u32,
+    /// The refresh of the display it came with.
+    pub(crate) refreshes: u32,
 }
 
 pub(crate) struct Chain {
@@ -175,6 +184,15 @@ impl Chain {
 
     pub(crate) fn size(&self) -> [u32; 2] {
         self.size
+    }
+
+    /// The last frame that was on a display; none before the first, or when the desktop cannot say.
+    pub(crate) fn seen(&self) -> Option<Seen> {
+        let mut said = DXGI_FRAME_STATISTICS::default();
+        // SAFETY: a live chain; the out pointer is a valid local.
+        unsafe { self.buffers.GetFrameStatistics(&raw mut said) }.ok()?;
+        let is_one = said.PresentCount > 0;
+        is_one.then_some(Seen { pictures: said.PresentCount, refreshes: said.PresentRefreshCount })
     }
 
     /// Whether a frame may be drawn within `most`, whatever messages wait: for a frame Windows itself

@@ -110,7 +110,6 @@ impl Pipeline for FakePipeline {
                 name: "A card".to_owned(),
                 dedicated_memory: ByteSize::from_gib(8),
                 encode: EncodeSupport::default(),
-                driver: 1,
                 is_default: true,
             }]
         })

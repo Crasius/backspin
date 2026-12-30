@@ -110,7 +110,7 @@ fn a_card_plays_the_full_chroma_it_says_it_plays() {
     let clip = Clip::of(Fixture::Hevc444);
     for adapter in bsp_gpu::list_adapters().unwrap() {
         let gpu = Gpu::of(AdapterChoice::Luid(adapter.luid)).unwrap();
-        let said = full_chroma(&gpu).unwrap();
+        let said = full_chroma(&gpu.device().unwrap()).unwrap();
         println!("{}: {said:?}", adapter.name);
         let opened = Decoder::open(&gpu, &clip.config, clip.room(FRAMES));
         assert_eq!(said.hevc != CodecSupport::No, opened.is_ok(), "{}", adapter.name);

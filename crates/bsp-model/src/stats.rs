@@ -149,9 +149,6 @@ pub enum FullChromaBlock {
     /// The session's codec has no 4:4:4 that this GPU both encodes and plays in hardware. The
     /// fix: a codec that has, which the settings name.
     Codec(VideoCodec),
-    /// The app's player has not said yet what this GPU's decoder plays with this driver. The
-    /// fix: open Backspin once; the next session records 4:4:4.
-    PlaybackUnknown,
     /// The GPU cannot write the 4:4:4 picture the encoder reads.
     Conversion,
 }

@@ -21,15 +21,21 @@
 //!   other content only a part of another shape could be shown, so its frames go back unseen and
 //!   the consumer's last picture stands.
 //! - **A window that draws nothing after its new size** brings a frame or two and never
-//!   [`HELD`]. The pool stays then until it draws again or the engine's health check rebuilds
-//!   the capture that brings no frames (`bsp-engine`'s `health`, Rebuild), which makes the pool at
-//!   the window's size.
+//!   [`HELD`]. Once it stood still for [`STILL`] the engine's next look, one a second, rebuilds the
+//!   session ([`settle`](crate::CaptureSession::settle)). To make the pool again would not do:
+//!   Windows brought no picture of the still window after it in 5 s, and a new session starts with
+//!   one \[measured: `tests/pattern_capture.rs`\]. A rebuild leaves about as much behind as a pool,
+//!   and it takes none of the tries the health check has for a capture that fails.
 
+use bsp_model::time::TimeSpan;
 use bsp_model::units::FrameSize;
 
 /// The frames in a row that must have a new size before the pool follows (module doc, A size that
 /// held).
 const HELD: u32 = 15;
+/// Content of a new size that drew nothing for this long stands still (module doc, A window that
+/// draws nothing): our own, what [`HELD`] frames take at 60 frames a second.
+pub(crate) const STILL: TimeSpan = TimeSpan::from_millis(250);
 
 /// Counts the frames of a new size (module doc, A size that held).
 #[derive(Debug, Default)]
@@ -52,6 +58,11 @@ impl SizeWatch {
         };
         self.waiting = Some((content, held));
         held >= HELD
+    }
+
+    /// The size that does not yet hold.
+    pub(crate) fn waiting(&self) -> Option<FrameSize> {
+        self.waiting.map(|(size, _)| size)
     }
 }
 

@@ -176,7 +176,7 @@ fn place_of(target: &Target, (name, hosts): (&str, Option<&str>), keep: &Keep) -
         }
         Target::Folder(own) => {
             let path = own.path.trim();
-            let print = if own.user.is_empty() { String::new() } else { print(&[&own.password])? };
+            let print = if own.signs_in() { print(&[&own.password])? } else { String::new() };
             let place = Where { key: format!("folder {path}#{print}"), to: path.to_owned() };
             (!path.is_empty()).then_some(place)
         }

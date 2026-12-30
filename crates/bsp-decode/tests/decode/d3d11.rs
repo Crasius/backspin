@@ -12,9 +12,9 @@ use bsp_decode::{DecodeError, Decoded, Decoder, Gpu, download, full_chroma};
 use bsp_gpu::{
     Adapter, AdapterChoice, Colour, Composer, Composition, GpuDevice, OutputFormat, OutputPool,
 };
-use bsp_media::{FrameData, RgbaImage};
 use bsp_media::codec::av1::Chroma;
 use bsp_media::codec::nal::annex_b_units;
+use bsp_media::{FrameData, RgbaImage};
 use bsp_model::control::{CodecSupport, FullChroma};
 use bsp_model::time::TimeSpan;
 use bsp_model::units::FrameSize;
@@ -110,7 +110,7 @@ fn a_card_plays_the_full_chroma_it_says_it_plays() {
     let clip = Clip::of(Fixture::Hevc444);
     for adapter in bsp_gpu::list_adapters().unwrap() {
         let gpu = Gpu::of(AdapterChoice::Luid(adapter.luid)).unwrap();
-        let said = full_chroma(&gpu).unwrap();
+        let said = full_chroma(&gpu.device().unwrap()).unwrap();
         println!("{}: {said:?}", adapter.name);
         let opened = Decoder::open(&gpu, &clip.config, clip.room(FRAMES));
         assert_eq!(said.hevc != CodecSupport::No, opened.is_ok(), "{}", adapter.name);

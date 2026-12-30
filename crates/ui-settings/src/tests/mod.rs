@@ -143,9 +143,6 @@ pub(crate) struct State {
     /// frame (`drive_checked` waits for it). Otherwise the answer is there from the first frame
     /// (`SsdCheck::answered`), so a test's frames do not depend on when the worker got its turn.
     pub drive_on_worker: bool,
-    /// The player's hardware decoder (`crate::playback`): one that cannot be asked, unless a
-    /// test's frame says otherwise before the first one.
-    pub playback: crate::PlaybackProbe,
     /// The frame decoder of the overlay page's backdrop: synthetic frames, never a clip
     /// (`backdrop::frames`).
     pub frames: crate::Frames,
@@ -249,7 +246,6 @@ pub(crate) fn draw(ui: &mut Ui, state: &mut State) {
             about: about(),
             free_space: |_| Ok(FREE),
             buffer_drive: state.drive,
-            playback: state.playback,
             frames: Arc::clone(&state.frames),
             backdrops: crate::Backdrops::default(),
         };
@@ -353,7 +349,6 @@ pub(crate) fn build(
         pictures: Rc::default(),
         drive: |_| Ok(()),
         drive_on_worker: false,
-        playback: || Err("no hardware decoder in this test".to_owned()),
         frames: backdrop::frames(),
         overlays: None,
         start: Some(settings),
@@ -564,7 +559,6 @@ pub(crate) fn feed_long_data(page: &mut SettingsPage) {
             name: "Intel(R) Arc(TM) Graphics integrated into a processor with a long name"
                 .to_owned(),
             dedicated_memory: ByteSize::ZERO,
-            driver: 0,
             encode: EncodeSupport::default(),
             is_default: false,
         },
@@ -573,7 +567,6 @@ pub(crate) fn feed_long_data(page: &mut SettingsPage) {
             name: "NVIDIA GeForce RTX 5090 Laptop GPU with an unusually long marketing name"
                 .to_owned(),
             dedicated_memory: ByteSize::from_gib(24),
-            driver: 0,
             is_default: true,
             encode: EncodeSupport {
                 av1: CodecSupport::TenBit,

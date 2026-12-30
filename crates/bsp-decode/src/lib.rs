@@ -43,6 +43,6 @@ pub mod test_support;
 pub use contract::check;
 pub use decoder::{Decoded, Decoder, Room};
 pub use error::{DecodeError, Refusal};
-pub use gpu::{Gpu, draw_with, full_chroma, open, process, recording, select};
+pub use gpu::{Gpu, draw_with, full_chroma, open, process, select};
 pub use host::HostPicture;
 pub use platform::d3d11::download;

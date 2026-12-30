@@ -35,6 +35,5 @@ pub(super) fn is_loading(page: &SettingsPage) -> bool {
         || page.backdrop.is_loading()
         || page.free.is_reading()
         || page.ssd.is_checking()
-        || page.playback.is_asking()
         || page.view.export.folder.is_busy()
 }

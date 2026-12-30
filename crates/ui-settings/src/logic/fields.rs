@@ -25,9 +25,7 @@ use std::sync::Arc;
 
 use bsp_i18n::{Kept, kept, t, text};
 use bsp_model::clip::{AudioTrackKind, VideoCodec};
-use bsp_model::control::{
-    DeviceInfo, EncodeSupport, FullChroma, GpuInfo, NativeRuntime, PlaybackSupport,
-};
+use bsp_model::control::{DeviceInfo, EncodeSupport, FullChroma, GpuInfo, NativeRuntime};
 use bsp_model::game::GameId;
 use bsp_model::settings::{GpuChoice, Hotkey, HotkeyAction, Settings};
 use bsp_model::stats::{FullChromaBlock, HealthIssue};
@@ -497,14 +495,11 @@ pub fn regions_block(encoder: Option<EncodeSupport>) -> Option<String> {
     Some(t!("gpu.no_regions", encoder = encoder.backend.label()))
 }
 
-/// The 4:4:4 the page offers: per codec, what the GPU that records both encodes and plays back in
-/// hardware, going by the player's answers in the settings (`PlaybackSupport::offered`). Nothing
-/// while the app does not know the GPU or its decoder: unlike a codec, 4:4:4 is never offered on a
-/// guess.
-pub fn full_chroma_offer(settings: &Settings, gpus: Option<&[GpuInfo]>) -> FullChroma {
-    gpus.and_then(|gpus| gpu_of(settings, gpus)).map_or_else(FullChroma::default, |gpu| {
-        PlaybackSupport::offered(&settings.playback, &gpu.name, gpu.driver, gpu.encode)
-    })
+/// The 4:4:4 the page offers: per codec, what the GPU that records both encodes and plays, as the
+/// recorder asked it. Nothing while the app does not know the GPU: unlike a codec, 4:4:4 is never
+/// offered on a guess.
+pub fn full_chroma_offer(encoder: Option<EncodeSupport>) -> FullChroma {
+    encoder.map_or_else(FullChroma::default, |encoder| encoder.full_chroma)
 }
 
 /// Why the 4:4:4 switch is off for a recording in `codec`, if it is: `offer` has 4:4:4, but
@@ -552,7 +547,6 @@ fn regions_off_words(codec: VideoCodec) -> Kept {
 fn full_chroma_off_words(why: FullChromaBlock) -> Kept {
     match why {
         FullChromaBlock::Codec(codec) => kept!("gpu.full_chroma_codec", codec = codec.label()),
-        FullChromaBlock::PlaybackUnknown => kept!("gpu.full_chroma_unchecked"),
         FullChromaBlock::Conversion => kept!("gpu.full_chroma_conversion"),
     }
 }
@@ -717,7 +711,6 @@ mod tests {
             luid: 7,
             name: "Old GPU".to_owned(),
             dedicated_memory: ByteSize::from_gib(4),
-            driver: 0,
             encode: EncodeSupport::default(),
             is_default: false,
         }];
@@ -754,7 +747,6 @@ mod tests {
             luid,
             name: "GPU".to_owned(),
             dedicated_memory: ByteSize::from_gib(8),
-            driver: 0,
             encode,
             is_default: luid == 2,
         };
@@ -834,7 +826,6 @@ mod tests {
             luid,
             name: "GPU".to_owned(),
             dedicated_memory: ByteSize::from_gib(8),
-            driver: 0,
             encode,
             is_default,
         };

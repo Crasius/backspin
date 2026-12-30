@@ -42,13 +42,14 @@ use crate::view::Draft;
 use crate::words::Learned;
 pub use ask::Ask;
 pub(crate) use ask::{call, work, work_only};
-pub(crate) use components::{Owned, Owners, appear, nearest, owned, owners, stand};
+pub(crate) use components::{Owned, Owners, appear, nearest, owned, owners, stand, stand_in_place};
 pub(crate) use held::{
     close_sheet, injected, keep_instance, live, local, name_here, only_reads, open_sheet,
     rows_handler, rows_of, scoped,
 };
 pub(crate) use notes::{log, misused, out_of_place, say_once, warn_once};
 pub(crate) use points::gifts;
+pub(crate) use subject::is_about_the_same;
 use tasks::{Awake, Job, Waiting, done, poll, progress};
 pub(crate) use tasks::{cancel, spawn, watch};
 use views::{Live, act, draw, hide, show};
@@ -127,6 +128,8 @@ pub(crate) struct Runtime {
     lives: RefCell<Vec<Rc<RefCell<Draft>>>>,
     scope: RefCell<String>,
     lines: RefCell<components::Lines>,
+    /// The component a place shows, by the place's name, while it is not open.
+    put_away: RefCell<BTreeMap<String, components::PutAway>>,
     /// Whose handler runs or whose view is drawn, besides the add-on itself.
     owners: RefCell<Option<Owners>>,
     stale: RefCell<BTreeSet<ViewId>>,

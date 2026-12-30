@@ -118,7 +118,8 @@ pub(super) fn hide(program: &Rc<dyn Program>, view: ViewId) {
         own.ahead.borrow_mut().remove(&view);
         own.views.borrow_mut().remove(&view)
     });
-    let Some(Live { grips, name, instances, .. }) = gone else { return };
+    let Some(Live { grips, name, subject, mut instances, .. }) = gone else { return };
+    components::put_away(&name, &subject, &mut instances);
     components::leave(instances.into_values());
     points::begins(view);
     points::ends();

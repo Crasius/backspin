@@ -42,6 +42,9 @@
 //! - **It is known by the line that makes it**, so what comes and goes before it changes nothing. In
 //!   [`each`](crate::view::each) it is known by the id there. Where one line makes several, say
 //!   which is which with [`Component::id`].
+//! - **In a view it forgets with the view**; a page, or another place, that is a component as a whole
+//!   forgets with the add-on: `app.page("calendar", "Calendar", Calendar::new)`. A
+//!   [`Saved`](crate::Saved) forgets nothing.
 //! - A part without a state or an output is shorter as a function that returns a [`View`].
 
 use std::panic::Location;
@@ -117,6 +120,10 @@ impl Place {
 impl<C: Made> IntoView for C {
     fn into_view(self) -> View {
         run::stand(self)
+    }
+
+    fn into_place(self) -> View {
+        run::stand_in_place(self)
     }
 }
 

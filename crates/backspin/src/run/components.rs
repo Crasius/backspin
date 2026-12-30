@@ -3,6 +3,9 @@
 //! - **A component is made anew whenever its view is drawn** ([`stand`]). What it remembers goes
 //!   from the one before to the one after, which is found by its type and the line that made it, or
 //!   by its id; what is not made again is gone, and its `run` ends.
+//! - **One that is all a place of the add-on shows is the add-on's** ([`stand_in_place`]): when the
+//!   view is gone its `run` ends, and it is put away until the place shows the same thing again. At
+//!   most one is put away for each place, the last.
 //! - **A handler remembers whose view it was made in** ([`Owners`]). It runs on the nearest struct
 //!   it fits, from the component outwards, also after it waited.
 
@@ -14,6 +17,9 @@ use std::pin::Pin;
 use std::rc::Rc;
 use std::task::{Context, Poll};
 
+use backspin_contract::place::Subject;
+
+use super::subject::is_about_the_same;
 use super::{cancel, drawing, name_here, scoped, spawn, warn_once, with};
 use crate::action::Task;
 use crate::component::{Component, Made, Place};
@@ -77,7 +83,16 @@ pub(super) struct Instance {
     this: Rc<dyn Any>,
     /// The view still asked for it.
     is_asked: bool,
+    /// It is all its place shows, and so the add-on's.
+    is_kept: bool,
     run: Option<u64>,
+}
+
+/// The component of a place that is not open.
+pub(super) struct PutAway {
+    this: Rc<dyn Any>,
+    /// What it was shown about.
+    subject: Rc<Subject>,
 }
 
 /// What the runtime knows of the components of the view that is being drawn, and where in the code
@@ -91,7 +106,7 @@ pub(super) struct Lines {
 }
 
 /// Puts a component into the view that is being drawn. Outside of one nothing remembers it.
-pub(crate) fn stand<C: Made>(mut component: C) -> View {
+pub(crate) fn stand<C: Made>(component: C) -> View {
     let place = component.place().clone();
     let name = short_name::<C>();
     let mut key = with(|own| {
@@ -110,10 +125,28 @@ pub(crate) fn stand<C: Made>(mut component: C) -> View {
         whole = name_here(&key);
         found = take(&whole);
     }
-    let (before, run) = match found {
-        Taken::Before(this, run) => (this.downcast::<C>().ok(), run),
-        _ => (None, None),
+    put(component, &key, found, false)
+}
+
+/// Puts the component that is all a place of the add-on shows into its view: the one that was put
+/// away when the place was open last, if it was about the same.
+pub(crate) fn stand_in_place<C: Made>(component: C) -> View {
+    let key = short_name::<C>();
+    let found = match take(&name_here(key)) {
+        Taken::New => take_back(),
+        found => found,
     };
+    put(component, key, found, true)
+}
+
+fn put<C: Made>(mut component: C, key: &str, found: Taken, is_kept: bool) -> View {
+    let whole = name_here(key);
+    let (before, run, is_shown) = match found {
+        Taken::Before(this, run) => (this.downcast::<C>().ok(), run, true),
+        Taken::PutAway(this) => (this.downcast().ok(), None, false),
+        Taken::New | Taken::Again(_) => (None, None, false),
+    };
+    let goes_on = before.is_some() && is_shown;
     match &before {
         Some(before) => component.remember(before),
         // Another type with the same name and id stood there.
@@ -121,13 +154,10 @@ pub(crate) fn stand<C: Made>(mut component: C) -> View {
     }
     let this = Rc::new(component);
     let owners = Owners(Rc::new(Owner { this: Rc::clone(&this) as _, around: owners() }));
-    let view = owned(Some(owners.clone()), || scoped(&key, || this.view()));
-    let run = if before.is_some() || drawing().is_none() {
-        run
-    } else {
-        owned(Some(owners), || appear(&this))
-    };
-    keep(whole, Instance { this, is_asked: true, run });
+    let view = owned(Some(owners.clone()), || scoped(key, || this.view()));
+    let run =
+        if goes_on || drawing().is_none() { run } else { owned(Some(owners), || appear(&this)) };
+    keep(whole, Instance { this, is_asked: true, is_kept, run });
     view
 }
 
@@ -141,6 +171,7 @@ pub(crate) fn appear<C: Component>(this: &Rc<C>) -> Option<u64> {
 enum Taken {
     New,
     Before(Rc<dyn Any>, Option<u64>),
+    PutAway(Rc<dyn Any>),
     /// It stands in this drawing already, with so many more.
     Again(usize),
 }
@@ -160,6 +191,34 @@ fn take(name: &str) -> Taken {
         *count += 1;
         Taken::Again(*count)
     })
+}
+
+/// What was put away for the place that is being drawn, if it was about the same.
+fn take_back() -> Taken {
+    let found = with(|own| {
+        let views = own.views.borrow();
+        let live = views.get(&drawing()?)?;
+        let mut all = own.put_away.borrow_mut();
+        all.get(&live.name).filter(|away| is_about_the_same(&away.subject, &live.subject))?;
+        all.remove(&live.name)
+    });
+    found.map_or(Taken::New, |away| Taken::PutAway(away.this))
+}
+
+/// The view of `place` about `subject` is gone. What the add-on keeps of it does nothing until it
+/// is shown again.
+pub(super) fn put_away(
+    place: &str,
+    subject: &Rc<Subject>,
+    instances: &mut BTreeMap<String, Instance>,
+) {
+    for (_, Instance { this, run, .. }) in instances.extract_if(.., |_, own| own.is_kept) {
+        run.into_iter().for_each(cancel);
+        let away = PutAway { this, subject: Rc::clone(subject) };
+        let before = with(|own| own.put_away.borrow_mut().insert(place.to_owned(), away));
+        // What it holds may do something when it goes, so nothing is borrowed here.
+        drop(before);
+    }
 }
 
 fn keep(name: String, instance: Instance) {

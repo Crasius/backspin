@@ -443,6 +443,15 @@ pub trait Children {
 )]
 pub trait IntoView {
     fn into_view(self) -> View;
+
+    /// The same as all that a place of the add-on shows: a component is the add-on's then.
+    #[doc(hidden)]
+    fn into_place(self) -> View
+    where
+        Self: Sized,
+    {
+        self.into_view()
+    }
 }
 
 impl<V> IntoView for View<V> {
@@ -487,6 +496,10 @@ numbers!(u8 u16 u32 u64 usize i16 i32 i64);
 impl<I: IntoView> IntoView for Option<I> {
     fn into_view(self) -> View {
         self.map(IntoView::into_view).unwrap_or_default()
+    }
+
+    fn into_place(self) -> View {
+        self.map(IntoView::into_place).unwrap_or_default()
     }
 }
 

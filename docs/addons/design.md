@@ -513,9 +513,42 @@ Let the output bring it when every user of the component would add the same `.wi
 
 A few things to know:
 
-- **Which is which.** A component is known by the line that makes it, so what comes and goes before it changes nothing. In a list `each(..)` tells them apart. Where one line makes several without it, say `.id(..)`; the log names the line if you forget. What is no longer shown forgets everything: a row that scrolls out of a `list(..)`, the panel of a clip when another one is opened.
+- **Which is which.** A component is known by the line that makes it, so what comes and goes before it changes nothing. In a list `each(..)` tells them apart. Where one line makes several without it, say `.id(..)`; the log names the line if you forget. What is no longer shown forgets everything, such as a row that scrolls out of a `list(..)`.
 - **Work of its own.** `async fn run(&self) -> Result` in `impl Component` begins when the component appears and ends when it is gone: a picture to load, a number to count up.
 - **In a dialog.** `impl Sheet for NoteRow {}` makes it the content of one: `sheet::open("Note", NoteRow::new(note).on_save(Self::change_note.with(id)))`.
+
+A place of the app can be a component as a whole. Name it in `setup`, or a method that returns it when it has inputs:
+
+```rust
+fn setup(app: &mut Setup<Self>) {
+    app.page("calendar", "Calendar", Self::calendar);
+    app.player_panel("Draft", Draft::new);
+}
+```
+
+```rust
+/// The month the user looks at, in the calendar of one player.
+fn calendar(&self) -> Calendar {
+    Calendar::new(self.player.get())
+}
+```
+
+```rust
+/// What the user writes about a clip.
+#[component]
+struct Draft {
+    clip: Clip,
+    words: State<String>,
+}
+```
+
+It is the add-on's then. When the user leaves the page and comes back, the month and the words are as they left them, and `run` goes on only while the page is shown. A panel beside the player remembers this for the clip that was open last.
+
+| What remembers | forgets |
+|---|---|
+| A component in a view | with the view |
+| A component that `setup` names | with the add-on, when it rests or Backspin closes |
+| `Saved` | nothing |
 
 A test opens a component alone, without an add-on around it:
 

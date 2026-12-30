@@ -1,7 +1,7 @@
 //! The examples of `design.md`.
 
 use backspin::prelude::*;
-use backspin::test::{Received, TestApp};
+use backspin::test::{Place, Received, TestApp, clip};
 
 type Id = u32;
 
@@ -516,6 +516,76 @@ fn every_word_of_the_tables_is_shown_by_the_app() {
     let mut app = backspin::test::TestApp::<Matches>::new();
     assert!(app.page("words").sees("face"));
     assert!(app.page("dropped").sees("everything"));
+}
+
+struct League {
+    player: State<String>,
+}
+
+impl Default for League {
+    fn default() -> Self {
+        Self { player: State::new("Ana".into()) }
+    }
+}
+
+impl Addon for League {
+    fn setup(app: &mut Setup<Self>) {
+        app.page("calendar", "Calendar", Self::calendar);
+        app.player_panel("Draft", Draft::new);
+    }
+}
+
+impl League {
+    /// The month the user looks at, in the calendar of one player.
+    fn calendar(&self) -> Calendar {
+        Calendar::new(self.player.get())
+    }
+}
+
+/// A page: the months, one after the other.
+#[component]
+struct Calendar {
+    player: String,
+    month: State<u32>,
+}
+
+impl Component for Calendar {
+    fn view(&self) -> View {
+        let words = format!("{}, month {}", self.player, self.month.get());
+        row((text(words), button("Next").on_click(Self::next)))
+    }
+}
+
+impl Calendar {
+    fn next(&self) {
+        self.month.update(|month| *month += 1);
+    }
+}
+
+/// What the user writes about a clip.
+#[component]
+struct Draft {
+    clip: Clip,
+    words: State<String>,
+}
+
+impl Component for Draft {
+    fn view(&self) -> View {
+        column((heading(&self.clip.title), field(&self.words)))
+    }
+}
+
+#[test]
+fn a_page_and_a_panel_are_as_the_user_left_them() {
+    let mut app = TestApp::<League>::new();
+    let clip = app.clip(clip("league-of-legends"));
+    app.page("calendar").click("Next");
+    app.player_panel(clip).types("Watch the map");
+    for place in [Place::Page, Place::PlayerPanel] {
+        app.leaves(&place);
+    }
+    assert!(app.page("calendar").sees("Ana, month 1"));
+    assert!(app.player_panel(clip).sees("Watch the map"));
 }
 
 #[test]

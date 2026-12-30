@@ -540,7 +540,7 @@ impl Answer {
     }
 }
 
-/// An add-on's stack has 256 KiB. This one has more, as a test is built without any optimisation.
+/// An add-on's stack has 128 KiB. This one has more, as a test is built without any optimisation.
 #[test]
 fn sixty_components_in_each_other_need_little_stack_and_the_last_one_is_heard() {
     let draw = || {

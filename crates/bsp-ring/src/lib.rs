@@ -14,10 +14,12 @@
 //!   file through a [`SlotStore`]; RAM keeps the head, the blocks being written and a small pool.
 //!   A block the disk cannot take stays in RAM, counted, within the same budget: a slow disk
 //!   costs RAM, never a packet.
-//! - **Index.** Per stream (video, each audio track of [`AudioTrackKind`]) a queue of packet
-//!   records in pts order, and the pts of every keyframe. Packets of a stream arrive in pts
-//!   order; one that does not is dropped and counted. Eviction and snapshots work on the index;
-//!   the bytes never move.
+//! - **Index.** Each block owns the records of its packets and the bounds of each stream (video,
+//!   each audio track of [`AudioTrackKind`]) in it (module `block`); beside the blocks the ring
+//!   keeps only the pts of every keyframe. A record is 16 bytes, so 144 fps with three tracks
+//!   take 4.5 KB a second, in RAM in both modes. Packets of a stream arrive in pts order; one
+//!   that does not is dropped and counted. An eviction and a snapshot touch blocks, so what they
+//!   cost under the ring's lock follows the blocks, not the packets in them.
 //! - **Capacity and overflow policy (RS-ENG-03).** Drop the oldest, in whole GOPs: after each
 //!   push the ring evicts the oldest GOP (video from its keyframe to the next, with the audio
 //!   before the next keyframe) while its blocks in use exceed the budget or the time after the
@@ -52,12 +54,12 @@
 //!   unused. RAM holds the same few blocks either way.
 //! - **Why blocks are reference counted.** A clip writer reads a [`Snapshot`] for a second or more
 //!   while the ring keeps recording and evicting. The snapshot holds an `Arc` of each RAM block
-//!   its packets live in and a hold on each disk slot, so eviction drops only the ring's
-//!   reference: the block or slot is freed when the writer is done, and the ring allocates a
-//!   replacement block or takes another slot meanwhile (counted). Ring and writer share no lock
-//!   and no RAM packet is copied for the clip (RS-PERF-06); disk blocks are read whole into a
-//!   few reusable buffers ([`PacketReader`]). Shared blocks are never written again: a snapshot
-//!   closes the newest block, and the next packet starts a fresh one.
+//!   its packets live in, one of the block's records and a hold on each disk slot, so eviction
+//!   drops only the ring's reference: the block or slot is freed when the last writer is done,
+//!   and the ring allocates a replacement block or takes another slot meanwhile (counted). Ring
+//!   and writer share no lock and no RAM packet is copied for the clip (RS-PERF-06); disk blocks
+//!   are read whole into a few reusable buffers ([`PacketReader`]). Shared blocks are never
+//!   written again: a snapshot closes the newest block, and the next packet starts a fresh one.
 //!
 //! The ring is owned by one thread at a time (the ring writer, PL-01); a snapshot is `Send` and
 //! moves to the clip writer. Time is the QPC [`Timestamp`] of `bsp-model` (PL-04).
@@ -67,6 +69,7 @@
 #![forbid(unsafe_code)]
 
 mod arena;
+mod block;
 mod ring;
 mod snapshot;
 mod spill;

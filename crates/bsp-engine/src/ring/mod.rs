@@ -3,8 +3,8 @@
 //!
 //! - **Concurrency.** The ring needs `&mut` for every push, and two threads write it: the encoder
 //!   thread (video) and the audio encoder thread (audio). It sits in one `Mutex`, held for one
-//!   push (the copy into the arena, the index update and any eviction) or one clip's read (its
-//!   tracks, an index walk and one `Arc` per block). PL-01 allows a lock held for a copy. A single-writer
+//!   push (the copy into the arena, its record and any eviction) or one clip's read (its tracks and
+//!   two references per block of its window, no packet). PL-01 allows a lock held for a copy. A single-writer
 //!   hand-over would add a queue of packet bytes in front of the ring, a second copy of every
 //!   packet; a ring per writer would split the index a clip must merge. A push under the lock
 //!   allocates nothing

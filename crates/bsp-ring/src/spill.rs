@@ -35,7 +35,7 @@ use std::sync::{Arc, OnceLock};
 use bsp_model::time::{Clock, TimeSpan};
 use bsp_model::units::ByteSize;
 
-use crate::arena::Block;
+use crate::block::Block;
 
 /// The alignment of every block window, write and read in SSD mode: a multiple of 512- and
 /// 4096-byte sectors, the two sizes Windows volumes use (module doc, Alignment).

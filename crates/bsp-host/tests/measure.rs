@@ -25,17 +25,28 @@ use std::time::{Duration, Instant};
 
 use backspin_contract::clip::{ClipId, Span};
 use backspin_contract::layer::{Drawn, Layer, Placed};
-use backspin_contract::link::{About, FromHost, ToHost, Who};
-use backspin_contract::message::ViewId;
-use backspin_contract::place::{Content, Place as Where};
+use backspin_contract::link::{About, Condition, FromHost, ToHost, Who};
+use backspin_contract::message::{FromAddon, ViewId};
+use backspin_contract::package::{Permission, Setup, Wish};
+use backspin_contract::place::{Content, Contribution, Place as Where};
+use backspin_contract::storage::{Folder, STORAGE, Storage};
 use backspin_contract::view::Value;
 use backspin_contract::{Blob, encode};
-use bsp_ipc::host_pipe_name;
+use bsp_cloud::target::{Recorded, RemoteStat};
+use bsp_cloud::{CloudCopy, Objects, TargetId};
+use bsp_ipc::storage::message::action::UPLOAD_NOW;
+use bsp_ipc::storage::message::{FromStorage, ToStorage};
+use bsp_ipc::{StorageClient, StorageEvent, host_pipe_name, storage_pipe_name};
+use bsp_model::addon::AddonId;
+use bsp_model::clip::Sidecar;
+use bsp_model::time::WallTime;
+use bsp_model::units::ByteSize;
 use bsp_store::library::catalogue::Catalogue;
-use bsp_store::packages::{COMPILED_FILE, Choice, Choices, SHIPPED_FOLDER};
+use bsp_store::packages::{COMPILED_FILE, Choice, Choices, SHIPPED_FOLDER, name_in_sidecars};
 use bsp_store::{AppPaths, library};
 use bsp_wasm::Engine;
 use support::all::{All, View};
+use support::module::{self, ASKED, Module};
 use support::{App, write_package};
 
 fn given(name: &str) -> PathBuf {
@@ -448,4 +459,149 @@ fn the_frames_of_a_layer() {
             worked() - before
         );
     }
+}
+
+/// An add-on that keeps clips in the folder `nas`, on whatever happens.
+fn keeps_clips_in(nas: &Path) -> (Setup, Vec<u8>) {
+    let wish = |permission| Wish { permission, reason: "for the measure".to_owned() };
+    let setup = Setup {
+        permissions: vec![wish(Permission::Storage), wish(Permission::SendClips)],
+        contributions: vec![Contribution::new("storage", Where::Storage, "NAS")],
+        works_in_background: true,
+        storage: STORAGE,
+        ..Setup::default()
+    };
+    let folder = Folder { path: nas.display().to_string(), ..Folder::default() };
+    let content = Content::Storage(Box::new(Storage::new("NAS", folder)));
+    let content = Blob(encode(&content));
+    let shown = FromAddon::Shown { view: ViewId(ASKED), revision: 1, content };
+    (setup.clone(), Module::new(setup).on("Show", "", vec![shown]).made())
+}
+
+/// Writes `count` clips as the recorder and two storages leave them: moments, sound, and for each
+/// second one a copy with the small files beside it at either place. A hundred of the others are old
+/// enough to go there.
+fn fill(paths: &AppPaths, count: u128, storages: [&str; 2]) {
+    let folder = paths.clips_dir().join("counter-strike-2");
+    std::fs::create_dir_all(&folder).unwrap();
+    let written: Sidecar = serde_json::from_str(include_str!("clip.json")).unwrap();
+    let library = Catalogue::of(paths);
+    for id in 1..=count {
+        let name = format!("Counter-Strike 2 2026-11-06 21-30-{id:05} Ace");
+        let video = folder.join(format!("{name}.mp4"));
+        std::fs::write(&video, b"video").unwrap();
+        let days = if id < 200 { 60 } else { 1 };
+        let at = std::time::SystemTime::now() - Duration::from_secs(days * 86_400);
+        std::fs::File::options().write(true).open(&video).unwrap().set_modified(at).unwrap();
+        let modified = at.duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
+        let modified = WallTime::from_unix_millis(i64::try_from(modified).unwrap());
+        let mut own = Sidecar { id: bsp_model::ids::ClipId::from_u128(id), ..written.clone() };
+        own.created = modified;
+        own.audio = own.audio.iter().cycle().take(3).copied().collect();
+        let marker = |at: i64| {
+            let mut said =
+                serde_json::json!({"kind": "kill", "source": "game_api", "confidence": 100});
+            said["at"] = (at * 10_000_000).into();
+            serde_json::from_value(said).unwrap()
+        };
+        own.markers = (1..=6).map(marker).collect();
+        for addon in storages.iter().filter(|_| id % 2 == 0) {
+            let stat = |bytes| RemoteStat {
+                size: ByteSize::from_bytes(bytes),
+                etag: "9b2cf535f27731c974343645a3985328".to_owned(),
+                version: Some("4_z27c88f1d182b150646ff0b16_f200ec353a2184825".to_owned()),
+                ..RemoteStat::default()
+            };
+            let object = |ends: &str| format!("Backspin/counter-strike-2/{name}.{ends}");
+            let beside = ["jpg", "json", "bspinput"].map(|ends| {
+                (ends.to_owned(), Recorded { object: object(ends), stat: stat(20_000) })
+            });
+            let copy = CloudCopy {
+                target: TargetId::new("share").unwrap(),
+                beside: BTreeMap::new(),
+                sent: ["jpg", "json", "bspinput"].map(|ends| (ends.to_owned(), 7)).into(),
+                objects: Objects { version: None, beside: beside.into() },
+                object: object("mp4"),
+                size: ByteSize::from_bytes(5),
+                file_modified: modified,
+                etag: "9b2cf535f27731c974343645a3985328-19".to_owned(),
+                crc64nvme: Some(0x1234_5678_9abc_def0),
+                uploaded: modified,
+                verified: true,
+                left: Vec::new(),
+            };
+            let addon = AddonId::new(name_in_sidecars(addon)).unwrap();
+            own.copies.push(copy.into_copy_of(addon, "NAS"));
+        }
+        library::write_new(&library, &own, &video).unwrap();
+    }
+}
+
+/// What the host holds at rest once two storages have read the library: `BSP_CLIPS` made-up clips
+/// in the profile's own folder.
+#[test]
+#[ignore = "measure: a host at rest with two storages"]
+fn a_host_at_rest_with_two_storages() {
+    let count: u128 = given("BSP_CLIPS").to_str().unwrap().parse().unwrap();
+    let (paths, folder) = (paths(), programs());
+    let ids = ["share-one", "share-two"];
+    if !paths.clips_dir().join("counter-strike-2").exists() {
+        fill(&paths, count, ids);
+    }
+    let engine = Engine::new().unwrap();
+    let mut packages = Vec::new();
+    for id in ids {
+        packages.push((id, keeps_clips_in(&folder.join(format!("nas-{id}")))));
+    }
+    packages.push(("lists", (module::page(), module::showing(10, ""))));
+    for (id, (setup, module)) in packages {
+        std::fs::create_dir_all(folder.join(format!("nas-{id}"))).unwrap();
+        let own = folder.join(SHIPPED_FOLDER).join(id);
+        write_package(&own, id, &module, setup);
+        std::fs::write(own.join(COMPILED_FILE), engine.compile(&module).unwrap()).unwrap();
+    }
+    Choices::default().save(&paths).unwrap();
+    let running = Running::start(folder);
+    let app = app();
+    app.until(|notice| matches!(notice, FromHost::Welcome { .. }).then_some(()));
+    println!("{count} clips; the add-ons off: {}", running.memory());
+
+    // Another program may ask for a clip whatever the gates say: the storage reads the library.
+    let asks = |id: &str| {
+        let (seen, events) = std::sync::mpsc::channel();
+        let pipe = storage_pipe_name(id).unwrap();
+        let client = loop {
+            let seen = seen.clone();
+            let client = StorageClient::connect(&pipe, move |event| drop(seen.send(event)));
+            if let Ok(client) = client {
+                break client;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let clip = Some(bsp_model::ids::ClipId::from_u128(2).to_string());
+        client.send(&ToStorage::Invoke { job: 1, action: UPLOAD_NOW.to_owned(), clip }).unwrap();
+        let done = |event| matches!(event, StorageEvent::Notice(FromStorage::Done { .. }));
+        while !done(events.recv().unwrap()) {}
+        // It reads after its answer.
+        std::thread::sleep(Duration::from_secs(3));
+    };
+    for id in ids {
+        app.start(id);
+        println!("  {id} on: {}", running.memory());
+        asks(id);
+        println!("  {id} has read the library: {}", running.memory());
+    }
+    for _ in 0..3 {
+        ids.into_iter().for_each(asks);
+    }
+    println!("  each three times more: {}", running.memory());
+    app.start("lists");
+    // The host reads the whole list for it; the clips of a real game are too many for the module.
+    app.show(1, "lists", "page", About::Library("no game".to_owned()));
+    app.shown(1);
+    println!("  a view of the library: {}", running.memory());
+    app.send(ToHost::Hide(ViewId(1)));
+    app.state("lists", |own| own.condition == Condition::Resting);
+    std::thread::sleep(Duration::from_secs(15));
+    println!("  and after it closed: {}", running.memory());
 }

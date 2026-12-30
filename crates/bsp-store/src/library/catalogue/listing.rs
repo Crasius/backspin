@@ -199,8 +199,8 @@ fn list(path: &Path, mut subfolders: Option<&mut Vec<PathBuf>>) -> io::Result<Fo
 /// Files the file `name` under its clip, when it is one of a clip's.
 fn take(clips: &mut HashMap<String, Files>, name: &str, file: &Metadata) {
     let Some((stem, kind)) = name.rsplit_once('.') else { return };
-    // Temp files (`crate::atomic`) and hidden ones.
-    if stem.is_empty() || stem.starts_with('.') {
+    // What a Mac writes beside each file of a shared drive. Our own hidden files have other endings.
+    if stem.is_empty() || stem.starts_with("._") {
         return;
     }
     let is = |own: &str| kind.eq_ignore_ascii_case(own);

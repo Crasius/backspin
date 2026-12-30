@@ -10,7 +10,7 @@ use bsp_model::units::ByteSize;
 
 use super::*;
 use crate::AppPaths;
-use crate::library::{ScanProblem, update_sidecar};
+use crate::library::{ScanProblem, rename, update_sidecar};
 use crate::scratch::{
     Scratch, copy_of, fixture_text, marker, place_fixture, shown, sidecar, write_clip,
 };
@@ -76,6 +76,28 @@ fn a_rescan_parses_only_new_and_changed_sidecars() {
     assert_eq!((changed.parsed, ids(&changed)), (1, vec![4, 3, 1]), "a step said the star");
     assert!(changed.entries.iter().find(|e| e.id.as_u128() == 1).unwrap().sidecar.favourite);
     assert_eq!(scan(&library).parsed, 0, "the catalogue knows the removal too");
+}
+
+/// Regression: a clip called ".Ace" was hidden from the first look at its folder on, like a file of
+/// ours that is not whole yet. What a Mac writes beside a clip on a shared drive is no clip and no
+/// problem either.
+#[test]
+fn a_clip_whose_name_begins_with_a_dot_is_listed() {
+    let scratch = Scratch::new("scan-dot");
+    let paths = scratch.paths();
+    write_clip(&paths, ".Ace", &sidecar(1, "cs2", ClipKind::Manual, 0), b"a");
+    let video = write_clip(&paths, "b", &sidecar(2, "cs2", ClipKind::Manual, 1_000), b"b");
+    for beside in ["._b.json", "._b.mp4"] {
+        fs::write(video.with_file_name(beside), b"\x00\x05\x16\x07").unwrap();
+    }
+    let library = Catalogue::of(&paths);
+    let first = scan(&library);
+    assert_eq!((ids(&first), first.notes.len()), (vec![2, 1], 0), "{:?}", first.notes);
+
+    // A new name of its own is one that no system hides.
+    let renamed = rename(&library, &first.entries[0], "._Clutch").unwrap();
+    assert_eq!(renamed.video_path, video.with_file_name("_._Clutch.mp4"));
+    assert_eq!(renamed.sidecar.title.as_deref(), Some("._Clutch"));
 }
 
 #[test]

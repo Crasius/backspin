@@ -44,11 +44,13 @@
 //! (`crate::uploads::jobs`), so the plan is walked past the clips in flight ([`Due::queue`]),
 //! and an upload that ends well asks for a new read only when it was the plan's last: a
 //! backlog of hundreds of clips is scanned once, not once a clip.
+//!
+//! **Between two reads only the clips that are due are held**, each whole. The library itself goes
+//! to whoever asked for the read ([`Due::read`]) and with them: every storage has a loop of its own,
+//! and each that is switched on held 48 MB of 4,800 clips all day \[measured, every second clip
+//! with a copy at two places\].
 
 use std::sync::Arc;
-
-use std::collections::HashMap;
-use std::path::PathBuf;
 
 use bsp_cloud::plan::FailedUpload;
 use bsp_cloud::plan::{self, Plan, PlanInput};
@@ -62,13 +64,26 @@ use bsp_store::library::{self, ClipEntry, clip_move};
 use crate::beside::Behind;
 use crate::library::clear_marks;
 
-/// The library and the plan of one read.
+/// What is kept of one read.
 struct Read {
+    /// The clips of the plan, which names each by its place here.
     entries: Vec<ClipEntry>,
-    /// The clips only on a copy, which no plan holds; their paths are for the front.
-    remote: Vec<ClipEntry>,
     plan: Plan,
     at: WallTime,
+}
+
+impl Read {
+    /// Keeps of `library`, the clips `plan` was made over, those that are due.
+    fn of(library: &[ClipEntry], mut plan: Plan, at: WallTime) -> Self {
+        let mut entries = Vec::with_capacity(plan.due.len());
+        plan.due.retain_mut(|due| {
+            let Some(entry) = library.get(due.entry) else { return false };
+            due.entry = entries.len();
+            entries.push(entry.clone());
+            true
+        });
+        Self { entries, plan, at }
+    }
 }
 
 /// What is due (module doc).
@@ -180,8 +195,14 @@ impl Due {
             || now < read.at
     }
 
-    /// Reads the library and plans (module doc).
-    pub(crate) fn read(&mut self, cloud: &CloudSettings, target: &TargetId, now: WallTime) {
+    /// Reads the library and plans (module doc). The clips whose video is on this PC, and those only
+    /// on a copy.
+    pub(crate) fn read(
+        &mut self,
+        cloud: &CloudSettings,
+        target: &TargetId,
+        now: WallTime,
+    ) -> (Vec<ClipEntry>, Vec<ClipEntry>) {
         self.failed.retain(|failed| failed.retry_after > now);
         let scan = library::scan(self.library.now());
         for note in &scan.notes {
@@ -197,8 +218,9 @@ impl Due {
         let left_alone = |clip| self.stopped.contains(&clip) || moving.contains(&clip);
         let of_us = (&self.addon, target);
         self.behind.read((&entries, &scan.remote_only), of_us, now, left_alone);
-        self.read = Some(Read { entries, remote: scan.remote_only, plan, at: now });
+        self.read = Some(Read::of(&entries, plan, now));
         self.stale = false;
+        (entries, scan.remote_only)
     }
 
     /// Forgets the asks `plan` has nothing for (module doc): neither due nor held back.
@@ -247,21 +269,14 @@ impl Due {
         self.stale = true;
     }
 
-    /// The clips of the last read: those whose video is here, and those only on a copy.
-    pub(crate) fn clips(&self) -> (&[ClipEntry], &[ClipEntry]) {
-        self.read.as_ref().map_or((&[], &[]), |read| (&read.entries, &read.remote))
+    /// The clips that were due at the last read.
+    pub(crate) fn clips(&self) -> &[ClipEntry] {
+        self.read.as_ref().map_or(&[], |read| &read.entries)
     }
 
-    /// The plan of the last read; its places are those of [`Self::clips`]'s first.
+    /// The plan of the last read; its places are those of [`Self::clips`].
     pub(crate) fn plan(&self) -> Option<&Plan> {
         self.read.as_ref().map(|read| &read.plan)
-    }
-
-    /// The video path of every clip the last read found, by its id, also of the clips only on a
-    /// copy, where their video was (`crate::front::Facts`).
-    pub(crate) fn videos(&self) -> HashMap<ClipId, PathBuf> {
-        let entries = self.read.iter().flat_map(|read| read.entries.iter().chain(&read.remote));
-        entries.map(|entry| (entry.id, entry.video_path.clone())).collect()
     }
 
     /// The clip to upload next.

@@ -13,6 +13,7 @@ What changed for players in each release of Backspin. The newest release is on t
 - **Every game, input overlay and storage is an add-on now.** Settings, Add-ons shows them by group, games with their picture, and you can switch off what you do not need. Your settings, keys, sign-ins and clips stay as they are.
 - **More clips from other programs play in Backspin,** and they keep their colours when you export or re-encode them.
 - When Backspin or your PC stops in the middle of an export, no half-finished video stays in your clips folder.
+- A clip whose name starts with a dot no longer disappears from your library.
 - Do several PCs keep their clips on the same network share or S3 storage? Update Backspin on all of them. 0.7.3 cannot bring a clip back to the PC that 0.8.0 put on a share, and when you delete an old copy with it, a newer clip with the same name can go too.
 
 ## v0.7.3

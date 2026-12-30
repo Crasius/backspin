@@ -255,6 +255,8 @@ enum Then {
         run: u64,
         until: u64,
     },
+    /// Lets go of the list of all clips ([`Core::let_clips_rest_later`]).
+    RestClips,
     /// Ends the host if nobody came back since.
     Leave,
 }
@@ -308,6 +310,8 @@ pub(crate) struct Core {
     times: Times<Then>,
     /// When the host ends, while nobody is there.
     leaves: Option<Due>,
+    /// When the list of all clips goes, while it is held and nobody needs it.
+    clips_rest: Option<Due>,
     /// Every game that runs, the one in front first.
     games: Vec<GameRun>,
     /// How the program behaves since the last change ([`Core::behave`]).
@@ -360,6 +364,7 @@ impl Core {
             is_ending: Arc::default(),
             times: Times::default(),
             leaves: None,
+            clips_rest: None,
             games: Vec::new(),
             stance: Stance::Unseen,
             ending: Vec::new(),
@@ -389,6 +394,7 @@ impl Core {
                 self.take(event);
             }
             self.tell();
+            self.let_clips_rest_later();
         }
         self.end(events);
     }
@@ -431,6 +437,10 @@ impl Core {
             match then {
                 Then::Wake(key) => self.finish(&key, Ok(Blob::default())),
                 Then::Rest { addon, run, until } => self.rest(&addon, run, until),
+                Then::RestClips => {
+                    self.clips_rest = None;
+                    self.let_clips_rest();
+                }
                 Then::Leave => self.leave(),
             }
         }

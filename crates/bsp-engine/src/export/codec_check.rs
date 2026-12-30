@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use bsp_decode::{DecodeError, Decoder, Gpu};
+use bsp_decode::{DecodeError, Decoder, EVERY, Gpu, Output};
 use bsp_gpu::AdapterChoice;
 use bsp_media::VideoConfig;
 use bsp_model::clip::VideoCodec;
@@ -97,8 +97,8 @@ fn play(
     decoder.prime().map_err(failed)?;
     let mut picture = Nv12::new(WIDTH as usize, HEIGHT as usize, false);
     let mut next = 0;
-    let mut check = |decoded: bsp_decode::Decoded| {
-        let frame = decoded.into_host().map_err(failed)?;
+    let mut check = |output: Output| {
+        let Some(frame) = output.into_host().map_err(failed)? else { return Ok(()) };
         picture.fill(&frame).map_err(CheckError::Playback)?;
         let is_good = usize::try_from(frame.pts()) == Ok(next) && is_same(&picture, next);
         if !is_good {
@@ -110,13 +110,15 @@ fn play(
     for index in 0..recorded.samples().len() {
         let sample = recorded.read(index).map_err(ExportError::Write);
         let mut sample = sample.map_err(CheckError::Playback)?.to_vec();
-        decoder.send(&mut sample, i64::try_from(index).unwrap_or(i64::MAX)).map_err(failed)?;
-        while let Some(decoded) = decoder.receive().map_err(failed)? {
-            check(decoded)?;
+        decoder
+            .send(&mut sample, i64::try_from(index).unwrap_or(i64::MAX), EVERY)
+            .map_err(failed)?;
+        while let Some(output) = decoder.receive(EVERY).map_err(failed)? {
+            check(output)?;
         }
     }
-    while let Some(decoded) = decoder.drain().map_err(failed)? {
-        check(decoded)?;
+    while let Some(output) = decoder.drain(EVERY).map_err(failed)? {
+        check(output)?;
     }
     if next == FRAMES { Ok(()) } else { Err(CheckError::Picture(next)) }
 }

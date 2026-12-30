@@ -8,7 +8,8 @@
 //!   next stream asks DXGI and CUDA nothing again.
 //! - **One sample per send.** NVDEC's parser reads HEVC and H.264 as an Annex B byte stream, so
 //!   the send turns the sample into one in place (`bsp_media::codec::nal`). A sample's frame is
-//!   out when its send returns (no display delay), so the drain only empties what the sends left.
+//!   out when its send returns (no display delay), so the send asks whether it is wanted and the
+//!   drain only empties what the sends left.
 
 use std::sync::{Mutex, PoisonError};
 
@@ -27,7 +28,7 @@ use super::{
     Caps, Context, CudaError, LoadError, NvDecoder, NvdecGpu, OpenError, Stream, cuvid_codec,
     decoder_caps, full_chroma_depths,
 };
-use crate::decoder::{Decoded, Session};
+use crate::decoder::{Decoded, Output, Session, Wanted};
 use crate::error::{DecodeError, RuntimeState};
 use crate::gpu::{Backend, Gpu};
 
@@ -157,7 +158,7 @@ impl Session for NvdecSession {
         self.decoder.prime(header).map_err(failed)
     }
 
-    fn send(&mut self, sample: &mut [u8], pts: i64) -> Result<(), DecodeError> {
+    fn send(&mut self, sample: &mut [u8], pts: i64, wanted: Wanted<'_>) -> Result<(), DecodeError> {
         if self.codec != VideoCodec::Av1 {
             nal::to_annex_b(sample).map_err(|error| {
                 tracing::warn!(%error, "decode: a sample's NAL lengths do not add up");
@@ -168,15 +169,20 @@ impl Session for NvdecSession {
                 }
             })?;
         }
-        self.decoder.send(sample, pts).map_err(failed)
+        self.decoder.send(sample, pts, wanted).map_err(failed)
     }
 
-    fn receive(&mut self) -> Result<Option<Decoded>, DecodeError> {
-        Ok(self.decoder.receive().map(|(pts, frame)| Decoded::Video { pts, frame }))
+    fn receive(&mut self, _wanted: Wanted<'_>) -> Result<Option<Output>, DecodeError> {
+        let video = |pts, frame| Decoded::Video { pts, frame };
+        let output = |(pts, frame): (i64, Option<_>)| Output {
+            pts,
+            frame: frame.map(|frame| video(pts, frame)),
+        };
+        Ok(self.decoder.receive().map(output))
     }
 
-    fn drain(&mut self) -> Result<Option<Decoded>, DecodeError> {
-        self.receive()
+    fn drain(&mut self, wanted: Wanted<'_>) -> Result<Option<Output>, DecodeError> {
+        self.receive(wanted)
     }
 
     fn flush(&mut self) -> Result<(), DecodeError> {

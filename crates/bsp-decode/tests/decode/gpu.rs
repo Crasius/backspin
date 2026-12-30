@@ -3,7 +3,7 @@
 //! seek's flush; and a still of each codec.
 
 use bsp_decode::test_support::{frame_md5s, hardware};
-use bsp_decode::{Decoded, Decoder, process};
+use bsp_decode::{Decoded, Decoder, EVERY, Output, process};
 use bsp_model::time::TimeSpan;
 
 use crate::support::{Clip, FIXTURES, md5_of};
@@ -12,10 +12,10 @@ use crate::support::{Clip, FIXTURES, md5_of};
 const FRAMES: usize = 8;
 
 /// The frame's planes as `FFmpeg` hashes them.
-fn md5(decoded: Decoded) -> (i64, String) {
-    match decoded {
-        Decoded::Video { pts, frame } => (pts, md5_of(&frame.download(pts).unwrap())),
-        Decoded::Host(_) => panic!("NVDEC hands frames out in video memory"),
+fn md5(output: Output) -> (i64, String) {
+    match output.frame {
+        Some(Decoded::Video { pts, frame }) => (pts, md5_of(&frame.download(pts).unwrap())),
+        _ => panic!("NVDEC hands frames out in video memory"),
     }
 }
 
@@ -23,14 +23,14 @@ fn md5(decoded: Decoded) -> (i64, String) {
 fn decode_from(decoder: &mut Decoder, clip: &Clip, from: usize, hashes: &mut [String]) {
     decoder.prime().unwrap();
     for index in from..clip.samples.len() {
-        decoder.send(&mut clip.sample(index), i64::try_from(index).unwrap()).unwrap();
-        while let Some(decoded) = decoder.receive().unwrap() {
-            let (pts, hash) = md5(decoded);
+        decoder.send(&mut clip.sample(index), i64::try_from(index).unwrap(), EVERY).unwrap();
+        while let Some(output) = decoder.receive(EVERY).unwrap() {
+            let (pts, hash) = md5(output);
             hashes[usize::try_from(pts).unwrap()] = hash;
         }
     }
-    while let Some(decoded) = decoder.drain().unwrap() {
-        let (pts, hash) = md5(decoded);
+    while let Some(output) = decoder.drain(EVERY).unwrap() {
+        let (pts, hash) = md5(output);
         hashes[usize::try_from(pts).unwrap()] = hash;
     }
 }

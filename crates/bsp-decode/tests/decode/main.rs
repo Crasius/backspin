@@ -7,6 +7,8 @@
 #[cfg(test)]
 mod gpu;
 #[cfg(test)]
+mod measure;
+#[cfg(test)]
 mod pattern;
 #[cfg(test)]
 mod support;

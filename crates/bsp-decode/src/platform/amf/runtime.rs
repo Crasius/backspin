@@ -14,8 +14,8 @@
 //!   (`super::picture`) as it is taken, and its surface goes back to the decoder at once.
 
 use bsp_gpu::{Adapter, AdapterChoice, GpuDevice};
-use bsp_media::VideoConfig;
 use bsp_media::codec::av1::Chroma;
+use bsp_media::{Frame, VideoConfig};
 use bsp_model::clip::VideoCodec;
 use bsp_model::control::{CodecSupport, EncodeSupport, FullChroma};
 use bsp_model::time::{Clock, QpcClock, Timestamp};
@@ -28,7 +28,7 @@ use bsp_sdk::amf::library::AmfLibrary;
 use bsp_sdk::amf::status::named;
 use windows::core::PCWSTR;
 
-use super::objects::{DecodeComponent, DecodeContext, Input};
+use super::objects::{DecodeComponent, DecodeContext, Input, Picture};
 use super::picture::{Shape, host_picture};
 use super::session::{Engine, Pause, Polled};
 use super::sys::{
@@ -302,6 +302,8 @@ pub(crate) struct Runtime {
 unsafe impl Send for Runtime {}
 
 impl Engine for Runtime {
+    type Picture = Picture;
+
     fn submit(&mut self, input: Option<(&[u8], i64)>) -> Result<AmfResult, DecodeError> {
         if let Some((bytes, pts)) = input {
             let buffer = self
@@ -316,7 +318,7 @@ impl Engine for Runtime {
         Ok(self.component.submit(None))
     }
 
-    fn query(&mut self) -> Result<Polled, DecodeError> {
+    fn query(&mut self) -> Result<Polled<Self::Picture>, DecodeError> {
         let (status, output) = self.component.query();
         let output = match answer(status, output)? {
             Polled::Frame(output) => output,
@@ -324,7 +326,14 @@ impl Engine for Runtime {
             Polled::End => return Ok(Polled::End),
         };
         let picture = output.picture().map_err(|s| failed("AMFData::QueryInterface", s))?;
-        drop(output);
+        Ok(Polled::Frame(picture))
+    }
+
+    fn pts(picture: &Self::Picture) -> i64 {
+        picture.pts()
+    }
+
+    fn read(&mut self, picture: Self::Picture) -> Result<Frame, DecodeError> {
         picture.to_host().map_err(|s| failed("AMFSurface::Convert", s))?;
         let planes = picture.planes();
         let host =
@@ -338,7 +347,7 @@ impl Engine for Runtime {
             );
             return Err(failed("the picture's planes", 0));
         };
-        Ok(Polled::Frame(frame))
+        Ok(frame)
     }
 
     fn drain(&mut self) -> AmfResult {

@@ -259,10 +259,11 @@ impl Rig {
                     return passes;
                 }
                 // Not a moment more: the window counts from its last frame how long it rests, and the
-                // test from now on.
+                // test from now on. On the window's thread, or the time would go by in the middle of a
+                // frame the desktop just got room for, which would count as late.
                 (Next::Rest(Some(at)), _) => {
-                    self.clock.advance(at - self.clock.now());
-                    self.meddle(|_open| {});
+                    let clock = self.clock.clone();
+                    self.meddle(move |_open| clock.advance(at - clock.now()));
                 }
                 // It is drawn as soon as the desktop has room for it.
                 (Next::Rest(None) | Next::Frame | Next::Again, _) => {}

@@ -164,11 +164,7 @@ fn top(
 }
 
 pub(crate) fn show(ui: &mut Ui, page: &mut SettingsPage, game: &GameId, now: f64) {
-    // A game that left the gallery (its entry went, it stopped) has no page.
-    let Some(tile) = page.texts.tile(game).cloned() else {
-        page.view.game = None;
-        return;
-    };
+    let Some(tile) = page.texts.tile(game).cloned() else { return };
     let text = page.texts.game(game).cloned();
     page.show_game(game);
     let tab = top(ui, page, (&tile, text.as_ref()), now);

@@ -243,6 +243,11 @@ impl Stage {
         }
     }
 
+    /// The open clip stands at `at`, once it is loaded.
+    pub fn seek(&mut self, at: TimeSpan) {
+        self.editor.seek(at);
+    }
+
     /// Opens Trim on clip `id` of `library` straight away (the library menu's Trim), as the page
     /// the app opened: its back button returns to the library.
     pub fn open_trim(&mut self, ctx: &egui::Context, library: &Library, id: ClipId) {

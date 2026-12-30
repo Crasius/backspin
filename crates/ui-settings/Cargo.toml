@@ -18,6 +18,7 @@ doctest = false
 test-support = []
 
 [dependencies]
+backspin-contract.workspace = true
 bsp-i18n.workspace = true
 bsp-model.workspace = true
 # The games' integrations: their modes, launch options and push definitions for the Games page
@@ -40,7 +41,6 @@ egui.workspace = true
 serde.workspace = true
 
 [dev-dependencies]
-backspin-contract.workspace = true
 bsp-addon-stage.workspace = true
 bsp-games = { workspace = true, features = ["from-crates"] }
 bsp-i18n = { workspace = true, features = ["test-support"] }

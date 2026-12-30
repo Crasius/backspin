@@ -49,7 +49,7 @@ use crate::ui::art::Art;
 use crate::ui::bind::backdrop::Loader;
 use crate::ui::search;
 use ui_overlay::layers::Layers;
-use ui_view::Painter;
+use ui_view::{Painter, Places};
 
 /// How often the Audio page renews the microphone meter's lease, in seconds
 /// (`bsp_ipc::Command::MeterMicrophone`: the recorder's lease is 3 s).
@@ -221,7 +221,7 @@ impl SettingsPage {
     /// Draws `page` into `ui` (the area beside the sidebar), or what the sidebar's search `query`
     /// finds on every page while it holds a word, and runs [`Self::poll`]. While Audio shows, it
     /// renews the microphone meter's lease every [`METER_RENEWAL`] seconds. `painter` draws what
-    /// add-ons draw over a clip. The action the user asked of the shell this frame, if any.
+    /// add-ons have on the page and over a clip. The action the user asked of the shell this frame, if any.
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -245,6 +245,12 @@ impl SettingsPage {
         }
         crate::ui::page(ui, self, (page, query), painter, now);
         self.action.take()
+    }
+
+    /// The shell shows something else than one of these pages: what add-ons had on the last one is
+    /// closed.
+    pub fn left(&mut self, places: &Places) {
+        crate::ui::areas::left(self, places);
     }
 
     /// Takes the size of the monitor the window is on, when egui knows it and it changed.

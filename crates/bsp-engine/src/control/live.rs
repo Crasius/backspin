@@ -652,10 +652,12 @@ impl Live {
     pub(crate) fn capture_health(&self) -> Option<CaptureHealth> {
         let capture = self.capture.as_ref()?.running()?;
         let visible = capture.target().visibility() == TargetVisibility::Visible;
+        // A window dragged to other shapes brings frames of which none may be shown.
+        let brought = [self.newest.get(), capture.stats().last_unshown];
         Some(CaptureHealth {
             visible,
             // A kept session's last frame may be from before its park: the stages began later.
-            last_frame: self.newest.get().map_or(self.started, |at| at.max(self.started)),
+            last_frame: brought.into_iter().flatten().fold(self.started, Ord::max),
             uniform_for: self.content.uniform_for(),
         })
     }

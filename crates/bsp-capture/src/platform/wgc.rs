@@ -41,8 +41,9 @@ use super::colour;
 use super::desktop::window_of;
 use crate::session::{
     BorderAccess, CaptureBuffer, CaptureCounters, CaptureError, CaptureOptions, CaptureTarget,
-    CapturedFrame, FrameFit, LentFrame, MOST_BUFFERS, SessionSetup,
+    CapturedFrame, LentFrame, MOST_BUFFERS, SessionSetup,
 };
+use crate::size::{SizeWatch, shown};
 
 pub(crate) type Sink = Box<dyn FnMut(CapturedFrame) + Send>;
 
@@ -51,7 +52,9 @@ pub(crate) type Sink = Box<dyn FnMut(CapturedFrame) + Send>;
 struct Delivery {
     sink: Option<Sink>,
     pool_size: SizeInt32,
-    /// The content's other size: no frame is handed on until the pool is made again with it.
+    /// Whether the content's other size held.
+    watch: SizeWatch,
+    /// The size that held: no frame is handed on until the pool is made again with it.
     resizing: Option<SizeInt32>,
     /// The Windows Runtime device is not `Send`; its agile reference is, and resolves on WGC's
     /// thread.
@@ -146,6 +149,7 @@ fn launch(
     let delivery = Arc::new(Mutex::new(Delivery {
         sink: Some(sink),
         pool_size: size,
+        watch: SizeWatch::default(),
         resizing: None,
         device: agile,
         format,
@@ -241,6 +245,7 @@ impl WgcCapture {
             let _closed = frame.Close();
             dropped += 1;
         }
+        delivery.watch = SizeWatch::default();
         let replaced = delivery.sink.replace(sink);
         (dropped, replaced)
     }
@@ -333,7 +338,7 @@ fn on_frame(
 ) {
     let mut delivery = shared.lock().unwrap_or_else(PoisonError::into_inner);
     let Delivery { pool_size, format, .. } = *delivery;
-    let Delivery { sink, resizing, .. } = &mut *delivery;
+    let Delivery { sink, watch, resizing, .. } = &mut *delivery;
     let Some(sink) = sink.as_mut() else {
         // Parked (`session` module doc, Park): the frame goes back to the pool unseen, so the
         // pool never fills.
@@ -367,15 +372,20 @@ fn on_frame(
         counters.failure();
         return;
     };
-    let Received { captured, fit, content } = delivered;
-    let time = captured.time;
-    sink(captured);
-    counters.frame(time);
-    if fit.stale {
+    let Received { captured, content, surface } = delivered;
+    if surface != pool_size {
         counters.stale();
     }
-    if fit.recreate {
-        delivery.resizing = Some(content);
+    match captured {
+        Ok(captured) => {
+            let time = captured.time;
+            sink(captured);
+            counters.frame(time);
+        }
+        Err(time) => counters.unshown(time),
+    }
+    if watch.follows(frame_size(content), frame_size(pool_size)) {
+        *resizing = Some(content);
         drop(delivery);
         let (pool, shared) = (pool.clone(), Arc::clone(shared));
         counters.when_all_back(Box::new(move |counters| resize(&pool, &shared, counters)));
@@ -383,8 +393,8 @@ fn on_frame(
 }
 
 /// Makes the pool again at the content's new size, with no frame of it out (`session` module doc,
-/// Pool), unless the session ended or made it again meanwhile. A content that shows nothing keeps
-/// the size it had.
+/// Pool), unless the session ended or made it again meanwhile, or the content went back to the size
+/// it had or shows nothing now.
 fn resize(
     pool: &Direct3D11CaptureFramePool,
     delivery: &Mutex<Delivery>,
@@ -402,15 +412,17 @@ fn resize(
     }
 }
 
-/// A frame for the sink, how it fits and its content size.
+/// A frame from the pool.
 struct Received {
-    captured: CapturedFrame,
-    fit: FrameFit,
+    /// As the sink gets it; the stamp alone of a frame of which no part may be shown.
+    captured: Result<CapturedFrame, Timestamp>,
     content: SizeInt32,
+    surface: SizeInt32,
 }
 
-/// `frame` as the sink gets it, with its picture cut to its own surface (`session` module doc,
-/// Pool), never to `pool`: a frame in flight while the pool was recreated has the old size.
+/// `lent` as the sink gets it, the part of its own surface that may be shown (`size` module doc): a
+/// frame in flight while the pool was made again has not the size of `pool`. One of which no part
+/// may be shown goes back to the pool here.
 fn received(
     lent: LentFrame,
     pool: FrameSize,
@@ -423,11 +435,13 @@ fn received(
     let content = frame.ContentSize()?;
     let time = Timestamp::from_hns(frame.SystemRelativeTime()?.Duration);
     let described = surface.Description()?;
-    let surface_size = SizeInt32 { Width: described.Width, Height: described.Height };
-    let fit = FrameFit::of(frame_size(content), frame_size(surface_size), pool);
-    let buffer = CaptureBuffer::lent(texture, lent);
-    let captured = CapturedFrame { buffer, size: fit.picture, format, time };
-    Ok(Received { captured, fit, content })
+    let surface = SizeInt32 { Width: described.Width, Height: described.Height };
+    let picture = shown(frame_size(content), frame_size(surface), pool);
+    let captured = picture.ok_or(time).map(|size| {
+        let buffer = CaptureBuffer::lent(texture, lent);
+        CapturedFrame { buffer, size, format, time }
+    });
+    Ok(Received { captured, content, surface })
 }
 
 /// Makes the pool again at `size` with the buffers `delivery` names.

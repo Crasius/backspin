@@ -39,7 +39,6 @@
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, Cursor, ErrorKind, Read};
-use std::net::Shutdown;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -612,10 +611,7 @@ fn on_this_pc(
     let headers: Vec<(&str, &str)> =
         filled.headers.iter().map(|(name, value, _)| (name.as_str(), value.as_str())).collect();
     let got = bsp_events::poll::get_pinned((port, root), path, &headers, wait, |socket| {
-        work.on_cancel(move || {
-            // It fails only for one that is closed.
-            let _closed = socket.shutdown(Shutdown::Both);
-        });
+        work.on_cancel(move || bsp_cloud::http::hang_up(&socket));
     });
     work.check()?;
     let (status, body) = match got {

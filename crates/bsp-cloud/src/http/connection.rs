@@ -21,7 +21,8 @@
 //!
 //! # Hanging up
 //! Each socket is left with its agent (`ConnectionDetails::register_shutdown`), whose `shutdown`
-//! ends a read or write that is blocked on it in another thread, and one that waits for the limit.
+//! ends a read or write that is blocked on it in another thread ([`hang_up`]), and one that waits for
+//! the limit.
 
 use std::fmt;
 use std::io::{self, IoSlice, Read, Write};
@@ -41,6 +42,7 @@ use ureq::{Error, Timeout};
 
 use crate::limit::{Limit, Limits};
 use crate::pages::Pages;
+use crate::platform::hang_up;
 
 /// What goes to the socket or comes from it at once, at most (our own; module doc).
 pub const ROOM: usize = 256 << 10;
@@ -191,7 +193,7 @@ impl Line {
 impl ShutdownHandle for Line {
     fn shutdown(&self) {
         self.is_hung_up.store(true, Ordering::Release);
-        ShutdownHandle::shutdown(&self.stream);
+        hang_up(&self.stream);
         self.limits.wake();
     }
 }

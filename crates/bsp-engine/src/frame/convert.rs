@@ -64,8 +64,14 @@ pub(crate) struct GpuConvert {
 
 impl GpuConvert {
     /// Sizes the output for content of `content` arriving at `at` (module doc, Output size):
-    /// the pool at the current output size, a larger size proposed once it held.
-    fn prepare(&mut self, content: FrameSize, at: Timestamp) -> Result<(), GpuError> {
+    /// the pool at the current output size, a larger size proposed once it held. The first pool's
+    /// texture goes to `out` before a picture goes into one, for the encoder to say whether it takes
+    /// such (`frame::inputs`, Spare rows).
+    fn prepare(
+        &mut self,
+        (content, at): (FrameSize, Timestamp),
+        out: &mut impl FnMut(EncodeItem<OutputLease>),
+    ) -> Result<(), GpuError> {
         let target = target_size(content, self.resolution, self.size.max(), self.width_step)?;
         let current = self.size.start(target);
         let grow = self.follow.grow(target, current, at);
@@ -73,12 +79,17 @@ impl GpuConvert {
             self.size.propose(grow);
             self.proposing = grow.is_some();
         }
-        if let Some(pool) = self.pool.as_mut() {
-            if pool.resize(&self.device, current)? {
-                tracing::info!("the output pool is now {current}");
-            }
+        let pool = if let Some(pool) = self.pool.take() {
+            self.pool.insert(pool)
         } else {
-            self.pool = Some(OutputPool::new(&self.device, current, self.format, OUTPUT_POOL)?);
+            let pool = OutputPool::new(&self.device, current, self.format, OUTPUT_POOL)?;
+            if let Some(target) = pool.acquire() {
+                out(EncodeItem::Ask { target });
+            }
+            self.pool.insert(pool)
+        };
+        if pool.resize(&self.device, current)? {
+            tracing::info!("the output pool is now {current}");
         }
         Ok(())
     }
@@ -222,7 +233,7 @@ impl Conversion {
         out: &mut impl FnMut(EncodeItem<OutputLease>),
     ) {
         let at = arrival.time();
-        let prepared = self.pacing.convert_mut().prepare(arrival.size(), at);
+        let prepared = self.pacing.convert_mut().prepare((arrival.size(), at), out);
         // Behind it: a frame no output takes is read by nothing.
         let lease = match prepared.and_then(|()| self.copies.lease(arrival)) {
             Ok(lease) => lease,

@@ -76,6 +76,7 @@ impl Count {
         match item {
             EncodeItem::Fresh { .. } => self.fresh += 1,
             EncodeItem::Repeat { .. } => self.repeats += 1,
+            EncodeItem::Ask { .. } => unreachable!("no slot"),
         }
     }
 }
@@ -139,7 +140,7 @@ fn an_exhausted_output_pool_and_a_failed_conversion_repeat_the_slot() {
         .drain(..)
         .map(|item| match item {
             EncodeItem::Fresh { target, .. } => target.id,
-            EncodeItem::Repeat { .. } => 0,
+            EncodeItem::Repeat { .. } | EncodeItem::Ask { .. } => 0,
         })
         .collect();
     assert_eq!(ids, [1, 2, 0]);

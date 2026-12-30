@@ -639,15 +639,15 @@ fn e2e_a_cut_holds_the_last_frame_the_encoder_got_however_often_the_wait_ends_wi
 }
 
 /// An NVIDIA card's textures have rows below the picture. An encoder that refuses them gets ones of
-/// exactly the picture's size (`frame::inputs`, Spare rows): the first frame is the price, and the
-/// same encoder goes on.
+/// exactly the picture's size (`frame::inputs`, Spare rows) and goes on. Regression: it was asked
+/// with the first frame, which was lost.
 #[test]
 #[ignore = "e2e: GPU, NVENC"]
 fn e2e_an_encoder_that_refuses_the_rows_below_the_picture_gets_textures_without() {
     seam::refuse_spare_rows(true);
     let (mut path, clock) = path_with_frames(30);
     assert_eq!(path.cut(), []);
-    assert_eq!(clip_length(&path, clock.now()), 28, "all but the first");
+    assert_eq!(clip_length(&path, clock.now()), 29, "every frame it got");
     path.stop();
     seam::refuse_spare_rows(false);
 }

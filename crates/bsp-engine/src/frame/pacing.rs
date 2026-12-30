@@ -177,6 +177,9 @@ pub(crate) enum EncodeItem<T> {
     Fresh { target: T, pts: Timestamp },
     /// The slot at `pts` shows the last frame again.
     Repeat { pts: Timestamp },
+    /// No slot: the first target there is, before a frame is converted into one
+    /// (`frame::convert`).
+    Ask { target: T },
 }
 
 /// The GPU side of a fresh slot.

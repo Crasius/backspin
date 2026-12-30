@@ -292,9 +292,9 @@ pub(crate) fn listed<T: 'static, M: 'static>(clips: impl Lists<T, M>) -> Listed 
 }
 
 /// A handler with its types put away, as a view keeps it.
-// repo-lint: expect(RL003) handler is the SDK's own word for what an author writes, in every page
 #[doc(hidden)]
 #[derive(Clone)]
+// repo-lint: expect(RL003) handler is the SDK's own word for what an author writes, in every page
 pub struct Handler {
     /// Whose view it was made in: it runs on one of these.
     owners: Option<Owners>,

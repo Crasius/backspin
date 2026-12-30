@@ -333,7 +333,7 @@ fn the_card_stands_on_the_editors_pages_too() {
     scene.ask(&["Triple kill"], "discord");
     scene.workers.tell(0, progress(ExportStep::Encoding, 1, 720, 2_880));
     let ctx = scene.stage.harness.ctx.clone();
-    let app = scene.stage.harness.state_mut();
+    let app = &mut **scene.stage.harness.state_mut();
     let clip = app.library.entries()[0].id;
     app.stage.open_trim(&ctx, &app.library, clip);
     scene.stage.settle();

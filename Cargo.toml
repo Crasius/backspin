@@ -102,6 +102,7 @@ bsp-detect = { path = "crates/bsp-detect" }
 bsp-engine = { path = "crates/bsp-engine" }
 ui-theme = { path = "crates/ui-theme" }
 ui-base = { path = "crates/ui-base" }
+ui-shell = { path = "crates/ui-shell" }
 ui-widgets = { path = "crates/ui-widgets" }
 ui-player = { path = "crates/ui-player" }
 ui-settings = { path = "crates/ui-settings" }

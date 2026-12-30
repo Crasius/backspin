@@ -84,7 +84,7 @@ fn a_storage_add_ons_page_says_what_the_clips_use_there() {
     // The library takes its scans while it shows, so the user sees the change from there.
     std::fs::remove_file(&first.video_path).unwrap();
     stage.open(Page::Library);
-    let app = stage.harness.state_mut();
+    let app = &mut **stage.harness.state_mut();
     app.library.refresh(&app.background);
     let id = ClipId::from_u128(1);
     stage.until("the library to read the clip again", |app| !app.library.is_here(id));

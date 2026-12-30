@@ -1,0 +1,24 @@
+[package]
+name = "ui-shell"
+description = "The app's window as the app sees it: what it draws, what it gets to know with each frame, and the same without a window for the tests."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[lib]
+doctest = false
+
+[features]
+# An app opened without a window, for the walkthroughs. Enabled only from [dev-dependencies]
+# (rule testing, RL015).
+test-support = ["dep:egui_kittest"]
+
+[dependencies]
+egui.workspace = true
+egui_kittest = { workspace = true, optional = true }
+raw-window-handle.workspace = true

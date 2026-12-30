@@ -743,6 +743,7 @@ dependencies = [
  "ui-overlay",
  "ui-player",
  "ui-settings",
+ "ui-shell",
  "ui-theme",
  "ui-view",
  "ui-widgets",
@@ -5836,6 +5837,15 @@ dependencies = [
  "ui-theme",
  "ui-view",
  "ui-widgets",
+]
+
+[[package]]
+name = "ui-shell"
+version = "0.7.3"
+dependencies = [
+ "egui",
+ "egui_kittest",
+ "raw-window-handle",
 ]
 
 [[package]]

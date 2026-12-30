@@ -24,6 +24,7 @@ use winit::platform::windows::EventLoopBuilderExtWindows as _;
 use super::life::GRACE;
 use super::*;
 use crate::film::{Film, Place, Projected};
+use crate::platform::chain::Alpha;
 use crate::platform::hand::Hand;
 use crate::platform::stuck::{self, Stuck};
 use crate::{Frame, films};
@@ -445,6 +446,56 @@ fn a_window_minimized_for_the_grace_comes_back_with_a_new_device_and_its_picture
     rig.close();
 }
 
+/// Regression: the driver kept the memory of a closed player, 200 MB, for as long as the page stood still.
+#[test]
+fn a_window_that_rests_gives_back_what_a_video_left_behind_but_not_at_once() {
+    let rig = Rig::open();
+    rig.settle();
+    let (tell, told) = channel();
+    for (rest, is_left) in [(calm::LONG - TimeSpan::from_millis(1), true), (calm::LONG, false)] {
+        rig.ask();
+        rig.until(|pass| pass.page.is_some());
+        rig.settle();
+        rig.meddle(|open| drop(films::tests::picture(open.gpu(), [128; 3])));
+        rig.pass_time(rest);
+        let tell = tell.clone();
+        rig.meddle(move |open| {
+            open.doze();
+            tell.send(open.gpu().tidy().expect("the driver is asked")).expect("the test waits");
+        });
+        assert_eq!(told.recv(), Ok(is_left), "after {rest:?}");
+    }
+    rig.close();
+}
+
+/// Regression: the window made two chains of its size for each clip somebody went through, because the
+/// interface was opaque between two films.
+#[test]
+fn the_interface_keeps_its_chain_from_film_to_film_and_is_opaque_again_after_a_rest() {
+    let rig = Rig::open();
+    let film = Film::new(Place::Below);
+    let mut projector = film.projector().expect("a bell");
+    assert_eq!(films::tests::show(&mut projector, &films::tests::gpu(), [90; 3]), Projected::New);
+    let (tell, told) = channel();
+    let alpha = || {
+        rig.settle();
+        let tell = tell.clone();
+        rig.meddle(move |open| tell.send(open.alpha()).expect("the test waits"));
+        told.recv().expect("the window's thread answers")
+    };
+    assert_eq!(alpha(), Alpha::Opaque);
+    for film in [Some(film.clone()), None, Some(film), None] {
+        let place = Rect::from_min_size(pos2(20.0, 50.0), vec2(160.0, 90.0));
+        rig.have(move |probe, _ctx| probe.film = film.map(|film| (film, place)));
+        rig.until(|pass| pass.page.is_some());
+        assert_eq!(alpha(), Alpha::Premultiplied);
+    }
+    rig.pass_time(calm::LONG);
+    rig.until(|pass| pass.page.is_some());
+    assert_eq!(alpha(), Alpha::Opaque);
+    rig.close();
+}
+
 /// The page of a window without focus stands still on another display, or behind a game.
 #[test]
 fn a_window_nobody_uses_sleeps_as_a_picture_and_wakes_for_whatever_wants_a_frame() {
@@ -629,8 +680,8 @@ fn show_on(rig: Rig, stuck: Stuck, places: &[Option<f32>]) {
         rig.until(|pass| pass.page.is_some());
         rig.settle_stuck();
         let (is_there, films, has_chain) = rig.stands();
-        // The chain stays as long as the page lets something through.
-        let is_same_chain = left == Some(60.0);
+        // Only the first film needs another one.
+        let is_same_chain = left != Some(20.0);
         assert_eq!((is_there, films, has_chain), (true, before.1, is_same_chain), "{left:?}");
         rig.have_desktop(Stuck::Not, true);
         let after = rig.stands();

@@ -182,6 +182,38 @@ fn a_picture_that_is_held_outlives_its_slot_and_a_seek_on_every_card() {
     }
 }
 
+/// Regression: each clip somebody went through had the driver make a decoder, which kept the window off the
+/// device for 4 to 25 ms. A clip gets the one of the clip before it, whose last pictures are no part of its
+/// own, and the device forgets it at a rest.
+#[test]
+#[ignore = "gpu: needs a graphics card; run alone without game mode"]
+fn a_clip_gets_the_decoder_of_the_one_that_closed_before_it_on_every_card() {
+    for device in devices() {
+        for fixture in FIXTURES {
+            let (clip, expected) = (Clip::of(fixture), frame_md5s(fixture));
+            if !is_due(&device, &clip) {
+                continue;
+            }
+            let name = format!("{}: {fixture:?}", device.adapter_name());
+            let open = || Decoder::on(&device, &clip.config, clip.room(FRAMES)).unwrap();
+            let mut first = open();
+            first.prime().unwrap();
+            // Closed in the middle, with a picture somebody still looks at.
+            let start = first.send(&clip.starts[0], true).unwrap().unwrap();
+            first.send(&clip.frames[1], false).unwrap();
+            drop(first);
+            assert_eq!(device.decoders().kept(), 1, "{name}");
+            let mut second = open();
+            assert_eq!(device.decoders().kept(), 0, "{name}: a new one was made");
+            assert_eq!(decode_from(&mut second, &clip, 0), expected, "{name}");
+            assert_eq!(hash_of(&start), expected[0], "{name}: the picture of the first clip");
+            drop((second, start));
+            assert!(device.tidy().unwrap(), "{name}: the driver keeps memory");
+            assert_eq!(device.decoders().kept(), 0, "{name}: at rest");
+        }
+    }
+}
+
 /// The app has one device for its window, its player and its stills, each on a thread of its own: two
 /// decoders, stills and the export's drawing pass at once, and none changes what another makes.
 #[test]

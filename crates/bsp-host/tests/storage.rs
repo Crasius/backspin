@@ -620,6 +620,39 @@ fn a_move_between_two_storages_goes_on_without_the_app_and_with_the_next_host() 
     drop(host);
 }
 
+/// Regression: what a move said of a storage named it as the add-on calls its place, which may be the
+/// provider's name. Wherever else the user meets it, it has the title of its page, in their language.
+#[test]
+fn a_move_calls_a_storage_what_the_user_calls_it() {
+    let place = Place::new("carry-name");
+    let nas = place.paths.local_dir().join("nas");
+    fs::create_dir_all(&nas).unwrap();
+    let mut setup = one_storage();
+    setup.contributions.push(Contribution::new("settings", Where::Settings, "Home storage"));
+    let module = Module::new(setup.clone()).on("Show", "", vec![to_folder(&nas)]).made();
+    place.package("network-share", &module, Some(setup));
+    old_clip(&place, CLIP, include_str!("clip.json"), 5000);
+    let (seams, pipe) = storages("carry-name");
+    let _host = place.host(Limits::default(), seams);
+    let app = place.app(Who::App);
+    app.switch("network-share", true);
+    app.stands("network-share", |own| own.storage.is_some());
+    moves_clip(&pipe, CLIP);
+
+    let to = MoveTo::Folder(nas.display().to_string());
+    let way = MoveWay { from: "share".to_owned(), to, deletes: true };
+    app.send(ToHost::Move(MoveAsk::Start(way, vec![(ClipId(CLIP), 5000)])));
+    let why = app.until(|notice| match notice {
+        FromHost::Moves(Some(own)) => match own.stand {
+            MoveStand::Holds(why) => Some(why),
+            MoveStand::Ended => panic!("the clips of a storage went into its own folder"),
+            MoveStand::Goes | MoveStand::Stopped => None,
+        },
+        _ => None,
+    });
+    assert!(why.contains("Home storage"), "{why}");
+}
+
 /// Puts an add-on there that keeps clips in `nas`.
 fn share(place: &Place, id: &str, nas: &Path) {
     let module = Module::new(one_storage()).on("Show", "", vec![to_folder(nas)]).made();

@@ -31,7 +31,7 @@ use super::desk::Mail;
 use super::memory::Standing;
 use super::missing::Known;
 use super::signed::{Shared, SignedTarget};
-use super::{Alive, Ground, Secrets};
+use super::{Alive, Ground, Secrets, Title};
 use crate::copies::{Files, Kind, Place, Words, run};
 use crate::uploads::line::Address;
 
@@ -72,6 +72,7 @@ impl Reach {
 #[derive(Clone)]
 pub(super) struct Way {
     pub(super) id: AddonId,
+    pub(super) title: Title,
     pub(super) standing: Arc<Mutex<Standing>>,
     secret: Secrets,
     signed: Shared,
@@ -97,9 +98,10 @@ impl Way {
         let gone = Box::new(move || post.own(Mail::Gone));
         let clock = Arc::clone(&own.clock);
         let signed = Shared::new(signs, clock, notes, (Arc::clone(&known), gone));
-        let (id, secret) = (ground.id.clone(), Arc::clone(&ground.secret));
+        let (id, title) = (ground.id.clone(), Arc::clone(&ground.title));
+        let secret = Arc::clone(&ground.secret);
         let (limits, alive, lines) = (ground.limits.clone(), ground.alive.clone(), Arc::default());
-        let way = Self { id, standing, secret, signed, known, lines, limits, alive };
+        let way = Self { id, title, standing, secret, signed, known, lines, limits, alive };
         way.look_for_secrets();
         way
     }
@@ -438,6 +440,7 @@ mod tests {
         let gone = (Arc::clone(&known), Box::new(|| {}) as Box<dyn Fn() + Send + Sync>);
         Way {
             id,
+            title: Arc::new(|| "Place".to_owned()),
             standing: Arc::new(Mutex::new(standing)),
             secret: Arc::new(|_name| Ok(Some(Secret::new(" hush ".to_owned())))),
             signed: Shared::new(Arc::new(NoSigns), Arc::new(clock), notes, gone),

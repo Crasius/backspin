@@ -96,6 +96,7 @@ impl Rig {
         let starts: Starts = Box::new(move |clock, tell, alive| {
             let ground = Ground {
                 id: id_of.clone(),
+                title: Arc::new(|| "Storage".to_owned()),
                 paths: paths.clone(),
                 library: Catalogue::of(&paths),
                 clock: Arc::clone(clock) as Arc<dyn Clock>,

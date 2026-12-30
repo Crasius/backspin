@@ -53,7 +53,7 @@ impl End for PlaceEnd {
     }
 
     fn name(&self) -> String {
-        self.way.standing().said.name.clone()
+        (self.way.title)()
     }
 
     fn gives(&self, leave: bool) -> Result<(), Kept> {

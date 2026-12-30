@@ -83,6 +83,10 @@ use crate::pacing::Pacing;
 /// Reads a secret of the add-on by its name; `None` for one nobody gave.
 pub type Secrets = Arc<dyn Fn(&str) -> io::Result<Option<Secret>> + Send + Sync>;
 
+/// What the user calls the storage, in the language they read now (`bsp_store::packages::title_of`). What the
+/// add-on calls its place ([`said::Storage::name`]) may be the provider's name.
+pub type Title = Arc<dyn Fn() -> String + Send + Sync>;
+
 /// Has the app draw what add-ons show over a clip into a file, as its own exports have it; whether
 /// anything is drawn, and only then the file is there. It waits for the app, and ends with the stop.
 pub type DrawsLayers = Arc<dyn Fn(ClipId, &Path, &StopSignal) -> Result<bool, Fault> + Send + Sync>;
@@ -116,6 +120,7 @@ pub struct Asked {
 pub struct Ground {
     /// The id clips know their copies by (`bsp_store::packages::name_in_sidecars`).
     pub id: AddonId,
+    pub title: Title,
     pub paths: AppPaths,
     /// The host's hold of the clips.
     pub library: Arc<Catalogue>,

@@ -25,7 +25,7 @@ use crate::claims::Claim;
 pub(crate) trait End: Send + Sync {
     fn addon(&self) -> AddonId;
 
-    /// What the user calls it.
+    /// What the user calls it, as the app does wherever it stands.
     fn name(&self) -> String;
 
     /// Whether clips can be read there, and deleted when they are to `leave`.

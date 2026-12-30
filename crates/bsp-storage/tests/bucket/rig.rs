@@ -225,6 +225,7 @@ impl Rig {
         };
         Ground {
             id: self.addon.clone(),
+            title: Arc::new(|| "Storage".to_owned()),
             paths: self.paths.clone(),
             library: Catalogue::of(&self.paths),
             clock,

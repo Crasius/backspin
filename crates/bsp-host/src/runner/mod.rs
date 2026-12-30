@@ -90,7 +90,7 @@ pub(crate) struct Shared {
     /// What the wall shows, as the app said it last.
     pub(crate) wall: RwLock<Arc<Wall>>,
     pub(crate) guests: RwLock<Arc<Guests>>,
-    pub(crate) language: RwLock<String>,
+    pub(crate) language: Arc<RwLock<String>>,
     pub(crate) limits: Limits,
     pub(crate) lines: Lines,
     pub(crate) pictures: Pictures,

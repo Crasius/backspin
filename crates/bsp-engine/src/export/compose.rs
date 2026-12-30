@@ -29,6 +29,7 @@ pub(super) mod sound;
 mod tests;
 
 use std::path::Path;
+use std::thread::Scope;
 
 use bsp_decode::Decoder;
 use bsp_gpu::{Composer, PictureLease};
@@ -41,13 +42,15 @@ use bsp_model::media_job::{ComposeJob, MediaMade, PlacedPart};
 use bsp_model::settings::GpuChoice;
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
 
+use super::control::Turn;
 use super::mix::Mixed;
+use super::pass::beside::Packets;
 use super::pass::card::Card;
 use super::pass::encode::{Stage, Watch};
 use super::pass::{decode, decoder_on, on_card};
 use super::pick::Pick;
 use super::source::Clip;
-use super::spool::{Spool, SpoolReader};
+use super::spool::SpoolReader;
 use super::{Control, ExportError, TOLD_EVERY};
 use picture::Cover;
 use shape::Shape;
@@ -111,17 +114,17 @@ pub fn run(
         .collect();
     let total = at;
     let (pieces, places) = (&pieces[..], &places[..]);
-    let film = Film { job, shape, cover, pieces, total };
+    let film = &Film { job, shape, cover, pieces, total };
     let ((spec, reader), sounds) = std::thread::scope(|scope| {
         let asked = (&job.tracks[..], job.fade_out, shape.frame_rate);
         let read = move || sound::read((pieces, places, total), asked, control);
         let mut reading = None;
-        let made = control.on_the_card(&mut None::<()>, |turn, _| {
+        let made = control.on_the_card(&mut None::<()>, |files, turn, _| {
             let card = Card::take(adapter, turn)?;
             let made = film.start(&card).and_then(|(stage, decoder)| {
                 // The card takes the job: now the sound is worth its time.
                 reading.get_or_insert_with(|| scope.spawn(read));
-                film.make(&card, (stage, decoder), (clock, turn), &mut *told)
+                film.make(&card, (stage, decoder), (files, turn), (clock, &mut *told))
             });
             made.map_err(|error| card.cause(error))
         })?;
@@ -174,31 +177,31 @@ impl Film<'_> {
 
     /// Makes every picture: the cover's, then the parts' in order. The new track comes back with its
     /// packets.
-    fn make(
-        &self,
+    fn make<'scope>(
+        &'scope self,
         card: &Card,
         (stage, decoder): (Stage, Decoder),
-        watch: Watch<'_>,
-        told: Told<'_>,
+        (files, turn): (&'scope Scope<'scope, '_>, &Turn<'_>),
+        (clock, told): (&dyn Clock, Told<'_>),
     ) -> Result<(VideoSpec, SpoolReader), ExportError> {
         let Self { job, shape, total, .. } = *self;
         let spec =
             VideoSpec::from_encoder(shape.codec, &stage.sequence_header()?, shape.frame_rate)?;
-        let spool = Spool::create(&job.destination, shape.codec, total);
+        let new = (job.destination.clone(), shape.codec, total);
         let mut reel = Reel {
             stage,
-            spool: spool.map_err(ExportError::Write)?,
+            packets: Packets::into_spool(new, files, turn)?,
             fade: shape.frames_in(job.fade_out).min(total),
             done: 0,
             total,
-            watch,
-            last_told: watch.0.now(),
+            watch: (clock, turn),
+            last_told: clock.now(),
             told,
         };
         if let Some((cover, frames)) = &self.cover {
             let mut composer = cover.composer(card.device(), shape.size)?;
             for _ in 0..*frames {
-                watch.1.check()?;
+                turn.check()?;
                 reel.show(&mut composer, None)?;
             }
         }
@@ -213,25 +216,26 @@ impl Film<'_> {
                 }
                 _ => (decoder_on(card, &piece.clip)?, false),
             };
-            self.play(piece, card, (&mut decoder, is_used), &mut reel)?;
+            self.play((piece, files), card, (&mut decoder, is_used), &mut reel)?;
             open = Some((decoder, piece, true));
         }
         Ok((spec, reel.finish()?))
     }
 
     /// Decodes the frames of `piece` and encodes them in the new file's shape.
-    fn play(
+    fn play<'scope>(
         &self,
-        piece: &Piece<'_>,
+        (piece, files): (&'scope Piece<'_>, &'scope Scope<'scope, '_>),
         card: &Card,
         (decoder, is_used): (&mut Decoder, bool),
         reel: &mut Reel<'_>,
     ) -> Result<(), ExportError> {
-        let fitted = picture::fitted(piece.clip.size(), self.shape.size);
+        let range = piece.clip.range();
+        let fitted = picture::fitted((piece.clip.size(), range), self.shape.size);
         let mut composer = Composer::new(card.device(), fitted)?;
         let before = reel.done;
-        let turn = reel.watch.1;
-        decode((&piece.clip, is_used), &piece.pick, decoder, turn, &mut |presented, decoded| {
+        let on = (files, reel.watch.1);
+        decode((&piece.clip, is_used), &piece.pick, decoder, on, &mut |presented, decoded| {
             let picture = on_card(decoded)?;
             for _ in 0..piece.pick.shows(presented) {
                 reel.show(&mut composer, Some(&picture))?;
@@ -246,7 +250,7 @@ impl Film<'_> {
 /// The new video while its frames come in.
 pub(super) struct Reel<'a> {
     pub(super) stage: Stage,
-    pub(super) spool: Spool,
+    pub(super) packets: Packets,
     /// How many frames the end takes to go out.
     pub(super) fade: usize,
     pub(super) done: usize,
@@ -268,7 +272,7 @@ impl Reel<'_> {
         let kept = (left < self.fade).then(|| left as f32 / self.fade as f32);
         self.stage.encode(
             |device, target| composer.compose(device, source, kept, target),
-            &mut self.spool,
+            &self.packets,
             self.watch,
         )?;
         self.done += 1;
@@ -282,12 +286,12 @@ impl Reel<'_> {
 
     /// The packets of all frames.
     pub(super) fn finish(self) -> Result<SpoolReader, ExportError> {
-        let Self { stage, mut spool, done, total, .. } = self;
+        let Self { stage, packets, done, total, watch, .. } = self;
         if done != total {
             return Err(ExportError::Frames { decoded: done as u64, wanted: total as u64 });
         }
-        stage.finish(&mut spool)?;
-        spool.finish().map_err(ExportError::Write)
+        stage.finish(&packets, watch.1)?;
+        packets.finish()
     }
 }
 

@@ -48,14 +48,15 @@ use bsp_media::{
 use bsp_model::clip::{AudioTrackKind, Trim, VideoCodec};
 use bsp_model::settings::{ExportPreset, Limit, Plan, RateControl};
 use bsp_model::time::{ManualClock, Timestamp, WallTime};
-use bsp_model::units::{Bitrate, FrameRate, FrameSize};
+use bsp_model::units::{Bitrate, ByteSize, FrameRate, FrameSize};
 
+use super::pass::beside::Packets;
 use super::pass::card::{Card, line_of};
 use super::pass::encode::{Stage, Stream};
 use super::pass::{decode, opened};
 use super::pick::Pick;
 use super::platform::{Event as Ended, Line};
-use super::spool::SpoolReader;
+use super::spool::{Spool, SpoolReader};
 use super::*;
 
 const WHITE: Color = Color::Rgba(255, 255, 255, 255);
@@ -203,9 +204,9 @@ fn decoded(path: &Path, wanted: &[usize]) -> Vec<Shown> {
     let clip = Clip { last: last.min(clip.last), ..clip };
     let mut pictures: Vec<Option<Shown>> = wanted.iter().map(|_| None).collect();
     let control = Control::new();
-    let played = control.on_the_card(&mut None::<()>, |turn, _| {
+    let played = control.on_the_card(&mut None::<()>, |files, turn, _| {
         let pick = Pick::every(clip.frames());
-        decode((&clip, false), &pick, &mut decoder, turn, &mut |number, frame| {
+        decode((&clip, false), &pick, &mut decoder, (files, turn), &mut |number, frame| {
             if let Some(slot) = wanted.iter().position(|wanted| *wanted == number) {
                 pictures[slot] = Some(Shown::of(&frame.into_host()?));
             }
@@ -247,8 +248,8 @@ fn the_decode_hands_on_each_frame_the_pick_shows_from_the_keyframe_before_the_pa
     for again in [false, true] {
         let mut got = Vec::new();
         let control = Control::new();
-        let done = control.on_the_card(&mut None::<()>, |turn, _| {
-            decode((&clip, again), &pick, &mut decoder, turn, &mut |number, frame| {
+        let done = control.on_the_card(&mut None::<()>, |files, turn, _| {
+            decode((&clip, again), &pick, &mut decoder, (files, turn), &mut |number, frame| {
                 got.push((number, frame.into_host()?));
                 Ok(())
             })
@@ -432,6 +433,22 @@ fn a_mixed_track_holds_each_kept_track_at_its_gain_from_the_parts_first_sample()
     let rate = Bitrate::from_kbps(128);
     let ended = mix::mix(&clip, &[], rate, (&still(), &cancelled), &mut |_, _| {});
     assert!(matches!(ended, Err(ExportError::Cancelled)));
+}
+
+#[test]
+fn a_drive_without_room_for_the_file_and_its_spool_is_full_before_the_work_begins() {
+    let dir = TempDir::new("export-room");
+    let clip = Clip::open(&pattern_clip(&dir, &[]), None).unwrap();
+    let target = Target::resolve(&Video::AsSource, &Sound::Copy { keep: Vec::new() }, &clip);
+    let target = target.unwrap();
+    let needed = target.plan.bytes.as_bytes() * 2;
+    let ask = |target: &Target, free| spool::has_room(target, Ok(ByteSize::from_bytes(free)));
+    assert!(ask(&target, needed).is_ok());
+    let full = ask(&target, needed - 1).unwrap_err();
+    assert_eq!(full.cause(), Cause::DiskFull);
+    let quality = Target { quality: Some(30), ..target.clone() };
+    assert!(ask(&quality, 0).is_ok(), "its size is not known before");
+    assert!(spool::has_room(&target, Err(std::io::ErrorKind::Unsupported.into())).is_ok());
 }
 
 /// A pass's encoded video without an encoder: the fixture's own AV1 frames `taken`, as the
@@ -663,6 +680,19 @@ fn a_cancelled_export_and_one_with_nothing_to_draw_leave_no_file() {
     });
     assert!(matches!(late, Err(ExportError::Cancelled)), "{late:?}");
     assert_eq!(files_in(&dir), kept);
+    // Cancelled with every frame given and some of them still in the encoder.
+    let control = Control::new();
+    let last = run(&job, &Stepping(still()), &control, &mut |event| {
+        let Event::Progress(Progress { step: Step::Encoding, frames_done, frames, .. }) = event
+        else {
+            return;
+        };
+        if frames_done == frames {
+            control.cancel();
+        }
+    });
+    assert!(matches!(last, Err(ExportError::Cancelled)), "{last:?}");
+    assert_eq!(files_in(&dir), kept);
     // Paused after its first frames: the card is free for another export before it is resumed, and it
     // ends with every frame.
     let control = &Control::new();
@@ -696,6 +726,52 @@ fn a_cancelled_export_and_one_with_nothing_to_draw_leave_no_file() {
     let bare = run(&job, &still(), &Control::new(), &mut |_| {});
     assert!(matches!(bare, Err(ExportError::Layers(_))), "{bare:?}");
     assert_eq!(files_in(&dir), ["clip.mp4"]);
+}
+
+/// The second pass opens an encoder of its own: when the card is gone by then, that failure is the
+/// card's loss, which gets a new device, and not the encoder's.
+#[test]
+#[ignore = "gpu: a D3D11 device on the high-performance adapter and its hardware encoder"]
+fn a_card_that_goes_between_two_passes_is_lost_and_not_an_encoder_that_fails() {
+    let dir = TempDir::new("export-card-goes");
+    let source = pattern_clip(&dir, &[]);
+    let clip = Clip::open(&source, None).unwrap();
+    let target = Target::resolve(&Video::AsSource, &Sound::Copy { keep: Vec::new() }, &clip);
+    let target = target.unwrap();
+    // No encoder takes a picture of no width.
+    let plan = Plan { size: FrameSize::new(0, 180), ..target.plan };
+    let impossible = Target { plan, ..target.clone() };
+    let (destination, clock) = (dir.join("out.mp4"), still());
+    let passes = |target| Passes {
+        clip: &clip,
+        target,
+        layers: None,
+        destination: &destination,
+        adapter: None,
+        clock: &clock,
+    };
+    let (passes, second) = (passes(&target), passes(&impossible));
+    let mut seen = Vec::new();
+    for is_gone in [false, true] {
+        let made = Control::new().on_the_card(&mut None::<()>, |files, turn, _| {
+            let mut pipeline = Pipeline::open(&passes, Bitrate::from_mbps(4), turn)?;
+            let pass = |pipeline: &mut Pipeline, passes, number| {
+                let (on, timings) = ((files, turn), &mut Timings::default());
+                let at = (number, Bitrate::from_mbps(4));
+                pipeline.pass(passes, at, on, (timings, &mut |_| {})).map(drop)
+            };
+            pass(&mut pipeline, passes, 1)?;
+            if is_gone {
+                pipeline.card.goes();
+            }
+            pass(&mut pipeline, second, 2)
+        });
+        seen.push(made.unwrap_err());
+    }
+    let [ExportError::Encoder(_) | ExportError::NoEncoder(_), ExportError::CardLost(_)] = &seen[..]
+    else {
+        panic!("{seen:?}");
+    };
 }
 
 /// A moving pattern with fine detail, so the decoder and the encoder have work: a tile of
@@ -749,11 +825,11 @@ fn write_pattern_clip(path: &Path, clip: PatternClip) {
         .collect();
     let size = FrameSize::new(stream.width, stream.height);
     let mut pixels = vec![0; width * height * 4];
-    let made = Control::new().on_the_card(&mut None::<()>, |turn, _| {
+    let made = Control::new().on_the_card(&mut None::<()>, |files, turn, _| {
         let card = Card::take(None, turn)?;
         let mut stage = Stage::open(stream, card.device())?;
         let header = stage.sequence_header()?;
-        let mut spool = Spool::create(path, stream.codec, frames).map_err(ExportError::Write)?;
+        let packets = Packets::into_spool((path.to_path_buf(), stream.codec, frames), files, turn)?;
         let whole = Composition::whole(size, size, ColourRange::Limited);
         let mut composer = Composer::new(card.device(), whole)?;
         for frame in 0..frames {
@@ -762,12 +838,12 @@ fn write_pattern_clip(path: &Path, clip: PatternClip) {
             composer.set_layer(card.device(), 0, Some(layer))?;
             stage.encode(
                 |device, target| composer.compose(device, None, None, target),
-                &mut spool,
+                &packets,
                 (&still(), turn),
             )?;
         }
-        stage.finish(&mut spool)?;
-        Ok((header, spool.finish().map_err(ExportError::Write)?))
+        stage.finish(&packets, turn)?;
+        Ok((header, packets.finish()?))
     });
     let (header, mut reader) = made.unwrap();
     let spec = VideoSpec::from_encoder(stream.codec, &header, stream.frame_rate).unwrap();

@@ -22,6 +22,7 @@
 
 use std::path::Path;
 
+use bsp_gpu::ColourRange;
 use bsp_media::codec::av1::Chroma;
 use bsp_media::{MediaTime, Mp4File, SampleMeta, Track, TrackSpec, VideoSpec, Window};
 use bsp_model::clip::Trim;
@@ -98,6 +99,11 @@ impl Clip {
     /// Whether the picture is 4:4:4.
     pub(crate) fn is_full_chroma(&self) -> bool {
         matches!(self.spec.config.info().chroma, Chroma::Yuv444)
+    }
+
+    /// The range of its pictures' codes.
+    pub(crate) fn range(&self) -> ColourRange {
+        if self.spec.config.info().full_range { ColourRange::Full } else { ColourRange::Limited }
     }
 
     pub(crate) const fn size(&self) -> FrameSize {

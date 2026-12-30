@@ -5,16 +5,31 @@
 //! that crashed keeps no other waiting. It comes as abandoned then, which is as good as free: what
 //! the dead one had on the card went with it. A mutex belongs to the thread that took it
 //! \[docs: `ReleaseMutex`\], so a [`Line`] is not `Send`.
+//!
+//! All sessions of the PC share its cards, so the name is a global one. A mutex there takes no
+//! privilege, unlike a shared memory \[docs: Kernel object namespaces\], but a right on it for the
+//! others ([`ANYONE`]): by default it is its maker's alone.
 #![expect(unsafe_code, reason = "a named mutex, an event and the wait on both")]
 
 use std::io;
 use std::marker::PhantomData;
 
-use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_ABANDONED_0, WAIT_OBJECT_0};
+use windows::Win32::Foundation::{
+    CloseHandle, HANDLE, HLOCAL, LocalFree, WAIT_ABANDONED_0, WAIT_OBJECT_0,
+};
+use windows::Win32::Security::Authorization::{
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+};
+use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 use windows::Win32::System::Threading::{
-    CreateEventW, CreateMutexW, INFINITE, ReleaseMutex, SetEvent, WaitForMultipleObjects,
+    CreateEventW, CreateMutexExW, INFINITE, MUTEX_MODIFY_STATE, ReleaseMutex,
+    SYNCHRONIZATION_SYNCHRONIZE, SetEvent, WaitForMultipleObjects,
 };
 use windows::core::{HSTRING, PCWSTR};
+
+/// Who may stand in a line: whoever is signed in on this PC may wait in it and pass it on
+/// (`SYNCHRONIZE` and `MUTEX_MODIFY_STATE`), and nobody may change that.
+const ANYONE: &str = "D:P(A;;0x100001;;;AU)";
 
 /// A handle that is closed when it drops.
 #[derive(Debug)]
@@ -65,6 +80,35 @@ impl Event {
     }
 }
 
+/// The mutex `name`, made with the rights `rights` (in SDDL) when it is not there yet.
+fn mutex(name: &str, rights: &str) -> io::Result<Owned> {
+    let (name, rights) = (HSTRING::from(name), HSTRING::from(rights));
+    let mut descriptor = PSECURITY_DESCRIPTOR::default();
+    // SAFETY: a valid wide string that outlives the call; on success `descriptor` holds a descriptor
+    // of `LocalAlloc`, freed below.
+    let made = unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            &rights,
+            SDDL_REVISION_1,
+            &raw mut descriptor,
+            None,
+        )
+    };
+    made.map_err(|error| to_io(&error))?;
+    let attributes = SECURITY_ATTRIBUTES {
+        nLength: u32::try_from(size_of::<SECURITY_ATTRIBUTES>()).unwrap_or(0),
+        lpSecurityDescriptor: descriptor.0,
+        bInheritHandle: false.into(),
+    };
+    let access = SYNCHRONIZATION_SYNCHRONIZE.0 | MUTEX_MODIFY_STATE.0;
+    // SAFETY: the attributes, their descriptor and the name outlive the call; the mutex is not owned at
+    // its creation.
+    let mutex = unsafe { CreateMutexExW(Some(&raw const attributes), &name, 0, access) };
+    // SAFETY: the descriptor came from the conversion above and is freed once.
+    let _leaked_on_failure = unsafe { LocalFree(Some(HLOCAL(descriptor.0))) };
+    mutex.map(Owned).map_err(|error| to_io(&error))
+}
+
 /// The turn on a card, passed on when it drops (module doc).
 #[derive(Debug)]
 pub(crate) struct Line {
@@ -76,11 +120,7 @@ pub(crate) struct Line {
 impl Line {
     /// Waits in the line `name` until it is this thread's turn; `None` when `ended` was set first.
     pub(crate) fn take(name: &str, ended: &Event) -> io::Result<Option<Self>> {
-        let name = HSTRING::from(name);
-        // SAFETY: the name is a valid wide string that outlives the call; default security, not
-        // owned at its creation.
-        let mutex = unsafe { CreateMutexW(None, false, &name) }.map_err(|error| to_io(&error))?;
-        let mutex = Owned(mutex);
+        let mutex = mutex(name, ANYONE)?;
         // The event first: of two that are set the wait names the lower one.
         let handles = [ended.0.0, mutex.0];
         // SAFETY: both handles are live for the length of the call.
@@ -106,13 +146,63 @@ impl Drop for Line {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{BufRead, BufReader, Read};
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
     use std::sync::mpsc;
+
+    use windows::Win32::Foundation::WAIT_TIMEOUT;
+    use windows::Win32::System::Threading::{CREATE_NO_WINDOW, WaitForSingleObject};
 
     use super::*;
 
+    /// A line of this test's own, named as a card's is.
+    fn line_of_test(test: &str) -> String {
+        format!("Global\\BackspinExportTest-{test}-{}", std::process::id())
+    }
+
+    /// Another process has the line until it dies; it runs this same test.
+    #[test]
+    fn a_line_moves_on_when_the_process_that_has_it_is_killed() {
+        const NAME: &str = "BSP_TEST_LINE";
+        if let Ok(name) = std::env::var(NAME) {
+            let _line = Line::take(&name, &Event::new().unwrap()).unwrap().unwrap();
+            println!("\nhas it");
+            // Until it is killed.
+            let _nothing = std::io::stdin().read(&mut [0]);
+            return;
+        }
+        let name = &line_of_test("killed");
+        let mut other = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "--nocapture"])
+            .arg("export::platform::tests::a_line_moves_on_when_the_process_that_has_it_is_killed")
+            .env(NAME, name)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .creation_flags(CREATE_NO_WINDOW.0)
+            .spawn()
+            .unwrap();
+        let said = BufReader::new(other.stdout.take().unwrap()).lines();
+        assert!(said.map(Result::unwrap).any(|line| line == "has it"), "it ended before");
+        let same = mutex(name, ANYONE).unwrap();
+        // SAFETY: a live handle for the length of the call.
+        assert_eq!(unsafe { WaitForSingleObject(same.0, 0) }, WAIT_TIMEOUT, "the other has it");
+        other.kill().unwrap();
+        other.wait().unwrap();
+        assert!(Line::take(name, &Event::new().unwrap()).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_line_that_nobody_may_join_is_an_error_and_no_turn() {
+        let name = &line_of_test("closed");
+        let _closed = mutex(name, "D:P").unwrap();
+        let error = Line::take(name, &Event::new().unwrap()).unwrap_err();
+        assert_eq!(error.raw_os_error().map(|code| code & 0xffff), Some(5), "{error}");
+    }
+
     #[test]
     fn the_next_in_line_comes_when_the_one_before_is_done_or_gone_and_none_after_its_end() {
-        let name = &format!("Local\\BackspinExportLineTest-{}", std::process::id());
+        let name = &line_of_test("next");
         let ended = &Event::new().unwrap();
         for is_abandoned in [false, true] {
             let (has, line_is_taken) = mpsc::channel();

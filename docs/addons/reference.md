@@ -9,6 +9,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | | |
 |---|---|
 | `path(from: [f32 ; 2]) -> Path` | Lines and curves that begin here. |
+| `added() -> View<Others>` | What other add-ons have in the area this view stands instead of. |
 | `pressable(name: impl Into<String>, face: impl IntoView) -> View` | A button that looks like `face`: `pressable("Open match", card).on_click(Self::open)`. |
 | `toggleable(name: impl Into<String>, value: &impl Bind<bool>, face: impl IntoView) -> View<bool>` | A switch that looks like `face`; `.when(Checked, ..)` says how it looks when it is on. |
 | `pickable(name: impl Into<String>, is_picked: bool, face: impl IntoView) -> View` | One of several of which one is picked, in a `walk`; `.when(Checked, ..)` says how the picked one looks. |
@@ -260,6 +261,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 
 | | |
 |---|---|
+| `.when(stands: impl Fills<T, S, M, Gives = bool>)` | Only there while this is so: `fn has_notes(&self) -> bool`, or with what the place is about, `fn has_notes(&self, clip: &Clip) -> bool`. |
 | `.icon(icon: Icon)` | One of the app's icons. |
 | `.title(title: &str)` | What the user calls it, for what stands beside an area: `app.beside(..).title("Build tips")`. |
 | `.for_many(words: impl Fn(u32) -> String)` | Its words on a selection of several, from their number: `.for_many(\|count\| t!("tag_many", count))`. |
@@ -314,6 +316,10 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.trailing(own: impl ToString)` | At the end of an `item`: a count. |
 | `.closed()` | The lines of an `item` are folded until the user opens it. |
 | `.menu(entries: impl IntoIterator<Item = Entry>)` | Its menu on a right click. |
+| `.with(parts: impl Children)` | Parts of this view that stand with them and before them. |
+| `.titled(title: impl Into<String>)` | What the user calls it as one of several parts (`added`): on its tab, over it, on the line it folds behind. |
+| `.arrange(how: impl Arranges<M>)` | How those who stand here stand to each other: a way of `Arrange`, or a method of the add-on (module doc). |
+| `.titled()` | With the title of each over it. |
 | `.on_change(action: impl Action<T, V, M>)` | What a change does: the handler gets the new value. |
 | `.placeholder(own: impl Into<String>)` | What stands in it while it is empty. |
 | `.on_leave(action: impl Action<T,(), M>)` | What the user typed was taken back, or what it stands in closed. |
@@ -1164,12 +1170,16 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `TestApp::before(prepare: impl FnOnce(&mut Self))` | An app in which something was there before the add-on ran for the first time. |
 | `.started_again()` | The same app tomorrow: the add-on starts anew with what it saved, the library and the settings stay. |
 | `.neighbour(id: &str) -> TestApp<U>` | Another add-on in the same app: it has the same clips, the same game runs and it is as late. |
-| `.meet(other: &mut TestApp<U>)` | Hands over what the two add-ons told and asked each other since the last time, until both are quiet: events the other listens to, calls of what it provides, clips it changed. |
+| `.meet(other: &mut TestApp<U>)` | Hands over what the two add-ons told and asked each other since the last time, until both are quiet: events the other listens to, calls of what it provides, what it gives to a point this one reads, clips it changed. |
 | `.speaks(language: &str)` | The user reads another language from now on: `app.speaks("de")`. |
 | `.setup() -> Setup` | What `setup` says. |
 | `.replaced(name: N, about: impl AboutArea<N::About>) -> Shown<'_, T>` | Looks at what the add-on shows instead of an area (`app.replace(..)`), about a clip where it is an area of the player. |
 | `.wrapped(name: N, about: impl AboutArea<N::About>) -> Shown<'_, T>` | Looks at what the add-on puts around an area (`app.wrap(..)`). |
 | `.beside(name: N, about: impl AboutArea<N::About>) -> Shown<'_, T>` | Looks at what the add-on puts beside what is in an area (`app.beside(..)`). |
+| `.has_guests(place: impl AreaName, guests: impl IntoIterator<Item = Guest>)` | Other add-ons have something in a region this one opens, or in an area it shows its own way (`guest`); those that were there before go. |
+| `.has_beside(name: N, about: impl AboutArea<N::About>) -> bool` | Whether what the add-on puts beside what is in an area is there at all (`when`). |
+| `.gives(about: &P::About) -> P::Value` | What the add-on gives to a point of another one (`app.gives::<MatchMarks>(..)`), about what that says it is about. |
+| `.has_gifts(about: &P::About, gifts: impl IntoIterator<Item =(&'static str, Option<P::Value>)>)` | Other add-ons give to a point this one reads, each by its name; `None` is still on its way. |
 | `.event(event: &impl Event)` |  |
 | `.other(work: impl Future<Output = crate::Result<R>> + 'static) -> crate::Result<R>` | What another add-on does with this one, over an interface it provides. |
 | `.game_closes(game: &str)` | A game closes while its last clips are still being written: it runs no more, and that it ended is told at `TestApp::game_ends`. |

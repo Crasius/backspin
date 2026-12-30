@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Amount, Icon, Letters, MenuEntry, Picture, TextStyle, Tone, Weight};
+use super::{Amount, Arranged, Icon, Letters, MenuEntry, Picture, TextStyle, Tone, Weight};
 use crate::clip::ClipId;
 use crate::drawing::{Color, Drawing};
 use crate::is_default;
@@ -393,6 +393,21 @@ pub enum Kind {
     },
     /// What stood in the region before the add-on whose view this is stood around or instead of it.
     Original,
+    /// In what stands instead of an area: what other add-ons have there, beside what is in it or by
+    /// an older place that lies in it ([`crate::area::AppArea::holds`]). Its own children stand
+    /// before them, each a [`Kind::Titled`] where the user has a word for it.
+    Added,
+    /// How those who stand in the [`Kind::Region`] or the [`Kind::Added`] it is a child of stand to
+    /// each other; below each other without one. It takes no room itself.
+    Arranged(Arranged),
+    /// In the tree of a [`Kind::Arranged`]: where one of them goes, by [`super::Guest::name`]. A
+    /// child of a [`Kind::Added`] is called `#0` by its place among them. What stands around one
+    /// alone is not there while it has nothing to show.
+    Guest(String),
+    /// What the user calls its child where that is one of several.
+    Titled {
+        title: String,
+    },
 
     /// Parts the user moves and sizes: the app does the dragging, the lines they land on and the
     /// keys, and says where a part ends ([`On::Change`] with [`Value::Placed`]).
@@ -420,7 +435,7 @@ pub enum Kind {
 impl Kind {
     /// Whether it takes no room and no gap.
     pub const fn is_nothing(&self) -> bool {
-        matches!(self, Self::Nothing | Self::Newer)
+        matches!(self, Self::Nothing | Self::Newer | Self::Arranged(_))
     }
 
     /// So many rows, all of them as high, of which the node holds those from `first` on.

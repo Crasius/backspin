@@ -29,6 +29,8 @@ pub(super) fn joined(place: &Place, stands: Stands, handler: &str) -> String {
     }
     let region = match place {
         Place::Region(name) => name.as_str(),
+        // Without its version: it is the same thing the user knows.
+        Place::Point(point) => point.title(),
         _ => "",
     };
     let parts = [region, handler].into_iter().flat_map(|part| part.split(['_', '/', '.']));

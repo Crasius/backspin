@@ -319,7 +319,7 @@ Blob is written by hand
 == link
 About
   | None
-  | Whether
+  | Whether (Box<Self>)
   | Game (String)
   | Clip (ClipId)
   | Clips (Vec<ClipId>)
@@ -441,6 +441,7 @@ Changed
   | Language
   | Day
   | Storage
+  | Guests
   | Newer (and whatever is newer)
 FromAddon
   | Setup contract: u32 setup: Box<Setup>
@@ -482,6 +483,7 @@ Question
   | Input clip: ClipId from: Span to: Span
   | Described
   | OnWall wall: u64 first: u32 count: u32
+  | Guests (String)
 Answer
   | Now (Time)
   | Offset (i32)
@@ -498,6 +500,7 @@ Answer
   | Input (Option<Box<input::Input>>)
   | Described (Box<Described>)
   | OnWall (Vec<Option<Clip>>)
+  | Guests (Vec<Guest>)
   | Newer (and whatever is newer)
 Words
   language?: String
@@ -540,6 +543,7 @@ Op
   | Recorder (RecorderOp)
   | Storage (StorageOp)
   | Call interface: String method: String args: Blob shape?: u64
+  | Point point: Point about: Blob within?: String
 ClipOp
   | Tag clips: Vec<ClipId> add: Vec<String> remove: Vec<String>
   | SetTitle clip: ClipId title: String
@@ -759,6 +763,7 @@ Place
   | Tray
   | Storage
   | Region (String)
+  | Point (Point)
 Does
   | Shows
   | Runs
@@ -797,7 +802,7 @@ SelectionButton
   name_of_many?: String
 Subject
   | None
-  | Whether
+  | Whether (Box<Self>)
   | Game (String)
   | Clip (Box<Clip>)
   | Clips (Vec<Clip>)
@@ -836,6 +841,7 @@ Content
   | Marks (Vec<Mark>)
   | Frames (Vec<Drawing>)
   | Storage (Box<Storage>)
+  | Value (Blob)
 Mark
   moment?: Moment
   detail?: Option<Node>
@@ -870,6 +876,12 @@ Badge
   hint?: String
   progress?: Option<f32>
   step?: Option<[u8;2]>
+Point
+  name: String
+  shape?: u64
+Gift
+  addon?: String
+  value?: Option<Blob>
 
 == storage, generation 2 of its own
 Storage
@@ -1265,6 +1277,24 @@ Value
   | Set key: String value: u32
   | Placed key: String at: [f32;2] size: [f32;2]
   | Newer (and whatever is newer)
+Arrange
+  | Below
+  | Beside
+  | Flow
+  | Grid (u16)
+  | Tabs
+  | Fold
+  | Newer (and whatever is newer)
+Arranged
+  how?: Arrange
+  is_titled?: bool
+  known?: Vec<String>
+Guest
+  name?: String
+  title?: String
+  icon?: Option<Icon>
+  group?: Option<Group>
+  addon?: String
 Fill
   | Color (Color)
   | Along angle: f32 stops: Vec<Stop>
@@ -1447,6 +1477,10 @@ Kind
   | Player (ClipId)
   | Region name: String subject?: crate::Blob
   | Original
+  | Added
+  | Arranged (Arranged)
+  | Guest (String)
+  | Titled title: String
   | Board size: [f32;2] step?: f32 parts: Vec<BoardPart> picked?: String may_overlap?: bool
   | Newer (and whatever is newer)
 Run

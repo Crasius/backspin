@@ -47,7 +47,8 @@ use backspin_contract::clip::{Clip, Time};
 use backspin_contract::message::{Changed, Level, Ticket, ToAddon, ViewId};
 use backspin_contract::op::{Fault, FaultKind, HttpReply};
 use backspin_contract::package::Setup;
-use backspin_contract::place::{Content, Stands};
+use backspin_contract::place::{Content, Contribution};
+use backspin_contract::point::{Gift, Point};
 use backspin_contract::view::Spot;
 use serde::Serialize;
 
@@ -58,6 +59,7 @@ use crate::run::{self, program};
 pub use areas::AboutArea;
 pub use backspin_contract::op::Op;
 pub use backspin_contract::place::{Place, Subject};
+pub use backspin_contract::view::Guest;
 #[doc(hidden)]
 pub use bare::Bare;
 use library::{Library, put};
@@ -75,6 +77,18 @@ pub fn clip(game: &str) -> Clip {
         is_here: true,
         bytes: 40_000_000,
         ..Clip::default()
+    }
+}
+
+/// Something of another add-on in a place this one arranges, by the add-on's name and its title:
+/// `Guest { group: Some(group::UPLOADS.into()), ..guest("Backblaze", "Backups") }`.
+pub fn guest(addon: &str, title: &str) -> Guest {
+    let id = |words: &str| words.to_lowercase().replace(' ', "-");
+    Guest {
+        name: format!("{}/{}", id(addon), id(title)),
+        title: title.to_owned(),
+        addon: addon.to_owned(),
+        ..Guest::default()
     }
 }
 
@@ -122,6 +136,8 @@ pub struct TestApp<T> {
     on_the_way: BTreeSet<Ticket>,
     /// The calls another add-on answers right now, with the interface each is of.
     calls: Vec<(Ticket, String)>,
+    /// What others give to a point about something.
+    gifts: BTreeMap<(Point, Vec<u8>), Vec<Gift>>,
     asleep: Vec<(Time, Ticket)>,
     picked_folder: Option<String>,
     addon: PhantomData<T>,
@@ -142,9 +158,8 @@ pub const SHOTS: &str = "BACKSPIN_SHOTS";
 #[doc(hidden)]
 #[derive(Clone, Debug, PartialEq, Serialize, serde::Deserialize)]
 pub struct Shot {
-    pub place: Place,
-    /// How it stands in an area.
-    pub stands: Stands,
+    /// What it is in `setup`; a page without a name for a view that stands in no place.
+    pub own: Contribution,
     pub content: Content,
     /// The room the test gave it, where it gave one.
     pub size: Option<[f32; 2]>,
@@ -219,7 +234,8 @@ impl<T: Addon> TestApp<T> {
     }
 
     /// Hands over what the two add-ons told and asked each other since the last time, until both
-    /// are quiet: events the other listens to, calls of what it provides, clips it changed.
+    /// are quiet: events the other listens to, calls of what it provides, what it gives to a point
+    /// this one reads, clips it changed.
     pub fn meet<U: Addon>(&mut self, other: &mut TestApp<U>) {
         while self.hand_to(other) | other.hand_to(self) {}
     }
@@ -257,7 +273,7 @@ impl<T: Addon> TestApp<T> {
             self.tell(ToAddon::Done { ticket, result });
         }
         other.hear_of_clips();
-        !is_quiet
+        self.takes_gifts_of(other) || !is_quiet
     }
 
     fn hear_of_clips(&mut self) {
@@ -298,6 +314,7 @@ impl<T: Addon> TestApp<T> {
             held_up: Vec::new(),
             on_the_way: BTreeSet::new(),
             calls: Vec::new(),
+            gifts: BTreeMap::new(),
             asleep: Vec::new(),
             picked_folder: None,
             addon: PhantomData,

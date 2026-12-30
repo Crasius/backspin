@@ -5,6 +5,8 @@
 //! with [`Content`], and answers again by itself whenever what it read has changed, until
 //! `Hide`. The app never waits for the answer inside a frame.
 
+pub mod point;
+
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -17,6 +19,7 @@ use crate::op::Track;
 use crate::storage::Storage;
 use crate::view::{Icon, MenuEntry, Node, Picture, Tone};
 use crate::{Blob, is_default};
+use point::Point;
 
 /// A place in Backspin.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -91,6 +94,9 @@ pub enum Place {
     /// `backspin/player`, `league/match-heading`. How it stands there says [`Contribution::stands`].
     /// Subject: what the area is about, or what the region was opened with. Content: a view.
     Region(String),
+    /// A place another add-on draws itself, from the values that are given to it
+    /// ([`crate::point`]). Subject: what it is about, the reader's own data. Content: a value.
+    Point(Point),
 }
 
 impl Place {
@@ -99,13 +105,18 @@ impl Place {
         match self {
             Self::Command | Self::WallTool | Self::Tray => matches!(does, Does::Runs),
             Self::ClipMenu | Self::GroupMenu => matches!(does, Does::Runs | Does::Asks),
-            Self::Page => matches!(does, Does::Shows | Does::Asks),
+            Self::Page
+            | Self::Region(_)
+            | Self::Details
+            | Self::PlayerPanel
+            | Self::PlayerDetails => matches!(does, Does::Shows | Does::Asks),
             _ => matches!(does, Does::Shows),
         }
     }
 
-    /// Whether what stands there can say a group. A part of a clip's details can only be what sorts
-    /// it, which stands before the facts; the others have headings of their own.
+    /// Whether what stands there can say a group. In a region the one who arranges them hears it. A
+    /// part of a clip's details can only be what sorts it, which stands before the facts; the others
+    /// have headings of their own.
     pub fn takes_group(&self, group: &group::Group) -> bool {
         match self {
             Self::ClipMenu
@@ -113,7 +124,8 @@ impl Place {
             | Self::Tray
             | Self::Page
             | Self::Settings
-            | Self::WallTool => true,
+            | Self::WallTool
+            | Self::Region(_) => true,
             Self::Details => group.is_spot() && group.known() == Some(Known::Organise),
             _ => false,
         }
@@ -129,7 +141,8 @@ pub enum Does {
     /// It runs when the user picks it.
     Runs,
     /// It decides itself whether it is there: a page is asked with [`Subject::Whether`] before it
-    /// stands in the navigation, an entry of a menu for its [`Content::Menu`] once that opens.
+    /// stands in the navigation, what stands in a region or in a clip's details before it has a tab
+    /// there, an entry of a menu for its [`Content::Menu`] once that opens.
     Asks,
 }
 
@@ -290,9 +303,9 @@ pub fn counted(words: &str, count: usize) -> String {
 pub enum Subject {
     #[default]
     None,
-    /// Only whether the contribution is there now ([`Contribution::asks`]): [`Content::Nothing`]
-    /// says no, anything else yes.
-    Whether,
+    /// Only whether the contribution is there now, about this ([`Does::Asks`]):
+    /// [`Content::Nothing`] says no, anything else yes.
+    Whether(Box<Self>),
     Game(String),
     Clip(Box<Clip>),
     Clips(Vec<Clip>),
@@ -312,7 +325,7 @@ pub enum Subject {
         count: u32,
         drawn: Box<Drawn>,
     },
-    /// What a sheet or a region was opened with; the add-on's own data.
+    /// What a sheet, a region or a point was opened with; the add-on's own data.
     Own(Blob),
     /// Something this version does not know yet, so it has nothing to show for it.
     #[serde(other)]
@@ -394,6 +407,8 @@ pub enum Content {
     /// One per frame asked for.
     Frames(Vec<Drawing>),
     Storage(Box<Storage>),
+    /// What it gives to a point, in the type of that.
+    Value(Blob),
 }
 
 /// What an add-on puts on the timeline: a moment of its own, or more about one that is there

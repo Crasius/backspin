@@ -1,0 +1,10 @@
+{
+  "addon": {
+    "name": "Match timeline",
+    "description": "An example: the timeline of a match, with what other add-ons know of it."
+  },
+  "matches": "Match timeline",
+  "kill": "Kill",
+  "kills": "Kills",
+  "on_its_way": "On its way"
+}

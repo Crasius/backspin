@@ -336,6 +336,38 @@ impl Places {
         })
     }
 
+    /// These in the user's order of the add-ons.
+    pub(crate) fn in_order(&self, mut own: Vec<(Rc<Added>, About)>) -> Vec<(Rc<Added>, About)> {
+        let all = self.added.borrow();
+        let place = |own: &Added| {
+            all.iter().position(|added| {
+                (&added.addon, &added.contribution.id) == (&own.addon, &own.contribution.id)
+            })
+        };
+        own.sort_by_cached_key(|(added, _)| place(added));
+        own
+    }
+
+    /// What add-ons have in `area` by an older way stands among the others in what replaced it.
+    pub(crate) fn moves(&self, area: &str) {
+        self.moved.borrow_mut().insert(area.to_owned(), self.frame.get());
+    }
+
+    /// Whether it does, as far as this frame or the last one found out: who asks those for what they
+    /// show before anything is composed leaves that to whoever arranges them.
+    pub fn has_moved(&self, area: &str) -> bool {
+        self.moved.borrow().get(area).is_some_and(|frame| frame + 1 >= self.frame.get())
+    }
+
+    /// Whose tab the user picked last in the area or region `name`.
+    pub(crate) fn tab_of(&self, name: &str) -> Option<String> {
+        String::from_utf8(self.kept.load(&tab_of(name))?).ok()
+    }
+
+    pub(crate) fn picks_tab(&self, name: &str, whose: &str) {
+        self.kept.keep(&tab_of(name), whose.as_bytes());
+    }
+
     /// The view of `level` was drawn at the place `id`.
     pub(crate) fn was_drawn(&self, id: Id, level: &Level) {
         let Seen { content, about, size, since } = &level.seen;
@@ -375,14 +407,20 @@ impl Places {
         let frame = self.frame.get();
         self.composed.borrow_mut().clear();
         self.last.borrow_mut().retain(|_, own| own.frame + 1 >= frame);
+        self.moved.borrow_mut().retain(|_, own| *own + 1 >= frame);
     }
 
     /// Whether the add-on is on and does not run: it crashed, or it cannot run at all.
-    fn is_stopped(&self, addon: &str) -> bool {
+    pub(super) fn is_stopped(&self, addon: &str) -> bool {
         let addons = self.addons.borrow();
         let own = addons.iter().find(|own| own.package.id == addon);
         own.is_none_or(|own| is_stopped(&own.condition))
     }
+}
+
+/// What the pick of a tab is kept under, beside the views of the last run.
+fn tab_of(name: &str) -> String {
+    format!("tab/{name}")
 }
 
 /// What a contribution at a place is remembered by.

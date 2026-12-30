@@ -74,6 +74,7 @@
 //! | change a part of the app itself | [`area`]: beside it, around it or instead of it |
 //! | stand together with what is alike, of any add-on | [`mod@group`]: a submenu, tabs, one button |
 //! | open a place to other add-ons | [`mod@region`] |
+//! | take values from other add-ons | [`mod@point`] |
 //! | work with another add-on | [`mod@interface`] |
 //! | test it | [`test`]: `cargo test`, without the app |
 //!
@@ -93,12 +94,10 @@
 pub mod action;
 pub mod area;
 mod error;
-pub mod group;
-pub mod interface;
 mod memo;
+mod others;
 #[doc(hidden)]
 pub mod platform;
-pub mod region;
 mod run;
 mod services;
 pub mod settings;
@@ -121,6 +120,7 @@ pub use backspin_contract::layer;
 pub use backspin_macros::data;
 pub use error::{Context, Error, Result};
 pub use memo::Memo;
+pub use others::{group, interface, point, region};
 #[doc(hidden)]
 pub use serde;
 pub use services::{app, clips, event, files, http, input, jobs, media, recorder, storage, time};
@@ -216,7 +216,8 @@ pub mod prelude {
     };
     pub use crate::group::{self, Group};
     pub use crate::interface::interface;
-    pub use crate::region::{original, region};
+    pub use crate::point::{Gift, gifts, point};
+    pub use crate::region::{Arrange, Part, Parts, added, original, region};
     pub use crate::settings::{Choices, Secret, Settings, change_settings, settings, settings_for};
     pub use crate::setup::{CardFace, Frame, Heading, Mark, OnWall, Setup, badge};
     pub use crate::sheet::Sheet;

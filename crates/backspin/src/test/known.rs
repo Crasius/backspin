@@ -212,6 +212,7 @@ impl<T: Addon> TestApp<T> {
     /// The user switches the add-on beside it off, also while it answers a call of this one.
     pub fn loses<U: Addon>(&mut self, other: TestApp<U>) {
         let gone = other.setup.provides.clone();
+        self.loses_gifts_of(&other.id);
         drop(other);
         self.library.world.provided.borrow_mut().retain(|own| !gone.contains(own));
         let is_lost = |(_, interface): &mut (Ticket, String)| gone.contains(interface);

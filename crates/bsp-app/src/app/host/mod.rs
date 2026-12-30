@@ -34,7 +34,7 @@ mod storages;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use backspin_contract::link::ToHost;
+use backspin_contract::link::{About, ToHost};
 use backspin_contract::package::SettingValue;
 use backspin_contract::place::Place;
 use bsp_i18n::language;
@@ -340,7 +340,7 @@ pub fn own_icon(added: &Added) -> Option<icons::Icon> {
 /// names ([`values::has_form`]). None while it is off.
 pub fn page_of(host: &mut Host, id: &str) -> Option<Page> {
     let own = host.places.at(&Place::Settings, None).into_iter().find(|added| added.addon == id);
-    if let Some(added) = own.filter(|added| host.places.stands(added)) {
+    if let Some(added) = own.filter(|added| host.places.stands(added, &About::None)) {
         return Some(Page::OwnSettings(host.slot(id, &added.contribution.id)));
     }
     let addons = host.places.addons();

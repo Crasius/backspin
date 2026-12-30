@@ -30,7 +30,7 @@ use ui_view::places::Taken;
 use ui_view::{Added, Painter};
 use ui_widgets::controls::filmstrip::Look;
 
-use super::super::adds::PLAYER;
+use super::super::adds::{DETAILS, PLAYER};
 use super::super::layout::{self, Lanes, More, Places, Timeline};
 use super::super::mode::Shows;
 use super::super::parts::{self, SIDE_PAD};
@@ -41,7 +41,6 @@ use crate::logic::words::Step;
 const PICTURE: &str = "backspin/player/picture";
 const TIMELINE: &str = "backspin/player/timeline";
 const CONTROLS: &str = "backspin/player/controls";
-const DETAILS: &str = "backspin/player/details";
 const ACTIONS: &str = "backspin/player/actions";
 
 /// How high the details stand among other parts of a view (our own): their head and some rows.
@@ -59,7 +58,8 @@ pub(in crate::stage) struct Laid {
     places: Places,
     /// Who stands in the player.
     stood: Stood,
-    /// Whether the clip's details are there; a player of an add-on can leave them out.
+    /// Whether the clip's details are there with their parts; a player of an add-on can leave them
+    /// out, or put those among others.
     pub has_details: bool,
 }
 
@@ -167,7 +167,8 @@ struct Drawn {
     picture: Cell<Option<Rect>>,
     timeline: Cell<Option<Timeline>>,
     controls: Cell<Option<Rect>>,
-    /// The details are there. The keys go before the drawing: a walk finds it out.
+    /// The details are there with what add-ons have in them. The keys go before the drawing: a walk
+    /// finds it out.
     details: Cell<bool>,
 }
 
@@ -235,7 +236,7 @@ impl Surface for Player<'_, '_, '_> {
                     walk.area(ui, painter, self, spot.at(part), width);
                 }
             }
-            DETAILS => self.own.drawn.details.set(true),
+            DETAILS => self.own.drawn.details.set(!painter.has_moved(DETAILS)),
             _ => {}
         }
     }

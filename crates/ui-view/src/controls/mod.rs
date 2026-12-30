@@ -482,6 +482,10 @@ fn tab_row(
 
 /// The user chose the place `now`.
 fn choose(d: &mut Drawer<'_, '_>, ui: &Ui, node: &Node, id: Id, (theirs, now): (usize, usize)) {
+    let painter = &d.stage.painter;
+    if painter.guests.is_some_and(|own| own.picks(ui, painter.places, (node, now))) {
+        return;
+    }
     d.changed(ui, id, (&theirs, now));
     d.act(node, On::Change, Value::Index(u32::try_from(now).unwrap_or(u32::MAX)));
 }

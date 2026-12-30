@@ -16,6 +16,7 @@
 //! - **A storage** is what the test says ([`Stage::set_storage`]): what the user has done there is
 //!   told to it ([`Stage::asked_storages`]) and ends when it says so ([`Stage::end_storage`]).
 //!   Secrets lie in memory.
+//! - **What add-ons give to each other's points** goes as in the host (`bsp_host::testing::Points`).
 //! - What takes a network, a video or a recorder is refused: those have tests of their own.
 
 #![forbid(unsafe_code)]
@@ -35,10 +36,10 @@ use backspin_contract::package::Package;
 use backspin_contract::place::{Content, Place, Subject};
 use backspin_contract::storage::{Plays, Storage, StorageOp, StorageState};
 use backspin_contract::view::Icon;
-use backspin_contract::{Blob, decode, encode};
+use backspin_contract::{Blob, answer, decode, encode};
 use bsp_cloud::KeyStore;
 use bsp_cloud::secret::Secret;
-use bsp_host::testing::{Clips, Kept};
+use bsp_host::testing::{Asked, Clips, Kept, Points, Step, guests};
 use bsp_store::AppPaths;
 use ui_view::{Link, Places};
 
@@ -69,6 +70,10 @@ struct Inner {
     outside: RefCell<Rc<Outside>>,
     /// What a public link to a clip plays.
     plays: RefCell<Option<Plays>>,
+    /// The points add-ons read, each by the add-on and its ticket.
+    points: RefCell<Points<(String, Ticket)>>,
+    /// The number of the last view that was asked for one.
+    asked_for_points: Cell<u64>,
     went_out: RefCell<Vec<Op>>,
     /// What add-ons answered a call of the host.
     returned: RefCell<Vec<Result<Blob, Fault>>>,
@@ -81,6 +86,8 @@ pub type Outside = dyn Fn(&Op) -> Option<Result<Blob, Fault>>;
 
 /// The view a storage says with where its clips go; those of the app count from one.
 const STORAGE: ViewId = ViewId(0);
+/// The numbers of the views that are asked for a point begin here.
+const FOR_A_POINT: u64 = 1 << 62;
 
 struct Own {
     state: RefCell<AddonState>,
@@ -134,6 +141,8 @@ impl Stage {
             at_storages: RefCell::default(),
             outside: RefCell::new(Rc::new(|_| None)),
             plays: RefCell::default(),
+            points: RefCell::default(),
+            asked_for_points: Cell::new(FOR_A_POINT),
             went_out: RefCell::default(),
             returned: RefCell::default(),
             to_app: RefCell::default(),
@@ -301,6 +310,7 @@ impl Stage {
                 self.0.plays.borrow().clone().map(|own| Answer::Plays(Some(Box::new(own))))
             }
             Question::Now => Some(Answer::Now(self.0.now.get())),
+            Question::Guests(region) => Some(Answer::Guests(guests(&self.packages(), region))),
             // The messages themselves are read from the add-on's folder.
             Question::Words => {
                 let language = self.0.language.borrow().clone();
@@ -316,6 +326,14 @@ impl Stage {
         addons.iter().find(|own| own.state.borrow().package.id == id).cloned()
     }
 
+    /// Those that are on, as the user reads them.
+    fn packages(&self) -> Vec<Package> {
+        let language = self.0.language.borrow();
+        let addons = self.0.addons.borrow();
+        let states = addons.iter().map(|own| own.state.borrow()).filter(|own| own.is_on);
+        states.map(|own| own.package.in_language(&language)).collect()
+    }
+
     fn say(&self, message: FromHost) {
         self.0.to_app.borrow_mut().push_back(message);
     }
@@ -328,6 +346,34 @@ impl Stage {
         };
         let addons = self.0.addons.borrow().iter().map(spoken).collect();
         self.say(FromHost::Addons(addons));
+        drop(language);
+        self.everybody_hears(&ToAddon::Changed(Changed::Guests));
+        let on = self.packages();
+        let steps = self.0.points.borrow_mut().there_are(&on, &mut || self.next_for_a_point());
+        self.go(steps);
+    }
+
+    fn next_for_a_point(&self) -> ViewId {
+        self.0.asked_for_points.set(self.0.asked_for_points.get() + 1);
+        ViewId(self.0.asked_for_points.get())
+    }
+
+    /// Does what the points say.
+    fn go(&self, steps: Vec<Step<(String, Ticket)>>) {
+        for step in steps {
+            match step {
+                Step::Ask { addon, contribution, view, about } => {
+                    let subject = Subject::Own(about);
+                    self.tell(&addon, ToAddon::Show { view, contribution, subject });
+                }
+                Step::Close { addon, view } => self.tell(&addon, ToAddon::Hide(view)),
+                Step::Tell { reader: (addon, ticket), gifts } => {
+                    let data = answer::GIFTS.write(&gifts);
+                    self.tell(&addon, ToAddon::Progress { ticket, data });
+                }
+                Step::Say { addon, text } => panic!("{addon} is told: {text}"),
+            }
+        }
     }
 
     /// Tells an add-on something, and does what it says to that.
@@ -349,6 +395,17 @@ impl Stage {
                     match decode::<Content>(&content.0) {
                         Ok(Content::Storage(own)) => _ = declared.insert(id.to_owned(), *own),
                         _ => _ = declared.remove(id),
+                    }
+                }
+                FromAddon::Shown { view, content, .. } if view.0 >= FOR_A_POINT => {
+                    let value = match decode::<Content>(&content.0) {
+                        Ok(Content::Value(value)) => Some(value),
+                        _ => None,
+                    };
+                    // Without a content it is as it was.
+                    if !content.0.is_empty() {
+                        let steps = self.0.points.borrow_mut().gave(view, value);
+                        self.go(steps);
                     }
                 }
                 FromAddon::Shown { view, revision, content } => {
@@ -385,6 +442,19 @@ impl Stage {
                     self.clips_changed(&changed);
                 }
                 result.map(|()| Blob::default())
+            }
+            Op::Point { point, about, within } => {
+                let (on, asked) = (self.packages(), Asked { point, about, within });
+                let steps = self.0.points.borrow_mut().reads(
+                    ((id.to_owned(), ticket), id),
+                    asked,
+                    &on,
+                    &mut || self.next_for_a_point(),
+                );
+                match steps {
+                    Ok(steps) => return self.go(steps),
+                    Err(refused) => Err(refused),
+                }
             }
             Op::Storage(op) => {
                 self.0.asked_storages.borrow_mut().push(op);
@@ -437,6 +507,8 @@ impl Stage {
     }
 
     fn cancel(&self, id: &str, ticket: Ticket) {
+        let steps = self.0.points.borrow_mut().leaves(&(id.to_owned(), ticket));
+        self.go(steps);
         self.0.at_storages.borrow_mut().retain(|own| (own.0.as_str(), own.1) != (id, ticket));
         let mut asked = self.0.asked.borrow_mut();
         let gone = asked.extract_if(.., |_, own| own.addon == id && own.ticket == ticket);

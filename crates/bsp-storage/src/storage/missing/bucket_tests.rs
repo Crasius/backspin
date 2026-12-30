@@ -13,6 +13,7 @@ use bsp_cloud::settings::S3Target as Place;
 use bsp_cloud::target::s3::S3Target;
 use bsp_cloud::verify::Md5;
 use bsp_model::scratch;
+use bsp_store::AppPaths;
 use bsp_store::library::input::{input_path, remove_input};
 use bsp_store::library::{read_listed, rename, replace_video, update_sidecar};
 
@@ -150,7 +151,7 @@ fn main_target() -> TargetId {
 /// What a click on the page's button does.
 fn restored(paths: &AppPaths, target: &Arc<S3Target>) -> Vec<Step> {
     let look = Look {
-        paths: paths.clone(),
+        library: Catalogue::of(paths),
         addon: AddonId::cloud_s3(),
         place: main_target(),
         label: "Test".to_owned(),
@@ -228,7 +229,7 @@ fn the_library_is_filled_from_the_bucket_and_goes_on_after_a_failure() {
     else {
         panic!("{steps:?}")
     };
-    let found = library::scan(&paths);
+    let found = library::scan(&Catalogue::of(&paths));
     assert!(found.entries.is_empty() && found.notes.is_empty(), "{:?}", found.notes);
     let mut names: Vec<_> = found
         .remote_only
@@ -248,7 +249,7 @@ fn the_library_is_filled_from_the_bucket_and_goes_on_after_a_failure() {
     assert_eq!(added(&steps), Some(1), "{steps:?}");
     let steps = click();
     assert_eq!(added(&steps), Some(0), "{steps:?}");
-    assert_eq!(library::scan(&paths).remote_only.len(), 3);
+    assert_eq!(library::scan(&Catalogue::of(&paths)).remote_only.len(), 3);
     drop(fs::remove_dir_all(&dir));
 }
 
@@ -273,7 +274,7 @@ fn a_clip_whose_etag_proves_nothing_stays_in_the_bucket_and_is_told() {
     let steps = restored(&paths, &target_of(&bucket(&objects), "my"));
     let told = Looked { added: 1, missing: 1, unproven: 1, why: None };
     assert!(matches!(steps.last(), Some(Step::Ended(looked)) if *looked == told), "{steps:?}");
-    let found = library::scan(&paths);
+    let found = library::scan(&Catalogue::of(&paths));
     assert_eq!(
         found.remote_only.iter().map(|entry| entry.id).collect::<Vec<_>>(),
         [ClipId::from_u128(1)]
@@ -315,8 +316,11 @@ fn a_clip_comes_back_with_everything_that_belonged_to_it() {
     assert_eq!(of(&target).follow(), 0, "all of it is up");
 
     let entry = library::read_entry(&first).unwrap();
-    let entry = update_sidecar(&entry, |sidecar| sidecar.tags = vec!["clutch".into()]).unwrap();
-    rename(&entry, "Clutch").unwrap();
+    let entry = update_sidecar(&Catalogue::of(&paths), &entry, |sidecar| {
+        sidecar.tags = vec!["clutch".into()];
+    })
+    .unwrap();
+    rename(&Catalogue::of(&paths), &entry, "Clutch").unwrap();
     fs::write(input_path(&second), b"a track").unwrap();
     let elsewhere = target_of(&endpoint, "another folder");
     assert_eq!((of(&elsewhere).follow(), of(&elsewhere).follow()), (2, 0), "each once");
@@ -327,7 +331,7 @@ fn a_clip_comes_back_with_everything_that_belonged_to_it() {
     let uploader = of(&target);
     let steps = restored(&paths, &target);
     assert_eq!(added(&steps), Some(2), "{steps:?}");
-    let found = library::scan(&paths).remote_only;
+    let found = library::scan(&Catalogue::of(&paths)).remote_only;
     let back = found.iter().find(|entry| entry.id == ClipId::from_u128(of_process | 1)).unwrap();
     assert_eq!(fs::read(input_path(&back.video_path)).unwrap(), track);
     assert_eq!(
@@ -345,7 +349,7 @@ fn a_clip_comes_back_with_everything_that_belonged_to_it() {
 
     // Removed for good: it still lies there, and neither a clip that is here nor a library that
     // comes back takes it; then it goes, and the clip stays without one.
-    remove_input(&read_listed(&old.video_path).unwrap()).unwrap();
+    remove_input(&Catalogue::of(&paths), &read_listed(&old.video_path).unwrap()).unwrap();
     let steps = restored(&paths, &target);
     assert_eq!(added(&steps), Some(0), "{steps:?}");
     assert!(
@@ -388,7 +392,8 @@ fn a_new_video_never_gets_the_track_of_the_old_one() {
 
     let new = video.with_file_name("new.tmp");
     fs::write(&new, b"a part").unwrap();
-    replace_video(&library::read_entry(&video).unwrap(), &new, |_| {}).unwrap();
+    replace_video(&Catalogue::of(&paths), &library::read_entry(&video).unwrap(), &new, |_| {})
+        .unwrap();
     let looks = || {
         let steps = restored(&paths, &target);
         assert_eq!(added(&steps), Some(0), "{steps:?}");

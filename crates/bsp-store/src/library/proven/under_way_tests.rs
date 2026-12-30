@@ -7,6 +7,7 @@ use std::os::windows::fs::OpenOptionsExt as _;
 use bsp_model::clip::{ClipKind, Sidecar};
 
 use super::*;
+use crate::library::catalogue::Catalogue;
 use crate::library::{ClipEntry, read_entry, rename, scan, update_sidecar};
 use crate::scratch::{Scratch, sidecar, write_clip};
 
@@ -64,7 +65,7 @@ fn a_rename_that_died_is_ended_wherever_it_stood() {
         } else {
             (&entry.video_path, &becomes)
         };
-        let clips = scan(&scratch.paths()).entries;
+        let clips = scan(&Catalogue::of(&scratch.paths())).entries;
         assert_eq!(
             clips.iter().map(|own| &own.video_path).collect::<Vec<_>>(),
             [here],
@@ -86,7 +87,7 @@ fn a_clip_that_took_the_name_since_keeps_its_files() {
     for kind in &KINDS[..3] {
         fs::write(becomes.with_extension(kind), "another's").unwrap();
     }
-    scan(&scratch.paths());
+    scan(&Catalogue::of(&scratch.paths()));
     let anothers = vec![Some("another's".to_owned()); 3];
     assert_eq!((of(&entry.video_path), of(&becomes)), (whole(), anothers.clone()));
     assert_eq!(notes(&entry), 0, "nothing is left to do");
@@ -98,7 +99,7 @@ fn a_clip_that_took_the_name_since_keeps_its_files() {
     for kind in &KINDS[..3] {
         fs::write(entry.video_path.with_extension(kind), "another's").unwrap();
     }
-    scan(&scratch.paths());
+    scan(&Catalogue::of(&scratch.paths()));
     assert_eq!((of(&becomes), of(&entry.video_path)), (whole(), anothers));
 }
 
@@ -112,9 +113,13 @@ fn a_rename_that_cannot_be_ended_now_is_ended_by_a_later_look() {
         dies_in_a_rename(&entry, &KINDS[..1]);
         let held = entry.video_path.with_file_name(held);
         let open = File::options().read(true).share_mode(0).open(&held).unwrap();
-        assert_eq!(scan(&scratch.paths()).entries, []);
+        assert_eq!(scan(&Catalogue::of(&scratch.paths())).entries, []);
         drop(open);
-        assert_eq!(scan(&scratch.paths()).entries, std::slice::from_ref(&entry), "{held:?}");
+        assert_eq!(
+            scan(&Catalogue::of(&scratch.paths())).entries,
+            std::slice::from_ref(&entry),
+            "{held:?}"
+        );
         assert_eq!((of(&entry.video_path), notes(&entry)), (whole(), 0));
     }
 }
@@ -126,17 +131,17 @@ fn a_rename_that_died_waits_for_its_drive_and_needs_no_catalogue() {
     let scratch = Scratch::new("under-way-drive");
     let paths = scratch.paths();
     let entry = clip(&scratch);
-    scan(&paths);
+    scan(&Catalogue::of(&paths));
     dies_in_a_rename(&entry, &KINDS[..1]);
     let out = scratch.path().join("out");
     fs::rename(paths.clips_dir(), &out).unwrap();
-    scan(&paths);
+    scan(&Catalogue::of(&paths));
     fs::rename(&out, paths.clips_dir()).unwrap();
     // Where the catalogue would be, none can be made.
     fs::remove_file(paths.catalogue_file()).unwrap_or_default();
     fs::remove_dir_all(paths.local_dir()).unwrap();
     fs::create_dir_all(paths.catalogue_file()).unwrap();
-    assert_eq!(scan(&paths).entries, [entry]);
+    assert_eq!(scan(&Catalogue::of(&paths)).entries, [entry]);
 }
 
 /// A clip that was deleted before its rename was ended leaves nothing to do; one of its files that is
@@ -149,10 +154,10 @@ fn the_note_of_a_clip_that_is_gone_goes_with_its_last_file() {
     for kind in &KINDS[1..] {
         fs::remove_file(entry.video_path.with_extension(kind)).unwrap();
     }
-    scan(&scratch.paths());
+    scan(&Catalogue::of(&scratch.paths()));
     assert_eq!((of(&becomes)[0].as_deref(), notes(&entry)), (Some("mp4"), 1));
     fs::remove_file(&becomes).unwrap();
-    scan(&scratch.paths());
+    scan(&Catalogue::of(&scratch.paths()));
     assert_eq!(notes(&entry), 0);
 }
 
@@ -164,11 +169,11 @@ fn work_that_is_still_done_is_left_alone() {
     let becomes = dies_in_a_rename(&entry, &KINDS[..1]);
     let lock = ClipLock::take(entry.id).unwrap();
     let paths = scratch.paths();
-    let looks = move || scan(&paths).entries.len();
+    let looks = move || scan(&Catalogue::of(&paths)).entries.len();
     assert_eq!(std::thread::spawn(looks).join().unwrap(), 0);
     assert!(becomes.exists() && notes(&entry) == 1);
     drop(lock);
-    assert_eq!(scan(&scratch.paths()).entries, [entry]);
+    assert_eq!(scan(&Catalogue::of(&scratch.paths())).entries, [entry]);
 }
 
 /// A new clip, 2, made with a part of clip 1's track; its program died before the part had its name.
@@ -191,7 +196,7 @@ fn dies_in_a_publish(scratch: &Scratch) -> (ClipEntry, PathBuf) {
 fn a_part_goes_to_the_clip_that_was_published_with_it_and_to_no_other() {
     let scratch = Scratch::new("under-way-part");
     let (entry, staged) = dies_in_a_publish(&scratch);
-    scan(&scratch.paths());
+    scan(&Catalogue::of(&scratch.paths()));
     let track = input_path(&entry.video_path);
     assert_eq!((fs::read(&track).unwrap().as_slice(), staged.exists()), (&b"keys"[..], false));
 
@@ -206,8 +211,12 @@ fn a_part_goes_to_the_clip_that_was_published_with_it_and_to_no_other() {
         fs::remove_file(&entry.video_path).unwrap();
         fs::write(&entry.video_path, b"another video").unwrap();
     };
-    let removed =
-        |entry: &ClipEntry| drop(update_sidecar(entry, |own| own.input_removed = true).unwrap());
+    let removed = |entry: &ClipEntry| {
+        drop(
+            update_sidecar(&Catalogue::of(&scratch.paths()), entry, |own| own.input_removed = true)
+                .unwrap(),
+        );
+    };
     for case in ["another clip", "another video", "removed"] {
         let scratch = Scratch::new("under-way-part-other");
         let (entry, staged) = dies_in_a_publish(&scratch);
@@ -216,7 +225,7 @@ fn a_part_goes_to_the_clip_that_was_published_with_it_and_to_no_other() {
             "another video" => cut(&entry),
             _ => removed(&entry),
         }
-        scan(&scratch.paths());
+        scan(&Catalogue::of(&scratch.paths()));
         assert!(!input_path(&entry.video_path).exists() && !staged.exists(), "{case}");
         assert_eq!(notes(&entry), 0, "{case}");
     }
@@ -225,10 +234,10 @@ fn a_part_goes_to_the_clip_that_was_published_with_it_and_to_no_other() {
     let scratch = Scratch::new("under-way-part-held");
     let (entry, staged) = dies_in_a_publish(&scratch);
     let open = File::options().read(true).share_mode(0).open(&entry.sidecar_path).unwrap();
-    scan(&scratch.paths());
+    scan(&Catalogue::of(&scratch.paths()));
     assert!(staged.exists() && notes(&entry) == 1);
     drop(open);
-    scan(&scratch.paths());
+    scan(&Catalogue::of(&scratch.paths()));
     assert!(input_path(&entry.video_path).exists() && !staged.exists());
 }
 
@@ -244,12 +253,12 @@ fn a_rename_that_is_through_leaves_no_note_and_a_held_file_stops_it_first() {
         }
         let path = entry.video_path.with_extension(held);
         let open = File::options().read(true).share_mode(1).open(&path).unwrap();
-        rename(&entry, "b").unwrap_err();
+        rename(&Catalogue::of(&scratch.paths()), &entry, "b").unwrap_err();
         drop(open);
         assert_eq!(read_entry(&entry.video_path).unwrap(), entry, "{held}: the title too");
         assert_eq!((of(&entry.video_path), notes(&entry)), (whole(), 0), "{held}");
     }
-    let renamed = rename(&entry, "b").unwrap();
+    let renamed = rename(&Catalogue::of(&scratch.paths()), &entry, "b").unwrap();
     assert_eq!((of(&renamed.video_path), notes(&entry)), (whole(), 0));
 
     let own = format!(".{}.12-3.unfinished", entry.id);

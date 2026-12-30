@@ -27,7 +27,9 @@ use std::path::{Path, PathBuf};
 
 use bsp_i18n::Kept;
 use bsp_model::clip::Sidecar;
+use bsp_model::ids::ClipId;
 use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::{ClipEntry, DeleteOutcome, Trigger};
 use bsp_store::retention::Limits;
 use ui_editor::ClipFiles;
@@ -79,7 +81,7 @@ impl Writes for NoWrites {
         Err(refused())
     }
 
-    fn write_picture(&self, _video: &Path, _jpeg: &[u8]) -> io::Result<()> {
+    fn write_picture(&self, _clip: ClipId, _video: &Path, _jpeg: &[u8]) -> io::Result<()> {
         Err(refused())
     }
 }
@@ -133,7 +135,11 @@ impl ClipFiles for NoWrites {
 }
 
 /// Retention's delete in a shot start: it refuses.
-pub fn no_delete(_entries: &[ClipEntry], _limits: &Limits) -> io::Result<DeleteOutcome> {
+pub fn no_delete(
+    _library: &Catalogue,
+    _entries: &[ClipEntry],
+    _limits: &Limits,
+) -> io::Result<DeleteOutcome> {
     Err(refused())
 }
 

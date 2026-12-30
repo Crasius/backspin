@@ -45,7 +45,7 @@ fn follow(look: &Look, entry: &ClipEntry, clip: &Lying) {
     }
     let now = copy.into_copy_of(look.addon.clone(), &was.label);
     let patch = CopyPatch::Renew { was: was.clone(), now };
-    if let Err(error) = patch_copy(&entry.sidecar_path, entry.id, &patch) {
+    if let Err(error) = patch_copy(&look.library, &entry.sidecar_path, entry.id, &patch) {
         tracing::warn!("Clip {} names the files of before: {error}", entry.id);
     }
 }

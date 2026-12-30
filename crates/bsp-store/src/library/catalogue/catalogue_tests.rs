@@ -13,8 +13,8 @@ use bsp_model::game::GameId;
 use super::seams::Moment;
 use super::*;
 use crate::library::{
-    KeptReason, Trigger, delete_clips, input, lock, patch_brought_back, picture, rename, scan,
-    update_sidecar, write_new,
+    Trigger, delete_clips, input, lock, patch_brought_back, picture, rename, scan, update_sidecar,
+    write_new,
 };
 use crate::scratch::{Scratch, copy_of, sidecar, write_clip};
 
@@ -86,7 +86,7 @@ fn a_clip_in_the_middle_of_a_rename_is_not_gone() {
     let library = Catalogue::of(&paths);
     let clip = library.find(id, &video).unwrap().entry;
     let copied = |own: &mut Sidecar| own.copies.push(copy_of(&clip, true));
-    update_sidecar(&clip, copied).unwrap();
+    update_sidecar(&library, &clip, copied).unwrap();
     fs::remove_file(&becomes).unwrap();
     assert!(library.find(id, &becomes).is_some_and(|own| !own.is_here));
     fs::remove_file(becomes.with_extension("json")).unwrap();
@@ -95,7 +95,7 @@ fn a_clip_in_the_middle_of_a_rename_is_not_gone() {
 
 /// The paths of a library whose scratch folder is `root`.
 fn paths_in(root: &Path) -> AppPaths {
-    AppPaths::new(root.join("config"), root.join("local"), root.join("clips"))
+    crate::scratch::paths_in(root)
 }
 
 fn say(word: &str) {
@@ -117,7 +117,7 @@ fn child() {
     let paths = paths_in(&PathBuf::from(std::env::var_os(ROOT_ENV).unwrap()));
     let library = Catalogue::of(&paths);
     let clip = library.clip(ClipId::from_u128(1)).unwrap().entry;
-    let tag = || update_sidecar(&clip, |own| own.tags.push("child".to_owned())).unwrap();
+    let tag = || update_sidecar(&library, &clip, |own| own.tags.push("child".to_owned())).unwrap();
     let dies_at = |moment| {
         seams::set(move |at| {
             if at == moment {
@@ -144,9 +144,10 @@ fn child() {
     match part {
         Part::Tags => drop(tag()),
         Part::TakesTheName => {
-            rename(&clip, "Another name").unwrap();
+            rename(&library, &clip, "Another name").unwrap();
             fs::write(&clip.video_path, b"new").unwrap();
-            write_new(&sidecar(2, "cs2", ClipKind::Auto, 2_000), &clip.video_path).unwrap();
+            write_new(&library, &sidecar(2, "cs2", ClipKind::Auto, 2_000), &clip.video_path)
+                .unwrap();
         }
         Part::DiesBeforeTheRow => {
             dies_at(Moment::Read);
@@ -158,7 +159,7 @@ fn child() {
         }
         Part::DiesInARename => {
             dies_at(Moment::Moved);
-            rename(&clip, "b").unwrap();
+            rename(&library, &clip, "b").unwrap();
         }
         Part::DiesInAPublish => {
             let mut source = input::Source::of(Arc::clone(&library), clip.id, &clip.video_path);
@@ -275,7 +276,7 @@ fn nobodys_step_hides_another_ones() {
         let _lock = lock::ClipLock::take(entry.id).unwrap();
         lock::change_file(&entry.sidecar_path, entry.id, |own| own.favourite = true).unwrap();
     }
-    step(&[&entry.video_path]);
+    library.step(&[&entry.video_path]);
     seams::clear();
     does.recv().unwrap();
     let own = known(&library).remove(0).1;
@@ -283,9 +284,10 @@ fn nobodys_step_hides_another_ones() {
     says_what_the_disk_says(&library);
 }
 
-/// A delete decided before the clip was renamed and another one took its name touches neither.
+/// A delete by a user who saw the clip under its old name takes that clip where it is now, and not the
+/// one that has the name since.
 #[test]
-fn a_late_delete_leaves_the_clip_that_took_the_name() {
+fn a_late_delete_takes_the_clip_and_not_the_one_that_took_its_name() {
     let scratch = Scratch::new("catalogue-reused-name");
     let paths = scratch.paths();
     let entry = clip_one(&paths);
@@ -293,14 +295,15 @@ fn a_late_delete_leaves_the_clip_that_took_the_name() {
     library.look();
     let mut second = Second::start(Part::TakesTheName, &scratch);
     second.does_it();
-    let outcome = delete_clips(std::slice::from_ref(&entry), Trigger::Owner);
-    assert_eq!(outcome.kept_reason(entry.id), Some(&KeptReason::Changed));
+    let outcome = delete_clips(&library, std::slice::from_ref(&entry), Trigger::Owner);
+    assert_eq!((outcome.deleted, outcome.kept), (vec![entry.id], vec![]));
     assert_eq!(fs::read(&entry.video_path).unwrap(), b"new");
     let names: Vec<_> = known(&library)
         .into_iter()
         .map(|(id, _, video)| (id, video.file_stem().unwrap().to_string_lossy().into_owned()))
         .collect();
-    assert_eq!(names, [(1, "Another name".to_owned()), (2, "a".to_owned())]);
+    assert_eq!(names, [(2, "a".to_owned())]);
+    says_what_the_disk_says(&library);
     second.ends();
 }
 
@@ -406,17 +409,17 @@ fn a_reader_gets_what_changed_since_its_mark_and_nothing_else() {
     let still = library.read(first.mark);
     assert!(!still.is_whole && still.clips.is_empty() && still.gone.is_empty());
 
-    let entry = update_sidecar(&entry, |own| own.favourite = true).unwrap();
-    let entry = rename(&entry, "A new name").unwrap();
+    let entry = update_sidecar(&library, &entry, |own| own.favourite = true).unwrap();
+    let entry = rename(&library, &entry, "A new name").unwrap();
     let news = library.read(first.mark);
     assert_eq!(news.clips.len(), 1, "two steps of one clip are one change");
     assert_eq!(news.clips[0].entry, entry);
     let mark = news.mark;
     // Only its case changes: the file answers to both names, and the clip is there once.
-    let entry = rename(&entry, "a NEW name").unwrap();
+    let entry = rename(&library, &entry, "a NEW name").unwrap();
     let news = library.read(mark);
     assert_eq!((news.clips.len(), &news.clips[0].entry), (1, &entry));
-    delete_clips(std::slice::from_ref(&entry), Trigger::Owner);
+    delete_clips(&library, std::slice::from_ref(&entry), Trigger::Owner);
     assert_eq!(library.read(news.mark).gone, [entry.id]);
     says_what_the_disk_says(&library);
 }
@@ -474,7 +477,7 @@ fn a_drive_that_is_out_takes_no_clip_with_it() {
     });
     library.look();
     seams::clear();
-    step(&[&entry.video_path]);
+    library.step(&[&entry.video_path]);
     assert!(library.read(None).clips.is_empty(), "nothing to play is there");
     fs::rename(&out, &folder).unwrap();
     assert_eq!(look::at_folders(&library).unwrap().parsed, 0, "it knew them all the time");
@@ -520,10 +523,10 @@ fn the_first_clip_of_a_library_is_known_with_its_step() {
     let folder = paths.game_dir(&GameId::new("cs2")).unwrap();
     let video = folder.join("first.mp4");
     fs::write(&video, b"video").unwrap();
-    let entry = write_new(&sidecar(1, "cs2", ClipKind::Auto, 1_000), &video).unwrap();
+    let entry = write_new(&library, &sidecar(1, "cs2", ClipKind::Auto, 1_000), &video).unwrap();
     let news = library.read(empty.mark);
     assert_eq!(news.clips.iter().map(|own| &own.entry).collect::<Vec<_>>(), [&entry]);
-    let taken = write_new(&sidecar(2, "cs2", ClipKind::Auto, 1_000), &video).unwrap_err();
+    let taken = write_new(&library, &sidecar(2, "cs2", ClipKind::Auto, 1_000), &video).unwrap_err();
     assert_eq!(taken.kind(), io::ErrorKind::AlreadyExists, "and nobody takes its place");
 }
 
@@ -535,7 +538,7 @@ fn a_video_that_came_back_is_here_though_nothing_else_changed() {
     let paths = scratch.paths();
     let entry = clip_one(&paths);
     let library = Catalogue::of(&paths);
-    let entry = update_sidecar(&entry, |own| {
+    let entry = update_sidecar(&library, &entry, |own| {
         own.copies.push(copy_of(&entry, true));
         own.brought_back = true;
     })
@@ -546,7 +549,7 @@ fn a_video_that_came_back_is_here_though_nothing_else_changed() {
     assert!(!library.clip(entry.id).unwrap().is_here);
     assert_eq!(library.without_picture(None, 9).clips, []);
     fs::rename(&away, &entry.video_path).unwrap();
-    assert!(!patch_brought_back(&entry.sidecar_path, entry.id, true).unwrap());
+    assert!(!patch_brought_back(&library, &entry.sidecar_path, entry.id, true).unwrap());
     assert!(library.clip(entry.id).unwrap().is_here);
     assert_eq!(library.without_picture(None, 9).clips.len(), 1);
 }
@@ -568,13 +571,15 @@ fn a_clip_needs_a_picture_until_it_has_the_right_one() {
     let jpeg = picture::encode(2, 2, &[90; 16], picture::Stamp::of(&entry)).unwrap();
     // The picture lands between a step's read of the clip and its row.
     let beside = std::sync::Once::new();
-    let video = entry.video_path.clone();
+    let (own, video) = (Arc::clone(&library), entry.video_path.clone());
     seams::set(move |at| {
         if at == Moment::Read {
-            beside.call_once(|| picture::write_picture(&video, &jpeg).map(drop).unwrap());
+            beside.call_once(|| {
+                picture::write_picture(&own, entry.id, &video, &jpeg).map(drop).unwrap();
+            });
         }
     });
-    step(&[&entry.video_path]);
+    library.step(&[&entry.video_path]);
     seams::clear();
     assert!(!needs());
     let news = library.read(mark);
@@ -654,11 +659,11 @@ fn without_a_catalogue_saves_stand_and_the_files_answer() {
     fs::create_dir_all(paths.catalogue_file()).unwrap();
     let entry = clip_one(&paths);
     let library = Catalogue::of(&paths);
-    let entry = update_sidecar(&entry, |own| own.favourite = true).unwrap();
+    let entry = update_sidecar(&library, &entry, |own| own.favourite = true).unwrap();
     let reading = library.read(None);
     assert_eq!((reading.mark, reading.is_whole), (None, true));
     assert_eq!(reading.clips.iter().map(|own| &own.entry).collect::<Vec<_>>(), [&entry]);
-    assert_eq!(scan(&paths).entries, [entry]);
+    assert_eq!(scan(&Catalogue::of(&paths)).entries, [entry]);
 }
 
 /// A damaged file is made anew by whoever has it alone. While another program has it open it stays,

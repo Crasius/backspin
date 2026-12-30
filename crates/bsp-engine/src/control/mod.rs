@@ -98,6 +98,7 @@ use bsp_model::stats::RecorderState;
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
 use bsp_model::units::ByteSize;
 use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 
 use crate::clips::budget::DailyBudget;
 use crate::clips::disk::{DiskReport, DiskThread};
@@ -240,6 +241,8 @@ struct Control {
     /// The data folders without the settings' clips folder.
     base_paths: AppPaths,
     paths: AppPaths,
+    /// The recorder's hold of the library, for every thread that writes a clip.
+    library: Arc<Catalogue>,
     /// The settings as the recorder sent them ([`settings`], Effective settings).
     sent: Option<Settings>,
     /// The reader of the recorder's input log, once it handed one over (`crate::clips::input`).
@@ -330,6 +333,7 @@ impl Control {
             shared,
             sender,
             counters: Arc::new(StageCounters::default()),
+            library: Catalogue::of(&paths),
             paths: paths.clone(),
             base_paths: paths,
             sent: None,

@@ -37,7 +37,9 @@ use std::time::Duration;
 use bsp_model::clip::Sidecar;
 use bsp_model::ids::ClipId;
 
-use super::catalogue::{self, Catalogue};
+#[cfg(test)]
+use super::catalogue;
+use super::catalogue::Catalogue;
 use super::lock::{self, ClipLock};
 use super::ops::{self, file_name};
 use super::proven::{FileIdentity, HeldClip, HeldFile, UnderWay, read_own};
@@ -58,7 +60,7 @@ pub fn input_path(video_path: &Path) -> PathBuf {
 /// "Remove input data": deletes the companion of `entry` for good and takes the clip's own overlay
 /// out of its sidecar; the video stays (module doc, Removed for good). A companion that cannot be
 /// deleted, because a program holds it, leaves the clip as it was.
-pub fn remove_input(entry: &ClipEntry) -> io::Result<ClipEntry> {
+pub fn remove_input(library: &Catalogue, entry: &ClipEntry) -> io::Result<ClipEntry> {
     let HeldClip { lock: _lock, entry: now, sidecar, .. } =
         HeldClip::of(entry.id, &entry.video_path)?;
     // It is written anew with the mark.
@@ -70,7 +72,7 @@ pub fn remove_input(entry: &ClipEntry) -> io::Result<ClipEntry> {
         sidecar.input_removed = true;
     })?;
     let deleted = track.map_or(Ok(()), HeldFile::delete);
-    catalogue::step(&[&now.video_path]);
+    library.step(&[&now.video_path]);
     deleted?;
     Ok(ClipEntry { sidecar, ..now })
 }
@@ -247,7 +249,7 @@ pub fn write_new_with(
             tracing::info!("{} gets no input track: its clip has none.", file_name(video));
             sidecar.overlay = None;
         }
-        return super::write_new(&sidecar, video);
+        return super::write_new(&source.library, &sidecar, video);
     };
     // Only a look can have it, for a moment.
     let _own = ClipLock::take_within(sidecar.id, None)?;
@@ -261,7 +263,7 @@ pub fn write_new_with(
     });
     under_way.over();
     let entry = published?;
-    catalogue::step(&[video]);
+    source.library.step(&[video]);
     Ok(entry)
 }
 

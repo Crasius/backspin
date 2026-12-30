@@ -274,6 +274,7 @@ impl App {
         let storage = &self.settings.settings().storage;
         let paths = self.paths.clone().with_storage(storage);
         if paths.clips_dir() != self.sources.paths.clips_dir() {
+            self.sources.library.follow(storage);
             self.sources.paths = paths;
             self.library = Library::new(self.sources.clone(), self.library.filter().clone())
                 .with_details_open(self.library.is_details_open())
@@ -295,8 +296,9 @@ impl App {
             let addons = self.addons.usable();
             let entries = || self.moves.others(self.library.entries_here());
             let storage = (&settings.storage, self.paths.clip_move_file());
-            let (link, background) = (&self.link, &self.background);
-            self.retention.start((entries, &addons), storage, now, link, ctx, background);
+            let library = &self.sources.library;
+            let on = (ctx, &self.background);
+            self.retention.start(library, (entries, &addons), storage, now, &self.link, on);
         }
         let count = self.library.entries().len();
         if self.usage_of != Some(count) {

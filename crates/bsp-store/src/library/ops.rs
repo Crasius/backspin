@@ -30,7 +30,7 @@ pub use remote::{Beside, add_remote};
 pub use rename::rename;
 
 use super::ClipEntry;
-use super::catalogue::{self, names};
+use super::catalogue::{Catalogue, names};
 use super::lock::{self, ClipLock};
 use super::scan::{listed, of_video};
 use crate::paths::is_device_name;
@@ -44,21 +44,23 @@ const MAX_STEM_CHARS: usize = 120;
 /// caller's scan stays. The entry that comes back holds the sidecar as written. The id stays: a
 /// change of it is refused.
 pub fn update_sidecar(
+    library: &Catalogue,
     entry: &ClipEntry,
     change: impl FnOnce(&mut Sidecar),
 ) -> io::Result<ClipEntry> {
-    update_sidecar_within(entry, change, Some(lock::WAIT))
+    update_sidecar_within(library, entry, change, Some(lock::WAIT))
 }
 
 /// [`update_sidecar`] with the bound of its wait for the lock ([`ClipLock::take_within`]).
 pub(super) fn update_sidecar_within(
+    library: &Catalogue,
     entry: &ClipEntry,
     change: impl FnOnce(&mut Sidecar),
     wait: Option<Duration>,
 ) -> io::Result<ClipEntry> {
     let _lock = ClipLock::take_within(entry.id, wait)?;
     let sidecar = lock::change_file(&entry.sidecar_path, entry.id, change)?;
-    catalogue::step(&[&entry.video_path]);
+    library.step(&[&entry.video_path]);
     Ok(with_sidecar(entry, sidecar))
 }
 
@@ -76,9 +78,9 @@ fn with_sidecar(entry: &ClipEntry, sidecar: Sidecar) -> ClipEntry {
 
 /// Sets the clip's tags, each in its one spelling and once (`bsp_model::clip::tags::cleaned`);
 /// the files keep their names.
-pub fn set_tags(entry: &ClipEntry, tags: &[String]) -> io::Result<ClipEntry> {
+pub fn set_tags(library: &Catalogue, entry: &ClipEntry, tags: &[String]) -> io::Result<ClipEntry> {
     let tags = tags::cleaned(tags);
-    update_sidecar(entry, |sidecar| sidecar.tags = tags)
+    update_sidecar(library, entry, |sidecar| sidecar.tags = tags)
 }
 
 /// The file's name for the log (inside the clips folder, rule `desktop`).
@@ -89,9 +91,13 @@ pub(super) fn file_name(path: &Path) -> String {
 
 /// Writes the sidecar of a video just finished, next to it, and returns its entry. A sidecar that
 /// exists is never replaced: `AlreadyExists` (module doc, Who writes a sidecar).
-pub fn write_new(sidecar: &Sidecar, video_path: &Path) -> io::Result<ClipEntry> {
+pub fn write_new(
+    library: &Catalogue,
+    sidecar: &Sidecar,
+    video_path: &Path,
+) -> io::Result<ClipEntry> {
     let entry = publish(sidecar, video_path)?;
-    catalogue::step(&[video_path]);
+    library.step(&[video_path]);
     Ok(entry)
 }
 

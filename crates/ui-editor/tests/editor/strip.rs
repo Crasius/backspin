@@ -226,7 +226,7 @@ fn the_strip_key_names_the_clips_own_content() {
     let dir = TempDir::new("strip-key");
     let entry = clip_entry(dir.path(), "first", 7);
     let key = StripKey::of(&entry, 144);
-    let renamed = library::rename(&entry, "Ace on Mirage").unwrap();
+    let renamed = library::rename(&fixture::library(dir.path()), &entry, "Ace on Mirage").unwrap();
     assert_ne!(renamed.video_path, entry.video_path);
     assert_eq!(StripKey::of(&renamed, 144), key, "a rename keeps the strip");
     let rewritten =

@@ -16,6 +16,7 @@ use backspin_contract::place::Subject;
 use backspin_contract::view::Guest;
 use bsp_cloud::KeyStore;
 use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 use ureq::http::Uri;
 
 use crate::keep::{By, Keep};
@@ -73,9 +74,9 @@ pub struct Clips {
 }
 
 impl Clips {
-    pub fn read(paths: AppPaths) -> Self {
+    pub fn read(catalogue: Arc<Catalogue>) -> Self {
         let library = Library::default();
-        let mut desk = Desk::new(paths, PathBuf::new(), library.clone(), Box::new(|_| {}));
+        let mut desk = Desk::new(catalogue, PathBuf::new(), library.clone(), Box::new(|_| {}));
         desk.load();
         Self { library, desk, wall: Wall::default() }
     }

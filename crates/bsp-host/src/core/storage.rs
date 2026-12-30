@@ -376,6 +376,7 @@ impl Core {
             Ok(Ground {
                 id: AddonId::new(in_sidecars).ok_or_else(none)?,
                 paths: self.parts.paths.clone(),
+                library: Arc::clone(&self.parts.catalogue),
                 clock: storages.clock,
                 pacing: storages.pacing,
                 recorder_pipe: storages.recorder_pipe,

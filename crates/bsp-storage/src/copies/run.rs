@@ -19,6 +19,7 @@ use bsp_ipc::{SingleInstance, StorageServer};
 use bsp_model::addon::AddonId;
 use bsp_model::time::Clock;
 use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 use tracing::info;
 
 use super::clip::Site;
@@ -36,6 +37,7 @@ pub struct Setup {
     /// The id clips know their copies by.
     pub id: AddonId,
     pub paths: AppPaths,
+    pub library: Arc<Catalogue>,
     pub clock: Arc<dyn Clock>,
     /// The recorder's pipe, for its word on games.
     pub recorder_pipe: String,
@@ -78,7 +80,7 @@ pub fn serve<D: Desk>(
     setup: Setup,
     build: impl FnOnce(Ground<D::Mail>) -> Parts<D>,
 ) -> io::Result<Ended> {
-    let Setup { id, paths, clock, pacing, .. } = setup;
+    let Setup { id, paths, library, clock, pacing, .. } = setup;
     let Some(marker) = SingleInstance::acquire(&setup.instance)? else {
         return Ok(Ended::OtherInstance);
     };
@@ -95,7 +97,8 @@ pub fn serve<D: Desk>(
     });
     let words = place.words().clone();
     let time = (Arc::clone(&clock), timing.clone());
-    let site = Arc::new(Site::new(paths.clone(), time, place, Arc::clone(&facts)));
+    let site =
+        Arc::new(Site::new((paths.clone(), Arc::clone(&library)), time, place, Arc::clone(&facts)));
     desk.begin(&site);
     let front = Arc::new(Front::new(site, setup.data_pipes, post.clone(), Arc::clone(&shows)));
     let serving = Arc::clone(&front);
@@ -125,6 +128,7 @@ pub fn serve<D: Desk>(
     let recorder = GameLink::new(setup.recorder_pipe, on);
     Control::new(ControlSetup {
         paths,
+        library,
         clock,
         timing,
         addon: id.clone(),

@@ -71,8 +71,8 @@ impl Writes for Guarded<dyn Writes> {
         self.writes.delete(entry, trigger)
     }
 
-    fn write_picture(&self, video: &Path, jpeg: &[u8]) -> io::Result<()> {
-        self.writes.write_picture(video, jpeg)
+    fn write_picture(&self, clip: ClipId, video: &Path, jpeg: &[u8]) -> io::Result<()> {
+        self.writes.write_picture(clip, video, jpeg)
     }
 }
 

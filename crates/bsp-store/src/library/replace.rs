@@ -50,12 +50,13 @@ use bsp_model::clip::Sidecar;
 use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
+use super::ClipEntry;
+use super::catalogue::Catalogue;
 use super::input::{InputSwap, Part, input_path};
 use super::lock::Held;
 use super::ops::file_name;
 use super::proven::{FileIdentity, HeldClip, HeldFile};
 use super::scan::wall_time;
-use super::{ClipEntry, catalogue};
 use crate::{at_path, atomic, platform};
 
 /// Puts `replacement` in the place of the clip's video, the input track beside it in the place
@@ -64,6 +65,7 @@ use crate::{at_path, atomic, platform};
 /// On an error the clip's video, input track and sidecar are the ones it had; `replacement` and
 /// its input track are then still where they were.
 pub fn replace_video(
+    library: &Catalogue,
     entry: &ClipEntry,
     replacement: &Path,
     change: impl FnOnce(&mut Sidecar),
@@ -72,19 +74,20 @@ pub fn replace_video(
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         track => Some(track?),
     };
-    replace(entry, (replacement, track), change)
+    replace(library, entry, (replacement, track), change)
 }
 
 /// [`replace_video`] by a part of the clip's own, `cut`, with the same part of its input track. The
 /// part of a track that did not become the clip's goes.
 pub fn cut_video(
+    library: &Catalogue,
     entry: &ClipEntry,
     (cut, part): (&Path, Option<Part>),
     change: impl FnOnce(&mut Sidecar),
 ) -> io::Result<ClipEntry> {
     let track = part.map(Part::into_held);
     let staged = track.as_ref().map(|track| track.path().to_owned());
-    let cut = replace(entry, (cut, track), change);
+    let cut = replace(library, entry, (cut, track), change);
     if let Some(staged) = staged.filter(|_| cut.is_err())
         && let Err(error) = HeldFile::open(&staged).and_then(HeldFile::delete)
         && error.kind() != io::ErrorKind::NotFound
@@ -95,6 +98,7 @@ pub fn cut_video(
 }
 
 fn replace(
+    library: &Catalogue,
     entry: &ClipEntry,
     replacement: (&Path, Option<HeldFile>),
     change: impl FnOnce(&mut Sidecar),
@@ -107,7 +111,7 @@ fn replace(
     drop(sidecar);
     let replaced = replace_files(entry, was, replacement, change);
     // Whatever came of it: a failure may have left the clip without its video.
-    catalogue::step(&[&entry.video_path]);
+    library.step(&[&entry.video_path]);
     replaced
 }
 

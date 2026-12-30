@@ -8,6 +8,7 @@
 use std::fs;
 use std::path::PathBuf;
 
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::{AppPaths, games_file, library, settings_file};
 use serde_json::Value;
 
@@ -80,16 +81,18 @@ fn settings_and_games_of_the_version_before_are_read_and_written_whole() {
 #[test]
 fn clips_of_the_version_before_are_read_and_written_whole() {
     let (root, paths) = folders("clips");
-    let entries = library::scan(&paths).entries;
+    let own = Catalogue::of(&paths);
+    let entries = library::scan(&own).entries;
     assert_eq!(entries.len(), 2);
     for entry in &entries {
         let before = read(entry.sidecar_path.clone());
         let held = serde_json::to_value(&entry.sidecar).unwrap();
         assert_eq!(lost(&before, &held), NOTHING, "read");
-        library::update_sidecar(entry, |own| own.tags.push("again".to_owned())).unwrap();
+        library::update_sidecar(&own, entry, |own| own.tags.push("again".to_owned())).unwrap();
         let mut now = lost(&before, &read(entry.sidecar_path.clone()));
         now.sort();
         assert_eq!(now, ["/tags", "/version"], "written");
     }
+    drop(own);
     fs::remove_dir_all(root).unwrap();
 }

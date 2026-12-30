@@ -10,6 +10,8 @@ use bsp_cloud::gate::WaitReason;
 use bsp_model::stats::RecorderState;
 use bsp_storage::pacing::Steps;
 use bsp_storage::testing::{Recorder, in_game};
+use bsp_store::library;
+use bsp_store::library::catalogue::Catalogue;
 
 use crate::rig::{Rig, Serving, WALL, open_the_gates, place, quiet, recorder, steps, walk};
 use crate::taking::{Bucket, Puts};
@@ -21,7 +23,7 @@ struct Rounds {
     recorder: Recorder,
     videos: Vec<PathBuf>,
     /// Its folders go last.
-    _rig: Rig,
+    rig: Rig,
 }
 
 impl Rounds {
@@ -34,7 +36,7 @@ impl Rounds {
         let (clock, recorder) = (steps(), recorder(&rig, state));
         let serving = rig.serve(&clock, &quiet(&rig, place(endpoint, "clips", "")));
         recorder.heard(&clock);
-        Self { serving, clock, recorder, videos, _rig: rig }
+        Self { serving, clock, recorder, videos, rig }
     }
 
     /// Lets `seconds` pass, with the recorder's report in each.
@@ -99,8 +101,8 @@ fn the_page_follows_the_queue_from_the_game_to_the_end() {
     assert_eq!((page.doing, page.waiting, page.details), (Doing::UpToDate, Some(0), None));
 
     for video in &rounds.videos[..3] {
-        let entry = bsp_store::library::read_entry(video).unwrap();
-        bsp_store::library::update_sidecar(&entry, |sidecar| {
+        let entry = library::read_entry(video).unwrap();
+        library::update_sidecar(&Catalogue::of(&rounds.rig.paths), &entry, |sidecar| {
             sidecar.tags = vec!["best".to_owned()];
         })
         .unwrap();

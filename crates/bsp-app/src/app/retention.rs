@@ -28,6 +28,7 @@
 
 use std::io;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use bsp_i18n::t;
@@ -35,6 +36,7 @@ use bsp_model::ids::ClipId;
 use bsp_model::settings::StorageSettings;
 use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::{ClipEntry, DeleteOutcome, KeptReason};
 use bsp_store::retention::{self, Limits, Reason, RetentionPlan, UsableAddons};
 use ui_base::runtime::{Background, Task, TaskPoll};
@@ -43,15 +45,19 @@ use ui_settings::Level;
 use super::link::{Link, LinkState};
 
 /// Deletes clips and says which went; an error when it may not delete at all (a shot start).
-pub type Delete = fn(&[ClipEntry], &Limits) -> io::Result<DeleteOutcome>;
+pub type Delete = fn(&Catalogue, &[ClipEntry], &Limits) -> io::Result<DeleteOutcome>;
 
 /// Retention's delete in the app: the clips' files go for good ([`Limits::enforce`]).
 #[expect(
     clippy::unnecessary_wraps,
     reason = "it fills the Delete seam, whose shot start refuses with an error"
 )]
-pub fn delete_for_good(entries: &[ClipEntry], limits: &Limits) -> io::Result<DeleteOutcome> {
-    Ok(limits.enforce(entries))
+pub fn delete_for_good(
+    library: &Catalogue,
+    entries: &[ClipEntry],
+    limits: &Limits,
+) -> io::Result<DeleteOutcome> {
+    Ok(limits.enforce(library, entries))
 }
 
 /// How long after a game's end the pass waits, in seconds of input time (module doc, our own).
@@ -156,12 +162,12 @@ impl Retention {
     /// asks `ctx` for one repaint when the delay is over. A call that holds it asks for no entries.
     pub fn start(
         &mut self,
+        library: &Arc<Catalogue>,
         (entries, addons): (impl FnOnce() -> Vec<ClipEntry>, &UsableAddons),
         (storage, moving): (&StorageSettings, PathBuf),
         now: WallTime,
         link: &Link,
-        ctx: &egui::Context,
-        background: &Background,
+        (ctx, background): (&egui::Context, &Background),
     ) {
         let seen = match self.run {
             Run::Waiting => Seen::NoGame,
@@ -175,12 +181,15 @@ impl Retention {
                 self.run = Run::Held(seen);
                 ctx.request_repaint_after(Duration::from_secs_f64(secs));
             }
-            Gate::Go => self.remove((&entries(), addons), (storage, moving), now, background),
+            Gate::Go => {
+                self.remove(library, (&entries(), addons), (storage, moving), now, background);
+            }
         }
     }
 
     fn remove(
         &mut self,
+        library: &Arc<Catalogue>,
         (entries, addons): (&[ClipEntry], &UsableAddons),
         (storage, moving): (&StorageSettings, PathBuf),
         now: WallTime,
@@ -196,11 +205,11 @@ impl Retention {
             .filter(|entry| plan.remove.iter().any(|removal| removal.id == entry.id))
             .cloned()
             .collect();
-        let delete = self.delete;
+        let (delete, library) = (self.delete, Arc::clone(library));
         let rule = rule(&plan, storage.max_age_days);
         let limits = Limits { usable: addons.clone(), moving, rule };
         self.run = Run::Running(
-            background.spawn(move || Outcome { result: delete(&going, &limits), plan }),
+            background.spawn(move || Outcome { result: delete(&library, &going, &limits), plan }),
         );
     }
 

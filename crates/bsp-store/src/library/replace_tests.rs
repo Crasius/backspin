@@ -14,7 +14,7 @@ use crate::scratch::{Scratch, copy_of, place_fixture, shown, sidecar, write_clip
 fn clip_and_replacement(scratch: &Scratch) -> (ClipEntry, std::path::PathBuf) {
     let paths = scratch.paths();
     write_clip(&paths, "a", &sidecar(1, "cs2", ClipKind::Auto, 1_000), b"whole video");
-    let entry = scan(&paths).entries.into_iter().next().unwrap();
+    let entry = scan(&Catalogue::of(&paths)).entries.into_iter().next().unwrap();
     let replacement = atomic::temp_path(&entry.video_path).unwrap();
     fs::write(&replacement, b"kept").unwrap();
     (entry, replacement)
@@ -37,13 +37,20 @@ fn the_new_video_takes_the_clips_name_and_the_sidecar_follows() {
     // A reader of ours holds the old video, as the player and the thumbnails do.
     let reader = fs::File::open(&entry.video_path).unwrap();
     let short = TimeSpan::from_secs(4);
-    let replaced = replace_video(&entry, &replacement, |s| s.duration = short).unwrap();
+    let replaced = replace_video(&Catalogue::of(&scratch.paths()), &entry, &replacement, |s| {
+        s.duration = short;
+    })
+    .unwrap();
     drop(reader);
     assert_eq!((replaced.id, &replaced.video_path), (entry.id, &entry.video_path));
     assert_eq!((replaced.sidecar.duration, replaced.size.as_bytes()), (short, 4));
     assert_eq!(fs::read(&entry.video_path).unwrap(), b"kept");
     assert_eq!(names(&entry), ["a.json", "a.mp4"], "no temp file stays");
-    assert_eq!(scan(&scratch.paths()).entries, [replaced], "the library reads the same clip");
+    assert_eq!(
+        scan(&Catalogue::of(&scratch.paths())).entries,
+        [replaced],
+        "the library reads the same clip"
+    );
 }
 
 #[test]
@@ -52,14 +59,20 @@ fn a_video_another_program_holds_stays_with_its_sidecar() {
     let (entry, replacement) = clip_and_replacement(&scratch);
     // No share: nobody may rename or delete the file meanwhile.
     let held = OpenOptions::new().read(true).share_mode(0).open(&entry.video_path).unwrap();
-    let failed = replace_video(&entry, &replacement, |s| s.duration = TimeSpan::from_secs(4));
+    let failed = replace_video(&Catalogue::of(&scratch.paths()), &entry, &replacement, |s| {
+        s.duration = TimeSpan::from_secs(4);
+    });
     drop(held);
     // ERROR_SHARING_VIOLATION or ERROR_UNABLE_TO_REMOVE_REPLACED: the editor words both as a
     // file another program has open.
     let code = failed.unwrap_err().raw_os_error();
     assert!(matches!(code, Some(32 | 1175)), "{code:?}");
     assert_eq!(fs::read(&entry.video_path).unwrap(), b"whole video");
-    assert_eq!(scan(&scratch.paths()).entries, [entry], "the sidecar is the old one");
+    assert_eq!(
+        scan(&Catalogue::of(&scratch.paths())).entries,
+        [entry],
+        "the sidecar is the old one"
+    );
     assert_eq!(fs::read(&replacement).unwrap(), b"kept", "the new video is the caller's to remove");
 }
 
@@ -67,7 +80,9 @@ fn a_video_another_program_holds_stays_with_its_sidecar() {
 fn a_changed_id_is_refused_before_anything_moves() {
     let scratch = Scratch::new("replace-id");
     let (entry, replacement) = clip_and_replacement(&scratch);
-    let refused = replace_video(&entry, &replacement, |s| s.id = ClipId::from_u128(2));
+    let refused = replace_video(&Catalogue::of(&scratch.paths()), &entry, &replacement, |s| {
+        s.id = ClipId::from_u128(2);
+    });
     assert_eq!(refused.unwrap_err().kind(), io::ErrorKind::InvalidInput);
     assert_eq!(fs::read(&entry.video_path).unwrap(), b"whole video");
 }
@@ -79,9 +94,13 @@ fn a_trimmed_clip_keeps_its_copies_but_they_no_longer_stand_for_its_video() {
     let scratch = Scratch::new("replace-copy");
     let (entry, replacement) = clip_and_replacement(&scratch);
     let copy = copy_of(&entry, true);
-    let entry = update_sidecar(&entry, |s| s.copies.push(copy.clone())).unwrap();
+    let entry =
+        update_sidecar(&Catalogue::of(&scratch.paths()), &entry, |s| s.copies.push(copy.clone()))
+            .unwrap();
     assert!(entry.standing_copy_of_video().is_some());
-    let trimmed = replace_video(&entry, &replacement, |s| s.duration = TimeSpan::from_secs(4));
+    let trimmed = replace_video(&Catalogue::of(&scratch.paths()), &entry, &replacement, |s| {
+        s.duration = TimeSpan::from_secs(4);
+    });
     let trimmed = trimmed.unwrap();
     assert_eq!(trimmed.sidecar.copies, [copy]);
     assert_eq!(trimmed.standing_copy_of_video(), None);
@@ -102,7 +121,10 @@ fn clip_with_input(scratch: &Scratch, cut: bool) -> (ClipEntry, std::path::PathB
 fn the_cut_input_track_takes_the_clips_with_the_video() {
     let scratch = Scratch::new("replace-input");
     let (entry, replacement) = clip_with_input(&scratch, true);
-    replace_video(&entry, &replacement, |s| s.duration = TimeSpan::from_secs(4)).unwrap();
+    replace_video(&Catalogue::of(&scratch.paths()), &entry, &replacement, |s| {
+        s.duration = TimeSpan::from_secs(4);
+    })
+    .unwrap();
     assert_eq!(fs::read(&entry.video_path).unwrap(), b"kept");
     assert_eq!(fs::read(input_path(&entry.video_path)).unwrap(), b"cut");
     assert_eq!(names(&entry), ["a.bspinput", "a.json", "a.mp4"], "no temp file stays");
@@ -112,7 +134,10 @@ fn the_cut_input_track_takes_the_clips_with_the_video() {
 fn a_new_video_without_an_input_track_leaves_the_clip_without_one() {
     let scratch = Scratch::new("replace-input-none");
     let (entry, replacement) = clip_with_input(&scratch, false);
-    replace_video(&entry, &replacement, |s| s.duration = TimeSpan::from_secs(4)).unwrap();
+    replace_video(&Catalogue::of(&scratch.paths()), &entry, &replacement, |s| {
+        s.duration = TimeSpan::from_secs(4);
+    })
+    .unwrap();
     // The old track's times are the old video's: it does not stay beside the cut one.
     assert_eq!(names(&entry), ["a.json", "a.mp4"]);
 }
@@ -128,7 +153,9 @@ fn a_sidecar_that_cannot_be_written_puts_the_old_input_track_back_with_the_video
         fs::set_permissions(&entry.sidecar_path, own).unwrap();
     };
     only_read(true);
-    let failed = replace_video(&entry, &replacement, |s| s.duration = TimeSpan::from_secs(4));
+    let failed = replace_video(&Catalogue::of(&scratch.paths()), &entry, &replacement, |s| {
+        s.duration = TimeSpan::from_secs(4);
+    });
     only_read(false);
     assert!(failed.is_err());
     assert_eq!(fs::read(&entry.video_path).unwrap(), b"whole video");
@@ -144,14 +171,16 @@ fn an_input_track_another_program_holds_leaves_the_clip_as_it_was() {
     let track = input_path(&entry.video_path);
     // No share: nobody may rename the track meanwhile.
     let held = OpenOptions::new().read(true).share_mode(0).open(&track).unwrap();
-    let failed = replace_video(&entry, &replacement, |s| s.duration = TimeSpan::from_secs(4));
+    let failed = replace_video(&Catalogue::of(&scratch.paths()), &entry, &replacement, |s| {
+        s.duration = TimeSpan::from_secs(4);
+    });
     drop(held);
     assert!(failed.is_err());
     assert_eq!(fs::read(&entry.video_path).unwrap(), b"whole video", "the old video is back");
     assert_eq!(fs::read(&track).unwrap(), b"whole track");
     assert_eq!(fs::read(&replacement).unwrap(), b"kept");
     assert_eq!(fs::read(input_path(&replacement)).unwrap(), b"cut");
-    let sidecar = scan(&scratch.paths()).entries.remove(0).sidecar;
+    let sidecar = scan(&Catalogue::of(&scratch.paths())).entries.remove(0).sidecar;
     assert_eq!(sidecar, entry.sidecar, "the sidecar is the old one");
 }
 
@@ -162,11 +191,13 @@ fn a_version_5_clip_cut_in_place_describes_itself_and_keeps_its_title_and_marks(
     let scratch = Scratch::new("replace-version-5");
     let paths = scratch.paths();
     let path = place_fixture(&paths, "sidecar_v5.json");
-    let entry = scan(&paths).entries.into_iter().next().unwrap();
+    let entry = scan(&Catalogue::of(&paths)).entries.into_iter().next().unwrap();
     let before = shown(&entry.sidecar);
     let replacement = atomic::temp_path(&entry.video_path).unwrap();
     fs::write(&replacement, b"kept").unwrap();
-    let whole = replace_video(&entry, &replacement, |s| s.duration = TimeSpan::from_secs(25));
+    let whole = replace_video(&Catalogue::of(&paths), &entry, &replacement, |s| {
+        s.duration = TimeSpan::from_secs(25);
+    });
     let whole = whole.unwrap();
     assert_eq!(whole.sidecar.version, bsp_model::clip::SIDECAR_VERSION);
     assert_eq!(shown(&whole.sidecar), before, "every marker kept: the same title and marks");
@@ -175,7 +206,11 @@ fn a_version_5_clip_cut_in_place_describes_itself_and_keeps_its_title_and_marks(
         (file["version"].as_u64(), file["kinds"].as_array().map(Vec::len)),
         (Some(u64::from(bsp_model::clip::SIDECAR_VERSION)), Some(5))
     );
-    assert_eq!(scan(&paths).entries, [whole], "the library reads what the cut wrote");
+    assert_eq!(
+        scan(&Catalogue::of(&paths)).entries,
+        [whole],
+        "the library reads what the cut wrote"
+    );
 }
 
 /// A re-encode runs for minutes: a cut that replaced the video meanwhile is not undone
@@ -185,7 +220,9 @@ fn a_video_changed_since_the_entry_was_read_is_refused_and_stays() {
     let scratch = Scratch::new("replace-changed");
     let (entry, replacement) = clip_and_replacement(&scratch);
     fs::write(&entry.video_path, b"cut by the editor meanwhile").unwrap();
-    let refused = replace_video(&entry, &replacement, |s| s.duration = TimeSpan::from_secs(4));
+    let refused = replace_video(&Catalogue::of(&scratch.paths()), &entry, &replacement, |s| {
+        s.duration = TimeSpan::from_secs(4);
+    });
     assert!(refused.is_err_and(|error| VideoChanged::is(&error)));
     assert_eq!(fs::read(&entry.video_path).unwrap(), b"cut by the editor meanwhile");
     assert_eq!(fs::read(&replacement).unwrap(), b"kept", "the replacement stays where it was");

@@ -123,6 +123,8 @@
 mod course;
 mod facts;
 
+use std::sync::Arc;
+
 use bsp_i18n::{Text, t, text};
 use bsp_integration::Said;
 use bsp_model::clip::{ClipKind, Facet};
@@ -560,7 +562,7 @@ fn save(
         events,
         labels,
         input,
-        paths: control.paths.clone(),
+        library: Arc::clone(&control.library),
         utc_offset_minutes: platform::utc_offset_minutes(),
     };
     let Some(job) = disk_job(control, run, source, (job, limit)) else {

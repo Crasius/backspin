@@ -216,18 +216,22 @@ mod tests {
     use super::*;
     use crate::stage::jobs::tests::recording;
 
+    /// The library whose clips folder is `dir`.
+    fn library(dir: &TempDir) -> Arc<Catalogue> {
+        let own = |name| dir.path().join(name);
+        Catalogue::of(&AppPaths::new(own("config"), own("local"), dir.path().to_path_buf()))
+    }
+
     /// A clip in `dir`, of which only the sidecar and the track matter.
     fn clip(dir: &TempDir) -> ClipEntry {
         let video = dir.path().join("clip.mp4");
         fs::write(&video, b"a video").unwrap();
-        write_new(&recording(ClipKind::Auto), &video).unwrap()
+        write_new(&library(dir), &recording(ClipKind::Auto), &video).unwrap()
     }
 
     /// The track of `clip`, as a save asks for it.
     fn track_of(clip: &ClipEntry, dir: &TempDir) -> Carried {
-        let own = |name| dir.path().join(name);
-        let paths = AppPaths::new(own("config"), own("local"), dir.path().to_path_buf());
-        Carried::of(Catalogue::of(&paths), clip.id, &clip.video_path)
+        Carried::of(library(dir), clip.id, &clip.video_path)
     }
 
     /// The part `from` to `from + 4 s` as the bytes of its file.

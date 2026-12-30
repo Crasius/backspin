@@ -33,13 +33,13 @@ fn a_look_that_did_not_come_to_its_end_is_no_answer() {
     holder.run("BEGIN IMMEDIATE").unwrap();
     // By hand, so no step says it.
     fs_write(&video, &sidecar(2, "cs2", ClipKind::Auto, 5_000));
-    assert_eq!(scan(&paths).entries.len(), 2);
+    assert_eq!(scan(&Catalogue::of(&paths)).entries.len(), 2);
     library.look();
     let reading = library.read(mark);
     assert_eq!((reading.mark, reading.is_whole, reading.clips.len()), (None, true, 2));
     assert_eq!(library.clip(entry.id).unwrap().entry, entry, "one clip too");
     // A change of this process does not get there either, and nobody is told that nothing changed.
-    let tagged = update_sidecar(&entry, |own| own.tags = vec!["now".to_owned()]).unwrap();
+    let tagged = update_sidecar(&library, &entry, |own| own.tags = vec!["now".to_owned()]).unwrap();
     assert!(library.read(mark).clips.iter().any(|own| own.entry == tagged));
 
     holder.run("COMMIT").unwrap();
@@ -49,7 +49,8 @@ fn a_look_that_did_not_come_to_its_end_is_no_answer() {
 
     // The same for a step alone, without a look before it.
     holder.run("BEGIN IMMEDIATE").unwrap();
-    let tagged = update_sidecar(&tagged, |own| own.tags = vec!["then".to_owned()]).unwrap();
+    let tagged =
+        update_sidecar(&library, &tagged, |own| own.tags = vec!["then".to_owned()]).unwrap();
     assert!(library.read(reading.mark).clips.iter().any(|own| own.entry == tagged));
     holder.run("COMMIT").unwrap();
     assert_eq!(library.read(reading.mark).clips[0].entry, tagged);
@@ -83,7 +84,7 @@ fn a_catalogue_that_did_not_open_is_tried_again() {
     std::fs::create_dir_all(&in_the_way).unwrap();
     let library = Catalogue::of(&paths);
     assert_eq!(library.read(None).mark, None);
-    update_sidecar(&entry, |own| own.favourite = true).unwrap();
+    update_sidecar(&library, &entry, |own| own.favourite = true).unwrap();
     std::fs::remove_dir(&in_the_way).unwrap();
     let reading = library.read(None);
     assert!(reading.mark.is_some() && reading.clips[0].entry.sidecar.favourite);
@@ -105,8 +106,8 @@ fn a_removal_that_died_is_finished_without_a_catalogue() {
     let entry = clip_one(&paths);
     let track = input::input_path(&entry.video_path);
     std::fs::write(&track, b"keys").unwrap();
-    update_sidecar(&entry, |own| own.input_removed = true).unwrap();
-    assert_eq!(scan(&paths).entries.len(), 1);
+    update_sidecar(&Catalogue::of(&paths), &entry, |own| own.input_removed = true).unwrap();
+    assert_eq!(scan(&Catalogue::of(&paths)).entries.len(), 1);
     assert!(!track.exists());
 }
 
@@ -120,8 +121,8 @@ fn a_folder_is_in_each_library_it_lies_in() {
     let entry = clip_one(&above);
     let game = entry.video_path.parent().unwrap();
     let own = AppPaths::new(above.config_dir().into(), above.local_dir().into(), game.into());
-    assert_eq!(scan(&own).entries, std::slice::from_ref(&entry));
-    assert_eq!(scan(&above).entries, std::slice::from_ref(&entry));
+    assert_eq!(scan(&Catalogue::of(&own)).entries, std::slice::from_ref(&entry));
+    assert_eq!(scan(&Catalogue::of(&above)).entries, std::slice::from_ref(&entry));
 
     let libraries = [Catalogue::of(&own), Catalogue::of(&above)];
     let marks = libraries.each_ref().map(|library| library.read(None).mark);
@@ -133,7 +134,9 @@ fn a_folder_is_in_each_library_it_lies_in() {
     for (library, mark) in libraries.iter().zip(marks) {
         assert!(library.read(mark).is_empty(), "nothing changed for either");
     }
-    let changed = update_sidecar(&entry, |own| own.favourite = true).unwrap();
+    let changed =
+        update_sidecar(&Catalogue::of(&scratch.paths()), &entry, |own| own.favourite = true)
+            .unwrap();
     for (library, mark) in libraries.iter().zip(marks) {
         assert_eq!(library.read(mark).clips[0].entry, changed);
     }
@@ -189,7 +192,7 @@ fn a_step_looks_at_no_folder_and_the_next_reader_does() {
             counts.set(counts.get() + 1);
         }
     });
-    let entry = update_sidecar(&entry, |own| own.favourite = true).unwrap();
+    let entry = update_sidecar(&library, &entry, |own| own.favourite = true).unwrap();
     assert_eq!(listed.get(), 0);
     assert!(bell.has_rung(), "a reader is to look");
     let news = library.read(mark);
@@ -218,7 +221,7 @@ fn a_step_that_others_are_faster_than_never_reads_a_file_while_it_holds_them_off
             faster.write(|own| own.run(step)).unwrap();
         }
     });
-    let entry = update_sidecar(&entry, |own| own.favourite = true).unwrap();
+    let entry = update_sidecar(&library, &entry, |own| own.favourite = true).unwrap();
     seams::clear();
     assert_eq!(races.get(), 6);
     assert_eq!(library.clip(entry.id).unwrap().entry, entry);
@@ -270,7 +273,7 @@ fn a_folder_in_another_case_is_the_same_folder() {
     let mark = scan_and_mark(&library);
     let (from, to) = (paths.clips_dir().join("cs2"), paths.clips_dir().join("CS2"));
     std::fs::rename(from, &to).unwrap();
-    let after = scan(&paths);
+    let after = scan(&Catalogue::of(&paths));
     assert_eq!((after.entries.len(), after.notes), (1, vec![]));
     assert_eq!(after.entries[0].video_path, to.join("a.mp4"));
     let news = library.read(mark);
@@ -279,7 +282,7 @@ fn a_folder_in_another_case_is_the_same_folder() {
 
     let loud = PathBuf::from(paths.clips_dir().to_str().unwrap().to_uppercase());
     let loud = AppPaths::new(paths.config_dir().into(), paths.local_dir().into(), loud);
-    let theirs = scan(&loud);
+    let theirs = scan(&Catalogue::of(&loud));
     assert_eq!((theirs.parsed, theirs.entries.len()), (0, 1), "nothing is read twice");
     assert_eq!(theirs.entries[0].video_path, loud.clips_dir().join("CS2").join("a.mp4"));
     assert_eq!(theirs.entries[0].sidecar, entry.sidecar);
@@ -292,12 +295,12 @@ fn a_scan_wakes_who_sleeps_through_a_step_nobody_rang_for() {
     let scratch = Scratch::new("moment-sleeps");
     let paths = scratch.paths();
     clip_one(&paths);
-    scan(&paths);
+    scan(&Catalogue::of(&paths));
     let mut sleeps = Second::start(Part::Sleeps, &scratch);
     let mut dies = Second::start(Part::DiesBeforeTheBell, &scratch);
     dies.does_it();
     dies.ends();
-    assert_eq!(scan(&paths).parsed, 0, "it is in the rows");
+    assert_eq!(scan(&Catalogue::of(&paths)).parsed, 0, "it is in the rows");
     sleeps.until("done");
     sleeps.ends();
 }

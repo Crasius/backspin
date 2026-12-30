@@ -6,6 +6,7 @@ use bsp_model::clip::ClipKind;
 
 use super::*;
 use crate::AppPaths;
+use crate::library::catalogue::Catalogue;
 use crate::library::{read_entry, scan};
 use crate::scratch::{Scratch, sidecar, write_clip};
 
@@ -64,7 +65,7 @@ fn a_copied_clip_is_whole_and_the_folder_opens_as_a_clips_folder() {
     assert_eq!(fs::read(&video).unwrap(), fs::read(&entry.video_path).unwrap());
     assert_eq!(find_in_folder(&root, &entry).unwrap(), Some(video));
     let paths = AppPaths::new(scratch.path().join("c"), scratch.path().join("l"), root);
-    let found = scan(&paths);
+    let found = scan(&Catalogue::of(&paths));
     assert_eq!((found.entries.len(), found.notes), (1, Vec::new()));
     assert_eq!((found.entries[0].size, found.entries[0].modified), (entry.size, entry.modified));
 }

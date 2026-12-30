@@ -346,7 +346,9 @@ pub(crate) mod tests {
     use bsp_model::event::{Confidence, EventSource, Mark};
     use bsp_model::game::GameId;
     use bsp_model::units::{Bitrate, FrameRate};
+    use bsp_store::AppPaths;
     use bsp_store::library;
+    use bsp_store::library::catalogue::Catalogue;
 
     use super::*;
 
@@ -552,7 +554,9 @@ pub(crate) mod tests {
             (sidecar.event_title(), marks.collect())
         };
         let new = place("export");
-        library::write_new(&plan.sidecar, &new).unwrap();
+        let own = |name| dir.path().join(name);
+        let paths = AppPaths::new(own("config"), own("local"), dir.path().to_path_buf());
+        library::write_new(&Catalogue::of(&paths), &plan.sidecar, &new).unwrap();
         let read = library::read_entry(&new).unwrap().sidecar;
         assert_eq!(read, plan.sidecar, "what the file holds is all the clip needs");
         assert_eq!(read.version, SIDECAR_VERSION);

@@ -1,18 +1,22 @@
 //! Which volume a folder is on (`GetFileInformationByHandle`), so a drive swapped for another one
-//! under the same letter is told from the one before (`crate::library::catalogue`, A look); and what
-//! an open file is, whatever has its name by now (`crate::library::FileIdentity`).
+//! under the same letter is told from the one before (`crate::library::catalogue`, A look); what an open
+//! file is, whatever has its name by now (`crate::library::FileIdentity`); how the disk spells its name,
+//! however it was opened, and a name's capitals as the file system has them (`LCMapStringEx`).
 
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::windows::fs::OpenOptionsExt as _;
 use std::os::windows::io::AsRawHandle as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use windows::Win32::Foundation::{FILETIME, HANDLE};
+use windows::Win32::Foundation::{FILETIME, HANDLE, LPARAM};
+use windows::Win32::Globalization::{LCMAP_UPPERCASE, LCMapStringEx};
 use windows::Win32::Storage::FileSystem::{
-    BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, GetFileInformationByHandle,
-    GetVolumeInformationByHandleW,
+    BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_NAME_NORMALIZED,
+    GETFINALPATHNAMEBYHANDLE_FLAGS, GetFileInformationByHandle, GetFinalPathNameByHandleW,
+    GetVolumeInformationByHandleW, VOLUME_NAME_NONE,
 };
+use windows::core::w;
 
 /// The file system gives a file a number it keeps for its life and no other file gets: one can be
 /// opened by it (`FILE_SUPPORTS_OPEN_BY_FILE_ID`, winnt.h; NTFS and `ReFS` have it, FAT and exFAT do not).
@@ -78,4 +82,43 @@ fn information(file: &File) -> io::Result<BY_HANDLE_FILE_INFORMATION> {
     unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &raw mut own) }
         .map_err(|error| super::to_io(&error))?;
     Ok(own)
+}
+
+/// `text` in capitals by the rules of the file system, which `LCMapStringEx` goes by unless it is
+/// asked for a language's [docs: `LCMAP_LINGUISTIC_CASING`].
+pub(crate) fn upper(text: &str) -> String {
+    let own: Vec<u16> = text.encode_utf16().collect();
+    // Capitals of these rules are as long as the letters they are of.
+    let mut capitals = vec![0_u16; own.len()];
+    // SAFETY: both buffers are live slices with their lengths; the locale is the invariant one, an
+    // empty name, and the other parameters are reserved or left out.
+    let written = unsafe {
+        LCMapStringEx(w!(""), LCMAP_UPPERCASE, &own, Some(&mut capitals), None, None, LPARAM(0))
+    };
+    let written = usize::try_from(written).unwrap_or(0);
+    // None of a text that Windows does not take; its own letters tell it from others.
+    capitals
+        .get(..written)
+        .filter(|own| !own.is_empty())
+        .map_or_else(|| text.to_uppercase(), String::from_utf16_lossy)
+}
+
+/// The path of the open `file` on its volume, each part as the disk spells it; `None` where the file
+/// system does not say.
+pub(crate) fn spelled(file: &File) -> Option<PathBuf> {
+    let handle = HANDLE(file.as_raw_handle());
+    let flags = GETFINALPATHNAMEBYHANDLE_FLAGS(FILE_NAME_NORMALIZED.0 | VOLUME_NAME_NONE.0);
+    let mut path = vec![0_u16; 512];
+    for _ in 0..2 {
+        // SAFETY: the handle is the open file's, alive for the call; the buffer is a live slice.
+        let length = unsafe { GetFinalPathNameByHandleW(handle, &mut path, flags) };
+        let length = usize::try_from(length).ok()?;
+        // A buffer that is too short is told how long the path is with its end.
+        if length < path.len() {
+            let path = path.get(..length).filter(|own| !own.is_empty())?;
+            return String::from_utf16(path).ok().map(PathBuf::from);
+        }
+        path.resize(length, 0);
+    }
+    None
 }

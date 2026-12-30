@@ -25,6 +25,7 @@ use std::{fmt, io};
 
 use crate::CloudCopy;
 use crate::settings::AfterUpload;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::{ClipEntry, KeptReason, Trigger, delete_clips_if};
 
 use super::file_stamp;
@@ -65,7 +66,7 @@ pub type Still<'a> = &'a dyn Fn(&ClipEntry) -> bool;
 /// Deletes the video of `entry` for good when `copy`, its copy on `target`, allows it (module
 /// doc). `why` goes into the log.
 pub fn release_copy(
-    target: &dyn Target,
+    (library, target): (&Catalogue, &dyn Target),
     copy: &CloudCopy,
     (after, still): (AfterUpload, Still<'_>),
     entry: &ClipEntry,
@@ -79,7 +80,7 @@ pub fn release_copy(
     removal(target.traits(), after, copy, now, &stat).map_err(Kept::Rule)?;
     let is_it = |seen: &ClipEntry| (seen.size, seen.modified) == (now.size, now.modified);
     let trigger = Trigger::CopyStays { why };
-    let outcome = delete_clips_if(std::slice::from_ref(entry), trigger, &|_, seen| {
+    let outcome = delete_clips_if(library, std::slice::from_ref(entry), trigger, &|_, seen| {
         is_it(seen.entry()) && still(seen.entry())
     });
     match outcome.kept.into_iter().next().map(|kept| kept.reason) {
@@ -138,15 +139,15 @@ mod tests {
     #[test]
     fn a_video_stays_without_a_verified_copy_the_target_still_holds() {
         let bench = Bench::new("release");
-        let target = FakeTarget::new();
+        let (library, target) = (bench.library(), FakeTarget::new());
         let release = |entry: &ClipEntry, after| {
             let copy = CloudCopy::on(&entry.sidecar, &Bench::target_id()).unwrap();
-            release_copy(&target, &copy, (after, &|_| true), entry, "test").map_err(|kept| {
-                match kept {
+            release_copy((&library, &target), &copy, (after, &|_| true), entry, "test").map_err(
+                |kept| match kept {
                     Kept::Rule(keep) => keep,
                     other => panic!("expected a rule, got {other}"),
-                }
-            })
+                },
+            )
         };
 
         let video = bench.file("cs2/clip.mp4", 2000);
@@ -191,14 +192,15 @@ mod tests {
     #[test]
     fn a_released_video_is_deleted_for_good_and_only_the_video() {
         let bench = Bench::new("release-delete");
-        let target = FakeTarget::new();
+        let (library, target) = (bench.library(), FakeTarget::new());
         let video = bench.file("cs2/clip.mp4", 3000);
         let copy = bench.upload_to(&target, &video);
         let beside = video.with_extension("jpg");
         std::fs::write(&beside, b"jpeg").unwrap();
         let entry = entry_of(&video, copy.clone());
-        let release =
-            |still| release_copy(&target, &copy, (AfterUpload::Remove, still), &entry, "test");
+        let release = |still| {
+            release_copy((&library, &target), &copy, (AfterUpload::Remove, still), &entry, "test")
+        };
         assert!(release(&|_| false).is_err() && video.exists(), "not wanted any more");
         release(&|now| now.sidecar.copies.len() == 1).unwrap();
         assert!(!video.exists(), "the video is gone from its folder");

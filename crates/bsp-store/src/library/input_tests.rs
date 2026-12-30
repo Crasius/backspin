@@ -21,7 +21,10 @@ fn clip(scratch: &Scratch) -> ClipEntry {
     );
     fs::write(input_path(&video), b"track").unwrap();
     let own = Some(InputOverlay { on: true, ..InputOverlay::default() });
-    update_sidecar(&read_entry(&video).unwrap(), |sidecar| sidecar.overlay = own).unwrap()
+    update_sidecar(&Catalogue::of(&scratch.paths()), &read_entry(&video).unwrap(), |sidecar| {
+        sidecar.overlay = own;
+    })
+    .unwrap()
 }
 
 /// Regression: a copy brought the track back that the user had removed, as if it were lost.
@@ -34,7 +37,7 @@ fn a_removed_track_never_comes_back_and_a_lost_one_does() {
     fs::remove_file(&track).unwrap();
     assert!(put_back(&entry, b"track").unwrap());
 
-    let removed = remove_input(&entry).unwrap();
+    let removed = remove_input(&Catalogue::of(&scratch.paths()), &entry).unwrap();
     assert!(removed.sidecar.input_removed && !track.exists());
     assert_eq!(removed.sidecar.overlay, None);
     assert_eq!(read_entry(&entry.video_path).unwrap(), removed);
@@ -49,7 +52,7 @@ fn a_removal_that_fails_leaves_the_clip_as_it_was() {
     let entry = clip(&scratch);
     let track = input_path(&entry.video_path);
     let held = fs::OpenOptions::new().read(true).share_mode(1).open(&track).unwrap();
-    assert!(remove_input(&entry).is_err());
+    assert!(remove_input(&Catalogue::of(&scratch.paths()), &entry).is_err());
     drop(held);
     assert_eq!(read_entry(&entry.video_path).unwrap(), entry);
     assert!(track.exists());
@@ -62,15 +65,18 @@ fn a_removal_that_died_is_finished() {
     let scratch = Scratch::new("input-died");
     let entry = clip(&scratch);
     let track = input_path(&entry.video_path);
-    let marked = update_sidecar(&entry, |sidecar| sidecar.input_removed = true).unwrap();
+    let marked = update_sidecar(&Catalogue::of(&scratch.paths()), &entry, |sidecar| {
+        sidecar.input_removed = true;
+    })
+    .unwrap();
     let new = entry.video_path.with_file_name("new.tmp");
     fs::write(&new, b"shorter").unwrap();
     fs::write(input_path(&new), b"a part").unwrap();
-    let cut = replace_video(&marked, &new, |_| {}).unwrap();
+    let cut = replace_video(&Catalogue::of(&scratch.paths()), &marked, &new, |_| {}).unwrap();
     assert!(cut.sidecar.input_removed && !track.exists() && !input_path(&new).exists());
 
     fs::write(&track, b"track").unwrap();
-    assert_eq!(scan(&scratch.paths()).entries, [cut]);
+    assert_eq!(scan(&Catalogue::of(&scratch.paths())).entries, [cut]);
     assert!(!track.exists());
 }
 
@@ -86,7 +92,7 @@ fn a_new_video_without_a_track_takes_none_of_the_old_one() {
         if let Some(track) = track {
             fs::write(input_path(&new), track).unwrap();
         }
-        replace_video(entry, &new, |_| {}).unwrap()
+        replace_video(&Catalogue::of(&scratch.paths()), entry, &new, |_| {}).unwrap()
     };
     let cut = replace(&entry, Some(b"a part"));
     assert!(!cut.sidecar.input_removed);
@@ -95,11 +101,20 @@ fn a_new_video_without_a_track_takes_none_of_the_old_one() {
     fs::remove_file(input_path(&entry.video_path)).unwrap();
     let plain = replace(&cut, None);
     assert!(!plain.sidecar.input_removed, "nothing could bring one back");
-    patch_copy(&entry.sidecar_path, entry.id, &CopyPatch::Record(copy_of(&plain, true))).unwrap();
+    patch_copy(
+        &Catalogue::of(&scratch.paths()),
+        &entry.sidecar_path,
+        entry.id,
+        &CopyPatch::Record(copy_of(&plain, true)),
+    )
+    .unwrap();
     let copied = replace(&plain, None);
     assert!(copied.sidecar.input_removed, "the copy may have the old one");
 
-    let other = update_sidecar(&copied, |sidecar| sidecar.input_removed = false).unwrap();
+    let other = update_sidecar(&Catalogue::of(&scratch.paths()), &copied, |sidecar| {
+        sidecar.input_removed = false;
+    })
+    .unwrap();
     fs::write(input_path(&entry.video_path), b"track").unwrap();
     assert!(replace(&other, None).sidecar.input_removed, "it had one");
     assert!(!put_back(&entry, b"track").unwrap());
@@ -156,7 +171,9 @@ fn a_part_has_no_input_the_user_removed_whatever_has_the_name_by_then() {
     let mut split = Split::of(&scratch, &entry);
     assert!(split.part(2, || {}));
     assert!(split.may_read());
-    assert!(!split.part(3, || drop(remove_input(&entry).unwrap())));
+    assert!(
+        !split.part(3, || drop(remove_input(&Catalogue::of(&scratch.paths()), &entry).unwrap()))
+    );
     assert!(!split.may_read());
     assert!(!split.part(4, || {}));
 
@@ -164,8 +181,9 @@ fn a_part_has_no_input_the_user_removed_whatever_has_the_name_by_then() {
     let scratch = Scratch::new("input-part-renamed");
     let entry = clip(&scratch);
     let mut split = Split::of(&scratch, &entry);
-    let renamed = crate::library::rename(&entry, "Knife").unwrap();
-    remove_input(&renamed).unwrap();
+    let renamed =
+        crate::library::rename(&Catalogue::of(&scratch.paths()), &entry, "Knife").unwrap();
+    remove_input(&Catalogue::of(&scratch.paths()), &renamed).unwrap();
     let other = sidecar(9, "cs2", ClipKind::Manual, 3_000);
     let other = write_clip(&scratch.paths(), "Ace", &other, b"another");
     assert_eq!(other, entry.video_path);
@@ -177,7 +195,10 @@ fn a_part_has_no_input_the_user_removed_whatever_has_the_name_by_then() {
     let scratch = Scratch::new("input-part-died");
     let entry = clip(&scratch);
     let mut split = Split::of(&scratch, &entry);
-    update_sidecar(&entry, |sidecar| sidecar.input_removed = true).unwrap();
+    update_sidecar(&Catalogue::of(&scratch.paths()), &entry, |sidecar| {
+        sidecar.input_removed = true;
+    })
+    .unwrap();
     assert!(input_path(&entry.video_path).exists());
     assert!(!split.may_read());
     assert!(!split.part(2, || {}));
@@ -210,7 +231,9 @@ fn the_parts_of_a_clip_that_is_renamed_meanwhile_keep_their_input() {
     let scratch = Scratch::new("input-part-follows");
     let entry = clip(&scratch);
     let mut split = Split::of(&scratch, &entry);
-    assert!(split.part(2, || drop(crate::library::rename(&entry, "Knife").unwrap())));
+    assert!(split.part(2, || drop(
+        crate::library::rename(&Catalogue::of(&scratch.paths()), &entry, "Knife").unwrap()
+    )));
     let other = sidecar(9, "cs2", ClipKind::Manual, 3_000);
     write_clip(&scratch.paths(), "Ace", &other, b"another");
     assert!(split.part(3, || {}));
@@ -224,7 +247,7 @@ fn a_part_keeps_the_overlay_of_a_clip_that_never_had_a_track() {
         let scratch = Scratch::new("input-part-overlay");
         let entry = clip(&scratch);
         if is_removed {
-            remove_input(&entry).unwrap();
+            remove_input(&Catalogue::of(&scratch.paths()), &entry).unwrap();
         } else {
             fs::remove_file(input_path(&entry.video_path)).unwrap();
         }
@@ -277,7 +300,7 @@ fn what_a_program_that_died_left_of_a_cut_goes_at_the_next_look() {
     drop(dead);
     fs::write(&left, b"keys").unwrap();
 
-    assert_eq!(scan(&scratch.paths()).entries, [entry]);
+    assert_eq!(scan(&Catalogue::of(&scratch.paths())).entries, [entry]);
     assert!(!left.exists());
     assert!(living.path().exists(), "somebody writes it");
     living.file().write_all(b"keys").unwrap();
@@ -309,7 +332,7 @@ fn a_look_leaves_the_files_nobody_here_made() {
     let made = staged_path(&entry.video_path).unwrap();
     assert!(is_part(made.file_name().unwrap().to_str().unwrap()));
 
-    scan(&scratch.paths());
+    scan(&Catalogue::of(&scratch.paths()));
     let gone: Vec<_> = files.iter().filter(|own| !own.exists()).collect();
     assert_eq!(gone, Vec::<&PathBuf>::new());
 }
@@ -326,7 +349,7 @@ fn nobody_touches_a_part_that_is_being_published() {
     let (own, paths) = (Rc::clone(&looks), scratch.paths());
     seams::set(move |moment| {
         if moment == Moment::Published {
-            assert_eq!(scan(&paths).entries.len(), 2, "the part is a clip already");
+            assert_eq!(scan(&Catalogue::of(&paths)).entries.len(), 2, "the part is a clip already");
             let is_free =
                 || ClipLock::take_within(ClipId::from_u128(2), Some(Duration::ZERO)).is_ok();
             assert!(!std::thread::spawn(is_free).join().unwrap(), "nobody changes it yet");

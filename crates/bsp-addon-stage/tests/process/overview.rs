@@ -2,6 +2,7 @@
 
 use bsp_cloud::gate::WaitReason;
 use bsp_model::stats::RecorderState;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::{self, update_sidecar};
 
 use super::page::State;
@@ -27,7 +28,10 @@ fn net_the_page_counts_in_a_game_and_what_is_left_goes_after_it() {
     running.stop();
 
     let entry = library::read_entry(&first).expect(OWN);
-    update_sidecar(&entry, |sidecar| sidecar.title = Some("Ace".to_owned())).expect(OWN);
+    update_sidecar(&Catalogue::of(&rig.paths), &entry, |sidecar| {
+        sidecar.title = Some("Ace".to_owned());
+    })
+    .expect(OWN);
     let (_second, _third) = (rig.clip(2, 100_000), rig.clip(3, 100_000));
     let sent = rig.service.calls("/store/");
     let running = rig.run(Some(in_game()));

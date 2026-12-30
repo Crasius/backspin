@@ -136,7 +136,7 @@ fn forget_copy(
     site.cache().forget(entry.id);
     let gone =
         CopyPatch::Remove { addon: site.place.addon(), target: copy.target.as_str().to_owned() };
-    patch_own_copy(&entry.sidecar_path, entry.id, &gone)
+    patch_own_copy(&site.library, &entry.sidecar_path, entry.id, &gone)
 }
 
 /// Brings the video of `entry` back from `copy` on `line` and then moves the clip back (module
@@ -163,7 +163,7 @@ fn bring_back(
     site.cache().forget(entry.id);
     let changed = Some(FromStorage::ClipChanged { clip: entry.id.to_string() });
     // Marked whether the copy goes or stays: the user wanted this clip here.
-    let marked = mark_brought_back(&entry.sidecar_path, entry.id, true);
+    let marked = mark_brought_back(&site.library, &entry.sidecar_path, entry.id, true);
     let stays = if !proven {
         Some(kept!("stays.not_proven"))
     } else if !site.place.may_delete() {
@@ -192,14 +192,14 @@ fn bring_back(
 fn remove_from_pc(site: &Site, (entry, copy): (&ClipEntry, &CloudCopy), line: &dyn Target) -> Ran {
     // The picture and the timeline strip stay on this PC, as after a copy set to remove.
     if site.place.words().kind().makes_pictures() {
-        work::keep_picture(site.clock.as_ref(), entry, "Remove from this PC");
+        work::keep_picture((&site.library, site.clock.as_ref()), entry, "Remove from this PC");
     }
     work::keep_strip(&site.paths, entry);
     let why = "the user removed it from this PC";
-    release_copy(line, copy, (AfterUpload::Remove, &|_| true), entry, why)
+    release_copy((&site.library, line), copy, (AfterUpload::Remove, &|_| true), entry, why)
         .map_err(|stays| kept!("clip.video_stays", why = stays.words()))?;
     // The video is gone either way; a mark that stays holds nothing of a clip only on its copy.
-    if let Err(error) = mark_brought_back(&entry.sidecar_path, entry.id, false) {
+    if let Err(error) = mark_brought_back(&site.library, &entry.sidecar_path, entry.id, false) {
         tracing::warn!("Clip {} stays marked as brought back: {error}", entry.id);
     }
     let sentence = site.place.words().video_left();
@@ -254,7 +254,8 @@ fn check_copy(site: &Site, entry: &ClipEntry) -> Ran {
         return Ok((Outcome::NotThere, None, None));
     };
     let line = site.place.reach(&copy)?;
-    let (outcome, changed) = check(line.as_ref(), &site.place.addon(), (entry, &copy))?;
+    let (outcome, changed) =
+        check((&site.library, line.as_ref()), &site.place.addon(), (entry, &copy))?;
     Ok((outcome, None, changed))
 }
 

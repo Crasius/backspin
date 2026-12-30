@@ -15,6 +15,7 @@ use bsp_model::ids::ClipId;
 use bsp_model::time::{ManualClock, Timestamp, WallTime};
 use bsp_store::AppPaths;
 use bsp_store::library;
+use bsp_store::library::catalogue::Catalogue;
 
 use super::*;
 use crate::copies::front::Facts;
@@ -124,7 +125,8 @@ fn site_with_clip(name: &str) -> (Site, Arc<Bucket>, ClipEntry, PathBuf) {
     .unwrap();
     // An id of this process: the clip's lock is named by it and shared by the whole session.
     sidecar.id = ClipId::from_u128(u128::from(std::process::id()) << 64);
-    let entry = library::write_new(&sidecar, &video).unwrap();
+    let library = Catalogue::of(&paths);
+    let entry = library::write_new(&library, &sidecar, &video).unwrap();
     let place = Arc::new(Bucket {
         target: Arc::new(FakeTarget::new()),
         words: Words::new(Kind::Bucket, "Private Cloud"),
@@ -136,12 +138,13 @@ fn site_with_clip(name: &str) -> (Site, Arc<Bucket>, ClipEntry, PathBuf) {
     });
     let clock = Arc::new(ManualClock::new(Timestamp::from_hns(1), WALL));
     let own = Arc::clone(&place) as Arc<dyn Place>;
-    let site = Site::new(paths, (clock, Timing::real()), own, Arc::new(Facts::default()));
+    let site =
+        Site::new((paths, library), (clock, Timing::real()), own, Arc::new(Facts::default()));
     (site, place, entry, dir)
 }
 
 /// Records a copy of `entry` on the site's target with `etag`; the clip with it.
-fn with_copy_as(entry: &ClipEntry, etag: &str, verified: bool) -> ClipEntry {
+fn with_copy_as(site: &Site, entry: &ClipEntry, etag: &str, verified: bool) -> ClipEntry {
     let copy = CloudCopy {
         beside: std::collections::BTreeMap::new(),
         sent: std::collections::BTreeMap::new(),
@@ -154,7 +157,8 @@ fn with_copy_as(entry: &ClipEntry, etag: &str, verified: bool) -> ClipEntry {
         uploaded: WALL,
         verified,
     };
-    library::update_sidecar(entry, |s| s.copies.push(copy.into_copy("Backblaze B2"))).unwrap()
+    library::update_sidecar(&site.library, entry, |s| s.copies.push(copy.into_copy("Backblaze B2")))
+        .unwrap()
 }
 
 /// What the menu of `clip` alone offers.
@@ -176,7 +180,7 @@ impl Away {
         bucket.put_object("backspin/test/clip.jpg", b"picture");
         bucket.put_object("backspin/test/clip.bspinput", b"track");
         let etag = bucket.stat(&RemoteRef::named(OBJECT.to_owned())).unwrap().etag;
-        let entry = with_copy_as(&entry, &etag, verified);
+        let entry = with_copy_as(&site, &entry, &etag, verified);
         std::fs::remove_file(&entry.video_path).unwrap();
         let copy = place.copy_of(&entry).unwrap();
         Self { site, place, entry, copy, dir }
@@ -243,7 +247,7 @@ fn a_check_asks_the_bucket_of_the_settings_now() {
     let away = Away::new("check", true);
     let clip = away.entry.id.to_string();
     let ask = |bucket: &FakeTarget| {
-        check(bucket, &AddonId::cloud_s3(), (&away.entry, &away.copy))
+        check((&away.site.library, bucket), &AddonId::cloud_s3(), (&away.entry, &away.copy))
             .map(|ran| ran.0)
             .map_err(|why| why.source())
     };
@@ -340,7 +344,7 @@ fn a_bring_back_of_a_clip_that_is_here_is_done_with_nothing_to_say() {
     let stop = StopSignal::new();
     let back = || run(&site, OnCopy::BringBack, &clip, (&stop, &|_, _| {}));
     assert_eq!(back(), Ok((Outcome::Nothing, None, None)), "no copy at all");
-    with_copy_as(&entry, "e", true);
+    with_copy_as(&site, &entry, "e", true);
     assert_eq!(back(), Ok((Outcome::Nothing, None, None)), "a copy, and the video here");
     assert!(!is_here(&site, &clip), "before the control thread's first read: not known");
     site.facts.set_clips([(entry.id, entry.video_path.clone())].into());

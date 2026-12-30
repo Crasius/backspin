@@ -16,30 +16,30 @@ mod bell;
 mod clip_lock;
 mod clipboard;
 mod drag;
+mod facts;
 mod held;
 mod icon;
 mod jpeg;
 mod known_folder;
-mod names;
 mod registry;
 mod replace;
-mod serial;
 mod volume;
 
 pub(crate) use bell::{End, NamedEvent, set_named};
 pub(crate) use clip_lock::HeldMutex;
 pub(crate) use clipboard::copy_files;
 pub(crate) use drag::drag_files;
+pub(crate) use facts::{
+    FileFacts, file_facts, has_lasting_numbers, open_to_ask, spelled, upper, volume_serial,
+};
 pub(crate) use held::{rename_held, set_doomed};
 pub(crate) use icon::program_icon;
 pub(crate) use jpeg::{
     Rgba, decode as decode_jpeg, encode as encode_jpeg, size as size_of_picture,
 };
 pub(crate) use known_folder::{KnownFolder, known_folder};
-pub(crate) use names::{spelled, upper};
 pub(crate) use registry::steam_path;
 pub(crate) use replace::{rename_new, replace_file};
-pub(crate) use serial::{FileFacts, file_facts, has_lasting_numbers, open_to_ask, volume_serial};
 pub use volume::free_space;
 pub use volume::is_on_ssd;
 pub(crate) use volume::ssd_check;

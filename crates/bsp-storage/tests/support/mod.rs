@@ -24,6 +24,7 @@ use bsp_model::time::{Clock, TimeSpan, Timestamp, WallTime};
 use bsp_storage::pacing::{Pacing, Steps};
 use bsp_storage::storage::{Asked, Ground, Signs, Storage};
 pub(crate) use bsp_storage::testing::{FakeWorker, Recorder, STRIP, Work, await_files, in_game};
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::{AppPaths, library};
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -78,7 +79,7 @@ impl Rig {
         // A clip's lock is named by its id and shared by the whole session.
         let id = ClipId::from_u128((u128::from(std::process::id()) << 64) | u128::from(number));
         let now = clock.wall_now().as_unix_millis();
-        let (video, bytes) = clip_in(paths.clips_dir(), id, now, write);
+        let (video, bytes) = clip_in(&paths, id, now, write);
         let worker = Arc::<FakeWorker>::default();
         let recorder_pipe = format!(r"\\.\pipe\Backspin.test.storage.recorder.{unique}");
         let recorder = Recorder::start(&recorder_pipe, in_game(), 0);
@@ -89,6 +90,7 @@ impl Rig {
             let ground = Ground {
                 id: id_of.clone(),
                 paths: paths.clone(),
+                library: Catalogue::of(&paths),
                 clock: Arc::clone(clock) as Arc<dyn Clock>,
                 pacing: Pacing::Stepped(Arc::clone(clock)),
                 recorder_pipe: recorder_pipe.clone(),
@@ -252,8 +254,13 @@ impl Drop for Rig {
     }
 }
 
-fn clip_in(clips: &Path, id: ClipId, now: i64, write: impl FnOnce(&Path)) -> (PathBuf, Vec<u8>) {
-    let folder = clips.join("Test Game");
+fn clip_in(
+    paths: &AppPaths,
+    id: ClipId,
+    now: i64,
+    write: impl FnOnce(&Path),
+) -> (PathBuf, Vec<u8>) {
+    let folder = paths.clips_dir().join("Test Game");
     fs::create_dir_all(&folder).expect(OWN);
     let video = folder.join("clip.mp4");
     write(&video);
@@ -269,7 +276,7 @@ fn clip_in(clips: &Path, id: ClipId, now: i64, write: impl FnOnce(&Path)) -> (Pa
     .expect(OWN);
     sidecar.id = id;
     sidecar.created = WallTime::from_unix_millis(now - 7 * DAY);
-    library::write_new(&sidecar, &video).expect(OWN);
+    library::write_new(&Catalogue::of(paths), &sidecar, &video).expect(OWN);
     (video, bytes)
 }
 

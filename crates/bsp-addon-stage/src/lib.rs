@@ -41,6 +41,7 @@ use bsp_cloud::KeyStore;
 use bsp_cloud::secret::Secret;
 use bsp_host::testing::{Asked, Clips, Kept, Points, Step, guests};
 use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 use ui_view::{Link, Places};
 
 /// The host's side of the app's line; clones are the same one.
@@ -126,7 +127,7 @@ impl Stage {
     /// A host of the library in `paths` at the time `now`.
     pub fn new(paths: AppPaths, now: Time) -> Self {
         Self(Rc::new(Inner {
-            clips: RefCell::new(Clips::read(paths.clone())),
+            clips: RefCell::new(Clips::read(Catalogue::of(&paths))),
             paths,
             keys: KeyStore::in_memory(),
             now: Cell::new(now),

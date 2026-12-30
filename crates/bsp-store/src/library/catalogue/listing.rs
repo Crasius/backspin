@@ -97,7 +97,7 @@ impl Folder {
 
 /// A root as it was found.
 #[derive(Debug)]
-pub(super) enum Place {
+pub(super) enum Found {
     Here { volume: u32, folders: Vec<Folder> },
     Away,
 }
@@ -105,9 +105,9 @@ pub(super) enum Place {
 /// Lists the folder `root`, one of `roots`, and its game folders, after what dead programs left there was ended
 /// (module doc); what failed is in `notes`. A folder that is a root itself is listed as that one
 /// only.
-pub(super) fn of_root(root: &Root, roots: &[Root], notes: &mut Vec<ScanNote>) -> Place {
+pub(super) fn of_root(root: &Root, roots: &[Root], notes: &mut Vec<ScanNote>) -> Found {
     let place = list_root(root, roots, notes);
-    let Place::Here { folders, .. } = &place else { return place };
+    let Found::Here { folders, .. } = &place else { return place };
     let ended = folders.iter().map(|folder| proven::end_all(&folder.notes, &folder.parts));
     // Each folder's, not only the first one's.
     if ended.fold(false, |any, ended| any | ended) {
@@ -118,7 +118,7 @@ pub(super) fn of_root(root: &Root, roots: &[Root], notes: &mut Vec<ScanNote>) ->
     place
 }
 
-fn list_root(Root { path: root, key }: &Root, roots: &[Root], notes: &mut Vec<ScanNote>) -> Place {
+fn list_root(Root { path: root, key }: &Root, roots: &[Root], notes: &mut Vec<ScanNote>) -> Found {
     let mut note = |path: &Path, error: &io::Error| {
         if error.kind() != io::ErrorKind::NotFound {
             let problem = ScanProblem::Unreadable(error.to_string());
@@ -134,7 +134,7 @@ fn list_root(Root { path: root, key }: &Root, roots: &[Root], notes: &mut Vec<Sc
         Ok(listed) => listed,
         Err(error) => {
             note(root, &error);
-            return Place::Away;
+            return Found::Away;
         }
     };
     #[cfg(test)]
@@ -156,9 +156,9 @@ fn list_root(Root { path: root, key }: &Root, roots: &[Root], notes: &mut Vec<Sc
         }
     }
     if volume_serial(root).ok() != Some(volume) {
-        return Place::Away;
+        return Found::Away;
     }
-    Place::Here { volume, folders }
+    Found::Here { volume, folders }
 }
 
 /// Lists the folder at `path`; its subfolders go to `subfolders`, where the caller wants them.

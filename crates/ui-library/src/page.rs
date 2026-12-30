@@ -134,8 +134,8 @@ impl Library {
             return;
         }
         let started = self.model.scan_started();
-        let paths = self.sources.paths.clone();
-        self.scan = Some(Scan { task: background.spawn(move || library::scan(&paths)), started });
+        let own = Arc::clone(&self.sources.library);
+        self.scan = Some(Scan { task: background.spawn(move || library::scan(&own)), started });
     }
 
     /// A clip the recorder saved after the last scan (`ClipSaved`): read on a worker, it joins

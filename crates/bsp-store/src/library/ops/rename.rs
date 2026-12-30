@@ -7,8 +7,9 @@ use bsp_i18n::t;
 
 use super::{ClipName, file_name, file_stem_for, is_same_file_name, with_sidecar};
 use crate::at_path;
+use crate::library::catalogue::Catalogue;
 use crate::library::proven::{HeldClip, HeldFile, UnderWay};
-use crate::library::{ClipEntry, catalogue, input, lock, picture};
+use crate::library::{ClipEntry, input, lock, picture};
 
 /// Sets the title and renames the file pair to it, in the same folder, the input track
 /// ([`input`]) and the picture ([`picture`]) with it; a clip only on a copy renames its
@@ -20,7 +21,7 @@ use crate::library::{ClipEntry, catalogue, input, lock, picture};
 /// look at the folder ends the rename ([`UnderWay`]). The clip's lock is held throughout, so no
 /// other writer writes the old name meanwhile. A picture that somebody holds stays behind: it costs
 /// the library one decode.
-pub fn rename(entry: &ClipEntry, title: &str) -> io::Result<ClipEntry> {
+pub fn rename(library: &Catalogue, entry: &ClipEntry, title: &str) -> io::Result<ClipEntry> {
     let title = title.trim();
     let stem = file_stem_for(title)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, t!("clip.title")))?;
@@ -56,7 +57,7 @@ pub fn rename(entry: &ClipEntry, title: &str) -> io::Result<ClipEntry> {
     if !matches!(renamed, Err(Undone { is_whole: false, .. })) {
         under_way.into_iter().for_each(UnderWay::over);
     }
-    catalogue::step(&[&now.video_path, &video_path]);
+    library.step(&[&now.video_path, &video_path]);
     renamed.map_err(|undone| undone.why)?;
     tracing::info!("Renamed clip {} to {}.", file_name(&now.video_path), file_name(&video_path));
     let sidecar_path = video_path.with_extension("json");
@@ -90,7 +91,7 @@ fn take_name(mut files: Vec<HeldFile>, sidecar: &Path, video: &Path) -> Result<(
         let to = video.with_extension(own.path().extension().unwrap_or_default());
         own.rename(&to).map_err(|error| at_path(error, &to))?;
         #[cfg(test)]
-        catalogue::seams::at(catalogue::seams::Moment::Moved);
+        crate::library::catalogue::seams::at(crate::library::catalogue::seams::Moment::Moved);
         Ok(())
     });
     let Err(why) = moved.try_for_each(|moved| moved) else { return Ok(()) };

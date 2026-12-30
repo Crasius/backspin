@@ -16,7 +16,7 @@ use bsp_sqlite::{Database, Error};
 
 use super::super::{ScanNote, ScanProblem, input};
 use super::disk::{self, OnDisk};
-use super::listing::{self, FileStamp, Files, Folder, Place};
+use super::listing::{self, FileStamp, Files, Folder, Found};
 use super::names::Root;
 use super::rows::{self, Seen, State};
 use super::{Catalogue, TRIES};
@@ -50,15 +50,16 @@ struct Known {
 /// not open or is held by somebody: what is in it then is no word on the folders of now.
 pub(super) fn at_folders(library: &Catalogue) -> Option<Look> {
     let mut look = Look::default();
-    for root in &library.roots {
-        let (state, place, epoch) = settled(library, root, &mut look)?;
-        if let Place::Here { volume, folders } = place {
-            let clips = library.with(|own| differing(own, library, root, (volume, &folders)))?;
+    let roots = library.roots();
+    for root in roots.iter() {
+        let (state, place, epoch) = settled(library, (root, &roots), &mut look)?;
+        if let Found::Here { volume, folders } = place {
+            let clips = library.with(|own| differing(own, (root, &roots), (volume, &folders)))?;
             for clips in clips.chunks(AT_ONCE) {
-                read_again(library, clips, state, &mut look)?;
+                read_again(library, &roots, (clips, state), &mut look)?;
             }
             for (clip, video) in
-                library.with(|own| left_inputs(own, library, root, (volume, &folders)))?
+                library.with(|own| left_inputs(own, (root, &roots), (volume, &folders)))?
             {
                 input::finish_removal(clip, &video);
             }
@@ -71,14 +72,18 @@ pub(super) fn at_folders(library: &Catalogue) -> Option<Look> {
 
 /// Lists `root` and brings its row to what was found; with the catalogue's state from before, and the
 /// root's epoch.
-fn settled(library: &Catalogue, root: &Root, look: &mut Look) -> Option<(State, Place, i64)> {
+fn settled(
+    library: &Catalogue,
+    (root, roots): (&Root, &[Root]),
+    look: &mut Look,
+) -> Option<(State, Found, i64)> {
     for _ in 0..TRIES {
         let before = library.with(|own| Ok((rows::state(own)?, rows::seen(own, &root.key)?)))?;
         let mut notes = Vec::new();
-        let place = listing::of_root(root, &library.roots, &mut notes);
+        let place = listing::of_root(root, roots, &mut notes);
         let volume = match &place {
-            Place::Here { volume, .. } => Some(*volume),
-            Place::Away => None,
+            Found::Here { volume, .. } => Some(*volume),
+            Found::Away => None,
         };
         if let Some(epoch) = library.with(|own| settle(own, root, (volume, before.1)))? {
             look.notes.append(&mut notes);
@@ -127,8 +132,13 @@ fn looked(database: &Database, root: &Root, epoch: i64) -> Result<(), Error> {
 
 /// Reads the clips at `videos` from the disk into their rows. One that a step wrote since `seen`
 /// goes through the way of a step, which reads it until nobody was faster.
-fn read_again(library: &Catalogue, videos: &[PathBuf], seen: State, look: &mut Look) -> Option<()> {
-    let read = library.read_disk(videos);
+fn read_again(
+    library: &Catalogue,
+    roots: &[Root],
+    (videos, seen): (&[PathBuf], State),
+    look: &mut Look,
+) -> Option<()> {
+    let read = super::read_disk(roots, videos);
     for (video, own) in videos.iter().zip(&read) {
         match &own.disk {
             OnDisk::Clip(_) | OnDisk::Foreign { .. } => look.parsed += 1,
@@ -139,9 +149,10 @@ fn read_again(library: &Catalogue, videos: &[PathBuf], seen: State, look: &mut L
             OnDisk::Nothing => {}
         }
     }
-    let written = library.with(|own| own.write(|own| library.write(own, (videos, &read), seen)))?;
+    let written =
+        library.with(|own| own.write(|own| super::write(own, roots, (videos, &read), seen)))?;
     look.has_changed |= written.has_changed;
-    look.has_changed |= library.refresh(written.overtaken)?.has_changed;
+    look.has_changed |= library.refresh(roots, written.overtaken)?.has_changed;
     Some(())
 }
 
@@ -150,8 +161,7 @@ fn read_again(library: &Catalogue, videos: &[PathBuf], seen: State, look: &mut L
 /// one.
 fn left_inputs(
     database: &Database,
-    library: &Catalogue,
-    root: &Root,
+    roots: (&Root, &[Root]),
     (volume, folders): (u32, &[Folder]),
 ) -> Result<Vec<(ClipId, PathBuf)>, Error> {
     let mut left = Vec::new();
@@ -159,7 +169,7 @@ fn left_inputs(
         "SELECT key, stem, id FROM files INDEXED BY files_without_input
          WHERE input_removed AND folder = ?1",
     )?;
-    for (own, listed) in both(database, library, root, (volume, folders))?.0 {
+    for (own, listed) in both(database, roots, (volume, folders))?.0 {
         let Some(listed) = listed else { continue };
         find.rows(&[own.row.into()], |row| {
             if listed.clips.get(row.text(0)).is_some_and(|own| own.has_input) {
@@ -178,8 +188,7 @@ type Both<'f> = (Vec<(rows::Folder, Option<&'f Folder>)>, Vec<&'f Folder>);
 
 fn both<'f>(
     database: &Database,
-    library: &Catalogue,
-    root: &Root,
+    (root, roots): (&Root, &[Root]),
     (volume, folders): (u32, &'f [Folder]),
 ) -> Result<Both<'f>, Error> {
     let mut listed: HashMap<&str, &Folder> =
@@ -187,7 +196,7 @@ fn both<'f>(
     let mut known = Vec::new();
     for is_itself in [true, false] {
         for own in rows::folders_of(database, root, volume, is_itself)? {
-            if !is_itself && library.roots.iter().any(|root| root.key == own.key) {
+            if !is_itself && roots.iter().any(|root| root.key == own.key) {
                 continue;
             }
             let listed = listed.remove(own.key.as_str());
@@ -201,12 +210,11 @@ fn both<'f>(
 /// lists.
 fn differing(
     database: &Database,
-    library: &Catalogue,
-    root: &Root,
+    roots: (&Root, &[Root]),
     (volume, folders): (u32, &[Folder]),
 ) -> Result<Vec<PathBuf>, Error> {
     let mut differ = Vec::new();
-    let (both, new) = both(database, library, root, (volume, folders))?;
+    let (both, new) = both(database, roots, (volume, folders))?;
     let mut find = database.prepare(
         "SELECT key, stem, sidecar_len, sidecar_time, video_len, video_time,
                 picture_len, picture_time, id

@@ -22,13 +22,14 @@ use bsp_model::clip::Sidecar;
 use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
-use super::{ClipEntry, LibraryScan, catalogue};
-use crate::{AppPaths, at_path};
+use super::catalogue::{self, Catalogue};
+use super::{ClipEntry, LibraryScan};
+use crate::at_path;
 
 /// The library in the clips folder and the fallback folder (module doc of [`crate::library`]);
 /// never fails.
-pub fn scan(paths: &AppPaths) -> LibraryScan {
-    catalogue::whole(paths)
+pub fn scan(library: &Catalogue) -> LibraryScan {
+    catalogue::whole(library)
 }
 
 /// One clip by its video, as a scan would list it in [`LibraryScan::entries`]: a clip saved

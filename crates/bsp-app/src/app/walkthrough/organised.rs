@@ -16,6 +16,7 @@ use bsp_addon_stage::Stage;
 use bsp_model::collection::CollectionId;
 use bsp_model::ids::ClipId;
 use bsp_model::time::WallTime;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::{AppPaths, library};
 use egui::Key;
 use egui::accesskit::{Role, Toggled};
@@ -261,7 +262,10 @@ fn the_wall_opens_on_the_collection_an_earlier_backspin_was_left_on() {
     tree.save(&paths);
     for (clip, collection) in [(1, highlights), (2, aces)] {
         let entry = Clip::new(clip).write(&paths);
-        library::update_sidecar(&entry, |own| own.collections.push(collection)).unwrap();
+        library::update_sidecar(&Catalogue::of(&paths), &entry, |own| {
+            own.collections.push(collection);
+        })
+        .unwrap();
     }
     Clip::new(3).write(&paths);
     let left = serde_json::json!({

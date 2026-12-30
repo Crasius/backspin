@@ -45,6 +45,8 @@
 //! and an upload that ends well asks for a new read only when it was the plan's last: a
 //! backlog of hundreds of clips is scanned once, not once a clip.
 
+use std::sync::Arc;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -54,7 +56,7 @@ use bsp_cloud::{CloudSettings, TargetId};
 use bsp_model::addon::AddonId;
 use bsp_model::ids::ClipId;
 use bsp_model::time::{TimeSpan, WallTime};
-use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::{self, ClipEntry, clip_move};
 
 use crate::beside::Behind;
@@ -71,7 +73,7 @@ struct Read {
 
 /// What is due (module doc).
 pub(crate) struct Due {
-    paths: AppPaths,
+    library: Arc<Catalogue>,
     /// Whose copies the plan is over.
     addon: AddonId,
     /// The library is read again after this without any other reason.
@@ -92,9 +94,9 @@ pub(crate) struct Due {
 }
 
 impl Due {
-    pub(crate) fn new(paths: AppPaths, addon: AddonId, reads_again: TimeSpan) -> Self {
+    pub(crate) fn new(library: Arc<Catalogue>, addon: AddonId, reads_again: TimeSpan) -> Self {
         Self {
-            paths,
+            library,
             addon,
             reads_again,
             asked: Vec::new(),
@@ -105,12 +107,6 @@ impl Due {
             read: None,
             stale: true,
         }
-    }
-
-    /// The data folders changed with the settings (the user moved the clips folder).
-    pub(crate) fn set_paths(&mut self, paths: AppPaths) {
-        self.paths = paths;
-        self.stale = true;
     }
 
     /// The user's "Upload now" for `clip`; it lifts a stop and a failure's rest.
@@ -187,14 +183,14 @@ impl Due {
     /// Reads the library and plans (module doc).
     pub(crate) fn read(&mut self, cloud: &CloudSettings, target: &TargetId, now: WallTime) {
         self.failed.retain(|failed| failed.retry_after > now);
-        let scan = library::scan(&self.paths);
+        let scan = library::scan(self.library.now());
         for note in &scan.notes {
             tracing::debug!("Library: {} ({:?})", note.path.display(), note.problem);
         }
         let mut entries = scan.entries;
         // After the scan: a video it found that is here only for the app's move is listed by now.
-        let moving = clip_move::on_the_way(&self.paths.clip_move_file());
-        clear_marks(&mut entries, &self.asked, &moving);
+        let moving = clip_move::on_the_way(&self.library.paths().clip_move_file());
+        clear_marks(&self.library, &mut entries, (&self.asked, &moving));
         let mut plan = self.plan_over(&entries, cloud, target, now);
         plan.due.retain(|due| due.asked || !moving.contains(&due.clip));
         self.use_up(&plan);

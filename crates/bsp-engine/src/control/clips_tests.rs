@@ -37,6 +37,7 @@ use bsp_model::units::ByteSize;
 use bsp_ring::{FrameKind, RamLimit, ReplayRing, SlotStore};
 use bsp_store::AppPaths;
 use bsp_store::library;
+use bsp_store::library::catalogue::Catalogue;
 
 use super::super::detect_tests::{
     Harness, OBJECTIVE, OWN_GAME, at, edit_rules, live_on, moments, near, settings, shown,
@@ -82,6 +83,33 @@ fn an_auto_clip_file_is_named_after_its_events_and_the_sidecar_holds_the_same_ma
     harness.end();
 }
 
+/// Regression: a program told the library of its clips only while it had the catalogue open itself, and
+/// the recorder never had, so its clip waited for somebody's next look at all folders.
+#[test]
+fn a_saved_clip_is_told_to_another_program_without_a_look() {
+    let mut harness = Harness::session("clip-told", "the-finals", settings());
+    // A clips folder that comes into being is no news of one clip.
+    fs::create_dir_all(harness.control.paths.clips_dir()).unwrap();
+    let other = Catalogue::of(&harness.control.paths);
+    other.look();
+    let before = other.read(None);
+    assert!(before.is_whole && before.clips.is_empty() && before.mark.is_some());
+
+    harness.stream();
+    kill(&mut harness, 20);
+    kill(&mut harness, 25);
+    harness.run_to(at(120));
+    while harness.saved().is_empty() {
+        harness.take_next();
+    }
+
+    let news = other.read(before.mark);
+    let told: Vec<_> = news.clips.iter().map(|own| own.entry.video_path.clone()).collect();
+    assert_eq!((news.is_whole, told), (false, harness.saved()));
+    drop(other);
+    harness.end();
+}
+
 #[test]
 fn a_clip_whose_clips_folder_cannot_be_made_lands_in_the_fallback_folder_and_says_so() {
     let mut harness = Harness::session("fallback", "the-finals", settings());
@@ -93,6 +121,7 @@ fn a_clip_whose_clips_folder_cannot_be_made_lands_in_the_fallback_folder_and_say
     let folder = unplugged.join("Clips");
     let (config, local) = (base.config_dir().to_owned(), base.local_dir().to_owned());
     harness.control.paths = AppPaths::new(config, local, folder.clone());
+    harness.control.library = Catalogue::of(&harness.control.paths);
     let fallback = harness.control.paths.fallback_clips_dir();
 
     // Two kills make one auto clip (the minimum of kills is 2).
@@ -404,7 +433,11 @@ fn deleted_clips_free_a_games_auto_clips_per_day() {
         let _no_picture = fs::remove_file(first.with_extension(extension));
     }
     assert!(!first.exists());
-    assert_eq!(library::scan(&harness.control.paths).entries.len(), 1, "the manual clip");
+    assert_eq!(
+        library::scan(&Catalogue::of(&harness.control.paths)).entries.len(),
+        1,
+        "the manual clip"
+    );
     fight(&mut harness, 60);
     let clips = harness.auto_clips(2);
     assert_eq!(clips.len(), 1, "the deleted clip is gone, the next one is saved");
@@ -456,13 +489,13 @@ fn record(harness: &mut Harness, secs: i64) -> Feeds {
     let run = control.holder_run();
     let draft = control.draft(run.game(), &run.settings, ClipKind::Recording);
     let tracks = Arc::clone(run.live.as_ref().expect("the holder's pipeline").specs());
-    let paths = control.paths.clone();
+    let library = Arc::clone(&control.library);
     let build = |video, audio, markers| WriterParts {
         video,
         audio,
         specs: tracks,
         draft,
-        paths,
+        library,
         utc_offset_minutes: 0,
         markers,
         rate_changed: Arc::default(),

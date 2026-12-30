@@ -105,7 +105,10 @@ fn started(name: &str, dial: &Arc<FakeDial>) -> Stage {
             plays: true,
             detail: serde_json::Value::Null,
         };
-        bsp_store::library::update_sidecar(&entry, |sidecar| sidecar.copies.push(copy)).unwrap();
+        bsp_store::library::update_sidecar(&world.library(), &entry, |sidecar| {
+            sidecar.copies.push(copy);
+        })
+        .unwrap();
         if n == AWAY {
             std::fs::remove_file(&entry.video_path).unwrap();
         }

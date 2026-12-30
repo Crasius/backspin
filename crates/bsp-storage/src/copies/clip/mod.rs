@@ -24,6 +24,7 @@ use bsp_model::ids::ClipId;
 use bsp_model::time::Clock;
 use bsp_store::AppPaths;
 use bsp_store::library::ClipEntry;
+use bsp_store::library::catalogue::Catalogue;
 
 use super::front::Facts;
 use super::{Files, Place};
@@ -32,6 +33,7 @@ use crate::library;
 /// What the clip's threads share (module doc).
 pub struct Site {
     pub(crate) paths: AppPaths,
+    pub(crate) library: Arc<Catalogue>,
     pub(crate) clock: Arc<dyn Clock>,
     /// How the waits of the clip's threads follow `clock`.
     pub(crate) timing: Timing,
@@ -43,13 +45,13 @@ pub struct Site {
 
 impl Site {
     pub(crate) fn new(
-        paths: AppPaths,
+        (paths, library): (AppPaths, Arc<Catalogue>),
         (clock, timing): (Arc<dyn Clock>, Timing),
         place: Arc<dyn Place>,
         facts: Arc<Facts>,
     ) -> Self {
         let files = Files::new(&paths, &place.addon());
-        Self { paths, clock, timing, place, facts, files, cache: OnceLock::new() }
+        Self { paths, library, clock, timing, place, facts, files, cache: OnceLock::new() }
     }
 
     /// The block cache, under the place's budget; the first call reads its folder.
@@ -77,7 +79,7 @@ impl Site {
 
     /// The clip `clip` as its sidecar says now (module doc), or why not in the user's words.
     pub(crate) fn entry(&self, clip: &str) -> Result<ClipEntry, Kept> {
-        library::entry(&self.paths, |id| self.facts.video_path(id), clip)
+        library::entry(&self.library, |id| self.facts.video_path(id), clip)
     }
 
     /// The clips `clips` as [`Self::entry`] finds each, in the order named, with one scan of
@@ -86,7 +88,7 @@ impl Site {
         &self,
         clips: impl IntoIterator<Item = &'a str>,
     ) -> Vec<Result<ClipEntry, Kept>> {
-        library::entries(&self.paths, |id| self.facts.video_path(id), clips)
+        library::entries(&self.library, |id| self.facts.video_path(id), clips)
     }
 }
 
@@ -100,6 +102,7 @@ mod tests {
     use bsp_model::time::{ManualClock, Timestamp, WallTime};
     use bsp_store::AppPaths;
     use bsp_store::library;
+    use bsp_store::library::catalogue::Catalogue;
 
     use super::Site;
     use crate::copies::front::Facts;
@@ -114,6 +117,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("bsp-copies-known-{}", std::process::id()));
         let _absent = std::fs::remove_dir_all(&dir);
         let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
+        let library = Catalogue::of(&paths);
         let elsewhere = dir.join("not-scanned");
         std::fs::create_dir_all(&elsewhere).unwrap();
         let video = elsewhere.join("clip.mp4");
@@ -126,7 +130,7 @@ mod tests {
         .unwrap();
         // An id of this process: the clip's lock is named by it and shared by the whole session.
         sidecar.id = bsp_model::ids::ClipId::from_u128(u128::from(std::process::id()) << 64);
-        let entry = library::write_new(&sidecar, &video).unwrap();
+        let entry = library::write_new(&library, &sidecar, &video).unwrap();
         let copy = ClipCopy {
             addon: AddonId::new(SHELF).unwrap(),
             label: "Shelf".to_owned(),
@@ -138,14 +142,15 @@ mod tests {
             plays: true,
             detail: serde_json::Value::Null,
         };
-        library::update_sidecar(&entry, |kept| kept.copies = vec![copy]).unwrap();
+        library::update_sidecar(&library, &entry, |kept| kept.copies = vec![copy]).unwrap();
         std::fs::remove_file(&video).unwrap();
         let facts = Arc::new(Facts::default());
         // The app says where a clip lies that no read of the library listed yet.
         let id = entry.id.to_string();
         facts.learn(Some(&id), Some(video.to_string_lossy().into_owned()));
         let clock = ManualClock::new(Timestamp::from_hns(1), WallTime::from_unix_millis(1));
-        let site = Site::new(paths, (Arc::new(clock), Timing::real()), Arc::new(Shelf), facts);
+        let site =
+            Site::new((paths, library), (Arc::new(clock), Timing::real()), Arc::new(Shelf), facts);
         let found = site.entry(&entry.id.to_string()).expect("read by its known path");
         assert_eq!((found.id, found.video_path), (entry.id, video), "where its video was");
         assert_eq!((found.size, found.modified), (entry.size, entry.modified), "the copy's");

@@ -8,6 +8,7 @@
 //! file's value back and a walkthrough waited for a pad that never came.
 
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use bsp_media::test_support::{AAC_FRAME, FPS, PRIMING, fixture, write_clip};
@@ -20,7 +21,9 @@ use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
 use bsp_model::time::{TimeSpan, WallTime};
 use bsp_model::units::{Bitrate, ByteSize, FrameRate};
-use bsp_store::library::{self, ClipEntry};
+use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
+use bsp_store::library::{ClipEntry, input, write_new};
 
 /// The rig's wall clock: 22:30 in the user's time zone (UTC+1).
 pub const NOW: WallTime = WallTime::from_unix_millis(1_794_000_600_000);
@@ -37,6 +40,11 @@ pub const BOARD_MOMENTS: [i64; 5] = [12_400, 17_400, 26_400, 32_500, 40_000];
 pub const BOARD_KINDS: [&str; 5] = ["kill", "headshot", "kill", "headshot", "round_win"];
 /// The kills of [`streak_clip`]: 0:29, 0:31, 0:37 and 0:42.
 pub const STREAK_KILLS: [i64; 4] = [29_000, 31_000, 37_000, 42_000];
+
+/// The library whose clips folder is `dir`.
+pub fn library(dir: &Path) -> Arc<Catalogue> {
+    Catalogue::of(&AppPaths::new(dir.join("config"), dir.join("local"), dir.to_owned()))
+}
 
 /// The id of a fixture clip asked for as `id`: unique to this process and this call (module doc,
 /// Clip ids), with `id` in its low bits so two clips of one test stay apart as they were asked.
@@ -127,7 +135,7 @@ pub fn clip_entry(dir: &Path, name: &str, id: u128) -> ClipEntry {
 pub fn clip_entry_of(dir: &Path, name: &str, id: u128, kinds: &[AudioTrackKind]) -> ClipEntry {
     let path = dir.join(format!("{name}.mp4"));
     write_clip(&path, kinds, None);
-    library::write_new(&sidecar(id, kinds), &path).unwrap()
+    write_new(&library(dir), &sidecar(id, kinds), &path).unwrap()
 }
 
 /// Writes a synthetic input track (`bsp_input::synthetic`) beside `entry`'s video: the lead, then
@@ -135,7 +143,7 @@ pub fn clip_entry_of(dir: &Path, name: &str, id: u128, kinds: &[AudioTrackKind])
 pub fn add_input(entry: &ClipEntry, seconds: u32, seed: u64) {
     let lead = bsp_input::file::LEAD_MS.div_ceil(1000);
     let track = bsp_input::synthetic::file(seconds + lead, seed);
-    std::fs::write(library::input::input_path(&entry.video_path), track).unwrap();
+    std::fs::write(input::input_path(&entry.video_path), track).unwrap();
 }
 
 /// [`add_input`] from a session with a keyboard with analog keys: the same mouse and keys, and
@@ -143,7 +151,7 @@ pub fn add_input(entry: &ClipEntry, seconds: u32, seed: u64) {
 pub fn add_input_with_depth(entry: &ClipEntry, seconds: u32, seed: u64) {
     let lead = bsp_input::file::LEAD_MS.div_ceil(1000);
     let track = bsp_input::synthetic::file_with_depth(seconds + lead, seed);
-    std::fs::write(library::input::input_path(&entry.video_path), track).unwrap();
+    std::fs::write(input::input_path(&entry.video_path), track).unwrap();
 }
 
 /// Writes an input track beside `entry`'s video in which the user chats: W is held from before the
@@ -192,7 +200,7 @@ pub fn add_guarded_input(entry: &ClipEntry, seconds: u32) {
     let mut track = Track::default();
     reader.copy(ORIGIN, ORIGIN, at(end), &mut track);
     let bytes = bsp_input::file::write(Vec::new(), header(&track), &track).unwrap();
-    std::fs::write(library::input::input_path(&entry.video_path), bytes).unwrap();
+    std::fs::write(input::input_path(&entry.video_path), bytes).unwrap();
 }
 
 /// The fixture clip `name` in `dir` whose sidecar keeps `trim`.
@@ -201,7 +209,7 @@ pub fn trimmed_entry(dir: &Path, name: &str, id: u128, trim: Trim) -> ClipEntry 
     let path = dir.join(format!("{name}.mp4"));
     write_clip(&path, &kinds, None);
     let sidecar = Sidecar { trim: Some(trim), ..sidecar(id, &kinds) };
-    library::write_new(&sidecar, &path).unwrap()
+    write_new(&library(dir), &sidecar, &path).unwrap()
 }
 
 /// The fixture clip `name` in `dir` whose moments meet: a kill at 1 s, then at 2 s a kill, the
@@ -227,7 +235,7 @@ fn entry_with(dir: &Path, name: &str, id: u128, markers: Vec<ClipMarker>) -> Cli
     let kinds = [AudioTrackKind::Game, AudioTrackKind::Microphone];
     let path = dir.join(format!("{name}.mp4"));
     write_clip(&path, &kinds, None);
-    library::write_new(&marked(id, &kinds, markers), &path).unwrap()
+    write_new(&library(dir), &marked(id, &kinds, markers), &path).unwrap()
 }
 
 /// The Viewer's and Trim's sample clip in `dir`: "Triple on B site", made yesterday at 23:06, 56 s
@@ -273,7 +281,7 @@ fn board_clip_with(
         trim,
         ..marked(id, &kinds, markers)
     };
-    let entry = library::write_new(&sidecar, &path).unwrap();
+    let entry = write_new(&library(dir), &sidecar, &path).unwrap();
     ClipEntry { size: ByteSize::from_bytes(BOARD_SIZE), ..entry }
 }
 

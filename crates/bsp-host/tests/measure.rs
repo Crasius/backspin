@@ -31,6 +31,7 @@ use backspin_contract::place::{Content, Place as Where};
 use backspin_contract::view::Value;
 use backspin_contract::{Blob, encode};
 use bsp_ipc::host_pipe_name;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::packages::{COMPILED_FILE, Choice, Choices, SHIPPED_FOLDER};
 use bsp_store::{AppPaths, library};
 use bsp_wasm::Engine;
@@ -310,7 +311,8 @@ fn a_clip_changes_in_a_large_library() {
     println!("  the first of the wall {:.1?} after the start", began.elapsed());
     listen(&app, began);
 
-    let entry = library::scan(&paths()).entries.into_iter();
+    let library = Catalogue::of(&paths());
+    let entry = library::scan(&library).entries.into_iter();
     let mut entry = entry.max_by_key(|own| (own.sidecar.game.as_str() == game, own.id)).unwrap();
     // What each add-on worked since its start, in milliseconds.
     let worked = || -> BTreeMap<String, u64> {
@@ -325,7 +327,8 @@ fn a_clip_changes_in_a_large_library() {
     let mut change = |what: &str| {
         let before = worked();
         for _ in 0..5 {
-            entry = library::update_sidecar(&entry, |own| own.favourite = !own.favourite).unwrap();
+            entry = library::update_sidecar(&library, &entry, |own| own.favourite = !own.favourite)
+                .unwrap();
             let began = Instant::now();
             let clip = backspin_contract::clip::ClipId(entry.id.as_u128());
             app.send(ToHost::ClipsChanged(vec![clip]));

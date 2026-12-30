@@ -32,6 +32,8 @@
 //! - **Disk space** is checked at once after every change (`ticks`, Disk space): the threshold
 //!   follows the runs' ring budgets.
 
+use std::sync::Arc;
+
 use bsp_i18n::Text;
 use bsp_model::settings::{HotkeyAction, Settings};
 use bsp_model::time::Clock;
@@ -51,6 +53,7 @@ const BUFFER: Text = HotkeyAction::ToggleReplayBuffer.text();
 pub(super) fn apply(control: &mut Control, new: &Settings) {
     let first = control.sent.is_none();
     control.paths = control.base_paths.clone().with_storage(&new.storage);
+    control.library.follow(&new.storage);
     if control.watcher.is_none() {
         let logs = control.base_paths.discovery_logs_dir();
         control.watcher = Some(control.scope.watcher(control.catalog.clone(), logs));
@@ -162,7 +165,7 @@ fn restart_pipeline(control: &mut Control, run: usize) {
 /// The first settings: recover a crashed recording and count today's auto clips.
 fn start_up(control: &mut Control) {
     let job = DiskJob::Startup {
-        paths: control.paths.clone(),
+        library: Arc::clone(&control.library),
         local_now: control.local_now(),
         utc_offset_minutes: platform::utc_offset_minutes(),
     };

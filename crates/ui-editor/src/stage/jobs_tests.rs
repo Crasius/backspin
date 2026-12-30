@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use bsp_media::test_support::{TempDir, write_clip};
 use bsp_model::clip::{AudioTrackKind, ClipKind};
 use bsp_model::time::{TimeSpan, WallTime};
+use bsp_store::AppPaths;
 use bsp_store::library::input::input_path;
 
 use super::*;
@@ -29,6 +30,7 @@ pub(crate) fn recording(kind: ClipKind) -> Sidecar {
 /// a second each.
 struct Split {
     dir: TempDir,
+    library: Arc<Catalogue>,
     clip: ClipEntry,
     plans: Vec<ExportPlan>,
 }
@@ -36,10 +38,13 @@ struct Split {
 impl Split {
     fn new(name: &str) -> Self {
         let dir = TempDir::new(name);
+        let own = |name| dir.path().join(name);
+        let paths = AppPaths::new(own("config"), own("local"), dir.path().to_path_buf());
+        let library = Catalogue::of(&paths);
         let video = dir.path().join("recording.mp4");
         write_clip(&video, &[AudioTrackKind::Game], None);
         fs::write(input_path(&video), bsp_input::synthetic::file(13, 3)).unwrap();
-        let clip = library::write_new(&recording(ClipKind::Recording), &video).unwrap();
+        let clip = library::write_new(&library, &recording(ClipKind::Recording), &video).unwrap();
         let created = WallTime::from_unix_millis(0);
         let part = |at| {
             let made = Made { id: unique(), created, local: created };
@@ -47,15 +52,14 @@ impl Split {
             ExportPlan::part((&clip.sidecar, &video), range, made)
         };
         let plans = [0, 1, 2].map(part).into();
-        Self { dir, clip, plans }
+        Self { dir, library, clip, plans }
     }
 
     /// Makes the parts; `made` hears each of them.
     fn run(&self, made: &mut dyn FnMut(ClipEntry)) -> Result<(), Kept> {
-        let own = |name| self.dir.path().join(name);
-        let paths = AppPaths::new(own("config"), own("local"), self.dir.path().to_path_buf());
         let export: Exporter = Arc::new(|_, _| Err(ExportFailure::Other));
-        DiskFiles { paths, export }.save_parts(self.plans.clone(), &self.clip.video_path, made)
+        let files = DiskFiles { library: Arc::clone(&self.library), export };
+        files.save_parts(self.plans.clone(), &self.clip.video_path, made)
     }
 }
 
@@ -67,7 +71,7 @@ fn the_parts_of_a_recording_that_is_renamed_meanwhile_keep_their_input() {
     let mut parts = Vec::new();
     let mut made = |part: ClipEntry| {
         if parts.is_empty() {
-            library::rename(&split.clip, "Another name").unwrap();
+            library::rename(&split.library, &split.clip, "Another name").unwrap();
         }
         parts.push((input_path(&part.video_path).exists(), part.sidecar.overlay.is_some()));
     };
@@ -80,10 +84,10 @@ fn the_parts_of_a_recording_that_is_renamed_meanwhile_keep_their_input() {
 #[test]
 fn a_split_is_of_the_recording_it_was_planned_for() {
     let split = Split::new("split-replaced");
-    library::rename(&split.clip, "Another name").unwrap();
+    library::rename(&split.library, &split.clip, "Another name").unwrap();
     let other = &split.clip.video_path;
     write_clip(other, &[AudioTrackKind::Game, AudioTrackKind::Microphone], None);
-    library::write_new(&recording(ClipKind::Recording), other).unwrap();
+    library::write_new(&split.library, &recording(ClipKind::Recording), other).unwrap();
     let mut parts = Vec::new();
     let mut made = |part: ClipEntry| {
         let tracks = bsp_media::probe(&part.video_path).unwrap().audio.len();

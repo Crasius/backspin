@@ -130,7 +130,10 @@ fn on_a_copy(name: &str) -> OnACopy {
         plays: true,
         detail: serde_json::Value::Null,
     };
-    bsp_store::library::update_sidecar(&entry, |sidecar| sidecar.copies.push(copy)).unwrap();
+    bsp_store::library::update_sidecar(&world.library(), &entry, |sidecar| {
+        sidecar.copies.push(copy);
+    })
+    .unwrap();
     // The video left this PC: the stream of the walkthrough reads it from where it went.
     let away = world.scratch.root.join("in-the-bucket.mp4");
     std::fs::rename(&entry.video_path, &away).unwrap();

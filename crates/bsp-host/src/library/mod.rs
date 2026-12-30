@@ -45,7 +45,6 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use bsp_i18n::t;
 use bsp_i18n::{Language, set_language};
 use bsp_model::clip::Sidecar;
-use bsp_store::AppPaths;
 use bsp_store::library::catalogue::{Bell, Catalogue, Listed, Mark, Reader, Reading};
 use bsp_store::library::{self, ClipEntry};
 
@@ -103,15 +102,15 @@ pub struct Librarian(Arc<Sender<Work>>);
 impl Librarian {
     /// Starts the thread, which reads nothing yet. `heard` runs on it after every change.
     pub(crate) fn start(
-        paths: AppPaths,
+        catalogue: Arc<Catalogue>,
         programs: PathBuf,
         library: Library,
         heard: impl Fn(ClipsChanged) + Send + 'static,
     ) -> std::io::Result<Self> {
         let (send, work) = channel();
         let send = Arc::new(send);
-        library.is_read_by(Arc::downgrade(&send), paths.clone());
-        let mut desk = Desk::new(paths, programs, library, Box::new(heard));
+        library.is_read_by(Arc::downgrade(&send), Arc::clone(&catalogue));
+        let mut desk = Desk::new(catalogue, programs, library, Box::new(heard));
         desk.rings = Some(Arc::downgrade(&send));
         thread::Builder::new().name("bsp-host-library".into()).spawn(move || {
             desk.run(&work);
@@ -176,7 +175,7 @@ impl Librarian {
 }
 
 pub(crate) struct Desk {
-    paths: AppPaths,
+    catalogue: Arc<Catalogue>,
     /// Where the shipped packages lie.
     programs: PathBuf,
     library: Library,
@@ -187,12 +186,12 @@ pub(crate) struct Desk {
     rings: Option<Weak<Sender<Work>>>,
     /// The folders were looked at once: what somebody did to them while no program of ours ran.
     has_looked: bool,
+    /// Where it is in the catalogue, since somebody asked for a clip first.
     followed: Option<Followed>,
 }
 
-/// The catalogue the desk follows, since somebody asked for a clip first.
+/// How the desk follows the catalogue.
 struct Followed {
-    library: Arc<Catalogue>,
     /// Where the last reading ended.
     mark: Option<Mark>,
     bell: Option<Arc<Bell>>,
@@ -208,13 +207,13 @@ impl Drop for Followed {
 
 impl Desk {
     pub(crate) fn new(
-        paths: AppPaths,
+        catalogue: Arc<Catalogue>,
         programs: PathBuf,
         library: Library,
         heard: Box<dyn Fn(ClipsChanged) + Send>,
     ) -> Self {
         Self {
-            paths,
+            catalogue,
             programs,
             library,
             heard,
@@ -239,7 +238,7 @@ impl Desk {
                 Work::Saved(telling, video) => {
                     let id = bsp_model::ids::ClipId::from_u128(telling.clip.0);
                     // Under the name it has now, or on a copy alone (module doc).
-                    if let Some(clip) = Catalogue::now(&self.paths).find(id, &video) {
+                    if let Some(clip) = self.catalogue.now().find(id, &video) {
                         self.add(&clip.entry, Some(telling));
                     } else {
                         tracing::info!("A clip went before an add-on could hear of it.");
@@ -295,54 +294,44 @@ impl Desk {
         }
         if self.followed.is_none() {
             self.learn_games();
-            let library = self.looked_at();
-            self.follow(library);
+            self.look_first();
+            self.follow();
         }
         let reading = self.read(true);
         self.put(&Clips::default(), &reading);
     }
 
-    /// The catalogue as it is now, after the first look.
-    fn looked_at(&mut self) -> Arc<Catalogue> {
-        let library = Catalogue::now(&self.paths);
+    /// Looks at the folders before the first question.
+    fn look_first(&mut self) {
         if !std::mem::replace(&mut self.has_looked, true) {
-            library.look();
+            self.catalogue.now().look();
         }
-        library
     }
 
     fn rest(&mut self) {
         self.library.rest();
         self.described = HashSet::new();
-        if let Some(followed) = &self.followed {
-            followed.library.rest();
-        }
+        self.catalogue.rest();
     }
 
-    /// Follows `library` from its next reading on.
-    fn follow(&mut self, library: Arc<Catalogue>) {
+    /// Follows the catalogue from its next reading on.
+    fn follow(&mut self) {
         // Before that reading, so no step falls between the two.
         let bell = self.rings.clone().and_then(|desk| {
-            hear(&library, desk)
+            hear(&self.catalogue, desk)
                 .inspect_err(|error| {
                     tracing::warn!("The library's news come with the next question: {error}");
                 })
                 .ok()
         });
-        self.followed = Some(Followed { library, mark: None, bell });
+        self.followed = Some(Followed { mark: None, bell });
     }
 
     /// What the followed catalogue says since the last reading, or anew; none before somebody asked
     /// for a clip. The user may have put the clips into another folder since.
     fn read(&mut self, is_anew: bool) -> Reading {
-        let library = Catalogue::now(&self.paths);
-        match &self.followed {
-            None => return Reading::default(),
-            Some(own) if Arc::ptr_eq(&own.library, &library) => {}
-            Some(_) => self.follow(library),
-        }
         let Some(own) = &mut self.followed else { return Reading::default() };
-        let reading = own.library.read(own.mark.filter(|_| !is_anew));
+        let reading = self.catalogue.now().read(own.mark.filter(|_| !is_anew));
         own.mark = reading.mark;
         reading
     }
@@ -350,15 +339,18 @@ impl Desk {
     /// Another program changed these clips and may not have said so in the catalogue: their files are
     /// read again. For one that is not where it was, or none named, the folders are looked at.
     pub(crate) fn look(&self, clips: &[ClipId]) {
-        let Some(own) = &self.followed else { return };
+        if self.followed.is_none() {
+            return;
+        }
+        let library = self.catalogue.now();
         let video = |id: &ClipId| {
-            let clip = own.library.clip(bsp_model::ids::ClipId::from_u128(id.0))?;
+            let clip = library.clip(bsp_model::ids::ClipId::from_u128(id.0))?;
             Some(clip.entry.video_path)
         };
         let videos: Option<Vec<PathBuf>> = clips.iter().map(video).collect();
         let videos = videos.filter(|videos| !videos.is_empty());
-        if !videos.is_some_and(|videos| own.library.written(&videos)) {
-            own.library.look();
+        if !videos.is_some_and(|videos| library.written(&videos)) {
+            library.look();
         }
     }
 
@@ -440,7 +432,7 @@ impl Desk {
             return false;
         }
         let before = bsp_games::generation();
-        let (_, problems) = bsp_games::load_installed(&self.paths, &self.programs);
+        let (_, problems) = bsp_games::load_installed(&self.catalogue.paths(), &self.programs);
         for problem in problems {
             tracing::warn!("A game does not read: {problem}");
         }
@@ -474,7 +466,7 @@ impl Desk {
 
     /// Tells of a new clip: one the recorder waits for the word of, or one the host made.
     fn add(&mut self, entry: &ClipEntry, telling: Option<Telling>) {
-        let (id, library) = (ClipId(entry.id.as_u128()), Catalogue::now(&self.paths));
+        let (id, library) = (ClipId(entry.id.as_u128()), self.catalogue.now());
         if library.clip(entry.id).is_none() {
             // Its writer could not say so in the catalogue.
             library.written(std::slice::from_ref(&entry.video_path));
@@ -497,12 +489,13 @@ impl Desk {
                 return (Vec::new(), Err(fault(FaultKind::Failed, text)));
             }
         };
-        let library = self.looked_at();
+        self.look_first();
+        let library = self.catalogue.now();
         let mut changed = Vec::new();
         let mut result = Ok(());
         let mut left = 0;
         for id in &clips {
-            match change_one(&library, addon, op, *id) {
+            match change_one(library, addon, op, *id) {
                 Ok(is_changed) => changed.extend(is_changed.then_some(*id)),
                 Err(fault) => {
                     left += 1;
@@ -539,8 +532,8 @@ fn change_one(library: &Catalogue, addon: &str, op: &ClipOp, id: ClipId) -> Resu
     let entry = library::read_listed(&known.entry.video_path).map_err(|_| gone())?;
     let before = entry.sidecar.clone();
     let entry = match op {
-        ClipOp::SetTitle { title, .. } => library::rename(&entry, title),
-        _ => library::update_sidecar(&entry, |sidecar| apply(sidecar, addon, op, id)),
+        ClipOp::SetTitle { title, .. } => library::rename(library, &entry, title),
+        _ => library::update_sidecar(library, &entry, |sidecar| apply(sidecar, addon, op, id)),
     };
     let entry = entry.map_err(|error| not_written(&error))?;
     Ok(entry.sidecar != before)
@@ -618,16 +611,16 @@ mod tests {
             std::fs::write(folder.join(format!("{id}.json")), json).unwrap();
             std::fs::write(folder.join(format!("{id}.mp4")), [7]).unwrap();
         }
-        let (paths, library) = (scratch.paths.clone(), Library::default());
+        let (catalogue, library) = (Catalogue::of(&scratch.paths), Library::default());
         let programs = PathBuf::new();
-        let mut desk = Desk::new(paths, programs, library, Box::new(|_| {}));
+        let mut desk = Desk::new(catalogue, programs, library, Box::new(|_| {}));
         desk.load();
         desk
     }
 
     /// Reads what somebody wrote into the folders by hand.
     fn look(desk: &mut Desk) {
-        Catalogue::now(&desk.paths).look();
+        desk.catalogue.look();
         desk.tell_news(&[]);
     }
 
@@ -747,8 +740,8 @@ mod tests {
     pub(super) fn librarian(scratch: &Scratch) -> (Librarian, Library, Receiver<ClipsChanged>) {
         let (library, (says, said)) = (Library::default(), channel());
         let heard = move |changed| says.send(changed).unwrap();
-        let (paths, programs) = (scratch.paths.clone(), PathBuf::new());
-        let librarian = Librarian::start(paths, programs, library.clone(), heard).unwrap();
+        let (clips, programs) = (Catalogue::of(&scratch.paths), PathBuf::new());
+        let librarian = Librarian::start(clips, programs, library.clone(), heard).unwrap();
         (librarian, library, said)
     }
 
@@ -803,8 +796,8 @@ mod tests {
             let is_there = |id| own.known().is_some_and(|clips| clips.get(id).is_some());
             says.send(changed.saved.map(|id| (id, is_there(id)))).unwrap();
         };
-        let (paths, programs) = (scratch.paths.clone(), PathBuf::new());
-        let librarian = Librarian::start(paths, programs, library.clone(), heard).unwrap();
+        let (clips, programs) = (Catalogue::of(&scratch.paths), PathBuf::new());
+        let librarian = Librarian::start(clips, programs, library.clone(), heard).unwrap();
         // The reading finds the clip, and only then the recorder's word of it is read.
         librarian.send(Work::Load);
         librarian.saved(word_of(2), scratch.paths.clips_dir().join("cs2/2.mp4"));
@@ -823,8 +816,9 @@ mod tests {
         drop(desk(&scratch, &[1, 2]));
         let clips = scratch.paths.clips_dir().join("cs2");
         let video = clips.join("1.mp4");
-        library::rename(&library::read_entry(&video).unwrap(), "ace").unwrap();
-        library::rename(&library::read_entry(&clips.join("2.mp4")).unwrap(), "1").unwrap();
+        let owner = Catalogue::of(&scratch.paths);
+        library::rename(&owner, &library::read_entry(&video).unwrap(), "ace").unwrap();
+        library::rename(&owner, &library::read_entry(&clips.join("2.mp4")).unwrap(), "1").unwrap();
         assert!(video.exists(), "another clip has the name now");
         let (librarian, _library, said) = librarian(&scratch);
 
@@ -853,7 +847,10 @@ mod tests {
         assert!(library.known().is_none(), "one clip needs no list");
 
         let entry = library::read_entry(&before.video).unwrap();
-        library::update_sidecar(&entry, |own| own.favourite = !own.favourite).unwrap();
+        library::update_sidecar(&Catalogue::of(&scratch.paths), &entry, |own| {
+            own.favourite = !own.favourite;
+        })
+        .unwrap();
         assert_eq!(said.recv().unwrap().clips, [ClipId(1)]);
         assert!(library.known().is_none(), "nor does the word of a change");
         assert_ne!(library.get(ClipId(1)).unwrap().version, before.version);
@@ -866,10 +863,13 @@ mod tests {
         drop(desk(&scratch, &[1, 2]));
         let (_librarian, library, said) = librarian(&scratch);
         let video = library.get(ClipId(1)).unwrap().video.clone();
-        let renamed = library::rename(&library::read_entry(&video).unwrap(), "ace").unwrap();
+        let owner = Catalogue::of(&scratch.paths);
+        let entry = library::read_entry(&video).unwrap();
+        let renamed = library::rename(&owner, &entry, "ace").unwrap();
         assert_eq!(said.recv().unwrap().clips, [ClipId(1)]);
         assert_eq!(library.get(ClipId(1)).unwrap().video, renamed.video_path);
-        let gone = library::delete_clips(std::slice::from_ref(&renamed), library::Trigger::Owner);
+        let gone =
+            library::delete_clips(&owner, std::slice::from_ref(&renamed), library::Trigger::Owner);
         assert_eq!(gone.deleted, [renamed.id]);
         assert_eq!(said.recv().unwrap().clips, [ClipId(1)]);
         assert_eq!(library.get(ClipId(1)), None);

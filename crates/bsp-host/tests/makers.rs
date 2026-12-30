@@ -18,6 +18,7 @@ mod support;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 
 use backspin_contract::clip::ClipId;
 use backspin_contract::link::{About, FromHost, ToHost, Who};
@@ -30,6 +31,7 @@ use bsp_media::Mp4File;
 use bsp_media::sound::SoundReader;
 use bsp_model::clip::{AudioTrackKind, ClipKind, VideoCodec};
 use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::{self, ClipEntry};
 use bsp_store::packages::{Choice, Choices};
 use bsp_wasm::Limits;
@@ -102,8 +104,14 @@ fn play(place: &Place) {
 struct Watched(StudioWork);
 
 impl MediaWork for Watched {
-    fn begin(&mut self, paths: AppPaths, library: Library, desk: Librarian, pictures: Pictures) {
-        self.0.begin(paths, library, desk, pictures);
+    fn begin(
+        &mut self,
+        on: (AppPaths, Arc<Catalogue>),
+        library: Library,
+        desk: Librarian,
+        pictures: Pictures,
+    ) {
+        self.0.begin(on, library, desk, pictures);
     }
 
     fn run(&self, op: MediaOp, work: &Work) -> Result<Blob, Fault> {
@@ -176,7 +184,7 @@ impl Picked {
             FromHost::Failed { text, .. } => panic!("{text}"),
             _ => None,
         });
-        let found = library::scan(&self.place.paths).entries;
+        let found = library::scan(&Catalogue::of(&self.place.paths)).entries;
         let entry = found.into_iter().find(|entry| entry.id.as_u128() == made.0).unwrap();
         assert_eq!(entry.sidecar.kind, ClipKind::Export);
         keep(&entry.video_path, name);

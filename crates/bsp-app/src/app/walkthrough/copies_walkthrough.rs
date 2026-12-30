@@ -64,7 +64,10 @@ pub(super) fn with_copy(world: &World) -> ClipEntry {
         plays: true,
         detail: serde_json::Value::Null,
     };
-    bsp_store::library::update_sidecar(&entry, |sidecar| sidecar.copies.push(copy)).unwrap();
+    bsp_store::library::update_sidecar(&world.library(), &entry, |sidecar| {
+        sidecar.copies.push(copy);
+    })
+    .unwrap();
     entry
 }
 
@@ -230,7 +233,8 @@ fn a_bring_back_shows_how_far_it_is_and_leaves_no_cloud_mark() {
 
     // The add-on's end of a move: the video in its place, the copy's entry out of the sidecar.
     std::fs::write(&entry.video_path, video).unwrap();
-    bsp_store::library::update_sidecar(&entry, |sidecar| sidecar.copies.clear()).unwrap();
+    bsp_store::library::update_sidecar(&stage.library(), &entry, |sidecar| sidecar.copies.clear())
+        .unwrap();
     let moved = "The clip is on this PC again and gone from the cloud storage.";
     dial.push(FromStorage::ClipChanged { clip: clip.clone() });
     dial.push(FromStorage::Done {

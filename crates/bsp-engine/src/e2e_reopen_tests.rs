@@ -394,13 +394,13 @@ impl FramePath {
         kind: ClipKind,
     ) -> (RecordingRun, Receiver<RecordingOutcome>) {
         let (sender, outcome) = mpsc::channel();
-        let (specs, paths) = (Arc::clone(&self.specs), paths.clone());
+        let (specs, library) = (Arc::clone(&self.specs), Catalogue::of(paths));
         let build = |video, audio, markers| WriterParts {
             video,
             audio,
             specs,
             draft: draft(kind),
-            paths,
+            library,
             utc_offset_minutes: 0,
             markers,
             rate_changed: Arc::default(),
@@ -566,7 +566,7 @@ fn e2e_the_output_follows_a_larger_content_and_the_files_over_the_change_open() 
         events: Vec::new(),
         labels: Vec::new(),
         input: None,
-        paths,
+        library: Catalogue::of(&paths),
         utc_offset_minutes: 0,
     };
     assert!(disk.submit(DiskJob::Clip(Box::new(job))));

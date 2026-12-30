@@ -40,6 +40,7 @@ use bsp_storage::pacing::{Pacing, Steps};
 use bsp_storage::storage::{Asked, Before, Ground, Signs, Storage};
 use bsp_storage::testing::{FakeWorker, Recorder, STRIP};
 use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 const DAY_MS: i64 = 86_400_000;
@@ -227,6 +228,7 @@ impl Rig {
         Ground {
             id: self.addon.clone(),
             paths: self.paths.clone(),
+            library: Catalogue::of(&self.paths),
             clock,
             pacing,
             recorder_pipe: self.recorder_pipe.clone(),

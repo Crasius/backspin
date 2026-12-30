@@ -3,7 +3,7 @@
 //! or loads the compiler.
 //!
 //! - `made_of.txt` holds a hash of the source; a test compares it with the source of today, so a
-//!   change without its bytecode fails.
+//!   change without its bytecode fails. Another compiles every source again and compares the bytes.
 //! - **After a change**, on Windows: `cargo test -p ui-shell --lib write_the_bytecode -- --ignored`.
 
 /// The corners of the triangles (`vs_4_0`).
@@ -58,6 +58,15 @@ mod tests {
         assert!(is_same, "the source changed: write its bytecode anew (module doc)");
         for (name, .., code) in ENTRIES {
             assert!(code.starts_with(b"DXBC"), "{name}");
+        }
+    }
+
+    /// A bytecode whose hash was written without it would pass the test above.
+    #[test]
+    fn the_bytecode_is_what_the_compiler_makes_of_the_source() {
+        for (name, source, entry, profile, code) in ENTRIES {
+            let made = compile(source, entry, profile).expect(name);
+            assert!(made == code, "{name}: write it anew (module doc)");
         }
     }
 

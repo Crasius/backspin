@@ -36,6 +36,25 @@ impl Offscreen {
         Ok(Self { card, painter })
     }
 
+    /// One that draws as a window does, noise and all.
+    #[cfg(test)]
+    pub(crate) fn of_window() -> Result<Self, DrawError> {
+        let card = software()?;
+        let painter = Painter::new(card.clone())?;
+        Ok(Self { card, painter })
+    }
+
+    /// Whether the device still has a target to draw on, and a picture to read.
+    #[cfg(test)]
+    pub(crate) fn has_bound(&self) -> (bool, bool) {
+        let (mut target, mut picture) = ([None], [None]);
+        // SAFETY: a live context; the out pointers are valid locals.
+        unsafe { self.card.context.OMGetRenderTargets(Some(&mut target), None) };
+        // SAFETY: as above.
+        unsafe { self.card.context.PSGetShaderResources(0, Some(&mut picture)) };
+        (target[0].is_some(), picture[0].is_some())
+    }
+
     /// Draws a frame as a window does: takes the pictures of `delta`, paints `jobs`, lets go of what
     /// `delta` frees. The rows of the picture from the top, four bytes a pixel, red first, with
     /// premultiplied alpha.

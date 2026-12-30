@@ -12,10 +12,12 @@
 //! What came is held against what the copy records before the object is made ([`Stored::holds`]): by the
 //! CRC64NVME, or by the `ETag`, for which the video is cut as it was cut for the copy ([`Stored::cut`]).
 //! What went is proven by the other target, as any upload is, with what can be known of a part:
+//! - **Where the target makes a checksum of its own** that is the proof ([`Proof::Checksum`]): a part is
+//!   summed up as it passes.
 //! - **A video of one piece** has its MD5 in its copy's `ETag`, so it is there before the first byte
 //!   ([`Stored::sum`]).
-//! - **A part of several** is summed up as it passes. Where the target makes a checksum of its own that
-//!   is the proof; else the answer to a part has to name the MD5 of what went ([`Proof::Passing`]).
+//! - **Any other part** is summed up as it passes too, and the answer to it has to name the MD5 of what
+//!   went ([`Proof::Passing`]).
 //! - **A target that wants the MD5 ahead of a part** says so by refusing the part without one. From
 //!   then on a part is held in memory, summed up and sent, at most [`HELD`] of them at a time.
 
@@ -81,10 +83,10 @@ impl<'a> Stored<'a> {
 
     /// What proves the parts of `plan` at `to` (module doc, Sums).
     pub(super) fn proof(self, plan: &PartPlan, to: &dyn Target) -> Proof {
-        if plan.is_single() && self.sum().md5.is_some() {
-            Proof::Ahead
-        } else if to.proof() == Proof::Checksum {
+        if to.proof() == Proof::Checksum {
             Proof::Checksum
+        } else if plan.is_single() && self.sum().md5.is_some() {
+            Proof::Ahead
         } else {
             Proof::Passing
         }

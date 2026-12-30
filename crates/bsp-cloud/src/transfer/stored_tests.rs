@@ -2,12 +2,13 @@ use std::fs;
 
 use bsp_model::ids::ClipId;
 
-use super::super::test_support::{Bench, bytes};
+use super::super::test_support::{Bench, PART, bytes};
 use super::super::{ClipUpload, Transfer, TransferError};
 use super::*;
 use crate::journal::Journal;
 use crate::target::Problem;
 use crate::target::fake::{Call, FakeTarget, ROOT};
+use crate::target::share::ShareTarget;
 
 /// A clip of `len` bytes that is only at `x`.
 struct Away {
@@ -34,10 +35,18 @@ impl Away {
 
     /// The clip goes from `x` to `y`.
     fn goes(&self) -> Result<CloudCopy, TransferError> {
+        self.relays((&self.x, &self.copy), &self.y)
+    }
+
+    fn relays(
+        &self,
+        (at, copy): (&dyn Target, &CloudCopy),
+        to: &dyn Target,
+    ) -> Result<CloudCopy, TransferError> {
         let video = self.bench.path("cs2/clip.mp4");
         let (id, journal) = (Bench::target_id(), self.bench.journal());
-        self.bench.with(&self.y, |transfer| {
-            let stored = Some(Stored { at: &self.x, copy: &self.copy });
+        self.bench.with(to, |transfer| {
+            let stored = Some(Stored { at, copy });
             let lanes = std::sync::Arc::clone(&transfer.lanes);
             Transfer { lanes, stored, ..*transfer }.upload_clip(&ClipUpload {
                 clip: ClipId::from_u128(7),
@@ -79,6 +88,31 @@ fn a_copy_goes_up_right_from_another_target() {
         assert_eq!(away.lies_at_y().unwrap(), away.bytes);
         assert_eq!((now.size, now.file_modified), (away.copy.size, away.copy.file_modified));
         assert_eq!(now.etag, away.copy.etag, "the same cut gives the same ETag");
+    }
+}
+
+/// Regression: a share names a file by its checksum and not by an MD5, so a video that came from a
+/// bucket was held against the wrong kind of `ETag`, and no move to a share counted as proven.
+#[test]
+fn a_copy_goes_from_a_bucket_to_a_share_to_another_and_back_and_is_proven_each_time() {
+    for len in [700, 4500] {
+        let away = Away::new("stored-share", len);
+        let share = |name: &str| {
+            let folder = away.bench.path(name);
+            fs::create_dir_all(&folder).unwrap();
+            ShareTarget::new(&folder.to_string_lossy(), None).unwrap().with_part_size(PART)
+        };
+        let (first, second) = (share("first"), share("second"));
+        let ways: [(&dyn Target, &dyn Target); 3] =
+            [(&away.x, &first), (&first, &second), (&second, &away.y)];
+        let mut copy = away.copy.clone();
+        for (from, to) in ways {
+            let now = away.relays((from, &copy), to).unwrap();
+            assert!(now.verified, "{len}: {now:?}");
+            fs::remove_file(away.bench.journal()).unwrap();
+            copy = now;
+        }
+        assert_eq!(away.lies_at_y().unwrap(), away.bytes);
     }
 }
 

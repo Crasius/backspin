@@ -4,7 +4,8 @@
 //! It measures how fast the target takes an upload, and nothing else: this PC's other traffic is
 //! the quiet-line gate's to watch, live, while it decides (`crate::gate::line`).
 //! 1. **Leftovers**: an unfinished upload of the test's object, left by a test a game stopped,
-//!    is aborted ([`clear_leftovers`]). One counter sample names the interface that routes to
+//!    is aborted ([`clear_leftovers`]); where the target refuses that it stays, and the test runs. One
+//!    counter sample names the interface that routes to
 //!    the target; another interface there later makes the uploader test again.
 //! 2. **The upload rate**: a multipart upload of made-up bytes to [`OBJECT`] under the
 //!    target's root, parts of [`PART`], on as many connections at once as the uploads use
@@ -51,7 +52,7 @@ use super::{MeasureError, rate_of};
 use crate::gate::Sample;
 use crate::pace::{Progress, stopped_error};
 use crate::platform::LineCounters;
-use crate::target::{ObjectPlan, Piece, Problem, Session, Target, TargetError};
+use crate::target::{ErrorClass, ObjectPlan, Piece, Problem, Session, Target, TargetError};
 use crate::transfer::{Lanes, abort_leftovers};
 use crate::verify::Md5;
 use crate::wait::Wait;
@@ -124,7 +125,14 @@ pub fn measure_line(
     counters: &mut dyn Counters,
 ) -> Result<LineMeasurement, MeasureError> {
     probe.enter(Step::Starting, probe.clock.now());
-    clear_leftovers(probe.target).map_err(|error| probe.failed(error))?;
+    match clear_leftovers(probe.target) {
+        Err(error) if error.class() == ErrorClass::Refused => {
+            tracing::warn!("What an earlier speed test left stays at the target: {error}");
+        }
+        cleared => {
+            cleared.map_err(|error| probe.failed(error))?;
+        }
+    }
     let first = counters.sample(probe.clock.now()).map_err(|error| {
         MeasureError::Line(kept!("measure.no_counters", error = error.to_string()))
     })?;

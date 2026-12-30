@@ -12,6 +12,8 @@
 //! - **Play.** The UI names the segment it wants to hear (`play`); the callback plays only once it
 //!   has adopted that segment, so after a play or a seek no frame of the old position sounds while
 //!   the decode thread is still starting the new one. Pause acts at the next buffer.
+//! - **Silence.** Once a pause has faded out, the callback says so (`fell_silent`); the decode thread
+//!   then stops the device's stream until the next play (`expect_sound`).
 //! - **Speed.** The UI stores the speed (`set_speed`) before it sends the play command; the
 //!   callback reads it when it adopts the segment, which the decode thread starts after that
 //!   command, so the store is visible by then (the channel and the epoch's release order it). A
@@ -66,6 +68,8 @@ pub(crate) struct Shared {
     speed: AtomicU32,
     /// Frames of silence the callback wrote while playing because a ring ran short.
     starved: AtomicU64,
+    /// Nothing sounds and nothing is wanted (module doc, Silence).
+    silent: AtomicBool,
     /// The device stream failed; the decode thread reopens it.
     lost: AtomicBool,
     device: AtomicU8,
@@ -122,6 +126,7 @@ impl Shared {
             master_bits: AtomicU32::new(1.0_f32.to_bits()),
             speed: AtomicU32::new(u32::from(Speed::NORMAL.percent())),
             starved: AtomicU64::new(0),
+            silent: AtomicBool::new(true),
             lost: AtomicBool::new(false),
             device: AtomicU8::new(0),
             reading: SeqReading::default(),
@@ -281,6 +286,20 @@ impl Shared {
 
     pub(crate) fn starved(&self) -> u64 {
         self.starved.load(Ordering::Acquire)
+    }
+
+    /// The callback handed out nothing and nobody wants sound; whether that is new.
+    pub(crate) fn fell_silent(&self) -> bool {
+        !self.silent.swap(true, Ordering::AcqRel)
+    }
+
+    /// The decode thread starts a play: silence is news again.
+    pub(crate) fn expect_sound(&self) {
+        self.silent.store(false, Ordering::Release);
+    }
+
+    pub(crate) fn is_silent(&self) -> bool {
+        self.silent.load(Ordering::Acquire)
     }
 
     pub(crate) fn report_lost(&self) {

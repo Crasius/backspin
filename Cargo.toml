@@ -218,8 +218,8 @@ rustls-platform-verifier = { version = "0.7", default-features = false }
 # runtime, TLS through the rustls and ring the workspace already has.
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
 # S3 request signing (SigV4 presigned URLs), without I/O. The multipart calls exist only with
-# its `xml` feature; bsp-cloud reads and writes their few XML fields itself.
-rusty-s3 = { version = "0.11", default-features = false, features = ["rustcrypto", "xml"] }
+# its `xml` feature and the delete of many objects with `full`; bsp-cloud reads their few XML fields itself.
+rusty-s3 = { version = "0.11", default-features = false, features = ["rustcrypto", "full"] }
 # The MD5 of every part an upload sends (`Content-MD5`, the expected ETag); rusty-s3's own.
 md-5 = { version = "0.11", default-features = false }
 # The CRC64NVME of what goes up and comes back, by the processor's carry-less multiplication.

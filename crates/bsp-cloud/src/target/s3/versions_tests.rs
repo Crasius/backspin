@@ -1,6 +1,6 @@
 //! What a delete takes from a bucket two PCs write to, with versions and without.
 
-use super::super::store::{Act, Store, Ways};
+use super::super::store::{Act, Reply, Store, Ways};
 use super::*;
 use crate::secret::S3Keys;
 use crate::settings::S3Target as S3Settings;
@@ -119,4 +119,67 @@ fn an_object_that_comes_after_the_look_is_refused_by_its_tag() {
     let refused = delete_one(&target, CLIP, &By::Tag(&own.stat.etag)).unwrap_err();
     assert_eq!(refused.problem, Problem::Replaced);
     assert_eq!(store.object(CLIP).unwrap().as_slice(), b"two");
+}
+
+/// Three objects of a bucket that keeps versions, as their copies record them.
+fn three(store: &Store, target: &S3Target) -> [Recorded; 3] {
+    ["clips/a & b.mp4", "clips/c.mp4", "clips/d.mp4"].map(|object| {
+        store.put(object, b"one".to_vec());
+        let stat = target.stat(&RemoteRef::named(object.to_owned())).unwrap();
+        Recorded { object: object.to_owned(), stat }
+    })
+}
+
+/// Many go with one call, and each as the version that was recorded.
+#[test]
+fn many_go_with_one_call_and_what_came_since_stays() {
+    let (store, target) = bucket(true);
+    let own = three(&store, &target);
+    store.put("clips/c.mp4", b"theirs".to_vec());
+    assert_eq!(target.delete_many(&own), vec![Ok(()); 3]);
+    let calls = store.asked().iter().filter(|asked| asked.method == "POST").count();
+    assert_eq!((calls, deletes(&store)), (1, 0));
+    let left = own.map(|own| store.versions(&own.object));
+    assert_eq!(left, [vec![], vec!["v4".to_owned()], vec![]]);
+}
+
+/// An answer that is well and names one that stays: that one hears why. Of the others it says nothing, so
+/// they are asked for one by one.
+#[test]
+fn an_error_inside_the_answer_is_that_objects_own() {
+    let (store, target) = bucket(true);
+    let own = three(&store, &target);
+    store.meets(|asked| match asked.method.as_str() {
+        "POST" => Act::Answer(Reply::new("200 OK").with(
+            "<DeleteResult><Error><Key>clips/c.mp4</Key><VersionId>v2</VersionId>\
+             <Code>AccessDenied</Code><Message>It is locked</Message></Error></DeleteResult>",
+        )),
+        _ => Act::Serve,
+    });
+    let said = target.delete_many(&own);
+    let refused = said[1].as_ref().unwrap_err();
+    assert_eq!(refused.problem, Problem::KeysRefused);
+    assert!(refused.to_string().contains("It is locked"), "{refused}");
+    assert_eq!((&said[0], &said[2], deletes(&store)), (&Ok(()), &Ok(()), 2));
+    let left = own.map(|own| store.versions(&own.object).len());
+    assert_eq!(left, [0, 1, 0]);
+}
+
+/// A service without the call gives up each by itself. One that is busy is not asked three times more.
+#[test]
+fn a_service_that_does_not_take_the_call_is_asked_for_each() {
+    for (status, code, expected) in
+        [("501 Not Implemented", "NotImplemented", 3), ("503 Slow Down", "SlowDown", 0)]
+    {
+        let (store, target) = bucket(true);
+        let own = three(&store, &target);
+        store.meets(move |asked| match asked.method.as_str() {
+            "POST" => Act::Answer(Reply::error(status, code)),
+            _ => Act::Serve,
+        });
+        let said = target.delete_many(&own);
+        assert_eq!(said.iter().filter(|own| own.is_ok()).count(), expected, "{code}");
+        assert_eq!(deletes(&store), expected, "{code}");
+        assert!(said.iter().filter_map(|own| own.as_ref().err()).all(|own| own.is(Problem::Busy)));
+    }
 }

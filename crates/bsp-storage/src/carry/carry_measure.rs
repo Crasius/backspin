@@ -95,10 +95,7 @@ fn measured(rig: &Rig, what: &str, moves: impl FnOnce(&Rig)) {
             now.requests
         );
     }
-    assert!(
-        x.requests.get("delete").is_some_and(|own| *own >= u64::try_from(rig.clips.len()).unwrap()),
-        "{x:?}"
-    );
+    assert_eq!(bucket(rig.x.endpoint()).objects().unwrap().len(), 0, "all of it left X");
 }
 
 /// How full the line was in each second of the run.

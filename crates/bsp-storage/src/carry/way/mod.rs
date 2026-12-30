@@ -8,7 +8,8 @@
 //! 2. Y proves what it has against what passed by, and that is held against what X had recorded.
 //! 3. **One write into the clip's sidecar**: the copy at Y, and that the clip was moved away from X, so X
 //!    does not take it again by itself. From here on Y's copy counts.
-//! 4. X's copy goes, that very one (`crate::deletes`), and then its entry in the sidecar.
+//! 4. X's copy goes, that very one (`crate::deletes`), with those of the clips that come to it at the
+//!    same time (`together`), and then its entry in the sidecar.
 //!
 //! Two clips share no step, so many at once change nothing in this order. A crash after 1 goes on with
 //! the journal; after 2 it finds the object there and proves it; after 3 it asks Y once more and
@@ -23,6 +24,7 @@
 //!
 mod leave;
 mod out;
+mod together;
 mod unable;
 
 use std::io;
@@ -56,6 +58,7 @@ use crate::copies::forget_journal_of;
 use crate::deletes::delete_copy;
 
 pub(super) use self::leave::name_of_this_pc;
+pub(super) use self::together::Together;
 pub(super) use self::unable::Unable;
 
 /// Where the clips go, while it is there.
@@ -90,6 +93,8 @@ pub(super) struct Way {
     pub(super) index: Index,
     /// What this PC calls itself to others (`leave`).
     pub(super) name: String,
+    /// The deletes at X.
+    pub(super) together: Together,
     /// The targets the clips talk to now, for a stop.
     pub(super) calls: Mutex<Vec<Weak<dyn Target>>>,
 }

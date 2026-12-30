@@ -74,6 +74,8 @@ struct State {
     /// The next part arrives damaged; whether the target says what it got.
     damaged: Option<bool>,
     deleted: u32,
+    /// How many objects each call of [`Target::delete_many`] was for, where it takes many.
+    many: Option<Vec<usize>>,
     hang_ups: u32,
 }
 
@@ -180,6 +182,7 @@ impl FakeTarget {
             md5: Ahead::Taken,
             damaged: None,
             deleted: 0,
+            many: None,
             hang_ups: 0,
         };
         Self { state: Mutex::new(state), arrived: Condvar::new(), traits: Mutex::new(traits) }
@@ -202,6 +205,16 @@ impl FakeTarget {
     /// It keeps every version of an object from now on.
     pub fn keep_versions(&self) {
         self.state().versions.get_or_insert(0);
+    }
+
+    /// It deletes many objects with one call from now on.
+    pub fn takes_many(&self) {
+        self.state().many.get_or_insert_default();
+    }
+
+    /// How many objects each such call was for.
+    pub fn many(&self) -> Vec<usize> {
+        self.state().many.clone().unwrap_or_default()
     }
 
     /// It takes a name for an id that only one object ever has, as a service that names each itself.
@@ -556,6 +569,17 @@ impl Target for FakeTarget {
         state.objects.retain(|_, under| !under.is_empty());
         state.deleted += 1;
         Ok(())
+    }
+
+    fn deletes_many(&self) -> bool {
+        self.state().many.is_some()
+    }
+
+    fn delete_many(&self, own: &[Recorded]) -> Vec<Result<(), TargetError>> {
+        if let Some(many) = &mut self.state().many {
+            many.push(own.len());
+        }
+        own.iter().map(|own| self.delete(own)).collect()
     }
 
     fn hang_up(&self) {

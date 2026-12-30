@@ -4923,10 +4923,14 @@ version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1af5b74b316ee483ae486bd3cb206c8caa5dbb3cf0eab7269a868ae43aeece03"
 dependencies = [
+ "base64 0.23.1",
  "hmac",
  "instant-xml",
  "jiff",
+ "md-5",
  "percent-encoding",
+ "serde",
+ "serde_json",
  "sha2 0.11.1",
  "url",
  "zeroize",

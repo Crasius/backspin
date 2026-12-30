@@ -26,7 +26,7 @@ use super::out::keep;
 use super::unable::{Unable, unable, unmarked};
 use super::{To, Way};
 use crate::copies::forget_journal_of;
-use crate::deletes::{Deleted, delete_copy, delete_left};
+use crate::deletes::{Deleted, delete_left};
 use crate::library::unchecked;
 
 /// The name this PC says its words with, kept beside the move's `file`: a word of its own that a stop
@@ -178,7 +178,8 @@ impl Way {
         self.marks(entry)?;
         let target = self.reach(self.from.as_ref(), &copy)?;
         self.from.unshare(entry.id, &copy).map_err(Unable::Clip)?;
-        let came_to = self.ask(|| delete_copy(target.as_ref(), entry.id, &copy))?;
+        let own = (entry.id, &copy);
+        let came_to = self.ask(|| self.together.delete(target.as_ref(), own, &self.stop))?;
         self.from.forget(entry.id);
         if let Some(word) = word.take() {
             // While the files still name X: a crash in between finds the clip once more.

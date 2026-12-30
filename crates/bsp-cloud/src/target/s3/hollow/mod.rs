@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 
 pub use self::line::Line;
 use self::line::{Flow, Way};
+use super::answer::{elements, field};
 use super::store::{Asked, asked_in};
 use crate::transfer::PART_SIZE;
 use crate::verify::{Md5, PartHasher, expected_etag};
@@ -389,7 +390,12 @@ impl Shared {
                 Reply::new("204 No Content")
             }
             "put" => self.put(asked, body),
-            "delete" => self.delete(asked),
+            "delete" => {
+                let version = asked.query.get("versionId").cloned();
+                self.inside().goes(&asked.object, version.as_ref());
+                Reply::new("204 No Content")
+            }
+            "deletes" => self.delete_many(&body.bytes.unwrap_or_default()),
             "uploads" => Reply::new("200 OK").with(
                 "<ListMultipartUploadsResult><IsTruncated>false</IsTruncated>\
                  </ListMultipartUploadsResult>",
@@ -466,14 +472,14 @@ impl Shared {
         Reply::new("200 OK").header("etag", etag).header("x-amz-version-id", version)
     }
 
-    fn delete(&self, asked: &Asked) -> Reply {
-        let mut inside = self.inside();
-        let version = asked.query.get("versionId");
-        let is_meant = |own: &Kept| version.is_none_or(|version| *version == own.version);
-        if inside.objects.get(&asked.object).is_some_and(is_meant) {
-            inside.objects.remove(&asked.object);
+    fn delete_many(&self, body: &[u8]) -> Reply {
+        let mut said = String::from("<DeleteResult>");
+        for own in elements(&String::from_utf8_lossy(body), "Object") {
+            let version = field(own, "VersionId");
+            self.inside().goes(&field(own, "Key").expect(OWN), version.as_ref());
+            write!(said, "<Deleted>{own}</Deleted>").expect(OWN);
         }
-        Reply::new("204 No Content")
+        Reply::new("200 OK").with(said + "</DeleteResult>")
     }
 
     fn list(&self, asked: &Asked) -> Reply {
@@ -529,6 +535,14 @@ impl Shared {
 }
 
 impl Inside {
+    /// Deletes what lies under `name`, if it is the `version`.
+    fn goes(&mut self, name: &str, version: Option<&String>) {
+        let is_meant = |own: &Kept| version.is_none_or(|version| *version == own.version);
+        if self.objects.get(name).is_some_and(is_meant) {
+            self.objects.remove(name);
+        }
+    }
+
     /// Puts an object under `name`; its version.
     fn lay(&mut self, name: &str, len: u64, etag: String, bytes: Option<Arc<Vec<u8>>>) -> String {
         self.versions += 1;
@@ -552,6 +566,7 @@ fn kind(asked: &Asked) -> &'static str {
     let has = |name: &str| asked.query.contains_key(name);
     match asked.method.as_str() {
         "POST" if has("uploadId") => "finish",
+        "POST" if has("delete") => "deletes",
         "POST" => "begin",
         "PUT" if has("uploadId") => "part",
         "PUT" => "put",

@@ -304,6 +304,24 @@ pub(super) fn held_page(xml: &str) -> Option<HeldPage> {
     Some(HeldPage { held, next })
 }
 
+/// What a `DeleteObjects` answer says of each object, by its name and the version that was asked for: that
+/// it is gone, or why it is not.
+pub(super) fn deleted_in(
+    what: Text,
+    xml: &str,
+) -> impl Iterator<Item = ((String, String), Result<(), TargetError>)> {
+    const OK: u16 = 200;
+    let named = |own: &str| Some((field(own, "Key")?, field(own, "VersionId").unwrap_or_default()));
+    let gone = elements(xml, "Deleted").filter_map(move |own| Some((named(own)?, Ok(()))));
+    let stays = elements(xml, "Error").filter_map(move |own| {
+        let (code, message) = (field(own, "Code"), field(own, "Message"));
+        let problem = problem_of(OK, code.as_deref());
+        let said = describe(what, problem, OK, (code.as_deref(), message.as_deref()));
+        Some((named(own)?, Err(TargetError::new(problem, said))))
+    });
+    gone.chain(stays)
+}
+
 /// The body of a `CompleteMultipartUpload`: every part's number and `ETag`, and with
 /// `checksums` the CRC64NVME it was sent with.
 pub(super) fn complete_body(pieces: &[PieceDone], checksums: bool) -> String {

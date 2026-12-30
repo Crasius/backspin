@@ -14,8 +14,12 @@
 //!   there, and held where the place can hold it: the old one may be the last that is left. And only as
 //!   the very objects that were recorded ([`Target::retire`]): the place may be a copy of the one they were
 //!   sent to. A sidecar without a record goes then only right after its video.
+//! - **Many copies at once** go in two steps ([`delete_copies`]): the videos, and then what lies beside
+//!   those the place says are gone. What needs a look goes as with one copy alone.
 //! - **What nobody can tell stays**, and the user hears it ([`Deleted::Video`]). So does what the place
 //!   did not delete once the video was gone, after a second try.
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use bsp_cloud::CloudCopy;
 use bsp_cloud::beside::{INPUT, PICTURE, SIDECAR};
@@ -23,6 +27,9 @@ use bsp_cloud::source::LAYOUT_EXTENSION;
 use bsp_cloud::target::{ErrorClass, Problem, Recorded, Target, TargetError, Whose, there, whose};
 use bsp_i18n::{Kept, text};
 use bsp_model::ids::ClipId;
+
+/// What lies beside a video, in the order it goes.
+const BESIDE: [&str; 4] = [PICTURE, INPUT, LAYOUT_EXTENSION, SIDECAR];
 
 /// What a delete of a copy came to (module doc).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,6 +60,72 @@ pub fn delete_copy(
         Deleted::Whole if !is_whole => Ok(Deleted::Video(None)),
         came_to => Ok(came_to),
     }
+}
+
+/// [`delete_copy`] of each of `copies`, all at the place `line`, in as few calls as it has for them
+/// ([`Target::delete_many`]; module doc). One that does not record all of its files, or came in the place
+/// of another one, goes by itself.
+pub fn delete_copies(
+    line: &dyn Target,
+    copies: &[(ClipId, CloudCopy)],
+) -> Vec<Result<Deleted, TargetError>> {
+    let goes_along = |(clip, copy): &(ClipId, CloudCopy)| {
+        let is_recorded = copy.left.is_empty() && copy.stored(SIDECAR).is_some();
+        is_recorded && line.names(&copy.object, *clip).unwrap_or(false)
+    };
+    let along: Vec<_> = copies.iter().enumerate().filter(|(_, own)| goes_along(own)).collect();
+    let videos: Vec<Recorded> = along.iter().map(|(_, (_, copy))| copy.video()).collect();
+    let (mut came_to, mut beside) = (BTreeMap::new(), Vec::new());
+    for ((at, (clip, copy)), gone) in along.into_iter().zip(line.delete_many(&videos)) {
+        let went = match gone {
+            Err(error) if error.is(Problem::Replaced) => Ok(replaced(*clip)),
+            Err(error) if !error.is(Problem::Missing) => Err(error),
+            Ok(()) | Err(_) => {
+                beside.extend(BESIDE.iter().filter_map(|own| Some((at, copy.stored(own)?))));
+                Ok(Deleted::Whole)
+            }
+        };
+        came_to.insert(at, went);
+    }
+    let (named, looked_at) = delete_all_beside(line, beside);
+    came_to.extend(named.into_iter().map(|(at, why)| (at, Ok(Deleted::Video(Some(why))))));
+    let each = copies.iter().enumerate().map(|(at, (clip, copy))| match came_to.remove(&at) {
+        Some(Ok(Deleted::Whole)) if looked_at.contains(&at) => {
+            Ok(delete_rest(line, (*clip, copy), true, &|own| line.delete(own)))
+        }
+        Some(went) => went,
+        None => delete_copy(line, *clip, copy),
+    });
+    each.collect()
+}
+
+/// Deletes the files `beside` the videos that are gone, each with the number of its copy; what does not
+/// answer is asked twice. The numbers of the copies whose files are still there, with what the place said,
+/// and of those that have another one in the place of a file.
+fn delete_all_beside(
+    line: &dyn Target,
+    mut beside: Vec<(usize, Recorded)>,
+) -> (BTreeMap<usize, Kept>, BTreeSet<usize>) {
+    let (mut named, mut looked_at) = (BTreeMap::new(), BTreeSet::new());
+    for is_last in [false, true] {
+        if beside.is_empty() {
+            break;
+        }
+        let objects: Vec<Recorded> = beside.iter().map(|(_, own)| own.clone()).collect();
+        let mut again = Vec::new();
+        for ((at, own), gone) in beside.into_iter().zip(line.delete_many(&objects)) {
+            match is_gone(gone) {
+                Ok(true) => {}
+                Ok(false) => drop(looked_at.insert(at)),
+                Err(error) if !is_last && error.class() == ErrorClass::Later => {
+                    again.push((at, own));
+                }
+                Err(error) => drop(named.insert(at, error.what)),
+            }
+        }
+        beside = again;
+    }
+    (named, looked_at)
 }
 
 /// Deletes the copies of `clip` that `copy` came in the place of, each while `copy` is there and held,
@@ -125,17 +198,29 @@ fn delete_one(
     let says_itself = match delete(&copy.video()) {
         Ok(()) => true,
         Err(error) if error.is(Problem::Missing) => is_asked,
-        Err(error) if error.is(Problem::Replaced) => {
-            tracing::warn!("Another file is where the copy of clip {clip} was; it stays.");
-            return Ok(Deleted::Replaced);
-        }
+        Err(error) if error.is(Problem::Replaced) => return Ok(replaced(clip)),
         Err(error) => return Err(error),
     };
+    Ok(delete_rest(line, (clip, copy), says_itself, &delete))
+}
+
+fn replaced(clip: ClipId) -> Deleted {
+    tracing::warn!("Another file is where the copy of clip {clip} was; it stays.");
+    Deleted::Replaced
+}
+
+/// Deletes what lies beside the video of `copy`, which is gone; the sidecar also as what it `says_itself`.
+fn delete_rest(
+    line: &dyn Target,
+    (clip, copy): (ClipId, &CloudCopy),
+    says_itself: bool,
+    delete: &Delete<'_>,
+) -> Deleted {
     let mut is_whole = true;
-    for extension in [PICTURE, INPUT, LAYOUT_EXTENSION, SIDECAR] {
-        let delete = || match delete_beside(line, copy, extension, &delete) {
+    for extension in BESIDE {
+        let delete = || match delete_beside(line, copy, extension, delete) {
             Ok(false) if says_itself && extension == SIDECAR => {
-                delete_sidecar(line, clip, copy, &delete)
+                delete_sidecar(line, clip, copy, delete)
             }
             is_gone => is_gone,
         };
@@ -143,10 +228,10 @@ fn delete_one(
         match delete().or_else(|error| if may_pass(&error) { delete() } else { Err(error) }) {
             Ok(is_gone) => is_whole &= is_gone,
             // The sidecar says whose the others are: it does not go before them.
-            Err(error) => return Ok(Deleted::Video(Some(error.what))),
+            Err(error) => return Deleted::Video(Some(error.what)),
         }
     }
-    Ok(if is_whole { Deleted::Whole } else { Deleted::Video(None) })
+    if is_whole { Deleted::Whole } else { Deleted::Video(None) }
 }
 
 /// How an object goes: [`Target::delete`] or [`Target::retire`].
@@ -162,6 +247,9 @@ pub fn delete_beside(
 ) -> Result<bool, TargetError> {
     if let Some(own) = copy.stored(extension) {
         return is_gone(delete(&own));
+    }
+    if copy.has_none(extension) {
+        return Ok(true);
     }
     // None where the place names its objects and has none of it.
     let Some(object) = copy.sibling(extension) else { return Ok(true) };

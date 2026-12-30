@@ -16,7 +16,7 @@ use bsp_store::library::clip_move::order::Stand;
 use bsp_store::library::read_listed;
 
 use super::rig::{Rig, addon, bucket, tools};
-use super::{Carrier, LANES};
+use super::{Carrier, count};
 
 /// What the program carries: `<folder>|<bucket X>|<bucket Y>`.
 const CARRIES: &str = "BSP_CARRY";
@@ -114,7 +114,7 @@ fn is_moved(rig: &Rig, name: &str) {
     let journals: Vec<_> = journals.filter(|own| !own.starts_with('.')).collect();
     assert_eq!(journals.len(), 0, "{name}: {journals:?}");
     let counts = rig.y.counts();
-    let (parts, open) = (counts.requests["part"], u64::try_from(LANES).unwrap());
+    let (parts, open) = (counts.requests["part"], u64::try_from(count::FIRST).unwrap());
     let needed: u64 = (0..CLIPS).map(|at| len_of(at).div_ceil(PART)).filter(|own| *own > 1).sum();
     assert!((needed..=needed + open).contains(&parts), "{name}: {parts} parts for {needed}");
     let needed = CLIPS * 2 + (0..CLIPS).map(|at| u64::from(len_of(at) <= PART)).sum::<u64>();
@@ -136,10 +136,11 @@ fn a_program_that_ends_at_any_point_loses_no_clip_and_sends_little_twice() {
         ("finished", (false, hold("finish", "", 20, true))),
         ("a picture", (false, hold("put", ".jpg", 24, true))),
         ("the sidecar", (false, hold("put", ".json", 24, true))),
-        ("before the delete", (true, hold("delete", ".mp4", 24, false))),
-        ("the delete", (true, hold("delete", ".mp4", 24, true))),
-        ("a file beside it", (true, hold("delete", ".jpg", 24, true))),
-        ("the last file", (true, hold("delete", ".json", 24, true))),
+        // The first clip leaves alone, with one call for its video and one for the rest.
+        ("before the first delete", (true, hold("deletes", "", 1, false))),
+        ("before the delete of many", (true, hold("deletes", "", 3, false))),
+        ("the delete of many", (true, hold("deletes", "", 3, true))),
+        ("what lies beside them", (true, hold("deletes", "", 4, true))),
     ];
     for (name, point) in points {
         crashes(name, point);

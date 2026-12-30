@@ -21,6 +21,7 @@
 //! | `free_name` | `ListObjectsV2` of the names that begin as the wished one does (`guard`) |
 //! | `S3Target::objects` | `ListObjectsV2` under the prefix (`list`) |
 //! | `delete` | `DeleteObject` of the recorded version (`versions`) |
+//! | `delete_many` | `DeleteObjects` of the recorded versions (`versions`) |
 //! | `check` | the probe of `check` |
 //!
 //! `rusty-s3` has no `ListMultipartUploads`, and its `ListObjectsV2` asks for an encoding of the
@@ -91,8 +92,9 @@ use crate::verify::{Md5, bare_etag, crc64_from_base64, crc64_to_base64};
 /// How long a signed URL is taken (our own; module doc).
 const SIGNED_FOR: Duration = Duration::from_secs(3600);
 
-/// Connections kept for a bucket at most (our own): as many as its jobs have parts on their way.
-pub const LINES: usize = 64;
+/// Connections kept for a bucket at most (our own): as many as its jobs have parts on their way, and some
+/// for the small calls between them.
+pub const LINES: usize = 112;
 
 const CHECKSUM_HEADER: &str = "x-amz-checksum-crc64nvme";
 /// The header a bucket that keeps versions names an object's version in.
@@ -597,6 +599,14 @@ impl Target for S3Target {
 
     fn delete(&self, own: &Recorded) -> Result<(), TargetError> {
         versions::delete(self, own)
+    }
+
+    fn deletes_many(&self) -> bool {
+        true
+    }
+
+    fn delete_many(&self, own: &[Recorded]) -> Vec<Result<(), TargetError>> {
+        versions::delete_many(self, own)
     }
 
     fn free_name(&self, name: &str) -> Result<String, TargetError> {

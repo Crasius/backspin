@@ -31,6 +31,8 @@ use super::{Board, Told, Tools};
 use crate::claims::{Claim, Claims};
 
 const BUCKET: &str = "clips";
+/// Threads that lay the clips.
+const LAYERS: usize = 16;
 const SIDECAR: &str = r#"{"version":3,"id":"ID","game":"cs2","game_name":"CS2","kind":"auto",
     "created":1,"duration":10,"video":{"codec":"av1","width":1,"height":1,
     "frame_rate":{"num":60,"den":1},"bitrate":1}}"#;
@@ -56,39 +58,17 @@ impl Rig {
         let dir = std::env::temp_dir().join(format!("bsp-carry-{name}-{}", std::process::id()));
         let _left_behind = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("clips/cs2")).unwrap();
-        let clips = lens.iter().enumerate().map(|(at, len)| {
-            let id = new_clip();
-            let object = format!("cs2/clip {at}.mp4");
-            let (etag, version) = x.lay(BUCKET, &object, (*len, part));
-            let video = dir.join("clips").join(&object);
-            fs::write(video.with_extension("json"), sidecar(id)).unwrap();
-            fs::write(video.with_extension("jpg"), vec![7; 60_000]).unwrap();
-            let beside = [("json", 600), ("jpg", 60_000)].map(|(extension, len)| {
-                let object = format!("cs2/clip {at}.{extension}");
-                let (etag, version) = x.lay(BUCKET, &object, (len, part.max(len)));
-                let (size, version) = (ByteSize::from_bytes(len), Some(version));
-                let stat = RemoteStat { size, etag, crc64nvme: None, version };
-                (extension.to_owned(), Recorded { object, stat })
-            });
-            let copy = CloudCopy {
-                target: TargetId::new("x").unwrap(),
-                object,
-                beside: BTreeMap::new(),
-                sent: BTreeMap::new(),
-                objects: Objects { version: Some(version), beside: BTreeMap::from(beside) },
-                size: ByteSize::from_bytes(*len),
-                file_modified: WallTime::from_unix_millis(1_794_500_000_000),
-                etag,
-                crc64nvme: None,
-                uploaded: WallTime::from_unix_millis(1_794_500_000_000),
-                verified: true,
-                left: Vec::new(),
+        // A bucket behind a long line answers to one call at a time slowly.
+        let clips = std::thread::scope(|scope| {
+            let (x, dir) = (&x, dir.as_path());
+            let some = |first: usize| {
+                let own = lens.iter().enumerate().skip(first).step_by(LAYERS);
+                own.map(|(at, len)| (at, lay(x, dir, (at, *len, part)))).collect::<Vec<_>>()
             };
-            let own = copy.clone().into_copy_of(addon("x"), "x");
-            patch_copy(&video.with_extension("json"), id, &CopyPatch::Record(own)).unwrap();
-            (id, copy)
+            let threads: Vec<_> = (0..LAYERS).map(|own| scope.spawn(move || some(own))).collect();
+            let all = threads.into_iter().flat_map(|own| own.join().unwrap());
+            all.collect::<BTreeMap<_, _>>().into_values().collect()
         });
-        let clips = clips.collect();
         Self { dir, x, y, clips }
     }
 
@@ -106,6 +86,40 @@ impl Rig {
     pub(super) fn tools(&self, told: Told) -> Tools {
         tools(&self.dir, [self.x.endpoint(), self.y.endpoint()], told)
     }
+}
+
+/// Lays the clip `at` of `len` bytes, sent in parts of `part`, in the bucket and in the library in `dir`.
+fn lay(x: &Apart, dir: &Path, (at, len, part): (usize, u64, u64)) -> (ClipId, CloudCopy) {
+    let id = new_clip();
+    let object = format!("cs2/clip {at}.mp4");
+    let (etag, version) = x.lay(BUCKET, &object, (len, part));
+    let video = dir.join("clips").join(&object);
+    fs::write(video.with_extension("json"), sidecar(id)).unwrap();
+    fs::write(video.with_extension("jpg"), vec![7; 60_000]).unwrap();
+    let beside = [("json", 600), ("jpg", 60_000)].map(|(extension, len)| {
+        let object = format!("cs2/clip {at}.{extension}");
+        let (etag, version) = x.lay(BUCKET, &object, (len, part.max(len)));
+        let (size, version) = (ByteSize::from_bytes(len), Some(version));
+        let stat = RemoteStat { size, etag, crc64nvme: None, version };
+        (extension.to_owned(), Recorded { object, stat })
+    });
+    let copy = CloudCopy {
+        target: TargetId::new("x").unwrap(),
+        object,
+        beside: BTreeMap::new(),
+        sent: BTreeMap::new(),
+        objects: Objects { version: Some(version), beside: BTreeMap::from(beside) },
+        size: ByteSize::from_bytes(len),
+        file_modified: WallTime::from_unix_millis(1_794_500_000_000),
+        etag,
+        crc64nvme: None,
+        uploaded: WallTime::from_unix_millis(1_794_500_000_000),
+        verified: true,
+        left: Vec::new(),
+    };
+    let own = copy.clone().into_copy_of(addon("x"), "x");
+    patch_copy(&video.with_extension("json"), id, &CopyPatch::Record(own)).unwrap();
+    (id, copy)
 }
 
 impl Drop for Rig {

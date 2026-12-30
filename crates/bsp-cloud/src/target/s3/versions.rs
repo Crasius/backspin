@@ -21,13 +21,28 @@
 //! it, because an upload takes no name that is taken.
 //!
 //! The id `null` is what a bucket without versioning lists; it means the same as none.
+//!
+//! # Many at once
+//! `DeleteObjects` takes up to [`MANY`] versions with one call, and its answer names each that is gone
+//! and each that is not, with the reason \[docs:
+//! <https://docs.aws.amazon.com/AmazonS3/latest/API/API_DeleteObjects.html>,
+//! <https://www.backblaze.com/apidocs/s3-delete-objects>\]. Only what it names as gone counts as gone. A
+//! record without a version, an object the answer says nothing of, and every one at a service that
+//! refuses the call go one by one as above.
 
-use bsp_i18n::text;
+use std::collections::BTreeMap;
+
+use bsp_i18n::{Text, text};
 use rusty_s3::S3Action as _;
+use rusty_s3::actions::ObjectIdentifier;
 
+use super::answer::{deleted_in, error_in};
 use super::wire::Payload;
 use super::{S3Target, guard, replaced};
-use crate::target::{Recorded, TargetError};
+use crate::target::{ErrorClass, Recorded, TargetError};
+
+/// Objects of one `DeleteObjects` (module doc, Many at once).
+const MANY: usize = 1000;
 
 /// Deletes the object `own` recorded (module doc).
 pub(super) fn delete(target: &S3Target, own: &Recorded) -> Result<(), TargetError> {
@@ -44,6 +59,55 @@ pub(super) fn delete(target: &S3Target, own: &Recorded) -> Result<(), TargetErro
         None => By::Name,
     };
     delete_one(target, &own.object, &by)
+}
+
+/// [`delete`] of each of `own` (module doc, Many at once).
+pub(super) fn delete_many(target: &S3Target, own: &[Recorded]) -> Vec<Result<(), TargetError>> {
+    let versions = own.iter().filter_map(|own| {
+        let version_id = Some(own.stat.version.clone()?);
+        Some(ObjectIdentifier { key: own.object.clone(), version_id })
+    });
+    let versions: Vec<ObjectIdentifier> = versions.collect();
+    let mut said = BTreeMap::new();
+    for many in versions.chunks(MANY) {
+        match delete_these(target, many) {
+            Ok(own) => said.extend(own),
+            // Asked for one by one it would be no better now.
+            Err(error) if error.class() == ErrorClass::Later => {
+                said.extend(many.iter().map(|own| (named(own), Err(error.clone()))));
+            }
+            Err(error) => {
+                tracing::debug!("The objects go one by one: {error}");
+                break;
+            }
+        }
+    }
+    let each = own.iter().map(|own| {
+        let version = own.stat.version.clone().unwrap_or_default();
+        let said = said.remove(&(own.object.clone(), version));
+        said.unwrap_or_else(|| delete(target, own))
+    });
+    each.collect()
+}
+
+fn named(own: &ObjectIdentifier) -> (String, String) {
+    (own.key.clone(), own.version_id.clone().unwrap_or_default())
+}
+
+type Said = BTreeMap<(String, String), Result<(), TargetError>>;
+
+/// One `DeleteObjects`; what its answer says of each version.
+fn delete_these(target: &S3Target, many: &[ObjectIdentifier]) -> Result<Said, TargetError> {
+    const WHAT: Text = text!("call.delete");
+    let action = target.bucket.delete_objects(Some(target.wire.credentials()), many.iter());
+    let (body, md5) = action.clone().body_with_md5();
+    let headers = [("content-md5", md5.as_str())];
+    let answer = target.call(WHAT, action, &headers, Payload::Bytes(body.as_bytes()))?;
+    let text = answer.text(WHAT)?;
+    match error_in(WHAT, 200, &text).filter(|_| !text.contains("<DeleteResult")) {
+        Some(error) => Err(error),
+        None => Ok(deleted_in(WHAT, &text).collect()),
+    }
 }
 
 /// What a `DeleteObject` names beside the object's name.

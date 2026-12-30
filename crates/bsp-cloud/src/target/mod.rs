@@ -170,6 +170,15 @@ pub trait Target: Send + Sync {
     }
     /// Deletes the object that was recorded and no other one (module doc, Deleting).
     fn delete(&self, own: &Recorded) -> Result<(), TargetError>;
+    /// Whether it deletes many objects with one call ([`Target::delete_many`]).
+    fn deletes_many(&self) -> bool {
+        false
+    }
+    /// [`Target::delete`] of each of `own`, in as few calls as the target has for them; what became of
+    /// each, in their order.
+    fn delete_many(&self, own: &[Recorded]) -> Vec<Result<(), TargetError>> {
+        own.iter().map(|own| self.delete(own)).collect()
+    }
     /// The same with nobody who asked for it, because another one came in its place. A target whose
     /// place the user may swap for a copy of it takes only what it knows for the very one.
     fn retire(&self, own: &Recorded) -> Result<(), TargetError> {

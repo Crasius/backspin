@@ -17,7 +17,6 @@ use super::*;
 
 const CLIP: ClipId = ClipId::from_u128(7);
 const VIDEO: &str = "clips/Test/clip.mp4";
-const BESIDE: [&str; 4] = [PICTURE, INPUT, LAYOUT_EXTENSION, SIDECAR];
 
 /// A sidecar of the clip `id` with a title.
 fn sidecar(id: u32, title: &str) -> Vec<u8> {
@@ -60,6 +59,24 @@ fn send(place: &FakeTarget, (id, video): (u32, &[u8]), files: &[&str]) -> CloudC
         verified: true,
         left: Vec::new(),
     }
+}
+
+/// [`send`] of all files under a name of its own.
+fn send_as(place: &FakeTarget, name: &str, id: u32) -> CloudCopy {
+    let own = |object: &str| object.replace("clip.", &format!("{name}."));
+    let mut copy = send(&FakeTarget::new(), (id, b"one"), &BESIDE);
+    copy.object = own(&copy.object);
+    place.put_object(&copy.object, b"one");
+    for (extension, stored) in &mut copy.objects.beside {
+        stored.object = own(&stored.object);
+        let bytes = if extension == SIDECAR {
+            sidecar(id, "sent")
+        } else {
+            [extension, "one"].concat().into()
+        };
+        place.put_object(&stored.object, &bytes);
+    }
+    copy
 }
 
 /// The same copy as a build before this one recorded it.
@@ -178,6 +195,70 @@ fn what_the_place_did_not_delete_goes_with_the_next_try() {
     assert_eq!(place.objects().len(), 4);
     assert_eq!(delete_copy(&place, CLIP, &own), Ok(Deleted::Whole));
     assert_eq!(place.objects(), [""; 0]);
+}
+
+/// Many copies at once come to what each would come to alone, and to two calls for all that is recorded
+/// and as it was: the videos, then what lies beside those that are gone. Beside a video that stays, all of
+/// it stays.
+#[test]
+fn many_copies_go_in_two_calls_and_each_comes_to_its_own() {
+    let (place, refused) = (FakeTarget::new(), TargetError::new(Problem::KeysRefused, "locked"));
+    place.takes_many();
+    let copies: Vec<_> = (0..5).map(|at| (CLIP, send_as(&place, &format!("{at}"), 7))).collect();
+    assert_eq!(delete_copies(&place, &copies), vec![Ok(Deleted::Whole); 5]);
+    assert_eq!((place.objects(), place.many()), (Vec::new(), vec![5, 20]));
+
+    let own = |name: &str| (CLIP, send_as(&place, name, 7));
+    let theirs = |name: &str, extension: &str| {
+        place.put_object(&format!("clips/Test/{name}.{extension}"), &sidecar(8, "theirs"));
+    };
+    let [stays, whole, video, picture, newer] =
+        ["stays", "whole", "video", "picture", "newer"].map(own);
+    let old = (CLIP, of_before(&send_as(&place, "old", 7)));
+    theirs("video", "mp4");
+    theirs("picture", "jpg");
+    place.put_object("clips/Test/newer.json", &sidecar(7, "a title of another PC"));
+    place.fail_next(Call::Delete, 1, &refused);
+    let came_to = delete_copies(&place, &[stays, whole, video, picture, newer, old]);
+    let some_stays = || Ok(Deleted::Video(None));
+    assert_eq!(
+        came_to,
+        [
+            Err(refused),
+            Ok(Deleted::Whole),
+            Ok(Deleted::Replaced),
+            some_stays(),
+            Ok(Deleted::Whole),
+            some_stays()
+        ]
+    );
+    let left = |name: &str| {
+        let own = format!("clips/Test/{name}.");
+        place.objects().iter().filter(|there| there.starts_with(&own)).count()
+    };
+    let names = ["stays", "whole", "video", "picture", "newer", "old"];
+    // Of the one from before records its sidecar went, and three files nobody can tell are there.
+    assert_eq!(names.map(left), [5, 0, 5, 1, 0, 3]);
+}
+
+/// The place stops answering once the videos are gone: what lies beside them is asked for once more, all of
+/// it with one call, and what is still there is named.
+#[test]
+fn what_many_copies_leave_is_asked_for_twice_and_named() {
+    let (place, away) = (FakeTarget::new(), TargetError::new(Problem::Unreachable, "no answer"));
+    place.takes_many();
+    let copies = ["one", "two"].map(|name| (CLIP, send_as(&place, name, 7)));
+    for _video in &copies {
+        place.meanwhile(Call::Delete, |_place| {});
+    }
+    // The picture of the first one twice, and the seven others once.
+    place.meanwhile(Call::Delete, {
+        let away = away.clone();
+        move |place| place.fail_next(Call::Delete, 9, &away)
+    });
+    let came_to = delete_copies(&place, &copies);
+    assert_eq!(came_to, [Ok(Deleted::Video(Some(away.what))), Ok(Deleted::Whole)]);
+    assert_eq!((place.many(), place.objects()), (vec![2, 8, 8], vec!["clips/Test/one.jpg".into()]));
 }
 
 /// Regression: in a folder the id in the sidecar was all that was asked. A newer cut of the same clip

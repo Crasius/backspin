@@ -5,8 +5,10 @@
 //!   disk.
 //! - `ends`: the storages as the two ends of a move, and those that are there ([`Board`]).
 //! - `way`: the way of one clip, from its first look to the delete at the place it leaves.
-//! - `crew`: which clips are under way, what follows a failure, and what the app is told.
+//! - `crew`: how many clips are under way, and what the app is told.
+//! - `moving`: how the clips went, and what follows a failure.
 //! - `tally`: the speed and the time left.
+//! - `count`: how many connections carry the parts.
 //! - `index`: a clip's files as they are now.
 //! - `room`: the room on the drive the clips come to.
 //!
@@ -26,6 +28,7 @@
 
 #[cfg(test)]
 mod carry_measure;
+mod count;
 #[cfg(test)]
 mod crash_tests;
 mod crew;
@@ -33,6 +36,7 @@ mod crew;
 mod crew_tests;
 pub(crate) mod ends;
 mod index;
+mod moving;
 #[cfg(test)]
 mod rig;
 mod room;
@@ -55,10 +59,6 @@ use bsp_store::library::clip_move::order::{Goes, Order, Stand};
 
 use self::crew::Crew;
 pub use self::ends::Board;
-
-/// Clips' parts that are on a line at once (our own): one connection carried 121 Mbit/s to a bucket
-/// \[measured\], so these fill 2.5 Gbit/s twice over.
-const LANES: usize = 48;
 
 /// How a move stands, for the app.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -125,7 +125,7 @@ impl Carrier {
 
     /// The same with parts of this size.
     fn cut_in(tools: Tools, part_size: ByteSize) -> Self {
-        let lanes = Lanes::new(LANES).entering(|| {
+        let lanes = Lanes::new(count::FIRST).entering(|| {
             if let Err(error) = crate::threads::lower_thread_priority() {
                 tracing::debug!("A part's thread keeps normal priority: {error}");
             }

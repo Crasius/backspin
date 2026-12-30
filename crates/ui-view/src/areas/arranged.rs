@@ -15,6 +15,8 @@
 //! - **A tab that is not picked is not asked.** What it knew stays while its place stands
 //!   ([`Places::keeps`]). The user's pick holds for the place, and is where the next place of that
 //!   name begins.
+//! - **The add-on can open a tab** ([`How::open`]) and hears which one the user picks. The last of
+//!   the two holds: the user's until the add-on says another one than it did when they picked.
 //! - The view's own parts in an area come first, each as the view says it. They are copied into the
 //!   tree, so all that is in them, what the view stands around too, works there as anywhere in it.
 
@@ -149,7 +151,9 @@ impl Arranged {
             said.map_or((&nothing_said, None), |(how, own)| (how, own.children.first()));
         let parts = own.parts(places, at, says, how.how);
         let mut whole = match (how.how, tree) {
-            (Arrange::Tabs, _) => own.tabs(ui, places, at, (says, &parts)),
+            (Arrange::Tabs, _) => {
+                own.tabs(ui, places, at, (says, &parts), said.map(|(_, own)| own))
+            }
             (Arrange::Fold, _) => folds(says, &parts),
             (_, Some(tree)) => put(tree, &how.known, (says, &parts)),
             (how_they_stand, None) => {
@@ -254,11 +258,23 @@ impl Arranged {
         places: &Places,
         at: &At<'_>,
         (says, parts): (&Says<'_>, &[Part]),
+        said: Option<&Node>,
     ) -> Node {
-        let picked = ui.data(|data| data.get_temp::<String>(tab_id(at)));
-        let picked = picked.or_else(|| places.tab_of(at.spot.area));
-        let chosen = parts.iter().position(|part| Some(&part.name) == picked.as_ref());
-        let chosen = chosen.unwrap_or_default();
+        let opened = said.and_then(|own| match &own.kind {
+            Kind::Arranged(how) => how.open.clone(),
+            _ => None,
+        });
+        let picked = ui.data_mut(|data| {
+            let own = data.get_temp_mut_or_default::<PickedTab>(tab_id(at));
+            if own.opened != opened {
+                *own = PickedTab { opened: opened.clone(), picked: None };
+            }
+            own.picked.clone()
+        });
+        let place = |name: &String| parts.iter().position(|part| part.name == *name);
+        let chosen = picked.as_ref().and_then(place).or_else(|| opened.as_ref().and_then(place));
+        let last = || places.tab_of(at.spot.area).as_ref().and_then(place);
+        let chosen = chosen.or_else(last).unwrap_or_default();
         let own = parts.get(chosen).map(|part| leaf(part, says));
         if parts.len() < 2 {
             return Node { children: own.into_iter().collect(), ..Node::from(Kind::Column) };
@@ -271,7 +287,8 @@ impl Arranged {
         }
         let choices = parts.iter().map(|part| Choice::from(part.title.as_str())).collect();
         let chosen = u32::try_from(chosen).unwrap_or_default();
-        let tabs = Node::from(Kind::Tabs { choices, chosen });
+        let on = said.map(|own| own.on.clone()).unwrap_or_default();
+        let tabs = Node { on, ..Node::from(Kind::Tabs { choices, chosen }) };
         let children = std::iter::once(tabs).chain(own).collect();
         Node { children, ..Node::from(Kind::Column) }
     }
@@ -354,18 +371,33 @@ impl<'a> Guests<'a> {
         self.at.fills && !self.arranged.tabs.is_empty() && !self.arranged.stands_beside()
     }
 
-    /// The user picked the tab `now` at `node`; whether that is one of the app's.
-    pub fn picks(self, ui: &Ui, places: &Places, (node, now): (&Node, usize)) -> bool {
-        let is_it = |own: &Node| std::ptr::eq(own, node);
-        let Some(name) = self.arranged.tabs.get(now) else { return false };
-        if !self.arranged.tree.children.first().is_some_and(is_it) {
-            return false;
-        }
-        ui.data_mut(|data| data.insert_temp(tab_id(self.at), name.clone()));
+    /// The user picked the tab `now` at `node`: whose that is, where the tabs are the app's.
+    pub fn picks(
+        self,
+        ui: &Ui,
+        places: &Places,
+        (node, now): (&Node, usize),
+    ) -> Option<&'a String> {
+        let is_it = |own: &&Node| std::ptr::eq(*own, node);
+        let name = self.arranged.tabs.get(now)?;
+        self.arranged.tree.children.first().filter(is_it)?;
+        ui.data_mut(|data| {
+            let own = data.get_temp_mut_or_default::<PickedTab>(tab_id(self.at));
+            own.picked = Some(name.clone());
+        });
         places.picks_tab(self.at.spot.area, name);
         ui.ctx().request_repaint();
-        true
+        Some(name)
     }
+}
+
+/// Which tab stands open in a place, each by whose it is.
+#[derive(Clone, Default)]
+struct PickedTab {
+    /// The one the add-on said last.
+    opened: Option<String>,
+    /// The one the user picked since.
+    picked: Option<String>,
 }
 
 fn tab_id(at: &At<'_>) -> egui::Id {

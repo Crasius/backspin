@@ -3,7 +3,7 @@
 
 #![expect(clippy::unused_self, reason = "views are methods, as in any add-on")]
 
-use backspin::contract::view::{Arrange as Way, Arranged, Kind, Node};
+use backspin::contract::view::{Arrange as Way, Arranged, Kind, Node, Value};
 use backspin::prelude::*;
 use backspin::test::{Guest, TestApp, clip, guest};
 
@@ -13,6 +13,7 @@ struct MatchId(u64);
 #[derive(Default)]
 struct League {
     is_grouped: State<bool>,
+    tab: State<String>,
 }
 
 impl Addon for League {
@@ -33,6 +34,7 @@ impl League {
             .or(text("Ahri"))
             .arrange(Arrange::Tabs)
             .titled()
+            .tab(&self.tab)
             .into_view()
     }
 
@@ -104,6 +106,21 @@ fn a_ready_way_is_said_once_and_asks_nobody() {
 }
 
 #[test]
+fn a_tab_is_opened_by_whose_it_is_and_follows_the_users_pick() {
+    let mut app = TestApp::<League>::named("league-of-legends");
+    let open = |app: &mut TestApp<League>| arranged(app.page("tabs").tree()).open.clone();
+    assert_eq!(open(&mut app), None, "the user's own pick");
+    app.addon(|own| own.tab.set("notes/notes".to_owned()));
+    assert_eq!(open(&mut app).as_deref(), Some("notes/notes"));
+    let page = app.page("tabs").tree().clone();
+    let is_it = |own: &&Node| matches!(own.kind, Kind::Arranged(_));
+    let on = &page.children.iter().find(is_it).expect("it says how they stand").on;
+    assert_eq!(on.len(), 1);
+    app.page("tabs").act(on[0].action, Value::Text("build-tips/tips".to_owned()));
+    assert_eq!(open(&mut app).as_deref(), Some("build-tips/tips"));
+}
+
+#[test]
 fn a_method_of_its_own_puts_each_where_it_goes_and_runs_again_when_somebody_comes() {
     let mut app = TestApp::<League>::named("league-of-legends");
     assert_eq!(placed(app.page("own").tree()), [""; 0], "nobody is there");
@@ -169,6 +186,8 @@ impl Addon for Coach {
     fn setup(app: &mut Setup<Self>) {
         app.replace(area::PLAYER_DETAILS, "Details as tabs", Self::details);
         app.replace(area::PLAYER_CONTROLS, "Twice", Self::twice);
+        app.replace(area::PLAYER, "Late", Self::late);
+        app.settings_page("Rank", Self::ladder).when(Self::is_ranked);
         app.wrap(area::PLAYER_TIMELINE, "Ruler", Self::ruler);
         app.beside(area::PLAYER_TIMELINE, Self::notes).title("Notes").when(Self::has_notes);
         app.player_details("Rank", Self::rank).when(Self::is_ranked).order(2);
@@ -186,6 +205,16 @@ impl Coach {
 
     fn twice(&self) -> View {
         column((added(), added()))
+    }
+
+    /// Its own part comes after what says how all of them stand, which is said twice.
+    fn late(&self) -> View {
+        let own = added().arrange(Self::beside).titled().arrange(Self::beside);
+        own.with(original().titled("Clip")).into_view()
+    }
+
+    fn ladder(&self) -> View {
+        text("Gold")
     }
 
     fn ruler(&self) -> View {
@@ -223,6 +252,19 @@ fn what_stands_instead_of_an_area_has_the_others_among_its_own_parts() {
     assert!(view.sees("Tags") && view.sees("Clip"));
 }
 
+/// Regression: the method was called with the parts there were when it was named, so one that came
+/// after it stood nowhere, and a second method stood below the first.
+#[test]
+fn the_order_of_the_words_does_not_change_how_they_stand() {
+    let mut app = TestApp::<Coach>::named("coach");
+    let clip = app.clip(clip("cs2"));
+    app.has_guests(area::PLAYER, [guest("Tags", "Tags")]);
+    let view = app.replaced(area::PLAYER, clip);
+    assert_eq!(placed(view.tree()), ["#0", "tags/tags"]);
+    let own = arranged(view.tree());
+    assert_eq!((own.known.len(), own.is_titled), (2, true));
+}
+
 #[test]
 fn only_what_stands_instead_of_an_area_has_the_others_in_it() {
     let mut app = TestApp::<Coach>::named("coach");
@@ -253,4 +295,5 @@ fn a_contribution_says_cheaply_whether_it_is_there_at_all() {
     assert!(app.beside(area::PLAYER_TIMELINE, titled).sees("Ace"));
     assert_eq!(app.beside(area::PLAYER_TIMELINE, bare).tree().words(), [""; 0]);
     assert!(!app.player_details(titled).sees("Gold"), "it is not there however it is asked");
+    assert!(!app.has_settings_page("Rank"), "a page of the settings says it too");
 }

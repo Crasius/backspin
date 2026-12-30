@@ -15,6 +15,7 @@
 //!   lists stay still while the user combines filters, and an empty wall names the filter to drop
 //!   ([`super::derived::Derived::ways_back`]).
 
+use std::borrow::Borrow;
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
@@ -63,7 +64,12 @@ pub struct Choices {
 
 impl Choices {
     /// The lists of `shown` with `game` chosen; the clips of `remote` have no video here.
-    pub fn of(shown: &[ClipEntry], game: Option<&GameId>, remote: &HashSet<ClipId>) -> Self {
+    pub fn of<E: Borrow<ClipEntry>>(
+        shown: &[E],
+        game: Option<&GameId>,
+        remote: &HashSet<ClipId>,
+    ) -> Self {
+        let shown: Vec<&ClipEntry> = shown.iter().map(Borrow::borrow).collect();
         let mut lists = Vec::new();
         let mut held = Vec::new();
         let mut offer = |field: Field, values: Vec<Choice>| {
@@ -72,10 +78,10 @@ impl Choices {
                 lists.push(Options { field, name, any, values });
             }
         };
-        offer(Field::Game, games(shown));
+        offer(Field::Game, games(&shown));
         if let Some(game) = game {
             let clips: Vec<&ClipEntry> =
-                shown.iter().filter(|entry| entry.sidecar.game == *game).collect();
+                shown.iter().copied().filter(|entry| entry.sidecar.game == *game).collect();
             let narrowing = |values: Vec<Choice>| {
                 let narrows = values.len() >= 2
                     || values.first().is_some_and(|only| only.count < clips.len());
@@ -88,8 +94,8 @@ impl Choices {
             offer(Field::Moment, narrowing(held.clone()));
             offer(Field::SavedAs, narrowing(kinds(&clips)));
         }
-        offer(Field::Tag, tags(shown));
-        let places = places(shown, remote);
+        offer(Field::Tag, tags(&shown));
+        let places = places(&shown, remote);
         offer(Field::Place, if places.len() >= 2 { places } else { Vec::new() });
         Self { lists, moments: held }
     }
@@ -163,7 +169,7 @@ fn count<K: Eq + Hash>(values: impl IntoIterator<Item = K>) -> HashMap<K, usize>
 }
 
 /// The library's games under the name of each one's newest clip.
-fn games(shown: &[ClipEntry]) -> Vec<Choice> {
+fn games(shown: &[&ClipEntry]) -> Vec<Choice> {
     let mut names: HashMap<&GameId, &str> = HashMap::new();
     for entry in shown {
         names.entry(&entry.sidecar.game).or_insert(&entry.sidecar.game_name);
@@ -213,7 +219,7 @@ fn kinds(clips: &[&ClipEntry]) -> Vec<Choice> {
 }
 
 /// Where the clips are, in the filter's order rather than by use.
-fn places(shown: &[ClipEntry], remote: &HashSet<ClipId>) -> Vec<Choice> {
+fn places(shown: &[&ClipEntry], remote: &HashSet<ClipId>) -> Vec<Choice> {
     let wheres = shown
         .iter()
         .filter_map(|entry| Where::of(!remote.contains(&entry.id), &entry.sidecar.copies));
@@ -225,7 +231,7 @@ fn places(shown: &[ClipEntry], remote: &HashSet<ClipId>) -> Vec<Choice> {
     values
 }
 
-fn tags(shown: &[ClipEntry]) -> Vec<Choice> {
+fn tags(shown: &[&ClipEntry]) -> Vec<Choice> {
     let all = shown.iter().flat_map(|entry| entry.sidecar.tags.iter().map(String::as_str));
     ranked(count(all), |tag| (Pick::Tag(tag.to_owned()), tag.to_owned()))
 }

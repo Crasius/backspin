@@ -33,6 +33,9 @@ pub(super) struct Eyes {
     size: Option<[f32; 2]>,
     /// What the hand holds and has not let go, and the keys of all that goes with it.
     pub held: Option<(InHand, Vec<String>)>,
+    /// What the hand does in a picture alone, and how long that lasts when it is a film.
+    hand: Option<(String, Gesture)>,
+    film: Option<Span>,
     is_still: bool,
 }
 
@@ -73,7 +76,8 @@ impl Eyes {
         let (hovered, focused) = (self.hovered.clone(), self.focused.clone());
         let held = self.held.as_ref().map(|own| own.0.clone());
         let (content, size, is_still) = (Content::View(tree), self.size, self.is_still);
-        Shot { own, content, size, hovered, focused, held, is_still }
+        let film = self.film.map(|own| u32::try_from(own.millis()).unwrap_or_default());
+        Shot { own, content, size, hovered, focused, held, hand: self.hand.clone(), film, is_still }
     }
 
     #[expect(clippy::cast_possible_truncation, reason = "a clock's share is drawn with it")]
@@ -440,6 +444,20 @@ impl<T: Addon> Shown<'_, T> {
     /// The user asked Windows for less motion.
     pub fn less_motion(&mut self) -> &mut Self {
         self.eyes().is_still = true;
+        self
+    }
+
+    /// In a picture ([`Shown::shot`]) the hand does this too: what the app opens by itself is open
+    /// there, `page.in_picture("Quality", Click).shot("qualities")`. The add-on hears nothing of it.
+    pub fn in_picture(&mut self, name: &str, trigger: impl Trigger) -> &mut Self {
+        self.eyes().hand = Some((name.to_owned(), trigger.into_gesture().0));
+        self
+    }
+
+    /// Its picture is a film this long, in which everything moves as it does in the app. What the
+    /// hand does [`in_picture`](Shown::in_picture) it does a moment after the start.
+    pub fn films(&mut self, length: Span) -> &mut Self {
+        self.eyes().film = Some(length);
         self
     }
 

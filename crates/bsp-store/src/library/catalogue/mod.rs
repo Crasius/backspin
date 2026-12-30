@@ -80,6 +80,8 @@ use seams::volume_serial;
 
 pub use bell::{Bell, Reader};
 pub(crate) use database::LAYOUT;
+#[cfg(any(test, feature = "test-support"))]
+pub(super) use database::key;
 pub(super) use renames::Renaming;
 pub use rows::Mark;
 

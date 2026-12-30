@@ -19,15 +19,18 @@ impl<V: FromValue> View<V> {
 
     /// Follows a value and changes it, both ways.
     pub(super) fn follows(self, value: &impl Bind<V>) -> Self {
-        let value = value.clone();
-        let handler: Handler = std::rc::Rc::new(move |_, sent| {
-            if let Some(sent) = V::from_value(sent) {
-                value.put(sent);
-            }
-            None
-        });
-        self.handled(On::Change, handler)
+        self.handled(On::Change, following(value.clone()))
     }
+}
+
+/// Puts what the user chose into `value`.
+pub(super) fn following<V: FromValue + 'static>(value: impl Bind<V>) -> Handler {
+    std::rc::Rc::new(move |_, sent| {
+        if let Some(sent) = V::from_value(sent) {
+            value.put(sent);
+        }
+        None
+    })
 }
 
 impl View<String> {

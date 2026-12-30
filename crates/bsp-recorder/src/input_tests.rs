@@ -47,9 +47,22 @@ fn recording() -> (InputCapture, LogReader) {
 fn watched() -> (InputCapture, LogReader, Shown) {
     let (writer, reader) = InputLog::start(at(0), TimeSpan::from_secs(120));
     let (shown, front) = Shown::new(GAME);
+    shown.at(at(-1));
     let mut capture = InputCapture::new(writer, reader.clone(), front);
-    assert_eq!(capture.keep(at(0), recorded(), Some(GAME), || Duration::ZERO), None);
+    assert_eq!(poll(&mut capture, 0, recorded(), Some(GAME)), None);
     (capture, reader, shown)
+}
+
+/// The window's poll at `ms`: what is recorded and which game is in front, and no report waits.
+fn poll(
+    capture: &mut InputCapture,
+    ms: i64,
+    recorded: Capture,
+    front: Option<u32>,
+) -> Option<SessionSummary> {
+    let ended = capture.keep(at(ms), recorded, front, || Duration::ZERO);
+    capture.emptied(at(ms));
+    ended
 }
 
 fn moved(dx: i32, dy: i32) -> RawMouse {
@@ -115,7 +128,7 @@ fn buttons_the_wheel_and_an_absolute_report_come_from_the_raw_fields() {
     capture.mouse(at(30), RawMouse { button_flags: 0x0002, ..moved(0, 0) });
     // MOUSE_MOVE_ABSOLUTE (a tablet, a remote desktop): a position, not a movement.
     capture.mouse(at(40), RawMouse { flags: 0x01, ..moved(30_000, 30_000) });
-    let summary = capture.keep(at(100), Capture::OFF, None, || Duration::ZERO).unwrap();
+    let summary = poll(&mut capture, 100, Capture::OFF, None).unwrap();
     let track = track(&reader, 100);
     let seen: Vec<_> =
         track.mouse.iter().map(|s| (s.t_ms, s.dx, s.buttons.bits(), s.wheel)).collect();
@@ -159,7 +172,7 @@ fn a_key_outside_the_capture_set_and_a_typed_line_leave_no_sample() {
     }
     capture.key(at(9800), key(ENTER, true));
     capture.key(at(9850), key(ENTER, false));
-    let summary = capture.keep(at(20_000), Capture::OFF, None, || Duration::ZERO).unwrap();
+    let summary = poll(&mut capture, 20_000, Capture::OFF, None).unwrap();
     let seen = keys(&track(&reader, 20_000));
     let presses: Vec<_> = seen
         .iter()
@@ -183,22 +196,18 @@ fn nothing_is_kept_or_counted_without_a_session_or_with_the_game_behind() {
     // No session: the mouse is registered for a binding only.
     capture.mouse(at(5), moved(7, 7));
     capture.key(at(6), key(W, true));
-    assert_eq!(
-        capture.keep(at(10), Capture::OFF, Some(GAME), || Duration::ZERO),
-        None,
-        "no session"
-    );
+    assert_eq!(poll(&mut capture, 10, Capture::OFF, Some(GAME)), None, "no session");
     // A session with the game behind another window.
-    assert_eq!(capture.keep(at(20), recorded(), None, || Duration::ZERO), None);
+    assert_eq!(poll(&mut capture, 20, recorded(), None), None);
     capture.mouse(at(30), moved(7, 7));
     capture.key(at(31), key(W, true));
     // In front for 100 ms: one report, one key; the key is released when the game leaves.
-    assert_eq!(capture.keep(at(100), recorded(), Some(GAME), || Duration::ZERO), None);
+    assert_eq!(poll(&mut capture, 100, recorded(), Some(GAME)), None);
     capture.mouse(at(110), moved(1, 1));
     capture.key(at(120), key(W, true));
-    assert_eq!(capture.keep(at(200), recorded(), None, || Duration::ZERO), None);
+    assert_eq!(poll(&mut capture, 200, recorded(), None), None);
     capture.mouse(at(210), moved(9, 9));
-    let summary = capture.keep(at(1000), Capture::OFF, None, || Duration::ZERO).unwrap();
+    let summary = poll(&mut capture, 1000, Capture::OFF, None).unwrap();
     let track = track(&reader, 1000);
     let moves: Vec<_> = track.mouse.iter().map(|s| (s.t_ms, s.dx, s.dy)).collect();
     assert_eq!(moves, [(110, 1, 1)]);
@@ -207,11 +216,26 @@ fn nothing_is_kept_or_counted_without_a_session_or_with_the_game_behind() {
     assert_eq!(summary.span, TimeSpan::from_millis(980));
     // The mouse alone: a session whose capture set is empty stores no key.
     let mouse_only = Capture { keys: KeySet::EMPTY, ..recorded() };
-    assert_eq!(capture.keep(at(2000), mouse_only, Some(GAME), || Duration::ZERO), None);
+    assert_eq!(poll(&mut capture, 2000, mouse_only, Some(GAME)), None);
     capture.key(at(2010), key(W, true));
     capture.mouse(at(2020), moved(2, 0));
-    let summary = capture.keep(at(2100), Capture::OFF, None, || Duration::ZERO).unwrap();
+    let summary = poll(&mut capture, 2100, Capture::OFF, None).unwrap();
     assert_eq!((summary.log.mouse_samples, summary.log.key_samples), (1, 0));
+}
+
+/// `reports` reach `capture` at `ms`, in one read of the queue that leaves none or, not `drains`,
+/// each as a message of its own.
+fn bring(capture: &mut InputCapture, drains: bool, ms: i64, reports: &[RawReport]) {
+    if drains {
+        capture.drained(at(ms), (reports, false), |_, _| {});
+        return;
+    }
+    for report in reports {
+        match *report {
+            RawReport::Mouse(raw) => capture.mouse(at(ms), raw),
+            RawReport::Key(raw) => capture.key(at(ms), raw),
+        }
+    }
 }
 
 /// Regression: between two polls of the foreground, what the user typed into another program
@@ -221,28 +245,26 @@ fn nothing_typed_into_another_program_is_kept_whenever_the_poll_comes() {
     for drains in [false, true] {
         let (mut capture, reader, shown) = watched();
         let bring = |capture: &mut InputCapture, ms: i64, reports: &[RawReport]| {
-            if drains {
-                capture.drained(at(ms), reports, |_, _| {});
-                return;
-            }
-            for report in reports {
-                match *report {
-                    RawReport::Mouse(raw) => capture.mouse(at(ms), raw),
-                    RawReport::Key(raw) => capture.key(at(ms), raw),
-                }
-            }
+            shown.at(at(ms));
+            bring(capture, drains, ms, reports);
         };
         let (typed, moves) = (|which, down| RawReport::Key(key(which, down)), moved(9, 0));
         bring(&mut capture, 10, &[typed(SHIFT, true), typed(W, true)]);
         shown.switch_to(CHAT);
         bring(&mut capture, 20, &[typed(W, false), typed(D, true), RawReport::Mouse(moves)]);
-        // Back in the game before a poll saw the switch: kept again from the next one on.
+        // Back in the game before a poll saw the switch. What the look that sees it finds may have
+        // been typed before, and so may what comes until the queue was empty once more.
         shown.switch_to(GAME);
         bring(&mut capture, 40, &[typed(D, false), RawReport::Mouse(moves)]);
-        assert_eq!(capture.keep(at(100), recorded(), Some(GAME), || Duration::ZERO), None);
-        bring(&mut capture, 110, &[typed(D, true)]);
+        bring(&mut capture, 42, &[typed(D, true), RawReport::Mouse(moves)]);
+        // A read opens the gate; without the drain the poll does.
+        let kept = if drains { 44 } else { 110 };
+        if !drains {
+            assert_eq!(poll(&mut capture, 100, recorded(), Some(GAME)), None);
+        }
+        bring(&mut capture, kept, &[typed(D, true)]);
         shown.switch_to(CHAT);
-        let summary = capture.keep(at(200), Capture::OFF, None, || Duration::ZERO).unwrap();
+        let summary = poll(&mut capture, 200, Capture::OFF, None).unwrap();
 
         let track = track(&reader, 300);
         let keys: Vec<_> = keys(&track).into_iter().map(|(_, key, state)| (key, state)).collect();
@@ -252,8 +274,58 @@ fn nothing_typed_into_another_program_is_kept_whenever_the_poll_comes() {
         assert_eq!(keys, held, "drains: {drains}");
         assert_eq!(track.mouse, []);
         assert_eq!(track.keys[2].t_ms, 20, "released with the first report from elsewhere");
-        assert_eq!(summary.in_front, TimeSpan::from_millis(20 + 100), "drains: {drains}");
+        let since = if drains { 42 } else { 100 };
+        let in_front = TimeSpan::from_millis(20 + 200 - since);
+        assert_eq!(summary.in_front, in_front, "drains: {drains}");
     }
+}
+
+/// Regression: a window thread that stood still while the user typed into another program and came
+/// back saw the game and kept everything. It keeps what waited only when nobody can have been
+/// away since its last look.
+#[test]
+fn what_waited_longer_than_a_visit_elsewhere_is_dropped_though_the_game_is_in_front() {
+    for (drains, stood_ms, is_kept) in
+        [(true, 250, true), (true, 251, false), (false, 250, true), (false, 251, false)]
+    {
+        let (mut capture, reader, shown) = watched();
+        let typed = |which, down| RawReport::Key(key(which, down));
+        shown.at(at(100));
+        assert_eq!(poll(&mut capture, 100, recorded(), Some(GAME)), None);
+        bring(&mut capture, drains, 100, &[typed(W, true)]);
+        let late = 100 + stood_ms;
+        shown.at(at(late));
+        bring(&mut capture, drains, late, &[typed(D, true), typed(D, false)]);
+        let track = track(&reader, 1000);
+        let (w, d) = (KeyPos::W, KeyPos::new(D.0, false));
+        let seen: Vec<_> = keys(&track).iter().map(|(_, key, state)| (*key, *state)).collect();
+        let (down, up) = (KeyState::Down, KeyState::Up);
+        let expected: &[_] =
+            if is_kept { &[(w, down), (d, down), (d, up)] } else { &[(w, down), (w, up)] };
+        assert_eq!(seen, expected, "drains: {drains}, after {stood_ms} ms");
+    }
+}
+
+/// A read that left reports in the queue says nothing about when those came.
+#[test]
+fn reports_a_read_left_behind_are_judged_by_the_time_before_it() {
+    let (mut capture, reader, shown) = watched();
+    let typed = |which| RawReport::Key(key(which, true));
+    // The thread stood still; the poll that ran in between is the other thread's looks.
+    let front = Arc::clone(&capture.front);
+    shown.switch_to(CHAT);
+    shown.at(at(100));
+    assert!(!front.is_game_since(at(0)));
+    shown.switch_to(GAME);
+    shown.at(at(200));
+    assert!(!front.is_game_since(at(0)));
+    shown.at(at(300));
+    capture.drained(at(300), (&[typed(D)], true), |_, _| {});
+    capture.drained(at(300), (&[typed(D)], false), |_, _| {});
+    assert_eq!(track(&reader, 1000).keys, []);
+    shown.at(at(302));
+    capture.drained(at(302), (&[typed(W)], false), |_, _| {});
+    assert_eq!(keys(&track(&reader, 1000)), [(302, KeyPos::W, KeyState::Down)]);
 }
 
 /// The timer rests once nothing moved for 16 ms, and never under a mouse of 125 Hz, whose reports
@@ -274,13 +346,13 @@ fn the_drain_rests_only_after_a_pause_longer_than_a_slow_mouses() {
 #[test]
 fn a_drain_after_a_rest_stamps_its_reports_from_the_wake_up_on() {
     let (mut capture, _reader) = recording();
-    capture.drained(at(12), &[], |_, _| {});
+    capture.drained(at(12), (&[], false), |_, _| {});
     capture.woke(at(5_000));
     let mut heard = Vec::new();
     let reports = [RawReport::Mouse(moved(1, 0)); 2];
-    capture.drained(at(5_002), &reports, |at, _| heard.push(at));
+    capture.drained(at(5_002), (&reports, false), |at, _| heard.push(at));
     assert_eq!(heard, [at(5_001), at(5_002)]);
-    let summary = capture.keep(at(6_000), Capture::OFF, None, || Duration::ZERO).unwrap();
+    let summary = poll(&mut capture, 6_000, Capture::OFF, None).unwrap();
     assert_eq!(summary.drain.rests, 1);
 }
 
@@ -291,7 +363,7 @@ fn a_drain_stamps_its_reports_evenly_over_the_time_since_the_drain_before() {
     let (mut capture, reader) = recording();
     let mut heard = Vec::new();
     let mut drain = |capture: &mut InputCapture, ms: i64, reports: &[RawReport]| {
-        capture.drained(at(ms), reports, |at, _| heard.push(at));
+        capture.drained(at(ms), (reports, false), |at, _| heard.push(at));
     };
     let mouse = |dx| RawReport::Mouse(moved(dx, 0));
     // A read that brought nothing lets the time pass; one report alone is stamped at its read.
@@ -303,7 +375,7 @@ fn a_drain_stamps_its_reports_evenly_over_the_time_since_the_drain_before() {
     drain(&mut capture, 22, &[mouse(2); 8]);
     // A report that came as a message, and a poll: the next read's stamps start after both.
     capture.mouse(at(30), moved(7, 0));
-    assert_eq!(capture.keep(at(50), recorded(), Some(GAME), || Duration::ZERO), None);
+    assert_eq!(poll(&mut capture, 50, recorded(), Some(GAME)), None);
     drain(&mut capture, 51, &[mouse(3), mouse(3)]);
     capture.woke_for_nothing();
     let stamps = [12_000, 12_500, 13_000, 13_500, 14_000];
@@ -312,7 +384,7 @@ fn a_drain_stamps_its_reports_evenly_over_the_time_since_the_drain_before() {
         stamps.into_iter().chain(late).chain([50_500, 51_000]).map(at_us).collect();
     assert_eq!(heard, stamps);
 
-    let summary = capture.keep(at(100), Capture::OFF, None, || Duration::ZERO).unwrap();
+    let summary = poll(&mut capture, 100, Capture::OFF, None).unwrap();
     let track = track(&reader, 200);
     let moves: Vec<_> = track.mouse.iter().map(|s| (s.t_ms, s.dx)).collect();
     let late = (15..=22).map(|ms| (ms, 2));

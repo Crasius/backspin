@@ -205,7 +205,8 @@ fn part(control: &Control, run: usize, source: ClipSource<'_>, cut: Cut) -> Resu
     let (holds, limit, manual, last) = match source {
         ClipSource::Auto(request) => {
             let budget = settings.auto_clips.daily_budget(game);
-            let limit = control.budget.used_up(game, budget, control.local_now());
+            let waiting = control.writes.counted(game);
+            let limit = control.budget.used_up((game, waiting), budget, control.local_now());
             (request.holds, limit, None, request.markers.last())
         }
         ClipSource::Manual { length, at } => (None, None, Some((length, at)), None),
@@ -384,7 +385,11 @@ fn write(control: &mut Control, part: Part, loss: Option<Loss>) -> Result<Saved,
             }
         }
     };
-    if control.disk.submit(job) { Ok(Saved::Clip(id)) } else { Err(t!("clip.waiting").to_owned()) }
+    if control.writes.submit(job) {
+        Ok(Saved::Clip(id))
+    } else {
+        Err(t!("clip.waiting").to_owned())
+    }
 }
 
 /// Logs a clip of `game` cut short of its window: at a switch (`super`, Stretches), or an
@@ -424,7 +429,7 @@ pub(crate) fn submit_late(control: &mut Control, game: &GameId, clip: late::Clip
         job.draft.facets = control.facets.within(game, plan.start, plan.end);
         job.draft.known = control.known.at(game, at);
     }
-    if !control.disk.submit(DiskJob::Clip(Box::new(job))) {
+    if !control.writes.submit(DiskJob::Clip(Box::new(job))) {
         control.fail(SAVE_CLIP.get(), t!("clip.waiting").to_owned());
     }
 }

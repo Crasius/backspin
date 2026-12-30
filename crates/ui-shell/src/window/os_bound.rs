@@ -654,6 +654,28 @@ fn a_loop_of_windows_own_holds_up_neither_a_worker_s_frame_nor_a_timed_one() {
     rig.close();
 }
 
+/// Regression: egui took each paint message for news of the window, and the frame it asked for brought the
+/// next message. A page at rest was drawn without end while a hand held the title bar or a menu was open.
+#[test]
+fn a_page_at_rest_draws_nothing_in_a_loop_of_windows_own() {
+    let rig = Rig::open();
+    rig.window.enter_loop();
+    assert!(rig.window.is_in_loop());
+    for _message in 0..3 {
+        rig.window.paint();
+    }
+    let (tell, told) = channel();
+    rig.meddle(move |open| tell.send(open.rests().0).expect("the test waits"));
+    assert_eq!(told.recv().expect("the window runs"), Next::Rest(None), "nobody asks for a frame");
+    assert_eq!(rig.passes.try_iter().collect::<Vec<_>>(), []);
+    // One somebody does ask for brings no other.
+    rig.ask();
+    rig.until(|pass| pass.page.is_some());
+    assert_eq!(rig.settle(), []);
+    rig.window.leave_loop();
+    rig.close();
+}
+
 /// A display that is off gives no slot for a frame. The app's logic goes on for whoever asks, and the
 /// window rests then instead of asking the display again and again.
 #[test]

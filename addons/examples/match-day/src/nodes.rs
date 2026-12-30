@@ -6,140 +6,226 @@ use backspin::prelude::*;
 
 use crate::{BLUE, GOLD, MatchDay, page};
 
-type Point = [f32; 2];
+const BAY_SIZE: [f32; 2] = [548.0, 300.0];
+const BOX_SIZE: [f32; 2] = [106.0, 54.0];
+
+/// The boxes. Everywhere else a box is its place in this list.
 const NAMES: [&str; 4] = ["Game", "Mic", "Mix", "Output"];
-const WIDTH: f32 = 106.;
-const HEIGHT: f32 = 54.;
+
+const fn has_input(box_index: usize) -> bool {
+    box_index >= 2
+}
+
+const fn has_output(box_index: usize) -> bool {
+    box_index < 3
+}
+
+/// Runs from the output of one box to the input of another.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Cable {
+    from: usize,
+    to: usize,
+}
+
+/// A cable in the hand: it hangs on an output and ends under the pointer.
+#[derive(Clone, Copy)]
+struct LooseCable {
+    from: usize,
+    end: [f32; 2],
+}
 
 #[derive(Clone)]
 pub struct Patch {
-    boxes: [Point; 4],
-    links: Vec<(usize, usize)>,
-    selected: Option<(usize, usize)>,
+    /// The top left corner of each box.
+    corners: [[f32; 2]; 4],
+    cables: Vec<Cable>,
+    picked_cable: Option<Cable>,
+    loose_cable: Option<LooseCable>,
     /// Where the box in the hand stood before.
-    origin: Option<Point>,
-    cable: Option<(usize, Point)>,
+    corner_before_drag: Option<[f32; 2]>,
 }
 
 impl Default for Patch {
     fn default() -> Self {
         Self {
-            boxes: [[24., 48.], [24., 202.], [221., 124.], [418., 124.]],
-            links: vec![(0, 2), (2, 3)],
-            selected: None,
-            origin: None,
-            cable: None,
+            corners: [[24.0, 48.0], [24.0, 202.0], [221.0, 124.0], [418.0, 124.0]],
+            cables: vec![Cable { from: 0, to: 2 }, Cable { from: 2, to: 3 }],
+            picked_cable: None,
+            loose_cable: None,
+            corner_before_drag: None,
         }
     }
 }
 
-fn wire(v: View, from: Point, to: Point, link: Option<(usize, usize)>, chosen: bool) -> View {
-    let key = link.map_or_else(|| "drag".to_string(), |(i, j)| format!("{i}-{j}"));
-    let curve = path(from).curve([from[0] + 54., from[1]], [to[0] - 54., to[1]], to);
-    v.area(key, |a| {
-        let cable =
-            a.path(curve).found_within(9.).edge(3.5, if chosen { GOLD } else { BLUE }).round_ends();
-        let Some((i, j)) = link else { return cable.dashes(7., 4.) };
-        cable
-            .named(format!("{} to {}", NAMES[i], NAMES[j]))
-            .when(Hover, |v| v.edge(5., GOLD))
-            .on_click(MatchDay::select_link.with((i, j)))
-    })
+impl Patch {
+    /// Where cables go in: the middle of the left side.
+    fn input_of(&self, box_index: usize) -> [f32; 2] {
+        let [left, top] = self.corners[box_index];
+        let [_, height] = BOX_SIZE;
+        [left, top + height / 2.0]
+    }
+
+    /// Where cables come out: the middle of the right side.
+    fn output_of(&self, box_index: usize) -> [f32; 2] {
+        let [left, top] = self.corners[box_index];
+        let [width, height] = BOX_SIZE;
+        [left + width, top + height / 2.0]
+    }
 }
 
 impl MatchDay {
     pub fn nodes(&self) -> View {
         let patch = self.patch.get();
-        let mut bg = Drawing::new(548., 300.).rect([0., 0.], [548., 300.], 8., Color::Surface);
-        for x in 1..28 {
-            for y in 1..15 {
-                bg = bg.circle([x as f32 * 19.5, y as f32 * 20.], 1., Color::Line);
-            }
-        }
-        let mut scene = drawing(bg);
-        let port = |i: usize, dx: f32| [patch.boxes[i][0] + dx, patch.boxes[i][1] + HEIGHT / 2.];
-        for &(i, j) in &patch.links {
-            let link = Some((i, j));
-            scene = wire(scene, port(i, WIDTH), port(j, 0.), link, patch.selected == link);
-        }
-        if let Some((i, at)) = patch.cable {
-            scene = wire(scene, port(i, WIDTH), at, None, true);
-        }
-        for (i, [x, y]) in patch.boxes.into_iter().enumerate() {
-            let name = NAMES[i];
-            let title = Drawing::default().text([x + 17., y + 15.], name, 19., Color::Text);
-            scene = scene.area(name, |a| {
-                a.rect([x, y], [WIDTH, HEIGHT])
-                    .corners(Corners::Control)
-                    .fill(Color::CONTROL)
-                    .edge(1., Color::EDGE)
-                    .draws(title)
-                    .named(name)
-                    .on(Drag, Self::move_box.with(i))
+        let mut bay = drawing(dotted_ground());
+        for cable in &patch.cables {
+            bay = bay.area(format!("{}-{}", cable.from, cable.to), |area| {
+                plugged_cable(area, *cable, &patch)
             });
-            if i >= 2 {
-                scene = scene.area(format!("in{i}"), |a| {
-                    a.circle(port(i, 0.), 8.)
-                        .fill(Color::Surface)
-                        .edge(2., BLUE)
-                        .hint(format!("{name} input"))
-                });
+        }
+        if let Some(cable) = patch.loose_cable {
+            bay = bay.area("drag", |area| {
+                cable_line(area, patch.output_of(cable.from), cable.end, GOLD).dashes(7.0, 4.0)
+            });
+        }
+        for (box_index, name) in NAMES.into_iter().enumerate() {
+            bay = bay.area(name, |area| node_box(area, box_index, patch.corners[box_index]));
+            if has_input(box_index) {
+                let key = format!("in{box_index}");
+                bay = bay.area(key, |area| input_port(area, box_index, &patch));
             }
-            if i < 3 {
-                scene = scene.area(format!("out{i}"), |a| {
-                    a.circle(port(i, WIDTH), 8.)
-                        .fill(BLUE)
-                        .named(format!("{name} output"))
-                        .on(Drag, Self::connect.with(i))
-                });
+            if has_output(box_index) {
+                let key = format!("out{box_index}");
+                bay = bay.area(key, |area| output_port(area, box_index, &patch));
             }
         }
-        let scene =
-            scene.named("Patch bay").ratio(548. / 300.).width(share(1.)).on(Key::DELETE, Self::cut);
-        let selection =
-            patch.selected.map(|(i, j)| format!("{} to {} selected", NAMES[i], NAMES[j]));
-        let tip = "Drag an output to an input. Select a cable and press Delete to disconnect.";
-        let total = label(format!("{} cables", patch.links.len()));
-        page("Audio routing", tip, (scene, row((total, spacer(), selection.map(small)))))
+        let [width, height] = BAY_SIZE;
+        let bay = bay
+            .named("Patch bay")
+            .ratio(width / height)
+            .width(share(1.0))
+            .on(Key::DELETE, Self::remove_picked_cable);
+        page(
+            "Audio routing",
+            "Drag an output to an input. Select a cable and press Delete to disconnect.",
+            (bay, status_line(&patch)),
+        )
     }
 
-    fn move_box(&self, i: usize, hand: HandAt) {
-        self.patch.update(|p| {
-            let [x, y] = *p.origin.get_or_insert(p.boxes[i]);
+    fn move_box(&self, box_index: usize, hand: HandAt) {
+        self.patch.update(|patch| {
+            let corner = &mut patch.corners[box_index];
+            let [left, top] = *patch.corner_before_drag.get_or_insert(*corner);
             let [across, down] = hand.total();
-            p.boxes[i] = [(x + across).clamp(10., 432.), (y + down).clamp(8., 238.)];
-            if hand.phase == Phase::Cancel {
-                p.boxes[i] = [x, y];
-            }
+            *corner = if hand.phase == Phase::Cancel {
+                [left, top]
+            } else {
+                [(left + across).clamp(10.0, 432.0), (top + down).clamp(8.0, 238.0)]
+            };
             if matches!(hand.phase, Phase::End | Phase::Cancel) {
-                p.origin = None;
+                patch.corner_before_drag = None;
             }
         });
     }
-    fn select_link(&self, link: (usize, usize)) {
-        self.patch.update(|p| p.selected = Some(link));
-    }
-    fn cut(&self) {
-        self.patch.update(|p| {
-            if let Some(link) = p.selected.take() {
-                p.links.retain(|l| *l != link);
-            }
-        });
-    }
-    fn connect(&self, i: usize, hand: HandAt) {
-        self.patch.update(|p| {
+
+    fn pull_cable(&self, from: usize, hand: HandAt) {
+        self.patch.update(|patch| {
             let is_held = matches!(hand.phase, Phase::Start | Phase::Move);
-            p.cable = is_held.then_some((i, hand.at));
+            patch.loose_cable = is_held.then_some(LooseCable { from, end: hand.at });
             if hand.phase != Phase::End {
                 return;
             }
-            let port = hand.over.strip_prefix("in").and_then(|own| own.parse().ok());
-            if let Some(j) = port.filter(|&j| i != j && !p.links.contains(&(i, j))) {
-                p.links.push((i, j));
-                p.selected = Some((i, j));
+            let Some(to) = input_at(&hand.over) else { return };
+            let cable = Cable { from, to };
+            if from != to && !patch.cables.contains(&cable) {
+                patch.cables.push(cable);
+                patch.picked_cable = Some(cable);
             }
         });
     }
+
+    fn pick_cable(&self, cable: Cable) {
+        self.patch.update(|patch| patch.picked_cable = Some(cable));
+    }
+
+    fn remove_picked_cable(&self) {
+        self.patch.update(|patch| {
+            if let Some(picked) = patch.picked_cable.take() {
+                patch.cables.retain(|cable| *cable != picked);
+            }
+        });
+    }
+}
+
+/// The box whose input has this key: `in2` is that of the third one.
+fn input_at(area_key: &str) -> Option<usize> {
+    area_key.strip_prefix("in")?.parse().ok()
+}
+
+fn dotted_ground() -> Drawing {
+    let [width, height] = BAY_SIZE;
+    let mut ground = Drawing::new(width, height).rect([0.0, 0.0], BAY_SIZE, 8.0, Color::Surface);
+    for column in 1..28 {
+        for row in 1..15 {
+            ground = ground.circle([column as f32 * 19.5, row as f32 * 20.0], 1.0, Color::Line);
+        }
+    }
+    ground
+}
+
+fn node_box(area: Area, box_index: usize, corner: [f32; 2]) -> Area {
+    let name = NAMES[box_index];
+    let [left, top] = corner;
+    let title = Drawing::default().text([left + 17.0, top + 15.0], name, 19.0, Color::Text);
+    area.rect(corner, BOX_SIZE)
+        .corners(Corners::Control)
+        .fill(Color::CONTROL)
+        .edge(1.0, Color::EDGE)
+        .draws(title)
+        .named(name)
+        .on(Drag, MatchDay::move_box.with(box_index))
+}
+
+fn input_port(area: Area, box_index: usize, patch: &Patch) -> Area {
+    area.circle(patch.input_of(box_index), 8.0)
+        .fill(Color::Surface)
+        .edge(2.0, BLUE)
+        .hint(format!("{} input", NAMES[box_index]))
+}
+
+/// A cable is pulled out of it.
+fn output_port(area: Area, box_index: usize, patch: &Patch) -> Area {
+    area.circle(patch.output_of(box_index), 8.0)
+        .fill(BLUE)
+        .named(format!("{} output", NAMES[box_index]))
+        .on(Drag, MatchDay::pull_cable.with(box_index))
+}
+
+fn plugged_cable(area: Area, cable: Cable, patch: &Patch) -> Area {
+    let color = if patch.picked_cable == Some(cable) { GOLD } else { BLUE };
+    cable_line(area, patch.output_of(cable.from), patch.input_of(cable.to), color)
+        .named(cable_name(cable))
+        .when(Hover, |look| look.edge(5.0, GOLD))
+        .on_click(MatchDay::pick_cable.with(cable))
+}
+
+/// A line that leaves to the right and arrives from the left.
+fn cable_line(area: Area, start: [f32; 2], end: [f32; 2], color: Color) -> Area {
+    let leaves_towards = [start[0] + 54.0, start[1]];
+    let arrives_from = [end[0] - 54.0, end[1]];
+    area.path(path(start).curve(leaves_towards, arrives_from, end))
+        .found_within(9.0)
+        .edge(3.5, color)
+        .round_ends()
+}
+
+fn status_line(patch: &Patch) -> View {
+    let cable_count = label(format!("{} cables", patch.cables.len()));
+    let picked = patch.picked_cable.map(|cable| small(format!("{} selected", cable_name(cable))));
+    row((cable_count, spacer(), picked))
+}
+
+fn cable_name(cable: Cable) -> String {
+    format!("{} to {}", NAMES[cable.from], NAMES[cable.to])
 }
 
 #[cfg(test)]
@@ -152,24 +238,24 @@ mod tests {
     #[test]
     fn move_mix_wire_mic_then_remove_the_wire() {
         let mut app = TestApp::<MatchDay>::new();
-        let mut p = app.page("nodes");
-        p.by_hand_at(
+        let mut page = app.page("nodes");
+        page.by_hand_at(
             "Mix",
             Drag,
             HandAt { at: [20., -22.], phase: Phase::End, ..Default::default() },
         );
         let pull = HandAt { at: [185., 183.], phase: Phase::Move, ..Default::default() };
-        p.by_hand_at("out1", Drag, pull.clone()).shot("wiring");
+        page.by_hand_at("out1", Drag, pull.clone()).shot("wiring");
         let gone = HandAt { over: "in2".into(), phase: Phase::Cancel, ..pull };
-        p.by_hand_at("out1", Drag, gone);
-        assert!(p.sees("2 cables"), "nothing comes of a drag that is cancelled");
+        page.by_hand_at("out1", Drag, gone);
+        assert!(page.sees("2 cables"), "nothing comes of a drag that is cancelled");
         let drop = HandAt { over: "in2".into(), phase: Phase::End, ..Default::default() };
-        p.by_hand_at("out1", Drag, drop);
-        assert!(p.sees("3 cables"));
-        p.by_hand("0-2", Click);
-        assert!(p.sees("Game to Mix selected"));
-        shots(&mut p, "routing");
-        p.focuses("Patch bay").by_hand("Patch bay", Key::DELETE);
-        assert!(p.sees("2 cables"));
+        page.by_hand_at("out1", Drag, drop);
+        assert!(page.sees("3 cables"));
+        page.by_hand("0-2", Click);
+        assert!(page.sees("Game to Mix selected"));
+        shots(&mut page, "routing");
+        page.focuses("Patch bay").by_hand("Patch bay", Key::DELETE);
+        assert!(page.sees("2 cables"));
     }
 }

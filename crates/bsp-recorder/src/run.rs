@@ -54,7 +54,7 @@ use bsp_ipc::{IpcServer, RECORDER, SingleInstance, default_pipe_name, host_pipe_
 use bsp_model::control::Pipeline;
 use bsp_model::control::codec_test::TestedGpu;
 use bsp_model::settings::{HotkeyAction, HotkeySettings, Settings};
-use bsp_model::time::{Clock, QpcClock, Timestamp};
+use bsp_model::time::{Clock, QpcClock};
 use bsp_process::CpuSetChoice;
 use bsp_store::AppPaths;
 use bsp_store::logging::{self, RECORDER_LOG};
@@ -136,7 +136,7 @@ pub fn run(
     let tested = tested_codecs(&paths);
     let queue = ControlQueue::new();
     let server = start_server(&queue, &clock, host.clone());
-    let (capture, (depth, reader), front) = input_log(&loaded.settings, clock.now());
+    let (capture, (depth, reader), front) = input_log(&loaded.settings, Arc::clone(&clock));
     let shell = match Shell::start(queue.clone(), Arc::clone(&clock), Some(capture)) {
         Ok(shell) => Some(shell),
         Err(e) => {
@@ -265,10 +265,11 @@ fn tested_codecs(paths: &AppPaths) -> Vec<TestedGpu> {
 /// reader, and the look at whose input is kept, which both writers share.
 fn input_log(
     settings: &Settings,
-    now: Timestamp,
+    clock: Arc<dyn Clock>,
 ) -> (InputCapture, (DepthWriter, LogReader), Arc<Front>) {
-    let (writer, depth, reader) = InputLog::start_with_depth(now, longest_replay_buffer(settings));
-    let front = Arc::new(Front::new(Box::new(platform::foreground_pid)));
+    let (writer, depth, reader) =
+        InputLog::start_with_depth(clock.now(), longest_replay_buffer(settings));
+    let front = Arc::new(Front::new(clock, Box::new(platform::foreground_pid)));
     let capture = InputCapture::new(writer, reader.clone(), Arc::clone(&front));
     (capture, (depth, reader), front)
 }

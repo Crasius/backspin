@@ -3,6 +3,7 @@
 
 pub(crate) mod board;
 pub(crate) mod card;
+pub(crate) mod clips;
 pub(crate) mod found;
 pub(crate) mod items;
 pub(crate) mod sentence;

@@ -19,118 +19,156 @@ impl Organise {
             hide: t!("collections.hide_tip").into(),
             naming: t!("collections.name").into(),
         };
-        let new = Self::create.with(None);
-        let button = button("").icon(Icon::PLUS).quiet().hint(t!("collections.new_tip"));
-        let list = shelf(names, lines).tools(button.on_click(new.clone()));
+        let create_at_top = Self::create_collection.with(None);
+        let new_button = button("")
+            .icon(Icon::PLUS)
+            .quiet()
+            .hint(t!("collections.new_tip"))
+            .on_click(create_at_top.clone());
+        let list = shelf(names, lines).tools(new_button);
         // Without a list of collections the key says nothing, as the button does.
         if self.can_change() {
-            list.menu([entry(t!("collections.new_name"), new).key("Ctrl+N")])
+            list.menu([entry(t!("collections.new_name"), create_at_top).key("Ctrl+N")])
         } else {
             list
         }
     }
 
     /// What a click on the line of `id` puts on the wall: these clips under the words of
-    /// [`shown`].
+    /// [`wall_of`].
     pub(crate) fn clips_in(&self, id: Id) -> Vec<ClipId> {
-        self.index().clips(id, self.has_inside(id)).to_vec()
+        self.index().clips(id, self.has_clips_from_inside(id)).to_vec()
     }
 
+    /// A line for each collection in `parent`, with those inside it as lines of its own.
     fn lines(&self, tree: &Tree, parent: Option<Id>, index: &Index) -> Vec<View> {
-        let naming = self.naming.get();
-        let line = |own: &Collection| {
-            let (id, shows) = (own.id, shown(tree, own));
-            let path = shows.title.clone();
-            let count = index.clips(id, true).len();
-            let tools = (
-                button("")
-                    .icon(Icon::PLUS)
-                    .quiet()
-                    .hint(t!("collections.sub_tip"))
-                    .on_click(Self::create.with(Some(id))),
-                menu("", Self::entries(id)).icon(Icon::DOTS_THREE).hint(t!("collections.more_tip")),
-            );
-            let line = item(&own.name, self.lines(tree, Some(id), index))
-                .key(id)
-                .named(format!("{}, {}", own.name, t!("clips", count)))
-                .icon(if own.rules.is_some() { Icon::FUNNEL_SIMPLE } else { Icon::STACK })
-                .trailing(count)
-                .showing(shows, Self::clips_in.with(id))
-                .tools(tools)
-                .menu(Self::entries(id))
-                .renamed(Self::rename.with(id))
-                .renaming(naming == Some(id));
-            drops(line, tree, own, &path)
-        };
-        tree.children(parent).map(line).collect()
+        let mut lines = Vec::new();
+        for collection in tree.children(parent) {
+            let inside = self.lines(tree, Some(collection.id), index);
+            lines.push(self.line(tree, collection, index, inside));
+        }
+        lines
     }
 
-    fn add_clips(&self, id: Id, clips: Vec<ClipId>) -> Result {
-        self.file(&clips, Filing::into(id))
+    // Not a part of `lines`: that one calls itself for each level, and an add-on's stack is small.
+    #[inline(never)]
+    fn line(&self, tree: &Tree, collection: &Collection, index: &Index, inside: Vec<View>) -> View {
+        let id = collection.id;
+        let count = index.clip_count(id);
+        let has_rules = collection.rules.is_some();
+        let new_inside = button("")
+            .icon(Icon::PLUS)
+            .quiet()
+            .hint(t!("collections.sub_tip"))
+            .on_click(Self::create_collection.with(Some(id)));
+        let more =
+            menu("", Self::entries(id)).icon(Icon::DOTS_THREE).hint(t!("collections.more_tip"));
+
+        let line = item(&collection.name, inside)
+            .key(id)
+            .named(format!("{}, {}", collection.name, t!("clips", count)))
+            .icon(if has_rules { Icon::FUNNEL_SIMPLE } else { Icon::STACK })
+            .trailing(count)
+            .showing(wall_of(tree, collection), Self::clips_in.with(id))
+            .tools((new_inside, more))
+            .menu(Self::entries(id))
+            .renamed(Self::rename_collection.with(id))
+            .renaming(self.collection_being_named.get() == Some(id));
+        drops(line, tree, collection)
+    }
+
+    fn add_clips(&self, id: Id, clip_ids: Vec<ClipId>) -> Result {
+        self.file_clips(&clip_ids, Filing::into(id))
     }
 
     /// Clips dropped with Shift: they leave the collection the wall shows.
     fn move_clips(&self, id: Id, moved: Moved) -> Result {
-        let from = moved.from.parse().ok().filter(|from| *from != id);
-        self.file(&moved.clips, Filing { into: Some(id), out_of: from })
+        let out_of = moved.from.parse().ok().filter(|from| *from != id);
+        self.file_clips(&moved.clips, Filing { into: Some(id), out_of })
     }
 
     fn put(&self, target: Id, carried: Carried) -> Result {
         let id = carried.item.parse()?;
-        self.change(|tree| tree.put(id, carried.spot, target))
+        self.change_collections(|tree| tree.put(id, carried.spot, target))
     }
 
     /// What can be done with a collection, on its line and in its head.
     pub(crate) fn entries(id: Id) -> [Entry; 3] {
         [
             entry(t!("collections.rename"), Self::start_rename.with(id)).key("F2"),
-            entry(t!("collections.new_sub"), Self::create.with(Some(id))).key("Ctrl+Shift+N"),
-            entry(t!("collections.delete"), Self::delete.with(id)).key("Del").danger(),
+            entry(t!("collections.new_sub"), Self::create_collection.with(Some(id)))
+                .key("Ctrl+Shift+N"),
+            entry(t!("collections.delete"), Self::delete_collection.with(id)).key("Del").danger(),
         ]
     }
 }
 
-/// What the wall is called while it shows `own`, and what stands there without a clip.
-pub(crate) fn shown(tree: &Tree, own: &Collection) -> Shows {
+/// What the wall is called while it shows `collection`, and what stands there without a clip.
+pub(crate) fn wall_of(tree: &Tree, collection: &Collection) -> Shows {
     let empty = EmptyWall {
         icon: Some(Icon::STACK),
-        title: t!("collections.empty.title", name = &own.name),
-        text: t!("collections.empty.detail", name = &own.name),
+        title: t!("collections.empty.title", name = &collection.name),
+        text: t!("collections.empty.detail", name = &collection.name),
         way: t!("collections.empty.way").into(),
     };
-    let (title, key) = (tree.path(own.id), own.id.to_string());
-    Shows { title, key, empty: Some(Box::new(empty)), ..Shows::default() }
+    Shows {
+        title: tree.path(collection.id),
+        key: collection.id.to_string(),
+        empty: Some(Box::new(empty)),
+        ..Shows::default()
+    }
 }
 
-/// What can be dropped on the line of `own`, and why something cannot.
-fn drops(line: View, tree: &Tree, own: &Collection, path: &str) -> View {
-    let id = own.id;
-    let clips = |moving: bool| {
-        let path = path.to_owned();
-        move |count: usize| t!("collections.drop.clips", moving, count, path = &path)
-    };
-    let around: Vec<Id> = tree.up_from(id).map(|own| own.id).collect();
-    let cycle = Refusal::IntoItself.to_string();
-    let line = line
-        .takes_clips(clips(false), Organise::add_clips.with(id))
-        .moves_clips(clips(true), Organise::move_clips.with(id))
+/// Where on a line something is dropped, as `refuses` asks for it.
+const ON_LINE: bool = false;
+const BESIDE_LINE: bool = true;
+
+/// What can be dropped on the line of `collection`, and why something cannot.
+fn drops(line: View, tree: &Tree, collection: &Collection) -> View {
+    let id = collection.id;
+    let path = &tree.path(id);
+    let mut line = line
+        .takes_clips(
+            |count| t!("collections.drop.clips", moving = false, count, path),
+            Organise::add_clips.with(id),
+        )
+        .moves_clips(
+            |count| t!("collections.drop.clips", moving = true, count, path),
+            Organise::move_clips.with(id),
+        )
         .drags(id)
         .takes_items(t!("collections.drop.into", path), Organise::put.with(id))
-        .takes_beside(t!("collections.drop.here"))
-        .refuses(&around, false, &cycle)
-        .refuses(around.iter().skip(1), true, &cycle);
-    let line = taken(tree, Some(id)).fold(line, |line, (same, why)| line.refuses(same, false, why));
-    taken(tree, own.parent).fold(line, |line, (same, why)| line.refuses(same, true, why))
+        .takes_beside(t!("collections.drop.here"));
+
+    let itself_and_outer: Vec<Id> = tree.up_from(id).map(|outer| outer.id).collect();
+    let outer_only = itself_and_outer.iter().skip(1);
+    let into_itself = Refusal::IntoItself.to_string();
+    line = line.refuses(&itself_and_outer, ON_LINE, &into_itself);
+    line = line.refuses(outer_only, BESIDE_LINE, &into_itself);
+    for (same_name, reason) in reasons_against_dropping(tree, Some(id)) {
+        line = line.refuses(same_name, ON_LINE, reason);
+    }
+    for (same_name, reason) in reasons_against_dropping(tree, collection.parent) {
+        line = line.refuses(same_name, BESIDE_LINE, reason);
+    }
+    line
 }
 
 /// For each collection in `parent` those that cannot join it because they are called the same, and
 /// why.
-fn taken(tree: &Tree, parent: Option<Id>) -> impl Iterator<Item = (Vec<Id>, String)> {
-    tree.children(parent).filter_map(|own| {
-        let lower = own.name.to_lowercase();
-        let others = tree.collections.iter().filter(|other| other.id != own.id);
-        let same = others.filter(|other| other.name.to_lowercase() == lower).map(|other| other.id);
-        let same: Vec<Id> = same.collect();
-        (!same.is_empty()).then(|| (same, Refusal::Taken(own.name.clone()).to_string()))
-    })
+fn reasons_against_dropping(tree: &Tree, parent: Option<Id>) -> Vec<(Vec<Id>, String)> {
+    let mut reasons = Vec::new();
+    for child in tree.children(parent) {
+        let name = child.name.to_lowercase();
+        let same_name: Vec<Id> = tree
+            .collections
+            .iter()
+            .filter(|other| other.id != child.id && other.name.to_lowercase() == name)
+            .map(|other| other.id)
+            .collect();
+        if !same_name.is_empty() {
+            reasons.push((same_name, Refusal::Taken(child.name.clone()).to_string()));
+        }
+    }
+    reasons
 }

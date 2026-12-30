@@ -295,7 +295,7 @@ pub fn draw(
     let mut page = ui.new_child(UiBuilder::new().id_salt(salt).max_rect(rect));
     page.set_clip_rect(rect.intersect(ui.clip_rect()));
     let places = &app.host.places;
-    let mut parts = AppParts::new(&app.library, &app.pictures);
+    let mut parts = AppParts::new(&app.library);
     let mut painter = Painter::new(places, &mut app.pictures, &mut parts);
     if added.contribution.place == Place::Page {
         let has_ground = places.look_of(&added.addon).is_some();

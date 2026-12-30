@@ -69,6 +69,10 @@ impl Widget for Item<'_> {
 
 /// Whether one of the lines in `parent` has something to fold.
 pub fn has_carets(parent: &Node) -> bool {
-    let folds = |line: &Node| line.children.iter().any(|own| !own.kind.is_nothing());
-    parent.children.iter().any(|child| matches!(child.kind, Kind::Item { .. }) && folds(child))
+    parent.children.iter().any(folds)
+}
+
+/// Whether a node is a line with something to fold.
+pub(crate) fn folds(node: &Node) -> bool {
+    matches!(node.kind, Kind::Item { .. }) && node.children.iter().any(|own| !own.kind.is_nothing())
 }

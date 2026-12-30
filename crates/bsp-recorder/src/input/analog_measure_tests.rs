@@ -81,7 +81,10 @@ impl HidApi for FedHid {
                         reports.push(&bytes);
                     }
                     Ok(Fed::Wake) => self.woken = true,
-                    Err(_) => break,
+                    Err(_) => {
+                        reports.complete();
+                        break;
+                    }
                 }
             }
             if !reports.is_empty() {
@@ -122,7 +125,7 @@ fn feed(rate: i64) -> DepthSummary {
     let (feeder, feed) = sync_channel(1 << 16);
     let (done, ended) = sync_channel(1);
     let asked = Arc::new(Asked::default());
-    let front = Front::new(Box::new(platform::foreground_pid));
+    let front = Front::new(Arc::clone(&clock), Box::new(platform::foreground_pid));
     front.follow(platform::foreground_pid().expect("a window is in front"));
     let parts = Parts {
         clock: Arc::clone(&clock),

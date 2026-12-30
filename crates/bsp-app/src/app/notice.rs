@@ -192,6 +192,11 @@ fn health_alert(issue: &HealthIssue, pushed: &[String]) -> Option<Alert> {
         HealthIssue::DiskLow { free } => {
             (t!("notice.disk_low", free = free.to_string()), Section::Storage, Tone::Warning)
         }
+        HealthIssue::BufferDriveBehind { lost } => (
+            t!("notice.buffer_drive", lost = lost.to_string()),
+            Section::Recording,
+            Tone::Warning,
+        ),
         HealthIssue::GsiPortInUse { port } => {
             (t!("notice.port", port = *port, games = joined(pushed)), Section::Games, Tone::Warning)
         }
@@ -385,6 +390,7 @@ mod tests {
             (HealthIssue::EncoderFailed { detail: "0x887A0005".to_owned() }, Section::General),
             (HealthIssue::AudioDeviceLost { track: AudioTrackKind::Microphone }, Section::Audio),
             (HealthIssue::DiskLow { free: ByteSize::from_gib(2) }, Section::Storage),
+            (HealthIssue::BufferDriveBehind { lost: TimeSpan::from_secs(4) }, Section::Recording),
             (HealthIssue::GsiPortInUse { port: 3001 }, Section::Games),
             (HealthIssue::IntegrationSilent { game: GameId::new("cs2") }, Section::Games),
             (HealthIssue::HotkeyTaken { action: HotkeyAction::SaveClip }, Section::Hotkeys),

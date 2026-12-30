@@ -3,6 +3,8 @@
 //! wrappers (the `windows` interface types release on drop) and no raw pointer leaves here.
 
 mod adapter_type;
+#[cfg(test)]
+pub(crate) mod compile;
 pub(crate) mod compute;
 pub(crate) mod device;
 #[cfg(test)]

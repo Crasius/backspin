@@ -5,7 +5,8 @@
 //!   to a full channel and a burst of reloads applies only the newest.
 //! - **Commands** that find the channel full fail at once with `CommandFailed`.
 //! - **`status`** copies what the control thread published at its last tick or change.
-//! - **`gpus`** answers from the probe cache the control thread fills at its start.
+//! - **`gpus`** answers from what the cards' encoders said before and asks only a card with a new
+//!   driver (`crate::devices`), on the caller's thread.
 //! - **The input log** ([`Engine::set_input`]) goes to a latest-value slot like the settings.
 //!   It is not part of [`Pipeline`]: `bsp-model` cannot name `bsp-input`, which builds on it.
 //! - **`shutdown`** waits for the control thread, which finishes a running recording and the
@@ -33,6 +34,7 @@ use crate::control::{
     self, AddonDoor, CONTROL_MESSAGES, ControlMessage, ControlStart, InputHandOver, RunBook, Scope,
     Shared, TellHost,
 };
+use crate::devices::Devices;
 
 /// Why the engine did not start.
 #[derive(Debug, thiserror::Error)]
@@ -149,7 +151,7 @@ impl Engine {
         (scope, host): (Scope, HostSide),
     ) -> Result<Self, EngineError> {
         let (sender, receiver) = mpsc::sync_channel(CONTROL_MESSAGES);
-        let shared = Arc::new(Shared::new());
+        let shared = Arc::new(Shared::new(Devices::kept_in(paths.encoders_file())));
         let sink = Arc::new(sink);
         let events = Arc::clone(&sink);
         let clock = SharedClock::new(clock);

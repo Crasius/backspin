@@ -69,6 +69,7 @@ pub fn is_error(issue: &HealthIssue) -> bool {
         | HealthIssue::EncoderFailed { .. } => true,
         HealthIssue::AudioDeviceLost { .. }
         | HealthIssue::DiskLow { .. }
+        | HealthIssue::BufferDriveBehind { .. }
         | HealthIssue::GsiPortInUse { .. }
         | HealthIssue::IntegrationSilent { .. }
         | HealthIssue::HotkeyTaken { .. }
@@ -106,6 +107,9 @@ pub fn issue_text(issue: &HealthIssue, catalog: &GameCatalog) -> String {
         HealthIssue::AudioDeviceLost { track } => t!("issue.audio_device", track = track.label()),
         HealthIssue::GameAudioWholeSystem => t!("issue.whole_system").to_owned(),
         HealthIssue::DiskLow { free } => t!("issue.disk", free = free.to_string()),
+        HealthIssue::BufferDriveBehind { lost } => {
+            t!("issue.buffer_drive", lost = lost.to_string())
+        }
         HealthIssue::GsiPortInUse { port } => t!("issue.port", port = port.to_string()),
         HealthIssue::IntegrationSilent { game } => t!("issue.silent", game = catalog.name_of(game)),
         HealthIssue::HotkeyTaken { action } => t!("issue.hotkey", action = action.label()),

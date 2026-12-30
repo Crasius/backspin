@@ -262,7 +262,7 @@ impl PacketReader<'_> {
         let bytes = match block {
             Some(Shared::Ram(block)) => block.bytes(),
             Some(&Shared::Disk { slot, used }) => self.read_block(packet.block, slot, used)?,
-            None => &[],
+            Some(Shared::GivenUp) | None => &[],
         };
         bytes.get(start..end).ok_or_else(|| io::Error::other("a packet outside its snapshot"))
     }

@@ -122,9 +122,9 @@ fn parks(target: CaptureTarget) -> Readings {
 }
 
 /// A sink that sends each frame's stamp, and its receiver.
-fn counting_sink() -> (impl FnMut(&CapturedFrame<'_>) + Send + 'static, Receiver<Timestamp>) {
+fn counting_sink() -> (impl FnMut(CapturedFrame) + Send + 'static, Receiver<Timestamp>) {
     let (tx, rx) = mpsc::channel();
-    let sink = move |frame: &CapturedFrame<'_>| {
+    let sink = move |frame: CapturedFrame| {
         // The receiver outlives the sink while frames are wanted; a send after it is gone has
         // nobody to tell.
         let _receiver_gone = tx.send(frame.time);

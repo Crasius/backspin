@@ -1,5 +1,5 @@
 //! The recording feeds: lock-free byte rings (rtrb, single producer, single consumer) from the
-//! encoder thread and the audio encoder thread to the recording writer (crate doc, Queues).
+//! video thread and the audio encoder thread to the recording writer (crate doc, Queues).
 //!
 //! - **Records.** A [`HEADER`]-byte header (stream, flags, payload length, pts in 100 ns) and the
 //!   packet. A record is committed in one piece, so the writer never sees half of one.
@@ -13,10 +13,14 @@
 //!   recording waited for did not come back (`control::live`, A recording waits) or the video's
 //!   format changed under the recording (`crate::ring`, Generations). The writer then ends the
 //!   file at the video's end.
-//! - **Wake.** The producer owns the writer's thread ([`FeedProducer::wakes`]) and unparks it after
-//!   each record, after an overflow and when it goes, cut or not; the writer parks without a
-//!   timeout while it has nothing to read. An unpark takes no lock and allocates nothing, and one
-//!   that comes before the park makes that park return at once, so no wake is lost.
+//! - **Wake.** The producer owns the writer's thread ([`FeedProducer::wakes`]) and unparks it when
+//!   there is work worth a wake: after a video keyframe, which closes the fragment before it, once
+//!   a quarter of the feed came since the last wake, after an overflow and when it goes, cut or
+//!   not. A record alone wakes nobody: the writer would only copy it into the open fragment,
+//!   which reaches the file with the next keyframe, so a wake a packet (300 a second at 144 fps
+//!   with three tracks) made nothing safer. The writer parks without a timeout while it has
+//!   nothing to read. An unpark takes no lock and allocates nothing, and one that comes before the
+//!   park makes that park return at once, so no wake is lost.
 //! - **Copies.** Pushing copies the packet into the ring and allocates nothing. The writer reads
 //!   each record in place ([`FeedConsumer::next`]) and its fragment writer copies the bytes once,
 //!   into the open fragment; only a record split by the ring's wrap, once per turn of the ring,
@@ -120,6 +124,8 @@ impl Drop for Writer {
 pub(crate) struct FeedProducer {
     ring: rtrb::Producer<u8>,
     flags: Arc<Flags>,
+    /// The bytes pushed since the writer was woken (module doc, Wake).
+    unannounced: usize,
     /// Last, so it drops after `ring`: the writer it wakes sees the producer gone.
     writer: Writer,
 }
@@ -133,7 +139,12 @@ pub(crate) struct FeedConsumer {
 pub(crate) fn feed(bytes: usize) -> (FeedProducer, FeedConsumer) {
     let (producer, consumer) = rtrb::RingBuffer::new(bytes);
     let flags = Arc::new(Flags::default());
-    let producer = FeedProducer { ring: producer, flags: Arc::clone(&flags), writer: Writer(None) };
+    let producer = FeedProducer {
+        ring: producer,
+        flags: Arc::clone(&flags),
+        unannounced: 0,
+        writer: Writer(None),
+    };
     (producer, FeedConsumer { ring: consumer, flags })
 }
 
@@ -162,7 +173,11 @@ impl FeedProducer {
         let (first, second) = chunk.as_mut_slices();
         scatter([&header, data], first, second);
         chunk.commit_all();
-        self.writer.wake();
+        self.unannounced += total;
+        if keyframe || self.unannounced >= self.ring.buffer().capacity() / 4 {
+            self.unannounced = 0;
+            self.writer.wake();
+        }
         true
     }
 
@@ -179,6 +194,22 @@ impl FeedProducer {
 }
 
 impl FeedConsumer {
+    /// The pts of the next record, which stays in the ring; `None` when none waits.
+    pub(crate) fn next_pts(&mut self) -> Option<Timestamp> {
+        self.header().map(|(_, pts, _, _)| pts)
+    }
+
+    /// The next record's header. Nothing is committed: it stays until its payload is read.
+    fn header(&mut self) -> Option<(Stream, Timestamp, bool, usize)> {
+        let mut header = [0_u8; HEADER];
+        let chunk = self.ring.read_chunk(HEADER).ok()?;
+        let (first, second) = chunk.as_slices();
+        for (slot, byte) in header.iter_mut().zip(first.iter().chain(second)) {
+            *slot = *byte;
+        }
+        decode_header(&header)
+    }
+
     /// Hands the next whole record to `take` and returns what it returns; `None` when none is
     /// complete yet. The payload is borrowed from the ring; only one split by the ring's wrap is
     /// copied, into `scratch` (module doc).
@@ -187,16 +218,7 @@ impl FeedConsumer {
         scratch: &mut Vec<u8>,
         take: impl FnOnce(Record<'_>) -> R,
     ) -> Option<R> {
-        let mut header = [0_u8; HEADER];
-        {
-            let chunk = self.ring.read_chunk(HEADER).ok()?;
-            let (first, second) = chunk.as_slices();
-            for (slot, byte) in header.iter_mut().zip(first.iter().chain(second)) {
-                *slot = *byte;
-            }
-            // Not committed: the header stays until its payload is complete too.
-        }
-        let (stream, pts, keyframe, len) = decode_header(&header)?;
+        let (stream, pts, keyframe, len) = self.header()?;
         let chunk = self.ring.read_chunk(HEADER + len).ok()?;
         let (first, second) = chunk.as_slices();
         let data = if second.is_empty() {

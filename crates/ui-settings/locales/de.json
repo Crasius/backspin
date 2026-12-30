@@ -354,6 +354,7 @@
     "device_lost": "Die Spur „{track}“ hat ihr Gerät verloren.",
     "whole_system": "Dieses Windows kann das Spiel nicht einzeln aufnehmen, die Spielspur enthält den ganzen Ton deines PCs.",
     "disk_low": "Auf dem Clip-Laufwerk sind nur noch {free} frei.",
+    "buffer_drive": "Das Laufwerk des Replay-Puffers kam nicht hinterher, deshalb fehlen darin {lost}.",
     "port_in_use": "Ein anderes Programm nutzt Port {port}, an den die Spiel-Integrationen melden.",
     "key_held": "Ein anderes Programm belegt das Tastenkürzel von „{action}“.",
     "folder_gone": "In den Clip-Ordner {folder} lässt sich nicht schreiben, neue Clips landen in {fallback}."

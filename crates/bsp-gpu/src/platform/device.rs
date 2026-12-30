@@ -5,9 +5,9 @@
 //! for the recorder, the settings' GPU row, the decoders and the export alike. A chosen GPU that
 //! is not there gives way to the high-performance adapter in [`Adapter::find`], the same for all.
 //!
-//! Created with BGRA support (WGC surfaces are BGRA8), video support, feature level `11_1` or `11_0`
-//! (`cs_5_0`) and multithread protection on (the capture callback copies on the WGC thread while
-//! the conversion thread dispatches, both on the immediate context). Before the device the process
+//! Created with BGRA support (WGC surfaces are BGRA8), video support, feature level `11_1` or
+//! `11_0` (`cs_5_0`) and multithread protection on (WGC works on the device on its own thread
+//! while the video thread dispatches, both on the immediate context). Before the device the process
 //! takes the GPU class [`GPU_CLASS`] here, not in the recorder's process tuning: the
 //! class is the process's ("sets the scheduling priority for a process" \[docs:
 //! `D3DKMTSetProcessSchedulingPriorityClass`\]), the encoder's contexts included \[untested\], and
@@ -15,6 +15,14 @@
 //! the tests run the one path. Every device sets the same value. The formats the conversion writes
 //! are checked here, so a missing capability fails at start with its name instead of at the first
 //! frame.
+//!
+//! **Threads.** NVIDIA's driver starts 35 threads with a device and 32 more once an encoder session
+//! runs on it, which encode commands beside the caller and wake for every submission. The recorder
+//! submits two small command buffers a frame from one thread, so they only cost it wake-ups on the
+//! processors the game wants. `D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS`
+//! ("prevents multiple threads from being created" \[docs\], not recommended for general use)
+//! keeps the 32 away: a 1440p window at 144 fps recorded at 60 took 98 threads and 1,469 to 1,704
+//! context switches a second without it, 63 threads and 850 to 1,013 with it \[measured\].
 #![expect(unsafe_code, reason = "DXGI and D3D11 calls to pick the adapter and create the device")]
 
 use bsp_model::settings::GpuChoice;
@@ -24,12 +32,13 @@ use windows::Win32::Graphics::Direct3D::{
     D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1,
 };
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
-    D3D11_FEATURE_DATA_FORMAT_SUPPORT2, D3D11_FEATURE_FORMAT_SUPPORT2, D3D11_FORMAT_SUPPORT,
-    D3D11_FORMAT_SUPPORT_RENDER_TARGET, D3D11_FORMAT_SUPPORT_TEXTURE2D,
-    D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW, D3D11_FORMAT_SUPPORT2_UAV_TYPED_STORE,
-    D3D11_SDK_VERSION, D3D11CreateDevice, ID3D11Device, ID3D11Device3, ID3D11DeviceContext,
-    ID3D11Multithread,
+    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_FLAG,
+    D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS,
+    D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_FEATURE_DATA_FORMAT_SUPPORT2,
+    D3D11_FEATURE_FORMAT_SUPPORT2, D3D11_FORMAT_SUPPORT, D3D11_FORMAT_SUPPORT_RENDER_TARGET,
+    D3D11_FORMAT_SUPPORT_TEXTURE2D, D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW,
+    D3D11_FORMAT_SUPPORT2_UAV_TYPED_STORE, D3D11_SDK_VERSION, D3D11CreateDevice, ID3D11Device,
+    ID3D11Device3, ID3D11DeviceContext, ID3D11Multithread,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT, DXGI_FORMAT_AYUV, DXGI_FORMAT_NV12, DXGI_FORMAT_R8_UNORM, DXGI_FORMAT_R8G8_UNORM,
@@ -169,7 +178,7 @@ impl GpuDevice {
         &self.device
     }
 
-    /// The immediate context; one thread binds compute state on it (the conversion thread).
+    /// The immediate context; one thread binds compute state on it (the video thread).
     pub fn context(&self) -> &ID3D11DeviceContext {
         &self.context
     }
@@ -366,6 +375,13 @@ fn adapter_info(adapter: &IDXGIAdapter1) -> Result<(AdapterInfo, bool), GpuError
     Ok((info, software))
 }
 
+/// How the device is made (module doc).
+const FLAGS: D3D11_CREATE_DEVICE_FLAG = D3D11_CREATE_DEVICE_FLAG(
+    D3D11_CREATE_DEVICE_BGRA_SUPPORT.0
+        | D3D11_CREATE_DEVICE_VIDEO_SUPPORT.0
+        | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS.0,
+);
+
 fn create_device(adapter: &IDXGIAdapter1) -> Result<(ID3D11Device, ID3D11DeviceContext), GpuError> {
     let levels = [D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0];
     let mut device = None;
@@ -378,7 +394,7 @@ fn create_device(adapter: &IDXGIAdapter1) -> Result<(ID3D11Device, ID3D11DeviceC
             adapter,
             D3D_DRIVER_TYPE_UNKNOWN,
             HMODULE::default(),
-            D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+            FLAGS,
             Some(&levels),
             D3D11_SDK_VERSION,
             Some(&raw mut device),

@@ -12,7 +12,7 @@
 //!   ([`EventDef::counts_as`]) decides which targets the event satisfies, not how many events
 //!   a source sends. A streak is counted from the moments, so no event has a streak's kind.
 //! - **Plain data.** An event is `Copy` and holds no heap data: a `'static` reference, two
-//!   numbers and a time. The detector's event leaves the conversion thread by value, without
+//!   numbers and a time. The detector's event leaves the video thread by value, without
 //!   an allocation (rule `pipeline`, PL-03).
 //! - **Not a stored format.** An event lives inside the recorder's process. What a clip keeps
 //!   of it is its marker (`crate::clip::marker`), which stores the kind's id.

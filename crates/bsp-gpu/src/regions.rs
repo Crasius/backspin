@@ -45,8 +45,9 @@
 //!   rows of 65,535. The mask limit holds a layout to 2^30 cells, so the rows stay within the
 //!   limit as well.
 //! - **Flow:** [`RegionStats::submit`] clears the output buffer, dispatches the groups, copies the
-//!   buffer into the next of [`READBACK_SLOTS`] staging buffers and flushes, at the detector rate
-//!   (at most 10 Hz). [`RegionStats::poll`] maps the oldest pending copy with `DO_NOT_WAIT` and
+//!   buffer into the next of [`READBACK_SLOTS`] staging buffers, at the detector rate (at most
+//!   10 Hz). The commands reach the card with the encoder's next frame, not in a buffer of their
+//!   own. [`RegionStats::poll`] maps the oldest pending copy with `DO_NOT_WAIT` and
 //!   scatters it into the caller's masks, or returns `None` while the GPU is behind. With three
 //!   slots a result is read about two submissions later; a fourth submission before any read
 //!   overwrites the oldest result and counts it ([`RegionStats::dropped`]).
@@ -61,14 +62,13 @@ use bsp_model::units::{CaptureFormat, FrameSize};
 use crate::error::GpuError;
 use crate::pending::PendingRing;
 use crate::platform::compute::{
-    ComputeShader, ConstantBuffer, FloatRules, MAX_GROUPS_PER_DIMENSION, Pass, dispatch,
+    ComputeShader, ConstantBuffer, MAX_GROUPS_PER_DIMENSION, Pass, dispatch,
 };
 use crate::platform::masks::{MAX_WORDS, MaskBuffers};
 use crate::platform::{CaptureTexture, GpuDevice};
+use crate::shaders;
 use crate::timer::GpuTimer;
 use crate::tone::{self, ToneState};
-
-const SHADER: &str = include_str!("shaders/regions.hlsl");
 
 /// Regions per pass at most (`MAX_REGIONS` in `regions.hlsl`).
 pub const MAX_REGIONS: usize = 8;
@@ -336,12 +336,7 @@ impl RegionStats {
     ) -> Result<Self, GpuError> {
         let layout = RegionLayout::new(regions, classes)?;
         Ok(Self {
-            shader: ComputeShader::compile(
-                device,
-                "regions",
-                &[tone::SOURCE, SHADER].concat(),
-                FloatRules::Ieee,
-            )?,
+            shader: ComputeShader::new(device, shaders::REGIONS)?,
             constants: ConstantBuffer::new(device)?,
             buffers: MaskBuffers::new(device, layout.words, READBACK_SLOTS)?,
             pending: PendingRing::new(),
@@ -414,7 +409,6 @@ impl RegionStats {
         self.timer.end(device);
         let slot = self.pending.push(tag);
         self.buffers.copy_to_staging(device, slot);
-        device.flush();
         Ok(())
     }
 

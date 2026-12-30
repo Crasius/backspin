@@ -94,6 +94,13 @@ pub enum HealthIssue {
     DiskLow {
         free: ByteSize,
     },
+    /// The drive of the replay buffer (SSD mode) fell behind, and the buffer gave up footage that
+    /// waited for it. Shown while the hole is in the buffer: clips over it end or begin there.
+    /// The fix: keep the replay buffer in RAM, or on a drive that is not busy.
+    BufferDriveBehind {
+        /// How much is missing.
+        lost: TimeSpan,
+    },
     /// The port of the push integrations' listener (`IntegrationSettings::gsi_port`, one for every
     /// Game State Integration) is taken by another program.
     GsiPortInUse {

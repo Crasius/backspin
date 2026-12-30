@@ -5,10 +5,10 @@
 //!   or a monitor. The frames are DWM's composition of that item; nothing enters the game.
 //! - **Pool.** A free-threaded `Direct3D11CaptureFramePool` on the caller's device, which `bsp-gpu`
 //!   creates on the game's adapter (PL-06), with [`CaptureOptions::buffers`] textures in the
-//!   start's format (Colour below). The pool is recreated when the content size changes (a resized window, a
-//!   new display mode). Until then a texture can be larger or smaller than the content, so
-//!   [`CapturedFrame::size`] is the region of the texture that holds the picture: the content cut
-//!   to the frame's own surface (`FrameFit`), never to the size the pool was recreated with. A
+//!   start's format (Colour below). The pool is recreated when the content size changes (a resized
+//!   window, a new display mode). Until then a texture can be larger or smaller than the content,
+//!   so [`CapturedFrame::size`] is the region of the texture that holds the picture: the content
+//!   cut to the frame's own surface (`FrameFit`), never to the size the pool was recreated with. A
 //!   surface has the pool's size \[docs: "always the size specified when creating (or
 //!   recreating)" the pool\] and a recreation discards the frames in the pool \[docs\], yet while
 //!   the picture was cut to the pool's size the engine got a 3826x2153 surface with a 3842x2192
@@ -33,12 +33,15 @@
 //!   changed display is rebuilt then and only then (Park: every start of a WGC session costs
 //!   GPU memory, so an unchanged display never rebuilds). [`SessionSetup::format`] and every
 //!   [`CapturedFrame::format`] say which it is.
-//! - **Sink.** `FnMut(&CapturedFrame) + Send`, called on WGC's worker thread for each frame with
-//!   the pool buffer's texture, valid only during the call, its picture size and its
-//!   `SystemRelativeTime` stamp (QPC, PL-04). It must return quickly: the engine copies the
-//!   texture into a pooled one and returns (PL-01). While the sink holds a buffer the pool has one
-//!   fewer; with every buffer held WGC skips compositions. Calls never overlap. Once
-//!   [`CaptureSession::stop`] returns the sink has been dropped and is never called again.
+//! - **Sink.** `FnMut(CapturedFrame) + Send`, called on WGC's worker thread for each frame with
+//!   the pool's buffer ([`CaptureBuffer`]), its picture size and its `SystemRelativeTime` stamp
+//!   (QPC, PL-04). It must return quickly (PL-01). The buffer is the caller's until it drops,
+//!   on whatever thread, and the picture in it stays: WGC composes only into a buffer that went
+//!   back. While one is held the pool has one fewer; with every buffer held WGC skips
+//!   compositions, so the caller asks for as many as it holds at once and one more
+//!   ([`CaptureOptions::buffers`]). A held buffer outlives a recreation of the pool, a park and
+//!   the session's stop. Calls never overlap. Once [`CaptureSession::stop`] returns the sink has
+//!   been dropped and is never called again.
 //! - **Device threads.** A sink that uses the immediate context while another thread uses it too
 //!   needs the device's multithread protection (`ID3D11Multithread`); the device's owner sets it.
 //! - **Rate.** `MinUpdateInterval` caps WGC's delivery rate where Windows has it (24H2 and later,
@@ -110,6 +113,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 
 use bsp_model::time::{TimeSpan, Timestamp};
 use bsp_model::units::{CaptureFormat, FrameRate, FrameSize};
+use windows::Graphics::Capture::Direct3D11CaptureFrame;
 use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11Texture2D};
 
 use crate::platform::{colour, desktop, wgc};
@@ -156,7 +160,8 @@ pub fn exclusive_fullscreen(window: isize) -> bool {
 /// How a session captures.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CaptureOptions {
-    /// Frame pool buffers; values outside 1 to 8 are clamped.
+    /// Frame pool buffers, one more than the sink's side holds at once (module doc, Sink); values
+    /// outside 1 to 8 are clamped.
     pub buffers: u32,
     /// Capture the mouse cursor.
     pub cursor: bool,
@@ -179,12 +184,51 @@ impl CaptureOptions {
     }
 }
 
-/// One captured frame, lent to the sink for the length of its call.
-#[derive(Clone, Copy, Debug)]
-pub struct CapturedFrame<'a> {
-    /// The frame pool's buffer. It returns to the pool after the call: copy it, never keep it.
-    pub texture: &'a ID3D11Texture2D,
-    /// The region from the top-left corner of `texture` that holds the picture.
+/// A buffer of the frame pool with the picture in it; it goes back to the pool when this drops
+/// (module doc, Sink).
+#[derive(Debug)]
+pub struct CaptureBuffer {
+    texture: ID3D11Texture2D,
+    /// `None` for a texture that is no pool's ([`CaptureBuffer::of`]).
+    _lent: Option<LentFrame>,
+}
+
+/// A frame of the pool; its buffer goes back when this drops.
+#[derive(Debug)]
+pub(crate) struct LentFrame {
+    pub(crate) frame: Direct3D11CaptureFrame,
+    pub(crate) counters: Arc<CaptureCounters>,
+}
+
+impl Drop for LentFrame {
+    fn drop(&mut self) {
+        if self.frame.Close().is_err() {
+            self.counters.failure();
+        }
+    }
+}
+
+impl CaptureBuffer {
+    pub(crate) fn lent(texture: ID3D11Texture2D, frame: LentFrame) -> Self {
+        Self { texture, _lent: Some(frame) }
+    }
+
+    /// A texture that is no pool's, for the tests of what comes after the capture.
+    pub fn of(texture: ID3D11Texture2D) -> Self {
+        Self { texture, _lent: None }
+    }
+
+    pub fn texture(&self) -> &ID3D11Texture2D {
+        &self.texture
+    }
+}
+
+/// One captured frame, handed to the sink with the buffer it lies in.
+#[derive(Debug)]
+pub struct CapturedFrame {
+    /// The frame pool's buffer: the pool has one less until this drops.
+    pub buffer: CaptureBuffer,
+    /// The region from the top-left corner of the buffer's texture that holds the picture.
     pub size: FrameSize,
     /// The texture's format, the session's (module doc, Colour).
     pub format: CaptureFormat,
@@ -402,7 +446,7 @@ impl CaptureSession {
         sink: S,
     ) -> Result<Self, CaptureError>
     where
-        S: FnMut(&CapturedFrame<'_>) + Send + 'static,
+        S: FnMut(CapturedFrame) + Send + 'static,
     {
         let counters = Arc::new(CaptureCounters::default());
         let (capture, setup) =
@@ -470,7 +514,7 @@ impl CaptureSession {
     /// rebuild, as after a rebuild that did not start.
     pub fn resume<S>(&mut self, sink: S) -> Result<(), CaptureError>
     where
-        S: FnMut(&CapturedFrame<'_>) + Send + 'static,
+        S: FnMut(CapturedFrame) + Send + 'static,
     {
         self.parked = false;
         let Some(capture) = &self.capture else {

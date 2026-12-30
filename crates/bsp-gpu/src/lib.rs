@@ -6,8 +6,8 @@
 //! # Flow per frame
 //!
 //! ```text
-//! WGC surface ─copy_from_surface─► capture lease ─Converter::convert─► NV12 lease ─► NVENC
-//!                                       └─RegionStats::submit (≤ 10 Hz)─► staging ring
+//! WGC surface ─CaptureTexture::of_surface─► view ─Converter::convert─► NV12 lease ─► NVENC
+//!                                             └─RegionStats::submit (≤ 10 Hz)─► staging ring
 //!                                                    RegionStats::poll ─► ClassMasks ─► bsp-detect
 //! ```
 //!
@@ -15,22 +15,21 @@
 //!
 //! - **`bsp-capture`** creates its WGC frame pool on [`GpuDevice::device`]; the device comes from
 //!   [`GpuDevice::new`] with [`AdapterChoice::of_setting`] (the settings' GPU, else the
-//!   high-performance adapter), never "adapter 0". In the frame callback: [`CapturePool::acquire`],
-//!   then [`CaptureTexture::copy_from_surface`] on the lease's texture, release the WGC frame, and
-//!   hand the [`Lease`] with its `Timestamp` to the engine. `None` from `acquire` means the
-//!   converter is behind: drop the frame and count it (the pacer repeats the last one, PL-05).
+//!   high-performance adapter), never "adapter 0". The frame callback hands the surface on as a
+//!   [`CaptureTexture::of_surface`]; the surface goes back to WGC once the passes over it are
+//!   queued.
 //! - **`bsp-engine`** owns an `Arc<GpuDevice>`, the pools, one [`Converter`] and one
-//!   [`RegionStats`] on its conversion thread. It sizes the output with [`output_size`] from the
+//!   [`RegionStats`] on its video thread. It sizes the output with [`output_size`] from the
 //!   content size and the setting, builds the pools with [`TexturePool::new`] and calls
 //!   [`TexturePool::resize`] when the content size changes. Per frame: an output lease,
 //!   [`Converter::convert`], the output lease to the encoder queue, and
 //!   [`Converter::take_mean_gpu_us`] into `PipelineStats::convert_gpu_us`. At the detector rate:
 //!   [`RegionStats::submit`] on the same capture texture; every frame [`RegionStats::poll`] into
 //!   the masks from [`RegionStats::masks`], allocated once.
-//! - **`bsp-encode`** registers each [`OutputTexture::texture`] of [`TexturePool::textures`] once per
-//!   [`TexturePool::generation_id`] (`D3D11_USAGE_DEFAULT`, `DXGI_FORMAT_NV12` or
-//!   `DXGI_FORMAT_AYUV`, bound as render target and unordered access, no CPU access) and maps the leased one per frame. Dropping the
-//!   lease after the packet is out returns the texture.
+//! - **`bsp-encode`** registers each [`OutputTexture::texture`] of [`TexturePool::textures`] once
+//!   per [`TexturePool::generation_id`] (`D3D11_USAGE_DEFAULT`, `DXGI_FORMAT_NV12` or
+//!   `DXGI_FORMAT_AYUV`, bound as render target and unordered access, no CPU access) and maps the
+//!   leased one per frame. Dropping the lease after the packet is out returns the texture.
 //! - **`bsp-detect`** sees only `bsp_model::detect::ClassMasks`; no GPU type reaches it.
 //! - **Settings** list the GPUs with [`list_adapters`].
 //! - **Device loss.** A TDR or a driver update removes the device and every object on it.
@@ -40,8 +39,8 @@
 //! # Threads, waits and memory
 //!
 //! - [`GpuDevice`] is `Send + Sync` and shared through an `Arc`. Multithread protection serialises
-//!   the immediate context, so the capture thread's copies and the conversion thread's dispatches
-//!   may interleave; only the conversion thread binds compute state.
+//!   the immediate context, so what WGC does with its surfaces on its own thread and the video
+//!   thread's work do not mix; only the video thread binds compute state.
 //! - Leases move between threads; a slot returns on the thread that drops it.
 //! - Nothing here waits for the GPU: maps use `DO_NOT_WAIT`, queries `DONOTFLUSH`, and both report
 //!   "not yet" as `None` (PL-01). The only read-backs are the region masks (a few KB per tick),
@@ -62,7 +61,7 @@
 //!
 //! **`bsp-engine`**'s black-capture check (PL-09) runs [`Thumbnails`] at most twice a second: one
 //! more read-back of a few KB besides the region masks and the timers. The pass is a dispatch,
-//! so it runs on the conversion thread, the only one that binds compute state (module
+//! so it runs on the video thread, the only one that binds compute state (module
 //! `thumbnail`).
 
 mod convert;
@@ -71,6 +70,7 @@ mod pending;
 mod platform;
 mod pool;
 mod regions;
+mod shaders;
 mod size;
 mod thumbnail;
 mod timer;
@@ -92,9 +92,6 @@ pub use regions::{MAX_REGIONS, READBACK_SLOTS, RegionStats};
 pub use size::{MAX_DIMENSION, MAX_TAPS, ScalePlan, output_size};
 pub use thumbnail::{ALPHA_PER_WHITE, THUMBNAIL_SIDE, Thumbnails};
 pub use tone::ToneState;
-
-/// The pool of captured frames.
-pub type CapturePool = TexturePool<CaptureTexture>;
 
 /// The pool of conversion outputs, NVENC's inputs.
 pub type OutputPool = TexturePool<OutputTexture>;

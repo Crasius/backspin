@@ -99,10 +99,10 @@ impl Stage {
         };
         let encoder = Encoder::open(device.device(), config).map_err(|e| encoder_failed(&e))?;
         let textures = MAX_QUEUE_DEPTH + SPARE_TEXTURES;
-        let pool =
-            OutputPool::new(&device, FrameSize::new(width, height), OutputFormat::Nv12, textures)
-                .map_err(gpu)?;
-        let upload = Upload::new(&device, width, height)?;
+        let size = FrameSize::new(width, height);
+        let pool = OutputPool::new(&device, size, OutputFormat::Nv12, textures).map_err(gpu)?;
+        let target = pool.textures().first().ok_or(ExportError::Picture("a pool slot"))?;
+        let upload = Upload::new(&device, size, target.texture())?;
         Ok(Self {
             device,
             encoder,

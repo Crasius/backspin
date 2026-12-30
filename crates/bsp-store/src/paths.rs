@@ -124,6 +124,12 @@ impl AppPaths {
         self.local.join("codecs.json")
     }
 
+    /// What the encoder of each graphics card said it encodes. The recorder is its only reader and
+    /// writer.
+    pub fn encoders_file(&self) -> PathBuf {
+        self.local.join("encoders.json")
+    }
+
     /// The user's own pictures of games ([`crate::game_picture`]): the user's own
     /// choice, kept with the settings. Nothing is created.
     pub fn game_pictures_dir(&self) -> PathBuf {

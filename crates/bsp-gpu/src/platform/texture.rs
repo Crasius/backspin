@@ -1,8 +1,9 @@
-//! The two pooled texture kinds and their views.
+//! The two texture kinds the passes work on and their views.
 //!
-//! - [`CaptureTexture`]: the copy of a WGC surface, BGRA8 (SDR) or FP16 scRGB (HDR), with a shader
-//!   resource view for the conversion and the region pass. `D3D11_USAGE_DEFAULT`, shader-resource
-//!   binding only.
+//! - [`CaptureTexture`]: a WGC surface, BGRA8 (SDR) or FP16 scRGB (HDR), read where it is through
+//!   a shader resource view, which WGC's surfaces allow \[measured\]. Until it was read in place
+//!   each frame was copied into a texture of our own, a second render packet a frame on the engine
+//!   the game draws with (`bsp-engine`, `frame::capture`).
 //! - [`OutputTexture`]: the conversion's output and NVENC's input. `D3D11_USAGE_DEFAULT`, no CPU
 //!   access, bound as render target (as NVIDIA's own D3D11 encoder sample creates its inputs; the
 //!   NVENC guide names no bind flag for D3D11 inputs) and as unordered access for the compute
@@ -10,14 +11,18 @@
 //!   chroma plane through an `R8G8_UNORM` view (`CreateUnorderedAccessView1` with a plane slice,
 //!   D3D11.3). AYUV (4:4:4): one packed plane written through an `R8G8B8A8_UNORM` view,
 //!   whose channels are the format's bytes in order: R is Cr (V), G is Cb (U), B is luma, A alpha
-//!   \[docs: `DXGI_FORMAT_AYUV`, "Valid view formats"\].
-#![expect(unsafe_code, reason = "D3D11 texture and view creation and the surface copy")]
+//!   \[docs: `DXGI_FORMAT_AYUV`, "Valid view formats"\]. On an NVIDIA card it has rows below the
+//!   picture up to a multiple of [`NVENC_ROWS`], which nobody writes or reads: without them the
+//!   driver spends a pass of the graphics engine a frame on an AV1 encode of some heights, 1440
+//!   and 720 among them (`bsp_encode`, `platform::nvenc::inputs`, Rows). The encoders of the
+//!   other vendors take a texture of exactly their picture's size.
+#![expect(unsafe_code, reason = "D3D11 texture and view creation")]
 
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_BIND_UNORDERED_ACCESS, D3D11_BOX,
-    D3D11_TEX2D_UAV1, D3D11_TEXTURE2D_DESC, D3D11_UAV_DIMENSION_TEXTURE2D,
-    D3D11_UNORDERED_ACCESS_VIEW_DESC1, D3D11_UNORDERED_ACCESS_VIEW_DESC1_0, D3D11_USAGE_DEFAULT,
-    ID3D11ShaderResourceView, ID3D11Texture2D, ID3D11UnorderedAccessView,
+    D3D11_BIND_RENDER_TARGET, D3D11_BIND_UNORDERED_ACCESS, D3D11_TEX2D_UAV1, D3D11_TEXTURE2D_DESC,
+    D3D11_UAV_DIMENSION_TEXTURE2D, D3D11_UNORDERED_ACCESS_VIEW_DESC1,
+    D3D11_UNORDERED_ACCESS_VIEW_DESC1_0, D3D11_USAGE_DEFAULT, ID3D11ShaderResourceView,
+    ID3D11Texture2D, ID3D11UnorderedAccessView,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT, DXGI_FORMAT_AYUV, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_NV12,
@@ -30,6 +35,16 @@ use bsp_model::units::{CaptureFormat, FrameSize};
 use super::device::GpuDevice;
 use crate::error::{CallContext, GpuError, created};
 use crate::pool::PoolTexture;
+
+/// NVIDIA's PCI vendor id.
+const NVIDIA: u32 = 0x10de;
+/// The rows an output texture has a multiple of on an NVIDIA card (module doc).
+const NVENC_ROWS: u32 = 64;
+
+/// The rows of an output texture for a picture of `height` rows.
+fn output_rows(device: &GpuDevice, height: u32) -> u32 {
+    if device.adapter().vendor == NVIDIA { height.next_multiple_of(NVENC_ROWS) } else { height }
+}
 
 /// The DXGI format of a capture texture; it matches the WGC frame pool's format.
 const fn dxgi(format: CaptureFormat) -> DXGI_FORMAT {
@@ -58,22 +73,60 @@ impl OutputFormat {
     }
 }
 
-/// A pooled copy of a captured frame (module doc).
+/// A captured frame as the passes read it (module doc).
 pub struct CaptureTexture {
     texture: ID3D11Texture2D,
     srv: [Option<ID3D11ShaderResourceView>; 1],
     size: FrameSize,
+    /// The whole texture's size.
+    surface: FrameSize,
     format: CaptureFormat,
 }
 
 impl CaptureTexture {
-    /// The texture, for callers that copy into it themselves.
+    /// The top-left `size` pixels of `surface`, a texture of `device` in `format` and at least
+    /// that large. Creating the view costs the driver some microseconds, so a caller keeps it for
+    /// a surface that comes again.
+    pub fn of_surface(
+        device: &GpuDevice,
+        surface: &ID3D11Texture2D,
+        size: FrameSize,
+        format: CaptureFormat,
+    ) -> Result<Self, GpuError> {
+        let mut desc = D3D11_TEXTURE2D_DESC::default();
+        // SAFETY: a valid texture; the call fills the local struct.
+        unsafe { surface.GetDesc(&raw mut desc) };
+        if desc.Format != dxgi(format) {
+            return Err(GpuError::FormatMismatch {
+                expected: dxgi(format).0,
+                actual: desc.Format.0,
+            });
+        }
+        let whole = FrameSize::new(desc.Width, desc.Height);
+        if whole.width < size.width || whole.height < size.height {
+            return Err(GpuError::SizeMismatch { expected: size, actual: whole });
+        }
+        let mut srv = None;
+        // SAFETY: a valid texture of this device; no desc views the whole resource.
+        unsafe { device.device().CreateShaderResourceView(surface, None, Some(&raw mut srv)) }
+            .context("CreateShaderResourceView")?;
+        let srv = created("CreateShaderResourceView", srv)?;
+        Ok(Self { texture: surface.clone(), srv: [Some(srv)], size, surface: whole, format })
+    }
+
+    /// The surface this reads.
     pub fn texture(&self) -> &ID3D11Texture2D {
         &self.texture
     }
 
+    /// The picture's size.
     pub fn size(&self) -> FrameSize {
         self.size
+    }
+
+    /// The whole surface's size, at least the picture's.
+    pub(crate) fn surface_size(&self) -> FrameSize {
+        self.surface
     }
 
     pub fn format(&self) -> CaptureFormat {
@@ -84,50 +137,16 @@ impl CaptureTexture {
         &self.srv
     }
 
-    /// Copies the top-left `self.size()` pixels of `surface` (a WGC frame surface of the same
-    /// device and format, at least that large) into this texture, on the GPU. The surface may be
-    /// released right after: the copy is queued on the immediate context.
-    pub fn copy_from_surface(
-        &self,
+    /// A texture of its own of `size` and `format` (tests only).
+    #[cfg(test)]
+    pub(crate) fn create(
         device: &GpuDevice,
-        surface: &ID3D11Texture2D,
-    ) -> Result<(), GpuError> {
-        let mut desc = D3D11_TEXTURE2D_DESC::default();
-        // SAFETY: a valid texture; the call fills the local struct.
-        unsafe { surface.GetDesc(&raw mut desc) };
-        if desc.Format != dxgi(self.format) {
-            return Err(GpuError::FormatMismatch {
-                expected: dxgi(self.format).0,
-                actual: desc.Format.0,
-            });
-        }
-        if desc.Width < self.size.width || desc.Height < self.size.height {
-            let actual = FrameSize::new(desc.Width, desc.Height);
-            return Err(GpuError::SizeMismatch { expected: self.size, actual });
-        }
-        let region = D3D11_BOX {
-            left: 0,
-            top: 0,
-            front: 0,
-            right: self.size.width,
-            bottom: self.size.height,
-            back: 1,
-        };
-        // SAFETY: both textures are valid, single-mip, same format, and the box lies inside the
-        // source and fits the destination at (0, 0), as checked above.
-        unsafe {
-            device.context().CopySubresourceRegion(
-                &self.texture,
-                0,
-                0,
-                0,
-                0,
-                surface,
-                0,
-                Some(&raw const region),
-            );
-        };
-        Ok(())
+        size: FrameSize,
+        format: CaptureFormat,
+    ) -> Result<Self, GpuError> {
+        let bind = windows::Win32::Graphics::Direct3D11::D3D11_BIND_SHADER_RESOURCE.0;
+        let texture = create_texture(device, size, dxgi(format), bind)?;
+        Self::of_surface(device, &texture, size, format)
     }
 
     /// Fills the texture with tightly packed BGRA8 rows (tests only: shipped frames come from WGC).
@@ -197,24 +216,6 @@ fn half_bits(value: f32) -> u16 {
     sign | (biased << 10) | (steps - 1024)
 }
 
-impl PoolTexture for CaptureTexture {
-    type Format = CaptureFormat;
-
-    fn create(
-        device: &GpuDevice,
-        size: FrameSize,
-        format: CaptureFormat,
-    ) -> Result<Self, GpuError> {
-        let texture = create_texture(device, size, dxgi(format), D3D11_BIND_SHADER_RESOURCE.0)?;
-        let mut srv = None;
-        // SAFETY: a valid texture of this device; no desc views the whole resource.
-        unsafe { device.device().CreateShaderResourceView(&texture, None, Some(&raw mut srv)) }
-            .context("CreateShaderResourceView")?;
-        let srv = created("CreateShaderResourceView", srv)?;
-        Ok(Self { texture, srv: [Some(srv)], size, format })
-    }
-}
-
 /// A pooled conversion output (module doc).
 pub struct OutputTexture {
     texture: ID3D11Texture2D,
@@ -252,9 +253,10 @@ impl OutputTexture {
             D3D11_CPU_ACCESS_READ, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_USAGE_STAGING,
         };
         let (width, height) = (self.size.width as usize, self.size.height as usize);
+        let rows = output_rows(device, self.size.height);
         let desc = D3D11_TEXTURE2D_DESC {
             Width: self.size.width,
-            Height: self.size.height,
+            Height: rows,
             MipLevels: 1,
             ArraySize: 1,
             Format: self.format.dxgi(),
@@ -276,22 +278,24 @@ impl OutputTexture {
         unsafe { device.context().Map(&staging, 0, D3D11_MAP_READ, 0, Some(&raw mut mapped)) }
             .unwrap();
         let pitch = mapped.RowPitch as usize;
-        // NV12: `height` luma rows, then `height / 2` chroma rows. AYUV: `height` packed rows.
-        let (row_bytes, all_rows) = match self.format {
-            OutputFormat::Nv12 => (width, height + height / 2),
-            OutputFormat::Ayuv => (width * 4, height),
+        // NV12: the luma rows, then half as many chroma rows. AYUV: the packed rows.
+        let luma_rows = rows as usize;
+        let (row_bytes, chroma) = match self.format {
+            OutputFormat::Nv12 => (width, height / 2),
+            OutputFormat::Ayuv => (width * 4, 0),
         };
+        let all_rows = luma_rows + chroma;
         // SAFETY: a mapped staging texture of the format holds `all_rows` rows of `pitch` bytes;
         // the mapping lives until Unmap below.
         let bytes =
             unsafe { std::slice::from_raw_parts(mapped.pData.cast::<u8>(), pitch * all_rows) };
-        let rows = |start: usize, count: usize| -> Vec<u8> {
+        let read = |start: usize, count: usize| -> Vec<u8> {
             (start..start + count)
                 .flat_map(|row| &bytes[row * pitch..row * pitch + row_bytes])
                 .copied()
                 .collect()
         };
-        let planes = (rows(0, height), rows(height, all_rows - height));
+        let planes = (read(0, height), read(luma_rows, chroma));
         // SAFETY: the texture was mapped above and `bytes` is not used after this.
         unsafe { device.context().Unmap(&staging, 0) };
         planes
@@ -308,7 +312,8 @@ impl PoolTexture for OutputTexture {
             return Err(GpuError::InvalidSize { size, why: "the output needs even sides" });
         }
         let bind = D3D11_BIND_UNORDERED_ACCESS.0 | D3D11_BIND_RENDER_TARGET.0;
-        let texture = create_texture(device, size, format.dxgi(), bind)?;
+        let padded = FrameSize { height: output_rows(device, size.height), ..size };
+        let texture = create_texture(device, padded, format.dxgi(), bind)?;
         let uavs = match format {
             OutputFormat::Nv12 => [
                 Some(plane_view(device, &texture, DXGI_FORMAT_R8_UNORM, 0)?),

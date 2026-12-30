@@ -10,8 +10,9 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use bsp_capture::{CaptureBuffer, CapturedFrame};
 use bsp_encode::{Encoder, EncoderConfig, StreamLevel};
-use bsp_gpu::{CapturePool, GpuDevice};
+use bsp_gpu::GpuDevice;
 use bsp_media::VideoSpec;
 use bsp_model::control::PipelineStatus;
 use bsp_model::ids::ClipId;
@@ -26,14 +27,12 @@ use super::*;
 use crate::clips::disk::{ClipJob, DiskJob, DiskReport, DiskThread};
 use crate::clips::sidecar::Draft;
 use crate::clips::timeline::SessionSpecs;
-use crate::frame::capture::CaptureHandOff;
-use crate::frame::convert::{self, ConvertParts};
-use crate::frame::encode::{
-    self, DeviceLoss, EncodeParts, EncoderCommand, EncoderHealth, LossStage,
-};
-use crate::frame::pacing::{EncodeHandOff, OutputSize};
+use crate::frame::capture::{CaptureHandOff, CaptureSink};
+use crate::frame::convert::{Conversion, ConvertParts};
+use crate::frame::encode::{DeviceLoss, EncodeParts, EncoderCommand, EncoderHealth, LossStage};
+use crate::frame::pacing::OutputSize;
+use crate::frame::video::VideoStage;
 use crate::platform::surface::bgra_surface;
-use crate::recording::feed::FeedProducer;
 use crate::recording::writer::{RecordingOutcome, WriterParts};
 use crate::recording::{Feeds, RecordingRun};
 use crate::ring::SharedRing;
@@ -271,27 +270,56 @@ fn assert_over_the_gaps(name: &str, back: &ReadBack) {
     assert!(back.video >= TimeSpan::from_secs(8), "{name}: {}", back.video);
 }
 
-/// The frame path of a session (the conversion and encoder threads, the ring, a recording's
+/// The frame path of a session (the video thread, the ring, a recording's
 /// writer and the disk thread's clip writer) fed with the pattern at the WGC callback's place,
 /// because the pattern window cannot change its size. Its clock is the test's.
 struct FramePath {
     device: Arc<GpuDevice>,
-    pool: CapturePool,
+    /// The WGC callback's own hand-over, for the frames a test makes.
+    sink: CaptureSink,
     input: Arc<CaptureHandOff>,
     ring: Arc<SharedRing>,
     specs: Arc<SessionSpecs>,
     size: Arc<OutputSize>,
     counters: Arc<StageCounters>,
-    commands: mpsc::SyncSender<EncoderCommand>,
-    stages: Vec<(Arc<AtomicBool>, std::thread::JoinHandle<()>)>,
-    encoder: Option<(Arc<AtomicBool>, std::thread::JoinHandle<Option<FeedProducer>>)>,
+    stage: Option<Stage>,
+}
+
+/// The thread of a [`FramePath`].
+enum Stage {
+    Whole(VideoStage),
+    /// The conversion without an encoder: its frames go nowhere.
+    Converting(Arc<AtomicBool>, std::thread::JoinHandle<()>),
+}
+
+impl Stage {
+    fn converting(mut conversion: Conversion) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = Arc::clone(&stop);
+        let run = move || {
+            conversion.register();
+            while !stopped.load(Ordering::Acquire) {
+                while let Some(arrival) = conversion.next_arrival() {
+                    conversion.arrive(arrival, &mut drop);
+                }
+                std::thread::park();
+            }
+        };
+        Self::Converting(stop, std::thread::spawn(run))
+    }
 }
 
 impl FramePath {
     fn start(clock: SharedClock) -> Self {
+        let recording =
+            RecordingSettings { resolution: OutputResolution::Native, ..settings().recording };
+        Self::of(clock, recording, true)
+    }
+
+    /// The path of a session on `recording`; without `whole` no encoder runs, and the
+    /// conversion's frames go nowhere.
+    fn of(clock: SharedClock, recording: RecordingSettings, whole: bool) -> Self {
         let device = Arc::new(GpuDevice::new(crate::e2e_gpu::adapter()).unwrap());
-        let mut recording = settings().recording;
-        recording.resolution = OutputResolution::Native;
         let (ring, specs) = (
             Arc::new(SharedRing::new(ByteSize::from_mib(256), TimeSpan::from_secs(30))),
             Arc::new(SessionSpecs::default()),
@@ -299,72 +327,52 @@ impl FramePath {
         let (size, counters) =
             (Arc::new(OutputSize::default()), Arc::new(StageCounters::default()));
         let loss = Arc::new(DeviceLoss::default());
-        let to_encoder = Arc::new(EncodeHandOff::new());
-        let (commands, receiver) = mpsc::sync_channel(8);
-        let encoder_stop = Arc::new(AtomicBool::new(false));
-        let encoder = encode::spawn(EncodeParts {
-            device: Arc::clone(&device),
-            recording,
-            input: Arc::clone(&to_encoder),
-            commands: receiver,
-            stop: Arc::clone(&encoder_stop),
-            clock: clock.clone(),
-            counters: Arc::clone(&counters),
-            specs: Arc::clone(&specs),
-            ring: Arc::clone(&ring),
-            health: Arc::new(EncoderHealth::default()),
-            loss: Arc::clone(&loss),
-            size: Arc::clone(&size),
-        })
-        .unwrap();
         let input = Arc::new(CaptureHandOff::new());
-        let convert_stop = Arc::new(AtomicBool::new(false));
         let parts = ConvertParts {
             device: Arc::clone(&device),
-            rate: FrameRate::fps(FPS),
+            rate: crate::config::frame_rate(&recording),
             resolution: recording.resolution,
             width_step: 2,
             format: bsp_gpu::OutputFormat::Nv12,
             input: Arc::clone(&input),
-            output: to_encoder,
-            stop: Arc::clone(&convert_stop),
-            clock,
             counters: Arc::clone(&counters),
-            loss,
+            loss: Arc::clone(&loss),
             size: Arc::clone(&size),
             content: Arc::default(),
             tone: Arc::default(),
         };
-        let converter = convert::spawn(parts, None).unwrap();
-        let pool =
-            CapturePool::new(&device, FrameSize::new(64, 64), CaptureFormat::Bgra8, 4).unwrap();
-        Self {
-            device,
-            pool,
-            input,
-            ring,
-            specs,
-            size,
-            counters,
+        let conversion = Conversion::new(parts, None).unwrap();
+        let encoder = |commands| EncodeParts {
+            device: Arc::clone(&device),
+            recording,
             commands,
-            stages: vec![(convert_stop, converter)],
-            encoder: Some((encoder_stop, encoder)),
-        }
+            clock,
+            counters: Arc::clone(&counters),
+            specs: Arc::clone(&specs),
+            ring: Arc::clone(&ring),
+            health: Arc::new(EncoderHealth::default()),
+            loss,
+            size: Arc::clone(&size),
+        };
+        let stage = if whole {
+            Stage::Whole(VideoStage::spawn(conversion, encoder).unwrap())
+        } else {
+            Stage::converting(conversion)
+        };
+        let sink = CaptureSink::new(Arc::clone(&device), Arc::clone(&input), Arc::clone(&counters));
+        Self { device, sink, input, ring, specs, size, counters, stage: Some(stage) }
     }
 
     /// Frame `counter` of the pattern at `size`, captured at `at`, as the WGC callback hands it on.
     fn capture(&mut self, size: FrameSize, counter: u32, at: Timestamp) {
         let surface = pattern_surface(&self.device, size, counter);
-        self.copy(&surface, size, at);
+        self.hand_on(&surface, size, at);
     }
 
-    /// `surface`, of `size`, copied into a capture lease and handed on as captured at `at`, as the
-    /// WGC callback does with a frame.
-    fn copy(&mut self, surface: &ID3D11Texture2D, size: FrameSize, at: Timestamp) {
-        self.pool.resize(&self.device, size).unwrap();
-        let lease = self.pool.acquire().expect("a free capture texture");
-        lease.texture().copy_from_surface(&self.device, surface).unwrap();
-        drop(self.input.push((lease, at)));
+    /// `surface`, of `size`, handed on by the WGC callback's code as captured at `at`.
+    fn hand_on(&mut self, surface: &ID3D11Texture2D, size: FrameSize, at: Timestamp) {
+        let buffer = CaptureBuffer::of(surface.clone());
+        self.sink.on_frame(CapturedFrame { buffer, size, format: CaptureFormat::Bgra8, time: at });
     }
 
     /// A recording's writer on a new feed; the receiver gets its outcome.
@@ -396,21 +404,28 @@ impl FramePath {
             RecordingRun::start(64 << 20, 1 << 16, build, report).unwrap();
         // No audio thread: the audio feed ends at once.
         drop(audio);
-        self.commands.try_send(EncoderCommand::StartFeed(video)).unwrap();
+        assert!(self.video().send(EncoderCommand::StartFeed(video)));
         (run, outcome)
     }
 
-    /// The conversion thread ends first, then the encoder thread drains NVENC into the ring.
-    fn stop(&mut self) {
-        for (stop, thread) in self.stages.drain(..) {
-            stop.store(true, Ordering::Release);
-            thread.thread().unpark();
-            thread.join().unwrap();
+    /// The running video thread.
+    fn video(&self) -> &VideoStage {
+        match self.stage.as_ref() {
+            Some(Stage::Whole(video)) => video,
+            _ => unreachable!("the path runs with its encoder"),
         }
-        if let Some((stop, thread)) = self.encoder.take() {
-            stop.store(true, Ordering::Release);
-            thread.thread().unpark();
-            drop(thread.join().unwrap());
+    }
+
+    /// The video thread drains the encoder into the ring and ends.
+    fn stop(&mut self) {
+        match self.stage.take() {
+            Some(Stage::Whole(video)) => drop(video.end()),
+            Some(Stage::Converting(stop, thread)) => {
+                stop.store(true, Ordering::Release);
+                thread.thread().unpark();
+                thread.join().unwrap();
+            }
+            None => {}
         }
     }
 }
@@ -464,7 +479,7 @@ fn read_back_video(path: &Path) -> ReadBack {
 /// `bsp_media`'s reader at 2560x1440 from the change on.
 ///
 /// The frames' times are the test's own, 60 a second on a manual clock, and the next frame comes
-/// once the encoder thread took the one before: the pacer hands on slot `n - 1` at arrival `n`.
+/// once the encoder took the one before: the pacer hands on slot `n - 1` at arrival `n`.
 #[test]
 #[ignore = "e2e: GPU, NVENC"]
 fn e2e_the_output_follows_a_larger_content_and_the_files_over_the_change_open() {
@@ -484,7 +499,7 @@ fn e2e_the_output_follows_a_larger_content_and_the_files_over_the_change_open() 
             runs.push(path.record(&paths, ClipKind::Recording));
         }
         if n == FPS * 7 / 2 || n == FPS * 11 / 2 {
-            path.commands.try_send(EncoderCommand::StopFeed).unwrap();
+            assert!(path.video().send(EncoderCommand::StopFeed));
         }
         if n == FPS * 9 / 2 {
             assert_eq!(path.size.current(), Some(large), "grown once the recording stopped");
@@ -547,6 +562,27 @@ fn e2e_the_output_follows_a_larger_content_and_the_files_over_the_change_open() 
         "the clip starts at the change"
     );
     assert!(stats.frames_encoded > 0 && stats.encoder_queue_max <= 2);
+}
+
+/// A frame's packet leaves the encoder when the next frame comes (`frame::video`), so the last one
+/// is still in it when a clip is cut: the cut takes it first. The pacer holds the newest arrival
+/// until the next one closes its slot, so of 30 arrivals the encoder got 29.
+#[test]
+#[ignore = "e2e: GPU, NVENC"]
+fn e2e_a_cut_holds_the_last_frame_the_encoder_got() {
+    let clock = ManualClock::new(Timestamp::default(), CREATED);
+    let mut path = FramePath::start(SharedClock::new(Arc::new(clock.clone())));
+    let handled = seam::items_handled();
+    for n in 0..30_u32 {
+        clock.set(Timestamp::from_hns(i64::from(n) * 10_000_000 / i64::from(FPS)));
+        path.capture(FrameSize::new(1280, 720), n, clock.now());
+        seam::await_until(|| seam::items_handled() >= handled + u64::from(n));
+    }
+    path.video().drain();
+    let now = clock.now();
+    let (_tracks, clip) = path.ring.clip(&path.specs, Timestamp::default(), now, now).unwrap();
+    assert_eq!(clip.packet_count(), 29);
+    path.stop();
 }
 
 /// What the frame path costs the GPU without WGC and beside a load.

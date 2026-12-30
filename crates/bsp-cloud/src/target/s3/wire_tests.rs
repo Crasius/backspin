@@ -742,6 +742,8 @@ fn upload_through(target: &S3Target, len: usize) -> (Result<Uploaded, TransferEr
         part_size: ByteSize::from_bytes(u64::try_from(len).unwrap()),
         lanes: Arc::new(Lanes::new(1)),
         first: false,
+        asks_freely: false,
+        stored: None,
     };
     let (id, journal) = (Bench::target_id(), bench.journal());
     let uploaded = transfer.upload_file(&FileUpload {

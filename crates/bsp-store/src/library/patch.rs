@@ -8,7 +8,9 @@
 //! the user's edits.
 //!
 //! **A clip moved away.** A recorded copy also takes its add-on out of `moved_from`
-//! (`bsp_model::clip::Sidecar::moved_from`): the user sent the clip to that place again.
+//! (`bsp_model::clip::Sidecar::moved_from`): the user sent the clip to that place again. A move says
+//! where the clip came from in the very write that records its new copy ([`CopyPatch::Moved`]), so there
+//! is no moment in which the add-on it leaves would take it again.
 //!
 //! **The version.** The file keeps its version, except that a file older than version 5 that
 //! now holds `copies` takes version 5, the version that has them ([`COPIES_VERSION`]), and no
@@ -41,6 +43,8 @@ const COPIES_VERSION: u32 = 5;
 pub enum CopyPatch {
     /// Records the copy, in place of the entry of the same add-on and target.
     Record(ClipCopy),
+    /// The same for a clip that moved there from the add-on `from` (module doc, A clip moved away).
+    Moved { now: ClipCopy, from: AddonId },
     /// Records `now` in the place of `was`, and only while the file still names that one: work on
     /// an existing copy never brings back one the user deleted meanwhile.
     Renew { was: ClipCopy, now: ClipCopy },
@@ -51,7 +55,7 @@ pub enum CopyPatch {
 impl CopyPatch {
     fn names(&self) -> (&str, &str) {
         match self {
-            Self::Record(copy) | Self::Renew { was: copy, .. } => {
+            Self::Record(copy) | Self::Moved { now: copy, .. } | Self::Renew { was: copy, .. } => {
                 (copy.addon.as_str(), &copy.target)
             }
             Self::Remove { addon, target } => (addon.as_str(), target),
@@ -114,10 +118,13 @@ pub(super) fn patch_file(sidecar_path: &Path, clip: ClipId, patch: &CopyPatch) -
     }
     list.retain(|entry| !is_entry_of(entry, addon, target));
     let mut changed = converted || list.len() != before;
-    if let CopyPatch::Record(copy) = patch {
+    if let CopyPatch::Record(copy) | CopyPatch::Moved { now: copy, .. } = patch {
         list.push(serde_json::to_value(copy).map_err(|e| bad(e.to_string()))?);
         changed = true;
         came_back(&mut file, addon);
+    }
+    if let CopyPatch::Moved { from, .. } = patch {
+        went_away(&mut file, from.as_str());
     }
     if !changed {
         return Ok(false);
@@ -175,7 +182,7 @@ fn read_object(sidecar_path: &Path, clip: ClipId) -> io::Result<Map<String, Valu
     Ok(file)
 }
 
-/// The sidecar field [`came_back`] changes.
+/// The sidecar field [`came_back`] and [`went_away`] change.
 const MOVED_FROM: &str = "moved_from";
 
 /// Takes `addon` out of the add-ons the clip was moved away from (module doc, A clip moved away).
@@ -185,6 +192,16 @@ pub(super) fn came_back(file: &mut Map<String, Value>, addon: &str) {
         if away.is_empty() {
             file.remove(MOVED_FROM);
         }
+    }
+}
+
+/// Adds `addon` to the add-ons the clip was moved away from (module doc, A clip moved away).
+fn went_away(file: &mut Map<String, Value>, addon: &str) {
+    let away = file.entry(MOVED_FROM).or_insert_with(|| Value::Array(Vec::new()));
+    if let Value::Array(away) = away
+        && !away.iter().any(|held| held.as_str() == Some(addon))
+    {
+        away.push(Value::from(addon));
     }
 }
 

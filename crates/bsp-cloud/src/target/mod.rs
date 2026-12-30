@@ -210,6 +210,9 @@ pub enum Proof {
     /// The target keeps a CRC64NVME of every object by itself. It is held against ours once the
     /// object is made.
     Checksum,
+    /// The target answers each part with its MD5 as the `ETag`, which is held against that of the bytes
+    /// that went: for bytes nobody can sum up before they go (`crate::transfer`, Stored).
+    Passing,
 }
 
 /// What keeps an upload from the place of an object that came there after the look for a free name

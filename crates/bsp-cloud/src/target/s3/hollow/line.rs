@@ -1,6 +1,7 @@
 //! The line of a measurement: how long bytes take on it ([`Line`]).
 //!
-//! All connections of one direction share its rate, and one connection has a bound of its own. A
+//! All connections of one direction share its rate, and one connection has a bound of its own: the same
+//! for each, or one between two, as a real store gives them (20 to 90 Mbit/s \[measured: Backblaze B2\]). A
 //! connection begins slowly, as TCP does: ten segments in the first round trip, twice as many in
 //! each that follows, and from the start again after a rest \[docs: RFC 6928, RFC 5681 (4.1)\]. An
 //! answer comes a round trip after its request, and the service thinks before it.
@@ -17,21 +18,36 @@ const LATE: Duration = Duration::from_millis(20);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Line {
     all_mbps: u64,
-    one_mbps: u64,
+    /// The slowest connection and the fastest.
+    one_mbps: (u64, u64),
     round_trip_ms: u64,
     thinks_ms: u64,
 }
 
 impl Line {
-    /// `<Mbit/s of all>,<of one connection>,<round trip in ms>,<thinks in ms>`.
+    /// `<Mbit/s of all>,<of one connection>,<round trip in ms>,<thinks in ms>`; that of one connection
+    /// may be `<slowest>-<fastest>`.
     pub fn read(text: &str) -> Option<Self> {
-        let own: Option<Vec<u64>> = text.split(',').map(|own| own.trim().parse().ok()).collect();
-        let [all_mbps, one_mbps, round_trip_ms, thinks_ms] = *own? else { return None };
-        Some(Self { all_mbps, one_mbps, round_trip_ms, thinks_ms })
+        let own: Vec<&str> = text.split(',').map(str::trim).collect();
+        let [all, one, round_trip, thinks] = *own else { return None };
+        let (slowest, fastest) = one.split_once('-').unwrap_or((one, one));
+        Some(Self {
+            all_mbps: all.parse().ok()?,
+            one_mbps: (slowest.parse().ok()?, fastest.parse().ok()?),
+            round_trip_ms: round_trip.parse().ok()?,
+            thinks_ms: thinks.parse().ok()?,
+        })
     }
 
     pub fn written(self) -> String {
-        format!("{},{},{},{}", self.all_mbps, self.one_mbps, self.round_trip_ms, self.thinks_ms)
+        let (slowest, fastest) = self.one_mbps;
+        format!("{},{slowest}-{fastest},{},{}", self.all_mbps, self.round_trip_ms, self.thinks_ms)
+    }
+
+    /// The Mbit/s of the connection `number`: the same in every run, and even over all of them.
+    fn of(self, number: u64) -> u64 {
+        let (slowest, fastest) = self.one_mbps;
+        slowest + fastest.saturating_sub(slowest) * (number * 5 % 8) / 7
     }
 
     /// Bits a second of all connections together.
@@ -51,21 +67,23 @@ impl Line {
 
 /// How far one direction of one connection is.
 pub(super) struct Flow {
+    /// The connection it is of.
+    number: u64,
     /// Bytes it may have on their way.
     window: u64,
     free_at: Option<Instant>,
 }
 
 impl Flow {
-    pub(super) const fn new() -> Self {
-        Self { window: FIRST, free_at: None }
+    pub(super) const fn of(number: u64) -> Self {
+        Self { number, window: FIRST, free_at: None }
     }
 
     /// How long `bytes` take on this connection alone, which goes on faster after them.
     fn takes(&mut self, line: Line, mut bytes: u64) -> Duration {
         let round_trip = line.round_trip().max(Duration::from_micros(500));
         let round = u64::try_from(round_trip.as_micros()).unwrap_or(u64::MAX);
-        let most = (line.one_mbps * round / 8).max(1);
+        let most = (line.of(self.number) * round / 8).max(1);
         let mut micros = 0;
         while bytes > 0 {
             let window = self.window.min(most);
@@ -121,11 +139,16 @@ mod tests {
         let line = Line::read("2500,121,20,100").unwrap();
         assert_eq!(Line::read(&line.written()), Some(line));
         assert_eq!(Line::read("2500,121"), None);
-        let mut flow = Flow::new();
+        let mut flow = Flow::of(0);
         let megabyte = flow.takes(line, 1_000_000);
         // Six round trips until it has its rate; one megabyte at 121 Mbit/s alone is 66 ms.
-        assert!((140..=170).contains(&megabyte.as_millis()), "{megabyte:?}");
+        assert!((130..=150).contains(&megabyte.as_millis()), "{megabyte:?}");
         let next = flow.takes(line, 1_000_000);
         assert!((64..=68).contains(&next.as_millis()), "{next:?}");
+        let line = Line::read("2500,20-90,20,100").unwrap();
+        assert_eq!(Line::read(&line.written()), Some(line));
+        let mut rates: Vec<u64> = (8..16).map(|number| line.of(number)).collect();
+        rates.sort_unstable();
+        assert_eq!(rates, [20, 30, 40, 50, 60, 70, 80, 90]);
     }
 }

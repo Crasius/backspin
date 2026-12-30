@@ -2,8 +2,10 @@ use std::path::PathBuf;
 
 use bsp_cloud::{CloudCopy, Objects};
 use bsp_ipc::storage::message::status::MAX_FAILED_LISTED;
+use bsp_model::addon::AddonId;
 use bsp_model::clip::Sidecar;
 use bsp_model::units::ByteSize;
+use bsp_store::library::clip_move::order::{self, Goes, Order, Stand};
 
 use super::*;
 use crate::copies::status::failed_clips;
@@ -253,7 +255,7 @@ fn the_owners_upload_clears_the_mark_of_a_clip_brought_back() {
     let _cleaned = std::fs::remove_dir_all(&dir);
 }
 
-/// A clip the app moves between two places is the move's: its age does not send it, an ask does.
+/// A clip that is moved between two places is the move's: its age does not send it, an ask does.
 #[test]
 fn a_clip_on_its_way_to_another_place_goes_only_when_asked_for() {
     let dir = std::env::temp_dir().join(format!("bsp-copies-due-move-{}", std::process::id()));
@@ -271,8 +273,14 @@ fn a_clip_on_its_way_to_another_place_goes_only_when_asked_for() {
     }
     let video = paths.clips_dir().join("1.mp4");
     let (moved, other) = (ClipId::from_u128(1), ClipId::from_u128(2));
-    let text = format!(r#"{{"from":"share","current":"{moved}","fetched":["{moved}"]}}"#);
-    std::fs::write(paths.clip_move_file(), text).unwrap();
+    let order = Order {
+        from: AddonId::new("share").unwrap(),
+        to: Goes::Place(AddonId::cloud_s3()),
+        delete: true,
+        list: vec![(moved, 5)],
+        stand: Stand::Goes,
+    };
+    order::save(&paths.clip_move_file(), Some(&order)).unwrap();
     let mut due = new(paths);
     let target = TargetId::new("r2").unwrap();
     let planned = |due: &mut Due| {
@@ -283,6 +291,6 @@ fn a_clip_on_its_way_to_another_place_goes_only_when_asked_for() {
     due.ask(moved);
     assert_eq!(planned(&mut due), [(moved, true), (other, false)]);
     let marked = library::read_entry(&video).unwrap().sidecar.brought_back;
-    assert!(marked, "the move's ask is not the user's: the video they brought back stays");
+    assert!(marked, "the move goes on: the video they brought back stays");
     let _cleaned = std::fs::remove_dir_all(&dir);
 }

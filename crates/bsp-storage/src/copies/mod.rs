@@ -77,6 +77,7 @@ use self::clip::Site;
 use self::control::Moves;
 pub use self::front::asked;
 pub use self::words::{Kind, Words};
+pub(crate) use self::work::forget_journal_of;
 use crate::beside::StaysInUse;
 use crate::uploads::line::Address;
 use crate::uploads::overview::Overview;
@@ -316,6 +317,7 @@ pub(crate) mod test_support {
                 checksum: false,
                 stays_in_use: Arc::new(|_object| false),
                 words: Words::new(Kind::Bucket, "Test"),
+                claims: Arc::default(),
                 seat: Row::new(Places::One).seat(Timing::Speed(1), false),
             };
             let went = match work::run(job, &bench) {

@@ -5,7 +5,8 @@
 //! An object is laid by its length alone ([`Apart::lay`]) and gives the same bytes wherever it is
 //! read; what is uploaded is summed as it comes and dropped, but for what is small. So `ETag`s,
 //! versions, ranges and refusals are those of a real bucket that keeps versions (Backblaze B2), and
-//! a copy of a copy is proven as there. It counts what a client costs it ([`Counts`]).
+//! a copy of a copy is proven as there. It counts what a client costs it ([`Counts`]), and holds the
+//! answer to one request on demand ([`Hold`]), for a test that ends its client right then.
 //!
 //! Whoever measures starts it with a test of its own that does nothing but [`serves`].
 
@@ -17,6 +18,7 @@ use std::io::{self, BufRead as _, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
@@ -39,6 +41,8 @@ const LENGTH: &str = "x-hollow-length";
 const COUNTS: &str = "hollow-counts";
 const SAID: &str = "hollow at ";
 const SETUP: &str = "BSP_HOLLOW";
+const HELD: &str = "hollow holds";
+const PART: &str = "x-hollow-part";
 
 /// The bytes of every object, again and again.
 static BYTES: LazyLock<Vec<u8>> = LazyLock::new(|| {
@@ -52,25 +56,53 @@ static BYTES: LazyLock<Vec<u8>> = LazyLock::new(|| {
     words.collect()
 });
 
+/// One request that gets no answer while others do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hold {
+    /// What it asks for, as [`Counts::requests`] says it, and the end of the name it is about.
+    pub kind: String,
+    pub name: String,
+    /// The how manieth of its kind, from 1.
+    pub at: u64,
+    /// It is done first.
+    pub is_done: bool,
+}
+
 /// How the store is.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Setup {
     /// None: as fast as this PC can.
     pub line: Option<Line>,
     /// Every so many requests one fails, in turns: refused as busy, and done without an answer. None
     /// for 0.
     pub fails_every: u64,
+    pub holds: Option<Hold>,
 }
 
 impl Setup {
-    fn written(self) -> String {
+    fn written(&self) -> String {
         let line = self.line.map(Line::written).unwrap_or_default();
-        format!("{}/{line}", self.fails_every)
+        let holds = self.holds.as_ref().map(|own| {
+            let Hold { kind, name, at, is_done } = own;
+            format!("{kind},{name},{at},{is_done}")
+        });
+        format!("{}/{line}/{}", self.fails_every, holds.unwrap_or_default())
     }
 
     fn read(text: &str) -> Option<Self> {
-        let (fails, line) = text.split_once('/')?;
-        Some(Self { line: Line::read(line), fails_every: fails.parse().ok()? })
+        let mut own = text.splitn(3, '/');
+        let (fails, line, holds) = (own.next()?, own.next()?, own.next()?);
+        let holds: Vec<&str> = holds.split(',').collect();
+        let holds = match *holds {
+            [kind, name, at, is_done] => Some(Hold {
+                kind: kind.to_owned(),
+                name: name.to_owned(),
+                at: at.parse().ok()?,
+                is_done: is_done == "true",
+            }),
+            _ => None,
+        };
+        Some(Self { line: Line::read(line), fails_every: fails.parse().ok()?, holds })
     }
 }
 
@@ -83,6 +115,8 @@ pub struct Counts {
     /// Bytes of bodies that came and that went, in each tenth of a second.
     pub came: Vec<u64>,
     pub went: Vec<u64>,
+    /// Uploads in parts that are neither finished nor aborted now.
+    pub unfinished: u64,
 }
 
 struct Upload {
@@ -109,6 +143,8 @@ struct Shared {
     setup: Setup,
     inside: Mutex<Inside>,
     requests: AtomicU64,
+    /// Requests so far that [`Setup::holds`] is about.
+    held: AtomicU64,
     up: Way,
     down: Way,
     began: Instant,
@@ -176,6 +212,7 @@ pub fn serves() {
         setup,
         inside: Mutex::default(),
         requests: AtomicU64::new(0),
+        held: AtomicU64::new(0),
         up: Way::default(),
         down: Way::default(),
         began,
@@ -184,9 +221,13 @@ pub fn serves() {
         for stream in listener.incoming().flatten() {
             let shared = Arc::clone(&shared);
             std::thread::spawn(move || {
-                shared.inside().counts.connections += 1;
+                let number = {
+                    let counts = &mut shared.inside().counts;
+                    counts.connections += 1;
+                    counts.connections
+                };
                 // A connection ends with its client.
-                let _ended = shared.serve(stream);
+                let _ended = shared.serve(stream, number);
             });
         }
     });
@@ -198,14 +239,14 @@ impl Shared {
         self.inside.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn serve(&self, mut stream: TcpStream) -> io::Result<()> {
+    fn serve(&self, mut stream: TcpStream, number: u64) -> io::Result<()> {
         stream.set_nodelay(true)?;
         if let Some(line) = self.setup.line {
             // One round trip for TCP and one for TLS.
             waits(line.round_trip() * 2);
         }
         let (mut piece, mut rest) = (vec![0; PIECE], Vec::new());
-        let (mut up, mut down) = (Flow::new(), Flow::new());
+        let (mut up, mut down) = (Flow::of(number), Flow::of(number));
         while let Some(asked) = read_head(&mut stream, &mut rest, &mut piece)? {
             let body = self.body(&mut stream, &asked, (&mut rest, &mut piece), &mut up)?;
             let number = self.requests.fetch_add(1, Ordering::Relaxed) + 1;
@@ -218,7 +259,18 @@ impl Shared {
                     return Ok(());
                 }
                 Some(_) => Reply::error("503 Slow Down", "SlowDown"),
-                None => self.does(&asked, body),
+                None => match self.holds(&asked) {
+                    Some(own) => {
+                        if own.is_done {
+                            self.does(&asked, body);
+                        }
+                        writeln!(io::stdout(), "{HELD}")?;
+                        // Until its client hangs up.
+                        stream.read_to_end(&mut Vec::new())?;
+                        return Ok(());
+                    }
+                    None => self.does(&asked, body),
+                },
             };
             if let Some(line) = self.setup.line.filter(|_| !is_own) {
                 waits(line.answers());
@@ -226,6 +278,13 @@ impl Shared {
             self.say(&mut stream, &reply, asked.method == "HEAD", &mut down)?;
         }
         Ok(())
+    }
+
+    /// Whether `asked` is the request that gets no answer.
+    fn holds(&self, asked: &Asked) -> Option<&Hold> {
+        let own = self.setup.holds.as_ref()?;
+        let is_it = own.kind == kind(asked) && asked.object.ends_with(&own.name);
+        (is_it && self.held.fetch_add(1, Ordering::Relaxed) + 1 == own.at).then_some(own)
     }
 
     /// Counts `bytes` that crossed the line in this tenth of a second.
@@ -310,8 +369,9 @@ impl Shared {
 
     fn does(&self, asked: &Asked, body: Body) -> Reply {
         if asked.object == COUNTS {
-            return Reply::new("200 OK")
-                .with(serde_json::to_vec(&self.inside().counts).expect(OWN));
+            let mut inside = self.inside();
+            inside.counts.unfinished = size(inside.uploads.len());
+            return Reply::new("200 OK").with(serde_json::to_vec(&inside.counts).expect(OWN));
         }
         let what = kind(asked);
         *self.inside().counts.requests.entry(what.to_owned()).or_default() += 1;
@@ -395,7 +455,10 @@ impl Shared {
     fn put(&self, asked: &Asked, body: Body) -> Reply {
         let length = asked.header(LENGTH).and_then(|own| own.parse().ok());
         let (len, etag, bytes) = match length {
-            Some(len) => (len, etag_of(len), None),
+            Some(len) => {
+                let part = asked.header(PART).and_then(|own| own.parse().ok());
+                (len, etag_of(len, part.unwrap_or(PART_SIZE)), None)
+            }
             None => (body.len, body.md5.to_string(), body.bytes.map(Arc::new)),
         };
         let etag = format!("\"{etag}\"");
@@ -502,16 +565,20 @@ fn kind(asked: &Asked) -> &'static str {
     }
 }
 
-/// The `ETag` of an object of `len` of the store's bytes, uploaded as the product cuts it.
-fn etag_of(len: u64) -> String {
+/// The `ETag` of an object of `len` of the store's bytes, uploaded in parts of `part` bytes.
+fn etag_of(len: u64, part: u64) -> String {
     static WHOLE: LazyLock<Md5> = LazyLock::new(|| Md5::of(&BYTES));
-    let parts = usize::try_from(len / PART_SIZE).expect(OWN);
-    let tail = usize::try_from(len % PART_SIZE).expect(OWN);
-    let mut sums = vec![*WHOLE; parts];
-    if tail > 0 || parts == 0 {
-        sums.push(Md5::of(&BYTES[..tail]));
-    }
-    expected_etag(&sums, len <= PART_SIZE)
+    let sum = |start: u64| {
+        let own = part.min(len - start);
+        if own == PART_SIZE {
+            return *WHOLE;
+        }
+        let at = at_once(start % PART_SIZE);
+        // The bytes begin again behind their end.
+        Md5::of(&BYTES[at..].iter().chain(&*BYTES).take(at_once(own)).copied().collect::<Vec<_>>())
+    };
+    let sums: Vec<Md5> = (0..len.div_ceil(part).max(1)).map(|number| sum(number * part)).collect();
+    expected_etag(&sums, len <= part)
 }
 
 fn read_head(
@@ -544,11 +611,13 @@ fn waits(span: std::time::Duration) {
 pub struct Apart {
     process: Child,
     endpoint: String,
+    /// Hears when it holds an answer.
+    held: Mutex<Receiver<()>>,
 }
 
 impl Apart {
     /// Starts it: this program again with its ignored test `serves` alone, which calls [`serves`].
-    pub fn start(test: &str, setup: Setup) -> Self {
+    pub fn start(test: &str, setup: &Setup) -> Self {
         let own = std::env::current_exe().expect(OWN);
         let mut process = Command::new(own)
             .args(["--ignored", "--exact", "--nocapture", test])
@@ -562,19 +631,30 @@ impl Apart {
             let line = line.expect(OWN);
             line.split_once(SAID).map(|(_, own)| own.trim().to_owned())
         });
-        // Its last words have to go somewhere.
-        std::thread::spawn(move || said.for_each(drop));
-        Self { process, endpoint: endpoint.expect(OWN) }
+        let (holds, held) = channel();
+        std::thread::spawn(move || {
+            for _ in said.filter(|line| line.as_ref().is_ok_and(|line| line.contains(HELD))) {
+                let _nobody_waits = holds.send(());
+            }
+        });
+        Self { process, endpoint: endpoint.expect(OWN), held: Mutex::new(held) }
+    }
+
+    /// Blocks until it holds the answer of [`Setup::holds`].
+    pub fn holds(&self) {
+        self.held.lock().unwrap_or_else(PoisonError::into_inner).recv().expect(OWN);
     }
 
     pub fn endpoint(&self) -> &str {
         &self.endpoint
     }
 
-    /// Lays an object of `len` bytes under `name` in `bucket`; its `ETag` and its version.
-    pub fn lay(&self, bucket: &str, name: &str, len: u64) -> (String, String) {
+    /// Lays an object of `len` bytes under `name` in `bucket`, which was sent in parts of `part` bytes;
+    /// its `ETag` and its version.
+    pub fn lay(&self, bucket: &str, name: &str, (len, part): (u64, u64)) -> (String, String) {
         let name: String = name.replace(' ', "%20");
-        let head = format!("PUT /{bucket}/{name} HTTP/1.1\r\n{LENGTH}: {len}\r\n\r\n");
+        let head = format!("PUT /{bucket}/{name} HTTP/1.1\r\n{LENGTH}: {len}\r\n");
+        let head = format!("{head}{PART}: {part}\r\n\r\n");
         let (head, _) = self.call(&head);
         let told = |name: &str| {
             let own = head.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix(": "));

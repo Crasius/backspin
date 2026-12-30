@@ -3,41 +3,29 @@
 //! each a program of its own behind one direction of the line; the clips have a length and no bytes on
 //! the disk.
 //!
-//! `BSP_LINE=<Mbit/s of all>,<of one connection>,<round trip in ms>,<thinks in ms>` or `BSP_LINE=none`,
+//! `BSP_LINE=<Mbit/s of all>,<of one connection>,<round trip in ms>,<thinks in ms>` (that of one
+//! connection as `<slowest>-<fastest>` too) or `BSP_LINE=none`,
 //! `BSP_SET=owner|<MB of each clip>`, `BSP_CLIPS=<n>`, `BSP_FAILS=<every so many requests>`.
 
 use std::fs;
-use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::sync_channel;
+use std::sync::mpsc::{channel, sync_channel};
 
 use bsp_cloud::pace::{Pace, Progress};
-use bsp_cloud::secret::S3Keys;
-use bsp_cloud::settings::{Addressing, S3Provider, S3Target as Place};
-use bsp_cloud::target::s3::S3Target;
-use bsp_cloud::target::s3::hollow::{self, Apart, Counts, Line, Setup};
+use bsp_cloud::target::s3::hollow::{Counts, Line, Setup};
 use bsp_cloud::target::{RemoteRef, Target as _};
-use bsp_cloud::transfer::{Bringing, ClipUpload, Lanes, Transfer};
+use bsp_cloud::transfer::{Bringing, ClipUpload, Lanes, PART_SIZE, Transfer};
 use bsp_cloud::wait::StopSignal;
-use bsp_cloud::{CloudCopy, TargetId, journal};
-use bsp_model::ids::ClipId;
-use bsp_model::time::{Clock as _, QpcClock, WallTime};
-use bsp_model::units::ByteSize;
+use bsp_cloud::{TargetId, journal};
+use bsp_model::time::{Clock as _, QpcClock};
+use bsp_store::library::clip_move::order::Stand;
 use bsp_testkit::cpu::{mark, report};
 
+use super::Carrier;
+use super::rig::{Rig, bucket};
 use crate::deletes::delete_copy;
 
-const BUCKET: &str = "clips";
-const SIDECAR: &str = r#"{"version":3,"id":"ID","game":"cs2","game_name":"CS2","kind":"auto",
-    "created":1,"duration":10,"video":{"codec":"av1","width":1,"height":1,
-    "frame_rate":{"num":60,"den":1},"bitrate":1}}"#;
 const MB: u64 = 1_000_000;
-
-#[test]
-#[ignore = "measure: the store of the measurements beside it; they start it"]
-fn serves() {
-    hollow::serves();
-}
 
 fn said(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|own| !own.is_empty())
@@ -71,97 +59,46 @@ fn set() -> (String, Vec<u64>) {
     (what, lens.into_iter().cycle().take(count).collect())
 }
 
-/// Two buckets, the clips in the first of them, and a folder.
-struct Rig {
-    dir: PathBuf,
-    x: Apart,
-    y: Apart,
-    clips: Vec<(ClipId, CloudCopy)>,
-    bytes: u64,
+fn rig_of(lens: &[u64]) -> Rig {
+    let fails_every = said("BSP_FAILS").map_or(0, |own| own.parse().expect("a number"));
+    let setup = Setup { line: line(), fails_every, holds: None };
+    Rig::new("measure", (&setup, &setup), (lens, PART_SIZE))
 }
 
-impl Rig {
-    fn new(lens: &[u64]) -> Self {
-        let fails = said("BSP_FAILS").map_or(0, |own| own.parse().expect("a number"));
-        let setup = Setup { line: line(), fails_every: fails };
-        let start = || Apart::start("carry::carry_measure::serves", setup);
-        let (x, y) = (start(), start());
-        let dir = std::env::temp_dir().join(format!("bsp-carry-measure-{}", std::process::id()));
-        fs::create_dir_all(dir.join("cs2")).unwrap();
-        let clips = lens.iter().enumerate().map(|(at, len)| {
-            let id = ClipId::from_u128(u128::try_from(at).unwrap() + 1);
-            let object = format!("cs2/clip {at}.mp4");
-            let (etag, version) = x.lay(BUCKET, &object, *len);
-            fs::write(dir.join(format!("cs2/clip {at}.json")), sidecar(id)).unwrap();
-            fs::write(dir.join(format!("cs2/clip {at}.jpg")), vec![7; 60_000]).unwrap();
-            for (extension, len) in [("json", 600), ("jpg", 60_000)] {
-                x.lay(BUCKET, &format!("cs2/clip {at}.{extension}"), len);
-            }
-            let mut copy = CloudCopy {
-                target: TargetId::new("x").unwrap(),
-                object,
-                beside: std::collections::BTreeMap::new(),
-                sent: std::collections::BTreeMap::new(),
-                objects: bsp_cloud::Objects::default(),
-                size: ByteSize::from_bytes(*len),
-                file_modified: WallTime::from_unix_millis(1_794_500_000_000),
-                etag,
-                crc64nvme: None,
-                uploaded: WallTime::from_unix_millis(1_794_500_000_000),
-                verified: true,
-            };
-            copy.objects.version = Some(version);
-            (id, copy)
-        });
-        let clips = clips.collect();
-        Self { dir, x, y, clips, bytes: lens.iter().sum() }
-    }
-
-    /// Runs `moves` and prints what it cost.
-    fn measured(&self, what: &str, moves: impl FnOnce(&Self)) {
-        let (before, began, since) = (self.y.counts(), mark().unwrap(), QpcClock.now());
-        let first = self.x.counts();
-        moves(self);
-        let seconds = QpcClock.now().since(since).as_secs_f64();
-        let used = report(&began, &mark().unwrap());
-        let (x, y) = (self.x.counts(), self.y.counts());
-        let clips = f64::from(u32::try_from(self.clips.len()).unwrap());
-        #[expect(clippy::cast_precision_loss, reason = "far below 2^52")]
-        let gigabytes = self.bytes as f64 / 1e9;
-        let rate = gigabytes * 8e3 / seconds;
-        println!("{what}: {clips} clips, {gigabytes:.1} GB");
+/// Runs `moves` and prints what it cost.
+fn measured(rig: &Rig, what: &str, moves: impl FnOnce(&Rig)) {
+    let (before, began, since) = (rig.y.counts(), mark().unwrap(), QpcClock.now());
+    let first = rig.x.counts();
+    moves(rig);
+    let seconds = QpcClock.now().since(since).as_secs_f64();
+    let used = report(&began, &mark().unwrap());
+    let (x, y) = (rig.x.counts(), rig.y.counts());
+    let clips = f64::from(u32::try_from(rig.clips.len()).unwrap());
+    let bytes: u64 = rig.clips.iter().map(|(_, copy)| copy.size.as_bytes()).sum();
+    #[expect(clippy::cast_precision_loss, reason = "far below 2^52")]
+    let gigabytes = bytes as f64 / 1e9;
+    let rate = gigabytes * 8e3 / seconds;
+    println!("{what}: {clips} clips, {gigabytes:.1} GB");
+    println!(
+        "  {seconds:.1} s, {rate:.0} Mbit/s, {:.2} s a clip, {:.2} CPU s/GB, {:.2} cores",
+        seconds / clips,
+        used.process_seconds() / gigabytes,
+        used.process_seconds() / seconds
+    );
+    steady(&y, before.came.len());
+    for (name, now, then) in [("X", &x, &first), ("Y", &y, &before)] {
+        let asked = |own: &Counts| own.requests.values().sum::<u64>();
         println!(
-            "  {seconds:.1} s, {rate:.0} Mbit/s, {:.2} s a clip, {:.2} CPU s/GB, {:.2} cores",
-            seconds / clips,
-            used.process_seconds() / gigabytes,
-            used.process_seconds() / seconds
+            "  {name}: {} connections, {} requests, {:?}",
+            now.connections - then.connections,
+            asked(now) - asked(then),
+            now.requests
         );
-        steady(&y, before.came.len());
-        for (name, now, then) in [("X", &x, &first), ("Y", &y, &before)] {
-            let asked = |own: &Counts| own.requests.values().sum::<u64>();
-            println!(
-                "  {name}: {} connections, {} requests, {:?}",
-                now.connections - then.connections,
-                asked(now) - asked(then),
-                now.requests
-            );
-        }
-        assert!(x.requests.get("delete").is_some_and(|own| *own >= then_len(self)), "{x:?}");
     }
-}
-
-fn then_len(rig: &Rig) -> u64 {
-    u64::try_from(rig.clips.len()).unwrap()
-}
-
-impl Drop for Rig {
-    fn drop(&mut self) {
-        let _left_behind = fs::remove_dir_all(&self.dir);
-    }
-}
-
-fn sidecar(id: ClipId) -> String {
-    SIDECAR.replace("ID", &id.to_string())
+    assert!(
+        x.requests.get("delete").is_some_and(|own| *own >= u64::try_from(rig.clips.len()).unwrap()),
+        "{x:?}"
+    );
 }
 
 /// How full the line was in each second of the run.
@@ -186,17 +123,22 @@ fn steady(y: &Counts, from: usize) {
     println!("  Mbit/s by second: {:?}", &seconds[..seconds.len().min(40)]);
 }
 
-fn bucket(own: &Apart) -> S3Target {
-    let place = Place {
-        provider: S3Provider::Other,
-        endpoint: own.endpoint().to_owned(),
-        region: "us-east-1".to_owned(),
-        bucket: BUCKET.to_owned(),
-        prefix: String::new(),
-        addressing: Addressing::Path,
-    };
-    let keys = S3Keys::new("key".to_owned(), "secret".to_owned()).unwrap();
-    S3Target::new(&place, &keys, false).unwrap()
+/// The carrier: many clips at once, right from bucket to bucket, the copies in the first deleted.
+#[test]
+#[ignore = "measure: clips from bucket to bucket by the carrier; minutes"]
+fn carried() {
+    let (what, lens) = set();
+    let rig = rig_of(&lens);
+    let (told, hears) = channel();
+    let carrier = Carrier::new(rig.tools(Box::new(move |shown| drop(told.send(shown)))));
+    measured(&rig, &format!("carried, {what}"), |rig| {
+        carrier.start(rig.order()).unwrap();
+        carrier.rest();
+    });
+    let end = hears.try_iter().last().flatten().unwrap();
+    assert_eq!((end.done, end.failed.len(), end.stand), (end.clips, 0, Stand::Ended));
+    let is_on_the_disk = rig.clips.iter().any(|(_, copy)| rig.video(copy).exists());
+    assert!(!is_on_the_disk, "no video on the disk");
 }
 
 /// As the app moved clips up to 0.8.0: one after another over the disk, the next one's video fetched
@@ -205,18 +147,18 @@ fn bucket(own: &Apart) -> S3Target {
 #[ignore = "measure: clips from bucket to bucket one after another; minutes"]
 fn one_after_another() {
     let (what, lens) = set();
-    let rig = Rig::new(&lens);
-    rig.measured(&format!("one after another, {what}"), |rig| {
+    let rig = rig_of(&lens);
+    measured(&rig, &format!("one after another, {what}"), |rig| {
         let (stop, progress) = (StopSignal::new(), Progress::new());
         let pace = Pace::new(&QpcClock, &stop);
-        let (x, y) = (bucket(&rig.x), bucket(&rig.y));
+        let (x, y) = (bucket(rig.x.endpoint()), bucket(rig.y.endpoint()));
         let (give, take) = sync_channel(0);
         std::thread::scope(|scope| {
             scope.spawn(|| {
                 let give = give;
                 let transfer = Transfer::new(&x, &pace, &progress);
                 for (id, copy) in &rig.clips {
-                    let video = rig.dir.join(&copy.object);
+                    let video = rig.video(copy);
                     let bringing = Bringing { copy, dest: &video, map: None, held: None };
                     transfer.download(bringing, &|_, _| {}).unwrap();
                     give.send((*id, copy, video)).unwrap();

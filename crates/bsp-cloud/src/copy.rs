@@ -47,6 +47,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::settings::TargetId;
 use crate::target::{Recorded, RemoteStat};
+use crate::verify::{bare_etag, md5_kind};
 
 /// One finished upload of a clip's video to one target (module doc, A copy).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -133,6 +134,20 @@ impl CloudCopy {
     /// Whether the copy is of the video as it is now: the same length and modified time.
     pub fn matches_video(&self, size: ByteSize, modified: WallTime) -> bool {
         self.size == size && self.file_modified == modified
+    }
+
+    /// Whether the two are copies of the same bytes, by what their targets said of them; `None` when
+    /// that cannot be told, as of two uploads that were cut in another way.
+    pub fn is_of_the_same_bytes(&self, other: &Self) -> Option<bool> {
+        if self.size != other.size {
+            return Some(false);
+        }
+        if let Some((one, other)) = self.crc64nvme.zip(other.crc64nvme) {
+            return Some(one == other);
+        }
+        // Two different ones may still be of the same bytes.
+        let own = bare_etag(&self.etag);
+        (md5_kind(&own) && own == bare_etag(&other.etag)).then_some(true)
     }
 
     /// The video's object as it was stored.
@@ -322,6 +337,22 @@ mod tests {
         let mut damaged = copy(true).into_copy("R2");
         damaged.detail = serde_json::json!({"object": 5});
         assert_eq!(CloudCopy::of(&damaged), None);
+    }
+
+    /// The checksum of the whole object decides where both targets gave one; an `ETag` can only say
+    /// that the bytes are the same, for it depends on how they were cut.
+    #[test]
+    fn two_copies_are_of_the_same_bytes_when_their_targets_say_so() {
+        let own = copy(true);
+        let cut =
+            CloudCopy { etag: "9b2cf535f27731c974343645a3985328-60".to_owned(), ..copy(true) };
+        let summed = |crc64nvme| CloudCopy { crc64nvme, ..cut.clone() };
+        let shorter = CloudCopy { size: ByteSize::from_mib(299), ..copy(true) };
+        assert_eq!(own.is_of_the_same_bytes(&copy(true)), Some(true));
+        assert_eq!(own.is_of_the_same_bytes(&cut), None);
+        assert_eq!(own.is_of_the_same_bytes(&shorter), Some(false));
+        assert_eq!(summed(Some(1)).is_of_the_same_bytes(&summed(Some(1))), Some(true));
+        assert_eq!(summed(Some(1)).is_of_the_same_bytes(&summed(Some(2))), Some(false));
     }
 
     /// The share add-on's entry is read by its own id only, and the S3 add-on's reads

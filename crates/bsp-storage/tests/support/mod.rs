@@ -111,6 +111,7 @@ impl Rig {
                     std::fs::write(file, b"layers").unwrap();
                     Ok(true)
                 }),
+                board: Arc::default(),
                 tell: Arc::new(move |start, state| {
                     let _test_gone = tell.send((start, state.unwrap_or_default()));
                 }),

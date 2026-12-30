@@ -113,6 +113,35 @@ pub fn copy_to_folder(
     placed.map_err(|error| failed(root, error))
 }
 
+/// The same for a clip whose video is not here: `write` brings its bytes to the path it gets, proven
+/// and with the video's time, before they take their name.
+pub fn take_into_folder(
+    root: &Path,
+    entry: &ClipEntry,
+    sidecar: &Sidecar,
+    write: impl FnOnce(&Path) -> Result<(), CopyError>,
+) -> Result<PathBuf, CopyError> {
+    reach_folder(root)?;
+    let dir = root.join(game_folder_name(&entry.sidecar.game));
+    fs::create_dir_all(&dir).map_err(|error| failed(root, at_path(error, &dir)))?;
+    let temp = dir.join(format!(".{}.tmp", entry.id));
+    // What an earlier try left is not known to be whole.
+    let _absent = fs::remove_file(&temp);
+    let taken = write(&temp).and_then(|()| {
+        let settle = || -> io::Result<PathBuf> {
+            let file = OpenOptions::new().write(true).open(&temp)?;
+            flush(&temp, &file)?;
+            drop(file);
+            place(root, (entry, sidecar), &temp)
+        };
+        settle().map_err(|error| failed(root, error))
+    });
+    if taken.is_err() {
+        let _left_behind = fs::remove_file(&temp);
+    }
+    taken
+}
+
 /// Whether the folder `root` holds the video of `entry` byte by byte as it is here (module doc);
 /// if so, `sidecar` and what else belongs to the clip are there too.
 pub fn prove_in_folder(

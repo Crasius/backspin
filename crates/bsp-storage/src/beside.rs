@@ -264,9 +264,10 @@ fn delete_or_say(line: &dyn Target, own: &Recorded) {
     }
 }
 
-/// Brings the picture and the input track of the clip of `entry` back from `copy`, as far as they are missing here (module doc). `Err` is a line or a place that does not
-/// answer, where the video would not come either; a file the place cannot give fails nothing.
-pub fn bring(line: &dyn Target, copy: &CloudCopy, entry: &ClipEntry) -> Result<(), Kept> {
+/// Brings the picture and the input track of the clip of `entry` back from `copy`, as far as they are
+/// missing here (module doc). `Err` is a line or a place that does not answer, where the video would not
+/// come either; a file the place cannot give fails nothing.
+pub fn bring(line: &dyn Target, copy: &CloudCopy, entry: &ClipEntry) -> Result<(), TargetError> {
     let input = (!entry.sidecar.input_removed).then_some(INPUT);
     for extension in [Some(PICTURE), input].into_iter().flatten() {
         let path = entry.video_path.with_extension(extension);
@@ -275,7 +276,7 @@ pub fn bring(line: &dyn Target, copy: &CloudCopy, entry: &ClipEntry) -> Result<(
             Ok(Some(bytes)) => bytes,
             Ok(None) => continue,
             Err(error) if matches!(error.class(), ErrorClass::Later | ErrorClass::Refused) => {
-                return Err(error.what);
+                return Err(error);
             }
             Err(error) => {
                 tracing::warn!("The {extension} of a clip is not brought back: {error}");

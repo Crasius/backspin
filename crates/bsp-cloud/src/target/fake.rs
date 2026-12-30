@@ -45,6 +45,13 @@ pub const ROOT: &str = "fake-root";
 /// Something another PC does before a call of the kind.
 type Between = (Call, Box<dyn FnOnce(&FakeTarget) + Send>);
 
+/// Whether a part has to come with its MD5.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ahead {
+    Taken,
+    Wanted,
+}
+
 struct State {
     /// What its clock says.
     now: WallTime,
@@ -63,6 +70,7 @@ struct State {
     opaque_etags: bool,
     no_checksums: bool,
     proof: Proof,
+    md5: Ahead,
     /// The next part arrives damaged; whether the target says what it got.
     damaged: Option<bool>,
     deleted: u32,
@@ -169,6 +177,7 @@ impl FakeTarget {
             opaque_etags: false,
             no_checksums: false,
             proof: Proof::Ahead,
+            md5: Ahead::Taken,
             damaged: None,
             deleted: 0,
             hang_ups: 0,
@@ -230,6 +239,11 @@ impl FakeTarget {
     /// Parts are proven by `proof` from now on, as a connection test found.
     pub fn proves_by(&self, proof: Proof) {
         self.state().proof = proof;
+    }
+
+    /// A part without its MD5 is refused from now on, as in a bucket that locks its objects.
+    pub fn wants_md5(&self) {
+        self.state().md5 = Ahead::Wanted;
     }
 
     /// The next piece arrives with one bit turned. A target with checksums of its own says what it
@@ -387,6 +401,9 @@ impl Target for FakeTarget {
         piece.body.read_to_end(&mut bytes).map_err(|error| {
             TargetError::new(Problem::Unreachable, format!("the body failed: {error}"))
         })?;
+        if piece.md5.is_none() && self.state().md5 == Ahead::Wanted {
+            return Err(TargetError::new(Problem::Rejected, "the piece has no MD5"));
+        }
         let damaged = self.state().damaged.take();
         if let Some(byte) = bytes.first_mut().filter(|_| damaged.is_some()) {
             *byte ^= 1;

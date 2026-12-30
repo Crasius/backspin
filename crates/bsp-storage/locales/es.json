@@ -13,6 +13,23 @@
   "card": {
     "queued": "En cola para {name}"
   },
+  "carry": {
+    "differs": "Su video en esta PC cambió desde entonces, así que la copia en {name} se queda.",
+    "folder_away": "No se puede acceder a {folder}. Conéctala y luego continúa.",
+    "folder_full": "{folder} está llena. Libera espacio ahí y luego continúa.",
+    "goes_back": "Otra PC lo está moviendo en la otra dirección en este momento.",
+    "in_a_row": "Varios clips seguidos no llegaron. {why}",
+    "lost": "Backspin dejó de trabajar en este clip.",
+    "not_copied": "No se pudo copiar a {folder}: {error}.",
+    "not_left": "No se pudieron quitar sus archivos de esta PC: {error}.",
+    "not_there": "Uno de los dos almacenamientos está desactivado o aún se está iniciando.",
+    "nowhere": "{name} no tiene una copia verificada y su video no está en esta PC.",
+    "one_at_a_time": "Otros clips aún están en camino.",
+    "unmarked": "No se pudo escribir el archivo del clip: {error}.",
+    "unproven": "{name} no tiene una copia verificada del clip después de la subida.",
+    "unsaved": "Backspin no pudo anotar hasta dónde llegó: {error}.",
+    "went": "Su video ya no está en esta PC."
+  },
   "check": {
     "no_answer": "{error}.",
     "not_written": "No se pudo escribir el archivo del clip: {error}."

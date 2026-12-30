@@ -6,6 +6,12 @@
 //! When somebody else takes one of these names meanwhile, all of it goes under another one. It returns
 //! the [`CloudCopy`] of the video, with what the target has of the files beside it.
 //!
+//! Where the target names its objects, each file names the video it belongs to (`crate::beside`,
+//! Labels): clips that go up side by side may have the same name.
+//!
+//! A clip whose video is not on this PC goes up from a copy of it at another target
+//! ([`Transfer::reading`]); what lies beside the video goes from here as always.
+//!
 //! A long recording that went up verified gets its layout object right after the video
 //! (`crate::source::layout`), so the app opens it from the cloud without reading a fragment.
 //! The layout is a help and not part of the copy: a video it cannot be made from goes up
@@ -21,11 +27,12 @@ use bsp_model::ids::ClipId;
 
 use super::later::Beside;
 use super::small::{Place, Sent, Small};
+use super::stored::Stored;
 use super::upload::{FileUpload, Uploading};
 use super::{Transfer, TransferError};
-use crate::beside::{INPUT, PICTURE, SIDECAR};
+use crate::beside::{INPUT, PICTURE, SIDECAR, label};
 use crate::journal::{self, Journal};
-use crate::source::{LAYOUT_EXTENSION, layout_to_store};
+use crate::source::{LAYOUT_EXTENSION, fetch_layout, layout_from, layout_to_store};
 use crate::target::{Problem, Recorded, TargetError};
 use crate::verify::Verdict;
 use crate::{CloudCopy, Objects, TargetId};
@@ -38,6 +45,7 @@ const NAMES: u32 = 3;
 pub struct ClipUpload<'a> {
     pub clip: ClipId,
     pub target: &'a TargetId,
+    /// The video, or where it was before it left this PC (module doc).
     pub video: &'a Path,
     /// The clip's picture, when it has one.
     pub picture: Option<&'a Path>,
@@ -85,7 +93,8 @@ impl UploadingClip<'_, '_> {
             path: clip.video,
             name: &object_name(clip.video)?,
             journal: clip.journal,
-            checksum: clip.checksum,
+            // A copy's bytes go before their sum is known.
+            checksum: clip.checksum && self.stored.is_none(),
         })?;
         let mut copy = CloudCopy {
             target: clip.target.clone(),
@@ -130,7 +139,8 @@ impl UploadingClip<'_, '_> {
             let goes = copy.stored(extension).is_none() && (copy.verified || extension != SIDECAR);
             let Some(file) = file.filter(|_| goes) else { continue };
             let sent = if self.target.names_objects() {
-                let label = object_name(file)?;
+                let name = object_name(&clip.video.with_extension(""))?;
+                let label = label(&name, &copy.object, extension);
                 Small(&self.0).file((extension, file), Place::Label(&label), clip.checksum)
             } else {
                 Beside { transfer: &self.0, clip: clip.clip, checksum: clip.checksum }.send(
@@ -164,14 +174,29 @@ impl UploadingClip<'_, '_> {
         clip: &ClipUpload<'_>,
         copy: &CloudCopy,
     ) -> Result<Option<Recorded>, TransferError> {
-        let bytes = match layout_to_store(clip.video, copy) {
-            Ok(bytes) => bytes,
+        let made = match self.stored {
+            None => layout_to_store(clip.video, copy).map(Some),
+            Some(Stored { at, copy: from }) => {
+                let asked = self.attempt_on_lane(&mut self.backoff(), text!("call.read"), || {
+                    fetch_layout(at, from)
+                });
+                let layout = match asked {
+                    Err(TransferError::Target(error)) => Err(TransferError::Source(error)),
+                    asked => asked,
+                };
+                layout?.map(|own| layout_from(own, copy)).transpose()
+            }
+        };
+        let bytes = match made {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => return Ok(None),
             Err(error) => {
                 tracing::warn!("cloud: no layout object for clip {}: {error}", clip.clip);
                 return Ok(None);
             }
         };
-        let label = object_name(&clip.video.with_extension(LAYOUT_EXTENSION))?;
+        let own = object_name(&clip.video.with_extension(""))?;
+        let label = label(&own, &copy.object, LAYOUT_EXTENSION);
         let name = copy.sibling(LAYOUT_EXTENSION).filter(|_| !self.target.names_objects());
         let place = name.as_deref().map_or(Place::Label(&label), |name| Place::Name(name, None));
         Small(&self.0).bytes(bytes, place, clip.checksum).map(Some)

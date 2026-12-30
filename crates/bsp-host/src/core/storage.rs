@@ -406,6 +406,7 @@ impl Core {
                         Some(state.unwrap_or_default());
                     let _ending = events.send(Event::Stored { addon, start, is_up });
                 }),
+                board: Arc::clone(&self.board),
                 changed: Arc::new(move |clip| {
                     librarian.look(vec![backspin_contract::clip::ClipId(clip.as_u128())]);
                 }),

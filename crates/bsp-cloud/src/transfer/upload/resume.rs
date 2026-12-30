@@ -101,7 +101,7 @@ impl Resuming<'_, '_, '_> {
             return Ok(None);
         }
         let kept = u32::try_from(journal.parts.len()).unwrap_or(u32::MAX);
-        let proof = self.proof_of(&plan);
+        let proof = journal.proof;
         let is_summed = session.checksum || proof == Proof::Checksum;
         if is_summed && journal.parts.iter().any(|part| part.crc64nvme.is_none()) {
             tracing::info!(

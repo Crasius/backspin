@@ -50,6 +50,7 @@ use bsp_store::library::{self, ClipEntry, CopyPatch, input, picture, strip};
 use super::mailbox::{Mail, Post};
 use super::{Files, Sweep, Words};
 use crate::beside::{self, Sender, StaysInUse};
+use crate::claims::Claims;
 use crate::deletes::delete_left;
 use crate::library::leaves_after_upload;
 use crate::uploads::jobs::Seat;
@@ -75,6 +76,8 @@ pub(super) struct Bench {
     /// Whether a replaced file stays (`super::Desk::stays_in_use`).
     pub(super) stays_in_use: Arc<StaysInUse>,
     pub(super) words: Words,
+    /// The clips somebody works at (`crate::claims`).
+    pub(super) claims: Arc<Claims>,
     /// The job's place in the row of jobs: what they share, its stop and its progress.
     pub(super) seat: Seat,
 }
@@ -172,10 +175,26 @@ pub(super) fn run(job: Job, bench: &Bench) -> Outcome {
             forget_expired_downloads(&bench.files.downloads_dir(), bench.clock.wall_now());
             Outcome::Swept(sweep(bench.target.as_ref(), &journals, bench.clock.wall_now()))
         }
-        Job::Clip(entry) => Outcome::Clip { clip: entry.id, result: copy(bench, &entry) },
-        Job::Beside(clip, video) => Outcome::Beside { clip, result: send_beside(bench, &video) },
+        Job::Clip(entry) => {
+            let result = alone(bench, entry.id, || copy(bench, &entry));
+            Outcome::Clip { clip: entry.id, result }
+        }
+        Job::Beside(clip, video) => {
+            Outcome::Beside { clip, result: alone(bench, clip, || send_beside(bench, &video)) }
+        }
         Job::Measure(address) => Outcome::Measured(measure(bench, &address)),
     }
+}
+
+/// Does `job` with `clip` for itself. A clip that somebody took since the plan was made is left to them:
+/// the next plan shows what became of it.
+fn alone<T>(
+    bench: &Bench,
+    clip: ClipId,
+    job: impl FnOnce() -> Result<T, Failure>,
+) -> Result<T, Failure> {
+    let _ours = bench.claims.try_take(clip).ok_or(Failure::Stopped)?;
+    job()
 }
 
 /// Tests the line's speed. The test holds space at the place while it runs, so one that a gate
@@ -271,7 +290,7 @@ fn copy_of(bench: &Bench, entry: &ClipEntry) -> Option<CloudCopy> {
 /// Removes the `journal` of an upload that ended with the copy `recorded`, which a program that died
 /// right after the record leaves: its objects are the copy's, and the next upload would take them for
 /// its own.
-fn forget_journal_of(recorded: Option<&CloudCopy>, journal: &Path) -> io::Result<()> {
+pub(crate) fn forget_journal_of(recorded: Option<&CloudCopy>, journal: &Path) -> io::Result<()> {
     let Some(recorded) = recorded else { return Ok(()) };
     let is_over = Journal::load(journal).is_some_and(|own| own.object == recorded.object);
     if is_over { journal::remove(journal) } else { Ok(()) }
@@ -367,7 +386,7 @@ fn keep_picture_with(
 pub(super) fn failure_of(error: &TransferError) -> Failure {
     let class = match error {
         TransferError::Stopped => return Failure::Stopped,
-        TransferError::Target(error) => Some(error.class()),
+        TransferError::Target(error) | TransferError::Source(error) => Some(error.class()),
         _ => None,
     };
     if class == Some(ErrorClass::Refused) {
@@ -376,14 +395,15 @@ pub(super) fn failure_of(error: &TransferError) -> Failure {
     let retry_in = match error {
         TransferError::FileChanged => SETTLE,
         TransferError::File { .. } => FILE_SKIP,
-        TransferError::Target(error)
+        TransferError::Target(error) | TransferError::Source(error)
             if error.class() == ErrorClass::Later || error.is(Problem::Missing) =>
         {
             SETTLE
         }
-        TransferError::Target(_) | TransferError::WrongCopy(_) | TransferError::Stopped => {
-            CLIP_SKIP
-        }
+        TransferError::Target(_)
+        | TransferError::Source(_)
+        | TransferError::WrongCopy(_)
+        | TransferError::Stopped => CLIP_SKIP,
     };
     Failure::Skipped { reason: error.words().sentence(), retry_in }
 }

@@ -353,11 +353,16 @@ impl<M: Send + 'static> Moves<M> {
         self.counting.read(self.due.clips(), (&self.addon, &target));
     }
 
+    /// Whether somebody works at `clip`: a job of ours, a move or the user (`crate::claims`).
+    fn is_taken(&self, clip: ClipId) -> bool {
+        self.row.flies(clip) || self.facts.claims.has(clip)
+    }
+
     /// Starts the clips of the plan that the user asked for (`by_hand`) or that are due by their
     /// age, in its order, while there is a place for each (`crate::uploads::jobs`).
     pub(super) fn start_clips<D: Desk<Mail = M>>(&mut self, desk: &D, by_hand: bool) {
         let due = self.due.queue().filter(|(_, is_asked)| *is_asked == by_hand);
-        let due = due.map(|(entry, _)| entry).filter(|entry| !self.row.flies(entry.id));
+        let due = due.map(|(entry, _)| entry).filter(|entry| !self.is_taken(entry.id));
         let due: Vec<ClipEntry> = due.cloned().collect();
         for entry in due {
             if self.halted.is_some() || !self.row.has_place(by_hand) {
@@ -373,7 +378,7 @@ impl<M: Send + 'static> Moves<M> {
 
     /// Starts what changed beside videos that are at the place, as many as have room.
     pub(super) fn start_beside<D: Desk<Mail = M>>(&mut self, desk: &D) {
-        let changed = self.due.behind.clips().iter().filter(|(clip, _)| !self.row.flies(*clip));
+        let changed = self.due.behind.clips().iter().filter(|(clip, _)| !self.is_taken(*clip));
         for (clip, video) in changed.take(BESIDE_AT_ONCE).cloned().collect::<Vec<_>>() {
             if self.halted.is_none() && self.row.has_place_beside() {
                 self.start(desk, Job::Beside(clip, video), false);
@@ -418,6 +423,7 @@ impl<M: Send + 'static> Moves<M> {
             checksum: desk.checksum(),
             stays_in_use: desk.stays_in_use(),
             words: self.words.clone(),
+            claims: Arc::clone(&self.facts.claims),
             seat: seat.clone(),
         };
         match work::start(job, bench, self.post.clone()) {

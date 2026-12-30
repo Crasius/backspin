@@ -13,6 +13,23 @@
   "card": {
     "queued": "Queued for {name}"
   },
+  "carry": {
+    "differs": "Its video on this PC was changed since, so the copy in {name} stays.",
+    "folder_away": "{folder} cannot be reached. Connect it, then go on.",
+    "folder_full": "{folder} is full. Make room there, then go on.",
+    "goes_back": "Another PC is moving it the other way right now.",
+    "in_a_row": "Several clips in a row did not go. {why}",
+    "lost": "Backspin stopped working on this clip.",
+    "not_copied": "It could not be copied to {folder}: {error}.",
+    "not_left": "Its files could not be removed from this PC: {error}.",
+    "not_there": "One of the two storages is switched off or still starting.",
+    "nowhere": "{name} has no checked copy, and its video is not on this PC.",
+    "one_at_a_time": "Other clips are still on their way.",
+    "unmarked": "The clip's file could not be written: {error}.",
+    "unproven": "{name} has no checked copy of it after the upload.",
+    "unsaved": "Backspin could not write down how far it is: {error}.",
+    "went": "Its video is no longer on this PC."
+  },
   "check": {
     "no_answer": "{error}.",
     "not_written": "The clip's file could not be written: {error}."

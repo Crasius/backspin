@@ -25,6 +25,7 @@
 //! | Module | What it is |
 //! |---|---|
 //! | `desk` | the place on the control thread: its gates, its test, what the add-on asks |
+//! | `end` | the place as an end of a move (`crate::carry`) |
 //! | `place` | the way to the place, and what the threads that serve the app know of it |
 //! | `missing` | the clips that lie there and are not in this library |
 //! | `memory` | what is kept about it: the last test, the line's speed, a pause |
@@ -32,6 +33,7 @@
 //! | `signed` | a place whose addresses the add-on signs ([`Signs`]) |
 
 mod desk;
+mod end;
 mod links;
 mod memory;
 mod missing;
@@ -63,9 +65,13 @@ pub use self::links::{keep_link_files, plays};
 pub use self::memory::Before;
 pub use self::signed::Signs;
 
+#[cfg(test)]
+pub(crate) use self::end::TO_A_BUCKET;
+
 use self::desk::{Mail, PlaceDesk};
 use self::memory::{Memory, Standing};
 use self::place::Reached;
+use crate::carry::Board;
 use crate::copies::Shows;
 use crate::copies::hands::FilmStrip;
 use crate::copies::mailbox::Post;
@@ -129,6 +135,8 @@ pub struct Ground {
     pub connection: AsksConnection,
     /// What add-ons draw over the clip of a link.
     pub layers: DrawsLayers,
+    /// Where a move of clips finds this storage while it is there.
+    pub board: Arc<Board>,
     /// Hears how it goes, at most once a second while clips are on their way, and `None` once no
     /// place is looked after any more. The app reaches the storage from the first state on. It is
     /// called on the storage's threads.

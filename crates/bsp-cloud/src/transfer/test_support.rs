@@ -96,6 +96,8 @@ impl Bench {
             part_size: ByteSize::from_bytes(PART),
             lanes: Arc::clone(&self.lanes),
             first: false,
+            asks_freely: false,
+            stored: None,
         };
         work(&transfer)
     }

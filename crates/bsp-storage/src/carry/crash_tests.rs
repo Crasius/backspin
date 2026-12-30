@@ -1,0 +1,147 @@
+//! A move whose program ends at any point (`super::way`, The order of a clip): no clip is lost, the next
+//! program goes on, and nothing is sent twice but what was open.
+//!
+//! A program of its own carries 48 clips at once between two buckets. One of the buckets holds the answer
+//! to a request the test names, and the program is ended right then, so every other clip is wherever it
+//! is at that moment.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+use bsp_cloud::target::s3::hollow::{Hold, Setup};
+use bsp_model::units::ByteSize;
+use bsp_store::library::clip_move::on_the_way;
+use bsp_store::library::clip_move::order::Stand;
+use bsp_store::library::read_listed;
+
+use super::rig::{Rig, addon, bucket, tools};
+use super::{Carrier, LANES};
+
+/// What the program carries: `<folder>|<bucket X>|<bucket Y>`.
+const CARRIES: &str = "BSP_CARRY";
+const PART: u64 = 64 << 10;
+const CLIPS: u64 = 48;
+
+/// The length of the clip `at`: of one piece to six.
+const fn len_of(at: u64) -> u64 {
+    PART / 2 + PART * (at % 6) + at
+}
+
+#[test]
+#[ignore = "the program that is ended in the test beside it; it starts it"]
+fn carries_until_it_is_ended() {
+    let Ok(what) = std::env::var(CARRIES) else { return };
+    let own: Vec<&str> = what.split('|').collect();
+    let [dir, x, y] = *own else { panic!("{what}") };
+    let tools = tools(Path::new(dir), [x, y], Box::new(|_shown| {}));
+    Carrier::cut_in(tools, ByteSize::from_bytes(PART)).rest();
+}
+
+/// The objects of the bucket at `endpoint`, each with its length.
+fn there(endpoint: &str) -> BTreeMap<String, u64> {
+    let objects = bucket(endpoint).objects().unwrap();
+    objects.into_iter().map(|own| (own.object, own.size.as_bytes())).collect()
+}
+
+/// Ends the program at the request `hold` of the bucket X or Y, and has the next one go on.
+fn crashes(name: &str, (is_x, hold): (bool, Hold)) {
+    let holds = Setup { holds: Some(hold), ..Setup::default() };
+    let still = Setup::default();
+    let setups = if is_x { (&holds, &still) } else { (&still, &holds) };
+    let lens: Vec<u64> = (0..CLIPS).map(len_of).collect();
+    let rig = Rig::new(name, setups, (&lens, PART));
+    let file = rig.tools(Box::new(|_shown| {})).paths.clip_move_file();
+    bsp_store::library::clip_move::order::save(&file, Some(&rig.order())).unwrap();
+    let mut program = Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", "carry::crash_tests::carries_until_it_is_ended"])
+        .env(
+            CARRIES,
+            [&rig.dir.display().to_string(), rig.x.endpoint(), rig.y.endpoint()].join("|"),
+        )
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let one = if is_x { &rig.x } else { &rig.y };
+    one.holds();
+    program.kill().unwrap();
+    program.wait().unwrap();
+
+    let (x, y) = (there(rig.x.endpoint()), there(rig.y.endpoint()));
+    for (_, copy) in &rig.clips {
+        let len = copy.size.as_bytes();
+        let is_whole = x.get(&copy.object) == Some(&len) || y.values().any(|own| *own == len);
+        assert!(is_whole, "{name}: {} is lost", copy.object);
+    }
+    assert!(!on_the_way(&file).is_empty(), "{name}: the move is not over");
+
+    let carrier = Carrier::cut_in(rig.tools(Box::new(|_shown| {})), ByteSize::from_bytes(PART));
+    carrier.rest();
+    let shown = carrier.shown().unwrap();
+    assert_eq!(
+        (shown.done, shown.failed, shown.stand),
+        (CLIPS, Vec::new(), Stand::Ended),
+        "{name}"
+    );
+    is_moved(&rig, name);
+}
+
+/// Every clip is in Y alone and once, and little was sent twice.
+fn is_moved(rig: &Rig, name: &str) {
+    let (x, y) = (there(rig.x.endpoint()), there(rig.y.endpoint()));
+    assert_eq!(x.len(), 0, "{name}: {x:?}");
+    let own: Vec<String> = rig
+        .clips
+        .iter()
+        .flat_map(|(_, copy)| {
+            let stem = copy.object.trim_end_matches(".mp4");
+            ["jpg", "json", "mp4"].map(|extension| format!("{stem}.{extension}"))
+        })
+        .collect();
+    assert_eq!(y.len(), own.len(), "{name}: {y:?}");
+    assert!(own.iter().all(|own| y.contains_key(own)), "{name}: {y:?}");
+    for (id, copy) in &rig.clips {
+        assert_eq!(y[&copy.object], copy.size.as_bytes(), "{name}");
+        let sidecar = read_listed(&rig.video(copy)).unwrap().sidecar;
+        let held: Vec<_> =
+            sidecar.copies.iter().map(|own| (own.addon.as_str(), own.stands_for_video)).collect();
+        assert_eq!(held, [("y", true)], "{name}: {id}");
+        assert_eq!(sidecar.moved_from, [addon("x")], "{name}: {id}");
+    }
+    let journals = std::fs::read_dir(rig.dir.join("journals/y")).unwrap();
+    // A write that the end of the program cut off leaves a file nobody reads.
+    let journals = journals.flatten().map(|own| own.file_name().to_string_lossy().into_owned());
+    let journals: Vec<_> = journals.filter(|own| !own.starts_with('.')).collect();
+    assert_eq!(journals.len(), 0, "{name}: {journals:?}");
+    let counts = rig.y.counts();
+    let (parts, open) = (counts.requests["part"], u64::try_from(LANES).unwrap());
+    let needed: u64 = (0..CLIPS).map(|at| len_of(at).div_ceil(PART)).filter(|own| *own > 1).sum();
+    assert!((needed..=needed + open).contains(&parts), "{name}: {parts} parts for {needed}");
+    let needed = CLIPS * 2 + (0..CLIPS).map(|at| u64::from(len_of(at) <= PART)).sum::<u64>();
+    let puts = counts.requests["put"];
+    assert!((needed..=needed + CLIPS).contains(&puts), "{name}: {puts} small ones for {needed}");
+    assert!(counts.unfinished <= CLIPS, "{name}: {} are left", counts.unfinished);
+}
+
+#[test]
+fn a_program_that_ends_at_any_point_loses_no_clip_and_sends_little_twice() {
+    let hold = |kind: &str, name: &str, at: u64, is_done: bool| {
+        let (kind, name) = (kind.to_owned(), name.to_owned());
+        Hold { kind, name, at, is_done }
+    };
+    let points = [
+        ("begun", (false, hold("begin", "", 20, true))),
+        ("a part", (false, hold("part", "", 70, true))),
+        ("a whole video", (false, hold("put", ".mp4", 5, true))),
+        ("finished", (false, hold("finish", "", 20, true))),
+        ("a picture", (false, hold("put", ".jpg", 24, true))),
+        ("the sidecar", (false, hold("put", ".json", 24, true))),
+        ("before the delete", (true, hold("delete", ".mp4", 24, false))),
+        ("the delete", (true, hold("delete", ".mp4", 24, true))),
+        ("a file beside it", (true, hold("delete", ".jpg", 24, true))),
+        ("the last file", (true, hold("delete", ".json", 24, true))),
+    ];
+    for (name, point) in points {
+        crashes(name, point);
+    }
+}

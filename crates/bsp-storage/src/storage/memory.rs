@@ -22,7 +22,7 @@ use bsp_cloud::settings::{
     UploadAge, UploadKinds, Weekdays,
 };
 use bsp_cloud::{CloudSettings, TargetId};
-use bsp_i18n::Kept;
+use bsp_i18n::{Kept, text};
 use bsp_model::addon::AddonId;
 use bsp_model::units::Bitrate;
 use bsp_store::AppPaths;
@@ -280,6 +280,15 @@ impl Standing {
         };
         limits.quiet_line = limits.busy_level();
         limits
+    }
+
+    /// Why no clip can go there at the moment ([`Self::missing`]).
+    pub(super) fn takes_none(&self) -> Option<Kept> {
+        match self.missing()? {
+            WaitReason::ModuleOff => self.said.closed.clone().map(Into::into),
+            WaitReason::NotTested => Some(text!("storage.testing").into()),
+            _ => self.why_not(),
+        }
     }
 
     /// Why nothing is reached at the moment.

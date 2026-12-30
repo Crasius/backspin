@@ -34,6 +34,7 @@ use backspin_contract::op::{Fault, Op};
 use backspin_contract::package::{Package, Permission};
 use bsp_ipc::{ClientId, FromClient};
 use bsp_model::time::Timestamp;
+use bsp_storage::carry::Board;
 use bsp_storage::storage::Start;
 use bsp_store::AppPaths;
 use bsp_store::packages::{Choice, Found};
@@ -295,6 +296,8 @@ pub(crate) struct Core {
     orders: HashMap<String, Key>,
     /// The storages of add-ons, by the add-on.
     storages: HashMap<String, storage::Kept>,
+    /// Where a move of clips between two storages finds them.
+    board: Arc<Board>,
     /// The storages of removed add-ons that have not ended yet.
     going: HashSet<String>,
     /// The storages that were looked at for what a program before them knew.
@@ -356,6 +359,7 @@ impl Core {
             taken: BTreeSet::new(),
             signing: HashMap::new(),
             is_ending: Arc::default(),
+            board: Arc::default(),
             times: Times::default(),
             leaves: None,
             games: Vec::new(),

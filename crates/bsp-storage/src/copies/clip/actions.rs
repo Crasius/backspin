@@ -23,6 +23,9 @@
 //! - **Check the copy**: the place is asked now whether it holds the copy (`crate::check`), for the
 //!   app, before it deletes another copy of the clip.
 //!
+//! Each waits until nobody else works at the clip there, a move or an upload (`crate::claims`), and reads
+//! the clip's files after that.
+//!
 //! **While a game runs** all of them run: nothing here runs unasked, every call is the user's
 //! action on one clip.
 //!
@@ -44,6 +47,7 @@ use bsp_ipc::storage::message::action::{
     Action, BRING_BACK, DELETE_REMOTE, REMOVE_FROM_PC, STOP_UPLOAD, UPLOAD_NOW,
 };
 use bsp_ipc::storage::message::{ClipOffer, FromStorage, Outcome};
+use bsp_model::ids::ClipId;
 use bsp_store::library::{ClipEntry, CopyPatch};
 
 use super::Site;
@@ -175,7 +179,7 @@ fn bring_back(
 ) -> Ran {
     let words = site.place.words();
     // First: once the video is here its copy goes, with all that lies beside it.
-    bring(line, copy, entry).map_err(|error| kept!("clip.not_brought_back", error))?;
+    bring(line, copy, entry).map_err(|error| kept!("clip.not_brought_back", error = error.what))?;
     let proven = match download(site, (entry, copy), line, (stop, told)) {
         Ok(proven) => proven,
         Err(TransferError::Stopped) => return Err(STOPPED.into()),
@@ -277,6 +281,9 @@ pub(in crate::copies) fn run(
     (stop, told): (&StopSignal, &dyn Fn(u64, u64)),
 ) -> Ran {
     let words = site.place.words();
+    let id = clip.parse::<ClipId>().ok().filter(|_| on_copy != OnCopy::Check);
+    let claims = &site.facts.claims;
+    let _ours = id.map(|id| claims.take(id, stop).ok_or(STOPPED)).transpose()?;
     let entry = site.entry(clip)?;
     // A clip of a selection that needs no Bring back (module doc, A selection).
     if on_copy == OnCopy::BringBack && entry.video_path.exists() {
@@ -297,7 +304,7 @@ pub(in crate::copies) fn run(
                 return Ok((Outcome::Nothing, Some(here), None));
             }
             let not_fetched = |error| kept!("clip.not_fetched", error);
-            bring(line.as_ref(), &copy, &entry).map_err(not_fetched)?;
+            bring(line.as_ref(), &copy, &entry).map_err(|error| not_fetched(error.what))?;
             download(site, (&entry, &copy), line.as_ref(), (stop, told)).map_err(|error| {
                 let is_stop = matches!(error, TransferError::Stopped);
                 if is_stop { STOPPED.into() } else { not_fetched(error.words()) }

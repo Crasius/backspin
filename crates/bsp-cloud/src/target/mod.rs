@@ -47,8 +47,8 @@
 //! right before and has to be the recorded one in everything the target says of it. One that is not
 //! is [`Problem::Replaced`], and one that is gone [`Problem::Missing`]: nothing is asked for then.
 //!
-//! What another object came in the place of goes only while that one is there ([`Target::holds`]), and
-//! only at the place it was recorded at ([`Target::since`]).
+//! What another object came in the place of goes by itself ([`Target::retire`]), and only while that
+//! one is there and held ([`Target::hold`]).
 
 mod blocks;
 #[cfg(any(test, feature = "test-support"))]
@@ -67,6 +67,7 @@ use bsp_model::ids::ClipId;
 use bsp_model::time::TimeSpan;
 use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
+use bsp_store::library::HeldFile;
 
 pub use self::blocks::failure_of;
 pub use self::names::{Whose, whose};
@@ -154,31 +155,36 @@ pub trait Target: Send + Sync {
     fn names(&self, _video: &str, _clip: ClipId) -> Result<bool, TargetError> {
         Ok(true)
     }
-    /// Whether two full names are one object's.
-    fn is_one_name(&self, one: &str, other: &str) -> bool {
-        one == other
+    /// Whether two full names are one object's now.
+    fn is_one(&self, one: &str, other: &str) -> Result<bool, TargetError> {
+        Ok(one == other)
     }
-    /// Whether the object that was recorded is there now, asked at this moment. One that is gone and
-    /// another one in its place are a definite no; every other failure is no answer.
-    fn holds(&self, own: &Recorded) -> Result<bool, TargetError> {
+    /// The object that was recorded, asked for at this moment and held where the target can hold one.
+    /// `None` when it is gone or another one is in its place; every other failure is no answer.
+    fn hold(&self, own: &Recorded) -> Result<Option<Hold>, TargetError> {
         match self.stat(&RemoteRef::of(own)) {
-            Ok(now) => Ok(own.stat.matches(&now)),
-            Err(error) if matches!(error.problem, Problem::Missing | Problem::Replaced) => {
-                Ok(false)
-            }
+            Ok(now) => Ok(own.stat.matches(&now).then(Hold::default)),
+            Err(error) if matches!(error.problem, Problem::Missing | Problem::Replaced) => Ok(None),
             Err(error) => Err(error),
         }
     }
-    /// Since when its objects lie where they do: a copy that was recorded before lies at another place,
-    /// and what has its names here is none of it. `None` where a copy names its place itself.
-    fn since(&self) -> Option<WallTime> {
-        None
-    }
     /// Deletes the object that was recorded and no other one (module doc, Deleting).
     fn delete(&self, own: &Recorded) -> Result<(), TargetError>;
+    /// The same with nobody who asked for it, because another one came in its place. A target whose
+    /// place the user may swap for a copy of it takes only what it knows for the very one.
+    fn retire(&self, own: &Recorded) -> Result<(), TargetError> {
+        self.delete(own)
+    }
     /// Closes every connection to the target now; a call in flight on another thread fails at
     /// once instead of waiting on its socket. Later calls connect anew.
     fn hang_up(&self);
+}
+
+/// An object that was there ([`Target::hold`]). In a folder nobody writes to it, deletes it or takes its
+/// name while this lives; elsewhere nothing can be held.
+#[derive(Debug, Default)]
+pub struct Hold {
+    _file: Option<HeldFile>,
 }
 
 /// What a kind of target can do.

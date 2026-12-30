@@ -1,8 +1,6 @@
 //! What an upload does with the journal of an earlier one (`super`, One file, step 1; A stuck
-//! upload): it goes on with it, finds its object made, or takes back what it left and starts over.
-//!
-//! The journal names the unfinished upload and the objects it made (`crate::journal`, What it made),
-//! and only these go. Its parts say what the object would hold, not who made one that does.
+//! upload): it goes on with it, finds its object made, or ends the unfinished upload and starts over.
+//! An object that is whole stays (`crate::journal`, What it leaves).
 
 use bsp_i18n::text;
 use bsp_model::units::ByteSize;
@@ -32,8 +30,8 @@ impl<'t, 'a> std::ops::Deref for Resuming<'_, 't, 'a> {
 }
 
 impl Resuming<'_, '_, '_> {
-    /// The journal's upload, when it may go on; `None` when the upload starts over. What one that may
-    /// not go on left at the target goes first.
+    /// The journal's upload, when it may go on; `None` when the upload starts over. One that may not go
+    /// on is aborted first.
     pub(super) fn resume(
         &self,
         upload: &FileUpload<'_>,
@@ -52,7 +50,8 @@ impl Resuming<'_, '_, '_> {
                 "The upload of clip {} starts over: its file or its journal changed.",
                 upload.clip
             );
-            self.abandon((upload, &journal), backoff)?;
+            self.abort(&session_of(&journal), backoff)?;
+            journal.say_left();
             return Ok(None);
         };
         let object = object_plan(upload, journal.object.clone(), &plan);
@@ -72,7 +71,7 @@ impl Resuming<'_, '_, '_> {
                 "The upload of clip {} starts over with a new upload: {why} (upload {upload_id}).",
                 upload.clip
             );
-            self.abandon((upload, &journal), backoff)?;
+            self.abort(&session_of(&journal), backoff)?;
             return Ok(None);
         }
         let resume = Resume { upload_id };
@@ -152,22 +151,6 @@ impl Resuming<'_, '_, '_> {
         let kept = plan.count();
         let run = Run { plan, session, journal, parts, kept, proof, is_resumed: true };
         Ok(Some(Start::Finished(Box::new(run), uploaded)))
-    }
-
-    /// Takes back what the upload of a journal that is not gone on with left at the target: the
-    /// unfinished upload, or what it made (module doc). The caller recorded none of it, or the journal
-    /// would be gone.
-    fn abandon(
-        &self,
-        (upload, journal): (&FileUpload<'_>, &Journal),
-        backoff: &mut Backoff,
-    ) -> Result<(), TransferError> {
-        self.abort(&session_of(journal), backoff)?;
-        // At another target its names say nothing.
-        if journal.target == *upload.target {
-            self.take_all_back(journal);
-        }
-        Ok(())
     }
 }
 

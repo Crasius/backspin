@@ -13,6 +13,7 @@
 //! takes as they are, a frame of a new size is there before the window has it
 //! (`crate::platform::edge`), and a window nobody uses gives the device back.
 
+mod calm;
 mod cover;
 mod due;
 mod icon;

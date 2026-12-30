@@ -9,6 +9,11 @@
 //!   the new copy and deletes it.
 //!
 //! The sidecar goes last here too, and not after a failure: what it says is then only said later.
+//!
+//! # Somebody else's file under the name
+//! It stays, and stops no other file of the clip. The caller hears of it once: the copy notes what
+//! there is of the file here as if it went ([`CloudCopy::sent`]), so it is tried again only when the
+//! file here changes.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -20,8 +25,9 @@ use super::clip::object_name;
 use super::small::{Place, Sent, Small};
 use super::{Transfer, TransferError};
 use crate::CloudCopy;
-use crate::beside::{SIDECAR, label};
-use crate::target::{Problem, RemoteStat, TargetError, Whose, whose};
+use crate::beside::{SIDECAR, digest_of, label, mark_of};
+use crate::target::names::LARGEST_SIDECAR;
+use crate::target::{Problem, Recorded, RemoteStat, TargetError, Whose, read_named, whose};
 
 /// The changed files of a clip whose video is on a target (module doc).
 #[derive(Clone, Copy, Debug)]
@@ -44,15 +50,14 @@ pub(super) fn upload_beside(
     let mut copy = upload.copy.clone();
     let is_label = transfer.target.names_objects() || !copy.beside.is_empty();
     transfer.progress.begin(0, 0);
+    let mut ended = Ok(());
     for (extension, path) in upload.files {
+        let mark = mark_of(extension, path);
         let sent = if is_label {
             labelled(transfer, upload, (extension, path))
         } else {
-            Beside { transfer, clip: upload.clip, checksum: upload.checksum }.send(
-                &copy,
-                (extension, path),
-                false,
-            )
+            Beside { transfer, clip: upload.clip, checksum: upload.checksum }
+                .send(&copy, (extension, path))
         };
         match sent {
             Ok(sent) => {
@@ -69,10 +74,15 @@ pub(super) fn upload_beside(
             // It went since the look: what the target has of it stays.
             Err(TransferError::File { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
             }
+            // Somebody else's (module doc).
+            Err(TransferError::Target(error)) if error.is(Problem::Taken) => {
+                copy.sent.extend(mark.map(|mark| ((*extension).to_owned(), mark)));
+                ended = Err(error.into());
+            }
             Err(error) => return (copy, Err(error)),
         }
     }
-    (copy, Ok(()))
+    (copy, ended)
 }
 
 /// Sends a file as an object of its own (module doc).
@@ -94,15 +104,13 @@ pub(super) struct Beside<'t, 'a> {
 }
 
 impl Beside<'_, '_> {
-    /// Sends the file at `path` under the name of the video of `copy`: one that `is_new` where nothing
-    /// is, another in the place of the clip's own. What the copy says of that one holds: another file in
-    /// its place is not the clip's, and stays ([`Problem::Taken`]). Only a sidecar says itself whose it
-    /// is. That is asked too where the copy says nothing ([`whose`]).
+    /// Sends the file at `path` under the name of the video of `copy`, in the place of the one the copy
+    /// records or where nothing is. Another file there is not the clip's, and stays
+    /// ([`Problem::Taken`]). Only a sidecar says itself whose it is ([`whose`]).
     pub(super) fn send(
         &self,
         copy: &CloudCopy,
         (extension, path): (&str, &Path),
-        is_new: bool,
     ) -> Result<Sent, TransferError> {
         let name = copy.sibling(extension).ok_or_else(|| {
             let why = text!("transfer.no_object_name");
@@ -113,25 +121,42 @@ impl Beside<'_, '_> {
             Small(self.transfer).file((extension, path), place, self.checksum)
         };
         let own = copy.stored(extension);
-        if is_new || own.is_some() {
-            let sent = put(own.as_ref().map(|own| &own.stat));
-            let is_told = own.is_none() || extension == SIDECAR;
-            let goes_on = |error: &TargetError| {
-                error.is(Problem::Missing) || error.is(Problem::Taken) && is_told
-            };
-            match sent {
-                Err(TransferError::Target(error)) if goes_on(&error) => {}
-                sent => return sent,
+        let sent = match put(own.as_ref().map(|own| &own.stat)) {
+            Err(TransferError::Target(error)) if own.is_some() && error.is(Problem::Missing) => {
+                put(None)
             }
+            sent => sent,
+        };
+        match sent {
+            Err(TransferError::Target(error))
+                if extension == SIDECAR && error.is(Problem::Taken) => {}
+            sent => return sent,
+        }
+        if own.is_none()
+            && let Some(there) = self.says_the_same(&name, path)?
+        {
+            return Ok(there);
         }
         let video = copy.video();
-        let look = || whose(self.transfer.target, self.clip, (copy, Some(&video)), extension);
+        let look = || whose(self.transfer.target, self.clip, (copy, Some(&video)));
         let mut backoff = self.transfer.backoff();
         match self.transfer.attempt_on_lane(&mut backoff, text!("call.ask"), look)? {
             Whose::Nobodys => put(None),
             Whose::Clips(stat) => put(Some(&stat)),
             Whose::Others => Err(TargetError::taken(text!("call.file")).into()),
         }
+    }
+
+    /// The sidecar `name` at the target when it says what the one at `path` does: nothing has to go. An
+    /// earlier build recorded none of its sidecars, and whose each of them is takes a look at its video,
+    /// which on a share is read whole.
+    fn says_the_same(&self, name: &str, path: &Path) -> Result<Option<Sent>, TransferError> {
+        let mark = mark_of(SIDECAR, path);
+        let look = || read_named(self.transfer.target, name, LARGEST_SIDECAR);
+        let there =
+            self.transfer.attempt_on_lane(&mut self.transfer.backoff(), text!("call.ask"), look)?;
+        let same = there.filter(|(_, bytes)| mark.is_some() && digest_of(bytes) == mark);
+        Ok(same.map(|(stat, _)| Sent { own: Recorded { object: name.to_owned(), stat }, mark }))
     }
 }
 

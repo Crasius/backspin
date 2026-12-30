@@ -7,6 +7,7 @@ use std::time::Duration;
 use bsp_model::time::Timestamp;
 
 use super::{Open, Problem, Sight};
+use crate::film;
 use crate::platform::kept::{KeepError, Kept};
 use crate::window::Event;
 use crate::window::life::{Answer, Made, Make};
@@ -26,6 +27,12 @@ const SLEEPS_IN_SIGHT: bool = cfg!(test);
 
 /// Nothing is due: from now on nobody needs the device, unless the window has the focus.
 pub(super) fn doze(open: &mut Open, now: Timestamp) {
+    if open.calm.rests(now) {
+        open.tell_log();
+        if open.screen.as_mut().is_some_and(Screen::settle) {
+            open.due.ask(Duration::ZERO);
+        }
+    }
     if !SLEEPS_IN_SIGHT || open.window.has_focus() {
         open.life.needed();
     } else if open.life.spare(now) {
@@ -136,6 +143,7 @@ pub(super) fn let_go(open: &mut Open) {
     open.screen = None;
     open.held = None;
     open.moving = None;
+    film::spare::forget();
     // Now for the memory they hold, and once more before the next frame for what is made until
     // then.
     open.page.forget();

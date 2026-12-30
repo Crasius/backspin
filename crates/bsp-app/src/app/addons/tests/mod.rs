@@ -17,6 +17,7 @@ use bsp_model::clip::ClipCopy;
 use bsp_model::time::{Clock, ManualClock, TimeSpan, Timestamp, WallTime};
 use bsp_store::AppPaths;
 use bsp_store::library::ClipEntry;
+use bsp_store::packages::{Choices, PACKAGE_FILE};
 use egui::{Painter, Rect};
 use serde_json::Value;
 use ui_player::{ClipSource, Env, Picture, Player, PlayerState, Sound, Surface};
@@ -540,4 +541,26 @@ fn a_menu_asks_about_every_selected_clip_at_once_and_keeps_every_offer() {
     assert!(addons.answered(ID, &clips[0]) && addons.offers(&clips[0]).is_empty(), "not ask 1's");
     assert!(clips.iter().all(|clip| addons.answered(ID, clip)), "every clip's offer is kept");
     assert!(!addons.answered(ID, &stranger), "a clip the ask did not name");
+}
+
+/// Before the host is there the packages say it: one that cannot run is broken while it is on, and
+/// no place to pick while it is off.
+#[test]
+fn a_storage_on_the_disk_that_cannot_run_is_there_only_while_it_is_on() {
+    let temp = Temp::new("on-disk");
+    let paths = temp.paths();
+    let folder = paths.user_packages_dir().join("nas");
+    std::fs::create_dir_all(&folder).unwrap();
+    let place = r#"[{"id":"nas","place":"Storage","does":"Shows","title":"NAS"}]"#;
+    let package = format!(r#"{{"id":"nas","name":"NAS","contract":0,"contributions":{place}}}"#);
+    std::fs::write(folder.join(PACKAGE_FILE), package).unwrap();
+    let standing = |is_on| {
+        let mut choices = Choices::default();
+        choices.addons.entry("nas".to_owned()).or_default().is_on = Some(is_on);
+        choices.save(&paths).unwrap();
+        let there = super::on_disk(&paths, &temp.0.join("programs"));
+        there.iter().map(|own| own.standing).collect::<Vec<_>>()
+    };
+    assert_eq!(standing(true), [Standing::Broken]);
+    assert_eq!(standing(false), []);
 }

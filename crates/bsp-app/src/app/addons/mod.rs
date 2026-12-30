@@ -68,7 +68,7 @@ use bsp_model::clip::ClipCopy;
 use bsp_model::time::Clock;
 use bsp_store::AppPaths;
 use bsp_store::library::ClipEntry;
-use bsp_store::packages;
+use bsp_store::packages::{self, Choices};
 use bsp_store::retention::UsableAddons;
 use ui_theme::theme::icons::Icon;
 
@@ -126,13 +126,14 @@ impl Storage {
 /// The storages the packages on the disk name, until the host tells more (module doc): one that is
 /// on counts as set up.
 pub fn on_disk(paths: &AppPaths, programs: &Path) -> Vec<Storage> {
-    let on = packages::switched_on(paths, programs);
-    let is_on = |id: &str| on.iter().any(|own| own.package.id == id);
+    let (choices, _) = Choices::load(paths, false);
     let storage = |own: &packages::Found| {
-        let standing = match &own.problem {
-            _ if is_on(&own.package.id) => Standing::On,
-            None => Standing::Off,
-            Some(_) => Standing::Broken,
+        let standing = match (&own.problem, choices.is_on(own)) {
+            (None, true) => Standing::On,
+            (None, false) => Standing::Off,
+            (Some(_), true) => Standing::Broken,
+            // Nobody can switch it on: it is no place to pick.
+            (Some(_), false) => return None,
         };
         Storage::of(&own.package, standing)
     };

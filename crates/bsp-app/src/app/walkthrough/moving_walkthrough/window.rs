@@ -133,6 +133,21 @@ fn the_other_places_are_offered_as_they_stand() {
     stage.until_drawn("the place", |stage| main_button(stage).is_some_and(|(_, can)| can));
 }
 
+/// A place that is on and was never set up has no engine and no status to ask: its tile says "Set
+/// up" too and leads to its page.
+#[test]
+fn a_place_that_was_never_set_up_leads_to_its_page() {
+    let (world, yard) = (world("moving-unset"), Yard::new());
+    yard.clip(&world, 1, S3, false);
+    yard.unset.lock().unwrap().push(SHARE);
+    let (mut stage, _) = start(world, &yard, &[S3, SHARE]);
+    press(&mut stage, OPEN);
+    stage.settle();
+    assert_eq!(tile(&stage, SHARE_NAME).unwrap(), "Network (NAS), Set up");
+    pick(&mut stage, SHARE_NAME);
+    assert_eq!(stage.harness.state().history.current(), page(&mut stage, SHARE));
+}
+
 /// The clips can come from another place that holds some, and then that one is no goal.
 #[test]
 fn the_source_can_be_changed() {

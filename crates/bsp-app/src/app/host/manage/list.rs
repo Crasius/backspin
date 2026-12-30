@@ -218,11 +218,19 @@ fn line(host: &State, shown: &Shown<'_>) -> Line {
         Condition::Resting | Condition::Working => match host {
             State::Starting => Line::quiet(t!("starting").to_owned()),
             State::Down(_) => Line::stopped(t!("addons.idle").to_owned()),
+            State::Up | State::Quiet if addon.storage.is_none() && is_storage(addon) => {
+                Line::quiet(t!("addons.not_set_up").to_owned())
+            }
             State::Up | State::Quiet => {
                 shown.status.as_ref().and_then(status).map_or_else(about, Line::quiet)
             }
         },
     }
+}
+
+/// Whether clips can go to it, once it is set up.
+fn is_storage(addon: &AddonState) -> bool {
+    addon.package.setup.is_storage()
 }
 
 /// A running add-on's status in a sentence, when it has something to say.

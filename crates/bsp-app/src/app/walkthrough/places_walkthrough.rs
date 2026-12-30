@@ -378,6 +378,22 @@ fn a_place_that_cannot_run_says_so() {
     }
 }
 
+/// One that is off and cannot run is no place to pick.
+#[test]
+fn a_place_that_is_off_and_cannot_run_is_not_offered() {
+    let mut share = host::storage(package(SHARE).0, SHARE_NAME, false);
+    share.condition = Condition::Cannot("It needs a newer Backspin".to_owned());
+    let mut installed = Installed::new(&[CLOUD], &[CLOUD]);
+    let cloud = host::storage(package(CLOUD).0, CLOUD_NAME, true);
+    installed.host = FakeHost::new(vec![cloud, share]);
+    let mut stage = installed.start(world("places-cannot"));
+    stage.open(Page::Settings(Section::Storage));
+    open_list(&mut stage);
+    let offered = stage.harness.get_all_by_role(Role::MenuItemCheckBox);
+    let offered: Vec<_> = offered.filter_map(|own| own.accesskit_node().label()).collect();
+    assert_eq!(offered, [ONLY_HERE, CLOUD_NAME]);
+}
+
 /// A place that is on in the settings but not installed any more has its line while another place
 /// can be picked; with nothing to pick there is no card.
 #[test]

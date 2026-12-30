@@ -79,6 +79,8 @@ pub struct Yard {
     pub held: Mutex<Option<(u64, String)>>,
     /// The places that are switched off as the app starts.
     pub off: Mutex<Vec<&'static str>>,
+    /// Those that are on and were never set up.
+    pub unset: Mutex<Vec<&'static str>>,
 }
 
 impl Yard {
@@ -90,6 +92,7 @@ impl Yard {
             mood: Mutex::default(),
             held: Mutex::default(),
             off: Mutex::default(),
+            unset: Mutex::default(),
         })
     }
 
@@ -312,11 +315,14 @@ pub fn start_beside(
         (id, FakeDial::new(Arc::new(move |message: &ToStorage| yard.answer(id, message))))
     };
     let dials = Arc::new(Dials(known.iter().map(|id| dial(id)).collect()));
-    let off = yard.off.lock().unwrap().clone();
+    let (off, unset) = (yard.off.lock().unwrap().clone(), yard.unset.lock().unwrap().clone());
     let told = |id: &&'static str| {
         let mut addon = addon(id);
         if off.contains(id) {
             (addon.is_on, addon.storage) = (false, None);
+        }
+        if unset.contains(id) {
+            addon.storage = None;
         }
         addon
     };
@@ -338,7 +344,7 @@ pub fn start_beside(
     for (_, dial) in &dials.0 {
         dial.set_wake(stage.wakes.wake());
     }
-    for id in known.iter().filter(|id| !off.contains(id)) {
+    for id in known.iter().filter(|id| !off.contains(id) && !unset.contains(id)) {
         until_ready(&mut stage, id);
     }
     stage.until("the recorder", |app| app.link.status().is_some());

@@ -92,6 +92,15 @@ fn the_add_ons_page_lists_every_package_and_its_switch_starts_one() {
     assert!(!shows(&stage, "Network, "), "a second click closes them");
 }
 
+/// It is on, and nobody told it where: its line says so in place of what it is for.
+#[test]
+fn a_storage_that_is_on_and_not_set_up_says_so() {
+    let host = FakeHost::new(vec![AddonState { storage: None, ..private_cloud(true) }]);
+    let stage = started("addons-unset", &host);
+    assert!(shows(&stage, "Nothing set up yet."));
+    assert!(!shows(&stage, "Uploads older clips to your own S3 storage"));
+}
+
 /// Backspin Cloud, which connects to servers of its own.
 fn cloud() -> AddonState {
     let mut own = storage("backspin-cloud", "Backspin Cloud", false);

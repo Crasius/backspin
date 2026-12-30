@@ -10,9 +10,12 @@
 //! rows show; All settings and Add a game land on their pages; a press outside, a press on the
 //! head's drag area and Escape close them, Escape giving the focus back to the state. A game the
 //! user switched off that runs shows as its own tile, and the switch records it again
-//! (`SetGameRecording`). With `BSP_SHOTS` set, the shots of one, two and no games in both palettes,
+//! (`SetGameRecording`). An add-on's row stands once it has something to show. With `BSP_SHOTS` set, the shots of one, two and no games in both palettes,
 //! and one with the Apply bar.
 
+use backspin_contract::link::AddonState;
+use backspin_contract::package::{Package, Setup};
+use backspin_contract::place::{Content, Contribution, Place};
 use bsp_ipc::Command;
 use bsp_model::control::{DeviceInfo, RunningGame};
 use bsp_model::game::{DetectedGame, Discovery, GameId};
@@ -30,8 +33,10 @@ use ui_base::platform::hit_test::Hit;
 use ui_settings::Section;
 use ui_theme::test_support::shots;
 
+use super::host_walkthrough::words;
 use super::{Stage, World};
 use crate::app::frame::QUICK_SETTINGS;
+use crate::app::host::fake::FakeHost;
 use crate::app::nav::Page;
 use crate::app::quick::WAITS;
 use crate::app::quick::popover::{
@@ -567,6 +572,32 @@ fn all_settings_and_add_a_game_land_on_their_pages() {
         add.harness.query_by_role_and_label(Role::Heading, ADD_GAME.get()).is_some(),
         "the dialog"
     );
+}
+
+/// An add-on's row stands once it has something to show, and one that shows nothing leaves no gap.
+#[test]
+fn an_add_on_that_shows_nothing_has_no_row() {
+    let row = |id: &str, name: &str| {
+        let contributions = vec![Contribution::new("row", Place::Quick, name)];
+        let setup = Setup { contributions, ..Setup::default() };
+        let (id, name) = (id.to_owned(), name.to_owned());
+        let package = Package { id, name, has_code: true, setup, ..Package::default() };
+        AddonState { package, is_on: true, is_ours: true, ..AddonState::default() }
+    };
+    let world = World::new("quick-added");
+    world.recorder.set_status(RecorderState::WaitingForGame, Vec::new());
+    world.recorder.serve();
+    let host = FakeHost::new(vec![row("silent", "Silent"), row("goal", "Goal")])
+        .with_content("silent/row", Content::Nothing)
+        .with_view("goal/row", words("Three kills"));
+    let mut parts = world.parts();
+    parts.host = host.parts();
+    let mut stage = world.start_with(parts);
+    stage.settle();
+    open(&mut stage);
+    let says = |words: &str| stage.harness.query_by_label(words).is_some();
+    assert!(says("Goal") && says("Three kills"));
+    assert!(!says("Silent"));
 }
 
 #[test]

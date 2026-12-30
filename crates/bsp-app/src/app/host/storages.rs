@@ -17,6 +17,8 @@ pub(super) fn follow(app: &mut App) {
 
 fn storage(addon: &AddonState) -> Option<Storage> {
     let standing = match (&addon.condition, addon.is_on) {
+        // Nobody can switch it on: it is no place to pick.
+        (Condition::Cannot(_), false) => return None,
         (_, false) => Standing::Off,
         (Condition::Cannot(_), true) => Standing::Broken,
         (_, true) if addon.storage.is_some() => Standing::On,

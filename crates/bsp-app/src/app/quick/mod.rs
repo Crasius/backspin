@@ -43,7 +43,7 @@
 //!   to miss); All games is a choice in the same dropdown. Without a running game the rows show and
 //!   write the defaults.
 //! - **The add-ons' rows** for the picked game (`Place::Quick`) follow, each named as the add-on
-//!   names it, with the add-on's view in the control's place.
+//!   names it, with the add-on's view in the control's place, once there is something to show.
 //! - **The Apply bar**: while a change waits because it would restart a running game's replay
 //!   buffer, the foot says what Apply does, with Undo and Apply, the pages' own hold. Closing the
 //!   popover keeps the change waiting (the Settings pages show the same bar), and the state line in
@@ -63,7 +63,7 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use backspin_contract::link::About;
-use backspin_contract::place::Place;
+use backspin_contract::place::{Content, Place};
 use bsp_i18n::{Text, t, text};
 use bsp_ipc::{Command, Notice};
 use bsp_model::game::GameId;
@@ -370,7 +370,12 @@ fn facts(app: &mut App, ctx: &Context) -> Facts {
     Facts {
         own: {
             let game = game.as_ref().map(|(game, _)| game.as_str());
-            app.host.places.at(&Place::Quick, game)
+            let mut own = app.host.places.at(&Place::Quick, game);
+            own.retain(|own| {
+                let shows = app.host.places.show(own, About::None);
+                shows.is_some_and(|shows| *shows != Content::Nothing)
+            });
+            own
         },
         spaces: space::rows(app),
         buffer: front.as_ref().map(|(_, is_on)| wanted(Switch::Buffer).unwrap_or(*is_on)),

@@ -26,6 +26,7 @@ use ui_base::platform::PickedFolder;
 use ui_settings::{Place as Storage, Standing};
 use ui_theme::theme::icons::{self, Icon};
 
+use super::super::Standing as Stands;
 use super::super::link::LinkState;
 use super::super::ui::places::{self, places, size};
 use super::gate::{self, free_in, name_of};
@@ -405,6 +406,9 @@ fn tiles(app: &App, window: &Window, (storages, pc): (&[Storage], Option<Ground>
 
 /// How the place `id`, which is on, stands in a word or two, and whether it is set up.
 fn stand(app: &App, id: &AddonId) -> (String, bool) {
+    if app.addons.storage(id.as_str()).is_some_and(|own| own.standing == Stands::Unset) {
+        return (t!("moves.set_up").to_owned(), false);
+    }
     let link = app.addons.link(id.as_str()).map(|link| link.state());
     match link {
         Some(LinkState::Ready) => {}

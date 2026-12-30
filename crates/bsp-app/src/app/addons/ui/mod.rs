@@ -136,6 +136,16 @@ impl ui_library::Copies for HostCopies<'_> {
     fn answered(&self, addon: &str, clip: ClipId) -> bool {
         self.addons.answered(addon, &clip.to_string())
     }
+
+    fn storages(&self) -> Vec<ui_library::Storage> {
+        let is_on = |own: &&super::Storage| own.standing == super::Standing::On;
+        let storage = |own: &super::Storage| ui_library::Storage {
+            id: own.id.to_string(),
+            addon: own.addon.clone(),
+            name: own.title.clone(),
+        };
+        self.addons.storages().iter().filter(is_on).map(storage).collect()
+    }
 }
 
 /// What runs on `clip` in the library's words: a Bring back of the app's first

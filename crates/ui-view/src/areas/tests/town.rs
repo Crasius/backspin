@@ -19,7 +19,7 @@ use egui_kittest::kittest::Queryable;
 use ui_theme::test_support;
 
 use crate::Painter;
-use crate::areas::{self, Held, SeenIn, Spot, Surface};
+use crate::areas::{self, Held, SeenIn, Spot, Surface, Walk};
 use crate::places::{Added, Places};
 use crate::tests::bench::{Host, NothingKept, Painted, Stage, node, on, text};
 
@@ -70,6 +70,22 @@ impl Surface for Own {
             let spot = Spot { area, about: &about, game: game.as_deref() };
             areas::show(ui, painter, self, spot.at(TIMELINE), line(1.0));
             areas::show(ui, painter, self, spot.at(CONTROLS), line(0.0));
+        }
+    }
+
+    fn walk(
+        &mut self,
+        ui: &Ui,
+        painter: &mut Painter<'_>,
+        (area, width): (&str, f32),
+        walk: &mut Walk<'_>,
+    ) {
+        if area == PLAYER {
+            let (about, game) = (self.about.clone(), self.game.clone());
+            let spot = Spot { area, about: &about, game: game.as_deref() };
+            for part in [TIMELINE, CONTROLS] {
+                walk.area(ui, painter, self, spot.at(part), width);
+            }
         }
     }
 
@@ -124,6 +140,12 @@ impl Who {
         self
     }
 
+    /// With regions of its own.
+    pub fn opens(mut self, regions: &[&'static str]) -> Self {
+        self.opens = regions.to_vec();
+        self
+    }
+
     fn state(self, condition: Condition) -> AddonState {
         let regions = self.opens.into_iter().map(str::to_owned).collect();
         let contributions = std::iter::once(self.own).chain(self.also).collect();
@@ -142,6 +164,8 @@ pub(super) struct Town {
     pub room: Rect,
     /// The page of an add-on that stands there instead.
     pub page: Option<Added>,
+    /// The page laid itself out for a player so wide first, before it knew the room it has.
+    pub laid_for: Option<f32>,
     /// How many answers there were.
     revision: RefCell<u64>,
     pictures: Painted,
@@ -161,7 +185,10 @@ impl Town {
         }
         let (about, game) = (self.own.about.clone(), self.own.game.clone());
         let spot = Spot { area: PLAYER, about: &about, game: game.as_deref() };
-        areas::keys(ui, &mut painter, PLAYER, &about);
+        if let Some(width) = self.laid_for {
+            areas::resolve(ui, &mut painter, &mut self.own, spot, width);
+        }
+        areas::keys(ui, &mut painter, &mut self.own, spot, self.room.width());
         areas::show(ui, &mut painter, &mut self.own, spot, self.room);
     }
 
@@ -207,6 +234,10 @@ impl Town {
 
     pub fn is_asked(&self, id: &str) -> bool {
         self.asked(id, |_| true).is_some()
+    }
+
+    pub fn is_asked_about(&self, id: &str, about: &About) -> bool {
+        self.asked(id, |own| own == about).is_some()
     }
 
     /// `id` answers what it was asked last.
@@ -265,7 +296,8 @@ pub(super) fn page() -> Page {
     let own = Own { about, game: Some("league".to_owned()), ..Own::default() };
     let (pictures, parts) = (Painted::default(), Stage::default());
     let (room, revision) = (Rect::NOTHING, RefCell::default());
-    let town = Town { host, places, own, room, page: None, revision, pictures, parts };
+    let (page, laid_for) = (None, None);
+    let town = Town { host, places, own, room, page, laid_for, revision, pictures, parts };
     let mut page = Harness::builder()
         .with_size(vec2(600.0, 400.0))
         .with_step_dt(STEP)
@@ -307,7 +339,12 @@ pub(super) fn original() -> Node {
 }
 
 pub(super) fn region(name: &str) -> Node {
-    node(Kind::Region { name: name.to_owned(), subject: Blob::default() }, Vec::new())
+    with(name, Vec::new())
+}
+
+/// A region with what stands there by itself.
+pub(super) fn with(name: &str, inside: Vec<Node>) -> Node {
+    node(Kind::Region { name: name.to_owned(), subject: Blob::default() }, inside)
 }
 
 pub(super) fn column(all: Vec<Node>) -> Node {

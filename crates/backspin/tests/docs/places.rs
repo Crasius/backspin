@@ -11,17 +11,25 @@ impl Addon for Matches {
     fn setup(app: &mut Setup<Self>) {
         app.page("matches", "Matches", Self::matches).icon(Icon::TROPHY);
         app.clip_menu("Send to Discord", Self::send).needs_video();
-        app.clip_menu("Send to Discord", Self::send).group(Topic::Share);
+        app.clip_menu("Send to Discord", Self::send).group(group::SHARE);
         app.clip_menu("Add to collection", Self::collect)
             .key("C")
             .icon(Icon::STACK)
-            .group(Topic::Organise)
+            .group(group::ORGANISE)
             .changes_clip()
             .for_many(|count| format!("Add {count} clips to collection"))
             .on_selection("Collect", "Add to a collection (C)", |count| {
                 format!("Add the {count} clips selected to a collection")
             });
-        app.clip_entries("Share link", Self::links).group(Topic::Share).one_clip();
+        app.clip_entries("Share link", Self::links).group(group::SHARE).one_clip();
+        app.clip_menu("NAS", Self::upload).group(group::UPLOADS).alone("Upload to the NAS");
+        let backups = group::UPLOADS.sub("backups", "Backups");
+        let export = Group::own("export", "Tables").icon(Icon::STACK);
+        let friends = Group::named("friends", "Friends");
+        app.clip_menu("Every hour", Self::upload).group(backups);
+        app.clip_menu("As a table", Self::upload).group(export);
+        app.clip_menu("Ask Ana", Self::upload).group(friends);
+        app.clip_entries("Backups", Self::ways);
         app.opens("match");
         app.player_panel("Runs of this scenario", Self::panel);
         app.player_details("Tags", Self::tags).on_close(Self::leave);
@@ -52,6 +60,16 @@ impl Matches {
     }
 
     fn share(&self, _: Quality) {}
+
+    fn upload(&self, _: Clip) {}
+
+    fn ways(&self, _: &[Clip]) -> Vec<Entry> {
+        let backups = group::UPLOADS.sub("backups", "Backups");
+        let daily = entry("Every day", Self::plan.with(1));
+        vec![backups.of([daily, entry("Every week", Self::plan.with(7))])]
+    }
+
+    fn plan(&self, _: u32) {}
 
     fn panel(&self, clip: &Clip) -> Option<View> {
         let scenario = clip.session("scenario")?;

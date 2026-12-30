@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use backspin_contract::Blob;
@@ -54,6 +54,7 @@ use clients::{Open, Peer};
 use interfaces::Call;
 use operations::Opened;
 
+pub(crate) use outside::Telling;
 pub use storage::Storages;
 pub(crate) use storage::{STORAGE, Stored};
 use times::{Due, Times};
@@ -158,11 +159,8 @@ pub(crate) enum Event {
         client: ClientId,
         result: Result<Box<Found>, String>,
     },
-    /// Everybody who listens was told of this clip of the recorder.
-    Took {
-        client: ClientId,
-        clip: ClipId,
-    },
+    /// Everybody who listens was told of this clip of the recorder ([`Telling`]).
+    Told(ClipId),
     /// A run of a game is over, and its clips are in the library.
     Over(GameRun),
     /// A test moved the clock (`crate::world`).
@@ -195,6 +193,12 @@ struct Own {
 }
 
 impl Own {
+    /// What the user took back is refused from here on, whatever the add-on is doing.
+    fn refuses_now(&self) {
+        let mut gate = self.refused.write().unwrap_or_else(PoisonError::into_inner);
+        gate.clone_from(&self.choice.refused);
+    }
+
     /// What its requests go by; `is_waited_for` as in [`Core::is_waited_for`].
     fn for_requests(&self, is_waited_for: bool) -> http::Own {
         http::Own {
@@ -291,7 +295,7 @@ pub(crate) struct Core {
     /// Runs that are over, until their last clips are in the library.
     ending: Vec<GameRun>,
     /// The clips the recorder named last ([`Core::saved`]).
-    saved: VecDeque<ClipId>,
+    saved: VecDeque<outside::Saved>,
     /// The click behind what an add-on says, while it is read ([`Core::said`]).
     behind: Option<Click>,
     /// Starts that were closed and whose threads have not ended yet.
@@ -473,7 +477,7 @@ impl Core {
             }
             Event::Clips(changed) => self.clips_changed(changed),
             Event::Installed { client, result } => self.installed(client, result),
-            Event::Took { client, clip } => self.send(client, &FromHost::Took(clip)),
+            Event::Told(clip) => self.told_of(clip),
             Event::Over(run) => self.over(&run),
             Event::Stepped => self.do_due(),
             Event::Stop => self.is_over = true,

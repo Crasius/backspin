@@ -6,7 +6,9 @@
 //!   (`bsp_integration::GameAsk::Round`), gets each body it names beyond that and asks again, until
 //!   the code says what the round meant, at the time the last body came. It gets [`MAX_GETS`] bodies
 //!   at most, with those of the round before (our own number). One that reads the same as the one
-//!   before is one question. The thread keeps what the code has to know the next time
+//!   before is one question, and one that ended at the limit without its answer leaves the next
+//!   one nothing to get ahead: what it read may be the very reason. The thread keeps what the code
+//!   has to know the next time
 //!   (`bsp_integration::PollMemory`): nothing when it starts, and it has the code start over when
 //!   the API went silent, so the next match begins with a baseline.
 //! - **No answer.** A code that is gone is no news of the game: the round counts as if it had not
@@ -255,6 +257,10 @@ fn round(
                 *memory = kept;
                 return Err(error);
             }
+            GameAnswer::Get(_) => {
+                memory.reads.clear();
+                return Ok(None);
+            }
             _ => return Ok(None),
         }
     }
@@ -410,6 +416,23 @@ mod tests {
             let asked = code.0.into_inner().unwrap().1;
             assert_eq!(asked.len(), asks, "it hears the last body too");
         }
+    }
+
+    /// Regression: a round that wanted one path more than fits got the same paths ahead the next time
+    /// and every time after, and never said a thing.
+    #[test]
+    fn a_round_at_its_limit_leaves_the_next_one_room() {
+        let reads = vec!["/a".to_owned(); MAX_GETS];
+        let mut memory = PollMemory { reads, ..PollMemory::default() };
+        let get = || GameAnswer::Get("/a".to_owned());
+        let last = GameAnswer::Said(data("one"), PollMemory::default());
+        let code = Scripted(Mutex::new((vec![get(), get(), last].into(), Vec::new())));
+        let now = Timestamp::default;
+        assert_eq!(round(&code, &mut memory, &mut Api::default(), &now), Ok(None), "no room");
+        let mut api = Api::default();
+        let said = round(&code, &mut memory, &mut api, &now);
+        assert_eq!(said, Ok(Some((data("one"), Timestamp::default()))));
+        assert_eq!(api.0, 1, "only what it asked for");
     }
 
     /// What a round said of the match `map`.

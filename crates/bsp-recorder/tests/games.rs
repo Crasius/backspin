@@ -84,8 +84,8 @@ fn read(path: &Path) -> Vec<u8> {
 struct Here;
 
 impl Compile for Here {
-    fn compile(&self, wasm: &Path, code: &Path) -> Result<(), String> {
-        let made = Engine::new().and_then(|engine| engine.compile(&read(wasm)));
+    fn compile(&self, module: &[u8], code: &Path) -> Result<(), String> {
+        let made = Engine::new().and_then(|engine| engine.compile(module));
         fs::write(code, made.map_err(|error| error.to_string())?).map_err(|error| error.to_string())
     }
 }
@@ -180,7 +180,8 @@ impl Line {
         let (program, clock) = (Program::new(name, games), Arc::new(ManualClock::default()));
         let host = Arc::clone(&program);
         let start = Box::new(move || host.start().map_err(io::Error::other));
-        let link = HostLink::new(program.pipe.clone(), start, clock.clone()).unwrap();
+        let untold = program.root.join("untold-clips.json");
+        let link = HostLink::new(program.pipe.clone(), start, clock.clone(), untold).unwrap();
         link.listen(|_| 1);
         link.needs(needs(games));
         let held = Self { program, clock, link };

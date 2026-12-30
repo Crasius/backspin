@@ -77,7 +77,7 @@ use bsp_model::units::ByteSize;
 use self::wire::{Answer, Call, Payload, Wire};
 use super::{
     ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, RemoteRef,
-    RemoteStat, Resume, Session, Target, TargetError, TargetTraits,
+    RemoteStat, Resume, Session, Sink, Target, TargetError, TargetTraits, Unfinished,
 };
 use crate::http::Lines;
 use crate::limit::Limits;
@@ -161,7 +161,7 @@ impl S3Target {
         self
     }
 
-    fn sends_checksums(&self) -> bool {
+    pub fn keeps_checksums(&self) -> bool {
         self.checksum.load(Ordering::Relaxed)
     }
 
@@ -274,31 +274,39 @@ impl S3Target {
         range: ByteRange,
         into: &mut [u8],
     ) -> Result<usize, TargetError> {
-        const WHAT: Text = text!("call.read");
         let len = range.len.min(u64::try_from(into.len()).unwrap_or(u64::MAX));
-        let Some(last) = range.start.checked_add(len).and_then(|end| end.checked_sub(1)) else {
+        if len == 0 {
             return Ok(0);
+        }
+        let answer = match self.range_of(remote, ByteRange { len, ..range }) {
+            Ok(answer) => answer,
+            // A range that starts at or past the object's end: nothing to read.
+            Err(error) if error.is(Problem::PastEnd) => return Ok(0),
+            Err(error) => return Err(error),
         };
+        let wanted = usize::try_from(len).unwrap_or(usize::MAX);
+        let into = into.get_mut(..wanted).unwrap_or_default();
+        answer.read_range(text!("call.read"), range.start, into)
+    }
+
+    /// The answer to a request for `range`, which is not empty.
+    fn range_of(&self, remote: &RemoteRef, range: ByteRange) -> Result<Answer, TargetError> {
+        const WHAT: Text = text!("call.read");
+        let last = range.start.saturating_add(range.len).saturating_sub(1);
         let bytes = format!("bytes={}-{last}", range.start);
         let mut headers = vec![("range", bytes.as_str())];
         if let Some(etag) = &remote.etag {
             headers.push(("if-match", etag.as_str()));
         }
         let action = self.bucket.get_object(Some(self.wire.credentials()), &remote.object);
-        let answer = match self.call(WHAT, action, &headers, Payload::None) {
-            Ok(answer) => answer,
-            // A range that starts at or past the object's end: nothing to read.
-            Err(error) if error.is(Problem::PastEnd) => return Ok(0),
-            Err(error) => return Err(error),
-        };
+        let answer = self.call(WHAT, action, &headers, Payload::None)?;
         // Module doc, A replaced object.
         if let (Some(stored), Some(found)) = (&remote.etag, answer.header("etag"))
             && bare_etag(stored) != bare_etag(found)
         {
             return Err(TargetError::of_call(Problem::Replaced, WHAT, text!("s3.replaced")));
         }
-        let wanted = usize::try_from(len).unwrap_or(usize::MAX);
-        answer.read_range(WHAT, range.start, into.get_mut(..wanted).unwrap_or_default())
+        Ok(answer)
     }
 }
 
@@ -343,7 +351,7 @@ impl Target for S3Target {
         let name = place::full_name(prefix, &object.name)?;
         // Where the target's own checksum is the proof, none is sent.
         let is_sent = object.is_single() || self.proof == Proof::Ahead;
-        let checksum = object.checksum && is_sent && self.sends_checksums();
+        let checksum = object.checksum && is_sent && self.keeps_checksums();
         let clip = object.clip;
         let session =
             |upload_id, held| Session { object: name.clone(), upload_id, held, checksum, clip };
@@ -430,7 +438,7 @@ impl Target for S3Target {
         self.call(text!("call.abort"), action, &[], Payload::None).map(|_| ())
     }
 
-    fn unfinished(&self, object: Option<&str>) -> Result<Vec<Session>, TargetError> {
+    fn unfinished(&self, object: Option<&str>) -> Result<Vec<Unfinished>, TargetError> {
         const WHAT: Text = text!("call.unfinished");
         let prefix = match object {
             Some(name) => place::full_name(&self.prefix, name)?,
@@ -453,7 +461,8 @@ impl Target for S3Target {
             let page = answer::unfinished_page(&text)
                 .ok_or_else(|| odd(WHAT, text!("odd.no_upload_list")))?;
             // A prefix also matches longer names; an object's uploads are the ones of its name.
-            let of_object = |upload: &Session| object.is_none() || upload.object == prefix;
+            let of_object =
+                |upload: &Unfinished| object.is_none() || upload.session.object == prefix;
             uploads.extend(page.uploads.into_iter().filter(of_object));
             markers = page.next;
             if markers.is_none() {
@@ -463,7 +472,7 @@ impl Target for S3Target {
     }
 
     fn stat(&self, remote: &RemoteRef) -> Result<RemoteStat, TargetError> {
-        self.head(&remote.object, self.sends_checksums())
+        self.head(&remote.object, self.keeps_checksums())
     }
 
     fn read(
@@ -475,8 +484,20 @@ impl Target for S3Target {
         self.get(remote, range, into)
     }
 
+    fn fetch(
+        &self,
+        remote: &RemoteRef,
+        range: ByteRange,
+        into: &mut dyn Sink,
+    ) -> Result<u64, TargetError> {
+        if range.len == 0 {
+            return Ok(0);
+        }
+        self.range_of(remote, range)?.fetch_range(text!("call.read"), range, into)
+    }
+
     fn delete(&self, remote: &RemoteRef) -> Result<(), TargetError> {
-        versions::delete_all(self, &remote.object)
+        versions::delete_all(self, &remote.object, remote.etag.as_deref())
     }
 
     fn hang_up(&self) {

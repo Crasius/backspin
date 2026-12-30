@@ -191,5 +191,5 @@ fn copy_list(ui: &Ui, owner: &egui::Response, choices: &Choices) -> Option<usize
     }
     let entries: Vec<Entry<'_>> =
         choices.entries.iter().map(|(name, _)| Entry::item(name)).collect();
-    menu::context_menu(ui, owner, &entries)
+    menu::context_menu(ui, owner, entries)
 }

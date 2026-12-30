@@ -1,4 +1,4 @@
-Contract 4. Written by tests/schema.rs; `?` may be left out.
+Contract 5. Written by tests/schema.rs; `?` may be left out.
 
 == bytes
 Packed<T> is written by hand
@@ -497,7 +497,7 @@ Answer
   | AboutInput (Option<Box<input::About>>)
   | Input (Option<Box<input::Input>>)
   | Described (Box<Described>)
-  | OnWall (Vec<Clip>)
+  | OnWall (Vec<Option<Clip>>)
   | Newer (and whatever is newer)
 Words
   language?: String
@@ -759,13 +759,6 @@ Place
   | Tray
   | Storage
   | Region (String)
-Topic
-  | About
-  | Organise
-  | Make
-  | Share
-  | Named (String)
-  | Newer (and whatever is newer)
 Does
   | Shows
   | Runs
@@ -783,8 +776,8 @@ Contribution
   icon?: Option<Icon>
   game?: Option<String>
   title_of_many?: String
-  group?: Option<Topic>
-  submenu?: Option<String>
+  group?: Option<group::Group>
+  alone?: String
   action?: Option<String>
   key?: Option<String>
   order?: i32
@@ -1229,6 +1222,8 @@ Spot
   | On (and whatever is newer)
 MenuEntry
   label?: String
+  group?: Option<Group>
+  alone?: String
   detail?: String
   icon?: Option<Icon>
   disabled_because?: Option<String>

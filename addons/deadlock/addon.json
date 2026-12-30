@@ -2,7 +2,7 @@
   "id": "deadlock",
   "name": "Deadlock",
   "version": "1.0.0",
-  "contract": 4,
+  "contract": 5,
   "description": "Auto clips of your kills.",
   "author": "Northbyte",
   "has_code": false,

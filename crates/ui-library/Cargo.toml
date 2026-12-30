@@ -26,6 +26,8 @@ ui-widgets.workspace = true
 # What add-ons put on the wall.
 ui-view.workspace = true
 backspin-contract.workspace = true
+# What several add-ons put into one menu.
+bsp-groups.workspace = true
 egui.workspace = true
 serde.workspace = true
 

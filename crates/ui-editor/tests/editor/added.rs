@@ -94,15 +94,30 @@ pub fn contribution(id: &str, place: &Place, title: &str) -> Contribution {
 impl Host {
     /// Says that "Matches" is on and shows each content at its place.
     pub fn with(shows: Vec<(Contribution, Content)>) -> Self {
+        Self::of(vec![("Matches", shows)])
+    }
+
+    /// The same of several add-ons, each called by its name in small letters.
+    pub fn of(addons: Vec<(&str, Vec<(Contribution, Content)>)>) -> Self {
         let host = Self::default();
-        let mut package =
-            Package { id: "matches".into(), name: "Matches".into(), ..Default::default() };
-        let (contributions, shows) =
-            shows.into_iter().map(|(own, content)| (own.clone(), (own.id, content))).unzip();
-        package.setup.contributions = contributions;
-        host.0.borrow_mut().shows = shows;
-        host.say(vec![AddonState { package, is_on: true, ..AddonState::default() }]);
+        let mut all = Vec::new();
+        for (name, shows) in addons {
+            let (id, name) = (name.to_lowercase(), name.to_owned());
+            let mut package = Package { id, name, ..Package::default() };
+            for (own, content) in shows {
+                host.0.borrow_mut().shows.push((own.id.clone(), content));
+                package.setup.contributions.push(own);
+            }
+            all.push(AddonState { package, is_on: true, ..AddonState::default() });
+        }
+        host.say(all);
         host
+    }
+
+    /// How often the user did something in a view.
+    pub fn acts(&self) -> usize {
+        let told = self.0.borrow();
+        told.sent.iter().filter(|message| matches!(message, ToHost::Act { .. })).count()
     }
 
     /// The add-on answers anew: `id`, wherever it was asked for last, shows this from now on.

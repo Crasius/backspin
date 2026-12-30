@@ -12,7 +12,7 @@ pub(crate) struct Pages {
 }
 
 impl Pages {
-    /// `len` bytes of it, the same ones each time; what they hold is what was put there.
+    /// `len` bytes of it: what was put there, or zeros when it had to grow for them.
     pub(crate) fn of(&mut self, len: usize) -> &mut [u8] {
         if self.bytes.len() < len + PAGE {
             self.bytes = vec![0; len + PAGE];

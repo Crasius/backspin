@@ -117,7 +117,7 @@ pub(in crate::ui) fn keys(
     (added, about): (&Added, &About),
 ) {
     paint(parts, (added, None), |painter| {
-        painter.keys(ui, added, about);
+        painter.keys(ui, added, about, super::rail::WIDTH);
         0.0
     });
 }

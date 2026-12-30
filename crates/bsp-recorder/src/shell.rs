@@ -58,6 +58,7 @@ use std::sync::mpsc::{Receiver, Sender, SyncSender, TryRecvError, sync_channel};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use bsp_groups::Row;
 use bsp_input::Capture;
 use bsp_model::settings::{HotkeyAction, HotkeySettings};
 use bsp_model::time::Clock;
@@ -68,7 +69,7 @@ use crate::platform::{
     self, HiddenWindow, Icon, MenuWindow, NotifyIcon, WindowEvent, WindowHandle,
 };
 use crate::queue::{ActionSource, ControlMsg, ControlQueue};
-use crate::tray::added::{self, Added};
+use crate::tray::added::{Added, Pages};
 use crate::tray::menu::{Menu, MenuInput, MenuOutcome};
 use crate::tray::{
     Balloon, GameSwitch, MenuCommand, TrayIcon, TrayView, icon_pixels, icon_size, open_app_balloon,
@@ -89,7 +90,7 @@ pub const MAILBOX: usize = 16;
 pub enum ShellMail {
     Tray(TrayView),
     /// What add-ons have in the menu, whenever they may have changed.
-    Added(Vec<Added>),
+    Added(Vec<Row<Added>>),
     /// Something an add-on says about an entry the user picked.
     Balloon(Balloon),
     Hotkeys(HotkeySettings),
@@ -226,7 +227,7 @@ struct ShellState {
     notify: NotifyIcon,
     view: Option<TrayView>,
     /// The entries of add-ons, which stand in the menu from its next opening on.
-    added: Vec<Added>,
+    added: Vec<Row<Added>>,
     /// The tray menu while it is open.
     menu: Option<OpenMenu>,
     bindings: Bindings,
@@ -236,14 +237,24 @@ struct ShellState {
 /// The open tray menu: its window, its layout and what its lines name.
 struct OpenMenu {
     window: MenuWindow,
+    /// The page that stands.
     menu: Menu,
-    named: Named,
+    /// What the menu showed when it opened, as `game_switch`: either may be another one by the
+    /// time of the click.
+    pages: Pages,
+    game_switch: Option<GameSwitch>,
 }
 
-/// What a menu named when it opened; either may be another one by the time of the click.
-struct Named {
-    game_switch: Option<GameSwitch>,
-    added: Vec<Added>,
+impl OpenMenu {
+    /// Shows page `to`. After a key the highlight goes along; the pointer sets its own.
+    fn turn(&mut self, to: usize, is_by_key: bool) -> io::Result<()> {
+        let from = self.pages.turn(to);
+        self.menu = self.window.turn(self.pages.here())?;
+        if is_by_key {
+            self.menu.go_on(from);
+        }
+        self.window.paint(&self.menu)
+    }
 }
 
 impl ShellState {
@@ -360,12 +371,11 @@ impl ShellState {
     fn open_menu(&mut self, window: &HiddenWindow, x: i32, y: i32) {
         self.menu = None;
         let Some(view) = &self.view else { return };
-        let entries = added::beside(&view.menu, &self.added);
-        match MenuWindow::open(&entries, x, y, window.hwnd()) {
+        let pages = Pages::new(&view.menu, &self.added);
+        match MenuWindow::open(pages.here(), x, y, window.hwnd()) {
             Ok((window, menu)) => {
                 let game_switch = view.game_switch.clone();
-                let named = Named { game_switch, added: self.added.clone() };
-                self.menu = Some(OpenMenu { window, menu, named });
+                self.menu = Some(OpenMenu { window, menu, pages, game_switch });
             }
             Err(e) => warn!("the tray menu did not open: {e}"),
         }
@@ -384,32 +394,39 @@ impl ShellState {
                     warn!("the tray menu was not drawn: {e}");
                 }
             }
+            MenuOutcome::Turn(page) => {
+                if let Err(e) = open.turn(page, matches!(input, MenuInput::Key(_))) {
+                    warn!("the tray menu closes, a page of it was not drawn: {e}");
+                    self.menu = None;
+                }
+            }
             MenuOutcome::Close => {
                 info!("the tray menu closes on {input:?}");
                 self.menu = None;
             }
             MenuOutcome::Chosen(command) => {
                 info!("the tray menu closes on the choice {command:?}");
-                if let Some(OpenMenu { named, .. }) = self.menu.take() {
-                    self.run_command(window, command, named);
+                if let Some(open) = self.menu.take() {
+                    self.run_command(window, command, open);
                 }
             }
         }
     }
 
-    /// Runs a command the user chose in the menu, about what that menu `named`.
-    fn run_command(&self, window: &HiddenWindow, command: MenuCommand, named: Named) {
+    /// Runs a command the user chose in the menu, about what that menu, `open` until now, named.
+    fn run_command(&self, window: &HiddenWindow, command: MenuCommand, open: OpenMenu) {
+        let OpenMenu { pages, game_switch, .. } = open;
         let at = self.clock.now();
         match command {
             MenuCommand::OpenApp => self.open_app(window),
             MenuCommand::Quit => self.push(ControlMsg::Quit),
             MenuCommand::GameSwitch => {
-                if let Some(GameSwitch { game, record }) = named.game_switch {
+                if let Some(GameSwitch { game, record }) = game_switch {
                     self.push(ControlMsg::SetGameRecording { game, record });
                 }
             }
             MenuCommand::Added(index) => {
-                if let Some(own) = named.added.into_iter().nth(index) {
+                if let Some(own) = pages.into_entry(index) {
                     self.push(ControlMsg::Added(own));
                 }
             }

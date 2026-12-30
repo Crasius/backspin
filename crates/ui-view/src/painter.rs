@@ -24,9 +24,8 @@ use ui_theme::theme::{self, Palette};
 use ui_widgets::layout::page;
 
 use crate::areas::nest::Nest;
-use crate::areas::{Spot, Stand, region};
+use crate::areas::{Keys, Stand, Walk, region};
 use crate::controls::drag;
-use crate::controls::menus;
 use crate::limits;
 use crate::nodes::items::{self, Line};
 use crate::parts::{Parts, Pictures};
@@ -50,8 +49,30 @@ pub struct Painter<'a> {
     pub(crate) stand: Option<Stand<'a>>,
     /// What lies around what it draws, where that is an area of the app.
     pub(crate) nest: Option<Nest>,
-    /// It paints something about a moment ago: nothing in it takes a hand, a key or the focus.
-    pub(crate) is_painted_only: bool,
+    pub(crate) paints: Paints,
+}
+
+/// What becomes of what a painter is given.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Paints {
+    /// It is drawn, and hears the user.
+    #[default]
+    All,
+    /// It is painted and is about a moment ago: nothing in it takes a hand, a key or the focus.
+    Only,
+    /// Nothing: it is only asked who would be there. While it is not known what a view stands
+    /// around, what is measured holds for the widths alone.
+    Nothing,
+}
+
+impl Paints {
+    /// The same for something that takes no input.
+    pub const fn at_most_painted(self) -> Self {
+        match self {
+            Self::All | Self::Only => Self::Only,
+            Self::Nothing => Self::Nothing,
+        }
+    }
 }
 
 /// The app's hand on one view: the painter, whose view it is, and what its nodes leave for each
@@ -65,8 +86,8 @@ pub(crate) struct Hand<'d, 'a> {
     nest: Nest,
     /// The add-on has not answered about this subject yet: what the user does goes nowhere.
     is_resting: bool,
-    /// The areas it has drawn in this frame, and an empty one for its original.
-    put: Vec<String>,
+    /// How wide each region in it was when it was asked for its height, by the node's address.
+    asked: Vec<(usize, f32)>,
     pub painter: &'d mut Painter<'a>,
     pub added: &'d Added,
     pub about: &'d About,
@@ -120,16 +141,14 @@ impl<'a> Painter<'a> {
         pictures: &'a mut dyn Pictures,
         parts: &'a mut dyn Parts,
     ) -> Self {
-        Self { places, pictures, parts, stand: None, nest: None, is_painted_only: false }
+        Self { places, pictures, parts, stand: None, nest: None, paints: Paints::All }
     }
 
-    /// The painter of a page that is the area `area` of the app, about `about`: what it draws there
-    /// in any way has its keys while it is there ([`crate::areas::keys`]) and is closed with it
-    /// ([`Places::left_area`]).
+    /// The painter of a page that is the area `area` of the app: what it draws there in any way is
+    /// closed with it ([`Places::left_area`]).
     #[must_use]
-    pub fn of_area(self, area: &str, about: &About) -> Self {
-        let nest = Nest::default().rooted(Spot { area, about, game: None });
-        Self { nest: Some(nest), ..self }
+    pub fn of_area(self, area: &str) -> Self {
+        Self { nest: Some(Nest::default().rooted(area)), ..self }
     }
 
     /// The hand on a view as it stands in `ui`, to ask it something.
@@ -155,14 +174,14 @@ impl Painter<'_> {
 
     /// The same for one that stands around or instead of something.
     pub(crate) fn standing<'s>(&'s mut self, stand: Option<Stand<'s>>) -> Painter<'s> {
-        let Self { places, pictures, parts, nest, is_painted_only, .. } = self;
+        let Self { places, pictures, parts, nest, paints, .. } = self;
         Painter {
             places,
             pictures: &mut **pictures,
             parts: &mut **parts,
             stand,
             nest: nest.clone(),
-            is_painted_only: *is_painted_only,
+            paints: *paints,
         }
     }
 
@@ -191,7 +210,7 @@ impl Painter<'_> {
 
     pub(crate) fn nested(&mut self, ui: &mut Ui, own: OneView<'_>) {
         let OneView { added, about, node, nest, id, room, is_resting } = own;
-        let is_resting = is_resting || self.is_painted_only;
+        let is_resting = is_resting || self.paints == Paints::Only;
         if is_resting {
             // Not even the focus; it looks as before.
             ui.visuals_mut().disabled_alpha = 1.0;
@@ -218,19 +237,20 @@ impl Painter<'_> {
     }
 
     /// The keys of a view that work on the whole page while nobody types: those of its root's menu,
-    /// those of its [`Kind::Opener`]s, and those with Ctrl in the menu of the line the wall shows.
-    /// Whoever has the place calls this, also while it does not draw it.
+    /// those of its [`Kind::Opener`]s, and those with Ctrl in the menu of the line the wall shows; as
+    /// far as they are there in a place that is `width` wide. Whoever has the place calls this, also
+    /// while it does not draw it.
     ///
     /// [`Kind::Opener`]: backspin_contract::view::Kind::Opener
-    pub fn keys(&mut self, ui: &Ui, added: &Added, about: &About) {
+    pub fn keys(&mut self, ui: &Ui, added: &Added, about: &About, width: f32) {
         if ui_theme::keys::is_typing(ui.ctx()) || !ui.is_enabled() {
             return;
         }
         let Some(content) = self.places.show(added, about.clone()) else { return };
         let Content::View(node) = &*content else { return };
-        let (mut d, _) = self.hand(ui, (added, about, node));
-        menus::keys(&mut d.stage, ui, &node.look.menu, true);
-        menus::page_keys(&mut d, ui, node);
+        let (mut d, id) = self.hand(ui, (added, about, node));
+        d.begin(ui, node, id, width);
+        Walk { by: &mut Keys }.view(ui, &mut d, (node, id), width);
     }
 
     /// The width a node likes: for a place that gives it no more, as the head of the window does.
@@ -360,7 +380,7 @@ impl<'d, 'a> Hand<'d, 'a> {
             room: Rect::NOTHING,
             nest,
             is_resting: false,
-            put: Vec::new(),
+            asked: Vec::new(),
             painter,
             added,
             about,
@@ -409,13 +429,17 @@ impl<'d, 'a> Hand<'d, 'a> {
         region::id_in((self.root, self.id), node).unwrap_or(self.id)
     }
 
-    /// Whether the area `name` stands here now for the first time: each does once.
-    pub fn puts(&mut self, name: &str) -> bool {
-        let is_first = !self.put.iter().any(|own| own == name);
-        if is_first {
-            self.put.push(name.to_owned());
-        }
-        is_first
+    /// The layout asks the region `node` how high it is at `width`.
+    pub fn is_asked_at(&mut self, node: &Node, width: f32) {
+        let node = std::ptr::from_ref(node).addr();
+        self.asked.retain(|(own, _)| *own != node);
+        self.asked.push((node, width));
+    }
+
+    /// How wide the region `node` is as the layout asked last.
+    pub fn asked_at(&self, node: &Node) -> Option<f32> {
+        let node = std::ptr::from_ref(node).addr();
+        self.asked.iter().find(|(own, _)| *own == node).map(|(_, width)| *width)
     }
 
     /// The view stands in `room`.

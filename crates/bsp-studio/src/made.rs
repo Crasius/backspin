@@ -15,7 +15,6 @@
 //! tags and mouse and key track, under a new id and title.
 
 use std::collections::BTreeMap;
-use std::fs::File;
 use std::io;
 use std::path::Path;
 
@@ -28,7 +27,7 @@ use bsp_model::ids;
 use bsp_model::media_job::{ComposeCover, ComposeJob, ComposePart, MediaJob, MediaMade};
 use bsp_model::time::TimeSpan;
 use bsp_store::library::picture::{self, Stamp};
-use bsp_store::library::{ClipEntry, ClipName, input};
+use bsp_store::library::{ClipEntry, ClipName, input, write_new};
 
 use crate::pictures;
 use crate::worker;
@@ -181,21 +180,19 @@ pub(crate) fn copied(
     let destination = name.video();
     let made = media(studio, (job(destination), Some(&name)), work)?;
     measured(&mut sidecar, &made);
-    let track = copied_track(clip, destination).unwrap_or_else(|error| {
+    let mut track = input::Source::of(studio.library.catalogue(), clip.id, &clip.video_path);
+    let copy = copied_track(&mut track, destination).unwrap_or_else(|error| {
         tracing::warn!("studio: a copy has no input track: {error}");
         None
     });
-    add(studio, sidecar, (destination, &made), None, track)
+    add(studio, sidecar, (destination, &made), None, Some((&mut track, copy)))
 }
 
-/// A copy of the input track of `clip` for its copy at `destination`; `None` when it has none.
-fn copied_track(clip: &ClipEntry, destination: &Path) -> io::Result<Option<input::Part>> {
-    let mut track = match File::open(input::input_path(&clip.video_path)) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        track => track?,
-    };
-    let part = input::Part::of((clip.id, &clip.video_path, &track), destination)?;
-    io::copy(&mut track, &mut File::create(part.file())?)?;
+/// A copy of the input track `track` for a clip's copy at `destination`; `None` when it has none.
+fn copied_track(track: &mut input::Source, destination: &Path) -> io::Result<Option<input::Part>> {
+    let Some(mut track) = track.track()? else { return Ok(None) };
+    let part = input::Part::new(destination)?;
+    io::copy(&mut track, &mut part.file())?;
     Ok(Some(part))
 }
 
@@ -224,7 +221,7 @@ fn add(
     sidecar: Sidecar,
     (video, made): (&Path, &MediaMade),
     shown: Option<&[u8]>,
-    track: Option<input::Part>,
+    track: Option<(&mut input::Source, Option<input::Part>)>,
 ) -> Result<ClipId> {
     if let Some(shown) = shown {
         let stamp = Stamp { moment: picture::moment(&sidecar), video_bytes: made.bytes.as_bytes() };
@@ -236,7 +233,11 @@ fn add(
             tracing::warn!("studio: the cover is not the clip's picture: {error}");
         }
     }
-    match input::write_new_with(sidecar, video, track) {
+    let written = match track {
+        Some(track) => input::write_new_with(sidecar, video, track),
+        None => write_new(&sidecar, video),
+    };
+    match written {
         Ok(entry) => {
             let id = ClipId(entry.id.as_u128());
             studio.library.added(entry);

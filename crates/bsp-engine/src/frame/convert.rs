@@ -16,6 +16,8 @@
 //! - **Tone map** (`frame::tone`): before the check, each arrival reads the run's latch
 //!   at its frame time and hands the one state to the converter, the check's thumbnails and the
 //!   detector's region pass; a state that did not change rewrites no constant buffer.
+//! - **The surface** goes back to WGC once the card ran every pass over it (`frame::capture`, Given
+//!   back when it was read): the check's, the detector's and the conversion's.
 //! - **Statistics.** Once a second the pacer's counters, the converter's mean GPU time and the
 //!   detector's cost and losses go to the stage counters.
 //! - **Device loss** (`frame::encode`, Device loss). A failed conversion asks the device, and so
@@ -31,7 +33,7 @@ use bsp_model::time::Timestamp;
 use bsp_model::units::{FrameRate, FrameSize};
 
 use crate::detect::{GpuRegions, LiveDetector};
-use crate::frame::capture::{Arrival, CaptureHandOff, CaptureLease};
+use crate::frame::capture::{Arrival, CaptureHandOff, CaptureLease, Held};
 use crate::frame::content::{ContentCheck, ContentWatch};
 use crate::frame::encode::{DeviceLoss, LossStage};
 use crate::frame::pacing::{Convert, EncodeItem, OutputSize, Pacing, SizeFollow, target_size};
@@ -56,6 +58,7 @@ pub(crate) struct GpuConvert {
     follow: SizeFollow,
     /// A larger size is proposed to the encoder.
     proposing: bool,
+    held: Held,
     logged: bool,
 }
 
@@ -89,14 +92,15 @@ impl GpuConvert {
 }
 
 impl Convert for GpuConvert {
-    type Source = CaptureLease;
+    /// The surface and whether a pass before the conversion reads it.
+    type Source = (CaptureLease, bool);
     type Target = OutputLease;
 
     fn acquire(&mut self) -> Option<OutputLease> {
         self.pool.as_ref()?.acquire()
     }
 
-    fn convert(&mut self, source: &CaptureLease, target: &OutputLease) -> bool {
+    fn convert(&mut self, (source, _): &Self::Source, target: &OutputLease) -> bool {
         if self.loss.lost(&self.device, LossStage::Convert, false) {
             return false;
         }
@@ -110,6 +114,10 @@ impl Convert for GpuConvert {
                 false
             }
         }
+    }
+
+    fn done(&mut self, (source, is_read): Self::Source, is_converted: bool) {
+        self.held.done(source, is_read || is_converted);
     }
 }
 
@@ -163,6 +171,7 @@ impl Conversion {
             size: Arc::clone(&parts.size),
             follow: SizeFollow::default(),
             proposing: false,
+            held: Held::new(Arc::clone(&parts.device)).map_err(|e| e.to_string())?,
             logged: false,
         };
         let pacing = Pacing::new(parts.rate, convert).ok_or("the frame rate is zero")?;
@@ -174,6 +183,18 @@ impl Conversion {
     /// Makes the calling thread the one each arrival wakes.
     pub(crate) fn register(&self) {
         self.parts.input.register_consumer();
+    }
+
+    /// Gives back the surfaces the card has read; never waits.
+    pub(crate) fn give_back(&mut self) {
+        self.pacing.convert_mut().held.give_back();
+    }
+
+    /// The last look at the card: every surface goes back, those it still reads once it has.
+    pub(crate) fn end(mut self) {
+        self.drop_arrivals();
+        self.pacing.finish(&mut |_| {});
+        self.pacing.convert_mut().held.finish();
     }
 
     /// The next arrival, if one waits.
@@ -198,19 +219,19 @@ impl Conversion {
         if let Some(detector) = self.detector.as_mut() {
             detector.set_tone(tone);
         }
-        {
+        let mut is_read = {
             #[cfg(test)]
             let _stage = crate::stages::CONVERT_CONTENT.time();
-            self.content.on_frame(&self.parts.device, lease.texture(), at);
-        }
+            self.content.on_frame(&self.parts.device, lease.texture(), at)
+        };
         if let Some(detector) = self.detector.as_mut() {
             #[cfg(test)]
             let _stage = crate::stages::CONVERT_DETECTOR.time();
-            detector.on_frame(lease.texture(), at);
+            is_read |= detector.on_frame(lease.texture(), at);
         }
         #[cfg(test)]
         let _stage = crate::stages::CONVERT_ARRIVE.time();
-        self.pacing.arrive(at, lease, out);
+        self.pacing.arrive(at, (lease, is_read), out);
     }
 
     /// Closes the slots whose time ran out by `now` without an arrival; their items go to `out`.

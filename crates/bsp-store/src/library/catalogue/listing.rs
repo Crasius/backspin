@@ -69,8 +69,16 @@ pub(super) struct Folder {
     pub path: PathBuf,
     /// By the files' stem, as the folder spells it.
     pub clips: HashMap<String, Files>,
+    /// Parts of input tracks on their way to a clip, or left by a program that died.
+    pub staged: Vec<PathBuf>,
     /// The listing came to its end: a name that is not in it is not in the folder.
     pub is_whole: bool,
+}
+
+impl Folder {
+    fn new(path: &Path, is_whole: bool) -> Self {
+        Self { path: path.to_owned(), clips: HashMap::new(), staged: Vec::new(), is_whole }
+    }
 }
 
 /// A root as it was found.
@@ -111,7 +119,7 @@ pub(super) fn of_root(root: &Path, roots: &[PathBuf], notes: &mut Vec<ScanNote>)
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => {
                 note(&game, &error);
-                folders.push(Folder { path: game, clips: HashMap::new(), is_whole: false });
+                folders.push(Folder::new(&game, false));
             }
         }
     }
@@ -124,7 +132,7 @@ pub(super) fn of_root(root: &Path, roots: &[PathBuf], notes: &mut Vec<ScanNote>)
 /// Lists the folder at `path`; its subfolders go to `subfolders`, where the caller wants them.
 /// Fails when the listing does not begin.
 fn list(path: &Path, mut subfolders: Option<&mut Vec<PathBuf>>) -> io::Result<Folder> {
-    let mut folder = Folder { path: path.to_owned(), clips: HashMap::new(), is_whole: true };
+    let mut folder = Folder::new(path, true);
     for item in fs::read_dir(path)? {
         let Ok((item, file)) = item.and_then(|item| item.metadata().map(|file| (item, file)))
         else {
@@ -136,7 +144,12 @@ fn list(path: &Path, mut subfolders: Option<&mut Vec<PathBuf>>) -> io::Result<Fo
                 subfolders.push(item.path());
             }
         } else if file.is_file() {
-            take(&mut folder.clips, &item.file_name(), &file);
+            let name = item.file_name();
+            if input::is_staged(&name) {
+                folder.staged.push(item.path());
+            } else {
+                take(&mut folder.clips, &name, &file);
+            }
         }
     }
     Ok(folder)

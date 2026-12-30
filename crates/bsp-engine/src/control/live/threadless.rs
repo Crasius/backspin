@@ -12,6 +12,7 @@ use crate::frame::content::ContentWatch;
 use crate::frame::encode::{DeviceLoss, EncoderHealth};
 use crate::frame::pacing::OutputSize;
 use crate::frame::tone::ToneLatch;
+use crate::recording::AudioFeeds;
 use crate::recording::feed::{FeedProducer, Stream};
 use crate::ring::SharedRing;
 
@@ -21,7 +22,7 @@ use crate::ring::SharedRing;
 #[derive(Default)]
 pub(super) struct Took {
     pub(super) video: Option<FeedProducer>,
-    pub(super) audio: Option<FeedProducer>,
+    pub(super) audio: AudioFeeds,
 }
 
 impl Live {
@@ -61,10 +62,11 @@ impl Live {
             output: Arc::new(OutputSize::default()),
             rebuild: None,
             feed: None,
-            audio_feed: None,
+            audio_feeds: AudioFeeds::new(),
             detector_on: Arc::new(AtomicBool::new(false)),
             detector_watch: None,
             content: Arc::new(ContentWatch::default()),
+            newest: Arc::default(),
             tone: Arc::new(ToneLatch::default()),
             capture: None,
             video: None,

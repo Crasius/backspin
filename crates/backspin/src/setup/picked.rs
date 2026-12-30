@@ -26,8 +26,9 @@ pub trait Picked: 'static {
 }
 
 /// What the wall shows: how the user narrowed it, how many clips that leaves, and the clips by
-/// their places, the newest first. Only the clips that are asked for are read, so a list of
-/// thousands costs what is in view:
+/// their places, the newest first. A place stays that of its clip as long as the add-on sees this
+/// wall, also when a clip is deleted meanwhile. Only the clips that are asked for are read, so a
+/// list of thousands costs what is in view:
 ///
 /// ```ignore
 /// app.replace(area::LIBRARY_CLIPS, "Table", Self::table);
@@ -45,7 +46,7 @@ pub struct OnWall {
     pub all: usize,
     wall: u64,
     /// The pages that were read, by their numbers.
-    pages: RefCell<BTreeMap<usize, Vec<Rc<Clip>>>>,
+    pages: RefCell<BTreeMap<usize, Vec<Option<Rc<Clip>>>>>,
 }
 
 impl OnWall {
@@ -55,19 +56,25 @@ impl OnWall {
         Self { filter, count, all, wall, pages: RefCell::default() }
     }
 
-    /// The clip at a place of the wall; nothing past its end.
+    /// The clip at a place of the wall; nothing past its end, and none where it is gone meanwhile.
     pub fn clip(&self, at: usize) -> Option<Rc<Clip>> {
         let page = at / PAGE;
         let mut pages = self.pages.borrow_mut();
         let clips = pages.entry(page).or_insert_with(|| {
             let first = page * PAGE;
-            self.clips(first..first + PAGE).into_iter().map(Rc::new).collect()
+            self.at(first..first + PAGE).into_iter().map(|clip| clip.map(Rc::new)).collect()
         });
-        clips.get(at % PAGE).cloned()
+        clips.get(at % PAGE).cloned().flatten()
     }
 
-    /// The clips of these places, `0..wall.count` for all of them.
+    /// The clips of these places, `0..wall.count` for all of them, without those that are gone
+    /// meanwhile.
     pub fn clips(&self, places: Range<usize>) -> Vec<Clip> {
+        self.at(places).into_iter().flatten().collect()
+    }
+
+    /// What is at each of these places.
+    fn at(&self, places: Range<usize>) -> Vec<Option<Clip>> {
         let places = places.start..places.end.min(self.count);
         let number = |own: usize| u32::try_from(own).unwrap_or(u32::MAX);
         let (first, count) = (number(places.start), number(places.len()));

@@ -14,13 +14,19 @@
 //!   packet, so no packet stays in the encoder for want of a next frame. A wait ends up to a
 //!   millisecond late (at 60 fps, waits of 8.3 ms took 9.0 to 9.5 ms), which delays a repeat by as
 //!   much and moves no stamp, so nothing here raises the system timer's resolution.
-//! - **A cut and a recording's end** first take every frame the encoder was handed
-//!   (`EncoderCommand::Drain`, `EncoderCommand::StopFeed`), so neither loses its last ones.
-//! - **Commands** wake the thread ([`VideoStage::send`]).
+//! - **One round** takes the frames that wait, at most as many as the hand-over holds, then closes
+//!   the slot that is due, then takes the commands: frames that come faster than they are encoded
+//!   hold up neither a cut nor a repeat, and a frame captured before a command comes before it.
+//! - **Boundaries.** A recording's start and end and a cut take effect behind the last frame the
+//!   encoder took (`frame::encode`, Boundaries), so none loses its last frames or gets another's.
+//!   While one waits for the encoder, the thread goes round without parking.
+//! - **Commands** wake the thread ([`VideoStage::send`]). None is lost: with [`COMMANDS`] waiting,
+//!   the control thread waits for a place, and the thread takes what came before its stop.
 //! - **Device loss** (`frame::encode`, Device loss). The thread abandons the encoder, drops what
 //!   arrives, counted, and waits for its stop.
-//! - **Stop.** The pacer's last slot is closed, the encoder drained into the route, and the
-//!   recording's feed handed back.
+//! - **Stop.** The pacer's last slot is closed, the encoder drained into the route, every surface
+//!   of the capture given back once the card has read it, and the recording's feed handed back. The
+//!   capture hands on nothing more by then (`control::live`, Stop).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -31,6 +37,7 @@ use std::time::Duration;
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
 
 use crate::clock::SharedClock;
+use crate::frame::capture::CAPTURE_DEPTH;
 use crate::frame::convert::Conversion;
 use crate::frame::encode::{DeviceLoss, EncodeParts, EncoderCommand, Encoding};
 use crate::recording::feed::FeedProducer;
@@ -39,10 +46,6 @@ const PUBLISH_EVERY: TimeSpan = TimeSpan::from_secs(1);
 /// Commands the thread may have waiting: a recording's start and stop, twice, and as many rate
 /// controls; every wake empties the channel.
 const COMMANDS: usize = 8;
-/// The longest a cut waits for the encoder's last frames, our own number: a GPU a game keeps
-/// busy finishes a frame within a few periods, and past that the clip ends that much earlier
-/// instead of holding up the control thread.
-const CUT_WAIT: Duration = Duration::from_millis(100);
 
 /// The running video thread.
 pub(crate) struct VideoStage {
@@ -74,20 +77,12 @@ impl VideoStage {
         Ok(Self { stop, thread, commands })
     }
 
-    /// Hands `command` to the thread and wakes it; false when it takes none any more.
+    /// Hands `command` to the thread and wakes it (module doc, Commands); false when the thread
+    /// is gone.
     pub(crate) fn send(&self, command: EncoderCommand) -> bool {
-        let sent = self.commands.try_send(command).is_ok();
+        let sent = self.commands.send(command).is_ok();
         self.thread.thread().unpark();
         sent
-    }
-
-    /// Waits until the frames the encoder was handed so far are in the ring, at most
-    /// [`CUT_WAIT`].
-    pub(crate) fn drain(&self) {
-        let (done, drained) = mpsc::sync_channel(1);
-        if self.send(EncoderCommand::Drain(done)) && drained.recv_timeout(CUT_WAIT).is_err() {
-            tracing::warn!("the encoder's last frames were not done in time for a cut");
-        }
     }
 
     /// Ends the thread (module doc, Stop); the recording's feed it held comes back.
@@ -115,46 +110,62 @@ impl VideoThread {
         self.conversion.register();
         let mut published = self.clock.now();
         loop {
-            self.encoding.commands();
-            if self.loss.removal().is_some() {
+            let lost = self.loss.removal().is_some();
+            if lost {
                 self.encoding.device_lost(false);
                 self.conversion.drop_arrivals();
-                if self.stop.load(Ordering::Acquire) {
-                    break;
-                }
+            } else {
+                self.frames();
+            }
+            self.encoding.commands();
+            if self.stop.load(Ordering::Acquire) {
+                break;
+            }
+            if lost {
                 // The next arrival, a command or the stop wakes it.
                 thread::park();
                 continue;
             }
             self.encoding.follow_size();
-            while let Some(arrival) = self.conversion.next_arrival() {
-                self.encoding.take_done();
-                self.conversion.arrive(arrival, &mut |item| self.encoding.encode(item));
-            }
-            let mut now = self.clock.now();
-            if self.conversion.next_close().is_some_and(|close| close <= now) {
-                self.conversion.tick(now, &mut |item| self.encoding.encode(item));
-                self.encoding.take_all();
-                now = self.clock.now();
-            }
+            let now = self.clock.now();
             if now.since(published) >= PUBLISH_EVERY {
                 published = now;
                 self.conversion.publish();
                 self.encoding.publish();
             }
-            if self.stop.load(Ordering::Acquire) {
-                break;
+            if self.encoding.owes() {
+                self.encoding.take_owed();
+                continue;
             }
             let statistics = published + PUBLISH_EVERY;
             let due =
                 self.conversion.next_close().map_or(statistics, |close| close.min(statistics));
             thread::park_timeout(until(due, now));
         }
+        // What was sent before the stop; the loop may have looked just before both.
+        self.encoding.commands();
         if self.loss.removal().is_none() {
             self.conversion.finish(&mut |item| self.encoding.encode(item));
         }
         self.conversion.publish();
-        self.encoding.finish()
+        let feed = self.encoding.finish();
+        self.conversion.end();
+        feed
+    }
+
+    /// The frames of one round (module doc): the ones that wait, then the slot that is due.
+    fn frames(&mut self) {
+        self.conversion.give_back();
+        for _ in 0..CAPTURE_DEPTH {
+            let Some(arrival) = self.conversion.next_arrival() else { break };
+            self.encoding.take_done();
+            self.conversion.arrive(arrival, &mut |item| self.encoding.encode(item));
+        }
+        let now = self.clock.now();
+        if self.conversion.next_close().is_some_and(|close| close <= now) {
+            self.conversion.tick(now, &mut |item| self.encoding.encode(item));
+            self.encoding.take_all();
+        }
     }
 }
 
@@ -162,4 +173,31 @@ impl VideoThread {
 fn until(due: Timestamp, now: Timestamp) -> Duration {
     let hns = u64::try_from(due.since(now).as_hns()).unwrap_or(0);
     Duration::from_nanos(hns.saturating_mul(100))
+}
+
+#[cfg(test)]
+mod tests {
+    use bsp_model::settings::SharpRegions;
+
+    use super::*;
+
+    /// A stop or a cut that found no place in the queue was lost once, and the recording ran on:
+    /// commands come here faster than the thread takes them, and it takes every one.
+    #[test]
+    fn no_command_is_lost_when_they_come_faster_than_the_thread_takes_them() {
+        let (commands, receiver) = mpsc::sync_channel(COMMANDS);
+        let (counts, counted) = mpsc::channel();
+        let thread = thread::spawn(move || {
+            counts.send(receiver.iter().count()).unwrap();
+            None
+        });
+        let stage = VideoStage { stop: Arc::default(), thread, commands };
+        for _ in 0..10_000 {
+            assert!(stage.send(EncoderCommand::Regions(SharpRegions::default())));
+        }
+        let VideoStage { thread, commands, .. } = stage;
+        drop(commands);
+        thread.join().unwrap();
+        assert_eq!(counted.recv(), Ok(10_000));
+    }
 }

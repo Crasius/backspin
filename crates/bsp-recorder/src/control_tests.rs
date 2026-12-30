@@ -8,6 +8,11 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
+use backspin_contract::clip::ClipId as ClipOfHost;
+use backspin_contract::link::ToHost;
+use backspin_contract::message::topic;
+use backspin_contract::package::{Package, Setup};
+use bsp_games::Needs;
 use bsp_input::{Capture, InputLog};
 use bsp_ipc::{ClientEvent, Command, IpcClient, IpcServer, Notice, RunningProgram};
 use bsp_model::clip::ClipKind;
@@ -33,6 +38,7 @@ use crate::control::codecs::check::{CodecCheck, Stop, TestCodecs};
 use crate::control::{
     ControlLoop, ControlSetup, Desktop, PipelineStart, PresenceEvent, StartPipeline, VERSION,
 };
+use crate::host::HostLink;
 use crate::queue::{ActionSource, ControlMsg, ControlQueue};
 use crate::scratch::Scratch;
 use crate::tray::{Balloon, MenuEntry, TrayIcon, TrayView};
@@ -52,6 +58,8 @@ struct FakePipeline {
     status: Arc<Mutex<PipelineStatus>>,
     /// Set by `shutdown`; the desktop reports it when it goes.
     down: Arc<AtomicBool>,
+    /// Hears of the clip that is written while the pipeline shuts down.
+    host: Option<HostLink>,
 }
 
 impl FakePipeline {
@@ -99,6 +107,9 @@ impl Pipeline for FakePipeline {
     }
 
     fn shutdown(self: Box<Self>) {
+        if let Some(host) = &self.host {
+            host.tell(ToHost::Saved { clip: LAST_CLIP, video: "last.mp4".to_owned() });
+        }
         self.down.store(true, Ordering::SeqCst);
         self.record(Call::Shutdown);
     }
@@ -130,15 +141,18 @@ enum DesktopCall {
     Balloon(Balloon),
     /// The add-ons were read anew.
     Addons,
-    /// The desktop was dropped; whether the pipeline had shut down by then.
+    /// The desktop was dropped; whether the pipeline had shut down by then, and the clips that nobody
+    /// was told of stood in their file.
     Gone {
         pipeline_down: bool,
+        is_written: bool,
     },
 }
 
 struct FakeDesktop {
     calls: Sender<DesktopCall>,
     pipeline_down: Arc<AtomicBool>,
+    untold: PathBuf,
 }
 
 impl FakeDesktop {
@@ -149,7 +163,10 @@ impl FakeDesktop {
 
 impl Drop for FakeDesktop {
     fn drop(&mut self) {
-        self.record(DesktopCall::Gone { pipeline_down: self.pipeline_down.load(Ordering::SeqCst) });
+        self.record(DesktopCall::Gone {
+            pipeline_down: self.pipeline_down.load(Ordering::SeqCst),
+            is_written: self.untold.exists(),
+        });
     }
 }
 
@@ -211,10 +228,33 @@ pub(crate) fn buffering() -> PipelineStatus {
     }
 }
 
+/// The clip every fake pipeline writes at its end.
+const LAST_CLIP: ClipOfHost = ClipOfHost(9);
+
 /// The process of the fake pipeline's game.
 const GAME_PID: u32 = 4242;
 
 static NEXT_PIPE: AtomicU32 = AtomicU32::new(0);
+
+/// A line to a host that never comes, though somebody listens to clips; and the file for those that
+/// nobody was told of.
+fn no_host_comes(name: &str, clock: &Arc<dyn Clock>, scratch: &Scratch) -> (HostLink, PathBuf) {
+    let untold = scratch.paths().untold_clips_file();
+    let (name, start) = (format!("{name}.host"), Box::new(|| Ok(())));
+    let host = HostLink::new(name, start, Arc::clone(clock), untold.clone()).unwrap();
+    let setup = Setup { listens: vec![topic::CLIP_SAVED.to_owned()], ..Setup::default() };
+    host.needs(Needs::of([&Package { has_code: true, setup, ..Package::default() }]));
+    (host, untold)
+}
+
+/// The server of the recorder's pipe, under a name of its own.
+fn served(tag: &str, queue: &ControlQueue, clock: &Arc<dyn Clock>) -> (String, IpcServer) {
+    let n = NEXT_PIPE.fetch_add(1, Ordering::Relaxed);
+    let name = format!(r"\\.\pipe\Backspin.test.recorder.{tag}.{}.{n}", std::process::id());
+    let forwarder = queue.ipc_forwarder(Arc::clone(clock), |_, _| {});
+    let server = IpcServer::serve(&name, forwarder).unwrap();
+    (name, server)
+}
 
 /// A running control loop with one connected app.
 pub(crate) struct Harness {
@@ -265,17 +305,15 @@ impl Harness {
         let shared_clock: Arc<dyn Clock> = Arc::new(clock.clone());
         let shared_now = shared_clock.now();
         let queue = ControlQueue::new();
-        let n = NEXT_PIPE.fetch_add(1, Ordering::Relaxed);
-        let name = format!(r"\\.\pipe\Backspin.test.recorder.{tag}.{}.{n}", std::process::id());
-        let server =
-            IpcServer::serve(&name, queue.ipc_forwarder(Arc::clone(&shared_clock), |_, _| {}))
-                .unwrap();
+        let (name, server) = served(tag, &queue, &shared_clock);
         let (calls_tx, calls) = mpsc::channel();
         let (desktop_tx, desktop) = mpsc::channel();
         let status = Arc::new(Mutex::new(status));
         let reported = Arc::clone(&status);
         let down = Arc::new(AtomicBool::new(false));
-        let fake_desktop = FakeDesktop { calls: desktop_tx, pipeline_down: Arc::clone(&down) };
+        let (host, untold) = no_host_comes(&name, &shared_clock, &scratch);
+        let pipeline_down = Arc::clone(&down);
+        let fake_desktop = FakeDesktop { calls: desktop_tx, pipeline_down, untold };
         let mut failures = failing_starts;
         let input_handed = Arc::new(AtomicBool::new(false));
         let handed = Arc::clone(&input_handed);
@@ -290,6 +328,7 @@ impl Harness {
                 sink: start.sink,
                 status: Arc::clone(&status),
                 down: Arc::clone(&down),
+                host: start.host.cloned(),
             };
             Ok(Box::new(fake) as Box<dyn Pipeline>)
         });
@@ -310,7 +349,7 @@ impl Harness {
             codecs,
             tested,
             input: Some(InputLog::start(shared_now, TimeSpan::from_secs(120)).1),
-            host: None,
+            host: Some(host),
             programs: Arc::new(move || {
                 counted.fetch_add(1, Ordering::SeqCst);
                 // A harness that is gone ends the listing with none.
@@ -422,8 +461,9 @@ impl Harness {
         self.control.take().unwrap().join().unwrap();
         assert!(self.calls.try_recv().is_err(), "the pipeline was shut down once");
         let last = self.desktop.try_iter().last();
-        let in_order = matches!(last, Some(DesktopCall::Gone { pipeline_down: true }));
-        assert!(in_order, "the desktop goes after the pipeline shut down: {last:?}");
+        let in_order =
+            matches!(last, Some(DesktopCall::Gone { pipeline_down: true, is_written: true }));
+        assert!(in_order, "the desktop goes once all that must be kept is: {last:?}");
     }
 }
 

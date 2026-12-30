@@ -2,8 +2,9 @@
 //! entry stands, how it is named, what it runs on, and its key.
 
 use backspin_contract::clip::ClipId as Id;
+use backspin_contract::group::{Group, Known, Step};
 use backspin_contract::link::About;
-use backspin_contract::place::{Content, Contribution, Does, Place, SelectionButton, Topic};
+use backspin_contract::place::{Content, Contribution, Does, Place, SelectionButton};
 use backspin_contract::view::{MenuEntry, Value};
 use bsp_model::settings::Theme;
 use egui::accesskit::Role;
@@ -16,21 +17,26 @@ use super::{Added, BOARD, LEAGUE, VALORANT, host, only, stage, stage_of, with_ow
 use crate::host::{Done, Host, adds};
 use crate::support::{self, App, card_rect, settle};
 
-/// An entry of a menu that belongs to `topic`.
-fn of(topic: Topic, id: &str, place: Place, title: &str) -> Contribution {
-    Contribution { group: Some(topic), ..adds(id, place, title, None) }
+/// A group of Backspin's.
+pub(super) fn known(known: Known) -> Group {
+    Group(vec![Step { key: known.key().to_owned(), ..Step::default() }])
+}
+
+/// An entry of a menu that belongs to `group`.
+fn of(group: Known, id: &str, place: Place, title: &str) -> Contribution {
+    Contribution { group: Some(known(group)), ..adds(id, place, title, None) }
 }
 
 /// Add-ons that say what their entries belong to; the match of clip 2 has two.
 fn sorted() -> Added {
     let (host, _) = host();
-    let menu = |topic, id, title| of(topic, id, Place::ClipMenu, title);
-    let pick = menu(Topic::Organise, "pick", "Add to collection");
-    let clean = menu(Topic::Make, "clean", "Clean the microphone");
+    let menu = |group, id, title| of(group, id, Place::ClipMenu, title);
+    let pick = menu(Known::Organise, "pick", "Add to collection");
+    let clean = menu(Known::Make, "clean", "Clean the microphone");
     let of_match = Contribution {
         does: Does::Asks,
         game: Some(LEAGUE.to_owned()),
-        ..menu(Topic::About, "match", "Match")
+        ..menu(Known::About, "match", "Match")
     };
     let entry = |label: &str| MenuEntry { label: label.to_owned(), ..MenuEntry::default() };
     let small = MenuEntry { action: Some(5), ..entry("Small") };
@@ -39,43 +45,43 @@ fn sorted() -> Added {
         host.show("cloud", "link", About::Clips(vec![Id(clip)]), Content::Menu(vec![link.clone()]));
     }
     let addons = vec![
-        ("discord", vec![menu(Topic::Share, "send", "Send to Discord")]),
+        ("discord", vec![menu(Known::Share, "send", "Send to Discord")]),
         ("odd", vec![adds("odd", Place::ClipMenu, "Something else", None)]),
         (
             "highlights",
             vec![
-                menu(Topic::Make, "video", "Make a video"),
-                of(Topic::Make, "group-video", Place::GroupMenu, "Make a video"),
+                menu(Known::Make, "video", "Make a video"),
+                of(Known::Make, "group-video", Place::GroupMenu, "Make a video"),
             ],
         ),
-        ("best", vec![of(Topic::Make, "best", Place::GroupMenu, "Make the best play")]),
+        ("best", vec![of(Known::Make, "best", Place::GroupMenu, "Make the best play")]),
         ("microphone", vec![Contribution { key: Some("Ctrl+M".to_owned()), ..clean }]),
         (
             "organise",
             vec![
                 Contribution { key: Some("C".to_owned()), ..pick },
-                menu(Topic::Organise, "tags", "Tags"),
+                menu(Known::Organise, "tags", "Tags"),
             ],
         ),
-        ("cloud", vec![Contribution { does: Does::Asks, ..menu(Topic::Share, "link", "Links") }]),
+        ("cloud", vec![Contribution { does: Does::Asks, ..menu(Known::Share, "link", "Links") }]),
         ("league", vec![of_match, adds("wall", Place::Wall, "By match", Some(LEAGUE))]),
     ];
     (host, addons)
 }
 
-fn items(harness: &Harness<'_, App>) -> Vec<String> {
+pub(super) fn items(harness: &Harness<'_, App>) -> Vec<String> {
     let items = harness.query_all_by_role(Role::MenuItem);
     items.filter_map(|item| item.accesskit_node().label()).collect()
 }
 
-fn open_menu(harness: &mut Harness<'_, App>, label: &str) {
+pub(super) fn open_menu(harness: &mut Harness<'_, App>, label: &str) {
     harness.get_by_label_contains(label).click_secondary();
     harness.run();
     harness.run();
 }
 
 /// Marks clips 1 and 2.
-fn choose_two(harness: &mut Harness<'_, App>) {
+pub(super) fn choose_two(harness: &mut Harness<'_, App>) {
     for id in [1, 2] {
         harness.remove_cursor();
         harness.run();
@@ -84,14 +90,14 @@ fn choose_two(harness: &mut Harness<'_, App>) {
     }
 }
 
-fn ran(id: &str, clips: &[u128]) -> Done {
+pub(super) fn ran(id: &str, clips: &[u128]) -> Done {
     Done::Ran {
         contribution: id.to_owned(),
         about: About::Clips(clips.iter().map(|&clip| Id(clip)).collect()),
     }
 }
 
-fn acted(id: &str, clip: u128, action: u32) -> Done {
+pub(super) fn acted(id: &str, clip: u128, action: u32) -> Done {
     let about = About::Clips(vec![Id(clip)]);
     Done::Acted { contribution: id.to_owned(), about, action, value: Value::None }
 }
@@ -128,9 +134,11 @@ fn each_entry_stands_at_its_groups_place_and_those_of_several_add_ons_fold() {
     assert_eq!(items(&harness), [&first[..], &own, &last].concat());
     harness.get_by_role_and_label(Role::MenuItem, "Share").hover();
     harness.run();
-    for said in ["Send to Discord", "Share link", "Small"] {
+    for said in ["Send to Discord", "Share link"] {
         assert!(harness.query_by_label(said).is_some(), "{said} beside Share");
     }
+    harness.get_by_role_and_label(Role::MenuItem, "Share link").hover();
+    harness.run();
     harness.get_by_role_and_label(Role::MenuItem, "Small").click();
     harness.run();
     assert_eq!(host.take_done(), [acted("link", 2, 5)]);
@@ -168,7 +176,7 @@ fn a_longer_key_of_an_entry_goes_before_backspins_own_and_one_nobody_has_stays_i
     let (host, mut addons) = sorted();
     let entry = |id, title, key: &str| Contribution {
         key: Some(key.to_owned()),
-        ..of(Topic::Organise, id, Place::ClipMenu, title)
+        ..of(Known::Organise, id, Place::ClipMenu, title)
     };
     let own = [entry("code", "Copy code", "Ctrl+Shift+C"), entry("find", "Find", "Ctrl+Shift+F")];
     addons.push(("codes", own.to_vec()));
@@ -197,7 +205,7 @@ fn sorts() -> Added {
         title_of_many: of_many.to_owned(),
         key: Some(key.to_owned()),
         changes_clip: true,
-        ..of(Topic::Organise, id, Place::ClipMenu, title)
+        ..of(Known::Organise, id, Place::ClipMenu, title)
     };
     let button = SelectionButton {
         label: "Collect".to_owned(),
@@ -212,7 +220,7 @@ fn sorts() -> Added {
     let link = Contribution {
         does: Does::Asks,
         one_clip: true,
-        ..of(Topic::Share, "link", Place::ClipMenu, "Share link")
+        ..of(Known::Share, "link", Place::ClipMenu, "Share link")
     };
     let way = |label: &str, detail: &str, action: u32| MenuEntry {
         label: label.to_owned(),
@@ -327,7 +335,7 @@ fn a_headings_menu_folds_what_is_alike_unless_there_is_nothing_else() {
 #[test]
 fn a_heading_an_add_on_drew_itself_keeps_the_menu_of_its_group() {
     let (host, mut addons) = host();
-    let make = |id, title| of(Topic::Make, id, Place::GroupMenu, title);
+    let make = |id, title| of(Known::Make, id, Place::GroupMenu, title);
     let own = vec![make("group-video", "Make a video"), make("best", "Make the best play")];
     addons.push(("highlights", own));
     let added = with_own((host, addons));

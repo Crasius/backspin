@@ -51,7 +51,7 @@ struct Discord;
 impl Addon for Discord {
     fn setup(app: &mut Setup<Self>) {
         app.settings::<Prefs>();
-        app.clip_menu("Send to Discord", Self::send).group(Topic::Share).needs_video();
+        app.clip_menu("Send to Discord", Self::send).group(group::SHARE).needs_video();
         app.card(Self::face);
         app.on(Self::over);
         app.may_reach("discord.com", "to send the clip");

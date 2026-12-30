@@ -448,7 +448,7 @@ fn select(
                 }
             })
             .collect();
-        menu::context_menu(ui, &owner, &entries)
+        menu::context_menu(ui, &owner, entries)
     } else {
         choices::choose(ui, &owner, choices, now)
     };

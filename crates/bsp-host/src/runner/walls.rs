@@ -33,10 +33,10 @@ impl Wall {
         place::Wall { id: self.id, filter, count: number(clips.len()), all: *all }
     }
 
-    /// Its clips by their places; those that are gone are left out.
-    pub(crate) fn clips(&self, clips: &Clips, first: u32, count: u32) -> Vec<Clip> {
+    /// Its clips by their places, with none where one is gone: a place stays that clip's.
+    pub(crate) fn clips(&self, clips: &Clips, first: u32, count: u32) -> Vec<Option<Clip>> {
         let ids = self.shown.clips.iter().skip(first as usize).take(count as usize);
-        ids.filter_map(|id| clips.get(*id)).map(|held| held.clip.clone()).collect()
+        ids.map(|id| clips.get(*id).map(|held| held.clip.clone())).collect()
     }
 }
 
@@ -99,14 +99,16 @@ mod tests {
     }
 
     #[test]
-    fn a_list_of_the_wall_reads_what_is_in_view_and_a_clip_that_is_gone_is_left_out() {
+    fn a_list_of_the_wall_reads_what_is_in_view_and_a_clip_that_is_gone_leaves_its_place() {
         let (wall, clips) = (wall(1, &[5, 3, 8, 2]), library(&[2, 3, 5]));
-        let read = |first, count| -> Vec<u128> {
-            wall.clips(&clips, first, count).iter().map(|clip| clip.id.0).collect()
+        let read = |first, count| -> Vec<Option<u128>> {
+            let all = wall.clips(&clips, first, count).into_iter();
+            all.map(|clip| clip.map(|clip| clip.id.0)).collect()
         };
-        assert_eq!(read(0, 2), [5, 3]);
-        assert_eq!(read(1, 10), [3, 2]);
-        assert_eq!(read(4, 10), [0; 0]);
+        assert_eq!(read(0, 2), [Some(5), Some(3)]);
+        assert_eq!(read(1, 10), [Some(3), None, Some(2)]);
+        assert_eq!(read(3, 1), [Some(2)]);
+        assert_eq!(read(4, 10), [None; 0]);
         assert_eq!(wall.told_to("organise").count, 4);
     }
 

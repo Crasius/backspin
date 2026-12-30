@@ -12,22 +12,24 @@
 //!   only the clips folder's drive (`control::ticks`), so nothing would warn before Windows runs
 //!   out of room. The recording fails at its start instead, and the failure names the folder and
 //!   why it cannot be written; the user sees it at once and can start again.
-//! - **Loop.** Everything both feeds hold, the older record first, then it parks until a feed's
-//!   producer wakes it: at each video keyframe, which closes the fragment before it, and for a
-//!   feed that fills, an overflow, a cut or the producer's end (`recording::feed`, Wake). By time
-//!   and not feed by feed: a keyframe waits behind a second of video by then, and with the video
-//!   first it would close the fragment before that second's sound is in it; the first fragment
-//!   also fixes the start of every track that is in it (`bsp_media::write`, Init timing). Audio
-//!   before the origin and samples whose pts does not rise are dropped.
+//! - **Loop.** Everything the feeds hold, always the oldest of the records at their fronts, then it
+//!   parks until a feed's producer wakes it: at each video keyframe, which closes the fragment
+//!   before it, and for a feed that fills, an overflow, a cut or the producer's end
+//!   (`recording::feed`, Wake). By time and not feed by feed: a keyframe waits behind a second of
+//!   video by then, and with the video first it would close the fragment before that second's sound
+//!   is in it; the first fragment also fixes the start of every track that is in it
+//!   (`bsp_media::write`, Init timing). Each sound track has a feed of its own, because their
+//!   packets come out of step: in one feed, a track's later packet would hide another's earlier
+//!   one behind it. Audio before the origin and samples whose pts does not rise are dropped.
 //! - **End.** Both producers gone (the recording stopped or the session ended), a feed that
 //!   overflowed, a video feed its producer cut (`recording::feed`, End), or a write error. After a
 //!   cut the audio is taken up to the last video frame and the rest dropped, so the file does not
 //!   go on without a picture (audio written before the cut showed may pass that frame by the
 //!   video's latency behind the audio, tens of milliseconds). The writer finishes the file, waits
-//!   while its marks are open (`crate::recording`), then writes the sidecar; if finishing fails, the sidecar
-//!   comes from the file's own content as in crash recovery (`recording::state`). Markers are the
-//!   events the control thread logged during the recording, its course the round states and
-//!   matches it logged ([`keep_course`]), and the facets are the ones its slot
+//!   while its marks are open (`crate::recording`), then writes the sidecar; if finishing fails,
+//!   the sidecar comes from the file's own content as in crash recovery (`recording::state`).
+//!   Markers are the events the control thread logged during the recording, its course the round
+//!   states and matches it logged ([`keep_course`]), and the facets are the ones its slot
 //!   holds then (`crate::recording`); a recording recovered after a crash keeps those of its
 //!   start, which the state file's draft holds. The sidecar's bitrate is the
 //!   draft's, or the file's own average when the draft has none or the rate control changed
@@ -82,7 +84,8 @@ pub(crate) const DISK_BEHIND: Text = text!("recording.disk_behind");
 
 pub(crate) struct WriterParts {
     pub(crate) video: FeedConsumer,
-    pub(crate) audio: FeedConsumer,
+    /// The sound tracks' feeds (module doc, Loop).
+    pub(crate) audio: Vec<FeedConsumer>,
     pub(crate) specs: Arc<SessionSpecs>,
     pub(crate) draft: Draft,
     pub(crate) paths: AppPaths,
@@ -158,27 +161,33 @@ fn round(
     if let Err(failure) = written {
         return ControlFlow::Break(Some(failure));
     }
-    if parts.video.overflowed() || parts.audio.overflowed() {
+    if parts.video.overflowed() || parts.audio.iter().any(FeedConsumer::overflowed) {
         return ControlFlow::Break(Some(DISK_BEHIND.get().to_owned()));
     }
-    if parts.video.is_finished() && parts.audio.is_finished() {
+    if parts.video.is_finished() && parts.audio.iter().all(FeedConsumer::is_finished) {
         return ControlFlow::Break(None);
     }
     ControlFlow::Continue(())
 }
 
-/// Writes the records of both feeds, the older one first and the video first at the same pts.
+/// The sound feed with the oldest front record, and that record's pts.
+fn oldest(audio: &mut [FeedConsumer]) -> Option<(&mut FeedConsumer, Timestamp)> {
+    let fronts = audio.iter_mut().filter_map(|feed| feed.next_pts().map(|pts| (feed, pts)));
+    fronts.min_by_key(|(_, pts)| *pts)
+}
+
+/// Writes the records of all feeds, the oldest first and the video first at the same pts.
 fn write_waiting(
     open: &mut Open,
     parts: &mut WriterParts,
     scratch: &mut Vec<u8>,
 ) -> Result<(), String> {
     loop {
-        let feed = match (parts.video.next_pts(), parts.audio.next_pts()) {
-            (Some(video), Some(audio)) if audio < video => &mut parts.audio,
+        let feed = match (parts.video.next_pts(), oldest(&mut parts.audio)) {
+            (Some(video), Some((sound, at))) if at < video => sound,
             (Some(_), _) => &mut parts.video,
             // A cut seen now stops the audio here; the next round ends the file at the video's end.
-            (None, Some(_)) if parts.video.cut().is_none() => &mut parts.audio,
+            (None, Some((sound, _))) if parts.video.cut().is_none() => sound,
             (None, _) => return Ok(()),
         };
         let Some(pushed) = feed.next(scratch, |record| push(open, record)) else { return Ok(()) };
@@ -265,18 +274,17 @@ fn open_input(reader: LogReader, open: &Open) -> Option<InputFile> {
     }
 }
 
-/// The audio the feed holds up to the last video frame, after the video was cut (module doc,
-/// End); the first record past it and everything after are dropped.
+/// The sound the feeds hold up to the last video frame, after the video was cut (module doc,
+/// End); what is later is dropped.
 fn audio_to_video_end(
     open: &mut Open,
-    audio: &mut FeedConsumer,
+    audio: &mut [FeedConsumer],
     scratch: &mut Vec<u8>,
 ) -> Result<(), String> {
-    let last = open.last_video;
-    while let Some(pushed) =
-        audio.next(scratch, |record| (record.pts <= last).then(|| push(open, record)))
+    while let Some((feed, at)) = oldest(audio)
+        && at <= open.last_video
+        && let Some(pushed) = feed.next(scratch, |record| push(open, record))
     {
-        let Some(pushed) = pushed else { break };
         pushed?;
     }
     Ok(())

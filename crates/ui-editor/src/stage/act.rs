@@ -47,7 +47,7 @@ use ui_player::{Listening, Player, PlayerState, Speed};
 use ui_theme::toasts::take_retry;
 
 use super::receive::SAVE_RETRY;
-use super::session::{Course, Cut, Delete, Drag, Grab};
+use super::session::{Course, Cut, Delete, Drag, Grab, Session};
 use super::{Editor, EditorAction, Mode, files, full, mode, overlay, presets, strip};
 use crate::logic::keys::{self, Command, Focus};
 use crate::logic::moments;
@@ -71,8 +71,6 @@ pub(super) enum Intent {
     Grab(Grab, TimeSpan, f32, Rangef),
     DragTo(TimeSpan),
     DragEnd(TimeSpan),
-    /// The strip under a drag is not there any more or stands elsewhere: all is as before it.
-    DragLost,
     /// A stepper's − or +: the start moves this many frames.
     StepStart(i64),
     /// The same for the end.
@@ -447,7 +445,9 @@ fn escape(editor: &mut Editor) {
     if overlay::escape(session, &mut editor.overlay_defaults) {
         return;
     }
-    if drag_back(editor) {
+    if let Some(session) = editor.session.as_mut()
+        && drag_back(session, &mut editor.player, editor.mode)
+    {
         return;
     }
     let Some(session) = editor.session.as_mut() else { return };
@@ -471,13 +471,12 @@ fn escape(editor: &mut Editor) {
 }
 
 /// Ends a drag on the strip with all as it was before; whether there was one.
-pub(super) fn drag_back(editor: &mut Editor) -> bool {
-    let Some(session) = editor.session.as_mut() else { return false };
+pub(super) fn drag_back(session: &mut Session, player: &mut Player, mode: Mode) -> bool {
     let Some(drag) = session.drag.take() else { return false };
     session.range = drag.before;
     session.legacy = drag.was_legacy;
-    if editor.mode == Mode::Viewer {
-        editor.player.seek(drag.position);
+    if mode == Mode::Viewer {
+        player.seek(drag.position);
     }
     true
 }
@@ -507,9 +506,6 @@ fn points(editor: &mut Editor, intent: &Intent) {
             drag_to(editor, *at);
         }
         Intent::DragTo(at) => drag_to(editor, *at),
-        Intent::DragLost => {
-            drag_back(editor);
-        }
         Intent::DragEnd(at) => {
             let at = *at;
             drag_to(editor, at);

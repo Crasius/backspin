@@ -17,7 +17,7 @@ use bsp_model::units::FrameSize;
 use windows::Win32::Graphics::Direct3D11::ID3D11ShaderResourceView;
 
 use crate::error::GpuError;
-use crate::pending::PendingRing;
+use crate::later::pending::PendingRing;
 use crate::platform::compute::{ComputeShader, ConstantBuffer, Pass, dispatch};
 use crate::platform::fence::{Fence, PATIENCE};
 use crate::platform::masks::MaskBuffers;

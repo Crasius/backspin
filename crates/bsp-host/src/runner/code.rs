@@ -8,7 +8,8 @@
 //! The cache names a file by the module's digest and the engine, so a new version of an add-on or
 //! of Backspin makes a new file and never writes over one that runs; the add-on's older ones go.
 //! The compiler is a program of its own (`bsp-addon-compile`): it is large, nobody else needs it,
-//! and it runs for a moment.
+//! and it runs for a moment. It gets the very bytes the digest is of, for the package's file may be
+//! another one by the time it reads.
 //!
 //! **What was loaded once stays** ([`Kept`]) while the package it is from is there and switched on,
 //! so the next start neither reads nor looks up anything: the code is a view of its file, which
@@ -17,6 +18,7 @@
 //! however late its code comes.
 
 use std::fs;
+use std::io::Write as _;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -38,8 +40,8 @@ const NO_WINDOW: u32 = 0x0800_0000;
 
 /// Turns a module into machine code.
 pub trait Compile: Send + Sync {
-    /// Compiles `wasm` into `code`, which is whole or not there; the error is for the log.
-    fn compile(&self, wasm: &Path, code: &Path) -> Result<(), String>;
+    /// Compiles `module` into `code`, which is whole or not there; the error is for the log.
+    fn compile(&self, module: &[u8], code: &Path) -> Result<(), String>;
 }
 
 /// The compiler beside the host.
@@ -55,12 +57,15 @@ impl Compiler {
 }
 
 impl Compile for Compiler {
-    #[expect(clippy::disallowed_methods, reason = "a thread of its own waits for the compiler")]
-    fn compile(&self, wasm: &Path, code: &Path) -> Result<(), String> {
+    fn compile(&self, module: &[u8], code: &Path) -> Result<(), String> {
+        let named = |error| format!("{}: {error}", self.0.display());
         let mut command = Command::new(&self.0);
-        command.arg(wasm).arg(code).creation_flags(NO_WINDOW);
-        command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
-        let done = command.output().map_err(|error| format!("{}: {error}", self.0.display()))?;
+        command.arg("-").arg(code).creation_flags(NO_WINDOW);
+        command.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped());
+        let mut compiler = command.spawn().map_err(named)?;
+        // It reads all of it before it says a word. One that ends before that says why.
+        let _ended = compiler.stdin.take().map(|mut stdin| stdin.write_all(module));
+        let done = compiler.wait_with_output().map_err(named)?;
         if done.status.success() {
             return Ok(());
         }
@@ -120,7 +125,7 @@ impl Codes {
             return Ok(code);
         }
         fs::create_dir_all(&self.cache).map_err(|error| error.to_string())?;
-        self.compiler.compile(wasm, &file)?;
+        self.compiler.compile(&module, &file)?;
         self.forget_but(id, Some(&file));
         self.open(&file)
     }

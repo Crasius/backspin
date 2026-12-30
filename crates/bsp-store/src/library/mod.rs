@@ -76,7 +76,7 @@ pub use ops::{
 };
 pub use patch::{CopyPatch, patch_brought_back, patch_copy};
 pub use remote::{Beside, add_remote};
-pub use replace::{VideoChanged, replace_video};
+pub use replace::{VideoChanged, cut_video, replace_video};
 pub use scan::{read_entry, read_listed, scan, wall_time};
 
 /// Puts `videos` on the clipboard as files, in place of what it held ("Copy file", module doc).

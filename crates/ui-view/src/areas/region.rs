@@ -5,7 +5,9 @@
 //! While nobody stands in a region of the add-on's own, its tree is drawn as every other part of the
 //! view is. Else it is the surface of an area ([`Tree`]): a view of its own, which a node of another
 //! add-on's tree calls for. Another region in that tree which somebody puts elsewhere is drawn as it
-//! is: who stands in it was asked where it was put.
+//! is: who stands in it was asked where it was put. What the view itself stands around, and the areas
+//! in that, stand in it once, in whichever of its regions they are
+//! ([`Level::puts`](super::composed::Level::puts)).
 
 use std::borrow::Cow;
 use std::ops::Deref;
@@ -19,7 +21,7 @@ use egui::{Rect, Ui};
 use ui_theme::theme::Palette;
 
 use super::nest::Nest;
-use super::{At, Now, Spot, Stand, Surface};
+use super::{At, Now, Spot, Stand, Surface, Walk};
 use crate::painter::{Drawer, Hand, Painter, done};
 use crate::places::{Added, Here};
 use crate::stage::area as own_rect;
@@ -45,8 +47,9 @@ fn which<'n>(d: &Drawer<'_, '_>, node: &'n Node) -> Is<'n> {
         // In the original it is there already.
         Kind::Region { name, .. }
             if stand.is_some_and(|own| {
-                is_inside(name, own.at.spot.area) && own.surface.knows(name)
-            }) && !d.stage.root().holds_original() =>
+                let has_it = own.of.is_some_and(|level| level.has_original);
+                !has_it && is_inside(name, own.at.spot.area) && own.surface.knows(name)
+            }) =>
         {
             Is::Inside(name)
         }
@@ -73,6 +76,7 @@ pub(crate) fn high<'d>(
     (node, id): (&'d Node, Id),
     width: f32,
 ) -> f32 {
+    d.stage.is_asked_at(node, width);
     match which(d, node) {
         Is::Ours(name, about) => match d.stage.painter.places.here(name) {
             None => d.stacked(ui, node, id, width),
@@ -126,14 +130,14 @@ pub(crate) fn draw<'d>(
             }
         },
         Is::Inside(name) => {
-            if d.stage.puts(name) {
+            if puts(d, name) {
                 inside(d, ui, (name, rect.width()), |ui, mut stand, painter| {
                     stand.draw(ui, painter, rect);
                 });
             }
         }
         Is::Original => {
-            if d.stage.puts("") {
+            if puts(d, "") {
                 original(d, |mut stand, painter| stand.draw(ui, painter, rect));
             }
         }
@@ -141,17 +145,54 @@ pub(crate) fn draw<'d>(
     }
 }
 
+/// Whether the area `name`, or what the view stands around where it has no name, is drawn in the view
+/// now for the first time.
+fn puts(d: &Drawer<'_, '_>, name: &str) -> bool {
+    let level = d.stage.painter.stand.as_ref().and_then(|own| own.of);
+    level.is_some_and(|level| level.puts(name))
+}
+
+/// Goes with `walk` through what stands for `node` now; whether that is what the view itself has
+/// there.
+pub(super) fn walk<'d>(
+    d: &mut Drawer<'d, '_>,
+    ui: &Ui,
+    (node, id): (&'d Node, Id),
+    walk: &mut Walk<'_>,
+) -> bool {
+    if !matches!(node.kind, Kind::Original | Kind::Region { .. }) {
+        return true;
+    }
+    let width = d.stage.asked_at(node).unwrap_or_else(|| d.room_wide());
+    match which(d, node) {
+        Is::Ours(name, about) => {
+            let Some(here) = d.stage.painter.places.here(name) else { return true };
+            let own = (name, about, &*here);
+            ours(d, ui, (node, id, width), own, |ui, mut stand, painter| {
+                stand.walk(ui, painter, width, walk);
+            });
+        }
+        Is::Inside(name) => inside(d, ui, (name, width), |ui, mut stand, painter| {
+            stand.walk(ui, painter, width, walk);
+        }),
+        Is::Original => original(d, |mut stand, painter| stand.walk(ui, painter, width, walk)),
+        Is::Nothing if d.stage.painter.stand.is_none() => walk.by.stops_at(node),
+        Is::Nothing => {}
+    }
+    false
+}
+
 /// The painter of a view for something in it, and what the view stands around.
 fn lend<'x>(d: &'x mut Drawer<'_, '_>) -> (Painter<'x>, Option<Stand<'x>>) {
     let is_resting = d.stage.is_resting();
-    let Painter { places, pictures, parts, stand, nest, is_painted_only } = &mut *d.stage.painter;
+    let Painter { places, pictures, parts, stand, nest, paints } = &mut *d.stage.painter;
     let painter = Painter {
         places,
         pictures: &mut **pictures,
         parts: &mut **parts,
         stand: None,
         nest: nest.clone(),
-        is_painted_only: *is_painted_only || is_resting,
+        paints: if is_resting { paints.at_most_painted() } else { *paints },
     };
     (painter, stand.as_mut().map(Stand::again))
 }
@@ -265,6 +306,19 @@ impl Surface for Tree<'_> {
             d.stage.stands_in(rect);
             d.column(ui, node, id, own_rect(rect));
             done(d, ui);
+        });
+    }
+
+    fn walk(
+        &mut self,
+        ui: &Ui,
+        painter: &mut Painter<'_>,
+        (area, width): (&str, f32),
+        walk: &mut Walk<'_>,
+    ) {
+        self.ask(painter, area, |d, (node, id)| {
+            d.begin(ui, node, id, width);
+            walk.tree(ui, d, bsp_view::children(node, id), width);
         });
     }
 

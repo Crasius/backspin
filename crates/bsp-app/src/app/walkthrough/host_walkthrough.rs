@@ -75,7 +75,7 @@ fn switch(stage: &mut Stage, name: &str) {
     click(stage, Role::Switch, name);
 }
 
-fn press(stage: &mut Stage, modifiers: Modifiers, key: Key) {
+pub(super) fn press(stage: &mut Stage, modifiers: Modifiers, key: Key) {
     stage.harness.key_press_modifiers(modifiers, key);
     stage.settle();
 }

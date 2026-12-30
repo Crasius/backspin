@@ -26,11 +26,14 @@ struct Pool {
     free: Rc<Cell<u32>>,
     next: u32,
     fail: bool,
+    /// The sources that came back, each with whether its conversion was queued.
+    done: Vec<(u32, bool)>,
 }
 
 impl Pool {
     fn new(targets: u32) -> Self {
-        Self { free: Rc::new(Cell::new(targets)), next: 0, fail: false }
+        let done = Vec::with_capacity(16_384);
+        Self { free: Rc::new(Cell::new(targets)), next: 0, fail: false, done }
     }
 }
 
@@ -47,6 +50,10 @@ impl Convert for Pool {
 
     fn convert(&mut self, _source: &u32, _target: &Target) -> bool {
         !self.fail
+    }
+
+    fn done(&mut self, source: u32, is_converted: bool) {
+        self.done.push((source, is_converted));
     }
 }
 
@@ -221,4 +228,28 @@ fn the_output_size_is_set_by_the_first_frame_and_grows_only_when_the_encoder_tak
     assert_eq!(output.proposal(), Some(large));
     assert_eq!(output.accept(), Some(large));
     assert_eq!((output.current(), output.proposal()), (Some(large), None));
+}
+
+/// A captured surface goes back to Windows once, whatever becomes of its frame, and only one the
+/// card reads has to wait for that (`frame::capture`).
+#[test]
+fn every_source_comes_back_once_and_says_whether_its_conversion_was_queued() {
+    let mut pacing = Pacing::new(FrameRate::fps(60), Pool::new(4)).unwrap();
+    let mut fresh = 0;
+    // Two arrivals a slot, some of them with no target free and some the card refuses.
+    for source in 0..120_u32 {
+        pacing.convert_mut().fail = (40..50).contains(&source);
+        let free = if (60..70).contains(&source) { 0 } else { 4 };
+        pacing.convert_mut().free.set(free);
+        let time = at(0) + TimeSpan::from_hns(i64::from(source) * 83_333);
+        pacing.arrive(time, source, &mut |item| {
+            fresh += usize::from(matches!(item, EncodeItem::Fresh { .. }));
+        });
+    }
+    pacing.finish(&mut |item| fresh += usize::from(matches!(item, EncodeItem::Fresh { .. })));
+    let mut done = std::mem::take(&mut pacing.convert_mut().done);
+    assert_eq!(done.iter().filter(|(_, is_converted)| *is_converted).count(), fresh);
+    assert!((45..=60).contains(&fresh), "{fresh} of 120 at half their rate");
+    done.sort_unstable();
+    assert!(done.iter().map(|(source, _)| *source).eq(0..120), "{done:?}");
 }

@@ -18,6 +18,7 @@ use bsp_cloud::target::s3::endpoint::{region_in_host, with_scheme};
 use bsp_cloud::target::s3::{self, S3Target};
 use bsp_cloud::target::share::{ShareLogin, ShareTarget};
 use bsp_cloud::target::{Problem, Proof, Target, TargetError};
+use bsp_cloud::verify::{bare_etag, md5_kind};
 use bsp_cloud::{CloudCopy, TargetId};
 use bsp_i18n::{Kept, Text, text};
 use bsp_model::addon::AddonId;
@@ -43,6 +44,13 @@ pub(super) enum Reach {
 }
 
 impl Reach {
+    /// Whether an object with `etag` can be held against its bytes: by that, or by the checksum the
+    /// place keeps.
+    pub(super) fn proves(&self, etag: &str) -> bool {
+        md5_kind(&bare_etag(etag))
+            || matches!(self, Self::Bucket(bucket) if bucket.keeps_checksums())
+    }
+
     pub(super) fn target(&self) -> &dyn Target {
         match self {
             Self::Bucket(own) => own.as_ref(),

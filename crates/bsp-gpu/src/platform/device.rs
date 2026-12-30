@@ -269,7 +269,7 @@ impl GpuDevice {
     /// protected alone; a pass, which binds what it uses and then draws, holds the context over all
     /// of it, or another thread's pass changes the bindings between the two. Nothing under it may
     /// wait. The same thread may hold it again, and runs at normal priority at least while it does
-    /// ([`hold`]).
+    /// ([`Hold`]).
     pub fn hold(&self) -> Hold<'_> {
         Hold::of(&self.multithread)
     }

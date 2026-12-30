@@ -13,7 +13,7 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 
-use bsp_gpu::{Fence, GpuDevice, Hold, PictureArray, PictureFormat, PictureLayout};
+use bsp_gpu::{Fence, GpuDevice, GpuError, Hold, PictureArray, PictureFormat, PictureLayout};
 use bsp_model::clip::VideoCodec;
 use bsp_model::time::{QpcClock, TimeSpan};
 use bsp_model::units::FrameSize;
@@ -188,7 +188,8 @@ impl<'a> VideoDevice<'a> {
             empty("CreateFence")
         })?;
         let (gpu, fence) = (Arc::clone(self.gpu), RefCell::new(fence));
-        Ok(VideoDecoder { gpu, context, decoder, views, fence, pictures })
+        let under_way = submit::under_way(stored);
+        Ok(VideoDecoder { gpu, context, decoder, views, fence, under_way, pictures })
     }
 
     fn view(
@@ -232,6 +233,7 @@ pub(super) struct VideoDecoder {
     views: Vec<ID3D11VideoDecoderOutputView>,
     /// For the waits for room (`super::submit`).
     fence: RefCell<Fence>,
+    under_way: u64,
     /// Dropped last: the end of the pictures frees all that the decoder had on the card.
     pictures: PictureArray,
 }
@@ -252,6 +254,11 @@ impl VideoDecoder {
         let view = self.views.get(usize::from(picture.slot)).ok_or_else(|| empty("slot"))?;
         submit::decode(&Card { decoder: self, view }, &QpcClock, picture, sample)
     }
+}
+
+fn unanswered(error: &GpuError) -> DecodeError {
+    tracing::warn!(%error, "decode: the card does not get done");
+    empty("the card's answer")
 }
 
 /// The driver's side of one picture ([`submit::Driver`]).
@@ -277,12 +284,14 @@ impl<'a> submit::Driver for Card<'a> {
         Fence::rest();
     }
 
+    fn follow(&self, patience: TimeSpan) -> Result<(), DecodeError> {
+        let VideoDecoder { gpu, fence, under_way, .. } = self.decoder;
+        fence.borrow_mut().follow(gpu, *under_way, patience).map_err(|error| unanswered(&error))
+    }
+
     fn catch_up(&self, patience: TimeSpan) -> Result<(), DecodeError> {
         let VideoDecoder { gpu, fence, .. } = self.decoder;
-        fence.borrow_mut().catch_up(gpu, patience).map_err(|error| {
-            tracing::warn!(%error, "decode: the card does not get done");
-            empty("the card's answer")
-        })
+        fence.borrow_mut().catch_up(gpu, patience).map_err(|error| unanswered(&error))
     }
 
     fn map(&self, kind: D3D11_VIDEO_DECODER_BUFFER_TYPE) -> windows::core::Result<*mut [u8]> {

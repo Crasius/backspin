@@ -12,11 +12,16 @@
 //!   either waits for the card's video decoder, which tells nobody: it is asked again after a rest each.
 //!   No wait holds anything, or the window's drawing would stand still with it. They end at
 //!   [`PATIENCE`].
+//! - **Few under way** ([`under_way`]). The driver keeps a buffer for each picture the card has not
+//!   decoded yet, as large as the largest one could be: 5.7 MB in 1440p. On the way to a frame late in
+//!   its group a hundred pictures are handed over at once, which took 190 MB and brought the frame no
+//!   earlier. So a picture waits, before the hold, until the card is near.
 //! - **A buffer that was not given back** is not the driver's to read: the picture fails before it is
 //!   submitted.
 #![expect(unsafe_code, reason = "the driver's buffers")]
 
 use bsp_model::time::{Clock, TimeSpan};
+use bsp_model::units::FrameSize;
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_VIDEO_DECODER_BUFFER_BITSTREAM, D3D11_VIDEO_DECODER_BUFFER_DESC,
     D3D11_VIDEO_DECODER_BUFFER_INVERSE_QUANTIZATION_MATRIX,
@@ -37,6 +42,18 @@ const D3DERR_WASSTILLDRAWING: HRESULT = HRESULT(0x8876_021C_u32.cast_signed());
 /// How long a picture waits for room. Ours: Windows itself takes a card away that does not answer for
 /// two seconds (`TdrDelay`).
 const PATIENCE: TimeSpan = TimeSpan::from_secs(3);
+/// What the driver's buffers of the pictures under way may take, and how many there are in any case, so the
+/// card always has the next one. Ours: 120 pictures of 1440p in 4:4:4 take 180 ms with two, four, eight or
+/// any number of them, and 30 of a small video 3.4 ms with four and 2.9 with all \[measured\].
+const UNDER_WAY_BYTES: u64 = 24_000_000;
+const LEAST_UNDER_WAY: u64 = 4;
+
+/// The pictures of `stored` size the card may have before it when another one comes.
+pub(super) fn under_way(stored: FrameSize) -> u64 {
+    let buffer = u64::from(stored.width) * u64::from(stored.height) * 3 / 2;
+    (UNDER_WAY_BYTES / buffer.max(1)).max(LEAST_UNDER_WAY)
+}
+
 /// The bytes a slice's data ends at a multiple of (the DXVA specifications of H.264 and HEVC).
 const CHUNK: usize = 128;
 const START_CODE: [u8; 3] = [0, 0, 1];
@@ -48,6 +65,8 @@ pub(super) trait Driver {
 
     fn hold(&self) -> Self::Held;
     fn begin(&self) -> windows::core::Result<()>;
+    /// Waits until the card has at most [`under_way`] pictures to do, for `patience` at most.
+    fn follow(&self, patience: TimeSpan) -> Result<(), DecodeError>;
     /// Waits until the card is past all that is queued, for `patience` at most.
     fn catch_up(&self, patience: TimeSpan) -> Result<(), DecodeError>;
     /// A short wait, without a word to the card.
@@ -66,6 +85,7 @@ pub(super) fn decode<D: Driver>(
     picture: &Picture,
     sample: &[u8],
 ) -> Result<D::Held, DecodeError> {
+    driver.follow(PATIENCE)?;
     let held = begin(driver, clock)?;
     let submitted = fill(driver, picture, sample);
     let ended = driver.end();

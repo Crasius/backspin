@@ -63,6 +63,23 @@ impl Fence {
         self.wait(mark, patience)
     }
 
+    /// What was queued on `device` since the last call is one piece of work. Waits until the card has at
+    /// most `most` of them to do, for `patience` at most: for a caller each of whose pieces keeps memory
+    /// until it is done.
+    pub fn follow(
+        &mut self,
+        device: &GpuDevice,
+        most: u64,
+        patience: TimeSpan,
+    ) -> Result<(), GpuError> {
+        let due = self.queue_mark()?.saturating_sub(most);
+        if self.is_past(due) {
+            return Ok(());
+        }
+        device.flush();
+        self.wait(due, patience)
+    }
+
     /// A short wait (module doc).
     pub fn rest() {
         #[expect(clippy::disallowed_methods, reason = "a decode or a still on its own thread")]
@@ -89,10 +106,14 @@ impl Fence {
         Ok(self.marks)
     }
 
+    fn is_past(&self, mark: u64) -> bool {
+        // SAFETY: a valid fence; the call only reads it.
+        unsafe { self.count.GetCompletedValue() >= mark }
+    }
+
     /// Waits until the card is past `mark`, for `patience` at most.
     pub(crate) fn wait(&self, mark: u64, patience: TimeSpan) -> Result<(), GpuError> {
-        // SAFETY: a valid fence; the call only reads it.
-        let is_past = || unsafe { self.count.GetCompletedValue() } >= mark;
+        let is_past = || self.is_past(mark);
         if is_past() {
             return Ok(());
         }
@@ -135,6 +156,16 @@ mod tests {
     use bsp_model::time::{ManualClock, Timestamp, WallTime};
 
     use super::*;
+
+    #[test]
+    fn whoever_follows_the_card_has_no_more_than_so_many_pieces_before_it() {
+        let device = crate::platform::software_device().expect("Windows' software renderer");
+        let mut fence = Fence::new(&device).expect("a fence");
+        for piece in 1..=20_u64 {
+            fence.follow(&device, 4, PATIENCE).expect("the card gets there");
+            assert!(fence.is_past(piece.saturating_sub(4)), "piece {piece}");
+        }
+    }
 
     #[test]
     fn a_wake_by_an_earlier_mark_ends_no_wait() {

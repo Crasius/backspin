@@ -106,7 +106,8 @@ pub struct Look<'a> {
     /// `None` before a place is set up.
     pub target: Option<&'a TargetId>,
     pub row: &'a Row,
-    /// The clips here as the library was last read, and the plan over them.
+    /// The clips that were due when the library was last read, and the plan that names each by its
+    /// place among them.
     pub entries: &'a [ClipEntry],
     pub plan: &'a Plan,
     pub behind: &'a Behind,

@@ -18,7 +18,8 @@
 //!
 //! # Proof
 //! - **A copy with a CRC64NVME** is proven by it: each range is summed as it comes, and the whole
-//!   object's follows from them.
+//!   object's follows from them. Then the file is read again and held against the same sums: who asked
+//!   for the video may let go of the copy, so what counts is what the disk holds, not what came.
 //! - **Any other** by its size and its `ETag`, which follows from the MD5s of the parts it went up in
 //!   ([`PartPlan::cut`] with the transfer's part size). They are made from the file, eight parts at
 //!   once, on a thread that follows the ranges (`bsp-download-sums`).
@@ -130,11 +131,11 @@ impl Downloading<'_, '_> {
     ) -> Result<bool, TransferError> {
         let copy = bringing.copy;
         let total = copy.size.as_bytes();
-        partial.look_again(&|| self.pace.wait.stopped())?;
-        if self.pace.wait.stopped() {
-            return Err(TransferError::Stopped);
-        }
+        self.look_again(partial)?;
         let held = partial.bytes();
+        if held > 0 {
+            tracing::info!("A download goes on with {held} of {total} bytes.");
+        }
         self.progress.begin(held, total);
         told(held, total);
         let parts = PartPlan::cut(copy.size, self.part_size.as_bytes());
@@ -167,7 +168,21 @@ impl Downloading<'_, '_> {
             board.watch(&|done| told(done.min(total), total));
         });
         board.ended()?;
-        proves(copy, partial, (&md5s, parts))
+        let is_proven = proves(copy, partial, (&md5s, parts))?;
+        // The MD5s were made from the file.
+        if copy.crc64nvme.is_some() && self.look_again(partial)? > 0 {
+            let other = io::ErrorKind::InvalidData.into();
+            return Err(TransferError::file(text!("file.write"))(other));
+        }
+        Ok(is_proven)
+    }
+
+    /// Reads what `partial` has and forgets the ranges that are not what came; how many.
+    fn look_again(&self, partial: &Partial) -> Result<usize, TransferError> {
+        let is_over = || self.pace.wait.stopped();
+        let lost = partial.look_again(&is_over)?;
+        // Then not every one was read.
+        if is_over() { Err(TransferError::Stopped) } else { Ok(lost) }
     }
 
     /// Fetches one range after another until none is left or the download ended.

@@ -187,6 +187,53 @@ fn net_a_check_without_an_account_says_nothing_about_the_copy() {
     assert_eq!(rig.app_does(CHECK_COPY), Ok(Outcome::Nothing));
 }
 
+/// A list that lacks a clip takes it from nobody by itself, not at a start and not when the missing
+/// clips are brought: a clip that lies only there would leave the library with its copy. Once
+/// somebody says that files are gone the copies are compared, also in a look for something else.
+#[test]
+fn net_copies_are_compared_with_the_list_only_when_some_may_be_gone() {
+    let service = Arc::new(Cloud::start());
+    let mut rig = Rig::new("backspin-cloud", Arc::clone(&service) as _);
+    let place = || {
+        let signed = Signed { account: "ada".to_owned() };
+        Some(Said { line: Some(Line::default()), ..Said::new("Cloud", signed) })
+    };
+    rig.storage().declare(place());
+    rig.recorder.heard(&rig.clock);
+    rig.until(is_open);
+    rig.ask(StorageOp::Send(vec![rig.clip()])).unwrap();
+    rig.ask(StorageOp::Show).unwrap();
+    rig.until(|state| state.stored == Some(1) && state.going.is_empty());
+    let copy = rig.copy().expect("the sidecar says where the copy is");
+    service.loses(copy.detail["object"].as_str().unwrap());
+
+    service.until_lists(1);
+    let lists = service.lists();
+    rig.restart();
+    rig.storage().declare(place());
+    rig.recorder.heard(&rig.clock);
+    service.until_lists(lists + 1);
+    rig.ask(StorageOp::BringBack).unwrap();
+    assert_eq!(rig.copy().as_ref(), Some(&copy));
+
+    service.holds_lists(true);
+    let lists = service.lists();
+    let (never, asks) = (Arc::default(), [StorageOp::BringBack, StorageOp::BringBack]);
+    let [first, second] = asks.map(|op| {
+        let answer = rig.asks(op, &never);
+        service.until_lists(lists + 1);
+        answer
+    });
+    let compared = rig.asks(StorageOp::Recheck, &never);
+    // It answers in the order it is asked, so the others wait for the end of the first look now.
+    rig.ask(StorageOp::Show).unwrap();
+    service.holds_lists(false);
+    for answer in [first, second, compared] {
+        answer.recv().unwrap().unwrap();
+    }
+    assert_eq!((rig.copy(), service.lists()), (None, lists + 2), "one look did both");
+}
+
 /// The place is open: a folder once its test passed, one that signs its addresses at once.
 fn is_open(state: &StorageState) -> bool {
     state.doing != Doing::NotReady && !matches!(state.check, Check::Due | Check::Running)

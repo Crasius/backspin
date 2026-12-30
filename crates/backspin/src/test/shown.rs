@@ -110,6 +110,12 @@ impl<T: Addon> Shown<'_, T> {
         named(self.tree(), name).unwrap_or_else(|| panic!("nothing is called `{name}`"))
     }
 
+    /// The clip that what is called so is to the app (`.clip(..)`). As with a hand, a word on a row
+    /// stands for the row.
+    pub fn clip_of(&self, name: &str) -> Option<ClipId> {
+        around(self.tree(), name, &|own: &Node| own.look.clip.is_some())?.look.clip
+    }
+
     /// Clicks what is called so, a button, a line, an entry.
     ///
     /// # Panics

@@ -263,7 +263,8 @@ impl<'d> Alive<'d> {
         let is_said = is_said(look) || has_live_words(node);
         self.is_on |= is_said;
         // Whoever takes a click by itself keeps it from what is around it.
-        let takes = !node.on.is_empty() || !look.menu.is_empty() || look.shows.is_some();
+        let is_plain = !node.on.is_empty() || !look.menu.is_empty();
+        let takes = is_plain || look.shows.is_some() || look.clip.is_some();
         // What cannot be used takes everything in it along.
         let is_disabled = look.disabled_because.is_some();
         let around = if is_said || takes || is_disabled || is_control(node) {

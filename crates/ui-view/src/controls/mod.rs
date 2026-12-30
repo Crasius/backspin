@@ -32,6 +32,7 @@ use ui_widgets::elide;
 use crate::look;
 use crate::nodes::words;
 use crate::painter::{Drawer, Hand};
+use crate::parts::Own;
 use crate::stage::{area, eid};
 
 /// Beside the words of a dropdown: 12 before them, 8 to the 12 wide chevron, 10 after it.
@@ -500,7 +501,7 @@ pub(crate) fn clicked(d: &mut Drawer<'_, '_>, ui: &Ui, node: &Node, response: &R
 }
 
 /// What everything a hand reaches can have beside what it is: a tooltip, a menu with its keys,
-/// and something to carry away. `is_said`: it says its hint itself.
+/// something to carry away, and a clip that it is. `is_said`: it says its hint itself.
 pub(crate) fn attend<'d>(
     hand: &mut Hand<'d, '_>,
     ui: &Ui,
@@ -514,6 +515,10 @@ pub(crate) fn attend<'d>(
     }
     if look.drags.is_some() {
         drag::drags(hand, &response, look);
+    }
+    if let Some(clip) = look.clip.filter(|_| !hand.is_resting()) {
+        let own = Own { has_menu: !look.menu.is_empty(), is_carried: look.drags.is_some() };
+        hand.painter.parts.touched(clip, &response, own);
     }
     if let Some(because) = &look.disabled_because {
         if !because.is_empty() {

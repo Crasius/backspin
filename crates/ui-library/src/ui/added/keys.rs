@@ -53,7 +53,7 @@ pub(in crate::ui) fn take(ui: &Ui, page: &mut Page<'_>, asked: KeyTurn) {
         let choice = is_in_reach.then(|| pressed(ctx, &target, &added, asked)).flatten();
         let Some(choice) = choice else { continue };
         let owner = match focused {
-            Some(clip) => menu::tile_of(ctx, clip),
+            Some(clip) => menu::stands_at(ctx, page.state.grid.id_of(clip)),
             None => (Rect::from_center_size(ctx.content_rect().center(), Vec2::ZERO), None),
         };
         menu::choose((places, page.model), &choice, owner);

@@ -2,7 +2,7 @@
 //! grid, and the selection bar that stands in the head while any clip is selected.
 //!
 //! - **Keys**, outside a text field and while no dialog or rename is open: Ctrl+A selects every
-//!   clip shown, while the wall is there, Escape clears the selection. While a tile's menu is open Escape closes that
+//!   clip shown, while the wall is there or an add-on shows its clips another way, Escape clears the selection. While a tile's menu is open Escape closes that
 //!   menu and the selection stays: the menu of a selected clip acts on the selection.
 //! - **The bar** takes the head's row: the count ("3 clips selected") at the left where the title
 //!   stood, and at the right the add-ons' buttons (Add to collection), the favourite star, Delete
@@ -43,7 +43,9 @@ pub(super) fn keys(ui: &Ui, page: &mut Page<'_>, order: &[ClipId]) {
     }
     let has_selection = !page.state.selection.is_empty() && !page.state.grid.has_menu;
     // Clips the user does not see are not picked.
-    let has_wall = !order.is_empty() && !page.state.grid.drawn.is_empty();
+    let grid = &page.state.grid;
+    let has_row = grid.rows.iter().any(|row| page.derived.place(row.clip).is_some());
+    let has_wall = !order.is_empty() && (has_row || !grid.drawn.is_empty());
     let (all, escape) = ui.input_mut(|input| {
         let all = has_wall && input.consume_key(Modifiers::COMMAND, Key::A);
         (all, has_selection && input.consume_key(Modifiers::NONE, Key::Escape))

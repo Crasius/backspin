@@ -309,6 +309,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.shows(key: impl ToString, title: impl Into<String>, clips: impl Lists<T, M>)` | Puts the clips on the wall that a method of yours says, `Self::best`, when it is clicked. |
 | `.showing(shows: Shows, clips: impl Lists<T, M>)` | `View::shows` with the words your handlers open too: `app::open(Target::Wall(shows))`. |
 | `.when_empty((icon, title): (Icon, impl Into<String>), text: impl Into<String>, way: impl Into<String>)` | What stands on the wall while `View::shows` has no clip: a title, how clips get there, and the button that leads back to all clips. |
+| `.clip(clip: ClipId)` | Makes it a clip of the app, whatever you draw: a click opens the clip, and in the library a right click brings the clip's menu, with what add-ons have there. |
 | `.renamed(action: impl Action<T, String, M>)` | Lets the user type over its label, with F2 or a double click; the handler gets the new one. |
 | `.renaming(is_renaming: bool)` | Asks for its name right now: the label is a field with the keyboard in it for as long as this says so. |
 | `.tools(tools: impl Children)` | Buttons at the end of an `item` while the pointer is over it; at the end of the heading of a `section` and of a rail section, always. |
@@ -1285,6 +1286,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.outside(happens: impl FnOnce(&mut TestApp<T>)) -> &mut Self` | Something happens elsewhere while the view stays open. |
 | `.sees(words: &str) -> bool` | Whether the user sees these words in it. |
 | `.node(name: &str) -> &Node` | What is called so: a line, a button, a text; its hint and its name for a screen reader count too. |
+| `.clip_of(name: &str) -> Option<ClipId>` | The clip that what is called so is to the app (`.clip(..)`). |
 | `.click(name: &str) -> &mut Self` | Clicks what is called so, a button, a line, an entry. |
 | `.click_in(name: &str, what: &str) -> &mut Self` | Clicks an entry or a button that belongs to what is called `name`: `Delete` of a line. |
 | `.does(name: &str, on: On, value: Value) -> &mut Self` | Does anything a user can do to what is called so. |

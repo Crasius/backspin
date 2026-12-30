@@ -1,8 +1,9 @@
-//! What a view needs of the app to be drawn: its pictures, and the parts only the app has.
+//! What a view needs of the app to be drawn: its pictures, and what only the page it stands on
+//! knows and does.
 
 use backspin_contract::clip::ClipId;
 use backspin_contract::view::{Picture, Shows};
-use egui::{Context, TextureId, Ui, Vec2};
+use egui::{Context, Response, TextureId, Vec2};
 
 /// How a picture stands this frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -35,22 +36,30 @@ pub struct Everything {
     pub takes_focus: bool,
 }
 
-/// The app's own parts a view can hold.
+/// What a node that is a clip has of its own, in place of what the app does with a clip.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Own {
+    pub has_menu: bool,
+    /// It carries something of the add-on's away when it is dragged.
+    pub is_carried: bool,
+}
+
+/// What a view needs of the page it stands on: its clips, and its wall.
 pub trait Parts {
-    /// Clips as the library shows them, from the top left of `ui` and as wide as it.
-    fn clips(&mut self, ui: &mut Ui, clips: &[ClipId], in_one_line: bool);
+    /// The name of `clip`, `None` when there is no such clip any more: its picture is left out then.
+    fn title_of(&self, clip: ClipId) -> Option<String>;
 
-    /// The height [`Self::clips`] takes at `width`.
-    fn clips_height(
-        &mut self,
-        ctx: &Context,
-        clips: &[ClipId],
-        in_one_line: bool,
-        width: f32,
-    ) -> f32;
+    /// A node that is `clip` was drawn, its own picture or whatever an add-on makes of it
+    /// ([`Look::clip`]), and this is what the user did with it. The page does what it does with its
+    /// own picture of the clip, but for what the node has itself.
+    ///
+    /// [`Look::clip`]: backspin_contract::view::Look::clip
+    fn touched(&mut self, clip: ClipId, response: &Response, own: Own);
 
-    /// The player with `clip`, filling `ui`.
-    fn player(&mut self, ui: &mut Ui, clip: ClipId);
+    /// Whether the user selected `clip`.
+    fn is_picked(&self, _: ClipId) -> bool {
+        false
+    }
 
     /// Puts clips on the wall: a node of `addon` with [`Shows`] was clicked.
     fn show_on_wall(&mut self, addon: &str, shows: &Shows);
@@ -88,18 +97,16 @@ impl Pictures for NoPictures {
     }
 }
 
-/// Parts for a place where none can stand: a row of the settings, a sheet.
+/// Parts for a place without clips and a wall: a row of the settings, a sheet.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NoParts;
 
 impl Parts for NoParts {
-    fn clips(&mut self, _: &mut Ui, _: &[ClipId], _: bool) {}
-
-    fn clips_height(&mut self, _: &Context, _: &[ClipId], _: bool, _: f32) -> f32 {
-        0.0
+    fn title_of(&self, _: ClipId) -> Option<String> {
+        None
     }
 
-    fn player(&mut self, _: &mut Ui, _: ClipId) {}
+    fn touched(&mut self, _: ClipId, _: &Response, _: Own) {}
 
     fn show_on_wall(&mut self, _: &str, _: &Shows) {}
 

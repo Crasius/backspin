@@ -1,16 +1,15 @@
 //! The tile the pointer rested on: whether it rested long enough, and the overlay that grows from
 //! the tile then (`hover::overlay`) and asks what the tile would.
 
-use bsp_model::clip::ClipKind;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::HoverPreview as Mode;
 use bsp_model::time::TimeSpan;
 use egui::{Pos2, Rect, Ui, pos2};
 
-use super::super::card::{self, answer::answer};
+use super::super::card::{self, answer::Stands, answer::answer};
 use super::super::hover::overlay;
 use super::super::layout::Layout;
-use super::super::{Page, View, ViewState, menu, tile};
+use super::super::{Page, View, ViewState, tile};
 use super::chosen;
 use crate::thumbs::Thumb;
 
@@ -77,32 +76,18 @@ pub(super) fn show(
     );
     let clip = entry.id;
     let picked = card::answer::picked(page);
-    let many = card::answer::many_of(page, clip, picked.many());
     // The overlay grows only from a clip whose video is here.
-    let about = menu::Facts {
-        clip,
-        is_favourite: entry.sidecar.favourite,
-        is_pending: page.model.is_pending(clip),
-        is_here: true,
-        is_blocked: false,
-        is_recording: entry.sidecar.kind == ClipKind::Recording,
-        is_selected: page.state.selection.contains(clip),
-        many,
-        copies: view.copies,
-        joined: card::answer::joined(page, clip, &picked.clips),
-        export: card::answer::export_of((view.exports, view.recordings), entry, many),
-        added: page.places.map(|places| menu::Added { places, model: page.model }),
-    };
+    let about = card::answer::facts(page, view, (entry, (true, false)), &picked);
     if response.drag_started() {
         card::answer::drag(ui.ctx(), page, clip);
     }
     let has_panel = page.state.details.is_there();
     let (ask, opens) = tile::on_overlay(ui, &response, &about, (chosen(page, clip), has_panel));
     if opens {
-        card::answer::opens(page, view, clip);
+        card::answer::opens(page, view, (clip, tile::tile_id(clip)));
     }
     if let Some(ask) = ask {
-        answer(ui.ctx(), page, view, (clip, place), &ask, layout);
+        answer(ui.ctx(), page, view, (clip, Stands::Tile(place, layout)), &ask);
     }
 }
 

@@ -85,7 +85,7 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) -> PageOut {
             } else {
                 out.editor = app.stage.poll(ui, &mut app.toasts);
                 // Toasts stand in the page's corner, never over the title bar (UL-14).
-                let mut parts = AppParts::new(&app.library, &app.pictures);
+                let mut parts = AppParts::new(&app.library);
                 let painter = Painter::new(&app.host.places, &mut app.pictures, &mut parts);
                 let notes = Notes::new(painter, &app.library);
                 app.exports.show_with(ui, (&mut app.toasts, notes), body);
@@ -112,7 +112,7 @@ fn show_stage(app: &mut App, ui: &mut Ui, (body, view): (Rect, frame::View), out
     app.stage.follow(&app.library);
     poll_library(app, ui.ctx(), out);
     let (stage, notes) = (&mut app.stage, (&mut app.toasts, &mut app.exports));
-    let mut parts = AppParts::new(&app.library, &app.pictures);
+    let mut parts = AppParts::new(&app.library);
     let painter = Painter::new(&app.host.places, &mut app.pictures, &mut parts);
     let show = |ui: &mut Ui| stage.show(ui, notes, (painter, &app.library));
     out.editor = frame::stage_view(ui, body, view, show);
@@ -221,7 +221,7 @@ fn show_settings(app: &mut App, ui: &mut Ui, rect: Rect, current: Page, out: &mu
     match current {
         Page::Settings(section) => {
             host::games::follow(app);
-            let mut parts = host::parts::AppParts::new(&app.library, &app.pictures);
+            let mut parts = host::parts::AppParts::new(&app.library);
             let mut painter = Painter::new(&app.host.places, &mut app.pictures, &mut parts);
             let (settings, link) = (&mut app.settings, &app.link);
             out.settings =

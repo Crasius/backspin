@@ -26,7 +26,7 @@ const HIDE: &str = "Hide the sidebar (Ctrl+B)";
 const SHOW: &str = "Show the sidebar (Ctrl+B)";
 
 pub(super) type Shows = (Contribution, About, Node);
-type Stage = (Harness<'static, App>, Host, Scratch);
+pub(super) type Stage = (Harness<'static, App>, Host, Scratch);
 
 /// What the add-on has in the area `part` of the library, or in all of it.
 pub(super) fn stands(stands: Stands, part: &str, about: About, view: Node) -> Shows {
@@ -39,7 +39,7 @@ pub(super) fn text(words: &str) -> Node {
     Kind::text(words, TextStyle::Body).into()
 }
 
-fn column(children: Vec<Node>) -> Node {
+pub(super) fn column(children: Vec<Node>) -> Node {
     let mut node = Node { children, ..Kind::Column.into() };
     node.look.gap = Some(Space::Small);
     node
@@ -67,7 +67,7 @@ fn under(words: &str) -> Node {
 
 /// The library with the add-on, which the user switched on, beside those of [`with_rail`] where
 /// `has_lists` says so.
-fn with(all: Vec<Shows>, filter: Filter, has_lists: bool) -> Stage {
+pub(super) fn with(all: Vec<Shows>, filter: Filter, has_lists: bool) -> Stage {
     let (host, mut addons) =
         if has_lists { with_rail(host()) } else { (Host::default(), Vec::new()) };
     let mut own = Vec::new();
@@ -86,7 +86,7 @@ fn at(harness: &Harness<'_, App>, words: &str) -> Rect {
     harness.get_by_label(words).rect()
 }
 
-fn says(harness: &Harness<'_, App>, words: &str) -> bool {
+pub(super) fn says(harness: &Harness<'_, App>, words: &str) -> bool {
     harness.query_by_label(words).is_some()
 }
 

@@ -1,5 +1,5 @@
 //! What a frame of the library costs with nobody in its areas, with a hundred add-ons elsewhere, with
-//! parts beside its areas and with a page of an add-on's own in its place, over 20,000 clips:
+//! parts beside its areas, with a page and with a table of an add-on's own, over 20,000 clips:
 //! `cargo test -p ui-library --release -- --ignored --nocapture cost_of_a_librarys_frame`.
 
 use std::io::Write;
@@ -11,6 +11,7 @@ use bsp_model::settings::Theme;
 
 use super::BOARD;
 use super::areas::{OWN, Shows, board, stands, text};
+use super::rows::{list, wall};
 use crate::host::Host;
 use crate::support::{self, App, HeldWrites, Scratch, settle};
 
@@ -45,6 +46,7 @@ fn cost_of_a_librarys_frame() -> std::io::Result<()> {
         ("a hundred elsewhere", unrelated()),
         ("parts beside", beside()),
         ("a page of its own", vec![stands(Stands::Instead, "", About::Wall, board())]),
+        ("a table of its own", wall(list(CLIPS, 32.0, 1..=60))),
     ];
     for (name, all) in cases {
         let host = Host::default();

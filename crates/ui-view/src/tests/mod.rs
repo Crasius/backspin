@@ -2,6 +2,7 @@
 //! people look at.
 
 pub(crate) mod bench;
+mod clips;
 mod gallery;
 mod kit;
 mod measure;

@@ -1188,6 +1188,7 @@ Look
   drags_as?: Option<Box<Node>>
   takes?: Option<Takes>
   shows?: Option<Shows>
+  clip?: Option<ClipId>
   menu?: Vec<MenuEntry>
   is_alone?: bool
   paint?: Option<Box<Paint>>

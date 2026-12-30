@@ -66,6 +66,10 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         if let Some(now) = self.turned_to(on, at) {
             self.alive.note(at, |own| own.turned = Some(now));
         }
+        if node.look.clip.is_some() {
+            let is_lit = node.look.is_selected || self.is_picked(node);
+            self.alive.tell(at, State::Selected, is_lit);
+        }
         let (seen, rests) = self.paint_of(at);
         let mut group = seen.group(rect);
         if seen.is_hidden && !node.look.can_be_revealed() {
@@ -159,7 +163,7 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         stands: Stands,
         seen: Option<Seen>,
     ) -> (Option<Owner>, Option<Surface>) {
-        let is_selected = node.look.is_selected || self.is_on_wall(node);
+        let is_selected = self.is_lit(node);
         let own_id = id.with("surface");
         let at = self.alive.find(node);
         let reach = Reach::of(node, own_id, self.seen_at(rect), is_selected);

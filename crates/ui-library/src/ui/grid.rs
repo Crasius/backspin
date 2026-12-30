@@ -54,6 +54,8 @@ use ui_widgets::feedback::skeleton::Loading;
 
 use super::added::heading::Said;
 use super::card;
+use super::card::answer::Stands;
+use super::card::rows::{self, Row};
 use super::hover::overlay;
 use super::layout::Layout;
 use super::menu;
@@ -95,6 +97,8 @@ pub(crate) struct GridState {
     /// What the last frame laid out: the filter, then everything a tile's place hangs on.
     laid_out: Option<(Filter, Laid)>,
     pub drawn: Vec<DrawnCard>,
+    /// The clips add-ons drew their own way last frame (`super::card::rows`).
+    pub rows: Vec<Row>,
     /// An offset the rail, Back to today or the panel's steps asked for.
     jump: Option<f32>,
     /// A clip to bring into view (the panel's Previous and Next).
@@ -110,13 +114,13 @@ pub(crate) struct GridState {
     view: f32,
     /// A tile's menu stood open last frame: Escape is the menu's, not the selection's.
     pub has_menu: bool,
-    /// The clip whose menu is about to open or open, for which the storages were asked
-    /// (`super::card::answer::opens`).
-    pub asked: Option<ClipId>,
+    /// Whose menu is about to open or open, for which the storages were asked
+    /// (`super::card::answer::opens`): its tile, or what an add-on draws for the clip.
+    pub asked: Option<Id>,
     /// Ctrl+wheel not yet a whole tile size step (`super::tile_size`).
     resize: tile_size::Pending,
-    /// The tile under the pointer last frame, and whether the wall scrolled.
-    pointed: Option<ClipId>,
+    /// The clip under the pointer last frame, and whether the wall scrolled.
+    pub pointed: Option<ClipId>,
     has_scrolled: bool,
     /// How far each group in one line is slid, by its name (`added::walls::name_of`), and where
     /// its arrows send it.
@@ -143,9 +147,11 @@ pub(crate) enum Hand {
 impl GridState {
     /// Which arrivals wait (module doc): those before the last tile in view while the wall is
     /// scrolled down; on one with groups all while the user's `hand` is on it, since an arrival can
-    /// move its whole group.
+    /// move its whole group. The same where an add-on shows the clips its own way: how far its page is
+    /// scrolled is not known.
     pub(crate) fn hold(&self, hand: Hand, has_groups: bool) -> Hold {
-        if has_groups && hand != Hand::Free {
+        let is_shown_another_way = self.drawn.is_empty() && !self.rows.is_empty();
+        if (has_groups || is_shown_another_way) && hand != Hand::Free {
             return Hold::All;
         }
         let last = self.anchor.and(self.drawn.last().and_then(|tile| tile.clip));
@@ -164,13 +170,21 @@ impl GridState {
         if is_ours && (is_pointed || is_walked) { Hand::OnClip } else { Hand::Free }
     }
 
-    /// The tile in view with the keyboard. By the tiles' ids, not by `Context::read_response` of the
+    /// The clip in view with the keyboard. By the tiles' ids, not by `Context::read_response` of the
     /// focused widget: that response of a widget which took the focus this frame and is not drawn
     /// yet loses it the focus (the rail's in-place rename of a new collection did).
     pub(super) fn focused(&self, ctx: &Context) -> Option<ClipId> {
         let focused = ctx.memory(egui::Memory::focused)?;
         let mut clips = self.drawn.iter().filter_map(|tile| tile.clip);
-        clips.find(|clip| tile::tile_id(*clip) == focused)
+        let tile = clips.find(|clip| tile::tile_id(*clip) == focused);
+        tile.or_else(|| rows::focused(&self.rows, focused))
+    }
+
+    /// What the keyboard knows `clip` by: its tile, or what an add-on draws for it.
+    pub(super) fn id_of(&self, clip: ClipId) -> Id {
+        let is_tile = self.drawn.iter().any(|tile| tile.clip == Some(clip));
+        let row = self.rows.iter().find(|row| row.clip == clip && !is_tile);
+        row.map_or_else(|| tile::tile_id(clip), |row| row.id)
     }
 }
 
@@ -432,7 +446,7 @@ fn draw(
             if is_long && !out.is_menu_open {
                 overlay_tile = Some((place, rect, thumb));
             }
-            card::answer::respond(&ctx, page, view, (entry.id, place), (&out, layout));
+            card::answer::respond(&ctx, page, view, entry.id, (&out, Stands::Tile(place, layout)));
         }
         if line.is_some() {
             slide::show(ui, page, layout, (section, origin));
@@ -486,7 +500,7 @@ fn prefetch(page: &mut Page<'_>, layout: &Layout, viewport: Rect, ppp: f32) {
 }
 
 /// Where `clip` stands in the multi-selection.
-fn chosen(page: &Page<'_>, clip: ClipId) -> Chosen {
+pub(super) fn chosen(page: &Page<'_>, clip: ClipId) -> Chosen {
     if page.state.selection.contains(clip) {
         Chosen::Selected
     } else if page.state.selection.is_empty() {

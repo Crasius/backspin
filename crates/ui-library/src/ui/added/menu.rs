@@ -101,10 +101,10 @@ pub(in crate::ui) fn choose(
     clips::choose(places, &clips, choice, owner);
 }
 
-/// Where the tile of `clip` stands, for what opens at it, and its id, which gets the focus back.
-pub(in crate::ui) fn tile_of(ctx: &egui::Context, clip: ClipId) -> (Rect, Option<Id>) {
-    let tile = crate::ui::tile::tile_id(clip);
-    (ctx.read_response(tile).map_or(Rect::NOTHING, |response| response.rect), Some(tile))
+/// Where the tile `id` of a clip stands, or what an add-on draws for it, for what opens at it; and
+/// the id, which gets the focus back.
+pub(in crate::ui) fn stands_at(ctx: &egui::Context, id: Id) -> (Rect, Option<Id>) {
+    (ctx.read_response(id).map_or(Rect::NOTHING, |response| response.rect), Some(id))
 }
 
 /// The menu of a group's or a day's heading `owner` while it is open: the group's own entries, then

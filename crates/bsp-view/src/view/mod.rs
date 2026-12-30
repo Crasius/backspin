@@ -214,7 +214,8 @@ fn parts_beside(node: &Node, own: &Own) -> Beside {
 
 /// Whether a click on a node does something.
 pub fn takes_click(node: &Node) -> bool {
-    node.action(On::Click).is_some() || node.look.shows.is_some()
+    let look = &node.look;
+    node.action(On::Click).is_some() || look.shows.is_some() || look.clip.is_some()
 }
 
 /// Whether one or two clicks on it do.
@@ -580,6 +581,17 @@ impl<'d, S: Stage<'d>> View<'d, S> {
     pub fn is_on_wall(&self, node: &Node) -> bool {
         let shows = node.look.shows.as_ref();
         shows.is_some_and(|shows| !shows.key.is_empty() && self.stage.is_shown(shows))
+    }
+
+    /// Whether `node` is lit: the add-on says so, the wall shows what a click on it puts there, or
+    /// it is a clip the user selected.
+    pub fn is_lit(&self, node: &Node) -> bool {
+        node.look.is_selected || self.is_on_wall(node) || self.is_picked(node)
+    }
+
+    /// Whether `node` is a clip the user selected.
+    pub(crate) fn is_picked(&self, node: &Node) -> bool {
+        node.look.clip.is_some_and(|clip| self.stage.is_picked(clip))
     }
 }
 

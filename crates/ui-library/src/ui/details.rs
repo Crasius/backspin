@@ -290,8 +290,9 @@ fn name_block(ui: &mut Ui, page: &mut Page<'_>, entry: &ClipEntry) {
         });
         let escaped = entered && escaped;
         if entered && keyed {
-            // Enter and Escape hand the keyboard back to the tile.
-            ui.memory_mut(|memory| memory.request_focus(super::tile::tile_id(entry.id)));
+            // Enter and Escape hand the keyboard back to the clip on the wall.
+            let id = page.state.grid.id_of(entry.id);
+            ui.memory_mut(|memory| memory.request_focus(id));
         }
         let current = words::title(&entry.sidecar);
         if escaped {

@@ -8,6 +8,7 @@ mod groups;
 mod keys;
 mod menu;
 mod picks;
+mod rows;
 mod still;
 
 use std::fs;

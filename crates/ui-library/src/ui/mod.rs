@@ -391,6 +391,8 @@ pub(crate) struct Page<'p> {
     pub hovered: Option<ClipId>,
     /// The wall was drawn in this frame.
     pub has_wall: bool,
+    /// The clips add-ons drew their own way in this frame (`card::rows`).
+    pub rows: Vec<card::rows::Drawn>,
 }
 
 impl<'p> Page<'p> {
@@ -497,6 +499,7 @@ pub(crate) fn show(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) {
     if !page.has_wall {
         grid::is_gone(page);
     }
+    card::rows::answer(ui, page, view);
     // Also when no tile shows, so a preview that played lets go.
     let rested = page.hovered.filter(|_| view.has_pointer_come);
     hover::rest::update(ui.ctx(), &mut page.state.rest, rested, view);

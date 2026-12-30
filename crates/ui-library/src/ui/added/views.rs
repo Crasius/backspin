@@ -1,6 +1,7 @@
 //! Add-ons' views on this page, drawn by the [`Painter`]: the heads over the wall and a group's own
 //! heading. What a view on this page asks of the wall, such as a node that shows clips on it, is
-//! done here ([`Wall`], [`super::scope`]).
+//! done here ([`Wall`], [`super::scope`]); what the user does with a clip in one is answered once the
+//! page is drawn (`crate::ui::card::rows`).
 //!
 //! The picked game's heads (`Place::WallHead`) stand in the wall's content, so they scroll away with
 //! it. Their height is measured as they are drawn and holds for the next frame; until an add-on
@@ -13,20 +14,27 @@ use backspin_contract::link::About;
 use backspin_contract::place::{Content, Place};
 use backspin_contract::view::{Node, Shows};
 use bsp_i18n::t;
-use egui::{Context, Id, Rect, Ui, UiBuilder, pos2};
+use bsp_model::ids;
+use egui::{Id, Rect, Response, Ui, UiBuilder, pos2};
 use ui_theme::theme::tokens;
-use ui_view::{Added, Everything, Painter, Parts};
+use ui_view::{self as view, Added, Everything, Painter, Parts};
 
 use super::scope;
 use crate::logic::filter::Own;
-use crate::logic::words;
+use crate::logic::{Model, words};
+use crate::ui::card::answer::{self, Picked};
+use crate::ui::card::rows::Drawn;
 use crate::ui::{Page, View, areas};
 
 /// Between two heads, and between the last one and the wall.
 const GAP: f32 = tokens::SPACE_M;
 
 /// What the views on this page know of the wall, and what they asked of it.
-pub(in crate::ui) struct Wall {
+pub(in crate::ui) struct Wall<'p> {
+    model: &'p Model,
+    picked: Rc<Picked>,
+    /// The clips in the view.
+    rows: Vec<Drawn>,
     /// The clips it is to show, and whose view says so.
     shows: Option<(String, Shows)>,
     /// The line that is lit, and of which add-on.
@@ -38,9 +46,12 @@ pub(in crate::ui) struct Wall {
     shows_everything: bool,
 }
 
-impl Wall {
-    pub fn of(page: &Page<'_>) -> Self {
+impl<'p> Wall<'p> {
+    pub fn of(page: &mut Page<'p>) -> Self {
         Self {
+            model: page.model,
+            picked: answer::picked(page),
+            rows: Vec::new(),
             shows: None,
             own: page.state.added.lists.lit(page.filter).cloned(),
             count: page.derived.order().len(),
@@ -51,6 +62,7 @@ impl Wall {
 
     /// Does what they asked for, if anything.
     pub fn settle(self, page: &mut Page<'_>) -> bool {
+        page.rows.extend(self.rows);
         let is_asked = self.shows.is_some() || self.shows_everything;
         if let Some((addon, shows)) = self.shows {
             scope::show_on_wall(page, &addon, &shows);
@@ -61,15 +73,18 @@ impl Wall {
     }
 }
 
-impl Parts for Wall {
-    // The wall itself stands beside these views; clips in them would show it twice.
-    fn clips(&mut self, _: &mut Ui, _: &[ClipId], _: bool) {}
-
-    fn clips_height(&mut self, _: &Context, _: &[ClipId], _: bool, _: f32) -> f32 {
-        0.0
+impl Parts for Wall<'_> {
+    fn title_of(&self, clip: ClipId) -> Option<String> {
+        self.model.entry(own_id(clip)).map(|entry| words::title(&entry.sidecar))
     }
 
-    fn player(&mut self, _: &mut Ui, _: ClipId) {}
+    fn touched(&mut self, clip: ClipId, response: &Response, own: view::Own) {
+        self.rows.push(Drawn { clip: own_id(clip), response: response.clone(), own });
+    }
+
+    fn is_picked(&self, clip: ClipId) -> bool {
+        self.picked.has(own_id(clip))
+    }
 
     fn show_on_wall(&mut self, addon: &str, shows: &Shows) {
         self.shows = Some((addon.to_owned(), shows.clone()));
@@ -93,6 +108,11 @@ impl Parts for Wall {
 
     // Nothing here can be closed.
     fn close(&mut self) {}
+}
+
+/// A clip of a view as the library knows it.
+fn own_id(clip: ClipId) -> ids::ClipId {
+    ids::ClipId::from_u128(clip.0)
 }
 
 /// Draws `node` of `added` into `rect`, as high as it is; its height.

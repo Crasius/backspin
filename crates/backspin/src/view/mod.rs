@@ -31,7 +31,7 @@ use std::collections::BTreeMap;
 use std::marker::PhantomData;
 use std::panic::Location;
 
-use backspin_contract::clip::Clip;
+use backspin_contract::clip::{Clip, ClipId};
 use backspin_contract::place::Subject;
 use backspin_contract::view::{
     Counted, EmptyWall, Icon, Kind, Look, Node, On, Paint, Reaction, Room, Shows,
@@ -271,6 +271,21 @@ impl<V> View<V> {
             let (title, text, way) = (title.into(), text.into(), way.into());
             shows.empty = Some(Box::new(EmptyWall { icon: Some(icon), title, text, way }));
         }
+        self
+    }
+
+    /// Makes it a clip of the app, whatever you draw: a click opens the clip, and in the library a
+    /// right click brings the clip's menu, with what add-ons have there. The clip's keys work on it,
+    /// Ctrl and Shift select it with the others, and it is dragged onto a collection or out of the
+    /// window. It is lit while the clip is selected; ask for `Selected` in a
+    /// [`View::when`] to show that your own way.
+    ///
+    /// ```ignore
+    /// list(wall.count, 32.0, move |at| wall.clip(at).map(|clip| line(&clip).clip(clip.id)))
+    /// ```
+    #[must_use]
+    pub const fn clip(mut self, clip: ClipId) -> Self {
+        self.look.clip = Some(clip);
         self
     }
 

@@ -191,9 +191,20 @@ An area of the library is about the wall: how the user narrowed it, how many cli
 
 ```rust
 fn table(&self, wall: &OnWall) -> View {
-    list(wall.count, 32.0, |at| wall.clip(at).map(|clip| self.line(&clip)))
+    list(wall.count, 32.0, |at| wall.clip(at).map(|clip| self.line(&clip).clip(clip.id)))
 }
 ```
+
+`.clip(clip.id)` makes a line, or anything else you draw, that clip to the app. A click opens it, a right click brings its menu with what other add-ons have there, and its keys work on it. Ctrl and Shift pick it with others, and it is dragged onto a collection or out of the window. You write nothing for any of that.
+
+- A picked line is lit. To show that your own way, ask for it: `.when(Selected, ..)`.
+- Shift picks all clips from one to the other in the order of the wall, and Ctrl+A every clip on it.
+- With a `.menu(..)` of its own, a line has that one in place of the clip's.
+- `clip_grid(..)` shows the app's own pictures, and each of them is its clip in the same way.
+- On a page of your own a click opens the clip too.
+- While the wall has no clip, the app says so in its place, with the way on. Your view needs no line for that.
+
+`addons/examples/clip-table` is a wall of this kind.
 
 ## In a test
 

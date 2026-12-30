@@ -368,6 +368,7 @@ impl Library {
             hand: ui::Hand::Free,
             hovered: None,
             has_wall: false,
+            rows: Vec::new(),
             is_covered: false,
         }
     }

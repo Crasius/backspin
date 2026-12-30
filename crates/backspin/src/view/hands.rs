@@ -166,8 +166,8 @@ pub struct Holding {
 impl Holding {
     /// For so many milliseconds.
     #[must_use]
-    pub const fn ms(mut self, own: u16) -> Self {
-        self.ms = own;
+    pub const fn ms(mut self, ms: u16) -> Self {
+        self.ms = ms;
         self
     }
 }

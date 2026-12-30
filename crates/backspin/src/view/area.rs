@@ -93,8 +93,8 @@ impl Area {
 
     /// Lines and curves: [`path`]. One that is closed is an area.
     #[must_use]
-    pub fn path(self, own: Path) -> Self {
-        self.outline(Outline::Path { steps: own.0, reach: FOUND_WITHIN })
+    pub fn path(self, path: Path) -> Self {
+        self.outline(Outline::Path { steps: path.0, reach: FOUND_WITHIN })
     }
 
     /// The pointer finds a line within so many points of it.
@@ -111,8 +111,8 @@ impl Area {
     ///
     /// [`Color::INK`]: backspin_contract::drawing::Color::INK
     #[must_use]
-    pub fn draws(mut self, own: Drawing) -> Self {
-        self.part.shapes.extend(own.shapes);
+    pub fn draws(mut self, drawing: Drawing) -> Self {
+        self.part.shapes.extend(drawing.shapes);
         self
     }
 
@@ -215,8 +215,8 @@ impl Path {
 
     /// Lines through all of these.
     #[must_use]
-    pub fn lines(mut self, all: impl IntoIterator<Item = [f32; 2]>) -> Self {
-        self.0.extend(all.into_iter().map(Step::Line));
+    pub fn lines(mut self, points: impl IntoIterator<Item = [f32; 2]>) -> Self {
+        self.0.extend(points.into_iter().map(Step::Line));
         self
     }
 

@@ -312,14 +312,14 @@ impl Clock {
 
     /// Whether it runs; it stands where it is when it does not.
     #[must_use]
-    pub fn runs(self, own: bool) -> Self {
-        self.change(|is_running, _, _| *is_running = own)
+    pub fn runs(self, is_on: bool) -> Self {
+        self.change(|is_running, _, _| *is_running = is_on)
     }
 
     /// Where it begins, from 0 to 1. With less motion one that repeats stands there.
     #[must_use]
-    pub fn starts_at(self, own: f32) -> Self {
-        self.change(|_, _, at| *at = own)
+    pub fn starts_at(self, share: f32) -> Self {
+        self.change(|_, _, at| *at = share)
     }
 
     /// Hears when it is at its end.
@@ -409,9 +409,9 @@ impl Pointer {
     /// Where it lands across, in shares: the nearest of these. The arrows walk them too, while the
     /// view has the keyboard.
     #[must_use]
-    pub fn stops(self, own: impl IntoIterator<Item = f32>) -> Self {
+    pub fn stops(self, places: impl IntoIterator<Item = f32>) -> Self {
         if let LiveValue::Pointer { stops, .. } = &mut self.0.borrow_mut().live.value {
-            *stops = own.into_iter().collect();
+            *stops = places.into_iter().collect();
         }
         self
     }
@@ -432,7 +432,7 @@ impl Pointer {
 
     /// The words of the stop it is at, one for each of [`Pointer::stops`]:
     /// `text(over.names(["Monday", "Tuesday"]))`.
-    pub fn names(&self, own: impl IntoIterator<Item = impl Into<String>>) -> Piece {
+    pub fn names(&self, names: impl IntoIterator<Item = impl Into<String>>) -> Piece {
         let along = match &self.0.borrow().live.value {
             LiveValue::Pointer { stops, .. } => stops.iter().zip(0_u16..).collect::<Vec<_>>(),
             _ => Vec::new(),
@@ -440,7 +440,7 @@ impl Pointer {
         .into_iter()
         .map(|(stop, at)| [*stop, f32::from(at)])
         .collect();
-        let form = Form::OneOf(own.into_iter().map(Into::into).collect());
+        let form = Form::OneOf(names.into_iter().map(Into::into).collect());
         let says = Some(Says { number: self.x().follow(along), form });
         Piece::of(Run { text: "{}".into(), says, ..Run::default() })
     }

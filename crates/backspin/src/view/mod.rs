@@ -354,9 +354,9 @@ impl<V> View<V> {
     /// At the end of an [`item`]: a count.
     #[must_use]
     #[track_caller]
-    pub fn trailing(mut self, own: impl ToString) -> Self {
+    pub fn trailing(mut self, words: impl ToString) -> Self {
         if let Kind::Item { trailing, .. } = &mut self.kind {
-            *trailing = own.to_string();
+            *trailing = words.to_string();
         } else {
             self.misused("trailing", "`item(..)`");
         }

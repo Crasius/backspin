@@ -8,9 +8,9 @@ use crate::view::{IntoView, Painted, View, column, share, stack};
 ///
 /// Whatever stands there does what it does elsewhere: a tip, a click, a menu.
 #[track_caller]
-pub fn track<V: IntoView>(own: impl IntoIterator<Item = (f32, V)>) -> View {
+pub fn track<V: IntoView>(marks: impl IntoIterator<Item = (f32, V)>) -> View {
     let line = column(()).height(3.0).width(share(1.0)).corners(Corners::Round).fill(Color::Line);
-    let one = |(at, own): (f32, V)| own.into_view().at(at.clamp(0.0, 1.0), 0.5);
-    let all = std::iter::once(line.at(0.0, 0.5)).chain(own.into_iter().map(one));
-    stack(all.collect::<Vec<_>>()).height(28.0)
+    let placed = |(share, mark): (f32, V)| mark.into_view().at(share.clamp(0.0, 1.0), 0.5);
+    let marks = marks.into_iter().map(placed);
+    stack(std::iter::once(line.at(0.0, 0.5)).chain(marks).collect::<Vec<_>>()).height(28.0)
 }

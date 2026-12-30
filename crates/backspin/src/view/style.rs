@@ -441,8 +441,8 @@ impl Roomed for Style {
 }
 
 /// A share of the room something is given: `.width(share(0.5))`.
-pub fn share(own: impl Into<Amount>) -> Length {
-    Length { to: own.into(), is_share: true }
+pub fn share(amount: impl Into<Amount>) -> Length {
+    Length { to: amount.into(), is_share: true }
 }
 
 /// One of the theme's spaces in points is the app's to say, so a view keeps it by its name.

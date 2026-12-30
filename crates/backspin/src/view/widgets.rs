@@ -106,8 +106,8 @@ pub fn message(text: impl Into<String>) -> View {
 /// In a card of settings, big numbers over what they count, in even columns:
 /// `figures([figure(3, "Waiting"), figure(None, "Uploaded")])`.
 #[track_caller]
-pub fn figures(own: impl IntoIterator<Item = Figure>) -> View {
-    View::of(Kind::Figures(own.into_iter().collect()))
+pub fn figures(figures: impl IntoIterator<Item = Figure>) -> View {
+    View::of(Kind::Figures(figures.into_iter().collect()))
 }
 
 /// A number of [`figures`]; `None` while it is not known.
@@ -371,8 +371,8 @@ pub fn slider(value: &impl Bind<f64>, range: std::ops::RangeInclusive<f64>) -> V
 }
 
 /// What a list of choices starts with.
-fn choices(own: impl IntoIterator<Item = impl Into<Choice>>) -> Vec<Choice> {
-    own.into_iter().map(Into::into).collect()
+fn all_of(choices: impl IntoIterator<Item = impl Into<Choice>>) -> Vec<Choice> {
+    choices.into_iter().map(Into::into).collect()
 }
 
 fn place(at: usize) -> u32 {
@@ -382,35 +382,35 @@ fn place(at: usize) -> u32 {
 /// One of several, from a list that opens; the value is the place in the choices.
 #[track_caller]
 pub fn select(
-    own: impl IntoIterator<Item = impl Into<Choice>>,
+    choices: impl IntoIterator<Item = impl Into<Choice>>,
     chosen: impl Into<Option<usize>>,
 ) -> View<usize> {
-    View::of(Kind::Select { choices: choices(own), chosen: chosen.into().map(place) })
+    View::of(Kind::Select { choices: all_of(choices), chosen: chosen.into().map(place) })
 }
 
 /// One of a few, side by side.
 #[track_caller]
 pub fn segments(
-    own: impl IntoIterator<Item = impl Into<Choice>>,
+    choices: impl IntoIterator<Item = impl Into<Choice>>,
     value: &impl Bind<usize>,
 ) -> View<usize> {
     let chosen = Some(place(value.bound()));
-    View::of(Kind::Segments { choices: choices(own), chosen }).follows(value)
+    View::of(Kind::Segments { choices: all_of(choices), chosen }).follows(value)
 }
 
 /// The heads of a page's parts; the value is the place of the open one.
 #[track_caller]
 pub fn tabs(
-    own: impl IntoIterator<Item = impl Into<Choice>>,
+    choices: impl IntoIterator<Item = impl Into<Choice>>,
     value: &impl Bind<usize>,
 ) -> View<usize> {
-    View::of(Kind::Tabs { choices: choices(own), chosen: place(value.bound()) }).follows(value)
+    View::of(Kind::Tabs { choices: all_of(choices), chosen: place(value.bound()) }).follows(value)
 }
 
 /// A button that opens entries.
 #[track_caller]
-pub fn menu(label: impl Into<String>, own: impl IntoIterator<Item = Entry>) -> View {
-    View::of(Kind::Menu { label: label.into(), icon: None, entries: Vec::new() }).menu(own)
+pub fn menu(label: impl Into<String>, entries: impl IntoIterator<Item = Entry>) -> View {
+    View::of(Kind::Menu { label: label.into(), icon: None, entries: Vec::new() }).menu(entries)
 }
 
 /// Many rows of one height. Only those in view are made: `list(all.len(), 56.0, |at| row(..))`.
@@ -532,8 +532,8 @@ pub fn phrase(
 
 /// Small words in one box with a field behind them: `.on_remove(..)` and `.on_submit(..)`.
 #[track_caller]
-pub fn tokens(own: impl IntoIterator<Item = impl Into<String>>) -> View<String> {
-    let tokens = own.into_iter().map(Into::into).collect();
+pub fn tokens(words: impl IntoIterator<Item = impl Into<String>>) -> View<String> {
+    let tokens = words.into_iter().map(Into::into).collect();
     View::of(Kind::Tokens { tokens, placeholder: String::new(), takes_focus: false })
 }
 

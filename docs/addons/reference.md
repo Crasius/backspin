@@ -19,27 +19,27 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `avatar(name: impl Into<String>, face: impl Into<Option<Picture>>) -> View` | The face of somebody, or the first letters of the name without a picture: `avatar("Ahri", None)`. |
 | `presence(name: impl Into<String>, face: impl Into<Option<Picture>>, tone: Tone) -> View` | An `avatar` of 36 points with a dot that says how somebody is: here, away, in a match. |
 | `banner(tone: Tone, title: impl Into<String>, words: impl Into<String>, does: impl Children) -> View` | Something the user should know, across the top of a page, with what can be done about it: `banner(Tone::Warning, "The disk is nearly full", "12 GB are left.", button("Free some"))`. |
-| `bars(own: impl IntoIterator<Item = (N, f32)>) -> View` | A bar for each of a few numbers with its name under it, as wide as its room: `bars([("Mon", 3.0), ("Tue", 8.0)])`. |
-| `breadcrumb(own: impl Children) -> View` | The way to where the user is, a caret between two of its parts: `breadcrumb((crumb("Games").on_click(Self::games), label("Counter-Strike 2")))`. |
+| `bars(values: impl IntoIterator<Item = (N, f32)>) -> View` | A bar for each of a few numbers with its name under it, as wide as its room: `bars([("Mon", 3.0), ("Tue", 8.0)])`. |
+| `breadcrumb(crumbs: impl Children) -> View` | The way to where the user is, a caret between two of its parts: `breadcrumb((crumb("Games").on_click(Self::games), label("Counter-Strike 2")))`. |
 | `crumb(name: impl Into<String>) -> View` | A part of a `breadcrumb` the user can go back to. |
-| `carousel(name: impl Into<String>, own: impl Children) -> View` | One thing at a time out of a few, each as wide as the room: `carousel("What is new", pages)`. |
+| `carousel(name: impl Into<String>, pages: impl Children) -> View` | One thing at a time out of a few, each as wide as the room: `carousel("What is new", pages)`. |
 | `chart(name: impl Into<String>) -> Chart` | Lines over the same steps, as wide as its room. |
 | `compare(name: impl Into<String>, before: impl IntoView, after: impl IntoView) -> View` | Two of the same size over each other, and a line the user wipes from one to the other: `compare("Before and after", picture(before), picture(after))`. |
-| `counted(own: impl IntoView, count: usize) -> View` | Something with how many new ones there are on its corner, `99+` from a hundred on, and as it is without any: `counted(button("").icon(Icon::USERS), self.waiting.get())`. |
-| `feed(own: impl IntoIterator<Item = Happened>) -> View` | What happened one after the other, along a line: `feed([happened("1:05", "Ace").tone(Tone::Good)])`. |
+| `counted(view: impl IntoView, count: usize) -> View` | Something with how many new ones there are on its corner, `99+` from a hundred on, and as it is without any: `counted(button("").icon(Icon::USERS), self.waiting.get())`. |
+| `feed(events: impl IntoIterator<Item = Happened>) -> View` | What happened one after the other, along a line: `feed([happened("1:05", "Ace").tone(Tone::Good)])`. |
 | `happened(time: impl Into<String>, title: impl Into<String>) -> Happened` | One line of a `feed`: when, and what. |
 | `foldout(title: impl Into<String>, inside: impl Children) -> View` | A line that shows and hides what is below it, without asking the add-on: `foldout("Details", (text(..), text(..)))`. |
-| `keycaps(own: impl AsRef<str>) -> View` | Keys as they look on a keyboard: `keycaps("Ctrl+Shift+R")`. |
+| `keycaps(keys: impl AsRef<str>) -> View` | Keys as they look on a keyboard: `keycaps("Ctrl+Shift+R")`. |
 | `knob(name: impl Into<String>, value: &impl Bind<f64>, within: RangeInclusive<f64>) -> View<f64>` | A knob: a drag up or the wheel turns it, the arrows step, and it says its number. |
 | `rating(name: impl Into<String>, value: &impl Bind<f64>, most: u16) -> View<f64>` | How many of a few stars: `rating("How good was it?", &self.stars, 5)`. |
 | `ring(name: impl Into<String>, part: f32) -> View` | How far something is, from 0 to 1, as a ring around its number: `ring("Uploaded", 0.72)`. |
-| `shares(own: impl IntoIterator<Item = (N, f32, C)>) -> View` | What a whole is made of, as one bar with its words under it: `shares([("Won", 14.0, Tone::Good), ("Lost", 6.0, Tone::Bad)])`. |
+| `shares(parts: impl IntoIterator<Item = (N, f32, C)>) -> View` | What a whole is made of, as one bar with its words under it: `shares([("Won", 14.0, Tone::Good), ("Lost", 6.0, Tone::Bad)])`. |
 | `spark(points: impl IntoIterator<Item = f32>) -> View` | The run of a few numbers without a word, as wide as its room: `spark([3.0, 8.0, 5.0])`. |
 | `steps(names: impl IntoIterator<Item = impl Into<String>>, now: usize) -> View` | The steps of something that takes a few, and at which of them the user is, the first at 0: `steps(["Folder", "Quality", "Done"], 1)`. |
-| `swatches(value: &impl Bind<usize>, own: impl IntoIterator<Item = (N, C)>) -> View` | One of a few colours, each with its name: `swatches(&self.color, [("Red", RED), ("Blue", BLUE)])`. |
-| `tiles(value: &impl Bind<usize>, own: impl IntoIterator<Item = Tile>) -> View` | A few ways side by side, each a tile with words, of which one is picked: They stand under each other where the room is narrow. |
+| `swatches(value: &impl Bind<usize>, colors: impl IntoIterator<Item = (N, C)>) -> View` | One of a few colours, each with its name: `swatches(&self.color, [("Red", RED), ("Blue", BLUE)])`. |
+| `tiles(value: &impl Bind<usize>, tiles: impl IntoIterator<Item = Tile>) -> View` | A few ways side by side, each a tile with words, of which one is picked: They stand under each other where the room is narrow. |
 | `tile(title: impl Into<String>) -> Tile` | One of `tiles`. |
-| `track(own: impl IntoIterator<Item = (f32, V)>) -> View` | Things at their place along a line, from 0 at its start to 1 at its end: the kills of a match, the rounds of a map. |
+| `track(marks: impl IntoIterator<Item = (f32, V)>) -> View` | Things at their place along a line, from 0 at its start to 1 at its end: the kills of a match, the rounds of a map. |
 | `flag(name: impl ToString) -> Flag` | Something that is on or off in the app: whether more is shown, whether a menu is open. |
 | `value(name: impl ToString, start: f64, within: RangeInclusive<f64>) -> Number` | A number in the app, which a `range` turns and looks outside of it follow: |
 | `place(name: impl ToString, start: [f64; 2], within: [RangeInclusive<f64>; 2]) -> Position` | Two numbers in the app, across and down, which a `point` moves and looks outside of it follow: a colour, the part of a picture that is seen, a stick. |
@@ -51,12 +51,12 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `entry(label: impl Into<String>, a handler) -> Entry` | An entry of a menu: `entry("Rename", Self::rename.with(id))`, `entry("Show all", all.flip())`. |
 | `separator() -> Entry` | A line between two groups of a menu's entries. |
 | `piece(words: impl Into<String>) -> Piece` | A few words with a look of their own: `piece("Ace").strong().ink(Tone::Good)`. |
-| `share(own: impl Into<Amount>) -> Length` | A share of the room something is given: `.width(share(0.5))`. |
+| `share(amount: impl Into<Amount>) -> Length` | A share of the room something is given: `.width(share(0.5))`. |
 | `narrow(below: f32) -> While<Style>` | The room is less than so many points wide. |
-| `wide(from: f32) -> While<Style>` | The room is at least so many points wide. |
+| `wide(width: f32) -> While<Style>` | The room is at least so many points wide. |
 | `low(below: f32) -> While<Style>` | The place the whole view is in is less than so many points high. |
-| `high(from: f32) -> While<Style>` | The place the whole view is in is at least so many points high. |
-| `anywhere(group: impl Into<String>, own: C) -> While<C::Changes>` | It holds for one of all views and areas that say `.group(name)`, wherever they stand: a line of a chart and its word below it, all the matches of one team in a draw. |
+| `high(height: f32) -> While<Style>` | The place the whole view is in is at least so many points high. |
+| `anywhere(group: impl Into<String>, condition: C) -> While<C::Changes>` | It holds for one of all views and areas that say `.group(name)`, wherever they stand: a line of a chart and its word below it, all the matches of one team in a draw. |
 | `row(children: impl Children) -> View` | Side by side. |
 | `column(children: impl Children) -> View` | Below each other. |
 | `wrap(children: impl Children) -> View` | Side by side, going on in the next line. |
@@ -70,7 +70,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `section(title: impl Into<String>, children: impl Children) -> View` | A headed part of a page. |
 | `setting(label: impl Into<String>, control: impl IntoView) -> View` | A line of a settings page: its name on the left, the control on the right. |
 | `message(text: impl Into<String>) -> View` | In a card of settings, a line about the rows above it with the sign of its tone: `message(t!("test.failed")).tone(Tone::Bad)`. |
-| `figures(own: impl IntoIterator<Item = Figure>) -> View` | In a card of settings, big numbers over what they count, in even columns: `figures([figure(3, "Waiting"), figure(None, "Uploaded")])`. |
+| `figures(figures: impl IntoIterator<Item = Figure>) -> View` | In a card of settings, big numbers over what they count, in even columns: `figures([figure(3, "Waiting"), figure(None, "Uploaded")])`. |
 | `figure(value: impl Into<Option<u32>>, label: impl Into<String>) -> Figure` | A number of `figures`; `None` while it is not known. |
 | `meter(part: f32, text: impl Into<String>) -> View` | In a card of settings, how far something is, 0 to 1, below words that say it. |
 | `level(part: f32) -> View` | In a card of settings, how much of something is used, 0 to 1. |
@@ -108,10 +108,10 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `hour(minute: u16) -> View<f64>` | A time of the day by whole hours, in minutes from midnight; `on_change` gets the new one. |
 | `number(value: &impl Bind<f64>, range: std::ops::RangeInclusive<f64>) -> View<f64>` | A number with its two arrows that follows a value. |
 | `slider(value: &impl Bind<f64>, range: std::ops::RangeInclusive<f64>) -> View<f64>` | A slider that follows a value. |
-| `select(own: impl IntoIterator<Item = impl Into<Choice>>, chosen: impl Into<Option<usize>>) -> View<usize>` | One of several, from a list that opens; the value is the place in the choices. |
-| `segments(own: impl IntoIterator<Item = impl Into<Choice>>, value: &impl Bind<usize>) -> View<usize>` | One of a few, side by side. |
-| `tabs(own: impl IntoIterator<Item = impl Into<Choice>>, value: &impl Bind<usize>) -> View<usize>` | The heads of a page's parts; the value is the place of the open one. |
-| `menu(label: impl Into<String>, own: impl IntoIterator<Item = Entry>) -> View` | A button that opens entries. |
+| `select(choices: impl IntoIterator<Item = impl Into<Choice>>, chosen: impl Into<Option<usize>>) -> View<usize>` | One of several, from a list that opens; the value is the place in the choices. |
+| `segments(choices: impl IntoIterator<Item = impl Into<Choice>>, value: &impl Bind<usize>) -> View<usize>` | One of a few, side by side. |
+| `tabs(choices: impl IntoIterator<Item = impl Into<Choice>>, value: &impl Bind<usize>) -> View<usize>` | The heads of a page's parts; the value is the place of the open one. |
+| `menu(label: impl Into<String>, entries: impl IntoIterator<Item = Entry>) -> View` | A button that opens entries. |
 | `list(count: usize, row_height: f32, make: impl Fn(usize) -> I) -> View` | Many rows of one height. |
 | `keyed_list(key: &str, count: usize, row_height: f32, make: impl Fn(usize) -> I) -> View` | `list` with a name, for a view with more than one. |
 | `item(label: impl Into<String>, lines: impl Children) -> View` | A line of a list or a tree; `lines` are the lines below it, which the app folds. |
@@ -119,7 +119,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `tick(label: impl Into<String>, is_on: bool) -> View<bool>` | One thing among others that is switched as a whole: a folder the clip is in. |
 | `sentence(start: impl Into<String>, phrases: impl IntoIterator<Item = Phrase>, end: impl Children) -> View<Picked>` | A line in a frame that reads as one sentence whose values open their choices (`.on_pick(..)` gets the phrase's key): `sentence("Clips", phrases)`. |
 | `phrase(key: impl ToString, (lead, value): (impl Into<String>, impl Into<String>), name: impl Into<String>) -> Phrase` | A part of a `sentence`: `from Counter-Strike 2`, and what the value is called. |
-| `tokens(own: impl IntoIterator<Item = impl Into<String>>) -> View<String>` | Small words in one box with a field behind them: `.on_remove(..)` and `.on_submit(..)`. |
+| `tokens(words: impl IntoIterator<Item = impl Into<String>>) -> View<String>` | Small words in one box with a field behind them: `.on_remove(..)` and `.on_submit(..)`. |
 | `opener(label: impl Into<String>, key: impl Into<String>) -> View` | Looks like a search field and opens something when it is clicked; `key` does the same. |
 | `finder(value: &impl Bind<String>, lines: impl Children) -> View<String>` | A field that follows a value, over what it finds: `lines`, best first. |
 | `board(size: [f32; 2], parts: impl IntoIterator<Item = BoardPart>) -> View<Placed>` | Parts the user moves and sizes, on a board of `size` in units of your own. |
@@ -313,7 +313,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.renamed(a handler that gets String)` | Lets the user type over its label, with F2 or a double click; the handler gets the new one. |
 | `.renaming(is_renaming: bool)` | Asks for its name right now: the label is a field with the keyboard in it for as long as this says so. |
 | `.tools(tools: impl Children)` | Buttons at the end of an `item` while the pointer is over it; at the end of the heading of a `section` and of a rail section, always. |
-| `.trailing(own: impl ToString)` | At the end of an `item`: a count. |
+| `.trailing(words: impl ToString)` | At the end of an `item`: a count. |
 | `.closed()` | The lines of an `item` are folded until the user opens it. |
 | `.menu(entries: impl IntoIterator<Item = Entry>)` | Its menu on a right click. |
 | `.with(parts: impl Children)` | Parts of this view that stand with them and before them. |
@@ -322,27 +322,27 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.tab(value: &impl Bind<String>)` | Whose tab stands open with `Arrange::Tabs`, by `Part::id`: `.tab(&self.tab)`, a `State<String>`. |
 | `.titled()` | With the title of each over it. |
 | `.on_change(a handler that gets the value)` | What a change does: the handler gets the new value. |
-| `.placeholder(own: impl Into<String>)` | What stands in it while it is empty. |
+| `.placeholder(words: impl Into<String>)` | What stands in it while it is empty. |
 | `.on_leave(a handler)` | What the user typed was taken back, or what it stands in closed. |
 | `.on_submit(a handler that gets String)` | What Enter does: the handler gets the text. |
-| `.suggests(own: impl IntoIterator<Item = impl Into<String>>)` | Offered while the user types. |
-| `.lines(own: u16)` | A text area of this many lines. |
+| `.suggests(words: impl IntoIterator<Item = impl Into<String>>)` | Offered while the user types. |
+| `.lines(count: u16)` | A text area of this many lines. |
 | `.focused()` | Takes the keyboard when it appears; the field of `tokens` also when its view begins to say so. |
 | `.on_pick(a handler that gets Picked)` | What switching a row does. |
 | `.on_create(offer: impl Fn(&str) -> String, a handler that gets String)` | What typing a name no row has does, and what the offer is called: `\|name\| t!("create", name)`. |
-| `.create_hint(own: impl Into<String>)` | What the pointer reads over the offer of `View::on_create`. |
+| `.create_hint(words: impl Into<String>)` | What the pointer reads over the offer of `View::on_create`. |
 | `.on_set(a handler that gets Set)` | What `−` and `+` of a row do, and a choice in one. |
-| `.at_most(own: u32)` | No more rows than these stand there at once; the user reaches the others by typing. |
+| `.at_most(rows: u32)` | No more rows than these stand there at once; the user reaches the others by typing. |
 | `.picks_one()` | One pick is all: it closes the sheet the picker stands in. |
-| `.step(own: f32)` | Parts land on multiples of it. |
+| `.step(size: f32)` | Parts land on multiples of it. |
 | `.picked(key: impl Into<String>)` | The part that has its handles, by its key. |
 | `.overlapping()` | A part may be dropped on another one. |
 | `.on_place(a handler that gets Placed)` | What the end of a drag does. |
 | `.on_pick(a handler that gets Picked)` | What a click on a part does: show it as the picked one. |
 | `.shown()` | The letters of a `secret_field` show: for the half of a key that is no secret, as an access key's id. |
 | `.signs(less: impl Into<String>, more: impl Into<String>)` | What the minus and the plus do, for a screen reader: `.signs("Slower", "Faster")`. |
-| `.step(own: f64)` | How far an arrow or a key goes. |
-| `.unit(own: impl Into<String>)` | What stands behind the number: `s`, `%`. |
+| `.step(size: f64)` | How far an arrow or a key goes. |
+| `.unit(unit: impl Into<String>)` | What stands behind the number: `s`, `%`. |
 | `.gap(gap: impl Into<Dist>)` | Between its children: `.gap(Space::Small)`, `.gap(6.0)`. |
 | `.pad(pad: impl Into<Pads>)` | Around its children: `.pad(Space::Large)`, `.pad(Pads::of(12.0, 6.0))`. |
 | `.align(align: Align)` | Where its children stand across the direction they run in. |
@@ -361,25 +361,25 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.room_for(others: impl IntoIterator<Item = impl Into<String>>)` | The other words a button has at times, so that it is as wide as the longest from the start. |
 | `.keeps(secrets: impl IntoIterator<Item = &'s Secret>)` | The secrets a click on it keeps before its handler runs, as they stand in this view's `secret_field`s: all of them or, while one is empty, none. |
 | `.fix(button: impl IntoView)` | The button at the end of a `message` that does something about it. |
-| `.detail(own: impl Into<String>)` | Quieter words at the end of a `meter`: `3 of 12`. |
+| `.detail(words: impl Into<String>)` | Quieter words at the end of a `meter`: `3 of 12`. |
 | `.disabled(because: impl Into<String>)` | Cannot be used, and says why. |
 | `.hint(hint: impl Into<String>)` | Its tooltip; what a screen reader says of an icon or a picture. |
 | `.named(name: impl Into<String>)` | What a screen reader says in place of its words: `All tags` on a button `All`. |
-| `.icon(own: Icon)` | The icon of a button, a chip, a menu, an item or a field. |
+| `.icon(icon: Icon)` | The icon of a button, a chip, a menu, an item or a field. |
 | `.primary()` | The one button that matters here. |
 | `.quiet()` | A button without a surface until the pointer is over it. |
 | `.danger()` | A button that takes something away for good. |
-| `.busy(own: bool)` | It is at work: a button turns, and `.when(Busy, ..)` holds. |
+| `.busy(is_busy: bool)` | It is at work: a button turns, and `.when(Busy, ..)` holds. |
 | `.read_only()` | It can be read, marked and copied, and not changed. |
 | `.comes_into_view(now: bool)` | What scrolls around it goes to where it is seen, once, when this begins to be true. |
-| `.hue(own: u32)` | The place of a `super::tick` among its kind: the app gives neighbours different colours. |
-| `.by_itself(own: impl Into<String>)` | Why a `super::tick` is on without the user, `Auto`: it cannot be switched then. |
+| `.hue(place: u32)` | The place of a `super::tick` among its kind: the app gives neighbours different colours. |
+| `.by_itself(reason: impl Into<String>)` | Why a `super::tick` is on without the user, `Auto`: it cannot be switched then. |
 | `.shortcut(key: impl Into<String>)` | Its key, `Ctrl+Z`: it does what a click does, in `app.player_details`. |
 | `.listed_as(does: impl Into<String>)` | What its key does, as the player's list of keys says it: `Add to collection`. |
 | `.alone(is_alone: bool)` | Stands alone in its place for as long as this says so: the root of a view in which the user opened a list to find something in. |
 | `.in_one_line()` | Clips in one line that scrolls sideways. |
 | `.area(key: impl ToString, make: impl FnOnce(Area) -> Area)` | A place in a `drawing` that can do what a view can: it has a look with states, is clicked and dragged, and has a name. |
-| `.draws(own: Drawing)` | More shapes, over what a `drawing` has so far. |
+| `.draws(drawing: Drawing)` | More shapes, over what a `drawing` has so far. |
 | `.spread_out()` | The points of a `drawing` are spread over the whole room it is given, across and down each by itself, while lines, letters and icons keep their size: a chart as wide as its card. |
 | `.split_down()` | The parts of a `split` stand below each other. |
 | `.at_least(first: f32, second: f32)` | The least either part of a `split` has, in points. |
@@ -485,18 +485,18 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `name: String` | What a screen reader calls it. |
 | `chip: String` | What it is called where the user picks it: `L Shift`. |
 | `home: Cell` |  |
-| `.ink(own: impl Into<Color>)` |  |
+| `.ink(color: impl Into<Color>)` |  |
 | `.strong()` | Bolder. |
-| `.letters(own: Letters)` |  |
-| `.fill(own: impl Into<Color>)` | Marked, as a place that was found. |
+| `.letters(letters: Letters)` |  |
+| `.fill(fill: impl Into<Color>)` | Marked, as a place that was found. |
 | `.underlined()` | Underlined. |
 | `.struck()` | Struck through. |
-| `.icon(own: Icon)` | An icon before the words, as high as they are. |
-| `.hint(own: impl Into<String>)` |  |
+| `.icon(icon: Icon)` | An icon before the words, as high as they are. |
+| `.hint(words: impl Into<String>)` |  |
 | `.on_click(a handler)` | A link in the words. |
 | `.decimals(digits: u8)` | With so many digits behind the point, for a number that is read in the app (`Read::says`). |
 | `.in_minutes()` | Seconds as `1:05`, and as `1:02:05` once there are hours. |
-| `.one_of(own: impl IntoIterator<Item = impl Into<String>>)` | The one of these at the number's place, the first at 0: the names of a chart's points. |
+| `.one_of(words: impl IntoIterator<Item = impl Into<String>>)` | The one of these at the number's place, the first at 0: the names of a chart's points. |
 
 ## What stands between things and around them: `.gap(..)`, `.pad(..)`
 
@@ -509,10 +509,10 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `bottom: Dist` |  |
 | `left: Dist` |  |
 | `Pads::each([top, right, bottom, left]: [D; 4])` | At the top, the right, the foot and the left. |
-| `Pads::top(own: impl Into<Dist>)` | Only above. |
-| `Pads::bottom(own: impl Into<Dist>)` | Only at its foot. |
-| `Pads::left(own: impl Into<Dist>)` | Only at its left. |
-| `Pads::right(own: impl Into<Dist>)` | Only at its right. |
+| `Pads::top(distance: impl Into<Dist>)` | Only above. |
+| `Pads::bottom(distance: impl Into<Dist>)` | Only at its foot. |
+| `Pads::left(distance: impl Into<Dist>)` | Only at its left. |
+| `Pads::right(distance: impl Into<Dist>)` | Only at its right. |
 | `Pads::of(across: impl Into<Dist>, down: impl Into<Dist>)` | `across` at the left and the right, `down` at the top and the foot. |
 
 ## How round something is: `.corners(..)`
@@ -560,12 +560,12 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `can_be_marked: Option<bool>` | The user can mark and copy them. |
 | `.lay(later: Self)` | Lays `later` over it: what that says counts, the rest stays. |
 | `.size(points: f32)` | So large, in points. |
-| `.weight(own: u16)` | 400 is plain, 700 bold. |
-| `.spacing(own: f32)` | Between two letters, in shares of their size. |
+| `.weight(weight: u16)` | 400 is plain, 700 bold. |
+| `.spacing(spacing: f32)` | Between two letters, in shares of their size. |
 | `.slanted()` |  |
-| `.face(own: crate::drawing::Face)` |  |
-| `.most_lines(own: u16)` | The last of so many lines ends in an ellipsis. |
-| `.stands(own: Align)` | Where a line stands in its room. |
+| `.face(face: crate::drawing::Face)` |  |
+| `.most_lines(count: u16)` | The last of so many lines ends in an ellipsis. |
+| `.stands(align: Align)` | Where a line stands in its room. |
 | `.markable()` | The user can mark and copy them. |
 
 ## The letters themselves
@@ -677,9 +677,9 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.circle(at: [f32; 2], radius: f32)` |  |
 | `.ring(at: [f32; 2], (inner, outer): (f32, f32), (from, to): (f32, f32))` | A piece of a ring around `at`, from the inner radius to the outer one and from one angle to the other, in degrees from the top the way a clock runs. |
 | `.polygon(corners: impl Into<Vec<[f32; 2]>>)` | An area with these corners. |
-| `.path(own: Path)` | Lines and curves: `path`. |
+| `.path(path: Path)` | Lines and curves: `path`. |
 | `.found_within(points: f32)` | The pointer finds a line within so many points of it. |
-| `.draws(own: Drawing)` | Shapes that belong to it: they fade, turn and move with it, and `Color::INK` in them is its ink. |
+| `.draws(drawing: Drawing)` | Shapes that belong to it: they fade, turn and move with it, and `Color::INK` in them is its ink. |
 | `.area(key: impl ToString, make: impl FnOnce(Self) -> Self)` | An area in it, over what it has so far. |
 | `.around(at: [f32; 2])` | The point it turns and grows around; the middle of its form without it. |
 | `.trim(from: impl Into<Amount>, to: impl Into<Amount>)` | Only this part of its line, in shares of its length: `.trim(0.0, done)` for how far something is. |
@@ -698,7 +698,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | | |
 |---|---|
 | `.line(to: [f32; 2])` |  |
-| `.lines(all: impl IntoIterator<Item = [f32; 2]>)` | Lines through all of these. |
+| `.lines(points: impl IntoIterator<Item = [f32; 2]>)` | Lines through all of these. |
 | `.bend(by: [f32; 2], to: [f32; 2])` | A curve that is pulled to `by` and ends at `to`. |
 | `.curve(first: [f32; 2], second: [f32; 2], to: [f32; 2])` | A curve that leaves towards `first`, comes from `second` and ends at `to`. |
 | `.start(at: [f32; 2])` | Goes on from here, without a line. |
@@ -737,9 +737,9 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 
 | | |
 |---|---|
-| `.step(own: f64)` | How far an arrow goes, and where it lands. |
-| `.unit(own: impl Into<String>)` | Said behind the number by a screen reader: `%`. |
-| `.by(own: Turn)` | How the pointer turns it: the place across is the number unless this says otherwise. |
+| `.step(size: f64)` | How far an arrow goes, and where it lands. |
+| `.unit(unit: impl Into<String>)` | Said behind the number by a screen reader: `%`. |
+| `.by(turn: Turn)` | How the pointer turns it: the place across is the number unless this says otherwise. |
 | `.told_at_the_end()` | The add-on hears it once, when the user lets go. |
 | `.face(face: impl FnOnce(&Reading) -> V) -> View<f64>` | What it looks like. |
 
@@ -761,7 +761,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 
 | | |
 |---|---|
-| `.step(own: [f64; 2])` | How far an arrow goes, and where it lands, across and down. |
+| `.step(size: [f64; 2])` | How far an arrow goes, and where it lands, across and down. |
 | `.told_at_the_end()` | The add-on hears it once, when the user lets go. |
 | `.face(face: impl FnOnce(&Reading, &Reading) -> V) -> View<[f64; 2]>` | What it looks like; `x` and `y` are where it is while the user moves it. |
 
@@ -819,8 +819,8 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | | |
 |---|---|
 | `.repeats()` | Begins anew at its end. |
-| `.runs(own: bool)` | Whether it runs; it stands where it is when it does not. |
-| `.starts_at(own: f32)` | Where it begins, from 0 to 1. |
+| `.runs(is_on: bool)` | Whether it runs; it stands where it is when it does not. |
+| `.starts_at(share: f32)` | Where it begins, from 0 to 1. |
 | `.on_end(a handler)` | Hears when it is at its end. |
 | `.flip() -> Does` | It stands, or runs on. |
 | `.set(to: f32) -> Does` | Goes to a share of its way. |
@@ -831,10 +831,10 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 
 | | |
 |---|---|
-| `.stops(own: impl IntoIterator<Item = f32>)` | Where it lands across, in shares: the nearest of these. |
+| `.stops(places: impl IntoIterator<Item = f32>)` | Where it lands across, in shares: the nearest of these. |
 | `.x() -> Reading` | How far across it is. |
 | `.steps(count: usize)` | `Pointer::stops` at so many places with the same room between them, from one side to the other: `pointer("chart").steps(days.len())`. |
-| `.names(own: impl IntoIterator<Item = impl Into<String>>) -> Piece` | The words of the stop it is at, one for each of `Pointer::stops`: `text(over.names(["Monday", "Tuesday"]))`. |
+| `.names(names: impl IntoIterator<Item = impl Into<String>>) -> Piece` | The words of the stop it is at, one for each of `Pointer::stops`: `text(over.names(["Monday", "Tuesday"]))`. |
 | `.y() -> Reading` | How far down it is. |
 | `.picks(a handler that gets usize) -> a handler that gets HandAt` | What happens on the stop it is at, for a gesture on the view with its name: `Self::jump` gets the number of the stop. |
 
@@ -1225,7 +1225,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.use_tool(title: &str, filter: WallFilter, clips: impl IntoIterator<Item = ClipId>)` | Uses a button above the wall while it shows these clips, narrowed so. |
 | `.clip(mut clip: Clip) -> ClipId` | Puts a clip into the library. |
 | `.saves_clip(mut clip: Clip) -> ClipId` | The recorder saves a clip: it carries what the game says now, and the add-on hears of it. |
-| `.described(own: Described)` | The words of the clips' moments and sessions (`crate::clips::described`); a kind that is not among them reads as its moments do. |
+| `.described(described: Described)` | The words of the clips' moments and sessions (`crate::clips::described`); a kind that is not among them reads as its moments do. |
 | `.edit(id: ClipId, change: impl Fn(&mut Clip))` | Something else changes a clip: the user, the app, another add-on. |
 | `.clip_now(id: ClipId) -> Clip` | The clip as it is now. |
 | `.fact(clip: ClipId, by: &str, fact: &F)` | Puts something an add-on knows on a clip. |

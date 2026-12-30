@@ -90,29 +90,33 @@ impl Chart {
     }
 
     fn count(&self) -> usize {
-        self.lines.iter().map(|own| own.points.len()).max().unwrap_or_default()
+        self.lines.iter().map(|line| line.points.len()).max().unwrap_or_default()
     }
 
     /// The numbers from the least any line has, or 0, to the most.
     fn ends(&self) -> [f32; 2] {
-        let [least, most] = ends(self.lines.iter().flat_map(|own| own.points.iter().copied()));
+        let [least, most] = ends(self.lines.iter().flat_map(|line| line.points.iter().copied()));
         if most > least { [least.min(0.0), most] } else { [0.0, most.max(1.0)] }
     }
 
     fn drawn(&self, ends: [f32; 2]) -> View {
-        let mut own = drawing(Drawing::new(1.0, 1.0)).spread_out();
-        for at in [0.0, 0.5, 1.0] {
-            own = own.draws(Drawing::default().line(vec![[0.0, at], [1.0, at]], 1.0, Color::Line));
+        let mut picture = drawing(Drawing::new(1.0, 1.0)).spread_out();
+        for down in [0.0, 0.5, 1.0] {
+            let rule = Drawing::default().line(vec![[0.0, down], [1.0, down]], 1.0, Color::Line);
+            picture = picture.draws(rule);
         }
-        for (at, one) in self.lines.iter().enumerate().filter(|(_, own)| own.points.len() > 1) {
-            let (points, color) = (&one.points, one.color);
+        let drawn = self.lines.iter().enumerate().filter(|(_, line)| line.points.len() > 1);
+        for (at, Line { points, color, .. }) in drawn {
+            let color = *color;
             // Shades of more than one line would only be mud.
             if self.lines.len() == 1 {
-                own = own.area("under", |own| own.path(under(points, ends)).fill(shade(color)));
+                picture =
+                    picture.area("under", |area| area.path(under(points, ends)).fill(shade(color)));
             }
-            own = own.area(at, |own| own.path(line(points, ends)).edge(2.0, color).round_ends());
+            picture = picture
+                .area(at, |area| area.path(line(points, ends)).edge(2.0, color).round_ends());
         }
-        own.width(share(1.0)).height(share(1.0))
+        picture.width(share(1.0)).height(share(1.0))
     }
 
     /// The line under the pointer, a dot on each line, and the tip.
@@ -120,18 +124,18 @@ impl Chart {
         let across = over.x().over(0.0, 1.0);
         let rule = column(()).fill(Color::EDGE).width(1.0).height(share(1.0));
         let mut all = vec![rule.at(across.clone(), 0.0)];
-        for one in &self.lines {
-            let down = |own: fn(f32) -> f32| {
-                let steps = steps.iter().filter(|at| **at < one.points.len());
-                let places = steps.map(|at| place(*at, &one.points, ends));
-                over.x().along(places.map(|[x, y]| (x, own(y))).collect::<Vec<_>>())
+        for Line { points, color, .. } in &self.lines {
+            let down = |along: fn(f32) -> f32| {
+                let steps = steps.iter().filter(|at| **at < points.len());
+                let places = steps.map(|at| place(*at, points, ends));
+                over.x().along(places.map(|[x, y]| (x, along(y))).collect::<Vec<_>>())
             };
             // It stands on its point with its middle.
-            let dot = column(()).size(DOT).corners(Corners::Round).fill(one.color);
-            let dot = dot.edge(2.0, Color::Surface).at(across.clone(), down(|own| own));
+            let dot = column(()).size(DOT).corners(Corners::Round).fill(*color);
+            let dot = dot.edge(2.0, Color::Surface).at(across.clone(), down(|share| share));
             let half = DOT / 2.0;
             all.push(
-                dot.shift(over.x().over(-half, half), down(|own| own.mul_add(DOT, -DOT / 2.0))),
+                dot.shift(over.x().over(-half, half), down(|share| share.mul_add(DOT, -DOT / 2.0))),
             );
         }
         let mut tip = Vec::new();
@@ -141,18 +145,16 @@ impl Chart {
                     .muted(),
             );
         }
-        for one in &self.lines {
-            let numbers = steps.iter().filter_map(|at| one.points.get(*at));
-            let numbers = over.names(numbers.map(|own| number(*own)));
-            tip.push(
-                row((dot(one.color), small(one.name.clone()), text(numbers).strong())).gap(6.0),
-            );
+        for Line { name, points, color } in &self.lines {
+            let numbers = steps.iter().filter_map(|at| points.get(*at));
+            let numbers = over.names(numbers.map(|value| number(*value)));
+            tip.push(row((dot(*color), small(name.clone()), text(numbers).strong())).gap(6.0));
         }
         let tip =
             column(tip).gap(2.0).pad(Space::Small).fill(Color::Surface).edge(1.0, Color::EDGE);
         // It stands at the foot where a line is high, so it lies over none of its points.
         let highest = |at: usize| {
-            self.lines.iter().map(|own| place(at, &own.points, ends)[1]).fold(1.0, f32::min)
+            self.lines.iter().map(|line| place(at, &line.points, ends)[1]).fold(1.0, f32::min)
         };
         let count = self.count();
         let foot = steps.iter().map(|at| (share_of(*at, count), f32::from(highest(*at) < 0.5)));
@@ -165,8 +167,8 @@ impl Chart {
 /// Where the step `at` of so many stands, in shares of the way.
 fn share_of(at: usize, steps: usize) -> f32 {
     #[expect(clippy::cast_precision_loss, reason = "a chart has a few hundred points")]
-    let own = at as f32 / steps.saturating_sub(1).max(1) as f32;
-    own
+    let share = at as f32 / steps.saturating_sub(1).max(1) as f32;
+    share
 }
 
 fn dot(color: Color) -> View {
@@ -174,9 +176,9 @@ fn dot(color: Color) -> View {
 }
 
 /// Whole numbers whole, others with one digit behind the point.
-fn number(own: f32) -> String {
-    let places = usize::from(own.fract().abs() > 0.05);
-    crate::words::decimal(own.into(), places)
+fn number(value: f32) -> String {
+    let places = usize::from(value.fract().abs() > 0.05);
+    crate::words::decimal(value.into(), places)
 }
 
 impl Component for Chart {
@@ -184,8 +186,8 @@ impl Component for Chart {
         let (ends, group) = (self.ends(), format!("chart {}", self.name));
         let (steps, count) = (self.steps(), self.count());
         let over = pointer(&group).stops(steps.iter().map(|at| share_of(*at, count)));
-        let seen = |own: View| {
-            own.hidden().when(within(&group, Hover | FocusWithin), Painted::shown).eases(90)
+        let seen = |view: View| {
+            view.hidden().when(within(&group, Hover | FocusWithin), Painted::shown).eases(90)
         };
         let follows = self.at_the_pointer(ends, &over, &steps).into_iter().map(seen);
         let plot = stack(std::iter::once(self.drawn(ends)).chain(follows).collect::<Vec<_>>());
@@ -193,11 +195,11 @@ impl Component for Chart {
         let plot = if self.on_pick.is_heard() {
             // The line under the pointer says enough: it gets no ground of what is clicked.
             plot.on(Click, over.picks(Self::pick))
-                .when(Hover, |own| own.fill(Color::Rgba(0, 0, 0, 0)))
+                .when(Hover, |look| look.fill(Color::Rgba(0, 0, 0, 0)))
         } else {
             plot
         };
-        let words = |own: String| small(own).muted().one_line();
+        let words = |words: String| small(words).muted().one_line();
         let sides = column((words(number(ends[1])), spacer(), words(number(ends[0]))));
         let sides = sides.height(self.height).align(Align::End);
         let foot = match (self.names.first(), self.names.last()) {
@@ -206,7 +208,7 @@ impl Component for Chart {
             }
             _ => Vec::new(),
         };
-        let key = |own: &Line| row((dot(own.color), small(own.name.clone()))).gap(6.0);
+        let key = |line: &Line| row((dot(line.color), small(line.name.clone()))).gap(6.0);
         let keys = if self.lines.len() > 1 {
             vec![row(self.lines.iter().map(key).collect::<Vec<_>>()).gap(Space::Medium)]
         } else {

@@ -97,20 +97,20 @@ pub struct Ranging {
 
 impl Ranging {
     /// How far an arrow goes, and where it lands.
-    pub fn step(mut self, own: f64) -> Self {
-        self.own.step = own;
+    pub fn step(mut self, size: f64) -> Self {
+        self.own.step = size;
         self
     }
 
     /// Said behind the number by a screen reader: `%`.
-    pub fn unit(mut self, own: impl Into<String>) -> Self {
-        self.own.unit = own.into();
+    pub fn unit(mut self, unit: impl Into<String>) -> Self {
+        self.own.unit = unit.into();
         self
     }
 
     /// How the pointer turns it: the place across is the number unless this says otherwise.
-    pub fn by(mut self, own: Turn) -> Self {
-        self.own.by = own;
+    pub fn by(mut self, turn: Turn) -> Self {
+        self.own.by = turn;
         self
     }
 
@@ -165,8 +165,8 @@ type Follows = dyn FnOnce(View<[f64; 2]>) -> View<[f64; 2]>;
 
 impl Pointing {
     /// How far an arrow goes, and where it lands, across and down.
-    pub fn step(mut self, own: [f64; 2]) -> Self {
-        self.own.step = own;
+    pub fn step(mut self, size: [f64; 2]) -> Self {
+        self.own.step = size;
         self
     }
 

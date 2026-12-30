@@ -47,11 +47,9 @@ pub enum About {
     Clips(Vec<ClipId>),
     /// What the wall shows, by the add-on's own key.
     Shown(String),
-    /// What the wall shows, and how the user narrowed it.
-    Wall {
-        clips: Vec<ClipId>,
-        filter: WallFilter,
-    },
+    /// The wall as the app told of it last ([`ToHost::Wall`]). A change of it is the same subject,
+    /// so a view of it goes on.
+    Wall,
     /// A game with all its clips.
     Library(String),
     Frames {
@@ -65,6 +63,19 @@ pub enum About {
         drawn: Blob,
     },
     Own(Blob),
+}
+
+/// What the wall shows ([`crate::place::Wall`]), as the app tells it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShownWall {
+    /// Its [`WallFilter::shown`] is the key of `shown_by` alone.
+    pub filter: WallFilter,
+    /// The add-on whose own list narrows the wall.
+    pub shown_by: Option<String>,
+    /// Its clips in its order.
+    pub clips: Vec<ClipId>,
+    pub all: u32,
 }
 
 /// Who opened the pipe.
@@ -120,6 +131,9 @@ pub enum ToHost {
     },
     /// These clips changed; an empty list means anything may have.
     ClipsChanged(Vec<ClipId>),
+    /// What the wall shows by now, for whoever is asked about it ([`About::Wall`]). It comes when
+    /// it changed and somebody is asked.
+    Wall(Box<ShownWall>),
     Switch {
         addon: String,
         is_on: bool,

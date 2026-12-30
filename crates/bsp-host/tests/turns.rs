@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use backspin_contract::clip::{ClipId, Span, Time};
 use backspin_contract::link::{
-    About, AddonState, Condition, FromHost, GAME_INTERFACE, SPEAKS, ToHost, Who,
+    About, AddonState, Condition, FromHost, GAME_INTERFACE, SPEAKS, ShownWall, ToHost, Who,
 };
 use backspin_contract::message::{FromAddon, GameRun, Level, RunId, Ticket, ViewId, topic};
 use backspin_contract::op::{ClipOp, Fault, FaultKind, MediaOp, Op, RecorderOp, SignIn, Target};
@@ -555,6 +555,20 @@ fn a_view_of_a_long_list_gets_the_clip_that_changed_alone() {
     place.clip(3, &own(3).replace("Ace on Mirage", "Clutch"), 1);
     app.send(ToHost::ClipsChanged(vec![ClipId(3)]));
     assert_eq!(words(), ["changed"]);
+}
+
+#[test]
+fn a_view_of_the_wall_is_asked_again_when_that_shows_something_else() {
+    let place = Place::new("wall");
+    let module = Module::new(setup()).on("Show", "", vec![shown()]);
+    place.package("own", &module.made(), Some(setup()));
+    let _host = place.host(Limits::default(), Seams::default());
+    let app = place.app(Who::App);
+    app.switch("own", true);
+    app.show(1, "own", "page", About::Wall);
+    app.shown(1);
+    app.send(ToHost::Wall(Box::new(ShownWall { all: 3, ..ShownWall::default() })));
+    app.shown(1);
 }
 
 #[test]

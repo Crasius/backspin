@@ -110,9 +110,7 @@ impl Given for OnWall {
     const GIVES: Gives = Gives::Wall;
     fn given(about: &Subject) -> Option<Cow<'_, Self>> {
         match about {
-            Subject::Wall { clips, filter } => {
-                Some(Cow::Owned(Self { clips: clips.clone(), filter: filter.clone() }))
-            }
+            Subject::Wall(wall) => Some(Cow::Owned(Self::new(wall.clone()))),
             _ => None,
         }
     }

@@ -324,10 +324,15 @@ About
   | Clip (ClipId)
   | Clips (Vec<ClipId>)
   | Shown (String)
-  | Wall clips: Vec<ClipId> filter: WallFilter
+  | Wall
   | Library (String)
   | Frames clip: ClipId from: Span step_us: u32 count: u32 surface: u8 drawn: Blob
   | Own (Blob)
+ShownWall
+  filter?: WallFilter
+  shown_by?: Option<String>
+  clips?: Vec<ClipId>
+  all?: u32
 Who
   | App
   | Recorder
@@ -341,6 +346,7 @@ ToHost
   | Answer ask: u64 result: Result<Blob, Fault>
   | Progress ask: u64 data: Blob
   | ClipsChanged (Vec<ClipId>)
+  | Wall (Box<ShownWall>)
   | Switch addon: String is_on: bool
   | Allow addon: String permission: crate::package::Permission is_allowed: bool
   | SaveSettings addon: String game?: Option<String> values: Blob
@@ -474,6 +480,7 @@ Question
   | AboutInput (ClipId)
   | Input clip: ClipId from: Span to: Span
   | Described
+  | OnWall wall: u64 first: u32 count: u32
 Answer
   | Now (Time)
   | Offset (i32)
@@ -489,6 +496,7 @@ Answer
   | AboutInput (Option<Box<input::About>>)
   | Input (Option<Box<input::Input>>)
   | Described (Box<Described>)
+  | OnWall (Vec<Clip>)
   | Newer (and whatever is newer)
 Words
   language?: String
@@ -800,11 +808,16 @@ Subject
   | Clip (Box<Clip>)
   | Clips (Vec<Clip>)
   | Shown (String)
-  | Wall clips: Vec<Clip> filter: WallFilter
+  | Wall (Wall)
   | Library game: String clips: Vec<Clip>
   | Frames clip: Box<Clip> from: Span step_us: u32 count: u32 drawn: Box<Drawn>
   | Own (Blob)
   | Newer (and whatever is newer)
+Wall
+  id?: u64
+  filter?: WallFilter
+  count?: u32
+  all?: u32
 WallFilter
   game?: Option<String>
   moment?: Option<MomentFilter>

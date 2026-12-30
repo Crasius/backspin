@@ -422,7 +422,9 @@ pub(crate) fn reads_clips() {
 /// Asks for a fact; a view that asks is drawn again when the fact changes.
 pub(crate) fn ask(question: Question) -> Answer {
     let outside = match &question {
-        Question::Clip(_) | Question::Clips(_) | Question::Described => Some(Outside::Clips),
+        Question::Clip(_) | Question::Clips(_) | Question::OnWall { .. } | Question::Described => {
+            Some(Outside::Clips)
+        }
         Question::Settings { .. } | Question::HasSecret(_) => Some(Outside::Settings),
         Question::Running => Some(Outside::Running),
         Question::Words => Some(Outside::Words),

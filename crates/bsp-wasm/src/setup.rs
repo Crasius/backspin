@@ -13,7 +13,7 @@ use backspin_contract::clip::{Clip, ClipId, Span, Time};
 use backspin_contract::message::{FromAddon, GameRun, Level, RunId, ToAddon, ViewId};
 use backspin_contract::op::{Answer, Question, Words};
 use backspin_contract::package::Setup;
-use backspin_contract::place::{Contribution, Does, Place, Subject, WallFilter};
+use backspin_contract::place::{Contribution, Does, Place, Subject, Wall, WallFilter};
 
 use crate::{Code, Engine, Instance, Limits, Unusable};
 
@@ -134,8 +134,8 @@ fn subject_of_area(name: &str, one: Clip) -> Option<Subject> {
         Gives::Clip => Subject::Clip(Box::new(one)),
         Gives::Clips => Subject::Clips(vec![one]),
         Gives::Wall => {
-            let filter = WallFilter { game: Some(one.game.clone()), ..WallFilter::default() };
-            Subject::Wall { clips: vec![one], filter }
+            let filter = WallFilter { game: Some(one.game), ..WallFilter::default() };
+            Subject::Wall(Wall { id: 0, filter, count: 1, all: 1 })
         }
     })
 }

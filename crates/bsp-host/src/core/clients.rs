@@ -135,7 +135,8 @@ impl Core {
             ToHost::Run { addon, contribution, about } => {
                 self.start(&addon);
                 if let Some(click) = self.clicked(client, &addon) {
-                    self.wake(&addon, Letter::Run { click, contribution, about });
+                    let wall = self.parts.shared.wall();
+                    self.wake(&addon, Letter::Run { click, contribution, about, wall });
                 }
             }
             ToHost::Answer { ask, result } => self.answered(client, ask, result),
@@ -145,6 +146,7 @@ impl Core {
                 }
             }
             ToHost::ClipsChanged(clips) => self.parts.librarian.look(clips),
+            ToHost::Wall(shown) => self.wall_changed(*shown),
             ToHost::Switch { addon, is_on } => self.switch(&addon, is_on),
             ToHost::Allow { addon, permission, is_allowed } => {
                 if let Some(own) = self.addons.get_mut(&addon) {

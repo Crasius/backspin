@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use backspin_contract::Blob;
 use backspin_contract::clip::ClipId;
-use backspin_contract::link::About;
+use backspin_contract::link::{About, ShownWall};
 use backspin_contract::message::{FromAddon, ToAddon};
 use backspin_contract::op::{Answer, ClipOp, Fault, Question};
 use backspin_contract::package::Package;
@@ -20,6 +20,7 @@ use ureq::http::Uri;
 use crate::keep::{By, Keep};
 use crate::library::{Desk, Library};
 use crate::runner::input::Inputs;
+use crate::runner::walls::Wall;
 use crate::world::World;
 use crate::{runner, takeover};
 
@@ -60,6 +61,7 @@ pub(crate) fn handle(native: &mut Native, message: &ToAddon) -> Result<Vec<FromA
 pub struct Clips {
     library: Library,
     desk: Desk,
+    wall: Wall,
 }
 
 impl Clips {
@@ -67,7 +69,12 @@ impl Clips {
         let library = Library::default();
         let mut desk = Desk::new(paths, PathBuf::new(), library.clone(), Box::new(|_| {}));
         desk.scan();
-        Self { library, desk }
+        Self { library, desk, wall: Wall::default() }
+    }
+
+    /// The wall shows this by now.
+    pub fn wall_shows(&mut self, shown: ShownWall) {
+        self.wall = Wall { id: self.wall.id + 1, shown };
     }
 
     /// Reads these again; an empty list means all.
@@ -80,9 +87,9 @@ impl Clips {
         self.desk.change(addon, op)
     }
 
-    /// What a view about `about` gets; `None` when its one clip is gone.
-    pub fn subject(&self, about: About) -> Option<Subject> {
-        runner::subject(about, &self.library.clips())
+    /// What a view of `addon` about `about` gets; `None` when its one clip is gone.
+    pub fn subject(&self, addon: &str, about: About) -> Option<Subject> {
+        runner::subject(about, &self.library.clips(), (addon, &self.wall))
     }
 }
 
@@ -135,6 +142,9 @@ impl Kept {
             }
             Question::Clips(query) => Answer::Clips(library.find(query, &self.id)),
             Question::Described => Answer::Described(Box::new(library.described().clone())),
+            Question::OnWall { first, count, .. } => {
+                Answer::OnWall(clips.wall.clips(&library, *first, *count))
+            }
             Question::Settings { game } => Answer::Settings(self.keep.settings(game.as_deref())),
             Question::Saved(name) => Answer::Saved(self.keep.saved(name)),
             Question::HasSecret(name) => Answer::HasSecret(self.keep.has_secret(name)),

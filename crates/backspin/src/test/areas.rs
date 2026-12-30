@@ -56,7 +56,8 @@ impl AboutArea<OnWall> for &str {
     fn subject<T: Addon>(self, app: &TestApp<T>) -> Subject {
         let game = Some(self.to_owned());
         let clips = app.library.find(&Query { game: game.clone(), ..Query::default() });
-        Subject::Wall { clips, filter: WallFilter { game, ..WallFilter::default() } }
+        let clips = clips.into_iter().map(|clip| clip.id).collect();
+        Subject::Wall(app.library.wall(WallFilter { game, ..WallFilter::default() }, clips))
     }
 }
 

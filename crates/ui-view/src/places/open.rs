@@ -55,7 +55,7 @@ pub(super) fn kept_name((addon, contribution, about): &Key) -> Option<String> {
         About::Clip(_)
         | About::Clips(_)
         | About::Shown(_)
-        | About::Wall { .. }
+        | About::Wall
         | About::Frames { .. }
         | About::Own(_) => return None,
     };

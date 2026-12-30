@@ -52,7 +52,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use backspin_contract::clip::ClipId;
-use backspin_contract::link::{AddonState, FromHost, JobState, ToHost};
+use backspin_contract::link::{AddonState, FromHost, JobState, ShownWall, ToHost};
 use backspin_contract::message::ViewId;
 use backspin_contract::op::Fault;
 use backspin_contract::package::{Permission, SettingValue, SettingValues};
@@ -101,6 +101,8 @@ pub struct Places {
     /// The host that asked and worked is gone since the last look.
     is_host_gone: Cell<bool>,
     changed_clips: RefCell<Option<Vec<ClipId>>>,
+    /// The wall as the host was told of it last ([`Places::wall_shows`]).
+    wall: RefCell<Option<Box<ShownWall>>>,
     changed_pictures: RefCell<Vec<(String, String)>>,
     jobs: RefCell<Vec<JobState>>,
     failed: RefCell<Vec<(String, String)>>,
@@ -152,6 +154,7 @@ impl Places {
             cancelled: RefCell::default(),
             is_host_gone: Cell::new(false),
             changed_clips: RefCell::default(),
+            wall: RefCell::default(),
             changed_pictures: RefCell::default(),
             jobs: RefCell::default(),
             failed: RefCell::default(),
@@ -204,6 +207,9 @@ impl Places {
                 // A new host knows none of our views: each is shown to it again. What the one
                 // before it asked and worked on ended with it.
                 self.forget_host();
+                if let Some(wall) = &*self.wall.borrow() {
+                    self.link.send(ToHost::Wall(wall.clone()));
+                }
                 self.heard(addons);
                 self.show_again();
             }

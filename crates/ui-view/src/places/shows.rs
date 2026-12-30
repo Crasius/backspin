@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use backspin_contract::decode;
-use backspin_contract::link::{About, ToHost};
+use backspin_contract::link::{About, ShownWall, ToHost};
 use backspin_contract::message::ViewId;
 use backspin_contract::place::{Content, Does, Place, Stands};
 use backspin_contract::view::Value;
@@ -250,6 +250,17 @@ impl Places {
     pub fn done_with(&self, added: &Added, about: &About) -> u64 {
         let key = (added.addon.clone(), added.contribution.id.clone(), about.clone());
         self.open.borrow().get(&key).map_or(0, |open| open.done)
+    }
+
+    /// What the wall shows by now, before anybody is asked about it ([`About::Wall`]) or runs for
+    /// it. The host is told only of a change.
+    pub fn wall_shows(&self, wall: ShownWall) {
+        let mut told = self.wall.borrow_mut();
+        if told.as_deref() != Some(&wall) {
+            let wall = Box::new(wall);
+            self.link.send(ToHost::Wall(wall.clone()));
+            *told = Some(wall);
+        }
     }
 
     /// Picks a contribution that runs: a menu entry, a command, a tool.

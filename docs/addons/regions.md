@@ -80,6 +80,16 @@ fn bracket(&self, id: MatchId) -> View {
 - `match/below` is a region inside `match`. Whoever replaces `match` can put it into their view.
 - Which of them other add-ons use you cannot see, so a name stays once it is out.
 
+## The library
+
+An area of the library is about the wall: how the user narrowed it, how many clips that leaves, and the clips by their places. A list asks for those in view, so it is as quick with ten thousand clips as with ten:
+
+```rust
+fn table(&self, wall: &OnWall) -> View {
+    list(wall.count, 32.0, |at| wall.clip(at).map(|clip| self.line(&clip)))
+}
+```
+
 ## In a test
 
 ```rust

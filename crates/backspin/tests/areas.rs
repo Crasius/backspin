@@ -53,7 +53,8 @@ impl Coach {
     }
 
     fn list(&self, wall: &OnWall) -> View {
-        text(format!("{} clips", wall.clips.len()))
+        let head = text(format!("{} of {} clips", wall.count, wall.all));
+        column((head, list(wall.count, 20.0, |at| wall.clip(at).map(|clip| text(&*clip.title)))))
     }
 
     fn length(&self, clips: &[Clip]) -> View {
@@ -168,7 +169,7 @@ fn a_method_takes_what_its_area_is_about() {
     let mut app = TestApp::<Coach>::new();
     let clips = [app.clip(clip("cs2")), app.clip(clip("cs2"))];
     assert!(app.wrapped(area::QUICK, ()).sees("Good evening"));
-    assert!(app.replaced(area::LIBRARY, "cs2").sees("2 clips"));
+    assert!(app.replaced(area::LIBRARY, "cs2").sees("2 of 2 clips"));
     assert!(app.wrapped(area::LIBRARY_SELECTION, clips).sees("2 picked"));
 
     let mut app = TestApp::<ByName>::new();

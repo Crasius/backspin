@@ -58,6 +58,9 @@ const AGAIN: Duration = Duration::from_millis(1);
 /// The time between two passes of a window nobody sees.
 const TICK: TimeSpan = TimeSpan::from_millis(100);
 
+/// Why a device that did not fail in a call is made anew.
+const LOST: &str = "the driver or the desktop took it away";
+
 /// Why the window stops.
 #[derive(Debug, thiserror::Error)]
 pub enum Problem {
@@ -235,6 +238,12 @@ impl Open {
         Ok(())
     }
 
+    /// The device or what the desktop shows of it is gone. Nobody says so but for a paint message, so the
+    /// window asks whenever it may be.
+    fn is_lost(&self) -> bool {
+        self.screen.as_ref().is_some_and(Screen::is_lost)
+    }
+
     /// The desktop refused the last frame, and nothing else is due before `most` is over.
     fn insist(&mut self, most: Option<Duration>) -> Result<(), Problem> {
         let Some(screen) = &mut self.screen else { return Ok(()) };
@@ -307,9 +316,9 @@ impl Open {
         if let Some(size) = self.edge.next_size() {
             return self.draw_ahead(size);
         }
-        // Windows damages a window whose composition lost its device.
-        if self.screen.as_ref().is_some_and(Screen::is_lost) {
-            return device::lose(self, &"the driver took the device away");
+        // Windows asks for a paint when the desktop lost what it shows (`crate::platform::tree`).
+        if self.is_lost() {
+            return device::lose(self, &LOST);
         }
         if !self.edge.is_looping() || self.sight == Sight::Minimized {
             return Ok(());
@@ -375,6 +384,9 @@ impl Open {
         if size.contains(&0) || self.sight == Sight::NotYet {
             return Ok(());
         }
+        if self.is_lost() {
+            return device::lose(self, &LOST);
+        }
         let is_held = self.held.take() == Some(size);
         if !is_held {
             if self.screen.as_ref().is_none_or(|screen| screen.size() == size) {
@@ -405,10 +417,14 @@ impl Open {
     }
 
     /// The displays changed: their modes, their cards or which there are.
-    pub(crate) fn displays_changed(&mut self) {
+    pub(crate) fn displays_changed(&mut self) -> Result<(), Problem> {
         self.display = self.window.current_monitor().map(|display| display.hmonitor());
         self.fit_display();
+        if self.is_lost() {
+            return device::lose(self, &LOST);
+        }
         device::look(self);
+        Ok(())
     }
 
     fn fit_display(&mut self) {
@@ -538,6 +554,12 @@ impl Open {
     #[cfg(test)]
     pub(crate) fn has(&self) -> (bool, bool) {
         (self.screen.is_some(), self.cover.is_there())
+    }
+
+    /// The desktop takes away what it shows of the window.
+    #[cfg(test)]
+    pub(crate) fn take_tree(&mut self) {
+        self.screen.as_mut().expect("the window has a device").take_tree();
     }
 
     /// The chain of the interface, for a test of what its display does.

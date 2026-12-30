@@ -130,9 +130,15 @@ impl Screen {
         self.chain.size()
     }
 
-    /// Whether the driver took the device away.
+    /// Whether the driver took the device away, or the desktop the tree on it.
     pub(crate) fn is_lost(&self) -> bool {
-        self.drawer.gpu.removal().is_some()
+        self.drawer.gpu.removal().is_some() || self.tree.is_lost()
+    }
+
+    /// Takes the tree away, as the desktop does.
+    #[cfg(test)]
+    pub(crate) fn take_tree(&mut self) {
+        self.tree.take();
     }
 
     pub(crate) fn lacks_film(&self) -> bool {

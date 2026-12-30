@@ -12,6 +12,12 @@
 //!   queued. A stamp is therefore late or early by less than that time, the sums are exact, and
 //!   a steady stream fills the same 1 ms bins as before. Video frames are 4 to 17 ms apart, so
 //!   a period of 2 ms stays well inside one frame.
+//! - **Rest** ([`Rest`]). After [`REST_AFTER`] drains in a row that brought nothing the timer
+//!   stops, and the next report wakes the thread as a message would. Before that report is read,
+//!   the thread looks which window is in front, so the first input after a pause is never kept
+//!   for a game the user has left meanwhile. The stamps of that drain start at the wake-up
+//!   ([`super::InputCapture::woke`]), not at the drain before the pause. A mouse of 125 Hz
+//!   reports every 8 ms and never lets the timer rest while it moves.
 //! - **Capacity (RS-ENG-03).** A [`RawBatch`] is made once and holds what one read of the
 //!   queue can bring ([`RawQueue::capacity`]); the window thread reads again while a read says
 //!   that more waits, and those later reads of one drain stamp their reports at the drain's own
@@ -28,6 +34,28 @@ use super::{RawKey, RawMouse};
 /// the cost is the wake-ups, 500 a second, and a gap between two stamps stays
 /// below the period plus one bin.
 pub const DRAIN_PERIOD: Duration = Duration::from_millis(2);
+
+/// The drains in a row without a report after which the timer rests (ours): 16 ms.
+const REST_AFTER: u32 = 8;
+
+/// When the drain's timer runs (module doc, Rest).
+#[derive(Debug, Default)]
+pub(crate) struct Rest {
+    empty: u32,
+}
+
+impl Rest {
+    /// A drain brought `reports`; true when the timer has nothing to wake for any more.
+    pub(crate) const fn drained(&mut self, reports: usize) -> bool {
+        self.empty = if reports == 0 { self.empty + 1 } else { 0 };
+        self.empty >= REST_AFTER
+    }
+
+    /// The timer runs again.
+    pub(crate) const fn over(&mut self) {
+        self.empty = 0;
+    }
+}
 
 /// The stamp of report `index` of `count` reports that came between `from` and `to`: evenly
 /// spread, the last one at `to` (module doc, Stamps). A `from` after `to` stamps all at `to`.
@@ -91,6 +119,9 @@ pub trait RawQueue {
     /// Takes the queued reports into the empty `batch`, oldest first; true when more may wait.
     /// An error means the queue cannot be read this way at all.
     fn read(&mut self, batch: &mut RawBatch) -> io::Result<bool>;
+
+    /// Whether a report waits to be read.
+    fn waits(&mut self) -> bool;
 }
 
 /// What a session's drains counted; part of its line in the log file.
@@ -98,6 +129,8 @@ pub trait RawQueue {
 pub struct DrainStats {
     /// Reads of the queue, the empty ones included.
     pub drains: u64,
+    /// How often a report ended the timer's rest.
+    pub rests: u64,
     /// The most reports one read brought.
     pub largest: u64,
     /// Mouse reports that came as a message of their own while the game was in front: before

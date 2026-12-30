@@ -24,6 +24,8 @@ fn recorded() -> Capture {
 /// of what Windows queues for a real mouse. No input is synthesised (AC-03).
 struct FedQueue {
     reports: Receiver<RawReport>,
+    /// A report [`RawQueue::waits`] found.
+    next: Option<RawReport>,
     /// The fed movements not read yet.
     left: i64,
     /// Told once the last one was read.
@@ -37,7 +39,8 @@ impl RawQueue for FedQueue {
 
     fn read(&mut self, batch: &mut RawBatch) -> io::Result<bool> {
         while !batch.is_full() {
-            let Ok(report) = self.reports.try_recv() else { return Ok(false) };
+            let next = self.next.take().or_else(|| self.reports.try_recv().ok());
+            let Some(report) = next else { return Ok(false) };
             batch.push(report);
             self.left -= 1;
             if self.left == 0 {
@@ -46,6 +49,11 @@ impl RawQueue for FedQueue {
             }
         }
         Ok(true)
+    }
+
+    fn waits(&mut self) -> bool {
+        self.next = self.next.take().or_else(|| self.reports.try_recv().ok());
+        self.next.is_some()
     }
 }
 
@@ -76,7 +84,7 @@ fn feed(rate: u32) -> Fed {
     let (feeder, fed) = sync_channel(1 << 16);
     let reports = i64::from(rate) * i64::try_from(FEED.as_secs()).unwrap();
     let (drained, all_read) = sync_channel(1);
-    let queue = FedQueue { reports: fed, left: reports, drained };
+    let queue = FedQueue { reports: fed, next: None, left: reports, drained };
     let window_clock = Arc::clone(&clock);
     let window_thread = move || {
         let window = HiddenWindow::create(window_clock, || {}, Some(capture)).unwrap();

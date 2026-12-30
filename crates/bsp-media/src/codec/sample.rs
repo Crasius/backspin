@@ -11,8 +11,8 @@ use super::{av1, nal};
 /// message or two beside it. Our own number.
 const LISTED: usize = 16;
 
-/// Where a frame's first [`LISTED`] NAL units lie in it, a place the caller keeps for the next
-/// frame. The units of one with more are looked for again wherever its sample goes.
+/// Where a frame's first 16 NAL units lie in it, a place the caller keeps for the next frame. The
+/// units of one with more are looked for again wherever its sample goes.
 pub type Units = [Range<usize>; LISTED];
 
 /// The MP4 sample of one encoded frame (module doc).

@@ -242,7 +242,7 @@ fn copy(bench: &Bench, entry: &ClipEntry) -> Result<Stored, Failure> {
     let verified = copy.verified;
     // As the file is now: the copy may have changed while the video went.
     let before = library::read_entry(&entry.video_path).ok().and_then(|now| copy_of(bench, &now));
-    let mut copy = copy.in_place_of(before);
+    let copy = copy.in_place_of(before);
     let of_us = |copy: &CloudCopy| copy.clone().into_copy_of(bench.addon.clone(), &bench.label);
     let was = of_us(&copy);
     let recorded = record(entry, was.clone())
@@ -251,11 +251,13 @@ fn copy(bench: &Bench, entry: &ClipEntry) -> Result<Stored, Failure> {
         tracing::warn!("The journal of clip {} stays: {error}", entry.id);
     }
     if verified && !copy.left.is_empty() {
-        if let Err(error) = delete_left(bench.target.as_ref(), entry.id, &mut copy) {
-            tracing::warn!("Of the replaced copy of clip {} something stays: {error}", entry.id);
-        }
-        let patch = CopyPatch::Renew { was, now: of_us(&copy) };
-        if let Err(error) = library::patch_copy(&entry.sidecar_path, entry.id, &patch) {
+        let mut alone = copy.clone();
+        let tidied = delete_left(bench.target.as_ref(), entry.id, &mut alone);
+        let patch = CopyPatch::Renew { was, now: of_us(&alone) };
+        if let Err(error) = tidied {
+            // The copy goes on naming it, so the job for what changed tries again and tells the user.
+            tracing::info!("The replaced copy of clip {} is not gone yet: {error}", entry.id);
+        } else if let Err(error) = library::patch_copy(&entry.sidecar_path, entry.id, &patch) {
             tracing::warn!("Clip {} still names its replaced copy: {error}", entry.id);
         }
     }

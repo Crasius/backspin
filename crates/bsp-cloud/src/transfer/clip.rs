@@ -3,7 +3,8 @@
 //! [`Transfer::upload_clip`] sends the video, then the picture, the input track and the sidecar,
 //! under `<game folder>/<file name>`, the names they have in the clips folder, or the first that is
 //! free there (`crate::target`, A name that is taken); what lies beside the video has the video's.
-//! When somebody else takes one of these names meanwhile, all of it goes under another one. It returns
+//! When somebody else takes one of these names meanwhile, all of it goes under another one, and what
+//! went before stays there (`crate::journal`, What it leaves). It returns
 //! the [`CloudCopy`] of the video, with what the target has of the files beside it.
 //!
 //! A long recording that went up verified gets its layout object right after the video
@@ -110,7 +111,7 @@ impl UploadingClip<'_, '_> {
         if let Err(TransferError::Target(error)) = &ended
             && error.is(Problem::Taken)
         {
-            self.take_back(clip);
+            forget(clip);
         }
         ended.map(|()| copy)
     }
@@ -133,11 +134,8 @@ impl UploadingClip<'_, '_> {
                 let label = object_name(file)?;
                 Small(&self.0).file((extension, file), Place::Label(&label), clip.checksum)
             } else {
-                Beside { transfer: &self.0, clip: clip.clip, checksum: clip.checksum }.send(
-                    copy,
-                    (extension, file),
-                    true,
-                )
+                Beside { transfer: &self.0, clip: clip.clip, checksum: clip.checksum }
+                    .send(copy, (extension, file))
             };
             let sent = match sent {
                 // The user removed the input data while the video went.
@@ -180,7 +178,6 @@ impl UploadingClip<'_, '_> {
     /// Records in `copy` what `went` up beside the video under `extension`, and in the clip's journal
     /// for the next try.
     fn note(&self, clip: &ClipUpload<'_>, copy: &mut CloudCopy, (extension, went): (&str, Sent)) {
-        let made = went.is_own.then(|| went.own.clone());
         let own = went.own;
         if self.target.names_objects() {
             copy.beside.insert(extension.to_owned(), own.object);
@@ -191,21 +188,20 @@ impl UploadingClip<'_, '_> {
         journal.beside.clone_from(&copy.beside);
         journal.objects.clone_from(&copy.objects.beside);
         journal.sent.clone_from(&copy.sent);
-        journal.made.extend(made);
         if let Err(error) = journal.save(clip.journal) {
             tracing::warn!("The journal of clip {} could not be written: {error}", clip.clip);
         }
     }
+}
 
-    /// Deletes what this upload made of `clip`, which is not whole and gets another name, and its
-    /// journal.
-    fn take_back(&self, clip: &ClipUpload<'_>) {
-        if let Some(journal) = Journal::load(clip.journal) {
-            self.0.take_all_back(&journal);
-        }
-        if let Err(error) = journal::remove(clip.journal) {
-            tracing::warn!("The journal of clip {} could not be removed: {error}", clip.clip);
-        }
+/// Removes the journal of `clip`, which is not whole and gets another name. What is there of it stays
+/// (`crate::journal`, What it leaves).
+fn forget(clip: &ClipUpload<'_>) {
+    if let Some(journal) = Journal::load(clip.journal) {
+        journal.say_left();
+    }
+    if let Err(error) = journal::remove(clip.journal) {
+        tracing::warn!("The journal of clip {} could not be removed: {error}", clip.clip);
     }
 }
 

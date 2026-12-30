@@ -24,13 +24,8 @@
 //! PC, the user. A new file gets a name no file there has with any extension, upper and lower case
 //! alike, and the rename at the end replaces nothing: whatever came meanwhile stays
 //! ([`Problem::Taken`]). A file that takes the place of another one does so only while that one is the
-//! very file that is meant (Deleting, below). Two names that differ in upper and lower case alone are
-//! one file ([`Target::is_one_name`]).
-//!
-//! # Another folder
-//! The user may pick another one, and it may be a copy of the one before: a backup, a new NAS. The
-//! records of the copies do not say in which of the two they lie, so the storage says since when the
-//! folder is this one ([`ShareTarget::there_since`]), and what is only due to go stays where it is.
+//! very file that is meant (Deleting, below). Two names may be one file, in other letters or as the
+//! short name Windows gives a long one, so the files are compared ([`Target::is_one`]).
 //!
 //! # Deleting
 //! From the look at a file to its end nobody can write to it or put another one in its place: it is
@@ -40,6 +35,11 @@
 //!   recorded as its version; or
 //! - where that differs, for a backup or a move to another disk changes it too, by all of its bytes,
 //!   read back and held against the recorded sum.
+//!
+//! What goes by itself ([`Target::retire`]) also has to be the very file that was recorded, on its drive
+//! and with its number there: the user may pick a backup of the folder or another drive, and the same
+//! bytes there are another copy. So one without such a record, of an earlier build or in a folder whose
+//! file system numbers no files, never goes by itself.
 //!
 //! A video goes only where the sidecar beside it names its clip ([`Target::names`]): without one, or
 //! with one that does not read, it is somebody else's.
@@ -102,20 +102,22 @@ use std::time::SystemTime;
 
 use bsp_i18n::{Kept, Text, kept, text};
 use bsp_model::ids::ClipId;
-use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
-use bsp_store::library::HeldFile;
+use bsp_store::library::{FileIdentity, HeldFile};
 use serde::Deserialize;
 
 use super::{
-    ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, Recorded, RemoteRef,
-    RemoteStat, Resume, Session, Sink, Target, TargetError, TargetTraits, Unfinished, names,
+    ByteRange, HeldPiece, Hold, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, Recorded,
+    RemoteRef, RemoteStat, Resume, Session, Sink, Target, TargetError, TargetTraits, Unfinished,
+    names,
 };
 use crate::limit::Limits;
 use crate::transfer::{PART_SIZE, PartPlan};
 use crate::verify::{Crc64Nvme, bare_etag, expected_etag, md5_kind};
 use errors::of_io;
 use files::Going;
+
+const DELETE: Text = text!("share.delete");
 
 /// A file as it was written (module doc, Proof).
 struct Made {
@@ -149,8 +151,6 @@ pub struct ShareTarget {
     made: Mutex<Option<Made>>,
     /// The user's; none of its own holds a folder on this PC.
     limits: Limits,
-    /// Module doc, Another folder.
-    since: Option<WallTime>,
 }
 
 impl std::fmt::Debug for ShareTarget {
@@ -179,15 +179,7 @@ impl ShareTarget {
             cuts: Mutex::new(HashMap::new()),
             made: Mutex::default(),
             limits: Limits::default(),
-            since: None,
         })
-    }
-
-    /// The same target, the user's folder only `since` then (module doc, Another folder).
-    #[must_use]
-    pub fn there_since(mut self, since: Option<WallTime>) -> Self {
-        self.since = since;
-        self
     }
 
     /// The same target under the user's `limits`, when it is on another computer (module doc, The
@@ -263,15 +255,25 @@ impl ShareTarget {
     /// The recorded file `own`, held so that nobody writes to it or takes its name (module doc,
     /// Deleting); [`Problem::Replaced`] when another one has the name.
     fn held_as(&self, own: &Recorded, what: Text) -> Result<HeldFile, TargetError> {
+        self.held_if(own, what, |_file| true)
+    }
+
+    /// The same for a file that `may_be` it, which is asked before any of it is read back.
+    fn held_if(
+        &self,
+        own: &Recorded,
+        what: Text,
+        may_be: impl Fn(&File) -> bool,
+    ) -> Result<HeldFile, TargetError> {
         let path = self.path_of(&own.object)?;
         let failed = |error| self.failed(&error, what);
         let held = HeldFile::open(&path).map_err(failed)?;
         let len = held.file().metadata().map_err(failed)?.len();
-        let is_as_long = len == own.stat.size.as_bytes();
-        let version = files::version_of(held.file()).filter(|_| is_as_long);
+        let may_be = len == own.stat.size.as_bytes() && may_be(held.file());
+        let version = files::version_of(held.file()).filter(|_| may_be);
         let is_known = version.is_some() && version == own.stat.version;
-        let is_it = is_known
-            || is_as_long && own.stat.matches(&self.read_back(&path, Some(&own.stat.etag))?);
+        let is_it =
+            is_known || may_be && own.stat.matches(&self.read_back(&path, Some(&own.stat.etag))?);
         if is_it {
             return Ok(held);
         }
@@ -654,30 +656,36 @@ impl Target for ShareTarget {
         }
     }
 
-    fn is_one_name(&self, one: &str, other: &str) -> bool {
-        one.to_lowercase() == other.to_lowercase() || one.to_uppercase() == other.to_uppercase()
+    fn is_one(&self, one: &str, other: &str) -> Result<bool, TargetError> {
+        self.connect()?;
+        let which = |name| match FileIdentity::at(&self.path_of(name)?) {
+            Ok(own) => Ok(Some(own)),
+            Err(error) if errors::problem_of(&error) == Problem::Missing => Ok(None),
+            Err(error) => Err(self.failed(&error, text!("share.read"))),
+        };
+        let (one, other) = (which(one)?, which(other)?);
+        Ok(one.is_some() && one == other)
     }
 
     /// As for a delete (module doc, Deleting): the file that was recorded is not read again.
-    fn holds(&self, own: &Recorded) -> Result<bool, TargetError> {
+    fn hold(&self, own: &Recorded) -> Result<Option<Hold>, TargetError> {
         self.connect()?;
         match self.held_as(own, text!("share.read")) {
-            Ok(_held) => Ok(true),
-            Err(error) if matches!(error.problem, Problem::Missing | Problem::Replaced) => {
-                Ok(false)
-            }
+            Ok(held) => Ok(Some(Hold { _file: Some(held) })),
+            Err(error) if matches!(error.problem, Problem::Missing | Problem::Replaced) => Ok(None),
             Err(error) => Err(error),
         }
     }
 
-    fn since(&self) -> Option<WallTime> {
-        self.since
+    fn delete(&self, own: &Recorded) -> Result<(), TargetError> {
+        self.connect()?;
+        self.held_as(own, DELETE)?.delete().map_err(|error| self.failed(&error, DELETE))
     }
 
-    fn delete(&self, own: &Recorded) -> Result<(), TargetError> {
-        const WHAT: Text = text!("share.delete");
+    fn retire(&self, own: &Recorded) -> Result<(), TargetError> {
         self.connect()?;
-        self.held_as(own, WHAT)?.delete().map_err(|error| self.failed(&error, WHAT))
+        let held = self.held_if(own, DELETE, |file| files::is_of(file, own))?;
+        held.delete().map_err(|error| self.failed(&error, DELETE))
     }
 
     fn hang_up(&self) {

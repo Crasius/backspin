@@ -12,9 +12,7 @@ use crate::id::Id;
 use crate::look::{self, LEAST_WORDS};
 use crate::plain::Parts;
 use crate::stage::Stage;
-use crate::view::{
-    Long, Own, View, address, before_each, child_id, gives_way, stands, takes_click,
-};
+use crate::view::{Long, Own, View, address, before_each, child_id, stands, takes_click};
 
 pub(crate) struct Row;
 
@@ -168,7 +166,7 @@ impl Part<'_> {
 fn parts_of<'d, S: Stage<'d>>(view: &mut View<'d, S>, row: &'d Node, id: Id) -> Vec<Part<'d>> {
     let mut all = Vec::with_capacity(row.children.len());
     for (index, node) in row.children.iter().enumerate() {
-        if matches!(node.kind, Kind::Nothing) && !view.columns.contains_key(&address(node)) {
+        if node.kind.is_nothing() && !view.columns.contains_key(&address(node)) {
             continue;
         }
         let own = view.own(node);
@@ -353,7 +351,7 @@ fn side_by_side<'d, S: Stage<'d>>(
         left += (row.gap[0] + between) * before;
         let Part { node: child, id, own } = part;
         let align = stands(&own, align);
-        let is_tall = align == Align::Stretch || gives_way(child);
+        let is_tall = align == Align::Stretch || view.gives_way(on, child);
         let height = if is_tall {
             rect.height()
         } else {

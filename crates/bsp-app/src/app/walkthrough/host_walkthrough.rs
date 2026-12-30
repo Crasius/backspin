@@ -49,9 +49,15 @@ fn host() -> FakeHost {
 
 /// The app on `host` with a few clips.
 pub(super) fn start(name: &str, host: &FakeHost, left: &UiState) -> Stage {
+    let clips = [Clip::new(1), Clip::new(2).days_ago(1), Clip::new(3).days_ago(1)];
+    start_with(name, host, left, &clips)
+}
+
+/// The app on `host` with `clips`.
+pub(super) fn start_with(name: &str, host: &FakeHost, left: &UiState, clips: &[Clip]) -> Stage {
     let world = World::new(name);
     world.recorder.serve();
-    world.write_clips(&[Clip::new(1), Clip::new(2).days_ago(1), Clip::new(3).days_ago(1)]);
+    world.write_clips(clips);
     world.write_ui_state(left);
     let mut parts = world.parts();
     parts.host = host.parts();

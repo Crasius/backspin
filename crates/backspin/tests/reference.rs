@@ -6,6 +6,7 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
+use backspin::contract::area::{ALL, Gives, Side};
 use quote::ToTokens;
 use syn::{Attribute, FnArg, Item, ItemImpl, Signature, TraitItem, Type, Visibility};
 
@@ -71,8 +72,9 @@ const TYPES: [(&str, &str, &[&str]); 52] = [
 ];
 
 /// The modules whose functions an add-on calls; what each is for.
-const MODULES: [(&str, &str); 10] = [
+const MODULES: [(&str, &str); 11] = [
     ("view", "Widgets"),
+    ("region", "Areas and regions, in a view"),
     ("app", "The app and the PC"),
     ("clips", "Clips"),
     ("recorder", "The recorder"),
@@ -92,6 +94,12 @@ the same words. Every place is a method of `Setup`: [places.md](places.md), or t
 
 Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 ";
+
+const AREAS: &str = "\
+## The areas of the app
+
+What `app.region(..)`, `app.wrap(..)` and `app.replace(..)` take first: [regions.md](regions.md). \
+Every one can be wrapped. One of a later version can be named already; until Backspin has it, nothing is shown there.";
 
 #[test]
 fn the_reference_says_what_the_code_says() {
@@ -129,6 +137,7 @@ fn written(root: &Path) -> String {
         assert!(!rows.is_empty(), "`{name}` is not there any more");
         table(&mut page, rows);
     }
+    writeln!(page, "\n{AREAS}\n\n{}", areas(root)).unwrap();
     let icons = backspin::contract::icons::ALL.iter();
     let icons = icons.map(|icon| format!("`{}`", icon.0.to_uppercase())).collect::<Vec<_>>();
     let icons = icons.join(", ");
@@ -138,6 +147,41 @@ fn written(root: &Path) -> String {
     )
     .unwrap();
     page
+}
+
+/// A row for each area of the app: its constant, its name, and what it takes.
+fn areas(root: &Path) -> String {
+    let source = std::fs::read_to_string(root.join("src/area.rs")).unwrap();
+    let consts =
+        syn::parse_file(&source).unwrap().items.into_iter().filter_map(|item| match item {
+            Item::Const(own) => Some((own.ident.to_string(), own.ty.to_token_stream().to_string())),
+            _ => None,
+        });
+    let consts: Vec<(String, String)> = consts.collect();
+    assert_eq!(consts.len(), ALL.len(), "each area has a constant");
+    let mut page =
+        "| `area::` | Name | About | Beside | Instead | |\n|---|---|---|---|---|---|\n".to_owned();
+    for own in ALL {
+        let name = own.name.trim_start_matches("backspin/").to_uppercase().replace(['/', '-'], "_");
+        assert!(consts.iter().any(|(own, _)| *own == name), "`area::{name}` is missing");
+        let about = match own.gives {
+            Gives::Nothing => "",
+            Gives::Clip => "`&Clip`",
+            Gives::Clips => "`&[Clip]`",
+            Gives::Wall => "`&OnWall`",
+        };
+        let beside = match own.beside {
+            None => "",
+            Some(Side::Above) => "above",
+            Some(Side::Below) => "below",
+            Some(Side::InLine) => "in its row",
+        };
+        let instead = if own.is_replaced { "yes" } else { "" };
+        let later = if own.is_drawn { "" } else { "in a later version" };
+        writeln!(page, "| `{name}` | `{}` | {about} | {beside} | {instead} | {later} |", own.name)
+            .unwrap();
+    }
+    page.trim_end().to_owned()
 }
 
 /// The names of the keys, which a macro makes, with the methods of one.

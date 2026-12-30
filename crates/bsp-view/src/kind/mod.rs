@@ -66,6 +66,8 @@ pub(crate) enum Gives {
     Way,
     /// Where one of its parts does.
     WithParts,
+    /// The painter knows ([`Stage::own_gives_way`]).
+    AsItIs,
 }
 
 /// Whether it can stand in a card of a settings page ([`column`]).
@@ -167,7 +169,7 @@ macro_rules! widget {
             item::Item,
             list::List,
             nothing::{Nothing, Spacer},
-            own::{Clips, Control, Finds, Player, Region, Sentence, Shelf, Tick},
+            own::{Area, Clips, Control, Finds, Player, Sentence, Shelf, Tick},
             picture::Picture,
             progress::Progress,
             qr::Qr,
@@ -191,7 +193,7 @@ macro_rules! widget {
             }};
         }
         match &$node.kind {
-            Kind::Nothing => run!(Nothing),
+            Kind::Nothing | Kind::Newer => run!(Nothing),
             Kind::Spacer => run!(Spacer),
             Kind::Divider => run!(Divider),
             Kind::Row => run!(Row),
@@ -260,7 +262,7 @@ macro_rules! widget {
                 run!(Clips { clips, in_one_line: *in_one_line })
             }
             Kind::Player(clip) => run!(Player(*clip)),
-            Kind::Region { .. } => run!(Region),
+            Kind::Region { .. } | Kind::Original => run!(Area),
         }
     }};
 }

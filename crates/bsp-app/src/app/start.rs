@@ -27,12 +27,13 @@ use super::ui_state::{StateFile, WindowWatch};
 use super::words::Words;
 use super::{App, Parts, addons, exports, host, quick, recodes, split, stage, ui_state};
 
-/// The add-ons as the user left them.
+/// The add-ons as the user left them, and who has which area of the app.
 fn host_of(parts: &mut Parts, ctx: &egui::Context) -> Host {
     let state = &parts.ui_state.value;
     let line = std::mem::replace(&mut parts.host, host::HostParts::none());
     let mut host = Host::new(line, ctx, !state.setup_seen);
     host.looks = Looks::new(state.look.clone());
+    host.places.set_picks(state.areas.clone());
     host
 }
 

@@ -93,7 +93,7 @@ pub(in crate::stage) fn is_alone(here: &Here) -> bool {
 
 /// Draws the part that stands alone in `rect`; whether there is one.
 pub(super) fn alone(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) -> bool {
-    let part = shown(&stage.here).find(|(_, node)| node.look.is_alone);
+    let part = shown(stage.here).find(|(_, node)| node.look.is_alone);
     let (Some((added, node)), Some(painter)) = (part, &mut stage.painter) else { return false };
     let about = adds::about(stage.session.entry.id);
     let room = rect.shrink2(vec2(SIDE_PAD, 0.0));

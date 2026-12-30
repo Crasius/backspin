@@ -3,12 +3,12 @@
 use std::sync::LazyLock;
 
 use backspin_contract::clip::ClipId;
+use backspin_contract::encode;
 use backspin_contract::message::{ToAddon, ViewId};
 use backspin_contract::place::Content;
 use backspin_contract::view::{
     self, BoardPart, Kind, MenuEntry, Node, On, PickRow, Spot, Takes, Value,
 };
-use backspin_contract::{Blob, encode};
 
 use super::seen::{Eyes, words};
 use super::{Place, SHOTS, TestApp};
@@ -395,15 +395,6 @@ fn rows(node: &Node) -> Vec<&PickRow> {
         _ => &[],
     };
     own.iter().chain(node.children.iter().flat_map(rows)).collect()
-}
-
-/// The places a view opens to others, with what each is about.
-pub(super) fn regions(node: &Node) -> Vec<(&String, &Blob)> {
-    let own = match &node.kind {
-        Kind::Region { name, subject } => Some((name, subject)),
-        _ => None,
-    };
-    own.into_iter().chain(node.children.iter().flat_map(regions)).collect()
 }
 
 pub(super) fn entry(entries: &[MenuEntry], name: &str) -> Option<u32> {

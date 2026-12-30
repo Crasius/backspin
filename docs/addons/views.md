@@ -22,7 +22,7 @@ fn page(&self) -> View {
 | Pictures | `icon`, `picture`, `asset("pictures/a.png")`, `letters("Ahri")`, `drawing`, `qr` |
 | Input | `button`, `link`, `toggle`, `switch`, `check`, `field`, `number`, `slider`, `select`, `segments`, `tabs`, `menu`, `picker`, `board` |
 | Many things | `list`, `keyed_list`, `item` |
-| Of the app | `clip_grid`, `player`, `region` |
+| Of the app | `clip_grid`, `player`, `region`, `original` |
 | Ready made | `kit::chart`, `kit::ring`, `kit::avatar`, `kit::tiles`, `kit::rating`, `kit::feed` and [more](design.md#the-kit) |
 | Meanwhile | `progress`, `skeleton`, `empty` |
 

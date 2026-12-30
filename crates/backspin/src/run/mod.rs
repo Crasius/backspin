@@ -59,6 +59,8 @@ pub(crate) trait Program {
     fn owner(&self) -> Rc<dyn Any>;
     /// Its method as the author wrote it, `Glow::details`; empty for a closure.
     fn method(&self, contribution: &str) -> Option<String>;
+    /// The area it stands around or instead of.
+    fn area(&self, contribution: &str) -> Option<String>;
     fn draw(&self, contribution: &str) -> Option<Draw>;
     /// Whether these are entries of a clip's menu that depend on the clip.
     fn is_menu(&self, contribution: &str) -> bool;
@@ -451,6 +453,11 @@ pub(crate) fn ask(question: Question) -> Answer {
 /// Goes on with what was started from outside a message: a test.
 pub(crate) fn go_on() -> Vec<FromAddon> {
     end_turn()
+}
+
+/// The area the view that is being drawn stands around or instead of.
+pub(crate) fn stands_in() -> Option<String> {
+    with(|own| own.views.borrow().get(&own.drawing.get()?)?.area.clone())
 }
 
 /// A number no other ticket, task or sheet of this add-on has.

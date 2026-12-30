@@ -128,14 +128,16 @@ fn after(own: &Kind) -> Option<Kind> {
         Kind::List { .. } => Kind::Clips { clips: vec![ClipId(1)], in_one_line: true },
         Kind::Clips { .. } => Kind::Player(ClipId(1)),
         Kind::Player(_) => Kind::Region { name: "region".into(), subject: Blob::default() },
-        Kind::Region { .. } => Kind::Board {
+        Kind::Region { .. } => Kind::Original,
+        Kind::Original => Kind::Board {
             size: [16.0, 9.0],
             step: 0.0,
             parts: vec![BoardPart { label: "part".into(), size: [4.0; 2], ..BoardPart::default() }],
             picked: String::new(),
             may_overlap: false,
         },
-        Kind::Board { .. } => return None,
+        Kind::Board { .. } => Kind::Newer,
+        Kind::Newer => return None,
     };
     Some(next)
 }

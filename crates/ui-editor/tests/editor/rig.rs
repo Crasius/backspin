@@ -371,7 +371,7 @@ fn frame(ui: &mut egui::Ui, shell: &mut Shell) {
         shell.overlays.begin_frame(editor);
         &shell.overlays.places
     };
-    let painter = ui_view::Painter { places, pictures: &mut pictures, parts: &mut parts };
+    let painter = ui_view::Painter::new(places, &mut pictures, &mut parts);
     let shown = editor.show(&mut stage, &mut shell.toasts, Some(painter));
     shell.toast_rect = ui_widgets::feedback::toast::show(ui.ctx(), &mut shell.toasts, shown.toasts);
     shell.places = Some(shown.places);

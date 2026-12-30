@@ -1,0 +1,92 @@
+# Areas and regions
+
+Every part of Backspin is an area with a name: the player, its picture, its timeline, a page of the settings. An add-on can stand beside one, around it or instead of it, and what it shows there can hold other areas again. A view of your own can open regions, and other add-ons do the same with those.
+
+| Line | What the user sees |
+|---|---|
+| `app.region(area::PLAYER_CONTROLS, Self::again)` | Yours beside what is there |
+| `app.wrap(area::PLAYER_CONTROLS, "Key guide", Self::keys)` | What is there, with yours around it |
+| `app.replace(area::PLAYER, "Coach", Self::player)` | Yours instead of it, once the user picked it |
+
+All areas stand in the [reference](reference.md#the-areas-of-the-app), with what each takes. Type `area::` and the editor lists them.
+
+## Around an area
+
+`original()` is what stood there before. Put it where it goes, and yours beside, above or over it:
+
+```rust
+fn keys(&self) -> View {
+    column((original(), small("Space plays, I and O set the ends")))
+}
+```
+
+What several add-ons put around one area lies in each other. Whatever comes later in a `stack` lies over what is before it, for the eye and for the pointer.
+
+## Instead of an area
+
+The title is what the user picks it by. Your view can put every area that lies inside the one it replaces wherever it wants it, and leave out the rest:
+
+```rust
+fn player(&self, clip: &Clip) -> View {
+    row((
+        column((self.notes(clip), region(area::PLAYER_DETAILS).grow())).width(300.0),
+        column((region(area::PLAYER_PICTURE).grow(), region(area::PLAYER_TIMELINE))).grow(),
+    ))
+}
+```
+
+- The areas are the app's own. Playing, cutting, the keys and the screen reader work as before, and what other add-ons have in an area comes with it.
+- Say `.grow()` for a part that takes the room there is, as the picture does.
+- What others have in an area you leave out stands behind a small "More" at the end of yours.
+- `original()` works here too: a banner over the player as it was.
+- An add-on that is switched on gets the areas nobody has. For any other the user picks.
+
+`addons/examples/coach` is a whole player of this kind.
+
+## When you have nothing to say
+
+Return `None`, and the area is as it was. The same happens while your add-on has not answered yet, when it stops, and when the user switches it off. So there is no loading state to draw.
+
+```rust
+fn after_an_ace(&self, clip: &Clip) -> Option<View> {
+    let is_ace = clip.moments.iter().any(|own| own.is("ace"));
+    is_ace.then(|| column((heading("Ace"), original().grow())))
+}
+```
+
+## Regions of your own
+
+Open one in `setup`, and put it into a view. `.about(..)` says what it is about, `.or(..)` what stands there by itself:
+
+```rust
+region("match").about(&own.id).or(self.scoreboard(own))
+```
+
+Anybody can now add to it, wrap it or replace it, and you do nothing more for that:
+
+```rust
+app.region("league-of-legends/match", Self::tips);
+app.replace("league-of-legends/match", "Bracket", Self::bracket);
+```
+
+```rust
+fn bracket(&self, id: MatchId) -> View {
+    column((title(format!("Match {id}")), original()))
+}
+```
+
+- You write the short name, everybody else the one with your add-on's id before it.
+- What it is about arrives as a value of its own type; a method that does not need it leaves it out.
+- `match/below` is a region inside `match`. Whoever replaces `match` can put it into their view.
+- Which of them other add-ons use you cannot see, so a name stays once it is out.
+
+## In a test
+
+```rust
+let player = app.replaced(area::PLAYER, clip);
+assert!(player.sees("Notes"));
+assert!(player.areas().contains(&"backspin/player/picture"));
+assert_eq!(player.leaves_out(), ["backspin/player/controls", "backspin/player/actions"]);
+```
+
+`app.wrapped(..)` and `app.docked(..)` look at what stands around an area and beside it, and `.has_original()` says whether the area itself is still in it.

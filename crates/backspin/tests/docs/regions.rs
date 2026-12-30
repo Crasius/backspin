@@ -1,0 +1,77 @@
+//! The examples of `regions.md`.
+
+use backspin::prelude::*;
+use backspin::region::Region;
+
+type MatchId = u64;
+
+struct Match {
+    id: MatchId,
+}
+
+#[derive(Default)]
+struct Coach;
+
+impl Addon for Coach {
+    fn setup(app: &mut Setup<Self>) {
+        app.wrap(area::PLAYER_CONTROLS, "Key guide", Self::keys);
+        app.wrap(area::PLAYER, "Ace", Self::after_an_ace);
+        app.replace(area::PLAYER, "Coach", Self::player);
+        app.region("league-of-legends/match", Self::tips);
+        app.replace("league-of-legends/match", "Bracket", Self::bracket);
+        app.opens("match");
+        app.page("matches", "Matches", Self::matches);
+    }
+}
+
+impl Coach {
+    fn keys(&self) -> View {
+        column((original(), small("Space plays, I and O set the ends")))
+    }
+
+    fn player(&self, clip: &Clip) -> View {
+        row((
+            column((self.notes(clip), region(area::PLAYER_DETAILS).grow())).width(300.0),
+            column((region(area::PLAYER_PICTURE).grow(), region(area::PLAYER_TIMELINE))).grow(),
+        ))
+    }
+
+    fn notes(&self, clip: &Clip) -> View {
+        section("Notes", text(&clip.title))
+    }
+
+    fn after_an_ace(&self, clip: &Clip) -> Option<View> {
+        let is_ace = clip.moments.iter().any(|own| own.is("ace"));
+        is_ace.then(|| column((heading("Ace"), original().grow())))
+    }
+
+    fn matches(&self) -> View {
+        column([self.own_match(&Match { id: 1 })])
+    }
+
+    fn own_match(&self, own: &Match) -> View<Region> {
+        region("match").about(&own.id).or(self.scoreboard(own))
+    }
+
+    fn scoreboard(&self, own: &Match) -> View {
+        text(format!("Match {}", own.id))
+    }
+
+    fn tips(&self, id: MatchId) -> View {
+        text(format!("Tips for {id}"))
+    }
+
+    fn bracket(&self, id: MatchId) -> View {
+        column((title(format!("Match {id}")), original()))
+    }
+}
+
+#[test]
+fn a_test_sees_what_stands_in_an_area() {
+    let mut app = backspin::test::TestApp::<Coach>::new();
+    let clip = app.clip(backspin::test::clip("cs2"));
+    let player = app.replaced(area::PLAYER, clip);
+    assert!(player.sees("Notes"));
+    assert!(player.areas().contains(&"backspin/player/picture"));
+    assert_eq!(player.leaves_out(), ["backspin/player/controls", "backspin/player/actions"]);
+}

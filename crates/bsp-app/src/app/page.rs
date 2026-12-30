@@ -85,11 +85,7 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) -> PageOut {
                 let (stage, notes) = (&mut app.stage, (&mut app.toasts, &mut app.exports));
                 let mut parts = host::parts::AppParts::new(&app.library, &app.pictures);
                 let view = frame::View { t: reveal, is_over };
-                let painter = Painter {
-                    places: &app.host.places,
-                    pictures: &mut app.pictures,
-                    parts: &mut parts,
-                };
+                let painter = Painter::new(&app.host.places, &mut app.pictures, &mut parts);
                 let show = |ui: &mut Ui| stage.show(ui, notes, painter);
                 out.editor = frame::stage_view(ui, body, view, show);
                 let done = parts.done();
@@ -203,11 +199,8 @@ fn show_settings(app: &mut App, ui: &mut Ui, rect: Rect, current: Page, out: &mu
     match current {
         Page::Settings(section) => {
             host::games::follow(app);
-            let mut painter = Painter {
-                places: &app.host.places,
-                pictures: &mut app.pictures,
-                parts: &mut NoParts,
-            };
+            let mut parts = NoParts;
+            let mut painter = Painter::new(&app.host.places, &mut app.pictures, &mut parts);
             let (settings, link) = (&mut app.settings, &app.link);
             out.settings =
                 settings.show(&mut page, section, &app.settings_query, link, &mut painter);

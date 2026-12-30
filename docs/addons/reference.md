@@ -307,8 +307,8 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.on_click(action: impl Action<T,(), M>)` | What a click does. |
 | `.on_arrive(action: impl Action<T, bool, M>)` | What happens when the user comes to it: `true` once it is on the screen, `false` when the pointer is back in the window, as after a look at the browser. |
 | `.on_remove(action: impl Action<T, A, M>)` | What the `×` does that stands on a chip then; for `tokens` the handler gets the word. |
-| `.shows(key: impl ToString, title: impl Into<String>, clips: impl IntoIterator<Item = ClipId>)` | Puts these clips on the wall when it is clicked, at once and without asking the add-on. |
-| `.showing(shows: Shows)` | `View::shows` with what your handlers open too: `app::open(Target::Wall(shows))`. |
+| `.shows(key: impl ToString, title: impl Into<String>, clips: impl Lists<T, M>)` | Puts the clips on the wall that a method of yours says, `Self::best`, when it is clicked. |
+| `.showing(shows: Shows, clips: impl Lists<T, M>)` | `View::shows` with the words your handlers open too: `app::open(Target::Wall(shows))`. |
 | `.when_empty((icon, title): (Icon, impl Into<String>), text: impl Into<String>, way: impl Into<String>)` | What stands on the wall while `View::shows` has no clip: a title, how clips get there, and the button that leads back to all clips. |
 | `.renamed(action: impl Action<T, String, M>)` | Lets the user type over its label, with F2 or a double click; the handler gets the new one. |
 | `.renaming(is_renaming: bool)` | Asks for its name right now: the label is a field with the keyboard in it for as long as this says so. |
@@ -1238,6 +1238,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.wall(game: &str) -> Vec<Group>` | How the clips of a game stand on the wall. |
 | `.wall_as(title: &str, game: &str) -> Vec<Group>` | The same with an arrangement picked by its title. |
 | `.wall_part(clips: impl IntoIterator<Item = ClipId>) -> Vec<Group>` | What stands over `clips` where they are not the whole of their group. |
+| `.rail_clips(key: impl ToString) -> Vec<ClipId>` | The clips a line of the rail puts on the wall, by its key in `shows`. |
 | `.card(clip: ClipId) -> Option<Card>` | What the add-on says on a clip's card. |
 | `.moments(clip: ClipId) -> Vec<Mark>` | The moments the add-on puts on a clip's timeline. |
 | `.lane(title: &str, clip: ClipId) -> Vec<Mark>` | The marks in the lane of this title under a clip's timeline. |

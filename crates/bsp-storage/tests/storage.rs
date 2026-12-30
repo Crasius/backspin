@@ -87,6 +87,38 @@ fn net_a_folder_gets_the_clips_that_are_due_once_no_game_runs() {
     rig.until(|state| *state == StorageState::default());
 }
 
+/// Regression: the last word of an engine that ended came after the next one was asked for, and
+/// nobody could tell which of the two it was from.
+#[test]
+fn a_word_of_the_storage_says_which_start_of_the_engine_it_is_from() {
+    let rig = Rig::new("network-share", Arc::new(NoSigns));
+    let folder = |name: &str| {
+        let path = rig.dir.join(name).display().to_string();
+        Some(Said::new("NAS", Folder { path, ..Folder::default() }))
+    };
+    let first = rig.storage().declare(folder("nas"));
+    assert!(first.is_some());
+    rig.until(|_| true);
+    assert_eq!(rig.speaks.get(), first);
+    assert_eq!(rig.storage().declare(folder("other")), first, "it goes on with another folder");
+
+    assert_eq!(rig.storage().declare(None), None);
+    let second = rig.storage().declare(folder("nas"));
+    assert_ne!(second, first);
+    rig.until(|state| *state == StorageState::default());
+    assert_eq!(rig.speaks.get(), first, "its last word");
+    rig.until(|_| true);
+    assert_eq!(rig.speaks.get(), second);
+
+    // A place beyond the user's line has gates of its own.
+    let far = folder("nas").map(|own| Said { line: Some(Line::default()), ..own });
+    let third = rig.storage().declare(far);
+    assert!(third != second && third != first);
+    while rig.speaks.get() != third {
+        rig.until(|_| true);
+    }
+}
+
 /// The add-on signs the addresses and never sees a byte: a clip the user sends goes to the store
 /// at once, also in a game, and comes back from there. A service without room says so in the
 /// add-on's words, and no address leaves the engine.

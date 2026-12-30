@@ -95,7 +95,7 @@ impl Partial {
         ranges: PartPlan,
         now: WallTime,
     ) -> Result<Self, TransferError> {
-        let Bringing { copy, dest, map } = bringing;
+        let Bringing { copy, dest, map, .. } = bringing;
         if fs::exists(dest).unwrap_or(false) {
             let taken = io::ErrorKind::AlreadyExists.into();
             return Err(TransferError::file(text!("file.place"))(taken));
@@ -133,7 +133,7 @@ impl Partial {
 
     /// The file `own` names, when it is what is brought now.
     fn again(own: &Map, bringing: Bringing<'_>, now: WallTime) -> Option<Self> {
-        let Bringing { copy, dest, map } = bringing;
+        let Bringing { copy, dest, map, .. } = bringing;
         let ranges = PartPlan::with_part_size(copy.size, own.cut)?;
         if !own.is_of(copy, now) || own.file.parent() != dest.parent() {
             return None;

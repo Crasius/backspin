@@ -163,7 +163,8 @@ fn clips_go_to_the_folder_an_add_on_names_once_the_user_said_yes_to_it() {
     drop(newest);
     let ask = asked(&app).0;
     app.answer(ask, encode(&true));
-    app.state("theirs", |own| own.storage.is_some());
+    // The new engine may have been up before this window was asked.
+    app.stands("theirs", |own| own.storage.is_some());
     moves_clip(&pipe.replace("share", "theirs"), CLIP);
     assert_eq!(fs::read(&videos_in(&nas)[0]).unwrap(), vec![7; 5000]);
     drop(first);

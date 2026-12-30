@@ -8,7 +8,7 @@ use bsp_model::time::{QpcClock, TimeSpan, Timestamp};
 use super::tests::window_turn;
 use super::*;
 use crate::hotkeys::FOCUS_POLL;
-use crate::input::{DRAIN_PERIOD, RawBatch, RawMouse, RawQueue, RawReport, SessionSummary};
+use crate::input::{DRAIN_PERIOD, RawBatch, RawMouse, RawQueue, RawReport, SessionSummary, Shown};
 
 /// How long each rate of the feed runs.
 const FEED: Duration = Duration::from_secs(10);
@@ -57,6 +57,9 @@ impl RawQueue for FedQueue {
     }
 }
 
+/// The process of the recorded game.
+const GAME: u32 = 40;
+
 /// What one rate of the feed left behind.
 struct Fed {
     summary: SessionSummary,
@@ -79,7 +82,8 @@ fn feed(rate: u32) -> Fed {
     let clock: Arc<dyn Clock> = Arc::new(QpcClock);
     let started = clock.now();
     let (writer, reader) = InputLog::start(started, TimeSpan::from_secs(120));
-    let capture = InputCapture::new(writer, reader.clone());
+    let (_shown, front) = Shown::new(GAME);
+    let capture = InputCapture::new(writer, reader.clone(), front);
     let (ready, created) = sync_channel(1);
     let (feeder, fed) = sync_channel(1 << 16);
     let reports = i64::from(rate) * i64::try_from(FEED.as_secs()).unwrap();
@@ -90,13 +94,13 @@ fn feed(rate: u32) -> Fed {
         let window = HiddenWindow::create(window_clock, || {}, Some(capture)).unwrap();
         window.drain_from(Box::new(queue)).unwrap();
         window.set_poll(Some(FOCUS_POLL)).unwrap();
-        assert_eq!(HiddenWindow::keep_input(recorded(), true), None);
+        assert_eq!(window.keep_input(recorded(), Some(GAME)), None);
         window.set_drain(Some(DRAIN_PERIOD)).unwrap();
         ready.send(window.handle()).unwrap();
         let (mut summary, mut messages) = (None, 0);
         window.run(|_, event| match event {
             WindowEvent::Poll => {
-                assert_eq!(HiddenWindow::keep_input(recorded(), true), None);
+                assert_eq!(window.keep_input(recorded(), Some(GAME)), None);
                 ControlFlow::Continue(())
             }
             WindowEvent::Close => {
@@ -104,7 +108,7 @@ fn feed(rate: u32) -> Fed {
                 ControlFlow::Continue(())
             }
             WindowEvent::Mail => {
-                summary = HiddenWindow::keep_input(Capture::OFF, false);
+                summary = window.keep_input(Capture::OFF, None);
                 ControlFlow::Break(())
             }
             _ => ControlFlow::Continue(()),

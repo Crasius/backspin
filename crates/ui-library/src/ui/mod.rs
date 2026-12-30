@@ -445,7 +445,7 @@ pub(crate) fn show(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) {
     let (rail, full_rest) = added::rail::split(full, page, panel_width);
     if let Some(rail) = rail {
         added::rail::show(ui, rail, page, view);
-        // What was picked there stands on the wall in this frame.
+        // What was picked there is asked for, or stands on the wall, in this frame.
         page.derive();
     }
     let (wall, panel) = details::split(full_rest, page.state.details.is_open());

@@ -33,6 +33,8 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -64,7 +66,7 @@ pub(crate) struct Edge {
 
 struct Seen {
     next_size: Cell<Option<[u32; 2]>>,
-    is_looping: Cell<bool>,
+    is_looping: Arc<AtomicBool>,
     tell: Box<dyn Fn(News)>,
 }
 
@@ -73,9 +75,13 @@ const ID: usize = 0x5348;
 
 impl Edge {
     /// Takes the place in front of `window`'s procedures, so it is called after whoever changes what
-    /// the window's inside is. `tell` hears what is new on the window's thread.
-    pub(crate) fn watch(window: HWND, tell: Box<dyn Fn(News)>) -> Result<Self, DrawError> {
-        let is_looping = Cell::new(false);
+    /// the window's inside is. `tell` hears what is new on the window's thread; `is_looping` is kept up
+    /// to date for the others ([`Self::is_looping`]).
+    pub(crate) fn watch(
+        window: HWND,
+        is_looping: Arc<AtomicBool>,
+        tell: Box<dyn Fn(News)>,
+    ) -> Result<Self, DrawError> {
         let seen = Rc::new(Seen { next_size: Cell::new(None), is_looping, tell });
         let given = Rc::into_raw(Rc::clone(&seen)) as usize;
         // SAFETY: a window of this thread; `given` stays valid until `Drop` takes the place back.
@@ -91,7 +97,7 @@ impl Edge {
 
     /// Whether Windows runs a loop of its own (module doc).
     pub(crate) fn is_looping(&self) -> bool {
-        self.seen.is_looping.get()
+        self.seen.is_looping.load(Ordering::Relaxed)
     }
 
     /// Asks for a `RedrawRequested` in `after`, instead of what was asked before; false when Windows
@@ -162,11 +168,11 @@ unsafe extern "system" fn procedure(
             return answer;
         }
         WM_ENTERSIZEMOVE | WM_ENTERMENULOOP => {
-            seen.is_looping.set(true);
+            seen.is_looping.store(true, Ordering::Relaxed);
             // What is due by now comes from here on.
             paint_soon(window);
         }
-        WM_EXITSIZEMOVE | WM_EXITMENULOOP => seen.is_looping.set(false),
+        WM_EXITSIZEMOVE | WM_EXITMENULOOP => seen.is_looping.store(false, Ordering::Relaxed),
         WM_TIMER if w.0 == ID => {
             // SAFETY: the timer of `Edge::paint_in`. One that is gone already is as good.
             let _is_gone = unsafe { KillTimer(Some(window), ID) };

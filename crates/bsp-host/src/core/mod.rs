@@ -34,6 +34,7 @@ use backspin_contract::op::{Fault, Op};
 use backspin_contract::package::{Package, Permission};
 use bsp_ipc::{ClientId, FromClient};
 use bsp_model::time::Timestamp;
+use bsp_storage::storage::Start;
 use bsp_store::AppPaths;
 use bsp_store::packages::{Choice, Found};
 
@@ -140,9 +141,10 @@ pub(crate) enum Event {
         view: ViewId,
         content: Blob,
     },
-    /// A storage does something else now, or (not `is_up`) its engine ended.
+    /// The engine `start` of a storage does something else now, or (not `is_up`) it ended.
     Stored {
         addon: String,
+        start: Start,
         is_up: bool,
     },
     /// The storage of a removed add-on ended.
@@ -449,6 +451,7 @@ impl Core {
                 } else {
                     self.ended(&start.0, run, why, true);
                 }
+                self.let_clips_rest();
             }
             Event::Finished { key, result } => self.finish(&key, result),
             Event::Progress { key, data } => {
@@ -483,7 +486,7 @@ impl Core {
                     self.gave(view, &content);
                 }
             }
-            Event::Stored { addon, is_up } => self.stored(&addon, is_up),
+            Event::Stored { addon, start, is_up } => self.stored(&addon, start, is_up),
             Event::StorageGone(addon) => self.storage_gone(&addon),
             Event::Sign { addon, method, args, answer } => {
                 self.sign(&addon, method, args, answer);

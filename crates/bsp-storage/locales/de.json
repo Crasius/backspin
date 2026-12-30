@@ -31,7 +31,6 @@
     "moved_back_still_named": "Der Clip ist wieder auf diesem PC und von {place} gelöscht, aber seine Begleitdatei nennt die Kopie noch: {error}.",
     "video_stays": "Das Video bleibt auf diesem PC: {why}.",
     "video_left": "Das Video ist nicht mehr auf diesem PC; der Clip wird von {place} abgespielt.",
-    "no_fetch": "Der Clip ließ sich nicht laden: {error}.",
     "not_fetched": "Der Clip wurde nicht geladen: {error}.",
     "not_downloaded": "Der Clip wurde nicht heruntergeladen: {error}.",
     "not_read": "Der Clip ließ sich nicht lesen: {error}.",
@@ -70,8 +69,7 @@
   "stream": {
     "no_copy": "Dieser Clip hat keine geprüfte Kopie {at}.",
     "no_answer": "{place} antwortet nicht: {error}.",
-    "not_opened": "Der Clip ließ sich nicht öffnen: {error}.",
-    "no_pipes": "Die Verbindung zum Abspielen kam nicht zustande: {error}."
+    "not_opened": "Der Clip ließ sich nicht öffnen: {error}."
   },
   "work": {
     "no_journal": "Der Ordner für das Upload-Protokoll ließ sich nicht anlegen: {error}.",
@@ -149,6 +147,7 @@
       "replaced": "Dieser Clip wurde in {name} ersetzt und lässt sich von dort nicht abspielen.",
       "gone": "Dieser Clip ist nicht mehr in {name}.",
       "refused": "{name} hat den Clip nicht herausgegeben. Sieh auf der Seite in den Einstellungen nach.",
+      "unusable": "{name} gibt keine Teile dieses Clips heraus, deshalb lässt er sich von dort nicht abspielen. Hol ihn auf diesen PC zurück, um ihn anzusehen.",
       "cache_failed": "Der Ordner für Clips, die aus der Cloud abgespielt werden, ließ sich nicht beschreiben.",
       "send": "In {place} hochladen",
       "going": "Wird in {place} hochgeladen",

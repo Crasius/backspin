@@ -16,6 +16,9 @@
 //!   holds nothing but a thread that sleeps. It outlives a start of the add-on, and the package:
 //!   another version of it, or the same loaded again, is bound to the engine that is there
 //!   ([`Ties`]), so an open page hears how the clips go on.
+//! - **It is up by its own word alone** ([`Kept::is_up`]): each start of an engine has a number
+//!   (`bsp_storage::storage::Start`), and one that is ending while the user switches the add-on on
+//!   again says nothing about the next.
 
 use std::collections::BTreeSet;
 use std::io;
@@ -41,7 +44,7 @@ use bsp_model::time::{Clock, QpcClock};
 use bsp_storage::copies::hands::{FilmStrip, film_strip};
 use bsp_storage::export::{Exporter, Program};
 use bsp_storage::pacing::Pacing;
-use bsp_storage::storage::{Asked, AsksConnection, DrawsLayers, Ground, Signs, Storage};
+use bsp_storage::storage::{Asked, AsksConnection, DrawsLayers, Ground, Signs, Start, Storage};
 use bsp_store::packages::name_in_sidecars;
 
 use super::asks::{Ask, Asker};
@@ -102,7 +105,9 @@ pub(super) struct Kept {
     /// How it goes, for every start of the add-on.
     stored: Stored,
     said: Option<Said>,
-    /// Its engine runs: the app reaches it.
+    /// The engine that looks after what the add-on said last.
+    start: Option<Start>,
+    /// That one said that it runs: the app reaches it.
     is_up: bool,
     /// The place the user is asked about, with the question's number.
     asked: Option<(u64, String)>,
@@ -344,7 +349,8 @@ impl Core {
                 }
             };
             let (said, asked, refused) = (None, None, None);
-            let kept = Kept { storage, ties, stored, said, is_up: false, asked, refused };
+            let (start, is_up) = (None, false);
+            let kept = Kept { storage, ties, stored, said, start, is_up, asked, refused };
             self.storages.insert(id.to_owned(), kept);
         }
         self.storages.get_mut(id)
@@ -380,7 +386,6 @@ impl Core {
                 pacing: storages.pacing,
                 recorder_pipe: storages.recorder_pipe,
                 app_pipe: storage_pipe_name(&named)?,
-                data_pipes: named.clone(),
                 instance: storage_instance(&named)?,
                 secret: Arc::new(move |name| {
                     let own = secrets.read().unwrap_or_else(PoisonError::into_inner);
@@ -394,11 +399,11 @@ impl Core {
                 limits,
                 connection: storages.connection,
                 layers: draws,
-                tell: Arc::new(move |state| {
+                tell: Arc::new(move |start, state| {
                     let (addon, is_up) = (addon.clone(), state.is_some());
                     *stored.write().unwrap_or_else(PoisonError::into_inner) =
                         Some(state.unwrap_or_default());
-                    let _ending = events.send(Event::Stored { addon, is_up });
+                    let _ending = events.send(Event::Stored { addon, start, is_up });
                 }),
                 changed: Arc::new(move |clip| {
                     librarian.look(vec![backspin_contract::clip::ClipId(clip.as_u128())]);
@@ -413,7 +418,7 @@ impl Core {
         let Some(own) = self.addons.get(id) else { return };
         let Some(kept) = self.storages.get(id) else { return };
         let Some(mut said) = kept.said.clone() else {
-            kept.storage.declare(None);
+            self.declare(id, None);
             return self.ask_about(id, None);
         };
         let may = |asked| permission::allow(&own.package, &own.choice.refused, &asked).is_ok();
@@ -436,8 +441,20 @@ impl Core {
         if let Some(why) = closed {
             said.closed = Some(why.to_owned());
         }
-        kept.storage.declare(Some(said));
+        self.declare(id, Some(said));
         self.ask_about(id, unasked.filter(|_| !is_refused));
+    }
+
+    /// Hands `said` to the engine of `id`. Where another one takes over, nobody reaches it yet.
+    fn declare(&mut self, id: &str, said: Option<Said>) {
+        let Some(kept) = self.storages.get_mut(id) else { return };
+        let start = kept.storage.declare(said);
+        if kept.start != start {
+            kept.start = start;
+            if std::mem::take(&mut kept.is_up) {
+                self.untold = self.untold.max(Untold::Stand);
+            }
+        }
     }
 
     /// Asks the user about `place`, unless that is asked already; a question about another one
@@ -560,9 +577,10 @@ impl Core {
         kept.storage.ask(op, Asked { told, stop, answer });
     }
 
-    /// The engine has another state to tell.
-    pub(super) fn stored(&mut self, id: &str, is_up: bool) {
+    /// The engine `start` has another state to tell.
+    pub(super) fn stored(&mut self, id: &str, start: Start, is_up: bool) {
         if let Some(kept) = self.storages.get_mut(id)
+            && kept.start == Some(start)
             && std::mem::replace(&mut kept.is_up, is_up) != is_up
         {
             self.untold = self.untold.max(Untold::Stand);

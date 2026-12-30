@@ -10,12 +10,13 @@
 //!   82 %, the moments as 5 px dots in their kinds' colours with a 1 px dark ring.
 
 use egui::accesskit::Role;
-use egui::{Color32, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
+use egui::{Color32, Id, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2};
 use ui_theme::text;
 use ui_theme::theme::icons::{self, Icon};
 use ui_theme::theme::tokens::full;
 
 use super::{PALETTE, black, white};
+use crate::controls::filmstrip::Follow;
 use crate::controls::filmstrip::plates::{self, Plate};
 
 /// The pill's room: 16 inside at the left, 20 at the right, 10 between its parts.
@@ -131,15 +132,23 @@ pub fn flash(ui: &Ui, center: Pos2, icon: Icon, alpha: f32) {
     icons::paint(&painter, icon, center, full::FLASH_ICON, PALETTE.text_primary);
 }
 
-/// Paints the rest line along the foot of `rect`: `played` of it in the played white, and a dot
+/// Paints the rest line along the foot of `rect`: up to the playhead in the played white, and a dot
 /// in each colour of `dots` at its share of the line.
-pub fn rest_line(ui: &Ui, rect: Rect, played: f32, dots: impl Iterator<Item = (f32, Color32)>) {
+pub fn rest_line(
+    ui: &Ui,
+    rect: Rect,
+    follow: Follow<'_>,
+    dots: impl Iterator<Item = (f32, Color32)>,
+) {
     let line = Rect::from_min_max(pos2(rect.left(), rect.bottom() - full::REST_LINE), rect.max);
     let painter = ui.painter();
     painter.rect_filled(line, 0, white(0.16));
-    let filled =
-        Rect::from_min_size(line.min, vec2(line.width() * played.clamp(0.0, 1.0), line.height()));
-    painter.rect_filled(filled, 0, white(0.82));
+    let played = move |played: f32| {
+        let width = line.width() * played.clamp(0.0, 1.0);
+        let filled = Rect::from_min_size(line.min, vec2(width, line.height()));
+        vec![Shape::rect_filled(filled, 0, white(0.82))]
+    };
+    follow(painter, line, Box::new(played));
     let y = line.bottom() + 1.0 - full::REST_DOT / 2.0;
     for (at, color) in dots {
         let center = pos2(line.left() + line.width() * at.clamp(0.0, 1.0), y);

@@ -17,6 +17,8 @@ use backspin_contract::link::{About, Condition, FromHost, SPEAKS, ToHost, Who, W
 use backspin_contract::message::{Changed, FromAddon, Ticket, ToAddon, ViewId, topic};
 use backspin_contract::op::Question;
 use backspin_contract::package::{Package, Permission, Setup, Wish};
+use backspin_contract::place::{Content, Contribution, Place};
+use backspin_contract::storage::{Folder, STORAGE, Storage};
 use backspin_contract::view::Value;
 use backspin_contract::{Blob, CONTRACT, encode};
 use bsp_cloud::KeyStore;
@@ -24,7 +26,8 @@ use bsp_ipc::{HostClient, HostServer, PipeEvent};
 use bsp_store::packages::{CODE_FILE, PACKAGE_FILE};
 use bsp_wasm::{Engine, Limits};
 
-use bsp_model::time::TimeSpan;
+use bsp_model::time::{ManualClock, TimeSpan, Timestamp, WallTime};
+use bsp_storage::pacing::Pacing;
 
 use crate::core::packages::seam;
 use crate::core::{Core, Event, Then};
@@ -33,7 +36,7 @@ use crate::runner::code::{Codes, Kept};
 use crate::runner::mail::Letter;
 use crate::runner::seam as after;
 use crate::scratch::Scratch;
-use crate::{Compile, Launch, Made, RESTS_AFTER, Seams};
+use crate::{Compile, Launch, Made, RESTS_AFTER, Seams, Storages};
 
 struct Here;
 
@@ -69,15 +72,15 @@ impl Compile for Slow {
 
 /// A host with one package `bad`, that does what `code` says in every call.
 fn with_one(name: &str, setup: Setup, code: &[u8]) -> (Scratch, String, Made) {
-    with_compiler(name, setup, code, Box::new(Here))
+    with_own(name, setup, code, (Box::new(Here), Seams::default()))
 }
 
-/// [`with_one`] with a compiler of the test's own.
-fn with_compiler(
+/// [`with_one`] with a compiler and seams of the test's own.
+fn with_own(
     name: &str,
     setup: Setup,
     code: &[u8],
-    compiler: Box<dyn Compile>,
+    (compiler, seams): (Box<dyn Compile>, Seams),
 ) -> (Scratch, String, Made) {
     let own = Scratch::new(name);
     let folder = own.paths.user_packages_dir().join("bad");
@@ -100,7 +103,7 @@ fn with_compiler(
         compiler,
         secrets: Box::new(|_| KeyStore::in_memory()),
         limits: Limits::default(),
-        seams: Seams::default(),
+        seams,
         language: &bsp_i18n::LANGUAGES[0],
         stays: true,
     });
@@ -396,7 +399,7 @@ impl Listens {
     fn with_compiler(name: &str, it: &str, compiler: Box<dyn Compile>) -> Self {
         let setup = Setup { listens: vec![topic::CLIP_SAVED.to_owned()], ..Setup::default() };
         let code = module::Module::new(setup.clone()).on("Event", it, heard()).made();
-        let (own, pipe, made) = with_compiler(name, setup, &code, compiler);
+        let (own, pipe, made) = with_own(name, setup, &code, (compiler, Seams::default()));
         let Made { mut core, arrived, events, server } = made;
         let video = own.paths.clips_dir().join("one.mp4");
         fs::write(video.with_extension("json"), include_str!("../../tests/clip.json")).unwrap();
@@ -555,6 +558,79 @@ fn what_the_user_takes_back_is_refused_before_the_disk_hears_of_it() {
     seam::at_the_next_write(move || said.set(Some(life.while_living(|| ()).is_some())));
     core.switch("bad", false);
     assert_eq!(lives.get(), Some(false), "off at once");
+}
+
+/// Regression: a storage that was switched off and on again counted as up by the word of the engine
+/// that was just ending: the app looked for it at a pipe nobody had, and that engine's last word
+/// then took the new one's away.
+#[test]
+fn a_storage_that_starts_again_is_up_by_the_word_of_its_new_engine_alone() {
+    let named = format!("-inner-{}", std::process::id());
+    let storages = Storages {
+        clock: Arc::new(ManualClock::new(Timestamp::from_hns(1), WallTime::from_unix_millis(1))),
+        pacing: Pacing::real(),
+        recorder_pipe: format!(r"\\.\pipe\Backspin.test.host.recorder{named}"),
+        named,
+        ..Storages::of_user(PathBuf::from("no recorder here")).unwrap()
+    };
+    let seams = Seams { storages: Some(storages), ..Seams::default() };
+    let wish = Wish { permission: Permission::Storage, reason: "for the test".to_owned() };
+    let setup = Setup {
+        permissions: vec![wish],
+        contributions: vec![Contribution::new("storage", Place::Storage, "NAS")],
+        works_in_background: true,
+        storage: STORAGE,
+        ..Setup::default()
+    };
+    // A folder that is not there: nothing goes anywhere.
+    let folder = Folder { path: "no folder".to_owned(), ..Folder::default() };
+    let content = Blob(encode(&Content::Storage(Box::new(Storage::new("NAS", folder)))));
+    let shown = FromAddon::Shown { view: ViewId(module::ASKED), revision: 1, content };
+    let code = module::Module::new(setup.clone()).on("Show", "", vec![shown]).made();
+    let (_own, _pipe, made) = with_own("storage", setup, &code, (Box::new(Here), seams));
+    let Made { mut core, arrived, events: _events, server: _server } = made;
+
+    let is_up = |core: &Core| core.stores_as("bad").is_some();
+    let start_in = |event: &Event| match event {
+        Event::Stored { start, .. } => Some(*start),
+        _ => None,
+    };
+    core.switch("bad", true);
+    assert!(core.is_on("bad"));
+    let mut first = None;
+    while !is_up(&core) {
+        let event = arrived.recv().unwrap();
+        first = start_in(&event);
+        core.take(event);
+    }
+    let first = first.unwrap();
+    let late = |is_up| Event::Stored { addon: "bad".to_owned(), start: first, is_up };
+    core.switch("bad", false);
+    assert!(!is_up(&core));
+
+    // The engine's thread is slow: the add-on said its place again before the last words come.
+    core.switch("bad", true);
+    let mut waiting = Vec::new();
+    let mut is_declared = false;
+    while !is_declared {
+        let event = arrived.recv().unwrap();
+        is_declared = matches!(event, Event::Declared { .. });
+        if start_in(&event).is_some() {
+            waiting.push(event);
+        } else {
+            core.take(event);
+        }
+    }
+    assert!(!is_up(&core), "its engine said nothing yet");
+    core.take(late(true));
+    assert!(!is_up(&core), "that was the one before");
+
+    let mut events = waiting.into_iter().chain(arrived.iter());
+    let next = events.find(|event| start_in(event).is_some_and(|start| start != first));
+    core.take(next.unwrap());
+    assert!(is_up(&core));
+    core.take(late(false));
+    assert!(is_up(&core), "the end of the one before is not its own");
 }
 
 /// The recorder has a line for such an add-on as long as it runs. Without it and without a window

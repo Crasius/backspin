@@ -19,13 +19,12 @@
 
 use bsp_cloud::files;
 use bsp_cloud::gate::WaitReason;
-use bsp_ipc::storage::block::{ANSWER_HEAD, BLOCK_LEN, BlockStatus};
 use bsp_ipc::storage::message::status::Activity;
 use bsp_ipc::storage::message::{Status, ToStorage};
 use bsp_model::stats::RecorderState;
 use bsp_storage::testing::in_game;
 
-use crate::net::{Server, ask_block, changed, cloud_on, copy_is_up, open_cold};
+use crate::net::{Server, changed, cloud_on, copy_is_up, play};
 use crate::proxy::Proxy;
 use crate::rig::{FakeApp, Rig, WALL, open_the_gates, recorder as recorder_at, steps, walk};
 
@@ -120,18 +119,18 @@ fn net_a_clip_goes_up_after_a_minute_without_a_game_stops_for_one_and_resumes() 
     uploader.ends();
 }
 
-/// The end of a stream: a clip in the bucket streams on the add-on's data pipes, and the add-on's
-/// end fails a read on an open pipe at once instead of leaving it waiting.
+/// A clip in the bucket plays from there, and the storage's end closes its pipe, which is what the
+/// app's reader loses the clip by.
 #[test]
 #[ignore = "net: needs the local S3 server (BSP_S3_TEST_ENDPOINT, loopback) and its bucket"]
-fn net_a_streamed_clip_is_served_and_the_add_ons_end_fails_reads() {
+fn net_a_clip_plays_from_the_bucket_and_the_storages_end_closes_the_pipe() {
     let server = Server::from_env();
     let rig = Rig::new("stream");
     let prefix = format!("addon-stream-{}", std::process::id());
     rig.store_keys(&server.access_key, &server.secret_key);
     let cloud = cloud_on(&rig, &server, &prefix);
     let steps = steps();
-    let len = 8 * BLOCK_LEN as u64;
+    let len = 16 * MIB;
     let video = rig.clip("streamed", 7, usize::try_from(len).unwrap(), 60, WALL);
     let clip = Rig::sidecar(&video).id;
     let recorder = recorder_at(&rig, RecorderState::WaitingForGame);
@@ -141,14 +140,9 @@ fn net_a_streamed_clip_is_served_and_the_add_ons_end_fails_reads() {
     open_the_gates(&steps, &recorder);
     changed(&app, clip);
 
-    let (now, ahead) = open_cold(&rig, &app, 1, &clip.to_string());
-    let mut into = vec![0_u8; BLOCK_LEN + ANSWER_HEAD];
-    for (pipe, block) in [(&ahead, 0), (&now, 7), (&now, 3)] {
-        let answer = ask_block(pipe, 1, block, &mut into).expect("the pipe is served");
-        assert_eq!(answer.status, BlockStatus::Ok, "block {block}");
-    }
+    let bytes = std::fs::read(&video).expect("the video stays");
+    assert!(play(&app, 1, &clip.to_string(), len) == bytes, "the clip's own bytes");
     addon.ends();
-    let failed = ask_block(&now, 1, 0, &mut into);
-    assert!(failed.is_err(), "the pipe is closed: {failed:?}");
+    app.closed();
     copy_is_up(&rig, &server.target(&prefix, false), &video, len);
 }

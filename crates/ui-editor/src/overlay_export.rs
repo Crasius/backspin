@@ -52,6 +52,8 @@ pub enum ExportFailure {
     DiskFull,
     /// The clip could not be read.
     Source,
+    /// Another clip had its name while it was read.
+    Renamed,
     /// The recorder's program, which does the export, is not beside the app or did not start.
     NoWorker,
     /// Every name for the new clip is taken in its folder.
@@ -81,6 +83,7 @@ impl ExportFailure {
             Self::Source => {
                 t!("overlay_export.source")
             }
+            Self::Renamed => t!("overlay_export.renamed"),
             Self::NoWorker => {
                 t!("overlay_export.no_worker")
             }

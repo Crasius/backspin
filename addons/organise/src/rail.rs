@@ -30,33 +30,17 @@ impl Organise {
         }
     }
 
-    /// What a click on the line of `id` puts on the wall.
-    pub(crate) fn shows(&self, id: Id) -> Shows {
-        let index = self.index();
-        self.shelf.read(|shelf| self.shown(&shelf.tree, id, &index))
-    }
-
-    fn shown(&self, tree: &Tree, id: Id, index: &Index) -> Shows {
-        let name = tree.get(id).map(|own| own.name.clone()).unwrap_or_default();
-        let empty = EmptyWall {
-            icon: Some(Icon::STACK),
-            title: t!("collections.empty.title", name = &name),
-            text: t!("collections.empty.detail", name),
-            way: t!("collections.empty.way").into(),
-        };
-        Shows {
-            title: tree.path(id),
-            clips: index.clips(id, self.has_inside(id)).to_vec(),
-            key: id.to_string(),
-            empty: Some(Box::new(empty)),
-            ..Shows::default()
-        }
+    /// What a click on the line of `id` puts on the wall: these clips under the words of
+    /// [`shown`].
+    pub(crate) fn clips_in(&self, id: Id) -> Vec<ClipId> {
+        self.index().clips(id, self.has_inside(id)).to_vec()
     }
 
     fn lines(&self, tree: &Tree, parent: Option<Id>, index: &Index) -> Vec<View> {
         let naming = self.naming.get();
         let line = |own: &Collection| {
-            let (id, path) = (own.id, tree.path(own.id));
+            let (id, shows) = (own.id, shown(tree, own));
+            let path = shows.title.clone();
             let count = index.clips(id, true).len();
             let tools = (
                 button("")
@@ -71,7 +55,7 @@ impl Organise {
                 .named(format!("{}, {}", own.name, t!("clips", count)))
                 .icon(if own.rules.is_some() { Icon::FUNNEL_SIMPLE } else { Icon::STACK })
                 .trailing(count)
-                .showing(self.shown(tree, id, index))
+                .showing(shows, Self::clips_in.with(id))
                 .tools(tools)
                 .menu(Self::entries(id))
                 .renamed(Self::rename.with(id))
@@ -104,6 +88,18 @@ impl Organise {
             entry(t!("collections.delete"), Self::delete.with(id)).key("Del").danger(),
         ]
     }
+}
+
+/// What the wall is called while it shows `own`, and what stands there without a clip.
+pub(crate) fn shown(tree: &Tree, own: &Collection) -> Shows {
+    let empty = EmptyWall {
+        icon: Some(Icon::STACK),
+        title: t!("collections.empty.title", name = &own.name),
+        text: t!("collections.empty.detail", name = &own.name),
+        way: t!("collections.empty.way").into(),
+    };
+    let (title, key) = (tree.path(own.id), own.id.to_string());
+    Shows { title, key, empty: Some(Box::new(empty)), ..Shows::default() }
 }
 
 /// What can be dropped on the line of `own`, and why something cannot.

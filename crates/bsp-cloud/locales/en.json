@@ -153,22 +153,17 @@
     "file_changed": "the file changed since it was uploaded",
     "target_changed": "the target no longer holds the copy as it was uploaded"
   },
-  "fetch": {
-    "stopped": "it was stopped",
-    "not_written": "the file could not be written ({error})",
-    "other_bytes": "the bytes in the cloud storage are not the clip's"
-  },
   "measure": {
     "stopped": "the measurement was stopped",
     "no_counters": "The network adapter's counters cannot be read: {error}.",
     "nothing_sent": "The upload to the target moved no bytes."
   },
   "stream": {
-    "buffering": "Buffering",
     "lost": "The cloud storage cannot be reached. Check the connection and try again.",
     "replaced": "This clip was replaced in the cloud storage and cannot be played from there.",
     "gone": "This clip is no longer in the cloud storage.",
     "refused": "The cloud storage refused the access. Test the connection in the Cloud settings.",
+    "unusable": "The cloud storage does not hand out parts of this clip, so it cannot be played from there. Bring it back to this PC to watch it.",
     "cache_failed": "The cache folder for cloud clips could not be written. Check the drive."
   },
   "age": {

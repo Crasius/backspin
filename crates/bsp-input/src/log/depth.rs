@@ -13,7 +13,10 @@
 //!   the gate closes, every key that is not at rest gets a depth of 0, as a held key gets a
 //!   release; when it opens, the keys that are pressed then are stored with what the keyboard
 //!   last said. When the typing guard trips, the depth samples of the erased time go with the
-//!   key samples.
+//!   key samples. The window thread sees another program in front with a report of its own or at
+//!   its next poll, and a key that is pressed a little makes no such report, so the thread that
+//!   reads the keyboard says what it sees with its reports ([`DepthWriter::look`]): the gate is
+//!   closed as well while that is not the game.
 //! - **Changes only**, with the dead band of [`crate::analog::stores`], and at most one sample
 //!   per key and millisecond: a value that comes in a millisecond that already has one of its
 //!   key replaces it. So an 8 kHz board costs what a 1 kHz board costs.
@@ -47,7 +50,10 @@ pub(super) struct DepthLog {
     /// The state the samples the ring gave up left behind: the state before its oldest sample.
     base: DepthState,
     span_ms: u32,
+    /// The window thread's gate, and whether the keyboard's thread last saw another program in
+    /// front.
     gate: bool,
+    away: bool,
     /// The capture set.
     keys: KeySet,
     /// What the keyboard last said of each key of the capture set, stored or not.
@@ -70,6 +76,7 @@ impl DepthLog {
             base: DepthState::default(),
             span_ms,
             gate: false,
+            away: false,
             keys: KeySet::EMPTY,
             current: [0; 256],
             stored: [0; 256],
@@ -172,7 +179,7 @@ impl DepthLog {
         if let Some(current) = self.current.get_mut(usize::from(key.index())) {
             *current = depth;
         }
-        if self.gate {
+        if self.is_open() {
             self.store(t_ms, key, depth);
         }
     }
@@ -196,10 +203,38 @@ impl DepthLog {
         }
     }
 
+    const fn is_open(&self) -> bool {
+        self.gate && !self.away
+    }
+
+    /// What the keyboard's thread sees in front at `t_ms` (module doc, The keys' gate).
+    fn look(&mut self, t_ms: u32, in_front: bool) {
+        if self.away != in_front {
+            return;
+        }
+        if self.is_open() {
+            self.rest_all(t_ms);
+        }
+        self.away = !in_front;
+        if self.is_open() {
+            self.show_pressed(t_ms);
+        }
+    }
+
+    /// Stores what the keyboard last said of the keys that are pressed.
+    fn show_pressed(&mut self, t_ms: u32) {
+        for index in 0..=u8::MAX {
+            let depth = self.current.get(usize::from(index)).copied().unwrap_or(0);
+            if depth != 0 {
+                self.store(t_ms, KeyPos::from_index(index), depth);
+            }
+        }
+    }
+
     /// Opens or closes the gate at `t_ms`, for the capture set `keys` (module doc, The keys'
     /// gate).
     pub(super) fn set_gate(&mut self, t_ms: u32, open: bool, keys: KeySet) {
-        if self.gate {
+        if self.is_open() {
             self.rest_all(t_ms);
         }
         if keys != self.keys {
@@ -213,13 +248,8 @@ impl DepthLog {
             }
         }
         self.gate = open;
-        if open {
-            for index in 0..=u8::MAX {
-                let depth = self.current.get(usize::from(index)).copied().unwrap_or(0);
-                if depth != 0 {
-                    self.store(t_ms, KeyPos::from_index(index), depth);
-                }
-            }
+        if self.is_open() {
+            self.show_pressed(t_ms);
         }
     }
 
@@ -312,6 +342,16 @@ impl DepthWriter {
             take(&mut log, None);
         }
         carried
+    }
+
+    /// Whether the recorded game is in front at `at`, asked after a wait brought reports and before
+    /// they are handed over: while it is not, no key's depth is stored (module doc, The keys'
+    /// gate).
+    pub fn look(&mut self, at: Timestamp, in_front: bool) {
+        let t_ms = self.shared.ms(at);
+        if let Some(mut log) = self.shared.depth() {
+            log.look(t_ms, in_front);
+        }
     }
 
     /// One decoded report stamped `at`: the keys it names with their depths.

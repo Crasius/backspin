@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use bsp_cloud::CloudCopy;
 use bsp_cloud::pace::{Pace, Progress};
-use bsp_cloud::source::{RemoteSource, StreamSetup, StreamedClip, fetch_layout};
+use bsp_cloud::source::{Near, Stream, StreamSetup, StreamedClip, fetch_layout};
 use bsp_cloud::transfer::{Bringing, Transfer};
 use bsp_cloud::wait::StopSignal;
 use bsp_decode::stills;
@@ -88,13 +88,12 @@ impl Hands<'_> {
         let streamed = StreamedClip {
             clip: entry.id,
             copy: &copy,
-            path: &entry.video_path,
             bitrate: stream::bitrate_of(copy.size, entry.sidecar.duration),
         };
         let env = stream::env(self.site, StreamSetup::near());
-        let (source, _handle) = RemoteSource::open(line, self.site.cache(), &streamed, env)
-            .map_err(|error| unread(error.to_string().into()))?;
-        let source = Box::new(source);
+        let stream = Stream::open(line, self.site.cache(), &streamed, env);
+        let source = stream.and_then(|stream| Near::of(stream, &streamed, &entry.video_path));
+        let source = Box::new(source.map_err(|error| unread(error.to_string().into()))?);
         let opened = match layout {
             Some(layout) => Mp4File::from_layout(source, &layout),
             None => Mp4File::from_source(source),
@@ -125,7 +124,7 @@ impl Hands<'_> {
         let (pace, progress) =
             (Pace::new(self.site.clock.as_ref(), self.stop), Progress::default());
         Transfer::new(line.as_ref(), &pace, &progress)
-            .download(Bringing { copy: &copy, dest, map: None }, told)
+            .download(Bringing { copy: &copy, dest, map: None, held: None }, told)
             .map(|_proven| ())
             .map_err(|error| kept!("clip.not_downloaded", error = error.words()))
     }

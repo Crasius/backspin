@@ -31,6 +31,7 @@
 #![expect(unsafe_code, reason = "DXGI and D3D11 calls to pick the adapter and create the device")]
 
 use std::marker::PhantomData;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use bsp_model::settings::GpuChoice;
@@ -122,6 +123,8 @@ pub struct GpuDevice {
     context: ID3D11DeviceContext,
     multithread: ID3D11Multithread,
     adapter: AdapterInfo,
+    /// An encoder refused an output texture for its spare rows ([`GpuDevice::refuse_spare_rows`]).
+    exact_rows: AtomicBool,
 }
 
 /// The device's immediate context held by one thread, for calls that belong together
@@ -226,7 +229,8 @@ impl GpuDevice {
         // state it returns is irrelevant on a fresh device.
         let _was_protected = unsafe { multithread.SetMultithreadProtected(true) };
         let device3: ID3D11Device3 = device.cast().context("QueryInterface(ID3D11Device3)")?;
-        Ok(Self { device, device3, context, multithread, adapter: info })
+        let exact_rows = AtomicBool::new(false);
+        Ok(Self { device, device3, context, multithread, adapter: info, exact_rows })
     }
 
     /// The app's device on the card `luid` (module doc): one for everything in the process that works
@@ -283,6 +287,16 @@ impl GpuDevice {
 
     pub fn adapter(&self) -> &AdapterInfo {
         &self.adapter
+    }
+
+    /// An encoder on this device refused an output texture for the rows below its picture
+    /// (`platform::texture`, module doc): every one made from now on has exactly the picture's.
+    pub fn refuse_spare_rows(&self) {
+        self.exact_rows.store(true, Ordering::Release);
+    }
+
+    pub(super) fn takes_spare_rows(&self) -> bool {
+        !self.exact_rows.load(Ordering::Acquire)
     }
 
     pub fn luid(&self) -> u64 {

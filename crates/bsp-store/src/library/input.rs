@@ -43,7 +43,7 @@ use windows::Win32::Storage::FileSystem::{DELETE, FILE_SHARE_DELETE, FILE_SHARE_
 use super::catalogue::{self, Catalogue};
 use super::lock::{self, ClipLock, Held};
 use super::ops::file_name;
-use super::{ClipEntry, ops, read_entry};
+use super::{ClipEntry, FileIdentity, ops, read_entry};
 use crate::{at_path, atomic, platform};
 
 /// The companion's file extension, without the dot (module doc).
@@ -150,8 +150,7 @@ impl Source {
             now => Some(now.map_err(|error| at_path(error, &path))?),
         };
         match (&self.track, now) {
-            (Track::Open(own), Some(now))
-                if platform::file_id(own)? == platform::file_id(&now)? => {}
+            (Track::Open(own), Some(now)) if FileIdentity::of(own)? == FileIdentity::of(&now)? => {}
             (Track::Open(_), _) => self.track = Track::Lost,
             (_, Some(now)) => self.track = Track::Open(now),
             (_, None) => {}

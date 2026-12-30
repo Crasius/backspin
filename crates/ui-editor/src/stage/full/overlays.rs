@@ -28,6 +28,7 @@ use ui_widgets::picture::{PALETTE, black, card, white};
 
 use super::super::Stage;
 use super::super::act::Intent;
+use super::super::marks::Playhead;
 use super::super::viewer::added::listed;
 use crate::firsts::FirstKey;
 use crate::logic::feedback::{self, Glyph};
@@ -62,14 +63,15 @@ pub(super) fn dim(ui: &Ui, picture: Rect) {
 /// The rest line at `alpha` along the foot of `picture`: the position and the moments' dots.
 pub(super) fn rest_line(ui: &mut Ui, stage: &Stage<'_>, picture: Rect, alpha: f32) {
     let session = &*stage.session;
-    let played = session.fraction(stage.player.position());
+    let head = Playhead::of(stage.player, session);
     ui_widgets::within(ui, picture, |ui| {
         ui.multiply_opacity(alpha);
         let dots = session.groups.iter().filter_map(|group| {
             let first = session.moments.get(group.moments.start)?;
             Some((session.fraction(group.at), first.sign.color(&PALETTE)))
         });
-        pill::rest_line(ui, picture, played, dots);
+        let follow = |painter: &egui::Painter, rect, shapes| head.paint(painter, rect, shapes);
+        pill::rest_line(ui, picture, &follow, dots);
     });
 }
 

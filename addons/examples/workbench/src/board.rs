@@ -3,53 +3,74 @@
 
 use backspin::prelude::*;
 
-use crate::Workbench;
+use crate::lists::{Selection, insert_beside, is_carried};
+use crate::{Workbench, page_intro};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ExportCol {
+enum ExportColumn {
     Queued,
     Exporting,
     Done,
 }
 
-impl ExportCol {
-    pub const ALL: [Self; 3] = [Self::Queued, Self::Exporting, Self::Done];
+impl ExportColumn {
+    const ALL: [Self; 3] = [Self::Queued, Self::Exporting, Self::Done];
 
-    pub const fn title(self) -> &'static str {
+    const fn title(self) -> &'static str {
         match self {
             Self::Queued => "Queued",
             Self::Exporting => "Exporting",
             Self::Done => "Done",
         }
     }
+
+    /// The column to its left; the first one has none and stays.
+    const fn previous(self) -> Self {
+        match self {
+            Self::Queued | Self::Exporting => Self::Queued,
+            Self::Done => Self::Exporting,
+        }
+    }
+
+    /// The column to its right; the last one has none and stays.
+    const fn next(self) -> Self {
+        match self {
+            Self::Queued => Self::Exporting,
+            Self::Exporting | Self::Done => Self::Done,
+        }
+    }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum ExportState {
+#[derive(Clone, Debug)]
+enum ExportState {
+    /// Why it has not started yet.
     Waiting(&'static str),
+    /// The share that is done, from 0 to 1.
     Running(f32),
+    /// Why it stopped.
     Failed(&'static str),
+    /// What came out of it.
     Finished(&'static str),
 }
 
 #[derive(Clone, Debug)]
 pub struct ExportCard {
-    pub id: String,
-    pub title: String,
-    pub preset: &'static str,
-    pub is_master: bool,
-    pub col: ExportCol,
-    pub state: ExportState,
+    id: String,
+    title: String,
+    preset: &'static str,
+    is_master: bool,
+    column: ExportColumn,
+    state: ExportState,
 }
 
-pub fn initial_board() -> Vec<ExportCard> {
+pub fn first_cards() -> Vec<ExportCard> {
     vec![
         ExportCard {
             id: "exp-1".into(),
             title: "Overtime Clutch 1v4".into(),
             preset: "4K Master",
             is_master: true,
-            col: ExportCol::Queued,
+            column: ExportColumn::Queued,
             state: ExportState::Waiting("Waiting: game is running"),
         },
         ExportCard {
@@ -57,7 +78,7 @@ pub fn initial_board() -> Vec<ExportCard> {
             title: "Mid Window Double".into(),
             preset: "1080p Portable",
             is_master: false,
-            col: ExportCol::Queued,
+            column: ExportColumn::Queued,
             state: ExportState::Waiting("Waiting: queued behind Overtime Clutch"),
         },
         ExportCard {
@@ -65,7 +86,7 @@ pub fn initial_board() -> Vec<ExportCard> {
             title: "Desert Mirage Ace".into(),
             preset: "4K Master",
             is_master: true,
-            col: ExportCol::Exporting,
+            column: ExportColumn::Exporting,
             state: ExportState::Running(0.64),
         },
         ExportCard {
@@ -73,7 +94,7 @@ pub fn initial_board() -> Vec<ExportCard> {
             title: "Final Round Smoke Defuse".into(),
             preset: "1080p 60 fps",
             is_master: false,
-            col: ExportCol::Exporting,
+            column: ExportColumn::Exporting,
             state: ExportState::Failed("Hardware encoder session busy"),
         },
         ExportCard {
@@ -81,27 +102,244 @@ pub fn initial_board() -> Vec<ExportCard> {
             title: "Warmup Flick Reel".into(),
             preset: "720p Phone",
             is_master: false,
-            col: ExportCol::Done,
+            column: ExportColumn::Done,
             state: ExportState::Finished("Ready · 38 MB"),
         },
     ]
 }
 
-fn waiting(reason: &str) -> View {
-    let line = row((icon(Icon::CLOCK).size(13.0).ink(Color::Muted), small(reason).muted()));
-    column((line.gap(6.0).align(Align::Center),))
+impl Workbench {
+    pub fn board_page(&self) -> View {
+        let columns = ExportColumn::ALL.map(|export_column| self.board_column(export_column));
+        let columns = column(columns)
+            .gap(Space::Medium)
+            .when(wide(760.0), |look| look.across().align(Align::Start));
+        scroll(column((self.board_header(), columns)).gap(Space::Large).pad(Space::Large))
+    }
+
+    fn board_header(&self) -> View {
+        let intro = page_intro(
+            "Export Board",
+            "Drag cards to reorder or move between columns. Ctrl/Shift picks several; Alt+arrows moves by keyboard.",
+        );
+        let picked_count = self.board_selection.get().ids.len();
+        let picked_chip =
+            (picked_count > 0).then(|| chip(format!("{picked_count} picked")).tone(Tone::Accent));
+        let is_paused = self.board_is_paused.get();
+        let pause_button = button(if is_paused { "Resume all" } else { "Pause all" })
+            .icon(if is_paused { Icon::PLAY } else { Icon::PAUSE })
+            .room_for(["Pause all", "Resume all"])
+            .on_click(Self::pause_or_resume_exports);
+        let controls = row((picked_chip, pause_button)).gap(Space::Small).align(Align::Center);
+        row((intro.grow(), controls)).gap(Space::Medium).when(narrow(560.0), Roomed::down)
+    }
+
+    fn board_column(&self, export_column: ExportColumn) -> View {
+        let mut cards = self.board_cards.get();
+        cards.retain(|card| card.column == export_column);
+        let selection = self.board_selection.get();
+
+        let card_count = chip(cards.len().to_string()).number();
+        let header = row((heading(export_column.title()).grow(), card_count)).align(Align::Center);
+        let body = if cards.is_empty() {
+            vec![small("Drop cards here").muted().pad(Space::Medium)]
+        } else {
+            each(&cards, |card| card.id.clone(), |card| self.export_card(card, &selection))
+        };
+        column((header, column(body).gap(Space::Small).min_height(180.0)))
+            .gap(Space::Small)
+            .pad(Space::Medium)
+            .corners(Corners::Card)
+            .fill(Color::GROUND)
+            .edge(1.0, Color::Line)
+            .takes_items(
+                format!("Move to {}", export_column.title()),
+                Self::move_cards_to_column.with(export_column),
+            )
+            .when(DropOver, |look| {
+                look.fill(Color::Tone(Tone::Accent).faded(0.10)).edge(2.0, Tone::Accent)
+            })
+            .grow()
+    }
+
+    /// A card with all that a hand and the keyboard can do to it.
+    fn export_card(&self, card: &ExportCard, selection: &Selection) -> View {
+        let id = &card.id;
+        let view = card_face(card, self.board_is_paused.get())
+            .selected(selection.contains(id))
+            .named(&card.title)
+            .drags(id)
+            .drags_with(&selection.ids)
+            .takes_order("Move here", Self::move_cards_beside.with(id.clone()))
+            .on(Click.alone(), Self::pick_card.with(id.clone()))
+            .on(Click.ctrl(), Self::toggle_card.with(id.clone()))
+            .on(Click.shift(), Self::pick_cards_up_to.with(id.clone()))
+            .on(Key::UP.alt(), Self::move_card_up.with(id.clone()))
+            .on(Key::DOWN.alt(), Self::move_card_down.with(id.clone()))
+            .on(Key::RIGHT.alt(), Self::move_cards_right.with(id.clone()))
+            .on(Key::LEFT.alt(), Self::move_cards_left.with(id.clone()));
+        if card.is_master { view.drags_as(master_pill(&card.title)) } else { view }
+    }
+
+    fn pause_or_resume_exports(&self) {
+        self.board_is_paused.update(|is_paused| *is_paused = !*is_paused);
+    }
+
+    fn retry_export(&self, id: String) {
+        self.board_cards.update(|cards| {
+            if let Some(card) = cards.iter_mut().find(|card| card.id == id) {
+                card.column = ExportColumn::Exporting;
+                card.state = ExportState::Running(0.15);
+            }
+        });
+    }
+
+    fn dismiss_card(&self, id: String) {
+        self.board_cards.update(|cards| cards.retain(|card| card.id != id));
+        self.board_selection.update(|selection| selection.remove(&id));
+    }
+
+    fn pick_card(&self, id: String) {
+        self.board_selection.set(Selection::only(&id));
+    }
+
+    fn toggle_card(&self, id: String) {
+        self.board_selection.update(|selection| selection.toggle(&id));
+    }
+
+    fn pick_cards_up_to(&self, id: String) {
+        let ids: Vec<String> = self.board_cards.get().into_iter().map(|card| card.id).collect();
+        self.board_selection.update(|selection| selection.extend_to(&id, &ids));
+    }
+
+    fn move_cards_to_column(&self, export_column: ExportColumn, carried: Carried) {
+        self.board_cards.update(|cards| {
+            let moved_cards = take_carried(cards, &carried, export_column);
+            cards.extend(moved_cards);
+        });
+    }
+
+    fn move_cards_beside(&self, target_id: String, carried: Carried) {
+        if is_carried(&carried, &target_id) {
+            return;
+        }
+        self.board_cards.update(|cards| {
+            let target = cards.iter().find(|card| card.id == target_id);
+            let Some(target_column) = target.map(|card| card.column) else { return };
+            let moved_cards = take_carried(cards, &carried, target_column);
+            insert_beside(cards, moved_cards, carried.spot, |card| card.id == target_id);
+        });
+    }
+
+    fn move_card_up(&self, id: String) {
+        self.board_cards.update(|cards| {
+            let Some(position) = cards.iter().position(|card| card.id == id) else { return };
+            let is_neighbour = |card: &ExportCard| card.column == cards[position].column;
+            if let Some(above) = cards[..position].iter().rposition(is_neighbour) {
+                cards.swap(position, above);
+            }
+        });
+    }
+
+    fn move_card_down(&self, id: String) {
+        self.board_cards.update(|cards| {
+            let Some(position) = cards.iter().position(|card| card.id == id) else { return };
+            let is_neighbour = |card: &ExportCard| card.column == cards[position].column;
+            let first_below = position + 1;
+            if let Some(cards_between) = cards[first_below..].iter().position(is_neighbour) {
+                cards.swap(position, first_below + cards_between);
+            }
+        });
+    }
+
+    fn move_cards_left(&self, id: String) {
+        self.change_columns(id, ExportColumn::previous);
+    }
+
+    fn move_cards_right(&self, id: String) {
+        self.change_columns(id, ExportColumn::next);
+    }
+
+    /// Moves the card, and with it all that are picked when it is one of them.
+    fn change_columns(&self, id: String, changed: fn(ExportColumn) -> ExportColumn) {
+        let selection = self.board_selection.get();
+        let moving_ids = if selection.contains(&id) { selection.ids } else { vec![id] };
+        self.board_cards.update(|cards| {
+            for card in cards.iter_mut().filter(|card| moving_ids.contains(&card.id)) {
+                card.column = changed(card.column);
+            }
+        });
+    }
 }
 
-fn running(part: f32, paused: bool) -> View {
-    let percent = (part * 100.0).round();
-    let caption =
-        if paused { format!("Paused at {percent}%") } else { format!("Encoding {percent}%") };
-    column((
-        row((small(caption).muted().grow(), small(format!("{percent}%")).number()))
-            .align(Align::Center),
-        progress(Some(part)),
+/// What a card shows, and how it looks while it is picked or dragged.
+fn card_face(card: &ExportCard, is_paused: bool) -> View {
+    let preset_tone = if card.is_master { Tone::Accent } else { Tone::Neutral };
+    let header = row((label(&card.title).one_line().grow(), chip(card.preset).tone(preset_tone)))
+        .gap(Space::Small)
+        .align(Align::Center);
+    let has_failed = matches!(card.state, ExportState::Failed(_));
+    column((header, state_line(card, is_paused)))
+        .gap(Space::Small)
+        .pad(Space::Medium)
+        .corners(Corners::Card)
+        .fill(Color::Surface)
+        .edge(1.0, Color::Line)
+        .when(has_failed, |look| look.edge(1.0, Tone::Bad))
+        .when(Selected, |look| {
+            let tint = Color::Tone(Tone::Accent).faded(0.10);
+            look.edge(2.0, Tone::Accent).fill([Color::Surface, tint])
+        })
+        .when(Hover & !Selected, |look| look.fill([Color::Surface, Color::HOVER]))
+        .when(Dragged, |look| look.opacity(0.45))
+        .eases(120)
+}
+
+/// What stands under a card's name: what it waits for, how far it is, or how it ended.
+fn state_line(card: &ExportCard, is_paused: bool) -> View {
+    match card.state {
+        ExportState::Waiting(reason) => waiting_line(reason),
+        ExportState::Running(share_done) => running_line(share_done, is_paused),
+        ExportState::Failed(reason) => failed_line(&card.id, reason),
+        ExportState::Finished(summary) => finished_line(&card.id, summary),
+    }
+}
+
+fn waiting_line(reason: &str) -> View {
+    row((icon(Icon::CLOCK).size(13.0).ink(Color::Muted), small(reason).muted()))
+        .gap(6.0)
+        .align(Align::Center)
+}
+
+fn running_line(share_done: f32, is_paused: bool) -> View {
+    let percent = (share_done * 100.0).round();
+    let doing = if is_paused { "Paused at" } else { "Encoding" };
+    let caption = small(format!("{doing} {percent}%")).muted();
+    let number = small(format!("{percent}%")).number();
+    column((row((caption.grow(), number)).align(Align::Center), progress(share_done))).gap(4.0)
+}
+
+fn failed_line(id: &str, reason: &str) -> View {
+    let what_happened =
+        row((icon(Icon::WARNING_CIRCLE).size(14.0).ink(Tone::Bad), small(reason).tone(Tone::Bad)))
+            .gap(6.0)
+            .align(Align::Center);
+    let retry = button("Try again")
+        .quiet()
+        .icon(Icon::ARROW_CLOCKWISE)
+        .on_click(Workbench::retry_export.with(id.to_owned()));
+    column((what_happened, row((spacer(), retry)))).gap(6.0)
+}
+
+fn finished_line(id: &str, summary: &str) -> View {
+    let dismiss = button("Dismiss").quiet().on_click(Workbench::dismiss_card.with(id.to_owned()));
+    row((
+        icon(Icon::CHECK_CIRCLE).size(14.0).ink(Tone::Good),
+        small(summary).tone(Tone::Good).grow(),
+        dismiss,
     ))
-    .gap(4.0)
+    .gap(6.0)
+    .align(Align::Center)
 }
 
 /// What a master looks like in the hand: a small pill in place of the whole card.
@@ -119,276 +357,16 @@ fn master_pill(title: &str) -> View {
     .floating()
 }
 
-impl Workbench {
-    pub fn board_page(&self) -> View {
-        let cards = self.board_cards.get();
-        let picked = self.board_picked.get();
-        let paused = self.board_paused.get();
-
-        let cols: Vec<View> = ExportCol::ALL
-            .into_iter()
-            .map(|col| {
-                let in_col: Vec<&ExportCard> = cards.iter().filter(|c| c.col == col).collect();
-                let count = in_col.len();
-                let rendered =
-                    each(in_col, |c| c.id.clone(), |c| self.board_card(c, &picked, paused));
-                let body = if rendered.is_empty() {
-                    vec![small("Drop cards here").muted().pad(Space::Medium)]
-                } else {
-                    rendered
-                };
-                column((
-                    row((heading(col.title()).grow(), chip(count.to_string()).number()))
-                        .align(Align::Center),
-                    column(body).gap(Space::Small).min_height(180.0),
-                ))
-                .gap(Space::Small)
-                .pad(Space::Medium)
-                .corners(Corners::Card)
-                .fill(Color::GROUND)
-                .edge(1.0, Color::Line)
-                .takes_items(format!("Move to {}", col.title()), Self::board_drop_col.with(col))
-                .when(DropOver, |own| {
-                    own.fill(Color::Tone(Tone::Accent).faded(0.10)).edge(2.0, Tone::Accent)
-                })
-                .grow()
-            })
-            .collect();
-
-        let pause_label = if paused { "Resume all" } else { "Pause all" };
-        let header = row((
-            column((
-                title("Export Board"),
-                small("Drag cards to reorder or move between columns. Ctrl/Shift picks several; Alt+arrows moves by keyboard.")
-                    .muted(),
-            ))
-            .gap(2.0)
-            .grow(),
-            row((
-                (!picked.is_empty()).then(|| chip(format!("{} picked", picked.len())).tone(Tone::Accent)),
-                button(pause_label)
-                    .icon(if paused { Icon::PLAY } else { Icon::PAUSE })
-                    .room_for(["Pause all", "Resume all"])
-                    .on_click(Self::board_toggle_pause),
-            ))
-            .gap(Space::Small)
-            .align(Align::Center),
-        ))
-        .gap(Space::Medium)
-        .when(narrow(560.0), Roomed::down);
-
-        let columns_view = column(cols)
-            .gap(Space::Medium)
-            .when(wide(760.0), |own| own.across().align(Align::Start));
-
-        scroll(column((header, columns_view)).gap(Space::Large).pad(Space::Large))
-    }
-
-    fn board_card(&self, own: &ExportCard, picked: &[String], paused: bool) -> View {
-        let is_picked = picked.contains(&own.id);
-        let id = own.id.clone();
-
-        let detail = Self::board_detail(own, paused);
-
-        let is_failed = matches!(own.state, ExportState::Failed(_));
-        let mut face = column((
-            row((
-                label(&own.title).one_line().grow(),
-                chip(own.preset).tone(if own.is_master { Tone::Accent } else { Tone::Neutral }),
-            ))
-            .gap(Space::Small)
-            .align(Align::Center),
-            detail,
-        ))
-        .gap(Space::Small)
-        .pad(Space::Medium)
-        .corners(Corners::Card)
-        .fill(Color::Surface)
-        .edge(1.0, Color::Line)
-        .when(is_failed, |s| s.edge(1.0, Tone::Bad))
-        .when(Selected, |s| {
-            s.edge(2.0, Tone::Accent).fill([Color::Surface, Color::Tone(Tone::Accent).faded(0.10)])
-        })
-        .when(Hover & !Selected, |s| s.fill([Color::Surface, Color::HOVER]))
-        .when(Dragged, |s| s.opacity(0.45))
-        .eases(120)
-        .selected(is_picked)
-        .named(&own.title)
-        .drags(id.clone())
-        .drags_with(picked.to_vec())
-        .takes_order("Move here", Self::board_drop_beside.with(id.clone()))
-        .on(Click.alone(), Self::board_pick.with(id.clone()))
-        .on(Click.ctrl(), Self::board_ctrl_pick.with(id.clone()))
-        .on(Click.shift(), Self::board_shift_pick.with(id.clone()))
-        .on(Key::UP.alt(), Self::board_nudge.with((id.clone(), -1)))
-        .on(Key::DOWN.alt(), Self::board_nudge.with((id.clone(), 1)))
-        .on(Key::RIGHT.alt(), Self::board_shift_col.with((id.clone(), 1)))
-        .on(Key::LEFT.alt(), Self::board_shift_col.with((id.clone(), -1)));
-
-        if own.is_master {
-            face = face.drags_as(master_pill(&own.title));
-        }
-
-        face
-    }
-
-    /// What stands under a card's name: what it waits for, how far it is, or how it ended.
-    fn board_detail(own: &ExportCard, paused: bool) -> View {
-        match &own.state {
-            ExportState::Waiting(reason) => waiting(reason),
-            ExportState::Running(part) => running(*part, paused),
-            ExportState::Failed(reason) => Self::board_failed(&own.id, reason),
-            ExportState::Finished(summary) => Self::board_finished(&own.id, summary),
-        }
-    }
-
-    fn board_failed(id: &str, reason: &str) -> View {
-        column((
-            row((
-                icon(Icon::WARNING_CIRCLE).size(14.0).ink(Tone::Bad),
-                small(reason).tone(Tone::Bad),
-            ))
-            .gap(6.0)
-            .align(Align::Center),
-            row((
-                spacer(),
-                button("Try again")
-                    .quiet()
-                    .icon(Icon::ARROW_CLOCKWISE)
-                    .on_click(Self::board_retry.with(id.to_owned())),
-            )),
-        ))
-        .gap(6.0)
-    }
-
-    fn board_finished(id: &str, summary: &str) -> View {
-        row((
-            icon(Icon::CHECK_CIRCLE).size(14.0).ink(Tone::Good),
-            small(summary).tone(Tone::Good).grow(),
-            button("Dismiss").quiet().on_click(Self::board_dismiss.with(id.to_owned())),
-        ))
-        .gap(6.0)
-        .align(Align::Center)
-    }
-
-    fn board_toggle_pause(&self) {
-        self.board_paused.update(|p| *p = !*p);
-    }
-
-    fn board_retry(&self, id: String) {
-        self.board_cards.update(|all| {
-            if let Some(card) = all.iter_mut().find(|c| c.id == id) {
-                card.col = ExportCol::Exporting;
-                card.state = ExportState::Running(0.15);
-            }
-        });
-    }
-
-    fn board_dismiss(&self, id: String) {
-        self.board_cards.update(|all| all.retain(|c| c.id != id));
-        self.board_picked.update(|p| p.retain(|x| x != &id));
-    }
-
-    fn board_pick(&self, id: String) {
-        self.board_picked.set(vec![id.clone()]);
-        self.board_anchor.set(Some(id));
-    }
-
-    fn board_ctrl_pick(&self, id: String) {
-        self.board_picked.update(|p| {
-            if let Some(i) = p.iter().position(|x| x == &id) {
-                p.remove(i);
-            } else {
-                p.push(id.clone());
-            }
-        });
-        self.board_anchor.set(Some(id));
-    }
-
-    fn board_shift_pick(&self, id: String) {
-        let all = self.board_cards.get();
-        let anchor = self.board_anchor.get().unwrap_or_else(|| id.clone());
-        let a = all.iter().position(|c| c.id == anchor).unwrap_or(0);
-        let b = all.iter().position(|c| c.id == id).unwrap_or(a);
-        let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
-        self.board_picked.set(all[lo..=hi].iter().map(|c| c.id.clone()).collect());
-    }
-
-    fn board_drop_col(&self, col: ExportCol, carried: Carried) {
-        let moving: Vec<String> = carried.all().map(str::to_owned).collect();
-        self.board_cards.update(|all| {
-            let mut pulled = Vec::new();
-            all.retain(|c| {
-                if moving.contains(&c.id) {
-                    let mut moved = c.clone();
-                    moved.col = col;
-                    pulled.push(moved);
-                    false
-                } else {
-                    true
-                }
-            });
-            all.extend(pulled);
-        });
-    }
-
-    fn board_drop_beside(&self, target_id: String, carried: Carried) {
-        let moving: Vec<String> = carried.all().map(str::to_owned).collect();
-        if moving.contains(&target_id) {
-            return;
-        }
-        self.board_cards.update(|all| {
-            let Some(target_col) = all.iter().find(|c| c.id == target_id).map(|c| c.col) else {
-                return;
-            };
-            let mut pulled = Vec::new();
-            all.retain(|c| {
-                if moving.contains(&c.id) {
-                    let mut moved = c.clone();
-                    moved.col = target_col;
-                    pulled.push(moved);
-                    false
-                } else {
-                    true
-                }
-            });
-            if let Some(pos) = all.iter().position(|c| c.id == target_id) {
-                let at = if carried.spot == Spot::After { pos + 1 } else { pos };
-                for (i, card) in pulled.into_iter().enumerate() {
-                    all.insert(at + i, card);
-                }
-            } else {
-                all.extend(pulled);
-            }
-        });
-    }
-
-    fn board_nudge(&self, (id, dir): (String, isize)) {
-        self.board_cards.update(|all| {
-            let Some(pos) = all.iter().position(|c| c.id == id) else { return };
-            let col = all[pos].col;
-            let in_col: Vec<usize> =
-                all.iter().enumerate().filter(|(_, c)| c.col == col).map(|(i, _)| i).collect();
-            let Some(at) = in_col.iter().position(|&i| i == pos) else { return };
-            let next = if dir < 0 { at.saturating_sub(1) } else { (at + 1).min(in_col.len() - 1) };
-            all.swap(in_col[at], in_col[next]);
-        });
-    }
-
-    fn board_shift_col(&self, (id, dir): (String, isize)) {
-        let moving = {
-            let picked = self.board_picked.get();
-            if picked.contains(&id) { picked } else { vec![id] }
-        };
-        self.board_cards.update(|all| {
-            for c in all.iter_mut() {
-                if moving.contains(&c.id) {
-                    let at = ExportCol::ALL.iter().position(|&x| x == c.col).unwrap_or(0);
-                    c.col = ExportCol::ALL[at.saturating_add_signed(dir).min(2)];
-                }
-            }
-        });
-    }
+/// Takes the carried cards out of the list, each already in its new column.
+fn take_carried(
+    cards: &mut Vec<ExportCard>,
+    carried: &Carried,
+    new_column: ExportColumn,
+) -> Vec<ExportCard> {
+    cards
+        .extract_if(.., |card| is_carried(carried, &card.id))
+        .map(|card| ExportCard { column: new_column, ..card })
+        .collect()
 }
 
 #[cfg(test)]

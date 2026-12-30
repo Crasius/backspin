@@ -9,6 +9,7 @@ mod canvas;
 mod error;
 pub mod film;
 mod films;
+pub mod live;
 mod painter;
 mod platform;
 mod shaders;

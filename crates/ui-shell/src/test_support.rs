@@ -12,11 +12,26 @@ use std::cell::RefCell;
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
+use egui::Shape;
+use egui::epaint::ClippedShape;
 use egui_kittest::{Harness, HarnessBuilder};
 
+use crate::live::Live;
 use crate::{App, Frame};
 
 pub use shot::{Shot, keep_pictures, shot};
+
+/// What a pass painted, with the parts that move by themselves ([`crate::live`]) as they are now.
+pub fn shapes_now(painted: &[ClippedShape]) -> Vec<ClippedShape> {
+    let now = |own: &ClippedShape| {
+        let live = match &own.shape {
+            Shape::Callback(call) => call.callback.downcast_ref::<Live>(),
+            _ => None,
+        };
+        live.map_or_else(|| vec![own.clone()], |live| live.shapes(own.clip_rect))
+    };
+    painted.iter().flat_map(now).collect()
+}
 
 /// The app an open harness holds; it stands for the app itself.
 pub struct Opened<A> {

@@ -16,6 +16,7 @@
 
 use std::time::Duration;
 
+use egui::epaint::Primitive;
 use egui::{RawInput, ViewportCommand, ViewportEvent, ViewportId, ViewportInfo};
 use egui_winit::{ActionRequested, accesskit_winit};
 use winit::event::WindowEvent;
@@ -23,6 +24,7 @@ use winit::event_loop::ActiveEventLoop;
 use winit::window::Window;
 
 use super::screen::CardInfo;
+use crate::live::Live;
 use crate::{App, Frame};
 
 pub(crate) struct Page {
@@ -46,6 +48,16 @@ pub(crate) struct Drawn {
     pub(crate) jobs: Vec<egui::ClippedPrimitive>,
     pub(crate) pictures: egui::TexturesDelta,
     pub(crate) pixels_per_point: f32,
+}
+
+impl Drawn {
+    /// Whether a part of it moves by itself (`crate::live`).
+    pub(crate) fn moves(&self) -> bool {
+        self.jobs.iter().any(|job| match &job.primitive {
+            Primitive::Mesh(_) => false,
+            Primitive::Callback(call) => call.callback.is::<Live>(),
+        })
+    }
 }
 
 impl Drop for Drawn {

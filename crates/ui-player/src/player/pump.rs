@@ -64,17 +64,24 @@ impl Stage for Projector {
 pub(super) fn start(core: &Arc<Mutex<Core>>, film: &Film, clip: ClipSource) -> io::Result<()> {
     let projector = film.projector().map_err(io::Error::other)?;
     let bell = projector.bell();
-    let (number, wake) = {
+    let (number, tell) = {
         let mut core = lock(core);
         core.open(clip, bell);
-        (core.clip_number(), Arc::clone(&core.env.wake))
+        let (page, head) = (Arc::clone(&core.env.wake), Arc::clone(&core.env.redraw));
+        (core.clip_number(), Tell { page, head })
     };
     let core = Arc::clone(core);
     let tally = Tally { shown: 0, skipped: 0, is_told: film.place() == Place::Below };
-    let run = move || run((&core, number), projector, &wake, tally);
+    let run = move || run((&core, number), projector, &tell, tally);
     let _runs_until_the_clip_closes =
         std::thread::Builder::new().name("player-show".to_owned()).spawn(run)?;
     Ok(())
+}
+
+/// Whom it tells.
+struct Tell {
+    page: Wake,
+    head: Wake,
 }
 
 /// What became of a clip's pictures.
@@ -96,7 +103,7 @@ impl Drop for Tally {
     }
 }
 
-fn run((core, clip): (&Mutex<Core>, u64), mut stage: impl Stage, wake: &Wake, mut tally: Tally) {
+fn run((core, clip): (&Mutex<Core>, u64), mut stage: impl Stage, tell: &Tell, mut tally: Tally) {
     let mut waiting: Option<Picture> = None;
     let mut failures = 0;
     loop {
@@ -108,7 +115,9 @@ fn run((core, clip): (&Mutex<Core>, u64), mut stage: impl Stage, wake: &Wake, mu
             turn(&mut core)
         };
         if turned.is_news {
-            wake();
+            (tell.page)();
+        } else if turned.has_moved {
+            (tell.head)();
         }
         tally.skipped += turned.late;
         if let Some(picture) = turned.picture {
@@ -127,7 +136,7 @@ fn run((core, clip): (&Mutex<Core>, u64), mut stage: impl Stage, wake: &Wake, mu
         }
         match stage.show(picture) {
             // The interface draws its place, or the picture itself.
-            Ok(Projected::New) => wake(),
+            Ok(Projected::New) => (tell.page)(),
             Ok(Projected::Next) => {}
             Ok(Projected::NotYet) => {
                 stage.rest(Some(AGAIN));
@@ -182,7 +191,7 @@ mod tests {
     use super::*;
     use crate::audio::shared::Shared;
     use crate::decode::{Command, DecodeThread, Delivered, Role};
-    use crate::player::{inbox, tests};
+    use crate::player::{Marks, inbox, tests};
     use crate::rate::Rate;
     use crate::render::Colour;
 
@@ -251,6 +260,7 @@ mod tests {
         asked: Receiver<Asked>,
         answers: Sender<Answer>,
         wakes: Arc<AtomicUsize>,
+        moves: Arc<AtomicUsize>,
         thread: JoinHandle<()>,
     }
 
@@ -265,15 +275,18 @@ mod tests {
             let number = core.clip_number();
             let core = Arc::new(Mutex::new(core));
             let ((ask, asked), (answers, answer)) = (channel(), channel());
-            let wakes = Arc::new(AtomicUsize::new(0));
-            let (held, own, woken) =
-                (Held { asked: ask, answers: answer }, Arc::clone(&core), Arc::clone(&wakes));
-            let wake: Wake = Arc::new(move || {
-                woken.fetch_add(1, Ordering::SeqCst);
-            });
+            let (wakes, moves) = (Arc::default(), Arc::default());
+            let (held, own) = (Held { asked: ask, answers: answer }, Arc::clone(&core));
+            let counted = |count: &Arc<AtomicUsize>| -> Wake {
+                let count = Arc::clone(count);
+                Arc::new(move || {
+                    count.fetch_add(1, Ordering::SeqCst);
+                })
+            };
+            let tell = Tell { page: counted(&wakes), head: counted(&moves) };
             let thread =
-                std::thread::spawn(move || run((&own, number), held, &wake, Tally::default()));
-            Self { clock, core, commands, asked, answers, wakes, thread }
+                std::thread::spawn(move || run((&own, number), held, &tell, Tally::default()));
+            Self { clock, core, commands, asked, answers, wakes, moves, thread }
         }
 
         /// Brings the picture of sample `index` in `role`, as the decode thread does.
@@ -326,7 +339,8 @@ mod tests {
         rig.expect(&Asked::Rest(None));
         {
             let mut core = lock(&rig.core);
-            core.watch(Some(TimeSpan::from_millis(100)));
+            let ms = TimeSpan::from_millis;
+            core.watch(Some(Marks { every: ms(100), at: vec![ms(60)], head: ms(40) }));
             core.set_rate(Rate::Forward2);
             core.look();
         }
@@ -346,7 +360,9 @@ mod tests {
             })
             .collect();
         assert!(heard[0] >= 1, "the first picture: {heard:?}");
-        assert_eq!(heard[1..].iter().sum::<usize>(), 1, "one mark in 167 ms: {heard:?}");
+        assert_eq!(heard[1..].iter().sum::<usize>(), 2, "at 60 and at 100 ms: {heard:?}");
+        let moves = rig.moves.load(Ordering::SeqCst);
+        assert_eq!(moves, 2, "at 133 and at 167 ms; before that the page brought it along");
     }
 
     #[test]

@@ -84,6 +84,7 @@ fn a_decoder_slower_than_the_clip_shows_a_new_frame_for_each_one_and_stays_withi
     // Each keyframe the clock passed came on screen as the decoder caught up with it.
     assert!(shown.is_sorted(), "{shown:?}");
     assert!(shown.contains(&30) && shown.contains(&60), "{shown:?}");
+    assert_eq!(progress.take_decoded(), u64::try_from(shown.len()).unwrap());
 }
 
 /// The frames one step sent: generation, sample and role.

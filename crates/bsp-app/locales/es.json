@@ -24,6 +24,13 @@
     "details": "Detalles de {name}",
     "uninstall": "Desinstalar",
     "title": "Add-ons",
+    "groups": {
+      "games": "Juegos",
+      "overlays": "Overlays",
+      "storages": "Almacenamiento",
+      "library": "Biblioteca",
+      "more": "Más"
+    },
     "none": "No hay add-ons instalados. Cada add-on es una carpeta propia dentro de la carpeta addons, junto a Backspin.",
     "version": "Versión {version}",
     "version_by": "Versión {version} de {author}",
@@ -451,6 +458,7 @@
   },
   "copy_message": "Copiar mensaje",
   "its_copy": "su copia",
+  "no_window": "Backspin no puede dibujar su ventana. Actualiza el controlador de la tarjeta gráfica o reinicia Windows y vuelve a abrir Backspin.",
   "closes_later": "Backspin se cierra cuando el editor haya guardado.",
   "layout": {
     "unread": "No se pudo leer la disposición guardada de la ventana ({error}); empieza de cero.",

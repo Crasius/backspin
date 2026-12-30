@@ -339,6 +339,9 @@ impl VideoPart {
         let routes = Routes { index: &self.index, job: self.job, progress: sink.progress };
         let role = routes.role_of(index);
         let frame = decoder.send(&self.data, role.is_some())?;
+        if matches!(self.job, Job::Play { from, .. } if index >= from) {
+            sink.progress.has_decoded();
+        }
         if let Some((frame, role)) = frame.zip(role) {
             self.hand_on(index, frame, role, sink);
         }

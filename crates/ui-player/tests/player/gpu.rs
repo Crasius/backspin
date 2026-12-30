@@ -91,14 +91,3 @@ fn the_stills_of_a_full_chroma_clip_keep_its_colours() {
     let (left, right) = (red_over_blue(10), red_over_blue(150));
     assert!(right > left + 100, "red over blue {left} at the left, {right} at the right");
 }
-
-/// What the app asks before 4:4:4 is offered. It prints the driver's answer for this machine; the
-/// only claim is that asking works wherever the decoder does.
-#[test]
-#[ignore = "gpu: needs a graphics card; run alone without game mode"]
-fn the_decoder_says_what_it_plays_in_full_chroma() {
-    let _hardware = ui_player::test_support::hardware();
-    let (name, support) = ui_player::hardware::full_chroma().unwrap();
-    println!("4:4:4 on {name}: {support:?}");
-    assert_ne!(name, "");
-}

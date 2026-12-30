@@ -13,13 +13,14 @@
 //!
 //! Bound and overflow policy (our own limits, RS-ENG-03):
 //! - At most [`CAPACITY`] messages; pipeline results (`ClipSaved`, `CommandFailed`,
-//!   `GameRemembered`, `IntegrationsChanged`), a list of the running programs or the graphics
-//!   cards, a codec test's steps (a lost end would leave the test running for ever) and the user's
-//!   presence changes (sleep, resume, lock, unlock) may also use [`RESERVE`] more slots, so a saved
-//!   clip, a newly found game, an integration list or a lock is not lost to a burst of input. The
-//!   engine sends a list only when it changed, so a lost one would stay stale until the next
-//!   change; Windows sends a lock once, so a lost one would leave the pipeline running behind the
-//!   lock screen.
+//!   `GameRemembered`, `IntegrationsChanged`) and the user's presence changes (sleep, resume,
+//!   lock, unlock) may also use [`RESERVE`] more slots, so a saved clip, a newly found game, an
+//!   integration list or a lock is not lost to a burst of input. The engine sends a list only when it
+//!   changed, so a lost one would stay stale until the next change; Windows sends a lock once, so a
+//!   lost one would leave the pipeline running behind the lock screen.
+//! - What a thread of the control loop's own answers always has a place, beside all others: the loop
+//!   starts none of its kind before it has the answer, so a lost one would leave the listing or the
+//!   codec test running for ever. [`ANSWERS`] is the most of them at once.
 //! - A `StatusChanged` coalesces with one already queued: the control thread reads the status
 //!   fresh when it handles it, so one refresh covers every change before it.
 //! - When a message finds the queue at its limit, the queued `StatusChanged` is evicted first;
@@ -58,6 +59,10 @@ pub enum ActionSource {
     Hotkey,
     Tray,
 }
+
+/// The most answers waiting at once (module doc): the running programs, the graphics cards and the
+/// seven steps of a codec test.
+const ANSWERS: usize = 9;
 
 /// One input of the control thread.
 #[derive(Debug)]
@@ -128,10 +133,12 @@ impl ControlMsg {
                     | PipelineEvent::GameRemembered(_)
                     | PipelineEvent::IntegrationsChanged(_)
             ) | Self::Presence(_)
-                | Self::RunningPrograms(_)
-                | Self::Gpus(_)
-                | Self::CodecTest(_)
         )
+    }
+
+    /// Always has a place (module doc).
+    fn is_answer(&self) -> bool {
+        matches!(self, Self::RunningPrograms(_) | Self::Gpus(_) | Self::CodecTest(_))
     }
 }
 
@@ -151,9 +158,17 @@ struct State {
     items: VecDeque<ControlMsg>,
     /// A `StatusChanged` is in `items` (there is never more than one).
     status_queued: bool,
+    /// The answers in `items`; they take no other message's place.
+    answers: usize,
 }
 
 impl State {
+    fn push(&mut self, msg: ControlMsg) {
+        self.status_queued |= msg.is_status_refresh();
+        self.answers += usize::from(msg.is_answer());
+        self.items.push_back(msg);
+    }
+
     fn evict_status_refresh(&mut self) {
         if let Some(index) = self.items.iter().position(ControlMsg::is_status_refresh) {
             self.items.remove(index);
@@ -170,8 +185,8 @@ impl Default for ControlQueue {
 
 impl ControlQueue {
     pub fn new() -> Self {
-        let state =
-            State { items: VecDeque::with_capacity(CAPACITY + RESERVE), status_queued: false };
+        let items = VecDeque::with_capacity(CAPACITY + RESERVE + ANSWERS);
+        let state = State { items, status_queued: false, answers: 0 };
         Self {
             shared: Arc::new(Shared {
                 state: Mutex::new(state),
@@ -190,17 +205,18 @@ impl ControlQueue {
         if refresh && state.status_queued {
             return Ok(());
         }
-        if state.items.len() == limit && state.status_queued && !refresh {
+        let queued = state.items.len() - state.answers;
+        let is_full = queued >= limit && !msg.is_answer();
+        let makes_room = queued == limit && state.status_queued && !refresh;
+        if is_full && makes_room {
             state.evict_status_refresh();
             self.shared.dropped.fetch_add(1, Ordering::Relaxed);
-        }
-        if state.items.len() >= limit {
+        } else if is_full {
             drop(state);
             self.shared.dropped.fetch_add(1, Ordering::Relaxed);
             return Err(msg);
         }
-        state.status_queued |= refresh;
-        state.items.push_back(msg);
+        state.push(msg);
         drop(state);
         self.shared.ready.notify_one();
         Ok(())
@@ -220,6 +236,7 @@ impl ControlQueue {
             };
         }
         let msg = state.items.pop_front()?;
+        state.answers -= usize::from(msg.is_answer());
         if msg.is_status_refresh() {
             state.status_queued = false;
         }
@@ -350,6 +367,29 @@ mod tests {
         forward(app, FromClient::Gone);
         assert_eq!(said.try_iter().collect::<Vec<_>>(), [(app, true), (app, false)]);
         assert_eq!(queue.dropped(), 0);
+    }
+
+    /// Regression: the list of the graphics cards was dropped in a full queue. The loop waited for it
+    /// for ever, so no app got the cards before the recorder started again.
+    #[test]
+    fn an_answer_the_loop_waits_for_has_a_place_and_takes_no_others() {
+        let queue = ControlQueue::new();
+        let answers = || [ControlMsg::Gpus(Vec::new()), ControlMsg::RunningPrograms(Vec::new())];
+        let [early, late] = answers();
+        queue.push(early).unwrap();
+        for n in 0..i64::try_from(CAPACITY).unwrap() {
+            queue.push(press(n)).unwrap();
+        }
+        for n in 0..u128::try_from(RESERVE).unwrap() {
+            queue.push(saved(n)).unwrap();
+        }
+        assert!(queue.push(press(0)).is_err() && queue.push(saved(0)).is_err(), "full");
+        queue.push(late).unwrap();
+        let left = drain(&queue);
+        assert_eq!(left.len(), CAPACITY + RESERVE + 2);
+        assert!(left.first().unwrap().is_answer() && left.last().unwrap().is_answer());
+        queue.push(press(0)).unwrap();
+        assert_eq!((drain(&queue).len(), queue.dropped()), (1, 2), "and none counts for good");
     }
 
     #[test]

@@ -49,9 +49,9 @@
 //!   holder's state with every running game beside it; `StatusChanged` when the state (its
 //!   elapsed time aside), the game's process, the running games or an issue changed. Every
 //!   status publish ends with the integration status (`integrations`, Sending). A stuck or black
-//!   capture is rebuilt on the tick its rebuild falls due (`crate::health`, Rebuild); the rebuild
-//!   blocks this thread for the session setup, which `bsp_capture::session` allows on a control
-//!   thread.
+//!   capture is rebuilt on the tick its rebuild falls due (`crate::health`, Rebuild), and so is
+//!   one whose window has a new size and stands still (`bsp_capture`'s `size`); the rebuild blocks
+//!   this thread for the session setup, which `bsp_capture::session` allows on a control thread.
 //! - **Disk space** (every 30 s, and at once after a change of the settings): the free space of
 //!   the clips volume against `config::disk_low_threshold` of the sum of the runs' ring budgets
 //!   (a parked buffer keeps its file, and a released one may start again with the next hold of
@@ -126,6 +126,7 @@ pub(super) fn tick(control: &mut Control) {
         control.next_health = now + HEALTH_EVERY;
         let changed = check_health(control, now);
         rebuild_capture(control, now);
+        settle_capture(control, now);
         publish_status(control, now, changed);
     }
     follow_colour(control);
@@ -334,6 +335,20 @@ fn rebuild_capture(control: &mut Control, now: Timestamp) {
             crate::frame::encode::seam::capture_rebuilt();
         }
         Err(error) => tracing::warn!("the capture could not be rebuilt ({issue:?}): {error}"),
+    }
+}
+
+/// Rebuilds the holder's capture session when its window stands still at a new size (module doc,
+/// Health and status).
+fn settle_capture(control: &mut Control, now: Timestamp) {
+    let live = control.holder().and_then(|at| control.runs[at].live.as_mut());
+    match live.and_then(Live::running_capture).map(|capture| capture.settle(now)) {
+        None | Some(Ok(None)) => {}
+        Some(Ok(Some(size))) => {
+            tracing::info!("the capture was rebuilt for a window that stands still at {size}");
+            crate::frame::encode::seam::capture_rebuilt();
+        }
+        Some(Err(error)) => tracing::warn!("the capture could not follow a new size: {error}"),
     }
 }
 

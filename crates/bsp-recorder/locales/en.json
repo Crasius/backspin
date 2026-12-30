@@ -35,7 +35,6 @@
     "regions": "This GPU sharpens no regions in {codec}; recording evenly",
     "chroma": {
       "codec": "Recording 4:2:0, not 4:4:4: {codec} has no 4:4:4 this GPU also plays",
-      "playback": "Recording 4:2:0, not 4:4:4: open Backspin once to check its playback",
       "conversion": "Recording 4:2:0, not 4:4:4: this GPU cannot convert to it"
     },
     "clips_folder": "Clips folder unavailable; clips go to {folder}"

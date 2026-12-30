@@ -41,7 +41,7 @@ fn player(&self, clip: &Clip) -> View {
 - Say `.grow()` for a part that takes the room there is, as the picture does.
 - What others have in an area you leave out stands behind a small "More" at the end of yours.
 - `original()` works here too: a banner over the player as it was.
-- An add-on that is switched on gets the areas nobody has. For any other the user picks.
+- An add-on that is switched on gets the areas nobody has. Where another one has it, yours waits, and gets it when that one is switched off or removed.
 
 `addons/examples/coach` is a whole player of this kind.
 

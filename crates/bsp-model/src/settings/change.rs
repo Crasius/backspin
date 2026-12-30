@@ -20,9 +20,7 @@
 //!
 //! 4:4:4 is a restart for more than the file: the conversion writes another texture
 //! format, the encoder opens another profile, and NVENC changes neither the chroma format nor
-//! the bit depth in a session (`bsp_encode`'s setup, Rate control in the session). The player's
-//! answer the offer rests on (`Settings::playback`) is no field of a game and no change for a
-//! running one: a session reads it when it starts.
+//! the bit depth in a session (`bsp_encode`'s setup, Rate control in the session).
 //!
 //! [`Settings::for_game`]: super::Settings::for_game
 

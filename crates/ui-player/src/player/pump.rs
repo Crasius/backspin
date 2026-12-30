@@ -16,7 +16,8 @@
 //! - **A device that is lost** fails the next picture. The decoder and every picture on it go and come
 //!   back on the device there is after a pause (`super::rest`), at the position the clip has.
 //! - **What it came to** goes to the log when a clip in the large player closes ([`Tally`]): whoever says
-//!   that a clip stutters can send it.
+//!   that a clip stutters can send it. What the desktop took is not yet what a display showed, so the
+//!   desktop is asked for that by itself.
 
 use std::io;
 use std::sync::{Arc, Mutex};
@@ -39,6 +40,8 @@ trait Stage {
     fn wait(&mut self, most: Option<Duration>) -> Rang;
     /// Shows `picture`, for which [`Self::wait`] said so.
     fn show(&mut self, picture: &Picture) -> Result<Projected, String>;
+    /// How many pictures a display showed so far; none when the desktop does not say.
+    fn displayed(&mut self) -> Option<u64>;
     fn let_go(&mut self);
 }
 
@@ -56,6 +59,10 @@ impl Stage for Projector {
             return Err("the picture lies in system memory".to_owned());
         };
         Self::show(self, lease, &colours).map_err(|error| error.to_string())
+    }
+
+    fn displayed(&mut self) -> Option<u64> {
+        Self::displayed(self)
     }
 
     fn let_go(&mut self) {
@@ -76,8 +83,8 @@ pub(super) fn start(core: &Arc<Mutex<Core>>, film: &Film, clip: ClipSource) -> i
         (core.clip_number(), Tell { page, head })
     };
     let core = Arc::clone(core);
-    let tally = Tally { shown: 0, skipped: 0, is_told: film.place() == Place::Below };
-    let run = move || run((&core, number), projector, &tell, tally);
+    let tally = Tally { is_told: film.place() == Place::Below, ..Tally::default() };
+    let run = move || drop(run((&core, number), projector, &tell, tally));
     let _runs_until_the_clip_closes =
         std::thread::Builder::new().name("player-show".to_owned()).spawn(run)?;
     Ok(())
@@ -89,32 +96,47 @@ struct Tell {
     head: Wake,
 }
 
-/// What became of a clip's pictures.
-#[derive(Default)]
+/// What became of the pictures of a clip that played.
+#[derive(Debug, Default)]
 struct Tally {
-    shown: u64,
-    /// Another one was due before they could show.
-    skipped: u64,
+    decoded: u64,
+    /// `super::frames`. At two or four times the speed most are.
+    passed: u64,
+    /// The desktop took them.
+    submitted: u64,
+    /// They were on a display, as far as the desktop said by the last one.
+    displayed: Option<u64>,
     /// The log hears of it.
     is_told: bool,
 }
 
 impl Drop for Tally {
     fn drop(&mut self) {
-        let Self { shown, skipped, is_told } = *self;
-        if is_told && shown > 0 {
-            tracing::info!(shown, skipped, "player: pictures of the clip that closed");
+        let Self { decoded, passed, submitted, displayed, is_told } = *self;
+        if is_told && submitted > 0 {
+            tracing::info!(
+                decoded,
+                passed,
+                submitted,
+                displayed,
+                "player: pictures of the clip that closed"
+            );
         }
     }
 }
 
-fn run((core, clip): (&Mutex<Core>, u64), mut stage: impl Stage, tell: &Tell, mut tally: Tally) {
+fn run(
+    (core, clip): (&Mutex<Core>, u64),
+    mut stage: impl Stage,
+    tell: &Tell,
+    mut tally: Tally,
+) -> Tally {
     let mut waiting: Option<Chosen> = None;
     loop {
         let turned = {
             let mut core = lock(core);
             if !core.holds(clip) {
-                return;
+                return tally;
             }
             turn(&mut core)
         };
@@ -123,9 +145,10 @@ fn run((core, clip): (&Mutex<Core>, u64), mut stage: impl Stage, tell: &Tell, mu
         } else if turned.has_moved {
             (tell.head)();
         }
-        tally.skipped += turned.late;
-        if let Some(picture) = turned.picture {
-            tally.skipped += u64::from(waiting.replace(picture).is_some());
+        tally.decoded += turned.decoded;
+        tally.passed += turned.passed;
+        if turned.picture.is_some() {
+            waiting = turned.picture;
         }
         if turned.is_resting {
             waiting = None;
@@ -148,7 +171,7 @@ fn run((core, clip): (&Mutex<Core>, u64), mut stage: impl Stage, tell: &Tell, mu
                 stage.rest(Some(AGAIN));
                 continue;
             }
-            Ok(Projected::Gone) => return,
+            Ok(Projected::Gone) => return tally,
             Err(why) => {
                 tracing::warn!("player: a picture is not shown: {why}");
                 stage.let_go();
@@ -165,7 +188,10 @@ fn run((core, clip): (&Mutex<Core>, u64), mut stage: impl Stage, tell: &Tell, mu
         if is_new || is_news {
             (tell.page)();
         }
-        tally.shown += 1;
+        tally.submitted += 1;
+        if tally.is_told {
+            tally.displayed = stage.displayed();
+        }
         waiting = None;
     }
 }
@@ -244,6 +270,10 @@ mod tests {
             }
         }
 
+        fn displayed(&mut self) -> Option<u64> {
+            None
+        }
+
         fn let_go(&mut self) {
             self.ask(Asked::LetGo);
         }
@@ -259,7 +289,7 @@ mod tests {
         answers: Sender<Answer>,
         wakes: Arc<AtomicUsize>,
         moves: Arc<AtomicUsize>,
-        thread: JoinHandle<()>,
+        thread: JoinHandle<Tally>,
     }
 
     impl Rig {
@@ -372,6 +402,33 @@ mod tests {
         let to_the_end = (TimeSpan::from_secs(3) - TimeSpan::from_millis(68)).as_hns() / 2;
         let to_the_end = Duration::from_nanos(to_the_end.unsigned_abs() * 100);
         assert_eq!(rig.rests(), Some(to_the_end));
+    }
+
+    /// Regression: the log said that no picture was left out while the decode thread had left some out, because
+    /// only those that had reached the queue counted.
+    #[test]
+    fn every_picture_between_two_that_showed_counts_as_passed_over_but_not_over_a_jump() {
+        let rig = Rig::new();
+        rig.expect(&Asked::Rest(None));
+        lock(&rig.core).set_rate(Rate::Forward2);
+        let show = |index: usize| {
+            rig.bring(index, Role::Play);
+            rig.ring(Rang::Bell);
+            rig.show(index, Ok(if index == 0 { Projected::New } else { Projected::Next }));
+            rig.rests();
+        };
+        show(0);
+        // The decode thread did not bring picture 1.
+        rig.clock.advance(TimeSpan::from_millis(34));
+        show(2);
+        rig.clock.advance(TimeSpan::from_millis(17));
+        show(3);
+        lock(&rig.core).seek(TimeSpan::from_secs(2));
+        show(60);
+        lock(&rig.core).close();
+        rig.ring(Rang::Bell);
+        let tally = rig.thread.join().expect("the thread ends");
+        assert_eq!((tally.submitted, tally.passed), (4, 1));
     }
 
     /// A cut lies at the picture the interface names. It named the one that was due, which waited for the

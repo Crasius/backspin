@@ -435,6 +435,9 @@ pub struct CaptureSession {
     target: CaptureTarget,
     /// The sink was dropped by [`CaptureSession::park`] (module doc, Park).
     parked: bool,
+    /// The size [`CaptureSession::settle`] last rebuilt for, and how often the pool was made again
+    /// by then.
+    settled: Option<(FrameSize, u64)>,
 }
 
 impl CaptureSession {
@@ -462,6 +465,7 @@ impl CaptureSession {
             setup,
             target,
             parked: false,
+            settled: None,
         })
     }
 
@@ -578,6 +582,20 @@ impl CaptureSession {
         let applied = capture.set_cursor(on);
         self.setup.cursor_applied = applied.is_ok();
         applied
+    }
+
+    /// Rebuilds the session when its content has a new size and stands still by `now` (`size`,
+    /// module doc); returns that size. Once, until the pool followed another: a size that the new
+    /// session does not start with either would come back for ever. For the owner's regular look,
+    /// since nothing tells of a frame that does not come.
+    pub fn settle(&mut self, now: Timestamp) -> Result<Option<FrameSize>, CaptureError> {
+        let still = self.capture.as_ref().and_then(|capture| capture.stands_at(now));
+        let still = still.map(|size| (size, self.stats().recreations));
+        let Some(settled) = still.filter(|still| self.settled != Some(*still)) else {
+            return Ok(None);
+        };
+        self.settled = Some(settled);
+        self.rebuild().map(|_| Some(settled.0))
     }
 
     pub fn setup(&self) -> SessionSetup {

@@ -6,6 +6,7 @@
 //! The window's thread runs [`run`]. The test is the hand: it hears of every pass and blocks on the
 //! one it waits for.
 
+mod lost_tests;
 mod measure_tests;
 
 use std::sync::atomic::AtomicU8;
@@ -273,6 +274,16 @@ impl Rig {
             done.send(()).expect("the test waits");
         });
         lost.recv().expect("the window's thread took the device");
+    }
+
+    /// Has the desktop lose what it shows of the window.
+    fn take_tree(&self) {
+        let (done, taken) = channel();
+        self.meddle(move |open| {
+            open.take_tree();
+            done.send(()).expect("the test waits");
+        });
+        taken.recv().expect("the window's thread lost it");
     }
 
     /// What the window shows, once nothing is due any more, and whether only an area of it was drawn.

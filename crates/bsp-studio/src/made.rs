@@ -12,7 +12,7 @@
 //! ([`picture`]), so nothing makes another one from the video.
 //!
 //! **A copy with other sound** ([`copied`]) is its clip again: the same moments, facts,
-//! tags and mouse and key track, under a new id and title.
+//! tags, films and mouse and key track, under a new id and title.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -29,7 +29,7 @@ use bsp_model::ids;
 use bsp_model::media_job::{ComposeCover, ComposeJob, ComposePart, MediaJob, MediaMade};
 use bsp_model::time::TimeSpan;
 use bsp_store::library::picture::{self, Stamp};
-use bsp_store::library::{ClipEntry, ClipName, input, write_new};
+use bsp_store::library::{ClipEntry, ClipName, films, input, write_new};
 
 use crate::pictures;
 use crate::worker;
@@ -190,7 +190,15 @@ pub(crate) fn copied(
         tracing::warn!("studio: a copy has no input track: {error}");
         None
     });
-    add(studio, sidecar, (destination, &made), None, Some((&mut track, copy)))
+    let from = (clip.id, clip.video_path.as_path());
+    let films = films::give(&studio.library.catalogue(), from, (&sidecar.films, destination));
+    let films = films.unwrap_or_else(|error| {
+        tracing::warn!("studio: a copy has none of its clip's films: {error}");
+        films::Given::default()
+    });
+    let id = add(studio, sidecar, (destination, &made), None, Some((&mut track, copy)))?;
+    films.stay();
+    Ok(id)
 }
 
 /// A copy of the input track `track` for a clip's copy at `destination`; `None` when it has none.

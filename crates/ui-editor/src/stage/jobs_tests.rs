@@ -4,9 +4,12 @@ use std::fs;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use bsp_media::test_support::{TempDir, write_clip};
+use bsp_model::clip::overlay::Place;
+use bsp_model::clip::overlay::films::{Entry, Film, FilmId, Films, Source as Kind};
 use bsp_model::clip::{AudioTrackKind, ClipKind};
 use bsp_model::time::{TimeSpan, WallTime};
 use bsp_store::AppPaths;
+use bsp_store::library::films::film_path;
 use bsp_store::library::input::input_path;
 
 use super::*;
@@ -144,6 +147,56 @@ fn what_is_cut_out_of_a_clip_says_when_its_first_picture_was_taken() {
         assert_eq!(told, [(after(400), millis(2_600)), (after(700), millis(2_300))]);
         assert_eq!(library::read_entry(&twice.video_path).unwrap(), twice, "as its file says");
     }
+}
+
+/// The films over a clip stay with the pictures they lie over, in the new clips and in the clip itself, and
+/// each has its file as long as anything of it shows. Neither cut begins at a keyframe.
+#[test]
+fn what_is_cut_out_of_a_clip_keeps_the_films_that_show_in_it() {
+    let millis = TimeSpan::from_millis;
+    let film = |id, start, length| {
+        Entry::Film(Box::new(Film {
+            id: FilmId::from_u32(id),
+            of: "beside/video".to_owned(),
+            title: "friend".to_owned(),
+            on: true,
+            round: 0,
+            place: Place { x: 8_200, y: 2_000, height: 3_000 },
+            size: [1920, 1080],
+            shown: None,
+            source: Kind::Video { start: millis(start), length: millis(length) },
+        }))
+    };
+    let films = Films { all: vec![film(1, -500, 60_000), film(2, 0, 600)], order: Vec::new() };
+    let split = Split::of("films", &Sidecar { films, ..recording(ClipKind::Recording) });
+    let beside = |clip: &ClipEntry, id| film_path(&clip.video_path, FilmId::from_u32(id));
+    for id in [1, 2] {
+        fs::write(beside(&split.clip, id), id.to_string()).unwrap();
+    }
+    // Each film a clip names, with where it begins, and the ones whose file is there.
+    let told = |clip: &ClipEntry| {
+        let start = |film: &Film| match film.source {
+            Kind::Video { start, .. } => start,
+            Kind::Picture {} => panic!("a video"),
+        };
+        let named: Vec<_> = clip.sidecar.films.iter().map(|film| (film.id, start(film))).collect();
+        let there: Vec<_> = [1, 2].into_iter().filter(|id| beside(clip, *id).exists()).collect();
+        (named, there)
+    };
+    let first = |start| (FilmId::from_u32(1), millis(start));
+    let second = |start| (FilmId::from_u32(2), millis(start));
+
+    let mut parts = Vec::new();
+    split.run(&mut |part| parts.push(told(&part))).unwrap();
+    let whole = (vec![first(-500), second(0)], vec![1, 2]);
+    let rest = |start| (vec![first(start)], vec![1]);
+    assert_eq!(parts, [whole, rest(-1_500), rest(-2_500)]);
+
+    let once = split.cut(&split.clip, millis(400), millis(20));
+    assert_eq!(told(&once), (vec![first(-900), second(-400)], vec![1, 2]));
+    let twice = split.cut(&once, millis(300), millis(1));
+    assert_eq!(told(&twice), rest(-1_200));
+    assert_eq!(fs::read(beside(&twice, 1)).unwrap(), b"1");
 }
 
 /// An exporter that copies the clip, as the worker does it: by its name.

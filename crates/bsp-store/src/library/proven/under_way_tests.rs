@@ -11,12 +11,12 @@ use crate::library::catalogue::Catalogue;
 use crate::library::{ClipEntry, read_entry, rename, scan, update_sidecar};
 use crate::scratch::{Scratch, sidecar, write_clip};
 
-const KINDS: [&str; 4] = ["mp4", "bspinput", "jpg", "json"];
+const KINDS: [&str; 5] = ["mp4", "bspinput", "jpg", "film-0000000a", "json"];
 
-/// The clip 1 as "a", with a track and a picture.
+/// The clip 1 as "a", with a track, a picture and a film.
 fn clip(scratch: &Scratch) -> ClipEntry {
     let video = write_clip(&scratch.paths(), "a", &sidecar(1, "cs2", ClipKind::Auto, 0), b"mp4");
-    for kind in ["bspinput", "jpg"] {
+    for kind in &KINDS[1..4] {
         fs::write(video.with_extension(kind), kind).unwrap();
     }
     read_entry(&video).unwrap()
@@ -28,7 +28,7 @@ fn dies_in_a_rename(entry: &ClipEntry, moved: &[&str]) -> PathBuf {
     let _lock = ClipLock::take(entry.id).unwrap();
     let (was, becomes) = (&entry.video_path, entry.video_path.with_file_name("b.mp4"));
     let files: Vec<HeldFile> =
-        KINDS[..3].iter().map(|kind| HeldFile::open(&was.with_extension(kind)).unwrap()).collect();
+        KINDS[..4].iter().map(|kind| HeldFile::open(&was.with_extension(kind)).unwrap()).collect();
     let _never_over = UnderWay::rename(entry.id, (was, &becomes), &files).unwrap();
     drop(files);
     for kind in moved {
@@ -38,12 +38,12 @@ fn dies_in_a_rename(entry: &ClipEntry, moved: &[&str]) -> PathBuf {
 }
 
 fn of(video: &Path) -> Vec<Option<String>> {
-    KINDS[..3].iter().map(|kind| fs::read_to_string(video.with_extension(kind)).ok()).collect()
+    KINDS[..4].iter().map(|kind| fs::read_to_string(video.with_extension(kind)).ok()).collect()
 }
 
 /// What a clip holds under its name when it is whole.
 fn whole() -> Vec<Option<String>> {
-    KINDS[..3].iter().map(|kind| Some((*kind).to_owned())).collect()
+    KINDS[..4].iter().map(|kind| Some((*kind).to_owned())).collect()
 }
 
 fn notes(entry: &ClipEntry) -> usize {
@@ -55,7 +55,9 @@ fn notes(entry: &ClipEntry) -> usize {
 /// once its sidecar has it.
 #[test]
 fn a_rename_that_died_is_ended_wherever_it_stood() {
-    for moved in [&KINDS[..0], &KINDS[..1], &KINDS[..2], &KINDS[..3], &KINDS[..], &["json"]] {
+    for moved in
+        [&KINDS[..0], &KINDS[..1], &KINDS[..2], &KINDS[..3], &KINDS[..4], &KINDS[..], &["json"]]
+    {
         let scratch = Scratch::new("under-way-rename");
         let entry = clip(&scratch);
         let becomes = dies_in_a_rename(&entry, moved);
@@ -71,7 +73,7 @@ fn a_rename_that_died_is_ended_wherever_it_stood() {
             [here],
             "{moved:?}"
         );
-        assert_eq!((of(here), of(gone)), (whole(), vec![None; 3]), "{moved:?}");
+        assert_eq!((of(here), of(gone)), (whole(), vec![None; 4]), "{moved:?}");
         assert_eq!(notes(&entry), 0, "{moved:?}");
     }
 }
@@ -84,11 +86,11 @@ fn a_clip_that_took_the_name_since_keeps_its_files() {
     let scratch = Scratch::new("under-way-reused");
     let entry = clip(&scratch);
     let becomes = dies_in_a_rename(&entry, &[]);
-    for kind in &KINDS[..3] {
+    for kind in &KINDS[..4] {
         fs::write(becomes.with_extension(kind), "another's").unwrap();
     }
     scan(&Catalogue::of(&scratch.paths()));
-    let anothers = vec![Some("another's".to_owned()); 3];
+    let anothers = vec![Some("another's".to_owned()); 4];
     assert_eq!((of(&entry.video_path), of(&becomes)), (whole(), anothers.clone()));
     assert_eq!(notes(&entry), 0, "nothing is left to do");
 
@@ -96,7 +98,7 @@ fn a_clip_that_took_the_name_since_keeps_its_files() {
     let scratch = Scratch::new("under-way-reused-back");
     let entry = clip(&scratch);
     let becomes = dies_in_a_rename(&entry, &KINDS);
-    for kind in &KINDS[..3] {
+    for kind in &KINDS[..4] {
         fs::write(entry.video_path.with_extension(kind), "another's").unwrap();
     }
     scan(&Catalogue::of(&scratch.paths()));

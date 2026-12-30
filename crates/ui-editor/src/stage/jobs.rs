@@ -9,7 +9,8 @@
 //!   name whose video and sidecar are both free, then its sidecar through
 //!   `bsp_store::library::write_new` (RS-PERF-07) and its picture (`bsp_store::library::picture`).
 //!   A clip with input data gets the cut of its track with it (`crate::input::Carried`), and the
-//!   sidecar carries the overlay's look; a track that cannot be cut, and a sidecar or a track that
+//!   sidecar carries the overlay's look; the films it still shows come with it
+//!   (`bsp_store::library::films`). A track that cannot be cut, and a sidecar, a track or a film that
 //!   cannot be written, fail the save and leave no file. It is kept: an app that exits right after
 //!   waits up to `EXIT_WAIT` for it; a cut-off trim leaves no file, the writer is atomic.
 //! - **The parts of a split**: each a trimmed save, all from one opening of the recording
@@ -22,7 +23,7 @@
 //! - **The cut** ("Trim this clip"): `bsp_media::trim` writes the kept part into a temp file beside
 //!   the clip's video, [`check_cut`] reads it back, and `bsp_store::library::cut_video` puts it
 //!   in the video's place with the cut of the clip's input track and rewrites the sidecar, all of
-//!   it or nothing; then the picture is made again. A failure before the swap removes the temp file
+//!   it or nothing; then the picture is made again and the file of a film goes of which nothing is left. A failure before the swap removes the temp file
 //!   and leaves the clip as it was.
 //!
 //! - **The export with the overlay** ([`export`]; `crate::overlay_export`): the app's
@@ -42,7 +43,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
 
@@ -457,6 +458,8 @@ fn take_newest(sidecar: &mut Sidecar, (id, source): (ClipId, &Path)) {
 /// The clip that parts are saved of, opened once for all of them.
 struct Source<'l> {
     library: &'l Catalogue,
+    /// The clip, and where its video was.
+    clip: (ClipId, PathBuf),
     video: bsp_media::Trimmer,
     input: input::Carried,
 }
@@ -466,6 +469,7 @@ impl<'l> Source<'l> {
     fn open(library: &'l Arc<Catalogue>, video: &Path, plan: &ExportPlan) -> Result<Self, Kept> {
         // Every plan names the clip it is of.
         let clip = plan.sidecar.source_clip.unwrap_or(plan.sidecar.id);
+        let at = (clip, video.to_owned());
         let mut input = input::Carried::of(Arc::clone(library), clip, video);
         let opened = input.source.video().map_err(|source| MediaError::Io {
             action: "open",
@@ -473,7 +477,8 @@ impl<'l> Source<'l> {
             source,
         });
         let video = opened.and_then(|(file, path)| bsp_media::Trimmer::of_file(file, path));
-        Ok(Self { library, video: video.map_err(|error| save_sentence(&error))?, input })
+        let video = video.map_err(|error| save_sentence(&error))?;
+        Ok(Self { library, clip: at, video, input })
     }
 }
 
@@ -498,12 +503,19 @@ fn run_save(source: &mut Source<'_>, plan: ExportPlan) -> Result<ClipEntry, Kept
     })?;
     let mut sidecar = plan.sidecar;
     written(&mut sidecar, &report);
+    let from = (source.clip.0, source.clip.1.as_path());
+    let films = library::films::give(source.library, from, (&sidecar.films, dst));
+    let films = films.map_err(|source| {
+        remove_temp(dst);
+        save_sentence(&MediaError::Io { action: "write", path: dst.to_owned(), source })
+    })?;
     let input = (&mut source.input.source, part);
     let entry = library::input::write_new_with(sidecar, dst, input).map_err(|error| {
         tracing::warn!(%error, "editor: the trimmed clip's sidecar was not written");
         remove_temp(dst);
         Kept::from(text!("write.trim_details"))
     })?;
+    films.stay();
     save_picture(source.library, &entry);
     Ok(entry)
 }
@@ -526,7 +538,9 @@ fn run_cut(library: &Arc<Catalogue>, entry: &ClipEntry, plan: &CutPlan) -> Resul
     if cut.is_err() {
         remove_temp(&kept);
     }
+    let films: Vec<_> = entry.sidecar.films.ids().collect();
     let entry = cut?;
+    library::films::remove(library, &entry, &films);
     save_picture(library, &entry);
     Ok(entry)
 }

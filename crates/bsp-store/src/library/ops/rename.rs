@@ -5,15 +5,15 @@ use std::path::{Path, PathBuf};
 
 use bsp_i18n::t;
 
-use super::{ClipName, file_name, file_stem_for, is_same_file_name, with_sidecar};
+use super::{ClipName, file_name, file_stem_for, films, is_same_file_name, with_sidecar};
 use crate::at_path;
 use crate::library::catalogue::Catalogue;
 use crate::library::proven::{HeldClip, HeldFile, UnderWay};
 use crate::library::{ClipEntry, input, lock, picture};
 
 /// Sets the title and renames the file pair to it, in the same folder, the input track
-/// ([`input`]) and the picture ([`picture`]) with it; a clip only on a copy renames its
-/// sidecar, input track and picture. Fails with `AlreadyExists` when another clip has that name.
+/// ([`input`]), its films ([`films`]) and the picture ([`picture`]) with it; a clip only on a copy renames
+/// its sidecar and what is beside it. Fails with `AlreadyExists` when another clip has that name.
 ///
 /// Every file is held before the first one moves ([`HeldFile`]), so what another program has open
 /// stops the rename while nothing has happened, and each gets its name through that hold. A failure
@@ -41,6 +41,7 @@ pub fn rename(library: &Catalogue, entry: &ClipEntry, title: &str) -> io::Result
     };
     let mut files: Vec<HeldFile> = video.into_iter().collect();
     files.extend(beside(&input::input_path(&now.video_path))?);
+    files.extend(films::held(&now.video_path)?);
     files.extend(beside(&picture::picture_path(&now.video_path)).unwrap_or_else(|error| {
         tracing::warn!("The picture does not follow its clip's rename: {error}");
         None

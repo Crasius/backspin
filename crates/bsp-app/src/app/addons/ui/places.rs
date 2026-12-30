@@ -17,6 +17,8 @@
 //! - The places are built while a settings page shows, in the app's logic, so the page and the
 //!   sidebar's search draw what holds in that frame.
 
+use std::sync::Arc;
+
 use backspin_contract::link::ToHost;
 use backspin_contract::place::Place as Contributes;
 use bsp_i18n::{Text, language, t, text};
@@ -275,11 +277,11 @@ fn pick(app: &mut App, ctx: &Context, picked: Option<AddonId>) {
 /// How many of `entries` would not play any more without the add-on `id`: their video is not on
 /// this PC, `id` holds a copy, and none of `others` holds one that stands for the clip and plays.
 fn only_there(
-    entries: &[ClipEntry],
+    entries: &[Arc<ClipEntry>],
     is_here: impl Fn(&ClipEntry) -> bool,
     (id, others): (&AddonId, &[&AddonId]),
 ) -> usize {
-    let needs = |entry: &&ClipEntry| {
+    let needs = |entry: &&Arc<ClipEntry>| {
         let copies = &entry.sidecar.copies;
         let held = copies.iter().any(|c| c.addon == *id && (c.stands_for_video || c.plays));
         let elsewhere =

@@ -70,6 +70,7 @@ mod worker;
 pub mod writes;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use bsp_i18n::{Kept, kept, t, text};
@@ -285,7 +286,7 @@ impl Moves {
 
     /// The clips of `entries` that are not on their way: a video the move fetched is no clip that
     /// got old here.
-    pub fn others(&self, mut entries: Vec<ClipEntry>) -> Vec<ClipEntry> {
+    pub fn others(&self, mut entries: Vec<Arc<ClipEntry>>) -> Vec<Arc<ClipEntry>> {
         if let Some(run) = &self.run {
             entries.retain(|e| run.current != Some(e.id) && !run.fetched.contains(&e.id));
         }

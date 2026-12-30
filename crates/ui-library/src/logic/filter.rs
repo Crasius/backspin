@@ -338,8 +338,7 @@ impl Search {
 /// What the search looks through for `entry`, lowercase: `title`, the game, the kind, the tags
 /// and every event's names by the clip's own kinds: the names of its kind and of every kind
 /// that one counts as (a headshot is a kill too, a streak's count the kind it counts), and a
-/// value's own words ("3K", "Clutch 1v2"). Built once per change of the library or the
-/// language: a search finds the words the wall shows.
+/// value's own words ("3K", "Clutch 1v2"): a search finds the words the wall shows.
 pub fn search_text(entry: &ClipEntry, title: &str) -> String {
     let sidecar = &entry.sidecar;
     let mut text = format!("{title} {} {}", sidecar.game_name, sidecar.kind.label());

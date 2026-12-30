@@ -281,7 +281,7 @@ pub fn ask(app: &mut App, asks: Vec<ExportAsk>) {
 }
 
 fn entry_of<'a>(library: &'a Library, source: &Path) -> Option<&'a ClipEntry> {
-    library.entries().iter().find(|entry| entry.video_path == source)
+    library.entries().iter().map(AsRef::as_ref).find(|entry| entry.video_path == source)
 }
 
 /// `ask` resolved against the settings and the library (module doc, Asking).

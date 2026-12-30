@@ -206,7 +206,7 @@ fn the_code_gets_only_the_lines_it_reads() {
     let (read, looks) = mpsc::channel();
     let arrive = move || read.send(()).unwrap();
     let own = (GameId::new("test"), LOG);
-    let hands = (arrive, move |update, _: &()| send(update));
+    let hands = (arrive, move |update, (): &()| send(update));
     let thread = LogTailThread::spawn(own, asked, path.clone(), hands, None).unwrap();
     assert!(matches!(next(&updates), LogUpdate::Reading(_)));
     assert!(matches!(next(&updates), LogUpdate::Facts(..)));

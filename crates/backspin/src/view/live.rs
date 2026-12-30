@@ -401,7 +401,7 @@ impl<T: 'static, M: 'static, F: Action<T, usize, M>> Action<T, HandAt, way::Pick
     }
 }
 
-/// See [`fn@pointer`].
+/// See [`pointer`](fn@pointer).
 #[derive(Clone)]
 pub struct Pointer(Own);
 

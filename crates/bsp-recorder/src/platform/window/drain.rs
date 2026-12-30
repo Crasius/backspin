@@ -22,8 +22,7 @@
 //! - **The read**: every queued report through the [`RawQueue`] into the capture, which stamps
 //!   it; what the bindings hear goes into the inbox like an event of the window procedure.
 //!   Nothing here allocates: the batch and the queue's buffer were made when the first session
-//!   asked for the drain. What was queued when the capture begins to keep input was typed before
-//!   that, so the window has it read first ([`Drain::empty`]).
+//!   asked for the drain.
 //! - **A `WM_INPUT` that is dispatched all the same** (the reports still queued when the
 //!   drain stops) takes the window procedure's way as before.
 //! - \[untested\] with a real mouse: that a queued report sets no wake bit but `QS_RAWINPUT`.
@@ -109,7 +108,7 @@ impl Drain {
     pub(super) fn turn(&self) -> Turn {
         match self.wait() {
             Woke::Tick => self.tick().map_or_else(Turn::Broken, |()| Turn::Go),
-            Woke::Messages if self.resting.get() && self.queue.borrow_mut().waits() => {
+            Woke::Messages if self.resting.get() && self.waits() => {
                 self.end_rest().map_or_else(Turn::Broken, |()| Turn::Go)
             }
             Woke::Messages => {
@@ -178,9 +177,9 @@ impl Drain {
         self.timer.refuse_start();
     }
 
-    /// Reads what is queued before the capture begins to keep input (module doc, The read).
-    pub(super) fn empty(&self) -> io::Result<()> {
-        self.read().map(drop)
+    /// Whether a report waits to be read.
+    pub(super) fn waits(&self) -> bool {
+        self.queue.borrow_mut().waits()
     }
 
     /// Reads every queued report into the capture (module doc, The read); how many there were.
@@ -194,7 +193,7 @@ impl Drain {
             brought += batch.reports().len();
             INPUT.with_borrow_mut(|input| {
                 let Some(input) = input else { return };
-                input.drained(at, batch.reports(), |at, report| {
+                input.drained(at, (batch.reports(), more), |at, report| {
                     if let Some(event) = binding_event(at, report) {
                         queue_event(event);
                     }

@@ -17,11 +17,13 @@
 //!   its typing guard holds (`bsp_input::log`, What is kept). The window thread calls `keep` on
 //!   every change and from its 100 ms foreground poll, which also lets the log close a resting
 //!   mouse's last bin.
-//! - **Never another program's.** Between two polls the user may have switched away, so the
-//!   capture asks which program is in front with every report that came alone and every read of
-//!   the queue, before it keeps one ([`Front`]). When it is not the game, those reports are
-//!   dropped and what the track holds is released; only the next `keep` lets the log on again,
-//!   after the queue was emptied (`crate::platform`, window).
+//! - **Never another program's.** Between two polls the user may have switched away, and back, so
+//!   with every report that came alone and every read of the queue the capture asks, before it
+//!   keeps one, whether the game has been in front since the queue was last empty ([`Front`]).
+//!   When it has not, or nobody can say, those reports are dropped and what the track holds is
+//!   released. The gate opens again with the first moment at which the queue is empty and the
+//!   game was seen in front before it ([`InputCapture::emptied`]): at a poll, or two reads after
+//!   the return, 4 ms.
 //! - **Cost on the window thread (PL-01, PL-03).** A report is one call into the log: a few
 //!   additions and at most a handful of atomic stores, no lock, no allocation, no clock read
 //!   beyond the stamp (`tests/steady_state.rs`); a read of the queue asks for the foreground
@@ -56,7 +58,7 @@ pub use drain::{DRAIN_PERIOD, DrainStats, RawBatch, RawQueue, RawReport};
 pub(crate) use drain::{Rest, spread};
 #[cfg(test)]
 pub(crate) use front::Shown;
-pub use front::{Foreground, Front};
+pub use front::{Foreground, Front, SHORTEST_VISIT_ELSEWHERE};
 
 /// The upper bounds of the gap histogram's buckets in microseconds (ours); one more bucket holds
 /// every longer gap. A mouse at 8 kHz reports every 125 µs, at 4 kHz every 250 µs, at 2 kHz
@@ -133,9 +135,13 @@ pub struct InputCapture {
     writer: LogWriter,
     reader: LogReader,
     front: Arc<Front>,
-    /// Something is recorded and the game was in front at the last look (module doc, Never
-    /// another program's).
+    /// Something is recorded, and the last poll saw the game in front.
+    records: bool,
+    /// The gate: what the queue holds from here on is the game's, if the next look agrees (module
+    /// doc, Never another program's).
     keeps: bool,
+    /// When the queue was last empty: a report that is read next came after that.
+    emptied: Timestamp,
     session: Option<Session>,
     /// The latest time it heard of: the span of the next drain's stamps starts here.
     since: Timestamp,
@@ -145,23 +151,33 @@ impl InputCapture {
     /// The capture over the log's writer; `reader` is a clone of the reader the engine gets, for
     /// the log's counters.
     pub const fn new(writer: LogWriter, reader: LogReader, front: Arc<Front>) -> Self {
-        let since = Timestamp::from_hns(0);
-        Self { writer, reader, front, keeps: false, session: None, since }
+        let zero = Timestamp::from_hns(0);
+        let (records, keeps, session) = (false, false, None);
+        Self { writer, reader, front, records, keeps, emptied: zero, session, since: zero }
     }
 
-    /// Whether the log takes reports now (module doc, What is kept).
-    pub(crate) const fn keeps(&self) -> bool {
-        self.keeps
-    }
-
-    /// Reports came, the last one by `at`: nothing of them is kept unless the game is in front
-    /// (module doc, Never another program's).
+    /// Reports came, the last one by `at`: nothing of them is kept unless the game was in front
+    /// all the time they can have come in (module doc, Never another program's).
     fn look(&mut self, at: Timestamp) {
-        if self.keeps && !self.front.is_game() {
-            self.keeps = false;
-            self.writer.set_focus(at, false);
+        let is_game = self.records && self.front.is_game_since(self.emptied);
+        if !is_game {
+            self.set_gate(at, false);
+        }
+    }
+
+    /// The queue was empty at `at`: whatever is read next came after that.
+    pub fn emptied(&mut self, at: Timestamp) {
+        self.emptied = at;
+        if self.records && !self.keeps && self.front.was_game_since(at) {
+            self.set_gate(at, true);
+        }
+    }
+
+    fn set_gate(&mut self, at: Timestamp, keeps: bool) {
+        if std::mem::replace(&mut self.keeps, keeps) != keeps {
+            self.writer.set_focus(at, keeps);
             if let Some(session) = &mut self.session {
-                session.focus(at, false);
+                session.focus(at, keeps);
             }
         }
     }
@@ -180,14 +196,14 @@ impl InputCapture {
         self.push_key(at, raw);
     }
 
-    /// The `reports` one read of the queue brought at `now`, oldest first: each gets its stamp
+    /// The `reports` one read of the queue brought by `now`, oldest first: each gets its stamp
     /// (submodule `drain`, Stamps) and goes the way of a report that came alone; `each` then
     /// hears it with its stamp, for the bindings. A read that brought nothing lets the time
-    /// pass.
+    /// pass; `more` when the queue may hold reports it did not bring.
     pub fn drained(
         &mut self,
         now: Timestamp,
-        reports: &[RawReport],
+        (reports, more): (&[RawReport], bool),
         mut each: impl FnMut(Timestamp, RawReport),
     ) {
         if let Some(session) = &mut self.session {
@@ -207,6 +223,9 @@ impl InputCapture {
             each(at, *report);
         }
         self.since = self.since.max(now);
+        if !more {
+            self.emptied(now);
+        }
     }
 
     /// A report ended the drain's rest at `at`: the stamps of the next drain start here
@@ -247,9 +266,10 @@ impl InputCapture {
     }
 
     /// What is kept from `at` on (module doc, What is kept), and the passing of time for the
-    /// log; `front` is the recorded game's process while it is in front. `thread_cpu` reads the CPU
-    /// time the calling thread has used; it is called only when a session starts or ends. The
-    /// summary of the session that ended with this call, if one did.
+    /// log; `front` is the recorded game's process while it is in front. The gate opens with the
+    /// next [`Self::emptied`]. `thread_cpu` reads the CPU time the calling thread has used; it is
+    /// called only when a session starts or ends. The summary of the session that ended with this
+    /// call, if one did.
     pub fn keep(
         &mut self,
         at: Timestamp,
@@ -262,16 +282,15 @@ impl InputCapture {
             self.front.follow(game);
         }
         self.writer.set_capture(at, capture);
-        self.writer.set_focus(at, front.is_some());
-        self.keeps = front.is_some() && capture != Capture::OFF;
+        self.records = front.is_some() && capture != Capture::OFF;
+        self.look(at);
         self.writer.tick(at);
         if capture == Capture::OFF {
             let session = self.session.take()?;
             return Some(session.end(at, thread_cpu(), self.reader.stats()));
         }
         let stats = self.reader.stats();
-        let session = self.session.get_or_insert_with(|| Session::start(at, thread_cpu(), stats));
-        session.focus(at, front.is_some());
+        self.session.get_or_insert_with(|| Session::start(at, thread_cpu(), stats));
         None
     }
 }

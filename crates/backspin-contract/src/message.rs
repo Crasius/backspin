@@ -36,7 +36,8 @@ pub enum ToAddon {
     /// those of the [`ToAddon::Show`] of the same view that follows.
     Ahead { view: ViewId, clips: Vec<Clip> },
     /// A place appears. The add-on answers now and again whenever its answer changes. It can come
-    /// again for the same view with another subject.
+    /// again for the same view: with another subject, or with the same one when the app lost what
+    /// came. Each time the first answer is the whole of it.
     Show { view: ViewId, contribution: String, subject: Subject },
     /// Clips of a view's subject are different: these take the place of those of their ids, one it
     /// does not have stands where its time puts it (the newest first), and those of `gone` leave it.

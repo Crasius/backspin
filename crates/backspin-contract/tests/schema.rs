@@ -15,7 +15,7 @@ use quote::ToTokens;
 use syn::{Attribute, Fields, Item, Type};
 
 /// What a package says by names a Backspin from before may not know. The last is each icon's name.
-const WORDS: [&str; 4] = ["Place", "Does", "Permission", "Icons"];
+const WORDS: [&str; 5] = ["Place", "Does", "Permission", "Film", "Icons"];
 
 #[test]
 fn the_contract_is_what_the_page_says() {

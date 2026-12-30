@@ -6,12 +6,15 @@
 //! - **A layer is named** by its add-on and its contribution ([`LayerOf::name`]), under which an
 //!   overlay keeps the user's choice (`bsp_model::clip::overlay`). [`Part`] is that name as the
 //!   editing holds it: the same one again when an add-on goes and comes back.
+//! - **Films** ([`backspin_contract::layer::Film`]) are no layer here, because nobody draws them:
+//!   [`Layers::films`] are the kinds the user can add, and [`Layers::hides`] says whose are not shown.
 //! - **What the user did not choose** is the add-on's: its place, its first look, its set of pieces
 //!   ([`LayerOf::look`]).
 
 use std::rc::Rc;
 
-use backspin_contract::layer::{Layer, Pieces, Value, Values as LookValues};
+use backspin_contract::layer::{Film, Layer, Pieces, Value, Values as LookValues};
+use backspin_contract::link::AddonState;
 use backspin_contract::place::Place as At;
 use bsp_model::clip::InputOverlay;
 use bsp_model::clip::overlay::{LayerLook, Place, Style, Values};
@@ -50,7 +53,7 @@ pub struct LayerOf {
 
 impl LayerOf {
     fn new(added: Rc<Added>) -> Option<Self> {
-        let layer = added.contribution.layer.clone()?;
+        let layer = added.contribution.layer.clone().filter(|own| own.film.is_none())?;
         let name = format!("{}/{}", added.addon, added.contribution.id);
         let spot = layer.spot;
         let first = LayerLook::at(Place { x: spot.x, y: spot.y, height: spot.height });
@@ -125,14 +128,18 @@ pub(crate) fn kept(values: &LookValues) -> Values {
 #[derive(Clone, Debug, Default)]
 pub struct Layers {
     all: Vec<LayerOf>,
+    films: Vec<Rc<Added>>,
     /// What they were made from.
     of: Vec<Rc<Added>>,
+    /// The add-ons that are switched off, by their ids.
+    off: Vec<String>,
 }
 
 impl Layers {
     /// Those the add-ons that are on bring, for a clip of `game` or for every one.
     pub fn of(places: &Places, game: Option<&str>) -> Self {
-        Self::from_added(places.at(&At::Overlay, game))
+        let own = Self::from_added(places.at(&At::Overlay, game));
+        Self { off: off(&places.addons()).map(str::to_owned).collect(), ..own }
     }
 
     /// The same, made anew only when an add-on brings another layer than before; without those that
@@ -143,17 +150,34 @@ impl Layers {
         let is_same = now.len() == self.of.len()
             && now.iter().zip(&self.of).all(|(new, old)| Rc::ptr_eq(new, old));
         if !is_same {
-            *self = Self::from_added(now);
+            *self = Self { off: std::mem::take(&mut self.off), ..Self::from_added(now) };
+        }
+        let addons = places.addons();
+        if !off(&addons).eq(self.off.iter().map(String::as_str)) {
+            self.off = off(&addons).map(str::to_owned).collect();
         }
     }
 
     pub fn from_added(added: impl IntoIterator<Item = Rc<Added>>) -> Self {
         let of: Vec<Rc<Added>> = added.into_iter().collect();
-        Self { all: of.iter().cloned().filter_map(LayerOf::new).collect(), of }
+        let is_film = |own: &&Rc<Added>| film_of(own).is_some();
+        let films = of.iter().filter(is_film).cloned().collect();
+        let all = of.iter().cloned().filter_map(LayerOf::new).collect();
+        Self { all, films, of, off: Vec::new() }
     }
 
     pub fn is_empty(&self) -> bool {
         self.all.is_empty()
+    }
+
+    /// What the user can lay over a clip by themselves, a kind each.
+    pub fn films(&self) -> &[Rc<Added>] {
+        &self.films
+    }
+
+    /// Whether the films laid with the add-on `id` are not shown, because the user switched it off.
+    pub fn hides(&self, id: &str) -> bool {
+        self.off.iter().any(|own| own == id)
     }
 
     pub fn iter(&self) -> std::slice::Iter<'_, LayerOf> {
@@ -168,6 +192,16 @@ impl Layers {
     pub fn of_pieces(&self) -> impl Iterator<Item = &LayerOf> {
         self.all.iter().filter(|own| own.pieces().is_some())
     }
+}
+
+/// Those of `addons` that are switched off.
+fn off(addons: &[AddonState]) -> impl Iterator<Item = &str> {
+    addons.iter().filter(|own| !own.is_on).map(|own| own.package.id.as_str())
+}
+
+/// What `added` lets the user lay over a clip.
+fn film_of(added: &Added) -> Option<Film> {
+    added.contribution.layer.as_ref()?.film
 }
 
 impl<'a> IntoIterator for &'a Layers {

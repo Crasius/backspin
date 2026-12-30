@@ -1,20 +1,25 @@
 //! What a video saved with its overlay shows, in the whole app with the two add-ons it ships
 //! for that (`organised`): the mouse and the keys where their data and the
-//! user's switches have them, and why there is no video when there is nothing to draw.
+//! user's switches have them, the user's own pictures between them, and why there is no video when
+//! nothing lies over the clip.
 
 use std::cell::Cell;
 
 use backspin_contract::link::ToHost;
-use bsp_draw::reel::Reader;
+use bsp_draw::reel::{self, Reader, Reel};
 use bsp_input::sample::{Buttons, KeySample, KeyState, MouseSample};
 use bsp_input::track::Track;
 use bsp_input::{file, synthetic};
-use bsp_model::clip::InputOverlay;
+use bsp_model::clip::overlay::films::test_support::picture;
+use bsp_model::clip::overlay::films::{Entry, Film, FilmId};
 use bsp_model::clip::overlay::{KeyPos, LayerLook, Place};
+use bsp_model::clip::{Films, InputOverlay};
+use bsp_model::time::TimeSpan;
+use bsp_store::library::films::film_path;
 use bsp_store::library::input::input_path;
 
 use super::{Clip, Stage, World};
-use crate::app::exports::layers::{ForClip, NoLayers};
+use crate::app::exports::layers::{ForClip, LayerFile, NoLayers};
 
 /// The layers in the order they lie over each other.
 const LAYERS: [&str; 2] = ["mouse-overlay/pad", "keyboard-overlay/keys"];
@@ -43,9 +48,29 @@ fn saves(stage: &mut Stage, on: [bool; 2], wanted: Drawn, why: &str) {
 }
 
 fn saves_as(stage: &mut Stage, overlay: InputOverlay, wanted: Drawn, why: &str) {
-    let source = stage.harness.state().library.entries()[0].video_path.clone();
+    let drawn = gathers(stage, overlay, Films::default()).map(|file| {
+        file.map_or([false; 2], |file| {
+            // One second in: the layers that have something to show, by where they stand.
+            let mut reader = Reader::new(std::fs::File::open(file.path()).unwrap()).unwrap();
+            let shown = reader.at(1_000_000).unwrap();
+            let stand: Vec<f32> = shown.into_iter().flatten().map(|own| own.1.middle[0]).collect();
+            [stand.iter().any(|x| *x < 0.5), stand.iter().any(|x| *x > 0.5)]
+        })
+    });
+    assert_eq!(drawn, wanted, "{why}");
+}
+
+/// What an export of the app's clip gets, with this over it.
+#[expect(clippy::unwrap_in_result, reason = "a test fails by panicking")]
+fn gathers(
+    stage: &mut Stage,
+    overlay: InputOverlay,
+    films: Films,
+) -> Result<Option<LayerFile>, NoLayers> {
+    let entry = &stage.harness.state().library.entries()[0];
+    let (clip, source) = (entry.id, entry.video_path.clone());
     let folder = stage.world.scratch.paths().local_dir().join("layers");
-    let clip = ForClip { source, range: None, overlay };
+    let clip = ForClip { clip, source, range: None, overlay, films };
     let (_, asked) = stage.harness.state().exports.layers().ask(clip);
     let (tell, told) = std::sync::mpsc::channel();
     let ctx = stage.harness.ctx.clone();
@@ -62,16 +87,7 @@ fn saves_as(stage: &mut Stage, overlay: InputOverlay, wanted: Drawn, why: &str) 
         is_made
     });
     write.join().unwrap();
-    let drawn = made.into_inner().unwrap().map(|file| {
-        file.map_or([false; 2], |file| {
-            // One second in: the layers that have something to show, by where they stand.
-            let mut reader = Reader::new(std::fs::File::open(file.path()).unwrap()).unwrap();
-            let shown = reader.at(1_000_000).unwrap();
-            let stand: Vec<f32> = shown.into_iter().flatten().map(|own| own.1.middle[0]).collect();
-            [stand.iter().any(|x| *x < 0.5), stand.iter().any(|x| *x > 0.5)]
-        })
-    });
-    assert_eq!(drawn, wanted, "{why}");
+    made.into_inner().unwrap()
 }
 
 /// Writes `track` as the input of the app's clip; none takes it away.
@@ -130,4 +146,87 @@ fn a_missing_input_track_is_refused_with_its_reason() {
     records(&mut stage, None);
     saves(&mut stage, [true, true], Err(NoLayers::NoInput), "the track is gone");
     saves(&mut stage, [false, false], Ok([false, false]), "nothing is on");
+}
+
+/// The head of what an export gets; none when nothing lies over the clip.
+fn head(stage: &mut Stage, overlay: InputOverlay, films: Films) -> Option<Reel> {
+    let file = gathers(stage, overlay, films).unwrap()?;
+    let reader = Reader::new(std::fs::File::open(file.path()).unwrap()).unwrap();
+    Some(reader.reel().clone())
+}
+
+/// Regression: an export of a clip on which nothing was drawn had no file of layers, and with it no
+/// picture of the user's.
+#[test]
+fn the_users_pictures_are_there_without_a_drawing_and_without_a_track() {
+    let mut stage = start("overlay-export-films");
+    let id = FilmId::from_u32;
+    let entry = |film: Film| Entry::Film(Box::new(film));
+    let times = [1, 2].map(TimeSpan::from_secs);
+    let films = Films {
+        all: vec![
+            entry(Film { round: 50, shown: Some(times), ..picture(id(1), "Logo") }),
+            entry(Film { on: false, ..picture(id(2), "Off") }),
+            entry(Film { shown: Some([3, 4].map(TimeSpan::from_secs)), ..picture(id(3), "After") }),
+        ],
+        order: Vec::new(),
+    };
+    let own = head(&mut stage, InputOverlay::default(), films.clone()).expect("a picture");
+    assert_eq!((own.layers, own.size), (0, [1920.0, 1080.0]));
+    let [film] = &own.films[..] else { panic!("the one that is on and shows: {:?}", own.films) };
+    let video = stage.harness.state().library.entries()[0].video_path.clone();
+    assert_eq!((film.id, film.over, &film.file), (1, 0, &film_path(&video, id(1))));
+    assert_eq!((film.source, film.shown), (reel::Source::Picture, Some([10_000_000, 20_000_000])));
+    let near = |own: f32, wanted: f32| (own - wanted).abs() < 0.01;
+    // 22 % of the picture's height, twice as wide as high, half of the way to a half circle.
+    let [[x, y], [width, height]] = [film.stands.middle, film.stands.size];
+    assert!(near(x, 0.86) && near(y, 0.17) && near(width, 475.2) && near(height, 237.6));
+    assert!(near(film.round, 59.4), "{}", film.round);
+
+    // The mouse and the keys are on and the clip has no track of them, or one that is gone.
+    let on = |film| {
+        let mut overlay = InputOverlay { on: true, ..InputOverlay::default() };
+        for name in LAYERS {
+            let place = Place { x: 2_500, y: 5_000, height: 2_000 };
+            overlay.layers.insert(name.to_owned(), LayerLook { on: true, ..LayerLook::at(place) });
+        }
+        (overlay, film)
+    };
+    let (overlay, films) = on(films);
+    assert_eq!(head(&mut stage, overlay, films.clone()).expect("a picture").films, own.films);
+
+    // Its add-on is off, and it hides what was laid with it.
+    stage.harness.state().host.places.switch("beside", false);
+    stage.settle();
+    assert_eq!(head(&mut stage, InputOverlay::default(), films), None);
+}
+
+#[test]
+fn the_users_pictures_lie_between_the_drawn_layers_in_the_users_order() {
+    let mut stage = start("overlay-export-order");
+    records(&mut stage, Some(&track(true, true)));
+    let mut overlay = InputOverlay { on: true, ..InputOverlay::default() };
+    for (x, name) in [(2_500, LAYERS[0]), (6_500, LAYERS[1])] {
+        let place = Place { x, y: 5_000, height: 2_000 };
+        overlay.layers.insert(name.to_owned(), LayerLook { on: true, ..LayerLook::at(place) });
+    }
+    let entry = |id| Entry::Film(Box::new(picture(FilmId::from_u32(id), "Logo")));
+    let (one, two) = ("00000001", "00000002");
+    for (order, unders, mouse_first) in [
+        (&[][..], [2, 2], true),
+        (&[one, LAYERS[0], two, LAYERS[1]], [0, 1], true),
+        (&[LAYERS[1], two, LAYERS[0], one], [1, 2], false),
+    ] {
+        let order = order.iter().map(|own| (*own).to_owned()).collect();
+        let films = Films { all: vec![entry(1), entry(2)], order };
+        let file = gathers(&mut stage, overlay.clone(), films.clone()).unwrap().unwrap();
+        let mut reader = Reader::new(std::fs::File::open(file.path()).unwrap()).unwrap();
+        let mut under: Vec<_> = reader.reel().films.iter().map(|own| (own.over, own.id)).collect();
+        under.sort_unstable();
+        assert_eq!(under.iter().map(|own| own.0).collect::<Vec<_>>(), unders, "{:?}", films.order);
+        assert_eq!(reader.reel().layers, 2);
+        let shown = reader.at(1_000_000).unwrap();
+        let first = shown[0].as_ref().map(|own| own.1.middle[0] < 0.5);
+        assert_eq!(first, Some(mouse_first), "{:?}", films.order);
+    }
 }

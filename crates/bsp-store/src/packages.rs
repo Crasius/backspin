@@ -385,6 +385,11 @@ impl Choices {
         json_file::save_json(&paths.addon_choices_file(), self)
     }
 
+    /// Whether the user switched the add-on with this id off; of one that is not here nothing is known.
+    pub fn is_switched_off(&self, id: &str) -> bool {
+        self.addons.get(id).is_some_and(|choice| choice.is_on == Some(false))
+    }
+
     /// Whether an add-on is on (module doc).
     pub fn is_on(&self, found: &Found) -> bool {
         let choice = self.addons.get(&found.package.id).and_then(|choice| choice.is_on);

@@ -215,8 +215,9 @@ pub struct OverlayExportPlan {
     pub stem: String,
     /// The new clip's sidecar; its duration is the source's until the export reports its own.
     pub sidecar: Sidecar,
-    /// The overlay burnt in: what the clip shows now.
+    /// What is burnt in: the overlay the clip shows now, and its films.
     pub overlay: InputOverlay,
+    pub films: Films,
 }
 
 impl OverlayExportPlan {
@@ -252,6 +253,7 @@ impl OverlayExportPlan {
             ),
             sidecar,
             overlay,
+            films: source.films.clone(),
         }
     }
 }
@@ -609,8 +611,11 @@ pub(crate) mod tests {
         plan.apply(&mut cut, &report);
         assert_eq!(cut.films, films(-10_750, [2_500, 21_500]));
 
-        let overlay = InputOverlay::default();
-        assert!(OverlayExportPlan::new((&source, path), overlay, made()).sidecar.films.is_empty());
+        let burnt = OverlayExportPlan::new((&source, path), InputOverlay::default(), made());
+        assert!(
+            burnt.sidecar.films.is_empty() && burnt.films == source.films,
+            "they are in the picture"
+        );
     }
 
     /// The version 5 fixture of the library's tests: a round of Counter-Strike 2 as the build

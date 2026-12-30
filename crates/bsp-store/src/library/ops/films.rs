@@ -86,6 +86,8 @@ pub enum Origin<'a> {
     Clip(&'a ClipEntry),
     /// Any other file, which is copied.
     File(&'a Path),
+    /// This, the whole of a file made for it.
+    Made(&'a [u8]),
 }
 
 /// Puts the film `id`, a new one, beside the video of `clip` (module doc); its entry is the caller's to
@@ -100,7 +102,12 @@ pub fn take(
     let beside = || {
         let (lock, now) = library.find_locked(clip.id, &clip.video_path)?;
         let now = now.ok_or_else(|| at_path(io::ErrorKind::NotFound.into(), &clip.video_path))?;
-        Ok::<_, io::Error>((lock, film_path(&now.entry.video_path, id)))
+        let film = film_path(&now.entry.video_path, id);
+        // Nobody writes into one that is there.
+        if film.try_exists().map_err(|error| at_path(error, &film))? {
+            return Err(at_path(io::ErrorKind::AlreadyExists.into(), &film));
+        }
+        Ok::<_, io::Error>((lock, film))
     };
     let from = match origin {
         Origin::Clip(own) => {
@@ -117,6 +124,15 @@ pub fn take(
             let mut read = OpenOptions::new();
             read.read(true).share_mode(FILE_SHARE_READ.0 | FILE_SHARE_DELETE.0);
             read.open(path).map_err(|error| at_path(error, path))?
+        }
+        Origin::Made(bytes) => {
+            let (_lock, film) = beside()?;
+            let write = || {
+                let mut own = Unfinished::beside(&film, &mut OpenOptions::new())?;
+                own.write_all(bytes)?;
+                own.becomes(&film)
+            };
+            return write().map_err(|error| at_path(error, &film));
         }
     };
     let film = film_path(&clip.video_path, id);
@@ -147,7 +163,6 @@ fn named_again((from, path): (&File, &Path), film: &Path) -> io::Result<bool> {
     match fs::hard_link(path, film) {
         Ok(()) if FileIdentity::at(film).is_ok_and(|now| now == own) => Ok(true),
         Ok(()) => fs::remove_file(film).map(|()| false),
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(at_path(error, film)),
         Err(_) => Ok(false),
     }
 }

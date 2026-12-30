@@ -171,9 +171,11 @@ impl<W> More<'_, W> {
     }
 
     /// What the app's editor knows of a layer: where it stands until the user moves it, the values
-    /// of its look and its pieces ([`layer`](backspin_contract::layer)).
+    /// of its look and its pieces ([`layer`](backspin_contract::layer)). What the user adds themselves
+    /// ([`Setup::film`](super::Setup::film)) has only the place where a new one stands.
     pub fn layer(self, layer: Layer) -> Self {
-        self.0.layer = Some(Box::new(layer));
+        let film = self.0.layer.take().and_then(|own| own.film);
+        self.0.layer = Some(Box::new(Layer { film: layer.film.or(film), ..layer }));
         self
     }
 

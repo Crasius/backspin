@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use bsp_ipc::{ExportJob, ExportNotice, ExportStep, SoundAsk, VideoAsk, Words, Worker};
+use bsp_model::clip::Films;
 use ui_editor::overlay_export::{ExportDone, ExportFailure, ExportWatch, Exporter, OverlayExport};
 
 use super::layers::{ForClip, Layers, NoLayers};
@@ -46,7 +47,13 @@ fn export(
     job: &OverlayExport,
     watch: &ExportWatch,
 ) -> Result<ExportDone, ExportFailure> {
-    let clip = ForClip { source: job.source.clone(), range: None, overlay: job.overlay.clone() };
+    let clip = ForClip {
+        clip: job.clip,
+        source: job.source.clone(),
+        range: None,
+        overlay: job.overlay.clone(),
+        films: job.films.clone(),
+    };
     let drawn =
         layers.gather(clip, dir, |stop| watch.on_cancel(move || stop.now())).map_err(|why| {
             match why {
@@ -63,7 +70,7 @@ fn export(
     watch.on_cancel(move || cancels.cancel());
     let started = worker::start(own, Some(&job.name), &words);
     let mut worker = started.map_err(|_| ExportFailure::NoWorker)?;
-    let ended = follow(&mut worker, watch);
+    let ended = follow(&mut worker, watch, &job.films);
     worker::end(worker);
     drop(drawn);
     ended.unwrap_or_else(|| {
@@ -77,7 +84,11 @@ fn export(
 
 /// Hears the worker's notices: the progress goes to `watch`, the result comes back; `None` when the
 /// worker told none.
-fn follow(worker: &mut Worker, watch: &ExportWatch) -> Option<Result<ExportDone, ExportFailure>> {
+fn follow(
+    worker: &mut Worker,
+    watch: &ExportWatch,
+    films: &Films,
+) -> Option<Result<ExportDone, ExportFailure>> {
     let mut ended = None;
     while let Some(notice) = worker.hear() {
         match notice {
@@ -88,7 +99,7 @@ fn follow(worker: &mut Worker, watch: &ExportWatch) -> Option<Result<ExportDone,
             ExportNotice::Done { duration, .. } => ended = Some(Ok(ExportDone { duration })),
             ExportNotice::Failed { reason, detail } => {
                 worker::log(reason, &detail);
-                ended = Some(Err(failure(reason)));
+                ended = Some(Err(failure(reason, films)));
             }
             // What the job was resolved to and its other steps.
             ExportNotice::Started { .. } | ExportNotice::Progress { .. } => {}
@@ -97,8 +108,8 @@ fn follow(worker: &mut Worker, watch: &ExportWatch) -> Option<Result<ExportDone,
     ended
 }
 
-/// The worker's kind of failure as the editor words it.
-const fn failure(reason: bsp_ipc::ExportFailure) -> ExportFailure {
+/// The worker's kind of failure as the editor words it; `films` lay over the clip.
+fn failure(reason: bsp_ipc::ExportFailure, films: &Films) -> ExportFailure {
     match reason {
         bsp_ipc::ExportFailure::Cancelled => ExportFailure::Cancelled,
         bsp_ipc::ExportFailure::FullChroma => ExportFailure::FullChroma,
@@ -111,6 +122,7 @@ const fn failure(reason: bsp_ipc::ExportFailure) -> ExportFailure {
         }
         bsp_ipc::ExportFailure::DiskFull => ExportFailure::DiskFull,
         bsp_ipc::ExportFailure::Source => ExportFailure::Source,
+        bsp_ipc::ExportFailure::Film(id) => ExportFailure::Film(films.title(id).to_owned()),
         // A size is not asked for here, and the folder is the clip's own.
         bsp_ipc::ExportFailure::TooLong
         | bsp_ipc::ExportFailure::Destination
@@ -168,7 +180,7 @@ mod tests {
                 passes: 1,
             },
         ]);
-        let ended = follow(&mut worker, &watch);
+        let ended = follow(&mut worker, &watch, &Films::default());
         assert_eq!(ended, Some(Ok(ExportDone { duration: TimeSpan::from_secs(3) })));
         assert_eq!(watch.fraction(), Some(1.0));
         assert_eq!(wakes.load(Ordering::Relaxed), 2, "one wake per progress of the frames");
@@ -179,14 +191,22 @@ mod tests {
         let watch = ExportWatch::new(|| {});
         let failed = |reason| {
             let detail = "the worker's own words".to_owned();
-            follow(&mut telling(&[ExportNotice::Failed { reason, detail }]), &watch)
+            follow(
+                &mut telling(&[ExportNotice::Failed { reason, detail }]),
+                &watch,
+                &Films::default(),
+            )
         };
         assert_eq!(failed(bsp_ipc::ExportFailure::NoEncoder), Some(Err(ExportFailure::NoEncoder)));
         assert_eq!(failed(bsp_ipc::ExportFailure::Cancelled), Some(Err(ExportFailure::Cancelled)));
         assert_eq!(failed(bsp_ipc::ExportFailure::NoCodec), Some(Err(ExportFailure::NoEncoder)));
         assert_eq!(failed(bsp_ipc::ExportFailure::Other), Some(Err(ExportFailure::Other)));
-        assert_eq!(follow(&mut telling(&[]), &watch), None, "a worker that crashed");
+        assert_eq!(
+            follow(&mut telling(&[]), &watch, &Films::default()),
+            None,
+            "a worker that crashed"
+        );
         let half = &mut telling(&[encoding(1, 9)]);
-        assert_eq!(follow(half, &watch), None, "killed after its first frames");
+        assert_eq!(follow(half, &watch, &Films::default()), None, "killed after its first frames");
     }
 }

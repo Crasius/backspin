@@ -142,6 +142,7 @@
     "no_encoder": "Der NVIDIA-Encoder ist nicht verfügbar. Vielleicht nutzt ihn ein anderes Programm, oder der Grafiktreiber ist zu alt.",
     "disk_full": "Das Laufwerk ist voll. Schaffe Platz und versuche es erneut.",
     "source": "Der Clip ließ sich nicht lesen. Vielleicht ist er beschädigt oder nicht mehr in seinem Ordner.",
+    "film": "Das Bild „{title}“ über dem Clip fehlt oder lässt sich nicht lesen. Entferne es vom Clip oder füge es neu hinzu.",
     "renamed": "Ein anderer Clip hat während des Exports den Namen dieses Clips bekommen. Versuche es erneut.",
     "no_worker": "Backspin Recorder.exe erledigt den Export und ist nicht gestartet. Die Datei gehört neben Backspin.exe.",
     "no_name": "Alle Namen für den neuen Clip sind in seinem Ordner vergeben. Benenne oder verschiebe ein paar Clips und versuche es erneut.",
@@ -160,6 +161,12 @@
     "body_sound": "Alles außerhalb des behaltenen Teils und die ausgeschalteten Tonspuren werden aus der Datei entfernt. Das lässt sich nicht rückgängig machen.",
     "body": "Alles außerhalb des behaltenen Teils wird aus der Datei entfernt. Das lässt sich nicht rückgängig machen.",
     "yes": "Clip zuschneiden"
+  },
+  "picture_file": {
+    "unread": "Die Datei ließ sich nicht lesen: {error}.",
+    "heavy": "Die Datei ist zu groß. Ein Bild darf bis zu {most} MB haben.",
+    "large": "Das Bild ist zu groß. Es darf bis zu {most} Pixel breit und hoch sein.",
+    "none": "Diese Datei ist kein PNG- oder JPEG-Bild, oder sie ist beschädigt."
   },
   "remove_input": {
     "title": "Eingabedaten von „{title}“ entfernen?",

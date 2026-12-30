@@ -12,6 +12,8 @@
 //!   layer's size, the set of its pieces.
 //! - **Pieces** ([`Pieces`]) are for a layer that is a group: keys, cards, counters. The user shows,
 //!   hides, moves, sizes and names each on a stage of the layer's own. No two share room.
+//! - **Films** ([`Film`]) are what the user lays over a clip by themselves, a picture of theirs, as many as
+//!   they like. The app shows them by itself and never asks the add-on for a frame.
 //! - **Words** come from the add-on, in the user's language. One that is a message says so; it is
 //!   written as in a language file (`{count, plural, one {# key} other {# keys}}`).
 //!
@@ -60,6 +62,18 @@ pub struct Layer {
     pub sections: Vec<Section>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pieces: Option<Box<Pieces>>,
+    /// The user adds these, and nothing is there until they did. Of the rest only [`Self::spot`] counts
+    /// then: where a new one stands.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub film: Option<Film>,
+}
+
+/// What the user lays over a clip by themselves (module doc).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Film {
+    /// A picture from a file of the user's.
+    Picture,
 }
 
 /// What the app says of a layer beside its title.

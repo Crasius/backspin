@@ -42,8 +42,8 @@ pub struct Reel {
 pub struct Film {
     /// How many of [`Reel::layers`] lie under it, no fewer than under the film before it.
     pub over: u32,
-    /// What the user calls it, for a sentence about it.
-    pub title: String,
+    /// Which film of the clip it is, for a sentence about it.
+    pub id: u32,
     pub file: PathBuf,
     pub source: Source,
     /// The clip's times from which on and before which it shows, in 100 ns; the whole clip without.
@@ -226,7 +226,7 @@ mod tests {
     fn reel(over: &[u32]) -> Reel {
         let film = |over: &u32| Film {
             over: *over,
-            title: "friend".to_owned(),
+            id: 0x3f9a_2c71,
             file: PathBuf::from("clip.film-3f9a2c71"),
             source: Source::Video { start: -40 },
             shown: Some([0, 100]),

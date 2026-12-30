@@ -105,7 +105,7 @@ fn export_speed_against_real_time() {
 fn asked_film() -> Vec<Film> {
     let film = |file| Film {
         over: 2,
-        title: "film".to_owned(),
+        id: 1,
         file: PathBuf::from(file),
         source: Source::Video { start: 0 },
         shown: None,

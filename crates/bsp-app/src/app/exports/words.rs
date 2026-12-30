@@ -332,6 +332,11 @@ pub fn failure(fault: Fault, order: &Order) -> (String, Vec<Act>) {
             plain(decoder_sentence(why), &[Act::ShowInFolder])
         }
         Fault::Worker(ExportFailure::Source) => plain(t!("exports.source"), &[Act::ShowInFolder]),
+        Fault::Worker(ExportFailure::Film(id)) => {
+            let over = order.make.as_ref().and_then(|make| make.over.as_ref());
+            let title = over.map_or("", |over| over.films.title(id));
+            (t!("exports.film", title), vec![Act::ShowInFolder])
+        }
         // A preset's export makes 4:2:0 of a 4:4:4 clip, and a cancelled export leaves the batch:
         // these reach the card only from a worker of another version.
         Fault::Worker(
@@ -371,10 +376,14 @@ fn no_codec(order: &Order) -> String {
 #[cfg(test)]
 mod tests {
     use bsp_ipc::{DecodeLack, ExportFailure, ExportStep, Undecodable, VideoAsk};
-    use bsp_model::clip::VideoCodec;
+    use bsp_model::clip::overlay::films::FilmId;
+    use bsp_model::clip::overlay::films::test_support::picture_named;
+    use bsp_model::clip::{InputOverlay, VideoCodec};
+    use bsp_model::ids::ClipId;
     use ui_widgets::feedback::job_card::Act;
 
     use super::{Card, card, failure};
+    use crate::app::exports::layers::ForClip;
     use crate::app::exports::queue::tests::{at, done, file, order, progress};
     use crate::app::exports::queue::{Event, Fault, Order, Queue, Told};
 
@@ -429,6 +438,16 @@ mod tests {
         assert_eq!(card(&queue), Some(batch));
     }
 
+    fn with_logo(id: FilmId) -> ForClip {
+        ForClip {
+            clip: ClipId::from_u128(1),
+            source: "Ace.mp4".into(),
+            range: None,
+            overlay: InputOverlay::default(),
+            films: picture_named(id, "Logo"),
+        }
+    }
+
     #[test]
     fn failures_say_what_happened_and_offer_their_ways_out() {
         let discord = order("Ace");
@@ -462,6 +481,16 @@ mod tests {
         assert_eq!(driver, "Update the graphics driver to play clips.");
         let failed = said(ExportFailure::Undecodable(Undecodable::Failed));
         assert_eq!(failed, ("The graphics card's decoder failed.".to_owned(), vec![Act::TryAgain]));
+        // The user's own name for what is gone.
+        let id = FilmId::from_u32(7);
+        let mut logo = order("Ace");
+        if let Some(make) = &mut logo.make {
+            make.over = Some(with_logo(id));
+        }
+        let gone = failure(Fault::Worker(ExportFailure::Film(id)), &logo);
+        let words = "The picture “Logo” over the clip is gone or can't be read. \
+                     Remove it from the clip or add it again.";
+        assert_eq!(gone, (words.to_owned(), vec![Act::ShowInFolder]));
         // The codec the graphics card lacks, and the two it may have.
         let mut av1 = order("Ace");
         if let Some(VideoAsk::Preset { codec, .. }) = av1.make.as_mut().map(|make| &mut make.video)

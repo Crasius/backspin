@@ -268,7 +268,7 @@ pub fn layer() -> Layer {
             section(t!("mouse.trail"), trail()),
             section(t!("mouse.backdrop"), plate()),
         ],
-        pieces: None,
+        ..Layer::default()
     }
 }
 

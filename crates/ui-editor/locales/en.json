@@ -142,6 +142,7 @@
     "no_encoder": "The NVIDIA encoder is not available. Another program may be using it, or the graphics driver is too old.",
     "disk_full": "The drive is full. Free some space and try again.",
     "source": "The clip could not be read. It may be damaged or gone from its folder.",
+    "film": "The picture “{title}” over the clip is gone or can't be read. Remove it from the clip or add it again.",
     "renamed": "Another clip got this clip's name during the export. Try again.",
     "no_worker": "Backspin Recorder.exe does the export and did not start. It belongs beside Backspin.exe.",
     "no_name": "Every name for the new clip is taken in its folder. Rename or move some clips and try again.",
@@ -160,6 +161,12 @@
     "body_sound": "Everything outside the kept part and the sound tracks switched off are removed from its file. This cannot be undone.",
     "body": "Everything outside the kept part is removed from its file. This cannot be undone.",
     "yes": "Trim clip"
+  },
+  "picture_file": {
+    "unread": "The file could not be read: {error}.",
+    "heavy": "The file is too large. A picture can have up to {most} MB.",
+    "large": "The picture is too large. It can be up to {most} pixels wide and high.",
+    "none": "This file is no PNG or JPEG picture, or it is damaged."
   },
   "remove_input": {
     "title": "Remove the input data of “{title}”?",

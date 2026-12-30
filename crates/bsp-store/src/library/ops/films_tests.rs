@@ -75,6 +75,12 @@ fn a_film_of_a_clip_is_a_second_name_and_of_any_other_file_a_copy() {
     // It has another name by now.
     let now = rename(&library, &other, "Friend").unwrap();
     take(&library, &clip, (LOGO, Origin::Clip(&other)), &never).unwrap();
+    let made = FilmId::from_u32(9);
+    take(&library, &clip, (made, Origin::Made(b"a picture")), &never).unwrap();
+    assert_eq!(fs::read(film_path(&clip.video_path, made)).unwrap(), b"a picture");
+    let again = take(&library, &clip, (made, Origin::Made(b"another")), &never);
+    assert_eq!(again.unwrap_err().kind(), io::ErrorKind::AlreadyExists, "nobody writes into one");
+    fs::remove_file(film_path(&clip.video_path, made)).unwrap();
     assert_eq!(identity(&film_path(&clip.video_path, LOGO)), identity(&now.video_path));
 
     let (theirs, bytes) = (scratch.path().join("their.mp4"), vec![7_u8; STEP + 9]);

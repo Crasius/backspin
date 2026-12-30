@@ -10,7 +10,7 @@
 //! - **4:4:4.** Firefox, Safari and phones play 4:2:0 alone, not 4:4:4 and not 4:2:2 either. So
 //!   Original of a clip in another layout is encoded again in H.264 and 4:2:0, at the clip's own
 //!   size, frame rate and bitrate.
-//! - **What add-ons draw over the clip** is part of the picture when the app shows the clip with it
+//! - **What lies over the clip**, drawn by add-ons or a film, is part of the picture when the app shows it
 //!   ([`Maker::layers`]): the app writes it into the job's folder, as for its own exports. Drawing it
 //!   in takes a new picture, so Original of such a clip is encoded again as one in 4:4:4 is. An
 //!   add-on that is off draws nothing.
@@ -51,6 +51,7 @@ use bsp_i18n::{Kept, Text, kept, text};
 use bsp_ipc::{ExportFailure, ExportJob, SoundAsk, VideoAsk};
 use bsp_media::Mp4File;
 use bsp_model::addon::AddonId;
+use bsp_model::clip::Films;
 use bsp_model::ids::ClipId;
 use bsp_model::time::WallTime;
 use bsp_model::units::Bitrate;
@@ -61,7 +62,7 @@ pub(super) use self::files::LinkFiles;
 pub use self::files::keep_link_files;
 pub use self::quality::plays;
 use self::quality::{
-    has_browser_chroma, is_already, is_for_browsers, recode_of, shape_of, video_ask,
+    films_over, has_browser_chroma, is_already, is_for_browsers, recode_of, shape_of, video_ask,
 };
 use super::DrawsLayers;
 use super::place::Way;
@@ -230,11 +231,11 @@ impl Maker<'_> {
         }
     }
 
-    /// The file with what add-ons draw over the clip; none when the user has them off for it, or
-    /// nothing is drawn.
+    /// The file with what lies over the clip; none when the user has it off, or there is nothing.
     fn layers(&self, entry: &ClipEntry, work: &WorkFolder) -> Result<Option<PathBuf>, Kept> {
         let settings = settings_file::load(self.paths).settings;
-        if !settings.overlay.of_clip(&entry.sidecar).on {
+        let shows = settings.overlay.of_clip(&entry.sidecar).on;
+        if !shows && films_over(self.paths, entry).next().is_none() {
             return Ok(None);
         }
         let file = work.0.join("layers.bin");
@@ -317,7 +318,7 @@ impl Maker<'_> {
         };
         let hears = (self.hands.stop, told.as_ref() as &dyn Fn(u64, u64));
         export((self.exporter, self.hands.in_front()), job, hears)
-            .map_err(|why| not_made(why, quality))?;
+            .map_err(|why| not_made(why, quality, &entry.sidecar.films))?;
         let file = Mp4File::open(&destination)
             .map_err(|error| kept!("links.not_read", error = error.to_string()))?;
         let shape = shape_of(&file).ok_or(UNKNOWN)?;
@@ -460,13 +461,16 @@ fn not_sent(error: &TransferError) -> Kept {
 }
 
 /// Why the exporter made no file, and what helps.
-fn not_made(why: NotMade, quality: Quality) -> Kept {
+fn not_made(why: NotMade, quality: Quality, films: &Films) -> Kept {
     let what = match why {
         NotMade::Stopped => return STOPPED.into(),
         NotMade::Failed(ExportFailure::DiskFull) => return kept!("links.disk_full"),
         NotMade::Failed(
             ExportFailure::Undecodable(_) | ExportFailure::NoEncoder | ExportFailure::NoCodec,
         ) => text!("links.no_encoder"),
+        NotMade::Failed(ExportFailure::Film(id)) => {
+            return kept!("links.film", title = films.title(id).to_owned());
+        }
         NotMade::NoWorker | NotMade::Failed(_) | NotMade::Lost => text!("links.failed"),
     };
     match quality {

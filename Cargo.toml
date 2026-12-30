@@ -127,6 +127,7 @@ backspin-words = { path = "crates/backspin-words" }
 ui-view = { path = "crates/ui-view" }
 # The add-ons themselves, in tests of the app alone.
 bsp-addon-stage = { path = "crates/bsp-addon-stage" }
+beside = { path = "addons/beside" }
 keyboard-overlay = { path = "addons/keyboard-overlay" }
 mouse-overlay = { path = "addons/mouse-overlay" }
 organise = { path = "addons/organise" }
@@ -174,8 +175,8 @@ rtrb = { version = "0.4", default-features = false }
 symphonia = { version = "0.6", default-features = false, features = ["aac"] }
 # Audio output for the player.
 cpal = { version = "0.18", default-features = false }
-# detect-eval's contact sheets and game-profile text masks (1-bit PNG, rule detect); the clips'
-# pictures go through WIC (bsp-store).
+# detect-eval's contact sheets and game-profile text masks (1-bit PNG, rule detect), what add-ons show and
+# the pictures a user lays over a clip; the clips' own pictures go through WIC (bsp-store).
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 # The 1-bit text masks of game profiles (rule detect, DT-08): `image` neither writes 1-bit PNGs
 # nor reports a file's bit depth, so the profile loader and the mask cutter use its PNG crate.

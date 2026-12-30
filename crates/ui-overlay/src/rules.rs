@@ -22,6 +22,7 @@
 
 use bsp_i18n::{Text, text};
 use bsp_model::clip::InputOverlay;
+use bsp_model::clip::overlay::films::Film;
 use bsp_model::clip::overlay::{PLACE_UNIT, Place, SIZE_PERCENT, height_at};
 use bsp_model::game::GameId;
 use bsp_model::settings::OverlaySettings;
@@ -109,6 +110,22 @@ pub fn part_rect(place: Place, extent: Extent, picture: Rect) -> Rect {
         picture.top() + share(place.y) * picture.height(),
     );
     Rect::from_center_size(centre, extent.size(unit))
+}
+
+/// The box of `film`, in the proportions of its own picture, one `height` of its place high.
+fn film_extent(film: &Film) -> Extent {
+    let [width, height] = film.size.map(|side| u16::try_from(side).unwrap_or(u16::MAX).max(1));
+    Extent::of([f32::from(width) / f32::from(height), 1.0], film.place.height)
+}
+
+/// `film` on `picture` (module doc, Place).
+pub fn film_rect(film: &Film, picture: Rect) -> Rect {
+    part_rect(film.place, film_extent(film), picture)
+}
+
+/// The radius of the corners of `film` at `rect`.
+pub fn film_radius(film: &Film, rect: Rect) -> f32 {
+    f32::from(film.round.min(100)) / 100.0 * rect.size().min_elem() / 2.0
 }
 
 /// The place of a part of `extent` whose unit is `unit` points, centred on `centre` of `picture`.

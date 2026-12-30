@@ -14,8 +14,8 @@ use backspin_contract::package::{self, Package, SettingValue};
 use backspin_contract::place::{Contribution, Place};
 use backspin_contract::view::{Kind, Node, Picture, TextStyle, Weight};
 use bsp_draw::reel::Reader;
-use bsp_model::clip::InputOverlay;
 use bsp_model::clip::overlay::{LayerLook, Place as Stood};
+use bsp_model::clip::{Films, InputOverlay};
 use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
 use bsp_model::settings::{OverlaySettings, Theme};
@@ -995,8 +995,9 @@ fn an_export_gets_the_layers_the_player_shows() {
     let entry = stage.harness.state().library.entries()[0].clone();
     let layers = stage.harness.state().exports.layers();
     let of = |overlay: &InputOverlay| {
-        let source = entry.video_path.clone();
-        ForClip { source, range: None, overlay: overlay.clone() }
+        let (clip, source) = (entry.id, entry.video_path.clone());
+        let (overlay, films) = (overlay.clone(), Films::default());
+        ForClip { clip, source, range: None, overlay, films }
     };
     let gathered = |stage: &mut Stage, overlay: &InputOverlay| {
         let (_, asked) = layers.ask(of(overlay));

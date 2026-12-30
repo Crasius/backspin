@@ -67,6 +67,7 @@ pub fn layer() -> Layer {
             set: board::LEFT_HAND.to_owned(),
             words: Box::new(words()),
         })),
+        ..Layer::default()
     }
 }
 

@@ -1,6 +1,6 @@
 //! The app with the add-ons it ships for a clip at work (`bsp_addon_stage`): the one for collections
-//! and tags and the two that draw the mouse and the keys over it, themselves, at the other end of
-//! the app's line to the host.
+//! and tags, the two that draw the mouse and the keys over it and the one for the user's own pictures,
+//! themselves, at the other end of the app's line to the host.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -74,7 +74,8 @@ pub fn host(paths: AppPaths, now: WallTime, beside: Beside) -> HostParts {
     let line = move |wake| -> Box<dyn Line> {
         let stage = filed(paths, now)
             .with::<mouse_overlay::MouseOverlay>("mouse-overlay", "Mouse", "mouse")
-            .with::<keyboard_overlay::KeyboardOverlay>("keyboard-overlay", "Keys", "keyboard");
+            .with::<keyboard_overlay::KeyboardOverlay>("keyboard-overlay", "Keys", "keyboard")
+            .with::<beside::Beside>("beside", "Pictures", "image");
         line_of(stage, beside, wake)
     };
     HostParts { line: Box::new(line), kept: Box::new(kept::Nothing), starts: true, programs: None }

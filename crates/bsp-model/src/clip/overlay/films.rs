@@ -11,6 +11,8 @@
 //! - **One stack** ([`Films::order`]) of films, by their ids, and drawn layers, by their
 //!   `<add-on>/<contribution>`, the lowest first. What it does not name: drawn layers below, films above
 //!   them in the order of [`Films::all`].
+//! - **An add-on that is switched off** hides its films ([`Films::shown`]); they stay with the clip. One that
+//!   is not there hides none: a film is the user's own, and the app shows it by itself.
 //! - **An entry this build does not know every word of** is a newer Backspin's ([`Entry::Unknown`]). It is
 //!   kept as it stands, also through a cut, whose times it then has from before.
 //! - **No word about its sound:** a film is silent. One a later version gives a sound says so.
@@ -22,7 +24,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
 use super::Place;
-use crate::time::TimeSpan;
+use crate::ids::ClipId;
+use crate::time::{Clock, TimeSpan};
 
 /// The films over a clip (module doc).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,6 +82,14 @@ pub enum Source {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FilmId(u32);
 
+/// One of all that lies over a clip ([`Films::stack`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Over<'a> {
+    /// The drawn layer of this number among those that were asked for.
+    Drawn(usize),
+    Film(&'a Film),
+}
+
 /// What the extension of a film's file begins with.
 const EXTENSION: &str = "film-";
 
@@ -104,6 +115,52 @@ impl Films {
             Entry::Film(film) => Some(&**film),
             Entry::Unknown(_) => None,
         })
+    }
+
+    /// What the user calls the film `id`; empty when it is none of these.
+    pub fn title(&self, id: FilmId) -> &str {
+        self.iter().find(|film| film.id == id).map_or("", |film| &film.title)
+    }
+
+    /// Those that show somewhere in `part` of the clip, whose add-on none `is_off` (module doc).
+    pub fn shown(
+        &self,
+        part: [TimeSpan; 2],
+        is_off: impl Fn(&str) -> bool,
+    ) -> impl Iterator<Item = &Film> {
+        self.iter().filter(move |film| {
+            let shows = || film.shows_in(part[1]).is_some_and(|[_, to]| to > part[0]);
+            film.on && shows() && !is_off(film.addon())
+        })
+    }
+
+    /// The whole stack, the lowest first (module doc): these films and the drawn layers with the names
+    /// `drawn`, in the add-ons' order.
+    pub fn stack<'a>(&'a self, drawn: &[&str]) -> Vec<Over<'a>> {
+        let place = |name: &str| self.order.iter().position(|own| own == name);
+        let ranked = |name: &str, unnamed: (u8, usize)| place(name).map_or(unnamed, |at| (1, at));
+        let drawn = drawn.iter().enumerate();
+        let mut all: Vec<_> =
+            drawn.map(|(at, name)| (ranked(name, (0, at)), Over::Drawn(at))).collect();
+        let films = self.iter().enumerate();
+        all.extend(films.map(|(at, own)| (ranked(&own.id.to_string(), (2, at)), Over::Film(own))));
+        all.sort_by_key(|(rank, _)| *rank);
+        all.into_iter().map(|(_, over)| over).collect()
+    }
+
+    /// A name for what `shown` of these films look like over the clip: another film, place, time or order gives
+    /// another one. It says nothing of what they are.
+    pub fn mark<'a>(&'a self, shown: impl Iterator<Item = &'a Film>) -> String {
+        let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+        for film in shown {
+            let at = self.order.iter().position(|own| *own == film.id.to_string());
+            let own = (film.id, film.round, film.place, film.shown, film.source, at);
+            // FNV-1a, which is the same in every version.
+            for byte in serde_json::to_vec(&own).unwrap_or_default() {
+                hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        }
+        format!("{hash:016x}")
     }
 
     /// Of every entry, also of those it cannot show: whose files belong to the clip.
@@ -132,6 +189,11 @@ impl Films {
 }
 
 impl Film {
+    /// The add-on it was laid with.
+    pub fn addon(&self) -> &str {
+        self.of.split_once('/').map_or(&*self.of, |(addon, _)| addon)
+    }
+
     /// From when on and until when it shows on a clip of this `length`, switched on or not; `None` when it
     /// never does.
     pub fn shows_in(&self, length: TimeSpan) -> Option<[TimeSpan; 2]> {
@@ -155,8 +217,19 @@ impl Film {
 }
 
 impl FilmId {
+    /// A new one.
+    pub fn new(clock: &dyn Clock) -> Self {
+        // The low half of a clip's id is as good as random.
+        let [first, second, third, fourth, ..] = ClipId::new(clock).as_u128().to_le_bytes();
+        Self(u32::from_le_bytes([first, second, third, fourth]))
+    }
+
     pub const fn from_u32(raw: u32) -> Self {
         Self(raw)
+    }
+
+    pub const fn as_u32(self) -> u32 {
+        self.0
     }
 
     /// The extension of its file, without the dot (module doc).
@@ -196,6 +269,32 @@ impl Serialize for FilmId {
 impl<'de> Deserialize<'de> for FilmId {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         String::deserialize(deserializer)?.parse().map_err(serde::de::Error::custom)
+    }
+}
+
+/// Films for the tests of the crates that work with them.
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support {
+    use super::{Entry, Film, FilmId, Films, Place, Source};
+
+    /// A picture in the upper right of the whole clip, twice as wide as high.
+    pub fn picture(id: FilmId, title: &str) -> Film {
+        Film {
+            id,
+            of: "beside/picture".to_owned(),
+            title: title.to_owned(),
+            on: true,
+            round: 0,
+            place: Place { x: 8_600, y: 1_700, height: 2_200 },
+            size: [512, 256],
+            shown: None,
+            source: Source::Picture {},
+        }
+    }
+
+    /// That one alone.
+    pub fn picture_named(id: FilmId, title: &str) -> Films {
+        Films { all: vec![Entry::Film(Box::new(picture(id, title)))], order: Vec::new() }
     }
 }
 
@@ -263,6 +362,80 @@ mod tests {
         cut.cut_to(ms(9_500), ms(1_000));
         assert_eq!(cut.ids().count(), 3);
         assert_eq!(cut.order, ["mouse-overlay/pad", "3f9a2c71", "keyboard-overlay/keys"]);
+    }
+
+    #[test]
+    fn the_stack_is_the_users_order_with_drawings_below_and_films_above_what_it_does_not_name() {
+        let entry = |id| Entry::Film(Box::new(film(id, Source::Picture {}, None)));
+        let drawn = ["mouse/pad", "keys/keys"];
+        for (order, stack) in [
+            (&[][..], "mouse/pad keys/keys 00000001 00000002"),
+            (&["00000002", "mouse/pad"], "keys/keys 00000002 mouse/pad 00000001"),
+            (
+                &["keys/keys", "gone/pad", "00000009", "mouse/pad"],
+                "keys/keys mouse/pad 00000001 00000002",
+            ),
+            (
+                &["00000002", "keys/keys", "00000001", "mouse/pad"],
+                "00000002 keys/keys 00000001 mouse/pad",
+            ),
+        ] {
+            let order = order.iter().map(|own| (*own).to_owned()).collect();
+            let films = Films { all: vec![entry(1), entry(2)], order };
+            let name = |over: &Over<'_>| match over {
+                Over::Drawn(at) => drawn[*at].to_owned(),
+                Over::Film(film) => film.id.to_string(),
+            };
+            let names: Vec<String> = films.stack(&drawn).iter().map(name).collect();
+            assert_eq!(names.join(" "), stack, "{:?}", films.order);
+        }
+    }
+
+    #[test]
+    fn a_film_shows_while_it_is_on_in_the_part_and_its_add_on_is_not_switched_off() {
+        let of = |of: &str, own: Film| Entry::Film(Box::new(Film { of: of.to_owned(), ..own }));
+        let picture = |id, shown| film(id, Source::Picture {}, shown);
+        let films = Films {
+            all: vec![
+                of("beside/picture", picture(1, None)),
+                of("beside/picture", Film { on: false, ..picture(2, None) }),
+                of("beside/picture", picture(3, Some([0, 2_000]))),
+                of("beside/picture", picture(4, Some([5_000, 6_000]))),
+                of("other/logo", picture(5, None)),
+            ],
+            order: Vec::new(),
+        };
+        let shown = |part: [i64; 2], off: &str| -> Vec<u32> {
+            films.shown(part.map(ms), |addon| addon == off).map(|film| film.id.0).collect()
+        };
+        assert_eq!(shown([0, 10_000], ""), [1, 3, 4, 5]);
+        assert_eq!(shown([2_000, 5_000], ""), [1, 5], "a time's end is not in it");
+        assert_eq!(shown([0, 10_000], "beside"), [5]);
+    }
+
+    #[test]
+    fn the_mark_of_films_is_another_one_when_they_look_different_and_tells_no_title() {
+        let logo = film(1, Source::Picture {}, None);
+        let mark = |films: &[&Film], order: &[&str]| {
+            let all = films.iter().map(|film| Entry::Film(Box::new((*film).clone()))).collect();
+            let films = Films { all, order: order.iter().map(|own| (*own).to_owned()).collect() };
+            films.mark(films.iter())
+        };
+        let own = mark(&[&logo], &[]);
+        assert_eq!(own, "ba30f2cde8fd31ed", "a link of an earlier version is still up to date");
+        assert_eq!(own, mark(&[&Film { title: "Logo".to_owned(), ..logo.clone() }], &[]));
+        let place = Place { x: 8_201, ..logo.place };
+        let others = [
+            mark(&[&Film { place, ..logo.clone() }], &[]),
+            mark(&[&Film { round: 1, ..logo.clone() }], &[]),
+            mark(&[&Film { shown: Some([ms(0), ms(1)]), ..logo.clone() }], &[]),
+            mark(&[&film(2, Source::Picture {}, None)], &[]),
+            mark(&[&logo], &["00000001"]),
+            mark(&[&logo, &logo], &[]),
+        ];
+        for (at, other) in others.iter().enumerate() {
+            assert!(*other != own && !others[..at].contains(other), "{at}");
+        }
     }
 
     #[test]

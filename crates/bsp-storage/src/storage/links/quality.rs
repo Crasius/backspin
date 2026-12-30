@@ -9,12 +9,15 @@ use bsp_media::codec::av1::Chroma;
 use bsp_media::codec::names::codecs_of;
 use bsp_media::{Mp4File, VideoSpec};
 use bsp_model::clip::VideoCodec;
+use bsp_model::clip::overlay::films::Film;
 use bsp_model::settings::{
     ClipFacts, Limit, Picture, RateCap, RateControl, Recode, RecordingSettings, Template,
     clip_facts,
 };
+use bsp_model::time::TimeSpan;
 use bsp_store::library::ClipEntry;
 use bsp_store::library::input::input_path;
+use bsp_store::packages::Choices;
 use bsp_store::{AppPaths, settings_file};
 
 /// What a smaller copy makes of a clip: the Re-encode menu's own template, in H.264 whatever the
@@ -107,6 +110,16 @@ pub(super) fn shape_of(file: &Mp4File) -> Option<Published> {
     })
 }
 
+/// The films a link to the clip of `entry` shows.
+pub(super) fn films_over<'a>(
+    paths: &AppPaths,
+    entry: &'a ClipEntry,
+) -> impl Iterator<Item = &'a Film> {
+    let (choices, _) = Choices::load(paths, false);
+    let is_off = move |addon: &str| choices.is_switched_off(addon);
+    entry.sidecar.films.shown([TimeSpan::ZERO, entry.sidecar.duration], is_off)
+}
+
 /// What public links to the clip of `entry` play, for the add-on `addon` and its `account`.
 pub fn plays(paths: &AppPaths, entry: &ClipEntry, (addon, account): (&str, &str)) -> Plays {
     let has_copy = || {
@@ -117,7 +130,14 @@ pub fn plays(paths: &AppPaths, entry: &ClipEntry, (addon, account): (&str, &str)
     let layers = settings.overlay.of_clip(&entry.sidecar);
     let shows = layers.on && layers.layers.values().any(|layer| layer.on);
     let is_drawn = shows && input_path(&entry.video_path).is_file();
-    let name = || serde_json::to_string(layers).unwrap_or_default();
+    let mut name = String::new();
+    if is_drawn {
+        name = serde_json::to_string(layers).unwrap_or_default();
+    }
+    let mut films = films_over(paths, entry).peekable();
+    if films.peek().is_some() {
+        name.push_str(&entry.sidecar.films.mark(films));
+    }
     Plays {
         is_reached: entry.video_path.exists() || has_copy().is_some(),
         comes_to: ComesTo {
@@ -126,7 +146,7 @@ pub fn plays(paths: &AppPaths, entry: &ClipEntry, (addon, account): (&str, &str)
             balanced: comes_to(Quality::Balanced, entry),
             small: comes_to(Quality::Small, entry),
         },
-        layers: if is_drawn { name() } else { String::new() },
+        layers: name,
         ..Plays::default()
     }
 }

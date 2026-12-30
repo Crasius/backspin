@@ -3,7 +3,7 @@
 //!
 //! - **Frozen.** Which films there are, where and when, stands in the layers' file, as the clip had it when the
 //!   export was asked for. Their own files are opened when it begins. One that is gone or does not read
-//!   ends the export with the film's name ([`ExportError::Film`]): a video without it would look finished
+//!   ends the export and is named ([`ExportError::Film`]): a video without it would look finished
 //!   and is not. One that shows nowhere in the part is not looked for.
 //! - **By the new video's time** ([`times`]). A film shows the picture of the moment each *new* frame stands
 //!   for, reckoned from the new rate and the part's start. So a film of 60 pictures a second shows each of
@@ -20,6 +20,7 @@ use std::path::Path;
 use bsp_draw::reel::{self, Reel};
 use bsp_gpu::Stands;
 use bsp_media::MediaTime;
+use bsp_model::clip::overlay::films::FilmId;
 use bsp_model::time::TimeSpan;
 use bsp_model::units::FrameSize;
 
@@ -32,8 +33,7 @@ const LARGEST: u32 = 4_096;
 
 /// One film, opened (module doc).
 pub(crate) struct Film {
-    /// What the user calls it.
-    pub title: String,
+    pub id: FilmId,
     /// Its place among all that lies over the clip, 0 the lowest.
     pub place: usize,
     pub stands: Stands,
@@ -83,10 +83,11 @@ impl Film {
                 reel::Source::Picture => still(&film.file, &own).map(Some),
                 reel::Source::Video { .. } => video(&film.file, &own),
             };
-            let opened = opened.map_err(|error| error.of_film(&film.title))?;
+            let id = FilmId::from_u32(film.id);
+            let opened = opened.map_err(|error| error.of_film(id))?;
             if let (Some((source, pictures)), Some(place)) = (opened, reel.place_of_film(number)) {
                 let stands = stands(film, reel.size, clip.size());
-                films.push(Self { title: film.title.clone(), place, stands, source, pictures });
+                films.push(Self { id, place, stands, source, pictures });
             }
         }
         Ok(films)

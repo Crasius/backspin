@@ -4,6 +4,7 @@ use std::io::BufWriter;
 
 use bsp_draw::reel;
 use bsp_media::{ClipTrack, ClipWriter, MediaTime, Sample, Window};
+use bsp_model::clip::overlay::films::FilmId;
 
 use super::*;
 use crate::export::source::films::Source;
@@ -39,8 +40,7 @@ fn video_at(path: &Path, fps: u32, long: Option<usize>, window: Option<[i64; 2]>
 /// A film `size` large in the middle of `middle`, on a clip of 320 by 180.
 fn film(file: &Path, source: reel::Source, (middle, size): ([f32; 2], [f32; 2])) -> reel::Film {
     let stands = Stands { middle, size };
-    let title = "friend".to_owned();
-    reel::Film { over: 0, title, file: file.to_owned(), source, shown: None, stands, round: 0.0 }
+    reel::Film { over: 0, id: 7, file: file.to_owned(), source, shown: None, stands, round: 0.0 }
 }
 
 fn reel(films: Vec<reel::Film>) -> Reel {
@@ -131,7 +131,7 @@ fn a_film_on_a_part_shows_what_it_showed_there_and_is_missed_only_where_it_shows
     assert_eq!(halved[0].pictures, (30..60).step_by(2).map(Some).collect::<Vec<_>>());
 
     let gone = all(film_of("gone.mp4")).err().expect("it is missing");
-    assert!(matches!(&gone, ExportError::Film { title, .. } if title == "friend"), "{gone}");
+    assert!(matches!(&gone, ExportError::Film { id, .. } if *id == FilmId::from_u32(7)), "{gone}");
     // It ends before the part begins.
     let before = reel::Film { shown: Some([0, 5_000_000]), ..film_of("gone.mp4") };
     assert!(all(before).unwrap().is_empty());

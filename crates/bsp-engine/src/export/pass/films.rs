@@ -43,7 +43,7 @@ impl OnCard {
                     opened(Decoder::on(device, &clip.spec.config, room)).map(Self::Video)
                 }
             };
-            made.map_err(|error| error.of_film(&film.title))
+            made.map_err(|error| error.of_film(film.id))
         };
         films.iter().map(open).collect()
     }
@@ -94,7 +94,7 @@ impl<'a> Films<'a> {
             Ok(Playing { film, on, samples, in_place: InPlace::Unknown })
         };
         let named = |(film, on): (&'scope Film, &'a mut OnCard)| {
-            start((film, on)).map_err(|error: ExportError| error.of_film(&film.title))
+            start((film, on)).map_err(|error: ExportError| error.of_film(film.id))
         };
         laid.0.iter().zip(laid.1).map(named).collect::<Result<_, _>>().map(Self)
     }
@@ -112,7 +112,7 @@ impl<'a> Films<'a> {
             let wanted = picture.map_or(InPlace::Nothing, InPlace::Picture);
             if own.in_place != wanted {
                 let put = own.put(picture, (device, turn), composer);
-                put.map_err(|error| error.of_film(&own.film.title))?;
+                put.map_err(|error| error.of_film(own.film.id))?;
                 own.in_place = wanted;
             }
         }

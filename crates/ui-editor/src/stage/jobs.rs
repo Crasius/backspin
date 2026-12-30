@@ -176,7 +176,8 @@ impl ClipFiles for DiskFiles {
             ExportFailure::NoName
         })?;
         let source = now.entry.video_path;
-        let job = OverlayExport { source, name, overlay: plan.overlay };
+        let OverlayExportPlan { overlay, films, .. } = plan;
+        let job = OverlayExport { clip, source, name, overlay, films };
         let exported = (self.export)(&job, watch);
         watch.ended();
         let mut sidecar = plan.sidecar;

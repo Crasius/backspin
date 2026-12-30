@@ -28,6 +28,7 @@ use std::rc::Rc;
 
 use backspin_contract::clip::{Clip, Span};
 use backspin_contract::drawing::Drawing;
+use backspin_contract::layer::{Film, Layer};
 use backspin_contract::package::{Matter, Permission, Rule, Theme, Wish};
 use backspin_contract::place::{Card, Content, Contribution, Does, Place, Stands, Subject};
 use backspin_contract::view::{Kind, Node};
@@ -423,6 +424,15 @@ impl<T: 'static> Setup<T> {
             });
             Content::Frames(frames.collect())
         })
+    }
+
+    /// Lets the user lay files of their own over a clip: `app.film("picture", "Picture", Film::Picture)`.
+    /// It has no method. The app takes the file, shows it in the player and in an export, and keeps with
+    /// the clip where it stands, how large it is and when it shows. `title` is what the user adds.
+    pub fn film(&mut self, id: &str, title: &str, film: Film) -> More<'_> {
+        let name = Name { id: Some(id.to_owned()), handler: String::new() };
+        let more = More::of(&mut self.added, Added::new(name, Place::Overlay, title));
+        more.layer(Layer { film: Some(film), ..Layer::default() })
     }
 
     // Settings and the tray.

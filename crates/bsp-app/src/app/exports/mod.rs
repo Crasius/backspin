@@ -6,8 +6,8 @@
 //! [`ask`] takes the clips or kept parts the user asked to export ([`ExportAsk`]) as one batch.
 //! Each is resolved at once: the preset's values of that moment (a later edit in the settings
 //! changes no export that waits), the Exports folder, the clip's title for the card and, where the
-//! preset burns the overlay in and the clip shows one, that overlay; what add-ons draw over the
-//! clip is taken when the export starts ([`layers`]). An ask whose preset is gone
+//! preset burns the overlay in, that overlay and the clip's films, as far as it shows any; what add-ons
+//! draw and the films' files are taken when the export starts ([`layers`]). An ask whose preset is gone
 //! fails on the card with the way to the presets.
 //!
 //! # Parts
@@ -275,7 +275,8 @@ fn entry_of<'a>(library: &'a Library, source: &Path) -> Option<&'a ClipEntry> {
 fn order(ask: ExportAsk, settings: &Settings, library: &Library, folder: &Path) -> Order {
     let entry = entry_of(library, &ask.source);
     let preset = settings.export.presets.iter().find(|preset| preset.id == ask.preset);
-    let overlay = entry.map(|entry| settings.overlay.of_clip(&entry.sidecar));
+    let burnt = entry.filter(|_| preset.is_some_and(|preset| preset.overlay));
+    let over = burnt.map(|entry| layers::ForClip::of(entry, ask.range, &settings.overlay));
     let make = preset.map(|preset| Make {
         video: VideoAsk::Preset {
             codec: preset.codec,
@@ -284,7 +285,7 @@ fn order(ask: ExportAsk, settings: &Settings, library: &Library, folder: &Path) 
             frame_rate: preset.frame_rate,
         },
         sound: ask.sound,
-        overlay: overlay.filter(|overlay| preset.overlay && overlay.on).cloned(),
+        over: over.filter(layers::ForClip::has_any),
     });
     let whole = entry.map(|entry| entry.sidecar.duration);
     Order {

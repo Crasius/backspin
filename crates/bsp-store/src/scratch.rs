@@ -12,8 +12,8 @@ use tracing_subscriber::fmt::MakeWriter;
 
 use bsp_model::addon::AddonId;
 use bsp_model::clip::kinds::{label_of, mark_of};
-use bsp_model::clip::overlay::Place;
-use bsp_model::clip::overlay::films::{Entry, Film, FilmId, Source};
+use bsp_model::clip::overlay::films::test_support::picture;
+use bsp_model::clip::overlay::films::{Entry, FilmId};
 use bsp_model::clip::{
     ClipCopy, ClipKind, ClipMarker, Films, SIDECAR_VERSION, Sidecar, VideoCodec, VideoInfo,
 };
@@ -70,19 +70,7 @@ pub(crate) fn sidecar(id: u128, game: &str, kind: ClipKind, created_ms: i64) -> 
 
 /// The pictures `ids` over a clip, as its sidecar names them.
 pub(crate) fn films(ids: &[FilmId]) -> Films {
-    let film = |id: &FilmId| {
-        Entry::Film(Box::new(Film {
-            id: *id,
-            of: "beside/picture".to_owned(),
-            title: "Logo".to_owned(),
-            on: true,
-            round: 0,
-            place: Place { x: 8_600, y: 1_700, height: 2_200 },
-            size: [512, 256],
-            shown: None,
-            source: Source::Picture {},
-        }))
-    };
+    let film = |id: &FilmId| Entry::Film(Box::new(picture(*id, "Logo")));
     Films { all: ids.iter().map(film).collect(), order: Vec::new() }
 }
 

@@ -185,7 +185,7 @@ mod one_key {
 
 mod on_the_picture {
     use backspin::contract::package::SettingValue;
-    use backspin::layer::{Layer, Look, Row, Section, Slider, Spot, from_hex};
+    use backspin::layer::{Film, Layer, Look, Row, Section, Slider, Spot, from_hex};
     use backspin::prelude::*;
 
     #[derive(Default)]
@@ -194,6 +194,10 @@ mod on_the_picture {
     impl Addon for Trails {
         fn setup(app: &mut Setup<Self>) {
             app.overlay("trail", "Trail", Self::paint).layer(layer());
+            app.film("logo", "Logo", Film::Picture).icon(Icon::IMAGE).layer(Layer {
+                spot: Spot { x: 8_800, y: 1_200, height: 1_500 },
+                ..Layer::default()
+            });
         }
     }
 

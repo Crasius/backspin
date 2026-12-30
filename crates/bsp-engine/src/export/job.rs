@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use bsp_decode::DecodeError;
 use bsp_media::MediaError;
+use bsp_model::clip::overlay::films::FilmId;
 use bsp_model::clip::{Trim, VideoCodec};
 use bsp_model::settings::{GpuChoice, Limit, Picture, Plan, RateCap, RateControl};
 use bsp_model::time::TimeSpan;
@@ -161,9 +162,9 @@ pub enum ExportError {
     #[error("the layers of the add-ons: {0}")]
     Layers(#[source] io::Error),
     /// A film the user laid over the clip is gone or does not read, or the graphics card does not decode it.
-    #[error("the film {title}: {source}")]
+    #[error("the film {id}: {source}")]
     Film {
-        title: String,
+        id: FilmId,
         #[source]
         source: Box<ExportError>,
     },
@@ -232,6 +233,8 @@ pub enum Cause {
     DiskFull,
     /// The clip could not be read or decoded.
     Source,
+    /// This film over the clip could not.
+    Film(FilmId),
     Other,
 }
 
@@ -242,11 +245,11 @@ impl From<bsp_gpu::GpuError> for ExportError {
 }
 
 impl ExportError {
-    /// The same of the film the user calls `title`. An export that was cancelled there was cancelled.
-    pub(crate) fn of_film(self, title: &str) -> Self {
+    /// The same of the film `id`. An export that was cancelled there was cancelled.
+    pub(crate) fn of_film(self, id: FilmId) -> Self {
         match self {
             Self::Cancelled => Self::Cancelled,
-            error => Self::Film { title: title.to_owned(), source: Box::new(error) },
+            error => Self::Film { id, source: Box::new(error) },
         }
     }
 
@@ -259,6 +262,7 @@ impl ExportError {
         match self {
             Self::Cancelled => Cause::Cancelled,
             Self::FullChroma => Cause::FullChroma,
+            Self::Film { id, .. } => Cause::Film(*id),
             Self::TenBit => Cause::TenBit,
             Self::Decode(DecodeError::Damaged) => Cause::Source,
             Self::Decode(error) => Cause::Undecodable(*error),
@@ -276,7 +280,6 @@ impl ExportError {
             Self::Media(_) | Self::Picture(_) | Self::Sound(_) => Cause::Source,
             Self::Write(_)
             | Self::Layers(_)
-            | Self::Film { .. }
             | Self::Still(_)
             | Self::Gpu(_)
             | Self::CardLost(_)

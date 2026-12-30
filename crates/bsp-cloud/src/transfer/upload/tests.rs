@@ -10,7 +10,7 @@ use std::sync::{Barrier, Condvar, Mutex};
 use bsp_model::time::TimeSpan;
 
 use super::super::test_support::{Bench, bytes};
-use super::super::{ClipUpload, FileUpload, TRIES, TransferError, Uploaded};
+use super::super::{ClipUpload, FileUpload, TRIES, TransferError, Uploaded, retry::FIRST_WAIT};
 use crate::TargetId;
 use crate::journal::{Journal, MAX_AGE, MAX_STALLED};
 use crate::target::fake::{Call, FakeTarget, ROOT};
@@ -377,7 +377,7 @@ fn a_failure_that_may_pass_is_waited_out_with_the_back_off() {
     assert_eq!(uploaded.verdict, Verdict::Verified);
     assert_eq!(target.sent_parts(), [1, 2, 3, 4], "each part arrived once");
     let waits = bench.wait.waits();
-    let fulls = [5, 10, 20].map(TimeSpan::from_secs);
+    let fulls = [1, 2, 4].map(|times| FIRST_WAIT.mul(times));
     assert_eq!(waits.len(), 3);
     for (wait, full) in waits.iter().zip(fulls) {
         let least = TimeSpan::from_hns(full.as_hns() / 4 * 3);

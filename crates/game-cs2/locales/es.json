@@ -7,6 +7,13 @@
       "count": "{n}K",
       "ace": "Ace"
     },
+    "clutch": {
+      "one": "Clutch",
+      "many": "Clutches",
+      "title": "clutch",
+      "against": "Clutch 1v{n}",
+      "hint": "Ganaste una ronda como último jugador vivo de tu equipo"
+    },
     "headshot": {
       "one": "Headshot",
       "many": "Headshots",
@@ -39,7 +46,14 @@
     }
   },
   "sources": {
-    "game": "Tus kills, muertes, rondas y victorias"
+    "game": "Tus kills, muertes, rondas y victorias",
+    "hud": "Cuántos siguen vivos"
+  },
+  "hud": {
+    "alive": {
+      "name": "Jugadores vivos",
+      "place": "arriba en el centro"
+    }
   },
   "modes": {
     "competitive": "Competitivo y Premier",

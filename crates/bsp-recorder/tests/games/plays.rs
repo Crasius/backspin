@@ -260,6 +260,8 @@ impl Play {
                         tracker.feed(&payload, at(number), &mut |event| {
                             said.events.push(event.into());
                         });
+                        said.wants_counts = tracker.wants_counts();
+                        said.notes = tracker.take_notes();
                         said.current = tracker.current_match().map(|seen| SaidMatch {
                             mode: seen.mode.key.to_owned(),
                             mode_value: seen.mode_value.to_owned(),

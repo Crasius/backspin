@@ -181,6 +181,10 @@ fn profile_parts(profile: &Profile) -> Vec<(HudPart, Vec<&'static str>)> {
     if profile.dead().is_some() {
         parts.push((HudPart::Dead, Vec::new()));
     }
+    if profile.counts().is_some() {
+        // The rule says numbers; which kind they fire is the game's code's.
+        parts.push((HudPart::Counts, vec!["clutch"]));
+    }
     parts
 }
 
@@ -215,7 +219,10 @@ fn every_section_of_every_shipped_profile_has_its_declared_element() {
                 };
                 assert_eq!(named, expected, "{what}: {}", element.name);
                 let fires_by = |part: &HudPart| {
-                    matches!(part, HudPart::Banner | HudPart::Discs | HudPart::Feed)
+                    matches!(
+                        part,
+                        HudPart::Banner | HudPart::Discs | HudPart::Feed | HudPart::Counts
+                    )
                 };
                 let kind_fits = element.parts.iter().all(|part| match element.role {
                     ElementRole::Fires(_) => fires_by(part),

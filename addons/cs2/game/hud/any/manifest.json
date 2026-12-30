@@ -1,0 +1,29 @@
+{
+  "game": "cs2",
+  "files": {
+    "large-0.png": "b8af3497533df1b70e40795a1cfa7ca7876802fa7847553e75d219af1d66d39a",
+    "large-1.png": "d02a3816df9940d7bf6d14b7fe3f577eb151805bd1e77780314e46296495f50d",
+    "large-2.png": "bbcfb0729b371ca0b821783e5ab8310aca0a8988a3a8ed84ba4ff53aec102ff8",
+    "large-3.png": "dada61f141a62ad56ef6c7bfd178660952db286b50f39cdda787028d2b04948a",
+    "large-4.png": "dbebd5858f80e1e3825f6dfe57320f1d45a173d035c73d4cc7ce3ffe76d7d809",
+    "large-5.png": "392dc27960345a1f46b58a5324c360af0368149d25e228fdb6fdcb420d4e5315",
+    "large-6.png": "9d82a155713ddf79d1efb17cd1672541ab1abbe75e0f37345e3228ef8c1aa252",
+    "large-7.png": "68c3a3ddd7edc8f8f5a2ebd2938d9d0c141e8b7c42c7ff9ddc6e3eb34c57441d",
+    "large-8.png": "7ce46908d7bff675baa244d1daeaded3fbf9ddaae3ab96ec7786d52627d26a5c",
+    "large-9.png": "c7be5da9ba3f10f02093eef9bcdcde7968aa4dd8c9bcab427f1931dba5c848fd",
+    "person.png": "fd407aa4894635844b3b2336f4353c399dac9903d49d6853ab4450665dd46cff",
+    "profile.json": "563dfccfb2d99e33349a716f7a7fa4feeaaf13f4cdccef4128b34c8ecdcca414",
+    "small-0.png": "ab3405a2e223fcff8eeabcee3765c7e5e01047c2e407f4665b8a9b318d34fa1c",
+    "small-1.png": "91d94042db74b2cb4ece00304bdf6267d08043ae8bf1cf8b34c59705dcda7b77",
+    "small-2.png": "645641ed98bd97c4c305fd321b9f8732f278b32248cfff57a19b26e52e6ce8b7",
+    "small-3.png": "73e04354e498403fb0118a5c04d8a475503c0e6821551bbd377ebf4f8e93bbdc",
+    "small-4.png": "00ccd2401b2cb6a9cf32ffa6cd75e6e5b40a5bf9e4af2d9d2c4ae15ca34e4c4d",
+    "small-5.png": "42116e8cf4bb4614d939dd88e9ba93e626768da85642c9256ab3ac8ec66c243a",
+    "small-6.png": "db702dcf7648a41d6896069f56b99c9e779ef9ee43881d2b6677a78bbaa05680",
+    "small-7.png": "9d4919f9ed41c7e86a545a4d5c42a19dbbd67691b2362a44fde1c3ee22f509a4",
+    "small-8.png": "fa7e4f6207ab352ebab521040044204b402128a1b0a8b13db68ebb53ef9b4938",
+    "small-9.png": "bee696818b541e09122f64c9d3119bc1809ff57f5035cc3e369505fc22a9c265"
+  },
+  "masks": [],
+  "evaluation": null
+}

@@ -23,11 +23,14 @@
 //!   on; the first payload of each game in a run is logged, so the log names the games that post.
 //! - **Matches and modes.** Each new match a tracker follows is logged once with the raw values
 //!   the game sent (`Counter-Strike 2 integration: match mode deathmatch, map de_mirage`), so the
-//!   live values can be checked against real games; what else a tracker logs is its
-//!   game's own (CS2's weapons line, crate `game-cs2`). [`Gsi::admits`] asks the match gate
+//!   live values can be checked against real games; the lines a game's code wants logged come
+//!   with its answer (`Said::notes`; CS2's weapons and rounds, crate `game-cs2`). [`Gsi::admits`] asks the match gate
 //!   (`Gsi::gate`) whether its events may become auto clips with the settings, and logs
 //!   once per match that a mode's auto clips are off; [`Gsi::mode_off`] gives the status the
 //!   mode and the map while they are.
+//! - **Numbers off the picture** (`crate::detect`, Numbers): the game's code says after each
+//!   payload whether it wants them ([`Gsi::wants_counts`]). Per match one line names the form
+//!   they were read in, or says at the match's end that it asked and they were never read.
 //! - **Status** (`control::sources::integrations`): the arrival of each game's last payload
 //!   ([`Gsi::last_payload`]) and what keeps it from working ([`Gsi::problem`]): its install's
 //!   failure until an install works or the user removes it, else a failure of the token or the
@@ -96,6 +99,10 @@ struct MatchLog {
     map: String,
     /// The line that its mode's auto clips are off was logged.
     off_said: bool,
+    /// Whether the numbers its picture shows were asked for, and whether they were read (module
+    /// doc, Numbers off the picture).
+    asked: bool,
+    is_read: bool,
 }
 
 /// The integrations' state on the control thread.
@@ -272,8 +279,31 @@ impl Gsi {
             tracing::info!("{}: the first payload of this run arrived", label(game));
         }
         said.events.iter().filter_map(|event| event.received(game.events)).for_each(out);
-        self.said.insert(game.game_id(), Said { events: Vec::new(), ..said });
+        let wants = said.wants_counts;
+        let said = Said { events: Vec::new(), ..said };
+        let notes = self.said.entry(game.game_id()).insert_entry(said).get().notes.clone();
         self.log_match(game);
+        for note in notes {
+            tracing::info!("{}: {note}", label(game));
+        }
+        if let Some(seen) = self.matches.get_mut(&game.game_id()) {
+            seen.asked |= wants;
+        }
+    }
+
+    /// The numbers of `game`'s picture were read in `form`.
+    pub(crate) fn counted(&mut self, game: &GameId, form: &str) {
+        if let Some(seen) = self.matches.get_mut(game).filter(|seen| !seen.is_read) {
+            seen.is_read = true;
+            tracing::info!("{}: its picture's numbers are read, form {form}", label_of(game));
+        }
+    }
+
+    /// Whether `game`'s code wants the numbers its picture shows, in a match whose auto clips
+    /// are on with `settings`.
+    pub(crate) fn wants_counts(&self, game: &GameId, settings: &IntegrationSettings) -> bool {
+        self.said.get(game).is_some_and(|said| said.wants_counts)
+            && self.gate(game, settings) == MatchGate::Open
     }
 
     /// The fact of `kind` that `game`'s code states of the match it follows
@@ -309,17 +339,18 @@ impl Gsi {
     /// Logs a new match of `game`'s tracker (module doc, Matches and modes).
     fn log_match(&mut self, game: &Game) {
         let id = game.game_id();
-        let Some((_, seen)) = self.match_of(&id) else {
-            self.matches.remove(&id);
-            return;
-        };
+        let new = self.match_of(&id).map(|(_, seen)| (seen.mode_value.clone(), seen.map.clone()));
         let known = self.matches.get(&id);
-        if known.is_some_and(|m| m.mode_value == seen.mode_value && m.map == seen.map) {
+        if new == known.map(|known| (known.mode_value.clone(), known.map.clone())) {
             return;
         }
-        tracing::info!("{}: match mode {}, map {}", label(game), seen.mode_value, seen.map);
-        let (mode_value, map) = (seen.mode_value.clone(), seen.map.clone());
-        self.matches.insert(id, MatchLog { mode_value, map, off_said: false });
+        if self.matches.remove(&id).is_some_and(|last| last.asked && !last.is_read) {
+            tracing::info!("{}: its picture's numbers were never read in the match", label(game));
+        }
+        let Some((mode_value, map)) = new else { return };
+        tracing::info!("{}: match mode {mode_value}, map {map}", label(game));
+        let new = MatchLog { mode_value, map, off_said: false, asked: false, is_read: false };
+        self.matches.insert(id, new);
     }
 
     /// Whether the events of `game`'s current match may become auto clips with `settings`

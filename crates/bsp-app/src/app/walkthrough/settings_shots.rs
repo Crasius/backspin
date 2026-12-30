@@ -81,8 +81,8 @@ fn board_settings() -> Settings {
         let on = matches!(mode.key, "competitive" | "wingman");
         settings.integrations.set_auto_clips_in(&cs2, mode, on);
     }
-    // CS2 declares no Clutch or Assist kind, so its page has no such row; One-tap stays as it ships
-    // (off), and there is no Bookmark row: the bookmark only marks.
+    // CS2 declares no Assist kind, so its page has no such row; One-tap and Clutch stay as they
+    // ship, and there is no Bookmark row: the bookmark only marks.
     let targets = [
         ("multi_kill", true, 12, 4),
         ("headshot", true, 10, 3),

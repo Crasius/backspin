@@ -1,0 +1,234 @@
+{
+  "game": "cs2",
+  "version": 1,
+  "made_for": {
+    "game_version": "1.42 of December 2026",
+    "resolution": [
+      2560,
+      1440
+    ],
+    "hud_scale": "any the game offers (0.9 to 1.1)",
+    "language": "any"
+  },
+  "classes": [
+    {
+      "name": "over_30",
+      "constraints": [
+        {
+          "weights": [
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "threshold": 30
+        }
+      ]
+    },
+    {
+      "name": "over_55",
+      "constraints": [
+        {
+          "weights": [
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "threshold": 55
+        }
+      ]
+    },
+    {
+      "name": "over_80",
+      "constraints": [
+        {
+          "weights": [
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "threshold": 80
+        }
+      ]
+    },
+    {
+      "name": "over_105",
+      "constraints": [
+        {
+          "weights": [
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "threshold": 105
+        }
+      ]
+    },
+    {
+      "name": "over_130",
+      "constraints": [
+        {
+          "weights": [
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "threshold": 130
+        }
+      ]
+    },
+    {
+      "name": "over_160",
+      "constraints": [
+        {
+          "weights": [
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "threshold": 160
+        }
+      ]
+    },
+    {
+      "name": "over_190",
+      "constraints": [
+        {
+          "weights": [
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "threshold": 190
+        }
+      ]
+    },
+    {
+      "name": "over_220",
+      "constraints": [
+        {
+          "weights": [
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          "threshold": 220
+        }
+      ]
+    }
+  ],
+  "counts": {
+    "region": {
+      "x": 0.41666667,
+      "y": 0.0,
+      "w": 0.16666667,
+      "h": 0.20833333,
+      "grid_w": 320,
+      "grid_h": 225
+    },
+    "levels": [
+      "over_30",
+      "over_55",
+      "over_80",
+      "over_105",
+      "over_130",
+      "over_160",
+      "over_190",
+      "over_220"
+    ],
+    "units_high": 1080.0,
+    "stretches": [
+      1.0,
+      1.3333,
+      1.1111,
+      1.4222,
+      1.1852,
+      0.75
+    ],
+    "scales": [
+      1.0,
+      0.95,
+      1.05,
+      0.9,
+      1.1
+    ],
+    "forms": [
+      {
+        "name": "small",
+        "digits": [
+          "small-0.png",
+          "small-1.png",
+          "small-2.png",
+          "small-3.png",
+          "small-4.png",
+          "small-5.png",
+          "small-6.png",
+          "small-7.png",
+          "small-8.png",
+          "small-9.png"
+        ],
+        "lead": {
+          "mask": "person.png",
+          "advance": 8.0
+        },
+        "density": 8.0,
+        "left": {
+          "at": -30.12,
+          "align": "start"
+        },
+        "right": {
+          "at": 29.0,
+          "align": "end"
+        },
+        "step": 0.5,
+        "reach": 2
+      },
+      {
+        "name": "large",
+        "digits": [
+          "large-0.png",
+          "large-1.png",
+          "large-2.png",
+          "large-3.png",
+          "large-4.png",
+          "large-5.png",
+          "large-6.png",
+          "large-7.png",
+          "large-8.png",
+          "large-9.png"
+        ],
+        "density": 4.0,
+        "left": {
+          "at": -71.6,
+          "align": "middle"
+        },
+        "right": {
+          "at": 71.6,
+          "align": "middle"
+        },
+        "step": 1.0,
+        "reach": 3
+      }
+    ],
+    "min_score": 60,
+    "min_apart": 35,
+    "min_found": 80,
+    "confirm_ticks": 3,
+    "lost_ticks": 40
+  }
+}

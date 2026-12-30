@@ -91,6 +91,7 @@ use bsp_input::LogReader;
 use bsp_integration::Said;
 use bsp_model::clip::ClipKind;
 use bsp_model::control::{MicLevel, PipelineCommand, PipelineEvent, PipelineSink, PipelineStatus};
+use bsp_model::detect::Counts;
 use bsp_model::event::Event;
 use bsp_model::game::{DetectedGame, GameCatalog, GameId};
 use bsp_model::ids::{ClipId, RecordingId};
@@ -155,6 +156,9 @@ pub(crate) enum ControlMessage {
     /// An event of the HUD detector of a run of the game, stamped with its frame's time
     /// (`crate::detect`).
     Detected(GameId, Event),
+    /// The numbers the HUD detector of a run of the game read, with the name of the form they
+    /// stand in (`crate::detect`, Numbers).
+    Counted(GameId, Counts, Arc<str>),
     /// What a source heard, with its hold until it is taken (`crate::holds`).
     Late(Box<ControlMessage>, Hold),
     Disk(DiskReport),
@@ -495,6 +499,9 @@ impl Control {
                 report::arrived(self, *update, number, arrival);
             }
             ControlMessage::Detected(game, event) => clips::detected(self, &game, event),
+            ControlMessage::Counted(game, counts, form) => {
+                clips::counted(self, &game, (counts, &form));
+            }
             ControlMessage::Disk(report) => clips::disk_report(self, report),
             ControlMessage::Recording { run, outcome } => {
                 effects::recording_ended(self, run, outcome);

@@ -117,7 +117,7 @@ fn a_kill_whose_banner_waited_in_the_game_s_queue_is_stamped_at_its_marker() {
 #[test]
 fn a_marker_confirms_its_kill_and_a_kill_without_one_keeps_its_banner_s_time() {
     let screen = screen();
-    let cap = screen.profile.fuse().confidence_cap();
+    let cap = screen.profile.fuse().unwrap().confidence_cap();
     let confirmed = screen.profile.marker().unwrap().confidence;
     assert!(confirmed > cap, "a second source raises the confidence (DT-05)");
     let with = screen

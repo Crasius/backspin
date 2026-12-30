@@ -7,7 +7,7 @@ Everything below stands on the clip, so an add-on reads it long after the game w
 | Aimlabs | `aimlab` | `scenario` | `highscore` |
 | Apex Legends | `apex-legends` | | `assist` `kill` `knock` `squad_wipe` |
 | Battlefield 6 | `battlefield-6` | | `assist` `headshot` `kill` `multi_kill` |
-| Counter-Strike 2 | `cs2` | `map` `mode` | `death` `headshot` `kill` `match_win` `multi_kill` `one_tap` `round_win` |
+| Counter-Strike 2 | `cs2` | `map` `mode` | `clutch` `death` `headshot` `kill` `match_win` `multi_kill` `one_tap` `round_win` |
 | Deadlock | `deadlock` | | `assist` `kill` `multi_kill` |
 | Dota 2 | `dota-2` | | `assist` `death` `kill` `match_win` `multi_kill` |
 | KovaaK's | `kovaaks` | `scenario` | `highscore` |

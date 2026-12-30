@@ -94,7 +94,11 @@
 //! - **The detector and poll switches.** After every settings change each running pipeline's
 //!   detector flag follows `detect::runs_for`, so `disabled_games` and the match report's switch
 //!   turn it without a restart; the poll threads follow then and after every change of the runs
-//!   (`sources::polls`).
+//!   (`sources::polls`). Whether it reads numbers follows the game's code after each of its
+//!   payloads, and only in a match whose auto clips are on ([`follow_look`]).
+//! - **Numbers.** What a detector read as numbers goes to the thread that asks the game's code
+//!   (`sources::push`), in its order among the payloads; what the code says of it comes back like
+//!   the word on a payload ([`counted`]).
 //! - **Auto clips per day.** A due auto clip of a game whose count is under its limit is cut as
 //!   always. One whose count is used up is cut too and goes to the disk thread with the limit: the
 //!   library decides there, so clips the user deleted free the limit and the control thread reads
@@ -124,10 +128,13 @@ mod course;
 pub(crate) mod cuts;
 mod facts;
 
+use std::sync::Arc;
+
 use bsp_i18n::t;
 use bsp_integration::Said;
 use bsp_model::clip::{ClipKind, Facet};
 use bsp_model::control::PipelineEvent;
+use bsp_model::detect::Counts;
 use bsp_model::event::{BOOKMARK, Event, EventSource};
 use bsp_model::game::{GameId, GameSource};
 use bsp_model::stats::HealthIssue;
@@ -182,6 +189,7 @@ pub(super) fn gsi_said(control: &mut Control, game: &GameId, said: Said, at: Tim
     tell_recording(control, (game, at), began);
     follow_opening(control, game, at);
     let Some(run) = routed else { return };
+    follow_look(control, run);
     if !control.gsi.admits(game, &control.runs[run].settings.integrations) {
         return;
     }
@@ -210,6 +218,15 @@ pub(super) fn detected(control: &mut Control, game: &GameId, event: Event) {
     }
 }
 
+/// The numbers a detector of a run of `game` read, and the form they stand in (module doc,
+/// Numbers).
+pub(super) fn counted(control: &mut Control, game: &GameId, (counts, form): (Counts, &Arc<str>)) {
+    if push_routes(control, game).is_some_and(|run| detector_runs(control, run)) {
+        control.gsi.counted(game, form);
+        control.payloads.seen(game, counts);
+    }
+}
+
 /// Switches each running pipeline's detector with the settings (module doc, The detector and
 /// poll switches).
 pub(super) fn follow_detector(control: &Control) {
@@ -217,6 +234,15 @@ pub(super) fn follow_detector(control: &Control) {
         if let Some(live) = run.live.as_ref() {
             live.set_detector(detector_runs(control, at));
         }
+        follow_look(control, at);
+    }
+}
+
+/// Lets the detector of the run at `run` read the numbers its game's code wants, or stops it.
+fn follow_look(control: &Control, run: usize) {
+    let run = &control.runs[run];
+    if let Some(live) = run.live.as_ref() {
+        live.set_look(control.gsi.wants_counts(run.game(), &run.settings.integrations));
     }
 }
 

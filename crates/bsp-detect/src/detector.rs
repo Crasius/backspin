@@ -51,14 +51,19 @@
 //! the banner's side saw is no event. Two events of one
 //! tick leave one a tick, at most [`MAX_OUT`] waiting (a further one is dropped; the pairing
 //! and the feed's own queue never hand over that many at once).
+//!
+//! A profile with counts ([`crate::counts`]) reads two numbers beside all of the above, or alone:
+//! they are no events and pass nothing of it. [`Detector::take_counts`] hands on the last tick's
+//! change, and [`Detector::rest`] tells the rule that nobody looked for a while.
 
 use std::collections::VecDeque;
 
-use bsp_model::detect::ClassMasks;
+use bsp_model::detect::{ClassMasks, Counts};
 use bsp_model::event::{Confidence, Event};
 use bsp_model::time::Timestamp;
 
 use crate::banner::{BannerHit, BannerRule};
+use crate::counts::CountsRule;
 use crate::dead::{DeadRule, Reading};
 use crate::disc::{Disc, DiscRule};
 use crate::feed::{Feed, FeedReading, FeedRule};
@@ -180,6 +185,13 @@ impl Fed {
     }
 }
 
+/// The counts rule and what it told on the last tick.
+#[derive(Clone, Debug)]
+struct Counted {
+    rule: CountsRule,
+    told: Option<Counts>,
+}
+
 /// The state machine behind the banner rule (module doc).
 #[derive(Clone, Debug)]
 enum Machine {
@@ -197,7 +209,9 @@ pub struct Detector {
     ring: Option<(RingRule, RingReading)>,
     discs: Option<DiscRule>,
     fed: Option<Fed>,
-    machine: Machine,
+    counted: Option<Counted>,
+    /// `None` for a profile that only reads numbers.
+    machine: Option<Machine>,
     last: Option<BannerHit>,
     /// The fired event that waits for the dead state to settle, and the ticks it still waits.
     waiting: Option<(Fired, u16)>,
@@ -215,10 +229,14 @@ impl Detector {
             ring: profile.ring().map(|spec| (RingRule::new(spec), RingReading::default())),
             discs: profile.discs().map(DiscRule::new),
             fed: profile.feed().map(Fed::new),
-            machine: match profile.fuse() {
+            counted: profile.counts().map(|spec| {
+                let classes = u8::try_from(profile.classes().len()).unwrap_or(u8::MAX);
+                Counted { rule: CountsRule::new(spec, classes), told: None }
+            }),
+            machine: profile.fuse().map(|fuse| match fuse {
                 Fuse::Banner(spec) => Machine::Banner(Fusion::new(spec)),
                 Fuse::Tally(spec) => Machine::Tally(Tally::new(*spec, actions)),
-            },
+            }),
             last: None,
             waiting: None,
             fired: None,
@@ -236,19 +254,20 @@ impl Detector {
             None => (None, masks),
         };
         let checks = self.dead.as_ref().map_or(0, |rule| rule.readings().len()).min(rest.len());
-        let (checks, rest) = rest.split_at(checks);
-        let (marker_masks, rest) = match self.marker {
-            Some(_) => (rest.first(), rest.get(1..).unwrap_or_default()),
-            None => (None, rest),
+        let (checks, mut rest) = rest.split_at(checks);
+        // The next region's masks for a rule the profile has, in the profile's order.
+        let mut next = |is_there: bool| {
+            let (first, others) = rest.split_first().filter(|_| is_there)?;
+            rest = others;
+            Some(first)
         };
-        let (ring_masks, rest) = match self.ring {
-            Some(_) => (rest.first(), rest.get(1..).unwrap_or_default()),
-            None => (None, rest),
-        };
-        let (disc_masks, rest) = match self.discs {
-            Some(_) => (rest.first(), rest.get(1..).unwrap_or_default()),
-            None => (None, rest),
-        };
+        let marker_masks = next(self.marker.is_some());
+        let ring_masks = next(self.ring.is_some());
+        let disc_masks = next(self.discs.is_some());
+        let feed_masks = next(self.fed.is_some());
+        if let Some(counted) = self.counted.as_mut() {
+            counted.told = next(true).and_then(|masks| counted.rule.step(time, masks));
+        }
         let ring = self.ring.as_mut().and_then(|(rule, reading)| {
             *reading = ring_masks.map_or_else(RingReading::default, |masks| rule.scan(masks));
             let spec = rule.spec();
@@ -262,7 +281,8 @@ impl Detector {
             })
         });
         let fired = match &mut self.machine {
-            Machine::Banner(fusion) => {
+            None => None,
+            Some(Machine::Banner(fusion)) => {
                 self.last = banner.and_then(|(rule, banner)| rule.scan(banner));
                 let seen = self.last.map(|hit| Observation {
                     event: hit.event,
@@ -278,7 +298,7 @@ impl Detector {
                 fusion.step(time, seen)
             }
             // A profile that counts its words has no ring (the loader refuses one).
-            Machine::Tally(tally) => {
+            Some(Machine::Tally(tally)) => {
                 let words = banner.map_or(&[][..], |(rule, banner)| rule.words(banner));
                 self.last =
                     words.iter().copied().reduce(|a, b| if b.score > a.score { b } else { a });
@@ -306,7 +326,7 @@ impl Detector {
         });
         let settled = self.settle(fired, dead);
         self.fired = match self.fed.as_mut() {
-            Some(fed) => fed.step(time, rest.first(), settled),
+            Some(fed) => fed.step(time, feed_masks, settled),
             None => settled,
         };
         self.fired.map(|fired| fired.event)
@@ -345,6 +365,24 @@ impl Detector {
         }
     }
 
+    /// Both numbers when the last tick saw one change, once (module doc).
+    pub fn take_counts(&mut self) -> Option<Counts> {
+        self.counted.as_mut().and_then(|counted| counted.told.take())
+    }
+
+    /// The counts rule, for the form it reads and the evaluation; `None` without one.
+    pub fn counts(&self) -> Option<&CountsRule> {
+        self.counted.as_ref().map(|counted| &counted.rule)
+    }
+
+    /// Nobody looked for a while: the numbers read before are no change (module doc).
+    pub fn rest(&mut self) {
+        if let Some(counted) = self.counted.as_mut() {
+            counted.rule.rest();
+            counted.told = None;
+        }
+    }
+
     /// The event the last tick passed on, with its banner's time, for the evaluation.
     pub const fn last_fired(&self) -> Option<Fired> {
         self.fired
@@ -380,8 +418,8 @@ impl Detector {
     /// or all the words of a profile that counts them; none without a banner rule.
     pub fn last_words(&self) -> &[BannerHit] {
         match self.machine {
-            Machine::Banner(_) => self.last.as_slice(),
-            Machine::Tally(_) => self.rule.as_ref().map_or(&[], BannerRule::last_words),
+            None | Some(Machine::Banner(_)) => self.last.as_slice(),
+            Some(Machine::Tally(_)) => self.rule.as_ref().map_or(&[], BannerRule::last_words),
         }
     }
 

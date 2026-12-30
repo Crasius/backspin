@@ -17,8 +17,9 @@
 //!     shipped value of the same id (`v2::RuleSet::shipped`) becomes that game's choice; an equal
 //!     value is no choice. No id is renamed: version 2's kind names are the ids the games
 //!     declare.
-//!   - `clutch` entries are dropped: no source emits one, so no game declares it. The
-//!     bookmark's rule is dropped too: the bookmark only marks and has no target.
+//!   - `clutch` entries are dropped: no source sent one then, so nobody chose it by what it
+//!     clipped, and a game that has one today brings its own values. The bookmark's rule is
+//!     dropped too: the bookmark only marks and has no target.
 //!     Version 3's bookmark choices go in `bsp_store::settings_file` (Older shapes).
 //!   - The step changes no rule, because each game's declared values equal version 2's shipped
 //!     ones for the same ids (the `bsp-games` tests hold them to `super::version_2_target`).
@@ -37,7 +38,7 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-use super::v2::{Globals, Grouping, MULTI_KILL, Rule, RuleSet, Tiers};
+use super::v2::{CLUTCH, Globals, Grouping, MULTI_KILL, Rule, RuleSet, Tiers};
 use super::{AutoClipSettings, EventChoice, RuleChoices};
 use crate::event::BOOKMARK;
 use crate::game::GameId;
@@ -46,8 +47,6 @@ use crate::game::GameId;
 /// with more than the bookmark (module doc, The step from version 2).
 const V2_GAMES: [&str; 7] =
     ["cs2", "the-finals", "battlefield-6", "league-of-legends", "dota-2", "kovaaks", "aimlab"];
-/// The kind version 2 listed and no game declares (module doc, The step from version 2).
-const CLUTCH: &str = "clutch";
 
 /// One game's entry as a file holds it, of any shape (module doc).
 #[derive(Default, Deserialize)]
@@ -158,7 +157,7 @@ fn step(globals: Globals, entries: BTreeMap<GameId, GameFile>) -> BTreeMap<GameI
 fn choices(rules: &RuleSet, shipped: &RuleSet) -> RuleChoices {
     let ids = rules.rules.keys().chain(shipped.rules.keys());
     let mut events = BTreeMap::new();
-    // Neither is a target today (module doc, The step from version 2).
+    // Neither was a choice (module doc, The step from version 2).
     for id in ids.filter(|id| *id != CLUTCH && *id != BOOKMARK.id) {
         let (rule, ships) = (rules.rule(id), shipped.rule(id));
         let mut choice = EventChoice {

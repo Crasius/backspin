@@ -78,7 +78,7 @@
 //!   resume, which opens on the settings in force.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::SyncSender;
 
 use bsp_capture::{CaptureSession, CapturedFrame, GameSighting, TargetVisibility};
@@ -96,7 +96,7 @@ use crate::clips::timeline::SessionSpecs;
 use crate::clock::SharedClock;
 use crate::config;
 use crate::control::ControlMessage;
-use crate::detect::{self, DetectorWatch, GpuRegions, Hud, Wiring};
+use crate::detect::{self, DetectorWatch, GpuRegions, Hud, Switch, Wiring};
 use crate::frame::capture::{CaptureHandOff, CaptureSink, NewestFrame};
 use crate::frame::convert::{Conversion, ConvertParts, SessionDetector};
 use crate::frame::encode::{self, DeviceLoss, EncodeParts, EncoderHealth};
@@ -217,7 +217,7 @@ pub(crate) struct Live {
     /// recording waits); empty otherwise.
     audio_feeds: AudioFeeds,
     /// The detector's switch (`crate::detect`, When); unused by a game without a detector.
-    detector_on: Arc<AtomicBool>,
+    detector: Arc<Switch>,
     /// The detector's report or why it did not set up; `None` for a game without one, or one
     /// whose profile did not load (`control::sources::integrations` knows that one).
     detector_watch: Option<DetectorWatch>,
@@ -282,7 +282,7 @@ impl Live {
             rebuild: None,
             feed: None,
             audio_feeds: AudioFeeds::new(),
-            detector_on: Arc::new(AtomicBool::new(false)),
+            detector: Arc::default(),
             detector_watch: None,
             content: Arc::new(ContentWatch::default()),
             newest: Arc::default(),
@@ -535,7 +535,7 @@ impl Live {
         self.set_detector(detect::runs_for(game, integration, start.settings));
         let wiring = Wiring {
             game: start.sighting.game.clone(),
-            on: Arc::clone(&self.detector_on),
+            switch: Arc::clone(&self.detector),
             events: start.events.clone(),
             clock: start.clock.clone(),
             counters: Arc::clone(start.counters),
@@ -560,7 +560,12 @@ impl Live {
 
     /// Switches the session's detector on or off (`crate::detect`, When).
     pub(crate) fn set_detector(&self, on: bool) {
-        self.detector_on.store(on, Ordering::Relaxed);
+        self.detector.on.store(on, Ordering::Relaxed);
+    }
+
+    /// Whether the session's detector reads the numbers (`crate::detect`, Numbers).
+    pub(crate) fn set_look(&self, on: bool) {
+        self.detector.look.store(on, Ordering::Relaxed);
     }
 
     /// A look at the session's detector (`DetectorWatch::look`); `None` without one, and while
@@ -577,7 +582,12 @@ impl Live {
 
     #[cfg(test)]
     pub(crate) fn detector_on(&self) -> bool {
-        self.detector_on.load(Ordering::Relaxed)
+        self.detector.on.load(Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn looks(&self) -> bool {
+        self.detector.look.load(Ordering::Relaxed)
     }
 
     /// The session's detector watch, as a test sets it up.

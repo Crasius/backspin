@@ -5,7 +5,7 @@
 //! rail and every jump measure the tiles alone; the rail's thumb rests at its bottom in the room.
 //!
 //! The scroll anchor (US-04): while the user is scrolled down, the first tile in view keeps its
-//! place on screen when the library or the width changes, and new clips that would stand before the
+//! place on screen when the wall is laid out anew, and new clips that would stand before the
 //! last tile in view wait outside the order ([`super::GridState::hold`], the derived view's
 //! Arrivals), so no tile in view moves for them, whatever their count. At the top the wall stays at
 //! the top, so a new clip shows. A new filter or search starts at the top.
@@ -14,8 +14,9 @@
 //! ([`super::GridState::hand`]), and when groups change, the tile that keeps its place is the one
 //! under the pointer, else the one with the keyboard, else the first.
 
+use std::rc::Rc;
+
 use bsp_model::ids::ClipId;
-use bsp_model::settings::TileSize;
 use egui::{Context, Margin, Pos2};
 
 use super::super::layout::{self, Layout};
@@ -53,14 +54,10 @@ pub(super) fn jump(ctx: &Context, page: &mut Page<'_>, offset: f32) {
 }
 
 /// The offset to scroll to this frame: an asked jump, the top after a filter change, the anchor's
-/// new place after the library, the width or the tile size changed, a clip the panel stepped to
+/// new place after the wall was laid out anew, for whatever reason, a clip the panel stepped to
 /// when it is out of view (no further than `end`, the room past it is the user's), else none (the
 /// user's own scrolling).
-pub(super) fn scroll_to(
-    page: &mut Page<'_>,
-    layout: &Layout,
-    (width, size, end): (f32, TileSize, f32),
-) -> Option<f32> {
+pub(super) fn scroll_to(page: &mut Page<'_>, layout: &Rc<Layout>, end: f32) -> Option<f32> {
     if let Some(offset) = page.state.grid.jump.take() {
         page.state.grid.anchor = None;
         return Some(offset);
@@ -76,15 +73,15 @@ pub(super) fn scroll_to(
             return Some(to.min(end).max(0.0));
         }
     }
-    let heights = page.state.added.walls.heights_version();
-    let laid = (page.derived.arranged(), heights, width.to_bits(), size);
-    let before = page.state.grid.laid_out.replace((page.filter.clone(), laid))?;
-    if before.0 != *page.filter {
+    let is_another = page.state.grid.is_of_another(page.filter);
+    let before = page.state.grid.laid_out.as_ref();
+    if !is_another && before.is_some_and(|(_, before)| Rc::ptr_eq(before, layout)) {
+        return None;
+    }
+    page.state.grid.laid_out = Some((page.filter.clone(), Rc::clone(layout)));
+    if is_another {
         page.state.grid.anchor = None;
         return Some(0.0);
-    }
-    if before.1 == laid {
-        return None;
     }
     let anchor = page.state.grid.anchor?;
     let place = page.derived.place(anchor.clip)?;

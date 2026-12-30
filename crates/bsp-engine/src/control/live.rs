@@ -78,7 +78,7 @@
 //!   resume, which opens on the settings in force.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::SyncSender;
 
 use bsp_capture::{CaptureSession, CapturedFrame, GameSighting, TargetVisibility};
@@ -96,9 +96,9 @@ use crate::clips::timeline::SessionSpecs;
 use crate::clock::SharedClock;
 use crate::config;
 use crate::control::ControlMessage;
-use crate::detect::{self, DetectorWatch, GpuRegions, Hud, Wiring};
+use crate::detect::{DetectorWatch, Hud, Switch};
 use crate::frame::capture::{CaptureHandOff, CaptureSink, NewestFrame};
-use crate::frame::convert::{Conversion, ConvertParts, SessionDetector};
+use crate::frame::convert::{Conversion, ConvertParts};
 use crate::frame::encode::{self, DeviceLoss, EncodeParts, EncoderHealth};
 use crate::frame::pacing::OutputSize;
 use crate::frame::video::VideoStage;
@@ -112,6 +112,7 @@ use crate::stats::{OuterStats, StageCounters};
 
 mod capture;
 pub(super) mod changes;
+pub(super) mod detector;
 pub(crate) mod feeds;
 #[cfg(test)]
 pub(crate) mod probe;
@@ -217,10 +218,12 @@ pub(crate) struct Live {
     /// recording waits); empty otherwise.
     audio_feeds: AudioFeeds,
     /// The detector's switch (`crate::detect`, When); unused by a game without a detector.
-    detector_on: Arc<AtomicBool>,
+    detector: Arc<Switch>,
     /// The detector's report or why it did not set up; `None` for a game without one, or one
     /// whose profile did not load (`control::sources::integrations` knows that one).
     detector_watch: Option<DetectorWatch>,
+    /// What the running detector goes by ([`detector`]).
+    reading: detector::Reading,
     /// The black-capture check's run, written by the video thread (`crate::frame::content`).
     content: Arc<ContentWatch>,
     /// When the newest frame was captured, for the stuck check (`crate::frame::capture`).
@@ -282,8 +285,9 @@ impl Live {
             rebuild: None,
             feed: None,
             audio_feeds: AudioFeeds::new(),
-            detector_on: Arc::new(AtomicBool::new(false)),
+            detector: Arc::default(),
             detector_watch: None,
+            reading: detector::Reading::default(),
             content: Arc::new(ContentWatch::default()),
             newest: Arc::default(),
             tone: Arc::new(ToneLatch::default()),
@@ -340,7 +344,7 @@ impl Live {
             content: Arc::clone(&self.content),
             tone: Arc::clone(&self.tone),
         };
-        let conversion = Conversion::new(parts, self.detector(device, start))?;
+        let conversion = Conversion::new(parts, detector::begin(self, device, start))?;
         self.video = Some(VideoStage::spawn(conversion, |commands| EncodeParts {
             device: Arc::clone(device),
             recording,
@@ -523,44 +527,14 @@ impl Live {
         }
     }
 
-    /// The game's detector with its flag set from the settings and its watch kept; `None` for a
-    /// game without one.
-    fn detector(
-        &mut self,
-        device: &Arc<GpuDevice>,
-        start: LiveStart<'_>,
-    ) -> Option<SessionDetector> {
-        let game = start.game?;
-        let integration = start.hud.map(|hud| hud.game);
-        self.set_detector(detect::runs_for(game, integration, start.settings));
-        let wiring = Wiring {
-            game: start.sighting.game.clone(),
-            on: Arc::clone(&self.detector_on),
-            events: start.events.clone(),
-            clock: start.clock.clone(),
-            counters: Arc::clone(start.counters),
-        };
-        let mut not_opened = None;
-        let detector = detect::setup(
-            game,
-            start.hud,
-            |profile| {
-                GpuRegions::open(device, profile)
-                    .inspect_err(|error| not_opened = Some(error.to_string()))
-            },
-            wiring,
-        );
-        self.detector_watch = match (&detector, not_opened) {
-            (Some(detector), _) => Some(DetectorWatch::running(Arc::clone(detector.report()))),
-            (None, Some(error)) => Some(DetectorWatch::failed(t!("detector.region_pass", error))),
-            (None, None) => None,
-        };
-        detector
-    }
-
     /// Switches the session's detector on or off (`crate::detect`, When).
     pub(crate) fn set_detector(&self, on: bool) {
-        self.detector_on.store(on, Ordering::Relaxed);
+        self.detector.on.store(on, Ordering::Relaxed);
+    }
+
+    /// Whether the session's detector reads the numbers (`crate::detect`, Numbers).
+    pub(crate) fn set_look(&self, on: bool) {
+        self.detector.look.store(on, Ordering::Relaxed);
     }
 
     /// A look at the session's detector (`DetectorWatch::look`); `None` without one, and while
@@ -577,7 +551,12 @@ impl Live {
 
     #[cfg(test)]
     pub(crate) fn detector_on(&self) -> bool {
-        self.detector_on.load(Ordering::Relaxed)
+        self.detector.on.load(Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn looks(&self) -> bool {
+        self.detector.look.load(Ordering::Relaxed)
     }
 
     /// The session's detector watch, as a test sets it up.

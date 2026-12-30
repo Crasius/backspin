@@ -688,3 +688,39 @@ fn a_run_longer_than_the_replay_buffer_makes_no_clip() {
     assert_eq!(requests[0].1.holds, Some(at(170)));
     assert_eq!((policy.stats().too_long, policy.stats().markers), (1, 1));
 }
+
+/// Module doc, A moment with a lead in a round: a clutch and the round's kills are one clip,
+/// from the earlier of its lead's start and the first kill to the round's end, also when its
+/// own target alone is on. `HIGHSCORE` (5 s before, 6 s after) stands for it.
+#[test]
+fn a_moment_with_a_lead_joins_its_round() {
+    let clutch = run_of(&HIGHSCORE, 30);
+    let cases = [
+        ("a kill before it", vec![(90, ev(&KILL)), (130, Round(Over)), (130, clutch)], (78, 136)),
+        ("kills in it", vec![(110, ev(&KILL)), (130, Round(Over)), (130, clutch)], (95, 136)),
+        ("alone", vec![(130, Round(Over)), (130, clutch)], (95, 136)),
+    ];
+    for (name, script, (start, end)) in cases {
+        let mut policy = policy(&AutoClipSettings::default());
+        let requests = run(&mut policy, &in_a_round(&script), 300);
+        assert_eq!(windows(&requests), [(at(start), at(end))], "{name}");
+        assert_eq!(requests[0].1.holds, None, "{name}: what the buffer holds is saved");
+    }
+}
+
+/// The ring rule cuts such a clip's start and never makes a second clip of the round; what no
+/// longer stands in the window is no event of the clip.
+#[test]
+fn a_moment_with_a_lead_is_cut_to_the_buffer() {
+    // A 60 s buffer keeps windows of 55 s.
+    let mut long = policy_with(&AutoClipSettings::default(), 60);
+    let script = in_a_round(&[(200, Round(Over)), (200, run_of(&HIGHSCORE, 80))]);
+    assert_eq!(windows(&run(&mut long, &script, 300)), [(at(151), at(206))], "a long lead");
+
+    let settings = rules(|table| target(table, &MULTI_KILL).pre_roll = TimeSpan::ZERO);
+    let mut late = policy_with(&settings, 60);
+    let script = [(100, ev(&KILL)), (104, ev(&KILL)), (154, run_of(&HIGHSCORE, 10))];
+    let requests = run(&mut late, &in_a_round(&script), 300);
+    assert_eq!(windows(&requests), [(at(105), at(160))]);
+    assert_eq!(times(&requests[0].1), [at(154)]);
+}

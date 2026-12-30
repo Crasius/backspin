@@ -115,6 +115,11 @@ impl Pairing {
         }
     }
 
+    /// Whether none of the events it keeps can pair at `now` with one that comes.
+    pub(crate) fn is_at_rest(&self, now: Timestamp) -> bool {
+        self.kept.iter().flatten().flatten().all(|open| now.since(open.time) > self.late)
+    }
+
     /// Keeps `event` among the events of `source`: at a free place, else at the place of the
     /// oldest.
     fn keep(&mut self, source: usize, event: &Event) {

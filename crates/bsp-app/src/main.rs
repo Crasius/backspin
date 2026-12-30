@@ -145,7 +145,8 @@ fn code_of(ended: &Result<(), Problem>) -> ExitCode {
 /// Reads the games from the packages beside the app and the user's own (`bsp_games`).
 fn load_games(paths: &AppPaths) {
     let exe = std::env::current_exe().unwrap_or_default();
-    let (_, problems) = bsp_games::load_installed(paths, exe.parent().unwrap_or(Path::new("")));
+    let programs = exe.parent().unwrap_or(Path::new(""));
+    let (_, problems) = bsp_games::load_installed(paths, programs, None);
     for problem in problems {
         warn!("a game was not read: {problem}");
     }

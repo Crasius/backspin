@@ -16,12 +16,17 @@
 //! - **Facets.** A tracker may state facts of the match it follows that the library files its
 //!   clips under ([`GsiTracker::facet`]; `bsp_model::clip::facets`): only what the payloads state
 //!   exactly, in the words the player knows them by. They are asked for after each payload.
+//! - **What the payloads lack.** A game whose screen rules read numbers off the picture
+//!   (`bsp_detect::counts`) says after each payload whether its tracker wants them now
+//!   ([`GsiTracker::wants_counts`]); the recorder looks only then, and hands the tracker each
+//!   change in its order among the payloads ([`GsiTracker::seen`]).
 
 use std::any::Any;
 use std::fmt;
 use std::vec::Drain;
 
 use bsp_model::clip::FacetKind;
+use bsp_model::detect::Counts;
 use bsp_model::event::{Event, RoundState};
 use bsp_model::game::{GameId, ModeDef};
 use bsp_model::kept::{self, Str};
@@ -32,7 +37,7 @@ use serde::{Deserialize, Serialize};
 use crate::Memory;
 
 /// Where a game's GSI config file goes and what it asks for (module doc).
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GsiDef {
     /// The game's folder under `<Steam library>\steamapps\common\`.
     #[serde(deserialize_with = "kept::text")]
@@ -85,6 +90,23 @@ pub trait GsiTracker: Default + fmt::Debug + Serialize + DeserializeOwned + Send
     fn facet(&self, _kind: FacetKind) -> Option<&str> {
         None
     }
+
+    /// Whether the numbers the picture shows matter from now on (module doc, What the payloads
+    /// lack).
+    fn wants_counts(&self) -> bool {
+        false
+    }
+
+    /// The numbers the picture showed, each with its frame's time; the event they complete.
+    fn seen(&mut self, _counts: &Counts) -> Option<Event> {
+        None
+    }
+
+    /// What the last step is worth a line each in the recorder's log, once: a game's code has no
+    /// log of its own (`crate::code`, It runs elsewhere).
+    fn take_notes(&mut self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// One payload of a game, parsed by its tracker's type and boxed for the control queue.
@@ -130,6 +152,9 @@ pub trait DynGsiTracker: fmt::Debug + Send {
     fn feed(&mut self, payload: &GsiPayload, at: Timestamp, out: &mut dyn FnMut(Event));
     fn current_match(&self) -> Option<MatchInfo<'_>>;
     fn facet(&self, kind: FacetKind) -> Option<&str>;
+    fn wants_counts(&self) -> bool;
+    fn seen(&mut self, counts: &Counts) -> Option<Event>;
+    fn take_notes(&mut self) -> Vec<String>;
     fn memory(&self) -> Memory;
 }
 
@@ -146,6 +171,18 @@ impl<T: GsiTracker> DynGsiTracker for T {
 
     fn facet(&self, kind: FacetKind) -> Option<&str> {
         GsiTracker::facet(self, kind)
+    }
+
+    fn wants_counts(&self) -> bool {
+        GsiTracker::wants_counts(self)
+    }
+
+    fn seen(&mut self, counts: &Counts) -> Option<Event> {
+        GsiTracker::seen(self, counts)
+    }
+
+    fn take_notes(&mut self) -> Vec<String> {
+        GsiTracker::take_notes(self)
     }
 
     fn memory(&self) -> Memory {

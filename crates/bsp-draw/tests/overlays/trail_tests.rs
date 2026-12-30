@@ -27,7 +27,7 @@ fn close(a: f32, b: f32) -> bool {
 
 /// The points' x with whether each starts a new piece.
 fn xs(trail: &Trail) -> Vec<(f32, bool)> {
-    trail.points.iter().map(|point| (point.pos[0], point.jump)).collect()
+    trail.points.iter().map(|point| (point.position[0], point.jump)).collect()
 }
 
 fn same(found: &[(f32, bool)], expected: &[(f32, bool)]) -> bool {
@@ -76,13 +76,13 @@ fn every_point_lies_on_the_pad_and_the_path_runs_from_its_oldest_point_to_the_cu
             build(&mut out, &whole, &look, counts_per_pad(&look, auto), at(at_ms));
             let on_pad = |pos: [f32; 2]| pos.iter().all(|v| (0.0..=1.0).contains(v));
             for point in &out.points {
-                assert!(on_pad(point.pos), "{preset:?} at {at_ms}: {point:?}");
+                assert!(on_pad(point.position), "{preset:?} at {at_ms}: {point:?}");
                 assert!((0.0..=1.0).contains(&point.age) && (0.0..=1.0).contains(&point.speed));
             }
             assert!(out.points.windows(2).all(|pair| pair[0].age >= pair[1].age), "oldest first");
             assert!(out.points.first().is_none_or(|point| point.jump), "a piece starts");
             assert!(on_pad(out.head), "{preset:?} at {at_ms}: {:?}", out.head);
-            assert!(out.rings.iter().all(|ring| on_pad(ring.pos) && ring.age < 1.0));
+            assert!(out.rings.iter().all(|ring| on_pad(ring.position) && ring.age < 1.0));
         }
     }
 }
@@ -97,12 +97,12 @@ fn wrap_ends_the_line_at_an_edge_and_goes_on_at_the_opposite_one() {
         [(0.5, true), (0.9, false), (1.0, false), (0.0, true), (0.3, false), (0.3, false)];
     assert!(same(&xs(&found), &expected), "{:?}", xs(&found));
     assert!(close(found.head[0], 0.3) && close(found.head[1], 0.5), "{:?}", found.head);
-    assert!(found.points.iter().all(|point| close(point.pos[1], 0.5)));
+    assert!(found.points.iter().all(|point| close(point.position[1], 0.5)));
 
     // Up and to the left over the corner: one edge after the other.
     let corner = moves(&[(100, -600, -700, Buttons::NONE)]);
     let found = trail(&corner, &look, 100);
-    let places: Vec<_> = found.points.iter().map(|point| (point.pos, point.jump)).collect();
+    let places: Vec<_> = found.points.iter().map(|point| (point.position, point.jump)).collect();
     // The top edge is crossed first (0.5 of 0.7), then the left one (0.5 of 0.6).
     assert_eq!(places.len(), 6, "{places:?}");
     assert!(close(places[1].0[1], 0.0) && places[2].1 && close(places[2].0[1], 1.0));
@@ -131,7 +131,7 @@ fn pan_keeps_the_cursor_in_the_centre_and_clips_the_path_at_the_pads_edge() {
     for at_ms in [900, 2500, 5999] {
         build(&mut out, &whole, &look, 4000.0, at(at_ms));
         assert_eq!(out.head, [0.5, 0.5]);
-        assert_eq!(out.points.last().map(|point| point.pos), Some([0.5, 0.5]));
+        assert_eq!(out.points.last().map(|point| point.position), Some([0.5, 0.5]));
         assert!(out.grid.iter().all(|offset| (0.0..GRID_STEP).contains(offset)), "{:?}", out.grid);
     }
 }
@@ -147,7 +147,7 @@ fn spring_shows_a_flick_as_an_excursion_that_runs_home() {
     // The way home is drawn in steps while the mouse rests.
     assert!(later.points.len() > 20, "{}", later.points.len());
     let after_flick: Vec<f32> =
-        later.points.iter().skip_while(|p| p.pos[0] < 0.79).map(|p| p.pos[0]).collect();
+        later.points.iter().skip_while(|p| p.position[0] < 0.79).map(|p| p.position[0]).collect();
     assert!(after_flick.windows(2).all(|pair| pair[0] >= pair[1]), "{after_flick:?}");
     assert!(close(trail(&flick, &look, 4000).head[0], 0.5), "home");
 
@@ -170,8 +170,8 @@ fn a_press_leaves_a_ring_for_300_ms_and_the_held_left_button_marks_the_line() {
     ]);
     let pressed = trail(&clicks, &look, 1060);
     assert!(pressed.held);
-    let left = ClickRing { pos: [0.7, 0.5], age: 0.2, right: false };
-    assert!(matches!(pressed.rings.as_slice(), [ring] if close(ring.pos[0], left.pos[0])
+    let left = ClickRing { position: [0.7, 0.5], age: 0.2, right: false };
+    assert!(matches!(pressed.rings.as_slice(), [ring] if close(ring.position[0], left.position[0])
         && close(ring.age, left.age) && !ring.right));
     // The line is marked from the press on.
     let marked: Vec<bool> = pressed.points.iter().map(|point| point.held).collect();
@@ -182,7 +182,7 @@ fn a_press_leaves_a_ring_for_300_ms_and_the_held_left_button_marks_the_line() {
     assert!(!both.held);
     assert_eq!(both.rings.iter().map(|ring| ring.right).collect::<Vec<_>>(), [false, true]);
     let right = trail(&clicks, &look, 1300);
-    assert!(matches!(right.rings.as_slice(), [ring] if ring.right && close(ring.pos[0], 0.8)));
+    assert!(matches!(right.rings.as_slice(), [ring] if ring.right && close(ring.position[0], 0.8)));
     assert_eq!(trail(&clicks, &look, 1500).rings, []);
 
     let plain = Look { clicks: false, ..look };
@@ -196,7 +196,8 @@ fn a_track_without_movement_draws_no_line_and_rests_in_the_centre() {
         let found = trail(&Track::default(), &preset.look(), 3000);
         assert_eq!(found.head, [0.5, 0.5], "{preset:?}");
         assert_eq!(found.rings, []);
-        let centred = |point: &TrailPoint| close(point.pos[0], 0.5) && close(point.pos[1], 0.5);
+        let centred =
+            |point: &TrailPoint| close(point.position[0], 0.5) && close(point.position[1], 0.5);
         assert!(found.points.iter().all(centred), "{preset:?}");
     }
 }
@@ -225,7 +226,7 @@ fn a_padding_keeps_the_trail_inside_it_in_every_mode() {
     // A click at the square's right edge leaves its ring there.
     let click = moves(&[(100, 400, 0, Buttons::NONE), (110, 0, 0, Buttons::LEFT)]);
     let found = trail(&click, &wrap, 150);
-    assert!(matches!(found.rings.as_slice(), [ring] if close(ring.pos[0], 0.82)), "{found:?}");
+    assert!(matches!(found.rings.as_slice(), [ring] if close(ring.position[0], 0.82)), "{found:?}");
 
     // Every place in every preset, over a long track: inside the square.
     let whole = synthetic::track(10, 4);
@@ -236,9 +237,9 @@ fn a_padding_keeps_the_trail_inside_it_in_every_mode() {
         let mut out = Trail::default();
         for at_ms in [40, 1700, 1990, 5000, 7777, 9999] {
             build(&mut out, &whole, &look, counts_per_pad(&look, auto), at(at_ms));
-            assert!(out.points.iter().all(|point| within(point.pos)), "{preset:?} at {at_ms}");
+            assert!(out.points.iter().all(|point| within(point.position)), "{preset:?} at {at_ms}");
             assert!(within(out.head), "{preset:?} at {at_ms}: {:?}", out.head);
-            assert!(out.rings.iter().all(|ring| within(ring.pos)), "{preset:?} at {at_ms}");
+            assert!(out.rings.iter().all(|ring| within(ring.position)), "{preset:?} at {at_ms}");
         }
     }
 }

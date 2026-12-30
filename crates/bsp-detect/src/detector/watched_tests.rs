@@ -206,7 +206,7 @@ fn a_banner_that_fires_before_the_dead_state_is_readable_is_dropped() {
     let empty = Crop::noise(&profile, 7).masks(&profile);
     let settle = profile.dead().unwrap().settle_ticks;
     for late in 1..=settle {
-        let ticks = profile.fuse().fire_ticks() + late - 1;
+        let ticks = profile.fuse().unwrap().fire_ticks() + late - 1;
         let stretches =
             [(30, &empty, (1.0, 0.0)), (ticks, &shown, (1.0, 0.0)), (20, &shown, (1.0, 0.7))];
         let (fired, dropped) = run(&profile, stretches.into_iter());

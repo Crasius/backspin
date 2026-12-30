@@ -379,6 +379,7 @@ impl eframe::App for App {
         self.ui_state.keep_levels(self.stage.editor().levels());
         self.ui_state.playback = self.stage.editor().playback();
         self.ui_state.keep_panel(self.stage.editor());
+        self.ui_state.keep_areas(&self.host.places.picks());
         if self.ui_state.overlay_backdrops != *self.settings.backdrops() {
             self.ui_state.overlay_backdrops.clone_from(self.settings.backdrops());
         }

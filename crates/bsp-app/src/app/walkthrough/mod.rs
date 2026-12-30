@@ -37,6 +37,7 @@
 mod about_shots;
 mod addon_sheet_walkthrough;
 mod addons_walkthrough;
+mod areas_walkthrough;
 mod audit_walkthrough;
 mod clip_saved_walkthrough;
 pub(in crate::app) mod clips;

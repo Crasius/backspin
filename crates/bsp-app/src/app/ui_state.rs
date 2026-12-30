@@ -3,13 +3,14 @@
 //! search does not persist; a kept moment of a shape this build cannot read is no moment and never
 //! fails the file, `ui_library::logic::moment`), the editor's volume and mute per kind of track,
 //! the library's rail and how each game's clips are grouped, the player's listening volume, mute
-//! and speed, and the overlay page's backdrop per scope (never the recorder's `settings.json`). One JSON file, `AppPaths::ui_state_file`, read
-//! once at start through `bsp_store::json_file` (a damaged file gives the defaults and a line in
-//! the activity log) and written on a worker whenever a kept value changed. Each write carries its
-//! number and writes only while no newer one has: changes in quick succession (a held Down on the
-//! listening volume) start writes that may finish in any order, and the file keeps the newest. The
-//! window's placement counts once the window rested for [`PLACEMENT_REST`] after a move or resize,
-//! and in the pass that closes it.
+//! and speed, the add-ons whose way of showing a part of the app the user picked, and the overlay
+//! page's backdrop per scope (never the recorder's `settings.json`). One JSON file,
+//! `AppPaths::ui_state_file`, read once at start through `bsp_store::json_file` (a damaged file
+//! gives the defaults and a line in the activity log) and written on a worker whenever a kept value
+//! changed. Each write carries its number and writes only while no newer one has: changes in quick
+//! succession (a held Down on the listening volume) start writes that may finish in any order, and
+//! the file keeps the newest. The window's placement counts once the window rested for
+//! [`PLACEMENT_REST`] after a move or resize, and in the pass that closes it.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -25,6 +26,7 @@ use ui_library::logic::filter::Filter;
 use ui_library::{Choices, Library, Sources};
 use ui_settings::Backdrops;
 use ui_theme::zoom::DEFAULT_UI_SCALE;
+use ui_view::Pick;
 use ui_view::looks::Chosen;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -53,6 +55,8 @@ pub struct UiState {
     pub look: Option<Chosen>,
     /// The add-on's panel beside the player, by add-on and contribution; `None` is the details.
     pub player_panel: Option<(String, String)>,
+    /// The add-ons whose way of showing a part of the app the user picked.
+    pub areas: Vec<Pick>,
     /// The overlay page's backdrop per scope (`ui_settings::Backdrops`): a view preference of the
     /// overlay editor, so it lives here and not in the settings.
     pub overlay_backdrops: Backdrops,
@@ -83,6 +87,7 @@ impl Default for UiState {
             addon_keys: Vec::new(),
             look: None,
             player_panel: None,
+            areas: Vec::new(),
             overlay_backdrops: Backdrops::default(),
             last_pages: BTreeMap::new(),
             setup_seen: true,
@@ -113,6 +118,7 @@ impl UiState {
             || self.addon_keys != other.addon_keys
             || self.look != other.look
             || self.player_panel != other.player_panel
+            || self.areas != other.areas
             || self.overlay_backdrops != other.overlay_backdrops
             || self.last_pages != other.last_pages
             || self.setup_seen != other.setup_seen
@@ -130,6 +136,13 @@ impl UiState {
     pub fn keep_panel(&mut self, editor: &Editor) {
         if self.player_panel.as_ref() != editor.panel() {
             self.player_panel = editor.panel().cloned();
+        }
+    }
+
+    /// Takes what the user picked for the parts of the app; allocates nothing while it is the same.
+    pub fn keep_areas(&mut self, picks: &[Pick]) {
+        if self.areas != picks {
+            self.areas = picks.to_vec();
         }
     }
 
@@ -345,6 +358,9 @@ mod tests {
         let mut stats = saved.clone();
         stats.frame_stats = true;
         changes.push(stats);
+        let mut areas = saved.clone();
+        areas.areas.push(ui_view::Pick::default());
+        changes.push(areas);
         for change in changes {
             assert!(saved.differs(&change), "{change:?}");
         }

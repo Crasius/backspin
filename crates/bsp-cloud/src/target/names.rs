@@ -1,4 +1,4 @@
-//! Which names are free at a target (`free_among`, `own`), and whose the file under one is
+//! Which names are free at a target (`free_among`, `own`), and whose the sidecar under one is
 //! ([`whose`]) (`super`, A name that is taken).
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -7,14 +7,14 @@ use bsp_model::clip::Sidecar;
 use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock as _, QpcClock};
 
-use super::{Recorded, RemoteStat, Target, TargetError, read_named, there};
+use super::{Problem, Recorded, RemoteRef, RemoteStat, Target, TargetError, read_named, there};
 use crate::CloudCopy;
 use crate::beside::SIDECAR;
 
 /// Names tried for one object (our own), as in the library.
 const MOST: u32 = 999;
 /// The largest sidecar that is read to see whose it is (our own).
-const LARGEST: u64 = 16 << 20;
+pub(crate) const LARGEST_SIDECAR: u64 = 16 << 20;
 
 /// An object's name without its extension, and that with its dot.
 pub(crate) fn split(name: &str) -> (&str, &str) {
@@ -47,12 +47,12 @@ pub(crate) fn new_id() -> String {
 }
 
 /// Whether `id` is one that [`new_id`] gives, here or on another PC: the time has ten digits until 2039,
-/// the process and the count one at least.
+/// the process one to eight and the count one to sixteen.
 pub(crate) fn is_id(id: &str) -> bool {
-    id.len() >= 12 && id.bytes().all(|own| matches!(own, b'0'..=b'9' | b'a'..=b'f'))
+    (12..=34).contains(&id.len()) && id.bytes().all(|own| matches!(own, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// Whose the file is that lies beside a clip's video ([`whose`]).
+/// Whose the sidecar is that lies beside a clip's video ([`whose`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Whose {
     /// There is none.
@@ -63,35 +63,42 @@ pub enum Whose {
     Others,
 }
 
-/// Whose the file with `extension` beside the video of `copy` is, which is `video` or gone. What the
-/// copy records of it decides nothing here: it is of a build that recorded nothing, or another PC with
-/// the same clip replaced it since. It is the clip's when the sidecar there names the clip and no other
-/// video has the name.
+/// Whose the sidecar beside the video of `copy` is, which is `video` or gone. What the copy records of it
+/// decides nothing here: it is of a build that recorded nothing, or another PC with the same clip replaced
+/// it since. It is the clip's when it names the clip and no other video has the name. Any other file
+/// beside a video does not say whose it is, and nothing is concluded from what lies beside it.
 pub fn whose(
     line: &dyn Target,
     clip: ClipId,
     (copy, video): (&CloudCopy, Option<&Recorded>),
-    extension: &str,
 ) -> Result<Whose, TargetError> {
-    let Some(object) = copy.sibling(extension) else { return Ok(Whose::Nobodys) };
-    let Some(stat) = there(line, &object)? else { return Ok(Whose::Nobodys) };
-    let sidecar = copy.sibling(SIDECAR);
-    let named = sidecar.map(|sidecar| named_by(line, &sidecar)).transpose()?.flatten();
-    let Some((_, seen)) = named.filter(|(own, _)| *own == clip) else { return Ok(Whose::Others) };
-    let is_other = |now: RemoteStat| !video.is_some_and(|own| own.stat.matches(&now));
-    if there(line, &copy.object)?.is_some_and(is_other) {
+    let Some(object) = copy.sibling(SIDECAR) else { return Ok(Whose::Nobodys) };
+    let Some((stat, bytes)) = read_named(line, &object, LARGEST_SIDECAR)? else {
+        // There is none, or it is no sidecar by its length.
+        let is_none = there(line, &object)?.is_none();
+        return Ok(if is_none { Whose::Nobodys } else { Whose::Others });
+    };
+    let is_clips = serde_json::from_slice::<Sidecar>(&bytes).is_ok_and(|own| own.id == clip);
+    if !is_clips || !is_free_for(line, &copy.object, video)? {
         return Ok(Whose::Others);
     }
-    // The sidecar that was read is the one that is meant.
-    Ok(Whose::Clips(if extension == SIDECAR { seen } else { stat }))
+    Ok(Whose::Clips(stat))
 }
 
-/// The clip the sidecar `object` names, with what the target says of that sidecar; `None` without
-/// one, or with one that does not read.
-fn named_by(line: &dyn Target, object: &str) -> Result<Option<(ClipId, RemoteStat)>, TargetError> {
-    let Some((stat, bytes)) = read_named(line, object, LARGEST)? else { return Ok(None) };
-    let own = serde_json::from_slice::<Sidecar>(&bytes);
-    Ok(own.ok().map(|own| (own.id, stat)))
+/// Whether nothing lies under the name `object`, or `video`, which was recorded there. It is asked for as
+/// it was recorded: only then does a share name its bytes the same way, and say so without a doubt.
+fn is_free_for(
+    line: &dyn Target,
+    object: &str,
+    video: Option<&Recorded>,
+) -> Result<bool, TargetError> {
+    let Some(video) = video else { return Ok(there(line, object)?.is_none()) };
+    match line.stat(&RemoteRef::of(video)) {
+        Ok(now) => Ok(video.stat.matches(&now)),
+        Err(error) if error.is(Problem::Missing) => Ok(true),
+        Err(error) if error.is(Problem::Replaced) => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 #[cfg(test)]

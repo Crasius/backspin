@@ -164,13 +164,12 @@ impl Way {
 
     /// The same by its kind.
     pub(super) fn reach(&self) -> Result<Reach, Kept> {
-        let (target, check, name, since) = {
+        let (target, check, name) = {
             let standing = self.standing();
             if let Some(why) = standing.why_not() {
                 return Err(why);
             }
-            let (said, check) = (&standing.said, standing.memory.check());
-            (said.target.clone(), check, said.name.clone(), standing.since())
+            (standing.said.target.clone(), standing.memory.check(), standing.said.name.clone())
         };
         Ok(match &target {
             said::Target::S3(own) => {
@@ -180,9 +179,7 @@ impl Way {
                 let bucket = self.bucket(own, stores)?.proving(proof).guarded_by(guard);
                 Reach::Bucket(Arc::new(bucket.over(&self.lines(&target))))
             }
-            said::Target::Folder(own) => {
-                Reach::Folder(Arc::new(self.folder(own)?.there_since(since)))
-            }
+            said::Target::Folder(own) => Reach::Folder(Arc::new(self.folder(own)?)),
             said::Target::Signed(_) => {
                 let lines = self.lines(&target);
                 Reach::Signed(Arc::new(SignedTarget::new(self.signed.clone(), name, &lines)))
@@ -394,7 +391,6 @@ mod tests {
     use backspin_contract::op::Fault;
     use bsp_cloud::KeyStore;
     use bsp_cloud::secret::Secret;
-    use bsp_cloud::settings::TargetCheck;
     use bsp_model::time::{ManualClock, Timestamp, WallTime};
     use bsp_store::AppPaths;
 
@@ -417,17 +413,21 @@ mod tests {
         }
     }
 
-    /// The way to the folder `own` on a share, with its files under `dir`.
-    fn way_to(own: &said::Folder, dir: &std::path::Path) -> Way {
+    /// Regression (a share refused the right password): a space at its start or end is part of it.
+    #[test]
+    fn a_shares_password_is_the_one_the_user_typed() {
+        let dir = std::env::temp_dir().join(format!("bsp-login-{}", std::process::id()));
         let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
         let id = AddonId::new("share").unwrap();
+        let (user, password) = ("ada".to_owned(), "password".to_owned());
+        let own = said::Folder { path: r"\\nas\clips".to_owned(), user, password };
         let memory = Memory::load(&paths, &id, &own.clone().into());
         let standing = Standing::new(said::Storage::new("NAS", own.clone()), memory);
         let known = Arc::new(Known::load(&paths, &id));
         let clock = ManualClock::new(Timestamp::from_hns(1), WallTime::from_unix_millis(1));
         let notes = (dir.join("journals"), dir.join("speed-test.json"));
         let gone = (Arc::clone(&known), Box::new(|| {}) as Box<dyn Fn() + Send + Sync>);
-        Way {
+        let way = Way {
             id,
             standing: Arc::new(Mutex::new(standing)),
             secret: Arc::new(|_name| Ok(Some(Secret::new(" hush ".to_owned())))),
@@ -436,38 +436,10 @@ mod tests {
             lines: Arc::default(),
             limits: Limits::default(),
             alive: std::sync::mpsc::channel().0,
-        }
-    }
-
-    /// Regression (a share refused the right password): a space at its start or end is part of it.
-    #[test]
-    fn a_shares_password_is_the_one_the_user_typed() {
-        let dir = std::env::temp_dir().join(format!("bsp-login-{}", std::process::id()));
-        let (user, password) = ("ada".to_owned(), "password".to_owned());
-        let own = said::Folder { path: r"\\nas\clips".to_owned(), user, password };
-        let way = way_to(&own, &dir);
+        };
         let (keys, share) = (KeyStore::in_memory(), TargetId::new("share").unwrap());
         way.login(&own).unwrap().expect("the user signs in").store(&keys, &share).unwrap();
         assert_eq!(keys.load_secret("share").unwrap().unwrap().expose(), "ada\n hush ");
-    }
-
-    /// The target of a folder says since when the folder is this one: a delete that is only due asks it
-    /// (`crate::deletes`).
-    #[test]
-    fn the_target_of_a_folder_says_since_when_it_is_this_one() {
-        let dir = std::env::temp_dir().join(format!("bsp-since-{}", std::process::id()));
-        let _absent = std::fs::remove_dir_all(&dir);
-        let own = said::Folder { path: r"\\nas\clips".to_owned(), ..said::Folder::default() };
-        let way = way_to(&own, &dir);
-        way.look_for_secrets();
-        let since = || way.target().unwrap().since();
-        assert_eq!(since(), Some(WallTime::from_unix_millis(i64::MAX)), "not tested yet");
-        let at = WallTime::from_unix_millis(7);
-        let (proof, guard) = (Proof::Checksum, Guard::Condition);
-        let check = TargetCheck { at, can_delete: true, stores_crc64nvme: true, proof, guard };
-        way.standing().passed(check);
-        assert_eq!(since(), Some(at));
-        let _removed = std::fs::remove_dir_all(&dir);
     }
 
     /// The user copies the endpoint from the provider's page and leaves the region empty.

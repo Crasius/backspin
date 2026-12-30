@@ -140,7 +140,7 @@ pub(crate) mod tests {
     }
 
     /// A picture of one colour, 32 by 32.
-    fn picture(gpu: &Arc<GpuDevice>, [y, u, v]: [u8; 3]) -> PictureLease {
+    pub(crate) fn picture(gpu: &Arc<GpuDevice>, [y, u, v]: [u8; 3]) -> PictureLease {
         let mut samples = vec![y; 32 * 32];
         samples.extend([u, v].repeat(16 * 16));
         PictureLease::of_samples(gpu, PictureFormat::Nv12, FrameSize::new(32, 32), &samples)

@@ -13,8 +13,9 @@
 //!   takes what was sent with it. So nobody else may record what a job sends: a storage that looks
 //!   at the place for the files of other PCs leaves those of its own jobs alone.
 //! - **An input track that was removed** (`Sidecar::input_removed`) goes from the place in the same
-//!   job, before anything is sent, and the copy recorded then no longer names it. When the delete
-//!   fails, or the process dies before the copy is recorded, the copy still names it, so the next
+//!   job, before anything is sent, and the copy recorded then no longer names it. One that somebody else
+//!   put in its place stays, and so does the record of ours: it says so the next time too. When the
+//!   delete fails, or the process dies before the copy is recorded, the copy still names it, so the next
 //!   job deletes it again; one that is gone already counts as deleted. A place that refuses the
 //!   delete holds up this clip alone, never the uploads, and everything else is still sent.
 //! - **Bringing them back** ([`bring`]) fills in what is missing here and leaves every file that is
@@ -159,10 +160,8 @@ pub fn send(with: &Sender<'_>, video: &Path) -> Result<(), TransferError> {
     let Some((was, on_file)) = found else { return Ok(()) };
     let files = behind(&entry, &on_file, video.exists());
     let mut copy = on_file.clone();
-    // Also beside a changed sidecar: an upload that broke off may have left a track no copy names.
-    let drops =
-        holds_removed_input(&entry, &copy) || (entry.sidecar.input_removed && !files.is_empty());
-    let dropped = if drops { drop_input(with.target, entry.id, &mut copy) } else { Ok(()) };
+    let drops = holds_removed_input(&entry, &copy);
+    let dropped = if drops { drop_input(with.target, &mut copy) } else { Ok(()) };
     let tidied = if copy.verified { delete_left(with.target, entry.id, &mut copy) } else { Ok(()) };
     let dropped = dropped.and(tidied.map_err(|error| TransferError::Target(of_one_clip(error))));
     if files.is_empty() && copy == on_file {
@@ -192,17 +191,16 @@ pub fn send(with: &Sender<'_>, video: &Path) -> Result<(), TransferError> {
 
 /// Deletes the input track beside the video of `copy`, which then names it no more, and goes on
 /// naming it when that fails (module doc).
-fn drop_input(line: &dyn Target, clip: ClipId, copy: &mut CloudCopy) -> Result<(), TransferError> {
-    let video = copy.video();
-    match delete_beside(line, clip, (copy, Some(&video)), INPUT) {
+fn drop_input(line: &dyn Target, copy: &mut CloudCopy) -> Result<(), TransferError> {
+    match delete_beside(line, copy, INPUT, &|own| line.delete(own)) {
         Ok(is_gone) => {
             copy.sent.remove(INPUT);
             copy.beside.remove(INPUT);
-            copy.objects.beside.remove(INPUT);
             if is_gone {
+                copy.objects.beside.remove(INPUT);
                 return Ok(());
             }
-            // Somebody else's: it is none of this copy's any more, and the user hears it once.
+            // Somebody else's: nothing is to be done about it any more, and the user hears it once.
             let what = text!("beside.input_stays");
             Err(TransferError::Target(TargetError::new(Problem::Rejected, what)))
         }

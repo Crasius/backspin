@@ -26,6 +26,7 @@ pub use device::{
 pub use display::{card_of_display, software_device};
 pub use fence::Fence;
 pub use picture::sheet::{Sheet, Still};
+pub use picture::spare::{DecoderShape, Decoders, SpareDecoder};
 pub use picture::{PictureArray, PictureFormat, PictureLayout, PictureLease};
 pub use priority::{GpuClass, gpu_class};
 pub use texture::{CaptureTexture, OutputFormat, OutputTexture};

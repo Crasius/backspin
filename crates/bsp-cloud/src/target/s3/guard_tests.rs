@@ -163,6 +163,39 @@ fn an_upload_that_goes_on_replaces_nothing() {
     }
 }
 
+/// Regression: a file beside a video went up without a look at its name, however long the video took. What
+/// another program put there meanwhile was hidden behind it, and a bucket that keeps the last version
+/// only deletes that a day later. It is seen before anything is written, and the clip goes under
+/// another name as a whole.
+#[test]
+fn a_file_beside_a_video_covers_nothing_that_came_while_the_video_went() {
+    for guard in [Guard::Versions, Guard::Condition] {
+        let store = Store::start(Ways::Md5);
+        store.keep_versions();
+        if guard == Guard::Versions {
+            store.takes_no_condition();
+        }
+        let sidecar = CLIP.replace("mp4", "json");
+        let (there, other) = (sidecar.clone(), store.clone());
+        let came = AtomicBool::new(false);
+        store.meets(move |asked| {
+            if asked.part() == Some(2) && !came.swap(true, Ordering::SeqCst) {
+                other.put(&there, THEIRS.to_vec());
+            }
+            Act::Serve
+        });
+        let bench = Bench::new("beside-guarded");
+        let video = bench.file("cs2/clip.mp4", 3500);
+        let copy = bench.upload_to(&target(&store.endpoint()).guarded_by(guard), &video);
+        assert_eq!((copy.object.as_str(), copy.verified), ("clips/cs2/clip (2).mp4", true));
+        assert_eq!(*store.object(&sidecar).unwrap(), *THEIRS, "{guard:?}");
+        let written = |own: &Asked| {
+            own.object == sidecar && own.method == "PUT" && own.header("if-none-match").is_none()
+        };
+        assert!(!store.asked().iter().any(written), "{guard:?}: nothing went over it");
+    }
+}
+
 /// Regression: Amazon S3 says so when somebody else writes the name at the very moment, and the parts are
 /// of no use to it any more. The clip was put aside as one it does not take. It goes up once more, from
 /// its first part, and whoever has the name by then keeps it.

@@ -69,7 +69,8 @@
 //! # Decoded pictures
 //!
 //! - **`bsp-decode`** makes one [`PictureArray`] per decoder and hands a frame that is used out as
-//!   a [`PictureLease`]: a copy on the card in a texture a shader reads, from a bounded pool.
+//!   a [`PictureLease`]: a copy on the card in a texture a shader reads, from a bounded pool. A clip
+//!   that closed leaves its decoder to the next one ([`SpareDecoder`]).
 //! - **An export** in the worker process makes each frame of a new video from it with a
 //!   [`Composer`]: layers, size, bars, fade, in one pass into the encoder's input.
 //! - **A film**, a picture or a video laid over a clip, is drawn by a [`FilmPass`]: for the interface
@@ -107,10 +108,10 @@ pub use film::{FilmBox, FilmPass, FilmPicture, Stands};
 pub use later::reads::Reads;
 pub use platform::texture::surface_size;
 pub use platform::{
-    Adapter, AdapterChoice, AdapterInfo, CaptureTexture, DeviceRemoval, Fence, GPU_CLASS, GpuClass,
-    GpuDevice, Hold, OutputFormat, OutputTexture, PictureArray, PictureFormat, PictureLayout,
-    PictureLease, Sheet, Still, Topology, card_of_display, gpu_class, list_adapters,
-    software_device,
+    Adapter, AdapterChoice, AdapterInfo, CaptureTexture, DecoderShape, Decoders, DeviceRemoval,
+    Fence, GPU_CLASS, GpuClass, GpuDevice, Hold, OutputFormat, OutputTexture, PictureArray,
+    PictureFormat, PictureLayout, PictureLease, Sheet, SpareDecoder, Still, Topology,
+    card_of_display, gpu_class, list_adapters, software_device,
 };
 pub use pool::{Lease, MAX_SLOTS, PoolTexture, TexturePool};
 pub use regions::{MAX_REGIONS, READBACK_SLOTS, RegionStats};

@@ -210,6 +210,8 @@ fn a_delete_takes_the_recorded_file_and_no_other_one() {
         Recorded { object: remote.object, stat }
     };
     let first = send(3500);
+    fs::remove_file(&there).unwrap();
+    fs::remove_file(bench.journal()).unwrap();
     let second = send(1800);
     assert_eq!(target.delete(&first).unwrap_err().problem, Problem::Replaced);
     assert_eq!(fs::read(&there).unwrap(), bytes(1800), "the newer cut is another PC's");
@@ -430,6 +432,7 @@ fn the_sweep_takes_unfinished_copies_of_ours_and_no_other_file() {
         format!("c.bsplayout.bsppart-{id}"),
         format!("cs2/a.JPG.bsppart-{id}"),
         format!("cs2/a.bspinput.bsppart-{id}"),
+        format!("cs2/a.mp4.bsppart-{}", "f".repeat(34)),
     ];
     let mut stay = [
         "cs2/Ace.bsppart-final.mp4".to_owned(),
@@ -442,6 +445,9 @@ fn the_sweep_takes_unfinished_copies_of_ours_and_no_other_file() {
         "cs2/b.mp4.bsppart-".to_owned(),
         "cs2/b.mp4.bsppart-0123456789AB".to_owned(),
         "cs2/b.mp4.bsppart-beef".to_owned(),
+        format!("cs2/b.mp4.bsppart-{}", "a".repeat(11)),
+        format!("cs2/b.mp4.bsppart-{}", "a".repeat(35)),
+        format!("cs2/b.mp4.bsppart-{}", "0123456789abcdef".repeat(4)),
     ];
     stay.sort();
     // Longer ago than any PC goes on with one.
@@ -454,11 +460,70 @@ fn the_sweep_takes_unfinished_copies_of_ours_and_no_other_file() {
     let journals = bench.path("journals");
     let sweep =
         || crate::transfer::sweep_leftovers(&target, &journals, bench.clock.wall_now()).unwrap();
-    assert_eq!(sweep(), 6);
+    assert_eq!(sweep(), 7);
     assert_eq!(files_under(&folder), stay);
     let free = target.free_name("cs2/Ace.bsppart-final.mp4").unwrap();
     assert_eq!(free, "cs2/Ace.bsppart-final (2).mp4", "its name is taken");
     assert_eq!(target.free_name("cs2/a.mp4").unwrap(), "cs2/a.mp4");
+}
+
+/// The recorded file at `name` under `folder`.
+fn recorded(folder: &Path, target: &ShareTarget, name: &str, bytes: &[u8]) -> Recorded {
+    fs::create_dir_all(folder.join(name).parent().unwrap()).unwrap();
+    fs::write(folder.join(name), bytes).unwrap();
+    let stat = target.stat(&RemoteRef::named(name.to_owned())).unwrap();
+    Recorded { object: name.to_owned(), stat }
+}
+
+/// Regression: the storage was looked at, and while the old copy was read back, which takes minutes for a
+/// long one, a restore took the new one away. The new one is held for that long: nobody deletes it, writes
+/// to it or gives its name to another file, and anybody reads it.
+#[test]
+fn a_file_that_is_held_stays_until_it_is_let_go() {
+    let bench = Bench::new("share-held");
+    let (folder, target) = share(&bench);
+    let own = recorded(&folder, &target, "cs2/b.mp4", b"two");
+    let (file, other) = (folder.join("cs2/b.mp4"), folder.join("cs2/other"));
+    fs::write(&other, b"other").unwrap();
+    let held = target.hold(&own).unwrap().expect("it is there");
+    assert!(fs::remove_file(&file).is_err() && fs::rename(&other, &file).is_err());
+    assert!(fs::File::options().write(true).open(&file).is_err());
+    assert_eq!(fs::read(&file).unwrap(), b"two");
+    // By another name of the very file too.
+    assert!(target.is_one("CS2/B.mp4", "cs2/b.mp4").unwrap());
+    let alias = Recorded { object: "CS2/B.mp4".to_owned(), ..own.clone() };
+    assert_eq!(target.retire(&alias).unwrap_err().problem, Problem::Busy);
+    drop(held);
+    fs::remove_file(&file).unwrap();
+    assert!(target.hold(&own).unwrap().is_none(), "it is gone");
+    assert!(!target.is_one("cs2/b.mp4", "cs2/b.mp4").unwrap(), "nor is it any other one");
+}
+
+/// What nobody asked to delete goes only as the very file that was recorded: the same bytes in another
+/// file are another copy, a backup for one, and a record that names no file says nothing. The user's own
+/// delete takes both.
+#[test]
+fn a_file_goes_by_itself_only_as_the_one_that_was_recorded() {
+    let bench = Bench::new("share-retire");
+    let (folder, target) = share(&bench);
+    let name = "cs2/a.mp4";
+    let own = recorded(&folder, &target, name, b"one");
+    let unnamed =
+        Recorded { stat: RemoteStat { version: None, ..own.stat.clone() }, ..own.clone() };
+    assert_eq!(target.retire(&unnamed).unwrap_err().problem, Problem::Replaced);
+    // Touched and nothing else: still the file.
+    let file = fs::File::options().write(true).open(folder.join(name)).unwrap();
+    file.set_modified(std::time::UNIX_EPOCH).unwrap();
+    drop(file);
+    target.retire(&own).unwrap();
+
+    let own = recorded(&folder, &target, name, b"one");
+    // The one that was recorded stays, so its number is not given again.
+    fs::rename(folder.join(name), folder.join("cs2/before")).unwrap();
+    fs::copy(folder.join("cs2/before"), folder.join(name)).unwrap();
+    assert_eq!(target.retire(&own).unwrap_err().problem, Problem::Replaced);
+    assert_eq!(fs::read(folder.join(name)).unwrap(), b"one");
+    target.delete(&own).unwrap();
 }
 
 /// A folder that is not there cannot be reached: the test says so, and an upload waits as for

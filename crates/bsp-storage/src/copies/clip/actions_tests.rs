@@ -144,11 +144,16 @@ fn site_with_clip(name: &str) -> (Site, Arc<Bucket>, ClipEntry, PathBuf) {
 }
 
 /// Records a copy of `entry` on the site's target with `etag`; the clip with it.
-fn with_copy_as(site: &Site, entry: &ClipEntry, etag: &str, verified: bool) -> ClipEntry {
+fn with_copy_as(
+    site: &Site,
+    entry: &ClipEntry,
+    (etag, objects): (&str, Objects),
+    verified: bool,
+) -> ClipEntry {
     let copy = CloudCopy {
         beside: std::collections::BTreeMap::new(),
         sent: std::collections::BTreeMap::new(),
-        objects: Objects::default(),
+        objects,
         target: TargetId::new("main").unwrap(),
         object: OBJECT.to_owned(),
         size: entry.size,
@@ -179,11 +184,14 @@ impl Away {
         }
         bucket.put_object(OBJECT, &std::fs::read(&entry.video_path).unwrap());
         let sidecar = std::fs::read(&entry.sidecar_path).unwrap();
-        bucket.put_object("backspin/test/clip.json", &sidecar);
-        bucket.put_object("backspin/test/clip.jpg", b"picture");
-        bucket.put_object("backspin/test/clip.bspinput", b"track");
+        let files = [("json", &sidecar[..]), ("jpg", b"picture"), ("bspinput", b"track")];
+        let beside = files.map(|(extension, bytes)| {
+            let object = format!("backspin/test/clip.{extension}");
+            (extension.to_owned(), bucket.put_object(&object, bytes))
+        });
         let etag = bucket.stat(&RemoteRef::named(OBJECT.to_owned())).unwrap().etag;
-        let entry = with_copy_as(&site, &entry, &etag, verified);
+        let objects = Objects { beside: beside.into(), ..Objects::default() };
+        let entry = with_copy_as(&site, &entry, (&etag, objects), verified);
         std::fs::remove_file(&entry.video_path).unwrap();
         let copy = place.copy_of(&entry).unwrap();
         Self { site, place, entry, copy, dir }
@@ -363,10 +371,10 @@ fn what_stays_at_the_place_is_said() {
 
     let away = Away::new("stays-unknown", true);
     away.bucket().put_object("backspin/test/clip.json", b"{}");
-    let unknown = "The clip was deleted in the cloud storage. A file beside it is not the one that \
-                   was sent there. It stays in the cloud storage.";
+    let unknown = "The clip was deleted in the cloud storage. A file beside it may belong to \
+                   something else, so it stays in the cloud storage.";
     assert_eq!(delete(&away), (Outcome::ChangedInPart, unknown.to_owned()));
-    assert_eq!(away.bucket().objects().len(), 3);
+    assert_eq!(away.bucket().objects(), ["backspin/test/clip.json"]);
 
     for is_here in [false, true] {
         let away = Away::new("stays-refused", true);
@@ -403,7 +411,7 @@ fn a_bring_back_of_a_clip_that_is_here_is_done_with_nothing_to_say() {
     let stop = StopSignal::new();
     let back = || run(&site, OnCopy::BringBack, &clip, (&stop, &|_, _| {}));
     assert_eq!(back(), Ok((Outcome::Nothing, None, None)), "no copy at all");
-    with_copy_as(&site, &entry, "e", true);
+    with_copy_as(&site, &entry, ("e", Objects::default()), true);
     assert_eq!(back(), Ok((Outcome::Nothing, None, None)), "a copy, and the video here");
     assert!(!is_here(&site, &clip), "before the control thread's first read: not known");
     site.facts.set_clips([(entry.id, entry.video_path.clone())].into());

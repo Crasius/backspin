@@ -25,7 +25,7 @@ use crate::export::source::films::{Film, Source};
 /// What a film has on the card as long as its pipeline is open.
 pub(crate) enum OnCard {
     Still(Still),
-    Video(Decoder),
+    Video(Box<Decoder>),
 }
 
 impl OnCard {
@@ -40,7 +40,8 @@ impl OnCard {
                 Source::Video(clip) => {
                     // One picture at a time: it is drawn into its place and not looked at again.
                     let room = Room { held: 1, is_reordered: clip.track.is_reordered() };
-                    opened(Decoder::on(device, &clip.spec.config, room)).map(Self::Video)
+                    opened(Decoder::on(device, &clip.spec.config, room))
+                        .map(|decoder| Self::Video(Box::new(decoder)))
                 }
             };
             made.map_err(|error| error.of_film(film.id))

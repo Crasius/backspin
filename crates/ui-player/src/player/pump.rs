@@ -23,7 +23,7 @@ use std::io;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use ui_shell::film::{Film, Place, Projected, Projector, Rang};
+use ui_shell::film::{self, Film, Place, Projected, Projector, Rang};
 
 use super::core::Core;
 use super::frames::Chosen;
@@ -83,8 +83,12 @@ pub(super) fn start(core: &Arc<Mutex<Core>>, film: &Film, clip: ClipSource) -> i
         (core.clip_number(), Tell { page, head })
     };
     let core = Arc::clone(core);
-    let tally = Tally { is_told: film.place() == Place::Below, ..Tally::default() };
-    let run = move || drop(run((&core, number), projector, &tell, tally));
+    let place = film.place();
+    let tally = Tally { is_told: place == Place::Below, ..Tally::default() };
+    let run = move || {
+        let tally = run((&core, number), projector, &tell, tally);
+        film::closed(place, tally.submitted, tally.passed);
+    };
     let _runs_until_the_clip_closes =
         std::thread::Builder::new().name("player-show".to_owned()).spawn(run)?;
     Ok(())

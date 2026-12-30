@@ -81,7 +81,7 @@ mod tests {
             }
         })
         .unwrap();
-        client.send(&ToHost::Hello { who: Who::Tool, contract: 3 }).unwrap();
+        client.send(&ToHost::Hello { who: Who::Tool, contract: 3, speaks: 0 }).unwrap();
         let to = clients.recv().unwrap();
 
         for revision in 0..COUNT {
@@ -112,7 +112,7 @@ mod tests {
             }
         })
         .unwrap();
-        client.send(&ToHost::Hello { who: Who::Tool, contract: 3 }).unwrap();
+        client.send(&ToHost::Hello { who: Who::Tool, contract: 3, speaks: 0 }).unwrap();
         let (to, _) = commands.recv().unwrap();
 
         for view in 0..COUNT {

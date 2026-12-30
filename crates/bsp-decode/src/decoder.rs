@@ -8,6 +8,12 @@
 //! - **Frames** come out by pts: [`Decoder::receive`] without waiting, [`Decoder::drain`] the
 //!   frames still in flight. NVDEC hands a sample's frame out when its send returns (no display
 //!   delay), AMF and oneVPL may hold a few.
+//! - **Asked before it is copied** ([`Wanted`]). Every frame of a GOP is decoded, since the later
+//!   ones refer to it, but only a wanted one leaves the decoder: mapping a frame, copying it and
+//!   above all reading it back into system memory cost more than its decode. The question is put
+//!   as the frame comes out, not as its sample goes in, because a job of the player that takes
+//!   over from another wants frames the other did not. An unwanted frame still comes out as an
+//!   [`Output`] without a picture, so a seek and a drain count on exactly.
 //! - **Where a frame lies** ([`Decoded`]): NVDEC's in video memory, which the player's renderer
 //!   takes without a copy through the GL interop (`GlInterop`); AMF's and oneVPL's, and the
 //!   pattern backend's, in system memory.
@@ -20,14 +26,45 @@ use crate::error::DecodeError;
 use crate::gpu::{Backend, Gpu};
 use crate::platform::{amf, nvdec, vpl};
 
+/// Whether the frame of the sample sent with a pts is wanted (module doc, Asked before it is
+/// copied).
+pub type Wanted<'a> = &'a dyn Fn(i64) -> bool;
+
+/// Every frame is wanted.
+pub const EVERY: Wanted<'static> = &|_| true;
+
 /// What every backend's session does (module doc, The contract).
 pub(crate) trait Session {
     fn prime(&mut self, header: &[u8]) -> Result<(), DecodeError>;
-    /// One MP4 sample; a backend whose parser reads Annex B turns it into that in place.
-    fn send(&mut self, sample: &mut [u8], pts: i64) -> Result<(), DecodeError>;
-    fn receive(&mut self) -> Result<Option<Decoded>, DecodeError>;
-    fn drain(&mut self) -> Result<Option<Decoded>, DecodeError>;
+    /// One MP4 sample; a backend whose parser reads Annex B turns it into that in place. It asks
+    /// `wanted` about the frames it has to take out for the sample to go in.
+    fn send(&mut self, sample: &mut [u8], pts: i64, wanted: Wanted<'_>) -> Result<(), DecodeError>;
+    fn receive(&mut self, wanted: Wanted<'_>) -> Result<Option<Output>, DecodeError>;
+    fn drain(&mut self, wanted: Wanted<'_>) -> Result<Option<Output>, DecodeError>;
     fn flush(&mut self) -> Result<(), DecodeError>;
+}
+
+/// One frame that came out of the decoder.
+pub struct Output {
+    /// The pts its sample was sent with.
+    pub pts: i64,
+    /// `None` for a frame that was not wanted (module doc, Asked before it is copied).
+    pub frame: Option<Decoded>,
+}
+
+impl Output {
+    /// The wanted frame in system memory ([`Decoded::into_host`]).
+    pub fn into_host(self) -> Result<Option<Frame>, DecodeError> {
+        self.frame.map(Decoded::into_host).transpose()
+    }
+
+    pub(crate) fn of(frame: Decoded) -> Self {
+        Self { pts: frame.pts(), frame: Some(frame) }
+    }
+
+    pub(crate) fn unwanted(pts: i64) -> Self {
+        Self { pts, frame: None }
+    }
 }
 
 /// A decoded frame and where it lies (module doc).
@@ -110,19 +147,26 @@ impl Decoder {
     }
 
     /// Sends one MP4 sample whose frame comes out with `pts`. The sample may be left as the
-    /// byte stream the backend read (Annex B for NVDEC's HEVC and H.264).
-    pub fn send(&mut self, sample: &mut [u8], pts: i64) -> Result<(), DecodeError> {
-        self.session().send(sample, pts)
+    /// byte stream the backend read (Annex B for NVDEC's HEVC and H.264). `wanted` is asked about
+    /// the frames that have to leave the decoder for the sample to go in.
+    pub fn send(
+        &mut self,
+        sample: &mut [u8],
+        pts: i64,
+        wanted: Wanted<'_>,
+    ) -> Result<(), DecodeError> {
+        self.session().send(sample, pts, wanted)
     }
 
-    /// A frame that is ready, without waiting.
-    pub fn receive(&mut self) -> Result<Option<Decoded>, DecodeError> {
-        self.session().receive()
+    /// A frame that is ready, without waiting; with its picture when it is `wanted`.
+    pub fn receive(&mut self, wanted: Wanted<'_>) -> Result<Option<Output>, DecodeError> {
+        self.session().receive(wanted)
     }
 
-    /// The next frame in flight, waiting for it; `None` once none is left.
-    pub fn drain(&mut self) -> Result<Option<Decoded>, DecodeError> {
-        self.session().drain()
+    /// The next frame in flight, waiting for it, with its picture when it is `wanted`; `None`
+    /// once none is left.
+    pub fn drain(&mut self, wanted: Wanted<'_>) -> Result<Option<Output>, DecodeError> {
+        self.session().drain(wanted)
     }
 
     /// Forgets the frames in flight; the next send follows a [`Decoder::prime`] and starts at a

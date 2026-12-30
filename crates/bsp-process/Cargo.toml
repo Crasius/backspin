@@ -1,0 +1,20 @@
+[package]
+name = "bsp-process"
+description = "How a program of Backspin behaves beside a game: its priority, the processors its threads run on, and Windows' efficiency mode."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+# The processors' topology, and the priority, CPU sets and power throttling of the own process
+# (src/platform/).
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }

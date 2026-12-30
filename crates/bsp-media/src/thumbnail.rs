@@ -40,15 +40,18 @@ pub struct RgbaImage {
     pub pixels: Vec<u8>,
 }
 
-/// The decoder of a still's frames, the caller's (module doc). It gives each frame right after
-/// its sample or at the drain, with the pts the sample was sent with.
+/// The decoder of a still's frames, the caller's (module doc). It decodes every sample it is sent,
+/// but only the frame of the one sample a still shows leaves it: reading a frame back costs more
+/// than its decode, and a still behind an in point sends up to a GOP.
 pub trait StillDecoder {
     /// Takes the track's decoder header before the first sample and after a flush.
     fn prime(&mut self, header: &[u8]) -> Result<()>;
-    /// Takes one MP4 sample; it may rewrite the sample in place.
-    fn send(&mut self, sample: &mut [u8], pts: i64) -> Result<()>;
-    fn receive(&mut self) -> Result<Option<Frame>>;
-    fn drain(&mut self) -> Result<Option<Frame>>;
+    /// Takes one MP4 sample; it may rewrite the sample in place. The frame of the sample sent with
+    /// `wanted` comes back when it is out already.
+    fn send(&mut self, sample: &mut [u8], pts: i64, wanted: i64) -> Result<Option<Frame>>;
+    /// Waits for the frames in flight up to the one of the sample sent with `wanted`; `None` when
+    /// it is not among them.
+    fn drain(&mut self, wanted: i64) -> Result<Option<Frame>>;
     fn flush(&mut self) -> Result<()>;
 }
 
@@ -161,18 +164,11 @@ fn decode_range(
     let mut found = None;
     for index in first..=target {
         file.read_sample(track, index, &mut buf)?;
-        decoder.send(&mut buf, i64::try_from(index).unwrap_or(i64::MAX))?;
-        while let Some(frame) = decoder.receive()? {
-            if frame.pts() == wanted {
-                found = Some(frame);
-            }
-        }
+        let pts = i64::try_from(index).unwrap_or(i64::MAX);
+        found = found.or(decoder.send(&mut buf, pts, wanted)?);
     }
-    while found.is_none() {
-        let Some(frame) = decoder.drain()? else { break };
-        if frame.pts() == wanted {
-            found = Some(frame);
-        }
+    if found.is_none() {
+        found = decoder.drain(wanted)?;
     }
     found.ok_or(MediaError::VideoDecoder { stage: "decode to the requested frame", code: 0 })
 }

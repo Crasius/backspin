@@ -205,6 +205,10 @@ impl PollTrackerDef {
 pub struct PollMemory {
     pub round: Memory,
     pub tracker: Memory,
+    /// The paths the last round read, in its order. The next one reads the same most of the time,
+    /// so the machinery gets them before it asks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reads: Vec<String>,
 }
 
 fn round<R: PollRound>(memory: &Memory) -> Box<dyn DynPollRound> {

@@ -22,6 +22,11 @@
 //! the retention plan names it per clip. Nothing here ever deletes a copy. A clip
 //! [`Trigger::CopyStays`] names without such a copy stays whole, with its reason.
 //!
+//! # Another clip under the name
+//! A clip may have been renamed since the caller read it, and a new one may have its old name. So
+//! every delete takes the clip's lock and looks whose the files are: another clip's stay, and the
+//! caller hears that the clip changed.
+//!
 //! # Decided again
 //! Whoever deletes on a decision made earlier, over entries in memory, deletes through
 //! [`delete_clips_if`]: the storage limits, an add-on after an upload, a move to a folder. The
@@ -46,11 +51,12 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use bsp_model::clip::Sidecar;
 use bsp_model::ids::ClipId;
 use bsp_model::units::ByteSize;
 
 use super::lock::ClipLock;
-use super::{ClipEntry, input, ops, picture, read_listed};
+use super::{ClipEntry, catalogue, input, ops, picture, read_listed};
 
 /// What [`delete_clips`] did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -214,9 +220,24 @@ fn delete_through(
     mut remove: impl FnMut(&Path) -> io::Result<()>,
 ) -> DeleteOutcome {
     delete_each(entries, trigger, |entry| {
+        let failed = |error: io::Error| KeptReason::Failed(error.to_string());
+        let _lock = ClipLock::take(entry.id).map_err(failed)?;
+        if is_anothers(entry) {
+            return Err(KeptReason::Changed);
+        }
         let removes = Removes::of(entry, trigger);
         delete_clip(entry, removes, &mut remove).map(|()| removes)
     })
+}
+
+/// Whether the files under the names of `entry` are another clip's by now: this one was renamed
+/// since the caller read it, and a new one took its name. A video without a sidecar is one that
+/// is just being saved.
+fn is_anothers(entry: &ClipEntry) -> bool {
+    match fs::read(&entry.sidecar_path) {
+        Ok(bytes) => serde_json::from_slice::<Sidecar>(&bytes).is_ok_and(|own| own.id != entry.id),
+        Err(error) => error.kind() == io::ErrorKind::NotFound && entry.video_path.exists(),
+    }
 }
 
 /// Deletes each of `entries` through `delete`, which says what it removed, with the log's lines.
@@ -231,7 +252,9 @@ fn delete_each(
     }
     let mut outcome = DeleteOutcome::default();
     for entry in entries {
-        match delete(entry) {
+        let deleted = delete(entry);
+        catalogue::step(&[&entry.video_path]);
+        match deleted {
             Ok(Removes::VideoOnly) => {
                 tracing::info!(
                     "{}: its video was deleted for good; the clip stays as its copy.",

@@ -258,7 +258,7 @@ mod tests {
             let queue = ControlQueue::new();
             let n = NEXT_PIPE.fetch_add(1, Ordering::Relaxed);
             let name = format!(r"\\.\pipe\Backspin.test.games.{tag}.{}.{n}", std::process::id());
-            let server = IpcServer::start(&name, queue.ipc_forwarder(Arc::clone(&clock))).unwrap();
+            let server = IpcServer::serve(&name, queue.ipc_forwarder(Arc::clone(&clock))).unwrap();
             let mut control = ControlLoop::new(ControlSetup {
                 paths: scratch.paths(),
                 clock,

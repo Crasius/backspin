@@ -79,12 +79,15 @@ use super::{
     ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, RemoteRef, RemoteStat,
     Resume, Session, Target, TargetError, TargetTraits,
 };
-use crate::http::{Line, Timeouts};
+use crate::http::Lines;
 use crate::secret::S3Keys;
 use crate::verify::{bare_etag, crc64_from_base64, crc64_to_base64};
 
 /// How long a signed URL is taken (our own; module doc).
 const SIGNED_FOR: Duration = Duration::from_secs(3600);
+
+/// Connections kept for a bucket at most (our own): as many as its jobs have parts on their way.
+pub const LINES: usize = 64;
 
 const CHECKSUM_HEADER: &str = "x-amz-checksum-crc64nvme";
 
@@ -118,10 +121,11 @@ impl S3Target {
     ) -> Result<Self, TargetError> {
         let bucket = place::bucket_of(place)?;
         let https_only = bucket.base_url().scheme() == "https";
+        let server = bucket.base_url().authority().to_owned();
         Ok(Self {
             bucket,
             prefix: place.prefix.trim_matches('/').to_owned(),
-            wire: Wire::new(keys, Line::new(https_only, Timeouts::PRODUCT)),
+            wire: Wire::new(keys, server, &Lines::new(https_only, LINES)),
             checksum: AtomicBool::new(stores_crc64nvme),
         })
     }
@@ -136,6 +140,14 @@ impl S3Target {
     /// Every object under the target's folder, by name (`list`).
     pub fn objects(&self) -> Result<Vec<list::Listed>, TargetError> {
         list::all(self)
+    }
+
+    /// The same bucket over connections that are kept for its other jobs too. [`Target::hang_up`]
+    /// ends the calls of this one alone.
+    #[must_use]
+    pub fn over(mut self, lines: &Lines) -> Self {
+        self.wire = self.wire.over(lines);
+        self
     }
 
     fn sends_checksums(&self) -> bool {
@@ -154,7 +166,6 @@ impl S3Target {
         self.call(WHAT, action, headers, Payload::Bytes(&[]))?.text(WHAT)
     }
 
-    /// Signs `action` with `headers` and sends it.
     /// One address of the target's host, for the route the quiet-line rule watches
     /// (`crate::LineCounters::to`). A name is asked of the system's resolver, so the call may
     /// take long and belongs on a thread that may wait; it is the uploader's first step past
@@ -163,6 +174,7 @@ impl S3Target {
         place::address_of(&self.bucket)
     }
 
+    /// Signs `action` with `headers` and sends it.
     fn call<'a, A: S3Action<'a>>(
         &self,
         what: Text,
@@ -267,9 +279,6 @@ impl S3Target {
             Err(error) if error.is(Problem::PastEnd) => return Ok(0),
             Err(error) => return Err(error),
         };
-        if answer.status != 206 && range.start > 0 {
-            return Err(TargetError::of_call(Problem::Unsupported, WHAT, text!("s3.no_ranges")));
-        }
         // Module doc, A replaced object.
         if let (Some(stored), Some(found)) = (&remote.etag, answer.header("etag"))
             && bare_etag(stored) != bare_etag(found)
@@ -277,7 +286,7 @@ impl S3Target {
             return Err(TargetError::of_call(Problem::Replaced, WHAT, text!("s3.replaced")));
         }
         let wanted = usize::try_from(len).unwrap_or(usize::MAX);
-        answer.read_into(WHAT, into.get_mut(..wanted).unwrap_or_default())
+        answer.read_range(WHAT, range.start, into.get_mut(..wanted).unwrap_or_default())
     }
 }
 
@@ -455,6 +464,12 @@ impl Target for S3Target {
     }
 }
 
+#[cfg(test)]
+mod connection_measure;
+#[cfg(test)]
+mod connection_tests;
+#[cfg(any(test, feature = "test-support"))]
+pub mod store;
 #[cfg(test)]
 #[path = "wire_tests.rs"]
 mod wire_tests;

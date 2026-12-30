@@ -7,8 +7,9 @@ use serde::ser::{
 
 use super::Fail;
 
-pub(crate) fn write<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, Fail> {
-    let mut writer = Writer { out: Vec::new(), only_name: false };
+/// What `out` holds already, and `value` behind it.
+pub(crate) fn write<T: Serialize + ?Sized>(out: Vec<u8>, value: &T) -> Result<Vec<u8>, Fail> {
+    let mut writer = Writer { out, only_name: false };
     value.serialize(&mut writer)?;
     Ok(writer.out)
 }

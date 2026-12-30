@@ -9,6 +9,10 @@
 //! [`super::patch_copy`]. So the recorder never rewrites a sidecar the app edited, also not one
 //! it wrote itself a moment before. Every writer of an existing sidecar takes the clip's lock and
 //! changes the file as it is now (`library::lock`), never the copy its caller holds.
+//!
+//! **Who takes a name** for a new clip holds it until the clip stands there: [`name`].
+
+mod name;
 
 use std::fs;
 use std::io;
@@ -20,16 +24,16 @@ use bsp_model::clip::{Sidecar, clip_file_stem, file_name_chars, tags};
 use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
+pub use name::ClipName;
+
 use super::lock::{self, ClipLock};
 use super::scan::wall_time;
-use super::{ClipEntry, input, picture};
+use super::{ClipEntry, catalogue, input, picture};
 use crate::paths::is_device_name;
 use crate::{AppPaths, at_path, atomic};
 
 /// Characters a title keeps in a file name; longer titles are cut (path length limits).
 const MAX_STEM_CHARS: usize = 120;
-/// `<stem> (2)` up to `<stem> (99)` before a new clip path gives up.
-const MAX_SUFFIX: u32 = 99;
 
 /// Applies `change` to the clip's sidecar as its file is now, under the clip's lock, and writes
 /// it atomically in today's version (`library::lock`); what another writer changed since the
@@ -50,6 +54,7 @@ pub(super) fn update_sidecar_within(
 ) -> io::Result<ClipEntry> {
     let _lock = ClipLock::take_within(entry.id, wait)?;
     let sidecar = lock::change_file(&entry.sidecar_path, entry.id, change)?;
+    catalogue::step(&[&entry.video_path]);
     Ok(with_sidecar(entry, sidecar))
 }
 
@@ -76,8 +81,9 @@ pub fn set_tags(entry: &ClipEntry, tags: &[String]) -> io::Result<ClipEntry> {
 /// ([`input`]) and the picture ([`picture`]) with it; a clip only on a copy renames its
 /// sidecar, input track and picture. Fails with `AlreadyExists` when another clip has that name;
 /// a failed later rename undoes the earlier ones, so a rename never parts a clip from its input
-/// track. A crash between the renames leaves the sidecar's video missing until it is renamed
-/// back. The clip's lock is held throughout, so no other writer writes the old name meanwhile.
+/// track. A program that dies between the renames leaves them to the next look at the folders
+/// (`super::catalogue::Renaming`). The clip's lock is held throughout, so no other writer writes the
+/// old name meanwhile.
 pub fn rename(entry: &ClipEntry, title: &str) -> io::Result<ClipEntry> {
     let title = title.trim();
     let stem = file_stem_for(title)
@@ -87,9 +93,26 @@ pub fn rename(entry: &ClipEntry, title: &str) -> io::Result<ClipEntry> {
     let video_path = dir.join(format!("{stem}.mp4"));
     let sidecar_path = dir.join(format!("{stem}.json"));
     let same_name = is_same_file_name(&video_path, &entry.video_path);
-    if !same_name && (video_path.exists() || sidecar_path.exists()) {
-        return Err(at_path(io::ErrorKind::AlreadyExists.into(), &video_path));
-    }
+    // Held to the end, so no new clip takes the name meanwhile.
+    let _name = if same_name {
+        None
+    } else {
+        let name = ClipName::exactly(video_path.clone())?;
+        Some(name.ok_or_else(|| at_path(io::ErrorKind::AlreadyExists.into(), &video_path))?)
+    };
+    // Whatever comes of it: a rename that failed may have left the title.
+    let under_way = catalogue::Renaming::begin(entry.id, &entry.video_path, &video_path);
+    let renamed = rename_files(entry, title, (video_path.clone(), sidecar_path));
+    under_way.end();
+    renamed
+}
+
+/// [`rename`]'s way from the entry's names to the new ones; the caller holds the clip's lock.
+fn rename_files(
+    entry: &ClipEntry,
+    title: &str,
+    (video_path, sidecar_path): (PathBuf, PathBuf),
+) -> io::Result<ClipEntry> {
     // A clip only on a copy has no video here; its sidecar and picture take the name.
     let video_here = entry.video_path.exists();
     let sidecar =
@@ -128,7 +151,7 @@ pub(super) fn file_name(path: &Path) -> String {
 
 /// Takes the picture along with a renamed pair. A picture left behind only costs the library one
 /// decode, which makes it again under the new name.
-fn move_picture(old_video: &Path, new_video: &Path) {
+pub(super) fn move_picture(old_video: &Path, new_video: &Path) {
     let (old, new) = (picture::picture_path(old_video), picture::picture_path(new_video));
     match fs::rename(&old, &new) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => {
@@ -143,10 +166,8 @@ fn move_picture(old_video: &Path, new_video: &Path) {
 pub fn write_new(sidecar: &Sidecar, video_path: &Path) -> io::Result<ClipEntry> {
     let video = fs::metadata(video_path).map_err(|e| at_path(e, video_path))?;
     let sidecar_path = video_path.with_extension("json");
-    if sidecar_path.exists() {
-        return Err(at_path(io::ErrorKind::AlreadyExists.into(), &sidecar_path));
-    }
-    atomic::write_json(&sidecar_path, sidecar)?;
+    atomic::write_new_json(&sidecar_path, sidecar)?;
+    catalogue::step(&[video_path]);
     Ok(ClipEntry {
         id: sidecar.id,
         sidecar: sidecar.clone(),
@@ -157,20 +178,21 @@ pub fn write_new(sidecar: &Sidecar, video_path: &Path) -> io::Result<ClipEntry> 
     })
 }
 
-/// The video path for a new clip: `<clips>\<game>\<game> <date time> <kind>.mp4` in local time
-/// (`local_created`), with ` (2)`, ` (3)`, ... when the name is taken. Creates the game folder.
+/// The name for a new clip: `<clips>\<game>\<game> <date time> <kind>.mp4` in local time
+/// (`local_created`), with ` (2)`, ` (3)`, ... when the name is taken. Creates the game folder. The
+/// caller holds the name until its clip stands there ([`ClipName`]).
 pub fn new_clip_path(
     paths: &AppPaths,
     sidecar: &Sidecar,
     local_created: WallTime,
-) -> io::Result<PathBuf> {
-    free_path(&paths.game_dir(&sidecar.game)?, sidecar, local_created)
+) -> io::Result<ClipName> {
+    named(&paths.game_dir(&sidecar.game)?, sidecar, local_created)
 }
 
 /// Where [`new_clip_path_or_fallback`] put a new clip.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct NewClipPath {
-    pub video_path: PathBuf,
+    pub name: ClipName,
     /// `Some` when the clip goes to the fallback folder.
     pub fell_back: Option<FellBack>,
 }
@@ -195,8 +217,8 @@ pub fn new_clip_path_or_fallback(
 ) -> io::Result<NewClipPath> {
     let reason = match paths.game_dir(&sidecar.game) {
         Ok(dir) => {
-            let video_path = free_path(&dir, sidecar, local_created)?;
-            return Ok(NewClipPath { video_path, fell_back: None });
+            let name = named(&dir, sidecar, local_created)?;
+            return Ok(NewClipPath { name, fell_back: None });
         }
         Err(error) => at_path(error, paths.clips_dir()),
     };
@@ -208,32 +230,18 @@ pub fn new_clip_path_or_fallback(
             t!("folder.fallback", reason = reason.to_string(), error = error.to_string()),
         )
     })?;
-    let video_path = free_path(&dir, sidecar, local_created)?;
+    let name = named(&dir, sidecar, local_created)?;
     let clips_dir = paths.clips_dir().to_owned();
     let fell_back = FellBack { clips_dir, fallback_dir, reason: reason.to_string() };
-    Ok(NewClipPath { video_path, fell_back: Some(fell_back) })
+    Ok(NewClipPath { name, fell_back: Some(fell_back) })
 }
 
-/// A free clip name for `sidecar` in `dir` (see [`new_clip_path`]).
-fn free_path(dir: &Path, sidecar: &Sidecar, local_created: WallTime) -> io::Result<PathBuf> {
+/// A free name for `sidecar` in `dir` (see [`new_clip_path`]).
+fn named(dir: &Path, sidecar: &Sidecar, local_created: WallTime) -> io::Result<ClipName> {
     let title = sidecar.title.as_deref();
     let marked = (sidecar.markers.as_slice(), sidecar.kinds.as_slice());
-    free_name(dir, &clip_file_stem(&sidecar.game_name, local_created, sidecar.kind, title, marked))
-}
-
-/// The video path `<dir>\<stem>.mp4`, with ` (2)`, ` (3)`, ... when a clip has that name.
-pub(super) fn free_name(dir: &Path, stem: &str) -> io::Result<PathBuf> {
-    let free = |stem: &str| {
-        !dir.join(format!("{stem}.mp4")).exists() && !dir.join(format!("{stem}.json")).exists()
-    };
-    if free(stem) {
-        return Ok(dir.join(format!("{stem}.mp4")));
-    }
-    (2..=MAX_SUFFIX)
-        .map(|n| format!("{stem} ({n})"))
-        .find(|candidate| free(candidate))
-        .map(|candidate| dir.join(format!("{candidate}.mp4")))
-        .ok_or_else(|| at_path(io::ErrorKind::AlreadyExists.into(), &dir.join(stem)))
+    let stem = clip_file_stem(&sidecar.game_name, local_created, sidecar.kind, title, marked);
+    ClipName::take(dir, &stem)
 }
 
 /// A file stem for a user's title: the characters Windows forbids become `_`, trailing dots

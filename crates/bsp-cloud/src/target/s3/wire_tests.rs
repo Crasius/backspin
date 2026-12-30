@@ -13,14 +13,11 @@ use std::thread::JoinHandle;
 
 use crate::settings::S3Target as S3Settings;
 use bsp_model::time::TimeSpan;
-use ureq::Agent;
-use ureq::unversioned::resolver::DefaultResolver;
-use ureq::unversioned::transport::{
-    Buffers, ConnectionDetails, Connector, DefaultConnector, NextTimeout, Transport,
-};
+use ureq::unversioned::transport::{Buffers, ConnectionDetails, Connector, NextTimeout, Transport};
 
 use super::*;
-use crate::http::{PER_IO, config};
+use crate::http::connection::{self, Dial};
+use crate::http::{PER_IO, Timeouts, agent_over};
 use crate::pace::Pace;
 use crate::transfer::test_support::{Bench, bytes};
 use crate::transfer::{FileUpload, Lanes, Transfer, TransferError, Uploaded};
@@ -160,7 +157,7 @@ fn target_at(endpoint: &str, checksum: bool) -> Result<S3Target, TargetError> {
     dialling(endpoint, checksum, None)
 }
 
-/// A target at `endpoint` over a [`Dial`] with `held`.
+/// A target at `endpoint` over [`Held`] connections with `held`.
 fn dialling(
     endpoint: &str,
     checksum: bool,
@@ -173,35 +170,33 @@ fn dialling(
         ..S3Settings::default()
     };
     let keys = S3Keys::new(KEY_ID.to_owned(), SECRET.to_owned()).unwrap();
-    let mut target = S3Target::new(&place, &keys, checksum)?;
-    let agent = Agent::with_parts(
-        config(false, Timeouts::PRODUCT),
-        DefaultConnector::default().chain(Dial(Mutex::new(held))),
-        DefaultResolver::default(),
-    );
-    target.wire = Wire::new(&keys, Line::over(agent));
-    Ok(target)
+    let held = Arc::new(Mutex::new(held));
+    let agent = move || {
+        let dial = Dial::default().chain(Held(Arc::clone(&held)));
+        agent_over(dial, false, Timeouts::PRODUCT)
+    };
+    Ok(S3Target::new(&place, &keys, checksum)?.over(&crate::http::Lines::made(agent, LINES)))
 }
 
-/// `ureq`'s own connections, whose reads and writes no timeout ends: on a loaded machine a real
+/// The product's connections, whose reads and writes no timeout ends: on a loaded machine a real
 /// one could. With a receiver, the first connection's wait for an answer runs into its timeout in
 /// the moment the responder says that it holds the request ([`Step::Hold`]).
 #[derive(Debug)]
-struct Dial(Mutex<Option<Receiver<()>>>);
+struct Held(Arc<Mutex<Option<Receiver<()>>>>);
 
 #[derive(Debug)]
 struct Connection {
-    inner: Box<dyn Transport>,
+    inner: connection::Connection,
     held: Mutex<Option<Receiver<()>>>,
 }
 
-impl Connector<Box<dyn Transport>> for Dial {
+impl Connector<connection::Connection> for Held {
     type Out = Connection;
 
     fn connect(
         &self,
         _details: &ConnectionDetails<'_>,
-        chained: Option<Box<dyn Transport>>,
+        chained: Option<connection::Connection>,
     ) -> Result<Option<Connection>, ureq::Error> {
         let held = || Mutex::new(self.0.lock().unwrap().take());
         Ok(chained.map(|inner| Connection { inner, held: held() }))
@@ -320,7 +315,7 @@ fn a_resume_a_stat_and_a_ranged_read_are_read_as_what_they_mean() {
         answer("200 OK", &[], list),
         s3_error("404 Not Found", "NoSuchUpload"),
         answer("200 OK", &of_object, ""),
-        answer("206 Partial Content", &[], "0123456789"),
+        answer("206 Partial Content", &[("Content-Range", "bytes 100-109/3500")], "0123456789"),
         s3_error("412 Precondition Failed", "PreconditionFailed"),
         s3_error("416 Requested Range Not Satisfiable", "InvalidRange"),
         answer("200 OK", &[], "the whole object"),
@@ -482,9 +477,9 @@ fn a_finish_and_every_failure_are_read_as_what_they_mean() {
 
 /// Collects what the tracing macros write while it is the thread's subscriber.
 #[derive(Clone, Default)]
-struct Lines(Arc<Mutex<Vec<u8>>>);
+struct LogLines(Arc<Mutex<Vec<u8>>>);
 
-impl Write for Lines {
+impl Write for LogLines {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).extend_from_slice(bytes);
         Ok(bytes.len())
@@ -496,7 +491,7 @@ impl Write for Lines {
 
 #[test]
 fn no_key_reaches_an_error_a_debug_text_or_a_log_line() {
-    let lines = Lines::default();
+    let lines = LogLines::default();
     let subscriber = tracing_subscriber::fmt()
         .with_max_level(tracing::Level::TRACE)
         .with_ansi(false)
@@ -674,13 +669,18 @@ fn the_connection_test_deletes_every_version_of_its_object() {
     let crc = crate::verify::crc64_to_base64(crate::verify::Crc64Nvme::of(bytes));
     let range = std::str::from_utf8(&bytes[9..25]).unwrap();
     let len = bytes.len().to_string();
+    let held = format!("bytes 9-24/{len}");
     let object = "clips/.backspin-connection-test";
     let written = || {
         let of_object =
             [("Content-Length", len.as_str()), ("ETag", &etag), (CHECKSUM_HEADER, &crc)];
         vec![
             answer("200 OK", &[("ETag", etag.as_str())], ""),
-            answer("206 Partial Content", &[("ETag", etag.as_str())], range),
+            answer(
+                "206 Partial Content",
+                &[("ETag", etag.as_str()), ("Content-Range", held.as_str())],
+                range,
+            ),
             answer("200 OK", &of_object, ""),
         ]
     };
@@ -705,11 +705,11 @@ fn the_connection_test_deletes_every_version_of_its_object() {
 
 #[test]
 fn a_read_answered_with_another_etag_is_a_replaced_object() {
-    let canned = serve(vec![
-        answer("206 Partial Content", &[("ETag", "\"new-4\"")], "0123456789"),
-        answer("206 Partial Content", &[("ETag", "ABC-4")], "0123456789"),
-        answer("206 Partial Content", &[("ETag", "\"new-4\"")], "0123456789"),
-    ]);
+    let of_ten = |etag| {
+        let held = [("ETag", etag), ("Content-Range", "bytes 100-109/3500")];
+        answer("206 Partial Content", &held, "0123456789")
+    };
+    let canned = serve(vec![of_ten("\"new-4\""), of_ten("ABC-4"), of_ten("\"new-4\"")]);
     let target = target(&canned, false);
     let mut into = [0_u8; 10];
     let range = ByteRange { start: 100, len: 10 };

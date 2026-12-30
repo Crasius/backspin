@@ -81,17 +81,17 @@ impl SigningStore {
             stream.read_exact(&mut body).ok()?;
             let count: u32 = head[0].split(' ').nth(1)?.strip_prefix('/')?.parse().ok()?;
             let (last, status) = lock(&self.inside).ran_out;
-            let (status, etag, body) = if count <= last {
+            let (status, more, body) = if count <= last {
                 (status, String::new(), &[][..])
             } else if let Some(range) = of("range: bytes=") {
                 let (from, to) = range.split_once('-')?;
-                let range = from.parse().ok()?..=to.parse().ok()?;
-                (206, String::new(), self.bytes.get(range)?)
+                let named = format!("content-range: bytes {range}/{}\r\n", self.bytes.len());
+                (206, named, self.bytes.get(from.parse().ok()?..=to.parse().ok()?)?)
             } else {
                 (200, format!("etag: \"{}\"\r\n", Md5::of(&body)), &[][..])
             };
             let length = body.len();
-            write!(out, "HTTP/1.1 {status} Said\r\n{etag}content-length: {length}\r\n\r\n").ok()?;
+            write!(out, "HTTP/1.1 {status} Said\r\n{more}content-length: {length}\r\n\r\n").ok()?;
             out.write_all(body).ok()?;
         }
     }
@@ -142,6 +142,7 @@ fn target_of(service: &Arc<SigningStore>, tag: &str) -> (SignedTarget, Arc<Manua
         SignedTarget::new(
             Shared::new(signs, time, notes, (known, Box::new(|| {}))),
             "Backspin Cloud".to_owned(),
+            &Lines::new(false, 4),
         ),
         clock,
     )

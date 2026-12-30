@@ -168,4 +168,4 @@ pub(crate) fn change_file(
 
 #[cfg(test)]
 #[path = "lock_tests.rs"]
-mod tests;
+pub(super) mod tests;

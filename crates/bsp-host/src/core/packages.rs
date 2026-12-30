@@ -9,7 +9,7 @@ use bsp_ipc::ClientId;
 use bsp_store::packages;
 use bsp_store::packages::{Choice, Choices, Found};
 
-use super::{Core, Event, Own};
+use super::{Core, Event, Own, Untold};
 use crate::files;
 use crate::keep::Keep;
 use crate::net::places::Places;
@@ -41,6 +41,7 @@ impl Core {
         // It was installed again.
         self.removed.remove(&id);
         self.parts.shared.pictures.package(&id, &found.folder);
+        self.parts.shared.codes.let_go(&id);
         let keep = Keep::open(
             (&self.parts.paths, &self.parts.shared.world),
             &found.package,
@@ -66,7 +67,7 @@ impl Core {
         };
         self.addons.insert(id.clone(), own);
         self.bind_storage(&id);
-        self.is_told_addons = false;
+        self.untold = Untold::Packages;
     }
 
     pub(super) fn save_choices(&mut self) {
@@ -79,7 +80,7 @@ impl Core {
         if let Err(error) = choices.save(&self.parts.paths) {
             tracing::error!("The switches of the add-ons were not saved: {error}");
         }
-        self.is_told_addons = false;
+        self.untold = self.untold.max(Untold::Stand);
     }
 
     /// Whether the user wants it and it can run.
@@ -90,6 +91,8 @@ impl Core {
     }
 
     pub(super) fn switch(&mut self, id: &str, is_on: bool) {
+        // A window waits for the word, also when it was so already.
+        self.told.remove(id);
         let Some(own) = self.addons.get_mut(id) else {
             if !is_on {
                 self.give_up(id);
@@ -174,7 +177,7 @@ impl Core {
         self.end_storage(id);
         self.removed.insert(id.to_owned(), folder);
         self.clear_away(id);
-        self.is_told_addons = false;
+        self.untold = Untold::Packages;
     }
 
     /// Deletes what a removed add-on leaves, once no thread of it reads there any more, and none

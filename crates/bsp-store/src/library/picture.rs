@@ -34,7 +34,7 @@ use bsp_model::clip::Sidecar;
 use bsp_model::ids::ClipId;
 use bsp_model::time::TimeSpan;
 
-use super::ClipEntry;
+use super::{ClipEntry, catalogue};
 use crate::{atomic, platform};
 
 /// The stored picture's width in pixels (module doc, Size).
@@ -148,6 +148,7 @@ pub fn stamp_of(jpeg: &[u8]) -> Option<Stamp> {
 pub fn write_picture(video_path: &Path, jpeg: &[u8]) -> io::Result<PathBuf> {
     let path = picture_path(video_path);
     atomic::write(&path, jpeg)?;
+    catalogue::step(&[video_path]);
     Ok(path)
 }
 

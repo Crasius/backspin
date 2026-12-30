@@ -50,7 +50,7 @@ use std::time::Duration;
 use backspin_contract::Blob;
 use backspin_contract::op::{Fault, FaultKind, Op, SignIn, Target};
 use bsp_cloud::KeyStore;
-use bsp_cloud::http::{Line, Timeouts};
+use bsp_cloud::http::{self, Timeouts};
 use bsp_cloud::secret::Secret;
 use bsp_i18n::{language, t};
 use bsp_model::time::{TimeSpan, Timestamp};
@@ -64,6 +64,7 @@ use oauth2::{
     TokenResponse as _, TokenUrl,
 };
 use serde::{Deserialize, Serialize};
+use ureq::Agent;
 use ureq::http::{Response, Uri};
 
 use crate::core::Event;
@@ -116,7 +117,7 @@ pub(crate) struct SignIns {
     folder: PathBuf,
     secrets: KeyStore,
     world: World,
-    line: Line,
+    line: Agent,
     held: Mutex<HashMap<String, Held>>,
     /// The sign-ins that are on their way out.
     leaving: Mutex<HashSet<String>>,
@@ -156,7 +157,7 @@ pub(crate) enum Token {
 
 impl SignIns {
     pub(crate) fn new(data: &std::path::Path, secrets: KeyStore, world: World) -> Self {
-        let line = Line::new(false, Timeouts::PRODUCT);
+        let line = http::agent(false, Timeouts::PRODUCT);
         Self {
             folder: data.join("sign-in"),
             secrets,
@@ -424,7 +425,6 @@ impl SignIns {
                 .finish();
             let answered = self
                 .line
-                .agent()
                 .post(self.at(&service.ends))
                 .config()
                 .timeout_global(Some(TRY))
@@ -449,7 +449,7 @@ impl SignIns {
 
     /// Sends one request of `oauth2`.
     fn send(&self, mut request: HttpRequest) -> Result<HttpResponse, io::Error> {
-        let agent = self.line.agent();
+        let agent = &self.line;
         let address = self.world.dialled(request.uri());
         *request.uri_mut() = address;
         let request = agent.configure_request(request).timeout_global(Some(TRY)).build();

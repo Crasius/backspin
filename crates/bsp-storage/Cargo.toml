@@ -24,6 +24,8 @@ bsp-store.workspace = true
 # The storage's pipes, the recorder's pipe and the single-instance marker (src/copies/run.rs,
 # src/recorder.rs, src/stream/).
 bsp-ipc.workspace = true
+# The processors beside a game (src/platform/cpu.rs).
+bsp-process.workspace = true
 # The targets, the transfer, the gates, the plan and the streaming source (src/copies/).
 bsp-cloud.workspace = true
 # The byte source trait the remote source reads through (src/copies/clip/stream.rs).
@@ -47,13 +49,11 @@ windows = { workspace = true, features = [
     "Win32_System_Pipes",
     "Win32_System_Threading",
 ] }
-# The processor topology and the thread's CPU sets (src/platform/cpu.rs), as in ui-base; the
-# process of the window in front (src/platform/window.rs), as in the app's exports.
+# The thread's CPU sets (src/platform/cpu.rs), as in ui-base; the process of the window in front (src/platform/window.rs), as in the app's exports.
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Storage_FileSystem",
-    "Win32_System_SystemInformation",
     "Win32_System_Threading",
     "Win32_UI_WindowsAndMessaging",
 ] }

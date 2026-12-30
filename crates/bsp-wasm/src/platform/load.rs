@@ -6,6 +6,7 @@ use std::path::Path;
 
 use wasmtime::Module;
 
+use crate::instance::prepared;
 use crate::{Code, Engine, Unusable};
 
 /// The compiled module in `file`, mapped into memory. A file of another version of the engine is
@@ -18,5 +19,5 @@ use crate::{Code, Engine, Unusable};
 pub unsafe fn load(engine: &Engine, file: &Path) -> Result<Code, Unusable> {
     // SAFETY: the caller's promise is the one wasmtime asks for.
     let module = unsafe { Module::deserialize_file(&engine.own, file) };
-    Ok(Code(module?))
+    prepared(engine, &module?)
 }

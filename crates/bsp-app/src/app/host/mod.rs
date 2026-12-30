@@ -257,7 +257,9 @@ pub fn follow(app: &mut App, ctx: &Context) {
         app.host.asks.forget();
         app.host.uninstalls.forget();
         app.exports.forget_host();
+        app.host.brought.knows_host = false;
     }
+    brought::tell_of_host(app, is_up);
     let tag = language().tag;
     if !is_up {
         // The next host is told again.

@@ -26,7 +26,7 @@
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 
-use bsp_decode::{Decoded, Decoder, Gpu};
+use bsp_decode::{Decoder, Gpu, Output, Wanted};
 use bsp_gpu::AdapterChoice;
 use bsp_model::clip::Trim;
 use bsp_model::settings::GpuChoice;
@@ -257,13 +257,18 @@ pub(crate) fn decode(
     decoder.prime()?;
     let mut spent = TimeSpan::ZERO;
     let mut since = clock.now();
-    // Hands one frame on; `false` when the other thread is gone.
-    let pass = |decoded: Decoded, spent: &mut TimeSpan, since: &mut Timestamp| {
-        *spent = *spent + clock.now().since(*since);
-        let sample = usize::try_from(decoded.pts()).ok();
+    // The number in the part of the frame sent with `pts`, when `pick` shows it.
+    let shown = |pts: i64| {
+        let sample = usize::try_from(pts).ok();
         let presented = sample.and_then(|sample| sample.checked_sub(clip.first));
+        presented.filter(|presented| pick.shows(*presented) > 0)
+    };
+    let wanted: Wanted<'_> = &|pts| shown(pts).is_some();
+    // Hands one frame on; `false` when the other thread is gone.
+    let pass = |output: Output, spent: &mut TimeSpan, since: &mut Timestamp| {
+        *spent = *spent + clock.now().since(*since);
         let mut is_wanted = true;
-        if let Some(presented) = presented.filter(|presented| pick.shows(*presented) > 0) {
+        if let Some((presented, decoded)) = shown(output.pts).zip(output.frame) {
             let Ok(mut picture) = free.recv() else { return Ok(false) };
             let before = clock.now();
             picture.fill(&decoded.into_host()?)?;
@@ -279,18 +284,18 @@ pub(crate) fn decode(
             return Err(ExportError::Cancelled);
         }
         clip.file.read_sample(clip.video, index, &mut sample)?;
-        decoder.send(&mut sample, i64::try_from(index).unwrap_or(i64::MAX))?;
-        while let Some(decoded) = decoder.receive()? {
-            if !pass(decoded, &mut spent, &mut since)? {
+        decoder.send(&mut sample, i64::try_from(index).unwrap_or(i64::MAX), wanted)?;
+        while let Some(output) = decoder.receive(wanted)? {
+            if !pass(output, &mut spent, &mut since)? {
                 return Ok(spent);
             }
         }
     }
-    while let Some(decoded) = decoder.drain()? {
+    while let Some(output) = decoder.drain(wanted)? {
         if control.is_cancelled() {
             return Err(ExportError::Cancelled);
         }
-        if !pass(decoded, &mut spent, &mut since)? {
+        if !pass(output, &mut spent, &mut since)? {
             return Ok(spent);
         }
     }

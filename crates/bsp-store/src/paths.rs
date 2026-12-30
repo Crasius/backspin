@@ -2,7 +2,7 @@
 //! gets its accessor here; no other code builds a data path.
 //!
 //! Three roots: the config folder (`%APPDATA%\Backspin`: settings, the detected games), the
-//! local folder (`%LOCALAPPDATA%\Backspin`: UI state, logs, the library index, caches, the
+//! local folder (`%LOCALAPPDATA%\Backspin`: UI state, logs, the library's catalogue, caches, the
 //! crash-safe recording state, the fallback clips folder, each add-on's data folder) and the
 //! clips folder
 //! (`settings.storage.clips_folder`, else `Videos\Backspin`, one subfolder per game). The roots
@@ -40,6 +40,7 @@ use bsp_model::game::GameId;
 use bsp_model::profile;
 use bsp_model::settings::StorageSettings;
 
+use crate::library::catalogue::LAYOUT;
 use crate::platform::{KnownFolder, known_folder, ssd_check};
 
 /// The folder name under each root.
@@ -158,8 +159,10 @@ impl AppPaths {
         self.local.join("clip-move.json")
     }
 
-    pub fn library_index_file(&self) -> PathBuf {
-        self.local.join("library-index.json")
+    /// The library's catalogue ([`crate::library::catalogue`]), which every program of Backspin
+    /// writes. A layout of its tables has a file of its own.
+    pub fn catalogue_file(&self) -> PathBuf {
+        self.local.join(format!("library-{LAYOUT}.db"))
     }
 
     /// The running long recording, so a crash leaves a record of what to finalise (PL-08).

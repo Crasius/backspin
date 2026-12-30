@@ -7,7 +7,7 @@
 //! ends. The app starts it, so a recorder with a game's replay buffer keeps running beside it
 //! and a fault in an export ends this process alone.
 //!
-//! - **Beside a game.** The process tunes itself as the recorder does ([`process::tune`]):
+//! - **Beside a game.** The process tunes itself as the recorder does ([`bsp_process::tune`]):
 //!   below-normal priority and the CPU sets of the cache domain without V-Cache; `bsp-gpu` puts
 //!   its device into the below-normal GPU class. So the game's frames go first, and
 //!   the recorder's (PL-07).
@@ -40,8 +40,6 @@ use bsp_model::settings::GpuChoice;
 use bsp_model::time::QpcClock;
 use bsp_store::{AppPaths, settings_file};
 
-use crate::process;
-
 /// The job file of a start as an export worker: the argument after [`EXPORT_ARG`].
 pub fn job_file(mut args: impl Iterator<Item = OsString>) -> Option<PathBuf> {
     args.find(|arg| arg == EXPORT_ARG)?;
@@ -52,7 +50,7 @@ pub fn job_file(mut args: impl Iterator<Item = OsString>) -> Option<PathBuf> {
 /// listens for the words on standard input (module doc).
 pub(crate) fn start() -> (Option<GpuChoice>, Arc<Control>) {
     // The tuning's result has no log to go to; an export at normal priority still works.
-    let _tuning = process::tune();
+    let _tuning = bsp_process::tune();
     let paths = AppPaths::for_user().ok();
     let gpu = paths.and_then(|paths| settings_file::load(&paths).settings.general.gpu);
     let control = Arc::new(Control::new());

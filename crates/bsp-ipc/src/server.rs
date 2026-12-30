@@ -6,7 +6,10 @@
 //! Threads: one per client slot, each owning one pipe instance for the server's whole life
 //! (connect, serve, disconnect, connect again), so the name always has a live instance and no
 //! other process can take it between two clients; plus one dispatch thread that calls
-//! the server's callback for every client in arrival order, so it needs no lock.
+//! the server's callback for every client in arrival order, so it needs no lock. A server whose
+//! callback only hands on what it hears, to a queue of its own, has no dispatch thread
+//! ([`PipeServer::serve_at_once`]): the add-on host answers a game ten times a second, and each
+//! question woke one thread more on its way.
 //!
 //! A server that keeps something for a client hears it leave ([`PipeServer::serve`],
 //! [`FromClient::Gone`]): the slot thread sends it behind the client's last command, so the
@@ -20,9 +23,9 @@
 //!   A pipe whose every notice counts ([`Protocol::NOTICES`] is `None`, the add-on host's) drops
 //!   none: whoever makes many waits for room ([`PipeSender::await_room`]), and a client with
 //!   [`MOST_WAITING`] bytes unread is not reading at all and is let go.
-//! - Commands from all slots to the dispatch thread, [`COMMAND_CAPACITY`] entries. When it is
-//!   full a slot thread waits, which only stops reading from that app (back-pressure on the app,
-//!   never on the recorder).
+//! - Commands from all slots to the dispatch thread, if there is one, [`COMMAND_CAPACITY`] entries.
+//!   When it is full a slot thread waits, which only stops reading from that app (back-pressure on
+//!   the app, never on the recorder).
 //!
 //! A message the server cannot decode is answered with [`Protocol::undecodable`] (the recorder's
 //! [`crate::Notice::CommandFailed`]) and the connection stays; a frame over the size limit closes
@@ -32,7 +35,7 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::mpsc::{Receiver, sync_channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 
@@ -87,7 +90,9 @@ pub enum FromClient<C> {
 /// `0` in [`Slot::client`]: no client.
 const NO_CLIENT: u64 = 0;
 
-type Outgoing = (ClientId, Arc<[u8]>);
+/// A frame as it was written, shared by the clients it goes to.
+type Frame = Arc<Vec<u8>>;
+type Outgoing = (ClientId, Frame);
 
 struct Slot {
     client: AtomicU64,
@@ -112,7 +117,7 @@ impl Slot {
     }
 
     /// Queues a frame unless the outbox is full (`most` frames; without it, [`MOST_WAITING`]).
-    fn queue(&self, client: ClientId, frame: Arc<[u8]>, most: Option<usize>) -> bool {
+    fn queue(&self, client: ClientId, frame: Frame, most: Option<usize>) -> bool {
         let mut outbox = self.outbox();
         let fits = match most {
             Some(most) => outbox.frames.len() < most,
@@ -128,7 +133,7 @@ impl Slot {
     }
 
     /// The next frame for `client`; those of an earlier client are thrown away.
-    fn next(&self, client: ClientId) -> Option<Arc<[u8]>> {
+    fn next(&self, client: ClientId) -> Option<Frame> {
         let mut outbox = self.outbox();
         let mut found = None;
         while let Some((to, frame)) = outbox.frames.pop_front() {
@@ -160,7 +165,7 @@ struct Shared {
 
 impl Shared {
     /// Queues a frame for one slot without waiting; false (and counted) when it is full.
-    fn push<P: Protocol>(&self, slot: &Slot, client: ClientId, frame: Arc<[u8]>) -> bool {
+    fn push<P: Protocol>(&self, slot: &Slot, client: ClientId, frame: Frame) -> bool {
         let queued = slot.queue(client, frame, P::NOTICES);
         if !queued {
             self.dropped.fetch_add(1, Ordering::Relaxed);
@@ -185,7 +190,7 @@ impl<P> Clone for PipeSender<P> {
 impl<P: Protocol> PipeSender<P> {
     /// Queues `notice` for every connected client. Fails only when it cannot be encoded.
     pub fn broadcast(&self, notice: &P::Notice) -> Result<(), IpcError> {
-        let frame: Arc<[u8]> = encode_as(P::BODY, notice)?.into();
+        let frame = Arc::new(encode_as(P::BODY, notice)?);
         for slot in &self.shared.slots {
             let client = slot.client.load(Ordering::Acquire);
             if client != NO_CLIENT {
@@ -203,7 +208,7 @@ impl<P: Protocol> PipeSender<P> {
             .iter()
             .find(|s| s.client.load(Ordering::Acquire) == client.0)
             .ok_or(IpcError::NotConnected(client))?;
-        let frame = encode_as(P::BODY, notice)?.into();
+        let frame = Arc::new(encode_as(P::BODY, notice)?);
         if self.shared.push::<P>(slot, client, frame) { Ok(()) } else { Err(IpcError::QueueFull) }
     }
 
@@ -264,6 +269,28 @@ impl<P: Protocol> PipeServer<P> {
         name: &str,
         on: impl FnMut(ClientId, FromClient<P::Command>) + Send + 'static,
     ) -> Result<Self, IpcError> {
+        let (commands, arrived) = sync_channel(COMMAND_CAPACITY);
+        // It ends once every slot dropped its end of the queue.
+        let dispatch = thread::Builder::new()
+            .name("bsp-ipc-dispatch".to_owned())
+            .spawn(move || dispatch(&arrived, on))?;
+        let on = move |client, heard| {
+            // Fails only when the dispatch thread is gone, i.e. the server stops.
+            let _stopping = commands.send((client, heard));
+        };
+        let mut server = Self::serve_at_once(name, on)?;
+        server.dispatch = Some(dispatch);
+        Ok(server)
+    }
+
+    /// [`PipeServer::serve`] without a dispatch thread: `on` runs on the slots' own threads, for
+    /// several clients at once, and has to return at once, since nothing else is read from that
+    /// client meanwhile. It hears each client in its order.
+    pub fn serve_at_once(
+        name: &str,
+        on: impl Fn(ClientId, FromClient<P::Command>) + Send + Sync + 'static,
+    ) -> Result<Self, IpcError> {
+        let on: Arc<Heard<P>> = Arc::new(on);
         let pipes = create_instances(name)?;
         let mut slots = Vec::with_capacity(MAX_CLIENTS);
         for _ in 0..MAX_CLIENTS {
@@ -289,19 +316,9 @@ impl<P: Protocol> PipeServer<P> {
             slots: Vec::with_capacity(MAX_CLIENTS),
             dispatch: None,
         };
-        let (commands, arrived) = sync_channel(COMMAND_CAPACITY);
-        server.dispatch = Some(
-            thread::Builder::new()
-                .name("bsp-ipc-dispatch".to_owned())
-                .spawn(move || dispatch(&arrived, on))?,
-        );
         for (index, pipe) in pipes.into_iter().enumerate() {
-            let worker = SlotWorker::<P> {
-                index,
-                pipe,
-                shared: Arc::clone(&shared),
-                commands: commands.clone(),
-            };
+            let worker =
+                SlotWorker::<P> { index, pipe, shared: Arc::clone(&shared), on: Arc::clone(&on) };
             server.slots.push(
                 thread::Builder::new()
                     .name(format!("bsp-ipc-slot-{index}"))
@@ -375,11 +392,14 @@ fn dispatch<C>(
     }
 }
 
+/// Takes what a client said, or that it left.
+type Heard<P> = dyn Fn(ClientId, FromClient<<P as Protocol>::Command>) + Send + Sync;
+
 struct SlotWorker<P: Protocol> {
     index: usize,
     pipe: Pipe,
     shared: Arc<Shared>,
-    commands: SyncSender<(ClientId, FromClient<P::Command>)>,
+    on: Arc<Heard<P>>,
 }
 
 impl<P: Protocol> SlotWorker<P> {
@@ -406,26 +426,22 @@ impl<P: Protocol> SlotWorker<P> {
             if matches!(end, SessionEnd::Stopped) {
                 return;
             }
-            // Fails only when the dispatch thread is gone, i.e. the server stops.
-            let _stopping = self.commands.send((client, FromClient::Gone));
+            (self.on)(client, FromClient::Gone);
             #[cfg(test)]
             shared.relisten.pass();
         }
     }
 
     fn serve(&mut self, client: ClientId, slot: &Slot) -> SessionEnd {
-        let (commands, shared) = (&self.commands, &self.shared);
+        let (on, shared) = (&self.on, &self.shared);
         let next_out = || slot.next(client);
         let on_input = |decoder: &mut FrameDecoder| {
             decoder.drain::<P::Command>(|message| match message {
-                Ok(command) => {
-                    // Fails only when the dispatch thread is gone, i.e. the server stops.
-                    let _stopping = commands.send((client, FromClient::Command(command)));
-                }
+                Ok(command) => on(client, FromClient::Command(command)),
                 Err(e) => {
                     let answer = P::undecodable(e);
                     if let Ok(frame) = encode_as(P::BODY, &answer) {
-                        shared.push::<P>(slot, client, frame.into());
+                        shared.push::<P>(slot, client, Arc::new(frame));
                     }
                 }
             })

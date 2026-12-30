@@ -9,7 +9,7 @@ use bsp_model::time::TimeSpan;
 use bsp_model::units::ByteSize;
 
 use super::*;
-use crate::library::update_sidecar;
+use crate::library::{ScanProblem, update_sidecar};
 use crate::scratch::{
     Scratch, copy_of, fixture_text, marker, place_fixture, shown, sidecar, write_clip,
 };
@@ -73,26 +73,7 @@ fn a_rescan_parses_only_new_and_changed_sidecars() {
     let changed = scan(&paths);
     assert_eq!((changed.parsed, ids(&changed)), (2, vec![4, 3, 1]));
     assert!(changed.entries.iter().find(|e| e.id.as_u128() == 1).unwrap().sidecar.favourite);
-    assert_eq!(scan(&paths).parsed, 0, "the removal was written to the index too");
-}
-
-#[test]
-fn a_damaged_foreign_or_old_index_means_a_full_scan_not_a_failure() {
-    let scratch = Scratch::new("scan-index");
-    let paths = scratch.paths();
-    write_clip(&paths, "a", &sidecar(1, "cs2", ClipKind::Manual, 1_000), b"a");
-    assert_eq!(scan(&paths).parsed, 1, "the first scan writes a valid index");
-    let index = paths.library_index_file();
-    // The index just written, its clip cached, as if another clips folder had written it.
-    let written = fs::read(&index).unwrap();
-    let mut foreign: serde_json::Value = serde_json::from_slice(&written).unwrap();
-    foreign["clips_dir"] = "C:\\elsewhere".into();
-    let foreign = serde_json::to_vec(&foreign).unwrap();
-    for content in [&b"{ damaged"[..], br#"{"version":99,"clips_dir":"","entries":[]}"#, &foreign] {
-        fs::write(&index, content).unwrap();
-        let scan = scan(&paths);
-        assert_eq!((scan.parsed, scan.entries.len(), scan.notes.len()), (1, 1, 0));
-    }
+    assert_eq!(scan(&paths).parsed, 0, "the catalogue knows the removal too");
 }
 
 #[test]
@@ -120,7 +101,7 @@ fn the_scan_lists_the_fallback_folders_clips_beside_the_clips_folders() {
     let both = scan(&paths);
     assert_eq!((ids(&both), both.notes.len()), (vec![2, 1], 0));
     assert_eq!(both.entries[0].video_path, fallback.join("b.mp4"));
-    assert_eq!(scan(&paths).parsed, 0, "the index holds the sidecars of both folders");
+    assert_eq!(scan(&paths).parsed, 0, "the catalogue holds the sidecars of both folders");
     // A clips folder that is the fallback folder lists each clip once.
     let local = paths.local_dir().to_owned();
     let same = AppPaths::new(paths.config_dir().to_owned(), local, paths.fallback_clips_dir());
@@ -240,7 +221,7 @@ fn a_sidecar_without_its_video_is_only_on_a_copy_that_stands_for_it() {
         library.notes[0].path, half.sidecar_path,
         "a copy that does not stand proves nothing"
     );
-    assert_eq!(scan(&paths).remote_only, library.remote_only, "from the index alike");
+    assert_eq!(scan(&paths).remote_only, library.remote_only, "from the catalogue alike");
     assert_eq!(library.entries[0].place(), ClipPlace::ThisPc);
 }
 
@@ -284,23 +265,4 @@ fn a_clip_here_with_a_standing_copy_is_in_both_places_and_listed_once() {
     assert_eq!((ids(&library), library.remote_only.len()), (vec![5], 0));
     assert_eq!(library.notes[0].problem, ScanProblem::DuplicateId(ClipId::from_u128(5)));
     assert_eq!(library.notes[0].path, game.join("a - Copy.json"));
-}
-
-/// Regression: an index of the build before the move may hold a sidecar parsed without the places
-/// the clip was moved away from, and its add-on would upload the clip to one of them again.
-#[test]
-fn an_index_from_before_the_moves_is_rebuilt() {
-    let scratch = Scratch::new("scan-index-v7");
-    let paths = scratch.paths();
-    write_clip(&paths, "a", &sidecar(1, "cs2", ClipKind::Auto, 1_000), b"video");
-    let entry = scan(&paths).entries.remove(0);
-    let left = copy_of(&entry, true).addon;
-    update_sidecar(&entry, |s| s.moved_from.push(left.clone())).unwrap();
-    scan(&paths);
-    let index = paths.library_index_file();
-    let mut old: serde_json::Value = serde_json::from_slice(&fs::read(&index).unwrap()).unwrap();
-    old["version"] = serde_json::json!(7);
-    old["entries"][0]["sidecar"].as_object_mut().unwrap().remove("moved_from");
-    fs::write(&index, serde_json::to_vec(&old).unwrap()).unwrap();
-    assert_eq!(scan(&paths).entries.remove(0).sidecar.moved_from, [left]);
 }

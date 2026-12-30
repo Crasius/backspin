@@ -106,7 +106,7 @@ fn answer(request: &str, objects: &BTreeMap<String, Vec<u8>>) -> (&'static str, 
     }
     match objects.get(name_of(request)) {
         Some(bytes) if bytes == b"refused" => ("403 Forbidden", Vec::new()),
-        Some(bytes) => ("206 Partial Content", bytes.clone()),
+        Some(bytes) => ("200 OK", bytes.clone()),
         None => ("404 Not Found", Vec::new()),
     }
 }

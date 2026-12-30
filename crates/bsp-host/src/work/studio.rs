@@ -14,7 +14,7 @@ use backspin_contract::{Blob, answer};
 use bsp_i18n::t;
 use bsp_model::clip::Sidecar;
 use bsp_model::time::{Clock as _, QpcClock, utc_offset_minutes};
-use bsp_store::library::{self, ClipEntry};
+use bsp_store::library::{self, ClipEntry, ClipName};
 use bsp_store::{AppPaths, settings_file};
 use bsp_studio::worker::Recorder;
 use bsp_studio::{Cancel, Made, Studio};
@@ -113,7 +113,7 @@ impl bsp_studio::Library for Parts {
         })
     }
 
-    fn place(&self, sidecar: &Sidecar) -> io::Result<PathBuf> {
+    fn place(&self, sidecar: &Sidecar) -> io::Result<ClipName> {
         let paths = self.paths.clone();
         let paths = paths.with_storage(&settings_file::load(&self.paths).settings.storage);
         let local = QpcClock.wall_now().with_offset_minutes(utc_offset_minutes());

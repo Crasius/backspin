@@ -1,7 +1,9 @@
 //! The starts of add-ons and their ends.
 //!
 //! - **An add-on is started at the first thing it is needed for** ([`Core::wake`]) and rests again
-//!   when nothing of it is left to look at or to wait for ([`Core::may_rest`]).
+//!   when nothing of it is left to look at or to wait for ([`Core::may_rest`]), and nothing came
+//!   for a while after that ([`Core::rest_later`]): who opens a menu and then the next, or goes
+//!   from clip to clip, starts it once.
 //! - **It ends as a whole**: its open operations are cancelled, its jobs leave the list, its
 //!   questions to the user close. When a view of it is open it starts again at once, since the
 //!   view is a need; three ends by itself within [`FAULTS_IN`] pause it until the user switches it
@@ -14,12 +16,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use backspin_contract::link::{Condition, FromHost};
+use backspin_contract::message::GameRun;
 use backspin_contract::op::FaultKind;
 use bsp_model::time::TimeSpan;
 
 use super::clients::show;
 use super::interfaces::Call;
-use super::{Core, Own, Up};
+use super::{Core, Own, Then, Untold, Up};
 use crate::library::fault;
 use crate::runner::input::Inputs;
 use crate::runner::mail::{Letter, Mail};
@@ -71,6 +74,7 @@ impl Core {
         let run = self.number;
         let own = self.addons.get_mut(id)?;
         let mail = Arc::new(Mail::default());
+        mail.stay(stays(own, self.games.iter().chain(&self.ending)));
         let (life, has_clips) = (Arc::<Life>::default(), Arc::<AtomicBool>::default());
         let storage = Arc::clone(&own.package);
         let start = Run {
@@ -94,7 +98,7 @@ impl Core {
             return None;
         }
         let openings = VecDeque::new();
-        own.up = Some(Up { run, mail: Arc::clone(&mail), life, has_clips, openings });
+        own.up = Some(Up { run, mail: Arc::clone(&mail), life, has_clips, openings, rests: None });
         if let Some(letter) = self.storage_letter(&storage) {
             mail.send(letter);
         }
@@ -108,13 +112,47 @@ impl Core {
         let Some(own) = self.addons.get(id) else { return false };
         let is_done =
             own.up.as_ref().is_some_and(|up| up.run == run && up.mail.is_quiet_since(until));
-        let runs = self.games.iter().chain(&self.ending).any(|run| own.games.contains(&run.game));
         is_done
-            && !runs
-            && !own.package.setup.works_in_background
+            && !stays(own, self.games.iter().chain(&self.ending))
             && !self.views.values().any(|open| open.addon == id)
             && !self.open.keys().any(|key| key.addon == id)
             && !self.calls.values().any(|call| call.provider == id)
+    }
+
+    /// It is done with everything up to `until`: it rests once nothing came for a while. A later
+    /// word of the same kind begins the while anew, so there is one time per add-on and nobody
+    /// looks.
+    pub(super) fn rest_later(&mut self, id: &str, run: u64, until: u64) {
+        if !self.may_rest(id, run, until) {
+            return;
+        }
+        let after = self.parts.rests_after;
+        if after.is_zero() {
+            return self.close(id);
+        }
+        let addon = id.to_owned();
+        let due = self.times.add(self.now(), after, Then::Rest { addon, run, until });
+        let up = self.current(id, run).and_then(|own| own.up.as_mut());
+        let before = up.and_then(|up| std::mem::replace(&mut up.rests, due));
+        if let Some(before) = before {
+            self.times.cancel(before);
+        }
+    }
+
+    /// The while is over. What came meanwhile, or is open now, keeps it.
+    pub(super) fn rest(&mut self, id: &str, run: u64, until: u64) {
+        if self.may_rest(id, run, until) {
+            self.close(id);
+        }
+    }
+
+    /// The games that run are others: those that ran on only for one hear that they may rest.
+    pub(super) fn games_let_rest(&self) {
+        for own in self.addons.values() {
+            if let Some(up) = &own.up {
+                up.mail.stay(stays(own, self.games.iter().chain(&self.ending)));
+            }
+        }
     }
 
     /// Ends a start and everything that belongs to it.
@@ -124,12 +162,15 @@ impl Core {
         // From here on nothing it still does counts, and only then may another start begin.
         up.life.end();
         up.mail.close();
+        if let Some(due) = up.rests {
+            self.times.cancel(due);
+        }
         self.leaving.insert((id.to_owned(), up.run));
         own.usage.memory.store(0, Ordering::Relaxed);
         if !matches!(own.condition, Condition::Cannot(_)) {
             own.condition = Condition::Resting;
         }
-        self.is_told_addons = false;
+        self.untold = self.untold.max(Untold::Stand);
         for (view, open) in self.views.iter().filter(|(_, open)| open.addon == id) {
             self.parts.shared.windows.forget(open.client, *view);
         }
@@ -158,9 +199,8 @@ impl Core {
     /// A start is over by its own fault. `is_thread_over`: that is its thread's last word; else
     /// the core ends it, and that word is still to come.
     pub(super) fn ended(&mut self, id: &str, run: u64, why: Option<String>, is_thread_over: bool) {
-        if self.current(id, run).is_none() {
-            return;
-        }
+        let Some(up) = self.current(id, run).and_then(|own| own.up.as_ref()) else { return };
+        let left = up.mail.events_left();
         self.close(id);
         if is_thread_over {
             self.leaving.remove(&(id.to_owned(), run));
@@ -173,16 +213,20 @@ impl Core {
         own.faults.retain(|at| now.since(*at) < FAULTS_IN);
         let is_paused = own.faults.len() >= FAULTS;
         own.condition = if is_paused { Condition::Paused(why) } else { Condition::Stopped(why) };
-        self.is_told_addons = false;
+        self.untold = self.untold.max(Untold::Stand);
         for open in self.views.iter().filter(|(_, open)| open.addon == id) {
             let (view, open) = open;
             if let Some(own) = self.parts.shared.windows.own(*view) {
                 self.send(open.client, &FromHost::Resting(own));
             }
         }
-        if !is_paused {
-            self.start_needed(id);
+        if is_paused {
+            return;
         }
+        for event in left {
+            self.wake(id, event);
+        }
+        self.start_needed(id);
     }
 
     /// Starts an add-on that somebody needs right now: it works in the background, or a view of
@@ -202,6 +246,12 @@ impl Core {
             self.wake(id, letter);
         }
     }
+}
+
+/// Whether an add-on runs on whatever its mail says: it works in the background, or one of `runs`
+/// is a game it brings.
+fn stays<'a>(own: &Own, mut runs: impl Iterator<Item = &'a GameRun>) -> bool {
+    own.package.setup.works_in_background || runs.any(|run| own.games.contains(&run.game))
 }
 
 #[cfg(test)]

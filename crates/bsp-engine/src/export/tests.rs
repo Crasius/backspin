@@ -33,10 +33,11 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 
 use backspin_contract::drawing::{Color, Drawing};
-use bsp_decode::test_support as decode_support;
+use bsp_decode::{EVERY, test_support as decode_support};
 use bsp_draw::reel::{Reel, Stands, Stretch, Writer};
 use bsp_media::test_support::{self, AAC_FRAME, TempDir, fixture, frames};
 use bsp_media::{
@@ -139,13 +140,13 @@ fn decoded(path: &Path, wanted: &[usize]) -> Vec<Nv12> {
     let mut sample = Vec::new();
     for index in clip.key..=last.min(clip.last) {
         clip.file.read_sample(clip.video, index, &mut sample).unwrap();
-        decoder.send(&mut sample, i64::try_from(index).unwrap()).unwrap();
-        while let Some(decoded) = decoder.receive().unwrap() {
-            keep(&decoded.into_host().unwrap());
+        decoder.send(&mut sample, i64::try_from(index).unwrap(), EVERY).unwrap();
+        while let Some(output) = decoder.receive(EVERY).unwrap() {
+            keep(&output.into_host().unwrap().unwrap());
         }
     }
-    while let Some(decoded) = decoder.drain().unwrap() {
-        keep(&decoded.into_host().unwrap());
+    while let Some(output) = decoder.drain(EVERY).unwrap() {
+        keep(&output.into_host().unwrap().unwrap());
     }
     pictures.into_iter().map(|picture| picture.expect("every wanted frame decodes")).collect()
 }
@@ -189,6 +190,7 @@ fn pattern_picture(clip: &Clip, index: usize) -> Nv12 {
 
 #[test]
 fn the_decode_thread_hands_on_each_frame_the_pick_shows_from_the_keyframe_before_the_part() {
+    static DRAWN: AtomicUsize = AtomicUsize::new(0);
     let dir = TempDir::new("export-decode-thread");
     let source = pattern_clip(&dir, &[]);
     // Frames 35 to 64: five frames after the clip's second keyframe.
@@ -205,14 +207,17 @@ fn the_decode_thread_hands_on_each_frame_the_pick_shows_from_the_keyframe_before
     // A decoder that hands each frame out two sends late, as AMF and oneVPL may; the pattern
     // backend fails a send that breaks the contract (a sample before the header or the
     // keyframe, a gap).
-    let mut decoder =
-        decoder_on(&decode_support::delayed(2), &clip).unwrap_or_else(|_| panic!("opens"));
+    let gpu = decode_support::counting(2, &DRAWN);
+    let mut decoder = decoder_on(&gpu, &clip).unwrap_or_else(|_| panic!("opens"));
     // The second pass of a size's fit loop runs on the same decoder, flushed.
     for again in [false, true] {
         let part = Part { source: &source, range, again };
         let got = handed_on(part, &pick, &mut decoder, &blank);
         let numbers: Vec<usize> = got.iter().map(|(number, _)| *number).collect();
         assert_eq!(numbers, shown, "pass after another: {again}");
+        // The frames between the keyframe and the part, and those the rate leaves out, are
+        // decoded but never leave the decoder.
+        assert_eq!(DRAWN.swap(0, Ordering::Relaxed), shown.len(), "pass after another: {again}");
         for (number, picture) in &got {
             let wanted = pattern_picture(&clip, clip.first + number);
             assert!(picture.luma() == wanted.luma(), "frame {number}: its sample's luma");

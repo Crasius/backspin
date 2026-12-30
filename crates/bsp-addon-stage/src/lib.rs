@@ -29,7 +29,7 @@ use std::rc::Rc;
 use backspin::Addon;
 use backspin::test::Bare;
 use backspin_contract::clip::{ClipId, Time};
-use backspin_contract::link::{About, AddonState, Condition, FromHost, ShownWall, ToHost};
+use backspin_contract::link::{About, AddonState, Condition, FromHost, ShownWall, ToHost, Whose};
 use backspin_contract::message::{Changed, FromAddon, Level, Ticket, ToAddon, ViewId};
 use backspin_contract::op::{Answer, ClipOp, Fault, FaultKind, Op, Question, Words};
 use backspin_contract::package::Package;
@@ -617,7 +617,7 @@ impl Link for Stage {
                     self.say(FromHost::Done(view));
                 }
             }
-            ToHost::Run { addon, contribution, about } => {
+            ToHost::Run(Whose { addon, contribution, about, .. }) => {
                 let subject = self.0.clips.borrow().subject(&addon, about);
                 if let Some(subject) = subject {
                     self.tell(&addon, ToAddon::Run { contribution, subject });

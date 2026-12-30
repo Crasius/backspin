@@ -327,8 +327,7 @@ impl Places {
     /// Picks a contribution that runs: a menu entry, a command, a tool.
     pub fn run(&self, added: &Added, about: About) {
         self.picked.set(None);
-        let (addon, contribution) = (added.addon.clone(), added.contribution.id.clone());
-        self.link.send(ToHost::Run { addon, contribution, about });
+        self.link.send(ToHost::Run(added.whose(about)));
     }
 }
 

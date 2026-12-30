@@ -435,6 +435,7 @@ impl Places {
                 Rc::new(Added {
                     addon: addon.package.id.clone(),
                     addon_name: addon.package.name.clone(),
+                    stamp: addon.stamp,
                     contribution,
                 })
             }));
@@ -636,7 +637,7 @@ mod tests {
 
     use super::*;
     use crate::limits;
-    use crate::menu::{Choice, Whose};
+    use crate::menu::Choice;
 
     /// A host the test plays by hand.
     #[derive(Clone, Default)]
@@ -819,7 +820,7 @@ mod tests {
             let places = Places::new(Box::new(ByHand::default()), Box::new(kept.clone()));
             let contribution = Contribution::new("page", Place::Page, "Matches");
             let (addon, addon_name) = ("matches".to_owned(), "Matches".to_owned());
-            let added = Added { addon, addon_name, contribution };
+            let added = Added { addon, addon_name, stamp: 0, contribution };
             assert_eq!(places.show(&added, About::None), None);
             assert_eq!(kept.load("matches/page/").as_deref(), Some([].as_slice()));
         }
@@ -841,9 +842,8 @@ mod tests {
     /// What is gone by the time the user picks it does nothing, and they are told.
     #[test]
     fn a_pick_in_a_menu_goes_to_the_answer_the_user_read_or_nowhere() {
-        let (host, places, _, view) = page();
-        let (addon, contribution) = ("matches".to_owned(), "page".to_owned());
-        let whose = Whose { addon, contribution, about: About::None };
+        let (host, places, added, view) = page();
+        let whose = added.whose(About::None);
         assert!(places.answer_of(&whose).is_none(), "nothing is said yet");
         let answers = |revisions: std::ops::RangeInclusive<u64>| {
             for revision in revisions {
@@ -857,7 +857,7 @@ mod tests {
             let said = host.said.borrow_mut().pop();
             let was_sent = match said {
                 Some(ToHost::Act { revision, action: 7, .. }) => Some(revision),
-                Some(ToHost::Run { .. }) => Some(0),
+                Some(ToHost::Run(_)) => Some(0),
                 _ => None,
             };
             (was_sent, places.take_failed().len())
@@ -884,6 +884,21 @@ mod tests {
 
         let runs = Choice { whose: whose.clone(), entry: None };
         assert_eq!(picks(&runs), (Some(0), 0));
+        places.set_hidden(vec!["matches/page".to_owned()]);
+        assert_eq!(picks(&runs), (None, 1), "the user hid it");
+        places.set_hidden(Vec::new());
+        let told = |change: &dyn Fn(&mut AddonState)| {
+            let mut addons = places.addons().to_vec();
+            change(&mut addons[0]);
+            host.next.borrow_mut().push_back(FromHost::Addons(addons));
+            places.begin_frame();
+        };
+        told(&|own| own.condition = Condition::Paused("too often".to_owned()));
+        assert_eq!(picks(&runs), (None, 1), "it would not start");
+        told(&|own| (own.condition, own.stamp) = (Condition::Working, 2));
+        let read =
+            Choice { whose: places.at(&Place::Page, None)[0].whose(About::None), entry: None };
+        assert_eq!((picks(&runs), picks(&read)), ((None, 1), (Some(0), 0)), "another package");
         places.switch("matches", false);
         assert_eq!((picks(&runs), picks(&of(now))), ((None, 1), (None, 1)), "it is off");
     }

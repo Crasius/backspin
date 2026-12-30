@@ -18,7 +18,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use backspin_contract::link::{
-    About, AddonState, Condition, FromHost, JobState, SPEAKS, ToHost, Who,
+    About, AddonState, Condition, FromHost, JobState, SPEAKS, ToHost, Who, Whose,
 };
 use backspin_contract::message::{Changed, ToAddon, ViewId};
 use backspin_contract::op::FaultKind;
@@ -33,6 +33,7 @@ use crate::keep::By;
 use crate::library::fault;
 use crate::runner::clicks::Click;
 use crate::runner::mail::Letter;
+use crate::runner::start_of;
 use crate::work::Key;
 
 /// How long the host stays without a client: an app that is started again finds it as it was.
@@ -104,7 +105,6 @@ impl Core {
         }
     }
 
-    #[expect(clippy::too_many_lines, reason = "one arm for each message")]
     pub(super) fn told(&mut self, client: ClientId, message: ToHost) {
         // A program says first who it is; one of another contract never gets that far.
         if !self.clients.contains_key(&client) && !matches!(message, ToHost::Hello { .. }) {
@@ -125,21 +125,10 @@ impl Core {
             ToHost::Act { view, revision, action, value, by_itself } => {
                 let Some(&view) = self.view_of.get(&(client, view)) else { return };
                 let Some(id) = self.views.get(&view).map(|open| open.addon.clone()) else { return };
-                // An act never starts one: what it means went with the start that drew it.
-                let click =
-                    if by_itself { self.passed(client, &id) } else { self.clicked(client, &id) };
-                if let Some(click) = click {
-                    let act = Letter::Act { click, view, revision, action, value };
-                    self.wake(&id, act);
-                }
+                let click = Click { window: client, number: 0, is_waited_for: !by_itself };
+                self.act(&id, Letter::Act { click, view, revision, action, value });
             }
-            ToHost::Run { addon, contribution, about } => {
-                self.start(&addon);
-                if let Some(click) = self.clicked(client, &addon) {
-                    let wall = self.parts.shared.wall();
-                    self.wake(&addon, Letter::Run { click, contribution, about, wall });
-                }
-            }
+            ToHost::Run(whose) => self.picked(client, whose),
             ToHost::Answer { ask, result } => self.answered(client, ask, result),
             ToHost::Progress { ask, data } => {
                 if let Some(Ask { asker: Asker::Addon(key), .. }) = self.asks.get(&ask) {
@@ -198,6 +187,50 @@ impl Core {
             }
             ToHost::Day => self.everybody_hears(&ToAddon::Changed(Changed::Day)),
         }
+    }
+
+    /// The user did something in what the add-on `id` showed. It never starts one: what it means
+    /// went with the start that drew it.
+    fn act(&mut self, id: &str, act: Letter) {
+        let Letter::Act { click, view, revision, action, value } = act else { return };
+        let up = self.addons.get(id).and_then(|own| own.up.as_ref());
+        let is_its = up.is_some_and(|up| up.run == start_of(revision));
+        let window = click.window;
+        let own = match (is_its, click.is_waited_for) {
+            (true, true) => self.clicked(window, id),
+            (true, false) => self.passed(window, id),
+            (false, true) => return self.is_stale(window, id),
+            (false, false) => None,
+        };
+        if let Some(click) = own {
+            self.wake(id, Letter::Act { click, view, revision, action, value });
+        }
+    }
+
+    /// Runs what the user picked, where that is what they read ([`Whose`]).
+    fn picked(&mut self, window: ClientId, whose: Whose) {
+        let Whose { addon, stamp, contribution, about, .. } = whose;
+        let is_it = |own: &Own| stamp == 0 || stamp == own.found.stamp;
+        let runs = self.addons.get(&addon).is_some_and(is_it) && self.start(&addon).is_some();
+        let Some(click) = runs.then(|| self.clicked(window, &addon)).flatten() else {
+            return self.is_stale(window, &addon);
+        };
+        let wall = self.parts.shared.wall();
+        self.wake(&addon, Letter::Run { click, contribution, about, wall });
+    }
+
+    /// The user picked something that is not there any more, or is something else by now: nothing
+    /// is done, and `window` says so.
+    fn is_stale(&self, window: ClientId, id: &str) {
+        let text = t!("pick.gone").to_owned();
+        let is_recorder = self.clients.get(&window).is_some_and(|own| own.who == Who::Recorder);
+        let message = if is_recorder {
+            FromHost::Say { from: self.name_of(id), text, is_warning: true }
+        } else {
+            let (addon, what, detail) = (id.to_owned(), "pick".to_owned(), String::new());
+            FromHost::Failed { addon, what, text, detail }
+        };
+        self.send(window, &message);
     }
 
     /// The user did something of a running add-on; it may open one thing for it.
@@ -424,6 +457,7 @@ impl Core {
     fn state(&self, own: &Own, package: Package) -> AddonState {
         AddonState {
             package,
+            stamp: own.found.stamp,
             folder: own.found.folder.display().to_string(),
             is_on: own.choice.is_on(&own.found),
             condition: self.condition(own),

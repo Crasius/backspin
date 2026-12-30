@@ -272,7 +272,7 @@ fn load_addons(paths: &AppPaths, programs: &Path, host: Option<&HostLink>) -> Ve
     if let Some(host) = host {
         host.needs(bsp_games::Needs::of(on.iter().map(|own| &own.package)));
     }
-    added::entries(on.iter().map(|own| &own.package), bsp_i18n::language().tag)
+    added::entries(on.iter().map(|own| (&own.package, own.stamp)), bsp_i18n::language().tag)
 }
 
 fn log_tuning(tuning: &bsp_process::Tuning) {

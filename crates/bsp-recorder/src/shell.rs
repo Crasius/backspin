@@ -427,7 +427,7 @@ impl ShellState {
             }
             MenuCommand::Added(index) => {
                 if let Some(own) = pages.into_entry(index) {
-                    self.push(ControlMsg::Added(own));
+                    self.push(ControlMsg::Added(Box::new(own.whose)));
                 }
             }
             MenuCommand::StartRecording => self.push(ControlMsg::Record { stop: None, at }),

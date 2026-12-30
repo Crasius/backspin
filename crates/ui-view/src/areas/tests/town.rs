@@ -130,7 +130,7 @@ pub(super) fn owner(id: &'static str, opens: &[&'static str]) -> Who {
 impl Who {
     pub fn added(&self) -> Added {
         let (addon, addon_name) = (self.id.to_owned(), self.id.to_owned());
-        Added { addon, addon_name, contribution: self.own.clone() }
+        Added { addon, addon_name, stamp: 0, contribution: self.own.clone() }
     }
 
     pub fn for_game(mut self, game: &str) -> Self {

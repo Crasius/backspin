@@ -34,6 +34,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use backspin_contract::link::Whose;
 use bsp_ipc::{ClientId, Command, FromClient, RunningProgram};
 use bsp_model::control::{AnalogKeyboard, PipelineEvent, PipelineSink};
 use bsp_model::game::GameId;
@@ -43,7 +44,6 @@ use bsp_model::time::{Clock, Timestamp};
 
 use crate::control::{CodecStep, PresenceEvent};
 use crate::tray::Balloon;
-use crate::tray::added::Added;
 
 /// Messages queued before input is refused. Our own limit: the control thread handles a message
 /// in microseconds, so 64 waiting means it is stuck.
@@ -85,7 +85,7 @@ pub enum ControlMsg {
         record: bool,
     },
     /// The entry of an add-on in the tray menu.
-    Added(Added),
+    Added(Box<Whose>),
     /// Something an add-on says about that entry, for the user.
     Said(Balloon),
     /// Quit from the tray menu, a `WM_CLOSE` to the recorder's window (the shell) or the end of

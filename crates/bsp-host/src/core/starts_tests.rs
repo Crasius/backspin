@@ -13,7 +13,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
 use backspin_contract::clip::ClipId;
-use backspin_contract::link::{About, Condition, FromHost, SPEAKS, ToHost, Who};
+use backspin_contract::link::{About, Condition, FromHost, SPEAKS, ToHost, Who, Whose};
 use backspin_contract::message::{Changed, FromAddon, Ticket, ToAddon, ViewId, topic};
 use backspin_contract::op::Question;
 use backspin_contract::package::{Package, Permission, Setup, Wish};
@@ -627,4 +627,56 @@ fn the_app_hears_why_an_add_on_stopped_before_its_next_start_is_up_and_shows_som
     let FromHost::Stand(addons) = next else { panic!("{next:?} came first") };
     let condition = &addons[0].condition;
     assert!(matches!(condition, Condition::Stopped(why) if why.contains("unreachable")));
+}
+
+/// Regression: what the user picked was dropped without a word where its add-on was paused or had
+/// been replaced since they read it, and a replaced one ran something else under the old words.
+#[test]
+fn a_pick_goes_to_the_package_that_was_read_or_its_window_hears_that_it_is_gone() {
+    let (_own, pipe, made) = with_one("stale-pick", module::page(), &module::showing(1, ""));
+    let Made { mut core, arrived, events: _events, server: _server } = made;
+    let (_app, notices) = window(&mut core, &arrived, &pipe);
+    let client = *core.clients.keys().next().unwrap();
+    core.switch("bad", true);
+    let stamp = core.addons["bad"].found.stamp;
+    let runs = |core: &mut Core, stamp: u64| {
+        let (addon, contribution) = ("bad".to_owned(), "page".to_owned());
+        core.told(client, ToHost::Run(Whose { addon, stamp, contribution, ..Whose::default() }));
+    };
+    let is_gone = || {
+        let failed =
+            |notice: &FromHost| matches!(notice, FromHost::Failed { what, .. } if what == "pick");
+        notices.iter().find(failed).is_some()
+    };
+    runs(&mut core, stamp + 1);
+    assert!(core.addons["bad"].up.is_none(), "it is not even started for it");
+    assert!(is_gone());
+
+    runs(&mut core, stamp);
+    let run = core.addons["bad"].up.as_ref().expect("it runs").run;
+    let (view, about) = (ViewId(1), About::None);
+    let (addon, contribution) = ("bad".to_owned(), "page".to_owned());
+    core.told(client, ToHost::Show { view, addon, contribution, about });
+    let act = |revision: u64, by_itself: bool| ToHost::Act {
+        view,
+        revision,
+        action: 0,
+        value: Value::None,
+        by_itself,
+    };
+    // The start before this one drew it, and starts are counted above an add-on's own revisions.
+    core.told(client, act((run - 1) << 32 | 1, false));
+    assert!(is_gone());
+
+    core.addons.get_mut("bad").unwrap().found.stamp += 1;
+    core.close("bad");
+    core.addons.get_mut("bad").unwrap().condition = Condition::Paused("it broke".to_owned());
+    core.told(client, act(run << 32 | 1, true));
+    runs(&mut core, stamp + 1);
+    assert!(core.addons["bad"].up.is_none());
+    assert!(is_gone(), "a paused one says so too");
+    core.switch("bad", false);
+    core.tell();
+    let picks = notices.try_iter().filter(|own| matches!(own, FromHost::Failed { .. }));
+    assert_eq!(picks.count(), 0, "a pointer that only passed over it picked nothing");
 }

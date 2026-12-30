@@ -85,6 +85,27 @@ pub struct ShownWall {
     pub all: u32,
 }
 
+/// Something of an add-on as the user read it, for whoever carries out a pick of it later: a line
+/// of a menu that was open meanwhile, a button in a bar, an entry of the tray. It names all that was
+/// read, so either exactly that is still there or nothing is done.
+///
+/// The package says where it stands: a contribution has one place.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Whose {
+    pub addon: String,
+    /// The package it is of ([`AddonState::stamp`]); zero for a tool that does not know.
+    #[serde(skip_serializing_if = "is_default")]
+    pub stamp: u64,
+    /// Its contribution, or the action of a storage.
+    pub contribution: String,
+    /// What it is about; clips are those it was offered for.
+    pub about: About,
+    /// The work it is about, for one that stops that.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub job: Option<u64>,
+}
+
 /// Who opened the pipe.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Who {
@@ -121,11 +142,9 @@ pub enum ToHost {
         /// click stands behind what the add-on does then.
         by_itself: bool,
     },
-    Run {
-        addon: String,
-        contribution: String,
-        about: About,
-    },
+    /// The user picked something that runs. Where it is gone by now, or another one, nothing runs
+    /// and whoever sent this hears so.
+    Run(Whose),
     /// The answer to a [`FromHost::Ask`].
     Answer {
         ask: u64,
@@ -335,6 +354,9 @@ pub struct Answered {
 #[serde(default)]
 pub struct AddonState {
     pub package: Package,
+    /// What tells this package from every other one of its id that was here before or comes after.
+    #[serde(skip_serializing_if = "is_default")]
+    pub stamp: u64,
     /// Its folder.
     pub folder: String,
     pub is_on: bool,

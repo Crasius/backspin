@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 pub use backspin_contract::package::{CODE_FILE, COMPILED_FILE, PACKAGE_FILE};
 use backspin_contract::package::{Package, Permission, is_id};
@@ -48,6 +49,9 @@ const MOST_CODE: u64 = 16 << 20;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Found {
     pub package: Package,
+    /// What tells it from every other package of its id: its description, and its code by length
+    /// and time, so every program that reads it says the same.
+    pub stamp: u64,
     pub folder: PathBuf,
     /// Whether it came with Backspin.
     pub is_ours: bool,
@@ -162,25 +166,51 @@ fn in_folder(folder: &Path, is_ours: bool) -> Vec<Found> {
 /// What the package in `folder` says of itself, or why nobody can read it, for the user; `None`
 /// for a folder that is no package.
 pub fn described(folder: &Path) -> Option<Result<Package, String>> {
+    description(folder).map(|own| own.and_then(|bytes| understood(folder, &bytes)))
+}
+
+/// The bytes of a description, as [`described`] says.
+fn description(folder: &Path) -> Option<Result<Vec<u8>, String>> {
     let file = folder.join(PACKAGE_FILE);
     let read = fs::metadata(&file).and_then(|own| {
         let is_small = own.len() <= MOST_DESCRIPTION;
         is_small.then(|| fs::read(&file)).ok_or(io::ErrorKind::FileTooLarge)?
     });
-    let damaged = |error: &dyn std::error::Error| {
-        tracing::warn!("{} does not read: {error}", file.display());
-        t!("package.damaged").to_owned()
-    };
-    let bytes = match read {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
-        Err(error) => return Some(Err(damaged(&error))),
-        Ok(bytes) => bytes,
-    };
-    Some(serde_json::from_slice(&bytes).map_err(|error| {
+    match read {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        read => Some(read.map_err(|error| damaged(folder, &error))),
+    }
+}
+
+fn understood(folder: &Path, bytes: &[u8]) -> Result<Package, String> {
+    serde_json::from_slice(bytes).map_err(|error| {
         // One of another generation may say things nobody knows here.
-        let own = serde_json::from_slice::<Generation>(&bytes).ok();
-        own.and_then(|own| stranger(own.contract)).unwrap_or_else(|| damaged(&error))
-    }))
+        let own = serde_json::from_slice::<Generation>(bytes).ok();
+        own.and_then(|own| stranger(own.contract)).unwrap_or_else(|| damaged(folder, &error))
+    })
+}
+
+fn damaged(folder: &Path, error: &dyn std::error::Error) -> String {
+    tracing::warn!("{} in {} does not read: {error}", PACKAGE_FILE, folder.display());
+    t!("package.damaged").to_owned()
+}
+
+/// [`Found::stamp`] of the package in `folder` with this description.
+fn stamp(folder: &Path, description: &[u8]) -> u64 {
+    let code = fs::metadata(folder.join(CODE_FILE)).ok();
+    let length = code.as_ref().map_or(0, fs::Metadata::len);
+    let time = code.and_then(|own| own.modified().ok()?.duration_since(UNIX_EPOCH).ok());
+    let time = time.map_or(0, |own| own.as_nanos());
+    let sum = mixed(FNV, description);
+    // Zero says that nobody knows.
+    mixed(mixed(sum, &length.to_le_bytes()), &time.to_le_bytes()).max(1)
+}
+
+/// FNV-1a, which only has to tell an add-on's own things apart.
+const FNV: u64 = 0xcbf2_9ce4_8422_2325;
+
+fn mixed(sum: u64, bytes: &[u8]) -> u64 {
+    bytes.iter().fold(sum, |sum, byte| (sum ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3))
 }
 
 /// What every description says, whatever else is in it.
@@ -198,7 +228,9 @@ fn stranger(contract: u32) -> Option<String> {
 /// The package in `folder`; `None` for a folder that is none.
 pub fn read(folder: &Path, is_ours: bool) -> Option<Found> {
     let name = folder.file_name()?.to_string_lossy().into_owned();
-    let (package, problem) = match described(folder)? {
+    let description = description(folder)?;
+    let stamp = description.as_ref().map_or(0, |bytes| stamp(folder, bytes));
+    let (package, problem) = match description.and_then(|bytes| understood(folder, &bytes)) {
         Ok(mut package) => {
             package.setup.skip_unknown();
             let problem = problem_of(&package, folder, &name, is_ours);
@@ -211,7 +243,7 @@ pub fn read(folder: &Path, is_ours: bool) -> Option<Found> {
         Some(_) if package.id != name => Package { id: name.clone(), name, ..package },
         _ => package,
     };
-    Some(Found { package, folder: folder.to_owned(), is_ours, problem, was_on: false })
+    Some(Found { package, stamp, folder: folder.to_owned(), is_ours, problem, was_on: false })
 }
 
 fn problem_of(package: &Package, folder: &Path, name: &str, is_ours: bool) -> Option<String> {
@@ -256,9 +288,7 @@ pub fn file_name(name: &str) -> String {
         }
     }
     if spelled.len() > LONGEST {
-        // FNV-1a: it only has to tell an add-on's own names apart.
-        let mix = |sum: u64, byte| (sum ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
-        let sum = name.bytes().fold(0xcbf2_9ce4_8422_2325, mix);
+        let sum = mixed(FNV, name.as_bytes());
         spelled.truncate(LONGEST - 17);
         put(&mut spelled, format_args!("~{sum:016x}"));
     }
@@ -404,6 +434,31 @@ mod tests {
             let found = read(&user.join(id), false).unwrap();
             assert_eq!((found.package.id.as_str(), found.problem.as_deref()), (id, Some(expected)));
         }
+    }
+
+    /// Every program that reads a package says the same of it, and something else of one that was put
+    /// in its place, also where that has the same words.
+    #[test]
+    fn a_stamp_is_of_one_package_and_of_no_other() {
+        let scratch = Scratch::new("stamps");
+        let user = scratch.paths().user_packages_dir();
+        let own = |name: &str| format!(r#"{{"id":"a","name":"{name}","contract":{CONTRACT}}}"#);
+        let stamp = || read(&user.join("a"), false).unwrap().stamp;
+        put(&user, "a", &own("A"));
+        let bare = stamp();
+        assert!(bare > 0 && bare == stamp());
+        let code = user.join("a").join(CODE_FILE);
+        fs::write(&code, "one").unwrap();
+        let first = stamp();
+        let file = fs::File::options().write(true).open(&code).unwrap();
+        let later =
+            file.metadata().unwrap().modified().unwrap() + std::time::Duration::from_secs(1);
+        file.set_modified(later).unwrap();
+        let second = stamp();
+        put(&user, "a", &own("B"));
+        let mut all = vec![bare, first, second, stamp()];
+        all.dedup();
+        assert_eq!(all.len(), 4, "{all:?}");
     }
 
     /// It was made for a Backspin with more areas and groups: what it has beside that works here too.

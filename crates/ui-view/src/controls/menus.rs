@@ -12,7 +12,7 @@ use bsp_view::Stage as _;
 use egui::{Context, Event, Key, KeyboardShortcut, Modifiers, Rect, Response, Ui};
 use ui_widgets::controls::menu;
 
-use crate::menu::{Choice, Line, Rests, Whose, held, lines_by, show as shown};
+use crate::menu::{Choice, Line, Rests, held, lines_by, show as shown};
 use crate::painter::{Drawer, Hand};
 
 /// What a pick of an entry does.
@@ -70,12 +70,10 @@ pub(crate) fn show(hand: &mut Hand<'_, '_>, ui: &Ui, owner: &Response, entries: 
 fn opened(hand: &Hand<'_, '_>, entries: &[MenuEntry]) -> Vec<Line<Picked>> {
     let Hand { added, about, painter, .. } = hand;
     let answer = painter.places.answer_in(added, about).filter(|_| hand.is_heard());
-    let whose = || Whose {
-        addon: added.addon.clone(),
-        contribution: added.contribution.id.clone(),
-        about: (*about).clone(),
+    let choice = |action| {
+        let whose = added.whose((*about).clone());
+        Choice { whose, entry: answer.map(|answer| (answer, action)) }
     };
-    let choice = |action| Choice { whose: whose(), entry: answer.map(|answer| (answer, action)) };
     let runs = |action| Then::Runs(choice(action), None);
     let mut all = lines_by(entries, &|own| pick(own, runs));
     if answer.is_none() {

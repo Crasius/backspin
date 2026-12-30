@@ -338,7 +338,7 @@ impl Keeper {
                 self.needs.hears_games() && !(before.is_empty() && runs.is_empty())
             }
             ToHost::Saved { .. } => self.needs.hears_clips(),
-            ToHost::Run { .. } => !self.needs.is_nothing(),
+            ToHost::Run(_) => !self.needs.is_nothing(),
             _ => false,
         }
     }

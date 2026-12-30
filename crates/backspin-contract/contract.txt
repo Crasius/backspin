@@ -333,6 +333,12 @@ ShownWall
   shown_by?: Option<String>
   clips?: Vec<ClipId>
   all?: u32
+Whose
+  addon?: String
+  stamp?: u64
+  contribution?: String
+  about?: About
+  job?: Option<u64>
 Who
   | App
   | Recorder
@@ -342,7 +348,7 @@ ToHost
   | Show view: ViewId addon: String contribution: String about: About
   | Hide (ViewId)
   | Act view: ViewId revision: u64 action: u32 value: Value by_itself: bool
-  | Run addon: String contribution: String about: About
+  | Run (Whose)
   | Answer ask: u64 result: Result<Blob, Fault>
   | Progress ask: u64 data: Blob
   | ClipsChanged (Vec<ClipId>)
@@ -389,6 +395,7 @@ Answered
   result: Result<Blob, Fault>
 AddonState
   package?: Package
+  stamp?: u64
   folder?: String
   is_on?: bool
   condition?: Condition

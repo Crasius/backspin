@@ -4,14 +4,15 @@
 //! other add-ons have there. A storage that is on is in that group for every clip, whether it takes
 //! this one or not, so the menu looks the same for all of them. Its other entries follow the group.
 //!
-//! One that has not answered for all of the clips has its row in Uploads, resting; what it offers
-//! comes into that row.
+//! One that has not answered for all of the clips has its row in Uploads, resting, and nothing else;
+//! what it offers comes into that row. So every entry a user can pick says which clips it is for
+//! ([`Whose::about`]), and a pick goes to those of them whose offer still has it ([`takes`]).
 
 use backspin_contract::group::{Group, Known, Step};
 use bsp_model::ids::ClipId;
-use ui_view::menu::{Line, Rests, Waits};
+use ui_view::menu::{Line, Rests, Waits, Whose};
 
-use crate::ui::added::menu::Part;
+use crate::ui::added::menu::{Part, about};
 use crate::ui::card::{self, Copies, Offer, Storage};
 use crate::ui::tile::Ask;
 
@@ -22,12 +23,16 @@ pub(super) fn of(
     clip: ClipId,
     joined: &[ClipId],
 ) -> (Vec<Part>, Vec<Line<Ask>>) {
+    let own = [clip];
+    let clips = if joined.is_empty() { &own } else { joined };
     let mut offers = in_menu(copies, clip, joined);
+    // The app's own job is known without an answer.
+    offers.retain(|offer| offer.job.is_some() || has_answered(copies, &offer.addon, clips));
     let upload = |storage: Storage| {
         let at = offers.iter().position(|offer| is_upload(offer) && offer.addon == storage.id);
         let line = match at.map(|at| offers.remove(at)) {
-            Some(offer) => Some(upload(&storage, offer)),
-            None if has_answered(copies, &storage.id, (clip, joined)) => None,
+            Some(offer) => Some(upload(&storage, line(copies, offer, (clip, clips)))),
+            None if has_answered(copies, &storage.id, clips) => None,
             None => Some(Line {
                 label: storage.name.clone(),
                 rests: Rests::Silent,
@@ -40,7 +45,8 @@ pub(super) fn of(
         Part { addon: storage.addon, name: storage.name, group, line }
     };
     let uploads = copies.storages().into_iter().map(upload).collect();
-    (uploads, offers.into_iter().map(line).collect())
+    let others = offers.into_iter().map(|offer| line(copies, offer, (clip, clips)));
+    (uploads, others.collect())
 }
 
 /// What the storage `id` offers now that it has answered, as lines for its row in Uploads: none
@@ -51,24 +57,28 @@ pub(super) fn answered(
     (clip, joined): (ClipId, &[ClipId]),
     shown: &[Line<Ask>],
 ) -> Option<Vec<Line<Ask>>> {
-    if !has_answered(copies, id, (clip, joined)) {
+    let own = [clip];
+    let clips = if joined.is_empty() { &own } else { joined };
+    if !has_answered(copies, id, clips) {
         return None;
     }
     let is_shown = |offer: &Offer| {
-        shown.iter().any(|line| matches!(&line.pick, Some(Ask::Addon(own)) if is_same(own, offer)))
+        shown.iter().any(|line| matches!(&line.pick, Some(Ask::Stored(own)) if is_it(offer, own)))
     };
     let mut offers = in_menu(copies, clip, joined);
     offers.retain(|offer| offer.addon == id && !is_shown(offer));
     let storage = copies.storages().into_iter().find(|own| own.id == id);
-    Some(match (&mut offers[..], storage) {
-        ([only], Some(storage)) if is_upload(only) => vec![upload(&storage, std::mem::take(only))],
-        _ => offers.into_iter().map(line).collect(),
+    let is_one = matches!(&offers[..], [only] if is_upload(only));
+    let lines = offers.into_iter().map(|offer| line(copies, offer, (clip, clips)));
+    Some(match storage.filter(|_| is_one) {
+        Some(storage) => lines.map(|line| upload(&storage, line)).collect(),
+        None => lines.collect(),
     })
 }
 
 /// Whether the storage `id` said for every clip of the menu what it offers.
-fn has_answered(copies: &dyn Copies, id: &str, (clip, joined): (ClipId, &[ClipId])) -> bool {
-    std::iter::once(&clip).chain(joined).all(|clip| copies.answered(id, *clip))
+fn has_answered(copies: &dyn Copies, id: &str, clips: &[ClipId]) -> bool {
+    clips.iter().all(|&clip| copies.answered(id, clip))
 }
 
 fn is_upload(offer: &Offer) -> bool {
@@ -76,14 +86,20 @@ fn is_upload(offer: &Offer) -> bool {
 }
 
 /// The upload of `storage` in the group: its name there, and the storage's own words alone.
-fn upload(storage: &Storage, offer: Offer) -> Line<Ask> {
-    let line = line(offer);
+fn upload(storage: &Storage, line: Line<Ask>) -> Line<Ask> {
     Line { alone: line.label, label: storage.name.clone(), ..line }
 }
 
-fn line(offer: Offer) -> Line<Ask> {
-    let rests = offer.disabled.clone().map_or(Rests::No, Rests::Because);
-    Line { rests, ..Line::new(offer.label.clone(), Ask::Addon(offer)) }
+/// The line of `offer` in the menu of `clip`, which is about `clips`: it is for that clip, or for
+/// each of them that offers it, and for no clip that does not.
+fn line(copies: &dyn Copies, offer: Offer, (clip, clips): (ClipId, &[ClipId])) -> Line<Ask> {
+    let Offer { addon, action, label, disabled, for_selection, job } = offer;
+    let mut whose = Whose { addon, contribution: action, job, ..Whose::default() };
+    let mut for_these = if for_selection { clips.to_vec() } else { vec![clip] };
+    for_these.retain(|&own| takes(copies, own, &whose));
+    whose.about = about(&for_these);
+    let rests = disabled.map_or(Rests::No, Rests::Because);
+    Line { rests, ..Line::new(label, Ask::Stored(whose)) }
 }
 
 /// The add-ons' entries the menu of `clip` shows: its own, all but the delete of a copy, then
@@ -113,13 +129,14 @@ fn is_same(one: &Offer, other: &Offer) -> bool {
     one.addon == other.addon && one.action == other.action
 }
 
-/// Whether picking `offer` on the selection acts on `clip`: the clip offers the
-/// entry itself, enabled, or its add-on's offer for it has not come yet, and it decides.
-pub(in crate::ui) fn takes(copies: &dyn Copies, clip: ClipId, offer: &Offer) -> bool {
-    if !copies.answered(&offer.addon, clip) {
-        return true;
-    }
-    copies.offers(clip).iter().any(|own| is_same(own, offer) && own.disabled.is_none())
+/// Whether `offer` is what `whose` names, about the same job.
+fn is_it(offer: &Offer, whose: &Whose) -> bool {
+    (&offer.addon, &offer.action, offer.job) == (&whose.addon, &whose.contribution, whose.job)
+}
+
+/// Whether a pick of `whose` goes to `clip`: the clip offers exactly that now, enabled.
+pub(in crate::ui) fn takes(copies: &dyn Copies, clip: ClipId, whose: &Whose) -> bool {
+    copies.offers(clip).iter().any(|own| is_it(own, whose) && own.disabled.is_none())
 }
 
 #[cfg(test)]
@@ -129,8 +146,10 @@ mod tests {
     use bsp_model::ids::ClipId;
     use bsp_store::library::ClipEntry;
 
-    use super::{in_menu, takes};
+    use super::{in_menu, line, takes};
+    use crate::ui::added::menu::clips_in;
     use crate::ui::card::{Copies, DELETE_REMOTE, Live, Offer, Storage};
+    use crate::ui::tile::Ask;
 
     /// What one add-on answered for each clip; a clip without an entry was not answered for.
     struct Answered(HashMap<ClipId, Vec<Offer>>);
@@ -216,17 +235,24 @@ mod tests {
         assert_eq!(labels(&in_menu(&copies, id(2), &[])), ["Remove from this PC"]);
     }
 
-    /// A picked entry acts on the clips that offer it, enabled, and on those nobody answered
-    /// for, whose add-on decides; never on a clip whose answer lacks it.
+    /// An entry is for the clips that offer it, enabled, as the menu shows it: never for one whose
+    /// answer lacks it or is not there. What was picked goes to those of them that still have it.
     #[test]
-    fn a_picked_entry_takes_the_clips_that_offer_it_and_the_unanswered_ones() {
-        let copies = answered();
-        let upload = offer("upload_now", "Upload to B2", true);
-        let back = offer("bring_back", "Move back to this PC", true);
-        let taken = |offer: &Offer| -> Vec<u128> {
-            (1..=6).filter(|n| takes(&copies, id(*n), offer)).collect()
+    fn an_entry_is_for_the_clips_that_offered_it_and_a_pick_for_those_that_still_do() {
+        let mut copies = answered();
+        let all: Vec<ClipId> = (1..=6).map(id).collect();
+        let whose = |offer: Offer, clip: u128| match line(&copies, offer, (id(clip), &all)).pick {
+            Some(Ask::Stored(whose)) => whose,
+            other => panic!("{other:?}"),
         };
-        assert_eq!(taken(&upload), [1, 6], "not the clips that are up, away or resting");
-        assert_eq!(taken(&back), [3, 4, 6]);
+        let upload = whose(offer("upload_now", "Upload to B2", true), 2);
+        let back = whose(offer("bring_back", "Move back to this PC", true), 3);
+        assert_eq!(clips_in(&upload.about), [id(1)], "not those that are up, away or resting");
+        assert_eq!(clips_in(&back.about), [id(3), id(4)]);
+        let one = whose(offer("remove_from_pc", "Remove from this PC", false), 2);
+        assert_eq!(clips_in(&one.about), [id(2)]);
+
+        copies.0.insert(id(3), Vec::new());
+        assert!(!takes(&copies, id(3), &back) && takes(&copies, id(4), &back));
     }
 }

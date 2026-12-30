@@ -346,7 +346,8 @@ impl Painter<'_> {
 /// The contribution a sheet's view stands for ([`Places::show_sheet`]).
 fn sheet(addon: &str, addon_name: &str, id: &str) -> Added {
     let contribution = Contribution::new(id, Place::Sheet, "");
-    Added { addon: addon.to_owned(), addon_name: addon_name.to_owned(), contribution }
+    let (addon, addon_name) = (addon.to_owned(), addon_name.to_owned());
+    Added { addon, addon_name, stamp: 0, contribution }
 }
 
 /// What is left to do with a view that is measured.

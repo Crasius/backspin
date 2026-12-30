@@ -596,3 +596,47 @@ fn an_order_is_among_an_add_ons_own() {
     page.step();
     assert!(at(&page, "Second").bottom() <= at(&page, "First").top(), "the last one is outermost");
 }
+
+/// Regression: the rows of "More" were made anew in every frame and picked by their place. Somebody
+/// before the one under the pointer went, and the click opened the next one.
+#[test]
+fn a_pick_in_more_opens_what_was_read_or_nothing() {
+    let all = |pen: bool| {
+        let pen = pen.then(|| who("pen", Stands::Beside, CONTROLS));
+        let others = ["guide", "notes"].map(|id| who(id, Stands::Beside, CONTROLS));
+        let coach = who("coach", Stands::Instead, PLAYER);
+        std::iter::once(coach).chain(pen).chain(others).collect::<Vec<_>>()
+    };
+    let mut page = page_with(all(true));
+    for (id, says) in [("pen", "A pen"), ("guide", "A guide"), ("notes", "Some notes")] {
+        page.state().shows(id, words(says));
+    }
+    page.state().shows("coach", coach());
+    page.step();
+    page.step();
+    let open = |page: &mut Page| {
+        page.get_by_label("More").click();
+        page.run();
+    };
+    open(&mut page);
+    let (guide, notes) = (at(&page, "The guide"), at(&page, "The notes"));
+    page.state().there_are(all(false));
+    page.step();
+    assert_eq!([at(&page, "The guide"), at(&page, "The notes")], [guide, notes], "nothing moves");
+    page.get_by_label("The guide").click();
+    page.run();
+    assert!(says(&page, "A guide") && !says(&page, "Some notes"));
+
+    // The guide itself goes while its row stands there.
+    page.key_press(Key::Escape);
+    page.run();
+    open(&mut page);
+    let mut left = all(false);
+    left.remove(1);
+    page.state().there_are(left);
+    page.step();
+    page.get_by_label("The guide").click();
+    page.run();
+    assert!(!says(&page, "A guide") && !says(&page, "Some notes"));
+    assert_eq!(page.state().places.take_failed().len(), 1, "the user hears that it is gone");
+}

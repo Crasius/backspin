@@ -2,7 +2,7 @@
 //! what is kept, and what they hand it: who added something, and what an add-on asks for.
 
 use backspin_contract::clip::ClipId;
-use backspin_contract::link::{FromHost, ToHost};
+use backspin_contract::link::{About, FromHost, ToHost, Whose};
 use backspin_contract::op::Op;
 use backspin_contract::place::Contribution;
 use egui::{Id, Rect};
@@ -27,7 +27,17 @@ pub trait Kept {
 pub struct Added {
     pub addon: String,
     pub addon_name: String,
+    /// The package it is of ([`AddonState::stamp`](backspin_contract::link::AddonState::stamp)).
+    pub stamp: u64,
     pub contribution: Contribution,
+}
+
+impl Added {
+    /// Its name for a pick later on, about this.
+    pub fn whose(&self, about: About) -> Whose {
+        let (addon, contribution) = (self.addon.clone(), self.contribution.id.clone());
+        Whose { addon, stamp: self.stamp, contribution, about, job: None }
+    }
 }
 
 /// Where on the screen something of an add-on was picked ([`super::Places::picked_at`]).

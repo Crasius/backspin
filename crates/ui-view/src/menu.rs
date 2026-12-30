@@ -10,14 +10,14 @@
 //!   it.
 //! - **What several add-ons have is merged** ([`bsp_groups`]) as the menu opens; [`stand`] makes
 //!   its rows lines.
-//! - **A pick goes to what the user read** ([`Choice`]): that add-on, that subject, that answer and
-//!   that entry in it. Where that is gone by then nothing runs, and the user is told
-//!   ([`Places::choose`](crate::Places::choose)).
+//! - **A pick goes to what the user read** ([`Choice`]): that package of the add-on ([`Whose`]),
+//!   that subject, that answer and that entry in it. Where that is gone by then nothing runs, and
+//!   the user is told ([`Places::choose`](crate::Places::choose)).
 
 use std::sync::Arc;
 
 use backspin_contract::group::Group;
-use backspin_contract::link::About;
+pub use backspin_contract::link::Whose;
 use backspin_contract::view::MenuEntry;
 use bsp_groups::{Merged, Own, Row};
 use bsp_i18n::t;
@@ -27,14 +27,6 @@ use ui_widgets::controls::menu::{self, Entry, Menu, Pick};
 
 use crate::look;
 use crate::places::Answer;
-
-/// Something of an add-on, and what it is about.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Whose {
-    pub addon: String,
-    pub contribution: String,
-    pub about: About,
-}
 
 /// What a line of an add-on's does: it runs the contribution, or an entry of what that answered.
 #[derive(Clone, Debug, PartialEq, Eq)]

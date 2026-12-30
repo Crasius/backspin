@@ -256,6 +256,8 @@ impl Board {
             }
         }
         self.state = Some(LinkState::Gone(sentence));
+        // What it offered went with it; the one that comes next says its own.
+        self.actions.clear();
         self.asked.clear();
         self.watching = false;
         self.slots.clear();

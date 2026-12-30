@@ -4,6 +4,7 @@
 
 mod groups;
 mod menu;
+mod picks;
 
 use std::fs;
 use std::path::PathBuf;

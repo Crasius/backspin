@@ -195,6 +195,7 @@ fn the_clip_menu_holds_the_add_ons_entries_and_hands_the_pick_to_the_app() {
         addon: AddonId::cloud_s3().as_str().to_owned(),
         action: "upload_now".to_owned(),
         then_delete: false,
+        job: None,
     };
     assert_eq!(asks, [expected]);
     harness.get_by_label_contains("Round 2,").click_secondary();
@@ -208,16 +209,15 @@ fn the_clip_menu_holds_the_add_ons_entries_and_hands_the_pick_to_the_app() {
 
 /// With a multi-selection both the upload and Bring back are in the menu as soon as one selected
 /// clip offers either, whichever clip the menu opened on. Round 1 offers the upload, Round 2 (up
-/// already) neither, Round 3 (only on its copy) Bring back, and nobody answered for Round 4. Each
-/// pick asks for the clips that offer it and for the unanswered one, whose add-on decides; an entry
-/// for one clip stays with its clip.
+/// already) neither, Round 3 (only on its copy) Bring back, and Round 4 has nothing. Each pick asks
+/// for the clips that offer it and for no other; an entry for one clip stays with its clip.
 #[test]
 fn a_selected_clips_menu_holds_the_upload_and_bring_back_of_the_selection() {
     let scratch = Scratch::new("places-selection-both");
     Clip::new(4).write(&scratch.paths());
     let mut copies = copies();
     let back = Offer { for_selection: true, ..offer("bring_back", "Move back to this PC") };
-    copies.offers.insert(id(3), vec![back]);
+    copies.offers.extend([(id(3), vec![back]), (id(4), Vec::new())]);
     let mut harness = started(&scratch, Some(copies));
     harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
     harness.run();
@@ -245,9 +245,8 @@ fn a_selected_clips_menu_holds_the_upload_and_bring_back_of_the_selection() {
         clips.sort_unstable();
         clips
     };
-    let on = |action: &str, clips: [u128; 2]| clips.map(|clip| (clip, action.to_owned()));
-    assert_eq!(picked(&mut harness, 3, "Upload now"), on("upload_now", [1, 4]));
-    assert_eq!(picked(&mut harness, 1, "Move back to this PC"), on("bring_back", [3, 4]));
+    assert_eq!(picked(&mut harness, 3, "Upload now"), [(1, "upload_now".to_owned())]);
+    assert_eq!(picked(&mut harness, 1, "Move back to this PC"), [(3, "bring_back".to_owned())]);
     assert_eq!(picked(&mut harness, 2, "Remove from this PC"), [(2, "remove_from_pc".to_owned())]);
     // Outside the selection a menu holds its own clip's entries only.
     harness.key_press(egui::Key::Escape);

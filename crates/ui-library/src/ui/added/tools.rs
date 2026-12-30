@@ -16,7 +16,7 @@ use egui::{Align, Layout, Rect, Ui};
 use ui_theme::theme::icons::Icon;
 use ui_theme::theme::tokens;
 use ui_view::Added;
-use ui_view::menu::{Choice, Line, Whose};
+use ui_view::menu::{Choice, Line};
 use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::dropdown::{self, Look};
 use ui_widgets::controls::tabs::{self, Segments};
@@ -171,11 +171,7 @@ fn button(row: &Row<Rc<Added>>) -> Button<'_> {
 
 /// A tool as a line under the button of its group.
 fn line(added: &Added) -> Line<Ask> {
-    let whose = Whose {
-        addon: added.addon.clone(),
-        contribution: added.contribution.id.clone(),
-        about: About::Wall,
-    };
+    let whose = added.whose(About::Wall);
     let own = &added.contribution;
     let line = Line::new(&own.title, Ask::Added(Choice { whose, entry: None }));
     Line { icon: own.icon.as_ref().and_then(|icon| Icon::named(&icon.0)), ..line }

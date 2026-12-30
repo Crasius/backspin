@@ -2,7 +2,9 @@
 //! replacement put nowhere. A menu lists it by its titles, and the one that is picked opens over
 //! the button as it was found out with the area ([`super::composed`]): its view, or for what is no
 //! view of its own the part of the app it stands in. Rows that read the same say whose they are, and
-//! those of one add-on where they stand.
+//! those of one add-on where they stand. The menu holds its rows as every other does
+//! ([`crate::menu`]): who answers while it is open moves nothing in it, and what is gone by the
+//! time it is picked opens nothing else.
 //!
 //! It belongs to the replacement: while that is only painted, the button rests and nothing is open.
 
@@ -11,10 +13,11 @@ use egui::{Align, Id, Layout, Rect, Response, Ui, UiBuilder, vec2};
 use ui_theme::theme::icons;
 use ui_theme::theme::tokens;
 use ui_widgets::controls::buttons::Button;
-use ui_widgets::controls::menu::{self, Entry};
+use ui_widgets::controls::menu::toggle_below;
 
 use super::composed::{LeftOut, Opens};
 use super::{Stand, Walk, ask_view, draw_view};
+use crate::menu::{self, Line, Whose};
 use crate::painter::{Painter, Paints};
 use crate::popup;
 use crate::stage::eid;
@@ -24,7 +27,11 @@ pub(super) const HEIGHT: f32 = tokens::SPACE_XS + tokens::CONTROL_HEIGHT_SMALL;
 /// How wide a part of the app stands in the popover, where the window has room for it.
 const PART: f32 = 640.0;
 
-/// What is open: the add-on, its contribution, and the area that stands in.
+/// One of them, and the area it stands in, as a row of the menu says it.
+type Name = (Whose, String);
+
+/// What is open: the add-on, its contribution and the area that stands in. It stays open while what
+/// it is about becomes something else.
 type Opened = Option<[String; 3]>;
 
 /// How wide a part of the app stands in the popover now.
@@ -36,7 +43,11 @@ fn id(stand: &Stand<'_>) -> Id {
     eid(stand.at.id).with("more")
 }
 
-fn name_of(own: &LeftOut) -> [String; 3] {
+fn name_of(own: &LeftOut) -> Name {
+    (own.added.whose(own.about.clone()), own.area.clone())
+}
+
+fn place_of(own: &LeftOut) -> [String; 3] {
     [&own.added.addon, &own.added.contribution.id, &own.area].map(Clone::clone)
 }
 
@@ -62,16 +73,19 @@ pub(super) fn show(
         return;
     }
     if response.clicked() {
-        menu::toggle_below(ui, &response);
+        toggle_below(ui, &response);
     }
-    let titles: Vec<String> = left_out.iter().map(|own| title(own, left_out)).collect();
-    let entries: Vec<Entry<'_>> = titles.iter().map(|own| Entry::item(own)).collect();
+    let line = |own| Line::new(title(own, left_out), name_of(own));
+    let held = menu::held(ui, &response, || [left_out.iter().map(line).collect::<Vec<_>>()]);
+    let picked = held.and_then(|held| menu::show(ui, &response, &*held.what));
     let mut opened: Opened = ui.data(|data| data.get_temp(id)).flatten();
-    if let Some(own) = menu::context_menu(ui, &response, entries).and_then(|at| left_out.get(at)) {
-        opened = Some(name_of(own));
+    if let Some(name) = picked {
+        match left_out.iter().find(|own| name_of(own) == name) {
+            Some(own) => opened = Some(place_of(own)),
+            None => painter.places.says_gone(&name.0.addon),
+        }
     }
-    let shown = left_out.iter().zip(&titles);
-    let shown = shown.into_iter().find(|(own, _)| opened.as_ref() == Some(&name_of(own)));
+    let shown = left_out.iter().find(|own| opened.as_ref() == Some(&place_of(own)));
     if shown.is_none_or(|own| over(ui, painter, stand, own, &response)) {
         if shown.is_some() {
             ui.memory_mut(|memory| memory.request_focus(response.id));
@@ -85,7 +99,7 @@ pub(super) fn show(
 pub(super) fn go(ui: &Ui, painter: &mut Painter<'_>, stand: &mut Stand<'_>, walk: &mut Walk<'_>) {
     let opened: Opened = ui.data(|data| data.get_temp(id(stand))).flatten();
     let Some(opened) = opened else { return };
-    let Some(own) = stand.own.left_out.iter().find(|own| name_of(own) == opened) else { return };
+    let Some(own) = stand.own.left_out.iter().find(|own| place_of(own) == opened) else { return };
     let at = stand.at.leaves_out(&own.area, &own.about);
     match &own.opens {
         Opens::Itself(level) => {
@@ -145,12 +159,13 @@ fn over(
     ui: &Ui,
     painter: &mut Painter<'_>,
     stand: &mut Stand<'_>,
-    (own, title): (&LeftOut, &String),
+    own: &LeftOut,
     button: &Response,
 ) -> bool {
     let ctx = ui.ctx();
-    let id = button.id.with(("over", name_of(own)));
-    let frame = popup::Frame { id, title, anchor: button.rect };
+    let title = title(own, &stand.own.left_out);
+    let id = button.id.with(("over", place_of(own)));
+    let frame = popup::Frame { id, title: &title, anchor: button.rect };
     let measuring = frame.measuring(ctx);
     let at = stand.at.leaves_out(&own.area, &own.about);
     // As high as it is, or as the window lets it be.

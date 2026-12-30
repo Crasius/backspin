@@ -20,6 +20,7 @@
 //! - What an entry opens stands at the tile, the button or the heading it was picked on
 //!   ([`Places::picked_at`]).
 
+use std::borrow::Cow;
 use std::rc::Rc;
 
 use backspin_contract::clip::ClipId as ContractClip;
@@ -61,8 +62,35 @@ pub(in crate::ui) struct Target<'a> {
     pub at: Option<ClipId>,
     /// The game all of them are of; none where they are of several.
     pub game: Option<&'a str>,
-    /// A change of one of the clips is being saved.
+    pub common: Cow<'a, Common>,
+}
+
+/// What the app knows of the clips of a menu together, which an entry can rest for.
+#[derive(Clone, Debug, Default)]
+pub(in crate::ui) struct Common {
+    /// The video of each is on this PC.
+    pub is_here: bool,
+    /// The tracks of sound each of them has.
+    pub tracks: Vec<AudioTrackKind>,
+    /// A change of one of them is being saved.
     pub is_saving: bool,
+}
+
+impl Common {
+    pub fn of(model: &Model, clips: &[ClipId]) -> Self {
+        let kinds = [AudioTrackKind::Game, AudioTrackKind::System, AudioTrackKind::Microphone];
+        let have = |kind: &AudioTrackKind| {
+            clips.iter().all(|&clip| {
+                let entry = model.entry(clip);
+                entry.is_some_and(|own| own.sidecar.audio.iter().any(|track| track.kind == *kind))
+            })
+        };
+        Self {
+            is_here: clips.iter().all(|&clip| model.is_here(clip)),
+            tracks: kinds.into_iter().filter(have).collect(),
+            is_saving: clips.iter().any(|&clip| model.is_pending(clip)),
+        }
+    }
 }
 
 impl<'a> Target<'a> {
@@ -74,8 +102,8 @@ impl<'a> Target<'a> {
         at: Option<ClipId>,
     ) -> Self {
         let game = game_of(clips.iter().filter_map(|&clip| model.entry(clip)));
-        let is_saving = clips.iter().any(|&clip| model.is_pending(clip));
-        Self { places, place, model, clips, at, game, is_saving }
+        let common = Cow::Owned(Common::of(model, clips));
+        Self { places, place, model, clips, at, game, common }
     }
 }
 
@@ -97,23 +125,25 @@ impl Target<'_> {
 
     /// Whether `own` can be done to all of these clips, as far as the app knows it.
     pub fn can(&self, own: &Contribution) -> bool {
-        self.clips_of(own).is_some_and(|clips| self.why(own, clips).is_none())
-            && !(own.changes_clip && self.is_saving)
+        self.clips_of(own).is_some_and(|clips| self.rests(own, clips) == Rests::No)
     }
 
-    /// What a pick of `added` on all of these clips does.
-    pub fn choice(&self, added: &Added) -> Choice {
-        Choice { whose: whose_on(added, self.clips), entry: None }
+    /// Whether `own` rests on these clips, and why, as far as the app knows it without asking. Its
+    /// line, its button and its key all go by this, as they are drawn and once more as the user
+    /// picks them ([`choose`]).
+    fn rests(&self, own: &Contribution, clips: &[ClipId]) -> Rests {
+        match self.why(own, clips) {
+            Some(why) => Rests::Because(why.get().to_owned()),
+            None if !(own.changes_clip && self.common.is_saving) => Rests::No,
+            None if clips.len() > 1 => Rests::Because(SAVING.get().to_owned()),
+            None => Rests::Silent,
+        }
     }
 
     /// The line of an entry that runs, on `clips`.
     fn runs(&self, added: &Added, clips: &[ClipId]) -> Line<Ask> {
-        let line = self.line(&added.contribution, clips.len());
-        if let Some(why) = self.why(&added.contribution, clips) {
-            return line.because(why.get());
-        }
         let pick = Some(Ask::Added(Choice { whose: whose_on(added, clips), entry: None }));
-        Line { pick, ..line }
+        Line { pick, ..self.line(&added.contribution, clips) }
     }
 
     /// The line of an entry with a button in the bar of the selection.
@@ -121,8 +151,19 @@ impl Target<'_> {
         self.runs(added, self.clips)
     }
 
-    /// The line of `own` on `count` clips, which nothing can pick yet.
-    fn line(&self, own: &Contribution, count: usize) -> Line<Ask> {
+    /// Whether the button of `own` in that bar rests, and why: as its line does.
+    pub fn rests_in_bar(&self, own: &Contribution) -> Rests {
+        self.rests(own, self.clips)
+    }
+
+    /// What a pick of `added` on all of these clips stands for.
+    pub fn choice(&self, added: &Added) -> Choice {
+        Choice { whose: whose_on(added, self.clips), entry: None }
+    }
+
+    /// The line of `own` on `clips`, which nothing can pick yet.
+    fn line(&self, own: &Contribution, clips: &[ClipId]) -> Line<Ask> {
+        let count = clips.len();
         let words = own.title_of_many.as_str();
         let many = (count > 1 && !words.is_empty()).then(|| counted(words, count));
         // Under the word of a group it is called by its title, also on several clips.
@@ -131,11 +172,7 @@ impl Target<'_> {
         } else {
             (own.title.clone(), many.unwrap_or_else(|| own.alone.clone()))
         };
-        let rests = match own.changes_clip && self.is_saving {
-            true if count > 1 => Rests::Because(SAVING.get().to_owned()),
-            true => Rests::Silent,
-            false => Rests::No,
-        };
+        let rests = self.rests(own, clips);
         let key = own.key.clone().unwrap_or_default();
         Line { label, alone, key, rests, ..Line::default() }
     }
@@ -168,7 +205,7 @@ impl Target<'_> {
             asked.push(whose.clone());
             let Some((content, answer)) = answer else {
                 let waits = Some(Waits::View(whose));
-                let line = self.line(own, clips.len());
+                let line = self.line(own, clips);
                 let line = Line { rests: Rests::Silent, waits, ..line };
                 parts.push(part(own.group.as_ref(), Some(line)));
                 continue;
@@ -187,7 +224,12 @@ impl Target<'_> {
 
     /// Why the entry `own` rests on these clips, as far as the app knows it without asking.
     fn why(&self, own: &Contribution, clips: &[ClipId]) -> Option<Text> {
-        if own.needs_video && !clips.iter().all(|&clip| self.model.is_here(clip)) {
+        let common = if clips.len() == self.clips.len() {
+            Cow::Borrowed(&*self.common)
+        } else {
+            Cow::Owned(Common::of(self.model, clips))
+        };
+        if own.needs_video && !common.is_here {
             return Some(if clips.len() > 1 { NOT_ALL_HERE } else { NOT_HERE });
         }
         let kind = match own.needs_track? {
@@ -196,11 +238,7 @@ impl Target<'_> {
             Track::Microphone => AudioTrackKind::Microphone,
             Track::Newer => return Some(NO_TRACK),
         };
-        let has_track = |clip: &ClipId| {
-            let entry = self.model.entry(*clip);
-            entry.is_some_and(|entry| entry.sidecar.audio.iter().any(|track| track.kind == kind))
-        };
-        (!clips.iter().all(has_track)).then_some(NO_TRACK)
+        (!common.tracks.contains(&kind)).then_some(NO_TRACK)
     }
 }
 
@@ -225,8 +263,7 @@ fn picks(whose: &Whose, answer: ui_view::places::Answer) -> impl Fn(u32) -> Ask 
 
 /// The view or the action of `added` about `clips`.
 fn whose_on(added: &Added, clips: &[ClipId]) -> Whose {
-    let (addon, contribution) = (added.addon.clone(), added.contribution.id.clone());
-    Whose { addon, contribution, about: about(clips) }
+    added.whose(about(clips))
 }
 
 /// What an add-on has for a group of a menu, or that it has nothing there now.
@@ -331,7 +368,7 @@ fn plain(lines: Vec<Line<Ask>>) -> Vec<Line<Ask>> {
     lines.into_iter().map(line).collect()
 }
 
-fn about(clips: &[ClipId]) -> About {
+pub(in crate::ui) fn about(clips: &[ClipId]) -> About {
     About::Clips(clips.iter().map(|clip| ContractClip(clip.as_u128())).collect())
 }
 
@@ -345,9 +382,30 @@ pub(in crate::ui) fn ask(target: &Target<'_>) {
     }
 }
 
-/// Does what the user picked at `owner`, which gets the focus back when what opens there closes.
-pub(in crate::ui) fn choose(places: &Places, choice: &Choice, (at, from): (Rect, Option<Id>)) {
-    places.choose(choice);
+/// The clips something in a menu is about.
+pub(in crate::ui) fn clips_in(about: &About) -> Vec<ClipId> {
+    let About::Clips(clips) = about else { return Vec::new() };
+    clips.iter().map(|clip| ClipId::from_u128(clip.0)).collect()
+}
+
+/// Does what the user picked at `owner`, which gets the focus back when what opens there closes. What
+/// a line of its kind rests for can have come since it was drawn: then nothing is done either.
+pub(in crate::ui) fn choose(
+    (places, model): (&Places, &Model),
+    choice: &Choice,
+    (at, from): (Rect, Option<Id>),
+) {
+    let whose = &choice.whose;
+    let clips = clips_in(&whose.about);
+    let rests = |own: Rc<Added>| {
+        let target = Target::of((places, own.contribution.place.clone()), model, &clips, None);
+        target.rests(&own.contribution, &clips) != Rests::No
+    };
+    if !clips.is_empty() && places.named(whose).is_some_and(rests) {
+        places.says_gone(&whose.addon);
+    } else {
+        places.choose(choice);
+    }
     places.picked_at(at, from);
 }
 
@@ -391,7 +449,7 @@ pub(in crate::ui) fn keys(ui: &Ui, page: &mut Page<'_>, asked: KeyTurn) {
                 None => (Rect::from_center_size(ctx.content_rect().center(), Vec2::ZERO), None),
             };
             let choice = Choice { whose: whose_on(&added, &clips), entry: None };
-            choose(places, &choice, owner);
+            choose((places, page.model), &choice, owner);
             return;
         }
     }
@@ -419,7 +477,7 @@ pub(in crate::ui) fn heading(
         return false;
     }
     if let Some(Ask::Added(choice)) = menu::show(ui, owner, &blocks) {
-        choose(places, &choice, (owner.rect, Some(owner.id)));
+        choose((places, target.model), &choice, (owner.rect, Some(owner.id)));
     }
     true
 }
@@ -447,11 +505,7 @@ fn heading_blocks(mut stood: Stood) -> [Vec<Line<Ask>>; 3] {
 
 /// The view the heading `group` is from.
 fn whose(group: &Said) -> Whose {
-    Whose {
-        addon: group.added.addon.clone(),
-        contribution: group.added.contribution.id.clone(),
-        about: group.about.clone(),
-    }
+    group.added.whose(group.about.clone())
 }
 
 /// The own entries of `group`, as the add-on answered them last. What the wall shows can be older

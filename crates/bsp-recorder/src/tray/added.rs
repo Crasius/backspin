@@ -14,6 +14,7 @@
 //! is more stands on a page of its own behind the last line, "More".
 
 use backspin_contract::group::Known;
+use backspin_contract::link::Whose;
 use backspin_contract::package::Package;
 use backspin_contract::place::{Contribution, Place};
 use bsp_groups::{Own, Row};
@@ -30,31 +31,33 @@ pub const MOST: usize = 12;
 /// An entry of an add-on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Added {
-    pub addon: String,
-    pub contribution: String,
+    pub whose: Whose,
     /// What the user reads.
     pub title: String,
 }
 
-/// What the add-ons `on` put into the menu, in the language `tag`.
-pub fn entries<'a>(on: impl IntoIterator<Item = &'a Package>, tag: &str) -> Vec<Row<Added>> {
+/// What the add-ons `on` put into the menu, each with its stamp (`bsp_store::packages`), in the
+/// language `tag`.
+pub fn entries<'a>(on: impl IntoIterator<Item = (&'a Package, u64)>, tag: &str) -> Vec<Row<Added>> {
     let is_own = |own: &&Contribution| own.place == Place::Tray;
-    let has_own = |package: &&Package| package.setup.contributions.iter().any(|own| is_own(&own));
-    let mut packages: Vec<Package> =
-        on.into_iter().filter(has_own).map(|own| own.in_language(tag)).collect();
-    packages.sort_by_key(|own| own.name.to_lowercase());
-    let own = packages.iter().flat_map(|package| {
+    let has_own =
+        |(package, _): &(&Package, u64)| package.setup.contributions.iter().any(|own| is_own(&own));
+    let on = on.into_iter().filter(has_own);
+    let mut packages: Vec<(Package, u64)> =
+        on.map(|(own, stamp)| (own.in_language(tag), stamp)).collect();
+    packages.sort_by_key(|(own, _)| own.name.to_lowercase());
+    let own = packages.iter().flat_map(|(package, stamp)| {
         let own = package.setup.contributions.iter().filter(is_own);
-        own.map(move |own| (package, own))
+        own.map(move |own| (package, *stamp, own))
     });
-    let merged = bsp_groups::merge(own.map(|(package, own)| Own {
+    let merged = bsp_groups::merge(own.map(|(package, stamp, own)| Own {
         addon: &package.id,
         addon_name: &package.name,
         order: own.order,
         group: own.group.as_ref(),
         can_stand_alone: !own.alone.is_empty(),
         size: 1,
-        what: Some((package, own)),
+        what: Some((package, stamp, own)),
     }));
     for left in &merged.left_out {
         tracing::warn!(addon = left.addon, why = left.why, "an entry or its group is left out");
@@ -63,13 +66,14 @@ pub fn entries<'a>(on: impl IntoIterator<Item = &'a Package>, tag: &str) -> Vec<
 }
 
 /// `row` with the words its entries have where they stand.
-fn called(row: Row<(&Package, &Contribution)>) -> Row<Added> {
+fn called(row: Row<(&Package, u64, &Contribution)>) -> Row<Added> {
     match row {
-        Row::One { what: (package, own), is_alone } => {
+        Row::One { what: (package, stamp, own), is_alone } => {
             let stands_alone = is_alone && !own.alone.is_empty();
             let title = if stands_alone { &own.alone } else { &own.title };
             let (addon, contribution) = (package.id.clone(), own.id.clone());
-            Row::One { what: Added { addon, contribution, title: title.clone() }, is_alone }
+            let whose = Whose { addon, stamp, contribution, ..Whose::default() };
+            Row::One { what: Added { whose, title: title.clone() }, is_alone }
         }
         Row::Group { key, word, icon, rows } => {
             let rows = rows.into_iter().map(called).collect();
@@ -245,7 +249,7 @@ mod tests {
             panic!("{label} runs no add-on")
         };
         let own = pages.clone().into_entry(index).unwrap();
-        [own.addon, own.contribution]
+        [own.whose.addon, own.whose.contribution]
     }
 
     /// Add-ons by their names, their entries by the order they give, and nothing of another place;
@@ -259,7 +263,7 @@ mod tests {
         let lamp = package("Lamp", vec![entry("off", "Off", 2), page, entry("on", "On", 1)]);
 
         let menu = own_menu();
-        let pages = Pages::new(&menu, &entries([&party, &lamp], "de"));
+        let pages = Pages::new(&menu, &entries([(&party, 1), (&lamp, 2)], "de"));
         let own = labels(&menu);
         let [head @ .., quit] = own.as_slice() else { panic!("a menu ends with Quit") };
         let expected = [head, &["On", "Off", "Party starten", "-"], &[*quit]].concat();
@@ -282,7 +286,7 @@ mod tests {
         ];
         let lamp = package("Lamp", vec![entry("off", "Lamp off", 0)]);
         let on = [&three[0], &lamp, &three[1], &three[2]];
-        let mut pages = Pages::new(&own_menu(), &entries(on, "en"));
+        let mut pages = Pages::new(&own_menu(), &entries(on.map(|own| (own, 0)), "en"));
         assert_eq!(added(&pages), ["Uploads", "Lamp off", "-"], "where the first of them stands");
         let menu = pages.here().to_vec();
 
@@ -296,7 +300,7 @@ mod tests {
         assert_eq!(picked(&pages, "Lamp off"), ["lamp", "off"]);
 
         // Two of them switched off: the last one says it all itself.
-        let pages = Pages::new(&own_menu(), &entries([&lamp, &three[1]], "en"));
+        let pages = Pages::new(&own_menu(), &entries([(&lamp, 0), (&three[1], 0)], "en"));
         assert_eq!(added(&pages), ["Lamp off", "Copy to the NAS", "-"]);
     }
 
@@ -305,7 +309,7 @@ mod tests {
     fn a_group_backspin_knows_reads_in_the_language_in_use() {
         bsp_i18n::set_language(bsp_i18n::Language::of_tag("de").unwrap());
         let two = [within(Known::Export, "YouTube", ""), within(Known::Export, "Discord", "")];
-        let pages = Pages::new(&own_menu(), &entries(&two, "de"));
+        let pages = Pages::new(&own_menu(), &entries(two.iter().map(|own| (own, 0)), "de"));
         assert_eq!(added(&pages), ["Exportieren", "-"]);
     }
 
@@ -314,7 +318,7 @@ mod tests {
     #[test]
     fn what_is_too_much_for_a_page_stands_under_more() {
         let many = (0..30).map(|at| entry(&format!("e{at}"), &format!("Entry {at}"), at)).collect();
-        let mut pages = Pages::new(&own_menu(), &entries([&package("Many", many)], "en"));
+        let mut pages = Pages::new(&own_menu(), &entries([(&package("Many", many), 0)], "en"));
         let mut found = Vec::new();
         for from in [own_menu().len() - 1, 2, 2] {
             let page = labels(pages.here());

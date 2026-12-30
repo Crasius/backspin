@@ -141,7 +141,7 @@ impl Staged {
                 let at = self.places.picked().unwrap_or(Picked { rect: middle, from: None });
                 let contribution = Contribution::new(id, Place::Sheet, title.clone());
                 let (addon, addon_name) = (ADDON.to_owned(), String::new());
-                let added = Added { addon, addon_name, contribution };
+                let added = Added { addon, addon_name, stamp: 0, contribution };
                 return self.sheets.push(Sheet { ask, at, title, added });
             }
             Op::CloseSheet { id } => {

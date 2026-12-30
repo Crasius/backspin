@@ -10,6 +10,7 @@
 //! The PNGs show the menu as drawn: Windows adds the outline's rounding and the shadow to the
 //! real window.
 
+use backspin_contract::link::Whose;
 use std::ffi::c_void;
 use std::io;
 use std::path::Path;
@@ -73,8 +74,11 @@ fn cases() -> Vec<(&'static str, Vec<MenuEntry>, Option<usize>)> {
     let aim = RecorderState::Buffering { game: GameId::new("FPSAimTrainer") };
     let own = |addon: &str, title: &str| Row::One {
         what: Added {
-            addon: addon.to_owned(),
-            contribution: "go".to_owned(),
+            whose: Whose {
+                addon: addon.to_owned(),
+                contribution: "go".to_owned(),
+                ..Whose::default()
+            },
             title: title.to_owned(),
         },
         is_alone: true,

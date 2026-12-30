@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
-use backspin_contract::link::{About, AddonState, FromHost, ShownWall, ToHost};
+use backspin_contract::link::{About, AddonState, FromHost, ShownWall, ToHost, Whose};
 use backspin_contract::message::ViewId;
 use backspin_contract::package::{Package, Setup};
 use backspin_contract::place::{Card, Content, Contribution, Place};
@@ -75,7 +75,7 @@ impl Link for Host {
                 }
             }
             ToHost::Wall(wall) => own.wall = Some(*wall),
-            ToHost::Run { contribution, about, .. } => {
+            ToHost::Run(Whose { contribution, about, .. }) => {
                 own.done.push(Done::Ran { contribution, about });
             }
             ToHost::Act { view, action, value, .. } => {

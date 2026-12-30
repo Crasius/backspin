@@ -49,7 +49,8 @@
 //! under the words of the first clip that offers it, an enabled one before a disabled one. So "Move
 //! back to this PC" may stand for a selection of which some copies will stay; each of those clips
 //! says so when its turn ends. Picked, such an entry acts on every selected clip that offers it
-//! ([`stored::takes`]). The add-ons are asked about every selected clip, in one ask per add-on however
+//! ([`stored::takes`]), so it rests until the add-on has said for each of them what it offers. The
+//! add-ons are asked about every selected clip, in one ask per add-on however
 //! large the selection (`bsp_ipc::storage::message::action`, One ask per menu), so the menu shows each
 //! entry some selected clip offers.
 //!

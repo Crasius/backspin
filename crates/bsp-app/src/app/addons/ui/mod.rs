@@ -122,10 +122,11 @@ impl ui_library::Copies for HostCopies<'_> {
 
     fn offers(&self, clip: ClipId) -> Vec<Offer> {
         let clip = clip.to_string();
-        let stop = self.addons.job_on(&clip).map(|(addon, _, action)| Offer {
+        let stop = self.addons.job_on(&clip).map(|(addon, job, action)| Offer {
             addon,
             action: STOP.to_owned(),
             label: stop_label(&action).to_owned(),
+            job: Some(job),
             ..Offer::default()
         });
         let offers = self.addons.offers(&clip).into_iter();
@@ -259,7 +260,8 @@ pub fn copy_line(
 }
 
 /// The action of the host's own entry that stops the app's job on a clip (module doc); it never
-/// goes to an add-on as an action (`Addons::stop_job`).
+/// goes to an add-on as an action (`Addons::stop_job`). It is about the job that ran as the menu
+/// opened, and stops no other.
 pub const STOP: &str = "bsp-app.stop-job";
 
 /// The Stop entry's words for a job running `action`: the verb of what it stops.
@@ -278,5 +280,5 @@ fn stop_label(action: &str) -> &'static str {
 fn offer_of(addon: String, action: Action) -> Offer {
     let for_selection = action.acts_on_selection();
     let Action { id, label, disabled } = action;
-    Offer { addon, action: id, label, disabled, for_selection }
+    Offer { addon, action: id, label, disabled, for_selection, job: None }
 }

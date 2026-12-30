@@ -16,7 +16,13 @@
   },
   "menu": {
     "nothing": "Aquí no hay nada para esto",
-    "gone": "El menú había cambiado. Ábrelo de nuevo."
+    "gone": "El menú había cambiado. Ábrelo de nuevo.",
+    "why": {
+      "not_here": "El video no está en esta PC.",
+      "not_all_here": "El video de un clip seleccionado no está en esta PC.",
+      "no_track": "El clip no tiene esa pista de sonido.",
+      "saving": "Todavía se está guardando un cambio en un clip seleccionado."
+    }
   },
   "number": {
     "less": "Bajar {name}",

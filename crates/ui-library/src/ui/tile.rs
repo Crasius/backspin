@@ -223,6 +223,12 @@ pub(super) enum Ask {
     Retry,
 }
 
+impl From<Choice> for Ask {
+    fn from(choice: Choice) -> Self {
+        Self::Added(choice)
+    }
+}
+
 /// A direction on the wall.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Step {

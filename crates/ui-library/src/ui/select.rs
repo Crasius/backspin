@@ -23,12 +23,12 @@ use ui_theme::keys;
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons};
 use ui_view::Added;
+use ui_view::menu::clips::Target;
 use ui_view::menu::{Choice, Rests};
 use ui_widgets::controls::buttons::{self, Button};
 use ui_widgets::elide;
 
 use super::Page;
-use super::added::menu::Target;
 use super::added::{buttons as own, menu};
 use super::dialog::Confirming;
 use crate::logic::Change;
@@ -78,7 +78,7 @@ pub(super) fn bar(ui: &mut Ui, row: Rect, page: &mut Page<'_>) {
         t!("select.star_name", count)
     };
     let delete_name = t!("select.delete_name", count);
-    let target = page.places.map(|places| picked.target(places, page.model, None));
+    let target = page.places.map(|places| picked.target(places));
     let asked = ui_widgets::within(ui, row, |ui| {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = tokens::SPACE_S;
@@ -129,12 +129,13 @@ fn added(ui: &mut Ui, target: &Target<'_>) -> Option<(Choice, (Rect, Option<Id>)
         let (choice, button) = match &row {
             Row::One { what, .. } => {
                 let own = &what.contribution;
-                let button = button(ui, (own, &target.rests_in_bar(own)), target.clips.len());
+                let clips = &target.clips;
+                let button = button(ui, (own, &clips.rests(own)), clips.ids.len());
                 (button.clicked().then(|| target.choice(what)), button)
             }
             Row::Group { word, icon, rows, .. } => {
                 let button = own::with_icon(Button::secondary(word).head(), icon.as_ref());
-                own::group(ui, button, rows, &|added: &Added| target.in_bar(added))
+                own::group(ui, button, rows, &|added: &Added| target.runs(added))
             }
         };
         picked = picked.or_else(|| Some((choice?, (button.rect, Some(button.id)))));

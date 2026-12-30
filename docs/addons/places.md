@@ -83,7 +83,7 @@ app.clip_menu("Send to Discord", Self::send).group(group::SHARE);
 | `group::MAKE` | makes something new from it | after Export and Re-encode |
 | `group::ABOUT` | shows what the clip belongs to: its match, its run | above Delete, between two lines |
 | `group::UPLOADS` | copies it to another place | one line "Uploads" below what makes something new, which opens them |
-| `group::EXPORT` | is a way for an export | under the presets of Export |
+| `group::EXPORT` | is a way for an export | under the presets of Export, also in the player and the trim, where it gets the whole clip too |
 
 An entry without a group stands above Delete. The entries of the first four stand in the menu itself, yours below each other in the order you add them. Where several add-ons have some, they fold into one line with the group's word. A key works for an entry that is folded away too. These menus show words alone, so an entry needs no icon.
 

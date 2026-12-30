@@ -16,7 +16,13 @@
   },
   "menu": {
     "nothing": "Hier gibt es dafür nichts",
-    "gone": "Das Menü hatte sich geändert. Öffne es noch einmal."
+    "gone": "Das Menü hatte sich geändert. Öffne es noch einmal.",
+    "why": {
+      "not_here": "Das Video ist nicht auf diesem PC.",
+      "not_all_here": "Das Video eines ausgewählten Clips ist nicht auf diesem PC.",
+      "no_track": "Der Clip hat diese Tonspur nicht.",
+      "saving": "Eine Änderung an einem ausgewählten Clip wird noch gespeichert."
+    }
   },
   "number": {
     "less": "{name} verringern",

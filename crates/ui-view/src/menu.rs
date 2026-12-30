@@ -14,6 +14,9 @@
 //! - **A pick goes to what the user read** ([`Choice`]): that package of the add-on ([`Whose`]),
 //!   that subject, that answer and that entry in it. Where that is gone by then nothing runs, and
 //!   the user is told ([`Places::choose`](crate::Places::choose)).
+//! - [`clips`]: what add-ons have in a menu about clips, wherever one opens.
+
+pub mod clips;
 
 use std::sync::Arc;
 
@@ -415,6 +418,16 @@ impl<M: Send + Sync + 'static> Held<M> {
 /// Draws `blocks` as the menu of `owner` while it is open, a line between two of them; what was
 /// picked.
 pub fn show<P: Clone>(ui: &Ui, owner: &Response, blocks: &[Vec<Line<P>>]) -> Option<P> {
+    show_with(ui, owner, blocks, |menu| menu)
+}
+
+/// [`show`] with what `dress` gives the menu besides its lines: a head, a note.
+pub fn show_with<'l, P: Clone>(
+    ui: &Ui,
+    owner: &Response,
+    blocks: &'l [Vec<Line<P>>],
+    dress: impl FnOnce(Menu<'l>) -> Menu<'l>,
+) -> Option<P> {
     let mut all: Vec<Option<&Line<P>>> = Vec::new();
     for block in blocks.iter().filter(|block| !block.is_empty()) {
         if !all.is_empty() {
@@ -423,7 +436,7 @@ pub fn show<P: Clone>(ui: &Ui, owner: &Response, blocks: &[Vec<Line<P>>]) -> Opt
         all.extend(block.iter().map(Some));
     }
     let entries = all.iter().map(|line| line.map_or(Entry::Separator, Line::entry));
-    let Pick(way) = menu::show(ui, owner, &Menu::new(entries.collect::<Vec<_>>()))?;
+    let Pick(way) = menu::show(ui, owner, &dress(Menu::new(entries.collect::<Vec<_>>())))?;
     let (first, below) = way.split_first()?;
     let line = all.get(*first).copied().flatten()?;
     let picked = below.iter().try_fold(line, |line, at| line.beside.get(*at))?;

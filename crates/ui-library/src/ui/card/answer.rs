@@ -22,9 +22,10 @@ use bsp_store::library::ClipEntry;
 use egui::{Context, PointerButton, Pos2, Rect};
 use ui_view::Places;
 use ui_view::menu::Whose;
+use ui_view::menu::clips::{self, Clips, Target};
 
 use crate::logic::Model;
-use crate::ui::added::menu::{self, Common, Target};
+use crate::ui::added::menu;
 use crate::ui::dialog::Confirming;
 use crate::ui::grid::{clip_at, reading_order};
 use crate::ui::layout::Layout;
@@ -66,7 +67,7 @@ pub(in crate::ui) fn respond(
 pub(in crate::ui) fn opens(page: &mut Page<'_>, view: &mut View<'_>, clip: ClipId) {
     let picked = picked(page);
     if let Some(places) = page.places {
-        menu::ask(&picked.around(places, page.model, &[clip]));
+        clips::ask(&picked.around(places, page.model, clip));
     }
     if view.copies.is_some() && page.state.grid.asked.replace(clip) != Some(clip) {
         // The clicked clip first, wherever it stands in the selection (`AskOffers`).
@@ -84,7 +85,8 @@ pub(in crate::ui) struct Picked {
     /// (module doc).
     pub clips: Vec<ClipId>,
     pub said: Many,
-    common: Common,
+    /// They, as the add-ons' entries in their menus go by them.
+    known: Clips,
     /// The game all of them are of; none where they are of several.
     game: Option<String>,
 }
@@ -96,31 +98,20 @@ impl Picked {
         (self.clips.len() >= 2).then_some(self.said)
     }
 
-    /// What the menu of the clip in `own` is about: the selection it is in, or that clip.
-    pub fn around<'a>(
-        &'a self,
-        places: &'a Places,
-        model: &'a Model,
-        own: &'a [ClipId; 1],
-    ) -> Target<'a> {
-        let [clip] = *own;
+    /// What the menu of `clip` is about: the selection it is in, or that clip.
+    pub fn around<'a>(&'a self, places: &'a Places, model: &'a Model, clip: ClipId) -> Target<'a> {
         if self.clips.contains(&clip) {
-            self.target(places, model, Some(clip))
+            let at = Some(menu::known_of(model, &[clip]));
+            Target { at, ..self.target(places) }
         } else {
-            Target::of((places, Place::ClipMenu), model, own, Some(clip))
+            menu::target_of((places, Place::ClipMenu), model, &[clip], None)
         }
     }
 
-    /// The selection as the menu of `at` in it, or its bar, is about it.
-    pub fn target<'a>(
-        &'a self,
-        places: &'a Places,
-        model: &'a Model,
-        at: Option<ClipId>,
-    ) -> Target<'a> {
-        let (place, clips) = (Place::ClipMenu, self.clips.as_slice());
-        let (game, common) = (self.game.as_deref(), Cow::Borrowed(&self.common));
-        Target { places, place, model, clips, at, game, common }
+    /// The selection as its bar is about it.
+    pub fn target<'a>(&'a self, places: &'a Places) -> Target<'a> {
+        let (clips, game) = (Cow::Borrowed(&self.known), self.game.as_deref());
+        Target { places, place: Place::ClipMenu, clips, at: None, game }
     }
 }
 
@@ -137,17 +128,17 @@ pub(in crate::ui) fn picked(page: &mut Page<'_>) -> Rc<Picked> {
 fn put_together(page: &Page<'_>, of: (u64, u64, u64)) -> Picked {
     let (model, clips) = (page.model, joined_in_order(page));
     let entries: Vec<&ClipEntry> = clips.iter().filter_map(|&id| model.entry(id)).collect();
-    let common = Common::of(model, &clips);
+    let known = menu::known_of(model, &clips);
     let folder = entries.first().and_then(|entry| entry.video_path.parent());
     let said = Many {
         count: entries.len(),
         is_all_starred: !entries.is_empty() && entries.iter().all(|entry| entry.sidecar.favourite),
-        is_any_pending: common.is_saving,
-        is_all_here: common.is_here,
+        is_any_pending: known.is_saving,
+        is_all_here: known.is_here,
         is_one_folder: entries.iter().all(|entry| entry.video_path.parent() == folder),
     };
     let game = menu::game_of(entries).map(str::to_owned);
-    Picked { of, clips, said, common, game }
+    Picked { of, clips, said, known, game }
 }
 
 /// The selected clips in the wall's order.

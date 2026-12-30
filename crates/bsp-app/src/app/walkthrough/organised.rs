@@ -59,7 +59,7 @@ impl Link for Staged {
 
 impl Line for Staged {
     fn state(&self) -> State {
-        State::Up
+        State::Up(1)
     }
 
     fn start(&self) {}

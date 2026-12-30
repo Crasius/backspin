@@ -460,7 +460,8 @@ fn a_switch_tells_a_window_of_one_add_on_an_older_one_of_all_and_the_recorder_no
         place.package(id, &answers(&setup(), 1), Some(setup()));
     }
     let _host = place.host(Limits::default(), Seams::default());
-    let (app, recorder) = (place.app(Who::App), place.app(Who::Recorder));
+    let app = place.app(Who::App);
+    let recorder = App::connect(&place.pipe, Who::Recorder).unwrap();
     let older = place.older_tool();
     let welcomed = |app: &App| match app.notices.recv().unwrap() {
         FromHost::Welcome { addons, .. } => addons.len(),
@@ -793,7 +794,7 @@ fn a_game_is_over_once_and_after_its_last_clip_is_in_the_library() {
     recorder.send(ToHost::Running(vec![run(1, 99), other.clone()]));
     place.clip(CLIP, include_str!("clip.json"), 1);
     let video = place.paths.clips_dir().join("cs2").join(format!("clip {CLIP}.mp4"));
-    recorder.send(ToHost::Saved(video.display().to_string()));
+    recorder.send(ToHost::Saved { clip: ClipId(CLIP), video: video.display().to_string() });
     recorder.send(ToHost::Running(vec![other]));
 
     let mut ends = 0;

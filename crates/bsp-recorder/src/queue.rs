@@ -5,7 +5,8 @@
 //! Producers: the window thread (hotkeys, tray, presence and device changes), the `bsp-analog`
 //! thread (its keyboards, on a change only), the `bsp-programs` thread (one list per listing), the
 //! `bsp-codecs` thread (at most seven steps per test), the IPC dispatch thread (app commands, stamped
-//! by [`ControlQueue::ipc_forwarder`]) and the pipeline's threads (events, through
+//! by [`ControlQueue::ipc_forwarder`], but for which app has a line to an add-on host: a queue that
+//! may drop is no place for who comes and goes) and the pipeline's threads (events, through
 //! [`ControlQueue::pipeline_sink`]). None of them ever waits: [`ControlQueue::push`] takes the
 //! lock for one push into storage reserved up front, so a pipeline thread pays a copy, never an
 //! allocation or a wait on the control thread (PL-01).
@@ -13,8 +14,8 @@
 //! Bound and overflow policy (our own limits, RS-ENG-03):
 //! - At most [`CAPACITY`] messages; pipeline results (`ClipSaved`, `CommandFailed`,
 //!   `GameRemembered`, `IntegrationsChanged`), a running-programs list, a codec test's steps (a
-//!   lost end would leave the test running for ever), an app that left and the user's presence
-//!   changes (sleep, resume, lock, unlock) may also use [`RESERVE`] more slots, so a saved clip, a newly found game, an
+//!   lost end would leave the test running for ever) and the user's presence changes (sleep, resume,
+//!   lock, unlock) may also use [`RESERVE`] more slots, so a saved clip, a newly found game, an
 //!   integration list or a lock is not lost to a burst of input. The engine sends a list only
 //!   when it changed, so a lost one would stay stale until the next change; Windows sends a lock
 //!   once, so a lost one would leave the pipeline running behind the lock screen.
@@ -66,8 +67,6 @@ pub enum ControlMsg {
         command: Command,
         at: Timestamp,
     },
-    /// An app closed its connection; its commands came before.
-    Left(ClientId),
     /// A hotkey press or a tray menu choice; `at` is the moment of the press or click.
     Action {
         action: HotkeyAction,
@@ -124,8 +123,7 @@ impl ControlMsg {
                     | PipelineEvent::CommandFailed { .. }
                     | PipelineEvent::GameRemembered(_)
                     | PipelineEvent::IntegrationsChanged(_)
-            ) | Self::Left(_)
-                | Self::Presence(_)
+            ) | Self::Presence(_)
                 | Self::RunningPrograms(_)
                 | Self::CodecTest(_)
         )
@@ -238,20 +236,22 @@ impl ControlQueue {
         })
     }
 
-    /// The `bsp-ipc` callback: stamps each command with its arrival time and queues it, and after
-    /// the last one that its app left.
+    /// The `bsp-ipc` callback: stamps each command with its arrival time and queues it.
+    /// `has_host` hears at once of an app that has a line to an add-on host, and of every app that
+    /// left (module doc).
     pub fn ipc_forwarder(
         &self,
         clock: Arc<dyn Clock>,
+        has_host: impl Fn(ClientId, bool) + Send + 'static,
     ) -> impl FnMut(ClientId, FromClient<Command>) + Send + 'static {
         let queue = self.clone();
         move |client, heard| {
-            let message = match heard {
-                FromClient::Command(command) => {
-                    ControlMsg::Ipc { client, command, at: clock.now() }
-                }
-                FromClient::Gone => ControlMsg::Left(client),
+            let command = match heard {
+                FromClient::Command(Command::HostRuns) => return has_host(client, true),
+                FromClient::Command(command) => command,
+                FromClient::Gone => return has_host(client, false),
             };
+            let message = ControlMsg::Ipc { client, command, at: clock.now() };
             if let Err(dropped) = queue.push(message) {
                 tracing::warn!(?dropped, "the control queue is full; an app command was dropped");
             }
@@ -267,9 +267,11 @@ impl ControlQueue {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+    use std::sync::mpsc;
 
     use bsp_model::clip::ClipKind;
     use bsp_model::ids::ClipId;
+    use bsp_model::time::ManualClock;
 
     use super::*;
 
@@ -325,6 +327,24 @@ mod tests {
         let left = drain(&queue);
         assert_eq!(left.len(), CAPACITY);
         assert!(left.iter().all(|m| !m.is_status_refresh()));
+    }
+
+    /// Regression: in a full queue the word of an app that has a line to a host was dropped, though
+    /// the app says it once, and so was that it left.
+    #[test]
+    fn who_has_a_host_is_heard_however_full_the_queue_is() {
+        let queue = ControlQueue::new();
+        for n in 0..i64::try_from(CAPACITY).unwrap() {
+            queue.push(press(n)).unwrap();
+        }
+        let (says, said) = mpsc::channel();
+        let has_host = move |app, is_there| says.send((app, is_there)).unwrap();
+        let mut forward = queue.ipc_forwarder(Arc::new(ManualClock::default()), has_host);
+        let app = ClientId::default();
+        forward(app, FromClient::Command(Command::HostRuns));
+        forward(app, FromClient::Gone);
+        assert_eq!(said.try_iter().collect::<Vec<_>>(), [(app, true), (app, false)]);
+        assert_eq!(queue.dropped(), 0);
     }
 
     #[test]

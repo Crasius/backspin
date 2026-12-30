@@ -517,10 +517,12 @@ fn the_recorder_hears_of_every_host_the_app_has() {
     let host = FakeHost::new(fake::addons());
     let mut stage = start("host-told", &host, &UiState::default());
     stage.until_recorder("the recorder hears of the host", |recorder| told(recorder) == 1);
-    let addons = stage.harness.state().host.places.addons().as_ref().clone();
-    host.say(FromHost::Welcome { contract: backspin_contract::CONTRACT, addons });
+    // The next one was there before the app saw the first one go.
+    host.is_another();
     stage.harness.ctx.request_repaint();
     stage.until_recorder("the recorder hears of the next host", |recorder| told(recorder) == 2);
+    let addons = stage.harness.state().host.places.addons().as_ref().clone();
+    host.say(FromHost::Welcome { contract: backspin_contract::CONTRACT, addons });
 
     stage.world.recorder.stop();
     stage.until("it to be gone", |app| *app.link.state() == LinkState::Offline);

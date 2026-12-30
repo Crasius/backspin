@@ -43,6 +43,7 @@ use crate::net::http;
 use crate::net::places::Places;
 use crate::permission::Hosts;
 use crate::runner::clicks::Click;
+use crate::runner::code::Kept;
 use crate::runner::mail::Mail;
 use crate::runner::{Life, Shared, Usage};
 use crate::seams::MediaWork;
@@ -157,6 +158,11 @@ pub(crate) enum Event {
         client: ClientId,
         result: Result<Box<Found>, String>,
     },
+    /// Everybody who listens was told of this clip of the recorder.
+    Took {
+        client: ClientId,
+        clip: ClipId,
+    },
     /// A run of a game is over, and its clips are in the library.
     Over(GameRun),
     /// A test moved the clock (`crate::world`).
@@ -169,6 +175,8 @@ pub(crate) enum Event {
 struct Own {
     found: Found,
     package: Arc<Package>,
+    /// Its code, once a start loaded it, while it is on.
+    code: Arc<Kept>,
     /// The ids of the games it brings.
     games: Vec<String>,
     choice: Choice,
@@ -282,6 +290,8 @@ pub(crate) struct Core {
     stance: Stance,
     /// Runs that are over, until their last clips are in the library.
     ending: Vec<GameRun>,
+    /// The clips the recorder named last ([`Core::saved`]).
+    saved: VecDeque<ClipId>,
     /// The click behind what an add-on says, while it is read ([`Core::said`]).
     behind: Option<Click>,
     /// Starts that were closed and whose threads have not ended yet.
@@ -327,6 +337,7 @@ impl Core {
             games: Vec::new(),
             stance: Stance::Unseen,
             ending: Vec::new(),
+            saved: VecDeque::new(),
             behind: None,
             leaving: HashSet::new(),
             removed: HashMap::new(),
@@ -462,6 +473,7 @@ impl Core {
             }
             Event::Clips(changed) => self.clips_changed(changed),
             Event::Installed { client, result } => self.installed(client, result),
+            Event::Took { client, clip } => self.send(client, &FromHost::Took(clip)),
             Event::Over(run) => self.over(&run),
             Event::Stepped => self.do_due(),
             Event::Stop => self.is_over = true,

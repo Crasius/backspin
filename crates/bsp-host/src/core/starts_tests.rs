@@ -4,25 +4,27 @@
 #[path = "../../tests/support/module.rs"]
 mod module;
 
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::os::windows::fs::OpenOptionsExt as _;
 use std::path::Path;
-use std::sync::mpsc::channel;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, channel};
 
 use backspin_contract::clip::ClipId;
 use backspin_contract::link::{About, Condition, FromHost, SPEAKS, ToHost, Who};
 use backspin_contract::message::{Changed, FromAddon, Ticket, ToAddon, ViewId, topic};
-use backspin_contract::package::{Package, Setup};
+use backspin_contract::package::{Package, Permission, Setup};
 use backspin_contract::view::Value;
 use backspin_contract::{Blob, CONTRACT, encode};
 use bsp_cloud::KeyStore;
-use bsp_ipc::{HostClient, PipeEvent};
+use bsp_ipc::{ClientId, HostClient, PipeEvent};
 use bsp_store::packages::{CODE_FILE, PACKAGE_FILE};
 use bsp_wasm::{Engine, Limits};
 
 use bsp_model::time::TimeSpan;
 
 use crate::core::{Core, Event, Then};
+use crate::runner::code::Kept;
 use crate::runner::mail::Letter;
 use crate::scratch::Scratch;
 use crate::{Compile, Launch, Made, RESTS_AFTER, Seams};
@@ -69,24 +71,49 @@ fn with_one(name: &str, setup: Setup, code: &[u8]) -> (Scratch, String, Made) {
     (own, pipe, made)
 }
 
+/// Opens `file` so that nobody else can.
+fn alone(file: &Path) -> File {
+    OpenOptions::new().read(true).share_mode(0).open(file).unwrap()
+}
+
+/// A window the host has welcomed, and what it hears from then on.
+fn window(
+    core: &mut Core,
+    arrived: &Receiver<Event>,
+    pipe: &str,
+) -> (HostClient, Receiver<FromHost>) {
+    let (seen, notices) = channel();
+    let app = HostClient::connect(pipe, move |event| {
+        if let PipeEvent::Notice(notice) = event {
+            let _over = seen.send(notice);
+        }
+    });
+    let app = app.unwrap();
+    app.send(&ToHost::Hello { who: Who::App, contract: CONTRACT, speaks: SPEAKS }).unwrap();
+    while core.clients.is_empty() {
+        core.take(arrived.recv().unwrap());
+    }
+    (app, notices)
+}
+
 /// Regression: an event that came while an add-on was loading went with the start that failed, so
 /// it never heard of the clip that woke it.
 #[test]
 fn an_event_that_woke_an_add_on_waits_for_the_start_that_comes_up() {
     let setup = Setup { listens: vec![topic::CLIP_SAVED.to_owned()], ..Setup::default() };
-    let fails = module::Module::new(setup.clone()).in_setup("unreachable").made();
-    let (own, _pipe, made) = with_one("kept-event", setup.clone(), &fails);
+    let works = module::Module::new(setup.clone());
+    let works = works.on("Event", "", vec![FromAddon::Cancel(Ticket(9))]).made();
+    let (own, _pipe, made) = with_one("kept-event", setup, &works);
     let Made { mut core, arrived, events: _events, server: _server } = made;
+    // The first start does not get at its code.
+    let held = alone(&own.paths.user_packages_dir().join("bad").join(CODE_FILE));
     core.switch("bad", true);
     let clip = Blob(encode(&ClipId(7)));
     core.publish(topic::CLIP_SAVED, &clip);
     core.publish(topic::GAME_ENDED, &Blob::default());
 
-    // The author mends it while the first start fails.
     let ended = arrived.iter().find(|event| matches!(event, Event::Ended { .. })).unwrap();
-    let works = module::Module::new(setup).on("Event", "", vec![FromAddon::Cancel(Ticket(9))]);
-    let code = own.paths.user_packages_dir().join("bad").join(CODE_FILE);
-    fs::write(code, works.made()).unwrap();
+    drop(held);
     core.take(ended);
 
     let is_quiet = |event: &Event| matches!(event, Event::Quiet { .. });
@@ -141,21 +168,177 @@ fn an_add_on_rests_a_while_after_its_last_word() {
     assert!(!runs(&core));
 }
 
-/// The code of an add-on is looked up once, and anew after its package changed.
+/// The code of an add-on is looked up once for a package that was read.
 #[test]
 fn the_next_start_has_its_code_already() {
     let (own, _pipe, made) = with_one("kept-code", module::page(), &module::showing(1, ""));
-    let codes = &made.core.parts.shared.codes;
+    let core = &made.core;
     let folder = own.paths.user_packages_dir().join("bad");
-    codes.load("bad", &folder, false).unwrap();
-    // Nobody can read it now, but see that it is as it was.
-    let module = folder.join(CODE_FILE);
-    let held = OpenOptions::new().read(true).share_mode(0).open(&module).unwrap();
-    codes.load("bad", &folder, false).unwrap();
+    let load = || core.parts.shared.codes.load(&core.addons["bad"].code, ("bad", &folder, false));
+    load().unwrap();
+    let _held = alone(&folder.join(CODE_FILE));
+    load().unwrap();
+}
 
-    drop(held);
-    fs::write(module, b"no code at all").unwrap();
-    assert!(codes.load("bad", &folder, false).is_err());
+/// Regression: the code of a start that was still loading when its package was replaced came after
+/// that, and every later start ran the old code under the new package. By the file's length and
+/// time nobody could tell.
+#[test]
+fn a_late_load_of_a_package_that_was_replaced_is_nobody_elses_code() {
+    let (own, _pipe, made) = with_one("late-code", module::page(), &module::showing(1, ""));
+    let Made { mut core, arrived: _arrived, events: _events, server: _server } = made;
+    let folder = own.paths.user_packages_dir().join("bad");
+    let module = folder.join(CODE_FILE);
+    let load =
+        |core: &Core, kept: &Kept| core.parts.shared.codes.load(kept, ("bad", &folder, false));
+    let code = load(&core, &Kept::new()).unwrap();
+    let of_the_start = Arc::clone(&core.addons["bad"].code);
+
+    let about = fs::metadata(&module).unwrap();
+    fs::write(&module, vec![0; usize::try_from(about.len()).unwrap()]).unwrap();
+    let file = OpenOptions::new().write(true).open(&module).unwrap();
+    file.set_modified(about.modified().unwrap()).unwrap();
+    drop(file);
+    core.reload("bad");
+    assert!(of_the_start.set(code).is_ok(), "only now it has loaded");
+
+    assert!(load(&core, &core.addons["bad"].code).is_err(), "the new package has no code at all");
+}
+
+/// Regression: the code of an add-on that was switched off stayed until the host ended, and its
+/// file with it.
+#[test]
+fn an_add_on_that_is_off_keeps_no_code() {
+    let setup = Setup { works_in_background: true, ..Setup::default() };
+    let (_own, _pipe, made) = with_one("off-code", setup, &module::showing(1, ""));
+    let Made { mut core, arrived, events: _events, server: _server } = made;
+    core.switch("bad", true);
+    arrived.iter().find(|event| matches!(event, Event::Began { .. })).unwrap();
+    let code = Arc::downgrade(&core.addons["bad"].code);
+    assert!(code.upgrade().is_some_and(|code| code.get().is_some()));
+
+    core.switch("bad", false);
+    core.take(arrived.iter().find(|event| matches!(event, Event::Ended { .. })).unwrap());
+    let is_there = || code.upgrade().is_some();
+    assert!(!is_there() || !core.leaving.is_empty());
+    assert!(core.addons["bad"].code.get().is_none());
+}
+
+/// Regression: a switch or a permission the disk did not keep looked as if it had been: every other
+/// program went on with the old one, and so did the host after its next start.
+#[test]
+fn a_choice_that_is_not_kept_is_told_and_only_what_the_user_took_back_holds() {
+    let setup = Setup { works_in_background: true, ..Setup::default() };
+    let (own, pipe, made) = with_one("not-kept", setup, &module::showing(1, ""));
+    let Made { mut core, arrived, events: _events, server: _server } = made;
+    let (_app, notices) = window(&mut core, &arrived, &pipe);
+    let file = own.paths.addon_choices_file();
+    let fails = |core: &mut Core, does: &dyn Fn(&mut Core)| {
+        let _none = fs::remove_file(&file);
+        fs::create_dir_all(&file).unwrap();
+        does(core);
+        core.tell();
+        fs::remove_dir(&file).unwrap();
+        let failed = |notice: &FromHost| matches!(notice, FromHost::Failed { .. });
+        notices.iter().find(failed).unwrap();
+        // How it stands comes after the reason.
+        let stands = notices.iter().find_map(|notice| match notice {
+            FromHost::Stand(mut own) => own.pop(),
+            _ => None,
+        });
+        stands.unwrap()
+    };
+    assert!(!fails(&mut core, &|core| core.switch("bad", true)).is_on);
+    assert!(core.addons["bad"].up.is_none());
+    core.switch("bad", true);
+    core.tell();
+    assert!(!fails(&mut core, &|core| core.switch("bad", false)).is_on, "it holds until the end");
+    assert!(core.addons["bad"].up.is_none());
+
+    let refused = |core: &Core| core.addons["bad"].refused.read().unwrap().clone();
+    let clips = || Permission::ChangeClips;
+    let stands = fails(&mut core, &|core| core.allow("bad", clips(), false));
+    assert_eq!((stands.refused, refused(&core)), (vec![clips()], vec![clips()]), "at once");
+    let stands = fails(&mut core, &|core| core.allow("bad", clips(), true));
+    assert_eq!(
+        (stands.refused, refused(&core)),
+        (vec![clips()], vec![clips()]),
+        "until it is kept"
+    );
+    core.allow("bad", clips(), true);
+    assert_eq!(refused(&core), []);
+}
+
+/// Regression: a view that was drawn again after a permission was taken back reached a window
+/// before the word that it was.
+#[test]
+fn a_window_hears_how_an_add_on_stands_before_what_it_shows_then() {
+    let code = module::showing(1, "");
+    let (_own, pipe, made) = with_one("stand-first", module::page(), &code);
+    let Made { mut core, arrived, events: _events, server: _server } = made;
+    let (app, notices) = window(&mut core, &arrived, &pipe);
+    core.switch("bad", true);
+    core.tell();
+    let (contribution, about) = ("page".to_owned(), About::None);
+    app.send(&ToHost::Show { view: ViewId(1), addon: "bad".to_owned(), contribution, about })
+        .unwrap();
+    core.take(arrived.recv().unwrap());
+    notices.iter().find(|notice| matches!(notice, FromHost::Shown { .. })).unwrap();
+
+    // The core is not done with this turn when the view is drawn again.
+    core.allow("bad", Permission::ChangeClips, false);
+    let first = notices.iter().find_map(|notice| match notice {
+        FromHost::Stand(stands) => Some(Some(stands)),
+        FromHost::Shown { .. } => Some(None),
+        _ => None,
+    });
+    let stands = first.flatten().expect("the view comes after how it stands");
+    assert_eq!(stands[0].refused, [Permission::ChangeClips]);
+    notices.iter().find(|notice| matches!(notice, FromHost::Shown { .. })).unwrap();
+}
+
+/// A recorder whose line ended says a clip again. It has its answer each time, and add-ons hear of
+/// the clip once.
+#[test]
+fn a_clip_the_recorder_says_twice_is_told_once() {
+    let setup = Setup { listens: vec![topic::CLIP_SAVED.to_owned()], ..Setup::default() };
+    let heard = vec![FromAddon::Cancel(Ticket(9))];
+    let code = module::Module::new(setup.clone()).on("Event", "", heard.clone()).made();
+    let (own, _pipe, made) = with_one("saved-twice", setup, &code);
+    let Made { mut core, arrived, events: _events, server: _server } = made;
+    core.switch("bad", true);
+    let sidecar = include_str!("../../tests/clip.json");
+    let clip = ClipId(0x0a1b_2c3d_4e5f_4a6b_8c7d_9e0f_1a2b_3c4d);
+    let video = own.paths.clips_dir().join("one.mp4");
+    fs::write(video.with_extension("json"), sidecar).unwrap();
+    fs::write(&video, [7]).unwrap();
+
+    let mut told = 0;
+    let mut counts = |event: &Event| {
+        told += usize::from(matches!(event, Event::Said { said, .. } if *said == heard));
+    };
+    for _ in 0..2 {
+        core.saved(ClientId::default(), clip, video.clone());
+        loop {
+            let event = arrived.recv().unwrap();
+            counts(&event);
+            let is_answered = matches!(event, Event::Took { .. });
+            core.take(event);
+            if is_answered {
+                break;
+            }
+        }
+    }
+    // The letters are read by the time it is done with all of them.
+    core.wake("bad", Letter::Message(ToAddon::Changed(Changed::Settings)));
+    let mail = Arc::clone(&core.addons["bad"].up.as_ref().unwrap().mail);
+    for event in &arrived {
+        counts(&event);
+        if matches!(event, Event::Quiet { until, .. } if mail.is_quiet_since(until)) {
+            break;
+        }
+    }
+    assert_eq!(told, 1);
 }
 
 /// The recorder has a line for such an add-on as long as it runs. Without it and without a window

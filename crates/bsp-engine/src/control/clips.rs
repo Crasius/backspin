@@ -659,7 +659,7 @@ pub(super) fn saved(control: &mut Control, entry: &ClipEntry, kind: ClipKind) {
         control.budget.add(&entry.sidecar.game, entry.size, local_now);
     }
     tracing::info!("saved {}", entry.video_path.display());
-    control.addons.tell_saved(&entry.video_path);
+    control.addons.tell_saved(entry);
     (control.sink)(PipelineEvent::ClipSaved {
         id: entry.id,
         video_path: entry.video_path.clone(),

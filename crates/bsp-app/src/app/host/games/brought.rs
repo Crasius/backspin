@@ -36,8 +36,8 @@ pub struct Brought {
     on: Option<(Vec<(String, String)>, Needs)>,
     /// The recorder has yet to hear that this changed.
     is_untold: bool,
-    /// This recorder knows that this host runs.
-    pub knows_host: bool,
+    /// The connection to a recorder that knows of a host, and the number of the line to that host.
+    known_host: Option<(u64, u64)>,
     generation: u64,
     /// The add-ons that are on with settings a game can have too.
     pub settings: Vec<OfGames>,
@@ -56,7 +56,7 @@ impl Brought {
             programs,
             on: None,
             is_untold: false,
-            knows_host: false,
+            known_host: None,
             generation: bsp_games::generation(),
             settings: Vec::new(),
         }
@@ -95,14 +95,15 @@ pub fn follow(app: &mut App, ctx: &Context, is_new: bool) {
     }
 }
 
-/// Tells the recorder of the host the app has a line to, while that `is_up`. One of another version
-/// is about to be started again and may not know the word.
-pub fn tell_of_host(app: &mut App, is_up: bool) {
+/// Tells the recorder of the host the app has the line `line` to. A recorder of another version is
+/// about to be started again and may not know the word.
+pub fn tell_of_host(app: &mut App, line: Option<u64>) {
     let is_ours = app.link.status().is_some_and(|own| own.version == env!("CARGO_PKG_VERSION"));
-    let is_there = is_up && is_ours && *app.link.state() == LinkState::Connected;
-    let knows_host = app.host.brought.knows_host;
-    app.host.brought.knows_host =
-        is_there && (knows_host || app.link.send(&Command::HostRuns).is_ok());
+    let known = line.map(|line| (app.link.connection(), line));
+    let is_new = known.is_some() && known != app.host.brought.known_host;
+    if is_ours && is_new && app.link.send(&Command::HostRuns).is_ok() {
+        app.host.brought.known_host = known;
+    }
 }
 
 fn read(app: &App, ctx: &Context) {

@@ -56,7 +56,7 @@ use crate::library::{Clips, Held, Library, clip_of};
 use crate::net::http::Lines;
 use crate::permission;
 use crate::runner::clicks::{Clicks, Turn};
-use crate::runner::code::{Codes, Works};
+use crate::runner::code::{Codes, Kept, Works};
 use crate::runner::input::Inputs;
 use crate::runner::mail::{Letter, Mail, Taken};
 use crate::runner::window::Windows;
@@ -128,6 +128,7 @@ pub(crate) struct Run {
     pub(crate) package: Arc<Package>,
     pub(crate) folder: PathBuf,
     pub(crate) is_ours: bool,
+    pub(crate) code: Arc<Kept>,
     pub(crate) keep: Arc<Keep>,
     pub(crate) refused: Arc<RwLock<Vec<Permission>>>,
     pub(crate) stored: Stored,

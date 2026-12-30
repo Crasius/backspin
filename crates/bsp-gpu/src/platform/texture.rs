@@ -10,7 +10,11 @@
 //!   chroma plane through an `R8G8_UNORM` view (`CreateUnorderedAccessView1` with a plane slice,
 //!   D3D11.3). AYUV (4:4:4): one packed plane written through an `R8G8B8A8_UNORM` view,
 //!   whose channels are the format's bytes in order: R is Cr (V), G is Cb (U), B is luma, A alpha
-//!   \[docs: `DXGI_FORMAT_AYUV`, "Valid view formats"\].
+//!   \[docs: `DXGI_FORMAT_AYUV`, "Valid view formats"\]. On an NVIDIA card it has rows below the
+//!   picture up to a multiple of [`NVENC_ROWS`], which nobody writes or reads: without them the
+//!   driver spends a pass of the graphics engine a frame on an AV1 encode of some heights, 1440
+//!   and 720 among them (`bsp_encode`, `platform::nvenc::inputs`, Rows). The encoders of the
+//!   other vendors take a texture of exactly their picture's size.
 #![expect(unsafe_code, reason = "D3D11 texture and view creation and the surface copy")]
 
 use windows::Win32::Graphics::Direct3D11::{
@@ -30,6 +34,16 @@ use bsp_model::units::{CaptureFormat, FrameSize};
 use super::device::GpuDevice;
 use crate::error::{CallContext, GpuError, created};
 use crate::pool::PoolTexture;
+
+/// NVIDIA's PCI vendor id.
+const NVIDIA: u32 = 0x10de;
+/// The rows an output texture has a multiple of on an NVIDIA card (module doc).
+const NVENC_ROWS: u32 = 64;
+
+/// The rows of an output texture for a picture of `height` rows.
+fn output_rows(device: &GpuDevice, height: u32) -> u32 {
+    if device.adapter().vendor == NVIDIA { height.next_multiple_of(NVENC_ROWS) } else { height }
+}
 
 /// The DXGI format of a capture texture; it matches the WGC frame pool's format.
 const fn dxgi(format: CaptureFormat) -> DXGI_FORMAT {
@@ -252,9 +266,10 @@ impl OutputTexture {
             D3D11_CPU_ACCESS_READ, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_USAGE_STAGING,
         };
         let (width, height) = (self.size.width as usize, self.size.height as usize);
+        let rows = output_rows(device, self.size.height);
         let desc = D3D11_TEXTURE2D_DESC {
             Width: self.size.width,
-            Height: self.size.height,
+            Height: rows,
             MipLevels: 1,
             ArraySize: 1,
             Format: self.format.dxgi(),
@@ -276,22 +291,24 @@ impl OutputTexture {
         unsafe { device.context().Map(&staging, 0, D3D11_MAP_READ, 0, Some(&raw mut mapped)) }
             .unwrap();
         let pitch = mapped.RowPitch as usize;
-        // NV12: `height` luma rows, then `height / 2` chroma rows. AYUV: `height` packed rows.
-        let (row_bytes, all_rows) = match self.format {
-            OutputFormat::Nv12 => (width, height + height / 2),
-            OutputFormat::Ayuv => (width * 4, height),
+        // NV12: the luma rows, then half as many chroma rows. AYUV: the packed rows.
+        let luma_rows = rows as usize;
+        let (row_bytes, chroma) = match self.format {
+            OutputFormat::Nv12 => (width, height / 2),
+            OutputFormat::Ayuv => (width * 4, 0),
         };
+        let all_rows = luma_rows + chroma;
         // SAFETY: a mapped staging texture of the format holds `all_rows` rows of `pitch` bytes;
         // the mapping lives until Unmap below.
         let bytes =
             unsafe { std::slice::from_raw_parts(mapped.pData.cast::<u8>(), pitch * all_rows) };
-        let rows = |start: usize, count: usize| -> Vec<u8> {
+        let read = |start: usize, count: usize| -> Vec<u8> {
             (start..start + count)
                 .flat_map(|row| &bytes[row * pitch..row * pitch + row_bytes])
                 .copied()
                 .collect()
         };
-        let planes = (rows(0, height), rows(height, all_rows - height));
+        let planes = (read(0, height), read(luma_rows, chroma));
         // SAFETY: the texture was mapped above and `bytes` is not used after this.
         unsafe { device.context().Unmap(&staging, 0) };
         planes
@@ -308,7 +325,8 @@ impl PoolTexture for OutputTexture {
             return Err(GpuError::InvalidSize { size, why: "the output needs even sides" });
         }
         let bind = D3D11_BIND_UNORDERED_ACCESS.0 | D3D11_BIND_RENDER_TARGET.0;
-        let texture = create_texture(device, size, format.dxgi(), bind)?;
+        let padded = FrameSize { height: output_rows(device, size.height), ..size };
+        let texture = create_texture(device, padded, format.dxgi(), bind)?;
         let uavs = match format {
             OutputFormat::Nv12 => [
                 Some(plane_view(device, &texture, DXGI_FORMAT_R8_UNORM, 0)?),

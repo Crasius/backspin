@@ -4,10 +4,10 @@
 //! - **Concurrency.** The ring needs `&mut` for every push, and two threads write it: the encoder
 //!   thread (video) and the audio encoder thread (audio). It sits in one `Mutex`, held for one
 //!   push (the copy into the arena, its record and any eviction) or one clip's read (its tracks and
-//!   two references per block of its window, no packet). PL-01 allows a lock held for a copy. A single-writer
-//!   hand-over would add a queue of packet bytes in front of the ring, a second copy of every
-//!   packet; a ring per writer would split the index a clip must merge. A push under the lock
-//!   allocates nothing
+//!   two references per block of its window, no packet). PL-01 allows a lock held for a copy. A
+//!   single-writer hand-over would add a queue of packet bytes in front of the ring, a second copy
+//!   of every packet; a ring per writer would split the index a clip must merge. A push under the
+//!   lock allocates nothing
 //!   (`encoder_drain_and_audio_packets_into_the_ring_and_the_feed_allocate_nothing`).
 //! - **Poisoning.** A panic while the lock is held aborts the process in release builds
 //!   (`panic = "abort"`), so a poisoned lock is only seen in tests and is taken over as is.
@@ -35,9 +35,10 @@
 //!   packets. A clip over the change is cut at it: it starts at the new generation's first
 //!   keyframe, and the replay buffer before the change is gone. The encoder takes a larger size
 //!   only while no recording runs, so a recording's feed sees no generation then; one installed
-//!   after the size was taken waits for the new generation's keyframe ([`VideoRoute::expect_generation`]),
-//!   and one that already holds frames when a generation begins anyway (after a rebuild) is cut
-//!   (`recording::feed::Cut::FormatChanged`): its file ends at its last frame.
+//!   after the size was taken waits for the new generation's keyframe
+//!   ([`VideoRoute::expect_generation`]), and one that already holds frames when a generation
+//!   begins anyway (after a rebuild) is cut (`recording::feed::Cut::FormatChanged`): its file ends
+//!   at its last frame.
 
 pub(crate) mod spill;
 
@@ -49,7 +50,7 @@ use bsp_model::clip::AudioTrackKind;
 use bsp_model::clip::VideoCodec;
 use bsp_model::time::{TimeSpan, Timestamp};
 use bsp_model::units::ByteSize;
-use bsp_ring::{FrameKind, ReplayRing, Snapshot};
+use bsp_ring::{CutGap, FrameKind, ReplayRing, Snapshot};
 
 use crate::clips::timeline::{SessionSpecs, Tracks};
 use crate::recording::feed::{Cut, FeedProducer, Stream};
@@ -63,6 +64,9 @@ pub(crate) enum ClipGap {
     /// The ring holds nothing of the clip's span, or no stretch of it serves the clip's anchor
     /// (`bsp_ring`, Stretches).
     Nothing,
+    /// The buffer's drive has fallen behind, and the clip would take the RAM the buffer needs
+    /// (`spill`, A drive that falls behind).
+    DriveBehind,
 }
 
 pub(crate) struct SharedRing {
@@ -125,7 +129,10 @@ impl SharedRing {
         let tracks = specs.tracks().ok_or(ClipGap::NoVideo)?;
         #[cfg(test)]
         tests::between_reads();
-        let snapshot = ring.snapshot(start, end, anchor).ok_or(ClipGap::Nothing)?;
+        let snapshot = ring.snapshot(start, end, anchor).map_err(|gap| match gap {
+            CutGap::Nothing => ClipGap::Nothing,
+            CutGap::NoRam => ClipGap::DriveBehind,
+        })?;
         Ok((tracks, snapshot))
     }
 
@@ -141,6 +148,11 @@ impl SharedRing {
     /// The byte budget the ring runs on.
     pub(crate) fn budget(&self) -> ByteSize {
         self.lock().budget()
+    }
+
+    /// The time the ring lost to a drive that fell behind, while the holes are in it.
+    pub(crate) fn given_up(&self) -> TimeSpan {
+        self.lock().given_up()
     }
 
     /// What the ring holds and its counters, for the statistics. The span is the sum of its

@@ -1,33 +1,30 @@
-//! The recipe of a clip's stills: which frames a thumbnail and a film strip show, and their
-//! scaling and conversion to RGBA. The frames come from a decoder the caller makes
-//! ([`StillDecoder`]): the graphics card's, through `bsp_decode::stills`. This crate
-//! decodes no video, so the choice of the frame and its conversion stay here, in one place, and
-//! the decoder stays with the GPU code.
+//! The recipe of a clip's stills: which frames a picture and a film strip show, and their size. The
+//! frames come from the graphics card's decoder, and the card scales and converts them
+//! (`bsp_decode::stills`); this crate decodes no video, so the choice stays here, in one place, and
+//! the decoder with the GPU code.
 //!
-//! - [`thumbnail_with`] decodes the keyframe at or before the requested time, one intra frame,
-//!   then converts it. The library's card and the picture stored beside the clip show it
-//!   (`bsp_store::library::picture`), so a picture costs one frame, not a GOP of up to a second.
-//!   Only when that keyframe lies before the user's in point does it decode on to the
-//!   exact frame (at most one GOP).
-//! - [`filmstrip_with`] decodes only keyframes, one per strip cell, so a 30 s clip's strip costs
-//!   a few intra frames instead of every frame; cells between two keyframes repeat the earlier
-//!   one, which is what a timeline at that zoom shows anyway.
-//! - Conversion: the frame is box-averaged down in its YUV planes (each output pixel averages its
-//!   source box, chroma from the matching chroma box) and only the output pixels are converted to RGB,
-//!   with the matrix and range from the sequence header (BT.709 unless it says BT.601 or
-//!   BT.2020; limited range unless flagged full). Samples above 8 bits are scaled to 8 bits; a
-//!   PQ (HDR) clip is not tone-mapped, so its thumbnail looks flat.
+//! - [`shown`] is the keyframe at or before the requested time, one intra frame. The library's card
+//!   and the picture stored beside the clip show it (`bsp_store::library::picture`), so a picture
+//!   costs one frame, not a GOP of up to a second. Only when that keyframe lies before the user's in
+//!   point is it the exact frame (at most one GOP to decode).
+//! - [`strip`] names keyframes only, one per strip cell, so a 30 s clip's strip costs a few intra
+//!   frames instead of every frame; cells between two keyframes repeat the earlier one, which is what
+//!   a timeline at that zoom shows anyway.
+//! - [`to_rgba`] is the scaling and the conversion for a frame in memory; the card's pass
+//!   (`bsp_gpu::Shrinker`) follows the same rules. The frame is box-averaged down in its YUV planes
+//!   (each output pixel averages its source box, chroma from the matching chroma box) and only the
+//!   output pixels are converted to RGB, with the matrix and range from the sequence header (BT.709
+//!   unless it says BT.601 or BT.2020; limited range unless flagged full). Samples above 8 bits are
+//!   scaled to 8 bits; a PQ (HDR) clip is not tone-mapped, so its picture looks flat.
 //! - [`box_means`] gives the mean colour of each box of an RGBA picture, for a caller that
 //!   shrinks a still further (the editor's ambient fill).
 //!
 //! The result is our own [`RgbaImage`], not the `image` crate's, so the recorder that links this
 //! crate does not pull in an image codec; the app converts it where it saves or uploads one.
 
-use std::path::Path;
-
 use bsp_model::time::TimeSpan;
 
-use crate::codec::{PictureInfo, VideoConfig};
+use crate::codec::PictureInfo;
 use crate::decode::{Frame, Plane, PlaneRef};
 use crate::error::{MediaError, Result};
 use crate::read::{Mp4File, Track};
@@ -40,102 +37,42 @@ pub struct RgbaImage {
     pub pixels: Vec<u8>,
 }
 
-/// The decoder of a still's frames, the caller's (module doc). It decodes every sample it is sent,
-/// but only the frame of the one sample a still shows leaves it: reading a frame back costs more
-/// than its decode, and a still behind an in point sends up to a GOP.
-pub trait StillDecoder {
-    /// Takes the track's decoder header before the first sample and after a flush.
-    fn prime(&mut self, header: &[u8]) -> Result<()>;
-    /// Takes one MP4 sample; it may rewrite the sample in place. The frame of the sample sent with
-    /// `wanted` comes back when it is out already.
-    fn send(&mut self, sample: &mut [u8], pts: i64, wanted: i64) -> Result<Option<Frame>>;
-    /// Waits for the frames in flight up to the one of the sample sent with `wanted`; `None` when
-    /// it is not among them.
-    fn drain(&mut self, wanted: i64) -> Result<Option<Frame>>;
-    fn flush(&mut self) -> Result<()>;
+/// The frame a still shows and the keyframe its decode starts at, by their places among the track's
+/// samples.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shown {
+    pub key: usize,
+    pub frame: usize,
 }
 
-/// The keyframe at or before the frame presented at `at`, scaled down to at most `max_width`
-/// pixels wide, on the decoder `open` makes for the clip's video: one intra frame to decode
-/// instead of up to a GOP. When that keyframe is presented before `earliest` (an in point the
-/// user set), the frame at `at` itself.
-pub fn thumbnail_with<D: StillDecoder>(
-    path: &Path,
-    at: TimeSpan,
-    earliest: TimeSpan,
-    max_width: u32,
-    open: impl FnOnce(&VideoConfig) -> Result<D>,
-) -> Result<RgbaImage> {
-    let file = Mp4File::open(path)?;
-    let (index, track) = video(&file)?;
-    let target = frame_at(track, at)?;
-    let key = track.keyframe_at_or_before(target).ok_or(MediaError::Malformed("no keyframe"))?;
-    let key_time = track.samples.get(key).map(|s| track.presentation_time(s.pts));
-    let shown = if key_time.is_some_and(|time| time >= earliest) { key } else { target };
-    let mut decoder = decoder_of(track, open)?;
-    let frame = decode_range(&mut decoder, &file, index, key, shown)?;
-    let (width, height) = scaled_size(&frame, Fit::Width(max_width));
-    Ok(to_rgba(&frame, width, height, info(track)))
-}
-
-/// `count` pictures `height` pixels high, spread evenly over the presented duration, on the
-/// decoder `open` makes for the clip's video.
-pub fn filmstrip_with<D: StillDecoder>(
-    path: &Path,
-    count: usize,
-    height: u32,
-    open: impl FnOnce(&VideoConfig) -> Result<D>,
-) -> Result<Vec<RgbaImage>> {
-    filmstrip_from(&Mp4File::open(path)?, count, height, open)
-}
-
-/// [`filmstrip_with`] of a clip that is open already, wherever its bytes come from: it reads
-/// the clip's keyframes and nothing between them.
-pub fn filmstrip_from<D: StillDecoder>(
-    file: &Mp4File,
-    count: usize,
-    height: u32,
-    open: impl FnOnce(&VideoConfig) -> Result<D>,
-) -> Result<Vec<RgbaImage>> {
-    let (index, track) = video(file)?;
-    let mut decoder = decoder_of(track, open)?;
-    let duration = track.presented_duration();
-    let mut out: Vec<RgbaImage> = Vec::with_capacity(count);
-    let mut last: Option<usize> = None;
-    let cells = i64::try_from(count).map_err(|_| MediaError::TooLarge("filmstrip"))?;
-    for cell in 0..cells {
-        let at = TimeSpan::from_hns(duration.as_hns().saturating_mul(2 * cell + 1) / (2 * cells));
-        let key = track
-            .keyframe_at_or_before(frame_at(track, at)?)
-            .ok_or(MediaError::Malformed("no keyframe"))?;
-        if last == Some(key)
-            && let Some(previous) = out.last()
-        {
-            out.push(previous.clone());
-            continue;
-        }
-        decoder.flush()?;
-        let frame = decode_range(&mut decoder, file, index, key, key)?;
-        let (width, height) = scaled_size(&frame, Fit::Height(height));
-        out.push(to_rgba(&frame, width, height, info(track)));
-        last = Some(key);
-    }
-    Ok(out)
-}
-
-fn video(file: &Mp4File) -> Result<(usize, &Track)> {
+/// The video track of `file` and its place among the tracks.
+pub fn video(file: &Mp4File) -> Result<(usize, &Track)> {
     let index = file.video_track().ok_or(MediaError::NoVideo)?;
     Ok((index, file.track(index).ok_or(MediaError::NoVideo)?))
 }
 
-/// The decoder `open` makes for the track's video.
-fn decoder_of<D>(track: &Track, open: impl FnOnce(&VideoConfig) -> Result<D>) -> Result<D> {
-    let spec = track.spec.as_video().ok_or(MediaError::NoVideo)?;
-    open(&spec.config)
+/// What a still of `file` at `at` shows: the keyframe at or before it, or the frame itself when that
+/// keyframe is presented before `earliest` (an in point the user set).
+pub fn shown(file: &Mp4File, at: TimeSpan, earliest: TimeSpan) -> Result<Shown> {
+    let (_, track) = video(file)?;
+    let target = frame_at(track, at)?;
+    let key = keyframe(track, target)?;
+    let time = track.samples.get(key).map(|sample| track.presentation_time(sample.pts));
+    let is_inside = time.is_some_and(|time| time >= earliest);
+    Ok(Shown { key, frame: if is_inside { key } else { target } })
 }
 
-fn info(track: &Track) -> Option<PictureInfo> {
-    track.spec.as_video().map(|v| v.config.info())
+/// The keyframe under each of `count` cells spread evenly over the presented duration.
+pub fn strip(file: &Mp4File, count: usize) -> Result<Vec<usize>> {
+    let (_, track) = video(file)?;
+    let duration = track.presented_duration().as_hns();
+    let cells = i64::try_from(count).map_err(|_| MediaError::TooLarge("filmstrip"))?;
+    let at = |cell: i64| TimeSpan::from_hns(duration.saturating_mul(2 * cell + 1) / (2 * cells));
+    (0..cells).map(|cell| keyframe(track, frame_at(track, at(cell))?)).collect()
+}
+
+fn keyframe(track: &Track, sample: usize) -> Result<usize> {
+    track.keyframe_at_or_before(sample).ok_or(MediaError::Malformed("no keyframe"))
 }
 
 /// The sample presented at `at`, clamped to the presented range.
@@ -145,58 +82,37 @@ fn frame_at(track: &Track, at: TimeSpan) -> Result<usize> {
     track.sample_at(pts).ok_or(MediaError::Malformed("no presented video"))
 }
 
-/// Decodes samples `first..=target` (a keyframe first) and returns the frame of `target`.
-fn decode_range(
-    decoder: &mut impl StillDecoder,
-    file: &Mp4File,
-    track: usize,
-    first: usize,
-    target: usize,
-) -> Result<Frame> {
-    let config = file
-        .track(track)
-        .and_then(|t| t.spec.as_video())
-        .map(|v| v.config.decoder_header())
-        .unwrap_or_default();
-    decoder.prime(config)?;
-    let wanted = i64::try_from(target).map_err(|_| MediaError::TooLarge("sample index"))?;
-    let mut buf = Vec::new();
-    let mut found = None;
-    for index in first..=target {
-        file.read_sample(track, index, &mut buf)?;
-        let pts = i64::try_from(index).unwrap_or(i64::MAX);
-        found = found.or(decoder.send(&mut buf, pts, wanted)?);
-    }
-    if found.is_none() {
-        found = decoder.drain(wanted)?;
-    }
-    found.ok_or(MediaError::VideoDecoder { stage: "decode to the requested frame", code: 0 })
-}
-
-#[derive(Clone, Copy)]
-enum Fit {
+/// The side that names a small picture's size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fit {
     Width(u32),
     Height(u32),
 }
 
-/// The output size: never larger than the frame, aspect kept, at least 1x1.
-fn scaled_size(frame: &Frame, fit: Fit) -> (usize, usize) {
-    let (w, h) = (frame.width(), frame.height());
-    let (width, height) = match fit {
-        Fit::Width(max) => {
-            let width = usize::try_from(max).unwrap_or(usize::MAX).clamp(1, w);
-            (width, (h * width + w / 2) / w)
-        }
-        Fit::Height(max) => {
-            let height = usize::try_from(max).unwrap_or(usize::MAX).clamp(1, h);
-            ((w * height + h / 2) / h, height)
-        }
-    };
-    (width.max(1), height.max(1))
+impl Fit {
+    /// The size of a picture of `size`: never larger than it is, its shape kept, at least 1x1.
+    pub fn of(self, (width, height): (u32, u32)) -> (u32, u32) {
+        let [w, h] = [width, height].map(|side| u64::from(side.max(1)));
+        let (width, height) = match self {
+            Self::Width(most) => {
+                let width = u64::from(most).clamp(1, w);
+                (width, (h * width + w / 2) / w)
+            }
+            Self::Height(most) => {
+                let height = u64::from(most).clamp(1, h);
+                ((w * height + h / 2) / h, height)
+            }
+        };
+        let side = |side: u64| u32::try_from(side).unwrap_or(u32::MAX).max(1);
+        (side(width), side(height))
+    }
 }
 
-/// Box-averages `frame` to `width` x `height` and converts it to RGBA (module doc).
-fn to_rgba(frame: &Frame, width: usize, height: usize, info: Option<PictureInfo>) -> RgbaImage {
+/// `frame` in the size `fit` gives it, box-averaged and converted to RGBA (module doc).
+pub fn to_rgba(frame: &Frame, fit: Fit, info: &PictureInfo) -> RgbaImage {
+    let narrow = |side: usize| u32::try_from(side).unwrap_or(u32::MAX);
+    let size = fit.of((narrow(frame.width()), narrow(frame.height())));
+    let [width, height] = [size.0, size.1].map(|side| usize::try_from(side).unwrap_or(1));
     let matrix = Matrix::new(info);
     let planes = [frame.plane(Plane::Y), frame.plane(Plane::U), frame.plane(Plane::V)];
     // Each output column's source columns, per plane: the same on every row.
@@ -224,11 +140,7 @@ fn to_rgba(frame: &Frame, width: usize, height: usize, info: Option<PictureInfo>
             pixels.extend_from_slice(&matrix.rgba(luma, cb, cr));
         }
     }
-    RgbaImage {
-        width: u32::try_from(width).unwrap_or(u32::MAX),
-        height: u32::try_from(height).unwrap_or(u32::MAX),
-        pixels,
-    }
+    RgbaImage { width: size.0, height: size.1, pixels }
 }
 
 /// Appends to `means` the mean sample value, scaled to 8 bits, of each source box of one output
@@ -317,6 +229,16 @@ fn span(i: usize, n: usize, len: usize) -> (usize, usize) {
     (start, ((i + 1) * len / n).max(start + 1).min(len))
 }
 
+/// The weights of red and blue in the luma of the matrix the stream names; BT.709's when it names
+/// none.
+pub fn matrix(info: &PictureInfo) -> (f32, f32) {
+    match info.color.map_or(1, |color| color.matrix) {
+        5 | 6 => (0.299, 0.114),    // BT.601
+        9 | 10 => (0.2627, 0.0593), // BT.2020
+        _ => (0.2126, 0.0722),      // BT.709
+    }
+}
+
 /// YUV to RGB for one matrix and range.
 struct Matrix {
     kr: f32,
@@ -325,14 +247,9 @@ struct Matrix {
 }
 
 impl Matrix {
-    fn new(info: Option<PictureInfo>) -> Self {
-        let matrix = info.and_then(|i| i.color).map_or(1, |c| c.matrix);
-        let (kr, kb) = match matrix {
-            5 | 6 => (0.299, 0.114),    // BT.601
-            9 | 10 => (0.2627, 0.0593), // BT.2020
-            _ => (0.2126, 0.0722),      // BT.709
-        };
-        Self { kr, kb, full_range: info.is_some_and(|i| i.full_range) }
+    fn new(info: &PictureInfo) -> Self {
+        let (kr, kb) = matrix(info);
+        Self { kr, kb, full_range: info.full_range }
     }
 
     fn rgba(&self, y: f32, cb: f32, cr: f32) -> [u8; 4] {

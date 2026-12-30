@@ -32,24 +32,18 @@
 use bsp_model::units::CaptureFormat;
 
 use crate::error::GpuError;
-use crate::platform::compute::{
-    ComputeShader, ConstantBuffer, FloatRules, LinearSampler, Pass, dispatch,
-};
+use crate::platform::compute::{ComputeShader, ConstantBuffer, LinearSampler, Pass, dispatch};
 use crate::platform::{CaptureTexture, GpuDevice, OutputFormat, OutputTexture};
+use crate::shaders;
 use crate::size::ScalePlan;
 use crate::timer::GpuTimer;
 use crate::tone::{self, ToneState};
-
-const SHADER: &str = include_str!("shaders/convert.hlsl");
 
 /// 32-bit words of the shader's `Params` constant buffer (four 16-byte registers).
 const WORDS: usize = 16;
 
 /// Threads per group side (`numthreads(8, 8, 1)`); each thread writes a 2x2 block.
 const GROUP_SIDE: u32 = 8;
-
-/// The line that turns the shader into its 4:4:4 variant.
-const FULL_CHROMA: &str = "#define FULL_CHROMA 1\n";
 
 /// The capture to NV12 or AYUV compute pass (module doc).
 pub struct Converter {
@@ -69,18 +63,12 @@ impl Converter {
     /// A converter that writes textures of `format`.
     pub fn new(device: &GpuDevice, format: OutputFormat) -> Result<Self, GpuError> {
         let shader = match format {
-            OutputFormat::Nv12 => {
-                let source = [tone::SOURCE, SHADER].concat();
-                ComputeShader::compile(device, "convert", &source, FloatRules::Fast)?
-            }
-            OutputFormat::Ayuv => {
-                let source = [FULL_CHROMA, tone::SOURCE, SHADER].concat();
-                ComputeShader::compile(device, "convert 4:4:4", &source, FloatRules::Fast)?
-            }
+            OutputFormat::Nv12 => shaders::CONVERT,
+            OutputFormat::Ayuv => shaders::CONVERT_444,
         };
         Ok(Self {
             format,
-            shader,
+            shader: ComputeShader::new(device, shader)?,
             constants: ConstantBuffer::new(device)?,
             sampler: LinearSampler::new(device)?,
             timer: GpuTimer::new(device)?,
@@ -123,7 +111,7 @@ impl Converter {
             shader: &self.shader,
             constants: &self.constants,
             sampler: Some(&self.sampler),
-            source: source.srv_slot(),
+            sources: source.srv_slot(),
             targets: target.uav_slots(),
         };
         dispatch(device, &pass, groups);

@@ -1,0 +1,91 @@
+size DXVA_PicEntry_AV1 36
+offset DXVA_PicEntry_AV1 wmmat 8
+offset DXVA_PicEntry_AV1 GlobalMotionFlags 32
+offset DXVA_PicEntry_AV1 Index 33
+size DXVA_PicParams_AV1 912
+offset DXVA_PicParams_AV1 CurrPicTextureIndex 16
+offset DXVA_PicParams_AV1 tiles.cols 20
+offset DXVA_PicParams_AV1 tiles.context_update_id 22
+offset DXVA_PicParams_AV1 tiles.widths 24
+offset DXVA_PicParams_AV1 tiles.heights 152
+offset DXVA_PicParams_AV1 coding.CodingParamToolFlags 280
+offset DXVA_PicParams_AV1 format.FormatAndPictureInfoFlags 284
+offset DXVA_PicParams_AV1 primary_ref_frame 285
+offset DXVA_PicParams_AV1 frame_refs 288
+offset DXVA_PicParams_AV1 RefFrameMapTextureIndex 540
+offset DXVA_PicParams_AV1 loop_filter.filter_level 548
+offset DXVA_PicParams_AV1 loop_filter.sharpness_level 552
+offset DXVA_PicParams_AV1 loop_filter.ControlFlags 553
+offset DXVA_PicParams_AV1 loop_filter.ref_deltas 554
+offset DXVA_PicParams_AV1 loop_filter.mode_deltas 562
+offset DXVA_PicParams_AV1 loop_filter.delta_lf_res 564
+offset DXVA_PicParams_AV1 loop_filter.frame_restoration_type 565
+offset DXVA_PicParams_AV1 loop_filter.log2_restoration_unit_size 568
+offset DXVA_PicParams_AV1 quantization.ControlFlags 576
+offset DXVA_PicParams_AV1 quantization.base_qindex 577
+offset DXVA_PicParams_AV1 quantization.qm_y 583
+offset DXVA_PicParams_AV1 cdef.ControlFlags 588
+offset DXVA_PicParams_AV1 cdef.y_strengths 589
+offset DXVA_PicParams_AV1 cdef.uv_strengths 597
+offset DXVA_PicParams_AV1 interp_filter 605
+offset DXVA_PicParams_AV1 segmentation.ControlFlags 606
+offset DXVA_PicParams_AV1 segmentation.feature_mask 610
+offset DXVA_PicParams_AV1 segmentation.feature_data 618
+offset DXVA_PicParams_AV1 film_grain.ControlFlags 746
+offset DXVA_PicParams_AV1 StatusReportFeedbackNumber 908
+size DXVA_Tile_AV1 16
+offset DXVA_Tile_AV1 DataSize 4
+offset DXVA_Tile_AV1 row 8
+offset DXVA_Tile_AV1 column 10
+offset DXVA_Tile_AV1 anchor_frame 14
+size DXVA_PicParams_HEVC 232
+offset DXVA_PicParams_HEVC wFormatAndSequenceInfoFlags 4
+offset DXVA_PicParams_HEVC CurrPic 6
+offset DXVA_PicParams_HEVC init_qp_minus26 18
+offset DXVA_PicParams_HEVC wNumBitsForShortTermRPSInSlice 20
+offset DXVA_PicParams_HEVC dwCodingParamToolFlags 24
+offset DXVA_PicParams_HEVC dwCodingSettingPicturePropertyFlags 28
+offset DXVA_PicParams_HEVC pps_cb_qp_offset 32
+offset DXVA_PicParams_HEVC column_width_minus1 36
+offset DXVA_PicParams_HEVC row_height_minus1 74
+offset DXVA_PicParams_HEVC diff_cu_qp_delta_depth 116
+offset DXVA_PicParams_HEVC CurrPicOrderCntVal 120
+offset DXVA_PicParams_HEVC RefPicList 124
+offset DXVA_PicParams_HEVC PicOrderCntValList 140
+offset DXVA_PicParams_HEVC RefPicSetStCurrBefore 200
+offset DXVA_PicParams_HEVC RefPicSetStCurrAfter 208
+offset DXVA_PicParams_HEVC RefPicSetLtCurr 216
+offset DXVA_PicParams_HEVC StatusReportFeedbackNumber 228
+size DXVA_PicParams_HEVC_RangeExt 253
+offset DXVA_PicParams_HEVC_RangeExt dwRangeExtensionFlags 232
+offset DXVA_PicParams_HEVC_RangeExt diff_cu_chroma_qp_offset_depth 234
+offset DXVA_PicParams_HEVC_RangeExt log2_sao_offset_scale_luma 235
+offset DXVA_PicParams_HEVC_RangeExt log2_max_transform_skip_block_size_minus2 237
+offset DXVA_PicParams_HEVC_RangeExt cb_qp_offset_list 238
+offset DXVA_PicParams_HEVC_RangeExt chroma_qp_offset_list_len_minus1 250
+size DXVA_Qmatrix_HEVC 1000
+offset DXVA_Qmatrix_HEVC ucScalingLists3 864
+offset DXVA_Qmatrix_HEVC ucScalingListDCCoefSizeID2 992
+offset DXVA_Qmatrix_HEVC ucScalingListDCCoefSizeID3 998
+size DXVA_PicParams_H264 1040
+offset DXVA_PicParams_H264 CurrPic 4
+offset DXVA_PicParams_H264 wBitFields 6
+offset DXVA_PicParams_H264 Reserved16Bits 10
+offset DXVA_PicParams_H264 StatusReportFeedbackNumber 12
+offset DXVA_PicParams_H264 RefFrameList 16
+offset DXVA_PicParams_H264 CurrFieldOrderCnt 32
+offset DXVA_PicParams_H264 FieldOrderCntList 40
+offset DXVA_PicParams_H264 pic_init_qs_minus26 168
+offset DXVA_PicParams_H264 ContinuationFlag 171
+offset DXVA_PicParams_H264 FrameNumList 176
+offset DXVA_PicParams_H264 UsedForReferenceFlags 208
+offset DXVA_PicParams_H264 frame_num 214
+offset DXVA_PicParams_H264 direct_8x8_inference_flag 220
+offset DXVA_PicParams_H264 slice_group_map_type 224
+offset DXVA_PicParams_H264 SliceGroupMap 230
+size DXVA_Qmatrix_H264 224
+offset DXVA_Qmatrix_H264 bScalingLists8x8 96
+size DXVA_Slice_H264_Short 10
+offset DXVA_Slice_H264_Short SliceBytesInBuffer 4
+offset DXVA_Slice_H264_Short wBadSliceChopping 8
+size DXVA_Slice_HEVC_Short 10

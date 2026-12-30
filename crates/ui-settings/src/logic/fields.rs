@@ -414,6 +414,10 @@ pub fn health_message(issue: &HealthIssue, settings: &Settings) -> Option<(Field
         HealthIssue::GameAudioWholeSystem => {
             Some((Field::SystemAudio, FieldMessage::warning(issue_sentence(issue))))
         }
+        // A warning: the buffer runs on, with the hole in it.
+        HealthIssue::BufferDriveBehind { .. } => {
+            Some((Field::BufferStorage, FieldMessage::warning(issue_sentence(issue))))
+        }
         // A warning: the integration is in place, the game only has to read it.
         HealthIssue::IntegrationSilent { game } => integration_field(game)
             .map(|field| (field, FieldMessage::warning(silent_words(game).said()))),
@@ -571,6 +575,9 @@ fn issue_words(issue: &HealthIssue) -> Kept {
         HealthIssue::AudioDeviceLost { track } => kept!("issue.device_lost", track = track.label()),
         HealthIssue::GameAudioWholeSystem => kept!("issue.whole_system"),
         HealthIssue::DiskLow { free } => kept!("issue.disk_low", free = size(*free)),
+        HealthIssue::BufferDriveBehind { lost } => {
+            kept!("issue.buffer_drive", lost = span_words(*lost))
+        }
         HealthIssue::GsiPortInUse { port } => {
             kept!("issue.port_in_use", port = port.to_string())
         }

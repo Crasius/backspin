@@ -5,6 +5,8 @@
 //! D3D11 device on the high-performance adapter, so each is ignored in the normal run:
 //! `cargo test -p bsp-gpu -- --ignored`.
 
+use std::sync::Arc;
+
 use bsp_model::detect::{
     ClassMasks, ColourClass, Constraint, Contrast, FrameView, PixelLayout, RegionSpec, reduce,
 };
@@ -13,12 +15,25 @@ use bsp_model::units::{CaptureFormat, FrameSize, HdrLevels};
 use bsp_testkit::count_allocations;
 
 use crate::{
-    AdapterChoice, CapturePool, CaptureTexture, Converter, GpuDevice, MAX_REGIONS, OutputFormat,
-    OutputPool, PoolTexture, RegionStats, ToneState,
+    Adapter, AdapterChoice, CapturePool, CaptureTexture, Converter, GpuDevice, MAX_REGIONS,
+    OutputFormat, OutputPool, PoolTexture, RegionStats, ToneState,
 };
 
 pub(super) fn device() -> GpuDevice {
     GpuDevice::new(AdapterChoice::HighPerformance).expect("a D3D11 device on the GPU")
+}
+
+#[test]
+#[ignore = "gpu: a D3D11 device on the high-performance adapter"]
+fn the_app_has_one_device_on_a_card_for_as_long_as_anybody_uses_it() {
+    let luid = Adapter::find(AdapterChoice::HighPerformance).unwrap().info().luid;
+    let window = GpuDevice::shared(luid).unwrap();
+    let player = std::thread::spawn(move || GpuDevice::shared(luid).unwrap()).join().unwrap();
+    assert!(Arc::ptr_eq(&window, &player), "a second device on the card");
+    let gone = Arc::downgrade(&window);
+    drop((window, player));
+    assert!(gone.upgrade().is_none(), "a device nobody uses stayed");
+    assert_eq!(GpuDevice::shared(luid).unwrap().luid(), luid);
 }
 
 /// A frame of tightly packed BGRA8 bytes, each pixel from `rgb`.

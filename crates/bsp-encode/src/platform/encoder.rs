@@ -126,6 +126,14 @@ fn automatic(adapter: &Adapter) -> Option<EncoderBackend> {
     }
 }
 
+/// The backend of `device`'s GPU by its vendor alone, for a caller that opens one codec and hears
+/// from the open whether the GPU has it: [`encode_support`] opens a session of its own for its
+/// answer, which costs as much as the encoder's.
+pub fn backend_of(device: &ID3D11Device) -> Result<EncoderBackend, EncodeError> {
+    let adapter = Adapter::of(device)?;
+    automatic(&adapter).ok_or(EncodeError::NoBackend { vendor: adapter.vendor })
+}
+
 /// The codecs the GPU of `device` encodes, through its vendor's backend (module doc). The answer
 /// names the backend; a runtime that is missing or too old answers no codec and says so in
 /// `EncodeSupport::native`. Another vendor is `EncodeError::NoBackend`.
@@ -203,6 +211,18 @@ impl Encoder {
             EncoderBackend::Vpl => Session::Vpl(VplSession::open(device, config)?),
         };
         Ok(Self { session })
+    }
+
+    /// [`Encoder::open`] of an NVENC session with a preset of the caller's choice, open for the
+    /// measurement of others than the recorder's (`tests/nvenc_gpu/variants_measure.rs`).
+    #[cfg(feature = "test-support")]
+    pub fn open_nvenc(
+        device: &ID3D11Device,
+        config: EncoderConfig,
+        choice: nvenc::NvencChoice,
+    ) -> Result<Self, EncodeError> {
+        config.validate()?;
+        Ok(Self { session: Session::Nvenc(NvencSession::open_as(device, config, choice)?) })
     }
 
     pub fn config(&self) -> &EncoderConfig {

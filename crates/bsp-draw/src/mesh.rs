@@ -204,14 +204,16 @@ impl Mesh {
         }
     }
 
-    /// The direction across the ribbon at node `at`, and how far the corner reaches for a half
-    /// width of 1.
-    fn across(&self, at: usize, closed: bool) -> ([f32; 2], f32) {
+    /// The direction in which the ribbon goes on from node `at`; none at its end.
+    fn onward(&self, at: usize, closed: bool) -> [f32; 2] {
         let count = self.nodes.len();
         let pos = |index: usize| self.nodes.get(index % count.max(1)).map_or([0.0; 2], |n| n.pos);
-        let here = pos(at);
-        let before = if at > 0 || closed { unit(sub(here, pos(at + count - 1))) } else { [0.0; 2] };
-        let after = if at + 1 < count || closed { unit(sub(pos(at + 1), here)) } else { [0.0; 2] };
+        if at + 1 < count || closed { unit(sub(pos(at + 1), pos(at))) } else { [0.0; 2] }
+    }
+
+    /// The direction across the ribbon at a node it comes to `before` and leaves `after`, and how far
+    /// the corner reaches for a half width of 1.
+    fn across(before: [f32; 2], after: [f32; 2]) -> ([f32; 2], f32) {
         let mut direction = unit([before[0] + after[0], before[1] + after[1]]);
         if is_zero(direction) {
             // A turn straight back: the corner is square across the way in.
@@ -230,9 +232,12 @@ impl Mesh {
         if count >= 2 {
             let mut previous: Option<[u32; 4]> = None;
             let mut first = None;
+            let mut before = if closed { self.onward(count - 1, closed) } else { [0.0; 2] };
             for at in 0..count {
                 let Some(node) = self.nodes.get(at).copied() else { break };
-                let (normal, reach) = self.across(at, closed);
+                let after = self.onward(at, closed);
+                let (normal, reach) = Self::across(before, after);
+                before = after;
                 // A line under one pixel wide keeps the fringe and thins by opacity.
                 let cover = (node.half * 2.0).min(1.0);
                 let inner = (node.half - FEATHER).max(0.0) * reach;

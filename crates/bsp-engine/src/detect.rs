@@ -16,7 +16,7 @@
 //!   game's own switch is the one that stops the detector.
 //! - **Setup**, once per session on the control thread ([`setup`]), for a detector game whether
 //!   it runs or not, so the settings can switch it on: the profile, the region pass
-//!   (`RegionStats::new` with the profile's regions and colour classes; it compiles its shader),
+//!   (`RegionStats::new` with the profile's regions and colour classes),
 //!   the masks (`RegionStats::masks`, allocated here once) and the `Detector`. A profile that does
 //!   not load or a pass that does not open is logged and leaves the session without a detector;
 //!   the recording never depends on it. A game change is a new session with its own detector or
@@ -157,7 +157,7 @@ pub(crate) struct GpuRegions {
 }
 
 impl GpuRegions {
-    /// The pass over `profile`'s regions and colour classes; compiles its shader.
+    /// The pass over `profile`'s regions and colour classes.
     pub(crate) fn open(device: &Arc<GpuDevice>, profile: &Profile) -> Result<Self, GpuError> {
         let stats = RegionStats::new(device, profile.regions(), profile.classes())?;
         Ok(Self { device: Arc::clone(device), stats })

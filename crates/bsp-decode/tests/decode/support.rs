@@ -20,7 +20,8 @@ pub struct Clip {
     pub config: VideoConfig,
     pub samples: Vec<Vec<u8>>,
     pub keyframes: Vec<bool>,
-    _dir: TempDir,
+    /// The folder of a clip that a test wrote.
+    _dir: Option<TempDir>,
 }
 
 impl Clip {
@@ -31,6 +32,11 @@ impl Clip {
         let dir = TempDir::new(&format!("decode-{fixture:?}-{n}"));
         let path = dir.join("clip.mp4");
         write(fixture, &path);
+        Self { _dir: Some(dir), ..Self::read(path) }
+    }
+
+    /// The clip at `path`.
+    pub fn read(path: PathBuf) -> Self {
         let file = Mp4File::open(&path).unwrap();
         let track = file.video_track().unwrap();
         let config = file.track(track).unwrap().spec.as_video().unwrap().config.clone();
@@ -43,7 +49,7 @@ impl Clip {
             })
             .collect();
         let keyframes = infos.iter().map(|info| info.keyframe).collect();
-        Self { path, config, samples, keyframes, _dir: dir }
+        Self { path, config, samples, keyframes, _dir: None }
     }
 
     /// The `index`th sample, as the player hands it to the decoder (it may be rewritten).

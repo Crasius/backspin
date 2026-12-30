@@ -1,7 +1,8 @@
 //! Everything the recording pipeline does on the GPU besides capture and encode (PL-06): the
 //! D3D11 device on the game's adapter, the texture pools, the conversion of a BGRA8 or, tone-mapped
 //! to SDR, an FP16 capture to NV12 (or, for 4:4:4, AYUV) with scaling, the HUD region statistics
-//! for the detectors, and GPU timers.
+//! for the detectors, and GPU timers. And what a new video or a still is made with on the card out of
+//! decoded pictures (see Decoded pictures below).
 //!
 //! # Flow per frame
 //!
@@ -43,8 +44,8 @@
 //!   the immediate context, so the capture thread's copies and the conversion thread's dispatches
 //!   may interleave; only the conversion thread binds compute state.
 //! - Leases move between threads; a slot returns on the thread that drops it.
-//! - Nothing here waits for the GPU: maps use `DO_NOT_WAIT`, queries `DONOTFLUSH`, and both report
-//!   "not yet" as `None` (PL-01). The only read-backs are the region masks (a few KB per tick),
+//! - Nothing the pipeline uses waits for the GPU: maps use `DO_NOT_WAIT`, queries `DONOTFLUSH`,
+//!   and both report "not yet" as `None` (PL-01). The only read-backs are the region masks (a few KB per tick),
 //!   the thumbnails of the black-capture check (BGRA, at most 160 pixels a side, at most twice a
 //!   second; see Thumbnails below) and timer queries; no full frame leaves the GPU (PL-06).
 //! - After setup, acquire, copy, convert, submit and poll allocate nothing (RS-ENG-02; the GPU test
@@ -64,13 +65,29 @@
 //! more read-back of a few KB besides the region masks and the timers. The pass is a dispatch,
 //! so it runs on the conversion thread, the only one that binds compute state (module
 //! `thumbnail`).
+//!
+//! # Decoded pictures
+//!
+//! - **`bsp-decode`** makes one [`PictureArray`] per decoder and hands a frame that is used out as a
+//!   [`PictureLease`]: a copy on the card in a texture a shader reads, from a bounded pool.
+//! - **An export** in the worker process makes each frame of a new video from it with a
+//!   [`Composer`]: layers, size, bars, fade, in one pass into the encoder's input.
+//! - **A still** is averaged and converted by a [`Shrinker`]; only the small RGBA picture comes back.
+//!   [`Shrinker::take`] is the one call here that waits for the GPU, on an event and without
+//!   holding the device: the thread that makes stills has nothing else to do. None of this runs in
+//!   the recorder's pipeline.
+//! - **One device, several users** (a player, the stills, the window): what a pass binds and draws
+//!   belongs under one [`GpuDevice::hold`], binds everything it uses and waits for nothing.
 
+mod compose;
 mod convert;
 mod error;
 mod pending;
 mod platform;
 mod pool;
 mod regions;
+mod shaders;
+mod shrink;
 mod size;
 mod thumbnail;
 mod timer;
@@ -81,14 +98,17 @@ mod gpu_tests;
 #[cfg(test)]
 mod measure_tests;
 
+pub use compose::{ColourRange, Composer, Composition, Layer, MAX_LAYERS};
 pub use convert::Converter;
 pub use error::GpuError;
 pub use platform::{
     Adapter, AdapterChoice, AdapterInfo, CaptureTexture, DeviceRemoval, GPU_CLASS, GpuClass,
-    GpuDevice, OutputFormat, OutputTexture, gpu_class, list_adapters,
+    GpuDevice, Hold, OutputFormat, OutputTexture, PictureArray, PictureFormat, PictureLayout,
+    PictureLease, Topology, gpu_class, list_adapters,
 };
 pub use pool::{Lease, MAX_SLOTS, PoolTexture, TexturePool};
 pub use regions::{MAX_REGIONS, READBACK_SLOTS, RegionStats};
+pub use shrink::{Colours, IN_FLIGHT, Shrinker};
 pub use size::{MAX_DIMENSION, MAX_TAPS, ScalePlan, output_size};
 pub use thumbnail::{ALPHA_PER_WHITE, THUMBNAIL_SIDE, Thumbnails};
 pub use tone::ToneState;

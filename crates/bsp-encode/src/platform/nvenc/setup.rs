@@ -1,7 +1,7 @@
 //! Opening an encoder: what the GPU must support, and the NVENC configuration bsp-encode asks for.
 //!
-//! Preset and tuning: `NV_ENC_PRESET_P4_GUID` with `NV_ENC_TUNING_INFO_HIGH_QUALITY`, for every
-//! codec.
+//! Preset and tuning ([`NvencChoice::OURS`]): `NV_ENC_PRESET_P4_GUID` with
+//! `NV_ENC_TUNING_INFO_HIGH_QUALITY`, for every codec.
 //! - A recording is latency tolerant: a packet only has to reach the replay ring within the
 //!   queue depth. The low-latency tunings trade quality for single-frame VBV (an IDR frame may
 //!   only spend a few frames' worth of bits, `lowDelayKeyFrameScale`), which starves exactly the
@@ -102,6 +102,7 @@ use bsp_model::clip::VideoCodec;
 use bsp_model::control::{CodecSupport, EncodeSupport, EncoderBackend, FullChroma, NativeRuntime};
 use bsp_model::units::FrameSize;
 
+use super::choice::NvencChoice;
 use super::nvenc_sys::{
     Guid, NV_ENC_AV1_PROFILE_MAIN_GUID, NV_ENC_BFRAME_REF_MODE_DISABLED, NV_ENC_BIT_DEPTH_8,
     NV_ENC_BIT_DEPTH_10, NV_ENC_CAPS_ASYNC_ENCODE_SUPPORT, NV_ENC_CAPS_HEIGHT_MAX,
@@ -110,12 +111,11 @@ use super::nvenc_sys::{
     NV_ENC_CODEC_HEVC_GUID, NV_ENC_H264_PROFILE_HIGH_GUID, NV_ENC_HEVC_PROFILE_FREXT_GUID,
     NV_ENC_HEVC_PROFILE_MAIN_GUID, NV_ENC_HEVC_PROFILE_MAIN10_GUID, NV_ENC_INITIALIZE_PARAMS_VER,
     NV_ENC_LEVEL_AUTOSELECT, NV_ENC_LOOKAHEAD_LEVEL_0, NV_ENC_PARAMS_RC_CBR, NV_ENC_PARAMS_RC_VBR,
-    NV_ENC_PRESET_P4_GUID, NV_ENC_QP_MAP_DELTA, NV_ENC_QP_MAP_DISABLED,
-    NV_ENC_RECONFIGURE_PARAMS_VER, NV_ENC_TUNING_INFO_HIGH_QUALITY,
-    NV_ENC_VUI_COLOR_PRIMARIES_BT709, NV_ENC_VUI_COLOR_PRIMARIES_BT2020,
-    NV_ENC_VUI_MATRIX_COEFFS_BT709, NV_ENC_VUI_MATRIX_COEFFS_BT2020_NCL,
-    NV_ENC_VUI_TRANSFER_CHARACTERISTIC_BT709, NV_ENC_VUI_TRANSFER_CHARACTERISTIC_SMPTE2084,
-    NV_ENC_VUI_VIDEO_FORMAT_UNSPECIFIED, Zeroable,
+    NV_ENC_QP_MAP_DELTA, NV_ENC_QP_MAP_DISABLED, NV_ENC_RECONFIGURE_PARAMS_VER,
+    NV_ENC_TUNING_INFO_HIGH_QUALITY, NV_ENC_VUI_COLOR_PRIMARIES_BT709,
+    NV_ENC_VUI_COLOR_PRIMARIES_BT2020, NV_ENC_VUI_MATRIX_COEFFS_BT709,
+    NV_ENC_VUI_MATRIX_COEFFS_BT2020_NCL, NV_ENC_VUI_TRANSFER_CHARACTERISTIC_BT709,
+    NV_ENC_VUI_TRANSFER_CHARACTERISTIC_SMPTE2084, NV_ENC_VUI_VIDEO_FORMAT_UNSPECIFIED, Zeroable,
 };
 use super::nvenc_sys_config::{
     AV1_CHROMA_FORMAT_IDC_MASK, AV1_CHROMA_FORMAT_IDC_SHIFT, AV1_DISABLE_SEQ_HDR,
@@ -149,13 +149,15 @@ const fn chroma_format(format: InputFormat) -> u32 {
 /// P010 conversions write.
 const COLOR_RANGE_LIMITED: u32 = 0;
 
-/// What the session's GPU offers beyond the checked minimum.
+/// What a session opens with beyond its config: what its GPU offers beyond the checked minimum,
+/// and the preset chosen.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Support {
     /// `NV_ENC_CAPS_ASYNC_ENCODE_SUPPORT`: completion events instead of blocking locks.
     pub(super) async_encode: bool,
     /// `NV_ENC_CAPS_WIDTH_MAX` and `NV_ENC_CAPS_HEIGHT_MAX` for the config's codec.
     pub(super) max_size: FrameSize,
+    pub(super) choice: NvencChoice,
 }
 
 /// NVENC's GUID of a codec.
@@ -233,6 +235,7 @@ pub(super) fn support(session: &Session) -> Result<EncodeSupport, EncodeError> {
 pub(super) fn check_support(
     session: &Session,
     config: &EncoderConfig,
+    choice: NvencChoice,
 ) -> Result<Support, EncodeError> {
     let codec = config.codec;
     if !session.encode_guids()?.contains(&codec_guid(codec)) {
@@ -266,19 +269,21 @@ pub(super) fn check_support(
     Ok(Support {
         async_encode: cap(NV_ENC_CAPS_ASYNC_ENCODE_SUPPORT)? != 0,
         max_size: FrameSize::new(*widths.end(), *heights.end()),
+        choice,
     })
 }
 
-/// The driver's P4 high-quality config with bsp-encode's settings applied. `qp_map` opens the
-/// session for a QP delta map with its frames (module doc, QP delta map).
+/// The driver's high-quality config of `choice`'s preset with bsp-encode's settings applied.
+/// `choice.qp_map` opens the session for a QP delta map with its frames (module doc, QP delta
+/// map).
 pub(super) fn encode_config(
     session: &Session,
     config: &EncoderConfig,
-    qp_map: bool,
+    choice: NvencChoice,
 ) -> Result<Box<NvEncPresetConfig>, EncodeError> {
     let mut preset = session.preset_config(
         codec_guid(config.codec),
-        NV_ENC_PRESET_P4_GUID,
+        choice.preset_guid(),
         NV_ENC_TUNING_INFO_HIGH_QUALITY,
     )?;
     let nv = &mut preset.preset_cfg;
@@ -286,8 +291,10 @@ pub(super) fn encode_config(
     nv.gop_length = config.gop_length();
     // IPP...: no B-frames, so no reordering and no frame waits for a later one.
     nv.frame_interval_p = 1;
+    choice.apply(&mut nv.rc_params);
     apply_rate_control(&mut nv.rc_params, config.rate_plan());
-    nv.rc_params.qp_map_mode = if qp_map { NV_ENC_QP_MAP_DELTA } else { NV_ENC_QP_MAP_DISABLED };
+    nv.rc_params.qp_map_mode =
+        if choice.qp_map { NV_ENC_QP_MAP_DELTA } else { NV_ENC_QP_MAP_DISABLED };
     match config.codec {
         VideoCodec::Av1 => apply_av1(nv.av1_mut(), config),
         VideoCodec::Hevc => apply_hevc(nv.hevc_mut(), config),
@@ -360,7 +367,7 @@ fn initialize_params(
     let mut params = NvEncInitializeParams::zeroed();
     params.version = NV_ENC_INITIALIZE_PARAMS_VER;
     params.encode_guid = codec_guid(config.codec);
-    params.preset_guid = NV_ENC_PRESET_P4_GUID;
+    params.preset_guid = support.choice.preset_guid();
     params.tuning_info = NV_ENC_TUNING_INFO_HIGH_QUALITY;
     params.encode_width = config.width;
     params.encode_height = config.height;

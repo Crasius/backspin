@@ -354,6 +354,7 @@
     "device_lost": "La pista {track} perdió su dispositivo.",
     "whole_system": "Este Windows no puede grabar solo el juego, así que la pista del juego tiene todo el sonido de tu PC.",
     "disk_low": "Solo quedan {free} libres en la unidad de clips.",
+    "buffer_drive": "La unidad del replay buffer no dio abasto, así que le faltan {lost}.",
     "port_in_use": "Otro programa usa el puerto {port}, al que informan las integraciones de los juegos.",
     "key_held": "Otro programa ocupa el atajo de {action}.",
     "folder_gone": "No se puede escribir en la carpeta de clips {folder}, así que los clips nuevos van a {fallback}."

@@ -55,7 +55,6 @@ impl Unplayable {
             MediaError::Malformed(_)
             | MediaError::InvalidInput(_)
             | MediaError::TooLarge(_)
-            | MediaError::VideoDecoder { .. }
             | MediaError::AudioDecoder(_) => Self::Damaged,
         }
     }
@@ -207,7 +206,7 @@ mod tests {
             (denied, Unplayable::Unreadable),
             (MediaError::Truncated("moov"), Unplayable::Incomplete),
             (MediaError::NoVideo, Unplayable::Unsupported),
-            (MediaError::VideoDecoder { stage: "send", code: -22 }, Unplayable::Damaged),
+            (MediaError::Malformed("AV1 frame header"), Unplayable::Damaged),
         ];
         for (error, expected) in cases {
             assert_eq!(Unplayable::of(&error), expected, "{error}");

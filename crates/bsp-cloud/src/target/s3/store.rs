@@ -634,8 +634,12 @@ impl Store {
         for (id, upload) in inside.uploads.iter().filter(|(_, own)| own.object.starts_with(&prefix))
         {
             let object = &upload.object;
-            write!(body, "<Upload><Key>{object}</Key><UploadId>{id}</UploadId></Upload>")
-                .expect(OWN);
+            write!(
+                body,
+                "<Upload><Key>{object}</Key><UploadId>{id}</UploadId>\
+                 <Initiated>2026-11-12T00:00:00.000Z</Initiated></Upload>"
+            )
+            .expect(OWN);
         }
         Reply::new("200 OK").with(body + "</ListMultipartUploadsResult>")
     }

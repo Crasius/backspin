@@ -182,7 +182,8 @@ fn a_journal_of_the_build_before_gives_nobody_elses_object_away() {
 }
 
 /// The same of an upload in parts: what the target holds of it is given up, and all of it goes again. Also
-/// where the key may not give one up. Regression: the clip never went up then.
+/// where the key may not give one up. Regression: the clip never went up then, and the sweep that came upon
+/// that upload when it was a week old stopped every other one.
 #[test]
 fn an_upload_in_parts_of_the_build_before_is_given_up_and_begins_again() {
     for may_abort in [true, false] {
@@ -222,6 +223,15 @@ fn gives_up_the_one_before(may_abort: bool) {
     assert_eq!(*store.object(PLAIN).unwrap(), b"another PC's");
     let parts = store.asked().iter().filter(|asked| asked.part().is_some()).count();
     assert_eq!(parts, 1 + 4, "each part once more");
+
+    let elsewhere = bench.path("another PC");
+    fs::create_dir_all(&elsewhere).unwrap();
+    let later = bsp_model::time::Clock::wall_now(&bench.clock).as_unix_millis() + 9 * 86_400_000;
+    let sweep =
+        || sweep_leftovers(&target, &elsewhere, bsp_model::time::WallTime::from_unix_millis(later));
+    assert_eq!(sweep(), Ok(0));
+    store.meets(|_| Act::Serve);
+    assert_eq!((sweep(), store.unfinished()), (Ok(u32::from(!may_abort)), 0));
 }
 
 /// Regression: a delete that was on its way for long took the clip another PC had put under the free name

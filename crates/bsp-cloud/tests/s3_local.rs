@@ -504,7 +504,8 @@ fn net_unfinished_uploads_no_journal_names_are_aborted() {
     let second = target.begin(&plan("stray"), None).unwrap();
     let id = |session: &Session| session.upload_id.clone().unwrap();
     let all = BTreeSet::from([id(&kept), id(&stray), id(&second)]);
-    let (of_kept, of_stray) = (Some("cs2/kept.mp4"), Some("cs2/stray.mp4"));
+    let stray_name = "cs2/stray.mp4";
+    let (of_kept, of_stray) = (Some("cs2/kept.mp4"), Some(stray_name));
     let strays = BTreeSet::from([id(&stray), id(&second)]);
     assert_eq!(ids(&target.unfinished(of_stray).unwrap()), strays);
     assert_eq!(ids(&target.unfinished(of_kept).unwrap()), BTreeSet::from([id(&kept)]));
@@ -516,7 +517,7 @@ fn net_unfinished_uploads_no_journal_names_are_aborted() {
     // The sweep by object takes only what it is told to.
     let keep = BTreeSet::from([id(&second)]);
     let goes = |upload: &Unfinished| upload.session.upload_id == stray.upload_id;
-    assert_eq!(abort_leftovers(&target, of_stray, &goes).unwrap(), 1);
+    assert_eq!(abort_leftovers(&target, stray_name, &goes).unwrap(), 1);
     assert_eq!(ids(&target.unfinished(of_stray).unwrap()), keep);
     let resume = Resume { upload_id: id(&stray) };
     let gone = target.begin(&plan("stray"), Some(&resume)).unwrap_err();

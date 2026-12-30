@@ -367,7 +367,8 @@ fn net_b2_8_unfinished_uploads_are_listed_and_aborted() {
     let id = |session: &Session| session.upload_id.clone().unwrap();
     let all = BTreeSet::from([id(&kept), id(&stray), id(&second)]);
     let listed = |object| ids(&live.hold("ListMultipartUploads", target.unfinished(object)));
-    let (of_kept, of_stray) = (Some("cs2/kept.mp4"), Some("cs2/stray.mp4"));
+    let stray_name = "cs2/stray.mp4";
+    let (of_kept, of_stray) = (Some("cs2/kept.mp4"), Some(stray_name));
     let by_name = listed(of_stray) == BTreeSet::from([id(&stray), id(&second)])
         && listed(of_kept) == BTreeSet::from([id(&kept)]);
     let under_root = listed(None);
@@ -381,7 +382,7 @@ fn net_b2_8_unfinished_uploads_are_listed_and_aborted() {
     // The sweep by object takes what it is told to; an aborted upload cannot be resumed.
     let keep = BTreeSet::from([id(&second)]);
     let goes = |upload: &Unfinished| upload.session.upload_id == stray.upload_id;
-    let aborted = live.hold("abort_leftovers", abort_leftovers(&target, of_stray, &goes));
+    let aborted = live.hold("abort_leftovers", abort_leftovers(&target, stray_name, &goes));
     let after = listed(of_stray);
     let resume = Resume { upload_id: id(&stray) };
     let gone = target.begin(&plan("stray"), Some(&resume)).map(|session| session.held.len());

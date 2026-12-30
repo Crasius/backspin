@@ -156,9 +156,9 @@ pub(super) fn main_target() -> TargetId {
     TargetId::new("main").unwrap()
 }
 
-/// What a click on the page's button does.
-pub(super) fn restored(paths: &AppPaths, target: &Arc<S3Target>) -> Vec<Step> {
-    let look = Look {
+/// What a click on the page's button looks for.
+pub(super) fn look_at(paths: &AppPaths, target: &Arc<S3Target>) -> Look {
+    Look {
         paths: paths.clone(),
         addon: AddonId::cloud_s3(),
         place: main_target(),
@@ -170,7 +170,12 @@ pub(super) fn restored(paths: &AppPaths, target: &Arc<S3Target>) -> Vec<Step> {
         now: NOW,
         stop: Arc::default(),
         _alive: std::sync::mpsc::channel().0,
-    };
+    }
+}
+
+/// What that click does.
+pub(super) fn restored(paths: &AppPaths, target: &Arc<S3Target>) -> Vec<Step> {
+    let look = look_at(paths, target);
     let steps = Mutex::new(Vec::new());
     look.run(&|step| steps.lock().unwrap().push(step));
     let mut steps = steps.into_inner().unwrap();

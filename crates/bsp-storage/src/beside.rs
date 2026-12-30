@@ -22,7 +22,8 @@
 //!   delete holds up this clip alone, never the uploads, and everything else is still sent.
 //! - **Bringing them back** ([`bring`]) fills in what is missing here and leaves every file that is
 //!   here. A file the storage does not have is no failure, and a removed input track stays out, also
-//!   while it still lies there.
+//!   while it still lies there. A key that may not list a bucket is refused what is not there: that is one
+//!   the storage does not have, unless the copy records that it was sent.
 //! - **Deleting any of them** takes the object that was sent and no other one (`crate::deletes`).
 //! - **What a new copy came in the place of** ([`CloudCopy::left`]) goes in the same job, when it could
 //!   not go right after the upload and goes by itself at all (`crate::deletes`). When the place lacks the new
@@ -239,7 +240,7 @@ pub fn send(with: &Sender<'_>, video: &Path) -> Result<(), TransferError> {
         // Somebody else changed the copy meanwhile: the next look at the library sees which it is.
         return if is_noted { said() } else { Ok(()) };
     }
-    let dropped = dropped.and(tidied.map_err(|error| TransferError::Target(of_one_clip(error))));
+    let dropped = dropped.and(tidied.map_err(|error| TransferError::Target(error.of_one_clip())));
     if files.is_empty() && copy == on_file {
         return dropped;
     }
@@ -295,17 +296,9 @@ fn drop_input(line: &dyn Target, copy: &mut CloudCopy) -> Result<(), TransferErr
         }
         Err(error) => {
             copy.sent.entry(INPUT.to_owned()).or_insert(0);
-            Err(TransferError::Target(of_one_clip(error)))
+            Err(TransferError::Target(error.of_one_clip()))
         }
     }
-}
-
-/// A delete that failed, as a matter of its clip alone: a key that may not delete still uploads.
-fn of_one_clip(mut error: TargetError) -> TargetError {
-    if error.class() == ErrorClass::Refused {
-        error.problem = Problem::Rejected;
-    }
-    error
 }
 
 /// Deletes the objects of `before` that `now` has others for: those of another name, and where the
@@ -357,17 +350,23 @@ fn delete_or_say(line: &dyn Target, own: &Recorded) {
     }
 }
 
-/// Brings the picture and the input track of the clip of `entry` back from `copy`, as far as they are missing here (module doc). `Err` is a line or a place that does not
-/// answer, where the video would not come either; a file the place cannot give fails nothing.
+/// Brings the picture and the input track of the clip of `entry` back from `copy`, as far as they are missing
+/// here (module doc). `Err` is a line or a place that does not answer, where the video would not come either,
+/// or a file that was sent and is refused: it would go with the copy. One that the place cannot give fails
+/// nothing.
 pub fn bring(line: &dyn Target, copy: &CloudCopy, entry: &ClipEntry) -> Result<(), Kept> {
     let input = (!entry.sidecar.input_removed).then_some(INPUT);
+    let was_sent = |extension: &str| copy.stored(extension).is_some();
     for extension in [Some(PICTURE), input].into_iter().flatten() {
         let path = entry.video_path.with_extension(extension);
         let Some(object) = copy.sibling(extension).filter(|_| !path.exists()) else { continue };
         let bytes = match read_whole(line, &object, LARGEST) {
             Ok(Some(bytes)) => bytes,
             Ok(None) => continue,
-            Err(error) if matches!(error.class(), ErrorClass::Later | ErrorClass::Refused) => {
+            Err(error)
+                if error.class() == ErrorClass::Later
+                    || error.class() == ErrorClass::Refused && was_sent(extension) =>
+            {
                 return Err(error.what);
             }
             Err(error) => {

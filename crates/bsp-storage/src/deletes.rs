@@ -3,7 +3,9 @@
 //!
 //! - **The video decides, and it goes first.** One that is not the one that was sent is somebody
 //!   else's, and then so is what lies beside it: all of it stays ([`Deleted::Replaced`]). One that is
-//!   gone is no reason to leave the rest.
+//!   gone is no reason to leave the rest. What was found under a name that others may have too says less:
+//!   it may be one clip's sidecar with the video that another PC had just sent over the first. So the
+//!   sidecar there is asked once more, and has to name the clip.
 //! - **Beside a video whose name was given once** ([`Target::is_once`]) all of it is the clip's, also what
 //!   another PC with the same clip put there since, or a try whose answer was lost: it goes, whatever is
 //!   recorded of it. A key that may not list is told nothing of what is not there. The place is asked to
@@ -133,6 +135,10 @@ fn delete_one(
     if !line.names(&copy.object, clip)? {
         return Err(TargetError::new(Problem::Rejected, text!("deletes.not_named")));
     }
+    if is_found(line, copy) && !is_still_named(line, clip, copy)? {
+        tracing::warn!("Nothing says that the video of clip {clip} there is the clip's; it stays.");
+        return Ok(Deleted::Replaced);
+    }
     let delete = |own: &Recorded| if is_asked { line.delete(own) } else { line.retire(own) };
     let says_itself = match delete(&copy.video()) {
         Ok(()) => true,
@@ -159,6 +165,20 @@ fn delete_one(
         }
     }
     Ok(if is_whole { Deleted::Whole } else { Deleted::Video(None) })
+}
+
+/// Whether `copy` was found under a name that others may have too: what lies beside it was recorded with it.
+fn is_found(line: &dyn Target, copy: &CloudCopy) -> bool {
+    copy.objects.stays && !line.is_once(&copy.object) && copy.stored(SIDECAR).is_some()
+}
+
+/// Whether the sidecar beside the video of `copy` names `clip`, or neither of them is there.
+fn is_still_named(line: &dyn Target, clip: ClipId, copy: &CloudCopy) -> Result<bool, TargetError> {
+    Ok(match whose(line, clip, (copy, Some(&copy.video())))? {
+        Whose::Clips(_) => true,
+        Whose::Others => false,
+        Whose::Nobodys => there(line, &copy.object)?.is_none(),
+    })
 }
 
 /// How an object goes: [`Target::delete`] or [`Target::retire`].

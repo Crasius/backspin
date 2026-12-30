@@ -14,6 +14,7 @@ use std::path::Path;
 
 use backspin_contract::storage::ReadAddress;
 use bsp_cloud::beside::{SIDECAR, video_of};
+use bsp_cloud::target::names::LARGEST_SIDECAR;
 use bsp_cloud::target::{
     ByteRange, ErrorClass, Problem, Recorded, RemoteRef, RemoteStat, TargetError, read_whole,
 };
@@ -96,7 +97,10 @@ pub(super) fn clips(reach: &Reach, files: Vec<File>) -> Vec<Lying> {
         Reach::Bucket(_) | Reach::Folder(_) => by_path(files),
         Reach::Signed(_) => by_order(files),
     };
-    clips.retain(|clip| clip.beside.contains_key(SIDECAR));
+    // A longer one is no sidecar.
+    let has_sidecar =
+        |clip: &Lying| clip.beside.get(SIDECAR).is_some_and(|own| own.bytes <= LARGEST_SIDECAR);
+    clips.retain(has_sidecar);
     clips
 }
 

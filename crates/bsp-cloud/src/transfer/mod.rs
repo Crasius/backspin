@@ -16,6 +16,7 @@
 //!   a file beside the target path, held against the copy, then renamed.
 //! - [`parts`]: how a file is cut ([`PartPlan`]).
 //! - [`lanes`]: the connections uploads may hold at once, and with them their memory.
+//! - `memory`: what they hold of files beside that.
 //! - `file`: a video as its transfers read it.
 //! - `summing`: the sums of its parts, read from the disk.
 //! - [`retry`]: what follows a failed call ([`Backoff`]). Every call on the target that may
@@ -36,6 +37,7 @@ mod file;
 pub mod lanes;
 pub mod later;
 pub mod leftovers;
+mod memory;
 pub mod parts;
 pub mod release;
 pub mod retry;
@@ -59,6 +61,7 @@ pub use download::{Bringing, Downloaded, forget_download, forget_expired_downloa
 pub use lanes::{CONNECTIONS, Lane, Lanes};
 pub use later::BesideUpload;
 pub use leftovers::{abort_leftovers, sweep_leftovers};
+pub use memory::{HELD, Holding, Memory};
 pub use parts::{PART_SIZE, PartPlan};
 pub use release::{Kept, release_copy, still_holds};
 pub use retry::{Backoff, Next, TRIES};

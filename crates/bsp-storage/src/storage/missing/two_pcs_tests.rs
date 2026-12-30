@@ -16,7 +16,7 @@ use bsp_store::library::{
     CopyPatch, cut_video, patch_copy, read_entry, read_listed, rename, update_sidecar,
 };
 
-use super::bucket_tests::{added, main_target, restored, sidecar, target_of, uploader};
+use super::bucket_tests::{added, look_at, main_target, restored, sidecar, target_of, uploader};
 use super::*;
 use crate::deletes::{Deleted, delete_copy};
 
@@ -128,6 +128,22 @@ fn at_first(
     });
 }
 
+/// The key may not list `store`, which then says of nothing that it is not there. Nothing whose name ends
+/// with `kept` is deleted either.
+fn may_not_list(store: &Store, kept: Option<&'static str>) {
+    let there = store.clone();
+    store.meets(move |asked| {
+        let is_told = matches!(asked.method.as_str(), "PUT" | "DELETE")
+            || there.object(&asked.object).is_some();
+        let is_kept =
+            asked.method == "DELETE" && kept.is_some_and(|own| asked.object.ends_with(own));
+        if is_told && !is_kept {
+            return Act::Serve;
+        }
+        Act::Answer(Reply::error("403 Forbidden", "AccessDenied"))
+    });
+}
+
 /// How often `store` was asked to delete something.
 fn deletes(store: &Store) -> usize {
     store.asked().iter().filter(|asked| asked.method == "DELETE").count()
@@ -195,14 +211,20 @@ fn a_copy_of_an_earlier_build_stays_until_the_user_deletes_the_clip() {
         assert_eq!(*store.object(PLAIN).unwrap(), WHOLE);
     }
 
-    let store = Store::start(Ways::Md5);
-    let (pc, id) = (Pc::new("before", &store), own_id(19));
-    let video = pc.records(id, WHOLE);
-    sent_before(&store, id, &video, false);
-    pc.cuts(&video);
-    let now = pc.sends(&video);
-    let deleted = delete_copy(pc.target.as_ref(), ClipId::from_u128(id), &now);
-    assert_eq!((deleted, files_in(&store)), (Ok(Deleted::Whole), 0));
+    // Also when its sidecar never went up.
+    for (number, has_sidecar) in [true, false].into_iter().enumerate() {
+        let store = Store::start(Ways::Md5);
+        let (pc, id) = (Pc::new("before", &store), own_id(18 + number as u128));
+        let video = pc.records(id, WHOLE);
+        sent_before(&store, id, &video, false);
+        if !has_sidecar {
+            store.remove(&PLAIN.replace("mp4", SIDECAR));
+        }
+        pc.cuts(&video);
+        let now = pc.sends(&video);
+        let deleted = delete_copy(pc.target.as_ref(), ClipId::from_u128(id), &now);
+        assert_eq!((deleted, files_in(&store)), (Ok(Deleted::Whole), 0));
+    }
 }
 
 /// Regression: 0.7.3 sent the clips of two PCs under one name, the second over the first, and no input track.
@@ -454,24 +476,126 @@ fn a_clip_goes_whole_with_a_key_that_may_not_list() {
         let (pc, id) = (Pc::new("no-list", &store), own_id(90));
         let copy = pc.sends(&pc.records(id, WHOLE));
         assert_eq!(files_in(&store), 2);
-        let may_delete = Arc::new(AtomicBool::new(stops_at.is_none()));
-        store.meets({
-            let (store, may_delete) = (store.clone(), Arc::clone(&may_delete));
-            move |asked| {
-                let is_told = asked.method != "HEAD" || store.object(&asked.object).is_some();
-                let is_kept = asked.method == "DELETE" && asked.object.ends_with(SIDECAR);
-                if !is_told || is_kept && !may_delete.load(Ordering::SeqCst) {
-                    return Act::Answer(Reply::error("403 Forbidden", "AccessDenied"));
-                }
-                Act::Serve
-            }
-        });
+        may_not_list(&store, stops_at);
         let delete = || delete_copy(pc.target.as_ref(), ClipId::from_u128(id), &copy);
         if stops_at.is_some() {
             assert!(matches!(delete(), Ok(Deleted::Video(Some(_)))));
             assert!(store.object(&copy.sibling(SIDECAR).unwrap()).is_some());
-            may_delete.store(true, Ordering::SeqCst);
+            may_not_list(&store, None);
         }
-        assert_eq!((delete(), files_in(&store)), (Ok(Deleted::Whole), 0));
+        assert_eq!(delete(), Ok(Deleted::Whole));
+        store.meets(|_| Act::Serve);
+        assert_eq!(files_in(&store), 0);
+    }
+}
+
+/// Regression: the sidecar of a clip that 0.7.3 sent never went up. The answer to a key that may not list
+/// the bucket was taken for one about the key, and no clip went there any more. It holds up what follows
+/// that clip alone. A bucket that refuses to take a file still stops them all.
+#[test]
+fn a_sidecar_that_nobody_can_tell_of_holds_up_its_clip_alone() {
+    let store = Store::start(Ways::Md5);
+    let (pc, id) = (Pc::new("alone", &store), own_id(95));
+    let video = pc.records(id, WHOLE);
+    sent_before(&store, id, &video, false);
+    store.remove(&PLAIN.replace("mp4", SIDECAR));
+    may_not_list(&store, None);
+    let said = |pc: &Pc| match &uploader(&pc.paths, &pc.target).try_to_follow()[..] {
+        [Err(why)] => why.split(['(', ' ']).next().unwrap().to_owned(),
+        went => panic!("{went:?}"),
+    };
+    assert_eq!(said(&pc), "Skipped");
+
+    let other = Pc::new("refused", &store);
+    let video = other.records(own_id(96), WHOLE);
+    other.sends(&video);
+    update_sidecar(&read_entry(&video).unwrap(), |own| own.title = Some("Triple".to_owned()))
+        .unwrap();
+    store.meets(|_| Act::Answer(Reply::error("403 Forbidden", "AccessDenied")));
+    assert_eq!(said(&other), "Refused");
+}
+
+/// Regression: two PCs with 0.7.3 sent their clips under one name, and a library was filled after the video
+/// of the second and before its sidecar. It had the first clip with the second one's video, and its delete
+/// took the only copy the second PC had. What was found under a name others may have goes only when the
+/// sidecar there still names the clip.
+#[test]
+fn a_clip_that_was_found_with_the_video_of_another_takes_nothing_with_it() {
+    let store = Store::start(Ways::Md5);
+    let pc = Pc::new("mixed", &store);
+    let ([id, other], json) = ([own_id(100), own_id(101)], PLAIN.replace("mp4", SIDECAR));
+    store.put(PLAIN, WHOLE.to_vec());
+    store.put(&json, sidecar(id, "Ace"));
+    assert_eq!(pc.restores(), Some(1));
+    let found = video_of(&pc);
+    let copy = copy_at(&found);
+    let delete = |id| delete_copy(pc.target.as_ref(), ClipId::from_u128(id), &copy);
+
+    // Nobody can tell whose it is.
+    store.remove(&json);
+    assert_eq!((delete(id), deletes(&store)), (Ok(Deleted::Replaced), 0));
+    store.put(&json, sidecar(other, "Ace"));
+    assert_eq!((delete(id), deletes(&store), files_in(&store)), (Ok(Deleted::Replaced), 0, 2));
+
+    // The clip then leaves the library, and the next look brings the one that lies there.
+    let entry = read_listed(&found).unwrap();
+    patch_own_copy(&entry, &AddonId::cloud_s3(), &copy, |_gone| None).unwrap();
+    assert_eq!(pc.restores(), Some(1));
+    let now = library::scan(&pc.paths).remote_only;
+    assert_eq!((now.len(), now[0].id), (1, ClipId::from_u128(other)));
+    assert_eq!((delete(other), files_in(&store)), (Ok(Deleted::Whole), 0));
+}
+
+/// Regression: with every batch of clips the whole bucket was listed anew, a thousand objects a request, to
+/// see whether their videos were still there. Each video is asked for by itself.
+#[test]
+fn a_bucket_is_listed_once_however_many_clips_come_back() {
+    let store = Store::start(Ways::Md5);
+    let pc = Pc::new("many", &store);
+    for number in 0..=BATCH {
+        let video = format!("my/test/{number}.mp4");
+        store.put(&video, WHOLE.to_vec());
+        store.put(&video.replace("mp4", SIDECAR), sidecar(own_id(1000 + number as u128), "Ace"));
+    }
+    assert_eq!(pc.restores(), Some(BATCH + 1));
+    let asked = store.asked();
+    assert_eq!(asked.iter().filter(|own| own.query.contains_key("list-type")).count(), 1);
+}
+
+/// What comes back beside the videos counts to what the transfers hold in memory: a look that is stopped
+/// while it would wait for room reads no picture and no track any more, and the next one goes on.
+#[test]
+fn a_look_takes_room_for_a_file_before_it_reads_it() {
+    let store = Store::start(Ways::Md5);
+    let (first, second) = (Pc::new("sends-room", &store), Pc::new("room", &store));
+    let video = first.records(own_id(110), WHOLE);
+    fs::write(video.with_extension(PICTURE), b"a picture").unwrap();
+    let copy = first.sends(&video);
+    let look = look_at(&second.paths, &second.target);
+    let stop = Arc::clone(&look.stop);
+    at_first(&store, |asked| asked.object.ends_with(SIDECAR), move || stop.stop());
+    let reads = |extension: &str| {
+        let object = copy.sibling(extension).unwrap();
+        store.asked().iter().filter(|own| own.method == "GET" && own.object == object).count()
+    };
+    look.run(&|_step| {});
+    assert_eq!((reads(SIDECAR), reads(PICTURE)), (1, 0));
+    assert_eq!((second.restores(), reads(PICTURE)), (Some(1), 1));
+}
+
+#[test]
+fn a_batch_ends_with_its_clips_or_with_the_length_of_their_sidecars() {
+    let clip = |bytes| {
+        let beside = [(SIDECAR.to_owned(), File { bytes, ..File::default() })].into();
+        Lying { video: File::default(), beside }
+    };
+    let half = LARGEST_SIDECAR / 2;
+    let long = [half, half, 1, LARGEST_SIDECAR, 1].map(clip);
+    let many: Vec<Lying> = (0..=BATCH).map(|_| clip(1)).collect();
+    for (clips, wanted) in [(&long[..], &[2, 1, 1, 1][..]), (&many, &[BATCH, 1])] {
+        let clips: Vec<&Lying> = clips.iter().collect();
+        let mut left = &*clips;
+        let batches = std::iter::from_fn(|| next_batch(&mut left)).map(<[_]>::len);
+        assert_eq!(batches.collect::<Vec<_>>(), wanted);
     }
 }

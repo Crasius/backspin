@@ -28,7 +28,7 @@ use backspin_contract::storage::{
 };
 use bsp_cloud::wait::StopSignal;
 use bsp_ipc::storage::message::Outcome;
-use bsp_ipc::storage::message::action::{BRING_BACK, CHECK_COPY, DELETE_REMOTE};
+use bsp_ipc::storage::message::action::{BRING_BACK, CHECK_COPY, DELETE_REMOTE, REMOVE_FROM_PC};
 use bsp_ipc::{ExportFailure, VideoAsk};
 use bsp_media::test_support::{write_clip, write_full_chroma_clip};
 use bsp_model::clip::overlay::InputOverlay;
@@ -270,6 +270,28 @@ fn net_copies_are_compared_with_the_list_only_when_some_may_be_gone() {
         answer.recv().unwrap().unwrap();
     }
     assert_eq!((rig.copy(), service.lists()), (None, lists + 2), "one look did both");
+}
+
+/// Regression: a list of the service that was behind lacked a file it had, and the clip, which lay only
+/// there, left the library. Such a clip goes when the service says of the file itself that it is gone.
+#[test]
+fn net_a_clip_that_is_only_there_goes_when_its_file_is_gone_and_not_by_a_list() {
+    let (rig, service) = sharing(|video| {
+        write_clip(video, &[AudioTrackKind::Game], None);
+    });
+    rig.ask(StorageOp::Send(vec![rig.clip()])).unwrap();
+    rig.ask(StorageOp::Show).unwrap();
+    rig.until(|state| state.stored == Some(1) && state.going.is_empty());
+    assert_eq!(rig.app_does(REMOVE_FROM_PC), Ok(Outcome::Changed));
+    let copy = rig.copy().expect("the sidecar says where the copy is");
+    let object = copy.detail["object"].as_str().unwrap();
+    service.does_not_list(object);
+    rig.ask(StorageOp::Recheck).unwrap();
+    assert_eq!(rig.copy().as_ref(), Some(&copy));
+
+    service.loses(object);
+    rig.ask(StorageOp::Recheck).unwrap();
+    assert_eq!(rig.copy(), None);
 }
 
 /// The place is open: a folder once its test passed, one that signs its addresses at once.

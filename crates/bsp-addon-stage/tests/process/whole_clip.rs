@@ -99,7 +99,7 @@ fn net_a_clip_comes_back_with_everything_that_belonged_to_it() {
     // goes once the copy names the new ones. A call counts before it is answered, so the sidecar of
     // clip 1 has to be there itself.
     rig.service.until("what changed is up", |state| {
-        let is_up = names(state).contains_key(&label) && begun_in(state) - begun >= 4;
+        let is_up = names(state).contains_key(&label("json")) && begun_in(state) - begun >= 4;
         is_up && state.objects.len() == 8 && state.uploads.is_empty()
     });
     running.stop();

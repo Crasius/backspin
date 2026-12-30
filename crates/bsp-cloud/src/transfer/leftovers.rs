@@ -16,7 +16,8 @@
 //! - or it began longer ago than any PC resumes one (`OVER`), whatever became of its journal;
 //! - or it is a speed test's (`crate::measure`), which nobody resumes.
 //!
-//! Every other one stays: the clip's next try goes on with it, here or there.
+//! Every other one stays: the clip's next try goes on with it, here or there. So does one that the target
+//! refuses to end: it holds up nothing else, and the next sweep asks again.
 //!
 //! Not every target lists the uploads under a folder: `MinIO` answers that listing with nothing
 //! and lists by an object's whole name only \[seen in the end-to-end check\]. Its server drops an upload
@@ -29,7 +30,7 @@ use bsp_model::time::{HNS_PER_SEC, TimeSpan, WallTime};
 
 use crate::journal::{self, MAX_AGE};
 use crate::measure::OBJECT;
-use crate::target::{Problem, Session, Target, TargetError, Unfinished};
+use crate::target::{ErrorClass, Problem, Session, Target, TargetError, Unfinished};
 
 /// Nobody goes on with an upload that began this long ago: a day more than a journal is resumed, for
 /// clocks that differ.
@@ -47,14 +48,22 @@ pub fn sweep_leftovers(
         tracing::info!("Removed {} upload journals too old to resume.", expired.len());
     }
     let keep = journal::upload_ids(journals);
-    let mut aborted = 0;
-    for session in &expired {
-        aborted += abort(target, session)?;
-    }
-    aborted += abort_leftovers(target, None, &|upload| {
+    let goes = |upload: &Unfinished| {
         let is_kept = upload.session.upload_id.as_ref().is_none_or(|id| keep.contains(id));
         !is_kept && (is_over(upload, now) || upload.session.object.ends_with(OBJECT))
-    })?;
+    };
+    let mut aborted = 0;
+    let mut give_up = |session: &Session| match abort(target, session) {
+        Err(error) if error.class() != ErrorClass::Later => {
+            tracing::warn!("An unfinished upload stays at the target: {error}");
+            Ok(())
+        }
+        ended => ended.map(|count| aborted += count),
+    };
+    expired.iter().try_for_each(&mut give_up)?;
+    for upload in target.unfinished(None)?.iter().filter(|upload| goes(upload)) {
+        give_up(&upload.session)?;
+    }
     if aborted > 0 {
         tracing::info!("Aborted {aborted} unfinished uploads nobody goes on with.");
     }
@@ -68,15 +77,14 @@ fn is_over(upload: &Unfinished, now: WallTime) -> bool {
     })
 }
 
-/// Aborts the unfinished uploads of `object`, or with `None` under the root of `target`, that
-/// `goes` names; how many it aborted.
+/// Aborts the unfinished uploads of `object` that `goes` names; how many it aborted.
 pub fn abort_leftovers(
     target: &dyn Target,
-    object: Option<&str>,
+    object: &str,
     goes: &dyn Fn(&Unfinished) -> bool,
 ) -> Result<u32, TargetError> {
     let mut aborted = 0;
-    for upload in target.unfinished(object)?.iter().filter(|upload| goes(upload)) {
+    for upload in target.unfinished(Some(object))?.iter().filter(|upload| goes(upload)) {
         aborted += abort(target, &upload.session)?;
     }
     Ok(aborted)

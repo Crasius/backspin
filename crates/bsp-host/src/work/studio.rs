@@ -14,6 +14,7 @@ use backspin_contract::{Blob, answer};
 use bsp_i18n::t;
 use bsp_model::clip::Sidecar;
 use bsp_model::time::{Clock as _, QpcClock, utc_offset_minutes};
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::{self, ClipEntry, ClipName};
 use bsp_store::{AppPaths, settings_file};
 use bsp_studio::worker::Recorder;
@@ -111,6 +112,10 @@ impl bsp_studio::Library for Parts {
             tracing::info!("A clip is not here: {error}");
             fault(FaultKind::Missing, t!("clip.not_here"))
         })
+    }
+
+    fn catalogue(&self) -> Arc<Catalogue> {
+        Catalogue::now(&self.paths)
     }
 
     fn place(&self, sidecar: &Sidecar) -> io::Result<ClipName> {

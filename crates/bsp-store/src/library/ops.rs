@@ -164,9 +164,24 @@ pub(super) fn move_picture(old_video: &Path, new_video: &Path) {
 /// Writes the sidecar of a video just finished, next to it, and returns its entry. A sidecar that
 /// exists is never replaced: `AlreadyExists` (module doc, Who writes a sidecar).
 pub fn write_new(sidecar: &Sidecar, video_path: &Path) -> io::Result<ClipEntry> {
+    write_new_and(sidecar, video_path, || Ok(()))
+}
+
+/// [`write_new`] of a clip that has more files than these: `complete` puts them in their places
+/// before anybody hears of it. A clip that is not complete is none.
+pub(super) fn write_new_and(
+    sidecar: &Sidecar,
+    video_path: &Path,
+    complete: impl FnOnce() -> io::Result<()>,
+) -> io::Result<ClipEntry> {
     let video = fs::metadata(video_path).map_err(|e| at_path(e, video_path))?;
     let sidecar_path = video_path.with_extension("json");
     atomic::write_new_json(&sidecar_path, sidecar)?;
+    complete().inspect_err(|_| {
+        if let Err(error) = fs::remove_file(&sidecar_path) {
+            tracing::warn!("The sidecar of a clip that was not made stays: {error}");
+        }
+    })?;
     catalogue::step(&[video_path]);
     Ok(ClipEntry {
         id: sidecar.id,

@@ -51,6 +51,42 @@ impl Part {
     ];
 }
 
+/// Regression: a clip that was asked for while it got another name lay whole under neither, and
+/// counted as gone. Whoever asks waits for the end of the rename and finds it.
+#[test]
+fn a_clip_in_the_middle_of_a_rename_is_not_gone() {
+    let scratch = Scratch::new("catalogue-find");
+    let paths = scratch.paths();
+    let video = write_clip(&paths, "a", &sidecar(1, "cs2", ClipKind::Manual, 0), b"video");
+    let id = ClipId::from_u128(1);
+    let becomes = video.with_file_name("ace.mp4");
+    let held = lock::ClipLock::take(id).unwrap();
+    fs::rename(&video, &becomes).unwrap();
+
+    let (says, said) = std::sync::mpsc::channel();
+    let (asks, own, at) = (says.clone(), paths.clone(), video.clone());
+    let asked = std::thread::spawn(move || {
+        lock::seam::hears(move || asks.send(None).unwrap());
+        let found = Catalogue::of(&own).find(id, &at).map(|own| own.entry.video_path);
+        says.send(Some(found)).unwrap();
+    });
+    assert_eq!(said.recv().unwrap(), None, "it waits for the lock");
+    fs::rename(video.with_extension("json"), becomes.with_extension("json")).unwrap();
+    drop(held);
+    asked.join().unwrap();
+    assert_eq!(said.iter().flatten().next(), Some(Some(becomes.clone())));
+
+    // Only on a copy it is one too, and only the catalogue says that one is gone.
+    let library = Catalogue::of(&paths);
+    let clip = library.find(id, &video).unwrap().entry;
+    let copied = |own: &mut Sidecar| own.copies.push(copy_of(&clip, true));
+    update_sidecar(&clip, copied).unwrap();
+    fs::remove_file(&becomes).unwrap();
+    assert!(library.find(id, &becomes).is_some_and(|own| !own.is_here));
+    fs::remove_file(becomes.with_extension("json")).unwrap();
+    assert_eq!(library.find(id, &becomes), None);
+}
+
 /// The paths of a library whose scratch folder is `root`.
 fn paths_in(root: &Path) -> AppPaths {
     AppPaths::new(root.join("config"), root.join("local"), root.join("clips"))

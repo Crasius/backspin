@@ -205,6 +205,34 @@ fn a_download_with_a_map_goes_on_and_fetches_again_what_the_disk_does_not_hold()
     }
 }
 
+/// A copy may be let go of for the file that came, so the file is what is proven, not the bytes on
+/// their way to it.
+#[test]
+fn a_file_that_does_not_hold_what_came_is_not_put_in_place() {
+    let bench = Bench::new("landed-wrong");
+    let target = FakeTarget::new();
+    let copy = bench.upload_to(&target, &bench.file(VIDEO, 3500));
+    let copy = CloudCopy { crc64nvme: Some(Crc64Nvme::of(&bytes(3500))), ..copy };
+    let dest = bench.path(BACK);
+    let mut other = bytes(3500);
+    other[1200] ^= 1;
+    let watched = Watched {
+        inner: &target,
+        on_read: Box::new(|range| {
+            if range.start == 3000 {
+                let partial = dest.with_file_name(&beside(&dest)[0]);
+                fs::rename(&partial, bench.path("aside.mp4")).unwrap();
+                fs::write(&partial, &other).unwrap();
+            }
+            Ok(())
+        }),
+    };
+    let bringing = Bringing { copy: &copy, dest: &dest, map: None, held: None };
+    let failed = bench.with(&watched, |own| own.download(bringing, &|_, _| {}));
+    assert!(matches!(failed, Err(TransferError::File { .. })), "{failed:?}");
+    assert_eq!(beside(&dest), [""; 0], "no file stays");
+}
+
 /// What came of one object is never used for another, and is not kept for ever.
 #[test]
 fn what_came_goes_when_the_object_is_another_or_the_map_is_old() {

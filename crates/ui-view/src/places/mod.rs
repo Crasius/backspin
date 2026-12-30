@@ -302,7 +302,7 @@ impl Places {
         }
         self.is_known.set(true);
         self.set_addons(addons);
-        self.drop_old_picks();
+        self.settle_picks();
         // Switched on before the app knew them, as at the end of an installation.
         for id in new {
             self.takes_free_areas(&id);
@@ -319,6 +319,7 @@ impl Places {
             }
         }
         self.set_addons(addons);
+        self.settle_picks();
     }
 
     /// Takes the host's word whether `addon` is on; a switch it has not heard of yet still counts.
@@ -348,7 +349,8 @@ impl Places {
         }
     }
 
-    /// Switches an add-on on or off. One that comes on gets the areas nobody has ([`Pick`]).
+    /// Switches an add-on on or off. One that comes on gets the areas nobody has, and those of one that
+    /// goes off go to the next one that waits for them ([`Pick`]).
     pub fn switch(&self, id: &str, is_on: bool) {
         self.switched.borrow_mut().insert(id.to_owned(), is_on);
         self.change(id, |addon| addon.is_on = is_on);

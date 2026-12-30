@@ -1,6 +1,6 @@
 //! A node in its rect: what the hand on it changes, its surface, itself, and what lies over it.
 
-use backspin_contract::view::{Keys, Node, On, State, Value};
+use backspin_contract::view::{Keys, Node, On, State, Tone, Value};
 
 use super::{View, parts_beside, takes_click};
 use crate::alive::turned;
@@ -60,6 +60,7 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         rect: Rect,
         pad: Inset,
     ) {
+        let rect = self.hugged(on, (node, id), rect);
         let found = self.reached(on, at, (rect, None), |_| true);
         let surface = (!is_answering(node)).then(|| id.with("surface"));
         self.feel(on, at, surface, found.is_over());
@@ -115,6 +116,16 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         self.above(on, at, rect);
     }
 
+    /// The part of its room that a node is seen in, and so where the hand finds it and what opens
+    /// from it stands: a button in a wide column does not fill that.
+    fn hugged(&mut self, on: &S::Floor, (node, id): (&'d Node, Id), rect: Rect) -> Rect {
+        let own = self.own(node);
+        if !nature(node).hugs || own.width.is_some() || own.grow > 0.0 {
+            return rect;
+        }
+        rect.with_right(rect.max.x.min(rect.min.x + self.wide(on, node, id)))
+    }
+
     /// Scrolls to a node that has just begun to ask for it.
     fn comes(&mut self, on: &mut S::Floor, at: usize, rect: Rect) {
         let asks = self.alive.entry(at).is_some_and(|own| own.what.look().comes_into_view);
@@ -145,12 +156,28 @@ impl<'d, S: Stage<'d>> View<'d, S> {
             crate::paint::outline::fitting(own, rect).map(|own| own.min(255.0) as u8)
         });
         match stands {
-            Stands::Control | Stands::Line => (Here { node, id, rect, owner: None, corners }, None),
+            Stands::Control | Stands::Line => {
+                let rim = self.rim(node, rect, seen);
+                (Here { node, id, rect, owner: None, corners }, rim)
+            }
             Stands::Plate | Stands::Bare | Stands::Card => {
                 let (owner, rim) = self.surface(on, (node, id), rect, stands, seen);
                 (Here { node, id, rect: rect.inset(pad), owner, corners }, rim)
             }
         }
+    }
+
+    /// The line around one of the app's own controls, which has a ground of its own: what the
+    /// add-on says, and else the one around a value that will not do.
+    fn rim(&self, node: &Node, rect: Rect, seen: Option<Seen>) -> Option<Surface> {
+        let is_wrong = self.alive.find(node).is_some_and(|at| self.is(at, State::Invalid));
+        if seen.as_ref().is_none_or(|own| own.edge.is_none()) && !is_wrong {
+            return None;
+        }
+        let bad = is_wrong.then(|| ([1.0; 4], self.stage.tint(Color::Tone(Tone::Bad))));
+        let ground = Ground { fill: None, edge: bad, corners: [Round::Control.radius(); 4] };
+        let surface = seen.unwrap_or_default().surface(rect, &ground);
+        surface.line.is_some().then(|| Surface { fills: Vec::new(), shade: 0.0, ..surface })
     }
 
     /// What lies under a node that is no control: a card's surface, and the plate of what can be

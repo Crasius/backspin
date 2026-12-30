@@ -8,6 +8,7 @@ pub mod icons;
 pub mod look;
 pub mod motion;
 pub mod palette;
+mod shadow;
 pub mod style;
 pub mod tokens;
 
@@ -31,6 +32,7 @@ pub fn palette(ctx: &Context) -> Palette {
 pub fn install(ctx: &Context, setting: ThemeSetting, reduced_motion: bool) {
     fonts::install(ctx);
     look::install(ctx);
+    shadow::install(ctx);
     for (theme, palette) in [(Theme::Dark, DARK), (Theme::Light, LIGHT)] {
         let current = (*ctx.style_of(theme)).clone();
         ctx.set_style_of(theme, style::styled(current, &palette));

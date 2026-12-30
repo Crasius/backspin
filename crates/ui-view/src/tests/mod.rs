@@ -1,6 +1,7 @@
 //! What a view does, played through the app's side of the pipe; with `BSP_SHOTS` set, the pictures
 //! people look at.
 
+mod alone;
 pub(crate) mod bench;
 mod clips;
 mod gallery;

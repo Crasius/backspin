@@ -139,6 +139,11 @@ pub(crate) fn size(ui: &Ui, node: &Node) -> Vec2 {
         }
         Kind::Field { lines, .. } => field::size(ui, *lines),
         Kind::Secret { .. } => field::size(ui, 1),
+        // It keeps its room while it is not seen, so nothing beside it moves.
+        Kind::Flash { text, .. } if !text.is_empty() => {
+            let mark = ui.spacing().item_spacing.x + icons::SIZE_SMALL;
+            vec2((wide(text, TypeRole::Body) + mark).ceil(), tokens::ROW_CONTROL)
+        }
         Kind::Hour(_) => vec2(tokens::ROW_STEPPER_WIDTH, tokens::ROW_CONTROL),
         Kind::Rate { .. } => {
             let unit = tokens::SPACE_M + tokens::PANEL_DROPDOWN_WIDTH;
@@ -526,6 +531,14 @@ pub(crate) fn attend<'d>(
     if let Some(because) = &look.disabled_because {
         if !because.is_empty() {
             response.on_disabled_hover_text(because);
+        }
+    } else if let Some(because) = &look.invalid_because {
+        response.ctx.accesskit_node_builder(response.id, |own| {
+            own.set_invalid(egui::accesskit::Invalid::True);
+            own.set_description(because.as_str());
+        });
+        if !because.is_empty() {
+            response.on_hover_text(because);
         }
     } else if !is_said && !hint.is_empty() {
         response.on_hover_text(hint);

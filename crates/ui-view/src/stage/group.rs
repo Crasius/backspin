@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use bsp_view::Group;
 use egui::emath::TSTransform;
-use egui::epaint::ClippedShape;
+use egui::epaint::{ClippedShape, Mesh, RectShape, TessellationOptions, Tessellator};
 use egui::layers::ShapeIdx;
 use egui::{Pos2, Rect, Shape, Ui, Vec2, pos2};
 
@@ -34,7 +34,7 @@ pub(crate) fn draw(ui: &mut Ui, group: &Group, then: impl FnOnce(&mut Ui)) {
     if still.is_none() {
         return;
     }
-    let (way, last) = (Way(still), count(ui));
+    let (way, last) = (Way(still, ui.pixels_per_point()), count(ui));
     ui.ctx().graphics_mut(|all| {
         let shapes = all.entry(layer);
         for at in first..last {
@@ -43,7 +43,8 @@ pub(crate) fn draw(ui: &mut Ui, group: &Group, then: impl FnOnce(&mut Ui)) {
     });
 }
 
-struct Way(Group);
+/// Where the group has what is in it, and how many pixels a point has there.
+struct Way(Group, f32);
 
 impl Way {
     fn at(&self, own: Pos2) -> Pos2 {
@@ -71,6 +72,16 @@ impl Way {
         }
     }
 
+    /// A picture or an icon as the triangles it is drawn with, still upright.
+    fn flat(&self, own: &RectShape) -> Mesh {
+        let texture = own.brush.as_ref().map(|brush| brush.fill_texture_id);
+        let mut mesh = Mesh::with_texture(texture.unwrap_or_default());
+        let options = TessellationOptions::default();
+        let mut tessellator = Tessellator::new(self.1, options, [1, 1], Vec::new());
+        tessellator.tessellate_rect(own, &mut mesh);
+        mesh
+    }
+
     fn shape(&self, own: &mut Shape) {
         let Group { scale, turn, .. } = self.0;
         let turn = turn.to_radians();
@@ -95,6 +106,12 @@ impl Way {
             Shape::Path(own) => {
                 self.all(&mut own.points);
                 own.stroke.width *= scale;
+            }
+            // egui turns the edge of a picture and leaves what is in it upright.
+            Shape::Rect(picture) if picture.brush.is_some() && turn != 0.0 => {
+                let mut turned = Shape::from(self.flat(picture));
+                self.shape(&mut turned);
+                *own = turned;
             }
             Shape::Rect(own) => {
                 let center = self.at(own.rect.center());
@@ -143,9 +160,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_icon_turns_with_what_is_in_it() {
+        let way = Way(Group { turn: 90.0, ..Group::of(bsp_view::Pos::new(100.0, 100.0)) }, 1.0);
+        let place = Rect::from_center_size(pos2(100.0, 100.0), vec2(20.0, 20.0));
+        let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        let icon = RectShape::filled(place, 0, Color32::WHITE);
+        let mut own = Shape::Rect(icon.with_texture(egui::TextureId::User(7), whole));
+        way.shape(&mut own);
+        let Shape::Mesh(mesh) = own else { panic!("it is drawn as triangles") };
+        assert_eq!(mesh.texture_id, egui::TextureId::User(7));
+        // What was its top left corner is at the top right, by a quarter turn.
+        let first = mesh
+            .vertices
+            .iter()
+            .min_by(|one, other| one.uv.to_vec2().length().total_cmp(&other.uv.to_vec2().length()));
+        let first = first.expect("it has corners").pos;
+        assert!((first - pos2(110.0, 90.0)).length() < 1.5, "{first:?}");
+    }
+
+    #[test]
     fn every_kind_of_shape_turns_around_the_middle_of_its_part() {
         let around = bsp_view::Pos::new(100.0, 100.0);
-        let way = Way(Group { turn: 90.0, scale: 2.0, ..Group::of(around) });
+        let way = Way(Group { turn: 90.0, scale: 2.0, ..Group::of(around) }, 1.0);
         let place = Rect::from_min_size(pos2(110.0, 95.0), vec2(20.0, 10.0));
         let mut own = Shape::Rect(RectShape::filled(place, 2.0, Color32::WHITE));
         way.shape(&mut own);

@@ -28,6 +28,7 @@ use crate::geometry::{Pos, Size};
 use crate::hands::Hands;
 use crate::hands::acts::Flow;
 use crate::id::Id;
+use crate::kind::item;
 use crate::paint::Seen;
 use crate::probe::Probe;
 use crate::stage::Stage;
@@ -615,6 +616,8 @@ impl<'d, S: Stage<'d>> View<'d, S> {
     /// Begins a frame of the tree of `node`, which has `width` points. Before anything is asked of
     /// it: a view that is only measured begins as well.
     pub fn begin(&mut self, on: &S::Floor, node: &'d Node, id: Id, width: f32) {
+        // A tree whose first line is the whole view has nobody around it to say so.
+        self.has_carets = item::folds(node);
         let own = id.with("alive");
         let world = self.stage.world(on);
         let probe = self.probe.clone();

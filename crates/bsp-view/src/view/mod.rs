@@ -518,7 +518,11 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         {
             return own.high(height);
         }
-        let width = own.clamped(width);
+        let mut width = own.clamped(width);
+        if let Some(fixed) = own.fixed().filter(|_| own.grow <= 0.0) {
+            // The first node of a view is asked for all the room there is.
+            width = width.min(fixed);
+        }
         if let Some(ratio) = own.ratio {
             return own.high((width / ratio).ceil());
         }

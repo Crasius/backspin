@@ -204,9 +204,11 @@ fn net_a_clip_the_user_brought_back_stays_on_this_pc() {
         library::patch_brought_back(&video.with_extension("json"), clip_id(clip), true).expect(OWN);
     };
     mark(&back, 1);
+    // From the start: the upload begins as soon as the line was quiet for long enough, which may be
+    // before the page is ready.
+    rig.service.set(|state| state.holds = Holds::Completions);
     let running = rig.run(Some(RecorderState::WaitingForGame));
     ready(&running);
-    rig.service.set(|state| state.holds = Holds::Completions);
     running.pass(130);
     rig.service.until("the other clip's upload is held", |state| state.held > 0);
     mark(&other, 2);

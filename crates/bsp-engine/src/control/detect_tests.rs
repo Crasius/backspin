@@ -22,8 +22,10 @@ use bsp_store::library;
 use super::live::Live;
 use super::run::Run;
 use super::*;
+use crate::clips::budget::local_day;
 use crate::clips::timeline::SessionSpecs;
 use crate::clips::timeline::tests::video_spec;
+use crate::engine::Kept;
 use crate::ring::SharedRing;
 use crate::test_kinds::{Speaking, declared, no_host};
 
@@ -120,10 +122,16 @@ impl Harness {
     /// Begin the session before attaching its ring. Tests that stream frames with the
     /// clock start here so they never fill and discard a second ring of 9,000 frames.
     pub(super) fn session(name: &str, game: &str, settings: Settings) -> Self {
+        Self::next_session(name, game, settings, Kept::default())
+    }
+
+    /// The engine after the one of [`Harness::stop`], on the same folders with the same `name` and
+    /// what the program `kept`.
+    pub(super) fn next_session(name: &str, game: &str, settings: Settings, kept: Kept) -> Self {
         let game = GameId::new(game);
         let sighting = sighting_of(&game, 1);
         let own = settings.clone();
-        let mut harness = Self::with_runs(name, Scope::default(), settings);
+        let mut harness = Self::with_runs_after(kept, name, Scope::default(), settings);
         let control = &mut harness.control;
         let told = addons::began(control, &sighting, at(0));
         let run = Run::new(sighting, &own, (told, at(0)));
@@ -139,16 +147,20 @@ impl Harness {
     /// (`Scope::with_test_stages`), whose rings the clock fills, and the test puts a game in
     /// front ([`Harness::focus`]). `scope` may list games of the test's own.
     pub(super) fn with_runs(name: &str, scope: Scope, settings: Settings) -> Self {
+        Self::with_runs_after(Kept::default(), name, scope, settings)
+    }
+
+    fn with_runs_after(kept: Kept, name: &str, scope: Scope, settings: Settings) -> Self {
         let stages = TestStages::default();
         let focus = ScriptedFocus::default();
         let scope = scope.with_test_stages(stages.clone()).with_focus(focus.clone());
-        let mut harness = Self::empty(name, scope, settings);
+        let mut harness = Self::empty(kept, name, scope, settings);
         harness.stages = Some((stages, Vec::new()));
         harness.focus = focus;
         harness
     }
 
-    fn empty(name: &str, scope: Scope, settings: Settings) -> Self {
+    fn empty(kept: Kept, name: &str, scope: Scope, settings: Settings) -> Self {
         // The clips land in a folder the harness removes: no flush to the disk.
         bsp_model::scratch::declare();
         let root =
@@ -158,22 +170,20 @@ impl Harness {
         let clock =
             ManualClock::new(Timestamp::default(), WallTime::from_unix_millis(1_762_500_000_000));
         let (sender, reports) = mpsc::sync_channel(CONTROL_MESSAGES);
-        let to_control = sender.clone();
-        let disk = DiskThread::spawn(move |report| {
-            // The test ends before the disk thread; a report after it has nobody to tell.
-            let _gone = to_control.send(ControlMessage::Disk(report));
-        })
-        .unwrap();
+        let left = kept.writes.listen(sender.clone()).unwrap();
         let (publish, published) = mpsc::channel();
         let sink = Box::new(move |event| {
             let _gone = publish.send(event);
         });
         let shared = Arc::new(Shared::new(Devices::default()));
         let clock_handle = SharedClock::new(Arc::new(clock.clone()));
-        let mut control =
-            Control::new(paths, clock_handle, sink, shared, sender, (disk, no_host()));
+        let host = HostSide { kept, ..no_host() };
+        let mut control = Control::new(paths, clock_handle, sink, shared, sender, host);
         control.catalog = scope.listed();
-        control.scope = scope;
+        (control.scope, control.finishing) = (scope, left);
+        // The start-up scan found an empty library.
+        let local_now = control.local_now();
+        control.budget.set(local_day(local_now), Vec::new(), local_now);
         super::settings::set_sent(&mut control, settings);
         Self {
             control,
@@ -282,15 +292,14 @@ impl Harness {
     }
 
     /// Waits until the disk thread ran every job queued so far and hands its reports, and every
-    /// other message that came, to the control thread's state; a report that queues a job of its
-    /// own is waited for too. So a disk report reaches the state at the tick its job was queued
-    /// at, whatever the disk's speed. At most `DISK_JOBS` jobs of two reports each are in flight,
-    /// which the control channel holds while the harness waits.
+    /// message that came, to the control thread's state; a report that queues a job of its own is
+    /// waited for too. So a disk report reaches the state at the tick its job was queued at,
+    /// whatever the disk's speed.
     pub(super) fn settle(&mut self) {
         loop {
-            self.control.disk.await_idle();
+            self.control.writes.await_idle();
             let came: Vec<ControlMessage> = self.reports.try_iter().collect();
-            if came.is_empty() {
+            if !self.take_written() && came.is_empty() {
                 break;
             }
             for message in came {
@@ -299,10 +308,32 @@ impl Harness {
         }
     }
 
-    /// Hands `message` to the control thread's state.
+    /// Hands `message` to the control thread's state, and everything written by then.
     fn take(&mut self, message: ControlMessage) {
-        self.disk_reports += usize::from(matches!(message, ControlMessage::Disk(_)));
         self.control.arrive(message);
+        self.take_written();
+    }
+
+    /// As [`Control::take_written`], counted; whether there was something.
+    fn take_written(&mut self) -> bool {
+        let mut is_some = false;
+        while let Some(written) = self.control.writes.take() {
+            is_some = true;
+            self.disk_reports += usize::from(matches!(written, Written::Disk(_)));
+            self.control.written(written);
+        }
+        is_some
+    }
+
+    /// Puts `writes` in place of the harness's own, which are idle.
+    pub(super) fn write_with(&mut self, writes: Writes) {
+        self.control.finishing = writes.listen(self.control.sender.clone()).unwrap();
+        self.control.writes = writes;
+    }
+
+    /// What the program keeps for its next engine.
+    pub(super) fn kept(&self) -> Kept {
+        Kept { writes: self.control.writes.clone(), ..Kept::default() }
     }
 
     /// Waits for the next message (a disk report or a fetch's result) and hands it on. It blocks
@@ -454,20 +485,20 @@ impl Harness {
 
     pub(super) fn end(self) {
         let Self { control, root, .. } = self;
-        let Control { disk, .. } = control;
-        disk.join();
+        // The folder goes, so nothing may still write into it.
+        control.writes.await_idle();
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    /// Stops the engine the way the control thread does (`Control::shutdown`), which waits for
-    /// every queued clip, and returns everything published, from the harness's start on.
+    /// Stops the engine the way the control thread does (`Control::shutdown`), which takes the result
+    /// of every queued clip, and returns everything published, from the harness's start on.
     pub(super) fn shutdown(self) -> Vec<PipelineEvent> {
         let (seen, root) = self.stop();
         std::fs::remove_dir_all(root).unwrap();
         seen
     }
 
-    /// [`Harness::shutdown`] with its folder left, for a disk thread that goes on writing.
+    /// [`Harness::shutdown`] with its folder left, for what is still being written.
     pub(super) fn stop(self) -> (Vec<PipelineEvent>, PathBuf) {
         let Self { control, reports, published, mut seen, root, .. } = self;
         control.shutdown(&reports);

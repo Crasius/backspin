@@ -8,6 +8,7 @@
 use std::any::Any;
 use std::sync::Arc;
 
+use backspin_contract::clip::ClipId;
 use backspin_contract::drawing;
 use backspin_contract::view::{
     Align, Axis, Cursor, Icon, Keys, Kind, Node, Picture, Shows, TextStyle, Tone, Value, WordLine,
@@ -568,6 +569,10 @@ impl<'d> Stage<'d> for Drawer<'_> {
     fn show(&mut self, _: &Shows) {}
 
     fn is_shown(&self, _: &Shows) -> bool {
+        false
+    }
+
+    fn is_picked(&self, _: ClipId) -> bool {
         false
     }
 

@@ -562,7 +562,7 @@ fn show_sheet(app: &mut App, ctx: &Context) {
     let has_question = !app.host.asks.questions.is_empty();
     let Some(sheet) = app.host.asks.sheets.last() else { return };
     let from = from(app, &sheet.added.addon);
-    let mut parts = AppParts::new(&app.library, &app.pictures);
+    let mut parts = AppParts::new(&app.library);
     let mut painter = Painter::new(&app.host.places, &mut app.pictures, &mut parts);
     let tallest = (ctx.content_rect().height() - 2.0 * tokens::SPACE_3XL).max(1.0);
     let (places, addon) = (&app.host.places, sheet.added.addon.as_str());

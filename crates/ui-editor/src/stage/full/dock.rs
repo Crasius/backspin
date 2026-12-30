@@ -24,7 +24,7 @@ use ui_widgets::picture::{self, PALETTE, white};
 use super::super::act::Intent;
 use super::super::layout::Places;
 use super::super::{Mode, Stage, parts, strip};
-use super::{Anchor, Popup};
+use super::{Anchor, Popup, areas};
 use crate::logic::keys::Command;
 
 /// The room between the sound group's parts (`.snd`: `gap: 4px`) and before the time
@@ -37,13 +37,13 @@ const BAR_GAP: f32 = 12.0;
 
 pub(super) fn show(ui: &mut Ui, stage: &mut Stage<'_>, places: &Places) {
     strip::show(ui, stage, places.strip, Look::Picture);
-    controls(ui, stage, places.controls);
+    areas::show(ui, stage, areas::CONTROLS, places.controls);
     if stage.mode == Mode::Trim || stage.session.inline_trim() {
         trim_bar(ui, stage, places.strip);
     }
 }
 
-fn controls(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
+pub(super) fn controls(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
     let labels = parts::SPEEDS.map(|(label, _)| label.get());
     let speeds = button::speeds_width(ui, &labels);
     let separator = sizes::SEPARATOR.x + 2.0 * sizes::SEPARATOR_MARGIN;

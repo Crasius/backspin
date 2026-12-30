@@ -122,6 +122,12 @@ impl<T: Addon> TestApp<T> {
         !matches!(self.shown.get(&view), Some((_, Content::Nothing)))
     }
 
+    /// Whether a page of the settings, by its title, stands there now ([`when`](crate::setup::More::when)).
+    pub fn has_settings_page(&mut self, title: &str) -> bool {
+        let view = self.show(&Place::Settings, Some(title), Subject::Whether(Box::default()));
+        !matches!(self.shown.get(&view), Some((_, Content::Nothing)))
+    }
+
     /// Any other place that shows a view:
     /// `app.place(&Place::GameSettings, Subject::Game("cs2".into()))`.
     pub fn place(&mut self, place: &Place, subject: Subject) -> Shown<'_, T> {

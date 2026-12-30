@@ -316,7 +316,7 @@ impl Asked {
         let by_itself = match state {
             State::FocusSeen => is_clicked || turned(look).is_some(),
             State::Hover | State::Pressed | State::Disabled => is_clicked,
-            State::Selected => is_line,
+            State::Selected => is_line || look.clip.is_some(),
             State::Checked => {
                 matches!(node.kind, Kind::Toggle { .. } | Kind::Check { .. } | Kind::Tick { .. })
             }

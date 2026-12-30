@@ -561,9 +561,12 @@ dependencies = [
  "bsp-wasm",
  "eframe",
  "egui",
+ "egui-wgpu",
  "egui_kittest",
+ "gallery",
  "image",
  "notify",
+ "png",
  "serde_json",
  "ui-theme",
  "ui-view",
@@ -2449,6 +2452,13 @@ dependencies = [
  "memchr",
  "pin-project-lite",
  "slab",
+]
+
+[[package]]
+name = "gallery"
+version = "0.1.0"
+dependencies = [
+ "backspin",
 ]
 
 [[package]]
@@ -5912,6 +5922,7 @@ dependencies = [
  "bsp-view-walks",
  "egui",
  "egui_kittest",
+ "gallery",
  "qrcodegen",
  "serde",
  "serde_json",

@@ -281,11 +281,13 @@ fn net_a_link_plays_the_clip_that_lies_there_and_holds_it() {
     assert_eq!((held(&link.picture), held(&link.preview)), (b"a picture".to_vec(), STRIP.to_vec()));
     assert_eq!(link.previews, 20);
     assert!(rig.worker.jobs().is_empty(), "no file is made");
+
+    rig.storage().declare(Some(playing(&link.files())));
+    // The app asks on a way of its own. The answer to this question comes after the storage heard
+    // which files are played.
     let found = rig.ask(StorageOp::ClipsOf(vec!["other".into(), link.video.clone()])).unwrap();
     let found: Vec<(String, backspin_contract::clip::ClipId)> = decode(&found.0).unwrap();
     assert_eq!(found, [(link.video.clone(), rig.clip())]);
-
-    rig.storage().declare(Some(playing(&link.files())));
     let files = service.files();
     fs::remove_file(&rig.video).unwrap();
     assert_eq!(rig.app_does(BRING_BACK), Ok(Outcome::ChangedInPart), "people still watch it");
@@ -331,9 +333,14 @@ fn net_a_links_file_that_stayed_is_deleted_later() {
         write_clip(video, &[AudioTrackKind::Game, AudioTrackKind::Microphone], None);
     });
     let link = publish(&rig, Quality::Original).unwrap();
+    rig.clock.wait_rest(rig.recorder.reports());
+    let own = rig.clock.own();
     service.is_busy(true);
     rig.ask(StorageOp::Discard(link.files())).unwrap();
     service.until_deletes(1);
+    // The next try is planned from the moment the storage hears that this one is over: the second
+    // mail to itself, after what was asked.
+    rig.clock.wait_own(own + 2);
     service.is_busy(false);
     rig.recorder.walk(&rig.clock, &in_game(), 5);
     assert_eq!(service.files(), 3, "it is left alone for a while");

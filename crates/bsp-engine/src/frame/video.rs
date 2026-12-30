@@ -40,11 +40,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
 
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
 
 use crate::clock::SharedClock;
+use crate::control::std_duration;
 use crate::frame::capture::CAPTURE_DEPTH;
 use crate::frame::convert::Conversion;
 use crate::frame::encode::{DeviceLoss, EncodeParts, EncoderCommand, Encoding};
@@ -170,7 +170,7 @@ impl VideoThread {
             let dues = [self.conversion.next_close(), self.encoding.overdue(), look];
             let statistics = published + PUBLISH_EVERY;
             let due = dues.into_iter().flatten().fold(statistics, Timestamp::min);
-            thread::park_timeout(until(due, now));
+            thread::park_timeout(std_duration(due.since(now)));
         }
         // What came and what was sent before the stop; the loop may have looked just before both.
         while self.loss.removal().is_none() && self.frames() {}
@@ -201,10 +201,4 @@ impl VideoThread {
         }
         taken == CAPTURE_DEPTH
     }
-}
-
-/// The wait from `now` until `due`; none once it has passed.
-fn until(due: Timestamp, now: Timestamp) -> Duration {
-    let hns = u64::try_from(due.since(now).as_hns()).unwrap_or(0);
-    Duration::from_nanos(hns.saturating_mul(100))
 }

@@ -8,9 +8,11 @@ use egui::{CentralPanel, Frame, Rect, Ui, UiBuilder, Vec2, pos2};
 use ui_editor::EditorAction;
 use ui_library::View;
 use ui_theme::theme::{self, tokens};
-use ui_view::Painter;
+use ui_view::{NoParts, Painter};
 use ui_widgets::layout::{self, settle};
 
+use super::host::parts::AppParts;
+use super::host::saved::Notes;
 use super::nav::{Move, Page, Section};
 use super::notice::Alert;
 use super::{App, addons, frame, host, notice, quick, retention};
@@ -57,7 +59,11 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) -> PageOut {
             if !matches!(page, Page::Settings(_)) {
                 app.settings.left(&app.host.places);
             }
-            if !is_open || reveal < 1.0 || is_over {
+            let has_page = !is_open || reveal < 1.0 || is_over;
+            if !(has_page && page == Page::Library) {
+                app.library.left(&app.host.places);
+            }
+            if has_page {
                 let mut under = ui.new_child(UiBuilder::new().id_salt("page under the stage"));
                 if is_open {
                     frame::behind(&mut under);
@@ -75,34 +81,43 @@ pub(super) fn show(app: &mut App, ui: &mut Ui) -> PageOut {
                 }
             }
             if is_open {
-                let now = ui.input(|input| input.time);
-                let open = app.stage.editor().clip();
-                let job = open.and_then(|entry| app.trims.line(&app.addons, entry.id, now));
-                // A trim's line says what the copy does; the header's line rests meanwhile.
-                let line = open.filter(|_| job.is_none()).and_then(|entry| {
-                    let is_here = app.library.is_here(entry.id);
-                    addons::ui::copy_line(ui.ctx(), &app.addons, entry, is_here)
-                });
-                app.stage.set_copy_lines(line, job);
-                app.stage.follow(&app.library);
-                poll_library(app, ui.ctx(), &mut out);
-                let (stage, notes) = (&mut app.stage, (&mut app.toasts, &mut app.exports));
-                let mut parts = host::parts::AppParts::new(&app.library, &app.pictures);
-                let view = frame::View { t: reveal, is_over };
-                let painter = Painter::new(&app.host.places, &mut app.pictures, &mut parts);
-                let show = |ui: &mut Ui| stage.show(ui, notes, painter);
-                out.editor = frame::stage_view(ui, body, view, show);
-                let done = parts.done();
-                host::parts::run(app, ui.ctx(), done);
+                show_stage(app, ui, (body, frame::View { t: reveal, is_over }), &mut out);
             } else {
                 out.editor = app.stage.poll(ui, &mut app.toasts);
                 // Toasts stand in the page's corner, never over the title bar (UL-14).
-                app.exports.show_with(ui.ctx(), &mut app.toasts, body);
+                let mut parts = AppParts::new(&app.library);
+                let painter = Painter::new(&app.host.places, &mut app.pictures, &mut parts);
+                let notes = Notes::new(painter, &app.library);
+                app.exports.show_with(ui, (&mut app.toasts, notes), body);
+                let done = parts.done();
+                host::parts::run(app, ui.ctx(), done);
             }
             app.preview.end_frame();
             out
         })
         .inner
+}
+
+/// The stage over `body`, as its `view` stands.
+fn show_stage(app: &mut App, ui: &mut Ui, (body, view): (Rect, frame::View), out: &mut PageOut) {
+    let now = ui.input(|input| input.time);
+    let open = app.stage.editor().clip();
+    let job = open.and_then(|entry| app.trims.line(&app.addons, entry.id, now));
+    // A trim's line says what the copy does; the header's line rests meanwhile.
+    let line = open.filter(|_| job.is_none()).and_then(|entry| {
+        let is_here = app.library.is_here(entry.id);
+        addons::ui::copy_line(ui.ctx(), &app.addons, entry, is_here)
+    });
+    app.stage.set_copy_lines(line, job);
+    app.stage.follow(&app.library);
+    poll_library(app, ui.ctx(), out);
+    let (stage, notes) = (&mut app.stage, (&mut app.toasts, &mut app.exports));
+    let mut parts = AppParts::new(&app.library);
+    let painter = Painter::new(&app.host.places, &mut app.pictures, &mut parts);
+    let show = |ui: &mut Ui| stage.show(ui, notes, (painter, &app.library));
+    out.editor = frame::stage_view(ui, body, view, show);
+    let done = parts.done();
+    host::parts::run(app, ui.ctx(), done);
 }
 
 /// The library's reads and writes go on while another page stands in its place.
@@ -159,7 +174,9 @@ fn show_library(app: &mut App, ui: &mut Ui, rect: Rect, out: &mut PageOut) {
         notice::show(ui, alerts)
     });
     let below = Rect::from_min_max(pos2(rect.left(), top.cursor().top()), rect.max);
-    let mut view = view.with_places(&app.host.places, &mut app.pictures);
+    let mut parts = NoParts;
+    let painter = Painter::new(&app.host.places, &mut app.pictures, &mut parts);
+    let mut view = view.with_painter(painter);
     view.is_covered = app.host.asks.is_open();
     ui_widgets::within(&mut page, below, |ui| library.show(ui, &mut view));
     out.library = view.actions;
@@ -204,7 +221,7 @@ fn show_settings(app: &mut App, ui: &mut Ui, rect: Rect, current: Page, out: &mu
     match current {
         Page::Settings(section) => {
             host::games::follow(app);
-            let mut parts = host::parts::AppParts::new(&app.library, &app.pictures);
+            let mut parts = host::parts::AppParts::new(&app.library);
             let mut painter = Painter::new(&app.host.places, &mut app.pictures, &mut parts);
             let (settings, link) = (&mut app.settings, &app.link);
             out.settings =

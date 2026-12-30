@@ -8,8 +8,9 @@ use backspin_contract::link::{AddonState, ToHost};
 use backspin_contract::package::{Package, Setup};
 use backspin_contract::place::{Contribution, Place, Stands};
 use backspin_contract::view::{Arrange, Arranged, Kind, Node};
+use bsp_model::ids::ClipId;
 use egui::accesskit::Role;
-use egui::{Key, Rect};
+use egui::{Key, Modifiers, Rect};
 use egui_kittest::kittest::Queryable;
 use ui_theme::test_support::shots;
 
@@ -254,4 +255,60 @@ fn the_quick_settings_grow_with_what_stands_around_them() {
     stage.harness.key_press(Key::Escape);
     stage.settle();
     assert_eq!(closed(&host), 1, "it is closed with them");
+}
+
+/// The note comes by itself, so what stands at it is asked once the library has the clip, and goes
+/// with the note.
+#[test]
+fn an_add_on_has_its_part_at_the_note_about_a_saved_clip() {
+    let own = vec![stands("share", Stands::Beside, "backspin/saved")];
+    let host =
+        FakeHost::new(vec![with("guide", own)]).with_view("guide/share", words("Send it on"));
+    let mut stage = start("areas-saved", &host, &UiState::default());
+    switch(&mut stage, "guide", true);
+    let note = |stage: &mut Stage, clip: u128| {
+        let now = stage.harness.ctx.input(|input| input.time);
+        let app = stage.harness.state_mut();
+        app.toasts.saved(now, "Clip saved.", None, ClipId::from_u128(clip));
+        stage.harness.step();
+        stage.harness.step();
+    };
+    note(&mut stage, 99);
+    let own = |stage: &Stage| stage.harness.query_by_label("Send it on").map(|own| own.rect());
+    let _stands_by_itself = rect(&stage, "Clip saved.");
+    assert_eq!(own(&stage), None, "the library does not have that clip yet");
+    note(&mut stage, 1);
+    let (words, part) = (rect(&stage, "Clip saved."), own(&stage).expect("the add-on's part"));
+    assert!(words.contains_rect(part), "{part:?} in the note {words:?}");
+    if shots_on() {
+        shots::save(&stage.harness, "areas-saved").unwrap();
+    }
+    closed(&host);
+    stage.harness.get_by_role_and_label(Role::Button, "Dismiss").click();
+    stage.harness.step();
+    stage.harness.step();
+    assert_eq!((own(&stage), closed(&host)), (None, 1), "it is closed with the note");
+}
+
+/// It is there while the user looks at the library, also while that lies under the Viewer, and closed
+/// with it.
+#[test]
+fn a_part_of_the_library_is_closed_as_another_page_opens() {
+    let own = vec![
+        stands("list", Stands::Beside, "backspin/library/rail"),
+        stands("bar", Stands::Beside, "backspin/library/selection"),
+    ];
+    let host = FakeHost::new(vec![with("guide", own)])
+        .with_view("guide/list", words("Where next?"))
+        .with_view("guide/bar", words("One of them"));
+    let mut stage = start("areas-library", &host, &UiState::default());
+    switch(&mut stage, "guide", true);
+    let has = |stage: &Stage, words: &str| stage.harness.query_by_label(words).is_some();
+    assert!(has(&stage, "Where next?") && !has(&stage, "One of them"));
+    stage.harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    stage.settle();
+    assert!(has(&stage, "One of them"), "in the window's head");
+    closed(&host);
+    stage.open(Page::Settings(Section::Audio));
+    assert_eq!(closed(&host), 2);
 }

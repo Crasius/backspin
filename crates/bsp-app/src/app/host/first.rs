@@ -90,7 +90,7 @@ pub fn show(app: &mut App, ui: &mut Ui, rect: Rect) {
     let own = &added.contribution.title;
     panel::head_title(&mut content, if own.is_empty() { &added.addon_name } else { own });
     content.add_space(tokens::SPACE_XL);
-    let mut parts = AppParts::new(&app.library, &app.pictures);
+    let mut parts = AppParts::new(&app.library);
     let mut painter = Painter::new(&app.host.places, &mut app.pictures, &mut parts);
     let area = ScrollArea::vertical().id_salt(salt).auto_shrink([false, true]);
     area.show(&mut content, |ui| painter.view(ui, added, &About::None));

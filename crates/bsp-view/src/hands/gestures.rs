@@ -157,12 +157,18 @@ fn ask<'d>(own: &Taker<'d>, want: Want, keys: Keys) -> Answer<'d> {
                 Some(Behaviour::Press | Behaviour::Toggle { .. } | Behaviour::Pick { .. })
             );
             let is_plain = own.what.action(On::Click).is_some() || look.shows.is_some();
-            if is_pressed || is_plain { Answer::Click } else { Answer::No }
+            match (is_pressed || is_plain, look.clip) {
+                (true, _) => Answer::Click,
+                // The app opens it.
+                (false, Some(_)) => Answer::Keeps,
+                (false, None) => Answer::No,
+            }
         }
         Want::Double(Button::Left) if own.what.action(On::Open).is_some() => Answer::Open,
+        Want::Double(Button::Left) if look.clip.is_some() => Answer::Keeps,
         Want::Drag(Button::Left) if turns(look) => Answer::Turn,
-        Want::Drag(Button::Left) if look.drags.is_some() => Answer::Keeps,
-        Want::Click(Button::Right) if !look.menu.is_empty() => Answer::Keeps,
+        Want::Drag(Button::Left) if look.drags.is_some() || look.clip.is_some() => Answer::Keeps,
+        Want::Click(Button::Right) if !look.menu.is_empty() || look.clip.is_some() => Answer::Keeps,
         Want::Wheel | Want::Hover => Answer::No,
         _ if is_control => Answer::Keeps,
         _ => Answer::No,
@@ -403,7 +409,9 @@ impl Hands {
             done.acts.extend([start, Act { who: own.id, did, at, from, button, keys }]);
             down.drag = Some(Drag { who: own.id, heard: Some(heard) });
         } else if let Some((own, Answer::Keeps)) = heard {
-            down.is_spent = own.can_be_used && own.what.look().drags.is_some();
+            let look = own.what.look();
+            let is_carried = look.drags.is_some() || look.clip.is_some();
+            down.is_spent = own.can_be_used && is_carried;
         }
     }
 

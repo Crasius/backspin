@@ -650,10 +650,10 @@ pub(super) fn follow_games(control: &mut Control) {
     if control.sent.is_none() {
         return;
     }
-    let Control { addons, disk, finishing, .. } = control;
+    let Control { addons, writes, finishing, .. } = control;
     addons.closed.retain(|run| {
         let game = GameId::new(&run.game);
-        disk.writes(&game) || finishing.iter().any(|(_, recording)| *recording.game() == game)
+        writes.holds(&game) || finishing.iter().any(|(_, recording)| *recording.game() == game)
     });
     let holder = control.front.holder();
     let mut runs: Vec<&Run> = control.runs.iter().collect();

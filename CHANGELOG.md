@@ -13,6 +13,9 @@ What changed for players in each release of Backspin. The newest release is on t
 - **Recording takes less from your game.** This helps most in AV1 at 1440p when the game already keeps your graphics card busy.
 - **Every game, input overlay and storage is an add-on now.** Settings, Add-ons shows them by group, games with their picture, and you can switch off what you do not need. Your settings, keys, sign-ins and clips stay as they are.
 - **More clips from other programs play in Backspin,** and they keep their colours when you export or re-encode them.
+- **A game window you resize keeps its proportions in the recording.** The free space beside it is black, and after a change of the resolution the full picture is back within a few frames.
+- **Moving a clip between two storages keeps both versions of it.** When one storage has your cut and the other one still has the whole clip, both stay and Backspin tells you.
+- What you type in another window stays out of the key overlay, also when your PC stutters at that moment.
 - When Backspin or your PC stops in the middle of an export, no half-finished video stays in your clips folder.
 - A clip whose name starts with a dot no longer disappears from your library.
 - Backspin closes right away, also when a storage does not answer.

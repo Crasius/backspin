@@ -1,9 +1,10 @@
-//! The kit's gallery at work in this program: its components answer the hand with their own code.
+//! The gallery (`addons/examples/gallery`) at work in this program: what it shows answers the hand
+//! with its own code.
 //!
 //! The views of an add-on's tests have nobody behind them, for the test they come from is over.
 
+use ::gallery::{Alone, CHAPTERS};
 use backspin::test::Bare;
-use backspin::view::kit::{ALL, Gallery};
 use backspin_contract::decode;
 use backspin_contract::message::{FromAddon, ToAddon, ViewId};
 use backspin_contract::op::{Answer, Question};
@@ -12,15 +13,18 @@ use backspin_contract::view::{Node, Value};
 
 use crate::shot::{Pose, View};
 
-/// One component, open.
+/// One building block, open.
 pub(super) struct Open {
-    kit: Bare,
+    gallery: Bare,
     revision: u64,
 }
 
 const VIEW: ViewId = ViewId(1);
 
-/// What a component is told about the app: that there is nothing.
+/// What the add-on is called.
+pub(super) const ID: &str = "gallery";
+
+/// What a building block is told about the app: that there is nothing.
 fn answers(question: &Question) -> Answer {
     match question {
         Question::Clips(_) => Answer::Clips(Vec::new()),
@@ -31,24 +35,38 @@ fn answers(question: &Question) -> Answer {
     }
 }
 
-/// The components, in the order of the kit, each as it is at first.
+/// Each building block as it is at first, by its name, which begins with its chapter.
 pub(super) fn views() -> Vec<View> {
-    let of = |(name, _): &(&str, _)| View {
-        name: (*name).to_owned(),
-        own: Contribution::new(*name, Place::Page, *name),
-        node: Open::of(name).1,
+    let names = CHAPTERS.iter().flat_map(|own| own.all.iter().map(|one| one.id(own)));
+    let mut all = Open::starts();
+    let of = |name: String| View {
+        own: Contribution::new(&*name, Place::Page, &*name),
+        node: all.shows(&name),
         pose: Pose::default(),
+        name,
     };
-    ALL.iter().map(of).collect()
+    let mut views: Vec<View> = names.map(of).collect();
+    views.sort_by(|one, other| one.name.cmp(&other.name));
+    views
 }
 
 impl Open {
-    /// Opens the component `name`, with what it shows.
+    /// Opens the building block `name`, with what it shows.
     pub fn of(name: &str) -> (Self, Node) {
-        let mut own = Self { kit: Bare::start::<Gallery>("kit", |own| answers(&own)), revision: 0 };
-        let subject = Subject::None;
-        let shown = own.tells(ToAddon::Show { view: VIEW, contribution: name.to_owned(), subject });
-        (own, shown.unwrap_or_default())
+        let mut own = Self::starts();
+        let shown = own.shows(name);
+        (own, shown)
+    }
+
+    fn starts() -> Self {
+        Self { gallery: Bare::start::<Alone>(ID, |own| answers(&own)), revision: 0 }
+    }
+
+    /// Opens `name` in place of what was open.
+    fn shows(&mut self, name: &str) -> Node {
+        self.tells(ToAddon::Hide(VIEW));
+        let (contribution, subject) = (name.to_owned(), Subject::None);
+        self.tells(ToAddon::Show { view: VIEW, contribution, subject }).unwrap_or_default()
     }
 
     /// Does what the hand did; what it shows then, where that is something new.
@@ -59,7 +77,7 @@ impl Open {
 
     fn tells(&mut self, message: ToAddon) -> Option<Node> {
         let mut shown = None;
-        for said in self.kit.handle(message) {
+        for said in self.gallery.handle(message) {
             let FromAddon::Shown { revision, content, .. } = said else { continue };
             self.revision = revision;
             // Nothing in it: it looks as before.
@@ -76,9 +94,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_component_shows_what_its_own_code_makes_of_a_hand() {
-        assert_eq!(views().len(), ALL.len());
-        let (mut open, before) = Open::of("rating");
+    fn a_building_block_shows_what_its_own_code_makes_of_a_hand() {
+        let (mut open, before) = Open::of("kit-rating");
         let mut actions = Vec::new();
         before.each(&mut |node| actions.extend(node.on.iter().map(|own| own.action)));
         let shows_another = |action: &u32| {

@@ -403,22 +403,24 @@ impl HiddenWindow {
 
     /// Tells the calling thread's input capture (the one its window was created with) what a
     /// session records and which game's process it is while that is in front, and lets its time
-    /// pass (`InputCapture::keep`); the summary of a session that ended with this call. Before it
-    /// begins to keep input, a drain that runs reads what is queued, which was typed before that
-    /// (submodule `drain`, The read). Called from the loop, never inside the procedure.
+    /// pass (`InputCapture::keep`); the summary of a session that ended with this call. It says too
+    /// when no report waits: only what comes after such a moment is kept (`crate::input`, Never
+    /// another program's). Called from the loop, never inside the procedure.
     pub(crate) fn keep_input(
         &self,
         capture: Capture,
         front: Option<u32>,
     ) -> Option<SessionSummary> {
-        let begins = front.is_some()
-            && INPUT.with_borrow(|input| input.as_ref().is_some_and(|input| !input.keeps()));
-        if let Some(drain) = self.drain.get().filter(|_| begins && self.draining.get())
-            && let Err(e) = drain.empty()
-        {
-            tracing::debug!("the queue was not read before input is kept: {e}");
-        }
-        INPUT.with_borrow_mut(|input| input.as_mut()?.keep(now(), capture, front, thread_cpu))
+        let drain = self.drain.get().filter(|_| self.draining.get());
+        INPUT.with_borrow_mut(|input| {
+            let input = input.as_mut()?;
+            let ended = input.keep(now(), capture, front, thread_cpu);
+            let at = now();
+            if !drain.map_or_else(super::raw::waits, Drain::waits) {
+                input.emptied(at);
+            }
+            ended
+        })
     }
 
     /// Hands `report` to the capture as one that came as a message of its own. Tests only: no test

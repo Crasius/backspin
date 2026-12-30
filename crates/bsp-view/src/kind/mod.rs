@@ -55,6 +55,8 @@ pub(crate) struct Nature {
     pub is_block: bool,
     /// In a line of words what follows it starts right where it ends, not at a whole point.
     pub is_exact: bool,
+    /// In a wider room it stands at its start, as wide as it likes, unless its look gives it more.
+    pub hugs: bool,
     pub gives: Gives,
     pub stands: Stands,
     pub in_card: InCard,
@@ -279,6 +281,7 @@ impl Nature {
         pad: 0.0,
         is_block: true,
         is_exact: false,
+        hugs: false,
         gives: Gives::WithParts,
         stands: Stands::Plate,
         in_card: InCard::Never,

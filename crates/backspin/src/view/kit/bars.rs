@@ -1,7 +1,6 @@
 use backspin_contract::drawing::Color;
 use backspin_contract::view::{Align, Corners, Space, Spread, Tone};
 
-use super::{Example, example};
 use crate::view::{Alive, Hover, Painted, Roomed, View, column, row, share, small, within};
 
 /// A bar for each of a few numbers with its name under it, as wide as its room:
@@ -33,9 +32,4 @@ pub fn bars<N: Into<String>>(own: impl IntoIterator<Item = (N, f32)>) -> View {
             .grow()
     };
     row(all.into_iter().map(one).collect::<Vec<_>>()).gap(Space::Small).ink(Tone::Accent)
-}
-
-pub(super) fn examples() -> Vec<Example> {
-    let days = [("Mon", 3.0), ("Tue", 8.0), ("Wed", 5.0), ("Thu", 0.0), ("Fri", 12.0)];
-    vec![example("clips a day", bars(days))]
 }

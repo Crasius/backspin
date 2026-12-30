@@ -37,6 +37,10 @@ pub(crate) struct State {
     pub lists: scope::Lists,
     /// The user closed the rail; the app keeps it.
     pub is_rail_closed: bool,
+    /// Somebody stands in the rail or in the whole page as in an area (`super::areas`), or has the
+    /// page their own way, in this frame.
+    pub is_rail_taken: bool,
+    pub is_replaced: bool,
     /// The height the heads over the wall took when they were drawn last.
     pub heads: f32,
 }
@@ -44,6 +48,6 @@ pub(crate) struct State {
 impl State {
     /// Whether an add-on puts something into the rail.
     pub fn has_rail(&self) -> bool {
-        !self.lists.read.is_empty()
+        !self.lists.read.is_empty() || self.is_rail_taken
     }
 }

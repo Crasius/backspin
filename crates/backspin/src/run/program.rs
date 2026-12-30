@@ -87,8 +87,8 @@ impl<T: Addon> Program for Runs<T> {
         let added = self.setup.added.iter().find(|added| added.contribution.id == contribution)?;
         let (this, drawn) = (Rc::clone(&self.this), Rc::clone(added.drawn.as_ref()?));
         let stands = added.stands.clone();
-        // The page the user is on goes with its line in the navigation, not before it.
-        let is_page = added.contribution.place == Place::Page;
+        // The page the user is on goes with its line in the navigation or the settings, not before it.
+        let is_page = matches!(added.contribution.place, Place::Page | Place::Settings);
         Some(Rc::new(move |subject, handlers| {
             let asked = if let Subject::Whether(about) = subject { Some(&**about) } else { None };
             let is_there =

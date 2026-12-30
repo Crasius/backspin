@@ -28,11 +28,12 @@ fn pressed((make_code, vkey): (u16, u16)) -> RawReport {
 }
 
 /// A window thread's queue of made-up reports; none is synthesised (AC-03). The first read brings
-/// A, typed before the capture began, the second W and Shift, and then nothing comes until the
+/// A, which waited as the capture began, the second W and Shift, and then nothing comes until the
 /// drain rests. The user switches to the chat then and types D: it waits, and a message stands for
-/// the wake-up it gives.
+/// the wake-up it gives. The clock goes on by a period with each read.
 struct Typed {
     window: WindowHandle,
+    clock: ManualClock,
     shown: Shown,
     reads: Rc<Cell<u32>>,
 }
@@ -45,6 +46,7 @@ impl RawQueue for Typed {
     fn read(&mut self, batch: &mut RawBatch) -> io::Result<bool> {
         let read = self.reads.get();
         self.reads.set(read + 1);
+        self.clock.advance(TimeSpan::from_millis(2));
         match read {
             0 => assert!(batch.push(pressed(A))),
             1 => assert!(batch.push(pressed(W)) && batch.push(pressed(SHIFT))),
@@ -62,7 +64,7 @@ impl RawQueue for Typed {
     }
 
     fn waits(&mut self) -> bool {
-        self.reads.get() == 2 + RESTS_AFTER
+        [0, 2 + RESTS_AFTER].contains(&self.reads.get())
     }
 }
 
@@ -70,19 +72,21 @@ impl RawQueue for Typed {
 /// should start for it does not when `refused`, and D comes as a message then.
 fn left_while_the_drain_rests(refused: bool) -> LogReader {
     let _turn = window_turn();
-    let clock: Arc<dyn Clock> =
-        Arc::new(ManualClock::new(Timestamp::default(), WallTime::default()));
+    let clock = ManualClock::new(Timestamp::default(), WallTime::default());
     let (writer, reader) = InputLog::start(clock.now(), TimeSpan::from_secs(120));
-    let (shown, front) = Shown::new(GAME);
+    let (shown, front) = Shown::by(GAME, clock.clone());
     let capture = InputCapture::new(writer, reader.clone(), front);
-    let window = HiddenWindow::create(clock, || {}, Some(capture)).unwrap();
+    let window = HiddenWindow::create(Arc::new(clock.clone()), || {}, Some(capture)).unwrap();
     let reads = Rc::new(Cell::new(0));
-    let queue = Typed { window: window.handle(), shown, reads: Rc::clone(&reads) };
+    let queue =
+        Typed { window: window.handle(), clock: clock.clone(), shown, reads: Rc::clone(&reads) };
     window.drain_from(Box::new(queue)).unwrap();
     window.set_drain(Some(DRAIN_PERIOD)).unwrap();
     let recorded = Capture::of(&RecordingSettings::default());
-    assert_eq!(window.keep_input(recorded, Some(GAME)), None);
-    assert_eq!(reads.get(), 1, "what was queued is read before the capture begins");
+    for _poll in 0..2 {
+        assert_eq!(window.keep_input(recorded, Some(GAME)), None, "A waits");
+        clock.advance(TimeSpan::from_millis(1));
+    }
     if refused {
         window.refuse_timer();
     }

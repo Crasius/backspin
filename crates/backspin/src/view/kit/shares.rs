@@ -1,7 +1,6 @@
 use backspin_contract::drawing::Color;
-use backspin_contract::view::{Corners, Space, Tone};
+use backspin_contract::view::{Corners, Space};
 
-use super::{Example, example};
 use crate::view::{Painted, Roomed, View, column, label, row, small, wrap};
 
 /// What a whole is made of, as one bar with its words under it:
@@ -25,10 +24,4 @@ where
     let bar = row(all.iter().map(part).collect::<Vec<_>>()).gap(2.0);
     let words = wrap(all.iter().map(word).collect::<Vec<_>>()).gap(Space::Medium);
     column((bar.corners(Corners::Round).cuts(), words)).gap(Space::Small)
-}
-
-pub(super) fn examples() -> Vec<Example> {
-    let games =
-        [("Won", 14.0, Tone::Good), ("Lost", 6.0, Tone::Bad), ("Drawn", 1.0, Tone::Neutral)];
-    vec![example("three parts", shares(games)), example("only one", shares([games[0]]))]
 }

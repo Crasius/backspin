@@ -21,12 +21,12 @@ use bsp_model::addon::AddonId;
 use bsp_model::settings::Theme;
 use bsp_store::AppPaths;
 use egui::accesskit::Role;
-use egui::{Context, Ui, Vec2, vec2};
+use egui::{Context, Response, Ui, Vec2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use ui_theme::theme;
 use ui_view::places::Wanted;
-use ui_view::{Added, Painter, Parts, Pictures, Places, Shown};
+use ui_view::{Added, Own, Painter, Parts, Pictures, Places, Shown};
 
 /// The app's size of a settings page.
 pub const PAGE: Vec2 = vec2(1212.0, 868.0);
@@ -61,13 +61,11 @@ impl Pictures for Nothing {
 }
 
 impl Parts for Nothing {
-    fn clips(&mut self, _: &mut Ui, _: &[ClipId], _: bool) {}
-
-    fn clips_height(&mut self, _: &Context, _: &[ClipId], _: bool, _: f32) -> f32 {
-        0.0
+    fn title_of(&self, _: ClipId) -> Option<String> {
+        None
     }
 
-    fn player(&mut self, _: &mut Ui, _: ClipId) {}
+    fn touched(&mut self, _: ClipId, _: &Response, _: Own) {}
 
     fn show_on_wall(&mut self, _: &str, _: &Shows) {}
 

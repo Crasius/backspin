@@ -29,6 +29,7 @@ pub mod manage;
 pub mod pages;
 pub mod parts;
 pub mod pictures;
+pub mod saved;
 mod storages;
 
 use std::path::{Path, PathBuf};

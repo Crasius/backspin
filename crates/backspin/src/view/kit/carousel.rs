@@ -1,10 +1,9 @@
 use backspin_contract::drawing::Color;
 use backspin_contract::view::{Align, Corners, Icon, Space, Tone};
 
-use super::{Example, example};
 use crate::view::{
-    Alive, Children, Number, Painted, Read, Roomed, View, button, column, heading, range, row,
-    share, stack, text, value,
+    Alive, Children, Number, Painted, Read, Roomed, View, button, column, range, row, share, stack,
+    value,
 };
 
 /// One thing at a time out of a few, each as wide as the room: `carousel("What is new", pages)`. The
@@ -45,16 +44,4 @@ fn turns(page: &Number, count: u16, is_on: bool) -> View {
         own.when(!page.between(here - 0.5, here + 0.5), Roomed::gone)
     };
     row((0..count).map(one).collect::<Vec<_>>()).gap(0.0)
-}
-
-pub(super) fn examples() -> Vec<Example> {
-    let page = |title: &'static str, words: &'static str| {
-        column((heading(title), text(words))).pad(Space::Large).fill(Color::Surface)
-    };
-    let pages = (
-        page("Clips by themselves", "Every kill of a match is saved while you play."),
-        page("A film in two clicks", "Pick clips on the wall and make one video of them."),
-        page("Your own layers", "Put your keys, your mouse or your camera over a clip."),
-    );
-    vec![example("three pages", carousel("What is new", pages))]
 }

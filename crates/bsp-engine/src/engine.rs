@@ -10,7 +10,8 @@
 //! - **The input log** ([`Engine::set_input`]) goes to a latest-value slot like the settings.
 //!   It is not part of [`Pipeline`]: `bsp-model` cannot name `bsp-input`, which builds on it.
 //! - **`shutdown`** waits for the control thread, which finishes a running recording and the
-//!   queued clips first.
+//!   queued clips first, ten seconds at most: a drive may hang. The next engine hears of what is
+//!   left ([`Kept::writes`]); the program waits for it at its end ([`Writes::finish`]).
 
 use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::{Arc, PoisonError};
@@ -29,6 +30,7 @@ use bsp_model::settings::Settings;
 use bsp_model::time::Clock;
 use bsp_store::AppPaths;
 
+use crate::clips::disk::writes::Writes;
 use crate::clock::SharedClock;
 use crate::control::{
     self, AddonDoor, CONTROL_MESSAGES, ControlMessage, ControlStart, InputHandOver, RunBook, Scope,
@@ -53,9 +55,16 @@ pub type GameCodes = Arc<dyn Fn(&'static Game) -> Arc<dyn GameCode> + Send + Syn
 pub struct HostSide {
     pub codes: GameCodes,
     pub tell: TellHost,
-    /// Kept by whoever starts engines, so a game that runs on keeps its run through a new engine
-    /// (after a lock).
+    pub kept: Kept,
+}
+
+/// What whoever starts engines keeps through all of them, one after the other (after a lock).
+#[derive(Clone, Default)]
+pub struct Kept {
+    /// A game that runs on keeps its run.
     pub runs: RunBook,
+    /// A clip or a recording that a drive holds up longer than an engine lasts is still announced.
+    pub writes: Writes,
 }
 
 /// The recording pipeline (crate doc).
@@ -68,7 +77,7 @@ pub struct Engine {
 }
 
 impl Engine {
-    /// Starts the control and disk threads. `paths` are the data folders (the settings' clips
+    /// Starts the control thread, and the disk thread with the first engine. `paths` are the data folders (the settings' clips
     /// folder is applied with each `apply_settings`), `clock` the QPC clock every stamp comes
     /// from, `sink` where events go, `host` the way to the add-ons. Nothing is captured before the
     /// first `apply_settings`.

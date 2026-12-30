@@ -9,7 +9,7 @@
 //! - [`looks`]: the colours add-ons bring, for the app or for their own pages.
 //! - [`form`]: an add-on's settings.
 //! - [`menu`]: what add-ons have in a menu, as it stood when that opened.
-//! - [`parts`]: what a view needs of the app: its pictures and its own big parts.
+//! - [`parts`]: what a view needs of the app: its pictures, its clips and its wall.
 #![forbid(unsafe_code)]
 
 pub mod areas;
@@ -33,8 +33,9 @@ pub use bsp_view::Carried;
 pub use controls::drag::carry;
 pub use controls::menus::{KeyTurn, shortcut};
 pub use looks::Looks;
+pub use nodes::clips::order::{At, Order};
 pub use painter::Painter;
-pub use parts::{Everything, NoParts, NoPictures, Parts, Pictures, Shown};
+pub use parts::{Everything, NoParts, NoPictures, Own, Parts, Pictures, Shown};
 pub use places::{Added, Around, Asked, For, Kept, Link, MoveSaid, Pick, Picked, Places};
 
 bsp_i18n::catalog!("en", "de", "es");

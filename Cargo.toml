@@ -84,6 +84,8 @@ game-valorant = { path = "crates/game-valorant" }
 bsp-games = { path = "crates/bsp-games" }
 # The add-on host as a library: the recorder's tests have a real one at the other end of the line.
 bsp-host = { path = "crates/bsp-host" }
+# The add-on with every building block of the SDK: `backspin preview` shows it, and tests draw it.
+gallery = { path = "addons/examples/gallery" }
 bsp-testkit = { path = "crates/bsp-testkit" }
 bsp-ring = { path = "crates/bsp-ring" }
 bsp-sqlite = { path = "crates/bsp-sqlite" }
@@ -186,6 +188,8 @@ png = { version = "0.18", default-features = false }
 eframe = { version = "0.37", default-features = false, features = ["glow", "accesskit", "default_fonts", "clipboard"] }
 egui = { version = "0.37", default-features = false, features = ["default_fonts", "monochrome_emoji_fonts"] }
 egui_kittest = "0.37"
+# What kittest draws with: `backspin shot` gives all its pictures one graphics device.
+egui-wgpu = { version = "0.37", default-features = false }
 # The QR codes add-ons show (ui-view): text to modules, no pictures and no dependencies.
 qrcodegen = "1.8"
 # The app's own window (ui-shell): winit's, with egui's input and clipboard glue. The same versions

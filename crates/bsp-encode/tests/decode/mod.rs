@@ -5,7 +5,7 @@
 
 use bsp_decode::{Decoder, Gpu, Room};
 use bsp_gpu::AdapterChoice;
-use bsp_media::codec::sample_of;
+use bsp_media::codec::{Units, sample_of};
 use bsp_media::{Frame, FrameData, Plane, VideoConfig};
 use bsp_model::clip::VideoCodec;
 
@@ -31,7 +31,7 @@ pub fn frames<'a>(
     let mut decoder =
         Decoder::open(&gpu, &config, room).expect("the GPU's decoder takes the stream");
     decoder.prime().expect("prime the decoder");
-    let mut units = Vec::new();
+    let mut units = Units::default();
     for (index, packet) in packets.enumerate() {
         let sample = FrameData::of(index, sample_of(codec, packet, &mut units).to_vec());
         let frame = decoder.send(&sample, true).expect("the decoder takes the sample");

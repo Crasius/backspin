@@ -10,12 +10,12 @@
 
 use backspin_contract::place::Does;
 use backspin_contract::view::MenuEntry;
-use bsp_model::ids::ClipId;
 use egui::{Context, Event, Rect, Ui, Vec2};
 use ui_view::menu::Choice;
+use ui_view::menu::clips::{self, Clips, Target};
 use ui_view::{Added, KeyTurn, Places};
 
-use super::menu::{self, Target};
+use super::menu;
 use crate::ui::Page;
 
 /// Runs the entry whose key is pressed, of those that are `asked` now.
@@ -35,36 +35,29 @@ pub(in crate::ui) fn take(ui: &Ui, page: &mut Page<'_>, asked: KeyTurn) {
         return;
     }
     let picked = crate::ui::card::answer::picked(page);
-    let own = focused.map(|clip| [clip]);
-    let target = match &own {
-        Some(own) => picked.around(places, page.model, own),
-        None => picked.target(places, page.model, None),
+    let target = match focused {
+        Some(clip) => picked.around(places, page.model, clip),
+        None => picked.target(places),
     };
-    if target.clips.is_empty() {
+    if target.clips.ids.is_empty() {
         return;
     }
     if !is_pressed {
-        ahead(&target);
+        clips::ask_for_keys(&target);
         return;
     }
     for added in target.added() {
-        let Some(choice) = pressed(ctx, &target, &added, asked) else { continue };
+        let own = &added.contribution;
+        // Without a clip under the keyboard only what has a button in the bar takes the selection.
+        let is_in_reach = focused.is_some() || own.on_selection.is_some() || own.does == Does::Asks;
+        let choice = is_in_reach.then(|| pressed(ctx, &target, &added, asked)).flatten();
+        let Some(choice) = choice else { continue };
         let owner = match focused {
-            Some(clip) => menu::tile_of(ctx, clip),
+            Some(clip) => menu::stands_at(ctx, page.state.grid.id_of(clip)),
             None => (Rect::from_center_size(ctx.content_rect().center(), Vec2::ZERO), None),
         };
         menu::choose((places, page.model), &choice, owner);
         return;
-    }
-}
-
-/// Asks those that decide per clip about the clip with the keyboard.
-fn ahead(target: &Target<'_>) {
-    for added in target.added() {
-        let own = &added.contribution;
-        if let Some(clips) = target.clips_of(own).filter(|_| own.does == Does::Asks) {
-            target.places.ahead(&added, menu::about(clips));
-        }
     }
 }
 
@@ -75,23 +68,21 @@ fn pressed(ctx: &Context, target: &Target<'_>, added: &Added, asked: KeyTurn) ->
     if own.does == Does::Asks {
         return of_answer(ctx, target.places, (added, clips), asked);
     }
-    // Without a clip under the keyboard only what has a button in the bar takes the selection.
-    let is_in_reach = target.at.is_some() || own.on_selection.is_some();
-    let key = own.key.as_deref().filter(|_| own.does == Does::Runs && is_in_reach)?;
-    is_taken(ctx, key, asked).then(|| Choice { whose: menu::whose_on(added, clips), entry: None })
+    let key = own.key.as_deref().filter(|_| own.does == Does::Runs)?;
+    is_taken(ctx, key, asked).then(|| target.choice(added))
 }
 
 /// The entry whose key is pressed in what `added` said about `clips`.
 fn of_answer(
     ctx: &Context,
     places: &Places,
-    (added, clips): (&Added, &[ClipId]),
+    (added, clips): (&Added, &Clips),
     asked: KeyTurn,
 ) -> Option<Choice> {
-    let whose = menu::whose_on(added, clips);
+    let whose = added.whose(clips.about());
     let content = places.known(added, &whose.about)?;
     let answer = places.answer_in(added, &whose.about)?;
-    let entries = menu::entries(&content, added.contribution.key.as_deref());
+    let entries = clips::entries(&content, added.contribution.key.as_deref());
     let action = of_entries(ctx, &entries, asked)?;
     Some(Choice { whose, entry: Some((answer, action)) })
 }

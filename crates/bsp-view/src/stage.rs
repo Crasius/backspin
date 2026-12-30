@@ -4,6 +4,7 @@ use std::any::Any;
 use std::borrow::Cow;
 use std::sync::Arc;
 
+use backspin_contract::clip::ClipId;
 use backspin_contract::drawing::Shape;
 use backspin_contract::view::{
     Cursor, Icon, Keys, Letters as Set, Look, Node, Picture, Reaction, Scrolls, Shows, TextStyle,
@@ -259,6 +260,9 @@ pub trait Stage<'d>: Sized {
 
     /// Whether the wall shows them now.
     fn is_shown(&self, shows: &Shows) -> bool;
+
+    /// Whether the user selected this clip.
+    fn is_picked(&self, clip: ClipId) -> bool;
 
     /// How many clips the wall shows, in the app's words.
     fn shown_count(&self) -> String;

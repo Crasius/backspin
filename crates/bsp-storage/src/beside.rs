@@ -25,8 +25,9 @@
 //!   while it still lies there.
 //! - **Deleting any of them** takes the object that was sent and no other one (`crate::deletes`).
 //! - **What a new copy came in the place of** ([`CloudCopy::left`]) goes in the same job, when it could
-//!   not go right after the upload. When the place lacks the new one and the clip's video is here, the copy
-//!   is noted as gone and the video goes up once more, as one without a copy.
+//!   not go right after the upload and goes by itself at all (`crate::deletes`). When the place lacks the new
+//!   one and the clip's video is here, the copy is noted as gone and the video goes up once more, as one
+//!   without a copy.
 
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::io;
@@ -183,13 +184,13 @@ impl Behind {
 /// else; none when nothing is.
 fn wants(entry: &ClipEntry, copy: &CloudCopy, is_here: bool) -> Option<u64> {
     let files = behind(entry, copy, is_here);
-    let left = if copy.verified { copy.left.as_slice() } else { &[] };
+    let left = copy.left.iter().filter(|own| copy.verified && !own.objects.stays).count();
     let drops = holds_removed_input(entry, copy);
-    if files.is_empty() && left.is_empty() && !drops {
+    if files.is_empty() && left == 0 && !drops {
         return None;
     }
     let mut wants = DefaultHasher::new();
-    (drops, left.len()).hash(&mut wants);
+    (drops, left).hash(&mut wants);
     for (extension, path) in &files {
         let is = if *extension == SIDECAR {
             digest(&entry.sidecar)
@@ -244,6 +245,7 @@ pub fn send(with: &Sender<'_>, video: &Path) -> Result<(), TransferError> {
     }
     let pace = with.seat.pace(with.clock);
     let transfer = with.seat.transfer(with.target, &pace);
+    let files: Vec<_> = files.into_iter().map(|(extension, _)| extension).collect();
     let upload =
         BesideUpload { clip: entry.id, copy: &copy, video, files: &files, checksum: with.checksum };
     let (now, sent) = transfer.upload_beside(&upload);
@@ -253,6 +255,8 @@ pub fn send(with: &Sender<'_>, video: &Path) -> Result<(), TransferError> {
     let renewed = now.clone().into_copy_of(with.addon.clone(), &was.label);
     let patch = CopyPatch::Renew { was: was.clone(), now: renewed };
     match patch_copy(&entry.sidecar_path, entry.id, &patch) {
+        // Another PC may name what lay beside a copy that was found.
+        Ok(true) if copy.objects.stays => {}
         Ok(true) => delete_replaced(with, &copy, &now),
         Ok(false) => delete_unowned(with, (&copy, &now)),
         Err(source) => {
@@ -305,9 +309,10 @@ fn of_one_clip(mut error: TargetError) -> TargetError {
 }
 
 /// Deletes the objects of `before` that `now` has others for: those of another name, and where the
-/// place keeps versions those of the same one, which are still there behind the new ones.
+/// place keeps versions those of the same one, which are still there behind the new ones. Only what goes by
+/// itself (`crate::deletes`).
 fn delete_replaced(with: &Sender<'_>, before: &CloudCopy, now: &CloudCopy) {
-    for own in others(before, now) {
+    for own in others(before, now).filter(|own| with.target.retires(&own.object)) {
         let is_still_there = own.stat.version.is_some()
             || others(now, before).all(|taken| taken.object != own.object);
         if is_still_there && !(with.stays_in_use)(&own.object) {
@@ -325,7 +330,7 @@ fn others<'a>(one: &'a CloudCopy, other: &'a CloudCopy) -> impl Iterator<Item = 
 /// Deletes what was sent for a copy that could not be recorded, or was deleted meanwhile (module doc). Where
 /// the place names its objects nobody else knows of them. Elsewhere they took the names beside the video:
 /// they stay while the place has that one, or does not say, and then only those go that are surely what was
-/// sent. A file that was only found there, or is of a place that tells no two of the same bytes apart, stays.
+/// sent: under a name that was given once, or the very file on a share.
 fn delete_unowned(with: &Sender<'_>, (before, now): (&CloudCopy, &CloudCopy)) {
     if !now.beside.is_empty() {
         return delete_replaced(with, now, before);
@@ -334,7 +339,10 @@ fn delete_unowned(with: &Sender<'_>, (before, now): (&CloudCopy, &CloudCopy)) {
         tracing::warn!("The files beside {} stay at the place with it.", now.object);
         return;
     }
-    let is_sure = |own: &Recorded| with.target.is_once(&own.object) || own.stat.version.is_some();
+    let is_sure = |own: &Recorded| {
+        with.target.is_once(&own.object)
+            || with.target.retires(&own.object) && own.stat.version.is_some()
+    };
     for own in others(now, before).filter(is_sure) {
         delete_or_say(with.target, &own);
     }

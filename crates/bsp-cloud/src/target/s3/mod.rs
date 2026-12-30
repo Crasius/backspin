@@ -107,6 +107,8 @@ pub struct S3Target {
     /// refused with it since (module doc, Checksums).
     checksum: AtomicBool,
     proof: Proof,
+    /// The service documents conditions for a write (`over`).
+    takes_conditions: bool,
 }
 
 /// A header that makes a write only where it holds (`over`).
@@ -134,6 +136,7 @@ impl S3Target {
         let https_only = bucket.base_url().scheme() == "https";
         let server = bucket.base_url().authority().to_owned();
         Ok(Self {
+            takes_conditions: over::is_documented(&bucket),
             bucket,
             prefix: place.prefix.trim_matches('/').to_owned(),
             wire: Wire::new(keys, server, &Lines::new(https_only, LINES, &Limits::default())),
@@ -146,6 +149,14 @@ impl S3Target {
     #[must_use]
     pub fn proving(mut self, proof: Proof) -> Self {
         self.proof = proof;
+        self
+    }
+
+    /// The same target as one whose service documents conditions for a write.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn with_conditions(mut self) -> Self {
+        self.takes_conditions = true;
         self
     }
 
@@ -274,9 +285,7 @@ impl S3Target {
         };
         let crc64nvme = answer.header(CHECKSUM_HEADER).and_then(crc64_from_base64);
         let version = version_in(&answer);
-        let written = answer.header("last-modified").filter(|_| version.is_none());
-        let written = written.map(str::to_owned);
-        Ok(RemoteStat { size: ByteSize::from_bytes(size), etag, crc64nvme, version, written })
+        Ok(RemoteStat { size: ByteSize::from_bytes(size), etag, crc64nvme, version })
     }
 
     /// `GetObject` of a range into `into`.
@@ -391,6 +400,8 @@ impl Target for S3Target {
         if object.is_single() {
             return Ok(session(None, Vec::new()));
         }
+        // Before all its parts went.
+        object.over.as_ref().map(|over| over::condition(self, WHAT, (&name, over))).transpose()?;
         let (text, checksum) = match self.create(&name, checksum) {
             Err(error) if checksum && takes_no_header(&error) => {
                 tracing::warn!(
@@ -540,11 +551,7 @@ impl Target for S3Target {
     }
 
     fn delete(&self, own: &Recorded) -> Result<(), TargetError> {
-        versions::delete(self, own, |_now| false)
-    }
-
-    fn retire(&self, own: &Recorded) -> Result<(), TargetError> {
-        versions::delete(self, own, |now| own.stat.is_another_write(now))
+        versions::delete(self, own)
     }
 
     fn free_name(&self, name: &str) -> Result<String, TargetError> {

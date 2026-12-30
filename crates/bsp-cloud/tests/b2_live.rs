@@ -150,7 +150,7 @@ fn ranges_read_back(rig: &Rig, target: &dyn Target, remote: &RemoteRef, bytes: &
 fn clip_round_trip(rig: &Rig, target: &dyn Target, name: &str, len: usize) -> CloudCopy {
     let live = rig.live;
     let video = rig.file(&format!("cs2/{name}.mp4"), len);
-    let picture = rig.file(&format!("cs2/{name}.jpg"), 20_000);
+    rig.file(&format!("cs2/{name}.jpg"), 20_000);
     let sidecar = rig.dir.join(format!("cs2/{name}.json"));
     fs::write(&sidecar, SIDECAR).expect("the test's own files and names are sound");
     let (id, journal) = (target_id(), rig.journal(name));
@@ -160,9 +160,6 @@ fn clip_round_trip(rig: &Rig, target: &dyn Target, name: &str, len: usize) -> Cl
             clip: ClipId::from_u128(7),
             target: &id,
             video: &video,
-            picture: Some(&picture),
-            input: None,
-            sidecar: &sidecar,
             journal: &journal,
             checksum,
             recording: false,

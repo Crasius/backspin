@@ -13,6 +13,7 @@ use bsp_model::units::{Bitrate, ByteSize};
 use super::*;
 use crate::journal::MAX_AGE;
 use crate::limit::Limit;
+use crate::target::Over;
 use crate::transfer::test_support::{Bench, PART, bytes};
 use crate::transfer::{TransferError, sweep_leftovers};
 use crate::verify::{Crc64Nvme, Md5, Mismatch, Sent, Verdict, judge};
@@ -168,8 +169,8 @@ fn held_in(folder: &Path) -> Vec<(String, Vec<u8>)> {
 /// does not read may each be the only copy: they stay as they are, and the upload gets the next name.
 #[test]
 fn what_has_the_name_already_stays_and_the_upload_gets_the_next_one() {
-    let theirs = Bench::SIDECAR.replace(r#""id":"7""#, r#""id":"8""#);
-    for sidecar in [Some(Bench::SIDECAR), Some(&theirs), Some("{\"id\":"), None] {
+    let (own, theirs) = (Bench::sidecar(), Bench::theirs());
+    for sidecar in [Some(own.as_str()), Some(theirs.as_str()), Some("{\"id\":"), None] {
         let bench = Bench::new("share-occupied");
         let (folder, target) = share(&bench);
         // Windows takes the names for the same.
@@ -189,7 +190,7 @@ fn what_has_the_name_already_stays_and_the_upload_gets_the_next_one() {
 }
 
 /// A plan of `len` bytes in one piece as `cs2/clip.mp4`.
-fn one_piece(len: u64, over: Option<RemoteStat>) -> ObjectPlan {
+fn one_piece(len: u64, over: Option<Over>) -> ObjectPlan {
     ObjectPlan {
         name: "cs2/clip.mp4".to_owned(),
         is_full_name: true,
@@ -236,6 +237,7 @@ fn a_file_takes_the_place_of_the_very_one_that_is_meant() {
     let (folder, target) = share(&bench);
     let there = folder.join("cs2/clip.mp4");
     let put = |data: &[u8], over: Option<RemoteStat>| {
+        let over = over.map(Over::One);
         let session = target.begin(&one_piece(data.len() as u64, over), None).unwrap();
         let sent = send_whole(&target, &session, data);
         let ended = target.finish(&session, &[sent], None);
@@ -324,14 +326,14 @@ fn a_video_without_a_sidecar_that_reads_is_nobodys() {
     let bench = Bench::new("share-names");
     let (folder, target) = share(&bench);
     let there = folder.join("cs2");
-    let names = || target.names("cs2/clip.mp4", Bench::CLIP);
+    let names = || target.names("cs2/clip.mp4", Bench::clip());
     assert_eq!(names(), Ok(true), "nothing is there");
     fs::create_dir_all(&there).unwrap();
     fs::write(there.join("clip.mp4"), b"video").unwrap();
     assert_eq!(names(), Ok(false));
     fs::write(there.join("clip.json"), b"{\"id\":").unwrap();
     assert_eq!(names(), Ok(false));
-    fs::write(there.join("clip.json"), Bench::SIDECAR).unwrap();
+    fs::write(there.join("clip.json"), Bench::sidecar()).unwrap();
     assert_eq!(names(), Ok(true));
 }
 

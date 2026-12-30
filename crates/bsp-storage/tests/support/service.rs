@@ -102,6 +102,24 @@ impl Cloud {
         self.until(|inside| inside.deletes >= count);
     }
 
+    /// The labels of its files, by their ids.
+    pub(crate) fn names(&self) -> BTreeMap<String, String> {
+        let inside = self.inside();
+        inside.held.keys().map(|id| (id.clone(), inside.begun[id].name.clone())).collect()
+    }
+
+    /// Another PC sent a file of `bytes` with the label `name`; its id.
+    pub(crate) fn lays(&self, name: &str, bytes: &[u8]) -> String {
+        let mut inside = self.inside();
+        inside.count += 1;
+        let id = format!("object-{:03}", inside.count);
+        let size = u64::try_from(bytes.len()).expect(OWN);
+        let file = Begin { name: name.to_owned(), bytes: size, part_bytes: size, is_test: false };
+        inside.begun.insert(id.clone(), file);
+        inside.held.insert(id.clone(), bytes.to_vec());
+        id
+    }
+
     /// Its lists do not name the file any more, and it does not give it out.
     pub(crate) fn loses(&self, object: &str) {
         self.inside().held.remove(object).expect("it has the file");

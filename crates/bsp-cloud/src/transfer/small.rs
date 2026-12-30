@@ -7,6 +7,12 @@
 //! part, one in memory at a time. An upload the target began and that does not end well is aborted
 //! there.
 //!
+//! # Whose they are
+//! A path says it for a moment only: while a long video goes up the user may rename the clip and give its old
+//! name to another one, or cut it. So all of them are read, or opened, in one moment in which nobody can, and
+//! only while the clip and its video are the ones that are meant ([`read_beside`]). Nothing is read by a path
+//! after that.
+//!
 //! # Under the video's name
 //! What lies beside a video whose name was given once is the clip's (`crate::target`, A name that is given
 //! once). A file goes there without a look, in the place of the one before if there is one; one whose
@@ -23,26 +29,29 @@ use std::io::{Cursor, ErrorKind, Read as _, Seek as _, SeekFrom};
 use std::path::Path;
 
 use bsp_i18n::text;
+use bsp_model::ids::ClipId;
 use bsp_model::units::ByteSize;
+use bsp_store::library::{NotProven, while_it_stays};
 
 use super::summing::Sum;
 use super::upload::Uploading;
 use super::{Backoff, PartPlan, Transfer, TransferError};
 use crate::beside::{INPUT, SIDECAR, digest_of};
 use crate::pace::Watched;
+use crate::source::LAYOUT_EXTENSION;
 use crate::target::{
-    ObjectPlan, Piece, PieceDone, Problem, Recorded, RemoteRef, RemoteStat, Session, Target,
+    ObjectPlan, Over, Piece, PieceDone, Problem, Recorded, RemoteRef, RemoteStat, Session, Target,
     TargetError, there,
 };
-use crate::verify::{Crc64Nvme, Md5, bare_etag, crc64_of_parts, etag_of_parts};
+use crate::verify::{Crc64Nvme, FileStamp, Md5, bare_etag, crc64_of_parts, etag_of_parts};
 
 /// Where a file goes.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Place<'a> {
     /// Under this label, at a target that names objects by itself.
     Label(&'a str),
-    /// Under this full name; in the place of what the target said this of, where others may have the name.
-    Name(&'a str, Option<&'a RemoteStat>),
+    /// Under this full name; over this, where others may have the name.
+    Name(&'a str, Option<&'a Over>),
 }
 
 /// A piece of a file, small enough for memory.
@@ -51,6 +60,63 @@ struct Part {
     md5: Md5,
     crc64nvme: Option<u64>,
     bytes: Vec<u8>,
+}
+
+/// A file beside a video as it was in the moment it was the clip's (module doc, Whose they are).
+pub(super) enum Content {
+    /// All of a picture or a sidecar.
+    Whole(Vec<u8>),
+    /// An input track, which may be long; for the layout the video it is made from.
+    Open(File),
+}
+
+impl Content {
+    /// What a copy records of the file with `extension` once it went (`crate::CloudCopy::sent`).
+    pub(super) fn mark(&self, extension: &str) -> Option<u64> {
+        match self {
+            Self::Whole(bytes) if extension == SIDECAR => digest_of(bytes),
+            Self::Whole(bytes) => u64::try_from(bytes.len()).ok(),
+            Self::Open(file) => file.metadata().ok().map(|own| own.len()),
+        }
+    }
+}
+
+/// The files of `clip` with the `wanted` extensions beside its video, which is or was at `video`, in that
+/// order (module doc, Whose they are); those that are there. `is_meant` says whether the video is the one
+/// they go beside, from what it is now, if it is here.
+pub(super) fn read_beside(
+    clip: ClipId,
+    video: &Path,
+    is_meant: impl FnOnce(Option<FileStamp>) -> bool,
+    wanted: &[&'static str],
+) -> Result<Vec<(&'static str, Content)>, TransferError> {
+    let failed = |error| TransferError::file(text!("file.read"))(error);
+    let read = while_it_stays(clip, video, |(json, own), placed| {
+        if !is_meant(placed.map(|(size, modified)| FileStamp { size, modified })) {
+            return Err(TransferError::FileChanged);
+        }
+        let mut files = Vec::new();
+        for &extension in wanted {
+            let path = video.with_extension(extension);
+            let content = match extension {
+                SIDECAR => Ok(Content::Whole(json.to_vec())),
+                INPUT if own.input_removed => continue,
+                INPUT => File::open(path).map(Content::Open),
+                LAYOUT_EXTENSION => File::open(video).map(Content::Open),
+                _ => std::fs::read(path).map(Content::Whole),
+            };
+            match content {
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                content => files.push((extension, content.map_err(failed)?)),
+            }
+        }
+        Ok(files)
+    });
+    match read {
+        Ok(files) => files,
+        Err(NotProven::NotThere | NotProven::Anothers) => Err(TransferError::FileChanged),
+        Err(NotProven::CannotTell(error)) => Err(failed(error)),
+    }
 }
 
 /// A file that went up.
@@ -73,30 +139,25 @@ impl<'a> std::ops::Deref for Small<'_, 'a> {
 }
 
 impl Small<'_, '_> {
-    /// Uploads the file at `path`, which is beside its video under `extension`.
+    /// Uploads `content`, the file beside a video under `extension`.
     pub(super) fn file(
         &self,
-        (extension, path): (&str, &Path),
+        (extension, content): (&str, &Content),
         place: Place<'_>,
         checksum: bool,
     ) -> Result<Sent, TransferError> {
-        if extension == INPUT {
-            return self.track(path, place, checksum);
-        }
-        let bytes = std::fs::read(path).map_err(TransferError::file(text!("file.read")))?;
-        let mark =
-            if extension == SIDECAR { digest_of(&bytes) } else { u64::try_from(bytes.len()).ok() };
-        Ok(Sent { mark, ..self.bytes(bytes, place, checksum)? })
+        let sent = match content {
+            Content::Whole(bytes) => self.bytes(bytes.clone(), place, checksum),
+            Content::Open(file) => self.track(file, place, checksum),
+        };
+        Ok(Sent { mark: content.mark(extension), ..sent? })
     }
 
-    /// Uploads the input track at `path`, which may be several parts long.
-    fn track(&self, path: &Path, place: Place<'_>, checksum: bool) -> Result<Sent, TransferError> {
-        let file = File::open(path).map_err(TransferError::file(text!("file.open")))?;
+    /// Uploads the input track `file`, which may be several parts long.
+    fn track(&self, file: &File, place: Place<'_>, checksum: bool) -> Result<Sent, TransferError> {
         let len = file.metadata().map_err(TransferError::file(text!("file.stamp")))?.len();
         let plan = PartPlan::cut(ByteSize::from_bytes(len), self.part_size.as_bytes());
-        let sent =
-            self.parts(&plan, place, checksum, |number| read_part(&file, &plan, number, checksum))?;
-        Ok(Sent { mark: Some(len), ..sent })
+        self.parts(&plan, place, checksum, |number| read_part(file, &plan, number, checksum))
     }
 
     /// Uploads `bytes` in one piece; the object it became.
@@ -269,7 +330,7 @@ pub(super) fn arrived(
         now => now?,
     };
     let Some(now) = now else { return Ok(None) };
-    if session.over.as_ref().is_some_and(|over| over.matches(&now)) {
+    if matches!(&session.over, Some(Over::One(over)) if over.matches(&now)) {
         return Ok(None);
     }
     let Sum { md5, crc64nvme } = sum;

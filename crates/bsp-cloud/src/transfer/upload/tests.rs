@@ -596,17 +596,15 @@ fn a_clip_that_goes_under_another_name_leaves_what_went() {
     let target = FakeTarget::new();
     target.names_as_a_folder();
     let video = bench.file(VIDEO, 800);
-    let (picture, input) = (bench.file("cs2/clip.jpg", 300), bench.file("cs2/clip.bspinput", 500));
+    bench.file("cs2/clip.jpg", 300);
+    bench.file("cs2/clip.bspinput", 500);
     let sidecar = bench.path("cs2/clip.json");
-    fs::write(&sidecar, Bench::SIDECAR).unwrap();
+    fs::write(&sidecar, Bench::sidecar()).unwrap();
     let (id, journal) = (Bench::target_id(), bench.journal());
     let clip = ClipUpload {
-        clip: Bench::CLIP,
+        clip: Bench::clip(),
         target: &id,
         video: &video,
-        picture: Some(&picture),
-        input: Some(&input),
-        sidecar: &sidecar,
         recording: false,
         journal: &journal,
         checksum: false,
@@ -805,19 +803,16 @@ fn a_clip_goes_up_with_all_that_belongs_to_it_and_its_sidecar_last() {
     let bench = Bench::new("clip");
     let target = FakeTarget::new();
     let video = bench.file(VIDEO, LEN);
-    let picture = bench.file("cs2/clip.jpg", 300);
+    bench.file("cs2/clip.jpg", 300);
     // Longer than a part.
-    let input = bench.file("cs2/clip.bspinput", 2500);
+    bench.file("cs2/clip.bspinput", 2500);
     let sidecar = bench.path("cs2/clip.json");
-    fs::write(&sidecar, Bench::SIDECAR).unwrap();
+    fs::write(&sidecar, Bench::sidecar()).unwrap();
     let (id, journal) = (Bench::target_id(), bench.journal());
     let clip = ClipUpload {
-        clip: Bench::CLIP,
+        clip: Bench::clip(),
         target: &id,
         video: &video,
-        picture: Some(&picture),
-        input: Some(&input),
-        sidecar: &sidecar,
         recording: false,
         journal: &journal,
         checksum: true,
@@ -842,7 +837,7 @@ fn a_clip_goes_up_with_all_that_belongs_to_it_and_its_sidecar_last() {
     assert_eq!(target.sent_parts().len(), 4 + 4 + 1, "what was there did not go again");
     let mut read = String::new();
     target.object(&names[2]).unwrap().as_slice().read_to_string(&mut read).unwrap();
-    assert_eq!(read, Bench::SIDECAR);
+    assert_eq!(read, Bench::sidecar());
     assert!(copy.verified);
     assert_eq!((copy.target.as_str(), copy.object.as_str()), ("fake", OBJECT));
     assert_eq!(copy.size.as_bytes(), 3500);
@@ -851,7 +846,7 @@ fn a_clip_goes_up_with_all_that_belongs_to_it_and_its_sidecar_last() {
     let stamp = super::super::file_stamp(&video).unwrap();
     assert!(copy.matches_video(stamp.size, stamp.modified), "the copy is of the file as it is");
     assert_eq!(copy.sibling("json").as_deref(), Some(names[2].as_str()));
-    let mark = crate::beside::digest_of(Bench::SIDECAR.as_bytes()).unwrap();
+    let mark = crate::beside::digest_of(Bench::sidecar().as_bytes()).unwrap();
     let sent = [("bspinput", 2500), ("jpg", 300), ("json", mark)];
     assert_eq!(copy.sent, sent.map(|(extension, mark)| (extension.to_owned(), mark)).into());
 }
@@ -862,17 +857,14 @@ fn a_recording_gets_its_layout_object_and_any_other_video_goes_without_one() {
     let target = FakeTarget::new();
     let sidecar = bench.path("cs2/clip.json");
     fs::create_dir_all(sidecar.parent().unwrap()).unwrap();
-    fs::write(&sidecar, Bench::SIDECAR).unwrap();
+    fs::write(&sidecar, Bench::sidecar()).unwrap();
     let video = bench.path(VIDEO);
     bsp_media::test_support::record(&video);
     let (id, journal) = (Bench::target_id(), bench.journal());
     let mut clip = ClipUpload {
-        clip: Bench::CLIP,
+        clip: Bench::clip(),
         target: &id,
         video: &video,
-        picture: None,
-        input: None,
-        sidecar: &sidecar,
         recording: true,
         journal: &journal,
         checksum: false,
@@ -886,6 +878,7 @@ fn a_recording_gets_its_layout_object_and_any_other_video_goes_without_one() {
 
     // Bytes no layout can be made from: the clip goes up all the same, without one.
     let plain = bench.file("cs2/plain.mp4", LEN);
+    fs::write(plain.with_extension("json"), Bench::sidecar()).unwrap();
     clip.video = &plain;
     fs::remove_file(&journal).unwrap();
     let copy = bench.with(&target, |transfer| transfer.upload_clip(&clip)).unwrap();

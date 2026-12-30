@@ -723,7 +723,7 @@ fn upload_through(target: &S3Target, len: usize) -> (Result<Uploaded, TransferEr
     };
     let (id, journal) = (Bench::target_id(), bench.journal());
     let uploaded = transfer.upload_file(&FileUpload {
-        clip: Bench::CLIP,
+        clip: Bench::clip(),
         target: &id,
         path: &video,
         name: "cs2/a.mp4",

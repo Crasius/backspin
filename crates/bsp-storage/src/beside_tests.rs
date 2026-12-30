@@ -78,6 +78,18 @@ impl Shelf {
         Self { dir, entry, place, clock, addon, target }
     }
 
+    /// Its video has a name that was given once.
+    fn once(self) -> Self {
+        self.record(|copy| copy.object = marked("Test/clip.mp4", 1));
+        self
+    }
+
+    /// The place is a folder on a share.
+    fn in_a_folder(self) -> Self {
+        self.place.names_as_a_folder();
+        self
+    }
+
     fn write(&self, extension: &str, bytes: &[u8]) {
         fs::write(self.entry.video_path.with_extension(extension), bytes).unwrap();
     }
@@ -156,11 +168,11 @@ impl Drop for Shelf {
 /// recording either asks for nothing more.
 #[test]
 fn an_older_copy_is_completed_once_and_then_follows_each_change() {
-    let shelf = Shelf::new("once", &[]);
+    let shelf = Shelf::new("once", &[]).once();
     shelf.write("bspinput", b"track");
     assert!(shelf.is_behind());
     shelf.send(&|_| false).unwrap();
-    let names = ["old folder/Test/clip.bspinput", "old folder/Test/clip.json"];
+    let names = ["bspinput", "json"].map(|own| shelf.copy().sibling(own).unwrap());
     assert_eq!(shelf.place.objects(), names);
     assert!(!shelf.is_behind(), "recording what was sent is no change");
     shelf.send(&|_| false).unwrap();
@@ -171,7 +183,7 @@ fn an_older_copy_is_completed_once_and_then_follows_each_change() {
     assert!(shelf.is_behind());
     shelf.send(&|_| false).unwrap();
     assert_eq!(shelf.place.sent_parts().len(), 3, "the sidecar alone");
-    let there = shelf.place.object(names[1]).unwrap();
+    let there = shelf.place.object(&names[1]).unwrap();
     assert!(String::from_utf8(there).unwrap().contains("Ace") && !shelf.is_behind());
 }
 
@@ -201,7 +213,7 @@ fn a_replaced_object_goes_once_the_new_one_is_recorded() {
 
 /// The user deleted the copy while its files went: nothing is recorded again, and what was sent goes too
 /// where that is surely what lies there: as the place's own object, under a name that was given once, or as the
-/// version it became. Under an old name in a bucket without versions somebody else may have it by now.
+/// very file on a share that tells its files apart.
 #[test]
 fn what_was_sent_for_a_copy_that_is_gone_goes_with_it() {
     let once = marked("Test/clip.mp4", 1);
@@ -212,9 +224,12 @@ fn what_was_sent_for_a_copy_that_is_gone_goes_with_it() {
         (VIDEO, &[], true, true),
         (VIDEO, &[], false, false),
     ] {
-        let shelf = Shelf::new("gone", beside);
+        let mut shelf = Shelf::new("gone", beside);
         if keeps_versions {
             shelf.place.keep_versions();
+        }
+        if video == VIDEO && beside.is_empty() {
+            shelf = shelf.in_a_folder();
         }
         if beside.is_empty() {
             shelf.record(|copy| video.clone_into(&mut copy.object));
@@ -255,8 +270,7 @@ fn a_file_that_was_only_found_there_stays_when_it_cannot_be_recorded() {
         });
         shelf.send(&|_| false).unwrap_err();
         assert!(shelf.place.object(&object).is_some());
-        let track = shelf.copy_at("clutch").sibling(INPUT).unwrap();
-        assert_eq!(shelf.place.object(&track).is_some(), has_video, "it was sent just now");
+        assert_eq!(shelf.place.deleted(), 0, "nor does what went just now under a name of others");
     }
 }
 
@@ -265,7 +279,7 @@ fn a_file_that_was_only_found_there_stays_when_it_cannot_be_recorded() {
 /// at. What lies there stays, and the clip records it under its new name.
 #[test]
 fn what_was_sent_stays_when_its_clip_got_another_name_meanwhile() {
-    let shelf = Shelf::new("renamed", &[]);
+    let shelf = Shelf::new("renamed", &[]).in_a_folder();
     shelf.place.keep_versions();
     shelf.place.put_object(VIDEO, b"video");
     let object = shelf.copy().sibling(SIDECAR).unwrap();
@@ -346,7 +360,8 @@ fn the_copy_another_came_in_the_place_of_goes_later() {
     let there = shelf.place.put_object(VIDEO, b"video").stat;
     let sent = shelf.place.objects();
     let put = |object: &str| shelf.place.put_object(object, b"old");
-    let (video, track) = (put("clips/Test/clip.mp4"), put("clips/Test/clip.bspinput"));
+    let once = marked("Test/clip.mp4", 1);
+    let (video, track) = (put(&once), put(&once.replace("mp4", "bspinput")));
     let name = |is_verified: bool| {
         let mut before = CloudCopy { object: video.object.clone(), ..shelf.copy() };
         (before.size, before.etag) = (video.stat.size, video.stat.etag.clone());
@@ -393,8 +408,8 @@ fn a_new_copy_that_is_lost_goes_up_once_more() {
         Changed,
     }
     for case in [Case::Lost, Case::Away, Case::NoAnswer, Case::Changed] {
-        let shelf = Shelf::new("lost", &[]);
-        let old = shelf.place.put_object("clips/Test/clip.mp4", b"video");
+        let shelf = Shelf::new("lost", &[]).once();
+        let old = shelf.place.put_object(&marked("Test/clip.mp4", 2), b"video");
         let before = CloudCopy { object: old.object, etag: old.stat.etag, ..shelf.copy() };
         if case != Case::Away {
             shelf.write("mp4", b"video");
@@ -407,7 +422,8 @@ fn a_new_copy_that_is_lost_goes_up_once_more() {
         });
         let now = shelf.copy();
         if case == Case::NoAnswer {
-            shelf.place.fail_next(Call::Stat, 9, &TargetError::new(Problem::Unreachable, "away"));
+            // The look before the old one goes, and the one that asks whether the new one is lost.
+            shelf.place.fail_next(Call::Stat, 2, &TargetError::new(Problem::Unreachable, "away"));
         }
         if case == Case::Changed {
             let (entry, copy) = (shelf.entry.clone(), now.clone());
@@ -443,7 +459,10 @@ fn a_new_copy_that_is_lost_goes_up_once_more() {
 #[test]
 fn a_removed_input_track_goes_from_the_place_and_never_comes_back() {
     for beside in [&[][..], &[("jpg", "id-2"), ("json", "id-3")]] {
-        let shelf = Shelf::new("removed", beside);
+        let mut shelf = Shelf::new("removed", beside);
+        if beside.is_empty() {
+            shelf = shelf.once();
+        }
         shelf.write("bspinput", b"track");
         shelf.send(&|_| false).unwrap();
         let object = shelf.copy().sibling(INPUT).unwrap();
@@ -496,7 +515,7 @@ fn a_removed_input_track_goes_from_a_share() {
 /// the user hears of it once, no later job touches the track, and neither does the delete of the copy.
 #[test]
 fn a_foreign_input_track_outlives_every_later_job() {
-    let shelf = Shelf::new("foreign-track", &[]);
+    let shelf = Shelf::new("foreign-track", &[]).in_a_folder();
     shelf.write("bspinput", b"track");
     shelf.send(&|_| false).unwrap();
     let object = shelf.copy().sibling(INPUT).unwrap();
@@ -522,7 +541,7 @@ fn a_foreign_input_track_outlives_every_later_job() {
 /// picture is tried again when the clip gets another one.
 #[test]
 fn a_foreign_picture_is_said_once_and_holds_up_nothing() {
-    let shelf = Shelf::new("foreign-picture", &[]);
+    let shelf = Shelf::new("foreign-picture", &[]).in_a_folder();
     shelf.write("jpg", b"picture");
     shelf.send(&|_| false).unwrap();
     let object = shelf.copy().sibling(PICTURE).unwrap();

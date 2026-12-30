@@ -74,7 +74,7 @@ fn a_copy_that_went_up_in_smaller_parts_comes_back_proven() {
             let (id, journal) = (Bench::target_id(), bench.journal());
             let (path, name, checksum) = (video.as_path(), VIDEO, false);
             let own = FileUpload {
-                clip: Bench::CLIP,
+                clip: Bench::clip(),
                 target: &id,
                 path,
                 name,

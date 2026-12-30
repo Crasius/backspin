@@ -141,7 +141,7 @@ impl Rig {
     fn clip(&self, target: &S3Target, name: &str) -> CloudCopy {
         let sound = "the test's own files and names are sound";
         let video = self.dir.join(format!("cs2/{name}.mp4"));
-        let picture = self.file(&format!("cs2/{name}.jpg"), 20_000);
+        self.file(&format!("cs2/{name}.jpg"), 20_000);
         let sidecar = self.dir.join(format!("cs2/{name}.json"));
         fs::write(&sidecar, SIDECAR).expect(sound);
         let (id, journal) = (Self::target_id(), self.journal(name));
@@ -150,9 +150,6 @@ impl Rig {
                 clip: ClipId::from_u128(7),
                 target: &id,
                 video: &video,
-                picture: Some(&picture),
-                input: None,
-                sidecar: &sidecar,
                 recording: false,
                 journal: &journal,
                 checksum: true,

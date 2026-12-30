@@ -77,12 +77,15 @@ fn net_a_clip_comes_back_with_everything_that_belonged_to_it() {
     let running = sending(&rig);
     running.all_changed([1, 2]);
     running.stop();
+    let first = Rig::copy(&videos[0]).expect("it is up");
     let mut before = names(&rig.service.now());
-    let first = ["bspinput", "jpg", "json", "mp4"].map(|kind| format!("Test Game/clip 1.{kind}"));
-    assert!(first.iter().all(|name| before.remove(name) == Some(1)), "{before:?}");
+    // What lies beside the video names it.
+    let label = |kind: &str| format!("Test Game/clip 1.{}.{kind}", first.object);
+    let labels =
+        [label("bspinput"), label("jpg"), label("json"), "Test Game/clip 1.mp4".to_owned()];
+    assert!(labels.iter().all(|name| before.remove(name) == Some(1)), "{before:?}");
     assert_eq!(before.len(), 3, "clip 2 has no track yet: {before:?}");
 
-    let first = Rig::copy(&videos[0]).expect("it is up");
     update_sidecar(&library::read_entry(&videos[0]).expect(OWN), |sidecar| {
         sidecar.title = Some("Ace".to_owned());
         sidecar.tags = vec!["clutch".to_owned()];
@@ -92,14 +95,13 @@ fn net_a_clip_comes_back_with_everything_that_belonged_to_it() {
     forget_what_was_sent(&videos[1]);
     let begun = begun_of(&rig);
     let running = sending(&rig);
-    let label = format!("Test Game/clip 1.{}.json", first.object);
     // The sidecar of clip 1; the picture, the track and the sidecar of clip 2. What they replace
     // goes once the copy names the new ones.
     rig.service.until("what changed is up", |state| {
         begun_in(state) - begun >= 4 && state.objects.len() == 8 && state.uploads.is_empty()
     });
     running.stop();
-    assert!(names(&rig.service.now()).contains_key(&label));
+    assert_eq!(names(&rig.service.now()).get(&label("json")), Some(&1));
     assert_eq!(begun_of(&rig) - begun, 4, "{:?}", names(&rig.service.now()));
     let changed = Rig::copy(&videos[0]).expect("it is up");
     assert_eq!((&changed.object, changed.uploaded), (&first.object, first.uploaded));
@@ -220,11 +222,11 @@ fn net_removed_input_goes_from_the_cloud_and_never_comes_back() {
     running.stop();
     assert!(!input_path(&video).exists() && rig.service.now().objects.contains_key(&track));
 
-    let label = format!("clip 1.{}.json", Rig::copy(&video).expect("it is up").object);
+    let sidecar = Rig::copy(&video).expect("it is up").beside["json"].clone();
     let running = sending(&rig);
     rig.service.until("the track is gone and the mark is up", |state| {
-        let is_up = names(state).keys().any(|name| name.ends_with(&label));
-        is_up && state.objects.len() == 3 && !state.objects.contains_key(&track)
+        let is_gone = |object: &String| !state.objects.contains_key(object);
+        state.objects.len() == 3 && is_gone(&track) && is_gone(&sidecar)
     });
     running.stop();
     assert!(!Rig::copy(&video).expect("it is up").beside.contains_key("bspinput"));

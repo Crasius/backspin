@@ -161,9 +161,6 @@ fn upload_all(bench: &Bench, clips: &[Clip], lanes: usize, at_once: usize) -> Ti
                         clip: *id,
                         target: &target,
                         video,
-                        picture: None,
-                        input: None,
-                        sidecar: &video.with_extension("json"),
                         recording: false,
                         journal: &bench.path(&format!("journals/{id}.json")),
                         checksum: false,
@@ -186,7 +183,7 @@ fn a_backlog_side_by_side_and_one_after_another() {
         let clip = |(at, len): (usize, &usize)| {
             let id = ClipId::from_u128(u128::try_from(at).unwrap() + 1);
             let video = bench.file(&format!("{name}/clip-{at}.mp4"), *len);
-            let sidecar = Bench::SIDECAR.replace("\"id\":\"7\"", &format!("\"id\":\"{id}\""));
+            let sidecar = Bench::sidecar_of(id);
             fs::write(video.with_extension("json"), sidecar).unwrap();
             (id, video)
         };

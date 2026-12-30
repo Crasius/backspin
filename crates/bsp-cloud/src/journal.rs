@@ -41,6 +41,12 @@
 //! the same clip may have found it there since, taken it for its copy and let its video go. So an upload
 //! that is given up leaves it, and the log names it ([`Journal::say_left`]).
 //!
+//! # Versions
+//! Version 3 has the fields of version 2 and names an object that is called otherwise than its clip. 0.7.3
+//! would finish such an upload and put the clip's sidecar beside another name, so it must not read one. A
+//! journal of version 2 is read here and stays one: whether its upload goes on is asked of its object
+//! (`crate::target::Target::may_go_on`).
+//!
 //! A journal that cannot be read (a damaged file, another version) is no journal: the upload
 //! starts over, and the upload the lost journal named is aborted by the sweep of unfinished
 //! uploads (`crate::transfer::leftovers`).
@@ -61,8 +67,10 @@ use bsp_model::time::{TimeSpan, WallTime};
 use crate::target::{HeldPiece, PieceDone, Proof, Recorded, RemoteRef, RemoteStat, Session};
 use crate::verify::{FileStamp, bare_etag};
 
-/// The version this build writes and reads.
-const VERSION: u32 = 2;
+/// The version this build writes.
+const VERSION: u32 = 3;
+/// The oldest one it reads (module doc, Versions).
+const OLDEST: u32 = 2;
 
 /// A journal older than this is not resumed (our own: a target may forget an unfinished upload
 /// after seven days \[docs: R2\]).
@@ -176,7 +184,9 @@ impl Journal {
             }
         };
         match serde_json::from_slice::<Self>(&bytes) {
-            Ok(journal) if journal.version == VERSION && journal.is_whole() => Some(journal),
+            Ok(journal) if (OLDEST..=VERSION).contains(&journal.version) && journal.is_whole() => {
+                Some(journal)
+            }
             Ok(_) | Err(_) => {
                 tracing::warn!(
                     "An upload journal is damaged or of another version; the upload starts over."

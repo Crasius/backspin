@@ -28,7 +28,7 @@ use backspin_contract::storage::{
 };
 use bsp_cloud::wait::StopSignal;
 use bsp_ipc::storage::message::Outcome;
-use bsp_ipc::storage::message::action::{BRING_BACK, CHECK_COPY};
+use bsp_ipc::storage::message::action::{BRING_BACK, CHECK_COPY, DELETE_REMOTE};
 use bsp_ipc::{ExportFailure, VideoAsk};
 use bsp_media::test_support::{write_clip, write_full_chroma_clip};
 use bsp_model::clip::overlay::InputOverlay;
@@ -162,6 +162,44 @@ fn net_a_clip_goes_to_the_address_the_add_on_signs_and_comes_back() {
     rig.storage().declare(place("bob"));
     rig.ask(StorageOp::Show).unwrap();
     rig.until(|state| state.stored == Some(0));
+}
+
+/// Regression: two PCs sent different clips of one name to the service at once. A library filled from there
+/// took the sidecar of the first for the second one's, and when the user deleted that clip the other PC's video
+/// went, which was its only one. What goes up names its video now, so each clip comes back with its own; what
+/// an earlier build sent so is told of no clip, and its videos stay.
+#[test]
+fn net_a_clip_from_the_service_takes_its_own_video_along_and_no_other_ones() {
+    let service = Arc::new(Cloud::start());
+    let rig = Rig::new("backspin-cloud", Arc::clone(&service) as _);
+    let signed = Signed { account: "ada".to_owned() };
+    rig.storage().declare(Some(Said { line: Some(Line::default()), ..Said::new("Cloud", signed) }));
+    rig.recorder.heard(&rig.clock);
+    rig.until(is_open);
+    let json = fs::read_to_string(rig.video.with_extension("json")).unwrap();
+    let theirs = json.replace(&rig.clip().to_string(), "00000000000000000000000000000099");
+    assert_ne!(json, theirs);
+    let name = |extension: &str| format!("Test Game/clip.{extension}");
+    // As two PCs with an earlier build do.
+    service.lays(&name("mp4"), b"the first");
+    service.lays(&name("mp4"), b"the second");
+    service.lays(&name("json"), json.as_bytes());
+    service.lays(&name("json"), theirs.as_bytes());
+    let other = service.lays(&name("mp4"), b"another PC's");
+    rig.ask(StorageOp::Send(vec![rig.clip()])).unwrap();
+    rig.ask(StorageOp::Show).unwrap();
+    rig.until(|state| state.stored == Some(1) && state.going.is_empty());
+    let own = rig.copy().unwrap().detail["object"].as_str().unwrap().to_owned();
+    service.lays(&bsp_cloud::beside::label("Test Game/clip", &other, "json"), theirs.as_bytes());
+    let mut labels = service.names();
+
+    let clips = rig.video.parent().unwrap().parent().unwrap();
+    fs::remove_dir_all(clips.join("Test Game")).unwrap();
+    let added = rig.ask(StorageOp::BringBack).unwrap();
+    assert_eq!(decode::<u32>(&added.0).unwrap(), 2);
+    rig.app_does(DELETE_REMOTE).unwrap();
+    labels.retain(|id, label| *id != own && !label.contains(&own));
+    assert_eq!((service.names(), labels.len()), (labels, 6), "its video and its sidecar went");
 }
 
 /// The user signed out while the app asks whether the copy is there: that is no answer, so the copy

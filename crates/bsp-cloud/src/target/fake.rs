@@ -22,8 +22,8 @@ use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
 use super::{
-    ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, Recorded, RemoteRef,
-    RemoteStat, Resume, Session, Target, TargetError, TargetTraits, Unfinished, names,
+    ByteRange, HeldPiece, ObjectPlan, Over, Piece, PieceDone, Probe, Problem, Proof, Recorded,
+    RemoteRef, RemoteStat, Resume, Session, Target, TargetError, TargetTraits, Unfinished, names,
 };
 use crate::verify::{Crc64Nvme, Md5, bare_etag, expected_etag};
 
@@ -125,9 +125,9 @@ impl State {
         match (self.current(&session.object), &session.over) {
             // As a bucket does with a write that has no condition.
             (_, None) if self.names != Names::Folder => Ok(()),
-            (None, None) => Ok(()),
-            (Some(now), Some(over)) if over.matches(&self.stat(now)) => Ok(()),
-            (None, Some(_)) => Err(missing("object")),
+            (None, None | Some(Over::Nothing)) => Ok(()),
+            (Some(now), Some(Over::One(over))) if over.matches(&self.stat(now)) => Ok(()),
+            (None, Some(Over::One(_))) => Err(missing("object")),
             _ => Err(TargetError::taken("the fake")),
         }
     }
@@ -138,7 +138,6 @@ impl State {
             etag: stored.etag.clone(),
             crc64nvme: (!self.no_checksums).then(|| Crc64Nvme::of(&stored.bytes)),
             version: stored.version.clone(),
-            written: None,
         }
     }
 }
@@ -557,7 +556,15 @@ impl Target for FakeTarget {
     }
 
     fn is_once(&self, object: &str) -> bool {
-        self.state().names != Names::Folder && names::is_once(object)
+        match self.state().names {
+            Names::Once => names::is_once(object),
+            Names::Ids => true,
+            Names::Folder => false,
+        }
+    }
+
+    fn retires(&self, object: &str) -> bool {
+        self.is_once(object) || self.state().names == Names::Folder
     }
 
     fn may_go_on(&self, object: &str) -> bool {

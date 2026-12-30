@@ -293,7 +293,7 @@ impl ShareTarget {
             mark_of(back.crc64nvme)
         };
         let size = ByteSize::from_bytes(back.size);
-        Ok(RemoteStat { size, etag, crc64nvme: Some(back.crc64nvme), version, written: None })
+        Ok(RemoteStat { size, etag, crc64nvme: Some(back.crc64nvme), version })
     }
 
     /// Whether the target hung up since now.
@@ -677,6 +677,11 @@ impl Target for ShareTarget {
     fn delete(&self, own: &Recorded) -> Result<(), TargetError> {
         self.connect()?;
         self.held_as(own, DELETE)?.delete().map_err(|error| self.failed(&error, DELETE))
+    }
+
+    /// Any may: what goes is told by the very file it is, not by its name.
+    fn retires(&self, _object: &str) -> bool {
+        true
     }
 
     fn retire(&self, own: &Recorded) -> Result<(), TargetError> {

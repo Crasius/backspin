@@ -32,6 +32,11 @@
 //! and verified. Until they are deleted the new copy names the old one ([`CloudCopy::left`]), also
 //! when the program ends in between: nothing else would know of them.
 //!
+//! **What another PC may count on stays** ([`Objects::stays`]): a copy that was found at the place and not
+//! sent from here, and one under a name from before names were given once
+//! (`crate::target::Target::retires`). Their objects go with the user's word alone, never because a new
+//! copy came in their place, and the new copy goes on naming them for that day.
+//!
 //! # An older build
 //! A build from before add-ons reads the copies of version 3 and 4 under `cloud`; the base reads
 //! those as copies of this add-on with these same fields in `detail`
@@ -90,20 +95,19 @@ pub struct CloudCopy {
     pub left: Vec<Self>,
 }
 
-/// What a target said of the objects of a copy: when they were stored, and of the video later (module doc, Its
-/// objects).
+/// What is known of the objects of a copy (module doc, Its objects).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Objects {
     /// The version the video is, where the target keeps versions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
-    /// When it was stored, where it keeps none ([`RemoteStat::written`]).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub written: Option<String>,
     /// It is not there any more. The copy stands for nothing then and still names what may lie beside it;
     /// the clip goes up as one without a copy (`crate::plan`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub gone: bool,
+    /// They go with the user's word alone (module doc, Its objects).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stays: bool,
     /// The objects beside it by their extension.
     #[serde(default, rename = "objects", skip_serializing_if = "BTreeMap::is_empty")]
     pub beside: BTreeMap<String, Recorded>,
@@ -157,7 +161,6 @@ impl CloudCopy {
             etag: self.etag.clone(),
             crc64nvme: self.crc64nvme,
             version: self.objects.version.clone(),
-            written: self.objects.written.clone(),
         };
         Recorded { object: self.object.clone(), stat }
     }

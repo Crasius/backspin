@@ -145,14 +145,10 @@ struct Object {
     etag: String,
     crc: Option<u64>,
     version: Option<String>,
-    /// The second of its minute in which it was stored.
-    at: usize,
 }
 
 #[derive(Default)]
 struct Inside {
-    /// The objects stored so far: each a second after the one before.
-    stored: usize,
     /// The objects under each name, the newest last; more than one where versions are kept.
     objects: BTreeMap<String, Vec<Object>>,
     /// The versions so far, where they are kept.
@@ -168,8 +164,6 @@ struct Inside {
 impl Inside {
     /// Puts `object` under `name`; the version it became.
     fn store(&mut self, name: &str, mut object: Object) -> Option<String> {
-        self.stored += 1;
-        object.at = self.stored % 60;
         object.version = self.versions.as_mut().map(|versions| {
             *versions += 1;
             format!("v{versions}")
@@ -282,6 +276,11 @@ impl Store {
         self.lay(name, bytes).0
     }
 
+    /// Takes every version of an object away, as another PC does.
+    pub fn remove(&self, name: &str) {
+        self.inside().objects.remove(name);
+    }
+
     /// Its `ETag` and its version.
     fn lay(&self, name: &str, bytes: Vec<u8>) -> (String, Option<String>) {
         let object = self.whole(bytes);
@@ -291,7 +290,7 @@ impl Store {
 
     /// Puts a delete marker in front of the versions of `name`.
     fn hide(&self, name: &str) {
-        let marker = Object { bytes: None, etag: String::new(), crc: None, version: None, at: 0 };
+        let marker = Object { bytes: None, etag: String::new(), crc: None, version: None };
         self.inside().store(name, marker);
     }
 
@@ -339,7 +338,7 @@ impl Store {
         };
         let crc = matches!(self.0.ways, Ways::Crc | Ways::CrcOfParts);
         let crc = crc.then(|| Crc64Nvme::of(&bytes));
-        Object { bytes: Some(Arc::new(bytes)), etag, crc, version: None, at: 0 }
+        Object { bytes: Some(Arc::new(bytes)), etag, crc, version: None }
     }
 
     fn take(&self, stream: TcpStream, connection: usize) {
@@ -505,6 +504,9 @@ impl Store {
                 None => Reply::error("404 Not Found", "NoSuchUpload"),
             },
             ("PUT", None) => {
+                if let Some(refused) = self.refuses(&asked) {
+                    return refused;
+                }
                 let (etag, version) = self.lay(&asked.object, asked.body);
                 Reply::new("200 OK").header("etag", etag).of_version(version)
             }
@@ -513,6 +515,19 @@ impl Store {
             _ if asked.query.contains_key("list-type") => self.list(&asked),
             _ => self.reads(&asked),
         }
+    }
+
+    /// The answer to a write whose condition does not hold.
+    fn refuses(&self, asked: &Asked) -> Option<Reply> {
+        let bare = |etag: &str| etag.trim_matches('"').to_owned();
+        let inside = self.inside();
+        let now = inside.meant(asked).map(|(_, own)| bare(&own.etag));
+        let is_refused = match (asked.header("if-match"), &now) {
+            (Some(_), None) => return Some(Reply::error("404 Not Found", "NoSuchKey")),
+            (Some(wanted), Some(now)) => bare(wanted) != *now,
+            (None, now) => asked.header("if-none-match").is_some() && now.is_some(),
+        };
+        is_refused.then(|| Reply::error("412 Precondition Failed", "PreconditionFailed"))
     }
 
     fn begin(&self, asked: &Asked) -> Reply {
@@ -548,6 +563,9 @@ impl Store {
     }
 
     fn finish(&self, id: &str, asked: &Asked) -> Reply {
+        if let Some(refused) = self.refuses(asked) {
+            return refused;
+        }
         let mut inside = self.inside();
         let Some(upload) = inside.uploads.remove(id) else {
             return Reply::error("404 Not Found", "NoSuchUpload");
@@ -573,7 +591,7 @@ impl Store {
             Ways::Md5 | Ways::Opaque => false,
         };
         let crc = has_crc.then(|| Crc64Nvme::of(&bytes));
-        let object = Object { bytes: Some(Arc::new(bytes)), etag, crc, version: None, at: 0 };
+        let object = Object { bytes: Some(Arc::new(bytes)), etag, crc, version: None };
         if let (Some(told), Some(own)) = (asked.header(CRC).and_then(crc64_from_base64), object.crc)
             && told != own
         {
@@ -653,10 +671,8 @@ impl Store {
             return Reply::error("412 Precondition Failed", "PreconditionFailed");
         }
         let (etag, crc, version) = (object.etag.clone(), object.crc, object.version.clone());
-        let written = format!("Sun, 01 Nov 2026 00:00:{:02} GMT", object.at);
         drop(inside);
         let mut reply = Reply::new("200 OK").header("etag", etag).of_version(version);
-        reply = reply.header("last-modified", written);
         if let Some(crc) = crc.filter(|_| asked.header("x-amz-checksum-mode").is_some()) {
             reply = reply.header(CRC, crc64_to_base64(crc));
         }

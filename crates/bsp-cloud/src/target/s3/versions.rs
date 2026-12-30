@@ -13,21 +13,21 @@
 //! It is of a bucket that keeps none, or from before versions were recorded. `HeadObject` says what is
 //! there now:
 //! - **Under a name that was given once** that is the upload's, whatever is said of it, and it goes: by the
-//!   version it has now, else by its name.
+//!   version it has now, else by its name. So it does when a key that may not list the bucket is told
+//!   nothing: a delete of what is not there does no harm.
 //! - **Under any other name**, from before names were given once, only an object goes that is the recorded
-//!   one in size, `ETag` and checksum. One that goes by itself, because another came in its place, has to
-//!   have the recorded time too (`Last-Modified`): a program that died after such a delete asks for it again,
-//!   and by then another PC may have put the very same bytes under the free name.
+//!   one in size, `ETag` and checksum, and only because the user deletes the clip there
+//!   (`crate::target::Target::retires`).
 //!
 //! # What may still go wrong under an old name
-//! Between that look and the delete another PC can put its own object there. Amazon S3 takes the
-//! `ETag` that was seen as a condition of the delete (`If-Match`) and refuses it then \[docs:
+//! Another PC with the same clip puts the same bytes there, and they pass for the recorded ones. And between
+//! that look and the delete it can put others there. Amazon S3 takes the `ETag` that was seen as a condition
+//! of the delete (`If-Match`) and refuses it then \[docs:
 //! <https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-deletes.html>\]. No other
-//! service documents one: there the moment between the two calls remains. And a record of an earlier build
-//! may hold neither a version nor a time, so the same bytes of another PC pass for its own. Both take
-//! somebody who writes to that name after it was free, and no upload of this build does. A PC that still
-//! runs 0.7.3 does: it puts a clip under the clip's own name, over what is there, and a delete there takes
-//! every version of the name it remembers. It knows no name that was given once.
+//! service documents one: there the moment between the two calls remains. Both take somebody who writes to
+//! that name after it was free, and no upload of this build does. A PC that still runs 0.7.3 does: it puts a
+//! clip under the clip's own name, over what is there, and a delete there takes every version of the name it
+//! remembers. It knows no name that was given once.
 //!
 //! The id `null` is what a bucket without versioning lists; it means the same as none.
 
@@ -36,21 +36,21 @@ use rusty_s3::S3Action as _;
 
 use super::wire::Payload;
 use super::{S3Target, over, replaced};
-use crate::target::{Recorded, RemoteStat, TargetError, names};
+use crate::target::{Problem, Recorded, TargetError, names};
 
-/// Deletes the object `own` recorded (module doc); one under an old name not when what is there now
-/// `is_another`.
-pub(super) fn delete(
-    target: &S3Target,
-    own: &Recorded,
-    is_another: impl Fn(&RemoteStat) -> bool,
-) -> Result<(), TargetError> {
+/// Deletes the object `own` recorded (module doc).
+pub(super) fn delete(target: &S3Target, own: &Recorded) -> Result<(), TargetError> {
     if let Some(version) = &own.stat.version {
         return delete_one(target, &own.object, &By::Version(version));
     }
     let is_ours = names::is_once(&own.object);
-    let now = target.head(&own.object, !is_ours && own.stat.crc64nvme.is_some())?;
-    if !is_ours && (!own.stat.matches(&now) || is_another(&now)) {
+    let now = match target.head(&own.object, !is_ours && own.stat.crc64nvme.is_some()) {
+        Err(error) if is_ours && error.is(Problem::KeysRefused) => {
+            return delete_one(target, &own.object, &By::Name);
+        }
+        now => now?,
+    };
+    if !is_ours && !own.stat.matches(&now) {
         return Err(replaced(text!("call.delete")));
     }
     let by = match &now.version {

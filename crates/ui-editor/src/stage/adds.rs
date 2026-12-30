@@ -65,6 +65,10 @@ pub(super) struct Adds {
     pub details: super::viewer::Parts,
 }
 
+/// Where add-ons add something beside or under an open clip.
+pub const ADDED: [Place; 4] =
+    [Place::Moments, Place::Lane, Place::PlayerPanel, Place::PlayerDetails];
+
 impl Adds {
     /// Asks for everything add-ons add to the clip of `session` on `mode`'s page.
     pub fn ask(&mut self, places: &Places, session: &mut Session, mode: Mode) -> Here {
@@ -84,7 +88,11 @@ impl Adds {
         lanes.truncate(MOST_LANES);
         let is_viewer = mode == Mode::Viewer;
         let panels = if is_viewer { standing(&Place::PlayerPanel) } else { Vec::new() };
-        let details = if is_viewer { standing(&Place::PlayerDetails) } else { Vec::new() };
+        // They stay on the way to the trim and back.
+        let mut details = standing(&Place::PlayerDetails);
+        if !is_viewer {
+            details.clear();
+        }
         let here = Here { lanes, panels, details };
         self.details.follow(&here);
         here

@@ -5,7 +5,7 @@ use std::cell::Cell;
 use backspin_contract::clip::{Clip, ClipId};
 use backspin_contract::message::{Changed, FromAddon, Ticket, ToAddon, ViewId};
 use backspin_contract::op::{Answer, Op, Question, Words};
-use backspin_contract::place::{Content, Subject};
+use backspin_contract::place::{Content, Place, Subject};
 use backspin_contract::view::Value;
 use backspin_contract::{Blob, decode};
 
@@ -59,6 +59,33 @@ impl Counter {
     async fn wait(&self) -> Result {
         let _job = jobs::start("Waiting");
         app::sleep(secs(5)).await
+    }
+}
+
+/// A line in the quick settings that puts something away when the user leaves them.
+#[derive(Default)]
+struct Leaves {
+    is_open: State<bool>,
+    left: Cell<u32>,
+}
+
+impl Addon for Leaves {
+    fn setup(app: &mut Setup<Self>) {
+        app.quick("Line", Self::line).on_close(Self::leave);
+    }
+}
+
+impl Leaves {
+    fn line(&self) -> View {
+        if self.is_open.get() {
+            return text("Open").into_view();
+        }
+        button("Open it").on_click(|own: &Self| own.is_open.set(true)).into_view()
+    }
+
+    fn leave(&self) {
+        self.left.set(self.left.get() + 1);
+        self.is_open.set(false);
     }
 }
 
@@ -364,4 +391,17 @@ fn what_a_newer_backspin_says_is_passed_over_with_a_line_and_the_work_goes_on() 
     let newer = run::handle(ToAddon::Show { view, contribution, subject: Subject::Newer });
     assert_eq!(logged(&newer), 1);
     assert_eq!(shown(&show(VIEW)).len(), 1);
+}
+
+#[test]
+fn who_is_left_hears_it_once_and_with_the_last_view() {
+    let left = |app: &mut TestApp<Leaves>| app.addon(|own| own.left.get());
+    let mut app = TestApp::<Leaves>::new();
+    app.place(&Place::Quick, Subject::None).click("Open it");
+    assert!(app.place(&Place::Quick, Subject::None).sees("Open"));
+    app.leaves(&Place::PlayerDetails);
+    assert_eq!(left(&mut app), 0, "another place");
+    app.leaves(&Place::Quick);
+    assert_eq!(left(&mut app), 1, "once for both views of it");
+    assert!(app.place(&Place::Quick, Subject::None).sees("Open it"), "it starts anew");
 }

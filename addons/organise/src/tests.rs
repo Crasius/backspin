@@ -151,6 +151,32 @@ fn collections_that_were_not_written_stay_and_the_user_is_warned() {
 }
 
 #[test]
+fn the_player_opens_with_the_details_of_the_clip_again() {
+    let mut app = app();
+    let one = app.clip(clip("cs2"));
+    app.player_details(one).click("Find or create a tag");
+    app.player_details(one).change(On::Submit, Value::Text("ace".into()));
+    assert_eq!(app.clip_now(one).tags, ["ace"]);
+    let stands = |app: &mut App| {
+        let details = app.player_details(one);
+        let has_undo = details.tree().tools.iter().any(|own| own.kind != Kind::Nothing);
+        (details.sees("Done"), has_undo)
+    };
+    assert_eq!(stands(&mut app), (true, true), "the list and Undo, whatever is drawn again");
+    app.leaves(&Place::PlayerDetails);
+    assert_eq!(stands(&mut app), (false, false));
+}
+
+/// The app lets them rest while an earlier change of the clip is being written
+/// (`ui_library::ui::added::menu`).
+#[test]
+fn what_changes_a_clip_from_its_menu_says_so() {
+    let setup = app().setup();
+    let mut entries = setup.contributions.iter().filter(|own| own.place == Place::ClipMenu);
+    assert!(entries.all(|own| own.changes_clip));
+}
+
+#[test]
 fn clips_are_dropped_on_a_collection_and_moved_out_of_another() {
     let mut app = app();
     let (one, two) = (app.clip(clip("cs2")), app.clip(clip("cs2")));

@@ -9,7 +9,7 @@ use backspin_contract::place::{Content, Contribution, Does, Place, Subject};
 use backspin_contract::view::Node;
 
 use crate::Addon;
-use crate::action::Task;
+use crate::action::{Handler, Task};
 use crate::interface::Asked;
 use crate::run::{self, Calling, Draw, Host, Program};
 use crate::setup::Setup;
@@ -78,6 +78,11 @@ impl<T: Addon> Program for Runs<T> {
             own.id == contribution && own.place == Place::ClipMenu && own.does == Does::Asks
         };
         self.setup.added.iter().any(|added| is_it(&added.contribution))
+    }
+
+    fn closes(&self, contribution: &str) -> Option<Handler> {
+        let added = self.setup.added.iter().find(|added| added.contribution.id == contribution)?;
+        added.closes.clone()
     }
 
     fn run(&self, contribution: &str, subject: Subject) -> Option<Task> {

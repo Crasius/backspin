@@ -226,6 +226,9 @@ impl App {
         self.stage.set_game(retention::game_may_run(&self.link));
         self.follow_settings();
         self.take_addons(ctx);
+        if self.stage.take_closed() {
+            self.host.places.left(&ui_editor::ADDED);
+        }
         host::follow(self, ctx);
         words::rebuild(self);
         quick::follow(self, ctx, refused.as_deref());

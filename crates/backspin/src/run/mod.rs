@@ -63,6 +63,8 @@ pub(crate) trait Program {
     /// Whether these are entries of a clip's menu that depend on the clip.
     fn is_menu(&self, contribution: &str) -> bool;
     fn run(&self, contribution: &str, subject: Subject) -> Option<Task>;
+    /// What happens when no view of it is left.
+    fn closes(&self, contribution: &str) -> Option<Handler>;
     fn event(&self, topic: &str, data: &Blob) -> Vec<Task>;
     fn call(&self, asked: Asked) -> Option<Calling>;
 }
@@ -231,7 +233,7 @@ pub(crate) fn handle(message: ToAddon) -> Vec<FromAddon> {
                 own.stale.borrow_mut().insert(view);
             }
         }),
-        ToAddon::Hide(view) => hide(view),
+        ToAddon::Hide(view) => hide(&program, view),
         ToAddon::Act { view, revision, action, value } => act(view, revision, action, value),
         ToAddon::Run { contribution, subject } => {
             let task = program.run(&contribution, subject);

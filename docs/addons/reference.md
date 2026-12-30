@@ -262,6 +262,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.key(key: &str)` | Its key, `Ctrl+Shift+M`. |
 | `.action(name: &str)` | What it does, by a name that stays. |
 | `.group(topic: Topic)` | What an entry of a menu belongs to, so it stands with what is alike, of the app and of other add-ons: `.group(Topic::Share)`; `Topic` says where. |
+| `.on_close(action: impl Action<T,(), M>)` | What happens when the user left the place, as when they close the player: what is to start anew when they come back is put away here. |
 | `.submenu(name: &str)` | The submenu it stands in; entries of several add-ons can share one. |
 | `.order(order: i32)` | Before others when lower; zero says nothing. |
 | `.layer(layer: Layer)` | What the app's editor knows of a layer: where it stands until the user moves it, the values of its look and its pieces (`layer`). |
@@ -1202,6 +1203,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.settings_page(title: &str) -> Shown<'_, T>` | Opens a page of the settings the add-on draws itself, by its title. |
 | `.player_panel(clip: ClipId) -> Shown<'_, T>` | Opens a clip in the player and looks at the panel beside it. |
 | `.player_details(clip: ClipId) -> Shown<'_, T>` | Opens a clip in the player and looks at the part of its details beside it. |
+| `.leaves(place: &Place)` | The user leaves a place, as when they close the player: `app.leaves(&Place::PlayerDetails)`. |
 | `.clip_details(clip: ClipId) -> Shown<'_, T>` | Looks at what stands in the details of a clip beside the wall. |
 | `.has_page(id: &str) -> bool` | Whether the page is in the navigation now (`crate::setup::AddedPage::when`). |
 | `.place(place: &Place, subject: Subject) -> Shown<'_, T>` | Any other place that shows a view: `app.place(&Place::GameSettings, Subject::Game("cs2".into()))`. |

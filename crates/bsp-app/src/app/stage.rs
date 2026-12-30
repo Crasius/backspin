@@ -119,6 +119,8 @@ enum Order {
 pub struct Stage {
     editor: Editor,
     open: Option<Open>,
+    /// The user closed it, and the add-ons beside the player have not heard so yet.
+    has_closed: bool,
     exit: Exit,
     /// The held close asked for a drawn pass of the hidden window that has not come yet.
     asked_paint: bool,
@@ -148,6 +150,7 @@ impl Stage {
         Self {
             editor,
             open: None,
+            has_closed: false,
             exit: Exit::Open,
             asked_paint: false,
             clock,
@@ -335,9 +338,14 @@ impl Stage {
     /// Closes the stage and a prefetched clip on the way to another page; the next card opens
     /// the viewer again, and a rest on a card loads it for the viewer.
     pub fn close(&mut self) {
-        self.open = None;
+        self.has_closed |= self.open.take().is_some();
         self.editor.close();
         self.editor.enter(Mode::Viewer);
+    }
+
+    /// Whether the user closed it since the last time; the app tells the add-ons.
+    pub fn take_closed(&mut self) -> bool {
+        std::mem::take(&mut self.has_closed)
     }
 
     /// The pointer left the card of clip `id`, or the library deleted it: a prefetched copy of it

@@ -11,7 +11,8 @@
 //! ```
 //!
 //! - **Asking is showing.** The first [`Places::show`] of a view tells the host to show it; a
-//!   view nobody asked for in [`KEEP_FRAMES`] frames is hidden again. No page opens or closes
+//!   view nobody asked for in [`KEEP_FRAMES`] frames is hidden again, and those of a page the user
+//!   left at once ([`Places::left`]). No page opens or closes
 //!   anything. A clip's menu that opens again before that is asked for again: the add-on hears of
 //!   every opening, and what it said last stands meanwhile.
 //! - **Nothing waits.** The content is the last one the add-on sent; until the first one comes

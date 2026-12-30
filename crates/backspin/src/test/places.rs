@@ -96,6 +96,20 @@ impl<T: Addon> TestApp<T> {
         self.place(&Place::PlayerDetails, Subject::Clip(clip))
     }
 
+    /// The user leaves a place, as when they close the player: `app.leaves(&Place::PlayerDetails)`.
+    pub fn leaves(&mut self, place: &Place) {
+        let setup = self.setup();
+        let is_there = |id: &String| {
+            setup.contributions.iter().any(|own| own.place == *place && own.id == *id)
+        };
+        let gone = self.subjects.iter().filter(|(_, (own, _))| is_there(own));
+        for view in gone.map(|(view, _)| *view).collect::<Vec<_>>() {
+            self.subjects.remove(&view);
+            self.shown.remove(&view);
+            self.tell(ToAddon::Hide(view));
+        }
+    }
+
     /// Looks at what stands in the details of a clip beside the wall.
     pub fn clip_details(&mut self, clip: ClipId) -> Shown<'_, T> {
         let clip = Box::new(self.clip_now(clip));

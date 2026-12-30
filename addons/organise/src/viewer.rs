@@ -4,6 +4,7 @@
 //! - **A list stays open** after each change, and when another clip comes; its search starts empty
 //!   again. Enter takes the first match, or makes what was typed when nothing matches.
 //! - **The last change can be taken back** ([`Undo`]) for as long as its clip is there.
+//! - **Closing the player ends both**: it opens with the details of the clip, whichever that is.
 //! - **The collections keep their places** while the user ticks them: those the clip was in stood
 //!   first when it came. A new one goes to the top.
 
@@ -151,6 +152,11 @@ impl Organise {
     fn close_list(&self) {
         self.now().typed.set(String::new());
         self.viewer.open.set(None);
+    }
+
+    pub(crate) fn leave_viewer(&self) {
+        self.viewer.open.set(None);
+        self.viewer.clip.take();
     }
 
     /// The clip that is there.

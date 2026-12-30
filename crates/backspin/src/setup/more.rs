@@ -8,9 +8,14 @@ use backspin_contract::place::{COUNT, Contribution, Does, SelectionButton, Topic
 use backspin_contract::view::Icon;
 
 use super::Added;
+use crate::action::{Action, Handler, erase};
 
 /// What was just added, to say more about it.
-pub struct More<'a>(pub(super) &'a mut Contribution, pub(super) &'a mut bool);
+pub struct More<'a>(
+    pub(super) &'a mut Contribution,
+    pub(super) &'a mut bool,
+    pub(super) &'a mut Option<Handler>,
+);
 
 #[expect(clippy::return_self_not_must_use, reason = "each says its word on the entry itself")]
 impl<'a> More<'a> {
@@ -19,7 +24,7 @@ impl<'a> More<'a> {
         added.push(new);
         #[expect(clippy::indexing_slicing, reason = "the entry pushed a line above")]
         let new = &mut added[at];
-        Self(&mut new.contribution, &mut new.has_own_id)
+        Self(&mut new.contribution, &mut new.has_own_id, &mut new.closes)
     }
 
     /// One of the app's icons. The menus of clips and groups show words alone.
@@ -86,6 +91,15 @@ impl<'a> More<'a> {
     /// before Delete.
     pub fn group(self, topic: Topic) -> Self {
         self.0.group = Some(topic);
+        self
+    }
+
+    /// What happens when the user left the place, as when they close the player: what is to start
+    /// anew when they come back is put away here. What only the view itself knows
+    /// ([`local`](crate::view::local)) goes without a word.
+    #[track_caller]
+    pub fn on_close<T: 'static, M: 'static>(self, action: impl Action<T, (), M>) -> Self {
+        *self.2 = Some(erase(action));
         self
     }
 

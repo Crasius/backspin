@@ -92,6 +92,7 @@ use crate::firsts::{FirstFrames, FirstKey};
 use crate::logic::export::{Labels, take_others};
 use crate::strips::{self, Strips};
 use act::Intent;
+pub use adds::ADDED;
 pub use jobs::{ClipFiles, DiskFiles};
 use jobs::{Done, Writes};
 use kept::TrimSwitches;

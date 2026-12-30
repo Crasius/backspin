@@ -135,6 +135,12 @@ fn panel(&self, clip: &Clip) -> Option<View> {
 
 Every place takes `Option<View>` in the same way.
 
+What the user opened in your part of the details is open for the next clip too, until they close the player. Put it away there:
+
+```rust
+app.player_details("Tags", Self::tags).on_close(Self::leave);
+```
+
 ### A layer the user can change
 
 `app.overlay(..).layer(Layer { .. })` puts a layer into the app's own editor: the user moves it and sizes it on the picture, picks a look and changes its values, for one clip, for a game or for all games. You say what there is, once, in `setup`; the app draws the editor, keeps what was chosen, takes it back and forth, and hands it to you with every frame:

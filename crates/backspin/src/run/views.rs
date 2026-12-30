@@ -94,8 +94,9 @@ pub(super) fn show(
     });
 }
 
-/// The place is gone. Whoever heard the start of a drag in it hears that nothing comes of it.
-pub(super) fn hide(view: ViewId) {
+/// The place is gone. Whoever heard the start of a drag in it hears that nothing comes of it, and
+/// with the last view of a contribution the user has left it.
+pub(super) fn hide(program: &Rc<dyn Program>, view: ViewId) {
     let gone = with(|own| {
         own.ahead.borrow_mut().remove(&view);
         own.views.borrow_mut().remove(&view)
@@ -105,6 +106,11 @@ pub(super) fn hide(view: ViewId) {
         let hand = HandAt { grip, phase: Phase::Cancel, ..HandAt::default() };
         let task = working_at(&name, || handler(&owner, Value::Hand(hand)));
         spawn(name.clone(), task);
+    }
+    let is_left = with(|own| own.views.borrow().values().all(|own| own.name != name));
+    if let Some(handler) = program.closes(&name).filter(|_| is_left) {
+        let task = working_at(&name, || handler(&owner, Value::None));
+        spawn(name, task);
     }
 }
 

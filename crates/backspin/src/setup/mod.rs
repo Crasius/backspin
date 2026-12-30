@@ -60,6 +60,8 @@ pub(crate) struct Added<T> {
     /// Whether it is there now ([`AddedPage::when`]).
     pub(crate) stands: Option<Stands<T>>,
     pub(crate) runs: Option<Runs<T>>,
+    /// What happens when the user left it ([`More::on_close`]).
+    pub(crate) closes: Option<Handler>,
 }
 
 /// What an add-on adds. See the module.
@@ -593,6 +595,7 @@ impl<T> Added<T> {
         let id = name.id.unwrap_or_else(|| joined(&place, handler_name(&name.handler)));
         let contribution = Contribution::new(id, place, title);
         let method = method_name(&name.handler);
-        Self { contribution, has_own_id, method, drawn: None, stands: None, runs: None }
+        let (drawn, stands, runs, closes) = (None, None, None, None);
+        Self { contribution, has_own_id, method, drawn, stands, runs, closes }
     }
 }

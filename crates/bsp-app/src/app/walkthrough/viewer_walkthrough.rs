@@ -411,6 +411,52 @@ fn c_in_the_viewer_adds_the_open_clip_and_its_row_takes_it_out() {
     save_organized_clip(&mut stage, clip);
 }
 
+/// The search list and Undo end with the player: it opens on the details again. Undo stays on the
+/// way to the trim and back.
+#[test]
+fn the_player_opens_with_the_details_and_keeps_undo_over_the_trim() {
+    let world = World::new("viewer-anew");
+    world.write_clips(&[Clip::new(1).real(), Clip::new(2).real()]);
+    let mut held = Collections::new();
+    let funny = held.create("Funny", None);
+    held.save(&world.scratch.paths());
+    world.recorder.serve();
+    let mut stage = world.start();
+    stage.settle();
+    open_viewer(&mut stage, 2);
+    stage.harness.get_by_role_and_label(Role::CheckBox, "Funny").click();
+    let clip = ClipId::from_u128(2);
+    stage.until("the clip in Funny", |app| {
+        collections_of(app, clip) == [(funny, "Funny".to_owned())]
+    });
+    stage.settle();
+    let stands = |stage: &Stage| {
+        let search = "Find or create a collection";
+        let list = stage.harness.query_by_role_and_label(Role::TextInput, search);
+        let undo = stage.harness.query_by_role_and_label(Role::Button, "Undo (Ctrl+Z)");
+        (list.is_some(), undo.is_some())
+    };
+    assert_eq!(stands(&stage), (false, true));
+
+    stage.harness.key_press(Key::E);
+    stage.until("the trim", |app| app.stage.editor().mode() == Mode::Trim);
+    // Longer than a view stays open that nobody asks for (`ui_view::places`).
+    stage.harness.run_steps(100);
+    stage.settle();
+    stage.harness.get_by_role_and_label(Role::Button, "Back to the clip (Esc)").click();
+    viewer_shown(&mut stage);
+    assert_eq!(stands(&stage), (false, true), "the trim is a way out and back");
+
+    stage.harness.key_press(Key::C);
+    stage.settle();
+    assert_eq!(stands(&stage), (true, true));
+    stage.harness.get_by_role_and_label(Role::Button, CLOSE).click();
+    stage.settle();
+    assert!(!stage.harness.state().stage.is_open());
+    open_viewer(&mut stage, 2);
+    assert_eq!(stands(&stage), (false, false), "the player starts anew");
+}
+
 /// The direct copy includes the new folder, excludes the one just removed and takes both tags.
 fn save_organized_clip(stage: &mut Stage, clip: ClipId) {
     stage.harness.key_press(Key::Period);

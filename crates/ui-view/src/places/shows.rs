@@ -21,6 +21,22 @@ impl Places {
         }
     }
 
+    /// The user left the page with these places: an add-on hears of it now, and not when they are
+    /// back on it.
+    pub fn left(&self, places: &[Place]) {
+        let added = self.added.borrow();
+        let is_there = |(addon, contribution, _): &&Key| {
+            added.iter().any(|own| {
+                places.contains(&own.contribution.place)
+                    && (&own.addon, &own.contribution.id) == (addon, contribution)
+            })
+        };
+        let gone: Vec<Key> = self.open.borrow().keys().filter(is_there).cloned().collect();
+        for key in gone {
+            self.close(&key);
+        }
+    }
+
     pub(super) fn show_again(&self) {
         for (key, open) in self.open.borrow_mut().iter_mut() {
             open.revision = 0;

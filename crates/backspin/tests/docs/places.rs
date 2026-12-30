@@ -24,6 +24,7 @@ impl Addon for Matches {
         app.clip_entries("Share link", Self::links).group(Topic::Share).one_clip();
         app.opens("match");
         app.player_panel("Runs of this scenario", Self::panel);
+        app.player_details("Tags", Self::tags).on_close(Self::leave);
         app.wall("kovaaks", "By scenario", Self::scenario, Self::heading);
     }
 }
@@ -58,6 +59,12 @@ impl Matches {
         let runs = runs.iter().filter(|own| own.session("scenario") == Some(scenario));
         Some(column((heading(scenario), clip_grid(runs.map(|own| own.id)))))
     }
+
+    fn tags(&self, clip: &Clip) -> View {
+        column(clip.tags.iter().map(chip).collect::<Vec<_>>()).into_view()
+    }
+
+    fn leave(&self) {}
 
     fn scenario(&self, clip: &Clip) -> Option<String> {
         clip.session("scenario").map(str::to_owned)

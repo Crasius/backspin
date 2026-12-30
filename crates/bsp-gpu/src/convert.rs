@@ -123,7 +123,7 @@ impl Converter {
             shader: &self.shader,
             constants: &self.constants,
             sampler: Some(&self.sampler),
-            source: source.srv_slot(),
+            sources: source.srv_slot(),
             targets: target.uav_slots(),
         };
         dispatch(device, &pass, groups);

@@ -166,12 +166,16 @@ impl LinearSampler {
     }
 }
 
-/// What one dispatch binds: register t0, u0 to u(N-1), b0 and optionally s0.
+/// The most source views a pass binds.
+const MAX_SOURCES: usize = 4;
+
+/// What one dispatch binds: the registers from t0 on, u0 to u(N-1), b0 and optionally s0.
 pub(crate) struct Pass<'a, const WORDS: usize, const UAVS: usize> {
     pub(crate) shader: &'a ComputeShader,
     pub(crate) constants: &'a ConstantBuffer<WORDS>,
     pub(crate) sampler: Option<&'a LinearSampler>,
-    pub(crate) source: &'a [Option<ID3D11ShaderResourceView>; 1],
+    /// At most [`MAX_SOURCES`].
+    pub(crate) sources: &'a [Option<ID3D11ShaderResourceView>],
     pub(crate) targets: &'a [Option<ID3D11UnorderedAccessView>; UAVS],
 }
 
@@ -187,6 +191,7 @@ pub(crate) fn dispatch<const WORDS: usize, const UAVS: usize>(
     groups: [u32; 2],
 ) {
     let context = device.context();
+    let _held = device.hold();
     let unbound: [Option<ID3D11UnorderedAccessView>; UAVS] = [const { None }; UAVS];
     // SAFETY: a compute shader of this device; no class instances.
     unsafe { context.CSSetShader(&pass.shader.0, None) };
@@ -196,15 +201,17 @@ pub(crate) fn dispatch<const WORDS: usize, const UAVS: usize>(
         // SAFETY: one sampler of this device in slot s0.
         unsafe { context.CSSetSamplers(0, Some(&sampler.0)) };
     }
-    // SAFETY: one shader resource view of this device in slot t0.
-    unsafe { context.CSSetShaderResources(0, Some(pass.source)) };
+    // SAFETY: shader resource views of this device in the slots from t0 on.
+    unsafe { context.CSSetShaderResources(0, Some(pass.sources)) };
     let count = uav_count::<UAVS>();
     // SAFETY: the pointer addresses `UAVS` views of this device, the count passed; no counters.
     unsafe { context.CSSetUnorderedAccessViews(0, count, Some(pass.targets.as_ptr()), None) };
     // SAFETY: the group counts lie within `MAX_GROUPS_PER_DIMENSION` (checked by the callers).
     unsafe { context.Dispatch(groups[0], groups[1], 1) };
-    // SAFETY: clears slot t0.
-    unsafe { context.CSSetShaderResources(0, Some(&[None])) };
+    let empty = [const { None }; MAX_SOURCES];
+    let empty = empty.get(..pass.sources.len()).unwrap_or(&empty);
+    // SAFETY: clears the slots bound above.
+    unsafe { context.CSSetShaderResources(0, Some(empty)) };
     // SAFETY: the pointer addresses `UAVS` empty slots, the count passed.
     unsafe { context.CSSetUnorderedAccessViews(0, count, Some(unbound.as_ptr()), None) };
 }

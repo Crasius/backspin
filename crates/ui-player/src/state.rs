@@ -63,7 +63,7 @@ impl FailReason {
             | MediaError::InvalidInput(_) => Self::Damaged,
             MediaError::Unsupported(_) => Self::Unsupported,
             MediaError::NoVideo => Self::NoVideo,
-            MediaError::VideoDecoder { .. } | MediaError::AudioDecoder(_) => Self::Decoder,
+            MediaError::AudioDecoder(_) => Self::Decoder,
         }
     }
 
@@ -311,7 +311,7 @@ mod tests {
         assert_eq!(FailReason::of(&MediaError::Truncated("moov")), FailReason::Damaged);
         assert_eq!(FailReason::of(&MediaError::Unsupported("codec")), FailReason::Unsupported);
         assert_eq!(FailReason::of(&MediaError::NoVideo), FailReason::NoVideo);
-        let decoder = MediaError::VideoDecoder { stage: "send_data", code: -22 };
+        let decoder = MediaError::AudioDecoder("packet".to_owned());
         assert_eq!(FailReason::of(&decoder), FailReason::Decoder);
     }
 }

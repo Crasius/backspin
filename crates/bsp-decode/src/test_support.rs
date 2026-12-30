@@ -63,6 +63,11 @@ pub fn frame_md5s(fixture: Fixture) -> Vec<&'static str> {
         Fixture::H264 => include_str!("../tests/fixtures/framemd5/h264.framemd5"),
         Fixture::Hevc444 => include_str!("../tests/fixtures/framemd5/hevc444.framemd5"),
     };
+    md5s_of(list)
+}
+
+/// The hashes in a list `ffmpeg -f framemd5` wrote.
+pub fn md5s_of(list: &str) -> Vec<&str> {
     let frames = list.lines().filter(|line| !line.starts_with('#'));
     frames.filter_map(|line| line.rsplit(',').next()).map(str::trim).collect()
 }

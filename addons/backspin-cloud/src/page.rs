@@ -145,13 +145,6 @@ impl Cloud {
         let row = setting(t!("link.quality"), list).one_line();
         section(t!("link.title"), card((row, message(plays(picked)))))
     }
-
-    /// The space, for the quick settings.
-    pub(crate) fn room(&self) -> Option<View> {
-        let (known, visit) = (self.known.get(), self.visit.get());
-        let Stand::Running { used, limit, .. } = Stand::of(&known, &visit) else { return None };
-        Some(column((progress(share(used, limit)), small(used_of((used, limit))).number())))
-    }
 }
 
 /// `button`, which opens the account's page.

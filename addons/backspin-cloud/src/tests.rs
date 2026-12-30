@@ -234,3 +234,10 @@ fn a_link_that_is_being_made_shows_its_step_and_can_be_stopped() {
     assert!(app.card(clip).is_none_or(|card| card.badges.is_empty()));
     app.assert_no_failure();
 }
+/// Regression (Backspin Cloud stood twice in the quick settings): the app draws every storage's
+/// space there itself.
+#[test]
+fn the_quick_settings_have_no_row_of_the_add_ons() {
+    let setup = signed_in().setup();
+    assert!(setup.contributions.iter().all(|own| own.place != Place::Quick));
+}

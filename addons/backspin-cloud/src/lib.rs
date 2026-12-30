@@ -48,7 +48,6 @@ impl Addon for Cloud {
     fn setup(app: &mut Setup<Self>) {
         app.settings_page(t!("page.title"), Self::settings_page).icon(Icon::CLOUD);
         app.storage(t!("addon.name"), Self::storage).icon(Icon::CLOUD);
-        app.quick(t!("addon.name"), Self::room);
         app.clip_entries(t!("menu.share_link"), Self::link_entries).group(Topic::Share).one_clip();
         app.card(Self::link_badge);
         app.provide::<Signs>();

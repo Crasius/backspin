@@ -7,7 +7,8 @@
 //! a clip only on its copy would show the poster for good. Then it goes through
 //! `bsp_cloud::transfer` and its journal: the video in parts, the proof of what the place holds,
 //! then a recording's layout, the picture, the input track and the sidecar. The copy goes into the
-//! sidecar under this storage's id, the journal goes, and with "Remove" set the video leaves this PC
+//! sidecar under this storage's id, the journal goes, then the copy of the video before, when there was
+//! one (`crate::deletes`), and with "Remove" set the video leaves this PC
 //! only once the place holds a checked copy that still matches it
 //! (`bsp_cloud::transfer::release_copy`). A clip the app moves between two places
 //! (`bsp_store::library::clip_move`) keeps its video: the move takes the one it fetched away
@@ -28,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
-use bsp_cloud::journal;
+use bsp_cloud::journal::{self, Journal};
 use bsp_cloud::measure::{MeasureError, clear_leftovers};
 use bsp_cloud::plan::SETTLE;
 use bsp_cloud::settings::{AfterUpload, LineMeasurement};
@@ -48,8 +49,8 @@ use bsp_store::library::{self, ClipEntry, CopyPatch, input, picture, strip};
 
 use super::mailbox::{Mail, Post};
 use super::{Files, Sweep, Words};
-use crate::beside::{self, Sender, StaysInUse, drop_old_input};
-use crate::deletes::{Deleted, delete_copy};
+use crate::beside::{self, Sender, StaysInUse};
+use crate::deletes::delete_left;
 use crate::library::leaves_after_upload;
 use crate::uploads::jobs::Seat;
 use crate::uploads::line::Address;
@@ -217,13 +218,15 @@ fn copy(bench: &Bench, entry: &ClipEntry) -> Result<Stored, Failure> {
     {
         return Err(file_failure(bench.words.no_journal(error.to_string())));
     }
+    forget_journal_of(copy_of(bench, entry).as_ref(), &journal)
+        .map_err(|error| file_failure(bench.words.no_journal(error.to_string())))?;
     if bench.words.kind().makes_pictures() {
         keep_picture(bench.clock.as_ref(), entry, "the upload");
     }
     let picture = picture::picture_path(&entry.video_path);
     let input = input::input_path(&entry.video_path);
     let has_input = !entry.sidecar.input_removed && input.is_file();
-    let mut copy = transfer
+    let copy = transfer
         .upload_clip(&ClipUpload {
             clip: entry.id,
             target: &bench.target_id,
@@ -237,28 +240,41 @@ fn copy(bench: &Bench, entry: &ClipEntry) -> Result<Stored, Failure> {
         })
         .map_err(|error| failure_of(&error))?;
     let verified = copy.verified;
-    let before = CloudCopy::on_addon(&entry.sidecar, bench.addon.as_str(), &bench.target_id);
-    drop_old_input(bench.target.as_ref(), (entry, before.as_ref()), &mut copy);
-    let recorded = record(entry, copy.clone().into_copy_of(bench.addon.clone(), &bench.label))
+    // As the file is now: the copy may have changed while the video went.
+    let before = library::read_entry(&entry.video_path).ok().and_then(|now| copy_of(bench, &now));
+    let mut copy = copy.in_place_of(before);
+    let of_us = |copy: &CloudCopy| copy.clone().into_copy_of(bench.addon.clone(), &bench.label);
+    let was = of_us(&copy);
+    let recorded = record(entry, was.clone())
         .map_err(|error| file_failure(kept!("work.no_sidecar", error = error.to_string())))?;
     if let Err(error) = journal::remove(&journal) {
         tracing::warn!("The journal of clip {} stays: {error}", entry.id);
     }
-    if let Some(before) = before.filter(|before| verified && is_left_over(before, &copy)) {
-        match delete_copy(bench.target.as_ref(), entry.id, &before) {
-            Ok(Deleted::Whole) => {}
-            Ok(left) => tracing::warn!("Of the replaced copy of clip {}: {left:?}", entry.id),
-            Err(error) => tracing::warn!("The replaced copy of clip {} stays: {error}", entry.id),
+    if verified && !copy.left.is_empty() {
+        if let Err(error) = delete_left(bench.target.as_ref(), entry.id, &mut copy) {
+            tracing::warn!("Of the replaced copy of clip {} something stays: {error}", entry.id);
+        }
+        let patch = CopyPatch::Renew { was, now: of_us(&copy) };
+        if let Err(error) = library::patch_copy(&entry.sidecar_path, entry.id, &patch) {
+            tracing::warn!("Clip {} still names its replaced copy: {error}", entry.id);
         }
     }
     let removed = verified && release(bench, &recorded, &copy);
     Ok(Stored { verified, removed })
 }
 
-/// Whether the new copy `now` left the objects of `before` behind: a target that names objects by
-/// itself stores a clip that changed beside the old one, where another writes over it.
-fn is_left_over(before: &CloudCopy, now: &CloudCopy) -> bool {
-    !before.beside.is_empty() && before.object != now.object
+/// The copy of `entry` at this place that its sidecar records.
+fn copy_of(bench: &Bench, entry: &ClipEntry) -> Option<CloudCopy> {
+    CloudCopy::on_addon(&entry.sidecar, bench.addon.as_str(), &bench.target_id)
+}
+
+/// Removes the `journal` of an upload that ended with the copy `recorded`, which a program that died
+/// right after the record leaves: its objects are the copy's, and the next upload would take them for
+/// its own.
+fn forget_journal_of(recorded: Option<&CloudCopy>, journal: &Path) -> io::Result<()> {
+    let Some(recorded) = recorded else { return Ok(()) };
+    let is_over = Journal::load(journal).is_some_and(|own| own.object == recorded.object);
+    if is_over { journal::remove(journal) } else { Ok(()) }
 }
 
 /// Writes `copy` into the sidecar of `entry`; the entry as it is now.
@@ -378,9 +394,16 @@ const fn file_failure(reason: Kept) -> Failure {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
+    use bsp_cloud::Objects;
+    use bsp_cloud::journal::Opening;
+    use bsp_cloud::target::Proof;
+    use bsp_cloud::verify::FileStamp;
     use bsp_media::test_support::{TempDir, write_clip};
     use bsp_model::clip::Sidecar;
     use bsp_model::time::{ManualClock, Timestamp, WallTime};
+    use bsp_model::units::ByteSize;
 
     use super::*;
 
@@ -414,6 +437,55 @@ mod tests {
         keep_strip(&paths, &entry);
         let dir = paths.kept_strips_dir().unwrap();
         assert!(strip::kept_path(&dir, entry.id, entry.size.as_bytes()).exists());
+    }
+
+    /// Regression: a program that died between the record of a copy and the end of its journal left
+    /// the journal. The next video of the clip took what the journal names for an upload that was given
+    /// up and deleted it, the copy that is on file. A journal of any other object goes on.
+    #[test]
+    fn the_journal_of_a_recorded_copy_is_over() {
+        let dir = TempDir::new("copies-journal");
+        let file = dir.join("journal.json");
+        let target = TargetId::new("main").unwrap();
+        let (started, size) = (WallTime::from_unix_millis(1), ByteSize::from_bytes(5));
+        let write = |object: &str| {
+            let journal = Journal::open(Opening {
+                clip: ClipId::from_u128(1),
+                target: target.clone(),
+                name: "Test/clip.mp4".to_owned(),
+                object: object.to_owned(),
+                upload_id: None,
+                part_size: 5,
+                file: FileStamp { size, modified: started },
+                started,
+                checksum: true,
+                proof: Proof::Ahead,
+            });
+            journal.save(&file).unwrap();
+        };
+        let copy = CloudCopy {
+            target: target.clone(),
+            object: "Test/clip.mp4".to_owned(),
+            beside: BTreeMap::new(),
+            sent: BTreeMap::new(),
+            objects: Objects::default(),
+            size,
+            file_modified: started,
+            etag: String::new(),
+            crc64nvme: None,
+            uploaded: started,
+            verified: true,
+            left: Vec::new(),
+        };
+        for (object, recorded, stays) in [
+            ("Test/clip.mp4", Some(&copy), false),
+            ("Test/clip (2).mp4", Some(&copy), true),
+            ("Test/clip.mp4", None, true),
+        ] {
+            write(object);
+            forget_journal_of(recorded, &file).unwrap();
+            assert_eq!(file.exists(), stays, "{object}");
+        }
     }
 
     /// A refused sign-in stops the copies; a place that is away or busy and an upload it no

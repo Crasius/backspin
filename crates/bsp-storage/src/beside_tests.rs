@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 use std::fs;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use bsp_cloud::Objects;
@@ -61,6 +60,7 @@ impl Shelf {
             crc64nvme: None,
             uploaded: WallTime::from_unix_millis(1),
             verified: true,
+            left: Vec::new(),
         };
         let recorded = CopyPatch::Record(copy.into_copy_of(addon.clone(), "Shelf"));
         library::patch_copy(&entry.sidecar_path, entry.id, &recorded).unwrap();
@@ -223,29 +223,44 @@ fn missing_files_come_back() {
     assert_eq!(fs::read(video.with_extension("jpg")).unwrap(), b"own");
 }
 
-/// A trim that left the clip without an input track takes the old one from the place, where the new
-/// video took the old one's name; one that cannot go stays named, so it goes later. The same video
-/// sent again takes nothing.
+/// A copy that came in the place of another one, whose objects could not go right after the upload:
+/// they go with a job of their own, which sends nothing, and the copy names the old one no more. One
+/// that was not verified keeps the old one, and nothing is behind by it.
 #[test]
-fn an_input_track_of_the_video_before_goes() {
-    let place = Arc::new(FakeTarget::new());
-    let shelf = Shelf::new("trim", &[]);
-    let object = "old folder/Test/clip.bspinput";
-    let mut before = shelf.copy();
-    before.objects.beside.insert(INPUT.to_owned(), place.put_object(object, b"track"));
-    before.sent.insert(INPUT.to_owned(), 5);
-    let (sent, objects) = (BTreeMap::new(), Objects::default());
-    let mut same = CloudCopy { sent, objects, ..before.clone() };
-    drop_old_input(&*place, (&shelf.entry, Some(&before)), &mut same);
-    drop_old_input(&*place, (&shelf.entry, None), &mut same);
-    assert_eq!(place.objects(), [object]);
-    let mut trimmed = CloudCopy { file_modified: WallTime::from_unix_millis(9), ..same };
-    place.fail_next(Call::Delete, 1, &TargetError::new(Problem::Unreachable, "away"));
-    drop_old_input(&*place, (&shelf.entry, Some(&before)), &mut trimmed);
-    assert!(trimmed.sent.contains_key(INPUT) && place.deleted() == 0);
-    trimmed.sent.clear();
-    drop_old_input(&*place, (&shelf.entry, Some(&before)), &mut trimmed);
-    assert_eq!((place.deleted(), trimmed.sent.len()), (1, 0));
+fn the_copy_another_came_in_the_place_of_goes_later() {
+    let shelf = Shelf::new("left", &[]);
+    shelf.write("bspinput", b"track");
+    shelf.send(&|_| false).unwrap();
+    let sent = shelf.place.objects();
+    let put = |object: &str| shelf.place.put_object(object, b"old");
+    let (video, track) = (put("clips/Test/clip.mp4"), put("clips/Test/clip.bspinput"));
+    let name = |is_verified: bool| {
+        let mut before = CloudCopy { object: video.object.clone(), ..shelf.copy() };
+        (before.size, before.etag) = (video.stat.size, video.stat.etag.clone());
+        before.crc64nvme = video.stat.crc64nvme;
+        before.objects.beside = BTreeMap::from([(INPUT.to_owned(), track.clone())]);
+        before.left.clear();
+        let now = CloudCopy { verified: is_verified, left: vec![before], ..shelf.copy() };
+        let recorded = CopyPatch::Record(now.into_copy_of(shelf.addon.clone(), "Shelf"));
+        library::patch_copy(&shelf.entry.sidecar_path, shelf.entry.id, &recorded).unwrap();
+    };
+    shelf.write("mp4", b"video");
+    name(false);
+    assert!(!shelf.is_behind());
+    shelf.send(&|_| false).unwrap();
+    assert_eq!((shelf.place.deleted(), shelf.copy().left.len()), (0, 1), "it may be all there is");
+
+    name(true);
+    fs::remove_file(&shelf.entry.video_path).unwrap();
+    assert!(shelf.is_behind());
+    let parts = shelf.place.sent_parts().len();
+    shelf.place.fail_next(Call::Delete, 1, &TargetError::new(Problem::KeysRefused, "no"));
+    let refused = shelf.send(&|_| false).unwrap_err();
+    assert!(matches!(refused, TransferError::Target(error) if error.is(Problem::Rejected)));
+    assert!(shelf.is_behind(), "it is tried again");
+    shelf.send(&|_| false).unwrap();
+    assert_eq!((shelf.place.objects(), shelf.copy().left.len()), (sent, 0));
+    assert!(!shelf.is_behind() && shelf.place.sent_parts().len() == parts, "nothing was sent");
 }
 
 /// Regression: "Remove input data" left the track at the place, and it came back from there. It goes

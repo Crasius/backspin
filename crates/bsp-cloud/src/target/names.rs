@@ -1,0 +1,110 @@
+//! Which names are free at a target ([`free_among`], [`own`]), and whose the file under one is
+//! ([`whose`]) (`super`, A name that is taken).
+
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use bsp_model::clip::Sidecar;
+use bsp_model::ids::ClipId;
+use bsp_model::time::{Clock as _, QpcClock};
+
+use super::{Recorded, RemoteStat, Target, TargetError, read_named, there};
+use crate::CloudCopy;
+use crate::beside::SIDECAR;
+
+/// Names tried for one object (our own), as in the library.
+const MOST: u32 = 999;
+/// The largest sidecar that is read to see whose it is (our own).
+const LARGEST: u64 = 16 << 20;
+
+/// An object's name without its extension, and that with its dot.
+pub(crate) fn split(name: &str) -> (&str, &str) {
+    let file = name.rfind('/').map_or(0, |at| at + 1);
+    let dot = name.rfind('.').filter(|at| *at > file);
+    dot.and_then(|at| name.split_at_checked(at)).unwrap_or((name, ""))
+}
+
+/// The first of `name` and it with ` (2)`, ` (3)`, .. whose part before the extension `is_taken` by
+/// nothing.
+pub(crate) fn free_among(name: &str, is_taken: impl Fn(&str) -> bool) -> String {
+    let (stem, extension) = split(name);
+    let numbered = (2..=MOST).map(|n| format!("{stem} ({n})"));
+    let free = std::iter::once(stem.to_owned()).chain(numbered).find(|stem| !is_taken(stem));
+    free.map_or_else(|| own(name), |stem| format!("{stem}{extension}"))
+}
+
+/// `name` with a mark that nobody else gives.
+pub(crate) fn own(name: &str) -> String {
+    let (stem, extension) = split(name);
+    format!("{stem} ({}){extension}", new_id())
+}
+
+/// An id no other call and no other program gives: the time, the process and a count (our own).
+pub(crate) fn new_id() -> String {
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let millis = QpcClock.wall_now().as_unix_millis();
+    let count = COUNT.fetch_add(1, Ordering::Relaxed);
+    format!("{:x}{:x}{count:x}", millis & 0xff_ffff_ffff, std::process::id())
+}
+
+/// Whose the file is that lies beside a clip's video ([`whose`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Whose {
+    /// There is none.
+    Nobodys,
+    /// The clip's, as it lies there now.
+    Clips(RemoteStat),
+    /// Somebody else's, or nobody can tell.
+    Others,
+}
+
+/// Whose the file with `extension` beside the video of `copy` is, which is `video` or gone. What the
+/// copy records of it decides nothing here: it is of a build that recorded nothing, or another PC with
+/// the same clip replaced it since. It is the clip's when the sidecar there names the clip and no other
+/// video has the name.
+pub fn whose(
+    line: &dyn Target,
+    clip: ClipId,
+    (copy, video): (&CloudCopy, Option<&Recorded>),
+    extension: &str,
+) -> Result<Whose, TargetError> {
+    let Some(object) = copy.sibling(extension) else { return Ok(Whose::Nobodys) };
+    let Some(stat) = there(line, &object)? else { return Ok(Whose::Nobodys) };
+    let sidecar = copy.sibling(SIDECAR);
+    let named = sidecar.map(|sidecar| named_by(line, &sidecar)).transpose()?.flatten();
+    let Some((_, seen)) = named.filter(|(own, _)| *own == clip) else { return Ok(Whose::Others) };
+    let is_other = |now: RemoteStat| !video.is_some_and(|own| own.stat.matches(&now));
+    if there(line, &copy.object)?.is_some_and(is_other) {
+        return Ok(Whose::Others);
+    }
+    // The sidecar that was read is the one that is meant.
+    Ok(Whose::Clips(if extension == SIDECAR { seen } else { stat }))
+}
+
+/// The clip the sidecar `object` names, with what the target says of that sidecar; `None` without
+/// one, or with one that does not read.
+fn named_by(line: &dyn Target, object: &str) -> Result<Option<(ClipId, RemoteStat)>, TargetError> {
+    let Some((stat, bytes)) = read_named(line, object, LARGEST)? else { return Ok(None) };
+    let own = serde_json::from_slice::<Sidecar>(&bytes);
+    Ok(own.ok().map(|own| (own.id, stat)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_is_free_when_nothing_lies_under_it_with_any_extension() {
+        let free = |name: &str, lying: &[&str]| {
+            free_among(name, |stem| lying.iter().any(|own| own.starts_with(&format!("{stem}."))))
+        };
+        assert_eq!(free("p/cs2/a.b.mp4", &["p/cs2/a.b c.mp4"]), "p/cs2/a.b.mp4");
+        assert_eq!(free("cs2/a.mp4", &["cs2/a.json"]), "cs2/a (2).mp4");
+        assert_eq!(free("cs2/a.mp4", &["cs2/a.jpg", "cs2/a (2).mp4"]), "cs2/a (3).mp4");
+        assert_eq!(free("v1.2/a", &[]), "v1.2/a", "no extension");
+        let (first, second) = (own("cs2/a.mp4"), own("cs2/a.mp4"));
+        assert!(first.starts_with("cs2/a (") && first.ends_with(").mp4"), "{first}");
+        assert_ne!(first, second);
+        let everything = free_among("a.mp4", |_| true);
+        assert!(everything.starts_with("a (") && everything.len() > "a (999).mp4".len());
+    }
+}

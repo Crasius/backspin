@@ -115,6 +115,7 @@ pub(super) fn describe(
         Problem::NoBucket => text!("s3.no_bucket"),
         Problem::Missing => text!("s3.missing"),
         Problem::Replaced => text!("s3.replaced"),
+        Problem::Taken => text!("why.taken"),
         Problem::Unsupported => text!("s3.lacks_call"),
         Problem::Rejected => text!("s3.rejected"),
         Problem::PastEnd => text!("s3.past_end"),
@@ -206,7 +207,7 @@ pub(super) fn unfinished_page(xml: &str) -> Option<UnfinishedPage> {
                 upload_id: Some(field(upload, "UploadId")?),
                 held: Vec::new(),
                 checksum: false,
-                clip: None,
+                over: None,
             };
             let since = field(upload, "Initiated").and_then(|text| moment(&text));
             Some(Unfinished { session, since })

@@ -120,7 +120,7 @@ mod tests {
                 size: ByteSize::from_bytes(100),
                 part_size: ByteSize::from_bytes(10),
                 checksum: false,
-                clip: None,
+                over: None,
             };
             target.begin(&plan, None).unwrap()
         };

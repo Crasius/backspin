@@ -187,3 +187,36 @@ fn collections_and_tags_from_before_there_were_add_ons_are_there_and_their_files
     }
     assert!(read() == written, "the files from before are as they were");
 }
+
+/// An add-on has a small stack. The list of collections calls itself for each one in another, and
+/// 27 of them once ended it.
+#[test]
+#[ignore = "needs the modules of addons/"]
+fn forty_collections_in_each_other_are_all_in_the_list() {
+    let place = Place::new("nested");
+    let package = place.package("organise", &wasm("organise"), None);
+    let id = |level: u32| format!("0190f3c2a1b04c5e9d7a{level:012x}");
+    let collections: Vec<serde_json::Value> = (1..=40)
+        .map(|level| {
+            let parent = (level > 1).then(|| id(level - 1));
+            let name = format!("Level {level}");
+            serde_json::json!({ "id": id(level), "name": name, "parent": parent, "used": 1 })
+        })
+        .collect();
+    let file = serde_json::json!({ "version": 1, "collections": collections });
+    std::fs::create_dir_all(place.paths.config_dir()).unwrap();
+    std::fs::write(place.paths.config_dir().join("collections.json"), file.to_string()).unwrap();
+
+    let _host = place.host(Limits::default(), Seams::default());
+    let app = place.app(Who::App);
+    app.switch("organise", true);
+    app.show(1, "organise", &id_at(&package, &Where::Rail), About::None);
+    app.until(|notice| match notice {
+        FromHost::Shown { content, .. } => match decode(&content.0) {
+            Ok(Content::View(view)) => view.words().contains(&"Level 40").then_some(()),
+            _ => None,
+        },
+        FromHost::Resting(view) => panic!("the add-on behind {view:?} stopped"),
+        _ => None,
+    });
+}

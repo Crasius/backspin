@@ -15,7 +15,7 @@ use crate::journal::{Journal, MAX_AGE, MAX_STALLED};
 use crate::target::fake::{Call, FakeTarget, ROOT};
 use crate::target::{
     ByteRange, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, RemoteRef, RemoteStat, Resume,
-    Session, Target, TargetError, TargetTraits,
+    Session, Target, TargetError, TargetTraits, Unfinished,
 };
 use crate::verify::{Crc64Nvme, Doubt, Md5, Mismatch, Verdict, expected_etag};
 
@@ -93,7 +93,7 @@ impl Target for Bent<'_> {
     fn abort(&self, session: &Session) -> Result<(), TargetError> {
         self.inner.abort(session)
     }
-    fn unfinished(&self, object: Option<&str>) -> Result<Vec<Session>, TargetError> {
+    fn unfinished(&self, object: Option<&str>) -> Result<Vec<Unfinished>, TargetError> {
         self.inner.unfinished(object)
     }
     fn stat(&self, remote: &RemoteRef) -> Result<RemoteStat, TargetError> {

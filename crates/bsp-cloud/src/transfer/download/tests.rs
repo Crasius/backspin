@@ -12,7 +12,7 @@ use super::*;
 use crate::target::fake::{Call, FakeTarget};
 use crate::target::{
     ObjectPlan, Piece, PieceDone, Probe, RemoteStat, Resume, Session, Target, TargetError,
-    TargetTraits,
+    TargetTraits, Unfinished,
 };
 
 const VIDEO: &str = "cs2/clip.mp4";
@@ -83,7 +83,7 @@ impl Target for Watched<'_> {
     fn abort(&self, session: &Session) -> Result<(), TargetError> {
         self.inner.abort(session)
     }
-    fn unfinished(&self, object: Option<&str>) -> Result<Vec<Session>, TargetError> {
+    fn unfinished(&self, object: Option<&str>) -> Result<Vec<Unfinished>, TargetError> {
         self.inner.unfinished(object)
     }
     fn stat(&self, remote: &RemoteRef) -> Result<RemoteStat, TargetError> {

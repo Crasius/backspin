@@ -44,6 +44,7 @@ use serde::{Deserialize, Serialize};
 use crate::CloudCopy;
 use bsp_model::ids::ClipId;
 use bsp_model::time::TimeSpan;
+use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
 use crate::verify::Md5;
@@ -79,7 +80,7 @@ pub trait Target: Send + Sync {
     /// The unfinished uploads of `object` (its name under the target's root), or with `None`
     /// every one under the root, whoever began them. A target may answer the second with
     /// fewer than there are: `MinIO` lists unfinished uploads by their object's whole name only.
-    fn unfinished(&self, object: Option<&str>) -> Result<Vec<Session>, TargetError>;
+    fn unfinished(&self, object: Option<&str>) -> Result<Vec<Unfinished>, TargetError>;
     /// What the target holds for a finished upload: size and checksum, as far as it tells.
     fn stat(&self, remote: &RemoteRef) -> Result<RemoteStat, TargetError>;
     /// Bytes of a stored object from `range.start`, at most `into.len()` and `range.len` of
@@ -207,6 +208,14 @@ pub struct Session {
     pub checksum: bool,
     /// The clip of its plan ([`ObjectPlan::clip`]); `None` for an upload that is only given up.
     pub clip: Option<ClipId>,
+}
+
+/// An upload the target holds unfinished, whoever began it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unfinished {
+    pub session: Session,
+    /// When it began, or was written to last; `None` where the target does not say.
+    pub since: Option<WallTime>,
 }
 
 /// A piece the target holds of an unfinished upload.

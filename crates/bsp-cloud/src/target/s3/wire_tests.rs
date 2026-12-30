@@ -385,8 +385,8 @@ fn the_unfinished_uploads_are_listed_page_by_page_under_the_prefix_or_by_object(
         answer("200 OK", &[], &uploads("false", "")),
     ]);
     let target = target(&canned, false);
-    let ids = |uploads: &[Session]| -> Vec<String> {
-        uploads.iter().filter_map(|upload| upload.upload_id.clone()).collect()
+    let ids = |uploads: &[Unfinished]| -> Vec<String> {
+        uploads.iter().filter_map(|upload| upload.session.upload_id.clone()).collect()
     };
     let under_root = target.unfinished(None).unwrap();
     assert_eq!(ids(&under_root), ["id-true", "other", "id-false", "other"], "both pages");

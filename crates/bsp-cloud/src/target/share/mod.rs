@@ -80,7 +80,7 @@ use serde::Deserialize;
 
 use super::{
     ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, RemoteRef,
-    RemoteStat, Resume, Session, Sink, Target, TargetError, TargetTraits,
+    RemoteStat, Resume, Session, Sink, Target, TargetError, TargetTraits, Unfinished,
 };
 use crate::limit::Limits;
 use crate::transfer::{PART_SIZE, PartPlan};
@@ -468,7 +468,7 @@ impl Target for ShareTarget {
         Ok(())
     }
 
-    fn unfinished(&self, object: Option<&str>) -> Result<Vec<Session>, TargetError> {
+    fn unfinished(&self, object: Option<&str>) -> Result<Vec<Unfinished>, TargetError> {
         self.connect()?;
         let folders: Vec<PathBuf> = if let Some(name) = object {
             self.path_of(name)?.parent().map(Path::to_path_buf).into_iter().collect()
@@ -491,20 +491,21 @@ impl Target for ShareTarget {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                 Err(error) => return Err(self.failed(&error, text!("share.list_unfinished"))),
             };
-            for (place, id) in found {
+            for (place, id, since) in found {
                 if wanted.as_ref().is_some_and(|wanted| *wanted != place) {
                     continue;
                 }
                 let Ok(relative) = place.strip_prefix(&self.root) else { continue };
                 let parts: Vec<String> =
                     relative.iter().map(|part| part.to_string_lossy().into_owned()).collect();
-                sessions.push(Session {
+                let session = Session {
                     object: parts.join("/"),
                     upload_id: Some(id),
                     held: Vec::new(),
                     checksum: false,
                     clip: None,
-                });
+                };
+                sessions.push(Unfinished { session, since });
             }
         }
         Ok(sessions)

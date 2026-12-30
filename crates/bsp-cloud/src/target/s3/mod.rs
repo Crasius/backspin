@@ -77,7 +77,7 @@ use bsp_model::units::ByteSize;
 use self::wire::{Answer, Call, Payload, Wire};
 use super::{
     ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, RemoteRef,
-    RemoteStat, Resume, Session, Sink, Target, TargetError, TargetTraits,
+    RemoteStat, Resume, Session, Sink, Target, TargetError, TargetTraits, Unfinished,
 };
 use crate::http::Lines;
 use crate::limit::Limits;
@@ -438,7 +438,7 @@ impl Target for S3Target {
         self.call(text!("call.abort"), action, &[], Payload::None).map(|_| ())
     }
 
-    fn unfinished(&self, object: Option<&str>) -> Result<Vec<Session>, TargetError> {
+    fn unfinished(&self, object: Option<&str>) -> Result<Vec<Unfinished>, TargetError> {
         const WHAT: Text = text!("call.unfinished");
         let prefix = match object {
             Some(name) => place::full_name(&self.prefix, name)?,
@@ -461,7 +461,8 @@ impl Target for S3Target {
             let page = answer::unfinished_page(&text)
                 .ok_or_else(|| odd(WHAT, text!("odd.no_upload_list")))?;
             // A prefix also matches longer names; an object's uploads are the ones of its name.
-            let of_object = |upload: &Session| object.is_none() || upload.object == prefix;
+            let of_object =
+                |upload: &Unfinished| object.is_none() || upload.session.object == prefix;
             uploads.extend(page.uploads.into_iter().filter(of_object));
             markers = page.next;
             if markers.is_none() {

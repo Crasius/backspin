@@ -25,10 +25,11 @@
 #![warn(clippy::string_slice, clippy::indexing_slicing)]
 
 use bsp_i18n::{Kept, Text, kept, text};
+use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
 use super::list::Listed;
-use crate::target::{HeldPiece, PieceDone, Problem, Session, TargetError};
+use crate::target::{HeldPiece, PieceDone, Problem, Session, TargetError, Unfinished};
 
 /// Which failure an answer with `status` and the S3 error `code` is (module doc, Failures).
 pub(super) fn problem_of(status: u16, code: Option<&str>) -> Problem {
@@ -188,7 +189,7 @@ fn entity(name: &str) -> Option<char> {
 
 /// One page of a `ListMultipartUploads` answer.
 pub(super) struct UnfinishedPage {
-    pub uploads: Vec<Session>,
+    pub uploads: Vec<Unfinished>,
     /// Where the next page starts: the key and the upload id markers; `None` on the last page.
     pub next: Option<(String, String)>,
 }
@@ -200,13 +201,15 @@ pub(super) fn unfinished_page(xml: &str) -> Option<UnfinishedPage> {
     }
     let uploads = elements(xml, "Upload")
         .filter_map(|upload| {
-            Some(Session {
+            let session = Session {
                 object: field(upload, "Key")?,
                 upload_id: Some(field(upload, "UploadId")?),
                 held: Vec::new(),
                 checksum: false,
                 clip: None,
-            })
+            };
+            let since = field(upload, "Initiated").and_then(|text| moment(&text));
+            Some(Unfinished { session, since })
         })
         .collect();
     let truncated = field(xml, "IsTruncated").is_some_and(|value| value.trim() == "true");
@@ -216,6 +219,27 @@ pub(super) fn unfinished_page(xml: &str) -> Option<UnfinishedPage> {
         None
     };
     Some(UnfinishedPage { uploads, next })
+}
+
+/// The moment of `2026-12-30T04:35:08.000Z`; `None` for anything else.
+fn moment(text: &str) -> Option<WallTime> {
+    let (date, time) = text.trim().strip_suffix('Z')?.split_once('T')?;
+    let numbers = |text: &str, between| -> Option<[i64; 3]> {
+        let own = text.split(between).map(|own| own.parse().ok()).collect::<Option<Vec<i64>>>()?;
+        own.try_into().ok()
+    };
+    let [year, month, day] = numbers(date, '-')?;
+    let [hour, minute, second] = numbers(time.split('.').next()?, ':')?;
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    // Howard Hinnant's `days_from_civil`: a year that begins in March has its leap day at its end.
+    let year = if month <= 2 { year - 1 } else { year };
+    let (era, of_era) = (year.div_euclid(400), year.rem_euclid(400));
+    let of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    let days = era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468;
+    let seconds = days * 86_400 + hour * 3600 + minute * 60 + second;
+    Some(WallTime::from_unix_millis(seconds * 1000))
 }
 
 /// One page of a `ListObjectsV2` answer.

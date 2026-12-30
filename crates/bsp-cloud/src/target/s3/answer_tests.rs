@@ -161,17 +161,29 @@ fn a_list_of_parts_is_read_whole_or_not_at_all() {
 fn a_list_of_unfinished_uploads_is_read_page_by_page() {
     let last = "<ListMultipartUploadsResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">\
         <Bucket>b</Bucket><IsTruncated>false</IsTruncated>\
-        <Upload><Key>clips/cs2/a &amp; b.mp4</Key><UploadId>id-1</UploadId></Upload>\
-        <Upload><Key>clips/cs2/c.mp4</Key><UploadId>id-2</UploadId></Upload>\
+        <Upload><Key>clips/cs2/a &amp; b.mp4</Key><UploadId>id-1</UploadId>\
+        <Initiated>2026-12-30T04:35:08.000Z</Initiated></Upload>\
+        <Upload><Key>clips/cs2/c.mp4</Key><UploadId>id-2</UploadId>\
+        <Initiated>2028-02-29T23:59:59Z</Initiated></Upload>\
+        <Upload><Key>clips/cs2/d.mp4</Key><UploadId>id-3</UploadId>\
+        <Initiated>30 December 2026</Initiated></Upload>\
         <Upload><Key>no id</Key></Upload>\
         </ListMultipartUploadsResult>";
     let page = unfinished_page(last).unwrap();
-    let found: Vec<(&str, Option<&str>)> = page
+    let found: Vec<_> = page
         .uploads
         .iter()
-        .map(|upload| (upload.object.as_str(), upload.upload_id.as_deref()))
+        .map(|Unfinished { session, since }| {
+            let since = since.map(|since| since.as_unix_millis() / 1000);
+            (session.object.as_str(), session.upload_id.as_deref(), since)
+        })
         .collect();
-    assert_eq!(found, [("clips/cs2/a & b.mp4", Some("id-1")), ("clips/cs2/c.mp4", Some("id-2"))]);
+    let expected = [
+        ("clips/cs2/a & b.mp4", Some("id-1"), Some(1_798_605_308)),
+        ("clips/cs2/c.mp4", Some("id-2"), Some(1_835_481_599)),
+        ("clips/cs2/d.mp4", Some("id-3"), None),
+    ];
+    assert_eq!(found, expected);
     assert_eq!(page.next, None);
 
     let more = "<ListMultipartUploadsResult><IsTruncated>true</IsTruncated>\

@@ -174,7 +174,7 @@ impl Target for Cut<'_> {
     fn abort(&self, session: &Session) -> Result<(), TargetError> {
         self.inner.abort(session)
     }
-    fn unfinished(&self, object: Option<&str>) -> Result<Vec<Session>, TargetError> {
+    fn unfinished(&self, object: Option<&str>) -> Result<Vec<Unfinished>, TargetError> {
         self.inner.unfinished(object)
     }
     fn stat(&self, remote: &RemoteRef) -> Result<RemoteStat, TargetError> {
@@ -253,7 +253,8 @@ fn an_unfinished_copy_is_a_temp_file_the_sweep_finds_and_removes() {
     assert!(!folder.join("cs2").join("clip.mp4").exists(), "never the final name");
     let listed = target.unfinished(None).unwrap();
     assert_eq!(listed.len(), 1);
-    assert_eq!((&listed[0].object, &listed[0].upload_id), (&plan.name, &session.upload_id));
+    let listed = &listed[0].session;
+    assert_eq!((&listed.object, &listed.upload_id), (&plan.name, &session.upload_id));
     assert_eq!(target.unfinished(Some("cs2/other.mp4")).unwrap().len(), 0);
 
     let mut damaged = data.as_slice();
@@ -262,9 +263,9 @@ fn an_unfinished_copy_is_a_temp_file_the_sweep_finds_and_removes() {
         Piece { number: 2, len: 1000, md5: Some(wrong), crc64nvme: None, body: &mut damaged };
     assert_eq!(target.send(&session, piece).unwrap_err().problem, Problem::Damaged);
 
-    target.abort(&listed[0]).unwrap();
+    target.abort(listed).unwrap();
     assert_eq!(files_under(&folder), Vec::<String>::new());
-    assert_eq!(target.abort(&listed[0]).unwrap_err().problem, Problem::Missing);
+    assert_eq!(target.abort(listed).unwrap_err().problem, Problem::Missing);
 }
 
 /// A folder that is not there cannot be reached: the test says so, and an upload waits as for

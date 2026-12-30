@@ -48,7 +48,7 @@ use bsp_cloud::journal::{self, Journal};
 use bsp_cloud::measure;
 use bsp_cloud::target::{
     ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, RemoteRef,
-    RemoteStat, Resume, Session, Sink, Target, TargetError, TargetTraits,
+    RemoteStat, Resume, Session, Sink, Target, TargetError, TargetTraits, Unfinished,
 };
 use bsp_cloud::verify::bare_etag;
 use bsp_i18n::{Kept, Text, kept, text};
@@ -506,7 +506,7 @@ impl Target for SignedTarget {
     /// The uploads whose time ran out (module doc, Ended uploads). Those of one object it cannot
     /// tell, but for this PC's speed test: a name is a label here, and another PC may be sending one
     /// of the same name.
-    fn unfinished(&self, object: Option<&str>) -> Result<Vec<Session>, TargetError> {
+    fn unfinished(&self, object: Option<&str>) -> Result<Vec<Unfinished>, TargetError> {
         let session = |id: String| Session {
             object: id.clone(),
             upload_id: Some(id),
@@ -515,8 +515,9 @@ impl Target for SignedTarget {
             clip: None,
         };
         if object == Some(measure::OBJECT) {
-            return Ok(speed_test::left(&self.shared.0.speed_test)
-                .map(session)
+            let left = speed_test::left(&self.shared.0.speed_test).map(session);
+            return Ok(left
+                .map(|session| Unfinished { session, since: None })
                 .into_iter()
                 .collect());
         }
@@ -525,7 +526,9 @@ impl Target for SignedTarget {
             return Err(TargetError::new(Problem::Unsupported, what));
         }
         let ended: Vec<String> = self.call(text!("storage.call.unfinished"), "ended", ())?;
-        Ok(ended.into_iter().map(session).collect())
+        // Their time is over by the service's own clock.
+        let since = Some(WallTime::from_unix_millis(0));
+        Ok(ended.into_iter().map(|id| Unfinished { session: session(id), since }).collect())
     }
 
     fn stat(&self, remote: &RemoteRef) -> Result<RemoteStat, TargetError> {
@@ -597,7 +600,8 @@ pub(super) fn sweep(
     now: WallTime,
 ) -> Result<u32, TargetError> {
     let expired = journal::remove_expired(journals, now);
-    if expired > 0 {
+    if !expired.is_empty() {
+        let expired = expired.len();
         tracing::info!("Removed {expired} upload journals too old to resume.");
     }
     Ok(measure::clear_leftovers(target)? + give_up_ended(target, journals)?)
@@ -608,12 +612,12 @@ fn give_up_ended(target: &dyn Target, journals: &Path) -> Result<u32, TargetErro
     let mut gone = 0;
     for upload in target.unfinished(None)? {
         // Its completion may have been asked for and never answered: only a clear no gives it up.
-        if is_whole(journals, &upload.object)
-            && !matches!(target.finish(&upload, &[], None), Err(error) if error.is(Problem::Missing))
+        if is_whole(journals, &upload.session.object)
+            && !matches!(target.finish(&upload.session, &[], None), Err(error) if error.is(Problem::Missing))
         {
             continue;
         }
-        match target.abort(&upload) {
+        match target.abort(&upload.session) {
             Ok(()) => gone += 1,
             Err(error) if error.is(Problem::Missing) => gone += 1,
             // This one stays until the next start; the others may still go.

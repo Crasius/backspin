@@ -7,7 +7,7 @@ use std::os::windows::fs::{FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use bsp_model::time::{Clock as _, QpcClock};
+use bsp_model::time::{Clock as _, QpcClock, WallTime};
 
 use windows::Win32::Storage::FileSystem::{
     FILE_FLAG_NO_BUFFERING, FILE_FLAG_SEQUENTIAL_SCAN, FILE_FLAG_WRITE_THROUGH,
@@ -212,8 +212,8 @@ pub(super) fn read_at(
 }
 
 /// The temp files of unfinished copies with an upload id in `folder`: each one's place (the
-/// name without its temp end) and id.
-pub(super) fn unfinished_in(folder: &Path) -> io::Result<Vec<(PathBuf, String)>> {
+/// name without its temp end), id and last write.
+pub(super) fn unfinished_in(folder: &Path) -> io::Result<Vec<(PathBuf, String, Option<WallTime>)>> {
     let mut found = Vec::new();
     let mark = format!("{PART_MARK}-");
     for entry in std::fs::read_dir(folder)? {
@@ -222,7 +222,9 @@ pub(super) fn unfinished_in(folder: &Path) -> io::Result<Vec<(PathBuf, String)>>
         let Some(name) = name.to_str() else { continue };
         let Some((place, id)) = name.rsplit_once(&mark) else { continue };
         if !place.is_empty() && !id.is_empty() && entry.file_type()?.is_file() {
-            found.push((folder.join(place), id.to_owned()));
+            let written = entry.metadata().and_then(|meta| meta.modified()).ok();
+            let written = written.map(bsp_store::library::wall_time);
+            found.push((folder.join(place), id.to_owned(), written));
         }
     }
     Ok(found)

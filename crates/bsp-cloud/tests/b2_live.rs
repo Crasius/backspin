@@ -29,7 +29,7 @@ use bsp_cloud::secret::S3Keys;
 use bsp_cloud::settings::Addressing;
 use bsp_cloud::target::s3::S3Target;
 use bsp_cloud::target::{
-    ByteRange, ObjectPlan, Probe, Problem, Proof, RemoteRef, Resume, Session, Target,
+    ByteRange, ObjectPlan, Probe, Problem, Proof, RemoteRef, Resume, Session, Target, Unfinished,
 };
 use bsp_cloud::transfer::{Bringing, ClipUpload, PART_SIZE, TransferError, abort_leftovers};
 use bsp_cloud::verify::{Crc64Nvme, Verdict, bare_etag};
@@ -381,35 +381,37 @@ fn net_b2_8_unfinished_uploads_are_listed_and_aborted() {
         under_root == all
     ));
 
-    // The sweep by object keeps what a journal names; an aborted upload cannot be resumed.
+    // The sweep by object takes what it is told to; an aborted upload cannot be resumed.
     let keep = BTreeSet::from([id(&second)]);
-    let aborted = live.hold("abort_leftovers", abort_leftovers(&target, of_stray, &keep));
+    let goes = |upload: &Unfinished| upload.session.upload_id == stray.upload_id;
+    let aborted = live.hold("abort_leftovers", abort_leftovers(&target, of_stray, &goes));
     let after = listed(of_stray);
     let resume = Resume { upload_id: id(&stray) };
     let gone = target.begin(&plan("stray"), Some(&resume)).map(|session| session.held.len());
     rig.say(format!(
-        "abort_leftovers: {aborted} aborted, the journal's one is kept: {}; ListParts of the \
+        "abort_leftovers: {aborted} aborted, the other one is kept: {}; ListParts of the \
          aborted upload: {:?}",
         after == keep,
         gone.as_ref().map_err(|error| error.problem)
     ));
 
-    // An upload that starts fresh aborts what is unfinished of its object, and only that.
+    // An upload that starts fresh leaves a young one of its object alone: another PC may send it.
     let video = rig.file("cs2/stray.mp4", usize::try_from(SMALL_PART).unwrap() + 5);
     let uploaded = live.hold("the fresh upload", rig.upload(&target, &video, SMALL_PART));
     let (strays, others) = (listed(of_stray), listed(of_kept));
     live.hold("AbortMultipartUpload", target.abort(&kept));
+    live.hold("AbortMultipartUpload", target.abort(&second));
     let last = listed(of_kept);
     rig.say(format!(
-        "a fresh upload of the object: {:?}; its leftover is gone: {}, the other object's \
+        "a fresh upload of the object: {:?}; the young one beside it stays: {}, the other object's \
          upload stays: {}; after AbortMultipartUpload nothing is listed: {}",
         uploaded.verdict,
-        strays.is_empty(),
+        strays == keep,
         others == BTreeSet::from([id(&kept)]),
         last.is_empty()
     ));
     rig.end();
-    assert!(by_name && after == keep && strays.is_empty() && last.is_empty());
+    assert!(by_name && after == keep && strays == keep && last.is_empty());
     assert_eq!(gone.map_err(|error| error.problem), Err(Problem::Missing));
 }
 

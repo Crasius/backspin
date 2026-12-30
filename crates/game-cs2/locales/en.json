@@ -7,6 +7,13 @@
       "count": "{n}K",
       "ace": "Ace"
     },
+    "clutch": {
+      "one": "Clutch",
+      "many": "Clutches",
+      "title": "clutch",
+      "against": "Clutch 1v{n}",
+      "hint": "Round won as the last one alive"
+    },
     "headshot": {
       "one": "Headshot",
       "many": "Headshots",
@@ -39,7 +46,14 @@
     }
   },
   "sources": {
-    "game": "Your kills, deaths, rounds and wins"
+    "game": "Your kills, deaths, rounds and wins",
+    "hud": "How many each team has left"
+  },
+  "hud": {
+    "alive": {
+      "name": "Alive count",
+      "place": "top middle"
+    }
   },
   "modes": {
     "competitive": "Competitive and Premier",

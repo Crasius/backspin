@@ -164,13 +164,28 @@ enum DesktopCall {
     },
 }
 
+/// Games whose new rules do not count, each with the reason.
+type OldRules = Arc<Mutex<Vec<(&'static str, String)>>>;
+
 struct FakeDesktop {
     calls: Sender<DesktopCall>,
+    old_rules: OldRules,
     pipeline_down: Arc<AtomicBool>,
     untold: PathBuf,
 }
 
 impl FakeDesktop {
+    /// With the rules it says do not count at its next reading of the add-ons.
+    fn new(
+        calls: Sender<DesktopCall>,
+        down: &Arc<AtomicBool>,
+        untold: PathBuf,
+    ) -> (Self, OldRules) {
+        let (pipeline_down, old_rules) = (Arc::clone(down), OldRules::default());
+        let own = Self { calls, old_rules: Arc::clone(&old_rules), pipeline_down, untold };
+        (own, old_rules)
+    }
+
     fn record(&self, call: DesktopCall) {
         let _test_gone = self.calls.send(call);
     }
@@ -222,8 +237,9 @@ impl Desktop for FakeDesktop {
         self.record(DesktopCall::Balloon(balloon));
     }
 
-    fn load_addons(&mut self) {
+    fn load_addons(&mut self) -> Vec<(&'static str, String)> {
         self.record(DesktopCall::Addons);
+        std::mem::take(&mut self.old_rules.lock().unwrap())
     }
 }
 
@@ -277,6 +293,8 @@ pub(crate) struct Harness {
     queue: ControlQueue,
     pub(crate) calls: Receiver<Call>,
     desktop: Receiver<DesktopCall>,
+    /// What the desktop's next reading of the add-ons gives.
+    old_rules: OldRules,
     events: Receiver<ClientEvent>,
     client: IpcClient,
     control: Option<JoinHandle<()>>,
@@ -340,8 +358,7 @@ impl Harness {
         let reported = Arc::clone(&status);
         let down = Arc::new(AtomicBool::new(false));
         let (host, untold) = no_host_comes(&name, &shared_clock, &scratch);
-        let pipeline_down = Arc::clone(&down);
-        let fake_desktop = FakeDesktop { calls: desktop_tx, pipeline_down, untold };
+        let (fake_desktop, old_rules) = FakeDesktop::new(desktop_tx, &down, untold);
         let mut failures = failing_starts;
         let cards = Arc::new(Mutex::new(0));
         let asked = Arc::clone(&cards);
@@ -392,6 +409,7 @@ impl Harness {
             queue,
             calls,
             desktop,
+            old_rules,
             events,
             client,
             control: Some(control),
@@ -519,6 +537,22 @@ fn a_change_of_the_language_is_said_at_once_in_the_tray_and_the_answers() {
     let back = harness.tray();
     assert!(back.tooltip.ends_with("\nCounter-Strike 2 · Replay buffer on"), "{back:?}");
     assert_eq!(label(&back), "Quit");
+    let Call::Apply(_) = harness.calls.recv().unwrap() else { panic!("expected an apply") };
+    harness.stop(|harness| harness.send(&Command::Shutdown));
+}
+
+/// An update of a game's package whose rules cannot be read is told to the apps, and the recorder
+/// goes on.
+#[test]
+fn new_rules_of_a_game_that_cannot_be_read_are_told_to_the_apps() {
+    let harness = Harness::start("old-rules", 0);
+    let _started = harness.started();
+    harness.old_rules.lock().unwrap().push(("THE FINALS", "no such mask".to_owned()));
+    harness.send(&Command::ReloadSettings);
+    let failed = harness.notice(|n| matches!(n, Notice::CommandFailed { .. }));
+    let Notice::CommandFailed { what, reason } = failed else { unreachable!() };
+    assert_eq!(what, "Reading the new rules of THE FINALS");
+    assert_eq!(reason, "no such mask. Backspin goes on with the ones before.");
     let Call::Apply(_) = harness.calls.recv().unwrap() else { panic!("expected an apply") };
     harness.stop(|harness| harness.send(&Command::Shutdown));
 }

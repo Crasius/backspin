@@ -383,6 +383,12 @@ impl Feed {
         self.waiting.pop_front()
     }
 
+    /// Whether it knows no entry and has no event left to pass on.
+    pub(crate) fn is_at_rest(&self) -> bool {
+        let entries = self.tracks.iter().flat_map(|track| &track.entries);
+        self.waiting.is_empty() && entries.flatten().next().is_none()
+    }
+
     /// The next event that still waits to be passed on, when the frames ended.
     pub fn finish(&mut self) -> Option<Event> {
         self.waiting.pop_front()

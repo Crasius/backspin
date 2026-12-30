@@ -28,15 +28,16 @@ pub(crate) mod memory;
 use std::fmt;
 
 use bsp_model::clip::FacetKind;
+use bsp_model::detect::Counts;
 use bsp_model::event::{self, Event, EventDef, EventSource, RoundState};
 use bsp_model::game::GameId;
 use bsp_model::time::{TimeSpan, Timestamp, WallTime};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Answer, Game, GsiTrackerDef, HeaderValue, LogFact, LogQuery, LogTrackerDef, LoopbackGet,
-    MatchReport, Memory, PollMemory, PollTrackerDef, ReportError, ReportFetchDef, ReportIo,
-    ReportRoot, RoundError, Secret, StatsError, StatsReader, StatsRun,
+    Answer, DynGsiTracker, Game, GsiTrackerDef, HeaderValue, LogFact, LogQuery, LogTrackerDef,
+    LoopbackGet, MatchReport, Memory, PollMemory, PollTrackerDef, ReportError, ReportFetchDef,
+    ReportIo, ReportRoot, RoundError, Secret, StatsError, StatsReader, StatsRun,
 };
 
 /// What only a game's crate has: one part per source that needs code (module doc). A game read
@@ -69,6 +70,9 @@ impl Code {
 pub enum GameAsk {
     /// Payloads the game pushed, each with its arrival, in their order. [`GameAnswer::Pushed`].
     Push { bodies: Vec<(String, Timestamp)>, memory: Memory },
+    /// The numbers the game's picture showed, after every payload that came before them
+    /// ([`crate::GsiTracker::seen`]). [`GameAnswer::Pushed`] with one [`Said`].
+    Seen { counts: Counts, memory: Memory },
     /// A round over the game's local API with the bodies it has so far, by their path; the last
     /// one came at `at`. [`GameAnswer::Get`], [`GameAnswer::Said`] or [`GameAnswer::NoRound`].
     Round { got: Vec<(String, Result<String, RoundError>)>, at: Timestamp, memory: PollMemory },
@@ -133,6 +137,13 @@ pub struct Said {
     /// What holds from now on for the library to file clips under.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub facets: Vec<(FacetKind, String)>,
+    /// Whether the game wants the numbers its picture shows from now on
+    /// ([`crate::GsiTracker::wants_counts`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wants_counts: bool,
+    /// Lines for the recorder's log ([`crate::GsiTracker::take_notes`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
     /// The step of the add-on it came in, as the engine numbers what add-ons say: a clip of these
     /// events says what was true in it, however late they are taken. `None` without an add-on.
     #[serde(skip)]
@@ -225,7 +236,7 @@ macro_rules! prints_its_name_only {
 }
 
 prints_its_name_only! {
-    GameAsk: Push Round Silent Log Series Run Report;
+    GameAsk: Push Seen Round Silent Log Series Run Report;
     GameAnswer: Pushed Said Get NoRound Silent Log Series Run Reach Report Gone;
     Reach: File Loopback Https;
     Reached: File Loopback Https;
@@ -251,6 +262,12 @@ pub fn answer(game: &'static Game, ask: GameAsk) -> GameAnswer {
 fn answered(code: &Code, game: &GameId, ask: GameAsk) -> Option<GameAnswer> {
     Some(match ask {
         GameAsk::Push { bodies, memory } => pushed(code.push?, game, &bodies, &memory),
+        GameAsk::Seen { counts, memory } => {
+            let mut tracker = code.push?.recall(&memory);
+            let events = tracker.seen(&counts).into_iter().map(SaidEvent::from).collect();
+            let said = Said { events, ..stands(&mut *tracker) };
+            GameAnswer::Pushed(vec![Some(said)], tracker.memory())
+        }
         GameAsk::Round { got, at, memory } => round(code.poll?, &got, at, memory),
         GameAsk::Silent(memory) => {
             let (_, mut tracker) = code.poll?.recall(&memory);
@@ -290,17 +307,23 @@ fn pushed(
             said.push(None);
             continue;
         };
-        let mut one = Said { round: payload.round_state(), ..Said::default() };
-        tracker.feed(&payload, *at, &mut |event| one.events.push(event.into()));
-        one.current = tracker.current_match().map(|seen| SaidMatch {
-            mode: seen.mode.key.to_owned(),
-            mode_value: seen.mode_value.to_owned(),
-            map: seen.map.to_owned(),
-        });
-        one.facets = facets(|kind| tracker.facet(kind));
-        said.push(Some(one));
+        let mut events = Vec::new();
+        tracker.feed(&payload, *at, &mut |event| events.push(event.into()));
+        said.push(Some(Said { events, round: payload.round_state(), ..stands(&mut *tracker) }));
     }
     GameAnswer::Pushed(said, tracker.memory())
+}
+
+/// What holds from now on, as `tracker` knows it, and its lines for the log.
+fn stands(tracker: &mut dyn DynGsiTracker) -> Said {
+    let notes = tracker.take_notes();
+    let current = tracker.current_match().map(|seen| SaidMatch {
+        mode: seen.mode.key.to_owned(),
+        mode_value: seen.mode_value.to_owned(),
+        map: seen.map.to_owned(),
+    });
+    let facets = facets(|kind| tracker.facet(kind));
+    Said { current, facets, wants_counts: tracker.wants_counts(), notes, ..Said::default() }
 }
 
 fn round(

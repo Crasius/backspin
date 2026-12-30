@@ -10,6 +10,7 @@
 use std::collections::BTreeSet;
 
 use bsp_model::clip::{Facet, FacetKind};
+use bsp_model::detect::{Count, Counts};
 use bsp_model::event::EventSource;
 use bsp_model::game::SourceState;
 
@@ -252,6 +253,69 @@ fn push_events_route_only_to_a_session_of_their_game_with_its_integration_instal
         let stats = harness.control.holder_run().policy.stats();
         assert_eq!((recent, stats.requests), (0, 0), "{name}");
         assert!(harness.saved().is_empty(), "{name}");
+        harness.end();
+    }
+}
+
+/// The game posts `payload` at `secs` to the listener's sink, and the control thread takes what
+/// its thread hears from the game's code (`sources::push`).
+fn posted(harness: &mut Harness, Payload(game, body): Payload, secs: i64) {
+    harness.run_to(at(secs));
+    let game = bsp_games::by_id(&GameId::new(game)).expect("a registered game");
+    let mut sink = harness.control.payloads.sink();
+    assert!(sink(game, &body), "a payload of the game");
+    harness.take_next();
+}
+
+/// The numbers the detector reads take their turn among the payloads on the way to the game's
+/// code (`sources::push`, Numbers), which is asked for them only while a clutch can come of it
+/// and in a mode whose auto clips are on. The clutch and the round's kill are one clip, from
+/// before the player was alone to after the round's end.
+#[test]
+fn a_cs2_clutch_is_one_clip_from_before_the_player_was_alone() {
+    let mut harness = Harness::new("clutch", "cs2", installed(&["cs2"]));
+    let looks = |harness: &Harness| harness.control.holder_run().live.as_ref().unwrap().looks();
+    posted(&mut harness, cs2("freezetime", 0), 5);
+    assert!(!looks(&harness), "freeze time");
+    posted(&mut harness, cs2("live", 0), 10);
+    assert!(looks(&harness));
+    harness.run_to(at(30) + TimeSpan::from_millis(500));
+    let count = |value, secs| Count { value, since: at(secs), before: Some(at(secs)) };
+    let counts = Counts { left: count(1, 30), right: count(3, 20) };
+    let seen = ControlMessage::Counted(GameId::new("cs2"), counts, "small".into());
+    harness.control.arrive(seen);
+    harness.take_next();
+    posted(&mut harness, cs2("live", 1), 40);
+    posted(&mut harness, cs2("over", 1), 60);
+    assert!(!looks(&harness), "the round is decided");
+    posted(&mut harness, cs2("freezetime", 0), 66);
+    harness.run_to(at(70));
+
+    let clips = harness.auto_clips(1);
+    assert_eq!(clips.len(), 1);
+    let (api, secs) = (EventSource::GameApi, TimeSpan::from_secs);
+    // 6 s before the player was alone to 4 s after the round: 24 s to 64 s.
+    assert!(near(clips[0].duration, secs(40)), "{}", clips[0].duration);
+    let expected = [(KILL, secs(16), api), ("clutch", secs(36), api), ("round_win", secs(36), api)];
+    assert_eq!(markers(&clips[0]), expected);
+    let clutch = &clips[0].markers[1];
+    assert_eq!((clutch.value, clutch.lead), (3, secs(30)));
+    assert_eq!(clips[0].event_title().as_deref(), Some("Clutch 1v3, 1 kill"));
+    harness.end();
+}
+
+/// No look at the picture without a clip to make of it.
+#[test]
+fn the_picture_is_not_read_in_a_mode_kept_off_or_without_the_integration() {
+    let rows = [
+        ("look-mode", installed(&["cs2"]), cs2_in("casual", "live", 0)),
+        ("look-removed", installed(&[]), cs2("live", 0)),
+    ];
+    for (name, settings, payload) in rows {
+        let mut harness = Harness::new(name, "cs2", settings);
+        post(&mut harness, payload, 10);
+        let live = harness.control.holder_run().live.as_ref().unwrap();
+        assert!(!(live.detector_on() && live.looks()), "{name}");
         harness.end();
     }
 }

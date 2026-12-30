@@ -453,7 +453,7 @@ impl Desk {
             return false;
         }
         let before = bsp_games::generation();
-        let (_, problems) = bsp_games::load_installed(&self.paths, programs);
+        let (_, problems) = bsp_games::load_installed(&self.paths, programs, None);
         for problem in problems {
             tracing::warn!("A game does not read: {problem}");
         }

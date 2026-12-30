@@ -348,7 +348,7 @@ impl FramePath {
             content: Arc::default(),
             tone: Arc::default(),
         };
-        let conversion = Conversion::new(parts, None).unwrap();
+        let conversion = Conversion::new(parts, crate::detect::renew::renewed(None).1).unwrap();
         let encoder = |commands| EncodeParts {
             device: Arc::clone(&device),
             recording,

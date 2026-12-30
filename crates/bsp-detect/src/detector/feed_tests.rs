@@ -12,6 +12,7 @@ use bsp_model::time::{TimeSpan, Timestamp};
 use bsp_testkit::count_allocations;
 
 use super::Detector;
+use super::rest_tests::a_new_one_tells_the_same;
 use crate::profile::{FeedSpec, Profile, Side, shipped};
 
 /// What the HUD shows on a tick.
@@ -230,4 +231,25 @@ fn a_tick_with_a_feed_allocates_nothing_after_warm_up() {
     });
     assert_eq!(allocations, 0);
     assert!(events > 100, "{events} events");
+}
+
+/// A tile is one event as long as it stands, and a ring waits for its tile.
+#[test]
+fn a_new_detector_takes_over_once_no_tile_or_ring_counts() {
+    let profile = profile();
+    let shown = |hud| masks(&profile, hud);
+    let kills: &[(u8, u16)] = &[(0, 120)];
+    let script = [
+        (10, shown(Hud::default())),
+        (12, shown(Hud { ring: true, ..Hud::default() })),
+        (20, shown(Hud { ring: true, kills, ..Hud::default() })),
+        (30, shown(Hud { kills, ..Hud::default() })),
+        (120, shown(Hud::default())),
+        (30, shown(Hud { ring: true, ..Hud::default() })),
+        (120, shown(Hud::default())),
+        (60, shown(Hud { deaths: &[1], ..Hud::default() })),
+        (40, shown(Hud::default())),
+    ];
+    let (told, rests) = a_new_one_tells_the_same(&profile, &script);
+    assert_eq!((told, rests.len()), (2, 3), "{rests:?}");
 }

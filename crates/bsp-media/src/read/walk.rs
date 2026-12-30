@@ -129,7 +129,7 @@ impl Assembly {
                 truncated = true;
             }
             let spec = with_frame_rate(info.spec, &samples);
-            let order = if spec.is_video() { Order::of(&mut samples) } else { None };
+            let order = if spec.is_video() { Order::of(&mut samples)? } else { None };
             tracks.push(Track {
                 id: info.id,
                 spec,

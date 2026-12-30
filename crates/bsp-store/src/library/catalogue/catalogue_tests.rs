@@ -512,6 +512,22 @@ fn another_volume_under_the_same_letter_is_read_anew() {
     seams::clear();
 }
 
+/// Regression (review of 30 December): the clips folder was one game's, and the user set it to the
+/// folder above. The game's clips stayed the ones of the folder before, so the library listed none
+/// of them any more, however often it looked.
+#[test]
+fn a_clips_folder_moved_up_and_down_again_keeps_its_clips() {
+    let scratch = Scratch::new("catalogue-up");
+    let up = scratch.paths();
+    let entry = clip_one(&up);
+    let game = entry.video_path.parent().unwrap().to_owned();
+    let down = AppPaths::new(up.config_dir().to_owned(), up.local_dir().to_owned(), game);
+    for (paths, place) in [(&down, "the game's"), (&up, "above"), (&up, "still"), (&down, "back")] {
+        let clips = scan(&Catalogue::of(paths)).entries;
+        assert_eq!(clips, std::slice::from_ref(&entry), "{place}");
+    }
+}
+
 /// A first clip makes the clips folder: the look before found none, so the step looks again.
 #[test]
 fn the_first_clip_of_a_library_is_known_with_its_step() {

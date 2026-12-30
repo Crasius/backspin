@@ -256,7 +256,7 @@ pub const NOTICES: &str = include_str!("../../../../assets/notices/THIRD-PARTY-N
 #[cfg(test)]
 mod tests {
     use bsp_decode::test_support::refusing;
-    use bsp_decode::{Backend, DecodeError, Refusal, RuntimeState};
+    use bsp_decode::{DecodeError, Refusal};
     use bsp_media::test_support::{TempDir, write_full_chroma_clip};
     use bsp_model::clip::VideoCodec;
     use bsp_model::time::TimeSpan;
@@ -278,9 +278,8 @@ mod tests {
                 bit_depth: 8,
                 why: Refusal::FullChroma,
             },
-            DecodeError::Runtime(RuntimeState::Missing),
-            DecodeError::NoBackend { vendor: 0x1414 },
-            DecodeError::Failed { backend: Backend::Nvdec, call: "cuvidDecodePicture", code: 1 },
+            DecodeError::Driver { version: 1 },
+            DecodeError::Failed { call: "DecoderBeginFrame", code: 1 },
         ];
         for error in refusals {
             let gpu = refusing(error);

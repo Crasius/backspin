@@ -86,11 +86,15 @@ fn a_click_on_what_an_earlier_start_drew_does_nothing() {
     app.show(2, "bad", "page", About::None);
 
     // Whatever the old click did would have come before the second view.
-    let next = app.until(|notice| match notice {
-        FromHost::Shown { view, .. } => Some(view),
-        _ => None,
-    });
-    assert_eq!(next, ViewId(2));
+    let next = |app: &App| {
+        app.until(|notice| match notice {
+            FromHost::Shown { view, .. } => Some(Ok(view)),
+            FromHost::Failed { what, .. } => Some(Err(what)),
+            _ => None,
+        })
+    };
+    assert_eq!(next(&app), Err("pick".to_owned()), "the user hears that it did nothing");
+    assert_eq!(next(&app), Ok(ViewId(2)));
 }
 
 #[test]

@@ -1,21 +1,21 @@
 //! What brings a waiting preview its bytes ([`Feed`]): a thread of its own that reads through
-//! the stretch the gate waits for (`super::gate`), one byte of every block of the copy's
-//! stream, so the add-on fetches the stretch whole and in order.
+//! the stretch the gate waits for (`super::gate`), one byte of every piece of the copy's
+//! stream, so the storage fetches the stretch whole and in order.
 //!
 //! - **Why a reader.** A preview's stream fetches near what is read and no further
 //!   (`bsp_cloud::source`, A preview's stream), and a play that holds reads nothing: without a
 //!   reader a piece larger than that read-ahead would never be held whole, and the wait for it
 //!   never end.
 //! - **Only while the play holds.** The feed reads the player's own source
-//!   (`addons::stream::open::Again`), and a read there moves the source's block window like a
+//!   (`addons::stream::open::Again`), and a read there moves what is fetched next like a
 //!   seek of the player's. So the gate asks for a stretch only while the play waits, and takes
 //!   the ask back the moment it plays ([`Feed::want`] with `None`): the feed then stops after
-//!   the block it reads. The next piece is therefore not fetched while the current one plays;
+//!   the piece it reads. The next piece is therefore not fetched while the current one plays;
 //!   it waits its turn once, in the first pass of the loop.
 //! - **Bounded.** One stretch is asked for at a time, a new one replaces it; a read waits in
 //!   the source, which fails it when the stream closes or is lost, and the thread ends.
-//! - **A stretch read through once** is not read again while the ask stands: the held map
-//!   follows a moment later (`addons::stream::held`, at most 150 ms apart).
+//! - **A stretch read through once** is not read again while the ask stands: the parts the
+//!   timeline shows may follow a moment later (`bsp_media::held`, The pieces the user sees).
 //! - **A pass belongs to the ask it began for.** Every change of the ask has a number
 //!   (`Asked::turn`), and a pass counts as read through only when the number is still its own.
 //!   Compared by the stretch alone, an ask taken back and made again while the pass's last
@@ -24,8 +24,8 @@
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
-use bsp_ipc::storage::block::BLOCK;
 use bsp_media::ByteSource;
+use bsp_media::held::PIECE;
 
 /// Bytes from and to which a stretch is read.
 type Stretch = (u64, u64);
@@ -77,8 +77,8 @@ impl Feed {
     /// Asks for the stretch between two shares of the copy's bytes, or takes the ask back.
     pub fn want(&self, shares: Option<(f32, f32)>) {
         let want = shares.map(|(from, to)| {
-            let from = self.offset(from) / BLOCK * BLOCK;
-            (from, self.offset(to).div_ceil(BLOCK).saturating_mul(BLOCK).min(self.len))
+            let from = self.offset(from) / PIECE * PIECE;
+            (from, self.offset(to).div_ceil(PIECE).saturating_mul(PIECE).min(self.len))
         });
         let mut asked = self.ask.asked();
         if asked.want == want {
@@ -99,7 +99,7 @@ impl Feed {
             clippy::cast_precision_loss,
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
-            reason = "a share from 0 to 1 of the length, rounded out to whole blocks by the caller"
+            reason = "a share from 0 to 1 of the length, rounded out to whole pieces by the caller"
         )]
         let offset = (f64::from(share.clamp(0.0, 1.0)) * self.len as f64) as u64;
         offset.min(self.len)
@@ -135,7 +135,7 @@ fn run(source: &dyn ByteSource, ask: &Ask) {
                 tracing::debug!("hover preview: the copy's reader ended: {error}");
                 return;
             }
-            at = (at / BLOCK + 1).saturating_mul(BLOCK);
+            at = (at / PIECE + 1).saturating_mul(PIECE);
             let asked = ask.asked();
             if asked.closed {
                 return;
@@ -194,22 +194,22 @@ mod tests {
     fn a_stretch_is_read_once_block_by_block_and_again_only_after_the_ask_was_taken_back() {
         let (reads, read) = mpsc::channel();
         let identity = SourceIdentity::new(b"told").unwrap();
-        let len = 10 * BLOCK + 5;
+        let len = 10 * PIECE + 5;
         let source = Told { len, reads: Mutex::new(reads), go: None, identity };
         let feed = Feed::start(Box::new(source)).expect("the reader's thread");
         let next = || read.recv().expect("a read");
         // From inside the third block to inside the fifth: the blocks 2, 3 and 4.
         feed.want(Some((0.25, 0.45)));
-        assert_eq!([next(), next(), next()], [2 * BLOCK, 3 * BLOCK, 4 * BLOCK]);
+        assert_eq!([next(), next(), next()], [2 * PIECE, 3 * PIECE, 4 * PIECE]);
         // The same ask while the held map follows: nothing is read twice.
         feed.want(Some((0.25, 0.45)));
         // To the copy's end: the last block is short.
         feed.want(Some((0.9, 1.0)));
-        assert_eq!([next(), next()], [9 * BLOCK, 10 * BLOCK], "no read of the old ask between");
+        assert_eq!([next(), next()], [9 * PIECE, 10 * PIECE], "no read of the old ask between");
         // The play began and held again: the stretch is read anew.
         feed.want(None);
         feed.want(Some((0.9, 1.0)));
-        assert_eq!([next(), next()], [9 * BLOCK, 10 * BLOCK]);
+        assert_eq!([next(), next()], [9 * PIECE, 10 * PIECE]);
         drop(feed);
         assert!(read.recv().is_err(), "the thread ended");
     }
@@ -224,19 +224,19 @@ mod tests {
         let (go, gone) = mpsc::channel();
         let identity = SourceIdentity::new(b"told").unwrap();
         let source =
-            Told { len: 2 * BLOCK, reads: Mutex::new(reads), go: Some(Mutex::new(gone)), identity };
+            Told { len: 2 * PIECE, reads: Mutex::new(reads), go: Some(Mutex::new(gone)), identity };
         let feed = Feed::start(Box::new(source)).expect("the reader's thread");
         let next = || read.recv().expect("a read");
         feed.want(Some((0.0, 1.0)));
         assert_eq!(next(), 0);
         go.send(()).unwrap();
-        assert_eq!(next(), BLOCK, "the pass's last read, which waits for the test");
+        assert_eq!(next(), PIECE, "the pass's last read, which waits for the test");
         feed.want(None);
         feed.want(Some((0.0, 1.0)));
         go.send(()).unwrap();
         assert_eq!(next(), 0, "the new ask is read from its start");
         go.send(()).unwrap();
-        assert_eq!(next(), BLOCK);
+        assert_eq!(next(), PIECE);
         go.send(()).unwrap();
         drop(feed);
         assert!(read.recv().is_err(), "the thread ended");

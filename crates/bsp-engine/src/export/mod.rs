@@ -31,8 +31,8 @@
 //!    decoded, mixed, limited and encoded as one AAC track; or nothing, when the tracks are copied as
 //!    they are.
 //! 4. **Write** the new file with `bsp_media::SourcedClip`: the encoded video and the sound.
-//!    The file appears under its name only when it is complete (a `.part` file, then a
-//!    rename).
+//!    The file gets its name only when it is complete, and goes with this program until then
+//!    (`bsp_model::unfinished`).
 //!
 //! # Where it runs
 //! In a worker process: the recorder's binary started with `--worker` (`bsp-recorder`), never
@@ -43,11 +43,10 @@
 //!
 //! # Ending early, and waiting
 //! [`run`] looks at its [`Control`] before every frame, every block of sound and every sample
-//! it writes. Cancelled or failed, it leaves nothing behind: the temp file goes with the spool
-//! and the writer removes its `.part` file. Paused, it gives the graphics card back at once and
-//! begins the unfinished pass again afterwards (`control`); the sound waits where it is, and the
-//! file's writing is not paused, it takes seconds without the card. Exports of all processes take
-//! turns on a card (`pass::card`).
+//! it writes. Cancelled or failed, it leaves nothing behind, and neither does a process that ends in
+//! the middle: Windows deletes the spool's file and the new one with it. Paused, it gives the graphics
+//! card back at once and begins the unfinished pass again afterwards (`control`); the sound and the
+//! file's writing wait where they are. Exports of all processes take turns on a card (`pass::card`).
 
 pub mod codec_check;
 pub mod compose;
@@ -86,7 +85,8 @@ const TOLD_EVERY: TimeSpan = TimeSpan::from_millis(200);
 
 /// Runs `job` to its end on the calling thread (module doc). `control` ends it early or makes
 /// it wait; `told` hears what it resolved to, then the progress about five times a second and
-/// once at the end of each pass. `idle` holds what an export of this process left for the next one.
+/// once at the end of each pass. `idle` holds what an export of this process left for the next one: this
+/// one takes it whatever it needs, and leaves something only when its file stands and no word held it.
 pub fn run(
     job: &Job,
     idle: &mut IdleCard,
@@ -94,7 +94,9 @@ pub fn run(
     control: &Control,
     told: &mut dyn FnMut(Event),
 ) -> Result<Report, ExportError> {
+    let taken = std::mem::take(idle);
     if job.video == Video::Keep {
+        drop(taken);
         return write::keep::run(job, clock, control, told);
     }
     let started = clock.now();
@@ -114,17 +116,21 @@ pub fn run(
         adapter: job.adapter.as_ref(),
         clock,
     };
-    let made = pictures(&job.sound, (passes, idle), control, (&mut timings, told))?;
-    let Pictures { encoded, tracks, passes, pass_bytes, rasters } = made;
+    let made = pictures(&job.sound, (passes, taken), control, (&mut timings, told))?;
+    let Pictures { encoded, tracks, passes, pass_bytes, rasters, mut left } = made;
     let frames = target.pick.frames() as u64;
     let before = clock.now();
     let progress = Progress { step: Step::Writing, pass: passes, frames_done: 0, frames };
     told(Event::Progress(progress));
     let file = NewFile { clip: &clip, target: &target, tracks: &tracks, progress };
-    let written = file.write(encoded, &job.destination, (clock, control), told);
+    let watch = (clock, control, &mut left);
+    let written = file.write(encoded, &job.destination, watch, told);
     let summary = written
         .map_err(|error| if control.is_cancelled() { ExportError::Cancelled } else { error })?;
     timings.write = clock.now().since(before);
+    if !control.is_paused() && !control.is_cancelled() {
+        *idle = left;
+    }
     Ok(Report {
         frames,
         duration: summary.duration,
@@ -145,13 +151,15 @@ struct Pictures {
     passes: u8,
     pass_bytes: [u64; fit::MAX_PASSES as usize],
     rasters: u64,
+    /// The card's empty device, when nothing had to be waited for since the last pass.
+    left: IdleCard,
 }
 
 /// Encodes the pictures of an export until they fit, with `sound` read beside them (module doc). The
-/// card is free again when this returns, but for what `idle` holds.
+/// card is free again when this returns, but for the device it leaves; `taken` is the one before it left.
 fn pictures(
     sound: &Sound,
-    (passes, idle): (Passes<'_>, &mut IdleCard),
+    (passes, taken): (Passes<'_>, IdleCard),
     control: &Control,
     (timings, told): (&mut Timings, &mut dyn FnMut(Event)),
 ) -> Result<Pictures, ExportError> {
@@ -159,7 +167,8 @@ fn pictures(
     let mut rasters = 0;
     let mut pass_bytes = [0u64; fit::MAX_PASSES as usize];
     // The card before the first pass and between two: a pause there gives it back too.
-    let mut kept = Some(Held::Idle(std::mem::take(idle)));
+    let mut kept = Some(Held::Idle(taken));
+    let mut left = IdleCard::default();
     let ((encoded, number), (tracks, mixed)) = std::thread::scope(|scope| {
         let mut sounds = Sounds::default();
         let mut is_told = false;
@@ -203,12 +212,12 @@ fn pictures(
             Ok(Made { video, beside: beside(sounds.wait()?, target, clip), encoded })
         })?;
         if let (Some(Held::Pass(pipeline)), true) = (kept.take(), sounds.is_ready()) {
-            *idle = pipeline.idle();
+            left = pipeline.idle();
         }
         Ok::<_, ExportError>((fitted, sounds.finish()?))
     })?;
     timings.mix = mixed;
-    Ok(Pictures { encoded, tracks, passes: number, pass_bytes, rasters })
+    Ok(Pictures { encoded, tracks, passes: number, pass_bytes, rasters, left })
 }
 
 /// The most the file holds beside its video: the sound and the container.

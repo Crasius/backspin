@@ -13,9 +13,9 @@
 use std::path::Path;
 
 use backspin_contract::storage::{Hours, Line, StorageOp};
-use bsp_cloud::CloudCopy;
 use bsp_cloud::gate::WaitReason;
 use bsp_cloud::settings::LineMeasurement;
+use bsp_cloud::{CloudCopy, Objects};
 use bsp_ipc::storage::message::action::{
     BRING_BACK, CHECK_COPY, DELETE_REMOTE, REMOVE_FROM_PC, UPLOAD_NOW,
 };
@@ -231,6 +231,7 @@ fn with_copy_of(rig: &Rig, video: &Path, now: &dyn Clock, file_modified: WallTim
     let copy = CloudCopy {
         beside: std::collections::BTreeMap::new(),
         sent: std::collections::BTreeMap::new(),
+        objects: Objects::default(),
         target: rig.target.clone(),
         object: "Test Game/clip.mp4".to_owned(),
         size: ByteSize::from_bytes(4096),

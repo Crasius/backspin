@@ -22,6 +22,7 @@ use ui_widgets::controls::filmstrip;
 use super::Stage;
 use super::act::{self, Intent};
 use super::adds::{self, Stands};
+use super::marks::Playhead;
 use crate::logic::moments;
 use crate::logic::timecode;
 
@@ -88,7 +89,6 @@ fn one(ui: &mut Ui, stage: &mut Stage<'_>, index: usize, lane: Rect) {
     let palette = theme::palette(ui.ctx());
     let painter = ui.painter_at(lane.expand(1.0));
     painter.rect_filled(lane, tokens::INPUT_LANE_RADIUS, palette.field);
-    let playhead = filmstrip::x_at(lane, stage.session.fraction(stage.player.position()));
     let Some(Stands { added, content }) = stage.here.lanes.get(index) else { return };
     let title = added.contribution.title.as_str();
     let response =
@@ -114,8 +114,7 @@ fn one(ui: &mut Ui, stage: &mut Stage<'_>, index: usize, lane: Rect) {
         let is_under = under.is_some_and(|under| std::ptr::eq(under.mark, own.mark));
         paint(ui, &painter, own, (kinds, &palette), is_under);
     }
-    let head = Rect::from_min_max(pos2(playhead - 1.0, lane.top()), pos2(playhead, lane.bottom()));
-    painter.rect_filled(head, 0, palette.inverse);
+    Playhead::of(stage.player, stage.session).line(&painter, lane, palette.inverse);
 
     if response.clicked()
         && let Some(at) = response.interact_pointer_pos()

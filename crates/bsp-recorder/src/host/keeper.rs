@@ -338,7 +338,7 @@ impl Keeper {
                 self.needs.hears_games() && !(before.is_empty() && runs.is_empty())
             }
             ToHost::Saved { .. } => self.needs.hears_clips(),
-            ToHost::Run { .. } => !self.needs.is_nothing(),
+            ToHost::Run(_) => !self.needs.is_nothing(),
             _ => false,
         }
     }
@@ -575,9 +575,10 @@ impl Keeper {
         if self.there.as_ref().is_none_or(|own| own.number != number) {
             return;
         }
+        // Before the engine hears of it: the pause begins with the end.
+        let now = self.clock.now();
         let Some((since, was_there)) = self.let_go() else { return };
         tracing::warn!("the add-on host ended: {why}");
-        let now = self.clock.now();
         let is_young = now.since(since) < LIVES;
         let was_leaving = is_young && was_there && self.leaving < MOST_LEAVING;
         if was_leaving {

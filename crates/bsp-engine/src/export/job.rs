@@ -241,6 +241,7 @@ impl ExportError {
             Self::Cancelled => Cause::Cancelled,
             Self::FullChroma => Cause::FullChroma,
             Self::TenBit => Cause::TenBit,
+            Self::Decode(DecodeError::Damaged) => Cause::Source,
             Self::Decode(error) => Cause::Undecodable(*error),
             Self::NoEncoder(_) => Cause::NoEncoder,
             Self::NoCodec(_) => Cause::NoCodec,

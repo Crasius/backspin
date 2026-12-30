@@ -1,7 +1,7 @@
 # Vendored oneVPL headers
 
 `include/vpl/` holds the headers of Intel's oneAPI Video Processing Library API 2.17 that the
-oneVPL encoder and decoder need, unmodified. bsp-sdk does not compile them: the
+oneVPL encoder needs, unmodified. bsp-sdk does not compile them: the
 Rust declarations in `src/platform/vpl/vpl_sys.rs` (structs, extended buffers, function types,
 constants) and `src/platform/vpl/status.rs` (the `mfxStatus` names) are transcribed from them, and
 the layout test checks them against what a C compiler makes of them.
@@ -21,7 +21,7 @@ them out, and the layout test is what makes them trustworthy.
 
 `layout_probe.c` prints the size and field offsets of every struct, the `mfxStatus` codes, the
 constants bsp-sdk declares, the region capacity of `mfxExtEncoderROI`, and the DLL and export
-names. It also type-checks the signatures of five exports without linking them. Its output is the
+names. It also type-checks the signatures of two exports without linking them. Its output is the
 fixture `tests/fixtures/vpl_layout.txt`, which the (not ignored) test
 `platform::vpl::layout_tests::ffi_declarations_match_the_vendored_headers` compares with
 `size_of`, `offset_of!` and the constants of the Rust side, both ways.

@@ -68,6 +68,47 @@ fn its_page(stage: &mut Stage) -> Page {
     Page::OwnSettings(stage.harness.state_mut().host.slot(ID, "settings"))
 }
 
+/// Where the row of the add-on `name` stands, and whether its details are open.
+fn row(stage: &Stage, name: &str) -> (egui::Rect, bool) {
+    let details = format!("Details of {name}");
+    let row = stage.harness.get_by_role_and_label(Role::Button, &details);
+    (row.rect(), row.accesskit_node().data().is_expanded() == Some(true))
+}
+
+/// The group `title` and the rows of `names`, from top to bottom.
+fn group(stage: &Stage, title: &str, names: &[&str]) -> Vec<egui::Rect> {
+    let title = stage.harness.get_by_role_and_label(Role::Label, title).rect();
+    [title].into_iter().chain(names.iter().map(|name| row(stage, name).0)).collect()
+}
+
+/// Which group an add-on is in the app reads from what it brings: no package names one.
+#[test]
+fn add_ons_stand_under_what_they_are_for_and_games_beside_the_others() {
+    let mut stage = started("addons-groups", &FakeHost::new(fake::addons()));
+    let games = ["Apex Legends", "Counter-Strike 2", "League of Legends", "THE FINALS", "VALORANT"];
+    let library = ["Discord", "Highlights", "Matches"];
+    let left = group(&stage, "Games", &games);
+    let right = [
+        group(&stage, "Storage", &["Your own storage"]),
+        group(&stage, "Library", &library),
+        group(&stage, "More", &["Aim trainers"]),
+    ]
+    .concat();
+    for one in [&left, &right] {
+        assert!(one.is_sorted_by(|above, below| above.bottom() <= below.top() + 0.5), "{one:?}");
+    }
+    assert!((left[0].top() - right[0].top()).abs() < 0.5, "they start on one line");
+    assert!(left.iter().all(|own| own.right() < right[0].left()), "{left:?} {right:?}");
+
+    // One is open at a time, whatever its group.
+    for name in ["VALORANT", "Discord"] {
+        click(&mut stage, &format!("Details of {name}"));
+        let is_open = |name: &&str| row(&stage, name).1;
+        let open: Vec<_> = games.iter().chain(&library).copied().filter(is_open).collect();
+        assert_eq!(open, [name]);
+    }
+}
+
 #[test]
 fn the_add_ons_page_lists_every_package_and_its_switch_starts_one() {
     let host = both();

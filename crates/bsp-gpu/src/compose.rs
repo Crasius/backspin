@@ -5,8 +5,9 @@
 //!   black (a cover is a layer over it). **Out** comes an [`OutputTexture`] in NV12, the encoder's
 //!   input. A 4:4:4 picture becomes 4:2:0 as the recorder's own conversion makes it: a chroma sample
 //!   is the mean of its 2x2 block, rounded to the nearest code.
-//! - **Limited range out**, which is what the recorder's encoders name in their streams, whatever the
-//!   clip had ([`ColourRange`]): a full-range picture's codes become limited ones as they are read.
+//! - **BT.709 in the limited range out**, which is what the recorder's encoders name in their streams,
+//!   whatever the clip had ([`Colour`]): the codes of another range or matrix become those as they are
+//!   read, each to the nearest one.
 //! - **Exact without a layer.** The codes are read, weighted and written as whole numbers, so a
 //!   limited picture that is only passed on keeps every byte, and a scaled one has the bytes its
 //!   weights say.
@@ -51,8 +52,10 @@ const TAPS: usize = 8;
 const AXIS_AT: usize = 12;
 const IS_FADED: usize = 16;
 const IS_FULL: usize = 17;
+const LUMA_MOVES: usize = 18;
 const LAID: usize = 20;
-const LAYERS: usize = 24;
+const CHROMA_TURNS: usize = 24;
+const LAYERS: usize = 28;
 const LAYER_WORDS: usize = 8;
 const FADE: usize = LAYERS + LAYER_WORDS * MAX_LAYERS;
 const WORDS: usize = FADE + 128;
@@ -68,8 +71,45 @@ pub enum ColourRange {
     Full,
 }
 
+/// The weights of red and blue in BT.709's luma.
+const BT709: [f32; 2] = [0.2126, 0.0722];
+
+/// How the codes of a stream mean its colours.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Colour {
+    pub range: ColourRange,
+    /// The weights of red and blue in the luma of its matrix.
+    pub weights: [f32; 2],
+}
+
+impl Colour {
+    /// Every clip the recorder made, and every video that is made here.
+    pub const RECORDED: Self = Self { range: ColourRange::Limited, weights: BT709 };
+
+    /// What makes BT.709's codes of this matrix's, in the limited range and from grey: what a step of Cb
+    /// and one of Cr add to the luma, both zero for BT.709 alone, and BT.709's Cb and Cr as shares of
+    /// both.
+    fn into_bt709(self) -> ([f32; 2], [f32; 4]) {
+        if self.weights.map(f32::to_bits) == BT709.map(f32::to_bits) {
+            return ([0.0; 2], [1.0, 0.0, 0.0, 1.0]);
+        }
+        let ([kr, kb], [red_share, blue_share]) = (self.weights, BT709);
+        // Red, green and blue less the luma, for a whole Cb and for a whole Cr.
+        let (red, blue) = ([0.0, 2.0 * (1.0 - kr)], [2.0 * (1.0 - kb), 0.0]);
+        let green = [0, 1].map(|of| -(kr * red[of] + kb * blue[of]) / (1.0 - kr - kb));
+        let luma = [0, 1].map(|of| {
+            let green_share = 1.0 - red_share - blue_share;
+            red_share * red[of] + green_share * green[of] + blue_share * blue[of]
+        });
+        let cb = [0, 1].map(|of| (blue[of] - luma[of]) / (2.0 * (1.0 - blue_share)));
+        let cr = [0, 1].map(|of| (red[of] - luma[of]) / (2.0 * (1.0 - red_share)));
+        // 219 steps of luma and 224 of chroma.
+        (luma.map(|share| share * 219.0 / 224.0), [cb[0], cb[1], cr[0], cr[1]])
+    }
+}
+
 /// What a composer makes of its pictures.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Composition {
     /// The size of the pictures that come in, both sides even.
     pub from: FrameSize,
@@ -78,14 +118,14 @@ pub struct Composition {
     /// Where the picture stands in it and how large, all even; the rest is black.
     pub origin: [u32; 2],
     pub size: FrameSize,
-    /// The range of the codes that come in.
-    pub range: ColourRange,
+    /// What the codes that come in mean.
+    pub colour: Colour,
 }
 
 impl Composition {
     /// The whole picture as the whole video.
-    pub const fn whole(from: FrameSize, to: FrameSize, range: ColourRange) -> Self {
-        Self { from, to, origin: [0; 2], size: to, range }
+    pub const fn whole(from: FrameSize, to: FrameSize, colour: Colour) -> Self {
+        Self { from, to, origin: [0; 2], size: to, colour }
     }
 
     fn check(&self) -> Result<(), GpuError> {
@@ -145,10 +185,13 @@ impl Composer {
         composition.check()?;
         let shader = ComputeShader::new(device, shaders::COMPOSE)?;
         let mut words = Box::new([0; WORDS]);
-        let Composition { from, to, origin, size, range } = composition;
+        let Composition { from, to, origin, size, colour } = composition;
         let place = [to.width, to.height, origin[0], origin[1], size.width, size.height];
         put(&mut words, 0, &place);
-        put(&mut words, IS_FULL, &[u32::from(range == ColourRange::Full)]);
+        put(&mut words, IS_FULL, &[u32::from(colour.range == ColourRange::Full)]);
+        let (moves, turns) = colour.into_bt709();
+        put(&mut words, LUMA_MOVES, &moves.map(f32::to_bits));
+        put(&mut words, CHROMA_TURNS, &turns.map(f32::to_bits));
         let axes = axes(device, from, size, &mut words)?;
         Ok(Self {
             composition,

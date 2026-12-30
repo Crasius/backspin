@@ -14,7 +14,9 @@
 //! ```
 //!
 //! - **The keeper** is a thread of its own that starts and ends the loop in the order it was told,
-//!   so the host never waits for a copy that ends. No loop runs before an add-on said where.
+//!   so the host never waits for a copy that ends. No loop runs before an add-on said where. Each
+//!   start of it has a number ([`Start`]): the last word of a loop may come after the next one was
+//!   asked for, and says nothing about that.
 //! - **No key** is in what the add-on says: it names its secrets, and the target gets them when it
 //!   is built ([`Ground::secret`]).
 //! - **The names** clips know their copies by (`bsp_store::packages::name_in_sidecars`) are older
@@ -37,6 +39,8 @@ mod place;
 mod signed;
 mod speed_test;
 
+use std::cell::Cell;
+use std::convert::Infallible;
 use std::io;
 use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender, channel, sync_channel};
@@ -80,6 +84,17 @@ pub type DrawsLayers = Arc<dyn Fn(ClipId, &Path, &StopSignal) -> Result<bool, Fa
 /// What an ask came to.
 pub type Answer = Box<dyn FnOnce(Result<Blob, Fault>) + Send>;
 
+/// One start of the loop ([`Storage::declare`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Start(u64);
+
+/// Hears how the storage goes, and of which start that is.
+pub type Tells = Arc<dyn Fn(Start, Option<StorageState>) + Send + Sync>;
+
+/// Every thread that may have a file of this PC open has one, and lets go of it last. So the other end
+/// hears when nobody has one any more.
+pub type Alive = Sender<Infallible>;
+
 /// Who asks for something ([`Storage::ask`]).
 pub struct Asked {
     /// Hears how far the files of a link are.
@@ -104,8 +119,6 @@ pub struct Ground {
     pub recorder_pipe: String,
     /// The pipe the app plays from and asks about clips on.
     pub app_pipe: String,
-    /// What the data pipes are named by.
-    pub data_pipes: String,
     /// The marker that lets one at a time look after this place.
     pub instance: String,
     pub secret: Secrets,
@@ -122,9 +135,12 @@ pub struct Ground {
     /// Hears how it goes, at most once a second while clips are on their way, and `None` once no
     /// place is looked after any more. The app reaches the storage from the first state on. It is
     /// called on the storage's threads.
-    pub tell: Arc<dyn Fn(Option<StorageState>) + Send + Sync>,
+    pub tell: Tells,
     /// Hears of a clip whose sidecar changed: its copy was recorded, its video left or came back.
     pub changed: Arc<dyn Fn(ClipId) + Send + Sync>,
+    /// For whoever needs to know that the last thread is over. The end of a storage does not wait for
+    /// all of them: a look at a folder in the network, or a test of it, may hang for minutes.
+    pub alive: Alive,
 }
 
 /// Asks Windows for the connection, or answers for a test.
@@ -132,7 +148,7 @@ pub type AsksConnection = fn() -> io::Result<Connection>;
 
 /// What the keeper is told.
 enum Word {
-    Declare(Option<Box<said::Storage>>),
+    Declare(Option<(Start, Box<said::Storage>)>),
     SecretsChanged,
     Ask(StorageOp, Asked),
 }
@@ -141,6 +157,8 @@ enum Word {
 /// hang up.
 pub struct Storage {
     words: Option<Sender<Word>>,
+    /// The last start, and what it cannot change while it runs; `None` once it is to end.
+    last: Cell<(Start, Option<Shape>)>,
     pacing: Pacing,
     keeper: Option<JoinHandle<()>>,
 }
@@ -152,12 +170,19 @@ impl Storage {
         let keeper = std::thread::Builder::new()
             .name("storage-keeper".to_owned())
             .spawn(move || keep(&ground, &heard))?;
-        Ok(Self { words: Some(words), pacing, keeper: Some(keeper) })
+        Ok(Self { words: Some(words), last: Cell::default(), pacing, keeper: Some(keeper) })
     }
 
-    /// What the add-on says now; `None` while no place is set up, or it is off.
-    pub fn declare(&self, storage: Option<said::Storage>) {
-        self.send(Word::Declare(storage.map(Box::new)));
+    /// What the add-on says now; `None` while no place is set up, or it is off. Returns the start
+    /// that looks after it: the one that is there, or the next one after `None` and for another kind
+    /// of place, which has other words and other gates.
+    pub fn declare(&self, storage: Option<said::Storage>) -> Option<Start> {
+        let shape = storage.as_ref().map(shape_of);
+        let (Start(last), before) = self.last.get();
+        let start = Start(if shape.is_some() && shape != before { last + 1 } else { last });
+        self.last.set((start, shape));
+        self.send(Word::Declare(storage.map(|own| (start, Box::new(own)))));
+        shape.is_some().then_some(start)
     }
 
     /// The user gave or removed a secret of the add-on.
@@ -198,17 +223,18 @@ fn keep(ground: &Ground, words: &Receiver<Word>) {
     while let Ok(word) = words.recv() {
         match word {
             Word::Declare(None) => {
-                if running.take().is_some() {
-                    (ground.tell)(None);
+                if let Some(own) = running.take() {
+                    let start = own.start;
+                    drop(own);
+                    (ground.tell)(start, None);
                 }
             }
-            Word::Declare(Some(storage)) => {
-                // Another kind of place has other words and other gates: it starts anew.
-                running.take_if(|own| !own.fits(&storage));
+            Word::Declare(Some((start, storage))) => {
+                running.take_if(|own| own.start != start);
                 if let Some(own) = &running {
                     own.post.own(Mail::Declared(storage));
                 } else {
-                    match Running::start(ground, *storage) {
+                    match Running::start(ground, start, *storage) {
                         Ok(own) => running = Some(own),
                         Err(error) => tracing::error!("{} did not start: {error}", ground.id),
                     }
@@ -237,8 +263,7 @@ fn fault(kind: FaultKind, text: impl Into<String>) -> Fault {
 /// The loop at work on its thread.
 struct Running {
     post: Post<Mail>,
-    /// What cannot change while it runs.
-    shape: Shape,
+    start: Start,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -246,7 +271,8 @@ struct Running {
 /// what they wrote on this PC is gone when the storage is.
 type Threads = Arc<Mutex<Vec<JoinHandle<()>>>>;
 
-/// The kind of place, and whether it lies beyond the user's line.
+/// What cannot change while the loop runs: the kind of place, and whether it lies beyond the user's
+/// line.
 type Shape = (std::mem::Discriminant<said::Target>, bool);
 
 fn shape_of(storage: &said::Storage) -> Shape {
@@ -254,14 +280,13 @@ fn shape_of(storage: &said::Storage) -> Shape {
 }
 
 impl Running {
-    fn start(ground: &Ground, storage: said::Storage) -> io::Result<Self> {
-        let shape = shape_of(&storage);
+    fn start(ground: &Ground, start: Start, storage: said::Storage) -> io::Result<Self> {
         let (started, post) = sync_channel(1);
         let ground = ground.clone();
         let name = format!("storage-{}", ground.id);
         let thread = std::thread::Builder::new().name(name).spawn(move || {
             let id = ground.id.clone();
-            match serve(ground, storage, started) {
+            match serve(ground, (start, storage), started) {
                 Ok(Ended::Stopped) => {}
                 Ok(Ended::OtherInstance) => {
                     tracing::warn!("Another program looks after the storage of {id}.");
@@ -273,11 +298,7 @@ impl Running {
             let _ended = thread.join();
             return Err(io::Error::other("another program looks after it"));
         };
-        Ok(Self { post, shape, thread: Some(thread) })
-    }
-
-    fn fits(&self, storage: &said::Storage) -> bool {
-        self.shape == shape_of(storage)
+        Ok(Self { post, start, thread: Some(thread) })
     }
 }
 
@@ -295,7 +316,7 @@ impl Drop for Running {
 /// Runs the loop on this thread until it is stopped; `started` gets the way to it.
 fn serve(
     ground: Ground,
-    storage: said::Storage,
+    (start, storage): (Start, said::Storage),
     started: std::sync::mpsc::SyncSender<Post<Mail>>,
 ) -> io::Result<Ended> {
     let setup = Setup {
@@ -305,7 +326,6 @@ fn serve(
         clock: Arc::clone(&ground.clock),
         recorder_pipe: ground.recorder_pipe.clone(),
         app_pipe: ground.app_pipe.clone(),
-        data_pipes: ground.data_pipes.clone(),
         instance: ground.instance.clone(),
         pacing: ground.pacing.clone(),
     };
@@ -319,6 +339,7 @@ fn serve(
         let state = Arc::<Mutex<StorageState>>::default();
         let told = Told {
             state: Arc::clone(&state),
+            start,
             tell: Arc::clone(&ground.tell),
             changed: Arc::clone(&ground.changed),
         };
@@ -340,14 +361,15 @@ fn serve(
 /// Tells the host how it goes.
 struct Told {
     state: Arc<Mutex<StorageState>>,
-    tell: Arc<dyn Fn(Option<StorageState>) + Send + Sync>,
+    start: Start,
+    tell: Tells,
     changed: Arc<dyn Fn(ClipId) + Send + Sync>,
 }
 
 impl Shows for Told {
     fn draw_again(&self) {
         let state = self.state.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        (self.tell)(Some(state));
+        (self.tell)(self.start, Some(state));
     }
 
     fn clip_changed(&self, clip: &str) {

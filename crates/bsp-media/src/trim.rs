@@ -1,6 +1,7 @@
 //! Lossless, frame-exact trims (rule `ui`, Player and editor): the new file starts at
 //! the keyframe at or before the in frame, its video edit starts presentation exactly at the in
-//! frame and ends after the out frame (no B-frames, so any frame can end a stream). Every kept
+//! frame and ends after the out frame (no B-frames, so any frame can end a stream). A clip that itself
+//! starts in the middle of a frame shows the rest of it, and so does a cut from there. Every kept
 //! audio track gets the samples that cover the same span plus one AAC frame of decoder pre-roll
 //! before it, and an edit cut to the same span. Nothing is decoded or re-encoded.
 //!
@@ -126,7 +127,7 @@ fn cut(
         ));
     }
     let (presented_start, presented_end) = trimmer.presented(video_index);
-    let span = VideoSpan::find(video, (presented_start, presented_end), in_at, out_at)?;
+    let span = VideoSpan::find(video, presented_start, in_at, out_at)?;
     let shift = video.shift();
     let samples =
         video.samples.get(span.key..=span.out).ok_or(MediaError::Malformed("video samples"))?;
@@ -134,8 +135,9 @@ fn cut(
     let out_sample = video.samples.get(span.out).ok_or(MediaError::Malformed("video samples"))?;
     let out_end = (out_sample.pts + i64::from(out_sample.duration)).min(presented_end);
     let ts = video.timescale();
+    let in_start = in_sample.pts.max(presented_start);
     let window = Window {
-        start: MediaTime::new(in_sample.pts + shift, ts),
+        start: MediaTime::new(in_start + shift, ts),
         end: MediaTime::new(out_end + shift, ts),
     };
 
@@ -172,9 +174,7 @@ fn cut(
         |slot: Option<usize>| slot.and_then(|s| summary.tracks.get(s)).map_or(0, |t| t.samples);
     Ok(TrimReport {
         exact_start: true,
-        hidden_lead_in: video
-            .spec
-            .span(in_sample.pts - samples.first().map_or(in_sample.pts, |s| s.pts)),
+        hidden_lead_in: video.spec.span(in_start - samples.first().map_or(in_start, |s| s.pts)),
         duration: summary.duration,
         frames: span.out - span.input + 1,
         video_samples: written(Some(0)),
@@ -191,14 +191,9 @@ struct VideoSpan {
 }
 
 impl VideoSpan {
-    fn find(
-        video: &Track,
-        (start, end): (i64, i64),
-        in_at: TimeSpan,
-        out_at: TimeSpan,
-    ) -> Result<Self> {
-        let first = video.sample_at(start).ok_or(MediaError::Malformed("no presented video"))?;
-        let last = video.sample_at(end - 1).ok_or(MediaError::Malformed("no presented video"))?;
+    fn find(video: &Track, start: i64, in_at: TimeSpan, out_at: TimeSpan) -> Result<Self> {
+        let shown = video.presented_samples().ok_or(MediaError::Malformed("no presented video"))?;
+        let (first, last) = shown.into_inner();
         let frame_at = |at: TimeSpan| {
             video.sample_at(video.media_pts_at(at).max(start)).unwrap_or(first).clamp(first, last)
         };

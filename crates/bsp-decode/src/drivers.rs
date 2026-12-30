@@ -10,7 +10,10 @@
 use bsp_gpu::AdapterInfo;
 use bsp_model::clip::VideoCodec;
 
-use crate::gpu::{AMD, INTEL, NVIDIA};
+/// The vendors' PCI ids.
+const NVIDIA: u32 = 0x10de;
+const AMD: u32 = 0x1002;
+const INTEL: u32 = 0x8086;
 
 /// A driver's version as Windows writes it: four numbers of 16 bits.
 const fn version(a: u16, b: u16, c: u16, d: u16) -> u64 {

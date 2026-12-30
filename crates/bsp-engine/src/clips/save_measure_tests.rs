@@ -240,6 +240,7 @@ fn job(ring: &mut ReplayRing, stream: &Stream1440, paths: &AppPaths, n: i64) -> 
         input: None,
         library: Catalogue::of(paths),
         utc_offset_minutes: 0,
+        end_missing: None,
     }
 }
 
@@ -553,6 +554,7 @@ fn record_in_real_time(stream: &Stream1440, paths: &AppPaths, mode: Mode) -> Str
         facets: Arc::default(),
         known: Arc::default(),
         input: None,
+        pictures_ended: Box::new(|_| {}),
     };
     let writer = thread::spawn(move || {
         if mode == Mode::Background {

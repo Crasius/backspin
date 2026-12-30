@@ -49,7 +49,6 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `scope(id: impl ToString, make: impl FnOnce() -> R) -> R` | Gives the names of `flag`, `value`, `clock` and `local` inside a room of their own, so a component can stand in a view twice. |
 | `each(items: impl IntoIterator<Item = T>, id: impl Fn(&T) -> K, make: impl Fn(T) -> V) -> Vec<View>` | A view for each of them, each known by what `id` says of it: it keeps what is typed, open and turned in it when others come and go. |
 | `entry(label: impl Into<String>, action: impl Action<T,(), M>) -> Entry` | An entry of a menu: `entry("Rename", Self::rename.with(id))`, `entry("Show all", all.flip())`. |
-| `submenu(label: impl Into<String>, entries: impl IntoIterator<Item = Entry>) -> Entry` | An entry that opens more of them. |
 | `separator() -> Entry` | A line between two groups of a menu's entries. |
 | `piece(words: impl Into<String>) -> Piece` | A few words with a look of their own: `piece("Ace").strong().ink(Tone::Good)`. |
 | `share(own: impl Into<Amount>) -> Length` | A share of the room something is given: `.width(share(0.5))`. |
@@ -1188,7 +1187,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.game_starts(game: &str)` |  |
 | `.pick(title: &str, clips: impl IntoIterator<Item = ClipId>)` | Picks an entry of a clip's menu, a command, a tool, by its title or its words for standing alone. |
 | `.pick_entry(label: &str, clips: impl IntoIterator<Item = ClipId>)` | Picks an entry from a menu the add-on makes for these clips (`clip_entries`). |
-| `.entries(clips: impl IntoIterator<Item = ClipId>) -> Vec<String>` | The words of the menu the add-on makes for these clips; a submenu says its own, a group (`Group::of`) those of its entries. |
+| `.entries(clips: impl IntoIterator<Item = ClipId>) -> Vec<String>` | The words of the menu the add-on makes for these clips; a group (`Group::of`) says those of its entries. |
 | `.pick_in_group(game: &str, key: &str, label: &str)` | Picks an entry from the menu of a group on the wall. |
 | `.use_tool(title: &str, filter: WallFilter, clips: impl IntoIterator<Item = ClipId>)` | Uses a button above the wall while it shows these clips, narrowed so. |
 | `.clip(mut clip: Clip) -> ClipId` | Puts a clip into the library. |

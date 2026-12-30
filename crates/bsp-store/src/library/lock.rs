@@ -7,8 +7,9 @@
 //! an old read drops the user's new tags. So every writer of an existing sidecar takes the
 //! clip's lock, reads the file as it is now, applies its change to what it read, writes
 //! atomically and releases ([`change_file`] under [`ClipLock`]): the app's
-//! [`update_sidecar`](super::update_sidecar), [`rename`](super::rename) and
-//! [`replace_video`](super::replace_video), and an add-on's [`patch_copy`](super::patch_copy).
+//! [`update_sidecar`](super::update_sidecar), [`rename`](super::rename),
+//! [`cut_video`](super::cut_video) and [`replace_video`](super::replace_video), and an add-on's
+//! [`patch_copy`](super::patch_copy).
 //! The recorder takes none: it writes a sidecar only through
 //! [`write_new`](super::write_new), which refuses a file that exists.
 //!

@@ -133,7 +133,7 @@ fn an_open_menu_stays_as_it_is_while_the_add_ons_in_it_change() {
 
     // Off, and hidden by the user.
     turn(&mut harness, &host, &[addons[1].clone(), addons[2].clone()]);
-    harness.state().added.as_ref().unwrap().1.set_hidden(vec!["s3/S3".to_owned()]);
+    host.hides(&harness.state().added.as_ref().unwrap().1, "s3", "S3");
     harness.run();
     assert_eq!(rows.map(|own| rect_of(&harness, own)), before);
     harness.get_by_role_and_label(Role::MenuItem, "NAS").click();

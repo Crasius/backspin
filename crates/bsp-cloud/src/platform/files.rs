@@ -1,5 +1,6 @@
-//! Two things a file needs on its way back that the standard library has no call for: a gap that costs
-//! nothing ([`set_sparse`]), and a name that is taken only when it is free ([`move_to_free`]).
+//! What files need here that the standard library has no call for: a gap that costs nothing
+//! ([`set_sparse`]), a name that is taken only when it is free ([`move_to_free`]), and when a file was
+//! changed last ([`changed`]).
 
 use std::fs::{self, File};
 use std::io;
@@ -7,7 +8,9 @@ use std::os::windows::io::AsRawHandle as _;
 use std::path::Path;
 
 use windows::Win32::Foundation::HANDLE;
-use windows::Win32::Storage::FileSystem::{MOVE_FILE_FLAGS, MoveFileExW};
+use windows::Win32::Storage::FileSystem::{
+    FILE_BASIC_INFO, FileBasicInfo, GetFileInformationByHandleEx, MOVE_FILE_FLAGS, MoveFileExW,
+};
 use windows::Win32::System::IO::DeviceIoControl;
 use windows::Win32::System::Ioctl::{FILE_SET_SPARSE_BUFFER, FSCTL_SET_SPARSE};
 use windows::core::HSTRING;
@@ -33,6 +36,21 @@ pub(crate) fn set_sparse(file: &File, is_sparse: bool) -> io::Result<()> {
         )
     };
     set.map_err(|error| to_io(&error))
+}
+
+/// When the open `file` was written last, and when anything of it was changed last, its name and its
+/// times included: a number each, which no program sets by the way.
+pub(crate) fn changed(file: &File) -> io::Result<(i64, i64)> {
+    let mut own = FILE_BASIC_INFO::default();
+    let len = u32::try_from(size_of_val(&own)).unwrap_or(0);
+    // SAFETY: the handle is of a file that outlives the call, which fills `own`, a live local of the
+    // stated length and of the kind that is asked for.
+    let asked = unsafe {
+        let handle = HANDLE(file.as_raw_handle());
+        GetFileInformationByHandleEx(handle, FileBasicInfo, (&raw mut own).cast(), len)
+    };
+    asked.map_err(|error| to_io(&error))?;
+    Ok((own.LastWriteTime, own.ChangeTime))
 }
 
 /// Renames `from` to `to` in the same folder; a file that has the name already keeps it, and the call

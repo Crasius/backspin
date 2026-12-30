@@ -3,17 +3,21 @@
 //! `cargo test -p bsp-capture --test pattern_capture -- --ignored --nocapture --test-threads 1`.
 
 use std::collections::VecDeque;
-use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 
 use bsp_capture::{CaptureOptions, CaptureSession, CaptureTarget, CapturedFrame, TargetVisibility};
-use bsp_model::time::Timestamp;
-use bsp_model::units::FrameRate;
-use bsp_testkit::pattern::{PatternWindow, Phase, Readback, decode_counter, display_device};
+use bsp_model::time::{TimeSpan, Timestamp};
+use bsp_model::units::{FrameRate, FrameSize};
+use bsp_testkit::gpu::DedicatedMemory;
+use bsp_testkit::pattern::{
+    PatternWindow, Phase, Readback, decode_counter, display_device, texture_size,
+};
 use windows::Win32::Graphics::Direct3D11::ID3D11Device;
 
 /// Frames the first check captures.
 const CAPTURED: usize = 180;
+/// The frames in a row a new size must hold before the pool follows it (`bsp_capture`'s `size`).
+const HOLDS: usize = 15;
 
 #[test]
 #[ignore = "gpu: opens a pattern window and captures it through Windows.Graphics.Capture"]
@@ -122,73 +126,189 @@ fn a_new_size_waits_for_the_frames_on_their_way() {
     let mut options = CaptureOptions::for_rate(fps);
     options.buffers = 5;
     let (session, frames) = to_this_thread(&device, &window, options);
-    let size_of = |frame: &CapturedFrame| (frame.size.width, frame.size.height);
-    let mut held: Vec<_> = frames.iter().take(3).map(|frame| (read(&frame), frame)).collect();
+    let held: Vec<_> = frames.iter().take(3).map(|frame| (read(&frame), frame)).collect();
     window.resize((640, 360)).unwrap();
-    // The first one of the new size still lies on a surface of the old one.
-    let mut cut = frames.recv().unwrap();
-    while size_of(&cut) != (640, 360) {
-        cut = frames.recv().unwrap();
-    }
+    // The new size holds, each picture of it gone back at once; the frames after them are withheld.
+    let shown = frames.iter().filter(|frame| picture(frame) == (640, 360));
+    assert_eq!(shown.take(HOLDS).count(), HOLDS);
+    window.resize_for((640, 360), HOLDS as u64).unwrap();
     window.show(Phase::Frozen);
+    let waiting = session.stats();
     assert!(held.iter().all(|(counter, frame)| *counter == read(frame)), "the pictures stay");
-    drop(held.drain(..));
-    let before = session.stats();
-    drop(cut);
-    let after = session.stats();
+    drop(held);
     window.show(Phase::Counter);
     let resized = frames.recv().unwrap();
-    println!("before {before:?}\nafter {after:?}");
-    assert_eq!((before.recreations, after.recreations), (0, 1), "when the last one came back");
-    assert_eq!((size_of(&resized), session.stats().stale), ((640, 360), 0));
+    let followed = session.stats();
+    println!("waiting {waiting:?}\nfollowed {followed:?}");
+    assert_eq!((waiting.recreations, followed.recreations), (0, 1), "once the last one was back");
+    assert!(waiting.withheld > 0 && surface(&resized) == (640, 360));
     assert!(read(&resized).is_some());
     drop(resized);
     drop(frames);
-    assert_eq!(session.stop().unwrap().overdue, 0);
+    assert_eq!(session.stop().unwrap().pools, 0);
     window.close().unwrap();
 }
 
-/// Regression: a stop closed the pool under the frames the video thread still read. The consumer
-/// here gives them back when the sink is gone, as the engine's does.
+/// Regression: a window that drew nothing after its new size never brought the frames that size must
+/// hold for, so the recording kept a cut picture until the health check rebuilt the capture. To make
+/// the pool again was not enough: Windows then brought no picture.
+#[test]
+#[ignore = "gpu: opens a pattern window, resizes it and captures it through Windows.Graphics.Capture"]
+fn a_window_that_stands_still_at_a_new_size_is_shown_at_it() {
+    let fps = FrameRate::fps(60);
+    let window = PatternWindow::open((960, 540), fps).unwrap();
+    let device = display_device().unwrap();
+    let (mut session, frames) = to_this_thread(&device, &window, CaptureOptions::for_rate(fps));
+    let (open, small) = ((960, 540), (640, 360));
+    let next = |on: (u32, u32), of: (u32, u32)| {
+        frames.iter().find(|frame| (surface(frame), picture(frame)) == (on, of)).unwrap()
+    };
+    // The second time it comes back to a size it stood still at before.
+    for rebuilds in 1..=2 {
+        window.show(Phase::Counter);
+        window.resize(open).unwrap();
+        next(open, open);
+        window.show(Phase::Frozen);
+        window.resize(small).unwrap();
+        let cut = next(open, small).time;
+        assert_eq!(session.settle(cut).unwrap(), None, "it may still draw");
+        let later = cut + TimeSpan::from_secs(1);
+        assert_eq!(session.settle(later).unwrap(), Some(FrameSize::new(small.0, small.1)));
+        let later = next(small, small).time + TimeSpan::from_secs(1);
+        assert_eq!(session.settle(later).unwrap(), None, "it has its size");
+        assert_eq!(session.stats().rebuilds, rebuilds);
+    }
+    drop(frames);
+    session.stop().unwrap();
+    window.close().unwrap();
+}
+
+/// Regression: the pool was made again for nearly every size of a window dragged by its edge, and
+/// each time left a buffer in GPU memory for good: 222 times and 1.26 GB in 2 s.
+#[test]
+#[ignore = "gpu: opens a pattern window, drags its edge and captures it through Windows.Graphics.Capture"]
+fn a_dragged_window_costs_one_pool_and_its_picture_keeps_its_shape() {
+    const NARROW: (u32, u32) = (960, 540);
+    const WIDE: (u32, u32) = (1440, 540);
+    let fps = FrameRate::fps(60);
+    let window = PatternWindow::open(NARROW, fps).unwrap();
+    let device = display_device().unwrap();
+    let (session, frames) = to_this_thread(&device, &window, CaptureOptions::for_rate(fps));
+    let shapes = std::thread::spawn(move || {
+        let mut shapes: Vec<_> = frames.iter().map(|frame| picture(&frame)).collect();
+        shapes.dedup();
+        shapes
+    });
+    window.resize_for(NARROW, 15).unwrap();
+    let before = DedicatedMemory::read(&device).unwrap();
+    for width in (NARROW.0..WIDE.0).step_by(8) {
+        window.resize_for((width, 540), 2).unwrap();
+    }
+    window.resize_for(WIDE, 30).unwrap();
+    let wide = session.stats();
+    for width in (NARROW.0..WIDE.0).step_by(8).rev() {
+        window.resize_for((width, 540), 2).unwrap();
+    }
+    window.resize_for(NARROW, 30).unwrap();
+    let after = DedicatedMemory::read(&device).unwrap();
+    let stats = session.stop().unwrap();
+    window.close().unwrap();
+    let shapes = shapes.join().unwrap();
+    println!("wide {wide:?}\nstats {stats:?}\nshapes {shapes:?}\n{before:?}\n{after:?}");
+    assert_eq!((wide.recreations, stats.recreations), (1, 2));
+    assert_eq!(shapes, [NARROW, WIDE, NARROW], "cut to the pool's, then the last one stands");
+    assert!(wide.last_unshown.is_none() && stats.last_unshown.is_some());
+    // Two buffers of the wide size are 6.2 MB.
+    assert!(after.counter.saturating_sub(before.counter) < 10_000_000);
+}
+
+/// A change of the display mode and full screen on and off are followed within the frames a size
+/// must hold.
+#[test]
+#[ignore = "gpu: opens a pattern window, resizes it and captures it through Windows.Graphics.Capture"]
+fn a_new_mode_is_followed_within_the_frames_it_must_hold() {
+    let fps = FrameRate::fps(60);
+    let window = PatternWindow::open((1920, 1080), fps).unwrap();
+    let device = display_device().unwrap();
+    let (session, frames) = to_this_thread(&device, &window, CaptureOptions::for_rate(fps));
+    let mut newest = frames.recv().unwrap().time;
+    let modes = [(2560, 1440), (1920, 1080), (1920, 1017), (2560, 1440), (1280, 747)];
+    for (n, mode) in modes.into_iter().enumerate() {
+        let before = session.stats();
+        window.resize(mode).unwrap();
+        // The last picture of the size before; on a busy machine several are still on their way.
+        let former = window.presents().last().unwrap().presented;
+        let mut cut = 0;
+        let first = loop {
+            let frame = frames.recv().unwrap();
+            if surface(&frame) == mode {
+                break frame;
+            }
+            (cut, newest) = (cut + u64::from(frame.time > former), frame.time);
+        };
+        let after = session.stats();
+        let (took, unseen) =
+            (first.time.since(newest).as_secs_f64() * 1e3, after.withheld - before.withheld);
+        println!(
+            "{mode:?}: {cut} pictures on the old surfaces, {unseen} unseen, {took:.0} ms without one"
+        );
+        assert_eq!((picture(&first), after.recreations), (mode, n as u64 + 1));
+        // One was composed before the window had the size, or waited for one that was out.
+        assert!(cut + unseen <= HOLDS as u64 + 3, "{cut} and {unseen}");
+    }
+    drop(frames);
+    session.stop().unwrap();
+    window.close().unwrap();
+}
+
+fn picture(frame: &CapturedFrame) -> (u32, u32) {
+    (frame.size.width, frame.size.height)
+}
+
+/// The size of the frame's texture.
+fn surface(frame: &CapturedFrame) -> (u32, u32) {
+    texture_size(frame.buffer.texture())
+}
+
+/// Regression: a stop or a rebuild closed the pool under the frames the video thread still read, at
+/// first at once, then after it had held up whoever stopped it for a second. A frame that is out keeps
+/// its pool, and the last one that comes back closes it.
 #[test]
 #[ignore = "gpu: opens a pattern window and captures it through Windows.Graphics.Capture"]
-fn a_stop_ends_the_sink_and_then_waits_for_the_frames_on_their_way() {
+fn a_pool_that_has_to_go_goes_with_its_last_frame_and_nobody_waits_for_it() {
     let fps = FrameRate::fps(60);
     let window = PatternWindow::open((640, 360), fps).unwrap();
     let device = display_device().unwrap();
     let mut readback = Readback::new(&device).unwrap();
+    let mut read = move |frame: &CapturedFrame| {
+        let size = frame.size;
+        readback.read(frame.buffer.texture(), size.width, size.height, decode_counter).unwrap()
+    };
     let mut options = CaptureOptions::for_rate(fps);
-    options.buffers = 5;
-    let (session, frames) = to_this_thread(&device, &window, options);
-    let (full_tx, full_rx) = mpsc::channel();
-    let out = Arc::new(());
-    let is_out = Arc::clone(&out);
-    let consumer = std::thread::spawn(move || {
-        let mut held = VecDeque::new();
-        for frame in frames {
-            // The token goes before its frame, so none is left when every frame is back.
-            held.push_back((Arc::clone(&is_out), frame));
-            if held.len() == 4 {
-                held.pop_front();
-                full_tx.send(()).unwrap();
-            }
-        }
-        // The sink is gone, and the session waits.
-        drop(is_out);
-        let read = held.iter().map(|(_, frame)| {
-            let (width, height) = (frame.size.width, frame.size.height);
-            readback.read(frame.buffer.texture(), width, height, decode_counter).unwrap()
-        });
-        read.collect::<Vec<_>>()
-    });
-    full_rx.recv().unwrap();
-    let stats = session.stop().unwrap();
-    assert_eq!(Arc::strong_count(&out), 1, "every frame is back");
-    let pictures = consumer.join().unwrap();
+    options.buffers = 4;
+    let (mut session, frames) = to_this_thread(&device, &window, options);
+    let three = |read: &mut dyn FnMut(&CapturedFrame) -> Option<u32>| {
+        let held: Vec<_> = frames.iter().take(3).map(|frame| (read(&frame), frame)).collect();
+        assert!(held.iter().all(|(counter, _)| counter.is_some()));
+        held
+    };
+    let mut former = three(&mut read);
+    // This thread holds the frames: a rebuild that waited for them would not come back.
+    session.rebuild().unwrap();
+    assert_eq!(session.stats().pools, 2);
+    // The new session brings pictures while the old one's stay.
+    let later = frames.iter().skip(4).take(30).filter_map(|frame| read(&frame)).last();
+    assert!(former.iter().all(|(counter, frame)| *counter == read(frame) && later > *counter));
+    let last = former.pop();
+    drop(former);
+    assert_eq!(session.stats().pools, 2, "one is still out");
+    drop(last);
+    assert_eq!(session.stats().pools, 1);
+
+    let held = three(&mut read);
+    assert_eq!(session.stop().unwrap().pools, 1);
+    assert!(held.iter().all(|(counter, frame)| *counter == read(frame)), "the pictures stay");
     window.close().unwrap();
-    println!("stats {stats:?}\npictures {pictures:?}");
-    assert_eq!(stats.overdue, 0);
-    assert!(pictures.windows(2).all(|pair| pair[0].is_some() && pair[0] < pair[1]));
 }
 
 /// A session on `window` that hands its frames to the test's thread.
@@ -255,8 +375,9 @@ struct Seen {
     counter: Option<u32>,
 }
 
-/// Frames in a row at the new size with a readable counter that end the wait after a resize.
-const SETTLED: usize = 10;
+/// Frames in a row at the new size with a readable counter that end the wait after a resize: more
+/// than [`HOLDS`], so the pool followed.
+const SETTLED: usize = 20;
 
 /// Regression: frames in flight while a growing game window recreated the frame pool failed the
 /// engine's copy (`texture is 3826x2153, expected 3842x2192`).
@@ -289,7 +410,7 @@ fn a_window_that_changes_its_size_keeps_delivering_frames_that_fit_their_texture
         window.resize(size).unwrap();
         settle(&frames_rx, size, &mut seen);
     }
-    // A burst of one resize per frame, so compositions are in flight at the recreations.
+    // A burst of one resize per frame that ends at the size it began with.
     let burst = [(1344, 756), (1280, 720)];
     for size in burst.into_iter().cycle().take(20) {
         window.resize(size).unwrap();
@@ -308,8 +429,7 @@ fn a_window_that_changes_its_size_keeps_delivering_frames_that_fit_their_texture
         stats.failures,
     );
     assert_eq!(failed, 0, "frames whose picture exceeded their texture");
-    // Each waited-out step changes the content size, and the burst does at least once.
-    assert!(stats.recreations > u64::try_from(steps.len()).unwrap());
+    assert_eq!(stats.recreations, steps.len() as u64, "one a size that held, none in the burst");
     assert!(stats.frames >= u64::try_from(seen.len()).unwrap());
 }
 

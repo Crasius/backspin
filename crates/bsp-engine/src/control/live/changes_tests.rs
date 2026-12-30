@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use bsp_media::codec::FrameSample;
 use bsp_model::settings::RateControl;
 use bsp_model::time::{ManualClock, TimeSpan, Timestamp, WallTime};
 use bsp_model::units::{Bitrate, ByteSize};
@@ -35,7 +36,11 @@ fn mib(mib: u64) -> ByteSize {
 fn live(budget: ByteSize, span: TimeSpan, filled: i64) -> Live {
     let ring = SharedRing::new(budget, span);
     for n in 0..filled * 60 {
-        ring.push_video(Timestamp::from_hns(n * 10_000_000 / 60), n % 60 == 0, &[7; 2_000]);
+        ring.push_video(
+            Timestamp::from_hns(n * 10_000_000 / 60),
+            n % 60 == 0,
+            FrameSample::Whole(&[7; 2_000]),
+        );
     }
     Live::without_threads(Arc::new(ring), Arc::new(SessionSpecs::default()))
 }
@@ -133,7 +138,11 @@ fn live_on_file(name: &str, plan: RingPlan, filled: i64) -> (impl Drop, Live) {
     let (ring, spill) = file_ring(plan, &paths, &clock, (SSD_BLOCK, FILE_IO)).unwrap();
     let ring = SharedRing::of(ring);
     for n in 0..filled * 60 {
-        ring.push_video(Timestamp::from_hns(n * 10_000_000 / 60), n % 60 == 0, &[7; 2_000]);
+        ring.push_video(
+            Timestamp::from_hns(n * 10_000_000 / 60),
+            n % 60 == 0,
+            FrameSample::Whole(&[7; 2_000]),
+        );
     }
     let mut live = Live::without_threads(Arc::new(ring), Arc::new(SessionSpecs::default()));
     live.spill = Some(spill);
@@ -170,7 +179,11 @@ fn a_hold_grows_the_ring_a_new_bitrate_keeps_the_held_span_and_the_switch_releas
     assert_eq!((live.held(), live.ring().budget()), (Some(secs(300)), mib(128)));
     assert_eq!(live.rate_changed(), Some(at(62)));
     for n in 60 * 60..200 * 60 {
-        live.ring().push_video(Timestamp::from_hns(n * 10_000_000 / 60), n % 60 == 0, &[7; 2_000]);
+        live.ring().push_video(
+            Timestamp::from_hns(n * 10_000_000 / 60),
+            n % 60 == 0,
+            FrameSample::Whole(&[7; 2_000]),
+        );
     }
     assert!(span_of(&live) > secs(150), "the ring keeps more than the user's: {}", span_of(&live));
 

@@ -4,6 +4,8 @@
 //! Each looks once at what comes ([`content`], [`view`]): what is over a limit, or has a number that
 //! is none, is not laid out.
 
+pub mod budget;
+
 use crate::drawing::{Drawing, Outline, Part, Shape, Step};
 use crate::place::Content;
 use crate::view::{
@@ -130,9 +132,7 @@ fn alone(own: &Drawing) -> Result<(), Refused> {
 }
 
 fn menu(all: &[MenuEntry]) -> Result<(), Refused> {
-    let mut size = Size::default();
-    entries(all, 1, &mut size);
-    fits(size)
+    entries(all, 1, &mut Size::default())
 }
 
 /// Whether a view can be drawn.
@@ -179,7 +179,7 @@ fn look(own: &Look, level: usize, size: &mut Size) -> Result<(), Refused> {
     if !is_sound {
         return Err(Refused::BROKEN);
     }
-    entries(&own.menu, level, size);
+    entries(&own.menu, level, size)?;
     let above = own.above.as_deref().map(|own| &own.node);
     above.into_iter().chain(own.drags_as.as_deref()).try_for_each(|own| node(own, level + 1, size))
 }
@@ -353,8 +353,9 @@ fn kind(own: &Kind, level: usize, size: &mut Size) -> Result<(), Refused> {
             size.nodes += phrases.len();
             true
         }
-        Kind::Menu { entries: all, .. } => {
-            entries(all, level, size);
+        Kind::Menu { entries: all, .. } => return entries(all, level, size),
+        Kind::Arranged(own) => {
+            size.nodes += own.known.iter().map(|own| 1 + own.len() / WORDS).sum::<usize>();
             true
         }
         Kind::Clips { clips, .. } => {
@@ -387,7 +388,6 @@ fn kind(own: &Kind, level: usize, size: &mut Size) -> Result<(), Refused> {
         | Kind::Card
         | Kind::Section { .. }
         | Kind::Titled { .. }
-        | Kind::Arranged(_)
         | Kind::Setting { .. }
         | Kind::Spacer
         | Kind::Divider
@@ -419,13 +419,22 @@ fn run(own: &Run, size: &mut Size) -> bool {
     own.says.as_ref().is_none_or(|own| amount(&own.number, size))
 }
 
-fn entries(all: &[MenuEntry], level: usize, size: &mut Size) {
-    size.nodes += all.len();
+fn entries(all: &[MenuEntry], level: usize, size: &mut Size) -> Result<(), Refused> {
     size.levels = size.levels.max(level);
-    for entry in all {
-        size.nodes += entry.group.as_ref().map_or(0, |group| group.0.len());
-        entries(&entry.entries, level + 1, size);
-    }
+    all.iter().try_for_each(|entry| {
+        let steps = entry.group.iter().flat_map(|group| &group.0);
+        let steps = steps.map(|step| 1 + (step.key.len() + step.word.len()) / WORDS);
+        size.nodes += 1 + words(entry) / WORDS + steps.sum::<usize>();
+        // One that is too deep, or behind too many, is not followed to its end.
+        fits(*size)?;
+        entries(&entry.entries, level + 1, size)
+    })
+}
+
+/// How long the words of an entry are, without those of its group and those below it.
+pub fn words(own: &MenuEntry) -> usize {
+    let because = own.disabled_because.as_deref().unwrap_or_default();
+    [&own.label, &own.alone, &own.detail, &own.key, &own.note, because].map(str::len).iter().sum()
 }
 
 fn drawing(own: &Drawing, level: usize, size: &mut Size) -> Result<(), Refused> {
@@ -737,6 +746,38 @@ mod tests {
 
     fn deep_node() -> Node {
         deep(LEVELS)
+    }
+
+    /// Regression: neither the words of an entry nor how deep it lay was looked at before all of a
+    /// menu was gone through.
+    #[test]
+    fn a_menu_is_refused_for_its_words_and_as_soon_as_it_is_too_deep() {
+        let entry = |label: usize| MenuEntry { label: "a".repeat(label), ..MenuEntry::default() };
+        let within = |levels: usize| {
+            (1..levels).fold(entry(1), |own, _| MenuEntry { entries: vec![own], ..entry(1) })
+        };
+        let step = crate::group::Step { word: "a".repeat(WORDS * NODES), ..Default::default() };
+        let group = Some(crate::group::Group(vec![step]));
+        let large = Err("large");
+        let menus = [
+            ("many", vec![entry(1); NODES / 2], Ok(())),
+            ("too many", vec![entry(1); NODES + 1], large),
+            ("deep", vec![within(LEVELS / 2)], Ok(())),
+            ("too deep", vec![within(LEVELS + 1)], large),
+            ("long words", vec![entry(WORDS * 10); NODES / 10], large),
+            ("the long word of a group", vec![MenuEntry { group, ..entry(1) }], large),
+        ];
+        for (name, menu, expected) in menus {
+            assert_eq!(why(content(&Content::Menu(menu.clone()))), expected, "{name}");
+            let look = Look { menu: menu.clone(), ..Look::default() };
+            let own = Node { look: Box::new(look), ..Node::default() };
+            assert_eq!(why(view(&own)), expected, "{name} on a node");
+            let button = Kind::Menu { label: String::new(), icon: None, entries: menu };
+            assert_eq!(why(view(&button.into())), expected, "{name} on a button");
+        }
+        let known = vec!["a".repeat(WORDS); NODES + 1];
+        let own = Kind::Arranged(crate::view::Arranged { known, ..Default::default() });
+        assert_eq!(why(view(&own.into())), large, "the names an arrangement was made for");
     }
 
     #[test]

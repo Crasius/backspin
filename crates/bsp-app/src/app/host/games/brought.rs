@@ -1,5 +1,6 @@
 //! The games the add-ons bring (`bsp_games`): switched on or off, installed or removed, an add-on
-//! changes what the settings, the words and the recorder know of its game.
+//! changes what the settings, the words and the recorder know of its game. So does one with an entry
+//! of the tray menu, which the recorder shows from the package.
 //!
 //! It is the same for the recorder's line to the host: an add-on that works in the background needs
 //! it without any game ([`Needs`]). Both count from the host's confirmation of a switch on, when
@@ -15,6 +16,7 @@
 
 use std::path::PathBuf;
 
+use backspin_contract::place::{Contribution, Place};
 use bsp_games::Needs;
 use bsp_ipc::Command;
 use bsp_model::game::GameId;
@@ -31,9 +33,9 @@ pub struct Brought {
     /// The folder of the programs, where the shipped packages lie; none in a test, whose games are
     /// its own.
     programs: Option<PathBuf>,
-    /// The add-ons with a game that are on, each with its version, and what the recorder needs of
-    /// the host for all that are, as the host said last.
-    on: Option<(Vec<(String, String)>, Needs)>,
+    /// The add-ons that are on and have a game or an entry of the tray menu, each with its stamp,
+    /// and what the recorder needs of the host for all that are, as the host said last.
+    on: Option<(Vec<(String, u64)>, Needs)>,
     /// The recorder has yet to hear that this changed.
     is_untold: bool,
     /// The connection to a recorder that knows of a host, and the number of the line to that host.
@@ -76,9 +78,13 @@ pub fn follow(app: &mut App, ctx: &Context, is_new: bool) {
         app.host.brought.settings = settings.collect();
         // The recorder reads what the host kept, so a switch counts from there on.
         let is_on = addons.iter().filter(|own| places.is_confirmed_on(&own.package.id));
-        let brings = is_on.clone().filter(|own| !own.package.setup.games.is_empty());
-        let games = brings.map(|own| (own.package.id.clone(), own.package.version.clone()));
-        let on = (games.collect(), Needs::of(is_on.map(|own| &own.package)));
+        let brings = is_on.clone().filter(|own| {
+            let setup = &own.package.setup;
+            let is_at_the_tray = |own: &Contribution| own.place == Place::Tray;
+            !setup.games.is_empty() || setup.contributions.iter().any(is_at_the_tray)
+        });
+        let brings = brings.map(|own| (own.package.id.clone(), own.stamp));
+        let on = (brings.collect(), Needs::of(is_on.map(|own| &own.package)));
         if app.host.brought.on.as_ref() != Some(&on) {
             app.host.brought.is_untold |= app.host.brought.on.replace(on).is_some();
             read(app, ctx);

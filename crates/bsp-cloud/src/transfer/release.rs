@@ -30,7 +30,7 @@ use bsp_store::library::{ClipEntry, KeptReason, Trigger, delete_clips_if};
 
 use super::file_stamp;
 use crate::target::{Problem, RemoteRef, Target, TargetError};
-use crate::verify::{Keep, is_same_object, removal};
+use crate::verify::{Keep, removal};
 
 /// Why a video stayed on this PC.
 #[derive(Debug, thiserror::Error)]
@@ -74,7 +74,7 @@ pub fn release_copy(
 ) -> Result<(), Kept> {
     let now = file_stamp(&entry.video_path)?;
     // The cheap conditions first: no request for a copy that cannot let the file go.
-    let unasked = removal(target.traits(), after, copy, now, &as_recorded(copy));
+    let unasked = removal(target.traits(), after, copy, now, &copy.video().stat);
     unasked.map_err(Kept::Rule)?;
     let stat = target.stat(&RemoteRef::of_copy(copy))?;
     removal(target.traits(), after, copy, now, &stat).map_err(Kept::Rule)?;
@@ -97,18 +97,9 @@ pub fn release_copy(
 /// gone or another one is a definite no; every other failure is no answer.
 pub fn still_holds(target: &dyn Target, copy: &CloudCopy) -> Result<bool, TargetError> {
     match target.stat(&RemoteRef::of_copy(copy)) {
-        Ok(stat) => Ok(is_same_object(copy, &stat)),
+        Ok(stat) => Ok(copy.video().stat.matches(&stat)),
         Err(error) if error.is(Problem::Missing) || error.is(Problem::Replaced) => Ok(false),
         Err(error) => Err(error),
-    }
-}
-
-/// What the target reported when the copy was recorded.
-fn as_recorded(copy: &CloudCopy) -> crate::target::RemoteStat {
-    crate::target::RemoteStat {
-        size: copy.size,
-        etag: copy.etag.clone(),
-        crc64nvme: copy.crc64nvme,
     }
 }
 

@@ -89,9 +89,11 @@ impl PlaceDesk {
         }
         let Ok(target) = self.way.target() else { return };
         let (files, post) = (Arc::clone(&self.links.files), self.post.clone());
+        let alive = self.way.alive.clone();
         let clear = move || {
             files.clear(&account, target.as_ref());
             post.own(Mail::LinksCleared);
+            drop(alive);
         };
         match std::thread::Builder::new().name("storage-links".to_owned()).spawn(clear) {
             Ok(_runs) => self.links.is_clearing = true,

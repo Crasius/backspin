@@ -7,9 +7,12 @@
 //!   interface drew there before, so the film shows, and what the page paints afterwards (a popup, the
 //!   transport) stands above it. A film without a picture leaves the page as it is.
 //! - **A film within** is a picture like egui's own, under a number of its film's.
+//! - **A part that moves by itself** ([`crate::live`]) is drawn at its place as it is now.
 //! - **A picture nobody made** (a fault of its owner's, or one that got lost with the device) skips
 //!   its mesh and says so once; it never draws with the picture bound before.
-//! - Every frame starts from nothing, whatever its target held.
+//! - Every frame starts from nothing, whatever its target held, unless only an area of it is drawn anew.
+//! - **Nothing stays bound** after one. Others draw with the device too: a player's thread into the very
+//!   picture of a film that was read last, and a chain that goes needs its buffers back.
 
 use std::collections::HashSet;
 
@@ -18,9 +21,9 @@ use egui::{Color32, TextureId, TextureOptions, TexturesDelta, pos2};
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct3D11::{ID3D11RenderTargetView, ID3D11SamplerState};
 
-use crate::canvas::Canvas;
+use crate::canvas::{Canvas, shared};
 use crate::error::DrawError;
-use crate::films::Films;
+use crate::films::{Call, Films};
 use crate::platform::Card;
 use crate::platform::meshes::{Meshes, Places};
 use crate::platform::pictures::{Pictures, sampler};
@@ -31,6 +34,8 @@ pub(crate) struct Painter {
     card: Card,
     pipeline: Pipeline,
     meshes: Meshes,
+    /// Those of an area, so the buffers of a whole frame keep their size.
+    few: Meshes,
     pictures: Pictures,
     /// How a film within the interface is read.
     smooth: Slot<ID3D11SamplerState>,
@@ -54,12 +59,12 @@ impl Painter {
     fn with(card: Card, pixel: &[u8]) -> Result<Self, DrawError> {
         let pipeline = Pipeline::new(&card, pixel)?;
         let smooth = [Some(sampler(&card, TextureOptions::LINEAR)?)];
-        let (meshes, pictures) = (Meshes::default(), Pictures::default());
         Ok(Self {
             card,
             pipeline,
-            meshes,
-            pictures,
+            meshes: Meshes::default(),
+            few: Meshes::default(),
+            pictures: Pictures::default(),
             smooth,
             missed: HashSet::new(),
             has_missed: false,
@@ -82,22 +87,55 @@ impl Painter {
         std::mem::take(&mut self.has_missed)
     }
 
-    /// Draws `jobs` with their `films` onto `target`, which is `canvas` large.
+    /// Draws `jobs` with their `films` onto `target`, which is `canvas` large; with an `area` only there,
+    /// and the rest stays as the target holds it.
     pub(crate) fn paint(
         &mut self,
         target: &ID3D11RenderTargetView,
         canvas: Canvas,
+        frame: (&[ClippedPrimitive], &Films),
+        area: Option<RECT>,
+    ) -> Result<(), DrawError> {
+        let painted = self.draw(target, canvas, frame, area);
+        pipeline::let_go(&self.card);
+        painted
+    }
+
+    fn draw(
+        &mut self,
+        target: &ID3D11RenderTargetView,
+        canvas: Canvas,
         (jobs, films): (&[ClippedPrimitive], &Films),
+        area: Option<RECT>,
     ) -> Result<(), DrawError> {
         let card = &self.card;
         let whole = &nothing_over(canvas.points());
         let parts = || {
-            let mut holes = films.holes.iter().copied();
-            jobs.iter().filter_map(move |job| part(job, canvas, whole, &mut holes))
+            let mut calls = films.calls.iter();
+            let every = jobs.iter().flat_map(move |job| {
+                let call = match &job.primitive {
+                    Primitive::Mesh(_) => None,
+                    Primitive::Callback(_) => calls.next(),
+                };
+                let (own, live) = match call {
+                    None => (part(job, canvas), &[][..]),
+                    Some(Call::Hole(area)) => {
+                        (Some(Part { area: *area, blend: Blend::Clear, mesh: whole }), &[][..])
+                    }
+                    Some(Call::Live(jobs)) => (None, &jobs[..]),
+                    Some(Call::Nothing) => (None, &[][..]),
+                };
+                own.into_iter().chain(live.iter().filter_map(move |job| part(job, canvas)))
+            });
+            every.filter_map(move |part| match area {
+                Some(area) => shared(part.area, area).map(|area| Part { area, ..part }),
+                None => Some(part),
+            })
         };
-        self.meshes.fill(card, parts().map(|part| part.mesh))?;
-        pipeline::empty(card, target);
-        let Some((vertices, indices)) = self.meshes.buffers() else { return Ok(()) };
+        let meshes = if area.is_some() { &mut self.few } else { &mut self.meshes };
+        meshes.fill(card, parts().map(|part| part.mesh))?;
+        pipeline::empty(card, target, area)?;
+        let Some((vertices, indices)) = meshes.buffers() else { return Ok(()) };
         self.pipeline.bind(card, &[Some(target.clone())], canvas.pixels(), canvas.points());
         pipeline::bind_meshes(card, vertices, indices);
         let (mut places, mut bound) = (Places::default(), Bound::default());
@@ -131,29 +169,18 @@ impl Painter {
 }
 
 /// One draw: what egui draws in one go, or the hole.
+#[derive(Clone, Copy)]
 struct Part<'a> {
     area: RECT,
     blend: Blend,
     mesh: &'a Mesh,
 }
 
-/// What is drawn of `job`; none when nothing of it shows. `whole` covers the canvas with nothing, and
-/// `holes` has the next callback's hole.
-fn part<'a>(
-    job: &'a ClippedPrimitive,
-    canvas: Canvas,
-    whole: &'a Mesh,
-    holes: &mut impl Iterator<Item = Option<RECT>>,
-) -> Option<Part<'a>> {
-    match &job.primitive {
-        Primitive::Mesh(mesh) if mesh.indices.is_empty() => None,
-        Primitive::Mesh(mesh) => {
-            Some(Part { area: canvas.area(job.clip_rect)?, blend: Blend::Over, mesh })
-        }
-        Primitive::Callback(_) => {
-            Some(Part { area: holes.next()??, blend: Blend::Clear, mesh: whole })
-        }
-    }
+/// The mesh of `job`; none when nothing of it shows.
+fn part(job: &ClippedPrimitive, canvas: Canvas) -> Option<Part<'_>> {
+    let Primitive::Mesh(mesh) = &job.primitive else { return None };
+    let area = canvas.area(job.clip_rect)?;
+    (!mesh.indices.is_empty()).then_some(Part { area, blend: Blend::Over, mesh })
 }
 
 /// Two triangles over a canvas of `points`, without color or alpha.
@@ -264,6 +291,34 @@ mod tests {
         assert_eq!([at(8, 8), at(24, 24), at(40, 40)], [RED, NOTHING, RED]);
         assert_eq!(at(56, 56), BLUE, "a picture lives through the frame that frees it");
         assert_eq!(frame(&mut card, (vec![], &[]), &jobs)(56, 56), NOTHING, "and no longer");
+    }
+
+    /// The picture of a hover preview stayed bound to be read while the player's thread drew the next one
+    /// into it.
+    #[test]
+    fn nothing_stays_bound_after_a_frame() {
+        let mut card = Offscreen::new().expect("Windows' software renderer");
+        let set = vec![(id(1), plain(RED, 2))];
+        let at = frame(&mut card, (set, &[]), &[shown(square(0.0, 64.0), id(1))]);
+        assert_eq!(at(9, 9), RED);
+        assert_eq!(card.has_bound(), (false, false));
+    }
+
+    /// The noise is the window's own, so its shader is asked, not the tests'.
+    #[test]
+    fn the_noise_lifts_no_colour_above_its_alpha_and_leaves_one_that_was_there() {
+        let mut card = Offscreen::of_window().expect("Windows' software renderer");
+        // Every value between nothing and white, as at the edge of a glyph.
+        let edge = ColorImage::new([2, 1], vec![Color32::TRANSPARENT, Color32::WHITE]);
+        let set = vec![(id(1), ImageDelta::full(edge, TextureOptions::LINEAR))];
+        let at = frame(&mut card, (set, &[]), &[shown(square(0.0, 64.0), id(1))]);
+        for (x, y) in (0..64).flat_map(|x| (0..64).map(move |y| (x, y))) {
+            let [r, g, b, a] = at(x, y);
+            assert!(r.max(g).max(b) <= a, "at {x}, {y}: {:?}", at(x, y));
+        }
+        let light = vec![(id(1), plain([90, 90, 90, 0], 2))];
+        let at = frame(&mut card, (light, &[]), &[shown(square(0.0, 64.0), id(1))]);
+        assert_eq!(at(9, 9), [90, 90, 90, 0]);
     }
 
     #[test]

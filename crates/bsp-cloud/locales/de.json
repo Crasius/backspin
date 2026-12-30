@@ -14,7 +14,6 @@
     "sweep": "Unfertige Uploads abbrechen",
     "unfinished": "Unfertige Uploads auflisten",
     "objects": "Objekte im Bucket auflisten",
-    "versions": "Versionen des Objekts auflisten",
     "delete": "Objekt löschen",
     "read_test": "Testobjekt lesen",
     "ask_test": "Testobjekt abfragen"
@@ -63,7 +62,6 @@
     "answer": "die Antwort war nicht zu verstehen ({why})",
     "other_bytes": "ein gelesener Teilbereich enthielt andere Daten",
     "not_written": "Größe oder ETag stimmen nicht mit dem Geschriebenen überein",
-    "no_version_list": "keine Liste von Versionen",
     "no_part_list": "keine Liste von Teilen",
     "no_upload_list": "keine Liste von Uploads",
     "no_object_list": "keine Liste von Objekten",
@@ -153,22 +151,17 @@
     "file_changed": "die Datei hat sich seit dem Upload geändert",
     "target_changed": "das Ziel hat die Kopie nicht mehr so, wie sie hochgeladen wurde"
   },
-  "fetch": {
-    "stopped": "er wurde gestoppt",
-    "not_written": "die Datei ließ sich nicht schreiben ({error})",
-    "other_bytes": "die Daten im Cloud-Speicher sind nicht die des Clips"
-  },
   "measure": {
     "stopped": "die Messung wurde gestoppt",
     "no_counters": "Die Zähler des Netzwerkadapters lassen sich nicht lesen: {error}.",
     "nothing_sent": "Beim Upload zum Ziel kamen keine Daten an."
   },
   "stream": {
-    "buffering": "Puffert",
     "lost": "Der Cloud-Speicher ist nicht erreichbar. Prüfe die Verbindung und versuche es erneut.",
     "replaced": "Dieser Clip wurde im Cloud-Speicher ersetzt und lässt sich von dort nicht abspielen.",
     "gone": "Dieser Clip ist nicht mehr im Cloud-Speicher.",
     "refused": "Der Cloud-Speicher hat den Zugriff verweigert. Teste die Verbindung in den Cloud-Einstellungen.",
+    "unusable": "Der Cloud-Speicher gibt keine Teile dieses Clips heraus, deshalb lässt er sich von dort nicht abspielen. Hol ihn auf diesen PC zurück, um ihn anzusehen.",
     "cache_failed": "Der Cache-Ordner für Cloud-Clips ließ sich nicht beschreiben. Prüfe das Laufwerk."
   },
   "age": {

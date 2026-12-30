@@ -7,14 +7,15 @@
 //!   packets a frame there with it and 0.99 without, and took 111 us of the engine's time a frame
 //!   against 93 \[measured: `e2e_each_part_prints_what_it_submits`\]. It also was a set of
 //!   textures of the frame's size. So the surface stays out of WGC's pool until the card has read
-//!   it ([`CaptureLease`], [`Held`]).
+//!   it ([`Arrival`], [`CaptureLease`], [`Held`]).
 //! - **Given back when it was read.** A pass that is queued has read nothing yet: beside a game
 //!   that fills the card it runs milliseconds later, and Windows would compose the next picture
-//!   into a surface it is still to read. So a surface some pass reads waits in [`Held`] until the
-//!   card is past that pass, which the video thread looks at whenever it is awake
-//!   (`bsp_gpu::Reads`); one no pass read, a frame the pacer left out, goes back at once. The view
-//!   it was read through goes first: a view is made for each frame, 4 us of the callback, because
-//!   one kept from frame to frame would hold the surface while it is WGC's.
+//!   into a surface it is still to read. Only the video thread queues work that reads a surface, and
+//!   from then on the surface is a [`CaptureLease`], which waits in [`Held`] until the card is past
+//!   that work (`bsp_gpu::Reads`). One nothing reads yet goes back at once: a frame that is pushed
+//!   out of the hand-off or waits there at the end, one the pacer left out. The view it was read
+//!   through goes first: a view is made for each frame, 4 us of the callback, because one kept from
+//!   frame to frame would hold the surface while it is WGC's.
 //! - **Depth.** The video thread is late when the processors or the card are busy, and WGC then
 //!   often brings several frames at once. In 5 end-to-end runs on a PC at 70 to 100 % load it was
 //!   away from the hand-off for up to 91 ms; against its absences a hand-off of two frames loses
@@ -26,10 +27,10 @@
 //!   144 fps: `e2e_each_part_prints_what_it_costs_a_load`\]. So four would do while nothing is
 //!   late, and the three on top are for the absences of the video thread.
 //! - **A surface that may not be read.** No document promises that a shader may read a surface of
-//!   the pool. One that refuses is read from a copy, which is decided once for a pool (its size and
-//!   format): the copies then are as many textures as surfaces are out at once.
-//! - **The newest frame** ([`NewestFrame`]) is the newest one the video thread can read, for the
-//!   stuck check (`crate::health`): a capture whose frames all fail delivers nothing.
+//!   the pool. Each is asked, and one that refuses is read from a copy the video thread queues when it
+//!   takes the frame ([`Copies`]): as many textures as surfaces are out at once.
+//! - **The newest frame** ([`NewestFrame`]) is the newest one the passes can read, for the stuck
+//!   check (`crate::health`): a capture whose frames all fail delivers nothing.
 //! - **Size and colour.** A content that changes its size and a rebuild of the session
 //!   (`bsp_capture::CaptureSession::rebuild`) that finds the display's colour mode changed bring
 //!   surfaces of another size or format; those on the way keep theirs. Each frame carries its
@@ -42,7 +43,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use bsp_capture::{CaptureBuffer, CapturedFrame};
 use bsp_gpu::{CaptureTexture, GpuDevice, GpuError, Reads, surface_size};
 use bsp_model::time::Timestamp;
-use bsp_model::units::{CaptureFormat, FrameSize};
+use bsp_model::units::FrameSize;
 
 use crate::frame::handoff::HandOff;
 use crate::stats::StageCounters;
@@ -51,8 +52,31 @@ use crate::stats::StageCounters;
 pub(crate) const CAPTURE_DEPTH: usize = 4;
 /// WGC's buffers (module doc, Buffers).
 pub(crate) const CAPTURE_BUFFERS: u32 = 7;
-/// [`CAPTURE_BUFFERS`] as a length.
-const BUFFERS: usize = CAPTURE_BUFFERS as usize;
+
+/// The surfaces that can be out at once: a pool's, and those of the one before it that a rebuild left
+/// with frames out (`bsp_capture`, module `pool`).
+const MOST_OUT: usize = 2 * CAPTURE_BUFFERS as usize;
+
+/// A frame as the capture hands it on: nothing reads its surface yet, so it goes back to WGC when it
+/// drops.
+pub(crate) struct Arrival {
+    /// Before the buffer, so it goes first (module doc, Given back when it was read); `None` for a
+    /// surface no shader may read.
+    view: Option<CaptureTexture>,
+    frame: CapturedFrame,
+}
+
+impl Arrival {
+    /// When the frame was captured.
+    pub(crate) fn time(&self) -> Timestamp {
+        self.frame.time
+    }
+
+    /// The picture's size.
+    pub(crate) fn size(&self) -> FrameSize {
+        self.frame.size
+    }
+}
 
 /// What a pass reads a captured frame through.
 enum View {
@@ -61,9 +85,9 @@ enum View {
     Copy(Arc<CaptureTexture>),
 }
 
-/// A captured frame on its way to the conversion. Its buffer goes back to WGC when this drops.
+/// A captured frame the video thread queues work on. It goes back through [`Held`].
 pub(crate) struct CaptureLease {
-    /// Before the buffer, so it goes first (module doc, Given back when it was read).
+    /// As [`Arrival::view`].
     view: View,
     _buffer: CaptureBuffer,
 }
@@ -75,55 +99,96 @@ impl CaptureLease {
             View::Copy(texture) => texture,
         }
     }
+}
 
-    /// The picture's size.
-    pub(crate) fn size(&self) -> FrameSize {
-        self.texture().size()
+/// The copies of surfaces no shader may read (module doc), on the video thread.
+pub(crate) struct Copies {
+    device: Arc<GpuDevice>,
+    newest: Arc<NewestFrame>,
+    textures: Vec<Arc<CaptureTexture>>,
+    is_logged: bool,
+}
+
+impl Copies {
+    pub(crate) fn new(device: Arc<GpuDevice>, newest: Arc<NewestFrame>) -> Self {
+        Self { device, newest, textures: Vec::new(), is_logged: false }
     }
 
-    /// The card reads the surface even if no pass does: a copy of it is queued.
-    fn is_copied(&self) -> bool {
-        matches!(self.view, View::Copy(_))
+    /// `arrival` as the passes read it. On an error nothing was queued.
+    pub(crate) fn lease(&mut self, arrival: Arrival) -> Result<CaptureLease, GpuError> {
+        let Arrival { view, frame } = arrival;
+        if let Some(view) = view {
+            // Surfaces that can be read need no copies any more.
+            self.textures = Vec::new();
+            return Ok(CaptureLease { view: View::Surface(view), _buffer: frame.buffer });
+        }
+        let copy = self.copy(&frame)?;
+        self.newest.set(frame.time);
+        if !std::mem::replace(&mut self.is_logged, true) {
+            tracing::warn!("captured frames are read from a copy: no shader may read the surfaces");
+        }
+        Ok(CaptureLease { view: View::Copy(copy), _buffer: frame.buffer })
+    }
+
+    /// Queues a copy of the frame's surface into a texture nobody uses.
+    fn copy(&mut self, frame: &CapturedFrame) -> Result<Arc<CaptureTexture>, GpuError> {
+        let CapturedFrame { ref buffer, size, format, .. } = *frame;
+        let shape = (surface_size(buffer.texture()), format);
+        // The others are of a former pool.
+        self.textures.retain(|copy| (copy.surface_size(), copy.format()) == shape);
+        // One no lease holds, else a new one: at most as many as buffers are out.
+        let free = self.textures.iter().position(|copy| Arc::strong_count(copy) == 1);
+        let mut copy = match free.map(|at| self.textures.swap_remove(at)) {
+            Some(copy) => copy,
+            None => Arc::new(CaptureTexture::to_copy_into(&self.device, buffer.texture(), format)?),
+        };
+        if let Some(texture) = Arc::get_mut(&mut copy) {
+            texture.copy_from(&self.device, buffer.texture(), size)?;
+        }
+        self.textures.push(Arc::clone(&copy));
+        Ok(copy)
     }
 }
 
 /// The frames the card still reads (module doc, Given back when it was read), on the video thread.
-pub(crate) struct Held {
-    device: Arc<GpuDevice>,
-    reads: Reads<CaptureLease>,
-}
+pub(crate) struct Held(Reads<CaptureLease>);
 
 impl Held {
     pub(crate) fn new(device: Arc<GpuDevice>) -> Result<Self, GpuError> {
-        Ok(Self { reads: Reads::new(&device, BUFFERS)?, device })
+        Reads::new(device, MOST_OUT).map(Self)
     }
 
     /// The video thread is done with `lease`; a pass it queued reads it if `is_read`.
     pub(crate) fn done(&mut self, lease: CaptureLease, is_read: bool) {
-        if is_read || lease.is_copied() {
-            self.reads.hold(&self.device, lease);
+        if is_read || matches!(lease.view, View::Copy(_)) {
+            self.0.hold(lease);
         }
     }
 
     /// Gives back what the card has read; never waits.
     pub(crate) fn give_back(&mut self) {
-        self.reads.give_back(&self.device);
+        self.0.give_back();
+    }
+
+    /// The thread is about to sleep: the card gets the work it is to be past, and is asked if nothing
+    /// else tells of it (`bsp_gpu::Reads`). Whether frames are still out, to look after.
+    pub(crate) fn ask(&mut self) -> bool {
+        self.0.ask();
+        !self.0.is_empty()
     }
 
     /// Waits until the card has read everything and gives it back: the thread ends.
     pub(crate) fn finish(&mut self) {
-        if let Err(error) = self.reads.finish(&self.device) {
-            tracing::warn!("the capture's last frames go back unread: {error}");
+        if let Err(error) = self.0.finish() {
+            tracing::warn!("the capture's last frames go back without the card's answer: {error}");
         }
     }
 }
 
-/// A frame as the capture hands it on, and when it was captured.
-pub(crate) type Arrival = (CaptureLease, Timestamp);
 pub(crate) type CaptureHandOff = HandOff<Arrival, CAPTURE_DEPTH>;
 
-/// When the newest frame the video thread can read was captured (module doc), written by the
-/// callback and read by the health tick.
+/// When the newest frame the passes can read was captured (module doc), written where that is known,
+/// the callback or for a copy the video thread, and read by the health tick.
 #[derive(Debug)]
 pub(crate) struct NewestFrame(AtomicI64);
 
@@ -151,10 +216,6 @@ pub(crate) struct CaptureSink {
     out: Arc<CaptureHandOff>,
     newest: Arc<NewestFrame>,
     counters: Arc<StageCounters>,
-    /// The surfaces no shader may read, by their size and format (module doc, A surface that may
-    /// not be read), and the textures their copies go into.
-    refused: Option<(FrameSize, CaptureFormat)>,
-    copies: Vec<Arc<CaptureTexture>>,
     /// The first failure is logged; later ones are only counted.
     logged: bool,
 }
@@ -166,7 +227,7 @@ impl CaptureSink {
         newest: Arc<NewestFrame>,
         counters: Arc<StageCounters>,
     ) -> Self {
-        Self { device, out, newest, counters, refused: None, copies: Vec::new(), logged: false }
+        Self { device, out, newest, counters, logged: false }
     }
 
     pub(crate) fn on_frame(&mut self, frame: CapturedFrame) {
@@ -189,56 +250,26 @@ impl CaptureSink {
                 return;
             }
         };
-        self.newest.set(frame.time);
-        let lease = CaptureLease { view, _buffer: frame.buffer };
-        if let Some(evicted) = self.out.push((lease, frame.time)) {
+        if view.is_some() {
+            self.newest.set(frame.time);
+        }
+        if let Some(evicted) = self.out.push(Arrival { view, frame }) {
             StageCounters::bump(&self.counters.dropped);
             drop(evicted);
         }
     }
 
-    /// The view of the frame's surface, or of a copy of one no shader may read (module doc).
-    fn view(&mut self, frame: &CapturedFrame) -> Result<View, GpuError> {
+    /// The view of the frame's surface; `None` for one no shader may read (module doc).
+    fn view(&self, frame: &CapturedFrame) -> Result<Option<CaptureTexture>, GpuError> {
         let CapturedFrame { ref buffer, size, format, .. } = *frame;
-        let pool = (surface_size(buffer.texture()), format);
-        if self.refused != Some(pool) {
-            match CaptureTexture::of_surface(&self.device, buffer.texture(), size, format) {
-                Ok(view) => {
-                    if self.refused.take().is_some() {
-                        self.copies = Vec::new();
-                    }
-                    return Ok(View::Surface(view));
-                }
-                // Another format or size than the frame says: no copy reads that either.
-                Err(error @ (GpuError::FormatMismatch { .. } | GpuError::SizeMismatch { .. })) => {
-                    return Err(error);
-                }
-                Err(error) => {
-                    self.copies = Vec::new();
-                    let copy = self.copy(frame)?;
-                    tracing::warn!("captured frames are read from a copy: {error}");
-                    self.refused = Some(pool);
-                    return Ok(copy);
-                }
+        match CaptureTexture::of_surface(&self.device, buffer.texture(), size, format) {
+            Ok(view) => Ok(Some(view)),
+            // Another format or size than the frame says: no copy reads that either.
+            Err(error @ (GpuError::FormatMismatch { .. } | GpuError::SizeMismatch { .. })) => {
+                Err(error)
             }
+            Err(_refused) => Ok(None),
         }
-        self.copy(frame)
-    }
-
-    /// A copy of the frame's surface in a texture nobody uses.
-    fn copy(&mut self, frame: &CapturedFrame) -> Result<View, GpuError> {
-        let CapturedFrame { ref buffer, size, format, .. } = *frame;
-        // One no lease holds, else a new one: at most as many as buffers are out.
-        let free = self.copies.iter().position(|copy| Arc::strong_count(copy) == 1);
-        let mut copy = match free.map(|at| self.copies.swap_remove(at)) {
-            Some(copy) => copy,
-            None => Arc::new(CaptureTexture::to_copy_into(&self.device, buffer.texture(), format)?),
-        };
-        if let Some(texture) = Arc::get_mut(&mut copy) {
-            texture.copy_from(&self.device, buffer.texture(), size)?;
-        }
-        self.copies.push(Arc::clone(&copy));
-        Ok(View::Copy(copy))
     }
 
     fn log_once(&mut self, error: &GpuError) {

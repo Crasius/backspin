@@ -397,7 +397,12 @@ impl Node {
 
     /// Whether what stood in an area before has a place in it ([`Kind::Original`]).
     pub fn holds_original(&self) -> bool {
-        self.kind == Kind::Original || self.children.iter().any(Self::holds_original)
+        self.holds(&Kind::Original)
+    }
+
+    /// Whether a node of this kind is in it.
+    pub fn holds(&self, kind: &Kind) -> bool {
+        self.kind == *kind || self.children.iter().any(|own| own.holds(kind))
     }
 
     /// The regions and areas in it from top to bottom, each with what it is about.

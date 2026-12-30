@@ -13,7 +13,6 @@
 //!   code), decodes video on the GPU's own decoder and nowhere else (`bsp_decode`; a clip the GPU
 //!   does not take fails with the refusal's sentence, [`FailReason::Video`]), decodes the audio
 //!   tracks' AAC into one lock-free ring per track, and opens the output device.
-//!   [`ClipInfo::backend`] says whose decoder a clip got.
 //! - **The output callback** (`audio::mixer`, cpal's realtime thread) mixes the rings with each
 //!   track's gain and is the clock: what it has handed to the device, minus the device's latency,
 //!   is what the user hears (`clock`).
@@ -88,7 +87,6 @@ mod audio;
 mod clock;
 mod decode;
 mod due;
-pub mod hardware;
 pub mod peaks;
 mod player;
 mod rate;
@@ -106,7 +104,7 @@ bsp_i18n::catalog!("en", "de", "es");
 
 pub use audio::gain;
 pub use decode::{ClipSource, FileBytes, Sound, Wake};
-pub use player::{Env, Player, REST};
+pub use player::{Env, Head, Marks, Player, REST};
 pub use rate::{Rate, Speed};
 #[cfg(feature = "test-support")]
 pub use render::Samples;

@@ -1,6 +1,7 @@
 //! A test's buffer without threads: everything the control thread does with a run's buffer, with no
 //! device, capture, encoder or audio behind it.
 
+use std::cell::RefCell;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -8,14 +9,17 @@ use bsp_model::time::Timestamp;
 
 use super::resume::{self, Card};
 use super::{Live, LiveStart, capture};
+use crate::audio::AudioTracks;
 use crate::clips::timeline::SessionSpecs;
 use crate::frame::content::ContentWatch;
 use crate::frame::encode::{DeviceLoss, EncoderHealth};
 use crate::frame::pacing::OutputSize;
 use crate::frame::tone::ToneLatch;
+use crate::frame::video::VideoStage;
 use crate::recording::AudioFeeds;
 use crate::recording::feed::{FeedProducer, Stream};
 use crate::ring::SharedRing;
+use crate::ring::order::{Answer, Answers, Wake, answers};
 
 /// The feeds a test's buffer without threads took ([`Live::without_threads`]), held as its encoder
 /// and audio threads would hold them. A dropped feed is its stream's end, so without this the
@@ -24,6 +28,20 @@ use crate::ring::SharedRing;
 pub(super) struct Took {
     pub(super) video: Option<FeedProducer>,
     pub(super) audio: AudioFeeds,
+    /// What clips wait for, one answer per stream each, while the test gives them itself
+    /// ([`Live::answer_by_hand`]).
+    by_hand: Option<RefCell<Vec<Vec<Answer>>>>,
+}
+
+impl Took {
+    /// [`super::stages::ask`] of a buffer without threads: nothing is on its way, unless the test
+    /// says so.
+    pub(super) fn ask(&self, wake: &Wake) -> Option<Arc<Answers>> {
+        let asked = self.by_hand.as_ref()?;
+        let (answer, answers) = answers(Arc::clone(wake));
+        asked.borrow_mut().push(vec![answer.clone(), answer]);
+        Some(answers)
+    }
 }
 
 impl Live {
@@ -76,11 +94,35 @@ impl Live {
         }
     }
 
+    /// A buffer of the test's own threads, which end as a run's do (`super::stages`).
+    pub(crate) fn of_stages(
+        (ring, specs): (Arc<SharedRing>, Arc<SessionSpecs>),
+        video: VideoStage,
+        audio: AudioTracks,
+    ) -> Self {
+        let stages = Self::without_threads(ring, specs);
+        Self { threadless: None, video: Some(video), audio: Some(audio), ..stages }
+    }
+
     /// A frame at `at` for the recording that runs, as the encoder hands it on; `false` when none
     /// takes it.
     pub(crate) fn record(&mut self, at: Timestamp, keyframe: bool) -> bool {
         let feed = self.threadless.as_mut().and_then(|took| took.video.as_mut());
         feed.is_some_and(|video| video.push(Stream::Video, at, keyframe, &[7; 64]))
+    }
+
+    /// From now on each clip waits for a picture and for sound until the test gives the answers it
+    /// takes here ([`Live::asked`]).
+    pub(crate) fn answer_by_hand(&mut self) {
+        if let Some(took) = self.threadless.as_mut() {
+            took.by_hand = Some(RefCell::default());
+        }
+    }
+
+    /// The answers of the oldest clip that waits for the test: the video's and the sound's.
+    pub(crate) fn asked(&self) -> Vec<Answer> {
+        let asked = self.threadless.as_ref().and_then(|took| took.by_hand.as_ref());
+        asked.map(|asked| asked.borrow_mut().remove(0)).expect("answers by hand")
     }
 
     /// The next `tries` resume tries of a buffer without threads fail as the device rebuild's

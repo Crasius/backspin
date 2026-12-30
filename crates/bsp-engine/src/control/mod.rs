@@ -25,9 +25,10 @@
 //!
 //! The session state machine ([`session`]) decides what each input does to a run; [`effects`]
 //! carries out its effects on the holder's pipeline ([`live`]) and the recordings, and hands the
-//! capture from run to run; [`clips`] saves clips, routes each event to the run of the game its
-//! source names and takes the disk thread's reports; [`sources`] runs what hears the games beside
-//! their pictures (stats files, logs, match reports) and tells what each game's sources do now;
+//! capture from run to run; [`clips`] saves clips ([`cuts`]: once their last moment is there),
+//! routes each event to the run of the game its source names and takes the disk thread's reports;
+//! [`sources`] runs what hears the games beside their pictures (stats files, logs, match reports)
+//! and tells what each game's sources do now;
 //! [`games`] keeps the catalog and the detected games in step;
 //! [`addons`] takes what the add-ons say and want; [`meter`] runs the Audio page's microphone meter
 //! while the app asks for it; [`scope`] holds which processes and games the engine sees (all of
@@ -58,7 +59,7 @@ pub(crate) use run::front::MAX_RUNS;
 pub(crate) use scope::Scope;
 #[cfg(test)]
 pub(crate) use {
-    live::probe,
+    live::{Live, probe, stages},
     scope::{ScriptedFocus, TestStages},
 };
 
@@ -118,6 +119,7 @@ use crate::recording::writer::RecordingOutcome;
 use crate::stats::StageCounters;
 use crate::stats_files::{Arrival, StatsWatch};
 
+use self::clips::cuts;
 use self::run::Run;
 use self::run::front::Front;
 use self::session::Input;
@@ -161,6 +163,14 @@ pub(crate) enum ControlMessage {
         run: u64,
         outcome: RecordingOutcome,
     },
+    /// The pictures of recording `run` ended before it did, with the one of `at`; it waits for the
+    /// sound of then (`crate::recording::writer`, End).
+    PicturesEnded {
+        run: u64,
+        at: Timestamp,
+    },
+    /// A thread answered a cut; only a wake-up, the cut holds the answers ([`cuts`]).
+    Cut,
     /// A level of the microphone meter ([`meter`]).
     MicLevel(MicLevel),
     /// The add-on host said something; only a wake-up ([`addons`]).
@@ -284,6 +294,8 @@ struct Control {
     codes: GameCodes,
     /// The payloads of the push games on their way through their code ([`sources::push`]).
     payloads: Payloads,
+    /// The clips that wait for their last moment ([`cuts`]).
+    cuts: cuts::Cuts,
     /// What waits for something a game said before it ([`late`]).
     late: late::Late,
     /// What add-ons say is true of the running games ([`crate::clips::known`]).
@@ -356,6 +368,7 @@ impl Control {
             patience: HANGS_AFTER,
             codes,
             payloads,
+            cuts: cuts::Cuts::default(),
             late,
             known: Known::default(),
             addons: addons::Addons::new(tell, runs),
@@ -423,10 +436,15 @@ impl Control {
     }
 
     /// How long to wait for a message: no limit before the first settings, a quarter second
-    /// while a game runs, the next watcher scan otherwise.
+    /// while a game runs, less when a clip waits no longer than that, the next watcher scan
+    /// otherwise.
     fn wait(&self) -> Option<Duration> {
         self.sent.as_ref()?;
-        Some(if self.runs.is_empty() { scan_wait() } else { GAME_WAIT })
+        let wait = if self.runs.is_empty() { scan_wait() } else { GAME_WAIT };
+        let until = self.cuts.until().map(|until| until.since(self.clock.now()));
+        let until =
+            until.map(|left| Duration::from_nanos(left.as_hns().max(0).cast_unsigned() * 100));
+        Some(until.map_or(wait, |left| left.min(wait)))
     }
 
     /// The place of the run of `game`.
@@ -471,6 +489,7 @@ impl Control {
             | ControlMessage::Addons
             | ControlMessage::Colour
             | ControlMessage::Shutdown => {}
+            ControlMessage::Cut => cuts::follow(self),
             ControlMessage::Command(command) => self.command(&command),
             ControlMessage::Gsi(game, said, at) => clips::gsi_said(self, &game, *said, at),
             ControlMessage::Poll(update, at) => polls::update(self, &update, at),
@@ -484,6 +503,7 @@ impl Control {
             ControlMessage::Recording { run, outcome } => {
                 effects::recording_ended(self, run, outcome);
             }
+            ControlMessage::PicturesEnded { run, at } => effects::pictures_ended(self, run, at),
             ControlMessage::MicLevel(level) => {
                 if self.mic_meter.is_running() {
                     (self.sink)(PipelineEvent::MicLevel(level));
@@ -495,7 +515,7 @@ impl Control {
     fn command(&mut self, command: &PipelineCommand) {
         let what = command.label();
         let result = match command {
-            PipelineCommand::SaveClip { length, at } => clips::save_manual(self, *length, *at),
+            PipelineCommand::SaveClip { length, at } => cuts::save_manual(self, *length, *at),
             PipelineCommand::ToggleReplayBuffer => self.toggle(Input::ToggleBuffer, what),
             PipelineCommand::StartRecording { at } => match self.recording_id() {
                 Some(_) => Ok(()),

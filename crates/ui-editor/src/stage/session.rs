@@ -433,12 +433,7 @@ impl Session {
 
     /// The fraction of the clip `at` stands at.
     pub fn fraction(&self, at: TimeSpan) -> f32 {
-        let duration = self.duration().as_secs_f64();
-        if duration <= 0.0 {
-            0.0
-        } else {
-            ui_theme::narrow((at.as_secs_f64() / duration).clamp(0.0, 1.0))
-        }
+        share(at, self.duration())
     }
 
     /// The time at `fraction` of the clip.
@@ -485,4 +480,10 @@ impl Session {
         self.moments = moments::with_told(own, &sidecar.kinds, &self.told);
         self.groups = moments::groups(&self.moments);
     }
+}
+
+/// The fraction `at` is of `length`.
+pub(super) fn share(at: TimeSpan, length: TimeSpan) -> f32 {
+    let length = length.as_secs_f64();
+    if length <= 0.0 { 0.0 } else { ui_theme::narrow((at.as_secs_f64() / length).clamp(0.0, 1.0)) }
 }

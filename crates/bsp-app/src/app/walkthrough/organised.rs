@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use backspin_contract::clip::Time;
-use backspin_contract::link::{AddonState, FromHost, ToHost};
+use backspin_contract::link::{AddonState, FromHost, ToHost, Whose};
 use backspin_contract::message::ViewId;
 use bsp_addon_stage::Stage;
 use bsp_model::collection::CollectionId;
@@ -128,7 +128,7 @@ impl Both {
                 is_own
             }
             ToHost::Hide(view) | ToHost::Act { view, .. } => views.contains(view),
-            ToHost::Run { addon, .. } | ToHost::Switch { addon, .. } => addon == ORGANISE,
+            ToHost::Run(Whose { addon, .. }) | ToHost::Switch { addon, .. } => addon == ORGANISE,
             ToHost::Answer { ask, .. } => asks.contains(ask),
             ToHost::ClipsChanged(_) | ToHost::Language(_) | ToHost::Day => return None,
             _ => false,

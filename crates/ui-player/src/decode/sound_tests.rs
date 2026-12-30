@@ -85,6 +85,31 @@ fn a_play_that_waits_for_its_picture_keeps_the_output_running() {
     assert_eq!(rig.hear(), 960, "it sounds without another word to the thread");
 }
 
+/// Nobody sees a long clip play, so nothing asks the player to look before its end: it hears when the
+/// sound leads its clock no longer.
+#[test]
+fn the_player_hears_once_that_the_sound_ended_or_lost_its_device() {
+    let mut rig = Rig::new("sound-over");
+    rig.shared.play(1);
+    rig.play(1);
+    let mut told = 0;
+    while rig.shared.reading().is_none_or(|reading| !reading.drained) {
+        assert_eq!(told, 0, "it still sounds");
+        rig.hear();
+        told += u32::from(rig.part.service(&rig.file));
+    }
+    assert_eq!(told, 1, "it played out");
+    assert!(!rig.part.service(&rig.file), "told already");
+
+    rig.shared.play(2);
+    rig.play(2);
+    assert_eq!(rig.hear(), 960);
+    assert!(!rig.part.service(&rig.file));
+    rig.shared.set_device(Device::Failed);
+    assert!(rig.part.service(&rig.file), "no device takes it");
+    assert!(!rig.part.service(&rig.file), "told already");
+}
+
 #[test]
 fn a_pause_that_faded_out_stops_the_output_and_a_device_that_went_meanwhile_is_replaced() {
     let mut rig = Rig::new("rested-sound");

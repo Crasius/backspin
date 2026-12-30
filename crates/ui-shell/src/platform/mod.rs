@@ -4,14 +4,18 @@
 pub(crate) mod compile;
 #[cfg(test)]
 pub(crate) mod hand;
+#[cfg(test)]
+pub(crate) mod stuck;
 
 pub(crate) mod bell;
 pub(crate) mod chain;
 pub(crate) mod edge;
+pub(crate) mod kept;
 pub(crate) mod meshes;
 pub(crate) mod pictures;
 pub(crate) mod pipeline;
 pub(crate) mod press;
+pub(crate) mod readback;
 pub(crate) mod tree;
 
 #[cfg(any(test, feature = "test-support"))]

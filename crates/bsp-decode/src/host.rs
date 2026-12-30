@@ -1,7 +1,6 @@
-//! Pictures in system memory: what AMF and oneVPL hand out, what an NVDEC frame downloads to,
-//! and what the pattern backend draws ([`HostPicture`]); as bsp-media's [`Frame`] for the stills,
-//! whose scaling and RGBA conversion bsp-media keeps, and for the player's renderer. The planes
-//! move over as they are, 4:2:0 ([`Frame::yuv420`]) and 4:4:4 ([`Frame::full_chroma`]) alike.
+//! Pictures in system memory ([`HostPicture`]): what a frame on the card is copied down to and what the
+//! pattern backend draws. The planes move into bsp-media's [`Frame`] as they are, 4:2:0
+//! ([`Frame::yuv420`]) and 4:4:4 ([`Frame::full_chroma`]) alike.
 
 use bsp_media::Frame;
 

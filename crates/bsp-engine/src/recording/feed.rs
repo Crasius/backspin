@@ -10,9 +10,10 @@
 //! - **End.** The writer ends when the producer is gone and every record is read. A producer
 //!   that ends the video before the recording stops says why ([`FeedProducer::cut`]): the device
 //!   did not come back (`control::live`, Device loss), the capture of a parked buffer the
-//!   recording waited for did not come back (`control::live`, A recording waits) or the video's
-//!   format changed under the recording (`crate::ring`, Generations). The writer then ends the
-//!   file at the video's end.
+//!   recording waited for did not come back (`control::live`, A recording waits), the video's
+//!   format changed under the recording (`crate::ring`, Generations) or its last frames failed in
+//!   the encoder. The writer then ends the file at the video's end. A sound track says so too when
+//!   its last chunks are missing, which the recording's result names.
 //! - **Wake.** The producer owns the writer's thread ([`FeedProducer::wakes`]) and unparks it when
 //!   there is work worth a wake: after a video keyframe, which closes the fragment before it, once
 //!   a quarter of the feed came since the last wake, after an overflow and when it goes, cut or
@@ -33,6 +34,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::thread::Thread;
 
 use bsp_i18n::t;
+use bsp_media::codec::FrameSample;
 use bsp_model::clip::AudioTrackKind;
 use bsp_model::time::Timestamp;
 
@@ -65,6 +67,10 @@ pub(crate) enum Cut {
     /// The recording waited for its parked buffer's resume, and the resume's tries are spent
     /// (`control::live`, A recording waits).
     CaptureLost,
+    /// The encoder failed with the last of the stream, which the recording ends without.
+    Failed,
+    /// The track brought no sound any more, and its encoder kept the last of it.
+    Silent,
 }
 
 impl Cut {
@@ -74,6 +80,8 @@ impl Cut {
             Self::DeviceLost => t!("recording.device_lost"),
             Self::FormatChanged => t!("recording.format_changed"),
             Self::CaptureLost => t!("recording.capture_lost"),
+            Self::Failed => t!("lost.failed"),
+            Self::Silent => t!("lost.silent"),
         }
     }
 
@@ -82,6 +90,8 @@ impl Cut {
             Self::DeviceLost => 1,
             Self::FormatChanged => 2,
             Self::CaptureLost => 3,
+            Self::Failed => 4,
+            Self::Silent => 5,
         }
     }
 
@@ -90,6 +100,8 @@ impl Cut {
             1 => Some(Self::DeviceLost),
             2 => Some(Self::FormatChanged),
             3 => Some(Self::CaptureLost),
+            4 => Some(Self::Failed),
+            5 => Some(Self::Silent),
             _ => None,
         }
     }
@@ -154,14 +166,35 @@ impl FeedProducer {
         self.writer = Writer(Some(writer));
     }
 
-    /// Appends one record; `false` when it does not fit: the feed is marked overflowed and the
-    /// caller drops it.
+    /// Appends one record of `stream` ([`Self::append`]).
     pub(crate) fn push(
         &mut self,
         stream: Stream,
         pts: Timestamp,
         keyframe: bool,
         data: &[u8],
+    ) -> bool {
+        self.append(stream, pts, keyframe, FrameSample::Whole(data))
+    }
+
+    /// Appends a frame of the video ([`Self::append`]).
+    pub(crate) fn push_video(
+        &mut self,
+        pts: Timestamp,
+        keyframe: bool,
+        sample: FrameSample<'_>,
+    ) -> bool {
+        self.append(Stream::Video, pts, keyframe, sample)
+    }
+
+    /// Appends one record; `false` when it does not fit: the feed is marked overflowed and the
+    /// caller drops it.
+    fn append(
+        &mut self,
+        stream: Stream,
+        pts: Timestamp,
+        keyframe: bool,
+        data: FrameSample<'_>,
     ) -> bool {
         let header = encode_header(stream, pts, keyframe, data.len());
         let total = HEADER + data.len();
@@ -171,7 +204,9 @@ impl FeedProducer {
             return false;
         };
         let (first, second) = chunk.as_mut_slices();
-        scatter([&header, data], first, second);
+        let mut halves = Halves { out: first, next: second };
+        halves.put(&header);
+        data.each(|part| halves.put(part));
         chunk.commit_all();
         self.unannounced += total;
         if keyframe || self.unannounced >= self.ring.buffer().capacity() / 4 {
@@ -236,6 +271,11 @@ impl FeedConsumer {
         Some(taken)
     }
 
+    /// The producer is gone.
+    pub(crate) fn is_abandoned(&self) -> bool {
+        self.ring.is_abandoned()
+    }
+
     /// The producer is gone and every record was read.
     pub(crate) fn is_finished(&self) -> bool {
         self.ring.is_abandoned() && self.ring.is_empty()
@@ -252,24 +292,23 @@ impl FeedConsumer {
     }
 }
 
-/// Copies `parts` one after the other into `first`, then `second` (a ring chunk's two halves,
-/// together exactly as long as the parts).
-fn scatter(parts: [&[u8]; 2], first: &mut [u8], second: &mut [u8]) {
-    let mut halves = [first, second].into_iter();
-    let mut out: &mut [u8] = &mut [];
-    for mut part in parts {
-        while !part.is_empty() {
-            if out.is_empty() {
-                let Some(next) = halves.next() else { return };
-                out = next;
-                continue;
+/// What is left of a ring chunk's two halves, together exactly as long as the record.
+struct Halves<'a> {
+    out: &'a mut [u8],
+    next: &'a mut [u8],
+}
+
+impl Halves<'_> {
+    /// Copies `part` behind what is there.
+    fn put(&mut self, part: &[u8]) {
+        let (now, rest) = part.split_at(part.len().min(self.out.len()));
+        for (half, part) in [(&mut self.out, now), (&mut self.next, rest)] {
+            if let Some(place) = half.split_off_mut(..part.len()) {
+                place.copy_from_slice(part);
             }
-            let n = part.len().min(out.len());
-            let (head, tail) = std::mem::take(&mut out).split_at_mut(n);
-            let (now, rest) = part.split_at(n);
-            head.copy_from_slice(now);
-            out = tail;
-            part = rest;
+        }
+        if self.out.is_empty() {
+            self.out = std::mem::take(&mut self.next);
         }
     }
 }

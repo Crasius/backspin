@@ -7,12 +7,11 @@
 //! rebuild to hand to the next session or for `close` to drop; `park` takes it out the same way
 //! and leaves the session running without one, its callback handing each frame back unseen, and
 //! `resume` puts a new one in after closing the frames the pool holds from the park. The pool is
-//! closed or made again only once no frame of it is out (`session` module doc, Order at an end).
-//! Nothing waits for that under the lock, since a frame may come back from inside the sink; a new
-//! size is applied by whoever gives the last one back ([`resize`]), and no sink runs until then. A
-//! start that fails hands the sink back the same way ([`Refused`]). Per frame the callback
-//! allocates nothing on the Rust heap; a few COM calls (the frame's content size, stamp and surface
-//! description) and reference counting are all the work besides the sink.
+//! closed or made again only once no frame of it is out (`crate::pool`): made again here, in the
+//! callback, by the first arrival that finds none out ([`Delivery::make_again`]), and no frame is
+//! handed on until then. A start that fails hands the sink back the same way ([`Refused`]). Per frame
+//! the callback allocates nothing on the Rust heap; a few COM calls (the frame's content size, stamp
+//! and surface description) and reference counting are all the work besides the sink.
 
 use std::ffi::c_void;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -35,24 +34,31 @@ use windows::Win32::System::WinRT::Direct3D11::{
     CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess,
 };
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
-use windows::core::{AgileReference, IInspectable, Interface, Ref};
+use windows::core::{AgileReference, IInspectable, Interface};
 
 use super::colour;
 use super::desktop::window_of;
+use crate::pool::{CaptureBuffer, LentFrame, Pool};
 use crate::session::{
-    BorderAccess, CaptureBuffer, CaptureCounters, CaptureError, CaptureOptions, CaptureTarget,
-    CapturedFrame, FrameFit, LentFrame, MOST_BUFFERS, SessionSetup,
+    BorderAccess, CaptureCounters, CaptureError, CaptureOptions, CaptureTarget, CapturedFrame,
+    MOST_BUFFERS, SessionSetup,
 };
+use crate::size::{STILL, SizeWatch, shown};
 
 pub(crate) type Sink = Box<dyn FnMut(CapturedFrame) + Send>;
 
-/// What the frame callback needs, behind the one lock: the sink until `close` drops it, and
-/// what a pool recreation needs.
+/// What the frame callback needs, behind the one lock: the sink until `close` drops it, the pool
+/// until the session lets go of it, and what making the pool again needs.
 struct Delivery {
     sink: Option<Sink>,
+    pool: Option<Arc<Pool>>,
     pool_size: SizeInt32,
-    /// The content's other size: no frame is handed on until the pool is made again with it.
-    resizing: Option<SizeInt32>,
+    /// Whether the content's other size held.
+    watch: SizeWatch,
+    /// The size that held: no frame is handed on until the pool is made again with it.
+    wanted: Option<SizeInt32>,
+    /// The stamp of the newest composition.
+    newest: Timestamp,
     /// The Windows Runtime device is not `Send`; its agile reference is, and resolves on WGC's
     /// thread.
     device: AgileReference<IDirect3DDevice>,
@@ -60,16 +66,38 @@ struct Delivery {
     buffers: i32,
 }
 
+impl Delivery {
+    /// Makes the pool again at the size that held, if no frame of it is out (`session` module doc,
+    /// Pool); only the callback calls it, so none goes out meanwhile.
+    fn make_again(&mut self, pool: &Pool, counters: &CaptureCounters) {
+        if let Some(size) = self.wanted
+            && pool.is_whole()
+        {
+            self.wanted = None;
+            if self.recreate(pool, size).is_ok() {
+                counters.recreation();
+            } else {
+                counters.failure();
+            }
+        }
+    }
+
+    fn recreate(&mut self, pool: &Pool, size: SizeInt32) -> windows::core::Result<()> {
+        let device = self.device.resolve()?;
+        pool.frames.Recreate(&device, pixel_format(self.format), self.buffers, size)?;
+        self.pool_size = size;
+        Ok(())
+    }
+}
+
 /// One running capture with its event registrations.
 pub(crate) struct WgcCapture {
     item: GraphicsCaptureItem,
-    pool: Direct3D11CaptureFramePool,
-    session: GraphicsCaptureSession,
+    /// `None` once it was released.
+    pool: Option<Arc<Pool>>,
     frame_token: i64,
     closed_token: i64,
     delivery: Arc<Mutex<Delivery>>,
-    counters: Arc<CaptureCounters>,
-    open: bool,
 }
 
 /// Why [`start`] failed, with the sink handed back for another attempt.
@@ -84,8 +112,7 @@ pub(crate) struct Refused {
 struct Prepared {
     device: IDirect3DDevice,
     item: GraphicsCaptureItem,
-    pool: Direct3D11CaptureFramePool,
-    session: GraphicsCaptureSession,
+    pool: Arc<Pool>,
     setup: SessionSetup,
     size: SizeInt32,
     format: CaptureFormat,
@@ -99,7 +126,7 @@ pub(crate) fn start(
     sink: Sink,
     counters: Arc<CaptureCounters>,
 ) -> Result<(WgcCapture, SessionSetup), Refused> {
-    match prepare(device, target, options) {
+    match prepare(device, target, options, &counters) {
         Ok(prepared) => launch(prepared, sink, counters),
         Err(error) => Err(Refused { error, sink: Some(sink) }),
     }
@@ -109,6 +136,7 @@ fn prepare(
     device: &ID3D11Device,
     target: CaptureTarget,
     options: &CaptureOptions,
+    counters: &Arc<CaptureCounters>,
 ) -> Result<Prepared, CaptureError> {
     if !GraphicsCaptureSession::IsSupported().map_err(api("GraphicsCaptureSession::IsSupported"))? {
         return Err(CaptureError::Unsupported);
@@ -120,16 +148,17 @@ fn prepare(
     let size = SizeInt32 { Width: reported.Width.max(1), Height: reported.Height.max(1) };
     let format = colour::capture_format(target);
     let buffers = i32::try_from((options.buffers as usize).clamp(1, MOST_BUFFERS)).unwrap_or(3);
-    let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
+    let frames = Direct3D11CaptureFramePool::CreateFreeThreaded(
         &device,
         pixel_format(format),
         buffers,
         size,
     )
     .map_err(api("Direct3D11CaptureFramePool::CreateFreeThreaded"))?;
-    let session = pool.CreateCaptureSession(&item).map_err(api("CreateCaptureSession"))?;
+    let session = frames.CreateCaptureSession(&item).map_err(api("CreateCaptureSession"))?;
     let setup = configure(&session, options, size, format);
-    Ok(Prepared { device, item, pool, session, setup, size, format, buffers })
+    let pool = Pool::new(frames, session, Arc::clone(counters));
+    Ok(Prepared { device, item, pool, setup, size, format, buffers })
 }
 
 /// Hands the sink to the prepared session and starts it; on failure the sink comes back.
@@ -138,27 +167,31 @@ fn launch(
     sink: Sink,
     counters: Arc<CaptureCounters>,
 ) -> Result<(WgcCapture, SessionSetup), Refused> {
-    let Prepared { device, item, pool, session, setup, size, format, buffers } = prepared;
+    let Prepared { device, item, pool, setup, size, format, buffers } = prepared;
     let agile = match AgileReference::new(&device) {
         Ok(agile) => agile,
         Err(e) => return Err(Refused { error: api("AgileReference::new")(e), sink: Some(sink) }),
     };
     let delivery = Arc::new(Mutex::new(Delivery {
         sink: Some(sink),
+        pool: Some(Arc::clone(&pool)),
         pool_size: size,
-        resizing: None,
+        watch: SizeWatch::default(),
+        wanted: None,
+        newest: Timestamp::from_hns(0),
         device: agile,
         format,
         buffers,
     }));
-    // Nothing is delivered before StartCapture, so a failure before it finds the sink in place.
-    let refuse = |error| Refused {
-        error,
-        sink: delivery.lock().unwrap_or_else(PoisonError::into_inner).sink.take(),
+    // Nothing is delivered before StartCapture, so a failure before it finds the sink in place. The
+    // pool goes with the last hold on it.
+    let refuse = |error| {
+        let mut delivery = delivery.lock().unwrap_or_else(PoisonError::into_inner);
+        delivery.pool = None;
+        Refused { error, sink: delivery.sink.take() }
     };
     let on_frame = frame_handler(Arc::clone(&delivery), Arc::clone(&counters));
-    let lent = Arc::clone(&counters);
-    let frame_token = match pool.FrameArrived(&on_frame) {
+    let frame_token = match pool.frames.FrameArrived(&on_frame) {
         Ok(token) => token,
         Err(e) => return Err(refuse(api("FrameArrived")(e))),
     };
@@ -170,17 +203,11 @@ fn launch(
         Ok(token) => token,
         Err(e) => return Err(refuse(api("GraphicsCaptureItem::Closed")(e))),
     };
-    let mut capture = WgcCapture {
-        item,
-        pool,
-        session,
-        frame_token,
-        closed_token,
-        delivery: Arc::clone(&delivery),
-        counters: lent,
-        open: true,
-    };
-    if let Err(e) = capture.session.StartCapture() {
+    let started = pool.session.StartCapture();
+    let pool = Some(pool);
+    let mut capture =
+        WgcCapture { item, pool, frame_token, closed_token, delivery: Arc::clone(&delivery) };
+    if let Err(e) = started {
         // What was set up closes here; the sink comes back with the start's error.
         let (sink, _closed_with_the_failure) = capture.release();
         return Err(Refused { error: api("StartCapture")(e), sink });
@@ -189,30 +216,22 @@ fn launch(
 }
 
 impl WgcCapture {
-    /// Unregisters the callbacks, waits for one in flight, takes the sink back, waits for the
-    /// frames it handed on, closes the session and the pool. Runs once; later calls do nothing and
-    /// return no sink.
+    /// Unregisters the callbacks, waits for one in flight, takes the sink back and lets go of the
+    /// pool, which closes with its session unless a frame is still out (`crate::pool`, The end).
+    /// Runs once; later calls do nothing and return no sink.
     pub(crate) fn release(&mut self) -> (Option<Sink>, Result<(), CaptureError>) {
-        if !self.open {
-            return (None, Ok(()));
-        }
-        self.open = false;
-        let unhooked = self
-            .pool
+        let Some(pool) = self.pool.take() else { return (None, Ok(())) };
+        let unhooked = pool
+            .frames
             .RemoveFrameArrived(self.frame_token)
             .and(self.item.RemoveClosed(self.closed_token));
-        let sink = {
-            let mut delivery = self.delivery.lock().unwrap_or_else(PoisonError::into_inner);
-            delivery.resizing = None;
-            delivery.sink.take()
-        };
-        self.counters.await_all_back();
-        let closed = self.session.Close().and(self.pool.Close());
-        (sink, unhooked.and(closed).map_err(api("closing the capture session")))
+        let mut delivery = self.delivery.lock().unwrap_or_else(PoisonError::into_inner);
+        delivery.pool = None;
+        (delivery.sink.take(), unhooked.map_err(api("ending the capture session")))
     }
 
-    /// [`Self::release`] with the sink dropped first, which tells a consumer behind it to end and
-    /// give its frames back: once it returns, the sink is never called again.
+    /// [`Self::release`] with the sink dropped first, which tells a consumer behind it to end: once
+    /// it returns, the sink is never called again.
     pub(crate) fn close(&mut self) -> Result<(), CaptureError> {
         drop(self.park());
         self.release().1
@@ -236,18 +255,32 @@ impl WgcCapture {
         // faster than this loop empties it.
         let buffers = u32::try_from(delivery.buffers).unwrap_or(1).max(1);
         while dropped < buffers {
-            let Ok(frame) = self.pool.TryGetNextFrame() else { break };
+            let Some(frame) = self.pool.as_ref().and_then(|p| p.frames.TryGetNextFrame().ok())
+            else {
+                break;
+            };
             // A buffer that does not close stays the pool's; nothing here can tell anyone.
             let _closed = frame.Close();
             dropped += 1;
         }
+        delivery.watch = SizeWatch::default();
         let replaced = delivery.sink.replace(sink);
         (dropped, replaced)
     }
 
+    /// The size the pool does not have yet of content that drew nothing for [`STILL`] by `now`
+    /// (`size` module doc).
+    pub(crate) fn stands_at(&self, now: Timestamp) -> Option<FrameSize> {
+        let delivery = self.delivery.lock().unwrap_or_else(PoisonError::into_inner);
+        let is_still = delivery.sink.is_some() && now.since(delivery.newest) >= STILL;
+        is_still.then(|| delivery.wanted.map(frame_size).or(delivery.watch.waiting())).flatten()
+    }
+
     /// Shows or hides the mouse cursor in the frames of the running session.
     pub(crate) fn set_cursor(&self, on: bool) -> Result<(), CaptureError> {
-        self.session.SetIsCursorCaptureEnabled(on).map_err(api("SetIsCursorCaptureEnabled"))
+        let Some(pool) = &self.pool else { return Ok(()) };
+        let set = pool.session.SetIsCursorCaptureEnabled(on);
+        set.map_err(api("SetIsCursorCaptureEnabled"))
     }
 }
 
@@ -315,29 +348,24 @@ fn frame_handler(
     delivery: Arc<Mutex<Delivery>>,
     counters: Arc<CaptureCounters>,
 ) -> TypedEventHandler<Direct3D11CaptureFramePool, IInspectable> {
-    TypedEventHandler::new(move |pool: Ref<Direct3D11CaptureFramePool>, _: Ref<IInspectable>| {
+    TypedEventHandler::new(move |_, _| {
         counters.arrival();
-        if let Some(pool) = pool.as_ref() {
-            on_frame(pool, &delivery, &counters);
-        } else {
-            counters.failure();
-        }
+        on_frame(&mut delivery.lock().unwrap_or_else(PoisonError::into_inner), &counters);
         Ok(())
     })
 }
 
-fn on_frame(
-    pool: &Direct3D11CaptureFramePool,
-    shared: &Arc<Mutex<Delivery>>,
-    counters: &Arc<CaptureCounters>,
-) {
-    let mut delivery = shared.lock().unwrap_or_else(PoisonError::into_inner);
-    let Delivery { pool_size, format, .. } = *delivery;
-    let Delivery { sink, resizing, .. } = &mut *delivery;
-    let Some(sink) = sink.as_mut() else {
+fn on_frame(delivery: &mut Delivery, counters: &CaptureCounters) {
+    let Some(pool) = delivery.pool.clone() else { return };
+    let Ok(frame) = pool.frames.TryGetNextFrame() else {
+        if delivery.sink.is_some() {
+            counters.failure();
+        }
+        return;
+    };
+    let Some(sink) = delivery.sink.as_mut() else {
         // Parked (`session` module doc, Park): the frame goes back to the pool unseen, so the
         // pool never fills.
-        let Ok(frame) = pool.TryGetNextFrame() else { return };
         #[cfg(feature = "test-support")]
         if let Ok(time) = frame.SystemRelativeTime() {
             counters.handed_back(Timestamp::from_hns(time.Duration));
@@ -347,70 +375,55 @@ fn on_frame(
         }
         return;
     };
-    let Ok(frame) = pool.TryGetNextFrame() else {
-        counters.failure();
-        return;
-    };
-    if let Some(resizing) = resizing {
-        // The new size may have moved on, or back.
-        if let Ok(content) = frame.ContentSize() {
-            *resizing = content;
+    if let Some(wanted) = delivery.wanted {
+        // The new size may have moved on, or back, or show nothing now.
+        let content = frame.ContentSize().unwrap_or(wanted);
+        if let Ok(time) = frame.SystemRelativeTime() {
+            delivery.newest = Timestamp::from_hns(time.Duration);
         }
         if frame.Close().is_err() {
             counters.failure();
         }
         counters.withheld();
-        return;
+        let is_new = content != delivery.pool_size && content.Width > 0 && content.Height > 0;
+        delivery.wanted = is_new.then_some(content);
+        return delivery.make_again(&pool, counters);
     }
-    let lent = LentFrame::new(frame, Arc::clone(counters));
-    let Ok(delivered) = received(lent, frame_size(pool_size), format) else {
+    let lent = LentFrame::new(frame, Arc::clone(&pool));
+    let Ok(delivered) = received(lent, frame_size(delivery.pool_size), delivery.format) else {
         counters.failure();
         return;
     };
-    let Received { captured, fit, content } = delivered;
-    let time = captured.time;
-    sink(captured);
-    counters.frame(time);
-    if fit.stale {
+    let Received { captured, content, surface, time } = delivered;
+    delivery.newest = time;
+    if surface != delivery.pool_size {
         counters.stale();
     }
-    if fit.recreate {
-        delivery.resizing = Some(content);
-        drop(delivery);
-        let (pool, shared) = (pool.clone(), Arc::clone(shared));
-        counters.when_all_back(Box::new(move |counters| resize(&pool, &shared, counters)));
+    match captured {
+        Some(captured) => {
+            sink(captured);
+            counters.frame(time);
+        }
+        None => counters.unshown(time),
+    }
+    if delivery.watch.follows(frame_size(content), frame_size(delivery.pool_size)) {
+        delivery.wanted = Some(content);
+        delivery.make_again(&pool, counters);
     }
 }
 
-/// Makes the pool again at the content's new size, with no frame of it out (`session` module doc,
-/// Pool), unless the session ended or made it again meanwhile. A content that shows nothing keeps
-/// the size it had.
-fn resize(
-    pool: &Direct3D11CaptureFramePool,
-    delivery: &Mutex<Delivery>,
-    counters: &CaptureCounters,
-) {
-    let mut delivery = delivery.lock().unwrap_or_else(PoisonError::into_inner);
-    let Some(content) = delivery.resizing.take() else { return };
-    if content.Width == 0 || content.Height == 0 || content == delivery.pool_size {
-        return;
-    }
-    if recreate(pool, &mut delivery, content).is_ok() {
-        counters.recreation();
-    } else {
-        counters.failure();
-    }
-}
-
-/// A frame for the sink, how it fits and its content size.
+/// A frame from the pool.
 struct Received {
-    captured: CapturedFrame,
-    fit: FrameFit,
+    /// As the sink gets it; `None` for a frame of which no part may be shown.
+    captured: Option<CapturedFrame>,
     content: SizeInt32,
+    surface: SizeInt32,
+    time: Timestamp,
 }
 
-/// `frame` as the sink gets it, with its picture cut to its own surface (`session` module doc,
-/// Pool), never to `pool`: a frame in flight while the pool was recreated has the old size.
+/// `lent` as the sink gets it, the part of its own surface that may be shown (`size` module doc): a
+/// frame in flight while the pool was made again has not the size of `pool`. One of which no part
+/// may be shown goes back to the pool here.
 fn received(
     lent: LentFrame,
     pool: FrameSize,
@@ -423,23 +436,13 @@ fn received(
     let content = frame.ContentSize()?;
     let time = Timestamp::from_hns(frame.SystemRelativeTime()?.Duration);
     let described = surface.Description()?;
-    let surface_size = SizeInt32 { Width: described.Width, Height: described.Height };
-    let fit = FrameFit::of(frame_size(content), frame_size(surface_size), pool);
-    let buffer = CaptureBuffer::lent(texture, lent);
-    let captured = CapturedFrame { buffer, size: fit.picture, format, time };
-    Ok(Received { captured, fit, content })
-}
-
-/// Makes the pool again at `size` with the buffers `delivery` names.
-fn recreate(
-    pool: &Direct3D11CaptureFramePool,
-    delivery: &mut Delivery,
-    size: SizeInt32,
-) -> windows::core::Result<()> {
-    let device = delivery.device.resolve()?;
-    pool.Recreate(&device, pixel_format(delivery.format), delivery.buffers, size)?;
-    (delivery.pool_size, delivery.resizing) = (size, None);
-    Ok(())
+    let surface = SizeInt32 { Width: described.Width, Height: described.Height };
+    let picture = shown(frame_size(content), frame_size(surface), pool);
+    let captured = picture.map(|size| {
+        let buffer = CaptureBuffer::lent(texture, lent);
+        CapturedFrame { buffer, size, format, time }
+    });
+    Ok(Received { captured, content, surface, time })
 }
 
 pub(super) fn winrt_device(device: &ID3D11Device) -> Result<IDirect3DDevice, CaptureError> {

@@ -1,19 +1,19 @@
 //! Clips and events on the control thread, each of the run of its game.
 //!
 //! - **Clips.** A manual clip (`SaveClip`, the holder's run) and an auto clip (a request of a run's
-//!   policy) both become a [`ClipPlan`], a ring snapshot of the plan's window from the run's replay
-//!   buffer, running or parked (`live`, Park), and a job for the disk thread; the control thread
-//!   waits for nothing. A clip needs the run's replay buffer on and its encoder's first sequence
-//!   header. An auto clip that comes due while the run's buffer is off is skipped (logged); one
-//!   whose moment the run's ring holds no picture of (the run never held the capture, its stages
-//!   parked before their first keyframe, its buffer was released, or the moment lies where its game
-//!   was not on screen) is skipped with one info line that names the game, the kind and "not on
-//!   screen", never a `CommandFailed`. A manual clip without a length takes the clip length of the
-//!   holder's game. A clip that starts before the pipeline's last rate change names its measured
-//!   bitrate in the sidecar (`live::changes`, Sidecars). While the run's game records input, the
-//!   clip's input is copied out of the input log right after the snapshot and travels with the job
-//!   (`crate::clips::input`). The sidecar's game and name, the file name and the game's clips
-//!   folder are the run's.
+//!   policy) both become a plan (`crate::clips::window`), a ring snapshot of the plan's window from
+//!   the run's replay buffer, running or parked (`live`, Park), once its last moment is there, and
+//!   a job for the disk thread ([`cuts`]); the control thread waits for nothing. A clip needs the
+//!   run's replay buffer on and its encoder's first sequence header. An auto clip that comes due
+//!   while the run's buffer is off is skipped (logged); one whose moment the run's ring holds no
+//!   picture of (the run never held the capture, its stages parked before their first keyframe, its
+//!   buffer was released, or the moment lies where its game was not on screen) is skipped with one
+//!   info line that names the game, the kind and "not on screen", never a `CommandFailed`. A manual
+//!   clip without a length takes the clip length of the holder's game. A clip that starts before
+//!   the pipeline's last rate change names its measured bitrate in the sidecar (`live::changes`,
+//!   Sidecars). While the run's game records input, the clip's input is copied out of the input log
+//!   right after the snapshot and travels with the job (`crate::clips::input`). The sidecar's game
+//!   and name, the file name and the game's clips folder are the run's.
 //! - **Stretches** (`bsp_ring`, Stretches). A run's ring holds its game
 //!   in stretches, one per hold of the capture, with holes between them. Every clip lies inside one
 //!   stretch: the one that holds its anchor, else the first that begins after the anchor inside the
@@ -25,12 +25,12 @@
 //! - **A manual clip after a switch**. The hotkey
 //!   saves the holder's part of the window. When the previous holder (the run parked last) was
 //!   parked inside the window, its part is saved too, as a second clip from its own ring, when it
-//!   is at least [`SECOND_PART_LEAST`] long: "save the last 30 s" three seconds after tabbing away
-//!   from a play still saves the play. A hotkey before the resumed stage's first keyframe saves the
-//!   previous holder's part alone. The part is anchored where the previous holder's newest stretch
-//!   began, so it is that stretch's. A window that ends before the holder's newest stretch began
-//!   and that an older stretch of the holder serves is that stretch's alone: the holder was on
-//!   screen then.
+//!   is at least 5 s long (`cuts::SECOND_PART_LEAST`): "save the last 30 s" three seconds after
+//!   tabbing away from a play still saves the play. A hotkey before the resumed stage's first
+//!   keyframe saves the previous holder's part alone. The part is anchored where the previous
+//!   holder's newest stretch began, so it is that stretch's. A window that ends before the holder's
+//!   newest stretch began and that an older stretch of the holder serves is that stretch's alone:
+//!   the holder was on screen then.
 //! - **Pending auto clips.** Before a session step that ends a run's ring, its buffer or its game,
 //!   and before a parked buffer is released, every pending auto clip of the run is cut at once with
 //!   what its ring holds ([`flush_policy`]; `effects`, Pending auto clips first): the session is
@@ -121,97 +121,37 @@
 //!   seconds, the clock of the events and the clip windows.
 
 mod course;
+pub(crate) mod cuts;
 mod facts;
 
-use std::sync::Arc;
-
-use bsp_i18n::{Text, t, text};
+use bsp_i18n::t;
 use bsp_integration::Said;
 use bsp_model::clip::{ClipKind, Facet};
 use bsp_model::control::PipelineEvent;
 use bsp_model::event::{BOOKMARK, Event, EventSource};
 use bsp_model::game::{GameId, GameSource};
-use bsp_model::ids::ClipId;
-use bsp_model::settings::HotkeyAction;
 use bsp_model::stats::HealthIssue;
 use bsp_model::time::{Clock, TimeSpan, Timestamp};
 use bsp_policy::{ClipRequest, PolicyStats, TriggerPolicy};
 use bsp_store::library::{ClipEntry, FellBack};
 
-use crate::clips::budget::DayLimit;
-use crate::clips::disk::{ClipJob, DiskJob, DiskReport};
-use crate::clips::input::ClipInput;
-use crate::clips::sidecar::Draft;
-use crate::clips::window::{ClipPlan, ClipSource, EventLog, plan_clip};
+use crate::clips::disk::DiskReport;
 use crate::detect;
-use crate::platform;
-use crate::ring::ClipGap;
 use crate::stats::StageCounters;
 
 use self::course::on_round;
 pub(super) use self::course::{follow_opening, match_stated, run_played, tell_recording};
+#[cfg(test)]
+pub(super) use self::cuts::save_manual;
+use self::cuts::{Cut, SAVE_CLIP, Saved};
 pub(super) use self::facts::round_stated;
 use self::facts::{admitted, advance_rounds};
-use super::live::Live;
-use super::run::Run;
 use super::session::no_game;
 use super::{Control, integrations, late, report};
 
-const SAVE_CLIP: Text = HotkeyAction::SaveClip.text();
-const BUFFER_OFF: Text = text!("clip.buffer_off");
-/// The shortest previous holder's part a manual clip saves (module doc, A manual clip after a
-/// switch); our own.
-const SECOND_PART_LEAST: TimeSpan = TimeSpan::from_secs(5);
 /// How far ahead `flush_policy` looks: past every post-roll, fight span and watch, and past the
 /// ring limit of the longest replay buffer (20 min).
 const FLUSH_AHEAD: TimeSpan = TimeSpan::from_secs(3600);
-
-/// A manual clip of the window up to `at` (module doc, Clips): the holder's part, and the
-/// previous holder's when that run was parked inside the window (module doc, A manual clip after
-/// a switch). When the holder's newest stretch began after `at`, the previous holder's part is
-/// cut only if the holder's ring serves nothing at `at`: an older stretch of the holder that
-/// does was on screen then.
-pub(super) fn save_manual(
-    control: &mut Control,
-    length: Option<TimeSpan>,
-    at: Timestamp,
-) -> Result<(), String> {
-    let holder = control.holder().ok_or_else(no_game)?;
-    let source = ClipSource::Manual { length, at };
-    let window = plan_clip(source, &control.runs[holder].settings.recording, &EventLog::default());
-    let began = control.runs[holder].live.as_ref().map(Live::began);
-    let own = save(control, holder, source, Cut { anchor: at, least: None });
-    // A retarget moves the holder's stretch too; only a park of another run inside the window
-    // is a switch away from it.
-    let previous = previous_holder(control, holder)
-        .filter(|(parked, _)| *parked > window.start)
-        .filter(|_| began.is_some_and(|began| began <= at || own.is_err()))
-        .map(|(_, previous)| previous);
-    let Some(previous) = previous else { return own.map(drop) };
-    let Some(anchor) = control.runs[previous].live.as_ref().map(Live::began) else {
-        return own.map(drop);
-    };
-    // The same window, cut from the previous holder's ring.
-    let part = ClipSource::Manual { length: Some(at.since(window.start)), at };
-    let theirs = save(control, previous, part, Cut { anchor, least: Some(SECOND_PART_LEAST) });
-    if let Err(reason) = &theirs {
-        tracing::warn!("the previous game's part of a manual clip was not saved: {reason}");
-    }
-    match (own, theirs) {
-        (Ok(_), _) | (_, Ok(Saved::Clip(_))) => Ok(()),
-        (Err(reason), _) => Err(reason),
-    }
-}
-
-/// The run whose buffer was parked last, other than the holder's at `holder`, with when it
-/// parked (module doc, A manual clip after a switch).
-fn previous_holder(control: &Control, holder: usize) -> Option<(Timestamp, usize)> {
-    let parked = |(at, run): (usize, &Run)| {
-        let since = run.live.as_ref().and_then(Live::parked_since)?;
-        (at != holder).then_some((since, at))
-    };
-    control.runs.iter().enumerate().filter_map(parked).max()
-}
 
 /// The holder's bookmark at `at`: a marker, never its policy's event (module doc, Events),
 /// with the words of the add-on that set it.
@@ -414,197 +354,13 @@ pub(super) fn cut_auto(
     // A run's clip must hold its start, else it shows its first event (module doc, Stretches).
     let first = request.markers.first().map(|event| event.time);
     let anchor = request.holds.or(first).unwrap_or(request.end);
-    let saved = if control.runs[run].live.is_some() {
-        save(control, run, ClipSource::Auto(request), Cut { anchor, least: None })
-    } else {
-        Ok(Saved::NotOnScreen)
-    };
-    if saved == Ok(Saved::NotOnScreen) {
-        let kind =
-            request.markers.first().map_or("event", |event| event.kind.def().words.one.source());
-        tracing::info!(
-            "an auto clip was skipped: {} {kind}, not on screen",
-            control.catalog.name_of(control.runs[run].game())
-        );
+    if control.runs[run].live.is_some() {
+        return cuts::save_auto(control, run, request, Cut { anchor, least: None });
     }
-    saved
-}
-
-/// How a clip is cut from its run's ring (module doc, Stretches).
-#[derive(Clone, Copy, Debug)]
-struct Cut {
-    /// The moment the clip must show: its stretch is the one that holds it, else the first that
-    /// begins after it inside the window.
-    anchor: Timestamp,
-    /// The shortest clip worth saving; a shorter one is skipped (module doc, A manual clip after a
-    /// switch).
-    least: Option<TimeSpan>,
-}
-
-/// What became of a clip that failed nothing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Saved {
-    /// It went to the disk thread, under this id.
-    Clip(ClipId),
-    /// The ring holds no picture of its moment: the run's game was not on screen.
-    NotOnScreen,
-    /// Skipped by a rule of its own, logged: a run's start the ring no longer holds, a part
-    /// shorter than its least.
-    Skipped,
-}
-
-/// Logs a clip cut short of its window: at a switch (module doc, Stretches), or an auto clip
-/// whose start the ring no longer held.
-fn tell_cut(
-    (control, game): (&Control, &GameId),
-    live: &Live,
-    (start, end): (Timestamp, Timestamp),
-    (cut_start, cut_end): (Timestamp, Timestamp),
-    kind: ClipKind,
-) {
-    let parked_inside = live.parked_since().is_some_and(|parked| end > parked);
-    let began_inside = live.began() > start;
-    let switched =
-        (cut_end < end && parked_inside) || (cut_start > start && (began_inside || parked_inside));
-    if switched {
-        tracing::info!(
-            "a clip of {} was cut at a switch: it holds only the stretch the game was on screen",
-            control.catalog.name_of(game)
-        );
-    } else if kind == ClipKind::Auto && cut_start > start {
-        tracing::warn!(
-            "an auto clip starts {} after its window: the replay buffer no longer held its start",
-            cut_start.since(start)
-        );
-    }
-}
-
-fn save(
-    control: &mut Control,
-    run: usize,
-    source: ClipSource<'_>,
-    cut: Cut,
-) -> Result<Saved, String> {
-    let held = &control.runs[run];
-    let (settings, game) = (&held.settings, held.game());
-    let Some(live) = held.live.as_ref() else {
-        return Err(BUFFER_OFF.get().to_owned());
-    };
-    if !held.session.buffering() {
-        return Err(BUFFER_OFF.get().to_owned());
-    }
-    let (holds, limit) = match source {
-        ClipSource::Auto(request) => {
-            let budget = settings.auto_clips.daily_budget(game);
-            (request.holds, control.budget.used_up(game, budget, control.local_now()))
-        }
-        ClipSource::Manual { .. } => (None, None),
-    };
-    let ClipPlan { start, end, kind, events, labels, title } =
-        plan_clip(source, &settings.recording, &held.events);
-    // The clip's last frames and its last sound may still be in their encoders.
-    live.settle(end);
-    // One read of the tracks and the packets, so a size change between them cannot pair the
-    // old video spec with the new packets (`crate::ring`, Generations).
-    let (tracks, snapshot) = match live.ring().clip(live.specs(), start, end, cut.anchor) {
-        Ok(clip) => clip,
-        // An auto clip anchored where the ring holds no stretch, or of a buffer whose stages
-        // parked before its first keyframe (module doc, Stretches).
-        Err(ClipGap::Nothing | ClipGap::NoVideo) if kind == ClipKind::Auto => {
-            return Ok(Saved::NotOnScreen);
-        }
-        Err(ClipGap::NoVideo) => return Err(t!("clip.buffer_empty").to_owned()),
-        Err(ClipGap::Nothing) => {
-            return Err(t!("clip.not_held").to_owned());
-        }
-        Err(ClipGap::DriveBehind) => return Err(t!("clip.drive_behind").to_owned()),
-        Err(ClipGap::Lost) => return Err(t!("clip.drive_lost").to_owned()),
-    };
-    if let Some(run) = holds.filter(|run| snapshot.start() > *run) {
-        tracing::info!(
-            "an auto clip was skipped: the replay buffer starts {} after the run's start",
-            snapshot.start().since(run)
-        );
-        return Ok(Saved::Skipped);
-    }
-    let length = snapshot.end().since(snapshot.start());
-    if let Some(least) = cut.least.filter(|least| length < *least) {
-        tracing::info!(
-            "the part of {} was not saved: {length} of it, less than {least}",
-            control.catalog.name_of(game)
-        );
-        return Ok(Saved::Skipped);
-    }
-    tell_cut((control, game), live, (start, end), (snapshot.start(), snapshot.end()), kind);
-    let facets = control.facets.within(game, start, end);
-    let known = match source {
-        ClipSource::Auto(request) => match request.markers.last() {
-            Some(event) => control.known.of_event(game, event),
-            None => control.known.at(game, end),
-        },
-        ClipSource::Manual { at, .. } => control.known.at(game, at),
-    };
-    let mut draft = Draft { title, facets, known, ..control.draft(game, settings, kind) };
-    if kind == ClipKind::Auto {
-        draft.created = control.wall_at(end);
-    }
-    let id = draft.id;
-    if live.rate_changed().is_some_and(|changed| snapshot.start() < changed) {
-        draft.bitrate = None;
-    }
-    let input = control
-        .input_for(&settings.recording)
-        .and_then(|reader| ClipInput::copy(reader, snapshot.start(), snapshot.end()));
-    let job = ClipJob {
-        snapshot,
-        tracks,
-        draft,
-        events,
-        labels,
-        input,
-        library: Arc::clone(&control.library),
-        utc_offset_minutes: platform::utc_offset_minutes(),
-    };
-    let Some(job) = disk_job(control, run, source, (job, limit)) else {
-        return Ok(Saved::Clip(id));
-    };
-    if control.disk.submit(job) { Ok(Saved::Clip(id)) } else { Err(t!("clip.waiting").to_owned()) }
-}
-
-/// The work of the writer for `job`; `None` when a manual clip waits for what its game said before
-/// it (`super::late`).
-fn disk_job(
-    control: &mut Control,
-    run: usize,
-    source: ClipSource<'_>,
-    (job, limit): (ClipJob, Option<DayLimit>),
-) -> Option<DiskJob> {
-    let job = match (limit, source) {
-        (Some(limit), _) => return Some(DiskJob::Limited(Box::new(job), limit)),
-        (None, ClipSource::Auto(_)) => job,
-        (None, ClipSource::Manual { length, at }) => {
-            let game = control.runs[run].game().clone();
-            late::keep(control, &game, late::Clip { job, length, at })?
-        }
-    };
-    Some(DiskJob::Clip(Box::new(job)))
-}
-
-/// Writes a manual clip of `game` that waited for what the game said before it (`super::late`):
-/// what the events tell of it is told anew.
-pub(super) fn submit_late(control: &mut Control, game: &GameId, clip: late::Clip) {
-    let late::Clip { mut job, length, at } = clip;
-    if let Some(run) = control.run_of(game) {
-        let held = &control.runs[run];
-        let source = ClipSource::Manual { length, at };
-        let plan = plan_clip(source, &held.settings.recording, &held.events);
-        (job.events, job.labels, job.draft.title) = (plan.events, plan.labels, plan.title);
-        job.draft.facets = control.facets.within(game, plan.start, plan.end);
-        job.draft.known = control.known.at(game, at);
-    }
-    if !control.disk.submit(DiskJob::Clip(Box::new(job))) {
-        control.fail(SAVE_CLIP.get(), t!("clip.waiting").to_owned());
-    }
+    let kind = request.markers.first().map_or("event", |event| event.kind.def().words.one.source());
+    let name = control.catalog.name_of(control.runs[run].game());
+    tracing::info!("an auto clip was skipped: {name} {kind}, not on screen");
+    Ok(Saved::NotOnScreen)
 }
 
 pub(super) fn disk_report(control: &mut Control, report: DiskReport) {
@@ -614,6 +370,10 @@ pub(super) fn disk_report(control: &mut Control, report: DiskReport) {
             report::cut_reported(control, id);
             follow_clips_folder(control, clip.fell_back.as_ref());
             saved(control, &clip.entry, kind);
+            if let Some(loss) = clip.end_missing {
+                let reason = t!("clip.end_missing", reason = loss.reason());
+                control.fail(SAVE_CLIP.get(), reason);
+            }
         }
         DiskReport::Clip { id, result: Err(reason), .. } => {
             control.disk.reported(id);

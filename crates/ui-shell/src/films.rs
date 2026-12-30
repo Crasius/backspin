@@ -1,26 +1,39 @@
-//! The films of a frame ([`Films`]), between the page that painted them, the painter and the desktop's
-//! tree.
+//! What stands in a frame beside egui's own shapes ([`Films`]): the films, between the page that painted
+//! them, the painter and the desktop's tree, and the parts of the page that move by themselves.
 
 use egui::TextureId;
 use egui::epaint::{ClippedPrimitive, Primitive};
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct3D11::ID3D11ShaderResourceView;
 
-use crate::canvas::Canvas;
+use crate::canvas::{self, Canvas};
 use crate::film::{Film, Showing};
+use crate::live::Live;
 use crate::platform::Card;
 use crate::platform::pipeline::Slot;
 use crate::platform::tree::Standing;
 
-/// The films of a frame, each asked once what it shows: a player's thread may change that between two
-/// looks.
+/// Each film and each moving part is asked once a frame what it shows: another thread may change that
+/// between two looks.
 #[derive(Default)]
 pub(crate) struct Films {
-    /// The hole of each of the frame's callbacks, in order.
-    pub(crate) holes: Vec<Option<RECT>>,
+    /// What each of the frame's callbacks draws, in order.
+    pub(crate) calls: Vec<Call>,
     /// The films below the interface, the lowest first.
     pub(crate) below: Vec<Standing>,
     within: Vec<(TextureId, Slot<ID3D11ShaderResourceView>)>,
+    /// The page has a film that has no picture yet.
+    pub(crate) lacks_one: bool,
+    /// What the parts that move by themselves cover, wherever they are in it.
+    pub(crate) moving: Option<RECT>,
+}
+
+/// What a callback of the page draws in its place.
+pub(crate) enum Call {
+    Nothing,
+    /// A film below shows here.
+    Hole(RECT),
+    Live(Vec<ClippedPrimitive>),
 }
 
 impl Films {
@@ -28,36 +41,41 @@ impl Films {
         let mut films = Self::default();
         for job in jobs {
             let Primitive::Callback(call) = &job.primitive else { continue };
-            let Some(film) = call.callback.downcast_ref::<Film>() else {
+            let drawn = if let Some(film) = call.callback.downcast_ref::<Film>() {
+                let area = canvas.area(call.rect.intersect(job.clip_rect));
+                films.meet(card, film, canvas.whole(call.rect).zip(area))
+            } else if let Some(live) = call.callback.downcast_ref::<Live>() {
+                let clip = call.rect.intersect(job.clip_rect);
+                films.moving = canvas.area(clip).map(|own| canvas::around(films.moving, own));
+                Call::Live(live.drawn(clip, canvas.pixels_per_point))
+            } else {
                 tracing::warn!("a paint callback this painter does not know");
-                films.holes.push(None);
-                continue;
+                Call::Nothing
             };
-            let place =
-                canvas.whole(call.rect).zip(canvas.area(call.rect.intersect(job.clip_rect)));
-            films.meet(card, film, place);
+            films.calls.push(drawn);
         }
         films
     }
 
     /// Takes a film whose whole picture and shown part have `place`, if anything of it shows.
-    fn meet(&mut self, card: &Card, film: &Film, place: Option<(RECT, RECT)>) {
+    fn meet(&mut self, card: &Card, film: &Film, place: Option<(RECT, RECT)>) -> Call {
         let room = |(whole, _): (RECT, RECT)| {
             [whole.right - whole.left, whole.bottom - whole.top].map(i32::cast_unsigned)
         };
-        let hole = match place.and_then(|place| film.seen(room(place)).zip(Some(place))) {
-            Some((Showing::Below(content), (whole, area))) => {
+        let Some(place) = place else { return Call::Nothing };
+        match film.seen(card, room(place)) {
+            Some(Showing::Below(content)) => {
+                let (whole, area) = place;
                 self.below.push(Standing { content, whole, area });
-                Some(area)
+                return Call::Hole(area);
+            }
+            Some(Showing::Within { view, card: own }) if own.device == card.device => {
+                self.within.push((film.id(), view));
             }
             // A view of another device cannot be drawn with; the player follows the window's.
-            Some((Showing::Within { view, card: own }, _)) if own.device == card.device => {
-                self.within.push((film.id(), view));
-                None
-            }
-            _ => None,
-        };
-        self.holes.push(hole);
+            Some(Showing::Within { .. }) | None => self.lacks_one = true,
+        }
+        Call::Nothing
     }
 
     /// The picture of the film within the interface that has `id`.
@@ -67,7 +85,7 @@ impl Films {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Arc;
 
     use bsp_gpu::{GpuDevice, PictureFormat, PictureLease};
@@ -92,7 +110,7 @@ mod tests {
         Rect::from_min_max(pos2(from, from), pos2(to, to))
     }
 
-    fn gpu() -> Arc<GpuDevice> {
+    pub(crate) fn gpu() -> Arc<GpuDevice> {
         bsp_gpu::software_device().expect("Windows' software renderer")
     }
 
@@ -104,7 +122,8 @@ mod tests {
             .expect("a texture")
     }
 
-    fn show(on: &mut Projector, gpu: &Arc<GpuDevice>, colour: [u8; 3]) -> Projected {
+    pub(crate) fn show(on: &mut Projector, gpu: &Arc<GpuDevice>, colour: [u8; 3]) -> Projected {
+        on.wait(None);
         on.show(&picture(gpu, colour), &BT709).expect("it draws")
     }
 
@@ -148,6 +167,37 @@ mod tests {
         assert_eq!(page(&gpu, &film, at)(20, 20), RED, "its clip closed");
     }
 
+    /// It is asked anew for each frame of the same shapes, stands in the page's order and fades with it.
+    #[test]
+    fn a_part_that_moves_is_drawn_where_it_is_now() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+
+        let (gpu, ctx) = (gpu(), egui::Context::default());
+        let left = Arc::new(AtomicU32::new(0));
+        let mut out = ctx.run_ui(RawInput::default(), |ui| {
+            let mut painter = ui.ctx().layer_painter(LayerId::background());
+            painter.rect_filled(square(0.0, 64.0), 0, Color32::RED);
+            let left = Arc::clone(&left);
+            painter.set_opacity(0.5);
+            crate::live::paint(&painter, square(0.0, 64.0), move || {
+                let from = f32::from(u8::try_from(left.load(Ordering::Relaxed)).expect("a place"));
+                let at = Rect::from_min_max(pos2(from, 0.0), pos2(from + 16.0, 64.0));
+                vec![egui::Shape::rect_filled(at, 0, Color32::BLUE)]
+            });
+            painter.set_opacity(1.0);
+            painter.rect_filled(square(28.0, 36.0), 0, Color32::BLUE);
+        });
+        let jobs = ctx.tessellate(out.shapes, 1.0);
+        let mut card = Offscreen::on(Card::of(&gpu)).expect("a painter");
+        let half = [127, 0, 128, 255];
+        for (place, expected) in [(0, [half, RED, BLUE]), (24, [RED, half, BLUE])] {
+            left.store(place, Ordering::Relaxed);
+            let pixels = card.frame(&mut out.textures_delta, CANVAS, &jobs).expect("a picture");
+            let at = |x: usize, y: usize| pixels[(y * 64 + x) * 4..][..4].to_vec();
+            assert_eq!([at(8, 8), at(32, 8), at(32, 32)], expected.map(Vec::from), "at {place}");
+        }
+    }
+
     /// The matrix and the range of the clip, on every edge of the colours.
     #[test]
     fn a_film_within_is_drawn_in_the_colours_of_its_clip() {
@@ -167,6 +217,24 @@ mod tests {
             let is_near = [r, g, b].iter().zip(expected).all(|(is, was)| is.abs_diff(was) <= 1);
             assert!(is_near && a == 255, "{samples:?}: {r} {g} {b} {a}, not {expected:?}");
         }
+    }
+
+    /// The window is drawn by Windows' software renderer, or by a card that does not take the clip. The
+    /// preview said that it showed, the still went, and nothing stood in its place.
+    #[test]
+    fn a_film_within_shows_only_where_the_window_draws_with_its_device() {
+        let (own, other) = (gpu(), gpu());
+        let film = Film::new(Place::Within);
+        let mut on = film.projector().expect("an event");
+        let at = (square(16.0, 48.0), square(0.0, 64.0));
+        let shows = |window: &Arc<GpuDevice>| {
+            let pixel = page(window, &film, at)(20, 20);
+            (film.is_showing(), pixel == RED)
+        };
+        assert_eq!(shows(&own), (false, true), "no picture yet");
+        assert_eq!(show(&mut on, &other, [235, 128, 128]), Projected::New);
+        assert_eq!(shows(&own), (false, true));
+        assert_eq!(shows(&other), (true, false));
     }
 
     /// Regression: the pictures of a clip that closed came into the place of the next one.

@@ -8,7 +8,7 @@
 //! Cloud-Speicher gelöscht", "aus dem Cloud-Speicher abgespielt").
 
 use bsp_cloud::gate::WaitReason;
-use bsp_cloud::source::StreamState;
+use bsp_cloud::source::Ended;
 use bsp_i18n::{Kept, Text, kept, t, text};
 use bsp_model::time::TimeSpan;
 
@@ -182,6 +182,24 @@ impl Words {
         }
     }
 
+    /// What lies where the copy was is another file.
+    pub(crate) fn other_there(&self) -> Kept {
+        kept!("clip.other_there", at = self.at())
+    }
+
+    /// A file beside the deleted video stays, for nobody can tell whose it is.
+    pub(crate) fn rest_unknown(&self) -> Kept {
+        kept!("clip.rest_unknown", at = self.at())
+    }
+
+    /// The place did not delete a file beside the deleted video; whether the copy can be deleted again.
+    pub(crate) fn rest_left(&self, error: Kept, is_again: bool) -> Kept {
+        if is_again {
+            return kept!("clip.rest_again", at = self.at(), error);
+        }
+        kept!("clip.rest_left", at = self.at(), error)
+    }
+
     pub(crate) fn deleted_still_named(&self, error: String) -> Kept {
         match self.kind {
             Kind::Bucket => kept!("storage.bucket.deleted_still_named", error),
@@ -275,20 +293,20 @@ impl Words {
         }
     }
 
-    /// Why a stream of a copy ended, for the app; `None` for a state that ends none.
-    pub(crate) fn ended(&self, state: StreamState) -> Option<Kept> {
+    /// Why a stream of a copy ended, for the app.
+    pub(crate) fn ended(&self, why: Ended) -> Kept {
         if self.kind != Kind::Service {
-            return state.sentence().filter(|_| state.is_ended()).map(Kept::from);
+            return why.sentence().into();
         }
         let name = &self.name;
-        Some(match state {
-            StreamState::Ready | StreamState::Buffering => return None,
-            StreamState::Lost => kept!("storage.service.lost", name),
-            StreamState::Replaced => kept!("storage.service.replaced", name),
-            StreamState::Gone => kept!("storage.service.gone", name),
-            StreamState::Refused => kept!("storage.service.refused", name),
-            StreamState::CacheFailed => kept!("storage.service.cache_failed"),
-        })
+        match why {
+            Ended::Lost => kept!("storage.service.lost", name),
+            Ended::Replaced => kept!("storage.service.replaced", name),
+            Ended::Gone => kept!("storage.service.gone", name),
+            Ended::Refused => kept!("storage.service.refused", name),
+            Ended::Unusable => kept!("storage.service.unusable", name),
+            Ended::CacheFailed => kept!("storage.service.cache_failed"),
+        }
     }
 
     /// Why no clip goes at all, as the loop's gate names it.

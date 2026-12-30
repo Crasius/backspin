@@ -18,7 +18,7 @@ use backspin_contract::op::{
 };
 use backspin_contract::view::{Kind, Node, Picture, TextStyle};
 use bsp_ipc::test_support::{self, Side};
-use bsp_ipc::{ExportFailure, ExportNotice, MediaNotice, ToWorker, Worker};
+use bsp_ipc::{Asked, ExportFailure, ExportNotice, MediaNotice, ToWorker, Worker};
 use bsp_media::sound::SoundReader;
 use bsp_media::test_support::{TempDir, write_clip};
 use bsp_model::clip::{AudioTrackKind, ClipKind, Sidecar};
@@ -106,12 +106,12 @@ impl Program for Stand {
 }
 
 /// Workers that do what `does` says with the job.
-fn acting(does: impl Fn(ToWorker, &mut Side) + Send + Sync + 'static) -> Box<Act> {
+fn acting(does: impl Fn(Asked, &mut Side) + Send + Sync + 'static) -> Box<Act> {
     let does = Arc::new(does);
     Box::new(move || {
         let does = Arc::clone(&does);
         test_support::worker(move |mut side| {
-            let job = side.hear().unwrap();
+            let job = side.job();
             does(job, &mut side);
         })
     })
@@ -164,7 +164,7 @@ fn a_video_from_parts_is_a_clip_with_its_moments_its_cover_and_nothing_left_besi
     let seen = Arc::clone(&jobs);
     let video = clips[0].sidecar.video;
     let act = move |job, side: &mut Side| {
-        let ToWorker::Media(job) = job else { panic!("{job:?}") };
+        let Asked::Media(job) = job else { panic!("{job:?}") };
         let MediaJob::Compose(compose) = &job else { panic!("{job:?}") };
         fs::write(&compose.destination, "a video").unwrap();
         // Two seconds of cover, then the parts, each a frame shorter than asked at its start.
@@ -296,7 +296,7 @@ fn a_copy_gets_the_sound_an_addon_wrote_and_keeps_its_own_where_it_wrote_none() 
     let sounds: Arc<Mutex<Vec<Vec<f32>>>> = Arc::default();
     let seen = Arc::clone(&sounds);
     let act = move |job, side: &mut Side| {
-        let ToWorker::Media(MediaJob::Resound(job)) = job else { panic!("{job:?}") };
+        let Asked::Media(MediaJob::Resound(job)) = job else { panic!("{job:?}") };
         assert_eq!(job.track, AudioTrackKind::Microphone);
         let sound = fs::read(&job.sound).unwrap();
         let sound = sound.as_chunks::<4>().0.iter().map(|sample| f32::from_le_bytes(*sample));
@@ -379,13 +379,13 @@ fn what_was_made_while_another_clip_took_the_name_is_no_clip() {
             swap();
         }
         match job {
-            ToWorker::Export(job) => {
+            Asked::Export(job) => {
                 fs::write(&job.destination, "small").unwrap();
                 let (duration, elapsed) = (hns(3_000), hns(10));
                 let bytes = ByteSize::from_bytes(5);
                 side.tell(&ExportNotice::Done { frames: 90, duration, elapsed, bytes, passes: 1 });
             }
-            ToWorker::Media(MediaJob::Compose(job)) => {
+            Asked::Media(MediaJob::Compose(job)) => {
                 fs::write(&job.destination, "a video").unwrap();
                 side.tell(&MediaNotice::Made(MediaMade {
                     duration: hns(1_000),
@@ -395,7 +395,7 @@ fn what_was_made_while_another_clip_took_the_name_is_no_clip() {
                     parts: vec![Some(PlacedPart { at: hns(0), from: hns(0), to: hns(1_000) })],
                 }));
             }
-            other => panic!("{other:?}"),
+            other @ Asked::Media(_) => panic!("{other:?}"),
         }
     };
     let (studio, library) = studio(&dir, &clips, acting(act));
@@ -422,7 +422,7 @@ fn a_copy_to_share_is_a_file_of_the_addon_until_it_ends() {
     let dir = TempDir::new("studio-portable");
     let clips = [clip(dir.path(), 1, "")];
     let act = |job, side: &mut Side| {
-        let ToWorker::Export(job) = job else { panic!("{job:?}") };
+        let Asked::Export(job) = job else { panic!("{job:?}") };
         fs::write(&job.destination, "small").unwrap();
         let failed = |reason| ExportNotice::Failed { reason, detail: "ten minutes".to_owned() };
         let is_long = matches!(

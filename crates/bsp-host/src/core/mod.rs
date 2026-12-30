@@ -34,6 +34,7 @@ use backspin_contract::op::{Fault, Op};
 use backspin_contract::package::{Package, Permission};
 use bsp_ipc::{ClientId, FromClient};
 use bsp_model::time::Timestamp;
+use bsp_storage::storage::Start;
 use bsp_store::AppPaths;
 use bsp_store::library::catalogue::Catalogue;
 use bsp_store::packages::{Choice, Found};
@@ -62,7 +63,6 @@ pub(crate) use guests::Guests;
 #[cfg(feature = "test-support")]
 pub(crate) use guests::guests;
 pub(crate) use outside::Telling;
-pub(crate) use points::is_for_a_point;
 pub use storage::Storages;
 pub(crate) use storage::{STORAGE, Stored};
 use times::{Due, Times};
@@ -141,9 +141,10 @@ pub(crate) enum Event {
         view: ViewId,
         content: Blob,
     },
-    /// A storage does something else now, or (not `is_up`) its engine ended.
+    /// The engine `start` of a storage does something else now, or (not `is_up`) it ended.
     Stored {
         addon: String,
+        start: Start,
         is_up: bool,
     },
     /// The storage of a removed add-on ended.
@@ -280,6 +281,8 @@ pub(crate) struct Core {
     parts: Parts,
     lanes: Lanes,
     addons: BTreeMap<String, Own>,
+    /// The order the user put them in (`bsp_store::packages::in_order`).
+    order: Vec<String>,
     clients: HashMap<ClientId, Peer>,
     /// By the host's own number.
     views: HashMap<ViewId, Open>,
@@ -340,6 +343,7 @@ impl Core {
             parts,
             lanes: Lanes::default(),
             addons: BTreeMap::new(),
+            order: Vec::new(),
             clients: HashMap::new(),
             views: HashMap::new(),
             view_of: HashMap::new(),
@@ -386,6 +390,11 @@ impl Core {
             }
             self.tell();
         }
+        self.end(events);
+    }
+
+    /// Ends every add-on and every storage; `events` is what may still wait for an answer.
+    fn end(&mut self, events: &Receiver<Event>) {
         self.end_calls();
         let ids: Vec<String> = self.addons.keys().cloned().collect();
         for id in ids {
@@ -486,7 +495,7 @@ impl Core {
                     self.gave(view, &content);
                 }
             }
-            Event::Stored { addon, is_up } => self.stored(&addon, is_up),
+            Event::Stored { addon, start, is_up } => self.stored(&addon, start, is_up),
             Event::StorageGone(addon) => self.storage_gone(&addon),
             Event::Sign { addon, method, args, answer } => {
                 self.sign(&addon, method, args, answer);

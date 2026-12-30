@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bsp_model::clip::Sidecar;
+use bsp_model::ids::ClipId;
 use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
@@ -46,6 +47,12 @@ pub fn read_entry(video_path: &Path) -> io::Result<ClipEntry> {
 /// again without one; a clip that is nowhere whole is an error that names its video.
 pub fn read_listed(video_path: &Path) -> io::Result<ClipEntry> {
     read_at(video_path, true)
+}
+
+/// Whether another clip than `clip` has its video at `video` now. Who went by the name of `clip` for
+/// a while, as a worker program does, may have read that one's.
+pub fn is_anothers(video: &Path, clip: ClipId) -> bool {
+    read_listed(video).is_ok_and(|now| now.id != clip)
 }
 
 /// [`read_entry`], and [`read_listed`] with `on_copy`.

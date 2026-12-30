@@ -7,7 +7,8 @@
     "other_version": "The app is another version than the add-ons' host. Restart Backspin."
   },
   "beside": {
-    "not_recorded": "Noting which files were sent"
+    "not_recorded": "Noting which files were sent",
+    "input_stays": "the input data there is not what was sent, so it stays"
   },
   "card": {
     "queued": "Queued for {name}"
@@ -31,14 +32,22 @@
     "moved_back_still_named": "The clip is on this PC again and gone from {place}, but its sidecar still names the copy: {error}.",
     "video_stays": "The video stays on this PC: {why}.",
     "video_left": "The video left this PC; the clip plays from {place}.",
-    "no_fetch": "The clip could not be fetched: {error}.",
     "not_fetched": "The clip was not fetched: {error}.",
     "not_downloaded": "The clip was not downloaded: {error}.",
     "not_read": "The clip could not be read: {error}.",
     "nothing_deleted": "{why} Nothing was deleted.",
     "not_deleted": "{place} did not do it: {error}.",
     "deleted": "The clip was deleted {at}.",
-    "deleted_still_named": "The clip was deleted {at}, but its sidecar still names the copy: {error}."
+    "deleted_still_named": "The clip was deleted {at}, but its sidecar still names the copy: {error}.",
+    "other_there": "What lies {at} now is not the copy that was sent there. It stays.",
+    "rest_unknown": "A file beside it is not the one that was sent there. It stays {at}.",
+    "rest_left": "Files beside it are still {at}: {error}.",
+    "rest_again": "Files beside it are still {at}: {error}. Delete the copy once more to remove them.",
+    "back_here": "The clip is on this PC again.",
+    "and_rest": "{done} {rest}"
+  },
+  "deletes": {
+    "not_named": "no sidecar beside the video there names this clip"
   },
   "library": {
     "gone": "The clip is no longer in the library.",
@@ -70,8 +79,7 @@
   "stream": {
     "no_copy": "This clip has no checked copy {at}.",
     "no_answer": "{place} did not answer: {error}.",
-    "not_opened": "The clip could not be opened: {error}.",
-    "no_pipes": "The clip's pipes did not open: {error}."
+    "not_opened": "The clip could not be opened: {error}."
   },
   "work": {
     "no_journal": "The copy's journal folder could not be made: {error}.",
@@ -149,6 +157,7 @@
       "replaced": "This clip was replaced in {name} and cannot be played from there.",
       "gone": "This clip is no longer in {name}.",
       "refused": "{name} did not give the clip. Look at its page in the settings.",
+      "unusable": "{name} does not hand out parts of this clip, so it cannot be played from there. Bring it back to this PC to watch it.",
       "cache_failed": "The folder for clips that play from the cloud could not be written.",
       "send": "Upload to {place}",
       "going": "Uploading to {place}",

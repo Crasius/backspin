@@ -55,7 +55,6 @@ use serde::{Deserialize, Serialize};
 use crate::addon::AddonSettings;
 use crate::clip::VideoCodec;
 use crate::clip::overlay::KeySet;
-use crate::control::PlaybackSupport;
 use crate::game::{GameId, ModeDef};
 use crate::time::TimeSpan;
 use crate::units::{Bitrate, ByteSize};
@@ -108,13 +107,6 @@ pub struct Settings {
     /// How the input overlay of a clip without its own looks.
     #[serde(deserialize_with = "crate::clip::overlay::read_or_default")]
     pub overlay: OverlaySettings,
-    /// What the app's player found its hardware decoder to play in 4:4:4, per GPU and driver
-    /// version. Not a choice of the user's and on no settings page: the app measures it
-    /// and keeps it here because the recorder reads this file and never asks the decoder itself
-    /// (the question costs a CUDA context). A session reads it when it starts; a new answer
-    /// changes nothing that runs.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub playback: Vec<PlaybackSupport>,
     /// The add-ons' switches, by id; every add-on is off by default.
     pub addons: AddonSettings,
     /// The export presets, the Exports folder and "Open the folder"; the shipped three
@@ -137,7 +129,6 @@ impl Default for Settings {
             general: GeneralSettings::default(),
             library: LibrarySettings::default(),
             overlay: OverlaySettings::default(),
-            playback: Vec::new(),
             addons: AddonSettings::default(),
             export: ExportSettings::default(),
         }
@@ -249,8 +240,8 @@ pub struct RecordingSettings {
     pub clip_length: TimeSpan,
     pub short_clip_length: TimeSpan,
     /// Record a chroma sample per pixel (4:4:4) instead of one per four. A wish: the
-    /// session records it only with a codec this GPU both encodes and hardware-decodes in 4:4:4
-    /// ([`crate::control::PlaybackSupport::offered`]), and 4:2:0 otherwise.
+    /// session records it only with a codec this GPU both encodes and plays in 4:4:4
+    /// ([`crate::control::EncodeSupport::full_chroma`]), and 4:2:0 otherwise.
     pub full_chroma: bool,
     pub capture: CaptureSource,
     /// Record the mouse cursor.

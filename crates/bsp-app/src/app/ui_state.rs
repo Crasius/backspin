@@ -3,8 +3,8 @@
 //! search does not persist; a kept moment of a shape this build cannot read is no moment and never
 //! fails the file, `ui_library::logic::moment`), the editor's volume and mute per kind of track,
 //! the library's rail and how each game's clips are grouped, the player's listening volume, mute
-//! and speed, the add-ons whose way of showing a part of the app the user picked, and the overlay
-//! page's backdrop per scope (never the recorder's `settings.json`). One JSON file,
+//! and speed, the add-ons whose way of showing a part of the app the user picked and the tab of each
+//! part, and the overlay page's backdrop per scope (never the recorder's `settings.json`). One JSON file,
 //! `AppPaths::ui_state_file`, read once at start through `bsp_store::json_file` (a damaged file
 //! gives the defaults and a line in the activity log) and written on a worker whenever a kept value
 //! changed. Each write carries its number and writes only while no newer one has: changes in quick
@@ -60,6 +60,8 @@ pub struct UiState {
     /// The add-on's panel beside the player, by add-on and contribution; `None` is the details.
     pub player_panel: Option<(String, String)>,
     pub areas: Picks,
+    /// Whose tab the user picked in each area and region with tabs ([`ui_view::Places::tabs`]).
+    pub tabs: BTreeMap<String, String>,
     /// The overlay page's backdrop per scope (`ui_settings::Backdrops`): a view preference of the
     /// overlay editor, so it lives here and not in the settings.
     pub overlay_backdrops: Backdrops,
@@ -91,6 +93,7 @@ impl Default for UiState {
             look: None,
             player_panel: None,
             areas: Picks::default(),
+            tabs: BTreeMap::new(),
             overlay_backdrops: Backdrops::default(),
             last_pages: BTreeMap::new(),
             setup_seen: true,
@@ -122,6 +125,7 @@ impl UiState {
             || self.look != other.look
             || self.player_panel != other.player_panel
             || self.areas != other.areas
+            || self.tabs != other.tabs
             || self.overlay_backdrops != other.overlay_backdrops
             || self.last_pages != other.last_pages
             || self.setup_seen != other.setup_seen
@@ -142,10 +146,14 @@ impl UiState {
         }
     }
 
-    /// Takes what the user picked for the parts of the app; allocates nothing while it is the same.
-    pub fn keep_areas(&mut self, picks: &[Pick]) {
+    /// Takes what the user picked for the parts of the app, and their tabs; allocates nothing while
+    /// it is the same.
+    pub fn keep_areas(&mut self, picks: &[Pick], tabs: &BTreeMap<String, String>) {
         if self.areas.in_force != picks {
             self.areas.in_force = picks.to_vec();
+        }
+        if self.tabs != *tabs {
+            self.tabs.clone_from(tabs);
         }
     }
 

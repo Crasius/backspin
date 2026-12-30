@@ -9,10 +9,9 @@ use std::time::Duration;
 
 use bsp_decode::stills::{Maker, Still};
 use bsp_decode::test_support::hardware;
-use bsp_decode::{Decoder, EVERY, Wanted, process};
+use bsp_decode::{Decoder, Room, process};
 use bsp_gpu::{Adapter, AdapterChoice, GpuDevice};
-use bsp_media::Mp4File;
-use bsp_media::still::{self, Fit};
+use bsp_media::{FrameData, Mp4File};
 use bsp_model::time::{Clock, QpcClock, TimeSpan, Timestamp};
 
 fn clip() -> (Mp4File, usize) {
@@ -22,24 +21,25 @@ fn clip() -> (Mp4File, usize) {
     (file, track)
 }
 
-/// Decodes the samples up to `last` from a flush and takes each `wanted` frame into system memory;
-/// the time it took and the frames taken.
-fn reach(decoder: &mut Decoder, samples: &[Vec<u8>], wanted: Wanted<'_>) -> (Duration, usize) {
-    let mut samples = samples.to_vec();
+/// Decodes `frames` from a flush and takes those from `from` on into system memory; the time it took and
+/// the frames taken.
+fn reach(decoder: &mut Decoder, frames: &[FrameData], from: usize) -> (Duration, usize) {
     let started = QpcClock.now();
-    decoder.flush().unwrap();
+    decoder.flush();
     decoder.prime().unwrap();
     let mut taken = 0;
-    for (index, sample) in samples.iter_mut().enumerate() {
-        decoder.send(sample, i64::try_from(index).unwrap(), wanted).unwrap();
-        while let Some(output) = decoder.receive(wanted).unwrap() {
-            taken += usize::from(output.into_host().unwrap().is_some());
+    for data in frames {
+        if let Some(decoded) = decoder.send(data, data.frame() >= from).unwrap() {
+            drop(decoded.into_host().unwrap());
+            taken += 1;
         }
     }
-    while let Some(output) = decoder.drain(wanted).unwrap() {
-        taken += usize::from(output.into_host().unwrap().is_some());
-    }
     (since(started), taken)
+}
+
+/// The room for a decoder of the video `track` of `file` with `held` pictures out at once.
+fn room(file: &Mp4File, track: usize, held: usize) -> Room {
+    Room { held, is_reordered: file.track(track).unwrap().is_reordered() }
 }
 
 fn since(started: Timestamp) -> Duration {
@@ -58,42 +58,39 @@ fn a_frame_late_in_its_gop_with_every_frame_taken_out_and_with_that_one() {
     let config = file.track(track).unwrap().spec.as_video().unwrap().config.clone();
     let gop = file.samples(track).iter().skip(1).position(|info| info.keyframe).unwrap() + 1;
     let read = |index| {
-        let mut sample = Vec::new();
-        file.read_sample(track, index, &mut sample).unwrap();
-        sample
+        let mut data = FrameData::default();
+        file.read_frame(track, index, &mut data).unwrap();
+        data
     };
-    let samples: Vec<Vec<u8>> = (0..gop).map(read).collect();
-    let mut decoder = Decoder::open(&gpu, &config, 4).unwrap();
-    let last = i64::try_from(gop - 1).unwrap();
-    let ways: [(&str, Wanted<'_>); 2] =
-        [("every frame", EVERY), ("the last one", &|pts| pts == last)];
-    for (name, wanted) in ways {
-        let mut runs: Vec<_> = (0..5).map(|_| reach(&mut decoder, &samples, wanted)).collect();
+    let frames: Vec<FrameData> = (0..gop).map(read).collect();
+    let mut decoder = Decoder::open(&gpu, &config, room(&file, track, 1)).unwrap();
+    for (name, from) in [("every frame", 0), ("the last one", gop - 1)] {
+        let mut runs: Vec<_> = (0..5).map(|_| reach(&mut decoder, &frames, from)).collect();
         runs.sort_unstable();
         let (took, taken) = runs[2];
         println!("{}: frame {gop} of its GOP, {name}: {taken} taken, {took:.1?}", gpu.name());
     }
 }
 
-/// The decoder `BSP_DECODE_WAY` names: `vendor` for the vendor's own, `d3d11` (the default) for
-/// Windows' interface, on the graphics card whose name has `BSP_DECODE_CARD` in it, on the app's
-/// device or, with `BSP_DECODE_DEVICE=own`, on one as the recorder has it.
-fn decoder(config: &bsp_media::VideoConfig, held: usize) -> Decoder {
+/// The device of the graphics card whose name has `BSP_DECODE_CARD` in it: the app's or, with
+/// `BSP_DECODE_DEVICE=own`, one as the recorder has it.
+fn device() -> Arc<GpuDevice> {
     let card = std::env::var("BSP_DECODE_CARD").unwrap_or_default();
     let adapters = bsp_gpu::list_adapters().unwrap();
     let named = adapters.iter().find(|adapter| !card.is_empty() && adapter.name.contains(&card));
     let choice = named.map_or(AdapterChoice::HighPerformance, |own| AdapterChoice::Luid(own.luid));
-    if std::env::var("BSP_DECODE_WAY").is_ok_and(|way| way == "vendor") {
-        return Decoder::open(&bsp_decode::Gpu::of(choice).unwrap(), config, held).unwrap();
-    }
     let adapter = Adapter::find(choice).unwrap();
     // The app's device is made without the driver's own threads.
-    let device = if std::env::var("BSP_DECODE_DEVICE").is_ok_and(|kind| kind == "own") {
+    if std::env::var("BSP_DECODE_DEVICE").is_ok_and(|kind| kind == "own") {
         Arc::new(GpuDevice::on(&adapter).unwrap())
     } else {
         GpuDevice::shared(adapter.info().luid).unwrap()
-    };
-    Decoder::on(&device, config, held).unwrap()
+    }
+}
+
+/// A decoder on that device.
+fn decoder(config: &bsp_media::VideoConfig, room: Room) -> Decoder {
+    Decoder::on(&device(), config, room).unwrap()
 }
 
 /// What decoding costs while a clip plays, and how fast it goes: `BSP_DECODE_SECONDS` of the clip (10)
@@ -116,12 +113,12 @@ fn a_clip_decoded_at_its_own_rate_with_the_frames_left_on_the_card() {
     let frames = frames.min(file.samples(track).len());
     let is_read_alone = std::env::var("BSP_DECODE_WAY").is_ok_and(|way| way == "read");
     let is_taken = number("BSP_DECODE_TAKE", 1) > 0;
-    let wanted: Wanted<'_> = &|_| is_taken;
-    let mut decoder = (!is_read_alone).then(|| decoder(&spec.config, HELD + 1));
+    let room = room(&file, track, HELD + 1);
+    let mut decoder = (!is_read_alone).then(|| decoder(&spec.config, room));
     if let Some(decoder) = &mut decoder {
         decoder.prime().unwrap();
     }
-    let (mut sample, mut held, mut out) = (Vec::new(), VecDeque::new(), 0_usize);
+    let (mut data, mut held, mut out) = (FrameData::default(), VecDeque::new(), 0_usize);
     let started = QpcClock.now();
     for index in 0..frames {
         let at = u32::try_from(index).unwrap();
@@ -133,20 +130,13 @@ fn a_clip_decoded_at_its_own_rate_with_the_frames_left_on_the_card() {
             )]
             std::thread::sleep(due.saturating_sub(since(started)));
         }
-        file.read_sample(track, index, &mut sample).unwrap();
+        file.read_frame(track, index, &mut data).unwrap();
         let Some(decoder) = &mut decoder else { continue };
-        decoder.send(&mut sample, i64::from(at), wanted).unwrap();
-        while let Some(output) = decoder.receive(wanted).unwrap() {
-            held.push_back(output);
-            out += 1;
-            if held.len() > HELD {
-                held.pop_front();
-            }
-        }
-    }
-    while let Some(output) = decoder.as_mut().and_then(|decoder| decoder.drain(wanted).unwrap()) {
-        drop(output);
+        held.push_back(decoder.send(&data, is_taken).unwrap());
         out += 1;
+        if held.len() > HELD {
+            held.pop_front();
+        }
     }
     println!("{out} of {frames} frames in {:.0?}", since(started));
     assert!(out == frames || is_read_alone);
@@ -159,8 +149,9 @@ fn a_clip_decoded_at_its_own_rate_with_the_frames_left_on_the_card() {
 fn the_way_to_a_first_frame_cold_and_again() {
     let (file, track) = clip();
     let config = file.track(track).unwrap().spec.as_video().unwrap().config.clone();
-    let mut key = Vec::new();
-    file.read_sample(track, 0, &mut key).unwrap();
+    let mut key = FrameData::default();
+    file.read_start(track, 0, &mut key).unwrap();
+    let room = room(&file, track, 2);
     let mut kept = Vec::new();
     for round in 0..3 {
         let started = QpcClock.now();
@@ -169,14 +160,12 @@ fn the_way_to_a_first_frame_cold_and_again() {
         let with_device = since(started);
         for again in 0..2 {
             let started = QpcClock.now();
-            let mut decoder = Decoder::on(&device, &config, 2).unwrap();
+            let mut decoder = Decoder::on(&device, &config, room).unwrap();
             decoder.prime().unwrap();
             let open = since(started);
             let started = QpcClock.now();
-            decoder.send(&mut key.clone(), 0, EVERY).unwrap();
-            let frame = decoder.receive(EVERY).unwrap().unwrap().into_host().unwrap();
+            decoder.send(&key, true).unwrap().unwrap().into_host().unwrap();
             let first = since(started);
-            assert!(frame.is_some());
             println!(
                 "round {round}.{again}: device {with_device:.1?}, decoder {open:.1?}, first frame in \
                  memory {first:.1?}"
@@ -186,16 +175,15 @@ fn the_way_to_a_first_frame_cold_and_again() {
     }
 }
 
-/// The library's pictures: `BSP_DECODE_STILLS` keyframes of the clip (24), 480 pixels wide, the way
-/// they were made until the card made them (the vendor's decoder for each, the frame into memory and
-/// averaged there), one maker for each, and all of them from one maker.
+/// The library's pictures: `BSP_DECODE_STILLS` keyframes of the clip (24), 480 pixels wide, one maker
+/// for each, and all of them from one maker.
 #[test]
 #[ignore = "measure: many stills; BSP_DECODE_CLIP names the clip"]
 fn many_stills_with_a_decoder_for_each_and_with_one_for_all() {
     const WIDTH: u32 = 480;
     let _hardware = hardware();
     let path = PathBuf::from(std::env::var_os("BSP_DECODE_CLIP").expect("BSP_DECODE_CLIP"));
-    let (file, track) = clip();
+    let (file, _) = clip();
     let count = std::env::var("BSP_DECODE_STILLS").ok().and_then(|n| n.parse().ok()).unwrap_or(24);
     let length = file.duration();
     let times: Vec<TimeSpan> =
@@ -203,23 +191,9 @@ fn many_stills_with_a_decoder_for_each_and_with_one_for_all() {
     let gpu = process().unwrap();
     // What the process opens once is no part of any way.
     let _device = gpu.device().unwrap();
-    let in_memory = |at: TimeSpan| {
-        let shown = still::shown(&file, at, TimeSpan::ZERO).unwrap();
-        let config = &file.track(track).unwrap().spec.as_video().unwrap().config;
-        let mut decoder = Decoder::open(&gpu, config, 1).unwrap();
-        decoder.prime().unwrap();
-        let mut sample = Vec::new();
-        file.read_sample(track, shown.key, &mut sample).unwrap();
-        decoder.send(&mut sample, 0, EVERY).unwrap();
-        let output = decoder.receive(EVERY).unwrap().or_else(|| decoder.drain(EVERY).unwrap());
-        let frame = output.unwrap().into_host().unwrap().unwrap();
-        still::to_rgba(&frame, Fit::Width(WIDTH), &config.info())
-    };
     let still = |at| Still { path: &path, at, earliest: TimeSpan::ZERO, width: WIDTH };
     for round in 0..3 {
         let started = QpcClock.now();
-        let old: Vec<_> = times.iter().map(|at| in_memory(*at)).collect();
-        let (before, started) = (since(started), QpcClock.now());
         let each: Vec<_> =
             times.iter().map(|at| Maker::on(gpu.clone()).still(still(*at)).unwrap()).collect();
         let (alone, started) = (since(started), QpcClock.now());
@@ -228,11 +202,115 @@ fn many_stills_with_a_decoder_for_each_and_with_one_for_all() {
         Maker::on(gpu.clone()).many(queue, &mut |(), made| all.push(made.unwrap()));
         let together = since(started);
         assert!(each == all, "a picture depends on what was made before it");
-        let off = old.iter().zip(&all).flat_map(|(old, new)| old.pixels.iter().zip(&new.pixels));
-        let off = off.map(|(old, new)| old.abs_diff(*new)).max().unwrap();
         println!(
-            "round {round}: {count} stills, in memory {before:.1?}, a maker for each {alone:.1?}, \
-             one for all {together:.1?}, at most {off} apart"
+            "round {round}: {count} stills, a maker for each {alone:.1?}, one for all {together:.1?}"
         );
     }
+}
+
+/// One clip of the measurement below: where it is, how many frames of it, how many at each wake.
+struct Played {
+    file: Mp4File,
+    track: usize,
+    frames: usize,
+    fps: u32,
+    batch: u32,
+}
+
+impl Played {
+    fn of(path: &std::path::Path, seconds: u32, batch: u32) -> Self {
+        let file = Mp4File::open(path).unwrap();
+        let track = file.video_track().unwrap();
+        let fps = file.track(track).unwrap().spec.as_video().unwrap().frame_rate.rounded();
+        let frames = usize::try_from(seconds * fps).unwrap().min(file.samples(track).len());
+        Self { file, track, frames, fps, batch }
+    }
+
+    /// Its frames into `decoder` at its own rate from `started` on, four kept as a player keeps them; the
+    /// latest one, after the time it was due.
+    fn run(&self, decoder: &mut Decoder, started: Timestamp) -> Duration {
+        const HELD: usize = 4;
+        let (mut data, mut held, mut latest) =
+            (FrameData::default(), VecDeque::new(), Duration::ZERO);
+        for index in 0..self.frames {
+            let at = u32::try_from(index).unwrap();
+            let due = Duration::from_secs(1) * (at - at % self.batch) / self.fps;
+            if at.is_multiple_of(self.batch) {
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "the measurement plays at the clip's rate"
+                )]
+                std::thread::sleep(due.saturating_sub(since(started)));
+            }
+            self.file.read_frame(self.track, index, &mut data).unwrap();
+            held.push_back(decoder.send(&data, true).unwrap());
+            if held.len() > HELD {
+                held.pop_front();
+            }
+            latest = latest.max(since(started).saturating_sub(due));
+        }
+        latest
+    }
+}
+
+/// What a second video costs beside a clip that plays: the clip of `BSP_DECODE_CLIP`, and the one of
+/// `BSP_DECODE_BESIDE` `BSP_DECODE_LAYERS` times (1), each at its own rate on a thread with a decoder of
+/// its own, all on one device. `BSP_DECODE_BATCH` and `BSP_DECODE_LAYER_BATCH` are the frames at each
+/// wake. A sampler beside it reads the processor time and the memory of this process.
+#[test]
+#[ignore = "measure: videos beside a clip; BSP_DECODE_CLIP and BSP_DECODE_BESIDE name the clips"]
+fn videos_decoded_beside_a_clip_each_at_its_own_rate() {
+    let number = |name: &str, default: u32| {
+        std::env::var(name).ok().and_then(|n| n.parse().ok()).unwrap_or(default)
+    };
+    let named = |name: &str| PathBuf::from(std::env::var_os(name).expect(name));
+    let seconds = number("BSP_DECODE_SECONDS", 10);
+    let mut clips =
+        vec![Played::of(&named("BSP_DECODE_CLIP"), seconds, number("BSP_DECODE_BATCH", 4))];
+    for _ in 0..number("BSP_DECODE_LAYERS", 1) {
+        let batch = number("BSP_DECODE_LAYER_BATCH", 1);
+        clips.push(Played::of(&named("BSP_DECODE_BESIDE"), seconds, batch));
+    }
+    let started = QpcClock.now();
+    let mut decoders: Vec<Decoder> = Vec::new();
+    for clip in &clips {
+        let config = &clip.file.track(clip.track).unwrap().spec.as_video().unwrap().config;
+        let mut own = decoder(config, room(&clip.file, clip.track, 5));
+        own.prime().unwrap();
+        decoders.push(own);
+    }
+    println!("{} decoders open in {:.1?}", decoders.len(), since(started));
+    let started = QpcClock.now();
+    let late: Vec<Duration> = std::thread::scope(|scope| {
+        let runs: Vec<_> = clips
+            .iter()
+            .zip(&mut decoders)
+            .map(|(clip, decoder)| scope.spawn(move || clip.run(decoder, started)))
+            .collect();
+        runs.into_iter().map(|run| run.join().unwrap()).collect()
+    });
+    println!("in {:.0?}, the latest frame of each after its time: {late:.1?}", since(started));
+}
+
+/// How many decoders of one clip a card has open at once, each with a picture out: up to
+/// `BSP_DECODE_LAYERS` (64), or until the card says no.
+#[test]
+#[ignore = "measure: decoders open at once; BSP_DECODE_CLIP names the clip"]
+fn decoders_open_at_once_until_the_card_says_no() {
+    let most = std::env::var("BSP_DECODE_LAYERS").ok().and_then(|n| n.parse().ok()).unwrap_or(64);
+    let (file, track) = clip();
+    let config = file.track(track).unwrap().spec.as_video().unwrap().config.clone();
+    let mut key = FrameData::default();
+    file.read_start(track, 0, &mut key).unwrap();
+    let mut open = Vec::new();
+    let refusal = (0..most).find_map(|_| {
+        let made =
+            Decoder::on(&device(), &config, room(&file, track, 5)).and_then(|mut decoder| {
+                decoder.prime()?;
+                let picture = decoder.send(&key, true)?;
+                Ok((decoder, picture))
+            });
+        made.map(|made| open.push(made)).err()
+    });
+    println!("{} open at once, then {refusal:?}", open.len());
 }

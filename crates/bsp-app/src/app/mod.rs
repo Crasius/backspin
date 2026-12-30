@@ -326,6 +326,11 @@ impl App {
 }
 
 impl ui_shell::App for App {
+    fn is_whole(&self) -> bool {
+        // Whatever the page still lacks, one of the workers reads.
+        self.background.running() == 0
+    }
+
     fn forget_pictures(&mut self, ctx: &egui::Context) {
         frame::mark::forget(ctx);
         ui_theme::theme::icons::forget(ctx);
@@ -401,7 +406,7 @@ impl ui_shell::App for App {
         self.ui_state.keep_levels(self.stage.editor().levels());
         self.ui_state.playback = self.stage.editor().playback();
         self.ui_state.keep_panel(self.stage.editor());
-        self.ui_state.keep_areas(&self.host.places.picks());
+        self.ui_state.keep_areas(&self.host.places.picks(), &self.host.places.tabs());
         if self.ui_state.overlay_backdrops != *self.settings.backdrops() {
             self.ui_state.overlay_backdrops.clone_from(self.settings.backdrops());
         }

@@ -24,7 +24,6 @@ pub mod move_window;
 pub mod places;
 pub mod storage;
 
-use super::stream::PipeState;
 use super::stream::open::Streamed;
 use bsp_i18n::{Text, t, text};
 use ui_editor::{Buffered, CopyLine, Fare, RemoteStream};
@@ -33,6 +32,7 @@ use bsp_ipc::storage::message::action::{
     Action, BRING_BACK, DELETE_REMOTE, FETCH_VIDEO, REMOVE_FROM_PC, UPLOAD_NOW,
 };
 use bsp_ipc::storage::message::slot::{Phase, Tone};
+use bsp_media::held::HeldState;
 use bsp_model::addon::AddonId;
 use bsp_model::ids::ClipId;
 use bsp_store::library::ClipEntry;
@@ -77,11 +77,11 @@ impl Streaming {
 impl RemoteStream for Streaming {
     fn fare(&self) -> Fare {
         match self.0.as_ref().map(Streamed::state) {
-            Some(PipeState::Ready) => Fare::Ready,
-            Some(PipeState::Buffering) => Fare::Buffering,
+            Some(HeldState::Ready) => Fare::Ready,
+            Some(HeldState::Buffering) => Fare::Buffering,
             // The add-on's own sentence (the storage refused, cannot be reached, the clip
             // is gone there); ours only when it went without a word.
-            Some(PipeState::Lost) | None => Fare::Lost(
+            Some(HeldState::Lost) | None => Fare::Lost(
                 self.0
                     .as_ref()
                     .and_then(Streamed::why_lost)
@@ -122,10 +122,11 @@ impl ui_library::Copies for HostCopies<'_> {
 
     fn offers(&self, clip: ClipId) -> Vec<Offer> {
         let clip = clip.to_string();
-        let stop = self.addons.job_on(&clip).map(|(addon, _, action)| Offer {
+        let stop = self.addons.job_on(&clip).map(|(addon, job, action)| Offer {
             addon,
             action: STOP.to_owned(),
             label: stop_label(&action).to_owned(),
+            job: Some(job),
             ..Offer::default()
         });
         let offers = self.addons.offers(&clip).into_iter();
@@ -259,7 +260,8 @@ pub fn copy_line(
 }
 
 /// The action of the host's own entry that stops the app's job on a clip (module doc); it never
-/// goes to an add-on as an action (`Addons::stop_job`).
+/// goes to an add-on as an action (`Addons::stop_job`). It is about the job that ran as the menu
+/// opened, and stops no other.
 pub const STOP: &str = "bsp-app.stop-job";
 
 /// The Stop entry's words for a job running `action`: the verb of what it stops.
@@ -278,5 +280,5 @@ fn stop_label(action: &str) -> &'static str {
 fn offer_of(addon: String, action: Action) -> Offer {
     let for_selection = action.acts_on_selection();
     let Action { id, label, disabled } = action;
-    Offer { addon, action: id, label, disabled, for_selection }
+    Offer { addon, action: id, label, disabled, for_selection, job: None }
 }

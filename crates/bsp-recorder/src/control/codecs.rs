@@ -194,9 +194,7 @@ impl Work {
     }
 
     fn tell(&self, step: CodecStep) {
-        if let Err(dropped) = self.queue.push(ControlMsg::CodecTest(step)) {
-            warn!(?dropped, "the control queue is full; a step of the codec test was dropped");
-        }
+        let _has_a_place = self.queue.push(ControlMsg::CodecTest(step));
     }
 }
 

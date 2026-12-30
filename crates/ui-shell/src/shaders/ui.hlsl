@@ -24,15 +24,16 @@ Corner corner(float2 pos : POSITION, float2 uv : TEXCOORD0, float4 color : COLOR
 
 // A little noise against bands in gradients, as egui's own painters add it: at most half a step of
 // the 8 bits less a rest, so a plain colour stays as it is (Jimenez 2014, interleaved gradient
-// noise).
-float3 dithered(float3 rgb, float2 at) {
+// noise). It lifts none above its alpha: with more colour than alpha the desktop would add light to the
+// film below, a sparkle around each glyph. egui makes such colours itself, to add light, and they stay.
+float4 dithered(float4 color, float2 at) {
     float noise = frac(52.9829189 * frac(0.06711056 * at.x + 0.00583715 * at.y));
-    return rgb + (noise - 0.5) * 0.95 / 255;
+    float3 rgb = color.rgb + (noise - 0.5) * 0.95 / 255;
+    return float4(min(rgb, max(color.rgb, color.a)), color.a);
 }
 
 float4 window(Corner of) : SV_Target {
-    float4 color = of.color * picture.Sample(filtered, of.uv);
-    return float4(dithered(color.rgb, of.at.xy), color.a);
+    return dithered(of.color * picture.Sample(filtered, of.uv), of.at.xy);
 }
 
 // For the pictures of the tests: no noise, and the linear filter done here, because each card and

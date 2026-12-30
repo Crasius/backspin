@@ -87,6 +87,38 @@ fn net_a_folder_gets_the_clips_that_are_due_once_no_game_runs() {
     rig.until(|state| *state == StorageState::default());
 }
 
+/// Regression: the last word of an engine that ended came after the next one was asked for, and
+/// nobody could tell which of the two it was from.
+#[test]
+fn a_word_of_the_storage_says_which_start_of_the_engine_it_is_from() {
+    let rig = Rig::new("network-share", Arc::new(NoSigns));
+    let folder = |name: &str| {
+        let path = rig.dir.join(name).display().to_string();
+        Some(Said::new("NAS", Folder { path, ..Folder::default() }))
+    };
+    let first = rig.storage().declare(folder("nas"));
+    assert!(first.is_some());
+    rig.until(|_| true);
+    assert_eq!(rig.speaks.get(), first);
+    assert_eq!(rig.storage().declare(folder("other")), first, "it goes on with another folder");
+
+    assert_eq!(rig.storage().declare(None), None);
+    let second = rig.storage().declare(folder("nas"));
+    assert_ne!(second, first);
+    rig.until(|state| *state == StorageState::default());
+    assert_eq!(rig.speaks.get(), first, "its last word");
+    rig.until(|_| true);
+    assert_eq!(rig.speaks.get(), second);
+
+    // A place beyond the user's line has gates of its own.
+    let far = folder("nas").map(|own| Said { line: Some(Line::default()), ..own });
+    let third = rig.storage().declare(far);
+    assert!(third != second && third != first);
+    while rig.speaks.get() != third {
+        rig.until(|_| true);
+    }
+}
+
 /// The add-on signs the addresses and never sees a byte: a clip the user sends goes to the store
 /// at once, also in a game, and comes back from there. A service without room says so in the
 /// add-on's words, and no address leaves the engine.
@@ -153,6 +185,53 @@ fn net_a_check_without_an_account_says_nothing_about_the_copy() {
     assert_eq!(rig.copy(), copy);
     service.is_signed_out(false);
     assert_eq!(rig.app_does(CHECK_COPY), Ok(Outcome::Nothing));
+}
+
+/// A list that lacks a clip takes it from nobody by itself, not at a start and not when the missing
+/// clips are brought: a clip that lies only there would leave the library with its copy. Once
+/// somebody says that files are gone the copies are compared, also in a look for something else.
+#[test]
+fn net_copies_are_compared_with_the_list_only_when_some_may_be_gone() {
+    let service = Arc::new(Cloud::start());
+    let mut rig = Rig::new("backspin-cloud", Arc::clone(&service) as _);
+    let place = || {
+        let signed = Signed { account: "ada".to_owned() };
+        Some(Said { line: Some(Line::default()), ..Said::new("Cloud", signed) })
+    };
+    rig.storage().declare(place());
+    rig.recorder.heard(&rig.clock);
+    rig.until(is_open);
+    rig.ask(StorageOp::Send(vec![rig.clip()])).unwrap();
+    rig.ask(StorageOp::Show).unwrap();
+    rig.until(|state| state.stored == Some(1) && state.going.is_empty());
+    let copy = rig.copy().expect("the sidecar says where the copy is");
+    service.loses(copy.detail["object"].as_str().unwrap());
+
+    service.until_lists(1);
+    let lists = service.lists();
+    rig.restart();
+    rig.storage().declare(place());
+    rig.recorder.heard(&rig.clock);
+    service.until_lists(lists + 1);
+    rig.ask(StorageOp::BringBack).unwrap();
+    assert_eq!(rig.copy().as_ref(), Some(&copy));
+
+    service.holds_lists(true);
+    let lists = service.lists();
+    let (never, asks) = (Arc::default(), [StorageOp::BringBack, StorageOp::BringBack]);
+    let [first, second] = asks.map(|op| {
+        let answer = rig.asks(op, &never);
+        service.until_lists(lists + 1);
+        answer
+    });
+    let compared = rig.asks(StorageOp::Recheck, &never);
+    // It answers in the order it is asked, so the others wait for the end of the first look now.
+    rig.ask(StorageOp::Show).unwrap();
+    service.holds_lists(false);
+    for answer in [first, second, compared] {
+        answer.recv().unwrap().unwrap();
+    }
+    assert_eq!((rig.copy(), service.lists()), (None, lists + 2), "one look did both");
 }
 
 /// The place is open: a folder once its test passed, one that signs its addresses at once.

@@ -1,5 +1,14 @@
 //! The UI's frames: the one on screen, the due queue while playing and the step ring while paused.
 //!
+//! **Chosen and accepted are two things.** A frame is chosen when its time comes and waits for the
+//! desktop then. It is on screen when the desktop took it ([`Frames::accept`]), and the interface hears
+//! of that one only ([`Frames::accepted`]). Another choice, or a jump of the position
+//! ([`Frames::unchoose`]), ends the wait: each choice has a number, and whoever shows one asks whether it
+//! still is the last ([`Frames::wants`]).
+//!
+//! **Passed over** is every frame of a play that lies between two the desktop took one after the other,
+//! whoever left it out: the decode thread that fell behind, the queue, or the wait for the desktop.
+//!
 //! While playing, the frames that follow the paused one in the ring join the due queue first and
 //! the decode thread goes on after them; a frame index at or below the last one queued is dropped,
 //! so a frame that comes both from the ring and from the decoder plays once. Pausing turns the
@@ -30,13 +39,27 @@ impl Timed for Queued {
 pub(super) struct Frames {
     due: DueQueue<Queued>,
     ring: StepRing<Picture>,
-    shown: Option<usize>,
-    /// The picture to upload at the next paint.
+    /// The frame chosen last: on its way to the screen, or there.
+    chosen: Option<usize>,
+    /// The frame the desktop took last.
+    accepted: Option<usize>,
+    /// Counts the choices.
+    choice: u64,
+    /// The chosen picture until somebody takes it to the screen.
     upload: Option<Picture>,
     /// While playing, the highest index queued.
     queued: Option<usize>,
-    /// Queued frames that were late: a newer one was due before they could show.
-    late: u64,
+    /// The frame of this play the desktop took last, or the one it began at; none after a jump.
+    run: Option<usize>,
+    /// Frames passed over (module doc).
+    passed: u64,
+}
+
+/// A frame on its way to the screen.
+pub(super) struct Chosen {
+    pub(super) picture: Picture,
+    /// Its number among the choices.
+    pub(super) number: u64,
 }
 
 impl Frames {
@@ -44,30 +67,61 @@ impl Frames {
         Self {
             due: DueQueue::with_capacity(LEAD + RING),
             ring: StepRing::new(RING),
-            shown: None,
+            chosen: None,
+            accepted: None,
+            choice: 0,
             upload: None,
             queued: None,
-            late: 0,
+            run: None,
+            passed: 0,
         }
     }
 
-    pub(super) fn shown(&self) -> Option<usize> {
-        self.shown
+    pub(super) fn chosen(&self) -> Option<usize> {
+        self.chosen
     }
 
-    /// Puts `picture`, sample `index`, on screen.
+    /// The frame on screen.
+    pub(super) fn accepted(&self) -> Option<usize> {
+        self.accepted
+    }
+
+    /// Sends `picture`, sample `index`, to the screen.
     pub(super) fn show(&mut self, index: usize, picture: Picture) {
-        self.shown = Some(index);
+        self.chosen = Some(index);
+        self.choice += 1;
         self.upload = Some(picture);
     }
 
-    pub(super) fn take_upload(&mut self) -> Option<Picture> {
-        self.upload.take()
+    /// The position jumps: what waits for the screen belongs to the old one and stays away from it.
+    pub(super) fn unchoose(&mut self) {
+        self.chosen = self.accepted;
+        self.choice += 1;
+        self.upload = None;
+        self.run = None;
     }
 
-    /// How many frames were late since the last call.
-    pub(super) fn take_late(&mut self) -> u64 {
-        std::mem::take(&mut self.late)
+    pub(super) fn take_upload(&mut self) -> Option<Chosen> {
+        self.upload.take().map(|picture| Chosen { picture, number: self.choice })
+    }
+
+    /// Whether the choice with this number is still the one to show.
+    pub(super) fn wants(&self, number: u64) -> bool {
+        self.choice == number
+    }
+
+    /// The desktop took frame `index`.
+    pub(super) fn accept(&mut self, index: usize) {
+        self.accepted = Some(index);
+        let is_playing = self.queued.is_some();
+        if is_playing && let Some(last) = self.run.replace(index) {
+            self.passed += u64::try_from(index.saturating_sub(last + 1)).unwrap_or(0);
+        }
+    }
+
+    /// How many frames were passed over since the last call.
+    pub(super) fn take_passed(&mut self) -> u64 {
+        std::mem::take(&mut self.passed)
     }
 
     /// Keeps a paused frame's neighbour for stepping.
@@ -103,11 +157,7 @@ impl Frames {
                 progress.released();
             }
         };
-        let late = &mut self.late;
-        let due = self.due.take_due(position, |frame| {
-            release(&frame);
-            *late += 1;
-        });
+        let due = self.due.take_due(position, |frame| release(&frame));
         if let Some(frame) = due {
             release(&frame);
             self.show(frame.index, frame.picture);
@@ -124,11 +174,12 @@ impl Frames {
     /// the due queue. Returns the first sample the decode thread must produce.
     pub(super) fn start_playing(&mut self, cursor: usize, video: &VideoIndex) -> usize {
         self.due.clear(drop);
-        if self.shown != Some(cursor) {
+        if self.chosen != Some(cursor) {
             self.ring.clear();
-            self.queued = None;
+            (self.queued, self.run) = (None, None);
             return cursor;
         }
+        self.run = Some(cursor);
         let mut next = cursor + 1;
         let due = &mut self.due;
         self.ring.drain_after(cursor, |index, picture| {
@@ -145,24 +196,25 @@ impl Frames {
 
     /// Stops playing: the queued frames become neighbours of the frame on screen.
     pub(super) fn stop_playing(&mut self) {
-        let around = self.shown.unwrap_or(0);
+        let around = self.chosen.unwrap_or(0);
         let ring = &mut self.ring;
         self.due.clear(|frame| ring.insert(frame.index, frame.picture, around));
-        self.queued = None;
+        (self.queued, self.run) = (None, None);
     }
 
-    /// A seek while playing: everything queued goes.
+    /// A seek while playing: everything queued goes, and what waits for the screen.
     pub(super) fn restart_playing(&mut self) {
         self.due.clear(drop);
         self.queued = None;
+        self.unchoose();
     }
 
     /// Forgets every frame (closing the clip).
     pub(super) fn clear(&mut self) {
         self.due.clear(drop);
         self.ring.clear();
-        self.shown = None;
-        self.upload = None;
+        self.accepted = None;
+        self.unchoose();
         self.queued = None;
     }
 }

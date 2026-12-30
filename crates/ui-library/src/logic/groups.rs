@@ -332,7 +332,7 @@ mod tests {
         Groups::new(of.iter().map(|(addon, game, groups)| {
             let contribution = Contribution::new("wall", Place::Wall, "By match");
             let addon = (*addon).to_owned();
-            let added = Added { addon: addon.clone(), addon_name: addon, contribution };
+            let added = Added { addon: addon.clone(), addon_name: addon, stamp: 0, contribution };
             ((*game).into(), Rc::new(added), Rc::new(Content::Groups(groups.clone())))
         }))
     }

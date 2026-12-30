@@ -2,6 +2,8 @@
 //! waits): handed to the video and audio threads that run, kept here while no video thread
 //! runs (a device rebuild) or while the buffer waits for its resume, then handed on or cut.
 
+use bsp_model::time::Timestamp;
+
 use super::Live;
 #[cfg(test)]
 use super::threadless;
@@ -102,4 +104,10 @@ pub(crate) fn stop(live: &mut Live) {
         }
     }
     let _audio_taken = live.audio.as_ref().is_some_and(|a| a.command(AudioCommand::StopFeed));
+}
+
+/// The recording's pictures ended at `at`: each sound track ends its feed there
+/// (`crate::audio`, Boundaries).
+pub(crate) fn end_sound(live: &Live, at: Timestamp) {
+    let _audio_taken = live.audio.as_ref().is_some_and(|a| a.command(AudioCommand::EndFeed(at)));
 }

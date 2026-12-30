@@ -20,6 +20,7 @@ impl Addon for League {
         app.opens("match");
         app.page("tabs", "Tabs", Self::tabs);
         app.page("own", "Own", Self::own);
+        app.page("whose", "Whose", Self::whose);
         app.page("foreign", "Foreign", Self::foreign);
         app.page("nowhere", "Nowhere", Self::nowhere);
     }
@@ -51,6 +52,19 @@ impl League {
             ));
         }
         grid(2, parts.iter().map(one))
+    }
+
+    fn whose(&self) -> View {
+        region("match").about(&MatchId(7)).arrange(Self::by_owner).into_view()
+    }
+
+    /// Its own numbers, then those of "Alpha".
+    fn by_owner(&self, parts: &Parts) -> View {
+        let of = |group: Group| {
+            let own = parts.iter().filter(|part| part.is_in(group.clone()));
+            column(own.map(Part::view).collect::<Vec<_>>())
+        };
+        column((of(Group::own("numbers", "Mine")), of(Group::named("alpha/numbers", "Theirs"))))
     }
 
     fn foreign(&self) -> View {
@@ -114,6 +128,26 @@ fn a_method_of_its_own_draws_anew_when_a_value_it_read_changes() {
     assert_eq!(placed(app.page("own").tree()), ["notes/notes", "backblaze/backups"]);
     app.addon(|own| own.is_grouped.set(true));
     assert_eq!(placed(app.page("own").tree()), ["backblaze/backups", "notes/notes"]);
+}
+
+/// Regression: a group each add-on has of its own was the same one when they called it the same.
+#[test]
+fn a_group_of_its_own_is_nobody_elses() {
+    let mut app = TestApp::<League>::named("league-of-legends");
+    let in_group =
+        |addon: &str, group: Group| Guest { group: Some(group.into()), ..guest(addon, "Numbers") };
+    let own = || Group::own("numbers", "Numbers");
+    app.has_guests(
+        "match",
+        [
+            in_group("Alpha", own()),
+            in_group("Beta", own()),
+            in_group("Gamma", Group::named("alpha/numbers", "Numbers")),
+            in_group("League of Legends", own()),
+        ],
+    );
+    let placed_now = placed(app.page("whose").tree()).join(" ");
+    assert_eq!(placed_now, "league-of-legends/numbers alpha/numbers gamma/numbers");
 }
 
 #[test]

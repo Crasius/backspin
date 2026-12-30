@@ -28,8 +28,11 @@
 //! (`crate::transfer::retry`). No error holds a key, a signature or a signed URL.
 //!
 //! # Deleting
-//! [`Target::delete`] is the user's own action in the app. Nothing in this crate calls it on
-//! an object a clip was uploaded to.
+//! What is deleted is the very object that was recorded, never what lies under its name now
+//! ([`Recorded`]): two PCs may write to one place, and other programs put files into a folder. Where
+//! the target keeps versions the recorded one goes, by its id. Elsewhere the object is looked at
+//! right before and has to be the recorded one in everything the target says of it. One that is not
+//! is [`Problem::Replaced`], and one that is gone [`Problem::Missing`]: nothing is asked for then.
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod fake;
@@ -106,21 +109,13 @@ pub trait Target: Send + Sync {
         into.came(read).map_err(|_told_by_the_sink| TargetError::stopped(text!("call.read")))?;
         Ok(u64::try_from(read).unwrap_or(0))
     }
-    /// Whether something else took the place of the object `remote` names, a file of `clip`; asked
-    /// before it is deleted. One that is gone was not replaced.
-    fn is_replaced(&self, remote: &RemoteRef, _clip: ClipId) -> Result<bool, TargetError> {
-        match self.stat(remote) {
-            Ok(stat) => {
-                let differs = |own: &String| bare_etag(own) != bare_etag(&stat.etag);
-                Ok(remote.etag.as_ref().is_some_and(differs))
-            }
-            Err(error) if error.is(Problem::Missing) => Ok(false),
-            Err(error) => Err(error),
-        }
+    /// Whether what lies under the name of `video` and beside it says that it is `clip`'s; asked before
+    /// that video is deleted. Only a place where other programs put clips too has to look.
+    fn names(&self, _video: &str, _clip: ClipId) -> Result<bool, TargetError> {
+        Ok(true)
     }
-    /// Deletes a stored object (module doc, Deleting). With an `ETag` in `remote`, one that took its
-    /// place stays, and the answer is [`Problem::Replaced`].
-    fn delete(&self, remote: &RemoteRef) -> Result<(), TargetError>;
+    /// Deletes the object that was recorded and no other one (module doc, Deleting).
+    fn delete(&self, own: &Recorded) -> Result<(), TargetError>;
     /// Closes every connection to the target now; a call in flight on another thread fails at
     /// once instead of waiting on its socket. Later calls connect anew.
     fn hang_up(&self);
@@ -264,6 +259,9 @@ pub struct PieceDone {
     /// The CRC64NVME of this piece; [`Target::finish`] names it again where it was sent with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crc64nvme: Option<u64>,
+    /// The version an object of one piece became ([`RemoteStat::version`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
 }
 
 /// A stored object.
@@ -273,26 +271,53 @@ pub struct RemoteRef {
     pub object: String,
     /// The `ETag` it had when it was stored; reads send it, so a replaced object is an error.
     pub etag: Option<String>,
+    /// The version it was stored as, where the target said one.
+    pub version: Option<String>,
 }
 
 impl RemoteRef {
     /// The video a sidecar's copy records.
     pub fn of_copy(copy: &CloudCopy) -> Self {
-        Self { object: copy.object.clone(), etag: Some(copy.etag.clone()) }
+        let version = copy.objects.version.clone();
+        Self { object: copy.object.clone(), etag: Some(copy.etag.clone()), version }
     }
 
     /// An object by its name alone, whatever it holds now.
     pub fn named(object: String) -> Self {
-        Self { object, etag: None }
+        Self { object, etag: None, version: None }
     }
 }
 
 /// What the target reports for a stored object.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoteStat {
     pub size: ByteSize,
     pub etag: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crc64nvme: Option<u64>,
+    /// Which of the objects that ever had the name it is, where the target tells them apart: a
+    /// bucket's version id; in a folder, which file it is and when it was changed last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+}
+
+impl RemoteStat {
+    /// Whether `now` reports the bytes this one did, in everything this one knows of them.
+    pub fn matches(&self, now: &Self) -> bool {
+        self.size == now.size
+            && bare_etag(&self.etag) == bare_etag(&now.etag)
+            && (self.crc64nvme.is_none() || self.crc64nvme == now.crc64nvme)
+    }
+}
+
+/// An object as it was when it was stored or proven: what a delete holds the one that is there
+/// against (module doc, Deleting).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Recorded {
+    /// Its full name on the target.
+    pub object: String,
+    #[serde(flatten)]
+    pub stat: RemoteStat,
 }
 
 /// Takes the bytes of a range as they come ([`Target::fetch`]).
@@ -308,6 +333,13 @@ pub trait Sink {
 pub struct ByteRange {
     pub start: u64,
     pub len: u64,
+}
+
+impl ByteRange {
+    /// What is left of it behind its first `came` bytes.
+    pub(crate) const fn from(self, came: u64) -> Self {
+        Self { start: self.start + came, len: self.len.saturating_sub(came) }
+    }
 }
 
 /// What a caller does about a failure (module doc, Errors).
@@ -402,13 +434,23 @@ impl TargetError {
     }
 }
 
-/// The bytes of the stored object `object` of at most `largest` bytes, read in ranges under the
-/// `ETag` it has now; `None` when it is not there or longer.
+/// The bytes of the stored object `object` of at most `largest` bytes; `None` when it is not there or
+/// longer.
 pub fn read_whole(
     target: &dyn Target,
     object: &str,
     largest: u64,
 ) -> Result<Option<Vec<u8>>, TargetError> {
+    Ok(read_named(target, object, largest)?.map(|(_, bytes)| bytes))
+}
+
+/// The same with what the target says of the object: the bytes are read in ranges under the `ETag` it
+/// has now.
+pub fn read_named(
+    target: &dyn Target,
+    object: &str,
+    largest: u64,
+) -> Result<Option<(RemoteStat, Vec<u8>)>, TargetError> {
     let stat = match target.stat(&RemoteRef::named(object.to_owned())) {
         Ok(stat) => stat,
         Err(error) if error.is(Problem::Missing) => return Ok(None),
@@ -419,7 +461,7 @@ pub fn read_whole(
         tracing::warn!("The object {object} is {size} bytes; not read.");
         return Ok(None);
     }
-    let remote = RemoteRef { object: object.to_owned(), etag: Some(stat.etag) };
+    let remote = RemoteRef { etag: Some(stat.etag.clone()), ..RemoteRef::named(object.to_owned()) };
     let mut bytes = vec![0_u8; usize::try_from(size).unwrap_or(0)];
     let mut got = 0_usize;
     while got < bytes.len() {
@@ -432,5 +474,5 @@ pub fn read_whole(
         }
         got += read;
     }
-    Ok(Some(bytes))
+    Ok(Some((stat, bytes)))
 }

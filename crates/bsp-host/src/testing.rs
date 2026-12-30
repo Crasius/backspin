@@ -3,7 +3,6 @@
 
 use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use backspin_contract::Blob;
@@ -26,7 +25,7 @@ use crate::runner::walls::Wall;
 use crate::world::World;
 use crate::{runner, takeover};
 
-pub use crate::points::{Asked, Points, Step};
+pub use crate::points::{Asked, Points, Step, is_for_a_point};
 
 /// What a test puts in the place of the world outside the host.
 #[derive(Default)]
@@ -76,8 +75,8 @@ pub struct Clips {
 impl Clips {
     pub fn read(catalogue: Arc<Catalogue>) -> Self {
         let library = Library::default();
-        let mut desk = Desk::new(catalogue, PathBuf::new(), library.clone(), Box::new(|_| {}));
-        desk.load();
+        let mut desk = Desk::new(catalogue, None, library.clone(), Box::new(|_| {}));
+        desk.load_clips();
         Self { library, desk, wall: Wall::default() }
     }
 

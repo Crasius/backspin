@@ -1,4 +1,4 @@
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 
 use bsp_media::Mp4File;
 use bsp_model::clip::{AudioTrackKind, ClipKind, FacetKind, MatchMark, RoundMark};
@@ -53,6 +53,7 @@ fn parts(paths: &AppPaths, video: FeedConsumer, audio: Vec<FeedConsumer>) -> Wri
         facets: Arc::default(),
         known: Arc::default(),
         input: None,
+        pictures_ended: Box::new(|_| {}),
     }
 }
 
@@ -186,8 +187,9 @@ fn a_recording_carries_the_facets_of_its_start_or_the_ones_it_was_told_last() {
     }
 }
 
-/// The writer parks without a timeout, so whatever ends a recording wakes it: a cut and an
-/// overflow of the video feed while the audio's producer stays, and the last producer's end.
+/// The writer parks without a timeout, so whatever ends a recording wakes it: a cut of the video feed
+/// and then the end of the sound that was still to come, an overflow while the audio's producer
+/// stays, and the last producer's end.
 #[test]
 fn a_parked_writer_is_woken_by_a_cut_an_overflow_and_the_last_producers_end() {
     for (name, reason) in [
@@ -197,7 +199,12 @@ fn a_parked_writer_is_woken_by_a_cut_an_overflow_and_the_last_producers_end() {
     ] {
         let (root, paths) = scratch(name);
         let (sender, outcome) = std::sync::mpsc::channel();
-        let build = |video, audio, markers| WriterParts { markers, ..parts(&paths, video, audio) };
+        let (told, pictures_ended) = mpsc::channel();
+        let build = |video, audio, markers| WriterParts {
+            markers,
+            pictures_ended: Box::new(move |at| told.send(at).unwrap()),
+            ..parts(&paths, video, audio)
+        };
         let report = move |outcome| {
             // The test waits on the receiver; a send after it gave up has nobody to tell.
             let _gone = sender.send(outcome);
@@ -208,7 +215,9 @@ fn a_parked_writer_is_woken_by_a_cut_an_overflow_and_the_last_producers_end() {
         let audio = match name {
             "wake-cut" => {
                 video.cut(Cut::CaptureLost);
-                Some(audio)
+                pictures_ended.recv().unwrap();
+                drop(audio);
+                None
             }
             "wake-overflow" => {
                 let at = Timestamp::from_hns(10_000_000 + FRAME);
@@ -458,7 +467,9 @@ fn a_fragment_holds_its_sound_and_is_whole_on_the_drive_once_the_next_keyframe_c
 
 /// The audio thread hands on one track after the other, so a track's later packets come before
 /// another's earlier ones: the game's sound is past the keyframe at 1 s when the microphone's of
-/// before it comes. The fragment that keyframe closes holds both, and so does a file cut there.
+/// before it comes. The fragment that keyframe closes holds both, and so does a file whose pictures
+/// end while a track still owes sound of before the last one (regression: a new format cut the sound
+/// that was in its encoder, up to 43 ms).
 #[test]
 fn a_fragment_and_a_cut_hold_every_tracks_sound_whatever_order_it_came_in() {
     let (root, paths) = scratch("two-tracks");
@@ -505,12 +516,23 @@ fn a_fragment_and_a_cut_hold_every_tracks_sound_whatever_order_it_came_in() {
     for n in 60..70 {
         assert!(game.push(Stream::Audio(AudioTrackKind::Game), at(n * AAC), false, &[9; 32]));
     }
-    for n in 47..56 {
+    for n in 47..54 {
         assert!(mic.push(Stream::Audio(AudioTrackKind::Microphone), at(n * AAC), false, &[5; 32]));
     }
-    video.cut(Cut::DeviceLost);
+    video.cut(Cut::FormatChanged);
+    // The microphone's encoder still holds sound of before the last frame: the file waits for it,
+    // and says once where the pictures ended.
+    let (told, ended_at) = mpsc::channel();
+    parts.pictures_ended = Box::new(move |at| told.send(at).unwrap());
+    for _ in 0..2 {
+        assert_eq!(round(&mut open, &mut parts, &mut bytes), ControlFlow::Continue(()));
+    }
+    assert_eq!(ended_at.try_iter().collect::<Vec<_>>(), [at(71 * FRAME)]);
+    for n in 54..57 {
+        assert!(mic.push(Stream::Audio(AudioTrackKind::Microphone), at(n * AAC), false, &[5; 32]));
+    }
     let ended = round(&mut open, &mut parts, &mut bytes);
-    assert_eq!(ended, ControlFlow::Break(Some(Cut::DeviceLost.reason().to_owned())));
+    assert_eq!(ended, ControlFlow::Break(Some(Cut::FormatChanged.reason().to_owned())));
     let entry = finish(open, &parts).unwrap();
     // The last frame is at 71 * FRAME, behind the packet at 55 * AAC.
     assert_eq!(samples(&entry.video_path), (72, vec![60, 56]));

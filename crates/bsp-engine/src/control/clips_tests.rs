@@ -502,6 +502,7 @@ fn record(harness: &mut Harness, secs: i64) -> Feeds {
         facets: Arc::default(),
         known: Arc::default(),
         input: None,
+        pictures_ended: Box::new(|_| {}),
     };
     let (recording, feeds) = RecordingRun::start(1 << 16, 1 << 16, build, drop).unwrap();
     harness.control.recording = Some((1, recording));

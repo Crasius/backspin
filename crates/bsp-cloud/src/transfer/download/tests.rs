@@ -11,8 +11,8 @@ use super::super::{TransferError, file_stamp};
 use super::*;
 use crate::target::fake::{Call, FakeTarget};
 use crate::target::{
-    ObjectPlan, Piece, PieceDone, Probe, RemoteStat, Resume, Session, Target, TargetError,
-    TargetTraits, Unfinished,
+    ObjectPlan, Piece, PieceDone, Probe, Recorded, RemoteStat, Resume, Session, Target,
+    TargetError, TargetTraits, Unfinished,
 };
 
 const VIDEO: &str = "cs2/clip.mp4";
@@ -24,7 +24,9 @@ fn download(
     copy: &CloudCopy,
 ) -> Result<Downloaded, TransferError> {
     let dest = &bench.path(BACK);
-    bench.with(target, |transfer| transfer.download(Bringing { copy, dest, map: None }, &|_, _| {}))
+    bench.with(target, |transfer| {
+        transfer.download(Bringing { copy, dest, map: None, held: None }, &|_, _| {})
+    })
 }
 
 /// The files in the folder of `path`.
@@ -98,8 +100,8 @@ impl Target for Watched<'_> {
         (self.on_read)(range)?;
         self.inner.read(remote, range, into)
     }
-    fn delete(&self, remote: &RemoteRef) -> Result<(), TargetError> {
-        self.inner.delete(remote)
+    fn delete(&self, own: &Recorded) -> Result<(), TargetError> {
+        self.inner.delete(own)
     }
     fn hang_up(&self) {
         self.inner.hang_up();
@@ -129,7 +131,7 @@ fn a_download_tells_how_far_it_is_up_to_the_copys_size() {
         heard.lock().unwrap().push((done, total));
         more.notify_all();
     };
-    let bringing = Bringing { copy: &copy, dest: &bench.path(BACK), map: None };
+    let bringing = Bringing { copy: &copy, dest: &bench.path(BACK), map: None, held: None };
     bench.with(&watched, |transfer| transfer.download(bringing, &told)).unwrap();
     let heard = heard.lock().unwrap();
     assert_eq!((heard.first(), heard.last()), (Some(&(0, 3500)), Some(&(3500, 3500))));
@@ -153,7 +155,7 @@ fn ranges_come_side_by_side_on_every_lane() {
             Ok(())
         }),
     };
-    let bringing = Bringing { copy: &copy, dest: &bench.path(BACK), map: None };
+    let bringing = Bringing { copy: &copy, dest: &bench.path(BACK), map: None, held: None };
     let back = bench.with(&watched, |transfer| transfer.download(bringing, &|_, _| {})).unwrap();
     assert!(back.proven);
     assert_eq!(fs::read(bench.path(BACK)).unwrap(), bytes(8500));
@@ -172,7 +174,7 @@ fn a_download_with_a_map_goes_on_and_fetches_again_what_the_disk_does_not_hold()
         let crc64nvme = is_summed.then(|| Crc64Nvme::of(&bytes(3500)));
         let copy = CloudCopy { crc64nvme, ..copy };
         let (dest, map) = (bench.path(BACK), bench.path("downloads/7.json"));
-        let bringing = Bringing { copy: &copy, dest: &dest, map: Some(&map) };
+        let bringing = Bringing { copy: &copy, dest: &dest, map: Some(&map), held: None };
         let reads = Mutex::new(Vec::new());
         let bring = |last: u64| {
             let on_read = Box::new(|range: ByteRange| {
@@ -203,6 +205,34 @@ fn a_download_with_a_map_goes_on_and_fetches_again_what_the_disk_does_not_hold()
     }
 }
 
+/// A copy may be let go of for the file that came, so the file is what is proven, not the bytes on
+/// their way to it.
+#[test]
+fn a_file_that_does_not_hold_what_came_is_not_put_in_place() {
+    let bench = Bench::new("landed-wrong");
+    let target = FakeTarget::new();
+    let copy = bench.upload_to(&target, &bench.file(VIDEO, 3500));
+    let copy = CloudCopy { crc64nvme: Some(Crc64Nvme::of(&bytes(3500))), ..copy };
+    let dest = bench.path(BACK);
+    let mut other = bytes(3500);
+    other[1200] ^= 1;
+    let watched = Watched {
+        inner: &target,
+        on_read: Box::new(|range| {
+            if range.start == 3000 {
+                let partial = dest.with_file_name(&beside(&dest)[0]);
+                fs::rename(&partial, bench.path("aside.mp4")).unwrap();
+                fs::write(&partial, &other).unwrap();
+            }
+            Ok(())
+        }),
+    };
+    let bringing = Bringing { copy: &copy, dest: &dest, map: None, held: None };
+    let failed = bench.with(&watched, |own| own.download(bringing, &|_, _| {}));
+    assert!(matches!(failed, Err(TransferError::File { .. })), "{failed:?}");
+    assert_eq!(beside(&dest), [""; 0], "no file stays");
+}
+
 /// What came of one object is never used for another, and is not kept for ever.
 #[test]
 fn what_came_goes_when_the_object_is_another_or_the_map_is_old() {
@@ -212,7 +242,7 @@ fn what_came_goes_when_the_object_is_another_or_the_map_is_old() {
     let (dest, map) = (bench.path(BACK), bench.path("downloads/7.json"));
     let begin = |copy: &CloudCopy| {
         target.fail_next(Call::Read, 1, &TargetError::new(Problem::KeysRefused, "test"));
-        let bringing = Bringing { copy, dest: &dest, map: Some(&map) };
+        let bringing = Bringing { copy, dest: &dest, map: Some(&map), held: None };
         assert!(bench.with(&target, |own| own.download(bringing, &|_, _| {})).is_err());
         beside(&dest)
     };
@@ -254,7 +284,7 @@ fn a_download_replaces_no_file() {
                 Ok(())
             }),
         };
-        let bringing = Bringing { copy: &copy, dest: &dest, map: None };
+        let bringing = Bringing { copy: &copy, dest: &dest, map: None, held: None };
         let failed = bench.with(&watched, |own| own.download(bringing, &|_, _| {}));
         assert!(matches!(failed, Err(TransferError::File { .. })), "{failed:?}");
         assert_eq!(fs::read(&dest).unwrap(), b"what was there");

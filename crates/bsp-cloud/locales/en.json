@@ -14,7 +14,6 @@
     "sweep": "Aborting unfinished uploads",
     "unfinished": "Listing the unfinished uploads",
     "objects": "Listing the objects in the bucket",
-    "versions": "Listing the object's versions",
     "delete": "Deleting the object",
     "read_test": "Reading the test object",
     "ask_test": "Asking for the test object"
@@ -63,7 +62,6 @@
     "answer": "the answer was not understood ({why})",
     "other_bytes": "a range read returned other bytes",
     "not_written": "its size or ETag is not the one written",
-    "no_version_list": "not a list of versions",
     "no_part_list": "not a part list",
     "no_upload_list": "not a list of uploads",
     "no_object_list": "not a list of objects",
@@ -153,22 +151,17 @@
     "file_changed": "the file changed since it was uploaded",
     "target_changed": "the target no longer holds the copy as it was uploaded"
   },
-  "fetch": {
-    "stopped": "it was stopped",
-    "not_written": "the file could not be written ({error})",
-    "other_bytes": "the bytes in the cloud storage are not the clip's"
-  },
   "measure": {
     "stopped": "the measurement was stopped",
     "no_counters": "The network adapter's counters cannot be read: {error}.",
     "nothing_sent": "The upload to the target moved no bytes."
   },
   "stream": {
-    "buffering": "Buffering",
     "lost": "The cloud storage cannot be reached. Check the connection and try again.",
     "replaced": "This clip was replaced in the cloud storage and cannot be played from there.",
     "gone": "This clip is no longer in the cloud storage.",
     "refused": "The cloud storage refused the access. Test the connection in the Cloud settings.",
+    "unusable": "The cloud storage does not hand out parts of this clip, so it cannot be played from there. Bring it back to this PC to watch it.",
     "cache_failed": "The cache folder for cloud clips could not be written. Check the drive."
   },
   "age": {

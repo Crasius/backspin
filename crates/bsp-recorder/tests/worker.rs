@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-use bsp_ipc::{ExportFailure, ExportJob, ExportNotice, SoundAsk, ToWorker, VideoAsk, Worker};
+use bsp_ipc::{Asked, ExportFailure, ExportJob, ExportNotice, SoundAsk, VideoAsk, Words, Worker};
 use bsp_media::test_support::{TempDir, write_clip, write_nal_clip};
 use bsp_model::clip::{AudioTrackKind, VideoCodec};
 
@@ -17,8 +17,8 @@ fn heard(worker: &mut Worker) -> ExportNotice {
     last.expect("a result")
 }
 
-fn job(source: &Path, destination: PathBuf) -> ToWorker {
-    ToWorker::Export(ExportJob {
+fn job(source: &Path, destination: PathBuf) -> Asked {
+    Asked::Export(ExportJob {
         source: source.to_path_buf(),
         destination,
         range: None,
@@ -37,25 +37,25 @@ fn a_worker_makes_one_export_after_the_other_and_a_late_cancel_ends_none() {
     write_nal_clip(&clips[1], VideoCodec::H264);
     let exe = PathBuf::from(env!("CARGO_BIN_EXE_backspin-recorder"));
     let mut worker = Worker::start(&exe, Stdio::null()).unwrap();
-    let mut before = None;
+    let mut before = Words::default();
     for round in 0..4 {
         let new = dir.join(&format!("new {round}.mp4"));
-        let words = worker.ask(job(&clips[round % 2], new.clone())).unwrap();
-        if let Some(before) = before.replace(words) {
-            // As a click does that crossed the result on the way.
-            before.say(ToWorker::Cancel);
-        }
+        let words = Words::default();
+        worker.ask(job(&clips[round % 2], new.clone()), &words).unwrap();
+        // As a click does that crossed the result on the way.
+        std::mem::replace(&mut before, words).cancel();
         let last = heard(&mut worker);
         assert!(matches!(last, ExportNotice::Done { frames: 90 | 36, .. }), "{round}: {last:?}");
         assert!(worker.is_free() && new.is_file(), "{round}");
     }
     // A clip that is gone fails its job and not the worker.
-    worker.ask(job(&dir.join("gone.mp4"), dir.join("none.mp4"))).unwrap();
+    worker.ask(job(&dir.join("gone.mp4"), dir.join("none.mp4")), &Words::default()).unwrap();
     let last = heard(&mut worker);
     let is_gone = matches!(last, ExportNotice::Failed { reason: ExportFailure::Source, .. });
     assert!(is_gone, "{last:?}");
-    let words = worker.ask(job(&clips[0], dir.join("cancelled.mp4"))).unwrap();
-    words.say(ToWorker::Cancel);
+    let words = Words::default();
+    worker.ask(job(&clips[0], dir.join("cancelled.mp4")), &words).unwrap();
+    words.cancel();
     let last = heard(&mut worker);
     let is_cancelled =
         matches!(last, ExportNotice::Failed { reason: ExportFailure::Cancelled, .. });

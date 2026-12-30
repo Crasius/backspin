@@ -9,7 +9,7 @@
 use std::sync::atomic::Ordering;
 
 use backspin_contract::Blob;
-use backspin_contract::link::{About, FromHost, ToHost};
+use backspin_contract::link::{About, FromHost, ToHost, Whose};
 use backspin_contract::op::Op;
 use backspin_contract::place::{Contribution, Place};
 use backspin_contract::view::{Kind, Node, On, Reaction, Tone, Value};
@@ -84,7 +84,7 @@ fn pick(stage: &mut Stage, host: &FakeHost, label: &str) -> String {
     stage.settle();
     let clip = host::contract_id(ClipId::from_u128(2));
     let ran = host.take_told().into_iter().find_map(|told| match told {
-        ToHost::Run { addon, contribution, about } => {
+        ToHost::Run(Whose { addon, contribution, about, .. }) => {
             assert_eq!(addon, ID);
             let is_it = about == About::Clip(clip) || about == About::Clips(vec![clip]);
             assert!(is_it, "for the clip under the pointer: {about:?}");

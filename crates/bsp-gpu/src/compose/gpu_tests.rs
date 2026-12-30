@@ -206,7 +206,7 @@ fn a_picture_without_layers_keeps_every_byte_at_its_size_and_at_any_other() {
     let source = picture.on(&device);
     for (width, height) in [(320, 180), (160, 90), (240, 134), (106, 60), (640, 360), (426, 240)] {
         let to = FrameSize::new(width, height);
-        let whole = Composition::whole(FROM, to, ColourRange::Limited);
+        let whole = Composition::whole(FROM, to, Colour::RECORDED);
         let mut composer = Composer::new(&device, whole).unwrap();
         let expected = if to == FROM { picture.clone() } else { picture.scaled(to) };
         assert!(made(&device, &mut composer, Some(&source), None) == expected, "{to}");
@@ -222,7 +222,7 @@ fn a_picture_of_another_shape_stands_in_black_and_goes_out_with_the_fade() {
     let to = FrameSize::new(400, 300);
     let size = FrameSize::new(400, 224);
     let origin = [0, 38];
-    let composition = Composition { from: FROM, to, origin, size, range: ColourRange::Limited };
+    let composition = Composition { from: FROM, to, origin, size, colour: Colour::RECORDED };
     let mut composer = Composer::new(&device, composition).unwrap();
     let mut expected = Planes::black(to);
     expected.paste(&picture.scaled(size), [0, 38]);
@@ -258,7 +258,8 @@ fn a_full_range_picture_goes_out_in_the_limited_one() {
         chroma: limited(&picture.chroma, (128.0, 128.0, 224.0)),
     };
     assert_eq!((&expected.luma[..2], &expected.chroma[..3]), (&[16, 235][..], &[16, 240, 128][..]));
-    let whole = Composition::whole(FROM, FROM, ColourRange::Full);
+    let full = Colour { range: ColourRange::Full, ..Colour::RECORDED };
+    let whole = Composition::whole(FROM, FROM, full);
     let mut composer = Composer::new(&device, whole).unwrap();
     let source = picture.on(&device);
     for kept in [None, Some(1.0), Some(0.5), Some(0.0)] {
@@ -269,6 +270,50 @@ fn a_full_range_picture_goes_out_in_the_limited_one() {
         let (luma, chroma) = (faded(&expected.luma, 16.0), faded(&expected.chroma, 128.0));
         let made = made(&device, &mut composer, Some(&source), kept);
         assert!(made == Planes { size: FROM, luma, chroma }, "{kept:?}");
+    }
+}
+
+/// Bars of the pure colours and of greys as another program's clip has them: they stay the colours they
+/// are under the matrix and the range the new stream names.
+#[test]
+#[ignore = "gpu: needs a D3D11 device"]
+fn bars_of_another_matrix_or_range_keep_their_colours() {
+    let device = Arc::new(device());
+    let pure = (0..8).map(|bits| [4, 2, 1].map(|of| if bits & of == 0 { 0.0 } else { 0.75 }));
+    let colours: Vec<[f32; 3]> = pure.chain([[1.0; 3], [0.25; 3]]).collect();
+    let size = FrameSize::new(160, 16);
+    let bars = |colour: Colour| {
+        let [kr, kb] = colour.weights;
+        let (black, luma, chroma) = match colour.range {
+            ColourRange::Limited => (16.0, 219.0, 224.0),
+            ColourRange::Full => (0.0, 255.0, 255.0),
+        };
+        let codes: Vec<[u8; 3]> = colours
+            .iter()
+            .map(|[red, green, blue]| {
+                let light = kr * red + (1.0 - kr - kb) * green + kb * blue;
+                let (cb, cr) =
+                    ((blue - light) / (2.0 - 2.0 * kb), (red - light) / (2.0 - 2.0 * kr));
+                [black + luma * light, 128.0 + chroma * cb, 128.0 + chroma * cr].map(byte)
+            })
+            .collect();
+        let row = |of: usize| codes[of / 16];
+        let luma = (0..160 * 16).map(|at| row(at % 160)[0]).collect();
+        let chroma = (0..160 * 8).map(|at| row(at % 160)[1 + at % 2]).collect();
+        Planes { size, luma, chroma }
+    };
+    let wanted = bars(Colour::RECORDED);
+    for weights in [BT709, [0.299, 0.114], [0.2627, 0.0593]] {
+        for range in [ColourRange::Limited, ColourRange::Full] {
+            let theirs = Colour { range, weights };
+            let source = bars(theirs).on(&device);
+            let mut composer =
+                Composer::new(&device, Composition::whole(size, size, theirs)).unwrap();
+            let made = made(&device, &mut composer, Some(&source), None);
+            let steps = (apart(&made.luma, &wanted.luma), apart(&made.chroma, &wanted.chroma));
+            // What two roundings to a code leave; the wrong matrix is 20 codes and more away.
+            assert!(steps.0 <= 2 && steps.1 <= 2, "{theirs:?}: {steps:?}");
+        }
     }
 }
 
@@ -297,7 +342,7 @@ fn layers_stand_on_the_picture_and_are_scaled_with_it() {
         let device = Arc::new(GpuDevice::new(AdapterChoice::Luid(card.luid)).unwrap());
         let source = picture.on(&device);
         let composer = |to| {
-            let whole = Composition::whole(FROM, to, ColourRange::Limited);
+            let whole = Composition::whole(FROM, to, Colour::RECORDED);
             Composer::new(&device, whole).unwrap()
         };
         let sizes = [FrameSize::new(212, 120), FrameSize::new(106, 60), FrameSize::new(426, 240)];
@@ -337,7 +382,7 @@ fn a_full_chroma_picture_takes_the_mean_of_each_block() {
     let array = PictureArray::new(Arc::clone(&device), layout).unwrap();
     array.upload(0, &packed, 128 * 4);
     let source = array.take(0).unwrap().unwrap();
-    let whole = Composition::whole(size, size, ColourRange::Limited);
+    let whole = Composition::whole(size, size, Colour::RECORDED);
     let mut composer = Composer::new(&device, whole).unwrap();
     let made = made(&device, &mut composer, Some(&source), None);
     let at = |x: usize, y: usize, channel: usize| u16::from(packed[(y * 128 + x) * 4 + channel]);

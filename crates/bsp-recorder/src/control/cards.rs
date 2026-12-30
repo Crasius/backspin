@@ -70,9 +70,7 @@ fn list(control: &mut ControlLoop) {
         Some(pipeline) => {
             let (gpus, queue) = (pipeline.gpus(), control.queue.clone());
             let thread = thread::Builder::new().name("bsp-cards".to_owned()).spawn(move || {
-                if let Err(dropped) = queue.push(ControlMsg::Gpus(gpus())) {
-                    warn!(?dropped, "the control queue is full; the graphics cards were dropped");
-                }
+                let _has_a_place = queue.push(ControlMsg::Gpus(gpus()));
             });
             thread.map_err(|e| t!("programs.not_started", error = e.to_string()))
         }

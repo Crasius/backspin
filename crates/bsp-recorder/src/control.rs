@@ -67,7 +67,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use backspin_contract::link::{About, ToHost};
+use backspin_contract::link::ToHost;
 use bsp_i18n::{Language, t};
 use bsp_input::{Capture, LogReader};
 use bsp_ipc::{ClientId, Command, Notice, NoticeSender};
@@ -87,7 +87,6 @@ use tracing::{debug, error, info, warn};
 use crate::beside;
 use crate::host::HostLink;
 use crate::queue::{ControlMsg, ControlQueue};
-use crate::tray::added::Added;
 use crate::tray::{Balloon, TrayView};
 
 mod cards;
@@ -360,10 +359,10 @@ impl ControlLoop {
                 info!("{verb} {} (Tray)", game.as_str());
                 games::set_recording(self, None, &game, record);
             }
-            ControlMsg::Added(Added { addon, contribution, .. }) => {
-                info!("`{contribution}` of the add-on {addon} (Tray)");
+            ControlMsg::Added(whose) => {
+                info!("`{}` of the add-on {} (Tray)", whose.contribution, whose.addon);
                 if let Some(host) = &self.host {
-                    host.tell(ToHost::Run { addon, contribution, about: About::None });
+                    host.tell(ToHost::Run(*whose));
                 }
             }
             ControlMsg::Said(balloon) => self.desktop.show_balloon(balloon),
@@ -607,7 +606,8 @@ impl ControlLoop {
         if let Some(capture) = self.report.input_change(self.input_in_force()) {
             self.desktop.record_input(capture);
         }
-        if broadcast {
+        // The notice is a copy of the whole status: made only while an app is connected.
+        if broadcast && self.notices.as_ref().is_some_and(NoticeSender::is_heard) {
             self.broadcast(&self.report.notice());
         }
         if let Some(state) = state {

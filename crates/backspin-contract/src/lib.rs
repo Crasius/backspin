@@ -68,7 +68,11 @@ pub use view::icons;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-/// The generation of this contract. A package says with which one it was made.
+/// The generation of this contract. A package says with which one it was made. Whoever adds a case to
+/// [`Place`](place::Place), [`Does`](place::Does) or [`Permission`](package::Permission), an icon, or
+/// something a place takes ([`Place::takes`](place::Place::takes)) raises it: a Backspin from before
+/// refuses a package with a word it does not know as a whole, and only by this number it can say that
+/// a newer Backspin is needed.
 pub const CONTRACT: u32 = 5;
 
 /// The oldest generation this one still reads. What a later one only added to it is unknown to its

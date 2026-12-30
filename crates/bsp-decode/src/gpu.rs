@@ -1,4 +1,4 @@
-//! The adapters a process decodes on and their vendors' backends.
+//! The graphics cards a process decodes on.
 //!
 //! - **Two adapters may decode**, and on most PCs they are one:
 //!   - The one that **draws** the window ([`draw_with`]). Its pictures lie on the device that shows them,
@@ -10,8 +10,7 @@
 //! - **Looked up late.** An adapter is looked up at the first [`process`] or [`recording`] after its
 //!   choice, off the UI thread, and kept until the next choice or until a card comes, goes or gets another
 //!   driver (`bsp_gpu::Topology`). A lookup that found none is not kept.
-//! - **The backend follows the vendor id alone:** `0x10de` NVDEC, `0x1002` AMF, `0x8086`
-//!   oneVPL, every other vendor [`DecodeError::NoBackend`]. Nothing stands in.
+//! - **Any vendor's card** decodes, through the one interface Windows has for it.
 //! - **Tests** (feature `test-support`): [`process`] answers the pattern backend, which decodes
 //!   nothing (`pattern`), unless a test holds `test_support::hardware`, so every walkthrough
 //!   stays hermetic without a GPU and no test opens a decoder it did not ask for.
@@ -23,43 +22,10 @@ use bsp_media::VideoConfig;
 use bsp_model::control::FullChroma;
 use bsp_model::settings::GpuChoice;
 
-use crate::decoder::Decoder;
+use crate::decoder::{Decoder, Room};
 use crate::error::DecodeError;
 
-/// NVIDIA's, AMD's and Intel's PCI vendor ids.
-pub(crate) const NVIDIA: u32 = 0x10de;
-pub(crate) const AMD: u32 = 0x1002;
-pub(crate) const INTEL: u32 = 0x8086;
-
-/// Whose decoder a [`Gpu`] runs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Backend {
-    /// NVIDIA's NVDEC through `nvcuvid.dll`.
-    Nvdec,
-    /// AMD's AMF decoder component.
-    Amf,
-    /// Intel's oneVPL decoder.
-    Vpl,
-    /// Windows' decoder interface on a card of any vendor ([`crate::Decoder::on`]).
-    D3d11,
-    /// The test backend: decodes nothing and draws each sample's index (`test_support`).
-    #[cfg(any(test, feature = "test-support"))]
-    Pattern,
-}
-
-impl Backend {
-    /// The backend of a GPU with PCI vendor id `vendor`, if we have one.
-    pub fn of_vendor(vendor: u32) -> Option<Self> {
-        match vendor {
-            NVIDIA => Some(Self::Nvdec),
-            AMD => Some(Self::Amf),
-            INTEL => Some(Self::Vpl),
-            _ => None,
-        }
-    }
-}
-
-/// The adapter a process decodes on, and its vendor's backend. Cheap to clone.
+/// The adapter a process decodes on. Cheap to clone.
 #[derive(Clone, Debug)]
 pub struct Gpu(Arc<Facts>);
 
@@ -68,29 +34,25 @@ struct Facts {
     name: String,
     luid: u64,
     driver: u64,
-    backend: Backend,
-    /// The pattern backend's own answer (`test_support`).
+    /// The pattern backend in place of the card (`test_support`).
     #[cfg(any(test, feature = "test-support"))]
-    pattern: crate::pattern::Plan,
+    pattern: Option<crate::pattern::Plan>,
 }
 
 impl Gpu {
-    /// The adapter `choice` names and its backend.
+    /// The adapter `choice` names.
     pub fn of(choice: AdapterChoice) -> Result<Self, DecodeError> {
         let adapter = Adapter::find(choice).map_err(|error| {
             tracing::warn!(%error, "decode: no adapter");
             DecodeError::NoAdapter
         })?;
         let info = adapter.info();
-        let vendor = info.vendor;
-        let backend = Backend::of_vendor(vendor).ok_or(DecodeError::NoBackend { vendor })?;
         Ok(Self(Arc::new(Facts {
             name: info.name.clone(),
             luid: info.luid,
             driver: info.driver,
-            backend,
             #[cfg(any(test, feature = "test-support"))]
-            pattern: crate::pattern::Plan::default(),
+            pattern: None,
         })))
     }
 
@@ -98,16 +60,13 @@ impl Gpu {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn pattern(plan: crate::pattern::Plan) -> Self {
         let name = "Pattern decoder".to_owned();
-        Self(Arc::new(Facts { name, luid: 0, driver: 0, backend: Backend::Pattern, pattern: plan }))
+        Self(Arc::new(Facts { name, luid: 0, driver: 0, pattern: Some(plan) }))
     }
 
+    /// The pattern backend's plan, when it stands in for the card.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn plan(&self) -> &crate::pattern::Plan {
-        &self.0.pattern
-    }
-
-    pub fn backend(&self) -> Backend {
-        self.0.backend
+    pub(crate) fn plan(&self) -> Option<&crate::pattern::Plan> {
+        self.0.pattern.as_ref()
     }
 
     /// The process's D3D11 device on the adapter ([`GpuDevice::shared`]).
@@ -182,27 +141,25 @@ pub fn draw_with(luid: Option<u64>) {
 /// The adapter the process's clips decode on first (module doc).
 pub fn process() -> Result<Gpu, DecodeError> {
     let drawing = DRAWS.lock().unwrap_or_else(PoisonError::into_inner).as_mut().map(look_up);
-    // One without a decoder of ours, or gone since, leaves the clips to the other.
+    // One that is gone since leaves the clips to the other.
     drawing.and_then(Result::ok).map_or_else(recording, Ok)
 }
 
 /// The adapter that records (module doc).
-pub fn recording() -> Result<Gpu, DecodeError> {
+fn recording() -> Result<Gpu, DecodeError> {
     look_up(&mut RECORDS.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
-/// A decoder of `config`'s stream whose frames are textures, with room for `frames` of them held at
-/// once, and the adapter it runs on: [`process`], or [`recording`] when that one refuses the clip.
-pub fn open(config: &VideoConfig, frames: usize) -> Result<(Decoder, Gpu), DecodeError> {
-    let on = |gpu: Gpu| Decoder::textures(&gpu, config, frames).map(|made| (made, gpu));
+/// A decoder of `config`'s stream on [`process`], or on the adapter that records when that one refuses the
+/// clip.
+pub fn open(config: &VideoConfig, room: Room) -> Result<Decoder, DecodeError> {
     let first = process()?;
-    let luid = first.luid();
-    let refused = match on(first) {
+    let refused = match Decoder::open(&first, config, room) {
         Err(refused) if !refused.is_failure() => refused,
         opened => return opened,
     };
     match recording() {
-        Ok(other) if other.luid() != luid => on(other),
+        Ok(other) if other.luid() != first.luid() => Decoder::open(&other, config, room),
         _ => Err(refused),
     }
 }
@@ -222,22 +179,11 @@ fn look_up(selection: &mut Selection<Topology>) -> Result<Gpu, DecodeError> {
     })
 }
 
-/// What `gpu`'s decoder plays in 4:4:4, per codec, and the device's name: the recorder
-/// records 4:4:4 only where this answer says the app plays it. Asked of the decoder itself, never
-/// a table of GPU names; the app asks once per GPU and driver and keeps the answer
-/// (`bsp_model::settings::Settings::playback`). Call it off the UI thread.
-pub fn full_chroma(gpu: &Gpu) -> Result<(String, FullChroma), DecodeError> {
-    match gpu.backend() {
-        Backend::Nvdec => crate::platform::nvdec::full_chroma(gpu),
-        Backend::Amf => crate::platform::amf::full_chroma(gpu),
-        Backend::Vpl => crate::platform::vpl::full_chroma(gpu),
-        Backend::D3d11 => Err(DecodeError::NoAdapter),
-        #[cfg(any(test, feature = "test-support"))]
-        Backend::Pattern => {
-            let all = bsp_model::control::CodecSupport::TenBit;
-            Ok((gpu.name().to_owned(), FullChroma { av1: all, hevc: all, h264: all }))
-        }
-    }
+/// What the card of `device` plays in 4:4:4, per codec: the recorder records 4:4:4 only where this answer
+/// says the app plays it. Asked of the card itself, as a clip's open asks it, never a table of names; it
+/// makes nothing on the card and takes under a millisecond.
+pub fn full_chroma(device: &Arc<GpuDevice>) -> Result<FullChroma, DecodeError> {
+    crate::platform::d3d11::full_chroma(device)
 }
 
 #[cfg(test)]

@@ -7,10 +7,12 @@
 //! the clip's frames later, since nobody else wakes it. A play that waits for its first picture and a
 //! paused clip ask for none: the decode thread wakes the interface.
 
+#[cfg(feature = "test-support")]
 use super::core::Core;
 use egui::{CornerRadius, Rect, Ui};
 #[cfg(feature = "test-support")]
 use {
+    super::frames::Chosen,
     super::turn::{interval, turn},
     crate::render::Picture,
     crate::state::PlayerState,
@@ -20,13 +22,13 @@ use {
     ui_theme::theme::motion::Presence,
 };
 
-use super::{Player, Way, lock};
+use super::{Player, Way, lock, rest};
 use crate::render::fit;
 
 /// [`Player::show`].
 pub(super) fn show(player: &mut Player, ui: &mut Ui, rect: Rect, corners: CornerRadius) {
     if lock(&player.core).is_resting() {
-        player.command(Core::come_back);
+        player.command(rest::show_up);
     }
     let place = player.clip().map(|clip| fit(rect, clip.width, clip.height));
     let painter = ui.painter_at(rect);
@@ -64,8 +66,16 @@ impl ByHand {
 
     pub(super) fn turn(&mut self, core: &mut Core) {
         let turned = turn(core);
-        self.picture = turned.picture.or_else(|| self.picture.take());
         self.next = turned.next;
+        if let Some(Chosen { picture, .. }) = turned.picture {
+            // The surface takes it with this frame. A clock that waited for it runs from here on.
+            let was_held = core.waits_for_picture();
+            core.accept(picture.index());
+            if was_held && !core.waits_for_picture() {
+                self.next = turn(core).next;
+            }
+            self.picture = Some(picture);
+        }
     }
 
     pub(super) fn clear(&mut self) {

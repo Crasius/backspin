@@ -13,7 +13,9 @@
 //! - **Nothing to see** until the projector's first picture, and again from [`Film::clear`] on: the
 //!   pictures of a clip that closed never show in the next one's place, however late its thread is.
 //! - The device is that of the pictures. On another one than the window's a film below still shows, for
-//!   as long as the player needs to follow the window to its card.
+//!   as long as the player needs to follow the window to its card. One within cannot be drawn then, and
+//!   says so ([`Film::is_showing`]): Windows' software renderer draws the window, or its card takes no
+//!   clip and another decodes it.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -22,12 +24,13 @@ use std::time::Duration;
 use bsp_gpu::{GpuDevice, PictureLease};
 use egui::epaint::RectShape;
 use egui::{Color32, CornerRadius, PaintCallback, Painter, Rect, TextureId, pos2};
-use windows::Win32::Graphics::Direct3D11::ID3D11ShaderResourceView;
+use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11ShaderResourceView};
+use windows::core::Interface as _;
 
 use crate::error::DrawError;
 use crate::platform::Card;
 use crate::platform::bell::Bell;
-use crate::platform::chain::{Alpha, Chain, Content, Shown, When};
+use crate::platform::chain::{Alpha, Chain, Content, Seen, Shown, When};
 use crate::platform::pipeline::Slot;
 use crate::platform::press::{Press, Sheet};
 
@@ -65,6 +68,9 @@ struct State {
     showing: Option<Showing>,
     /// The size in pixels the page showed it in last.
     room: [u32; 2],
+    /// The address of the device that page was drawn with; no hold on it, because a window that sleeps
+    /// gives it back.
+    window: usize,
     bell: Option<Arc<Bell>>,
 }
 
@@ -79,7 +85,7 @@ impl Film {
     pub fn new(place: Place) -> Self {
         static LAST: AtomicU64 = AtomicU64::new(0);
         let number = LAST.fetch_add(1, Ordering::Relaxed) + 1;
-        let state = State { reel: 0, showing: None, room: [0; 2], bell: None };
+        let state = State { reel: 0, showing: None, room: [0; 2], window: 0, bell: None };
         Self(Arc::new(Shared { number, place, state: Mutex::new(state) }))
     }
 
@@ -109,9 +115,14 @@ impl Film {
         TextureId::User(self.0.number)
     }
 
-    /// Whether there is a picture to see.
+    /// Whether there is a picture to see, which the window can draw (module doc).
     pub fn is_showing(&self) -> bool {
-        self.0.lock().showing.is_some()
+        let state = self.0.lock();
+        match &state.showing {
+            Some(Showing::Below(_)) => true,
+            Some(Showing::Within { card, .. }) => state.window == address(&card.device),
+            None => false,
+        }
     }
 
     /// Nothing to see until the first picture of a new projector; the last one's sleep ends.
@@ -134,7 +145,8 @@ impl Film {
         let bell = Arc::new(Bell::new()?);
         let mut state = self.0.lock();
         state.bell = Some(Arc::clone(&bell));
-        Ok(Projector { film: Arc::clone(&self.0), reel: state.reel, bell, screen: None })
+        let (film, displayed) = (Arc::clone(&self.0), Displayed::default());
+        Ok(Projector { film, reel: state.reel, bell, screen: None, displayed })
     }
 
     /// Ends the projector's sleep.
@@ -144,10 +156,10 @@ impl Film {
         }
     }
 
-    /// What there is to see, for a frame that shows it `room` pixels large.
-    pub(crate) fn seen(&self, room: [u32; 2]) -> Option<Showing> {
+    /// What there is to see, for a frame of `card` that shows it `room` pixels large.
+    pub(crate) fn seen(&self, card: &Card, room: [u32; 2]) -> Option<Showing> {
         let mut state = self.0.lock();
-        state.room = room;
+        (state.room, state.window) = (room, address(&card.device));
         state.showing.clone()
     }
 }
@@ -165,6 +177,27 @@ pub struct Projector {
     reel: u64,
     bell: Arc<Bell>,
     screen: Option<Screen>,
+    displayed: Displayed,
+}
+
+/// How many pictures were on a display.
+#[derive(Debug, Default)]
+struct Displayed {
+    count: Option<u64>,
+    /// What the chain of now said last.
+    last: Option<Seen>,
+}
+
+impl Displayed {
+    /// The chain says `seen`. Of several pictures taken since the last word, no more were on the display than
+    /// it was drawn anew.
+    fn hear(&mut self, seen: Seen) {
+        let new = self.last.replace(seen).map_or(1, |last| {
+            let pictures = seen.pictures.wrapping_sub(last.pictures);
+            pictures.min(seen.refreshes.wrapping_sub(last.refreshes))
+        });
+        *self.count.get_or_insert(0) += u64::from(new);
+    }
 }
 
 /// What the pictures of one device are shown on.
@@ -237,9 +270,18 @@ impl Projector {
         };
         let screen = match self.screen.take() {
             Some(screen) if screen.fits(gpu, size) => screen,
-            _ => Screen::new(gpu, self.film.place, size)?,
+            _ => {
+                self.displayed.last = None;
+                Screen::new(gpu, self.film.place, size)?
+            }
         };
         let screen = self.screen.insert(screen);
+        // Nobody could wait for the first slot of a chain that is new.
+        if let On::Chain(chain) = &mut screen.on
+            && !chain.has_slot_within(Duration::ZERO)
+        {
+            return Ok(Projected::NotYet);
+        }
         let held = gpu.hold();
         let is_shown = screen.show((picture, colours), size)?;
         drop(held);
@@ -258,9 +300,20 @@ impl Projector {
         Ok(if is_new { Projected::New } else { Projected::Next })
     }
 
+    /// How many pictures were on a display so far, as far as the desktop says by now; none when it never did.
+    /// The last ones are still on their way there.
+    pub fn displayed(&mut self) -> Option<u64> {
+        if let Some(Screen { on: On::Chain(chain), .. }) = &self.screen
+            && let Some(seen) = chain.seen()
+        {
+            self.displayed.hear(seen);
+        }
+        self.displayed.count
+    }
+
     /// Lets go of what the pictures were shown on: the device is gone, or the clip closes.
     pub fn let_go(&mut self) {
-        self.screen = None;
+        (self.screen, self.displayed.last) = (None, None);
         let mut state = self.film.lock();
         if state.reel == self.reel {
             state.showing = None;
@@ -297,7 +350,7 @@ impl Screen {
             On::Chain(chain) => {
                 let target = [Some(chain.target(&self.card, size)?)];
                 self.press.draw(&self.card, picture, (&target, size));
-                Ok(chain.show(When::NextRefresh)? == Shown::Yes)
+                Ok(chain.show(When::NextRefresh, None)? == Shown::Yes)
             }
             On::Sheet(sheet) => {
                 self.press.draw(&self.card, picture, (&sheet.target, size));
@@ -316,6 +369,10 @@ impl Screen {
     }
 }
 
+fn address(device: &ID3D11Device) -> usize {
+    device.as_raw() as usize
+}
+
 /// The size a picture of `size` is drawn in for a room of the page: no larger than either.
 fn within(size: [u32; 2], room: [u32; 2]) -> [u32; 2] {
     let is_smaller = room.iter().zip(size).all(|(room, own)| *room < own);
@@ -326,6 +383,8 @@ fn within(size: [u32; 2], room: [u32; 2]) -> [u32; 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::films;
+    use crate::platform::stuck::{self, Stuck};
 
     #[test]
     fn a_small_film_is_drawn_no_larger_than_its_place_or_its_video() {
@@ -333,6 +392,44 @@ mod tests {
         assert_eq!(within(video, [400, 225]), [400, 225]);
         assert_eq!(within(video, [4000, 2250]), video);
         assert_eq!(within(video, [0, 0]), video, "the page has not shown it yet");
+    }
+
+    #[test]
+    fn a_picture_that_was_replaced_before_the_display_was_drawn_anew_does_not_count() {
+        let mut displayed = Displayed::default();
+        for (pictures, refreshes, count) in [
+            (1, 100, 1),
+            (1, 100, 1),
+            (3, 104, 3),
+            // Three more in the time of two.
+            (6, 106, 5),
+        ] {
+            displayed.hear(Seen { pictures, refreshes });
+            assert_eq!(displayed.count, Some(count), "{pictures} at {refreshes}");
+        }
+        // Another chain counts from its own start.
+        displayed.last = None;
+        displayed.hear(Seen { pictures: 1, refreshes: 107 });
+        assert_eq!(displayed.count, Some(6));
+    }
+
+    /// A frame that took none left its chain a slot too many, and each one after it waited behind another
+    /// for the clip's whole life.
+    #[test]
+    fn the_first_picture_of_a_chain_waits_for_its_slot_like_every_other() {
+        let film = Film::new(Place::Below);
+        let mut projector = film.projector().expect("a bell");
+        let gpu = films::tests::gpu();
+        stuck::be(Stuck::Slotless);
+        assert_eq!(films::tests::show(&mut projector, &gpu, [128; 3]), Projected::NotYet);
+        assert!(!film.is_showing());
+        stuck::be(Stuck::Not);
+        let Some(Screen { on: On::Chain(chain), .. }) = &projector.screen else {
+            unreachable!("the chain is there")
+        };
+        chain.give_slot();
+        assert_eq!(projector.wait(None), Rang::Slot);
+        assert_eq!(films::tests::show(&mut projector, &gpu, [128; 3]), Projected::New);
     }
 
     #[test]

@@ -306,10 +306,6 @@ pub struct GpuInfo {
     pub dedicated_memory: ByteSize,
     /// What the hardware encoder on this adapter encodes.
     pub encode: EncodeSupport,
-    /// The version of the adapter's driver as DXGI names it (four 16-bit parts in one number),
-    /// 0 when it is unknown. With the name it says which GPU a [`PlaybackSupport`] is about.
-    #[serde(default)]
-    pub driver: u64,
     /// The recorder records on this GPU when the settings name none: the high-performance adapter
     /// (`bsp_gpu::AdapterChoice::of_setting`), so the settings' rows describe the GPU
     /// that records. An answer from before it names none.
@@ -373,8 +369,8 @@ pub struct EncodeSupport {
     pub av1: CodecSupport,
     pub hevc: CodecSupport,
     pub h264: CodecSupport,
-    /// What the encoder encodes in 4:4:4. Not yet what the settings offer: that also
-    /// needs the hardware decoder ([`PlaybackSupport`], [`FullChroma::both`]).
+    /// What the encoder encodes in 4:4:4. In what the recorder names ([`GpuInfo::encode`]) only what
+    /// the same card's decoder plays too: a clip nobody can play is never recorded.
     #[serde(default)]
     pub full_chroma: FullChroma,
     /// The backend that answered and records on this GPU. An answer from before the
@@ -429,7 +425,7 @@ impl FullChroma {
     }
 
     /// What both `self` and `other` do: per codec the lesser of the two. The encoder's answer
-    /// and the decoder's give what a GPU records and plays back in hardware.
+    /// and the decoder's give what a GPU records and plays back.
     #[must_use]
     pub fn both(self, other: Self) -> Self {
         Self {
@@ -437,38 +433,6 @@ impl FullChroma {
             hevc: self.hevc.min(other.hevc),
             h264: self.h264.min(other.h264),
         }
-    }
-}
-
-/// What the app's player decodes in hardware on one GPU, as the player's own decoder API
-/// answered. The app asks and keeps the answer (`Settings::playback`); the recorder records
-/// 4:4:4 only where an answer for its GPU and that GPU's driver says the clip will play in
-/// hardware. An answer for another GPU or another driver version counts as no answer.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PlaybackSupport {
-    /// The adapter's name, as [`GpuInfo::name`].
-    pub gpu: String,
-    /// The driver version the answer was given by, as [`GpuInfo::driver`].
-    pub driver: u64,
-    /// What the hardware decoder plays in 4:4:4.
-    pub full_chroma: FullChroma,
-}
-
-impl PlaybackSupport {
-    /// Whether the answer is about the GPU `name` with the driver `driver`; an unknown driver
-    /// version (0) matches nothing.
-    pub fn is_about(&self, name: &str, driver: u64) -> bool {
-        driver != 0 && self.driver == driver && self.gpu == name
-    }
-
-    /// What the GPU `name` with `driver` and the encoder's answer `encode` records in 4:4:4
-    /// and plays back in hardware, going by the answers in `known`: nothing without an answer
-    /// about exactly that GPU and driver.
-    pub fn offered(known: &[Self], name: &str, driver: u64, encode: EncodeSupport) -> FullChroma {
-        known
-            .iter()
-            .find(|answer| answer.is_about(name, driver))
-            .map_or_else(FullChroma::default, |answer| encode.full_chroma.both(answer.full_chroma))
     }
 }
 
@@ -656,33 +620,12 @@ mod tests {
     }
 
     #[test]
-    fn full_chroma_is_offered_only_where_encoder_and_decoder_of_that_gpu_and_driver_agree() {
+    fn what_encoder_and_decoder_both_do_is_the_lesser_of_the_two_per_codec() {
         use CodecSupport::{EightBit, No, TenBit};
-        use VideoCodec::{Av1, H264, Hevc};
-        // The encoder does HEVC and H.264 in 4:4:4, the decoder only HEVC.
-        let encode = EncodeSupport {
-            av1: TenBit,
-            hevc: TenBit,
-            h264: EightBit,
-            full_chroma: FullChroma { av1: No, hevc: TenBit, h264: EightBit },
-            ..EncodeSupport::default()
-        };
-        let decode = FullChroma { av1: No, hevc: EightBit, h264: No };
-        let known = [PlaybackSupport { gpu: "GPU A".to_owned(), driver: 7, full_chroma: decode }];
-        let offered = PlaybackSupport::offered(&known, "GPU A", 7, encode);
-        assert_eq!([Av1, Hevc, H264].map(|c| offered.has(c)), [false, true, false]);
-        assert_eq!(offered.hevc, EightBit, "the lesser of the two depths");
-        assert!(offered.any());
-        // Another driver, another GPU and an unknown driver offer nothing; nor does no answer.
-        for (name, driver) in [("GPU A", 8), ("GPU B", 7), ("GPU A", 0)] {
-            let offered = PlaybackSupport::offered(&known, name, driver, encode);
-            assert!(!offered.any(), "{name} {driver}");
-        }
-        let unknown = [PlaybackSupport { driver: 0, ..known[0].clone() }];
-        assert!(!PlaybackSupport::offered(&unknown, "GPU A", 0, encode).any());
-        assert!(!PlaybackSupport::offered(&[], "GPU A", 7, encode).any());
-        // A decoder that could, behind an encoder that cannot, offers nothing either.
-        let plain = EncodeSupport { full_chroma: FullChroma::default(), ..encode };
-        assert!(!PlaybackSupport::offered(&known, "GPU A", 7, plain).any());
+        let encodes = FullChroma { av1: No, hevc: TenBit, h264: EightBit };
+        let plays = FullChroma { av1: TenBit, hevc: EightBit, h264: No };
+        let both = encodes.both(plays);
+        assert_eq!(both, FullChroma { hevc: EightBit, ..FullChroma::default() });
+        assert!(both.any() && !encodes.both(FullChroma::default()).any());
     }
 }

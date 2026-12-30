@@ -13,9 +13,9 @@ use bsp_model::time::Clock;
 
 #[cfg(test)]
 use super::threadless;
-use super::{Live, LiveStart, Resume, capture, feeds, open_device};
+use super::{Live, LiveStart, Resume, capture, feeds, open_device, stages};
 use crate::devices::Asked;
-use crate::frame::encode::{self, ChromaGpu};
+use crate::frame::encode;
 use crate::health::{self, REBUILD_TRIES, RebuildStep};
 
 /// The codec and 4:4:4 of a run, and the adapter they were decided for.
@@ -43,9 +43,9 @@ pub(crate) struct Card {
 }
 
 impl Card {
-    /// Asks the encoder of `device`, on this thread, through the GPU vendor's native SDK, before
-    /// the video thread opens its session: one encoder session at a time.
-    fn ask(device: &GpuDevice) -> Self {
+    /// Asks the card of `device`, on this thread, before the video thread opens its encoder: one
+    /// encoder session at a time.
+    fn ask(device: &Arc<GpuDevice>) -> Self {
         let encode = crate::devices::asked_of(device).unwrap_or_else(|error| {
             tracing::warn!("the encoder did not name its codecs: {error}");
             EncodeSupport::default()
@@ -142,10 +142,7 @@ fn ended(
     match resumed {
         Ok(luid) => Ok((luid, failed)),
         Err(error) => {
-            drop(live.park_video());
-            if let Some(audio) = live.audio.take() {
-                audio.stop(start.counters);
-            }
+            stages::end(live, start.counters);
             Err(error)
         }
     }
@@ -166,12 +163,12 @@ fn resume_device(live: &mut Live, start: LiveStart<'_>) -> Result<Arc<GpuDevice>
 }
 
 /// The recording settings the session's stages are built on: the settings' own with a
-/// codec this GPU encodes and that its test did not find broken, and 4:4:4 only where it is also
-/// played back in hardware (`frame::encode`, Codec and 4:4:4), kept as the run's for its resumes
+/// codec this GPU encodes and that its test did not find broken, and 4:4:4 only where it also
+/// plays it (`frame::encode`, Codec and 4:4:4), kept as the run's for its resumes
 /// (module doc, Resume).
 pub(super) fn session_recording(
     live: &mut Live,
-    device: &GpuDevice,
+    device: &Arc<GpuDevice>,
     start: LiveStart<'_>,
 ) -> RecordingSettings {
     decide(live, &Card::ask(device), start)
@@ -184,16 +181,11 @@ fn decide(
     LiveStart { settings, devices, .. }: LiveStart<'_>,
 ) -> RecordingSettings {
     let mut recording = settings.recording;
-    let AdapterInfo { luid, driver, ref name, .. } = card.adapter;
+    let AdapterInfo { luid, driver, .. } = card.adapter;
     let asked = Asked { luid, driver, encode: devices.with_tests(card.encode, &card.adapter) };
     recording.codec = live.encoder_health.choose(recording.codec, asked);
-    let gpu = ChromaGpu { name, driver, converts: card.converts };
-    recording.full_chroma = live.encoder_health.choose_chroma(
-        recording.full_chroma,
-        recording.codec,
-        gpu,
-        &settings.playback,
-    );
+    let (wanted, codec) = (recording.full_chroma, recording.codec);
+    recording.full_chroma = live.encoder_health.choose_chroma(wanted, codec, card.converts);
     let RecordingSettings { codec, full_chroma, .. } = recording;
     live.chosen = Some(Chosen { luid, codec, full_chroma });
     recording

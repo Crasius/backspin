@@ -35,9 +35,11 @@
 //!   the ring starts over and the session's video spec becomes the new one, both under the
 //!   ring's lock ([`SharedRing::start_over`]: the ring is cleared, keeping its blocks and its
 //!   file). A clip reads its tracks and its packets under the
-//!   same lock ([`SharedRing::clip`]), so it never pairs one generation's spec with the other's
+//!   same lock ([`Hold::cut`]), so it never pairs one generation's spec with the other's
 //!   packets. A clip over the change is cut at it: it starts at the new generation's first
-//!   keyframe, and the replay buffer before the change is gone. The encoder takes a larger size
+//!   keyframe, and the replay buffer before the change is gone. A clip that was asked for before
+//!   and still waits for its last moment ([`Hold`]) is cut from the old generation as that ends,
+//!   when everything of it is in the ring. The encoder takes a larger size
 //!   only while no recording runs, so a recording's feed sees no generation then; one installed
 //!   after the size was taken waits for the new generation's keyframe
 //!   ([`VideoRoute::expect_generation`]), and one that already holds frames when a generation
@@ -50,9 +52,10 @@ pub(crate) mod spill;
 
 pub(crate) use route::{AudioRoute, VideoRoute};
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use bsp_media::TrackSpec;
+use bsp_media::codec::FrameSample;
 use bsp_model::clip::AudioTrackKind;
 use bsp_model::time::{TimeSpan, Timestamp};
 use bsp_model::units::ByteSize;
@@ -61,7 +64,7 @@ use bsp_ring::{CutGap, FrameKind, ReplayRing, Snapshot};
 use crate::clips::timeline::{SessionSpecs, Tracks};
 use crate::stats::OuterStats;
 
-/// What a clip found missing in the ring ([`SharedRing::clip`]).
+/// What a clip found missing in the ring ([`Hold::cut`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ClipGap {
     /// No encoder published its video spec yet.
@@ -76,8 +79,56 @@ pub(crate) enum ClipGap {
     Lost,
 }
 
+/// A clip's tracks and packets, or what the ring lacks of it.
+type Clip = Result<(Tracks, Snapshot), ClipGap>;
+
+/// A clip's window: its start, its end and the moment it must show ([`clip_of`]).
+type Window = (Timestamp, Timestamp, Timestamp);
+
+/// What the end of a generation cuts of a clip that waits ([`Hold`]).
+type Early = Mutex<Option<Clip>>;
+
+/// A clip's window in the ring from when it was asked for until it is cut (module doc,
+/// Generations). The ring stays that long, also when its session ends.
+pub(crate) struct Hold {
+    window: Window,
+    ring: Arc<SharedRing>,
+    specs: Arc<SessionSpecs>,
+    /// Cut before its time, because its generation ended.
+    cut: Arc<Early>,
+}
+
+impl Hold {
+    /// The clip of the window from the generation it was asked for in.
+    pub(crate) fn cut(self) -> Clip {
+        // Under the ring's lock, as the end of a generation cuts it.
+        let mut ring = self.ring.lock();
+        let early = self.cut.lock().unwrap_or_else(PoisonError::into_inner).take();
+        early.unwrap_or_else(|| clip_of(&mut ring, &self.specs, self.window))
+    }
+}
+
+/// A clip's tracks and its packets from the keyframe at or before its window's start up to its end
+/// (bsp-ring's GOP rule), cut to the one stretch that serves the moment the clip must show
+/// (`bsp_ring`, Stretches), read together under the ring's lock, so both come from one generation
+/// (module doc, Generations). [`ClipGap::Nothing`] when no stretch serves that moment.
+fn clip_of(ring: &mut ReplayRing, specs: &SessionSpecs, (start, end, anchor): Window) -> Clip {
+    let tracks = specs.tracks().ok_or(ClipGap::NoVideo)?;
+    #[cfg(test)]
+    tests::between_reads();
+    let snapshot = ring.snapshot(start, end, anchor).map_err(|gap| match gap {
+        CutGap::Nothing => ClipGap::Nothing,
+        CutGap::NoRam => ClipGap::DriveBehind,
+        CutGap::GivenUp => ClipGap::Lost,
+    })?;
+    Ok((tracks, snapshot))
+}
+
 pub(crate) struct SharedRing {
     ring: Mutex<ReplayRing>,
+    /// The clips that wait, each until its [`Hold`] goes; at most as many as `control::cuts` lets
+    /// wait. Locked inside `ring`.
+    held: Mutex<Vec<(Window, Weak<Early>)>>,
 }
 
 impl SharedRing {
@@ -89,7 +140,19 @@ impl SharedRing {
 
     /// `ring` in either mode (module doc, Storage).
     pub(crate) fn of(ring: ReplayRing) -> Self {
-        Self { ring: Mutex::new(ring) }
+        Self { ring: Mutex::new(ring), held: Mutex::default() }
+    }
+
+    /// Holds `window` for a clip that is cut later (module doc, Generations).
+    pub(crate) fn hold(this: &Arc<Self>, specs: &Arc<SessionSpecs>, window: Window) -> Hold {
+        let cut = Arc::new(Mutex::new(None));
+        {
+            let _ring = this.lock();
+            let mut held = this.held.lock().unwrap_or_else(PoisonError::into_inner);
+            held.retain(|(_, cut)| cut.strong_count() > 0);
+            held.push((window, Arc::downgrade(&cut)));
+        }
+        Hold { window, ring: Arc::clone(this), specs: Arc::clone(specs), cut }
     }
 
     /// Begins a generation of `video` (module doc, Generations): drops everything the ring holds
@@ -97,6 +160,13 @@ impl SharedRing {
     /// keeps its blocks, pooled, so the step allocates and frees nothing.
     pub(crate) fn start_over(&self, specs: &SessionSpecs, video: TrackSpec) {
         let mut ring = self.lock();
+        let held = std::mem::take(&mut *self.held.lock().unwrap_or_else(PoisonError::into_inner));
+        for (window, cut) in held {
+            if let Some(cut) = cut.upgrade() {
+                let clip = clip_of(&mut ring, specs, window);
+                cut.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert(clip);
+            }
+        }
         specs.set_video(video);
         ring.clear();
     }
@@ -117,37 +187,31 @@ impl SharedRing {
         self.ring.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(crate) fn push_video(&self, pts: Timestamp, keyframe: bool, data: &[u8]) {
+    pub(crate) fn push_video(&self, pts: Timestamp, keyframe: bool, sample: FrameSample<'_>) {
         let kind = if keyframe { FrameKind::Key } else { FrameKind::Delta };
-        self.lock().push_video(pts, kind, data);
+        self.lock().push_video_with(pts, kind, sample.len(), |mut place| {
+            sample.each(|part| {
+                if let Some(here) = place.split_off_mut(..part.len()) {
+                    here.copy_from_slice(part);
+                }
+            });
+        });
     }
 
     pub(crate) fn push_audio(&self, track: AudioTrackKind, pts: Timestamp, data: &[u8]) {
         self.lock().push_audio(track, pts, data);
     }
 
-    /// A clip's tracks and its packets from the keyframe at or before `start` up to `end`
-    /// (bsp-ring's GOP rule), cut to the one stretch that serves `anchor`, the moment the clip
-    /// must show (`bsp_ring`, Stretches), read together under the ring's lock, so both come from
-    /// one generation (module doc, Generations). [`ClipGap::Nothing`] when no stretch serves
-    /// the anchor.
+    /// The clip from `start` to `end` that shows `anchor`, at once.
+    #[cfg(test)]
     pub(crate) fn clip(
         &self,
         specs: &SessionSpecs,
         start: Timestamp,
         end: Timestamp,
         anchor: Timestamp,
-    ) -> Result<(Tracks, Snapshot), ClipGap> {
-        let mut ring = self.lock();
-        let tracks = specs.tracks().ok_or(ClipGap::NoVideo)?;
-        #[cfg(test)]
-        tests::between_reads();
-        let snapshot = ring.snapshot(start, end, anchor).map_err(|gap| match gap {
-            CutGap::Nothing => ClipGap::Nothing,
-            CutGap::NoRam => ClipGap::DriveBehind,
-            CutGap::GivenUp => ClipGap::Lost,
-        })?;
-        Ok((tracks, snapshot))
+    ) -> Clip {
+        clip_of(&mut self.lock(), specs, (start, end, anchor))
     }
 
     /// Another byte budget and span for the running ring (`bsp_ring`, New limits while it runs):

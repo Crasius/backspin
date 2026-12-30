@@ -6,8 +6,8 @@
 //!   frames last one tick of the new rate each and the file starts at 0.
 //! - **The mixed track** starts at its first sample and hides nothing: its edit has no offset
 //!   and no empty lead, so a player that ignores edit lists plays it in step too.
-//! - **Cancelled** while it writes, the writer removes its `.part` file; the pause does not
-//!   reach this step, which takes seconds.
+//! - **Between two samples** it hears a cancel, and the unfinished file goes with its writer, and a
+//!   pause: a game wants the drive too, and the device that is left for the next export goes then.
 
 pub(super) mod keep;
 
@@ -25,7 +25,7 @@ use super::fit::Target;
 use super::mix::{self, Mixed};
 use super::source::{AudioPlan, Clip};
 use super::spool::SpoolReader;
-use super::{Event, ExportError, Progress, Sound, Step, TOLD_EVERY};
+use super::{Event, ExportError, IdleCard, Progress, Sound, Step, TOLD_EVERY};
 
 /// One pass's encoded video: its track and its packets.
 pub(crate) struct Encoded {
@@ -179,7 +179,7 @@ impl NewFile<'_> {
         &self,
         encoded: Encoded,
         destination: &Path,
-        (clock, control): (&dyn Clock, &Control),
+        watch: Watched<'_>,
         told: &mut dyn FnMut(Event),
     ) -> Result<ClipSummary, ExportError> {
         let Encoded { spec, reader } = encoded;
@@ -213,7 +213,7 @@ impl NewFile<'_> {
             clip.window()
         };
         let picture = (&spec, video.as_slice(), window);
-        self.compose(picture, VideoBytes::Encoded(reader), destination, (clock, control), told)
+        self.compose(picture, VideoBytes::Encoded(reader), destination, watch, told)
     }
 
     /// Writes the file at `destination` with the clip's own video as bytes, from the keyframe
@@ -221,7 +221,7 @@ impl NewFile<'_> {
     pub(crate) fn write_kept(
         &self,
         destination: &Path,
-        watch: (&dyn Clock, &Control),
+        (clock, control): (&dyn Clock, &Control),
         told: &mut dyn FnMut(Event),
     ) -> Result<ClipSummary, ExportError> {
         let track = &self.clip.track;
@@ -230,17 +230,17 @@ impl NewFile<'_> {
             return Err(MediaError::Unsupported(why).into());
         }
         let kept = track.samples.get(self.clip.key..=self.clip.last).unwrap_or(&[]);
-        let origin = track.samples.get(self.clip.first).map_or(0, |sample| sample.pts);
         let video: Vec<SampleMeta> = kept
             .iter()
             .map(|sample| SampleMeta {
                 size: sample.size,
-                pts: sample.pts - origin,
+                pts: self.clip.time_of(sample),
                 duration: sample.duration,
                 keyframe: sample.keyframe,
             })
             .collect();
         let picture = (&track.spec, video.as_slice(), self.clip.window());
+        let watch = (clock, control, &mut IdleCard::default());
         self.compose(picture, VideoBytes::Kept, destination, watch, told)
     }
 
@@ -250,12 +250,13 @@ impl NewFile<'_> {
         (spec, video, window): (&TrackSpec, &[SampleMeta], Window),
         bytes: VideoBytes,
         destination: &Path,
-        (clock, control): (&dyn Clock, &Control),
+        (clock, control, left): Watched<'_>,
         told: &mut dyn FnMut(Event),
     ) -> Result<ClipSummary, ExportError> {
         let mut tracks = vec![SourcedTrack { spec, samples: video }];
         tracks.extend(self.tracks.sourced());
-        let watch = Watch { clock, control, told, progress: self.progress, last_told: clock.now() };
+        let (progress, last_told) = (self.progress, clock.now());
+        let watch = Watch { clock, control, left, told, progress, last_told };
         let mut source =
             Samples { clip: self.clip, video: bytes, tracks: self.tracks, watch, buf: Vec::new() };
         let file =
@@ -272,10 +273,15 @@ enum VideoBytes {
     Kept,
 }
 
-/// Who watches the writing: the control that may cancel it, and who hears how far it is.
+/// What an export writes its file beside: the clock, the words to it and what it leaves on the card, which
+/// goes when a pause makes the writing wait.
+pub(crate) type Watched<'a> = (&'a dyn Clock, &'a Control, &'a mut IdleCard);
+
+/// Who watches the writing: the control that may hold or cancel it, and who hears how far it is.
 struct Watch<'a> {
     clock: &'a dyn Clock,
     control: &'a Control,
+    left: &'a mut IdleCard,
     told: &'a mut dyn FnMut(Event),
     progress: Progress,
     last_told: Timestamp,
@@ -294,9 +300,8 @@ struct Samples<'a> {
 impl SampleSource for Samples<'_> {
     fn bytes(&mut self, track: usize, sample: usize) -> bsp_media::Result<&[u8]> {
         let watch = &mut self.watch;
-        if watch.control.is_cancelled() {
-            return Err(MediaError::InvalidInput("the export was cancelled"));
-        }
+        let looked = watch.control.checkpoint_with(&mut watch.left.0);
+        looked.map_err(|_| MediaError::InvalidInput("the export was cancelled"))?;
         let Some(audio) = track.checked_sub(1) else {
             let now = watch.clock.now();
             if now.since(watch.last_told) >= TOLD_EVERY {

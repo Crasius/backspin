@@ -23,21 +23,25 @@ pub fn pattern() -> Gpu {
     Gpu::pattern(Plan::default())
 }
 
-/// The pattern backend holding `delay` frames in flight, as a decoder that hands frames out a few
-/// sends later (AMF, oneVPL) or at the drain.
-pub fn delayed(delay: usize) -> Gpu {
-    Gpu::pattern(Plan { delay, ..Plan::default() })
+/// The pattern backend failing with `error` at the frames from `from` to before `to`.
+pub fn failing((from, to): (usize, usize), error: DecodeError) -> Gpu {
+    Gpu::pattern(Plan { fault: Some((from, to, error)), ..Plan::default() })
 }
 
-/// The pattern backend holding `delay` frames in flight that counts in `drawn` every frame that
-/// left the decoder with its picture: what a real backend maps, copies or reads back.
-pub fn counting(delay: usize, drawn: &'static AtomicUsize) -> Gpu {
-    Gpu::pattern(Plan { delay, drawn: Some(drawn), ..Plan::default() })
+/// The pattern backend counting in `drawn` every frame that left the decoder: what a card copies.
+pub fn counting(drawn: &'static AtomicUsize) -> Gpu {
+    Gpu::pattern(Plan { drawn: Some(drawn), ..Plan::default() })
 }
 
 /// A GPU whose every open fails with `error`.
 pub fn refusing(error: DecodeError) -> Gpu {
     Gpu::pattern(Plan { refusal: Some(error), ..Plan::default() })
+}
+
+/// A GPU whose card is gone for the next `opens` opens, each of which counts it down, as while its driver
+/// is updated.
+pub fn gone_for(opens: &'static AtomicUsize) -> Gpu {
+    Gpu::pattern(Plan { gone: Some(opens), ..Plan::default() })
 }
 
 /// bsp-media's synthetic fixture streams whose frame hashes `FFmpeg` listed

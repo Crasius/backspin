@@ -7,7 +7,8 @@
     "other_version": "La app tiene otra versión que el programa de los add-ons. Reinicia Backspin."
   },
   "beside": {
-    "not_recorded": "Anotar qué archivos se enviaron"
+    "not_recorded": "Anotar qué archivos se enviaron",
+    "input_stays": "los datos de inputs de ahí no son los que se enviaron, así que se quedan"
   },
   "card": {
     "queued": "En cola para {name}"
@@ -31,14 +32,22 @@
     "moved_back_still_named": "El clip está de nuevo en esta PC y ya no está en {place}, pero su archivo de datos aún menciona la copia: {error}.",
     "video_stays": "El video se queda en esta PC: {why}.",
     "video_left": "El video ya no está en esta PC; el clip se reproduce desde {place}.",
-    "no_fetch": "No se pudo obtener el clip: {error}.",
     "not_fetched": "El clip no se obtuvo: {error}.",
     "not_downloaded": "El clip no se descargó: {error}.",
     "not_read": "No se pudo leer el clip: {error}.",
     "nothing_deleted": "{why} No se eliminó nada.",
     "not_deleted": "{place} no lo hizo: {error}.",
     "deleted": "El clip se eliminó {at}.",
-    "deleted_still_named": "El clip se eliminó {at}, pero su archivo de datos aún menciona la copia: {error}."
+    "deleted_still_named": "El clip se eliminó {at}, pero su archivo de datos aún menciona la copia: {error}.",
+    "other_there": "Lo que hay ahora {at} no es la copia que se envió. Se queda ahí.",
+    "rest_unknown": "Un archivo que la acompaña no es el que se envió. Se queda {at}.",
+    "rest_left": "Los archivos que la acompañan siguen {at}: {error}.",
+    "rest_again": "Los archivos que la acompañan siguen {at}: {error}. Elimina la copia otra vez para quitarlos.",
+    "back_here": "El clip está de nuevo en esta PC.",
+    "and_rest": "{done} {rest}"
+  },
+  "deletes": {
+    "not_named": "junto al video de ahí ningún archivo de datos menciona este clip"
   },
   "library": {
     "gone": "El clip ya no está en la biblioteca.",
@@ -70,8 +79,7 @@
   "stream": {
     "no_copy": "Este clip no tiene una copia verificada {at}.",
     "no_answer": "{place} no respondió: {error}.",
-    "not_opened": "No se pudo abrir el clip: {error}.",
-    "no_pipes": "Los pipes del clip no se abrieron: {error}."
+    "not_opened": "No se pudo abrir el clip: {error}."
   },
   "work": {
     "no_journal": "No se pudo crear la carpeta del diario de la copia: {error}.",
@@ -149,6 +157,7 @@
       "replaced": "Este clip se reemplazó en {name} y no se puede reproducir desde ahí.",
       "gone": "Este clip ya no está en {name}.",
       "refused": "{name} no entregó el clip. Revisa su página en los ajustes.",
+      "unusable": "{name} no entrega partes de este clip, así que no se puede reproducir desde allí. Tráelo de vuelta a este PC para verlo.",
       "cache_failed": "No se pudo escribir en la carpeta de los clips que se reproducen desde la nube.",
       "send": "Subir a {place}",
       "going": "Subiendo a {place}",

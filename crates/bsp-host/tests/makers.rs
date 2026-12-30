@@ -21,7 +21,7 @@ use std::process::Command;
 use std::sync::Arc;
 
 use backspin_contract::clip::ClipId;
-use backspin_contract::link::{About, FromHost, ToHost, Who};
+use backspin_contract::link::{About, FromHost, ToHost, Who, Whose};
 use backspin_contract::op::{Fault, Media, MediaOp, Op, Target};
 use backspin_contract::package::{Package, Permission};
 use backspin_contract::place::Place as Where;
@@ -164,11 +164,12 @@ fn pick(entry: &Where, does: &str, clips: &[u128]) -> Picked {
         .iter()
         .find(|own| own.place == *entry && own.id.ends_with(does))
         .unwrap();
-    app.send(ToHost::Run {
+    app.send(ToHost::Run(Whose {
         addon: id.to_owned(),
         contribution: added.id.clone(),
         about: About::Clips(clips.iter().copied().map(ClipId).collect()),
-    });
+        ..Whose::default()
+    }));
     Picked { place, _host: host, app }
 }
 

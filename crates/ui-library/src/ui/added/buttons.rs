@@ -9,6 +9,7 @@
 use std::rc::Rc;
 
 use backspin_contract::group::Group;
+use backspin_contract::limits::budget::Share;
 use backspin_contract::view::Icon as Named;
 use bsp_groups::{Own, Row};
 use egui::{Response, Ui};
@@ -31,7 +32,8 @@ pub(in crate::ui) fn rows(
         order: 0,
         group: own.contribution.group.as_ref().filter(|group: &&Group| !group.is_spot()),
         can_stand_alone: is_whole(own),
-        size: 1,
+        size: Share::new(1, own.contribution.title.len()),
+        levels: 0,
         what: Some(Rc::clone(own)),
     });
     menu::merged(own).rest()

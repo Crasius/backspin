@@ -3,6 +3,7 @@
 mod arranged;
 mod composed;
 mod measure;
+mod painted;
 mod regions;
 mod town;
 
@@ -248,7 +249,7 @@ fn a_wrap_stands_in_the_wrap_of_the_add_on_after_it() {
     let (outer, inner) = (at(&page, "Outer"), at(&page, "Inner"));
     assert!(outer.bottom() <= inner.top() && inner.bottom() <= own.top());
     assert_eq!(own.bottom(), page.state().room.bottom(), "it takes the room there is");
-    page.state().places.set_hidden(vec!["outer/own".to_owned()]);
+    page.state().hides("outer", "own");
     page.step();
     assert!(!says(&page, "Outer") && says(&page, "Inner"), "one of them is hidden");
 }

@@ -23,8 +23,9 @@
 //!   its name or goes through that hold, and the proof that the files under a name are a clip's. Who
 //!   deletes, replaces or installs a file of the library does it through these.
 //! - [`input::remove_input`]: the clip's input track deleted for good, also on its copies.
-//! - [`replace_video`]: a shorter video in the place of a clip's own, with the cut input track
+//! - [`cut_video`]: a shorter video in the place of a clip's own, with the cut input track
 //!   and the sidecar that go with it, all of it or nothing (the trim that cuts the clip's file).
+//!   [`replace_video`]: the same for the clip's video encoded again, whose input track stays.
 //! - [`delete_clips`]: both files of a clip deleted for good without a dialog, never through the
 //!   Recycle Bin, or the clip stays whole with its reason ([`KeptReason`]). Its picture
 //!   and its input track go with it. A clip with a copy that stands for its video as it is now
@@ -80,7 +81,7 @@ pub use ops::{
 pub use patch::{CopyPatch, patch_brought_back, patch_copy};
 pub use proven::{FileIdentity, HeldClip, HeldFile, NotProven};
 pub use replace::{VideoChanged, cut_video, replace_video};
-pub use scan::{read_entry, read_listed, scan, wall_time};
+pub use scan::{is_anothers, read_entry, read_listed, scan, wall_time};
 
 /// Puts `videos` on the clipboard as files, in place of what it held ("Copy file", module doc).
 /// `owner` is the calling window's `HWND`, which the clipboard needs as its owner. Fails when

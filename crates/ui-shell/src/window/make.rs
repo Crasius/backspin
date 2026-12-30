@@ -1,5 +1,6 @@
-//! Makes what draws the window ([`start`]), on a thread of its own: the driver takes a quarter of a
-//! second for a device, and the window goes on meanwhile.
+//! Makes what draws the window ([`start`]) and the picture that stands there without it ([`keep`]), each
+//! on a thread of its own: the driver takes a quarter of a second for a device, the picture waits for
+//! the desktop, and the window goes on meanwhile.
 //!
 //! **Which card.** The one the window's display hangs on, so the desktop takes the frame without a copy
 //! between cards. A remote session has displays that hang on none; then the first card there is. A PC
@@ -13,6 +14,7 @@ use bsp_gpu::{GpuDevice, GpuError};
 use super::life::{By, Make};
 use super::screen::Drawer;
 use crate::error::DrawError;
+use crate::platform::kept::{KeepError, Kept, Last};
 
 /// Why there is nothing to draw with.
 #[derive(Debug, thiserror::Error)]
@@ -68,7 +70,20 @@ pub(crate) fn start(
     let on_thread = tell.clone();
     let begun = thread(move || on_thread(make.number, drawer(make.by, place, ahead)));
     if let Err(why) = begun {
-        tell(make.number, Err(why));
+        tell(make.number, Err(why.into()));
+    }
+}
+
+/// Makes the picture of the window that has the `number`; `tell` hears of it, on whatever thread.
+pub(crate) fn keep(
+    number: u64,
+    last: Last,
+    tell: impl Fn(u64, Result<Box<Kept>, KeepError>) + Send + Clone + 'static,
+) {
+    let on_thread = tell.clone();
+    let begun = thread(move || on_thread(number, Kept::of(&last).map(Box::new)));
+    if let Err(why) = begun {
+        tell(number, Err(why.into()));
     }
 }
 
@@ -110,6 +125,6 @@ fn on_card(card: u64) -> Result<Box<Drawer>, MakeError> {
 
 fn thread<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
-) -> Result<JoinHandle<T>, MakeError> {
-    Ok(std::thread::Builder::new().name("ui-device".to_owned()).spawn(work)?)
+) -> std::io::Result<JoinHandle<T>> {
+    std::thread::Builder::new().name("ui-device".to_owned()).spawn(work)
 }

@@ -10,12 +10,14 @@
 //! - **The window's facts** (place, size, focus, maximized) cost a dozen system calls, so they are read
 //!   only for a pass after an event that may have changed them, or on another scale.
 //! - **Pictures.** egui names a picture once, when it is made. One that never reached a device, or was
-//!   lost with it, is therefore gone until its owner makes it again: [`Page::start_over`] lets go of
-//!   the app's ([`App::forget_pictures`]) and makes egui build its font atlas anew. egui does that
-//!   when the largest side a picture may have changes, so the side alternates by one texel.
+//!   lost with it, is therefore gone until its owner makes it again: [`Page::forget`] lets go of the
+//!   app's ([`App::forget_pictures`]), and [`Page::start_over`] also has egui build its font atlas anew.
+//!   egui does that when the largest side a picture may have changes, so the side alternates by one
+//!   texel: once before a frame and not twice, which would leave it as it was.
 
 use std::time::Duration;
 
+use egui::epaint::Primitive;
 use egui::{RawInput, ViewportCommand, ViewportEvent, ViewportId, ViewportInfo};
 use egui_winit::{ActionRequested, accesskit_winit};
 use winit::event::WindowEvent;
@@ -23,6 +25,7 @@ use winit::event_loop::ActiveEventLoop;
 use winit::window::Window;
 
 use super::screen::CardInfo;
+use crate::live::Live;
 use crate::{App, Frame};
 
 pub(crate) struct Page {
@@ -34,7 +37,7 @@ pub(crate) struct Page {
     read_at: Option<f32>,
     /// What passes that drew nothing leave for the next one that does.
     left: RawInput,
-    /// How often the pictures started over.
+    /// How often the font atlas started over.
     starts: usize,
     is_closing: bool,
     /// The app asked for a drawn pass although nobody sees the window.
@@ -46,6 +49,16 @@ pub(crate) struct Drawn {
     pub(crate) jobs: Vec<egui::ClippedPrimitive>,
     pub(crate) pictures: egui::TexturesDelta,
     pub(crate) pixels_per_point: f32,
+}
+
+impl Drawn {
+    /// Whether a part of it moves by itself (`crate::live`).
+    pub(crate) fn moves(&self) -> bool {
+        self.jobs.iter().any(|job| match &job.primitive {
+            Primitive::Mesh(_) => false,
+            Primitive::Callback(call) => call.callback.is::<Live>(),
+        })
+    }
 }
 
 impl Drop for Drawn {
@@ -99,6 +112,11 @@ impl Page {
     /// Whether the app wants a drawn pass although nobody sees the window.
     pub(crate) fn is_wanted(&self) -> bool {
         self.is_wanted
+    }
+
+    /// [`App::is_whole`].
+    pub(crate) fn is_whole(&self) -> bool {
+        self.app.is_whole()
     }
 
     /// Takes an event of the window for the next pass.
@@ -182,10 +200,15 @@ impl Page {
         self.state.handle_platform_output(window, out.platform_output);
     }
 
-    /// Lets go of every picture, because none is on a device any more.
+    /// Lets go of the app's pictures, because none is on a device any more.
+    pub(crate) fn forget(&mut self) {
+        self.app.forget_pictures(&self.ctx);
+    }
+
+    /// Has the next frame bring every picture, the font atlas too.
     pub(crate) fn start_over(&mut self) {
         self.starts += 1;
-        self.app.forget_pictures(&self.ctx);
+        self.forget();
     }
 
     /// The input for a pass that begins.

@@ -28,6 +28,7 @@ use ui_widgets::picture::{PALETTE, black, card, white};
 
 use super::super::Stage;
 use super::super::act::Intent;
+use super::super::marks::Playhead;
 use super::super::viewer::added::listed;
 use crate::firsts::FirstKey;
 use crate::logic::feedback::{self, Glyph};
@@ -62,14 +63,15 @@ pub(super) fn dim(ui: &Ui, picture: Rect) {
 /// The rest line at `alpha` along the foot of `picture`: the position and the moments' dots.
 pub(super) fn rest_line(ui: &mut Ui, stage: &Stage<'_>, picture: Rect, alpha: f32) {
     let session = &*stage.session;
-    let played = session.fraction(stage.player.position());
+    let head = Playhead::of(stage.player, session);
     ui_widgets::within(ui, picture, |ui| {
         ui.multiply_opacity(alpha);
         let dots = session.groups.iter().filter_map(|group| {
             let first = session.moments.get(group.moments.start)?;
             Some((session.fraction(group.at), first.sign.color(&PALETTE)))
         });
-        pill::rest_line(ui, picture, played, dots);
+        let follow = |painter: &egui::Painter, rect, shapes| head.paint(painter, rect, shapes);
+        pill::rest_line(ui, picture, &follow, dots);
     });
 }
 
@@ -311,7 +313,7 @@ pub(super) fn sheet(ui: &Ui, stage: &mut Stage<'_>) {
     let ctx = ui.ctx().clone();
     let screen = ctx.content_rect();
     let column = (sizes::SHEET_WIDTH - 2.0 * SHEET_PAD.1 - 2.0 * sizes::SHEET_COLUMN_GAP) / 3.0;
-    let own = listed(stage.here);
+    let own = listed(ui, stage);
     let added = |group: usize| if group == sheet::ADDED_TO { own.as_slice() } else { &[] };
     let groups = sheet::SHEET.iter().enumerate();
     let rows = groups.map(|(at, group)| group.rows.len() + added(at).len()).max().unwrap_or(0);
@@ -383,7 +385,7 @@ pub(super) fn sheet(ui: &Ui, stage: &mut Stage<'_>) {
 
 /// One column of the sheet: its title over its line, then its rows, with the keys of add-ons `added`
 /// (what each does, and the key) before the last.
-fn key_group(ui: &Ui, group: &sheet::Group, added: &[(&str, &str)], head: Rect) {
+fn key_group(ui: &Ui, group: &sheet::Group, added: &[(String, String)], head: Rect) {
     let title = text::line(
         ui,
         group.title.get(),

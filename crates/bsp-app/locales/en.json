@@ -24,6 +24,13 @@
     "details": "Details of {name}",
     "uninstall": "Uninstall",
     "title": "Add-ons",
+    "groups": {
+      "games": "Games",
+      "overlays": "Overlays",
+      "storages": "Storage",
+      "library": "Library",
+      "more": "More"
+    },
     "none": "No add-ons are installed. An add-on is a folder of its own in the addons folder beside Backspin.",
     "version": "Version {version}",
     "version_by": "Version {version} by {author}",
@@ -43,10 +50,7 @@
     "no_answer": "{name} did not answer.",
     "too_slow": "{name} did not open the clip in time.",
     "malformed": "{name} described the clip wrongly.",
-    "unread": "{name} could not be read: {error}.",
     "no_layout": "The clip's layout could not be read: {what}.",
-    "long_block": "a block too long",
-    "bad_id": "its id",
     "no_addon": "No add-on runs here."
   },
   "copies": {
@@ -454,6 +458,7 @@
   },
   "copy_message": "Copy message",
   "its_copy": "its copy",
+  "no_window": "Backspin cannot draw its window. Update the graphics driver or restart Windows, then open Backspin again.",
   "closes_later": "Backspin closes once the editor has saved.",
   "layout": {
     "unread": "The window's saved layout could not be read ({error}); it starts as new.",

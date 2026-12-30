@@ -45,7 +45,8 @@ fn journal() -> Journal {
 
 fn part(number: u32) -> PieceDone {
     let md5 = Md5::of(&number.to_le_bytes());
-    PieceDone { number, len: 1000, md5: Some(md5), etag: format!("\"{md5}\""), crc64nvme: None }
+    let etag = format!("\"{md5}\"");
+    PieceDone { number, len: 1000, md5: Some(md5), etag, crc64nvme: None, version: None }
 }
 
 fn held(number: u32) -> HeldPiece {

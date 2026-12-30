@@ -8,8 +8,10 @@
 //!   begin and the end is not allowed. So it is held from the begin that succeeded to the end, and on
 //!   until the caller has queued its copy of the picture.
 //! - **No room yet** ([`is_busy`]): the driver takes no further picture until it is done with some it
-//!   has. The wait is one for the card to get past what is queued, not for a time to pass; it holds
-//!   nothing, or the window's drawing would stand still with it. It ends at [`PATIENCE`].
+//!   has. The first wait is one for the card to get past what is queued. A driver that has no room then
+//!   either waits for the card's video decoder, which tells nobody: it is asked again after a rest each.
+//!   No wait holds anything, or the window's drawing would stand still with it. They end at
+//!   [`PATIENCE`].
 //! - **A buffer that was not given back** is not the driver's to read: the picture fails before it is
 //!   submitted.
 #![expect(unsafe_code, reason = "the driver's buffers")]
@@ -48,6 +50,8 @@ pub(super) trait Driver {
     fn begin(&self) -> windows::core::Result<()>;
     /// Waits until the card is past all that is queued, for `patience` at most.
     fn catch_up(&self, patience: TimeSpan) -> Result<(), DecodeError>;
+    /// A short wait, without a word to the card.
+    fn rest(&self);
     /// The driver's buffer of `kind`: writable, and nobody else's, until the release.
     fn map(&self, kind: D3D11_VIDEO_DECODER_BUFFER_TYPE) -> windows::core::Result<*mut [u8]>;
     fn release(&self, kind: D3D11_VIDEO_DECODER_BUFFER_TYPE) -> windows::core::Result<()>;
@@ -78,6 +82,7 @@ fn is_busy(code: HRESULT) -> bool {
 /// The context, held behind a begin that succeeded.
 fn begin<D: Driver>(driver: &D, clock: &dyn Clock) -> Result<D::Held, DecodeError> {
     let started = clock.now();
+    let mut is_past = false;
     loop {
         let held = driver.hold();
         let Err(error) = driver.begin() else { return Ok(held) };
@@ -86,7 +91,11 @@ fn begin<D: Driver>(driver: &D, clock: &dyn Clock) -> Result<D::Held, DecodeErro
         if !is_busy(error.code()) || left <= TimeSpan::ZERO {
             return Err(failed("DecoderBeginFrame", &error));
         }
-        driver.catch_up(left)?;
+        if std::mem::replace(&mut is_past, true) {
+            driver.rest();
+        } else {
+            driver.catch_up(left)?;
+        }
     }
 }
 

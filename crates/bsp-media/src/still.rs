@@ -25,6 +25,7 @@
 use bsp_model::time::TimeSpan;
 
 use crate::codec::PictureInfo;
+use crate::codec::av1::ColorDescription;
 use crate::decode::{Frame, Plane, PlaneRef};
 use crate::error::{MediaError, Result};
 use crate::read::{Mp4File, Track};
@@ -229,10 +230,10 @@ fn span(i: usize, n: usize, len: usize) -> (usize, usize) {
     (start, ((i + 1) * len / n).max(start + 1).min(len))
 }
 
-/// The weights of red and blue in the luma of the matrix the stream names; BT.709's when it names
-/// none.
-pub fn matrix(info: &PictureInfo) -> (f32, f32) {
-    match info.color.map_or(1, |color| color.matrix) {
+/// The weights of red and blue in the luma of the matrix a stream names with its colours; BT.709's when it
+/// names none.
+pub fn matrix(color: Option<ColorDescription>) -> (f32, f32) {
+    match color.map_or(1, |color| color.matrix) {
         5 | 6 => (0.299, 0.114),    // BT.601
         9 | 10 => (0.2627, 0.0593), // BT.2020
         _ => (0.2126, 0.0722),      // BT.709
@@ -248,7 +249,7 @@ struct Matrix {
 
 impl Matrix {
     fn new(info: &PictureInfo) -> Self {
-        let (kr, kb) = matrix(info);
+        let (kr, kb) = matrix(info.color);
         Self { kr, kb, full_range: info.full_range }
     }
 

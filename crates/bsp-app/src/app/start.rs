@@ -35,6 +35,7 @@ fn host_of(parts: &mut Parts, ctx: &egui::Context) -> Host {
     let mut host = Host::new(line, ctx, !state.setup_seen);
     host.looks = Looks::new(state.look.clone());
     host.places.set_picks(state.areas.in_force.clone());
+    host.places.set_tabs(state.tabs.clone());
     host
 }
 
@@ -81,7 +82,6 @@ pub fn start((ctx, window): (&egui::Context, &impl HasWindowHandle), mut parts: 
         about: parts.about,
         free_space: parts.free_space,
         buffer_drive: parts.buffer_drive,
-        playback: ui_player::hardware::full_chroma,
         frames: backdrop_frames(&sources.pictures),
         backdrops: ui_state.value.overlay_backdrops.clone(),
     };

@@ -12,8 +12,8 @@ use crate::gate::Sample;
 use crate::pace::Progress;
 use crate::target::fake::{Call, FakeTarget};
 use crate::target::{
-    ByteRange, ObjectPlan, Piece, PieceDone, Probe as Checked, Problem, RemoteRef, RemoteStat,
-    Resume, Session, Target, TargetTraits, Unfinished,
+    ByteRange, ObjectPlan, Piece, PieceDone, Probe as Checked, Problem, Recorded, RemoteRef,
+    RemoteStat, Resume, Session, Target, TargetTraits, Unfinished,
 };
 use crate::transfer::Lanes;
 use crate::wait::Wait;
@@ -161,8 +161,8 @@ impl Target for Line {
         self.target.read(remote, range, into)
     }
 
-    fn delete(&self, remote: &RemoteRef) -> Result<(), TargetError> {
-        self.target.delete(remote)
+    fn delete(&self, own: &Recorded) -> Result<(), TargetError> {
+        self.target.delete(own)
     }
 
     fn hang_up(&self) {

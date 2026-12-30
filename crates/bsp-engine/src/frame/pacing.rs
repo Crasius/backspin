@@ -285,7 +285,10 @@ impl<C: Convert> Stage<C> {
             let seqs = self.parked.iter().enumerate();
             seqs.filter_map(|(i, p)| p.as_ref().map(|(s, _)| (i, *s))).min_by_key(|(_, s)| *s)
         };
-        let Some(at) = free.or_else(|| oldest().map(|(i, _)| i)) else { return seq };
+        let Some(at) = free.or_else(|| oldest().map(|(i, _)| i)) else {
+            self.convert.done(source, false);
+            return seq;
+        };
         if let Some(slot) = self.parked.get_mut(at)
             && let Some((_, oldest)) = slot.replace((seq, source))
         {

@@ -24,6 +24,13 @@
     "details": "Details zu {name}",
     "uninstall": "Deinstallieren",
     "title": "Add-ons",
+    "groups": {
+      "games": "Spiele",
+      "overlays": "Overlays",
+      "storages": "Speicherorte",
+      "library": "Bibliothek",
+      "more": "Weitere"
+    },
     "none": "Keine Add-ons installiert. Jedes Add-on ist ein eigener Ordner im Ordner „addons“ neben Backspin.",
     "version": "Version {version}",
     "version_by": "Version {version} von {author}",
@@ -43,10 +50,7 @@
     "no_answer": "{name} hat nicht geantwortet.",
     "too_slow": "{name} hat den Clip nicht rechtzeitig geöffnet.",
     "malformed": "{name} hat den Clip falsch beschrieben.",
-    "unread": "{name} ließ sich nicht lesen: {error}.",
     "no_layout": "Der Aufbau des Clips ließ sich nicht lesen: {what}.",
-    "long_block": "ein Block ist zu lang",
-    "bad_id": "die Kennung",
     "no_addon": "Hier läuft kein Add-on."
   },
   "copies": {
@@ -454,6 +458,7 @@
   },
   "copy_message": "Meldung kopieren",
   "its_copy": "seiner Kopie",
+  "no_window": "Backspin kann sein Fenster nicht zeichnen. Aktualisiere den Grafiktreiber oder starte Windows neu und öffne Backspin dann wieder.",
   "closes_later": "Backspin schließt, sobald der Editor gespeichert hat.",
   "layout": {
     "unread": "Die gespeicherte Anordnung des Fensters ließ sich nicht lesen ({error}), sie beginnt neu.",

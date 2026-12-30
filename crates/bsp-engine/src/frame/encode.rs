@@ -29,9 +29,8 @@
 //!   codec keeps the settings' codec, and the open then fails as it would for any codec.
 //! - **4:4:4**. The settings' 4:4:4 is a wish. The control thread decides it with the
 //!   codec, before the stages start ([`EncoderHealth::choose_chroma`]): the session records
-//!   4:4:4 only when its codec is one this GPU encodes in 4:4:4 and the app's player said it
-//!   plays that in hardware on this GPU with this driver
-//!   (`bsp_model::control::PlaybackSupport::offered`), and the device writes the AYUV picture.
+//!   4:4:4 only when its codec is one this GPU encodes in 4:4:4 and its decoder plays, as the
+//!   session asked both (`crate::devices`, 4:4:4), and the device writes the AYUV picture.
 //!   Otherwise it records 4:2:0, which health reports as `FullChromaOff` with the reason. The
 //!   decision is the session's: the conversion and the encoder are built on it, and it
 //!   changes only with a restart.
@@ -99,12 +98,10 @@
 //! - **Statistics.** `frames_encoded`, `encoder_queue_max` (frames in flight), and once a second
 //!   the mean time from submit to packet (`encode_latency_us`).
 
-mod chroma;
 mod health;
 mod latency;
 mod stream;
 
-pub(crate) use chroma::ChromaGpu;
 pub(crate) use health::{EncoderHealth, Fallback};
 
 use std::sync::mpsc::Receiver;
@@ -411,7 +408,9 @@ impl Encoding {
                 match self.inputs.id(encoder, &self.parts.device, &target) {
                     Ok(Some(id)) => {
                         self.inputs.show(target, id);
-                        self.submit(id, pts);
+                        if self.submit(id, pts) {
+                            self.parts.device.sent_by_reader();
+                        }
                     }
                     // The next frame comes in a texture the encoder takes.
                     Ok(None) => StageCounters::bump(&self.parts.counters.dropped),
@@ -423,16 +422,17 @@ impl Encoding {
             }
             EncodeItem::Repeat { pts } => {
                 if let Some(id) = self.inputs.current() {
-                    self.submit(id, pts);
+                    let _taken = self.submit(id, pts);
                 }
             }
         }
     }
 
-    fn submit(&mut self, id: InputId, pts: Timestamp) {
+    /// Whether the encoder took it.
+    fn submit(&mut self, id: InputId, pts: Timestamp) -> bool {
         let key = if self.force_key { KeyframeRequest::Force } else { KeyframeRequest::Auto };
         for attempt in 0..2 {
-            let Some(encoder) = self.encoder.as_mut() else { return };
+            let Some(encoder) = self.encoder.as_mut() else { break };
             #[cfg(test)]
             let stage = crate::stages::ENCODE_SUBMIT.time();
             let submitted = encoder.submit(id, pts, key);
@@ -446,7 +446,7 @@ impl Encoding {
                     self.latency.submitted(self.submitted);
                     let in_flight = u32::try_from(encoder.in_flight()).unwrap_or(u32::MAX);
                     StageCounters::raise(&self.parts.counters.encoder_queue_max, in_flight);
-                    return;
+                    return true;
                 }
                 Ok(SubmitOutcome::Busy) if attempt == 0 => {
                     let _taken = self.drain(DrainWait::Oldest(self.period));
@@ -455,10 +455,11 @@ impl Encoding {
                 Err(error) => {
                     StageCounters::bump(&self.parts.counters.dropped);
                     self.fail(&error);
-                    return;
+                    break;
                 }
             }
         }
+        false
     }
 
     /// Routes the packets that are done, the oldest waited for as `wait` says; how many.

@@ -3,18 +3,23 @@
 //!
 //! - **One job at a time** ([`Worker::ask`], then [`Worker::hear`] until it gives nothing more). The thread
 //!   that asked reads the notices; a [`Words`] says pause, resume and cancel from any other.
+//! - **The words are older than the job.** Whoever wants something done has its [`Words`] from the first
+//!   moment, while a worker still starts or what the job needs is still gathered. The job goes out with how
+//!   things stand by then, under the lock every word goes through: what was said before is in it, what is
+//!   said after follows it, and no job begins that was paused or cancelled already.
 //! - **Kept or ended.** After a job's result the worker is free for the next ([`Worker::is_free`]). Dropping
 //!   it closes its input, which ends its process; [`Worker::end`] also waits until it is gone.
 //! - **A worker that is gone** without a result has crashed: [`Worker::hear`] gives nothing and
-//!   [`Worker::is_free`] says no.
+//!   [`Worker::is_free`] says no. The same holds for one that tells of a job nobody asked for.
 
+use std::cmp::Ordering;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::windows::process::CommandExt as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
-use crate::protocol::worker::{JobNotice, Line, ToWorker, WORKER_ARG};
+use crate::protocol::worker::{Asked, JobNotice, Line, Standing, ToWorker, WORKER_ARG};
 
 /// `CREATE_NO_WINDOW` of `CreateProcessW`: a console program without a console.
 const NO_WINDOW: u32 = 0x0800_0000;
@@ -64,16 +69,20 @@ impl Worker {
         }
     }
 
-    /// Gives it `job`, one of the jobs of [`ToWorker`]; the one before has ended.
-    pub fn ask(&mut self, job: ToWorker) -> io::Result<Words> {
+    /// Gives it a job, as things stand for it in `words`, which go to this job from here on; the one before
+    /// has ended.
+    pub fn ask(&mut self, asks: Asked, words: &Words) -> io::Result<()> {
         self.job += 1;
         self.is_free = false;
-        let words = Words { job: self.job, input: Arc::downgrade(&self.input) };
-        words.tell(job)?;
-        Ok(words)
+        let way = Way { job: self.job, input: Arc::downgrade(&self.input) };
+        let mut said = words.said();
+        way.tell(ToWorker::Job { asks, stands: said.stands })?;
+        said.way = Some(way);
+        Ok(())
     }
 
-    /// The next notice of its job; `None` after the result, and when the worker is gone.
+    /// The next notice of its job; `None` after the result, and when the worker is gone or tells of a job
+    /// nobody asked for.
     pub fn hear<N: JobNotice>(&mut self) -> Option<N> {
         let mut text = String::new();
         while !self.is_free {
@@ -82,9 +91,15 @@ impl Worker {
                 return None;
             }
             let Some(Line { job, says }) = Line::<N>::of_text(&text) else { continue };
-            if job == self.job {
-                self.is_free = says.is_result();
-                return Some(says);
+            match job.cmp(&self.job) {
+                // It crossed the next job on the way.
+                Ordering::Less => {}
+                Ordering::Equal => {
+                    self.is_free = says.is_result();
+                    return Some(says);
+                }
+                // Who waited for the right one might wait for ever.
+                Ordering::Greater => return None,
             }
         }
         None
@@ -102,19 +117,61 @@ impl Worker {
     }
 }
 
-/// The words to one job, for any thread. They hold nothing of the worker.
-#[derive(Clone)]
-pub struct Words {
+/// The words to one job, for any thread and from before a worker has it (module doc). They hold nothing of
+/// the worker; a job that has ended, and a worker that is gone, hear nothing.
+#[derive(Clone, Default)]
+pub struct Words(Arc<Mutex<Said>>);
+
+#[derive(Default)]
+struct Said {
+    stands: Standing,
+    /// To the worker, once it has the job.
+    way: Option<Way>,
+}
+
+impl Words {
+    pub fn pause(&self) {
+        self.say(Standing::Paused, ToWorker::Pause);
+    }
+
+    pub fn resume(&self) {
+        self.say(Standing::Running, ToWorker::Resume);
+    }
+
+    /// Ends the job. Nothing said after it changes that.
+    pub fn cancel(&self) {
+        self.say(Standing::Cancelled, ToWorker::Cancel);
+    }
+
+    /// How things stand for the job, also after its result.
+    pub fn stands(&self) -> Standing {
+        self.said().stands
+    }
+
+    fn say(&self, stands: Standing, word: ToWorker) {
+        let mut said = self.said();
+        if said.stands == Standing::Cancelled {
+            return;
+        }
+        said.stands = stands;
+        if let Some(way) = &said.way {
+            let _gone = way.tell(word);
+        }
+    }
+
+    /// A panic leaves nothing half said, so a poisoned lock is still good.
+    fn said(&self) -> MutexGuard<'_, Said> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// To one job of a worker.
+struct Way {
     job: u64,
     input: Weak<Input>,
 }
 
-impl Words {
-    /// Says `word` to the job; one that has ended, and a worker that is gone, hear nothing.
-    pub fn say(&self, word: ToWorker) {
-        let _gone = self.tell(word);
-    }
-
+impl Way {
     fn tell(&self, says: ToWorker) -> io::Result<()> {
         let input = self.input.upgrade().ok_or(io::ErrorKind::BrokenPipe)?;
         let mut line = Line { job: self.job, says }.to_text()?;
@@ -132,7 +189,7 @@ pub mod test_support {
     use std::io::{self, BufRead, BufReader, PipeReader, PipeWriter, Write, pipe};
 
     use super::Worker;
-    use crate::protocol::worker::{JobNotice, Line, ToWorker};
+    use crate::protocol::worker::{Asked, JobNotice, Line, Standing, ToWorker};
 
     /// What the thread hears and how it answers.
     pub struct Side {
@@ -155,6 +212,14 @@ pub mod test_support {
             Some(says)
         }
 
+        /// The next job, which nobody paused or cancelled before it was asked for.
+        pub fn job(&mut self) -> Asked {
+            match self.hear() {
+                Some(ToWorker::Job { asks, stands: Standing::Running }) => asks,
+                other => panic!("a job first: {other:?}"),
+            }
+        }
+
         /// Tells `notice` of the job the last word named.
         pub fn tell(&mut self, notice: &impl JobNotice) {
             let line = Line { job: self.job, says: notice }.to_text().expect("a notice");
@@ -174,7 +239,10 @@ pub mod test_support {
 
 #[cfg(test)]
 mod tests {
-    use std::io::pipe;
+    use std::io::{PipeReader, pipe};
+
+    use bsp_model::media_job::{MediaJob, StillJob};
+    use bsp_model::time::TimeSpan;
 
     use super::*;
     use crate::protocol::export::{ExportFailure, ExportNotice};
@@ -193,37 +261,88 @@ mod tests {
             .collect()
     }
 
+    fn asked() -> Asked {
+        Asked::Media(MediaJob::Still(StillJob {
+            video: "clip.mp4".into(),
+            at: TimeSpan::ZERO,
+            destination: "clip.bmp".into(),
+            width: 320,
+        }))
+    }
+
+    fn job(stands: Standing) -> ToWorker {
+        ToWorker::Job { asks: asked(), stands }
+    }
+
+    /// What the worker behind `heard` heard until its input ended.
+    fn lines(heard: PipeReader) -> Vec<(u64, ToWorker)> {
+        let lines = BufReader::new(heard).lines().map(|line| {
+            let Line { job, says } = Line::<ToWorker>::of_text(&line.unwrap()).unwrap();
+            (job, says)
+        });
+        lines.collect()
+    }
+
     #[test]
     fn a_worker_is_heard_up_to_the_result_of_its_job_and_then_takes_the_next() {
         let (heard, input) = pipe().unwrap();
         let said =
             ["noise\n", &failed(1, "first"), &failed(1, "late"), &failed(2, "second")].concat();
         let mut worker = Worker::over(input, io::Cursor::new(said), || Ok(()));
-        let first = worker.ask(ToWorker::Pause).unwrap();
+        let first = Words::default();
+        worker.ask(asked(), &first).unwrap();
         assert!(!worker.is_free());
         assert_eq!(details(&mut worker), ["first"]);
         assert!(worker.is_free(), "it told its result");
-        worker.ask(ToWorker::Pause).unwrap();
-        first.say(ToWorker::Cancel);
+        worker.ask(asked(), &Words::default()).unwrap();
+        first.cancel();
         assert_eq!(details(&mut worker), ["second"], "nothing of the job before");
-        worker.ask(ToWorker::Pause).unwrap();
+        worker.ask(asked(), &Words::default()).unwrap();
         assert_eq!(details(&mut worker), [""; 0], "it is gone");
         assert!(!worker.is_free());
         worker.end().unwrap();
-        first.say(ToWorker::Cancel);
-        let lines = BufReader::new(heard).lines().map(|line| {
-            let Line { job, says } = Line::<ToWorker>::of_text(&line.unwrap()).unwrap();
-            (job, says)
-        });
         // The words hold no end of the pipe, so it ends with the worker.
-        assert_eq!(
-            lines.collect::<Vec<_>>(),
-            [
-                (1, ToWorker::Pause),
-                (2, ToWorker::Pause),
-                (1, ToWorker::Cancel),
-                (3, ToWorker::Pause)
-            ]
-        );
+        first.pause();
+        let runs = || job(Standing::Running);
+        assert_eq!(lines(heard), [(1, runs()), (2, runs()), (1, ToWorker::Cancel), (3, runs())]);
+    }
+
+    #[test]
+    fn what_was_said_before_a_worker_had_the_job_is_in_it_and_what_is_said_after_follows() {
+        let (heard, input) = pipe().unwrap();
+        let mut worker = Worker::over(input, io::empty(), || Ok(()));
+        let words = Words::default();
+        words.pause();
+        worker.ask(asked(), &words).unwrap();
+        words.resume();
+        words.cancel();
+        // A game that leaves brings no cancelled job back.
+        words.resume();
+        assert_eq!(words.stands(), Standing::Cancelled);
+        let gone = Words::default();
+        gone.pause();
+        gone.cancel();
+        worker.ask(asked(), &gone).unwrap();
+        worker.end().unwrap();
+        let expected = [
+            (1, job(Standing::Paused)),
+            (1, ToWorker::Resume),
+            (1, ToWorker::Cancel),
+            (2, job(Standing::Cancelled)),
+        ];
+        assert_eq!(lines(heard), expected);
+    }
+
+    /// The other end of its output stays open, as with a worker that waits for its next job: whoever read
+    /// on would never return.
+    #[test]
+    fn a_worker_that_tells_of_a_job_nobody_asked_for_is_heard_no_more() {
+        let (output, mut says) = pipe().unwrap();
+        let mut worker = Worker::over(io::sink(), output, || Ok(()));
+        worker.ask(asked(), &Words::default()).unwrap();
+        says.write_all(failed(3, "whose").as_bytes()).unwrap();
+        assert_eq!(worker.hear::<ExportNotice>(), None);
+        assert!(!worker.is_free(), "it gets no other job");
+        drop(says);
     }
 }

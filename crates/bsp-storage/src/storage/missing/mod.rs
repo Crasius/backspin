@@ -20,10 +20,12 @@
 //!   (`complete`); the counts are of the missing clips alone. An input track that was removed stays
 //!   out in both cases, and the copy names it until it is deleted there (`crate::beside`).
 //! - **Copies whose clip is gone** at a service, because a plan ended, leave the sidecars
-//!   ([`Look::forget_gone`]). The sidecars are read first and the list second, so a clip that goes
-//!   up meanwhile is not judged, and only a list that came whole decides. A folder or a bucket is
-//!   never judged so: an empty one may be another disk under the same name. [`Wanted::Gone`] looks
-//!   for them alone.
+//!   ([`Look::forget_gone`]), in a look that [`Look::is_recheck`] alone: the add-on said that files
+//!   may have been deleted, or a clip was not there. A clip that is only at the place leaves the
+//!   library with its copy, so a list without it decides nothing by itself. The sidecars are read
+//!   first and the list second, so a clip that goes up meanwhile is not judged, and only a list that
+//!   came whole decides. A folder or a bucket is never judged so: an empty one may be another disk
+//!   under the same name. [`Wanted::Gone`] looks for them alone.
 //! - **How.** The small files of [`BATCH`] clips are read side by side, newest clips first; the app
 //!   hears of each batch, so the library fills while it goes on. What was added stays when a call
 //!   fails, and the next look goes on from there. It never waits for a game.
@@ -41,7 +43,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use bsp_cloud::beside::{INPUT, PICTURE, SIDECAR, digest};
 use bsp_cloud::verify::bare_etag;
 use bsp_cloud::wait::{StopSignal, Wait as _};
-use bsp_cloud::{CloudCopy, TargetId};
+use bsp_cloud::{CloudCopy, Objects, TargetId};
 use bsp_i18n::{Kept, kept};
 use bsp_model::addon::AddonId;
 use bsp_model::clip::Sidecar;
@@ -53,6 +55,7 @@ use bsp_store::library::{self, Beside, ClipEntry, CopyPatch, add_remote};
 
 use self::known::Memory;
 use self::lying::{Files, Lying};
+use super::Alive;
 use super::place::Reach;
 use crate::library::patch_own_copy;
 use crate::restore::{in_lanes, stem_of};
@@ -118,8 +121,11 @@ pub(super) struct Look {
     pub(super) reach: Reach,
     pub(super) known: Arc<Known>,
     pub(super) wanted: Wanted,
+    /// The copies whose clip is gone are looked for too (module doc).
+    pub(super) is_recheck: bool,
     pub(super) now: WallTime,
     pub(super) stop: Arc<StopSignal>,
+    pub(super) _alive: Alive,
 }
 
 impl Look {
@@ -132,7 +138,8 @@ impl Look {
 
     fn look(&self, looked: &mut Looked, told: &(dyn Fn(Step) + Sync)) -> Result<(), Kept> {
         let library = self.library.now();
-        let before = matches!(self.reach, Reach::Signed(_)).then(|| library::scan(library));
+        let is_judged = self.is_recheck && matches!(self.reach, Reach::Signed(_));
+        let before = is_judged.then(|| library::scan(library));
         let is_named = |scan: &library::LibraryScan| {
             let mut all = scan.entries.iter().chain(&scan.remote_only);
             all.any(|entry| self.copy_of(entry).is_some())
@@ -250,6 +257,13 @@ impl Look {
             let named = clip.beside.iter();
             beside.extend(named.map(|(extension, file)| (extension.clone(), file.object.clone())));
         }
+        let mut objects = Objects::default();
+        if beside.is_empty() {
+            let own = clip.beside.iter();
+            objects
+                .beside
+                .extend(own.map(|(extension, file)| (extension.clone(), file.recorded())));
+        }
         let mark = |extension: &str| match extension {
             SIDECAR => Some(digest(sidecar)),
             _ => clip.beside.get(extension).map(|file| file.bytes),
@@ -262,6 +276,7 @@ impl Look {
             object: clip.video.object.clone(),
             beside,
             sent: sent.collect(),
+            objects,
             size: ByteSize::from_bytes(clip.video.bytes),
             file_modified: sidecar.created,
             etag: bare_etag(&clip.video.etag),

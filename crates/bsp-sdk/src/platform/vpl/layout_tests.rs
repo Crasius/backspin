@@ -93,12 +93,6 @@ fn frame_facts(f: &mut Facts) {
     layout!(f, "mfxFrameSurface1" => sys::FrameSurface1 {
         FrameInterface: frame_interface, Version: version, Info: info, Data: data,
     });
-    layout!(f, "mfxFrameSurfaceInterface" => sys::FrameSurfaceInterface {
-        Context: context, Version: version, AddRef: add_ref, Release: release,
-        GetRefCounter: get_ref_counter, Map: map, Unmap: unmap,
-        GetNativeHandle: get_native_handle, GetDeviceHandle: get_device_handle,
-        Synchronize: synchronize, OnComplete: on_complete, QueryInterface: query_interface,
-    });
     layout!(f, "mfxFrameAllocator" => sys::FrameAllocator {
         pthis: pthis, Alloc: alloc, Lock: lock, Unlock: unlock, GetHDL: get_hdl, Free: free,
     });
@@ -229,33 +223,6 @@ fn constant_facts(f: &mut Facts) {
     insert(f, String::from("const ROI_CAPACITY"), sys::MAX_ROI.to_string());
 }
 
-/// What the decoder adds: its output formats and flags, the implementation types and its
-/// statuses.
-fn decoder_constant_facts(f: &mut Facts) {
-    constants!(
-        f,
-        MFX_FOURCC_AYUV,
-        MFX_FOURCC_Y410,
-        MFX_IOPATTERN_OUT_SYSTEM_MEMORY,
-        MFX_CHROMAFORMAT_YUV444,
-        MFX_BITSTREAM_COMPLETE_FRAME,
-        MFX_MAP_READ,
-        MFX_IMPL_SOFTWARE,
-        MFX_IMPL_HARDWARE,
-        MFX_IMPL_HARDWARE_ANY,
-        MFX_IMPL_HARDWARE2,
-        MFX_IMPL_HARDWARE3,
-        MFX_IMPL_HARDWARE4,
-    );
-    for (name, value) in [
-        ("MFX_ERR_MORE_SURFACE", sys::MFX_ERR_MORE_SURFACE),
-        ("MFX_WRN_VIDEO_PARAM_CHANGED", sys::MFX_WRN_VIDEO_PARAM_CHANGED),
-        ("MFX_WRN_PARTIAL_ACCELERATION", sys::MFX_WRN_PARTIAL_ACCELERATION),
-    ] {
-        insert(f, format!("const {name}"), value.to_string());
-    }
-}
-
 fn rust_facts() -> Facts {
     let mut facts = Facts::new();
     core_facts(&mut facts);
@@ -263,7 +230,6 @@ fn rust_facts() -> Facts {
     encoder_facts(&mut facts);
     extended_buffer_facts(&mut facts);
     constant_facts(&mut facts);
-    decoder_constant_facts(&mut facts);
     facts
 }
 

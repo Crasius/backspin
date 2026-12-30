@@ -6,23 +6,25 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
-use crate::{CloudCopy, TargetId};
+use crate::{CloudCopy, Objects, TargetId};
 use bsp_media::test_support::{AAC_FRAME, PRIMING, fixture};
 use bsp_media::{ClipTrack, ClipWriter, Mp4File, Sample};
 use bsp_model::ids::ClipId;
 use bsp_model::time::{TimeSpan, WallTime};
 use bsp_model::units::{Bitrate, ByteSize};
 
-use super::{Cache, Placement, RemoteSource, Stream, StreamEnv, StreamSetup, StreamedClip};
+use super::{Cache, Near, Placement, Stream, StreamEnv, StreamSetup, StreamedClip};
 use crate::target::{
-    ByteRange, ObjectPlan, Piece, PieceDone, Probe, Problem, RemoteRef, RemoteStat, Resume,
-    Session, Target, TargetError, TargetTraits, Unfinished,
+    ByteRange, ObjectPlan, Piece, PieceDone, Probe, Problem, Recorded, RemoteRef, RemoteStat,
+    Resume, Session, Sink, Target, TargetError, TargetTraits, Unfinished,
 };
 use crate::verify::Md5;
 use crate::wait::StepClock;
 
 /// The block size of the tests: the 2-minute clip is about 30 of them.
 pub const BLOCK: u64 = 256 << 10;
+/// Four blocks lie in one file.
+pub const STRETCH: u64 = 4 * BLOCK;
 
 /// A target that counts and gates the reads of the target it wraps.
 pub struct Slow<T> {
@@ -32,6 +34,8 @@ pub struct Slow<T> {
     opened: Condvar,
     /// Every read fails with this while it is set.
     failing: Mutex<Option<Problem>>,
+    /// The bytes of a range that come before the gate is passed again; 0 for all of them.
+    drip: AtomicU64,
 }
 
 struct Gate {
@@ -48,6 +52,7 @@ impl<T: Target> Slow<T> {
             gate: Mutex::new(Gate { left: None, hang_ups: 0 }),
             opened: Condvar::new(),
             failing: Mutex::new(None),
+            drip: AtomicU64::new(0),
         }
     }
 
@@ -73,6 +78,11 @@ impl<T: Target> Slow<T> {
     pub fn allow(&self, reads: Option<u64>) {
         self.gate().left = reads;
         self.opened.notify_all();
+    }
+
+    /// From now on every `bytes` of a range pass the gate on their own.
+    pub fn drip(&self, bytes: u64) {
+        self.drip.store(bytes, Ordering::SeqCst);
     }
 
     /// Waits at the gate. A hang-up while waiting fails the read as a dropped request does,
@@ -140,8 +150,39 @@ impl<T: Target> Target for Slow<T> {
         self.reads.fetch_add(1, Ordering::SeqCst);
         self.inner.read(remote, range, into)
     }
-    fn delete(&self, remote: &RemoteRef) -> Result<(), TargetError> {
-        self.inner.delete(remote)
+    /// One read, however long the range is.
+    fn fetch(
+        &self,
+        remote: &RemoteRef,
+        range: ByteRange,
+        into: &mut dyn Sink,
+    ) -> Result<u64, TargetError> {
+        self.pass()?;
+        if let Some(problem) = *self.failing.lock().unwrap_or_else(PoisonError::into_inner) {
+            return Err(TargetError::new(problem, "the test target fails its reads"));
+        }
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        let drip = self.drip.load(Ordering::SeqCst);
+        let mut came = 0;
+        while came < range.len {
+            if came > 0 && drip > 0 {
+                self.pass()?;
+            }
+            let rest = range.from(came);
+            let room = into.room();
+            let most = (room.len() as u64).min(rest.len);
+            let len = if drip > 0 { most.min(drip) } else { most };
+            let read = self.inner.read(remote, ByteRange { len, ..rest }, room)?;
+            if read == 0 {
+                break;
+            }
+            into.came(read).map_err(|_its_own| TargetError::stopped("the read"))?;
+            came += read as u64;
+        }
+        Ok(came)
+    }
+    fn delete(&self, own: &Recorded) -> Result<(), TargetError> {
+        self.inner.delete(own)
     }
     fn hang_up(&self) {
         self.gate().hang_ups += 1;
@@ -213,6 +254,7 @@ pub fn copy_of(object: &str, bytes: &[u8]) -> CloudCopy {
     CloudCopy {
         beside: std::collections::BTreeMap::new(),
         sent: std::collections::BTreeMap::new(),
+        objects: Objects::default(),
         target: TargetId::new("fake").unwrap(),
         object: object.to_owned(),
         size: ByteSize::from_bytes(u64::try_from(bytes.len()).unwrap()),
@@ -232,17 +274,16 @@ pub fn env(placement: Option<Placement>) -> StreamEnv {
 }
 
 /// What a stream of the tests runs on: the test's clock, small blocks, a request a block, a
-/// short patience, one lane (so a test counts its requests) and no game.
+/// short patience and one lane (so a test counts its requests).
 pub fn env_on(clock: &StepClock) -> StreamEnv {
     StreamEnv {
         clock: Arc::new(clock.clone()),
         timing: clock.timing(),
         placement: Arc::new(|| {}),
-        game: Arc::new(|| false),
         setup: StreamSetup {
             block: BLOCK,
+            stretch: STRETCH,
             run: BLOCK,
-            run_in_game: BLOCK,
             ahead: 4 * BLOCK,
             ahead_span: TimeSpan::ZERO,
             ahead_most: u64::MAX,
@@ -261,17 +302,17 @@ pub fn env_with_lanes(lanes: usize) -> StreamEnv {
     env
 }
 
-/// Opens `copy` as clip `clip` at `bitrate`.
+/// Opens and plays `copy` as clip `clip` at `bitrate`.
 pub fn open(
     target: &Arc<dyn Target>,
     cache: &Arc<Cache>,
     (clip, copy): (u128, &CloudCopy),
     bitrate: Bitrate,
-    env: StreamEnv,
-) -> (RemoteSource, Stream) {
-    let path = PathBuf::from("cloud-only.mp4");
-    let clip = StreamedClip { clip: ClipId::from_u128(clip), copy, path: &path, bitrate };
-    RemoteSource::open(Arc::clone(target), cache, &clip, env).unwrap()
+    env: &StreamEnv,
+) -> (Near, Stream) {
+    let clip = StreamedClip { clip: ClipId::from_u128(clip), copy, bitrate };
+    let stream = Stream::open(Arc::clone(target), cache, &clip, env.clone()).unwrap();
+    (Near::of(stream.clone(), &clip, Path::new("cloud-only.mp4")).unwrap(), stream)
 }
 
 /// The byte ranges of the video samples `range` of `file`.

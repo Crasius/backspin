@@ -224,7 +224,7 @@ impl ByteSource for Reads {
     }
 
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> std::io::Result<usize> {
-        let block = bsp_ipc::storage::block::BLOCK;
+        let block = bsp_media::held::PIECE;
         let end = (offset / block + 1).saturating_mul(block).min(self.0.len);
         self.0.asked.fetch_max(end, Ordering::SeqCst);
         (self.0.wake)();

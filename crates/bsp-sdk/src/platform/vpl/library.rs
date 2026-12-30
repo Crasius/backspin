@@ -20,9 +20,7 @@
 //!   another folder.
 //! - **The functions** are resolved with `GetProcAddress` by their literal names into [`Api`], the
 //!   function table every call goes through, which is also the seam for the fake runtime of the
-//!   tests (`VplLibrary::fake`). The decoder's exports are a table of their own ([`DecodeApi`]),
-//!   resolved from the same module by [`VplLibrary::decoder`], so the encoder resolves nothing it
-//!   does not call.
+//!   tests (`VplLibrary::fake`).
 //! - A missing runtime, a folder that does not vet and a failed load are
 //!   `RuntimeError::Missing`; a missing export is `RuntimeError::EntryPointMissing`.
 
@@ -44,8 +42,8 @@ use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows::core::{PCSTR, PCWSTR, s, w};
 
 use super::vpl_sys::{
-    FnClose, FnDecodeFrameAsync, FnDecodeHeader, FnEncodeFrameAsync, FnInitialize, FnQuery,
-    FnQueryImpl, FnQueryVersion, FnSetFrameAllocator, FnSetHandle, FnSyncOperation, FnVideoParam,
+    FnClose, FnEncodeFrameAsync, FnInitialize, FnQuery, FnQueryVersion, FnSetFrameAllocator,
+    FnSetHandle, FnSyncOperation, FnVideoParam,
 };
 use crate::RuntimeError;
 
@@ -76,24 +74,12 @@ pub struct Api {
     pub encode_frame_async: FnEncodeFrameAsync,
 }
 
-/// The decoder's exports and `MFXQueryIMPL` (module doc, The functions).
-#[derive(Clone, Copy, Debug)]
-pub struct DecodeApi {
-    pub query_impl: FnQueryImpl,
-    pub decode_header: FnDecodeHeader,
-    pub query: FnQuery,
-    pub init: FnVideoParam,
-    pub reset: FnVideoParam,
-    pub close: FnClose,
-    pub decode_frame_async: FnDecodeFrameAsync,
-}
-
 /// The loaded runtime: its function table and the module that holds it. It must outlive every
 /// session made through it.
 pub struct VplLibrary {
     pub api: Api,
-    /// `None` for the fake runtime of the tests.
-    module: Option<Module>,
+    /// Freed with the library; `None` for the fake runtime of the tests.
+    _module: Option<Module>,
 }
 
 impl VplLibrary {
@@ -128,33 +114,13 @@ impl VplLibrary {
                 .proc(s!("MFXVideoENCODE_EncodeFrameAsync"), "MFXVideoENCODE_EncodeFrameAsync")?,
         };
         tracing::info!("oneVPL runtime loaded from {}", path.display());
-        Ok(Self { api, module: Some(module) })
-    }
-
-    /// The decoder's exports from the loaded module (module doc, The functions). A library
-    /// without a module (the tests' fake) has none: `RuntimeError::Missing`.
-    pub fn decoder(&self) -> Result<DecodeApi, RuntimeError> {
-        let module = self
-            .module
-            .as_ref()
-            .ok_or_else(|| missing(String::from("a library without a module has no decoder")))?;
-        Ok(DecodeApi {
-            query_impl: module.proc(s!("MFXQueryIMPL"), "MFXQueryIMPL")?,
-            decode_header: module
-                .proc(s!("MFXVideoDECODE_DecodeHeader"), "MFXVideoDECODE_DecodeHeader")?,
-            query: module.proc(s!("MFXVideoDECODE_Query"), "MFXVideoDECODE_Query")?,
-            init: module.proc(s!("MFXVideoDECODE_Init"), "MFXVideoDECODE_Init")?,
-            reset: module.proc(s!("MFXVideoDECODE_Reset"), "MFXVideoDECODE_Reset")?,
-            close: module.proc(s!("MFXVideoDECODE_Close"), "MFXVideoDECODE_Close")?,
-            decode_frame_async: module
-                .proc(s!("MFXVideoDECODE_DecodeFrameAsync"), "MFXVideoDECODE_DecodeFrameAsync")?,
-        })
+        Ok(Self { api, _module: Some(module) })
     }
 
     /// A library over `api` without a module: the tests' fake runtime.
     #[cfg(any(test, feature = "test-support"))]
     pub fn fake(api: Api) -> Self {
-        Self { api, module: None }
+        Self { api, _module: None }
     }
 }
 

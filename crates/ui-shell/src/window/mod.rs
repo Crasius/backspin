@@ -4,15 +4,16 @@
 //! - `open` the open window: when it draws and what,
 //! - `page` the app and egui, between the window's input and their commands to it,
 //! - `due` when the next frame is due, asked by any thread; `pace` the display's rhythm,
-//! - `life` whether there is a device, and `make` how there comes one,
+//! - `life` whether there is a device, `make` how there comes one, `cover` what stands there meanwhile,
 //! - `screen` the device with the painter and what the desktop takes,
 //! - `icon` the window's icons.
 //!
 //! **Why not eframe.** It draws with OpenGL, whose frames go through a copy of the driver's, and the
 //! desktop composes the window as a whole. Here the interface and a video are two layers the desktop
 //! takes as they are, a frame of a new size is there before the window has it
-//! (`crate::platform::edge`), and a minimized window gives the device back.
+//! (`crate::platform::edge`), and a window nobody uses gives the device back.
 
+mod cover;
 mod due;
 mod icon;
 mod life;
@@ -24,6 +25,7 @@ mod pace;
 mod page;
 mod screen;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bsp_model::time::Clock;
@@ -31,17 +33,20 @@ use egui::{ViewportBuilder, ViewportId};
 use egui_winit::accesskit_winit;
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
-use winit::event_loop::{ActiveEventLoop, DeviceEvents, EventLoop, EventLoopProxy};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, DeviceEvents, EventLoop, EventLoopProxy};
 use winit::platform::windows::WindowAttributesExtWindows as _;
 use winit::window::{Window, WindowId};
 
 use self::due::Due;
 use self::make::Outcome;
-use self::open::{Open, Parts};
+use self::open::{Open, Parts, device};
 use self::page::Page;
 use self::screen::LARGEST;
 use crate::App;
+use crate::live::Again;
+use crate::platform::bell::Bell;
 use crate::platform::edge::{Edge, News};
+use crate::platform::kept::{KeepError, Kept};
 
 pub use self::make::Ahead;
 pub use self::open::Problem;
@@ -63,10 +68,12 @@ pub type MakeApp<'a> = Box<dyn FnOnce(&egui::Context, &Window) -> Box<dyn App> +
 
 /// What reaches the window's thread from elsewhere.
 pub(crate) enum Event {
-    /// Somebody asked for a frame while the loop rested.
+    /// Somebody asked for a frame while a loop of Windows' own ran, which hears no bell.
     Wake,
     /// The making of a device ended.
     Made(u64, Outcome),
+    /// The making of a picture to stand in for it did.
+    Kept(u64, Result<Box<Kept>, KeepError>),
     News(News),
     Access(accesskit_winit::Event),
     /// A test does something to the window that only the system or a driver does otherwise.
@@ -90,7 +97,8 @@ pub fn run(setup: Setup<'_>) -> Result<(), Problem> {
 }
 
 fn run_on(events: EventLoop<Event>, setup: Setup<'_>) -> Result<(), Problem> {
-    let mut shell = Shell::new(setup, &events);
+    events.set_control_flow(ControlFlow::Poll);
+    let mut shell = Shell::new(setup, &events)?;
     events.run_app(&mut shell)?;
     shell.problem.map_or(Ok(()), Err)
 }
@@ -122,22 +130,38 @@ struct Shell<'a> {
     due: Arc<Due>,
     clock: Arc<dyn Clock>,
     tell: Tell,
+    /// What the window's thread sleeps on.
+    bell: Arc<Bell>,
+    /// `Edge::is_looping`.
+    is_looping: Arc<AtomicBool>,
     open: Option<Open>,
     problem: Option<Problem>,
 }
 
 impl<'a> Shell<'a> {
-    fn new(setup: Setup<'a>, events: &EventLoop<Event>) -> Self {
+    fn new(setup: Setup<'a>, events: &EventLoop<Event>) -> Result<Self, Problem> {
         let tell = Tell::to(events);
         let clock = Arc::clone(&setup.clock);
-        let waker = tell.clone();
-        let due = Arc::new(Due::new(Arc::clone(&clock), move || waker.tell(Event::Wake)));
+        let bell = Arc::new(Bell::new().map_err(|why| Problem::Drawing(why.to_string()))?);
+        let is_looping = Arc::new(AtomicBool::new(false));
+        let (waker, ring, loops) = (tell.clone(), Arc::clone(&bell), Arc::clone(&is_looping));
+        // A loop of Windows' own that begins while somebody asks looks at what is due anyway
+        // (`crate::platform::edge`).
+        let wake = move || {
+            if loops.load(Ordering::Relaxed) { waker.tell(Event::Wake) } else { ring.ring() }
+        };
+        let due = Arc::new(Due::new(Arc::clone(&clock), wake));
         let ctx = egui::Context::default();
         // A page that wants another viewport gets it inside the window.
         ctx.set_embed_viewports(true);
         let asked = Arc::clone(&due);
         ctx.set_request_repaint_callback(move |info| asked.ask(info.delay));
-        Self { setup: Some(setup), ctx, due, clock, tell, open: None, problem: None }
+        let asked = Arc::clone(&due);
+        ctx.data_mut(|data| {
+            data.insert_temp(egui::Id::NULL, Again(Arc::new(move || asked.ask_again())));
+        });
+        let setup = Some(setup);
+        Ok(Self { setup, ctx, due, clock, tell, bell, is_looping, open: None, problem: None })
     }
 
     fn open(&mut self, events: &ActiveEventLoop, setup: Setup<'a>) -> Result<Open, Problem> {
@@ -160,8 +184,10 @@ impl<'a> Shell<'a> {
         state.init_accesskit(events, &window, self.tell.proxy());
         let page = Page::new((setup.app)(&self.ctx, &window), state);
         let handle = handle_of(&window).ok_or(Problem::Handle)?;
-        let (news, made) = (self.tell.clone(), self.tell.clone());
-        let edge = Edge::watch(handle, Box::new(move |heard| news.tell(Event::News(heard))))
+        let (news, tell) = (self.tell.clone(), self.tell.clone());
+        let is_looping = Arc::clone(&self.is_looping);
+        let news = Box::new(move |heard| news.tell(Event::News(heard)));
+        let edge = Edge::watch(handle, is_looping, news)
             .map_err(|why| Problem::Drawing(why.to_string()))?;
         Open::new(Parts {
             window,
@@ -169,8 +195,9 @@ impl<'a> Shell<'a> {
             edge,
             ahead: setup.ahead,
             due: Arc::clone(&self.due),
+            bell: Arc::clone(&self.bell),
             clock: Arc::clone(&self.clock),
-            made: Arc::new(move |number, outcome| made.tell(Event::Made(number, outcome))),
+            tell: Arc::new(move |event| tell.tell(event)),
         })
     }
 
@@ -202,9 +229,10 @@ impl ApplicationHandler<Event> for Shell<'_> {
         let mut done = Ok(());
         match event {
             Event::Wake => open.wake(),
-            Event::Made(number, outcome) => done = open.take(number, outcome),
+            Event::Made(number, outcome) => done = device::take(open, number, outcome),
+            Event::Kept(number, kept) => device::keep(open, number, kept),
             Event::News(News::Displays) => open.displays_changed(),
-            Event::News(News::Returns) => open.come_back(),
+            Event::News(News::Returns) => device::come_back(open),
             Event::Access(event) => open.page().access(event.window_event),
             #[cfg(test)]
             Event::Meddle(deed) => deed(open),
@@ -237,9 +265,7 @@ impl ApplicationHandler<Event> for Shell<'_> {
         }
         let Some(open) = &mut self.open else { return };
         let turned = open.turn(events);
-        if let Some(rest) = self.after(events, turned) {
-            events.set_control_flow(rest);
-        }
+        self.after(events, turned);
     }
 
     fn exiting(&mut self, _events: &ActiveEventLoop) {

@@ -435,6 +435,7 @@ mod tests {
         let added = Added {
             addon: "matches".into(),
             addon_name: "Matches".into(),
+            stamp: 0,
             contribution: serde_json::from_value(contribution).unwrap(),
         };
         Tells { added: Rc::new(added), content: Rc::new(Content::Marks(marks)) }

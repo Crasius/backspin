@@ -2,7 +2,7 @@
 //! user's actions on its copy (`actions`). Both run on threads of their own, started by the front
 //! (`super::front`), never on the control thread or the pipe's dispatch thread.
 //!
-//! [`Site`] is what they share: the folders, the place, the block cache and the facts the control
+//! [`Site`] is what they share: the folders, the place, the cache of clips that play and the facts the control
 //! thread keeps (`super::front::Facts`). Each call asks the place anew, so a setting the user just
 //! saved is the one used, and finds the clip by its id (`crate::library::entries`): from the video paths of the control thread's last
 //! library read, read fresh from the disk without a scan, also a clip whose video went and that
@@ -54,13 +54,10 @@ impl Site {
         Self { paths, library, clock, timing, place, facts, files, cache: OnceLock::new() }
     }
 
-    /// The block cache, under the place's budget; the first call reads its folder.
+    /// The cache, under the place's budget; the first call reads its folder.
     pub(crate) fn cache(&self) -> &Arc<Cache> {
         let budget = self.place.playback().cache_budget;
-        let cache = self.cache.get_or_init(|| {
-            let (dir, clock) = (self.files.cache_dir(), Arc::clone(&self.clock));
-            Cache::open_lingering(dir, budget, clock, self.timing.clone())
-        });
+        let cache = self.cache.get_or_init(|| Cache::open(self.files.cache_dir(), budget));
         cache.set_budget(budget);
         cache
     }

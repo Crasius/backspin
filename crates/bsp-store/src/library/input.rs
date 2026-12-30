@@ -7,14 +7,14 @@
 //!   ([`Source`]).
 //! - **The library only carries it.** A rename takes it along ([`super::rename`]), a delete
 //!   deletes it for good with the clip, and a cut swaps the cut companion in with the
-//!   video or removes one that no longer fits it ([`super::replace_video`]). A recording a
+//!   video or removes one that no longer fits it ([`super::cut_video`]). A recording a
 //!   crash left behind keeps the one beside its video. The library never reads the file: the
 //!   format's home is `bsp_input::file`, a crate of this crate's layer that it cannot name, so
 //!   the extension is stated here and a test of the engine holds the two together.
 //! - **Removed for good, or lost.** A track that is merely missing here comes back from the clip's
 //!   copy; one the user removed, or that a new video left without its times, never does. The
 //!   sidecar tells the two apart (`bsp_model::clip::Sidecar::input_removed`), and only the app
-//!   writes the mark: [`remove_input`] and [`super::replace_video`]. Nothing takes it back, because
+//!   writes the mark: [`remove_input`] and [`super::cut_video`]. Nothing takes it back, because
 //!   every companion a clip gets after it was saved is made from the one it has. So a removal
 //!   writes the mark first and deletes second: a process that dies in between leaves a marked clip
 //!   with its file, which no add-on sends or brings back, and the next look at the folders deletes
@@ -188,7 +188,7 @@ impl Part {
     }
 
     /// The part for the clip that is about to have it.
-    pub(super) fn into_held(mut self) -> HeldFile {
+    fn into_held(mut self) -> HeldFile {
         self.held.take().expect("a part is held until its clip has it")
     }
 
@@ -203,9 +203,7 @@ impl Part {
 
 impl Drop for Part {
     fn drop(&mut self) {
-        if let Some(Err(error)) = self.held.take().map(HeldFile::delete) {
-            tracing::warn!("A part of an input track stays in its clip's folder: {error}");
-        }
+        self.held.take().map(discard);
     }
 }
 
@@ -316,9 +314,15 @@ fn held(path: &Path) -> io::Result<Option<HeldFile>> {
     }
 }
 
-/// A clip's companion while its video is replaced (`super::replace`): the cut companion in the
-/// old one's place, the old one kept beside it until the replace is through. Both are held all the
-/// time.
+/// Deletes the part of a track that no clip got.
+fn discard(part: HeldFile) {
+    if let Err(error) = part.delete() {
+        tracing::warn!("A part of an input track stays in its clip's folder: {error}");
+    }
+}
+
+/// A clip's companion while its video is cut (`super::replace`): the cut companion in the old one's
+/// place, the old one kept beside it until the replace is through. Both are held all the time.
 pub(super) struct InputSwap {
     /// The clip's companion.
     path: PathBuf,
@@ -329,18 +333,20 @@ pub(super) struct InputSwap {
 }
 
 impl InputSwap {
-    /// Moves the clip's companion aside and `cut` into its place. Without a cut one the clip has none
-    /// any more: the old track is of the old video. On an error both companions are where they were.
-    pub(super) fn begin(video_path: &Path, cut: Option<HeldFile>) -> io::Result<Self> {
+    /// Moves the clip's companion aside and `cut` into its place. Without one the clip has none any
+    /// more: the old track is of the old video. On an error the clip's companion is where it was, and
+    /// the cut one goes.
+    pub(super) fn begin(video_path: &Path, cut: Option<Part>) -> io::Result<Self> {
         let path = input_path(video_path);
         let old = held(&path)?;
         let mut swap = Self { path, old, new: None };
         if let Some(old) = &mut swap.old {
             old.rename(&atomic::temp_path(&swap.path)?).map_err(|e| at_path(e, &swap.path))?;
         }
-        if let Some(mut cut) = cut {
+        if let Some(mut cut) = cut.map(Part::into_held) {
             let was = cut.path().to_owned();
             if let Err(error) = cut.rename(&swap.path) {
+                discard(cut);
                 swap.undo();
                 return Err(at_path(error, &was));
             }
@@ -359,12 +365,14 @@ impl InputSwap {
         self.old.is_some()
     }
 
-    /// Puts both companions back where they were before [`InputSwap::begin`].
+    /// Puts the clip's companion back where it was before [`InputSwap::begin`]. The cut one goes
+    /// under its own name: it is still open, and on some drives its place would not be free yet.
     pub(super) fn undo(self) {
-        if let Some((mut new, was)) = self.new
-            && let Err(error) = new.rename(&was)
-        {
-            tracing::warn!("{} stays in the clip's place: {error}", was.display());
+        if let Some((mut new, was)) = self.new {
+            if let Err(error) = new.rename(&was) {
+                tracing::warn!("{} stays in the clip's place: {error}", was.display());
+            }
+            discard(new);
         }
         if let Some(mut old) = self.old
             && let Err(error) = old.rename(&self.path)

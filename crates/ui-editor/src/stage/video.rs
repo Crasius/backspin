@@ -26,6 +26,7 @@
 //! another cell, and nothing is decoded for it.
 
 use bsp_i18n::t;
+use bsp_store::library::ClipEntry;
 use egui::{Color32, CornerRadius, Id, Rect, Response, Sense, Ui, pos2};
 use ui_player::{FailReason, PlayerState, fit};
 use ui_theme::theme::tokens;
@@ -154,14 +155,20 @@ fn drags_out(ui: &Ui, surface: &Response) -> bool {
     true
 }
 
+/// Whether the clip of `entry` leaves room in `rect` beside it, which the ambient fill takes.
+pub(super) fn has_room_beside(entry: &ClipEntry, rect: Rect) -> bool {
+    let video = &entry.sidecar.video;
+    let place = fit(rect, video.width.max(1), video.height.max(1));
+    (rect.width() - place.width()).abs() >= 1.0 || (rect.height() - place.height()).abs() >= 1.0
+}
+
 /// The ambient fill in `rect` beside a clip of another aspect (module doc).
 fn ambient(ui: &Ui, stage: &mut Stage<'_>, rect: Rect) {
-    let video = &stage.session.entry.sidecar.video;
-    let (width, height) = (video.width.max(1), video.height.max(1));
-    let place = fit(rect, width, height);
-    if (rect.width() - place.width()).abs() < 1.0 && (rect.height() - place.height()).abs() < 1.0 {
+    if !has_room_beside(&stage.session.entry, rect) {
         return;
     }
+    let video = &stage.session.entry.sidecar.video;
+    let (width, height) = (video.width.max(1), video.height.max(1));
     let key = StripKey::of(&stage.session.entry, stage.strip_height);
     let at = stage.session.fraction(stage.player.position());
     let held = stage.strips.drawn(&key, (stage.tick.pass, stage.tick.now));

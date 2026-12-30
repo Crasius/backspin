@@ -94,6 +94,13 @@ impl Reply {
         self.headers.push((name.to_owned(), value.into()));
         self
     }
+
+    fn of_version(self, version: Option<String>) -> Self {
+        match version {
+            Some(version) => self.header("x-amz-version-id", version),
+            None => self,
+        }
+    }
 }
 
 /// What the store does with a request.
@@ -133,20 +140,53 @@ struct Upload {
 }
 
 struct Object {
-    bytes: Arc<Vec<u8>>,
+    /// None for a delete marker.
+    bytes: Option<Arc<Vec<u8>>>,
     etag: String,
     crc: Option<u64>,
+    version: Option<String>,
 }
 
 #[derive(Default)]
 struct Inside {
-    objects: BTreeMap<String, Object>,
+    /// The objects under each name, the newest last; more than one where versions are kept.
+    objects: BTreeMap<String, Vec<Object>>,
+    /// The versions so far, where they are kept.
+    versions: Option<usize>,
     uploads: BTreeMap<String, Upload>,
     begun: usize,
     asked: Vec<Asked>,
     /// Connections whose request is held.
     held: usize,
     meets: Option<Arc<Meets>>,
+}
+
+impl Inside {
+    /// Puts `object` under `name`; the version it became.
+    fn store(&mut self, name: &str, mut object: Object) -> Option<String> {
+        object.version = self.versions.as_mut().map(|versions| {
+            *versions += 1;
+            format!("v{versions}")
+        });
+        let version = object.version.clone();
+        let under = self.objects.entry(name.to_owned()).or_default();
+        if version.is_none() {
+            under.clear();
+        }
+        under.push(object);
+        version
+    }
+
+    /// The object `asked` is about: the version it names, or what has the name now.
+    fn meant(&self, asked: &Asked) -> Option<(usize, &Object)> {
+        let under = self.objects.get(&asked.object)?;
+        let at = match asked.query.get("versionId") {
+            Some(id) => under.iter().position(|own| own.version.as_ref() == Some(id))?,
+            None => under.len().checked_sub(1)?,
+        };
+        let object = under.get(at)?;
+        (object.bytes.is_some() || asked.query.contains_key("versionId")).then_some((at, object))
+    }
 }
 
 /// The store (module doc); cheap to clone.
@@ -216,15 +256,53 @@ impl Store {
     }
 
     pub fn object(&self, name: &str) -> Option<Arc<Vec<u8>>> {
-        self.inside().objects.get(name).map(|own| Arc::clone(&own.bytes))
+        self.inside().objects.get(name)?.last()?.bytes.clone()
+    }
+
+    /// It keeps every version of an object from now on.
+    pub fn keep_versions(&self) {
+        self.inside().versions.get_or_insert(0);
+    }
+
+    /// The versions under `name`, the oldest first; a delete marker is one.
+    pub fn versions(&self, name: &str) -> Vec<String> {
+        let inside = self.inside();
+        let under = inside.objects.get(name).map(Vec::as_slice).unwrap_or_default();
+        under.iter().filter_map(|own| own.version.clone()).collect()
     }
 
     /// Lays an object there, as if it came in one piece.
     pub fn put(&self, name: &str, bytes: Vec<u8>) -> String {
+        self.lay(name, bytes).0
+    }
+
+    /// Its `ETag` and its version.
+    fn lay(&self, name: &str, bytes: Vec<u8>) -> (String, Option<String>) {
         let object = self.whole(bytes);
         let etag = object.etag.clone();
-        self.inside().objects.insert(name.to_owned(), object);
-        etag
+        (etag, self.inside().store(name, object))
+    }
+
+    /// Deletes what `asked` means: the version it names, else what has the name, in front of which a
+    /// store that keeps versions puts a marker.
+    fn delete(&self, asked: &Asked) -> Reply {
+        let mut inside = self.inside();
+        let meant = inside.meant(asked).map(|(at, own)| (at, own.etag.clone()));
+        let bare = |etag: &str| etag.trim_matches('"').to_owned();
+        if let (Some(wanted), Some((_, etag))) = (asked.header("if-match"), &meant)
+            && bare(wanted) != bare(etag)
+        {
+            return Reply::error("412 Precondition Failed", "PreconditionFailed");
+        }
+        if inside.versions.is_some() && !asked.query.contains_key("versionId") {
+            let marker = Object { bytes: None, etag: String::new(), crc: None, version: None };
+            inside.store(&asked.object, marker);
+        } else if let Some((at, _)) = meant
+            && let Some(under) = inside.objects.get_mut(&asked.object)
+        {
+            under.remove(at);
+        }
+        Reply::new("204 No Content")
     }
 
     /// The uploads that neither ended nor were given up.
@@ -249,7 +327,7 @@ impl Store {
         };
         let crc = matches!(self.0.ways, Ways::Crc | Ways::CrcOfParts);
         let crc = crc.then(|| Crc64Nvme::of(&bytes));
-        Object { bytes: Arc::new(bytes), etag, crc }
+        Object { bytes: Some(Arc::new(bytes)), etag, crc, version: None }
     }
 
     fn take(&self, stream: TcpStream, connection: usize) {
@@ -415,15 +493,11 @@ impl Store {
                 None => Reply::error("404 Not Found", "NoSuchUpload"),
             },
             ("PUT", None) => {
-                let etag = self.put(&asked.object, asked.body);
-                Reply::new("200 OK").header("etag", etag)
+                let (etag, version) = self.lay(&asked.object, asked.body);
+                Reply::new("200 OK").header("etag", etag).of_version(version)
             }
-            ("DELETE", None) => {
-                self.inside().objects.remove(&asked.object);
-                Reply::new("204 No Content")
-            }
+            ("DELETE", None) => self.delete(&asked),
             _ if asked.query.contains_key("uploads") => self.uploads(&asked),
-            _ if asked.query.contains_key("versions") => Reply::error("501 No", "NotImplemented"),
             _ => self.reads(&asked),
         }
     }
@@ -486,7 +560,7 @@ impl Store {
             Ways::Md5 | Ways::Opaque => false,
         };
         let crc = has_crc.then(|| Crc64Nvme::of(&bytes));
-        let object = Object { bytes: Arc::new(bytes), etag, crc };
+        let object = Object { bytes: Some(Arc::new(bytes)), etag, crc, version: None };
         if let (Some(told), Some(own)) = (asked.header(CRC).and_then(crc64_from_base64), object.crc)
             && told != own
         {
@@ -496,8 +570,8 @@ impl Store {
             "<CompleteMultipartUploadResult><ETag>{}</ETag></CompleteMultipartUploadResult>",
             object.etag.replace('"', "&quot;")
         );
-        inside.objects.insert(upload.object, object);
-        Reply::new("200 OK").with(body)
+        let version = inside.store(&upload.object, object);
+        Reply::new("200 OK").with(body).of_version(version)
     }
 
     fn parts(&self, id: &str) -> Reply {
@@ -537,16 +611,17 @@ impl Store {
 
     fn reads(&self, asked: &Asked) -> Reply {
         let inside = self.inside();
-        let Some(object) = inside.objects.get(&asked.object) else {
+        let meant = inside.meant(asked).and_then(|(_, own)| Some((own, own.bytes.clone()?)));
+        let Some((object, bytes)) = meant else {
             return Reply::error("404 Not Found", "NoSuchKey");
         };
         let bare = |etag: &str| etag.trim_matches('"').to_owned();
         if asked.header("if-match").is_some_and(|own| bare(own) != bare(&object.etag)) {
             return Reply::error("412 Precondition Failed", "PreconditionFailed");
         }
-        let (bytes, etag, crc) = (Arc::clone(&object.bytes), object.etag.clone(), object.crc);
+        let (etag, crc, version) = (object.etag.clone(), object.crc, object.version.clone());
         drop(inside);
-        let mut reply = Reply::new("200 OK").header("etag", etag);
+        let mut reply = Reply::new("200 OK").header("etag", etag).of_version(version);
         if let Some(crc) = crc.filter(|_| asked.header("x-amz-checksum-mode").is_some()) {
             reply = reply.header(CRC, crc64_to_base64(crc));
         }

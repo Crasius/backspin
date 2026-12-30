@@ -4,11 +4,11 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use bsp_cloud::TargetId;
 use bsp_cloud::settings::CloudPlayback;
 use bsp_cloud::target::fake::{Call, FakeTarget};
 use bsp_cloud::target::{Problem, RemoteRef, TargetError};
 use bsp_cloud::wait::Timing;
+use bsp_cloud::{Objects, TargetId};
 use bsp_model::addon::AddonId;
 use bsp_model::clip::Sidecar;
 use bsp_model::ids::ClipId;
@@ -148,6 +148,7 @@ fn with_copy_as(site: &Site, entry: &ClipEntry, etag: &str, verified: bool) -> C
     let copy = CloudCopy {
         beside: std::collections::BTreeMap::new(),
         sent: std::collections::BTreeMap::new(),
+        objects: Objects::default(),
         target: TargetId::new("main").unwrap(),
         object: OBJECT.to_owned(),
         size: entry.size,
@@ -176,7 +177,8 @@ impl Away {
             bucket.opaque_etags();
         }
         bucket.put_object(OBJECT, &std::fs::read(&entry.video_path).unwrap());
-        bucket.put_object("backspin/test/clip.json", b"{}");
+        let sidecar = std::fs::read(&entry.sidecar_path).unwrap();
+        bucket.put_object("backspin/test/clip.json", &sidecar);
         bucket.put_object("backspin/test/clip.jpg", b"picture");
         bucket.put_object("backspin/test/clip.bspinput", b"track");
         let etag = bucket.stat(&RemoteRef::named(OBJECT.to_owned())).unwrap().etag;
@@ -330,6 +332,62 @@ fn a_copy_that_cannot_be_deleted_stays_with_its_entry_and_the_toast_says_why() {
     assert_eq!(back_label(&unverified.copy, true), "Bring back to this PC");
     stays(unverified.bring_back().0, "the download could not be checked against it");
     assert_eq!((unverified.state(), unverified.bucket().deleted()), ((true, 1, 4, true), 0));
+}
+
+/// What lies at the place and is not the copy's stays, and the user hears it: another PC's upload in
+/// the clip's place, and a file nobody can tell. What the place did not delete stays named by an entry
+/// that stands for nothing, so the user can delete it again.
+#[test]
+fn what_stays_at_the_place_is_said() {
+    let stop = StopSignal::new();
+    let delete = |away: &Away| {
+        let clip = away.entry.id.to_string();
+        let ran = run(&away.site, OnCopy::DeleteRemote, &clip, (&stop, &|_, _| {})).unwrap();
+        (ran.0, ran.1.expect("a sentence").source())
+    };
+    let away = Away::new("stays-replaced", true);
+    away.bucket().put_object(OBJECT, b"theirs");
+    let other = "What lies in the cloud storage now is not the copy that was sent there. It stays.";
+    assert_eq!(delete(&away), (Outcome::ChangedInPart, other.to_owned()));
+    assert_eq!(away.bucket().objects().len(), 4);
+
+    let away = Away::new("stays-back", true);
+    away.bucket().meanwhile(Call::Delete, |place| {
+        place.put_object(OBJECT, b"theirs");
+    });
+    let (outcome, sentence, _) = away.bring_back().0.unwrap();
+    assert_eq!(outcome, Outcome::ChangedInPart);
+    assert_eq!(sentence.unwrap().source(), format!("The clip is on this PC again. {other}"));
+    assert_eq!(away.state(), (true, 0, 4, true));
+
+    let away = Away::new("stays-unknown", true);
+    away.bucket().put_object("backspin/test/clip.json", b"{}");
+    let unknown = "The clip was deleted in the cloud storage. A file beside it is not the one that \
+                   was sent there. It stays in the cloud storage.";
+    assert_eq!(delete(&away), (Outcome::ChangedInPart, unknown.to_owned()));
+    assert_eq!(away.bucket().objects().len(), 3);
+
+    for is_here in [false, true] {
+        let away = Away::new("stays-refused", true);
+        if is_here {
+            std::fs::write(&away.entry.video_path, b"video").unwrap();
+        }
+        away.bucket().meanwhile(Call::Delete, |place| {
+            place.meanwhile(Call::Delete, |place| {
+                let busy = TargetError::new(Problem::Busy, "too much to do");
+                place.fail_next(Call::Delete, 2, &busy);
+            });
+        });
+        let (outcome, said) = delete(&away);
+        assert_eq!(outcome, Outcome::ChangedInPart);
+        assert!(said.contains("too much to do"), "{said}");
+        assert_eq!(said.contains("once more"), is_here, "a clip that is nowhere has no menu");
+        if is_here {
+            assert_eq!(away.state(), (true, 1, 3, false));
+            assert_eq!(delete(&away).0, Outcome::Changed);
+            assert_eq!(away.state(), (true, 0, 0, false));
+        }
+    }
 }
 
 /// With a multi-selection Bring back is offered as soon as one selected clip is away, and acts on

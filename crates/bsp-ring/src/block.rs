@@ -84,10 +84,6 @@ impl Block {
         Self { buf, start, len }
     }
 
-    pub(crate) fn of(data: &[u8], ram: &Ram) -> Self {
-        Self { buf: Buffer::new(Box::from(data), ram), start: 0, len: data.len() }
-    }
-
     pub(crate) fn bytes(&self) -> &[u8] {
         self.buf.bytes.get(self.start..self.start + self.len).unwrap_or_default()
     }

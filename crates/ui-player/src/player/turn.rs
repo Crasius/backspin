@@ -2,18 +2,23 @@
 //! whoever drives it hears what to show, when to come again and whether the interface has something new.
 //!
 //! - **News** ([`Turn::is_news`]). The interface draws again only for what it shows: another state,
-//!   another picture while paused, and while playing the position's next mark ([`Core::watch`]) or, for
-//!   what lies over the picture, every picture. It is told once and then not again until it looked
+//!   another picture while paused, and while playing the position's next mark ([`Marks`]) or, for what
+//!   lies over the picture, every picture. It is told once and then not again until it looked
 //!   ([`Core::look`]).
+//! - **The playhead** ([`Turn::has_moved`]) moves far more often than the page changes, so what follows it
+//!   (`super::head`) is drawn anew without the page.
+//! - **When to come again** ([`Turn::next`]). With the next picture; between two that lie far apart, or
+//!   when none comes, with the next mark. While nobody sees the player there are neither, only the end
+//!   of the play.
 
 use std::time::Duration;
 
 use bsp_model::time::TimeSpan;
 
 use super::core::{Core, REST};
-use super::{inbox, transport};
+use super::frames::Chosen;
+use super::{inbox, rest, transport};
 use crate::clock::{repaint_after, span_to_duration};
-use crate::render::Picture;
 use crate::state::PlayerState;
 
 /// The shortest wait between two turns while playing. Our guard against a rate of nonsense.
@@ -22,15 +27,43 @@ const MIN_INTERVAL: Duration = Duration::from_millis(1);
 /// What a turn leaves to whoever drives the player.
 pub(super) struct Turn {
     /// The picture to show from now on, when it is another one.
-    pub(super) picture: Option<Picture>,
-    /// Pictures whose time was over before they could show.
-    pub(super) late: u64,
+    pub(super) picture: Option<Chosen>,
+    /// Pictures of the play the decoder worked on since the last turn, and those passed over
+    /// (`super::frames`).
+    pub(super) decoded: u64,
+    pub(super) passed: u64,
     /// When the next turn is due; none until the decode thread or a command asks for one.
     pub(super) next: Option<Duration>,
     /// The interface has something to draw (module doc).
     pub(super) is_news: bool,
-    /// The pictures' graphics device is to go ([`Core::rest`]).
+    /// Only the playhead moved.
+    pub(super) has_moved: bool,
+    /// The pictures' graphics device is to go (`super::rest`).
     pub(super) is_resting: bool,
+}
+
+/// When the interface draws while a clip plays ([`super::Player::watch`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Marks {
+    /// The page: whenever the position passes another multiple of this,
+    pub every: TimeSpan,
+    /// or one of these, in order.
+    pub at: Vec<TimeSpan>,
+    /// What follows the playhead: whenever it passes another multiple of this.
+    pub head: TimeSpan,
+}
+
+impl Marks {
+    /// The next one after `at`.
+    fn next(&self, at: TimeSpan) -> TimeSpan {
+        let multiple = |step: TimeSpan| {
+            let step = step.as_hns().max(1);
+            TimeSpan::from_hns((at.as_hns() / step + 1).saturating_mul(step))
+        };
+        let own = self.at.get(self.at.partition_point(|mark| *mark <= at));
+        let next = multiple(self.every).min(multiple(self.head));
+        own.map_or(next, |own| next.min(*own))
+    }
 }
 
 /// What the interface shows of the player, as far as it draws anew when that changes.
@@ -39,46 +72,69 @@ pub(super) struct Glance {
     state: PlayerState,
     is_held: bool,
     picture: Option<usize>,
-    mark: Option<i64>,
+    mark: Option<(i64, usize)>,
 }
 
 /// What the interface knows of the player, and what it wants to know (module doc).
 #[derive(Debug, Default)]
 pub(super) struct News {
-    /// The step of the position it shows; none: it draws with every picture.
-    pub(super) marks: Option<TimeSpan>,
+    /// None: it draws with every picture.
+    pub(super) marks: Option<Marks>,
     seen: Glance,
+    /// Where the playhead was drawn last, in steps.
+    head: Option<i64>,
     /// It was told of something newer than `seen`.
     is_told: bool,
 }
 
 impl News {
-    /// The interface looked and saw `seen`.
-    pub(super) fn look(&mut self, seen: Glance) {
+    /// The interface looked and saw `seen`, and drew the playhead at `head`.
+    pub(super) fn look(&mut self, seen: Glance, head: Option<i64>) {
         (self.seen, self.is_told) = (seen, false);
+        self.head = head.or(self.head);
     }
 
     /// Whether it has to be told of `now`.
-    fn tell(&mut self, now: Glance) -> bool {
+    pub(super) fn tell(&mut self, now: Glance) -> bool {
         let is_news = !self.is_told && now != self.seen;
         self.is_told |= is_news;
         is_news
+    }
+
+    /// Whether the playhead has to be drawn at `head`.
+    fn moves(&mut self, head: Option<i64>) -> bool {
+        head.is_some() && std::mem::replace(&mut self.head, head) != head
     }
 }
 
 impl Glance {
     pub(super) fn of(core: &Core) -> Self {
-        let steps = core.news.marks.filter(|_| core.state == PlayerState::Playing);
-        let (picture, mark) = match steps {
+        let (picture, mark) = match marks(core) {
             // Its first picture counts, whatever the marks.
-            Some(step) => {
-                let is_there = core.frames.shown().map(|_| 0);
-                (is_there, Some(core.position().as_hns() / step.as_hns()))
+            Some(marks) => {
+                let (at, is_there) = (core.position(), core.frames.accepted().map(|_| 0));
+                let passed = marks.at.partition_point(|mark| *mark <= at);
+                (is_there, Some((steps(at, marks.every), passed)))
             }
-            None => (core.frames.shown(), None),
+            None => (core.frames.accepted(), None),
         };
         Self { state: core.state, is_held: core.held.is_some(), picture, mark }
     }
+}
+
+/// Where the playhead of a clip that plays stands, in steps.
+pub(super) fn head(core: &Core) -> Option<i64> {
+    marks(core).map(|marks| steps(core.position(), marks.head))
+}
+
+/// The marks of a clip that plays.
+fn marks(core: &Core) -> Option<&Marks> {
+    core.news.marks.as_ref().filter(|_| core.state == PlayerState::Playing)
+}
+
+/// How many times `step` goes into `at`.
+fn steps(at: TimeSpan, step: TimeSpan) -> i64 {
+    at.as_hns() / step.as_hns().max(1)
 }
 
 /// Takes what the decode thread sent and moves the clock on.
@@ -89,6 +145,10 @@ pub(super) fn turn(core: &mut Core) -> Turn {
         decode.progress().set_hungry(true);
     }
     let received = inbox::receive(core);
+    let now = core.env.clock.now();
+    if core.tries_at.is_some_and(|at| at <= now) {
+        rest::come_back(core);
+    }
     let released = transport::release(core);
     let consumed = core.state == PlayerState::Playing && inbox::advance(core);
     rest_scrub(core);
@@ -104,11 +164,15 @@ pub(super) fn turn(core: &mut Core) -> Turn {
         audio.null_look(&core.env.wake);
     }
     let is_news = core.news.tell(Glance::of(core));
+    let head = head(core);
+    let has_moved = core.news.moves(head) && !is_news;
     Turn {
         picture: core.frames.take_upload(),
-        late: core.frames.take_late(),
+        decoded: core.decode.as_ref().map_or(0, |decode| decode.progress().take_decoded()),
+        passed: core.frames.take_passed(),
         next: next_turn(core),
         is_news,
+        has_moved,
         is_resting: core.is_resting,
     }
 }
@@ -124,6 +188,11 @@ fn rest_scrub(core: &mut Core) {
 
 /// How long nothing changes by itself; none for as long as nobody asks.
 fn next_turn(core: &Core) -> Option<Duration> {
+    let left = |at| span_to_duration(at - core.env.clock.now()).max(MIN_INTERVAL);
+    core.tries_at.map(left).into_iter().chain(next_change(core)).min()
+}
+
+fn next_change(core: &Core) -> Option<Duration> {
     if let Some(scrub) = core.scrub {
         let left = REST - core.env.clock.now().since(scrub.since);
         return Some(span_to_duration(left).max(MIN_INTERVAL));
@@ -134,11 +203,18 @@ fn next_turn(core: &Core) -> Option<Duration> {
     }
     let (position, pace) = (core.position(), (core.rate, core.speed));
     if core.rate.is_backward() {
-        return Some(interval(core));
+        // Unseen, only the start matters, which lies as far away as a play's end.
+        let to_start = || repaint_after(Some(position), TimeSpan::ZERO, pace, Duration::MAX);
+        return Some(if core.is_unseen { to_start() } else { interval(core) });
     }
     let end = core.stop_at.map_or(core.duration(), |stop| stop.min(core.duration()));
-    let upcoming = core.frames.upcoming().filter(|_| !core.is_unseen);
-    let due = upcoming.map_or(end, |at| at.min(end));
+    let upcoming = core.frames.upcoming().unwrap_or(end).min(end);
+    let due = match marks(core) {
+        _ if core.is_unseen => end,
+        // A picture that comes within a step of the playhead brings the mark along.
+        Some(marks) if upcoming > marks.next(position) + marks.head => marks.next(position),
+        _ => upcoming,
+    };
     Some(repaint_after(Some(due), position, pace, Duration::MAX))
 }
 

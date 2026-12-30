@@ -60,9 +60,7 @@ pub(super) fn ask(control: &mut ControlLoop, client: ClientId, what: &str) {
     let list = Arc::clone(&control.programs);
     let queue = control.queue.clone();
     let spawned = thread::Builder::new().name("bsp-programs".to_owned()).spawn(move || {
-        if let Err(dropped) = queue.push(ControlMsg::RunningPrograms(list())) {
-            warn!(?dropped, "the control queue is full; the running programs were dropped");
-        }
+        let _has_a_place = queue.push(ControlMsg::RunningPrograms(list()));
     });
     match spawned {
         Ok(thread) => control.listing.thread = Some(thread),

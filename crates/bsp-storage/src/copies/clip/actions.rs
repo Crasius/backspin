@@ -14,10 +14,12 @@
 //! - **Remove from this PC**, only with a checked copy the place still holds as it was copied
 //!   (`bsp_cloud::transfer::release_copy`). The video alone goes, the sidecar and the picture stay.
 //! - **Delete at the place**: the clip's public links end first, and nothing is deleted while one may
-//!   still work, for nobody could stop it afterwards. Then the sidecar, picture, input track, layout
-//!   and last the video, so a delete that fails halfway leaves a clip that still plays from the copy.
-//! - **Fetch for a trim** or a move to another place: the video to its place through a stream over
-//!   the cache, with what is missing beside it, so the cut and the next place get all of it.
+//!   still work, for nobody could stop it afterwards. Then the video and what was sent beside it
+//!   (`crate::deletes`). What lies there and is not the copy's stays, here as after a Bring back, and
+//!   the sentence says so.
+//! - **Fetch for a trim** or a move to another place: the same download with what is missing beside
+//!   the video, so the cut and the next place get all of it. The copy stays.
+//! - **Both** take from the cache what playing the clip has brought already and fetch only the rest.
 //! - **Check the copy**: the place is asked now whether it holds the copy (`crate::check`), for the
 //!   app, before it deletes another copy of the clip.
 //!
@@ -30,28 +32,27 @@
 //! own entries** (`super::super::hands`) stand between it and those of the copy; what the add-on made
 //! on a copy keeps the copy there when the clip comes back, and ends with the copy.
 
-use bsp_ipc::storage::message::action::{
-    Action, BRING_BACK, DELETE_REMOTE, REMOVE_FROM_PC, STOP_UPLOAD, UPLOAD_NOW,
-};
-use std::sync::Arc;
-
 use bsp_cloud::CloudCopy;
 use bsp_cloud::pace::{Pace, Progress};
 use bsp_cloud::settings::AfterUpload;
-use bsp_cloud::source::{FetchError, RemoteSource, StreamSetup, StreamedClip, fetch_whole};
+use bsp_cloud::source::HeldParts;
 use bsp_cloud::target::Target;
 use bsp_cloud::transfer::{Bringing, Transfer, TransferError, release_copy};
 use bsp_cloud::wait::StopSignal;
 use bsp_i18n::{Kept, Text, kept, t, text};
+use bsp_ipc::storage::message::action::{
+    Action, BRING_BACK, DELETE_REMOTE, REMOVE_FROM_PC, STOP_UPLOAD, UPLOAD_NOW,
+};
 use bsp_ipc::storage::message::{ClipOffer, FromStorage, Outcome};
 use bsp_store::library::{ClipEntry, CopyPatch};
 
-use super::{Site, stream};
-use crate::beside::{bring, delete_copy};
+use super::Site;
+use crate::beside::bring;
 use crate::check::check;
 use crate::copies::asked::OnCopy;
-use crate::copies::{Place, work};
-use crate::library::{mark_brought_back, patch_own_copy};
+use crate::copies::{Place, Words, work};
+use crate::deletes::{Deleted, delete_copy};
+use crate::library::{mark_brought_back, patch_own_copy, unchecked};
 
 /// What a download the user stopped says: while it ran, or while it waited for its turn.
 pub(in crate::copies) const STOPPED: Text = text!("clip.stopped");
@@ -127,16 +128,41 @@ fn back_label(copy: &CloudCopy, may_go: bool) -> &'static str {
     if copy.verified && may_go { t!("clip.move_back") } else { t!("clip.bring_back") }
 }
 
-/// After [`delete_copy`]: the clip's blocks leave the streaming cache and the sidecar of
-/// `entry` loses the entry of `copy`. The message for the app, when the file changed.
+/// After [`delete_copy`]: the clip's blocks leave the streaming cache and the sidecar of `entry` loses
+/// the entry of `copy`. Where the place did not delete the rest of it and the clip stays here, the
+/// entry stays to name that, stands for nothing, and can be deleted again. The message for the app,
+/// when the file changed.
 fn forget_copy(
     site: &Site,
     (entry, copy): (&ClipEntry, &CloudCopy),
+    came_to: &Deleted,
 ) -> std::io::Result<Option<FromStorage>> {
     site.cache().forget(entry.id);
-    let gone =
-        CopyPatch::Remove { addon: site.place.addon(), target: copy.target.as_str().to_owned() };
-    patch_own_copy(&site.library, &entry.sidecar_path, entry.id, &gone)
+    let addon = site.place.addon();
+    if matches!(came_to, Deleted::Video(Some(_))) && entry.video_path.exists() {
+        return unchecked(&site.library, (entry, &addon), copy);
+    }
+    let patch = CopyPatch::Remove { addon, target: copy.target.as_str().to_owned() };
+    patch_own_copy(&site.library, &entry.sidecar_path, entry.id, &patch)
+}
+
+/// Downloads the video of `entry` from `copy` on `line` to its place, less what the cache has of it
+/// (module doc); whether it was proven.
+fn download(
+    site: &Site,
+    (entry, copy): (&ClipEntry, &CloudCopy),
+    line: &dyn Target,
+    (stop, told): (&StopSignal, &dyn Fn(u64, u64)),
+) -> Result<bool, TransferError> {
+    // A courtesy to a game that runs now (module doc, While a game runs).
+    site.facts.threads.place_current();
+    let (pace, progress) = (Pace::new(site.clock.as_ref(), stop), Progress::new());
+    let transfer = Transfer::new(line, &pace, &progress);
+    let (map, held) = (site.download_file(entry.id), HeldParts::of(site.cache(), entry.id, copy));
+    let bringing = Bringing { copy, dest: &entry.video_path, map: Some(&map), held: held.as_ref() };
+    let proven = transfer.download(bringing, told)?.proven;
+    site.cache().forget(entry.id);
+    Ok(proven)
 }
 
 /// Brings the video of `entry` back from `copy` on `line` and then moves the clip back (module
@@ -148,43 +174,56 @@ fn bring_back(
     (stop, told): (&StopSignal, &dyn Fn(u64, u64)),
 ) -> Ran {
     let words = site.place.words();
-    let pace = Pace::new(site.clock.as_ref(), stop);
-    let progress = Progress::new();
-    let transfer = Transfer::new(line, &pace, &progress);
     // First: once the video is here its copy goes, with all that lies beside it.
     bring(line, copy, entry).map_err(|error| kept!("clip.not_brought_back", error))?;
-    let map = site.download_file(entry.id);
-    let bringing = Bringing { copy, dest: &entry.video_path, map: Some(&map) };
-    let proven = match transfer.download(bringing, told) {
-        Ok(downloaded) => downloaded.proven,
+    let proven = match download(site, (entry, copy), line, (stop, told)) {
+        Ok(proven) => proven,
         Err(TransferError::Stopped) => return Err(STOPPED.into()),
         Err(error) => return Err(kept!("clip.not_brought_back", error = error.words())),
     };
-    site.cache().forget(entry.id);
     let changed = Some(FromStorage::ClipChanged { clip: entry.id.to_string() });
     // Marked whether the copy goes or stays: the user wanted this clip here.
     let marked = mark_brought_back(&site.library, &entry.sidecar_path, entry.id, true);
-    let stays = if !proven {
-        Some(kept!("stays.not_proven"))
+    let came_to = if !proven {
+        Err(kept!("stays.not_proven"))
     } else if !site.place.may_delete() {
-        Some(words.stays_no_delete().into())
+        Err(words.stays_no_delete().into())
     } else if let Some(why) = site.place.keeps(entry) {
-        Some(why.into())
+        Err(why.into())
     } else if let Err(error) = marked {
-        Some(kept!("stays.not_marked", error = error.to_string()))
+        Err(kept!("stays.not_marked", error = error.to_string()))
     } else {
-        let refused = delete_copy(line, entry.id, copy).err();
-        refused.map(|error| words.stays_refused(error.what))
+        delete_copy(line, entry.id, copy).map_err(|error| words.stays_refused(error.what))
     };
-    if let Some(why) = stays {
-        let sentence = words.back_copy_stays(why);
-        return Ok((Outcome::ChangedInPart, Some(sentence), changed));
-    }
-    let sentence = match forget_copy(site, (entry, copy)) {
+    let came_to = match came_to {
+        Ok(came_to) => came_to,
+        Err(why) => {
+            let sentence = words.back_copy_stays(why);
+            return Ok((Outcome::ChangedInPart, Some(sentence), changed));
+        }
+    };
+    let sentence = match forget_copy(site, (entry, copy), &came_to) {
+        Ok(_) if came_to == Deleted::Replaced => kept!("clip.back_here"),
         Ok(_) => words.moved_back(),
         Err(error) => words.moved_back_still_named(error.to_string()),
     };
-    Ok((Outcome::Changed, Some(sentence), changed))
+    let (outcome, sentence) = with_left(words, entry, (sentence, came_to));
+    Ok((outcome, Some(sentence), changed))
+}
+
+/// `done` to the clip of `entry` and what was left at the place, which makes it a job done in part.
+fn with_left(
+    words: &Words,
+    entry: &ClipEntry,
+    (done, came_to): (Kept, Deleted),
+) -> (Outcome, Kept) {
+    let rest = match came_to {
+        Deleted::Whole => return (Outcome::Changed, done),
+        Deleted::Replaced => words.other_there(),
+        Deleted::Video(None) => words.rest_unknown(),
+        Deleted::Video(Some(error)) => words.rest_left(error, entry.video_path.exists()),
+    };
+    (Outcome::ChangedInPart, kept!("clip.and_rest", done, rest))
 }
 
 /// Removes the video of `entry` from this PC while `copy` on `line` stands for it (module doc,
@@ -220,34 +259,6 @@ pub(in crate::copies) fn is_here(site: &Site, clip: &str) -> bool {
     known.is_some_and(|video| video.exists())
 }
 
-/// Brings the video of `entry` to its place through a stream of `copy` (module doc, Fetch for
-/// a trim); `told` hears the bytes done of the copy's size.
-fn fetch(
-    site: &Site,
-    (entry, copy): (&ClipEntry, &CloudCopy),
-    line: Arc<dyn Target>,
-    (stop, told): (&StopSignal, &dyn Fn(u64, u64)),
-) -> Result<(), Kept> {
-    let streamed = StreamedClip {
-        clip: entry.id,
-        copy,
-        path: &entry.video_path,
-        bitrate: stream::bitrate_of(copy.size, entry.sidecar.duration),
-    };
-    bring(line.as_ref(), copy, entry).map_err(|error| kept!("clip.not_fetched", error))?;
-    let env = stream::env(site, StreamSetup::default());
-    let (source, handle) = RemoteSource::open(line, site.cache(), &streamed, env)
-        .map_err(|error| kept!("clip.no_fetch", error = error.to_string()))?;
-    let fetched = fetch_whole((&source, &handle), copy, &entry.video_path, stop, told);
-    handle.close();
-    fetched.map_err(|error| match error {
-        FetchError::Stopped => STOPPED.into(),
-        // The stream's sentence is whole as it is.
-        FetchError::Read(sentence) => sentence,
-        error => kept!("clip.not_fetched", error = error.words()),
-    })
-}
-
 /// Whether the place, as it is set up now, holds its copy of `entry` (module doc, Check the copy).
 fn check_copy(site: &Site, entry: &ClipEntry) -> Ran {
     let Some(copy) = site.place.current_copy(entry)? else {
@@ -280,17 +291,18 @@ pub(in crate::copies) fn run(
     let line = site.place.reach(&copy)?;
     let changed = || Some(FromStorage::ClipChanged { clip: entry.id.to_string() });
     match on_copy {
-        OnCopy::BringBack => {
-            // A courtesy to a game that runs now (module doc, While a game runs).
-            site.facts.threads.place_current();
-            bring_back(site, (&entry, &copy), line.as_ref(), (stop, told))
-        }
+        OnCopy::BringBack => bring_back(site, (&entry, &copy), line.as_ref(), (stop, told)),
         OnCopy::Fetch => {
             let here = kept!("clip.is_here");
             if entry.video_path.exists() {
                 return Ok((Outcome::Nothing, Some(here), None));
             }
-            fetch(site, (&entry, &copy), line, (stop, told))?;
+            let not_fetched = |error| kept!("clip.not_fetched", error);
+            bring(line.as_ref(), &copy, &entry).map_err(not_fetched)?;
+            download(site, (&entry, &copy), line.as_ref(), (stop, told)).map_err(|error| {
+                let is_stop = matches!(error, TransferError::Stopped);
+                if is_stop { STOPPED.into() } else { not_fetched(error.words()) }
+            })?;
             Ok((Outcome::Changed, Some(here), changed()))
         }
         OnCopy::RemoveFromPc => remove_from_pc(site, (&entry, &copy), line.as_ref()),
@@ -301,11 +313,15 @@ pub(in crate::copies) fn run(
                 return Err(words.nothing_deleted());
             }
             site.place.unshare(entry.id, &copy)?;
-            delete_copy(line.as_ref(), entry.id, &copy)
+            let came_to = delete_copy(line.as_ref(), entry.id, &copy)
                 .map_err(|error| words.not_deleted(error.what))?;
-            let message = forget_copy(site, (&entry, &copy))
+            let message = forget_copy(site, (&entry, &copy), &came_to)
                 .map_err(|error| words.deleted_still_named(error.to_string()))?;
-            Ok((Outcome::Changed, Some(words.deleted()), message))
+            if came_to == Deleted::Replaced {
+                return Ok((Outcome::ChangedInPart, Some(words.other_there()), message));
+            }
+            let (outcome, sentence) = with_left(words, &entry, (words.deleted(), came_to));
+            Ok((outcome, Some(sentence), message))
         }
     }
 }

@@ -95,7 +95,7 @@ impl Partial {
         ranges: PartPlan,
         now: WallTime,
     ) -> Result<Self, TransferError> {
-        let Bringing { copy, dest, map } = bringing;
+        let Bringing { copy, dest, map, .. } = bringing;
         if fs::exists(dest).unwrap_or(false) {
             let taken = io::ErrorKind::AlreadyExists.into();
             return Err(TransferError::file(text!("file.place"))(taken));
@@ -133,7 +133,7 @@ impl Partial {
 
     /// The file `own` names, when it is what is brought now.
     fn again(own: &Map, bringing: Bringing<'_>, now: WallTime) -> Option<Self> {
-        let Bringing { copy, dest, map } = bringing;
+        let Bringing { copy, dest, map, .. } = bringing;
         let ranges = PartPlan::with_part_size(copy.size, own.cut)?;
         if !own.is_of(copy, now) || own.file.parent() != dest.parent() {
             return None;
@@ -223,15 +223,15 @@ impl Partial {
         Source::beside(&self.path, self.is_direct)
     }
 
-    /// Reads what an earlier try left and forgets the ranges that are not what came (module doc).
-    /// Not every one was read when it `is_over` before.
+    /// Reads the ranges that are there and forgets those that are not what came (module doc); how
+    /// many. Not every one was read when it `is_over` before.
     pub(super) fn look_again(
         &self,
         is_over: &(dyn Fn() -> bool + Sync),
-    ) -> Result<(), TransferError> {
+    ) -> Result<usize, TransferError> {
         let named = self.map().ranges.clone();
         if named.is_empty() {
-            return Ok(());
+            return Ok(0);
         }
         let source = self.source().map_err(TransferError::file(text!("file.read")))?;
         let summing =
@@ -244,12 +244,7 @@ impl Partial {
                 lost += 1;
             }
         })?;
-        tracing::info!(
-            "A download goes on with {} of {} ranges.",
-            named.len() - lost,
-            self.ranges.count()
-        );
-        Ok(())
+        Ok(lost)
     }
 
     /// The first `len` bytes of `pages` go to `at`: less than whole pages only at the file's end.

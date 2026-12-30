@@ -8,13 +8,14 @@ use std::sync::Arc;
 
 use bsp_decode::stills::{Maker, Still};
 use bsp_decode::test_support::{Fixture, frame_md5s, md5s_of};
-use bsp_decode::{DecodeError, Decoded, Decoder, EVERY, Gpu, Output, download};
+use bsp_decode::{DecodeError, Decoded, Decoder, Gpu, download, full_chroma};
 use bsp_gpu::{
-    Adapter, AdapterChoice, ColourRange, Composer, Composition, GpuDevice, OutputFormat, OutputPool,
+    Adapter, AdapterChoice, Colour, Composer, Composition, GpuDevice, OutputFormat, OutputPool,
 };
-use bsp_media::RgbaImage;
 use bsp_media::codec::av1::Chroma;
 use bsp_media::codec::nal::annex_b_units;
+use bsp_media::{FrameData, RgbaImage};
+use bsp_model::control::{CodecSupport, FullChroma};
 use bsp_model::time::TimeSpan;
 use bsp_model::units::FrameSize;
 
@@ -37,37 +38,24 @@ fn is_due(device: &GpuDevice, clip: &Clip) -> bool {
     clip.config.info().chroma != Chroma::Yuv444 || device.adapter().vendor != 0x1002
 }
 
-/// Sends the samples from the keyframe `from` on and gives `take` every frame that comes out, which is each one
-/// that is `wanted`, in their order.
+/// Decodes the frames from the keyframe `from` on and gives `take` each one that is `wanted`.
 fn play(
     decoder: &mut Decoder,
     clip: &Clip,
     from: usize,
-    wanted: &dyn Fn(i64) -> bool,
+    wanted: &dyn Fn(usize) -> bool,
     take: &mut dyn FnMut(usize, Decoded),
 ) {
-    let mut next = from;
-    let mut keep = |output: Output| {
-        assert_eq!(output.pts, i64::try_from(next).unwrap(), "in their order");
-        assert_eq!(output.frame.is_some(), wanted(output.pts), "{next}: with its picture");
-        if let Some(frame) = output.frame {
-            take(next, frame);
-        }
-        next += 1;
-    };
     decoder.prime().unwrap();
-    for index in from..clip.samples.len() {
-        let mut sample =
-            if index == from { clip.starts[index].clone() } else { clip.sample(index) };
-        decoder.send(&mut sample, i64::try_from(index).unwrap(), wanted).unwrap();
-        while let Some(output) = decoder.receive(wanted).unwrap() {
-            keep(output);
+    let start = std::iter::once(&clip.starts[from]).chain(&clip.frames[from + 1..]);
+    for (index, data) in (from..).zip(start) {
+        let frame = decoder.send(data, wanted(index)).unwrap();
+        assert_eq!(frame.is_some(), wanted(index), "{index}: its picture");
+        if let Some(frame) = frame {
+            assert_eq!(frame.pts(), i64::try_from(index).unwrap());
+            take(index, frame);
         }
     }
-    while let Some(output) = decoder.drain(wanted).unwrap() {
-        keep(output);
-    }
-    assert_eq!(next, clip.samples.len(), "a picture for every sample");
 }
 
 fn hash_of(frame: &Decoded) -> String {
@@ -77,8 +65,8 @@ fn hash_of(frame: &Decoded) -> String {
 
 /// The hash of every frame from `from` on, by its sample.
 fn decode_from(decoder: &mut Decoder, clip: &Clip, from: usize) -> Vec<String> {
-    let mut hashes = vec![String::new(); clip.samples.len()];
-    play(decoder, clip, from, EVERY, &mut |index, frame| hashes[index] = hash_of(&frame));
+    let mut hashes = vec![String::new(); clip.frames.len()];
+    play(decoder, clip, from, &|_| true, &mut |index, frame| hashes[index] = hash_of(&frame));
     hashes
 }
 
@@ -86,7 +74,7 @@ fn decode_from(decoder: &mut Decoder, clip: &Clip, from: usize) -> Vec<String> {
 /// every frame against `expected`; a card that does not take it says so.
 fn check(device: &Arc<GpuDevice>, name: &str, clip: &Clip, expected: &[&str]) {
     let card = device.adapter_name();
-    let mut decoder = match Decoder::on(device, &clip.config, FRAMES) {
+    let mut decoder = match Decoder::on(device, &clip.config, clip.room(FRAMES)) {
         Ok(decoder) => decoder,
         Err(error @ DecodeError::Refused { .. }) => {
             assert!(!is_due(device, clip), "{card}: {name}: {error}");
@@ -100,7 +88,7 @@ fn check(device: &Arc<GpuDevice>, name: &str, clip: &Clip, expected: &[&str]) {
     println!("{card}: {name}: {same} of {} frames", expected.len());
     assert_eq!(hashes, expected, "{card}: {name}");
     let keyframe = clip.keyframes.iter().skip(1).position(|key| *key).unwrap() + 1;
-    decoder.flush().unwrap();
+    decoder.flush();
     let again = decode_from(&mut decoder, clip, keyframe);
     assert_eq!(again[keyframe..], expected[keyframe..], "{card}: {name} after the flush");
 }
@@ -112,6 +100,22 @@ fn every_frame_of_each_codec_matches_ffmpegs_hash_on_every_card_also_after_a_see
         for fixture in FIXTURES {
             check(&device, &format!("{fixture:?}"), &Clip::of(fixture), &frame_md5s(fixture));
         }
+    }
+}
+
+/// The recorder asks for 4:4:4 where a card says it plays it, so what it says has to be what a clip gets.
+#[test]
+#[ignore = "gpu: needs a graphics card; run alone without game mode"]
+fn a_card_plays_the_full_chroma_it_says_it_plays() {
+    let clip = Clip::of(Fixture::Hevc444);
+    for adapter in bsp_gpu::list_adapters().unwrap() {
+        let gpu = Gpu::of(AdapterChoice::Luid(adapter.luid)).unwrap();
+        let said = full_chroma(&gpu.device().unwrap()).unwrap();
+        println!("{}: {said:?}", adapter.name);
+        let opened = Decoder::open(&gpu, &clip.config, clip.room(FRAMES));
+        assert_eq!(said.hevc != CodecSupport::No, opened.is_ok(), "{}", adapter.name);
+        // Windows names no profile for the others.
+        assert_eq!(FullChroma { hevc: CodecSupport::No, ..said }, FullChroma::default());
     }
 }
 
@@ -161,15 +165,13 @@ fn a_picture_that_is_held_outlives_its_slot_and_a_seek_on_every_card() {
             if !is_due(&device, &clip) {
                 continue;
             }
-            let mut decoder = Decoder::on(&device, &clip.config, FRAMES).unwrap();
+            let room = clip.room(FRAMES);
+            let mut decoder = Decoder::on(&device, &clip.config, room).unwrap();
             let mut held = Vec::new();
-            let apart = clip.samples.len() / FRAMES;
-            let some = |pts: i64| {
-                let index = usize::try_from(pts).unwrap();
-                index.is_multiple_of(apart) && index / apart < FRAMES
-            };
+            let apart = clip.frames.len() / FRAMES;
+            let some = |index: usize| index.is_multiple_of(apart) && index / apart < FRAMES;
             play(&mut decoder, &clip, 0, &some, &mut |index, frame| held.push((index, frame)));
-            decoder.flush().unwrap();
+            decoder.flush();
             play(&mut decoder, &clip, 0, &|_| false, &mut |_, _| {});
             assert_eq!(held.len(), FRAMES);
             for (index, frame) in &held {
@@ -201,11 +203,12 @@ fn decoders_stills_and_drawing_share_a_device_on_every_card() {
         std::thread::scope(|scope| {
             for (clip, expected) in &clips {
                 scope.spawn(|| {
-                    let mut decoder = Decoder::on(&device, &clip.config, FRAMES).unwrap();
+                    let room = clip.room(FRAMES);
+                    let mut decoder = Decoder::on(&device, &clip.config, room).unwrap();
                     for round in 0..ROUNDS {
                         let hashes = decode_from(&mut decoder, clip, 0);
                         assert_eq!(hashes, *expected, "{}: {round}", adapter.name);
-                        decoder.flush().unwrap();
+                        decoder.flush();
                     }
                 });
             }
@@ -218,7 +221,7 @@ fn decoders_stills_and_drawing_share_a_device_on_every_card() {
             });
             scope.spawn(|| {
                 let size = FrameSize::new(640, 360);
-                let whole = Composition::whole(size, size, ColourRange::Limited);
+                let whole = Composition::whole(size, size, Colour::RECORDED);
                 let mut composer = Composer::new(&device, whole).unwrap();
                 let pool = OutputPool::new(&device, size, OutputFormat::Nv12, 1).unwrap();
                 let target = pool.acquire().unwrap();
@@ -227,6 +230,27 @@ fn decoders_stills_and_drawing_share_a_device_on_every_card() {
                 }
             });
         });
+    }
+}
+
+#[test]
+#[ignore = "gpu: needs a graphics card; run alone without game mode"]
+fn a_still_of_each_codec_has_its_size_and_a_picture_on_every_card() {
+    let at = TimeSpan::from_millis(900);
+    for adapter in bsp_gpu::list_adapters().unwrap() {
+        let gpu = Gpu::of(AdapterChoice::Luid(adapter.luid)).unwrap();
+        for fixture in FIXTURES {
+            let clip = Clip::of(fixture);
+            if !is_due(&gpu.device().unwrap(), &clip) {
+                continue;
+            }
+            let still = Still { path: &clip.path, at, earliest: at, width: 160 };
+            let image = Maker::on(gpu.clone()).still(still).unwrap();
+            let card = &adapter.name;
+            assert_eq!((image.width, image.height), (160, 90), "{card}: {fixture:?}");
+            let is_drawn = image.pixels.chunks(4).any(|pixel| pixel[..3] != [0, 0, 0]);
+            assert!(is_drawn, "{card}: {fixture:?}");
+        }
     }
 }
 
@@ -293,10 +317,10 @@ fn a_seek_starts_with_the_clips_own_parameter_sets_on_every_card() {
     changed[1] ^= 0x20;
     let sample = [&u32::try_from(changed.len()).unwrap().to_be_bytes()[..], &changed].concat();
     for device in devices() {
-        let mut decoder = Decoder::on(&device, &clip.config, FRAMES).unwrap();
+        let mut decoder = Decoder::on(&device, &clip.config, clip.room(FRAMES)).unwrap();
         decoder.prime().unwrap();
-        decoder.send(&mut sample.clone(), 0, EVERY).unwrap_err();
-        decoder.flush().unwrap();
+        assert!(decoder.send(&FrameData::of(0, sample.clone()), true).is_err());
+        decoder.flush();
         let hashes = decode_from(&mut decoder, &clip, 0);
         assert_eq!(hashes, md5s_of(&list), "{}", device.adapter_name());
     }

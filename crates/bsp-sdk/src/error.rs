@@ -1,6 +1,5 @@
 //! The status of a runtime call and the ways a runtime fails to load, the same for AMF and
-//! oneVPL. The runtimes do not know who loads them, so an error names no backend; the encoder
-//! and the decoder each add theirs (`bsp_encode::EncodeError`).
+//! oneVPL. An error names no backend; the encoder adds it (`bsp_encode::EncodeError`).
 
 use std::fmt;
 

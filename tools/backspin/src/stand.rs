@@ -84,7 +84,7 @@ impl Stand {
         let probe = Rc::new(Probe::new(forced.clone()));
         places.watch(Rc::clone(&probe));
         let (addon, addon_name) = (author.id.clone(), author.name.clone());
-        let added = Added { addon, addon_name, contribution: always(own) };
+        let added = Added { addon, addon_name, stamp: 0, contribution: always(own) };
         let folders = HashMap::from([(added.addon.clone(), author.folder.clone())]);
         let art = Art { folders, made: HashMap::new() };
         let mut own = Self { places, host, probe, forced, added, art, surfaces: Surfaces };
@@ -102,7 +102,8 @@ impl Stand {
         for own in guests.iter().filter(|own| !is_itself(own)) {
             let Author { id, name, folder } = &own.author;
             let contribution = always(&own.own);
-            let added = Added { addon: id.clone(), addon_name: name.clone(), contribution };
+            let (addon, addon_name) = (id.clone(), name.clone());
+            let added = Added { addon, addon_name, stamp: 0, contribution };
             self.art.folders.entry(id.clone()).or_insert_with(|| folder.clone());
             let node = with_its_own(&own.node, &added);
             all.push((added, Some(node)));

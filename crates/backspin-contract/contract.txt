@@ -333,6 +333,12 @@ ShownWall
   shown_by?: Option<String>
   clips?: Vec<ClipId>
   all?: u32
+Whose
+  addon?: String
+  stamp?: u64
+  contribution?: String
+  about?: About
+  job?: Option<u64>
 Who
   | App
   | Recorder
@@ -342,13 +348,15 @@ ToHost
   | Show view: ViewId addon: String contribution: String about: About
   | Hide (ViewId)
   | Act view: ViewId revision: u64 action: u32 value: Value by_itself: bool
-  | Run addon: String contribution: String about: About
+  | Run (Whose)
   | Answer ask: u64 result: Result<Blob, Fault>
   | Progress ask: u64 data: Blob
   | ClipsChanged (Vec<ClipId>)
   | Wall (Box<ShownWall>)
   | Switch addon: String is_on: bool
   | Allow addon: String permission: crate::package::Permission is_allowed: bool
+  | HidePiece addon: String piece: String is_hidden: bool
+  | OrderAddons (Vec<String>)
   | SaveSettings addon: String game?: Option<String> values: Blob
   | SetSecrets addon: String values: Vec<(String, String)>
   | CancelJob (u64)
@@ -389,10 +397,12 @@ Answered
   result: Result<Blob, Fault>
 AddonState
   package?: Package
+  stamp?: u64
   folder?: String
   is_on?: bool
   condition?: Condition
   refused?: Vec<crate::package::Permission>
+  hidden?: Vec<String>
   settings?: Blob
   games?: BTreeMap<String, Blob>
   secrets?: Vec<String>
@@ -543,7 +553,7 @@ Op
   | Recorder (RecorderOp)
   | Storage (StorageOp)
   | Call interface: String method: String args: Blob shape?: u64
-  | Point point: Point about: Blob within?: String
+  | Point point: Point about: Blob within?: Option<Within>
 ClipOp
   | Tag clips: Vec<ClipId> add: Vec<String> remove: Vec<String>
   | SetTitle clip: ClipId title: String
@@ -880,6 +890,9 @@ Badge
 Point
   name: String
   shape?: u64
+Within
+  point: String
+  about: Blob
 Gift
   addon?: String
   value?: Option<Blob>
@@ -1723,3 +1736,107 @@ State
   | GameRuns
   | HostGone
   | Newer (and whatever is newer)
+
+== icons
+Icons
+  | arrow_clockwise
+  | arrow_counter_clockwise
+  | arrow_down
+  | arrow_left
+  | arrow_line_left
+  | arrow_line_right
+  | arrow_right
+  | arrow_square_out
+  | arrow_up
+  | bookmark_simple
+  | broadcast
+  | caret_down
+  | caret_left
+  | caret_line_left
+  | caret_line_right
+  | caret_right
+  | caret_up
+  | check
+  | check_circle
+  | check_square
+  | circle
+  | circle_notch
+  | clock
+  | clock_counter_clockwise
+  | cloud
+  | coffee
+  | copy
+  | corners_in
+  | corners_out
+  | cpu
+  | crosshair
+  | dots_three
+  | dots_three_vertical
+  | export
+  | eye
+  | eye_slash
+  | fast_forward
+  | file_video
+  | film_strip
+  | fire
+  | first_aid
+  | floppy_disk
+  | folder_open
+  | folder_simple
+  | funnel_simple
+  | game_controller
+  | gauge
+  | gear
+  | globe
+  | graphics_card
+  | handshake
+  | hard_drives
+  | headphones
+  | image
+  | info
+  | keyboard
+  | lightning
+  | link_simple
+  | magnifying_glass
+  | microphone
+  | microphone_slash
+  | minus
+  | minus_square
+  | moments
+  | monitor
+  | mouse
+  | music_note
+  | palette
+  | pause
+  | pencil_simple
+  | play
+  | plus
+  | prohibit
+  | record
+  | repeat
+  | replay
+  | rewind
+  | scissors
+  | sidebar_simple
+  | skip_back
+  | skip_forward
+  | skull
+  | sliders_horizontal
+  | speaker_high
+  | speaker_simple_high
+  | speaker_simple_x
+  | speaker_x
+  | square
+  | stack
+  | star
+  | star_fill
+  | stop
+  | tag
+  | target
+  | trash
+  | trophy
+  | users
+  | warning
+  | warning_circle
+  | x
+  | x_circle

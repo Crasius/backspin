@@ -17,7 +17,7 @@
 //!   stopped from the clip's menu ([`Addons::stop_job`]); a storage's own uploads are no jobs
 //!   of the app's and pause only as a whole.
 //! - **Streams** (`stream`): [`Streamer::open`] on a worker turns a clip's copy into the
-//!   player's byte source over the storage's data pipes.
+//!   player's byte source over the files the storage writes.
 //! - **A trim of a clip only on its copy** (`trim`): the app's own job over a storage's fetch, the
 //!   editor's save on this PC, the storage's upload and its removal.
 //! - **Moving clips away** (`moving`): from a storage to another one, to this PC or into a folder:
@@ -303,12 +303,15 @@ impl Addons {
         })
     }
 
-    /// Ends the app's job on `clip`, if one runs (the clip menu's Stop, `ui::HostCopies`); the
-    /// job's number.
-    pub fn stop_job(&self, clip: &str) -> Option<u64> {
-        let (id, job, _) = self.job_on(clip)?;
-        self.cancel(&id, job);
-        Some(job)
+    /// Ends job `job` of add-on `id` on `clip` (the clip menu's Stop, `ui::HostCopies`), and no
+    /// other: one that began there since is not what the user stopped. Whether it still ran.
+    pub fn stop_job(&self, id: &str, clip: &str, job: u64) -> bool {
+        let is_it = |own: &link::Job| own.number == job && own.clip.as_deref() == Some(clip);
+        let runs = self.link(id).is_some_and(|link| link.board().jobs.iter().any(is_it));
+        if runs {
+            self.cancel(id, job);
+        }
+        runs
     }
 
     /// What the links noted since the last call. A link that became ready is asked to `Watch`

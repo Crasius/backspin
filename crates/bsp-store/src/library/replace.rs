@@ -1,23 +1,23 @@
-//! A clip's video replaced by a shorter one: the trim that cuts the clip's own file.
+//! A clip's video replaced by another one: by a shorter one, the trim that cuts the clip's own file
+//! ([`cut_video`]), or by the same one encoded again ([`replace_video`]).
 //!
 //! The caller writes the new video next to the old one ([`atomic::temp_path`], so both sit on one
-//! volume) and checks it; [`replace_video`] then swaps it in and rewrites the sidecar. The clip
-//! keeps its id, its names and its place in the library.
+//! volume) and checks it; the call then swaps it in and rewrites the sidecar. The clip keeps its id,
+//! its names and its place in the library.
 //!
-//! **The input track** ([`super::input`]). A clip with a companion `<stem>.bspinput` is
-//! cut with it ([`cut_video`]), or keeps it: then the caller puts it beside the new video, at
-//! [`input_path`] of the new video's path. It takes the place of the clip's companion in the same
-//! call. A new video without one leaves the clip without a companion, because the old track's times
-//! are those of the old video. When the clip had one, or a copy may hold one, the sidecar says so
-//! (`input_removed`), or the old video's track would come back from that copy.
+//! **The input track** ([`super::input`]) of a clip that is encoded again stays where it is: every
+//! frame keeps its time. A cut takes the same part of it along, which takes the place of the clip's
+//! companion in the same call. Without that part the clip has no companion any more, because the old
+//! track's times are those of the old video. When the clip had one, or a copy may hold one, the
+//! sidecar says so (`input_removed`), or the old video's track would come back from that copy.
 //!
 //! **Either all of it or nothing.** A video, its companion and its sidecar are three files, and
 //! no call replaces them at once, so the steps are ordered to be undone:
 //!
 //! 1. The new video takes the old one's name and the old one stays beside it under a temp name
 //!    (`ReplaceFileW`, `crate::platform`). A failure here leaves the old video under its name.
-//! 2. The clip's companion moves to a temp name and the cut one takes its name. A failure puts
-//!    the old companion and the old video back.
+//! 2. In a cut the clip's companion moves to a temp name and the cut one takes its name. A failure
+//!    puts the old companion and the old video back.
 //! 3. The sidecar is written atomically. A failure puts the old companion and the old video
 //!    back over the new ones.
 //! 4. The old video and the old companion are removed. A failure only leaves a temp file the
@@ -52,55 +52,47 @@ use bsp_model::units::ByteSize;
 
 use super::ClipEntry;
 use super::catalogue::Catalogue;
-use super::input::{InputSwap, Part, input_path};
+use super::input::{InputSwap, Part};
 use super::lock::Held;
 use super::ops::file_name;
-use super::proven::{FileIdentity, HeldClip, HeldFile};
+use super::proven::{FileIdentity, HeldClip};
 use super::scan::wall_time;
 use crate::{at_path, atomic, platform};
 
-/// Puts `replacement` in the place of the clip's video, the input track beside it in the place
-/// of the clip's, and writes the sidecar `change` makes of the clip's own as its file is now,
-/// under the clip's lock (module doc; `library::lock`). The id stays: a change of it is refused.
-/// On an error the clip's video, input track and sidecar are the ones it had; `replacement` and
-/// its input track are then still where they were.
+/// Puts `replacement`, whose frames have the times of the clip's, in the place of the clip's video,
+/// and writes the sidecar `change` makes of the clip's own as its file is now, under the clip's lock
+/// (module doc; `library::lock`). The id stays: a change of it is refused. On an error the clip's
+/// video, input track and sidecar are the ones it had; `replacement` is then still where it was.
 pub fn replace_video(
     library: &Catalogue,
     entry: &ClipEntry,
     replacement: &Path,
     change: impl FnOnce(&mut Sidecar),
 ) -> io::Result<ClipEntry> {
-    let track = match HeldFile::open(&input_path(replacement)) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        track => Some(track?),
-    };
-    replace(library, entry, (replacement, track), change)
+    replace(library, entry, (replacement, Track::Stays), change)
 }
 
-/// [`replace_video`] by a part of the clip's own, `cut`, with the same part of its input track. The
-/// part of a track that did not become the clip's goes.
+/// [`replace_video`] by a part of the clip's own, `cut`, with the same part of its input track. A
+/// part that did not become the clip's goes.
 pub fn cut_video(
     library: &Catalogue,
     entry: &ClipEntry,
     (cut, part): (&Path, Option<Part>),
     change: impl FnOnce(&mut Sidecar),
 ) -> io::Result<ClipEntry> {
-    let track = part.map(Part::into_held);
-    let staged = track.as_ref().map(|track| track.path().to_owned());
-    let cut = replace(library, entry, (cut, track), change);
-    if let Some(staged) = staged.filter(|_| cut.is_err())
-        && let Err(error) = HeldFile::open(&staged).and_then(HeldFile::delete)
-        && error.kind() != io::ErrorKind::NotFound
-    {
-        tracing::warn!("A part of an input track stays in its clip's folder: {error}");
-    }
-    cut
+    replace(library, entry, (cut, Track::Cut(part)), change)
+}
+
+/// What becomes of the clip's input track (module doc).
+enum Track {
+    Stays,
+    Cut(Option<Part>),
 }
 
 fn replace(
     library: &Catalogue,
     entry: &ClipEntry,
-    replacement: (&Path, Option<HeldFile>),
+    replacement: (&Path, Track),
     change: impl FnOnce(&mut Sidecar),
 ) -> io::Result<ClipEntry> {
     let HeldClip { lock: _lock, entry: now, video, sidecar } =
@@ -115,12 +107,12 @@ fn replace(
     replaced
 }
 
-/// [`replace_video`]'s steps on the disk, for the video that `was` proven, with the new companion
-/// `track`; the caller holds the clip's lock.
+/// The steps on the disk (module doc), for the video that `was` proven; the caller holds the clip's
+/// lock.
 fn replace_files(
     entry: &ClipEntry,
     was: FileIdentity,
-    (replacement, track): (&Path, Option<HeldFile>),
+    (replacement, track): (&Path, Track),
     change: impl FnOnce(&mut Sidecar),
 ) -> io::Result<ClipEntry> {
     let mut held = Held::read(&entry.sidecar_path, entry.id)?;
@@ -146,17 +138,7 @@ fn replace_files(
         undo_video();
         return Err(io::Error::other(VideoChanged));
     }
-    // What a removal that died left here is no track of the clip, and neither is a part of it.
-    let track = if held.sidecar.input_removed {
-        if let Some(Err(error)) = track.map(HeldFile::delete) {
-            undo_video();
-            return Err(error);
-        }
-        None
-    } else {
-        track
-    };
-    let input = match InputSwap::begin(video_path, track) {
+    let input = match swap_input(video_path, track, &mut held.sidecar) {
         Ok(input) => input,
         Err(error) => {
             tracing::warn!("{}: its input track was not replaced: {error}", video_path.display());
@@ -164,14 +146,16 @@ fn replace_files(
             return Err(error);
         }
     };
-    let may_come_back = input.had_track() || !held.sidecar.copies.is_empty();
-    held.sidecar.input_removed |= !input.has_track() && may_come_back;
     if let Err(error) = held.write(&entry.sidecar_path) {
-        input.undo();
+        if let Some(input) = input {
+            input.undo();
+        }
         undo_video();
         return Err(error);
     }
-    input.finish();
+    if let Some(input) = input {
+        input.finish();
+    }
     if let Err(error) = fs::remove_file(&old) {
         tracing::warn!("The video before the trim stays as {}: {error}", old.display());
     }
@@ -185,6 +169,17 @@ fn replace_files(
         size: ByteSize::from_bytes(video.len()),
         modified: video.modified().map_or(WallTime::default(), wall_time),
     })
+}
+
+/// Step 2 (module doc) of the clip at `video`, whose `sidecar` learns when it has no track any more.
+/// `None` where the track stays.
+fn swap_input(video: &Path, track: Track, sidecar: &mut Sidecar) -> io::Result<Option<InputSwap>> {
+    let Track::Cut(part) = track else { return Ok(None) };
+    // What a removal that died left here is no track of the clip, and neither is a part of it.
+    let input = InputSwap::begin(video, part.filter(|_| !sidecar.input_removed))?;
+    let may_come_back = input.had_track() || !sidecar.copies.is_empty();
+    sidecar.input_removed |= !input.has_track() && may_come_back;
+    Ok(Some(input))
 }
 
 /// The clip's video changed after the caller read it (module doc, A video changed since).

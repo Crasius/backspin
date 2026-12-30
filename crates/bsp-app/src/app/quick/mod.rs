@@ -373,11 +373,12 @@ fn facts(app: &mut App, ctx: &Context) -> Facts {
     });
     Facts {
         own: {
+            let about = about(game.as_ref());
             let game = game.as_ref().map(|(game, _)| game.as_str());
             let places = &app.host.places;
             let mut own = places.at(&Place::Quick, game);
             // Among others in an add-on's own quick settings, that one asks them.
-            if !places.has_moved(popover::QUICK) {
+            if !places.has_moved(popover::QUICK, game, &about) {
                 own.retain(|own| {
                     let shows = places.show(own, About::None);
                     shows.is_some_and(|shows| *shows != Content::Nothing)
@@ -419,8 +420,7 @@ pub fn show(app: &mut App, ui: &Ui, owner: Option<&Response>) -> Option<Asked> {
     }
     let by_keyboard = app.quick.open?;
     let facts = facts(app, ctx);
-    let about =
-        facts.game.as_ref().map_or(About::None, |(game, _)| About::Game(game.as_str().to_owned()));
+    let about = about(facts.game.as_ref());
     let mut parts = AppParts::new(&app.library, &app.pictures);
     let painter = Painter::new(&app.host.places, &mut app.pictures, &mut parts);
     let settings = &mut app.settings;
@@ -435,6 +435,11 @@ pub fn show(app: &mut App, ui: &Ui, owner: Option<&Response>) -> Option<Asked> {
     }
     super::host::parts::run(app, ctx, done);
     asked
+}
+
+/// What the quick settings are about: the game that runs.
+fn about(game: Option<&(GameId, String)>) -> About {
+    game.map_or(About::None, |(game, _)| About::Game(game.as_str().to_owned()))
 }
 
 /// The head's state line: `line`, or while a change waits for Apply the same line saying so

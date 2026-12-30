@@ -3,6 +3,7 @@ use std::fs;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use bsp_cloud::Objects;
 use bsp_cloud::target::fake::{Call, FakeTarget};
 use bsp_cloud::target::share::ShareTarget;
 use bsp_cloud::wait::Timing;
@@ -58,6 +59,7 @@ impl Shelf {
             object: if beside.is_empty() { VIDEO } else { "id-1" }.to_owned(),
             beside: beside.iter().map(own).collect(),
             sent: BTreeMap::new(),
+            objects: Objects::default(),
             size: entry.size,
             file_modified: entry.modified,
             etag: "e".to_owned(),
@@ -70,7 +72,11 @@ impl Shelf {
         fs::remove_file(&video).unwrap();
         let entry = library::read_listed(&video).unwrap();
         let clock = ManualClock::new(Timestamp::from_hns(1), WallTime::from_unix_millis(1));
-        Self { dir, library, entry, place: FakeTarget::new(), clock, addon, target }
+        let place = FakeTarget::new();
+        if !beside.is_empty() {
+            place.go_by_id();
+        }
+        Self { dir, library, entry, place, clock, addon, target }
     }
 
     fn write(&self, extension: &str, bytes: &[u8]) {
@@ -177,9 +183,11 @@ fn what_was_sent_for_a_copy_that_is_gone_goes_with_it() {
         let (was, copy) = (shelf.entry.sidecar.copies[0].clone(), shelf.copy());
         let mut now = copy.clone();
         let object = if beside.is_empty() { "old folder/Test/clip.bspinput" } else { "id-9" };
-        shelf.place.put_object(object, b"track");
+        let stored = shelf.place.put_object(object, b"track");
         now.sent.insert(INPUT.to_owned(), 5);
-        if !beside.is_empty() {
+        if beside.is_empty() {
+            now.objects.beside.insert(INPUT.to_owned(), stored);
+        } else {
             now.beside.insert(INPUT.to_owned(), object.to_owned());
         }
         let gone = CopyPatch::Remove { addon: shelf.addon.clone(), target: "main".to_owned() };
@@ -206,14 +214,14 @@ fn what_was_sent_for_a_copy_that_is_gone_goes_with_it() {
 }
 
 /// Bringing back fills in what is missing and leaves what is here; a file the place does not have
-/// fails nothing, a place that does not answer does. A deleted copy leaves nothing there.
+/// fails nothing, a place that does not answer does.
 #[test]
-fn missing_files_come_back_and_a_deleted_copy_takes_all_of_them() {
+fn missing_files_come_back() {
     let shelf = Shelf::new("bring", &[]);
     let (copy, video) = (shelf.copy(), &shelf.entry.video_path);
     bring(&shelf.place, &copy, &shelf.entry).unwrap();
     assert!(!input::input_path(video).exists(), "the place has none");
-    for extension in ["mp4", "jpg", "bspinput", "json", "bsplayout"] {
+    for extension in ["mp4", "jpg", "bspinput"] {
         let object = format!("old folder/Test/clip.{extension}");
         shelf.place.put_object(&object, extension.as_bytes());
     }
@@ -224,16 +232,6 @@ fn missing_files_come_back_and_a_deleted_copy_takes_all_of_them() {
     bring(&shelf.place, &copy, &shelf.entry).unwrap();
     assert_eq!(fs::read(input::input_path(video)).unwrap(), b"bspinput");
     assert_eq!(fs::read(video.with_extension("jpg")).unwrap(), b"own");
-
-    // Another PC's upload took the video's place, and its files the others'.
-    let there = shelf.place.objects();
-    delete_copy(&shelf.place, shelf.entry.id, &copy).unwrap();
-    assert_eq!(shelf.place.objects(), there, "not ours any more");
-
-    let etag = shelf.place.stat(&RemoteRef::named(copy.object.clone())).unwrap().etag;
-    let ours = CloudCopy { etag, ..copy };
-    delete_copy(&shelf.place, shelf.entry.id, &ours).unwrap();
-    assert_eq!(shelf.place.objects(), Vec::<String>::new());
 }
 
 /// A trim that left the clip without an input track takes the old one from the place, where the new
@@ -244,10 +242,11 @@ fn an_input_track_of_the_video_before_goes() {
     let place = Arc::new(FakeTarget::new());
     let shelf = Shelf::new("trim", &[]);
     let object = "old folder/Test/clip.bspinput";
-    place.put_object(object, b"track");
     let mut before = shelf.copy();
+    before.objects.beside.insert(INPUT.to_owned(), place.put_object(object, b"track"));
     before.sent.insert(INPUT.to_owned(), 5);
-    let mut same = CloudCopy { sent: BTreeMap::new(), ..before.clone() };
+    let (sent, objects) = (BTreeMap::new(), Objects::default());
+    let mut same = CloudCopy { sent, objects, ..before.clone() };
     drop_old_input(&*place, (&shelf.entry, Some(&before)), &mut same);
     drop_old_input(&*place, (&shelf.entry, None), &mut same);
     assert_eq!(place.objects(), [object]);

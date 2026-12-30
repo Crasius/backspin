@@ -3,7 +3,10 @@
 //! the user's hand. The host is played (`crate::host`).
 
 mod groups;
+mod keys;
 mod menu;
+mod picks;
+mod still;
 
 use std::fs;
 use std::path::PathBuf;

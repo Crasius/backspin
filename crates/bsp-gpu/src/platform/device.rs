@@ -31,11 +31,10 @@
 #![expect(unsafe_code, reason = "DXGI and D3D11 calls to pick the adapter and create the device")]
 
 use std::marker::PhantomData;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use bsp_model::settings::GpuChoice;
-use bsp_model::time::TimeSpan;
 use bsp_model::units::ByteSize;
 use windows::Win32::Foundation::{HMODULE, LUID};
 use windows::Win32::Graphics::Direct3D::{
@@ -64,7 +63,6 @@ use windows::core::{HRESULT, Interface};
 
 use super::adapter_type::is_display_only;
 use super::byte_size_of;
-use super::fence::Fence;
 use super::priority::{GpuClass, set_gpu_class};
 use crate::error::{CallContext, GpuError, created};
 
@@ -125,6 +123,8 @@ pub struct GpuDevice {
     adapter: AdapterInfo,
     /// An encoder refused an output texture for its spare rows ([`GpuDevice::refuse_spare_rows`]).
     exact_rows: AtomicBool,
+    /// How often what was queued was sent to the card ([`GpuDevice::sent`]).
+    sent: AtomicU64,
 }
 
 /// The device's immediate context held by one thread, for calls that belong together
@@ -140,9 +140,7 @@ impl Drop for Hold<'_> {
 }
 
 /// A hardware adapter picked by an [`AdapterChoice`], without a device: its facts and its DXGI
-/// interface. The video decoders follow the adapter that records with it: NVDEC names
-/// the adapter's CUDA device from the interface, AMF and oneVPL decode on a device made with
-/// [`GpuDevice::on`].
+/// interface.
 pub struct Adapter {
     dxgi: IDXGIAdapter1,
     info: AdapterInfo,
@@ -230,7 +228,8 @@ impl GpuDevice {
         let _was_protected = unsafe { multithread.SetMultithreadProtected(true) };
         let device3: ID3D11Device3 = device.cast().context("QueryInterface(ID3D11Device3)")?;
         let exact_rows = AtomicBool::new(false);
-        Ok(Self { device, device3, context, multithread, adapter: info, exact_rows })
+        let sent = AtomicU64::new(0);
+        Ok(Self { device, device3, context, multithread, adapter: info, exact_rows, sent })
     }
 
     /// The app's device on the card `luid` (module doc): one for everything in the process that works
@@ -271,14 +270,6 @@ impl GpuDevice {
         // SAFETY: a valid interface; `Hold` leaves the section once, on this thread.
         unsafe { self.multithread.Enter() };
         Hold(&self.multithread, PhantomData)
-    }
-
-    /// Waits until the card is past all that is queued so far, for `patience` at most, and holds nothing
-    /// meanwhile (`super::fence`): for a caller the driver has no room for yet.
-    pub fn catch_up(&self, patience: TimeSpan) -> Result<(), GpuError> {
-        let mut fence = Fence::new(self)?;
-        let mark = fence.mark(self)?;
-        fence.wait(mark, patience)
     }
 
     pub(crate) fn device3(&self) -> &ID3D11Device3 {
@@ -323,8 +314,22 @@ impl GpuDevice {
 
     /// Submits the queued commands to the GPU without waiting for them.
     pub fn flush(&self) {
+        // Counted first: what another thread queues between the two is sent and counts as not.
+        self.sent.fetch_add(1, Ordering::Relaxed);
         // SAFETY: a valid context; Flush only submits queued commands.
         unsafe { self.context.Flush() };
+    }
+
+    /// How often what was queued was sent to the card, as far as the callers told: something queued
+    /// when it stood at a number is sent once it stands higher.
+    pub(crate) fn sent(&self) -> u64 {
+        self.sent.load(Ordering::Relaxed)
+    }
+
+    /// The caller's thread just gave a texture this device wrote to an engine beside it, an encoder,
+    /// which got the writing before it sent to the card, and with it everything queued.
+    pub fn sent_by_reader(&self) {
+        self.sent.fetch_add(1, Ordering::Relaxed);
     }
 
     /// `None` while the device works; why it stopped once the driver reset or removed it. Cheap

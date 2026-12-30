@@ -223,6 +223,47 @@ fn one_storage_alone_keeps_its_own_item() {
     assert_eq!(games(&stage), (Vec::new(), None));
 }
 
+/// It is asked whether it is there, as a page of the navigation is.
+#[test]
+fn a_page_of_the_settings_that_has_nothing_to_show_is_no_item() {
+    let mut all = with_storages(true).addons();
+    all.truncate(2);
+    let pages = &mut all[1].package.setup.contributions;
+    let page = pages.iter_mut().find(|own| own.place == Place::Settings).unwrap();
+    page.does = Does::Asks;
+    let piece = format!("network-share/{}", page.id);
+    let host = FakeHost::new(all).with_content(&piece, Content::Nothing);
+    let mut stage = start("shared-settings-asks", &host, &UiState::default());
+    stage.open(Page::Addons);
+    assert!(has(&stage, Role::Button, "Private Cloud"), "nobody else is in its group");
+    assert!(!has(&stage, Role::Button, "Uploads"));
+    host.now_shows(&piece, words("The folder"));
+    stage.settle();
+    click(&mut stage, Role::Button, "Uploads");
+    assert_eq!(games(&stage).0, ["Private Cloud", "Network (NAS)"]);
+}
+
+/// Regression: with the last other storage off, the two pages of the one that stays were two items
+/// without a word that says what they belong to.
+#[test]
+fn two_pages_of_one_storage_stay_one_item() {
+    let mut all = with_storages(true).addons();
+    all.truncate(2);
+    let own = &mut all[0].package.setup.contributions;
+    let page = own.iter().find(|own| own.place == Place::Settings).unwrap().clone();
+    own.push(Contribution { id: "rules".to_owned(), title: "Rules".to_owned(), ..page });
+    let mut stage = start("shared-settings-two", &FakeHost::new(all), &UiState::default());
+    stage.open(Page::Addons);
+    click(&mut stage, Role::Button, "Uploads");
+    assert_eq!(games(&stage).0, ["Private Cloud", "Rules", "Network (NAS)"]);
+
+    stage.harness.state().host.places.switch("network-share", false);
+    stage.settle();
+    assert!(!has(&stage, Role::Button, "Rules"), "no item of its own");
+    click(&mut stage, Role::Button, "Uploads");
+    assert_eq!(games(&stage).0, ["Private Cloud", "Rules"]);
+}
+
 #[test]
 fn the_command_search_says_the_group_before_the_page() {
     let mut all = with_storages(false).addons();

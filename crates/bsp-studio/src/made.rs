@@ -20,7 +20,7 @@ use std::path::Path;
 
 use backspin_contract::clip::{ClipId, Span};
 use backspin_contract::op::{Compose, Cover, FaultKind, Track};
-use bsp_ipc::{MEDIA_WHOLE, MediaNotice, ToWorker};
+use bsp_ipc::{Asked, MEDIA_WHOLE, MediaNotice};
 use bsp_model::clip::{AudioTrackInfo, ClipKind, ClipMarker, MarkerKind, SIDECAR_VERSION, Sidecar};
 use bsp_model::game::GameId;
 use bsp_model::ids;
@@ -205,7 +205,7 @@ pub(crate) fn media(
     clips: &[ClipEntry],
     work: Work<'_>,
 ) -> Result<MediaMade> {
-    let job = (ToWorker::Media(job), name);
+    let job = (Asked::Media(job), name);
     let made = worker::run(&*studio.program, job, work.cancel, &mut |notice| match notice {
         MediaNotice::Progress(done) => {
             #[expect(clippy::cast_precision_loss, reason = "a part of a thousand")]

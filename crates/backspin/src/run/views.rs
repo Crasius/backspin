@@ -7,6 +7,7 @@ use std::rc::Rc;
 use backspin_contract::limits::ANSWERS;
 use backspin_contract::message::{FromAddon, ViewId};
 use backspin_contract::place::{Stands, Subject};
+use backspin_contract::point::Within;
 use backspin_contract::view::{HandAt, Phase, Value};
 use backspin_contract::{Blob, encode};
 
@@ -22,8 +23,8 @@ pub(super) struct Live {
     pub(super) method: String,
     /// The area it stands around or instead of, whose parts it can put into its view.
     pub(super) area: Option<(String, Stands)>,
-    /// The point it gives to; empty for a view.
-    pub(super) gives_to: String,
+    /// The point it gives to, and what about; none for a view.
+    pub(super) gives: Option<Within>,
     pub(super) draw: Draw,
     pub(super) owner: Rc<dyn Any>,
     pub(super) subject: Rc<Subject>,
@@ -62,10 +63,11 @@ pub(super) fn show(
             }
         },
     };
+    let about = if let Subject::Own(about) = &subject { about.clone() } else { Blob::default() };
     let live = Live {
         method: program.method(&contribution).unwrap_or_default(),
         area: program.area(&contribution),
-        gives_to: program.gives_to(&contribution).unwrap_or_default(),
+        gives: program.gives_to(&contribution).map(|point| Within { point, about }),
         name: contribution,
         draw,
         owner,

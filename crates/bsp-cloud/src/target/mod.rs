@@ -149,6 +149,11 @@ pub trait Target: Send + Sync {
     fn names(&self, _video: &str, _clip: ClipId) -> Result<bool, TargetError> {
         Ok(true)
     }
+    /// Whether `own`, which was just stored, lies over an object that somebody else put there after the
+    /// name was found free. Only a target that keeps versions can say so.
+    fn covers(&self, _own: &RemoteRef) -> Result<bool, TargetError> {
+        Ok(false)
+    }
     /// Whether two full names are one object's now.
     fn is_one(&self, one: &str, other: &str) -> Result<bool, TargetError> {
         Ok(one == other)
@@ -382,6 +387,10 @@ pub struct RemoteStat {
     /// bucket's version id; in a folder, which file it is and when it was changed last.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
+    /// When it was stored, in the target's own words, where that is all that tells it from another one of
+    /// the same bytes: in a bucket without versions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub written: Option<String>,
 }
 
 impl RemoteStat {
@@ -390,6 +399,11 @@ impl RemoteStat {
         self.size == now.size
             && bare_etag(&self.etag) == bare_etag(&now.etag)
             && (self.crc64nvme.is_none() || self.crc64nvme == now.crc64nvme)
+    }
+
+    /// Whether `now` was stored at another time than this one, as far as both say.
+    pub fn is_another_write(&self, now: &Self) -> bool {
+        self.written.as_ref().zip(now.written.as_ref()).is_some_and(|(own, now)| own != now)
     }
 }
 

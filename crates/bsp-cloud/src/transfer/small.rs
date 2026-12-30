@@ -142,7 +142,7 @@ impl Small<'_, '_> {
         }
         sent.map(|RemoteRef { object, etag, version }| {
             let etag = etag.unwrap_or_default();
-            let stat = RemoteStat { size: plan.size(), etag, version, crc64nvme: None };
+            let stat = RemoteStat { size: plan.size(), etag, version, ..RemoteStat::default() };
             Sent { own: Recorded { object, stat }, mark: None }
         })
     }

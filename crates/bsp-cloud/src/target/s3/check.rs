@@ -104,7 +104,7 @@ fn clear(target: &S3Target, made: Vec<Recorded>) -> Result<(), TargetError> {
     made.into_iter()
         .enumerate()
         .filter(is_there)
-        .try_for_each(|(_, own)| versions::delete(target, &own))
+        .try_for_each(|(_, own)| versions::delete(target, &own, |_now| false))
 }
 
 /// The object an upload in parts makes, with the checksum the target has of it by itself (module doc,
@@ -149,6 +149,6 @@ fn put_probe(
         Piece { number: 1, len: LEN, md5: Some(Md5::of(PROBE_BYTES)), crc64nvme, body: &mut body };
     let put = target.put(object, None, piece, (crc64nvme.is_some(), None))?;
     let size = ByteSize::from_bytes(LEN);
-    let stat = RemoteStat { size, etag: put.etag, crc64nvme: None, version: put.version };
+    let stat = RemoteStat { size, etag: put.etag, version: put.version, ..RemoteStat::default() };
     Ok(Recorded { object: object.to_owned(), stat })
 }

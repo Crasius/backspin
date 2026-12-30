@@ -293,7 +293,7 @@ impl ShareTarget {
             mark_of(back.crc64nvme)
         };
         let size = ByteSize::from_bytes(back.size);
-        Ok(RemoteStat { size, etag, crc64nvme: Some(back.crc64nvme), version })
+        Ok(RemoteStat { size, etag, crc64nvme: Some(back.crc64nvme), version, written: None })
     }
 
     /// Whether the target hung up since now.

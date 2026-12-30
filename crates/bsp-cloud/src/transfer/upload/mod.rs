@@ -111,8 +111,8 @@ use crate::journal::{self, Journal, Opening};
 use crate::pace::Watched;
 use crate::target::there;
 use crate::target::{
-    ByteRange, ErrorClass, Guard, ObjectPlan, Piece, PieceDone, Problem, Proof, RemoteRef, Session,
-    TargetError,
+    ByteRange, ErrorClass, Guard, ObjectPlan, Piece, PieceDone, Problem, Proof, Recorded,
+    RemoteRef, RemoteStat, Session, TargetError,
 };
 use crate::transfer::Backoff;
 use crate::verify::{FileStamp, Sent, Verdict, crc64_of_parts, etag_of_parts, judge};
@@ -137,6 +137,8 @@ pub struct FileUpload<'a> {
 pub struct Uploaded {
     /// The object with the `ETag` the target reports for it.
     pub remote: RemoteRef,
+    /// [`RemoteStat::written`] of it.
+    pub written: Option<String>,
     /// The file as it was read.
     pub file: FileStamp,
     pub crc64nvme: Option<u64>,
@@ -463,7 +465,7 @@ impl Uploading<'_, '_> {
             }
             Err(error) => return Err(error),
         };
-        let asked = self.attempt_on_lane(backoff, text!("call.ask"), || self.target.stat(&remote));
+        let (asked, covers) = self.look(&remote, backoff);
         let stat = match asked {
             Err(TransferError::Target(error)) if error.is(Problem::Replaced) => {
                 // It was made, and another one came right after and has the name.
@@ -476,6 +478,9 @@ impl Uploading<'_, '_> {
         if let Verdict::Wrong(mismatch) = verdict {
             return Err(TransferError::WrongCopy(mismatch));
         }
+        if covers {
+            return Err(self.withdraw(upload, &Recorded { object: remote.object, stat }));
+        }
         let parts = run.plan.count();
         tracing::info!(
             "Clip {}: {} uploaded in {parts} parts ({} sent now), {verdict:?}.",
@@ -485,12 +490,53 @@ impl Uploading<'_, '_> {
         );
         Ok(Uploaded {
             remote: RemoteRef { etag: Some(stat.etag), version: stat.version, ..remote },
+            written: stat.written,
             file: stamp,
             crc64nvme: stat.crc64nvme.filter(|_| crc64nvme.is_some()),
             verdict,
             parts_sent: parts.saturating_sub(run.kept),
             parts_kept: run.kept,
         })
+    }
+
+    /// What the target has of `remote`, which was just made, and whether that lies over somebody else's
+    /// object. The two are asked side by side; an answer to the second that does not come is a no.
+    fn look(
+        &self,
+        remote: &RemoteRef,
+        backoff: &mut Backoff,
+    ) -> (Result<RemoteStat, TransferError>, bool) {
+        let covers = || {
+            let lane = self.lanes.take(self.pace.wait, self.first);
+            let covers = lane.map(|_lane| self.target.covers(remote)).transpose();
+            covers.unwrap_or_else(|error| {
+                tracing::info!("Nobody knows what lies under {}: {error}", remote.object);
+                None
+            })
+        };
+        std::thread::scope(|scope| {
+            let looks = self.target.guard() == Guard::Versions;
+            let thread = std::thread::Builder::new().name("bsp-upload-look".to_owned());
+            let covers = looks.then(|| thread.spawn_scoped(scope, covers));
+            let stat =
+                self.attempt_on_lane(backoff, text!("call.ask"), || self.target.stat(remote));
+            let covers = covers.and_then(Result::ok).and_then(|own| own.join().ok().flatten());
+            (stat, covers == Some(true))
+        })
+    }
+
+    /// Takes back `own`, which this upload just made over somebody else's object: theirs has the name
+    /// again, and the clip goes under another one.
+    fn withdraw(&self, upload: &FileUpload<'_>, own: &Recorded) -> TransferError {
+        tracing::warn!(
+            "Clip {} went over a file that came to {} meanwhile, and is taken back.",
+            upload.clip,
+            own.object
+        );
+        if let Err(error) = self.target.delete(own) {
+            return error.into();
+        }
+        TargetError::taken(text!("call.finish")).into()
     }
 
     /// Aborts an upload that is given up and removes its journal, so the next try starts fresh. Both are

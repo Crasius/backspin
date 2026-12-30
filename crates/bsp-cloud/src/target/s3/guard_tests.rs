@@ -132,6 +132,44 @@ fn a_clip_of_another_pc_stays_whatever_guards_it() {
     }
 }
 
+/// Regression: between the last look at a name and the write another PC can take it. A service without
+/// conditions hides its video behind the new one, and one that keeps the last version only deletes it a day
+/// later. The new one is seen to lie over it and goes again, by its version alone, and the clip gets the next
+/// name. Versions that were deleted before are nobody's.
+#[test]
+fn a_video_that_lies_over_somebody_elses_is_taken_back() {
+    for (len, was_deleted) in [(800, false), (3500, false), (800, true), (3500, true)] {
+        let store = Store::start(Ways::Md5);
+        store.keep_versions();
+        store.takes_no_condition();
+        let target = target(&store.endpoint()).guarded_by(Guard::Versions);
+        if was_deleted {
+            store.put(CLIP, THEIRS.to_vec());
+            store.hide(CLIP);
+        }
+        let (came, other) = (AtomicBool::new(was_deleted), store.clone());
+        store.meets(move |asked| {
+            let is_write = asked.finishes() || asked.method == "PUT" && asked.part().is_none();
+            if is_write && asked.object == CLIP && !came.swap(true, Ordering::SeqCst) {
+                other.put(CLIP, THEIRS.to_vec());
+            }
+            Act::Serve
+        });
+        let bench = Bench::new("covered");
+        let copy = bench.upload_to(&target, &bench.file("cs2/clip.mp4", len));
+        let name = format!("{len} bytes, deleted before: {was_deleted}");
+        assert!(copy.verified, "{name}");
+        if was_deleted {
+            assert_eq!((copy.object.as_str(), store.versions(CLIP).len()), (CLIP, 3), "{name}");
+            continue;
+        }
+        assert_eq!(copy.object, "clips/cs2/clip (2).mp4", "{name}");
+        assert!(*store.object(&copy.object).unwrap() == bytes(len), "{name}");
+        assert_eq!(*store.object(CLIP).unwrap(), *THEIRS, "{name}: it has its name again");
+        assert_eq!(store.versions(CLIP).len(), 1, "{name}: and nothing lies over it");
+    }
+}
+
 /// An upload of an earlier build goes on under the name it had, which anybody may give: what came
 /// there meanwhile stays, also at a service where a new one gets a name of its own.
 #[test]

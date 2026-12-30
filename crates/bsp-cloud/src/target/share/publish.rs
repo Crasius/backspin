@@ -62,6 +62,7 @@ pub(super) fn publish(
         etag: crc64nvme.map(mark_of).unwrap_or_default(),
         crc64nvme,
         version: files::version_of(&file),
+        written: None,
     };
     let own = Recorded { object: session.object.clone(), stat };
     Ok(Made { own, modified: meta.modified().map_err(failed)? })

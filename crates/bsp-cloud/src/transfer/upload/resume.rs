@@ -156,6 +156,7 @@ impl Resuming<'_, '_, '_> {
         );
         let uploaded = Uploaded {
             remote: RemoteRef { etag: Some(stat.etag), version: stat.version, ..remote },
+            written: stat.written,
             file: stamp,
             crc64nvme: sent.crc64nvme,
             verdict: Verdict::Verified,

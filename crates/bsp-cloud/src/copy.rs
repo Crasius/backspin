@@ -96,6 +96,9 @@ pub struct Objects {
     /// The version the video is, where the target keeps versions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
+    /// When it was stored, where it keeps none ([`RemoteStat::written`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub written: Option<String>,
     /// The objects beside it by their extension.
     #[serde(default, rename = "objects", skip_serializing_if = "BTreeMap::is_empty")]
     pub beside: BTreeMap<String, Recorded>,
@@ -142,6 +145,7 @@ impl CloudCopy {
             etag: self.etag.clone(),
             crc64nvme: self.crc64nvme,
             version: self.objects.version.clone(),
+            written: self.objects.written.clone(),
         };
         Recorded { object: self.object.clone(), stat }
     }

@@ -14,7 +14,8 @@
 //!   an upload that an earlier build began goes on under a name that anybody may give. One piece is the
 //!   transfer's to look for (`crate::transfer::upload`). Where versions are kept, whoever comes between
 //!   that look and the write is hidden, not destroyed. In a bucket that is set to keep the last version
-//!   only, Backblaze B2 deletes the hidden one a day later.
+//!   only, Backblaze B2 deletes the hidden one a day later. So the versions of a video's name are looked at
+//!   right after, and a video that lies over somebody else's object is taken back (`super::versions`).
 //! - **In the place of an object** a write goes with `If-Match` where a service documents it.
 //!   Elsewhere the object is looked at right before. The moment between the two calls remains: only
 //!   another PC with this very clip writes there then, because nobody else takes a name that is taken.
@@ -143,7 +144,7 @@ fn again(target: &S3Target, object: &str, part_size: usize) -> Result<Recorded, 
     match ended {
         Ok(own) => {
             let etag = own.etag.unwrap_or_default();
-            let stat = RemoteStat { size, etag, crc64nvme: None, version: own.version };
+            let stat = RemoteStat { size, etag, version: own.version, ..RemoteStat::default() };
             Ok(Recorded { object: object.to_owned(), stat })
         }
         Err(error) => {

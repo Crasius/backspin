@@ -1,4 +1,4 @@
-Contract 5. Written by tests/schema.rs; `?` may be left out.
+Contract 6. Written by tests/schema.rs; `?` may be left out.
 
 == bytes
 Packed<T> is written by hand
@@ -187,12 +187,14 @@ Layer
   looks?: Vec<Look>
   sections?: Vec<Section>
   pieces?: Option<Box<Pieces>>
+  film?: Option<Film>
+Film
+  | Picture
 LayerWords
   look?: String
   customize?: String
   on_picture?: String
   corner?: String
-  sums_up?: String
   no_keys?: String
   search?: String
 Look

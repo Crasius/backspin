@@ -4,7 +4,7 @@
 
 use backspin::prelude::*;
 
-use crate::{BLUE, GOLD, MatchDay, page};
+use crate::{BLUE, GOLD, page};
 
 const BAY_SIZE: [f32; 2] = [548.0, 300.0];
 const BOX_SIZE: [f32; 2] = [106.0, 54.0];
@@ -73,8 +73,14 @@ impl Patch {
     }
 }
 
-impl MatchDay {
-    pub fn nodes(&self) -> View {
+/// Boxes that the user moves, and the cables between them.
+#[component]
+pub struct AudioRouting {
+    patch: State<Patch>,
+}
+
+impl Component for AudioRouting {
+    fn view(&self) -> View {
         let patch = self.patch.get();
         let mut bay = drawing(dotted_ground());
         for cable in &patch.cables {
@@ -110,7 +116,9 @@ impl MatchDay {
             (bay, status_line(&patch)),
         )
     }
+}
 
+impl AudioRouting {
     fn move_box(&self, box_index: usize, hand: HandAt) {
         self.patch.update(|patch| {
             let corner = &mut patch.corners[box_index];
@@ -182,7 +190,7 @@ fn node_box(area: Area, box_index: usize, corner: [f32; 2]) -> Area {
         .edge(1.0, Color::EDGE)
         .draws(title)
         .named(name)
-        .on(Drag, MatchDay::move_box.with(box_index))
+        .on(Drag, AudioRouting::move_box.with(box_index))
 }
 
 fn input_port(area: Area, box_index: usize, patch: &Patch) -> Area {
@@ -197,7 +205,7 @@ fn output_port(area: Area, box_index: usize, patch: &Patch) -> Area {
     area.circle(patch.output_of(box_index), 8.0)
         .fill(BLUE)
         .named(format!("{} output", NAMES[box_index]))
-        .on(Drag, MatchDay::pull_cable.with(box_index))
+        .on(Drag, AudioRouting::pull_cable.with(box_index))
 }
 
 fn plugged_cable(area: Area, cable: Cable, patch: &Patch) -> Area {
@@ -205,7 +213,7 @@ fn plugged_cable(area: Area, cable: Cable, patch: &Patch) -> Area {
     cable_line(area, patch.output_of(cable.from), patch.input_of(cable.to), color)
         .named(cable_name(cable))
         .when(Hover, |look| look.edge(5.0, GOLD))
-        .on_click(MatchDay::pick_cable.with(cable))
+        .on_click(AudioRouting::pick_cable.with(cable))
 }
 
 /// A line that leaves to the right and arrives from the left.

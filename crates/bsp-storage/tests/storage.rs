@@ -32,10 +32,16 @@ use bsp_ipc::storage::message::action::{BRING_BACK, CHECK_COPY, DELETE_REMOTE, R
 use bsp_ipc::{ExportFailure, VideoAsk};
 use bsp_media::test_support::{write_clip, write_full_chroma_clip};
 use bsp_model::clip::overlay::InputOverlay;
-use bsp_model::clip::{AudioTrackKind, VideoCodec};
+use bsp_model::clip::overlay::films::test_support::picture_named;
+use bsp_model::clip::overlay::films::{Entry, FilmId};
+use bsp_model::clip::{AudioTrackKind, Sidecar, VideoCodec};
+use bsp_model::ids::ClipId;
 use bsp_model::settings::{Limit, OverlaySettings, Picture, Settings};
 use bsp_model::stats::RecorderState;
 use bsp_model::time::TimeSpan;
+use bsp_storage::storage::plays;
+use bsp_store::library::ClipEntry;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::{AppPaths, settings_file};
 
 use self::support::service::Cloud;
@@ -436,4 +442,31 @@ fn net_a_picture_no_browser_shows_is_encoded_again() {
     let paths = AppPaths::new(folder("config"), folder("local"), folder("clips"));
     settings_file::save(&paths, &Settings { overlay, ..Settings::default() }).unwrap();
     assert!(encoded(&rig));
+
+    // A picture of the user's lies over it, whatever the add-ons draw, until its add-on is off.
+    let (rig, _service) = sharing(|video| {
+        write_clip(video, &[AudioTrackKind::Game], None);
+    });
+    let folder = |name: &str| rig.dir.join(name);
+    let paths = AppPaths::new(folder("config"), folder("local"), folder("clips"));
+    let library = Catalogue::of(&paths);
+    let entry = library.find(ClipId::from_u128(rig.clip().0), &rig.video).unwrap().entry;
+    let film = |x| {
+        let mut films = picture_named(FilmId::from_u32(7), "Logo");
+        for own in &mut films.all {
+            let Entry::Film(film) = own else { continue };
+            film.place.x = x;
+        }
+        let look = InputOverlay { films, ..InputOverlay::default() };
+        let set = |sidecar: &mut Sidecar| sidecar.overlay = Some(look.clone());
+        bsp_store::library::update_sidecar(&library, &entry, set).unwrap()
+    };
+    let draws = |entry: &ClipEntry| plays(&paths, entry, ("cloud", "ada")).layers;
+    assert_eq!(draws(&entry), "");
+    let (first, moved) = (draws(&film(8_600)), draws(&film(1_000)));
+    assert!(first != moved && !first.is_empty() && !moved.contains("Logo"), "{first} {moved}");
+    assert!(encoded(&rig));
+    let off = r#"{"addons":{"beside":{"is_on":false}}}"#;
+    fs::write(paths.addon_choices_file(), off).unwrap();
+    assert_eq!(draws(&film(1_000)), "");
 }

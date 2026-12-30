@@ -101,6 +101,15 @@ fn details(harness: &mut Harness<'static, App>) {
     settle(harness);
 }
 
+/// The details of one of two versions of a clip that both stayed.
+fn both_versions(harness: &mut Harness<'static, App>) {
+    harness.get_by_label_contains("Alte Fassung von \u{201e}Round 4\u{201c},").focus();
+    harness.run();
+    harness.key_press(Key::I);
+    settle(harness);
+    assert!(harness.query_by_label_contains("deshalb gibt es beide Fassungen").is_some());
+}
+
 fn filter(harness: &mut Harness<'static, App>) {
     click(harness, "Filter");
 }
@@ -112,7 +121,7 @@ fn menu(harness: &mut Harness<'static, App>) {
 }
 
 /// What stands at every window.
-const SCREENS: [(&str, Scene); 7] = [
+const SCREENS: [(&str, Scene); 8] = [
     ("wall", settle),
     ("no-match", no_match),
     ("collection", collection),
@@ -120,6 +129,7 @@ const SCREENS: [(&str, Scene); 7] = [
     ("empty-collection", empty_collection),
     ("selection", selection),
     ("details", details),
+    ("both-versions", both_versions),
 ];
 
 /// What opens over the page.
@@ -147,7 +157,8 @@ fn write_library(paths: &AppPaths) {
     held.create("Funny", None);
     held.save(paths);
     for id in 1..=4 {
-        Clip::new(id).with(&["headshot"; 3]).in_collection(highlights.as_u128()).write(paths);
+        let clip = Clip::new(id).with(&["headshot"; 3]).in_collection(highlights.as_u128());
+        if id == 4 { clip.old_version() } else { clip }.write(paths);
     }
     Clip::new(5).titled(None).with(&["headshot"; 9]).favourite().write(paths);
     Clip::new(6).cut_short().write(paths);

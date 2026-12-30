@@ -69,6 +69,7 @@
     "not_sent": "The link's file was not uploaded: {error}.",
     "disk_full": "The disk is full, so the link's file could not be made.",
     "no_encoder": "Your graphics card cannot make this copy now.",
+    "film": "The picture “{title}” over the clip is gone or can't be read. Remove it from the clip or add it again.",
     "failed": "The link's file could not be made.",
     "original_instead": "{why} Share the clip in original quality instead.",
     "watched": "people with its link still watch it there"

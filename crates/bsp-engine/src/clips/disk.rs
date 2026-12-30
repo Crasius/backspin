@@ -76,7 +76,7 @@ use bsp_model::ids::ClipId;
 use bsp_model::time::{TimeSpan, WallTime};
 use bsp_model::units::ByteSize;
 use bsp_ring::{PacketReader, Snapshot, SnapshotPacket};
-use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::{self, ClipEntry, FellBack, NewClipPath};
 
 use crate::clips::budget::{self, DayLimit, local_day};
@@ -126,7 +126,7 @@ pub(crate) struct ClipJob {
     pub(crate) input: Option<input::ClipInput>,
     /// Why its end is not whole, which its result names (`crate::control`'s `cuts`).
     pub(crate) end_missing: Option<Loss>,
-    pub(crate) paths: AppPaths,
+    pub(crate) library: Arc<Catalogue>,
     pub(crate) utc_offset_minutes: i32,
 }
 
@@ -139,7 +139,7 @@ pub(crate) enum DiskJob {
     /// the local day of `local_now`.
     Startup {
         recovers: bool,
-        paths: AppPaths,
+        library: Arc<Catalogue>,
         local_now: WallTime,
         utc_offset_minutes: i32,
     },
@@ -217,7 +217,7 @@ fn run(job: DiskJob, steps: &Progress, report: &impl Fn(DiskReport)) {
         DiskJob::Clip(mut job) => report_clip(&mut job, steps, report),
         DiskJob::Limited(mut job, limit) => {
             let day = local_day(limit.local_now);
-            let held = held_today(&job.paths, day, job.utc_offset_minutes);
+            let held = held_today(&job.library, day, job.utc_offset_minutes);
             let of_game = budget::of(&held, &job.draft.game);
             report(DiskReport::Today { day, held });
             if limit.reached(of_game) {
@@ -228,12 +228,13 @@ fn run(job: DiskJob, steps: &Progress, report: &impl Fn(DiskReport)) {
                 report_clip(&mut job, steps, report);
             }
         }
-        DiskJob::Startup { recovers, paths, local_now, utc_offset_minutes } => {
-            if let Some(recovered) = recovers.then(|| state::recover(&paths)).flatten() {
+        DiskJob::Startup { recovers, library, local_now, utc_offset_minutes } => {
+            if let Some(recovered) = recovers.then(|| state::recover(&library)).flatten() {
                 report(DiskReport::Recovered(recovered));
             }
             let day = local_day(local_now);
-            report(DiskReport::Today { day, held: held_today(&paths, day, utc_offset_minutes) });
+            report(DiskReport::Today { day, held: held_today(&library, day, utc_offset_minutes) });
+            library.rest();
         }
     }
 }
@@ -241,11 +242,13 @@ fn run(job: DiskJob, steps: &Progress, report: &impl Fn(DiskReport)) {
 fn report_clip(job: &mut ClipJob, steps: &Progress, report: &impl Fn(DiskReport)) {
     let (id, kind) = (job.draft.id, job.draft.kind);
     report(DiskReport::Clip { id, kind, result: write_clip(job, steps) });
+    // The next clip may be hours away: nothing of the catalogue stays in memory for it.
+    job.library.rest();
 }
 
 /// What the library holds of the auto clips of the local `day`, per game: one scan.
-fn held_today(paths: &AppPaths, day: i64, utc_offset_minutes: i32) -> Vec<(GameId, ByteSize)> {
-    let scan = library::scan(paths);
+fn held_today(library: &Catalogue, day: i64, utc_offset_minutes: i32) -> Vec<(GameId, ByteSize)> {
+    let scan = library::scan(library);
     let clips =
         scan.entries.iter().map(|e| (e.sidecar.kind, &e.sidecar.game, e.sidecar.created, e.size));
     budget::held(clips, day, utc_offset_minutes)
@@ -267,7 +270,7 @@ fn write_clip(job: &mut ClipJob, steps: &Progress) -> Result<SavedClip, String> 
     let local = job.draft.created.with_offset_minutes(job.utc_offset_minutes);
     // The name is held until the clip stands there with its sidecar.
     let NewClipPath { name, fell_back } =
-        library::new_clip_path_or_fallback(&job.paths, &sidecar, local)
+        library::new_clip_path_or_fallback(&job.library.paths(), &sidecar, local)
             .map_err(|e| e.to_string())?;
     let path = name.video();
     if let Some(fell_back) = &fell_back {
@@ -301,7 +304,7 @@ fn write_clip(job: &mut ClipJob, steps: &Progress) -> Result<SavedClip, String> 
     }
     let written = Written { duration: summary.duration, bytes: summary.bytes, samples: &counts };
     sidecar::complete(&mut sidecar, &job.tracks, &written, job.draft.bitrate.is_none());
-    let entry = library::write_new(&sidecar, path).map_err(|e| e.to_string())?;
+    let entry = library::write_new(&job.library, &sidecar, path).map_err(|e| e.to_string())?;
     Ok(SavedClip { entry, fell_back, end_missing: job.end_missing })
 }
 
@@ -348,6 +351,7 @@ mod tests {
 
     use bsp_model::time::WallTime;
     use bsp_store::AppPaths;
+    use bsp_store::library::catalogue::Catalogue;
 
     use super::{DiskJob, DiskThread, Progress};
     use crate::clips::platform::probes::thread_priorities;
@@ -363,7 +367,7 @@ mod tests {
         let local_now = WallTime::from_unix_millis(1_700_000_000_000);
         assert!(disk.submit(DiskJob::Startup {
             recovers: true,
-            paths,
+            library: Catalogue::of(&paths),
             local_now,
             utc_offset_minutes: 0
         }));

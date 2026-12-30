@@ -12,8 +12,11 @@ use tracing_subscriber::fmt::MakeWriter;
 
 use bsp_model::addon::AddonId;
 use bsp_model::clip::kinds::{label_of, mark_of};
+use bsp_model::clip::overlay::films::test_support::picture;
+use bsp_model::clip::overlay::films::{Entry, FilmId};
 use bsp_model::clip::{
-    ClipCopy, ClipKind, ClipMarker, SIDECAR_VERSION, Sidecar, VideoCodec, VideoInfo,
+    ClipCopy, ClipKind, ClipMarker, Films, InputOverlay, SIDECAR_VERSION, Sidecar, VideoCodec,
+    VideoInfo,
 };
 use bsp_model::event::{Confidence, EventSource, Mark};
 use bsp_model::game::GameId;
@@ -22,7 +25,7 @@ use bsp_model::time::{TimeSpan, WallTime};
 use bsp_model::units::{Bitrate, ByteSize, FrameRate};
 
 use crate::AppPaths;
-use crate::library::ClipEntry;
+use crate::library::{ClipEntry, ClipFiles};
 
 /// A sidecar of `kind` for `game`, created `created_ms` after the epoch.
 pub(crate) fn sidecar(id: u128, game: &str, kind: ClipKind, created_ms: i64) -> Sidecar {
@@ -57,12 +60,20 @@ pub(crate) fn sidecar(id: u128, game: &str, kind: ClipKind, created_ms: i64) -> 
         copies: Vec::new(),
         brought_back: false,
         moved_from: Vec::new(),
+        interrupted: None,
         input_removed: false,
         ext: std::collections::BTreeMap::new(),
         collections: Vec::new(),
         rounds: Vec::new(),
         matches: Vec::new(),
     }
+}
+
+/// The look of a clip of its own with the pictures `ids`, as its sidecar names them.
+pub(crate) fn films(ids: &[FilmId]) -> InputOverlay {
+    let film = |id: &FilmId| Entry::Film(Box::new(picture(*id, "Logo")));
+    let films = Films { all: ids.iter().map(film).collect(), order: Vec::new() };
+    InputOverlay { films, ..InputOverlay::default() }
 }
 
 /// A marker of the kind `kind` at `secs`, from a game's API.
@@ -130,6 +141,7 @@ pub(crate) fn entry(sidecar: Sidecar, size: ByteSize) -> ClipEntry {
         modified: sidecar.created,
         size,
         sidecar,
+        files: ClipFiles::default(),
     }
 }
 
@@ -216,8 +228,13 @@ impl Scratch {
 
     /// Data folders inside the scratch folder.
     pub(crate) fn paths(&self) -> AppPaths {
-        AppPaths::new(self.root.join("config"), self.root.join("local"), self.root.join("clips"))
+        paths_in(&self.root)
     }
+}
+
+/// The data folders inside the scratch folder `root` of a test, for the process it starts.
+pub(crate) fn paths_in(root: &Path) -> AppPaths {
+    AppPaths::new(root.join("config"), root.join("local"), root.join("clips"))
 }
 
 impl Drop for Scratch {

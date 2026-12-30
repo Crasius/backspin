@@ -41,6 +41,7 @@
 //! - **The end card** (`full`): the Viewer in full screen that stops on the clip's last frame
 //!   shows it; its countdown or Play next opens the next clip playing.
 
+use bsp_model::game::GameId;
 use bsp_model::time::TimeSpan;
 use egui::{Context, Event, Id, Rangef};
 use ui_player::{Listening, Player, PlayerState, Speed};
@@ -104,6 +105,8 @@ pub(super) enum Intent {
     Export(usize),
     /// "Edit presets…" under the Export list.
     EditPresets,
+    /// "Settings" beside "Look of": for this game or for all games, with this part picked.
+    Settings(Option<GameId>, ui_overlay::Part),
     /// Trim's "Trim this clip": its question opens.
     AskCut,
     ConfirmCut,
@@ -300,6 +303,16 @@ pub(super) fn apply(editor: &mut Editor, ctx: &Context) {
             Intent::CancelExport => overlay::export::cancel(editor),
             Intent::Export(at) => presets::ask(editor, at),
             Intent::EditPresets => editor.actions.push(EditorAction::EditPresets),
+            Intent::Settings(game, part) => {
+                let clip = editor.session.as_ref().map(|session| session.entry.id);
+                let at = overlay::time_shown(&editor.player);
+                editor.actions.extend(clip.map(|clip| EditorAction::OverlaySettings {
+                    clip,
+                    at,
+                    game,
+                    part,
+                }));
+            }
             Intent::AskCut => files::ask_cut(editor),
             Intent::ConfirmCut => files::cut(editor),
             Intent::RenameTo(title) => files::rename(editor, &title),

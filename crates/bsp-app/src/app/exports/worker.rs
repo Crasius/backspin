@@ -7,7 +7,7 @@
 //!   the next one is paused, also while that one is still being got ready ([`Said`]): nothing of it stays
 //!   beside a game. "Save with overlay" has a
 //!   worker for its one job ([`start`]), which holds the new clip's name for as long as it runs.
-//! - **The layers** add-ons draw over the clip are a file the worker reads ([`super::layers`]).
+//! - **What lies over the clip** is a file the worker reads ([`super::layers`]).
 //! - **The queue's worker** ([`Processes`], behind [`Workers`] so the tests start none): a thread per
 //!   export (`bsp-app-export`) picks the new file's free name in the Exports folder, gives the worker its
 //!   job and hears its notices. Everything it learns goes through [`Tell`], which wakes the window;
@@ -27,7 +27,7 @@ use bsp_ipc::{Asked, ExportFailure, ExportJob, ExportNotice, Standing, Words, Wo
 use bsp_model::settings::export_file_name;
 use bsp_store::library::ClipName;
 
-use super::layers::{ForClip, Layers, NoLayers, Stop};
+use super::layers::{Layers, NoLayers, Stop};
 use super::queue::{Order, Told, Word};
 use crate::platform;
 
@@ -232,8 +232,7 @@ fn supervise(
     let destination = order.folder.join(name);
     tell(Told::Named(destination.clone()));
     let mut drawn = None;
-    if let Some(overlay) = make.overlay.clone() {
-        let clip = ForClip { source: order.source.clone(), range: order.range, overlay };
+    if let Some(clip) = make.over.clone() {
         match layers.gather(clip, dir, |stop| said.waits(stop)) {
             Ok(file) => drawn = file,
             // A copy of a clip whose track does not read is the clip without it.

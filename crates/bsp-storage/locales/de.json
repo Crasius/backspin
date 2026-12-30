@@ -69,6 +69,7 @@
     "not_sent": "Die Datei für den Link wurde nicht hochgeladen: {error}.",
     "disk_full": "Der Datenträger ist voll, deshalb ließ sich die Datei für den Link nicht erstellen.",
     "no_encoder": "Deine Grafikkarte kann diese Kopie gerade nicht erstellen.",
+    "film": "Das Bild „{title}“ über dem Clip fehlt oder lässt sich nicht lesen. Entferne es vom Clip oder füge es neu hinzu.",
     "failed": "Die Datei für den Link ließ sich nicht erstellen.",
     "original_instead": "{why} Teile den Clip stattdessen in Originalqualität.",
     "watched": "über seinen Link wird er dort noch angesehen"

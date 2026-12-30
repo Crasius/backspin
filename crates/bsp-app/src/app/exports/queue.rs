@@ -28,10 +28,12 @@
 use std::path::{Path, PathBuf};
 
 use bsp_ipc::{ExportFailure, ExportNotice, ExportStep, SoundAsk, VideoAsk};
-use bsp_model::clip::{InputOverlay, Trim};
+use bsp_model::clip::Trim;
 use bsp_model::settings::{Plan, PresetId};
 use bsp_model::time::{TimeSpan, Timestamp};
 use bsp_model::units::ByteSize;
+
+use super::layers::ForClip;
 
 /// How long a pass must have run before the queue tells the time left (module doc).
 pub const MEASURED: TimeSpan = TimeSpan::from_secs(2);
@@ -69,8 +71,8 @@ pub struct Order {
 pub struct Make {
     pub video: VideoAsk,
     pub sound: SoundAsk,
-    /// The overlay to burn in, as the clip shows it.
-    pub overlay: Option<InputOverlay>,
+    /// What lies over the clip then and is burnt in.
+    pub over: Option<ForClip>,
 }
 
 /// Why a job did not finish.

@@ -16,6 +16,8 @@
 //!   block's mean colour and alpha. A pixel the layer leaves clear changes nothing. The colour goes
 //!   through the BT.709 matrix the recorder's conversion writes. Layers lie in one buffer on the
 //!   card, and only a layer that changed is sent again ([`Composer::set_layer`]).
+//! - **A film** ([`Composer::set_film`]) is a layer the card draws itself, into the same buffer: its
+//!   place there is made once, and a new picture of it sends nothing.
 //! - **Order.** The layers stand on the picture at its own size and are scaled with it, so they are
 //!   where the editor shows them at any size.
 //! - **A second pass where layers are scaled.** The first puts them on the picture at its own size, in
@@ -35,6 +37,7 @@ use bsp_model::units::FrameSize;
 use windows::Win32::Graphics::Direct3D11::ID3D11ShaderResourceView;
 
 use crate::error::GpuError;
+use crate::film::{FilmPass, FilmPicture, Stands};
 use crate::platform::buffers::RawBuffer;
 use crate::platform::compute::{ComputeShader, ConstantBuffer, Pass, dispatch};
 use crate::platform::texture::Halfway;
@@ -177,6 +180,8 @@ pub struct Composer {
     axes: RawBuffer,
     pixels: RawBuffer,
     places: Vec<Place>,
+    /// Draws the layers that are films; none until the first.
+    films: Option<FilmPass>,
     laid: Option<Laid>,
 }
 
@@ -202,6 +207,7 @@ impl Composer {
             axes,
             pixels: RawBuffer::new(device, 0)?,
             places: Vec::new(),
+            films: None,
             laid: None,
         })
     }
@@ -218,12 +224,7 @@ impl Composer {
         index: usize,
         layer: Option<Layer<'_>>,
     ) -> Result<(), GpuError> {
-        if index >= MAX_LAYERS {
-            return Err(GpuError::Unsupported("more layers than a pass takes"));
-        }
-        if self.places.len() <= index {
-            self.places.resize(index + 1, Place::default());
-        }
+        self.know(index)?;
         let mut entry = [0; 5];
         if let Some(layer) = layer {
             let [width, height] = layer.size;
@@ -237,11 +238,55 @@ impl Composer {
             self.pixels.write(device, at, layer.pixels);
             entry = [layer.origin[0], layer.origin[1], width, height, at];
         }
-        let words = LAYERS + index * LAYER_WORDS;
-        put(&mut self.words, words, &entry);
-        let count = u32::try_from(self.places.len()).unwrap_or(0);
-        put(&mut self.words, LAYER_COUNT, &[count]);
-        self.is_stale = true;
+        self.set(LAYERS + index * LAYER_WORDS, &entry);
+        Ok(())
+    }
+
+    /// Draws `picture` as layer `index`, where it `stands` on the pictures at their own size, from the
+    /// next one on; `None` takes it off, and so does a place beside them. One that shows the same picture
+    /// in the same place needs no call.
+    pub fn set_film(
+        &mut self,
+        device: &GpuDevice,
+        index: usize,
+        film: Option<(FilmPicture<'_>, &Stands)>,
+    ) -> Result<(), GpuError> {
+        self.know(index)?;
+        let place = film.and_then(|(_, stands)| stands.on(self.composition.from));
+        let Some(((picture, stands), place)) = film.zip(place) else {
+            self.set(LAYERS + index * LAYER_WORDS, &[0; 5]);
+            return Ok(());
+        };
+        let mut films = match self.films.take() {
+            Some(films) => films,
+            None => FilmPass::new(device)?,
+        };
+        let FrameSize { width, height } = place.size;
+        // At most 16384 pixels a side, four bytes each.
+        let bytes = usize::try_from(u64::from(width) * u64::from(height) * 4).unwrap_or(usize::MAX);
+        let at = self.room(device, index, bytes)?;
+        if self.pixels.uav_slot().is_none() {
+            let own = RawBuffer::to_draw_into(device, self.pixels.bytes())?;
+            own.copy(device, 0, (&self.pixels, 0, self.pixels.bytes()));
+            self.pixels = own;
+        }
+        let drawn = films.draw_layer(device, picture, (stands, place), (&self.pixels, at));
+        self.films = Some(films);
+        drawn?;
+        let [left, top] = place.origin;
+        self.set(LAYERS + index * LAYER_WORDS, &[left, top, width, height, at]);
+        Ok(())
+    }
+
+    /// Has a place for layer `index`, and for those before it.
+    fn know(&mut self, index: usize) -> Result<(), GpuError> {
+        if index >= MAX_LAYERS {
+            return Err(GpuError::Unsupported("more layers than a pass takes"));
+        }
+        if self.places.len() <= index {
+            self.places.resize(index + 1, Place::default());
+            self.set(LAYER_COUNT, &[u32::try_from(index + 1).unwrap_or(0)]);
+        }
         Ok(())
     }
 
@@ -263,14 +308,18 @@ impl Composer {
             at = at.checked_add(place.room).ok_or(GpuError::Unsupported("layers of 4 GB"))?;
         }
         if at > self.pixels.bytes() {
-            let larger = RawBuffer::new(device, at)?;
+            let larger = if self.pixels.uav_slot().is_some() {
+                RawBuffer::to_draw_into(device, at)?
+            } else {
+                RawBuffer::new(device, at)?
+            };
             for (new, old) in places.iter().zip(&self.places) {
                 larger.copy(device, new.at, (&self.pixels, old.at, old.room));
             }
             self.pixels = larger;
         }
         for (index, place) in places.iter().enumerate() {
-            put(&mut self.words, LAYERS + index * LAYER_WORDS + 4, &[place.at]);
+            self.set(LAYERS + index * LAYER_WORDS + 4, &[place.at]);
         }
         let own = places.get(index).map_or(0, |place| place.at);
         self.places = places;

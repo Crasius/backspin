@@ -9,7 +9,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bsp_i18n::{Kept, Text, text};
-use bsp_model::clip::Sidecar;
+use bsp_model::clip::overlay::films::FilmId;
+use bsp_model::clip::{Films, Sidecar};
 use bsp_model::ids::ClipId;
 use bsp_store::library::{ClipEntry, DeleteOutcome, Trigger};
 use ui_editor::ClipFiles;
@@ -71,8 +72,8 @@ impl Writes for Guarded<dyn Writes> {
         self.writes.delete(entry, trigger)
     }
 
-    fn write_picture(&self, video: &Path, jpeg: &[u8]) -> io::Result<()> {
-        self.writes.write_picture(video, jpeg)
+    fn write_picture(&self, clip: ClipId, video: &Path, jpeg: &[u8]) -> io::Result<()> {
+        self.writes.write_picture(clip, video, jpeg)
     }
 }
 
@@ -90,9 +91,9 @@ impl ClipFiles for Guarded<dyn ClipFiles> {
         self.writes.rename(entry, title)
     }
 
-    fn delete(&self, entries: &[ClipEntry], trigger: Trigger<'_>) -> io::Result<DeleteOutcome> {
-        entries.iter().try_for_each(|entry| self.held.check(entry.id))?;
-        self.writes.delete(entries, trigger)
+    fn delete(&self, entry: &ClipEntry, trigger: Trigger<'_>) -> io::Result<DeleteOutcome> {
+        self.held.check(entry.id)?;
+        self.writes.delete(entry, trigger)
     }
 
     fn save_trimmed(&self, plan: ExportPlan, source: &Path) -> Result<ClipEntry, Kept> {
@@ -114,6 +115,22 @@ impl ClipFiles for Guarded<dyn ClipFiles> {
 
     fn remove_input(&self, entry: &ClipEntry) -> io::Result<ClipEntry> {
         self.writes.remove_input(entry)
+    }
+
+    fn add_film(&self, entry: &ClipEntry, id: FilmId, png: &[u8]) -> io::Result<()> {
+        self.writes.add_film(entry, id, png)
+    }
+
+    fn give_films(&self, entry: &ClipEntry, films: &Films) -> io::Result<()> {
+        self.writes.give_films(entry, films)
+    }
+
+    fn share_films(&self, entry: &ClipEntry, films: &Films) -> io::Result<()> {
+        self.writes.share_films(entry, films)
+    }
+
+    fn remove_films(&self, entry: &ClipEntry, films: &[FilmId]) -> io::Result<ClipEntry> {
+        self.writes.remove_films(entry, films)
     }
 
     fn export_overlay(

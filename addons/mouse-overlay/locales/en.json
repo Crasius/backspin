@@ -36,9 +36,6 @@
   },
   "search": "look plate ink heat trail",
   "customize": "Customize the mouse overlay",
-  "tray": {
-    "trail": "{mode}, trail {trail_ms} s"
-  },
   "mouse": {
     "place": "Place",
     "size": "Size",

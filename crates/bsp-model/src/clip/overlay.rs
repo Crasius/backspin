@@ -3,9 +3,11 @@
 //! themselves are in the clip's companion file `<stem>.bspinput` (`bsp-input`); this is only what
 //! the user chose.
 //!
-//! - **One overlay, its layers.** [`InputOverlay`] has one switch for the clip and what the user
-//!   chose for each layer an add-on draws ([`LayerLook`]), by `<add-on>/<contribution>`: its own
+//! - **One overlay, its layers.** [`InputOverlay`] has one switch for what add-ons draw and what the user
+//!   chose for each layer of theirs ([`LayerLook`]), by `<add-on>/<contribution>`: its own
 //!   switch, place and style. A layer without an entry stands as its add-on says.
+//! - **The user's own pictures and videos** are part of it ([`films`]), each with a switch of its own alone, and
+//!   so is the order all of it lies in.
 //! - **Place.** A layer's centre and a height as fractions of the picture in [`PLACE_UNIT`]ths
 //!   ([`Place`]), so it holds at every window size and in an export. A square layer's height is its
 //!   side. A layer of pieces has the height of one unit of its grid, so another set of pieces keeps
@@ -28,8 +30,10 @@
 //!
 //! - [`look`]: the look values and the presets of the file.
 //! - [`keys`]: key positions, key sets and the caps.
+//! - [`films`]: the user's own pictures and videos, which are no add-on's drawings but files.
 
 pub mod file;
+pub mod films;
 pub mod keys;
 mod layers;
 pub mod look;
@@ -40,6 +44,7 @@ use serde::de::IgnoredAny;
 use serde::{Deserialize, Deserializer, Serialize};
 
 pub use file::{File, KeysPart, KeysStyle, MousePart, MouseStyle};
+pub use films::Films;
 pub use keys::{Cap, CapCell, CapKey, CapPlace, CapPreset, KeyPos, KeySet, MouseCap};
 pub use look::{
     Backdrop, CapLook, DepthShows, KeyFont, KeysBackdrop, KeysLook, KeysPreset, MouseLook,
@@ -88,14 +93,16 @@ pub fn height_at(default: u16, percent: u16) -> u16 {
     u16::try_from((u32::from(default) * percent + 50) / 100).unwrap_or(u16::MAX)
 }
 
-/// The layers over a clip, or a default for clips (module doc). Off by default: they show when the
-/// user turns them on for a clip or as a game's default.
+/// The layers over a clip, or a default for clips (module doc). What add-ons draw is off by default: it shows
+/// when the user turns it on for a clip or as a game's default.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "File", into = "File")]
 pub struct InputOverlay {
     pub on: bool,
     /// What the user chose, by `<add-on>/<contribution>`.
     pub layers: BTreeMap<String, LayerLook>,
+    /// What the user laid there themselves, whether [`Self::on`] or not.
+    pub films: Films,
 }
 
 impl Default for InputOverlay {

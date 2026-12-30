@@ -3,7 +3,7 @@
 
 use backspin::prelude::*;
 
-use crate::{Workbench, page_intro};
+use crate::page_intro;
 
 struct Command {
     id: &'static str,
@@ -60,14 +60,21 @@ const COMMANDS: &[Command] = &[
 
 const PALETTE_WIDTH: f32 = 640.0;
 
-impl Workbench {
-    pub fn palette_page(&self) -> View {
+/// All commands, found by typing a few letters.
+#[component]
+pub struct CommandPalette {
+    query: State<String>,
+    last_command: State<Option<&'static str>>,
+}
+
+impl Component for CommandPalette {
+    fn view(&self) -> View {
         let intro = page_intro(
             "Command Palette",
             "Filter commands by name, walk results with arrows while typing, press Enter to run.",
         );
         // The arrows walk the lines while the user types, and Enter runs the marked one.
-        let palette = finder(&self.palette_query, self.palette_lines())
+        let palette = finder(&self.query, self.palette_lines())
             .placeholder("Type a command...")
             .named("Command search")
             .focused();
@@ -75,16 +82,18 @@ impl Workbench {
             column((
                 intro.max_width(PALETTE_WIDTH).stands(Align::Center),
                 card(palette).max_width(PALETTE_WIDTH).width(share(1.0)).stands(Align::Center),
-                self.palette_last_command.get().map(ran_banner),
+                self.last_command.get().map(ran_banner),
             ))
             .gap(Space::Medium)
             .pad(Space::Large)
             .align(Align::Center),
         )
     }
+}
 
+impl CommandPalette {
     fn palette_lines(&self) -> Vec<View> {
-        let query = self.palette_query.get();
+        let query = self.query.get();
         let found: Vec<&Command> =
             COMMANDS.iter().filter(|command| matches_query(command.label, &query)).collect();
         if found.is_empty() {
@@ -104,7 +113,7 @@ impl Workbench {
 
     fn run_command(&self, id: &'static str) {
         let command = COMMANDS.iter().find(|command| command.id == id);
-        self.palette_last_command.set(command.map(|command| command.label));
+        self.last_command.set(command.map(|command| command.label));
     }
 }
 
@@ -134,7 +143,9 @@ fn command_line(command: &Command, query: &str) -> View {
     .gap(Space::Medium)
     .align(Align::Center)
     .pad(Pads::of(10.0, 8.0));
-    pressable(command.label, face).on_click(Workbench::run_command.with(command.id)).key(command.id)
+    pressable(command.label, face)
+        .on_click(CommandPalette::run_command.with(command.id))
+        .key(command.id)
 }
 
 /// Whether the letters of the query stand in the label in this order, others between them or not.

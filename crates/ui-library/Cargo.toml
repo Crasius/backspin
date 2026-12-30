@@ -35,6 +35,8 @@ serde.workspace = true
 # The add-on for collections and tags at work on the page (`tests/walkthrough/stage.rs`).
 bsp-addon-stage.workspace = true
 organise.workspace = true
+# What its rail costs a user with many collections (`tests/organise_rail.rs`).
+backspin.workspace = true
 bsp-i18n = { workspace = true, features = ["test-support"] }
 bsp-model = { workspace = true, features = ["test-support"] }
 # Stills decode on the pattern backend in the tests.

@@ -14,9 +14,10 @@ use bsp_model::clip::{ClipCopy, Sidecar};
 use serde_json::{Map, Value};
 
 use super::{ClipName, file_stem_for};
+use crate::atomic;
+use crate::library::catalogue::Catalogue;
 use crate::library::patch::{BROUGHT_BACK, came_back, raise_version};
-use crate::library::{ClipEntry, catalogue, input, picture, read_listed};
-use crate::{AppPaths, atomic};
+use crate::library::{ClipEntry, input, picture, read_listed};
 
 /// What lies beside the video of a clip on a target, as far as it is there.
 #[derive(Clone, Copy, Debug, Default)]
@@ -30,7 +31,7 @@ pub struct Beside<'a> {
 /// The caller looked that no clip of the library has this id. The sidecar goes last, so whoever
 /// finds it finds the others.
 pub fn add_remote(
-    paths: &AppPaths,
+    library: &Catalogue,
     json: &[u8],
     (name, beside): (&str, Beside<'_>),
     copy: &ClipCopy,
@@ -46,16 +47,16 @@ pub fn add_remote(
     raise_version(&mut file);
     let stem = file_stem_for(name).unwrap_or_else(|| sidecar.id.to_string());
     // Held until its sidecar stands: two clips of one name may join at once.
-    let name = ClipName::take(&paths.game_dir(&sidecar.game)?, &stem)?;
+    let name = ClipName::take(&library.paths().game_dir(&sidecar.game)?, &stem)?;
     let video_path = name.video();
     if let Some(picture) = beside.picture {
-        atomic::write(&picture::picture_path(video_path), picture)?;
+        atomic::write_new(&picture::picture_path(video_path), picture)?;
     }
     if let Some(input) = beside.input.filter(|_| !sidecar.input_removed) {
-        atomic::write(&input::input_path(video_path), input)?;
+        atomic::write_new(&input::input_path(video_path), input)?;
     }
-    atomic::write_json(&video_path.with_extension("json"), &Value::Object(file))?;
-    catalogue::step(&[video_path]);
+    atomic::write_new_json(&video_path.with_extension("json"), &Value::Object(file))?;
+    library.step(&[video_path]);
     read_listed(video_path)
 }
 
@@ -93,10 +94,10 @@ mod tests {
         let json = serde_json::to_vec(&json).unwrap();
         let copy = copy_of(&entry(own.clone(), ByteSize::from_bytes(5)), true);
 
-        let game = paths.game_dir(&own.game).unwrap();
+        let (library, game) = (Catalogue::of(&paths), paths.game_dir(&own.game).unwrap());
         fs::write(game.join("Clutch 1.json"), b"{}").unwrap();
         let beside = Beside { picture: Some(b"jpeg"), input: Some(b"track") };
-        let added = add_remote(&paths, &json, ("Clutch 1", beside), &copy).unwrap();
+        let added = add_remote(&library, &json, ("Clutch 1", beside), &copy).unwrap();
         assert_eq!(added.video_path, game.join("Clutch 1 (2).mp4"), "a taken name stays");
         assert_eq!(fs::read(picture::picture_path(&added.video_path)).unwrap(), b"jpeg");
         assert_eq!(fs::read(input::input_path(&added.video_path)).unwrap(), b"track");
@@ -105,15 +106,15 @@ mod tests {
         assert!(!added.sidecar.brought_back);
         let file: Value = serde_json::from_slice(&fs::read(&added.sidecar_path).unwrap()).unwrap();
         assert_eq!(file["from_a_newer_version"], 7);
-        assert_eq!(scan(&paths).remote_only, [added]);
+        assert_eq!(scan(&Catalogue::of(&paths)).remote_only, [added]);
 
         let removed = Sidecar { id: ClipId::from_u128(3), input_removed: true, ..own };
         let json_of_it = serde_json::to_vec(&removed).unwrap();
-        let without = add_remote(&paths, &json_of_it, ("Quiet", beside), &copy).unwrap();
+        let without = add_remote(&library, &json_of_it, ("Quiet", beside), &copy).unwrap();
         assert!(!input::input_path(&without.video_path).exists(), "it lies there, but was removed");
 
-        let out = add_remote(&paths, &json, ("../../up", Beside::default()), &copy).unwrap();
+        let out = add_remote(&library, &json, ("../../up", Beside::default()), &copy).unwrap();
         assert_eq!(out.video_path.parent(), Some(&*game), "a name leads out of no folder");
-        assert!(add_remote(&paths, b"[]", ("x", Beside::default()), &copy).is_err());
+        assert!(add_remote(&library, b"[]", ("x", Beside::default()), &copy).is_err());
     }
 }

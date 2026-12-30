@@ -44,6 +44,7 @@ use bsp_model::clip::{ClipCopy, ClipKind};
 use bsp_model::ids::ClipId;
 use bsp_model::time::{Clock, TimeSpan};
 use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::picture::{Moment, PICTURE_WIDTH, Stamp};
 use bsp_store::library::{self, ClipEntry, CopyPatch, picture, strip};
 
@@ -62,6 +63,7 @@ const FILE_SKIP: TimeSpan = TimeSpan::from_secs(3600);
 /// What a worker works with.
 pub(super) struct Bench {
     pub(super) paths: AppPaths,
+    pub(super) library: Arc<Catalogue>,
     pub(super) clock: Arc<dyn Clock>,
     pub(super) target: Arc<dyn Target>,
     pub(super) files: Files,
@@ -197,6 +199,7 @@ fn measure(bench: &Bench, address: &Address) -> Result<LineMeasurement, MeasureE
 /// Sends what changed beside `video` (`crate::beside`).
 fn send_beside(bench: &Bench, video: &Path) -> Result<(), Failure> {
     let sender = Sender {
+        library: &bench.library,
         addon: &bench.addon,
         target_id: &bench.target_id,
         target: bench.target.as_ref(),
@@ -221,7 +224,7 @@ fn copy(bench: &Bench, entry: &ClipEntry) -> Result<Stored, Failure> {
     forget_journal_of(copy_of(bench, entry).as_ref(), &journal)
         .map_err(|error| file_failure(bench.words.no_journal(error.to_string())))?;
     if bench.words.kind().makes_pictures() {
-        keep_picture(bench.clock.as_ref(), entry, "the upload");
+        keep_picture((&bench.library, bench.clock.as_ref()), entry, "the upload");
     }
     let copy = transfer
         .upload_clip(&ClipUpload {
@@ -239,7 +242,7 @@ fn copy(bench: &Bench, entry: &ClipEntry) -> Result<Stored, Failure> {
     let copy = copy.in_place_of(before);
     let of_us = |copy: &CloudCopy| copy.clone().into_copy_of(bench.addon.clone(), &bench.label);
     let was = of_us(&copy);
-    let recorded = record(entry, was.clone())
+    let recorded = record(&bench.library, entry, was.clone())
         .map_err(|error| file_failure(kept!("work.no_sidecar", error = error.to_string())))?;
     if let Err(error) = journal::remove(&journal) {
         tracing::warn!("The journal of clip {} stays: {error}", entry.id);
@@ -251,7 +254,9 @@ fn copy(bench: &Bench, entry: &ClipEntry) -> Result<Stored, Failure> {
         if let Err(error) = tidied {
             // The copy goes on naming it, so the job for what changed tries again and tells the user.
             tracing::info!("The replaced copy of clip {} is not gone yet: {error}", entry.id);
-        } else if let Err(error) = library::patch_copy(&entry.sidecar_path, entry.id, &patch) {
+        } else if let Err(error) =
+            library::patch_copy(&bench.library, &entry.sidecar_path, entry.id, &patch)
+        {
             tracing::warn!("Clip {} still names its replaced copy: {error}", entry.id);
         }
     }
@@ -274,9 +279,9 @@ fn forget_journal_of(recorded: Option<&CloudCopy>, journal: &Path) -> io::Result
 }
 
 /// Writes `copy` into the sidecar of `entry`; the entry as it is now.
-fn record(entry: &ClipEntry, copy: ClipCopy) -> io::Result<ClipEntry> {
+fn record(library: &Catalogue, entry: &ClipEntry, copy: ClipCopy) -> io::Result<ClipEntry> {
     let patch = CopyPatch::Record(copy);
-    library::patch_copy(&entry.sidecar_path, entry.id, &patch)?;
+    library::patch_copy(library, &entry.sidecar_path, entry.id, &patch)?;
     library::read_entry(&entry.video_path)
 }
 
@@ -288,7 +293,13 @@ fn release(bench: &Bench, entry: &ClipEntry, copy: &CloudCopy) -> bool {
     }
     keep_strip(&bench.paths, entry);
     let why = "the copy is checked and the add-on is set to remove";
-    match release_copy(bench.target.as_ref(), copy, (AfterUpload::Remove, &still), entry, why) {
+    match release_copy(
+        (&bench.library, bench.target.as_ref()),
+        copy,
+        (AfterUpload::Remove, &still),
+        entry,
+        why,
+    ) {
         Ok(()) => true,
         Err(kept) => {
             tracing::info!("The video of clip {} stays on this PC: {kept}", entry.id);
@@ -331,15 +342,15 @@ fn keep_strip_with(
 /// Makes the picture of `entry` beside it on the GPU's decoder when it has none or a
 /// stale one, for `by` (module doc, A clip); a failure of it is logged, never raised: the copy
 /// and the move go on, and the card shows the poster.
-pub(super) fn keep_picture(clock: &dyn Clock, entry: &ClipEntry, by: &str) {
-    keep_picture_with(clock, entry, by, |video, moment| {
+pub(super) fn keep_picture(with: (&Catalogue, &dyn Clock), entry: &ClipEntry, by: &str) {
+    keep_picture_with(with, entry, by, |video, moment| {
         bsp_decode::stills::thumbnail(video, moment.at, moment.earliest, PICTURE_WIDTH)
     });
 }
 
 /// [`keep_picture`] with the frame `still` makes of the video at a moment.
 fn keep_picture_with(
-    clock: &dyn Clock,
+    (library, clock): (&Catalogue, &dyn Clock),
     entry: &ClipEntry,
     by: &str,
     still: impl FnOnce(&Path, Moment) -> Result<RgbaImage, StillError>,
@@ -352,7 +363,7 @@ fn keep_picture_with(
     let made = still(&entry.video_path, stamp.moment).map_err(io::Error::other).and_then(|image| {
         picture::log_made(entry.id, &entry.video_path, stamp, by, clock.now() - started);
         let jpeg = picture::encode(image.width, image.height, &image.pixels, stamp)?;
-        picture::write_picture(&entry.video_path, &jpeg)
+        picture::write_picture(library, entry.id, &entry.video_path, &jpeg)
     });
     if let Err(error) = made {
         tracing::info!("No picture of clip {} is made: {error}", entry.id);
@@ -408,7 +419,7 @@ mod tests {
     }
 
     /// A clip of the fixture on a temp disk: its entry and the folders around it.
-    fn clip_on_disk(name: &str) -> (TempDir, AppPaths, ClipEntry) {
+    fn clip_on_disk(name: &str) -> (TempDir, Arc<Catalogue>, ClipEntry) {
         let dir = TempDir::new(name);
         let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
         let video = dir.join("clip.mp4");
@@ -421,15 +432,17 @@ mod tests {
         .unwrap();
         // An id of this process: the clip's lock is named by it and shared by the whole session.
         sidecar.id = ClipId::from_u128(u128::from(std::process::id()) << 64);
-        library::write_new(&sidecar, &video).unwrap();
+        let library = Catalogue::of(&paths);
+        library::write_new(&library, &sidecar, &video).unwrap();
         let entry = library::read_entry(&video).unwrap();
-        (dir, paths, entry)
+        (dir, library, entry)
     }
 
     /// The strip of a clip is made by the GPU's decoder; the pattern backend stands in for it.
     #[test]
     fn the_kept_strip_is_made_by_the_gpu_decoder() {
-        let (_dir, paths, entry) = clip_on_disk("copies-strip-kept");
+        let (_dir, library, entry) = clip_on_disk("copies-strip-kept");
+        let paths = library.paths();
         keep_strip(&paths, &entry);
         let dir = paths.kept_strips_dir().unwrap();
         assert!(strip::kept_path(&dir, entry.id, entry.size.as_bytes()).exists());
@@ -511,22 +524,22 @@ mod tests {
     /// made again.
     #[test]
     fn the_upload_keeps_a_current_picture_beside_the_clip() {
-        let (_dir, _paths, entry) = clip_on_disk("copies-picture-kept");
+        let (_dir, library, entry) = clip_on_disk("copies-picture-kept");
         let wall = WallTime::from_unix_millis(1);
         let clock = ManualClock::new(Timestamp::from_hns(1), wall);
-        keep_picture(&clock, &entry, "the upload");
+        keep_picture((&library, &clock), &entry, "the upload");
         let stored = picture::read_stored(&entry.video_path, Stamp::of(&entry));
         assert!(stored.is_some(), "made on the GPU's decoder, with the clip's stamp");
-        let mut stale = entry.clone();
-        stale.sidecar.duration = TimeSpan::from_secs(30);
+        let longer = |sidecar: &mut Sidecar| sidecar.duration = TimeSpan::from_secs(30);
         let made = std::cell::Cell::new(0);
         let still = |_: &Path, _: Moment| {
             made.set(made.get() + 1);
             Ok(RgbaImage { width: 16, height: 9, pixels: vec![90; 16 * 9 * 4] })
         };
-        keep_picture_with(&clock, &entry, "the upload", still);
+        keep_picture_with((&library, &clock), &entry, "the upload", still);
         assert_eq!(made.get(), 0, "a current picture is not made again");
-        keep_picture_with(&clock, &stale, "the upload", still);
+        let stale = library::update_sidecar(&library, &entry, longer).unwrap();
+        keep_picture_with((&library, &clock), &stale, "the upload", still);
         assert_eq!(made.get(), 1, "a stale one is");
         assert!(picture::read_stored(&stale.video_path, Stamp::of(&stale)).is_some());
     }

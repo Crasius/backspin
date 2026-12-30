@@ -9,8 +9,9 @@ use std::sync::mpsc;
 
 use bsp_model::time::{ManualClock, Timestamp, WallTime};
 use bsp_store::AppPaths;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::picture::{self, Stamp};
-use bsp_store::library::{ClipEntry, scan, write_new};
+use bsp_store::library::{ClipEntry, scan};
 use ui_base::runtime::Background;
 
 use super::job::tests::{Scratch, counting};
@@ -24,12 +25,14 @@ const CARD: f32 = 300.0;
 fn sources(scratch: &Scratch, pictures: PictureSource) -> Sources {
     let root = &scratch.0;
     let paths = AppPaths::new(root.join("config"), root.join("local"), root.join("clips"));
+    let library = Catalogue::of(&paths);
     Sources {
         paths,
+        library: Arc::clone(&library),
         clock: Arc::new(ManualClock::new(Timestamp::from_hns(0), WallTime::from_unix_millis(0))),
         utc_offset_minutes: || 0,
         pictures,
-        writes: Arc::new(crate::sources::DiskWrites),
+        writes: Arc::new(crate::sources::DiskWrites { library }),
     }
 }
 
@@ -59,10 +62,9 @@ fn library(
     ids: std::ops::RangeInclusive<u128>,
 ) -> Vec<ClipEntry> {
     for id in ids {
-        let entry = scratch.clip(id, b"a clip without a picture");
-        write_new(&entry.sidecar, &entry.video_path).unwrap();
+        scratch.clip(id, b"a clip without a picture");
     }
-    scan(&sources.paths).entries
+    scan(&sources.library).entries
 }
 
 /// A context that counts the frames it is asked for.
@@ -84,7 +86,7 @@ fn is_pictured(entry: &ClipEntry) -> bool {
 #[test]
 fn the_missing_pictures_are_made_without_a_frame_and_a_start_with_none_missing_does_nothing() {
     let scratch = Scratch::new("store-fill");
-    let (maker, decodes) = counting();
+    let (maker, decodes) = counting(&scratch);
     let sources = sources(&scratch, maker.pictures);
     let clips = library(&scratch, &sources, 1..=3);
     let (ctx, wakes) = counting_wakes();
@@ -108,7 +110,7 @@ fn the_missing_pictures_wait_for_the_page_and_for_its_cards() {
     let scratch = Scratch::new("store-fill-waits");
     let (says, said) = mpsc::channel();
     let (goes, go) = mpsc::channel::<()>();
-    let (maker, _) = counting();
+    let (maker, _) = counting(&scratch);
     let go = std::sync::Mutex::new(go);
     let pictures: PictureSource = Arc::new(move |video: &Path, moment, width| {
         says.send(()).unwrap();
@@ -154,7 +156,7 @@ fn the_missing_pictures_wait_for_the_page_and_for_its_cards() {
 #[test]
 fn a_clip_that_gets_no_picture_is_tried_once() {
     let scratch = Scratch::new("store-fill-vain");
-    let (maker, decodes) = counting();
+    let (maker, decodes) = counting(&scratch);
     let pictures: PictureSource = {
         let decodes = decodes.clone();
         Arc::new(move |video: &Path, moment, width| {
@@ -184,7 +186,7 @@ fn a_clip_that_gets_no_picture_is_tried_once() {
 #[test]
 fn a_card_without_a_picture_decodes_its_clip_once() {
     let scratch = Scratch::new("store-one-decode");
-    let (maker, decodes) = counting();
+    let (maker, decodes) = counting(&scratch);
     let mut store = ThumbStore::new(&sources(&scratch, maker.pictures));
     let ctx = egui::Context::default();
     let background = Background::new(ctx.clone());
@@ -201,17 +203,17 @@ fn a_card_without_a_picture_decodes_its_clip_once() {
 #[test]
 fn a_brought_back_clip_asks_for_its_picture_again() {
     let scratch = Scratch::new("store-brought-back");
-    let (maker, decodes) = counting();
+    let (maker, decodes) = counting(&scratch);
     let sources = sources(&scratch, maker.pictures);
     let mut store = ThumbStore::new(&sources);
     let ctx = egui::Context::default();
     let background = Background::new(ctx.clone());
     let entry = copied(scratch.clip(1, b"a clip brought back"), "Backblaze B2");
-    write_new(&entry.sidecar, &entry.video_path).unwrap();
+    bsp_store::atomic::write_json(&entry.sidecar_path, &entry.sidecar).unwrap();
     let video = fs::read(&entry.video_path).unwrap();
     fs::remove_file(&entry.video_path).unwrap();
     let news = |store: &ThumbStore| {
-        scan(&sources.paths);
+        scan(&sources.library);
         store.look_for_missing();
         store.fill(true, &background.spawner());
         background.wait_idle();

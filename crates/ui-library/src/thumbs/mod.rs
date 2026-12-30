@@ -32,7 +32,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use bsp_model::ids::ClipId;
 use bsp_store::library::ClipEntry;
-use bsp_store::library::catalogue::Catalogue;
 use egui::{ColorImage, Context, TextureHandle, TextureId, TextureOptions, Vec2, vec2};
 use ui_base::runtime::{Holder, Spawner, TextureMemory};
 
@@ -111,7 +110,7 @@ impl ThumbStore {
         let (sender, arrivals) = mpsc::channel();
         let tier = DiskTier::Closed { paths: sources.paths.clone(), clock: sources.clock.clone() };
         let (tier, maker) = (Arc::new(Mutex::new(tier)), Maker::of(sources));
-        let fill = Fill::new(Catalogue::of(&sources.paths), tier.clone(), maker.clone());
+        let fill = Fill::new(sources.library.clone(), tier.clone(), maker.clone());
         Self {
             memory: TextureMemory::new(&THUMBNAILS, MEMORY_BUDGET),
             shown: HashMap::new(),

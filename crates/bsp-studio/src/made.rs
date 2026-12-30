@@ -12,7 +12,7 @@
 //! ([`picture`]), so nothing makes another one from the video.
 //!
 //! **A copy with other sound** ([`copied`]) is its clip again: the same moments, facts,
-//! tags and mouse and key track, under a new id and title.
+//! tags, films and mouse and key track, under a new id and title.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -27,7 +27,7 @@ use bsp_model::ids;
 use bsp_model::media_job::{ComposeCover, ComposeJob, ComposePart, MediaJob, MediaMade};
 use bsp_model::time::TimeSpan;
 use bsp_store::library::picture::{self, Stamp};
-use bsp_store::library::{ClipEntry, ClipName, input, write_new};
+use bsp_store::library::{ClipEntry, ClipName, films, input, write_new};
 
 use crate::pictures;
 use crate::worker;
@@ -112,6 +112,7 @@ pub(crate) fn compose(studio: &Studio, compose: &Compose, work: Work<'_>) -> Res
         began: None,
         tags: Vec::new(),
         overlay: None,
+        interrupted: None,
         input_removed: false,
         collections: Vec::new(),
         rounds: Vec::new(),
@@ -154,7 +155,7 @@ pub(crate) fn compose(studio: &Studio, compose: &Compose, work: Work<'_>) -> Res
     sidecar.keep_markers(moments(&clips, &made));
     let shown = compose.cover.as_ref().is_some_and(|cover| cover.is_clip_picture);
     let shown = cover.filter(|_| shown).map(|(bytes, _)| bytes);
-    add(studio, sidecar, (destination, &made), shown.as_deref(), None)
+    add(studio, &sidecar, (destination, &made), shown.as_deref(), None)
 }
 
 /// The cover's picture: its bytes, and a file of them for the worker.
@@ -187,7 +188,15 @@ pub(crate) fn copied(
         tracing::warn!("studio: a copy has no input track: {error}");
         None
     });
-    add(studio, sidecar, (destination, &made), None, Some((&mut track, copy)))
+    let from = (clip.id, clip.video_path.as_path());
+    let films = films::give(&studio.library.catalogue(), from, (sidecar.films(), destination));
+    let films = films.unwrap_or_else(|error| {
+        tracing::warn!("studio: a copy has none of its clip's films: {error}");
+        films::Given::default()
+    });
+    let id = add(studio, &sidecar, (destination, &made), None, Some((&mut track, copy)))?;
+    films.stay();
+    Ok(id)
 }
 
 /// A copy of the input track `track` for a clip's copy at `destination`; `None` when it has none.
@@ -224,16 +233,16 @@ pub(crate) fn media(
 /// is a clip. A video that gets none goes, with what lies beside it.
 fn add(
     studio: &Studio,
-    sidecar: Sidecar,
+    sidecar: &Sidecar,
     (video, made): (&Path, &MediaMade),
     shown: Option<&[u8]>,
     track: Option<(&mut input::Source, Option<input::Part>)>,
 ) -> Result<ClipId> {
     if let Some(shown) = shown {
-        let stamp = Stamp { moment: picture::moment(&sidecar), video_bytes: made.bytes.as_bytes() };
+        let stamp = Stamp { moment: picture::moment(sidecar), video_bytes: made.bytes.as_bytes() };
         let written = picture::decode(shown, picture::PICTURE_WIDTH)
             .and_then(|own| picture::encode(own.width, own.height, &own.pixels, stamp))
-            .and_then(|jpeg| picture::write_picture(video, &jpeg));
+            .and_then(|jpeg| picture::write_first(video, &jpeg));
         if let Err(error) = written {
             // The app then makes one from the video, which starts with the same picture.
             tracing::warn!("studio: the cover is not the clip's picture: {error}");
@@ -241,7 +250,7 @@ fn add(
     }
     let written = match track {
         Some(track) => input::write_new_with(sidecar, video, track),
-        None => write_new(&sidecar, video),
+        None => write_new(&studio.library.catalogue(), sidecar, video),
     };
     match written {
         Ok(entry) => {

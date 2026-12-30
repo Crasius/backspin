@@ -62,7 +62,7 @@ impl PlaceDesk {
         self.looks.running = Some((wanted, Arc::clone(&stop)));
         self.looks.bringing = (wanted == Wanted::Everything).then(Bringing::default);
         let look = Look {
-            paths: moves.paths().clone(),
+            library: Arc::clone(moves.library()),
             addon: self.way.id.clone(),
             place,
             label,

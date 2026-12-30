@@ -33,7 +33,8 @@
 //!   takes a playing mix only once the decode thread wrote it to the rings, as a decoder that
 //!   always keeps up would have: a test that moves the clock faster than the real time the decode
 //!   thread takes hears no silence it did not ask for, and the position follows the clock exactly.
-//!   A take of a new moment wakes the player. It rests like a device's stream: it takes nothing
+//!   A take of a new moment wakes the player, and so does one that took on a segment: the play it
+//!   belongs to waits for it, and the clock may stand. It rests like a device's stream: it takes nothing
 //!   until it is woken, and what the clock did meanwhile is not made up for.
 
 use std::sync::mpsc::Sender;
@@ -221,7 +222,8 @@ pub(crate) fn open_null(
             }
             // Only a new moment or a new segment is stamped: a take of nothing more while the
             // player reads the reading would only collide with its read.
-            if handed >= due && (taken_at != Some(now) || lease.new_segment()) {
+            let waits = lease.new_segment();
+            if handed >= due && (taken_at != Some(now) || waits) {
                 // An empty take adopts a new segment, also while the clock stands, and stamps the
                 // reading with the clock's moment.
                 lease.fill(&mut [], TimeSpan::ZERO);
@@ -236,7 +238,8 @@ pub(crate) fn open_null(
                 lease.fill(out.get_mut(..frames * 2).unwrap_or_default(), TimeSpan::ZERO);
                 handed += u64::try_from(frames).unwrap_or(0);
             }
-            if taken_at.replace(now) != Some(now) {
+            let has_adopted = waits && !lease.new_segment();
+            if taken_at.replace(now) != Some(now) || has_adopted {
                 looks.null_took();
             }
         }

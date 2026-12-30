@@ -13,6 +13,9 @@
   },
   "custom": "Personalizado",
   "whose": {
+    "keeps": "{name} mantiene su propio estilo.",
+    "both_keep": "{one} y {other} mantienen su propio estilo.",
+    "many_keep": "{count} juegos mantienen su propio estilo.",
     "own": "Estilo propio",
     "built_in": "Estilo predeterminado",
     "reset_built_in": "Restablecer al estilo predeterminado",
@@ -45,7 +48,38 @@
       "undo": "Deshacer; Ctrl+Y rehace",
       "back": "Cancelar y volver un nivel",
       "name": "Atajos"
-    },
-    "size": "Tamaño {percent}"
+    }
+  },
+  "film": {
+    "corner": "Tamaño de {title}",
+    "size": "Tamaño",
+    "corners": "Esquinas",
+    "time": "Tiempo",
+    "whole": "Clip completo",
+    "from": "Desde",
+    "to": "Hasta",
+    "from_here": "Desde aquí",
+    "to_here": "Hasta aquí",
+    "back": "Enviar atrás",
+    "forward": "Traer adelante",
+    "change": "Cambiar imagen",
+    "remove": "Quitar",
+    "end": "Fin"
+  },
+  "picture_file": {
+    "unread": "No se pudo leer el archivo: {error}.",
+    "heavy": "El archivo es demasiado grande. Una imagen puede tener hasta {most} MB.",
+    "large": "La imagen es demasiado grande. Puede tener hasta {most} píxeles de ancho y de alto.",
+    "none": "Este archivo no es una imagen PNG o JPEG, o está dañado.",
+    "no_picker": "Windows no abrió el selector de archivos: {why}.",
+    "stopped": "El selector de archivos terminó sin respuesta.",
+    "unkept": "No se pudo guardar la imagen: {error}."
+  },
+  "list": {
+    "edit": "Editar {title}",
+    "gone": "Falta el archivo",
+    "add": "Añadir: {kind}",
+    "full": "Un clip puede tener hasta {most} imágenes.",
+    "look": "Estilo"
   }
 }

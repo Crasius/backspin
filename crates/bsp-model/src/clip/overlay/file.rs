@@ -2,8 +2,8 @@
 //! name, as they were when they were the app's own.
 //!
 //! - **One shape for every version.** An earlier version of the app reads what this one writes, and
-//!   the other way round; the layers of other add-ons lie beside the two ([`File::layers`]), where
-//!   an earlier version passes over them.
+//!   the other way round; the layers of other add-ons and the user's own pictures lie beside the two
+//!   ([`File::layers`], [`File::films`]), where an earlier version passes over them.
 //! - **Style.** A preset's name or the user's own values ([`MouseStyle`], [`KeysStyle`]): a clip
 //!   on a preset follows that preset when a later version tunes it.
 //! - **Keys.** The keyboard part names a preset of shown keys ([`CapPreset`]) or holds the caps
@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::films::{self, Films};
 use super::{
     Cap, CapCell, CapKey, CapPlace, CapPreset, KeysLook, KeysPreset, LayerLook, MouseLook,
     MousePreset, Place, height_at,
@@ -219,6 +220,9 @@ pub struct File {
     /// The layers of other add-ons, by `<add-on>/<contribution>`.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub layers: BTreeMap<String, LayerLook>,
+    /// The user's own pictures and videos. A shape this build does not know costs these alone.
+    #[serde(skip_serializing_if = "Films::is_empty", deserialize_with = "films::read")]
+    pub films: Films,
 }
 
 impl File {

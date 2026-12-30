@@ -76,7 +76,9 @@ fn clip(dir: &TempDir, id: u128, codec: VideoCodec) -> ClipEntry {
         "bitrate":1000000}},"markers":[{{"kind":"kill","at":10000000,"source":"game_api",
         "confidence":100}}]}}"#
     );
-    write_new(&serde_json::from_str(&text).unwrap(), &video).unwrap()
+    let clips = video.with_file_name("");
+    let paths = AppPaths::new(clips.join("config"), clips.join("local"), clips);
+    write_new(&Catalogue::of(&paths), &serde_json::from_str(&text).unwrap(), &video).unwrap()
 }
 
 fn run(studio: &Studio, op: MediaOp) -> Made {

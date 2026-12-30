@@ -357,6 +357,7 @@
     "disk_full": "The drive of the Exports folder is full. Nothing was left behind.",
     "ten_bit": "A 10-bit clip cannot be exported.",
     "source": "The clip could not be read. It may be damaged or gone from its folder.",
+    "film": "The picture “{title}” over the clip is gone or can't be read. Remove it from the clip or add it again.",
     "stopped": "The export stopped with an error.",
     "no_worker": "Backspin Recorder.exe does the export and did not start. It belongs beside Backspin.exe.",
     "no_preset": "Its preset is gone. Choose another one.",

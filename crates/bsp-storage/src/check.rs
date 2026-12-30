@@ -20,13 +20,14 @@ use bsp_i18n::{Kept, kept};
 use bsp_ipc::storage::message::{FromStorage, Outcome};
 use bsp_model::addon::AddonId;
 use bsp_store::library::ClipEntry;
+use bsp_store::library::catalogue::Catalogue;
 
 use crate::library::patch_own_copy;
 
 /// The answer about `copy`, the copy of `entry` that `addon` recorded on the place `line` as it is
 /// set up now (module doc), with the message for the app when the sidecar changed.
 pub fn check(
-    line: &dyn Target,
+    (library, line): (&Catalogue, &dyn Target),
     addon: &AddonId,
     (entry, copy): (&ClipEntry, &CloudCopy),
 ) -> Result<(Outcome, Option<FromStorage>), Kept> {
@@ -37,7 +38,7 @@ pub fn check(
         return Ok((Outcome::Nothing, None));
     }
     tracing::warn!("The recorded copy of clip {} is not at its place any more.", entry.id);
-    let changed = patch_own_copy(entry, addon, copy, |own| Some(own.lost()))
+    let changed = patch_own_copy(library, (entry, addon), copy, |own| Some(own.lost()))
         .map_err(|error| kept!("check.not_written", error = error.to_string()))?;
     Ok((Outcome::NotThere, changed))
 }

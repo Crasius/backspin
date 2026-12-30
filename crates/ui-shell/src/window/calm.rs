@@ -4,8 +4,9 @@
 
 use bsp_model::time::{TimeSpan, Timestamp};
 
-/// Longer than the way from one clip to the next. Our own number.
-pub(crate) const LONG: TimeSpan = TimeSpan::from_secs(2);
+/// Longer than a look over the wall between two clips: the first clip behind it needs a new decoder, which
+/// costs one frame of the window. Our own number.
+pub(crate) const LONG: TimeSpan = TimeSpan::from_secs(10);
 
 #[derive(Debug, Default)]
 pub(crate) enum Calm {

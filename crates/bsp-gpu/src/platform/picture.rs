@@ -35,6 +35,8 @@ use super::device::GpuDevice;
 use crate::error::{CallContext, GpuError, created};
 use crate::pool::{Lease, PoolTexture, TexturePool};
 
+pub(crate) mod spare;
+
 /// How a decoded picture lies in its texture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PictureFormat {
@@ -98,14 +100,14 @@ struct Counted(Arc<GpuDevice>);
 
 impl Counted {
     fn on(device: &Arc<GpuDevice>) -> Arc<Self> {
-        device.decoder_came();
+        device.decoders().came();
         Arc::new(Self(Arc::clone(device)))
     }
 }
 
 impl Drop for Counted {
     fn drop(&mut self) {
-        self.0.decoder_went();
+        self.0.decoders().went();
     }
 }
 
@@ -125,7 +127,17 @@ pub struct PictureLayout {
 }
 
 impl PictureArray {
+    /// New pictures as `layout` says.
     pub fn new(device: Arc<GpuDevice>, layout: PictureLayout) -> Result<Self, GpuError> {
+        Self::with(device, layout, None)
+    }
+
+    /// The same in `texture`, if there is one, whose format, stored size and slots are the layout's.
+    pub fn with(
+        device: Arc<GpuDevice>,
+        layout: PictureLayout,
+        texture: Option<ID3D11Texture2D>,
+    ) -> Result<Self, GpuError> {
         let PictureLayout { format, stored, shown, origin, slots, leases } = layout;
         // 4:2:0 textures have even sides.
         let own = FrameSize::new(shown.width.next_multiple_of(2), shown.height.next_multiple_of(2));
@@ -139,7 +151,10 @@ impl PictureArray {
         if !format.is_full_chroma() && origin.iter().any(|side| side % 2 != 0) {
             return Err(GpuError::Unsupported("a picture between two chroma samples"));
         }
-        let texture = create_texture(&device, format, stored, slots, D3D11_BIND_DECODER.0)?;
+        let texture = match texture {
+            Some(texture) => texture,
+            None => create_texture(&device, format, stored, slots, D3D11_BIND_DECODER.0)?,
+        };
         let taken = TexturePool::new(&device, own, format, leases)?;
         let counted = Counted::on(&device);
         Ok(Self { device, texture, slots, taken, shown, origin, counted })

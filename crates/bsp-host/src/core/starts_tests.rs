@@ -4,23 +4,28 @@
 #[path = "../../tests/support/module.rs"]
 mod module;
 
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::os::windows::fs::OpenOptionsExt as _;
 use std::path::Path;
 use std::sync::mpsc::channel;
 
-use backspin_contract::CONTRACT;
-use backspin_contract::link::{About, Condition, FromHost, ToHost, Who};
-use backspin_contract::message::ViewId;
+use backspin_contract::clip::ClipId;
+use backspin_contract::link::{About, Condition, FromHost, SPEAKS, ToHost, Who};
+use backspin_contract::message::{Changed, FromAddon, Ticket, ToAddon, ViewId, topic};
 use backspin_contract::package::{Package, Setup};
 use backspin_contract::view::Value;
+use backspin_contract::{Blob, CONTRACT, encode};
 use bsp_cloud::KeyStore;
 use bsp_ipc::{HostClient, PipeEvent};
 use bsp_store::packages::{CODE_FILE, PACKAGE_FILE};
 use bsp_wasm::{Engine, Limits};
 
-use crate::core::Event;
+use bsp_model::time::TimeSpan;
+
+use crate::core::{Core, Event, Then};
+use crate::runner::mail::Letter;
 use crate::scratch::Scratch;
-use crate::{Compile, Launch, Made, Seams};
+use crate::{Compile, Launch, Made, RESTS_AFTER, Seams};
 
 struct Here;
 
@@ -64,6 +69,95 @@ fn with_one(name: &str, setup: Setup, code: &[u8]) -> (Scratch, String, Made) {
     (own, pipe, made)
 }
 
+/// Regression: an event that came while an add-on was loading went with the start that failed, so
+/// it never heard of the clip that woke it.
+#[test]
+fn an_event_that_woke_an_add_on_waits_for_the_start_that_comes_up() {
+    let setup = Setup { listens: vec![topic::CLIP_SAVED.to_owned()], ..Setup::default() };
+    let fails = module::Module::new(setup.clone()).in_setup("unreachable").made();
+    let (own, _pipe, made) = with_one("kept-event", setup.clone(), &fails);
+    let Made { mut core, arrived, events: _events, server: _server } = made;
+    core.switch("bad", true);
+    let clip = Blob(encode(&ClipId(7)));
+    core.publish(topic::CLIP_SAVED, &clip);
+    core.publish(topic::GAME_ENDED, &Blob::default());
+
+    // The author mends it while the first start fails.
+    let ended = arrived.iter().find(|event| matches!(event, Event::Ended { .. })).unwrap();
+    let works = module::Module::new(setup).on("Event", "", vec![FromAddon::Cancel(Ticket(9))]);
+    let code = own.paths.user_packages_dir().join("bad").join(CODE_FILE);
+    fs::write(code, works.made()).unwrap();
+    core.take(ended);
+
+    let is_quiet = |event: &Event| matches!(event, Event::Quiet { .. });
+    let all: Vec<Event> = arrived.iter().take_while(|event| !is_quiet(event)).collect();
+    let heard = all.iter().filter(|event| {
+        let clip = [FromAddon::Cancel(Ticket(9))];
+        matches!(event, Event::Said { said, .. } if *said == clip)
+    });
+    assert_eq!(heard.count(), 1, "it heard of the clip, once");
+}
+
+/// An add-on that is done waits for more before it rests, once: whatever comes meanwhile keeps it.
+#[test]
+fn an_add_on_rests_a_while_after_its_last_word() {
+    let code = module::showing(1, "");
+    let (_own, _pipe, made) = with_one("rests-later", module::page(), &code);
+    let Made { mut core, arrived, events: _events, server: _server } = made;
+    core.parts.rests_after = RESTS_AFTER;
+    core.switch("bad", true);
+    let a_letter = || Letter::Message(ToAddon::Changed(Changed::Settings));
+    let until_quiet = |core: &mut Core| {
+        for event in &arrived {
+            let is_quiet = matches!(event, Event::Quiet { .. });
+            core.take(event);
+            if is_quiet {
+                return;
+            }
+        }
+    };
+    let runs = |core: &Core| core.addons["bad"].up.is_some();
+    // What is due after the while, as `Core::do_due` does it.
+    let after_a_while = |core: &mut Core| {
+        let then = core.now() + TimeSpan::from_secs(12);
+        let Some(Then::Rest { addon, run, until }) = core.times.take(then) else {
+            panic!("nothing is due")
+        };
+        core.rest(&addon, run, until);
+    };
+
+    core.wake("bad", a_letter());
+    until_quiet(&mut core);
+    core.wake("bad", a_letter());
+    until_quiet(&mut core);
+    assert!(runs(&core));
+    core.wake("bad", a_letter());
+    after_a_while(&mut core);
+    assert!(runs(&core), "a letter is on its way");
+    assert_eq!(core.times.wait(core.now()), None, "one time for all of them");
+
+    until_quiet(&mut core);
+    after_a_while(&mut core);
+    assert!(!runs(&core));
+}
+
+/// The code of an add-on is looked up once, and anew after its package changed.
+#[test]
+fn the_next_start_has_its_code_already() {
+    let (own, _pipe, made) = with_one("kept-code", module::page(), &module::showing(1, ""));
+    let codes = &made.core.parts.shared.codes;
+    let folder = own.paths.user_packages_dir().join("bad");
+    codes.load("bad", &folder, false).unwrap();
+    // Nobody can read it now, but see that it is as it was.
+    let module = folder.join(CODE_FILE);
+    let held = OpenOptions::new().read(true).share_mode(0).open(&module).unwrap();
+    codes.load("bad", &folder, false).unwrap();
+
+    drop(held);
+    fs::write(module, b"no code at all").unwrap();
+    assert!(codes.load("bad", &folder, false).is_err());
+}
+
 /// The recorder has a line for such an add-on as long as it runs. Without it and without a window
 /// the user has quit Backspin, and a host that stayed would run until the PC is turned off.
 #[test]
@@ -72,7 +166,7 @@ fn an_add_on_that_works_in_the_background_holds_no_host_that_nobody_uses() {
     let (_own, pipe, made) = with_one("nobody", setup, &module::showing(1, ""));
     let Made { mut core, arrived, events: _events, server: _server } = made;
     let app = HostClient::connect(&pipe, |_| {}).unwrap();
-    app.send(&ToHost::Hello { who: Who::App, contract: CONTRACT }).unwrap();
+    app.send(&ToHost::Hello { who: Who::App, contract: CONTRACT, speaks: SPEAKS }).unwrap();
     app.send(&ToHost::Switch { addon: "bad".to_owned(), is_on: true }).unwrap();
     while !core.is_on("bad") {
         core.take(arrived.recv().unwrap());
@@ -111,7 +205,7 @@ fn the_app_hears_why_an_add_on_stopped_before_its_next_start_is_up_and_shows_som
     });
     let app = app.unwrap();
     let (addon, view) = ("bad".to_owned(), ViewId(1));
-    app.send(&ToHost::Hello { who: Who::App, contract: CONTRACT }).unwrap();
+    app.send(&ToHost::Hello { who: Who::App, contract: CONTRACT, speaks: SPEAKS }).unwrap();
     app.send(&ToHost::Switch { addon: addon.clone(), is_on: true }).unwrap();
     let (contribution, about) = ("page".to_owned(), About::None);
     app.send(&ToHost::Show { view, addon, contribution, about }).unwrap();
@@ -131,7 +225,7 @@ fn the_app_hears_why_an_add_on_stopped_before_its_next_start_is_up_and_shows_som
 
     notices.iter().find(|notice| *notice == FromHost::Resting(view)).unwrap();
     let next = notices.recv().unwrap();
-    let FromHost::Addons(addons) = next else { panic!("{next:?} came first") };
+    let FromHost::Stand(addons) = next else { panic!("{next:?} came first") };
     let condition = &addons[0].condition;
     assert!(matches!(condition, Condition::Stopped(why) if why.contains("unreachable")));
 }

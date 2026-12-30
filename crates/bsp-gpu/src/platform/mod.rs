@@ -4,6 +4,8 @@
 
 mod adapter_type;
 pub(crate) mod buffers;
+#[cfg(test)]
+pub(crate) mod compile;
 pub(crate) mod compute;
 pub(crate) mod device;
 pub(crate) mod fence;

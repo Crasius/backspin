@@ -9,11 +9,18 @@
 //! of Backspin makes a new file and never writes over one that runs; the add-on's older ones go.
 //! The compiler is a program of its own (`bsp-addon-compile`): it is large, nobody else needs it,
 //! and it runs for a moment.
+//!
+//! **What was loaded once stays** ([`Kept`]) while the host lives, one per add-on, so the next
+//! start neither reads nor looks up anything: the code is a view of its file, which takes no memory
+//! of its own beyond what ran. Another file in its place, by its length and time, is loaded anew.
 
+use std::collections::HashMap;
 use std::fs;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, PoisonError};
+use std::time::SystemTime;
 
 use backspin_contract::message::{FromAddon, ToAddon};
 use backspin_contract::op::{Answer, Question};
@@ -64,28 +71,82 @@ impl Compile for Compiler {
     }
 }
 
+/// The code of an add-on, and the file it was made of as it was then.
+struct Kept {
+    made_of: (PathBuf, Stamp),
+    code: Code,
+}
+
+/// The length of a file and when it was written.
+type Stamp = (u64, SystemTime);
+
+fn stamp(file: &Path) -> Option<Stamp> {
+    let about = fs::metadata(file).ok()?;
+    Some((about.len(), about.modified().ok()?))
+}
+
 /// Loads modules, and has them compiled when it must (module doc).
 pub(crate) struct Codes {
     pub(crate) engine: Engine,
     cache: PathBuf,
     compiler: Box<dyn Compile>,
+    /// By the add-on; [`Codes::let_go`] when its package goes.
+    kept: Mutex<HashMap<String, Kept>>,
 }
 
 impl Codes {
     pub(crate) fn new(engine: Engine, cache: PathBuf, compiler: Box<dyn Compile>) -> Self {
-        Self { engine, cache, compiler }
+        Self { engine, cache, compiler, kept: Mutex::default() }
     }
 
     /// The module of the package `id` in `folder`; the error is for the log.
     pub(crate) fn load(&self, id: &str, folder: &Path, is_ours: bool) -> Result<Code, String> {
+        if let Some(code) = self.still(id, folder) {
+            return Ok(code);
+        }
         if is_ours {
-            match self.open(&folder.join(COMPILED_FILE)) {
-                Ok(code) => return Ok(code),
+            let file = folder.join(COMPILED_FILE);
+            let made_of = stamp(&file);
+            match self.open(&file) {
+                Ok(code) => return Ok(self.keep(id, (file, made_of), code)),
                 Err(error) => tracing::info!("{id} is compiled on this PC: {error}"),
             }
         }
         let wasm = folder.join(CODE_FILE);
-        let module = fs::read(&wasm).map_err(|error| format!("{CODE_FILE}: {error}"))?;
+        // Before it is read: who writes it meanwhile leaves another time.
+        let made_of = stamp(&wasm);
+        let code = self.compiled(id, &wasm)?;
+        Ok(self.keep(id, (wasm, made_of), code))
+    }
+
+    /// The code that was loaded before, while the package in `folder` is as it was.
+    fn still(&self, id: &str, folder: &Path) -> Option<Code> {
+        let mut all = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let (file, then) = &all.get(id)?.made_of;
+        if file.parent() == Some(folder) && stamp(file) == Some(*then) {
+            return all.get(id).map(|kept| kept.code.clone());
+        }
+        all.remove(id);
+        None
+    }
+
+    fn keep(&self, id: &str, (file, stamp): (PathBuf, Option<Stamp>), code: Code) -> Code {
+        if let Some(stamp) = stamp {
+            let kept = Kept { made_of: (file, stamp), code: code.clone() };
+            self.kept.lock().unwrap_or_else(PoisonError::into_inner).insert(id.to_owned(), kept);
+        }
+        code
+    }
+
+    /// Forgets the code of `id`, whose package is another one now or goes: a file nobody can
+    /// delete while its code is there.
+    pub(crate) fn let_go(&self, id: &str) {
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner).remove(id);
+    }
+
+    /// The module in the file `wasm`, compiled now or on an earlier day.
+    fn compiled(&self, id: &str, wasm: &Path) -> Result<Code, String> {
+        let module = fs::read(wasm).map_err(|error| format!("{CODE_FILE}: {error}"))?;
         let digest = digest::digest(&digest::SHA256, &module);
         let name = hex(digest.as_ref().get(..12).unwrap_or_default());
         let file = self.cache.join(format!("{id}.{name}.{ENGINE}.cwasm"));
@@ -93,7 +154,7 @@ impl Codes {
             return Ok(code);
         }
         fs::create_dir_all(&self.cache).map_err(|error| error.to_string())?;
-        self.compiler.compile(&wasm, &file)?;
+        self.compiler.compile(wasm, &file)?;
         self.forget_but(id, Some(&file));
         self.open(&file)
     }
@@ -107,6 +168,7 @@ impl Codes {
 
     /// Removes the compiled files of an add-on that is gone.
     pub(crate) fn forget(&self, id: &str) {
+        self.let_go(id);
         self.forget_but(id, None);
     }
 

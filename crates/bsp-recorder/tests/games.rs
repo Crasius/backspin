@@ -24,7 +24,7 @@ use std::thread;
 use backspin_contract::CONTRACT;
 use backspin_contract::link::{FromHost, ToHost, Who};
 use backspin_contract::message::{GameRun, RunId};
-use backspin_contract::package::Package;
+use backspin_contract::package::{Package, Setup};
 use bsp_cloud::KeyStore;
 use bsp_games::Needs;
 use bsp_host::{Compile, Host, Launch, Seams};
@@ -47,6 +47,13 @@ fn plays() -> [Play; 6] {
         plays::kovaaks(),
         plays::aimlab(),
     ]
+}
+
+/// What the recorder needs while the add-ons of `games` are on.
+fn needs(games: &[&str]) -> Needs {
+    let games = games.iter().map(|id| format!(r#"{{"id":"{id}"}}"#)).collect();
+    let setup = Setup { games, ..Setup::default() };
+    Needs::of([&Package { has_code: true, setup, ..Package::default() }])
 }
 
 /// Whether `heard` says what the play is about, so two equal answers are no two empty ones.
@@ -140,7 +147,7 @@ impl Program {
             }
         });
         let app = app.unwrap();
-        app.send(&ToHost::Hello { who: Who::App, contract: CONTRACT }).unwrap();
+        app.send(&ToHost::Hello { who: Who::App, contract: CONTRACT, speaks: 0 }).unwrap();
         for id in games {
             app.send(&ToHost::Switch { addon: (*id).to_owned(), is_on: true }).unwrap();
         }
@@ -175,7 +182,7 @@ impl Line {
         let start = Box::new(move || host.start().map_err(io::Error::other));
         let link = HostLink::new(program.pipe.clone(), start, clock.clone()).unwrap();
         link.listen(|_| 1);
-        link.needs(Needs::Games);
+        link.needs(needs(games));
         let held = Self { program, clock, link };
         let runs = games.iter().zip(1..).map(|(id, number)| GameRun {
             id: RunId(number),

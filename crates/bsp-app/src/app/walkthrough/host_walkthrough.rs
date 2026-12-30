@@ -506,6 +506,31 @@ fn the_recorder_looks_again_once_the_host_confirmed_the_switch() {
     stage.until_recorder("the recorder looks again", |recorder| looks(recorder) == 1);
 }
 
+/// The recorder starts no host for a game no add-on reads, so the app says that it has one: a video
+/// nobody waits for has to wait for that game too. It says so again to a new recorder and for a new
+/// host, and once to each.
+#[test]
+fn the_recorder_hears_of_every_host_the_app_has() {
+    let told = |recorder: &FakeRecorder| {
+        recorder.commands().iter().filter(|own| **own == bsp_ipc::Command::HostRuns).count()
+    };
+    let host = FakeHost::new(fake::addons());
+    let mut stage = start("host-told", &host, &UiState::default());
+    stage.until_recorder("the recorder hears of the host", |recorder| told(recorder) == 1);
+    let addons = stage.harness.state().host.places.addons().as_ref().clone();
+    host.say(FromHost::Welcome { contract: backspin_contract::CONTRACT, addons });
+    stage.harness.ctx.request_repaint();
+    stage.until_recorder("the recorder hears of the next host", |recorder| told(recorder) == 2);
+
+    stage.world.recorder.stop();
+    stage.until("it to be gone", |app| *app.link.state() == LinkState::Offline);
+    let before = told(&stage.world.recorder);
+    stage.harness.state_mut().link.start_recorder();
+    stage.until_recorder("the next recorder hears of it", |recorder| told(recorder) == before + 1);
+    stage.settle();
+    assert_eq!(told(&stage.world.recorder), before + 1, "once");
+}
+
 /// Regression: the word went out once, so a recorder that was away in that moment never heard it.
 #[test]
 fn a_recorder_that_was_away_looks_again_once_it_is_back() {

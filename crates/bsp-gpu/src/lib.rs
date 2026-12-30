@@ -86,6 +86,7 @@ mod pending;
 mod platform;
 mod pool;
 mod regions;
+mod shaders;
 mod shrink;
 mod size;
 mod thumbnail;

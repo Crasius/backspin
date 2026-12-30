@@ -1,0 +1,165 @@
+//! What lies in the clip folders, by one listing of each folder: the names with their sizes and
+//! times, without a question per file. It says which clips may have changed ([`super::look`]);
+//! what they hold now is read from the files themselves ([`super::disk`]).
+//!
+//! A folder's listing gives a file's size and time as of its last close, so a file somebody still
+//! writes may show older ones; the listing after its close shows the right ones.
+//!
+//! **A root** is the user's clips folder or the fallback folder: the folder itself and its direct
+//! subfolders, one per game. A root that cannot be listed is away, whatever the reason: its drive
+//! is out, or the folder does not exist. A root that is another volume after its listing than
+//! before it was swapped underneath and counts as away too, since nobody knows which of the two
+//! the names are of. A subfolder that fails midway keeps what is known of it ([`Folder::is_whole`]).
+
+use std::collections::HashMap;
+use std::ffi::OsStr;
+use std::fs::{self, Metadata};
+use std::io;
+use std::os::windows::fs::MetadataExt as _;
+use std::path::{Path, PathBuf};
+
+use bsp_model::time::WallTime;
+use bsp_model::units::ByteSize;
+
+use super::super::{ScanNote, ScanProblem, input};
+#[cfg(test)]
+use super::seams::{self, volume_serial};
+#[cfg(not(test))]
+use crate::platform::volume_serial;
+
+/// What tells a changed file from an unchanged one: its length and its last write in the ticks of
+/// Windows (100 ns since 1601). Every write of ours replaces the file through a rename, which
+/// gives it a new time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct FileStamp {
+    pub len: u64,
+    pub ticks: u64,
+}
+
+impl FileStamp {
+    pub fn of(file: &Metadata) -> Self {
+        Self { len: file.file_size(), ticks: file.last_write_time() }
+    }
+
+    pub fn size(self) -> ByteSize {
+        ByteSize::from_bytes(self.len)
+    }
+
+    /// The last write as `super::super::scan::wall_time` says it: times before 1970 are the epoch.
+    pub fn modified(self) -> WallTime {
+        /// From 1601 to 1970, in milliseconds.
+        const TO_UNIX: u64 = 11_644_473_600_000;
+        let millis = (self.ticks / 10_000).saturating_sub(TO_UNIX);
+        WallTime::from_unix_millis(i64::try_from(millis).unwrap_or(i64::MAX))
+    }
+}
+
+/// What lies in a folder under one name of a clip.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Files {
+    pub sidecar: Option<FileStamp>,
+    pub video: Option<FileStamp>,
+    pub picture: Option<FileStamp>,
+    pub has_input: bool,
+}
+
+/// One folder of clips as it was listed.
+#[derive(Debug)]
+pub(super) struct Folder {
+    pub path: PathBuf,
+    /// By the files' stem, as the folder spells it.
+    pub clips: HashMap<String, Files>,
+    /// The listing came to its end: a name that is not in it is not in the folder.
+    pub is_whole: bool,
+}
+
+/// A root as it was found.
+#[derive(Debug)]
+pub(super) enum Place {
+    Here { volume: u32, folders: Vec<Folder> },
+    Away,
+}
+
+/// Lists `root`, one of `roots`, and its game folders; what failed is in `notes`. A folder that is
+/// a root itself is listed as that one only.
+pub(super) fn of_root(root: &Path, roots: &[PathBuf], notes: &mut Vec<ScanNote>) -> Place {
+    let mut note = |path: &Path, error: &io::Error| {
+        if error.kind() != io::ErrorKind::NotFound {
+            let problem = ScanProblem::Unreadable(error.to_string());
+            notes.push(ScanNote { path: path.to_owned(), problem });
+        }
+    };
+    let listed = volume_serial(root).and_then(|volume| {
+        let mut games = Vec::new();
+        let own = list(root, Some(&mut games))?;
+        Ok((volume, own, games))
+    });
+    let (volume, own, games) = match listed {
+        Ok(listed) => listed,
+        Err(error) => {
+            note(root, &error);
+            return Place::Away;
+        }
+    };
+    #[cfg(test)]
+    seams::at(seams::Moment::RootListed);
+    let mut folders = vec![own];
+    for game in games.into_iter().filter(|game| !roots.contains(game)) {
+        match list(&game, None) {
+            Ok(folder) => folders.push(folder),
+            // Gone since the root was listed: its clips are looked up one by one.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => {
+                note(&game, &error);
+                folders.push(Folder { path: game, clips: HashMap::new(), is_whole: false });
+            }
+        }
+    }
+    if volume_serial(root).ok() != Some(volume) {
+        return Place::Away;
+    }
+    Place::Here { volume, folders }
+}
+
+/// Lists the folder at `path`; its subfolders go to `subfolders`, where the caller wants them.
+/// Fails when the listing does not begin.
+fn list(path: &Path, mut subfolders: Option<&mut Vec<PathBuf>>) -> io::Result<Folder> {
+    let mut folder = Folder { path: path.to_owned(), clips: HashMap::new(), is_whole: true };
+    for item in fs::read_dir(path)? {
+        let Ok((item, file)) = item.and_then(|item| item.metadata().map(|file| (item, file)))
+        else {
+            folder.is_whole = false;
+            break;
+        };
+        if file.is_dir() {
+            if let Some(subfolders) = &mut subfolders {
+                subfolders.push(item.path());
+            }
+        } else if file.is_file() {
+            take(&mut folder.clips, &item.file_name(), &file);
+        }
+    }
+    Ok(folder)
+}
+
+/// Files the file `name` under its clip, when it is one of a clip's.
+fn take(clips: &mut HashMap<String, Files>, name: &OsStr, file: &Metadata) {
+    // A name that is no Unicode is none a program of Windows writes, and no message to another
+    // process could say it.
+    let Some((stem, kind)) = name.to_str().and_then(|name| name.rsplit_once('.')) else { return };
+    // Temp files (`crate::atomic`) and hidden ones.
+    if stem.is_empty() || stem.starts_with('.') {
+        return;
+    }
+    let is = |own: &str| kind.eq_ignore_ascii_case(own);
+    let stamp = Some(FileStamp::of(file));
+    if is("json") {
+        clips.entry(stem.to_owned()).or_default().sidecar = stamp;
+    } else if is("mp4") {
+        clips.entry(stem.to_owned()).or_default().video = stamp;
+    } else if is("jpg") {
+        clips.entry(stem.to_owned()).or_default().picture = stamp;
+    } else if is(input::EXTENSION) {
+        clips.entry(stem.to_owned()).or_default().has_input = true;
+    }
+}

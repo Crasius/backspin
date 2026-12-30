@@ -95,7 +95,6 @@ pub mod host;
 pub mod hotkeys;
 pub mod input;
 mod platform;
-pub mod process;
 pub mod queue;
 mod run;
 #[cfg(test)]

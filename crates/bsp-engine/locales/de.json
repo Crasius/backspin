@@ -3,6 +3,7 @@
     "buffer_off": "Der Replay-Puffer ist aus",
     "buffer_empty": "Der Replay-Puffer ist noch leer",
     "not_held": "Der Replay-Puffer enthält nichts von diesem Moment",
+    "drive_behind": "Das Laufwerk des Replay-Puffers kommt nicht hinterher, versuch es gleich noch einmal",
     "waiting": "Frühere Clips werden noch gespeichert; versuche es gleich noch einmal",
     "failed_check": "Der gespeicherte Clip hat die Prüfung nicht bestanden: {flaw}. Seine Datei bleibt unter {path}.",
     "flaw": {

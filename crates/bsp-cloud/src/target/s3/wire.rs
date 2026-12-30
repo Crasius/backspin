@@ -1,4 +1,4 @@
-//! The HTTP side of the S3 target: one `ureq` agent, one kept connection, the workspace's
+//! The HTTP side of the S3 target: the kept connections of its place, the workspace's
 //! timeouts (`crate::http`, Timeouts) and our own words for every failure (`crate::http`: no
 //! redirect, no proxy, `https` unless the target is the loopback test server). A redirect is
 //! sorted as "the bucket is somewhere else" (`super::answer`).
@@ -14,11 +14,11 @@ use std::io::{Cursor, Read};
 use bsp_i18n::{Kept, Text, text};
 use rusty_s3::Credentials;
 use ureq::http::request::Builder;
-use ureq::http::{HeaderMap, Request};
+use ureq::http::{HeaderMap, Request, StatusCode};
 use ureq::{Body, SendBody};
 
 use super::answer::{describe, error_in, problem_of};
-use crate::http::{Line, read_into, read_text, retry_after, transport_error};
+use crate::http::{Calls, Line, Lines, read_range, read_text, retry_after, transport_error};
 use crate::secret::S3Keys;
 use crate::target::{Problem, TargetError};
 
@@ -40,11 +40,12 @@ pub(super) struct Call<'a> {
     pub payload: Payload<'a>,
 }
 
-/// An answer with a status below 300.
+/// An answer with a status below 300. It holds its line until it is read or dropped.
 pub(super) struct Answer {
-    pub status: u16,
-    pub headers: HeaderMap,
+    status: StatusCode,
+    headers: HeaderMap,
     body: Body,
+    line: Line,
 }
 
 impl Answer {
@@ -59,21 +60,32 @@ impl Answer {
         })
     }
 
-    /// Fills `into` from the body; how many bytes came.
-    pub fn read_into(self, what: Text, into: &mut [u8]) -> Result<usize, TargetError> {
-        read_into(what, self.body, into)
+    /// Fills `into` with the object's bytes from `start` on; how many came.
+    pub fn read_range(self, what: Text, start: u64, into: &mut [u8]) -> Result<usize, TargetError> {
+        let Self { status, headers, body, line } = self;
+        let read = read_range(what, (status, &headers), body, (start, into));
+        drop(line);
+        read
     }
 }
 
-/// The agent of one S3 target and the keys it signs with (module doc).
+/// The calls of one S3 target and the keys it signs them with (module doc).
 pub(super) struct Wire {
-    line: Line,
+    calls: Calls,
+    /// Host and port of its endpoint.
+    server: String,
     credentials: Credentials,
 }
 
 impl Wire {
-    pub fn new(keys: &S3Keys, line: Line) -> Self {
-        Self { line, credentials: Credentials::new(keys.access_key_id(), keys.secret_key()) }
+    pub fn new(keys: &S3Keys, server: String, lines: &Lines) -> Self {
+        let credentials = Credentials::new(keys.access_key_id(), keys.secret_key());
+        Self { calls: lines.calls(), server, credentials }
+    }
+
+    /// The same over other lines.
+    pub fn over(self, lines: &Lines) -> Self {
+        Self { calls: lines.calls(), ..self }
     }
 
     pub fn credentials(&self) -> &Credentials {
@@ -92,9 +104,9 @@ impl Wire {
         }
     }
 
-    /// Closes every connection and fails the calls in flight (`crate::http`, Hanging up).
+    /// Fails the calls in flight ([`Calls::hang_up`]).
     pub fn hang_up(&self) {
-        self.line.hang_up();
+        self.calls.hang_up();
     }
 
     /// Sends `call`; an answer with a status of 300 or above is the failure it names.
@@ -114,12 +126,12 @@ impl Wire {
         for (name, value) in headers {
             request = request.header(*name, *value);
         }
-        let agent = self.line.agent();
+        let line = self.calls.line(&self.server);
         let run = |request: Builder, body: SendBody<'_>| {
             let request = request.body(body).map_err(|_| {
                 TargetError::of_call(Problem::BadSetup, what, text!("why.no_request"))
             })?;
-            agent.run(request).map_err(|error| transport_error(what, &error))
+            line.agent().run(request).map_err(|error| transport_error(what, &error))
         };
         let response = match payload {
             Payload::None => run(request, SendBody::none()),
@@ -133,10 +145,10 @@ impl Wire {
             }
         }?;
         let (head, mut body) = response.into_parts();
-        let status = head.status.as_u16();
-        if status < 300 {
-            return Ok(Answer { status, headers: head.headers, body });
+        if head.status.as_u16() < 300 {
+            return Ok(Answer { status: head.status, headers: head.headers, body, line });
         }
+        let status = head.status.as_u16();
         let text = read_text(&mut body).unwrap_or_default();
         let wait = retry_after(head.headers.get("retry-after").and_then(|v| v.to_str().ok()));
         let mut error = error_in(what, status, &text).unwrap_or_else(|| {

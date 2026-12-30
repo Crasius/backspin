@@ -470,8 +470,11 @@ fn a_removed_storage_ends_and_can_be_installed_again() {
     app.state("theirs", |own| own.storage.is_some());
     assert!(Arc::strong_count(&exporter) > without);
 
+    // The engine ends on a thread of its own. A window hears nothing of that, a tool of before hears
+    // the list at every word.
+    let tool = place.older_tool();
     app.send(ToHost::Remove { addon: "theirs".to_owned() });
-    app.until(|notice| match notice {
+    tool.until(|notice| match notice {
         FromHost::Addons(addons) if addons.is_empty() => {
             (Arc::strong_count(&exporter) == without).then_some(())
         }

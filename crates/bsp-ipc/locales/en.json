@@ -12,6 +12,7 @@
     "programs": "List running programs",
     "record_game": "Record a game",
     "test_codecs": "Test codecs",
+    "host_runs": "Join the add-on host",
     "unknown": "Unknown command"
   }
 }

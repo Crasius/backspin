@@ -28,11 +28,10 @@ use windows::Win32::Graphics::Direct3D11::ID3D11ShaderResourceView;
 
 use crate::error::GpuError;
 use crate::platform::buffers::RawBuffer;
-use crate::platform::compute::{ComputeShader, ConstantBuffer, FloatRules, Pass, dispatch};
+use crate::platform::compute::{ComputeShader, ConstantBuffer, Pass, dispatch};
 use crate::platform::{GpuDevice, OutputFormat, OutputTexture, PictureFormat, PictureLease};
+use crate::shaders;
 use axis::Axis;
-
-const SHADER: &str = include_str!("shaders/compose.hlsl");
 
 /// Layers over one picture at most (`MAX_LAYERS` in the shader; as `bsp_draw::reel` reads).
 pub const MAX_LAYERS: usize = 256;
@@ -146,7 +145,7 @@ pub struct Composer {
 impl Composer {
     pub fn new(device: &GpuDevice, composition: Composition) -> Result<Self, GpuError> {
         composition.check()?;
-        let shader = ComputeShader::compile(device, "compose", SHADER, FloatRules::Ieee)?;
+        let shader = ComputeShader::new(device, shaders::COMPOSE)?;
         let mut words = Box::new([0; WORDS]);
         let Composition { from, to, origin, size, range } = composition;
         let place = [to.width, to.height, origin[0], origin[1], size.width, size.height];

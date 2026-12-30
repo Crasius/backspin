@@ -19,6 +19,8 @@ path = "src/main.rs"
 bsp-model.workspace = true
 bsp-store.workspace = true
 bsp-ipc.workspace = true
+# The process's priority, CPU sets and EcoQoS beside a game.
+bsp-process.workspace = true
 # What the recorder and the add-on host say to each other, and the door to a game's code there
 # (src/host.rs).
 backspin-contract.workspace = true
@@ -35,7 +37,7 @@ bsp-input.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 # The hidden window with hotkeys, Raw Input, the tray icon and the session's lock notifications;
-# the clip sound; process priority, CPU sets and EcoQoS; the per-user Run value; the version
+# the clip sound; the end of a child process; the per-user Run value; the version
 # resource of a program file the user adds as a game; the window thread's cycle count for the
 # input session's summary; the HID collection of a keyboard with analog keys, listed through the
 # configuration manager and read with an overlapped `ReadFile` (src/platform/hid.rs;

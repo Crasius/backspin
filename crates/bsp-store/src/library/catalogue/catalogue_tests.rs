@@ -1,0 +1,623 @@
+//! The catalogue against the disk, alone and beside a second process. A test that needs one starts
+//! this same binary with only [`child`] in it and tells it what to be ([`Part`]). The two speak in
+//! lines over the child's pipes, so each waits for a word of the other and never for time.
+
+use std::fs;
+use std::io::{BufRead as _, BufReader, Write as _};
+use std::path::PathBuf;
+use std::process::{ChildStdin, ChildStdout, Command, Stdio};
+
+use bsp_model::clip::{ClipKind, Sidecar};
+use bsp_model::game::GameId;
+
+use super::seams::Moment;
+use super::*;
+use crate::library::{
+    KeptReason, Trigger, delete_clips, lock, patch_brought_back, picture, rename, scan,
+    update_sidecar, write_new,
+};
+use crate::scratch::{Scratch, copy_of, sidecar, write_clip};
+
+const PART_ENV: &str = "BSP_STORE_CATALOGUE_PART";
+const ROOT_ENV: &str = "BSP_STORE_CATALOGUE_ROOT";
+/// What the child begins each of its own lines with; its harness writes others.
+const SAYS: &str = "child says: ";
+
+/// What a child is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Part {
+    /// Tags clip 1 when told to.
+    Tags,
+    /// Renames clip 1 when told to and saves clip 2 under the name it had.
+    TakesTheName,
+    /// Tags clip 1 and dies after the sidecar, before the row.
+    DiesBeforeTheRow,
+    /// Tags clip 1 and dies after the row, before the bell.
+    DiesBeforeTheBell,
+    /// Renames clip 1 and dies after the first file.
+    DiesInARename,
+    /// Has the catalogue open until it is told to go.
+    Holds,
+}
+
+impl Part {
+    const ALL: [Self; 6] = [
+        Self::Tags,
+        Self::TakesTheName,
+        Self::DiesBeforeTheRow,
+        Self::DiesBeforeTheBell,
+        Self::DiesInARename,
+        Self::Holds,
+    ];
+}
+
+/// The paths of a library whose scratch folder is `root`.
+fn paths_in(root: &Path) -> AppPaths {
+    AppPaths::new(root.join("config"), root.join("local"), root.join("clips"))
+}
+
+fn say(word: &str) {
+    let mut out = io::stdout().lock();
+    writeln!(out, "\n{SAYS}{word}").unwrap();
+    out.flush().unwrap();
+}
+
+fn hear() {
+    let mut line = String::new();
+    io::stdin().lock().read_line(&mut line).unwrap();
+}
+
+/// The half of a test that runs in a second process (module doc).
+#[test]
+fn child() {
+    let Ok(part) = std::env::var(PART_ENV) else { return };
+    let part = Part::ALL.into_iter().find(|own| format!("{own:?}") == part).unwrap();
+    let paths = paths_in(&PathBuf::from(std::env::var_os(ROOT_ENV).unwrap()));
+    let library = Catalogue::of(&paths);
+    let clip = library.clip(ClipId::from_u128(1)).unwrap().entry;
+    let tag = || update_sidecar(&clip, |own| own.tags.push("child".to_owned())).unwrap();
+    let dies_at = |moment| {
+        seams::set(move |at| {
+            if at == moment {
+                say("done");
+                std::process::exit(0);
+            }
+        });
+    };
+    say("ready");
+    hear();
+    match part {
+        Part::Tags => drop(tag()),
+        Part::TakesTheName => {
+            rename(&clip, "Another name").unwrap();
+            fs::write(&clip.video_path, b"new").unwrap();
+            write_new(&sidecar(2, "cs2", ClipKind::Auto, 2_000), &clip.video_path).unwrap();
+        }
+        Part::DiesBeforeTheRow => {
+            dies_at(Moment::Read);
+            tag();
+        }
+        Part::DiesBeforeTheBell => {
+            dies_at(Moment::Written);
+            tag();
+        }
+        Part::DiesInARename => {
+            let _lock = lock::ClipLock::take(clip.id).unwrap();
+            let becomes = clip.video_path.with_file_name("b.mp4");
+            let _begun = Renaming::begin(clip.id, &clip.video_path, &becomes);
+            fs::rename(&clip.video_path, &becomes).unwrap();
+            say("done");
+            std::process::exit(0);
+        }
+        Part::Holds => {}
+    }
+    say("done");
+    hear();
+}
+
+/// A second process at the test's library.
+struct Second {
+    child: std::process::Child,
+    tell: Option<ChildStdin>,
+    hear: BufReader<ChildStdout>,
+}
+
+impl Second {
+    /// Starts `part` and waits until it has the library.
+    fn start(part: Part, scratch: &Scratch) -> Self {
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "library::catalogue::tests::child", "--nocapture"])
+            .env(PART_ENV, format!("{part:?}"))
+            .env(ROOT_ENV, scratch.path())
+            .env(lock::tests::SCOPE_ENV, lock::tests::scope())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let hear = BufReader::new(child.stdout.take().unwrap());
+        let mut own = Self { tell: child.stdin.take(), child, hear };
+        own.until("ready");
+        own
+    }
+
+    fn until(&mut self, word: &str) {
+        let mut line = String::new();
+        while !line.contains(&format!("{SAYS}{word}")) {
+            line.clear();
+            assert!(self.hear.read_line(&mut line).unwrap() > 0, "it ended before \"{word}\"");
+        }
+    }
+
+    /// Has it do its part and waits until it is done.
+    fn does_it(&mut self) {
+        writeln!(self.tell.as_mut().unwrap(), "go").unwrap();
+        self.until("done");
+    }
+
+    /// Lets it end, or waits until it died.
+    fn ends(mut self) {
+        drop(self.tell.take());
+        self.child.wait().unwrap();
+    }
+}
+
+fn clip_one(paths: &AppPaths) -> ClipEntry {
+    let video = write_clip(paths, "a", &sidecar(1, "cs2", ClipKind::Auto, 1_000), b"video");
+    crate::library::read_entry(&video).unwrap()
+}
+
+/// What the library knows without looking at the folders, by id.
+fn known(library: &Catalogue) -> Vec<(u128, Sidecar, PathBuf)> {
+    let mut own: Vec<_> = library
+        .read(None)
+        .clips
+        .into_iter()
+        .map(|own| (own.entry.id.as_u128(), own.entry.sidecar, own.entry.video_path))
+        .collect();
+    own.sort_by_key(|own| own.0);
+    own
+}
+
+/// The catalogue says of every clip what the files say.
+fn says_what_the_disk_says(library: &Catalogue) {
+    let by_path = |mut own: Vec<Listed>| {
+        own.sort_by(|a, b| a.entry.video_path.cmp(&b.entry.video_path));
+        own
+    };
+    let files = by_path(library.read_the_files().clips);
+    assert_eq!(by_path(library.read(None).clips), files);
+}
+
+/// Another program tags the clip after this one read its files for the row and before it writes the
+/// row. This one's row then holds the tag too: it was read again.
+#[test]
+fn nobodys_step_hides_another_ones() {
+    let scratch = Scratch::new("catalogue-late");
+    let paths = scratch.paths();
+    let entry = clip_one(&paths);
+    let library = Catalogue::of(&paths);
+    library.look();
+    let mut second = Second::start(Part::Tags, &scratch);
+    let (tells, does) = std::sync::mpsc::channel();
+    let mut has_waited = false;
+    // The change alone is under the clip's lock, so the other one is let in between by hand.
+    seams::set(move |moment| {
+        if moment == Moment::Read && !has_waited {
+            has_waited = true;
+            second.does_it();
+            tells.send(()).unwrap();
+        }
+    });
+    {
+        let _lock = lock::ClipLock::take(entry.id).unwrap();
+        lock::change_file(&entry.sidecar_path, entry.id, |own| own.favourite = true).unwrap();
+    }
+    step(&[&entry.video_path]);
+    seams::clear();
+    does.recv().unwrap();
+    let own = known(&library).remove(0).1;
+    assert_eq!((own.favourite, own.tags), (true, vec!["child".to_owned()]));
+    says_what_the_disk_says(&library);
+}
+
+/// A delete decided before the clip was renamed and another one took its name touches neither.
+#[test]
+fn a_late_delete_leaves_the_clip_that_took_the_name() {
+    let scratch = Scratch::new("catalogue-reused-name");
+    let paths = scratch.paths();
+    let entry = clip_one(&paths);
+    let library = Catalogue::of(&paths);
+    library.look();
+    let mut second = Second::start(Part::TakesTheName, &scratch);
+    second.does_it();
+    let outcome = delete_clips(std::slice::from_ref(&entry), Trigger::Owner);
+    assert_eq!(outcome.kept_reason(entry.id), Some(&KeptReason::Changed));
+    assert_eq!(fs::read(&entry.video_path).unwrap(), b"new");
+    let names: Vec<_> = known(&library)
+        .into_iter()
+        .map(|(id, _, video)| (id, video.file_stem().unwrap().to_string_lossy().into_owned()))
+        .collect();
+    assert_eq!(names, [(1, "Another name".to_owned()), (2, "a".to_owned())]);
+    second.ends();
+}
+
+/// The program dies between the sidecar and its row: the change stands on the disk, and the next
+/// look brings it into the catalogue.
+#[test]
+fn a_change_whose_step_never_came_is_found_by_the_next_look() {
+    let scratch = Scratch::new("catalogue-no-row");
+    let paths = scratch.paths();
+    clip_one(&paths);
+    let library = Catalogue::of(&paths);
+    library.look();
+    let mut second = Second::start(Part::DiesBeforeTheRow, &scratch);
+    second.does_it();
+    second.ends();
+    assert!(known(&library).remove(0).1.tags.is_empty(), "nobody said it");
+    library.look();
+    assert_eq!(known(&library).remove(0).1.tags, ["child"]);
+}
+
+/// The program dies between the row and the bell. The reader's next bell is the one of any look,
+/// and it then reads the step nobody rang for.
+#[test]
+fn a_step_nobody_rang_for_reaches_the_reader_with_the_next_look() {
+    let scratch = Scratch::new("catalogue-no-bell");
+    let paths = scratch.paths();
+    clip_one(&paths);
+    let library = Catalogue::of(&paths);
+    library.look();
+    let bell = library.bell(Reader::Host).unwrap();
+    let mark = library.read(None).mark;
+    let mut second = Second::start(Part::DiesBeforeTheBell, &scratch);
+    second.does_it();
+    second.ends();
+    library.look();
+    bell.wait().unwrap();
+    let news = library.read(mark);
+    assert!(!news.is_whole && news.gone.is_empty());
+    assert_eq!(news.clips.len(), 1);
+    assert_eq!(news.clips[0].entry.sidecar.tags, ["child"]);
+}
+
+/// The program dies after the video took its new name and before the sidecar did: the next look
+/// gives it back the old one, and the clip is whole again.
+#[test]
+fn a_rename_that_died_is_taken_back_by_the_next_look() {
+    let scratch = Scratch::new("catalogue-rename");
+    let paths = scratch.paths();
+    let entry = clip_one(&paths);
+    let library = Catalogue::of(&paths);
+    library.look();
+    let mut second = Second::start(Part::DiesInARename, &scratch);
+    second.does_it();
+    second.ends();
+    assert!(!entry.video_path.exists());
+    library.look();
+    assert_eq!(fs::read(&entry.video_path).unwrap(), b"video");
+    assert_eq!(known(&library), [(1, entry.sidecar, entry.video_path)]);
+    says_what_the_disk_says(&library);
+}
+
+/// Every change of this process is one step, read from the caller's mark; what did not change is
+/// not in it, and a clip that went is named.
+#[test]
+fn a_reader_gets_what_changed_since_its_mark_and_nothing_else() {
+    let scratch = Scratch::new("catalogue-steps");
+    let paths = scratch.paths();
+    let entry = clip_one(&paths);
+    for id in 2..=4 {
+        let own = sidecar(id, "the-finals", ClipKind::Manual, 1_000);
+        write_clip(&paths, &format!("clip {id}"), &own, b"other");
+    }
+    let library = Catalogue::of(&paths);
+    let first = library.read(None);
+    assert!(first.is_whole, "a library nobody knew is looked at first");
+    assert_eq!(first.clips.len(), 4);
+    let still = library.read(first.mark);
+    assert!(!still.is_whole && still.clips.is_empty() && still.gone.is_empty());
+
+    let entry = update_sidecar(&entry, |own| own.favourite = true).unwrap();
+    let entry = rename(&entry, "A new name").unwrap();
+    let news = library.read(first.mark);
+    assert_eq!(news.clips.len(), 1, "two steps of one clip are one change");
+    assert_eq!(news.clips[0].entry, entry);
+    let mark = news.mark;
+    // Only its case changes: the file answers to both names, and the clip is there once.
+    let entry = rename(&entry, "a NEW name").unwrap();
+    let news = library.read(mark);
+    assert_eq!((news.clips.len(), &news.clips[0].entry), (1, &entry));
+    delete_clips(std::slice::from_ref(&entry), Trigger::Owner);
+    assert_eq!(library.read(news.mark).gone, [entry.id]);
+    says_what_the_disk_says(&library);
+}
+
+/// What another program does to the folders is found by a look, and it reads only that.
+#[test]
+fn a_look_reads_only_the_clips_whose_files_changed() {
+    let scratch = Scratch::new("catalogue-look");
+    let paths = scratch.paths();
+    let entry = clip_one(&paths);
+    let rest: Vec<PathBuf> = (2..=5)
+        .map(|id| {
+            let own = sidecar(id, "cs2", ClipKind::Manual, 1_000);
+            write_clip(&paths, &format!("clip {id}"), &own, b"other")
+        })
+        .collect();
+    let library = Catalogue::of(&paths);
+    assert_eq!(look::at_folders(&library).unwrap().parsed, 5);
+    let quiet = look::at_folders(&library).unwrap();
+    assert_eq!((quiet.parsed, quiet.has_changed), (0, false));
+
+    let mut by_hand = entry.sidecar.clone();
+    by_hand.title = Some("By hand".to_owned());
+    fs::write(&entry.sidecar_path, serde_json::to_vec_pretty(&by_hand).unwrap()).unwrap();
+    fs::write(&rest[0], b"a longer video").unwrap();
+    fs::remove_file(&rest[1]).unwrap();
+    fs::remove_file(rest[2].with_extension("json")).unwrap();
+    fs::rename(rest[3].with_extension("json"), rest[3].with_file_name("CLIP 5.json")).unwrap();
+    let look = look::at_folders(&library).unwrap();
+    assert_eq!(look.parsed, 4, "the sidecar, both videos and the name in another case");
+    let clips: Vec<u128> = known(&library).into_iter().map(|own| own.0).collect();
+    assert_eq!(clips, [1, 2, 5]);
+    says_what_the_disk_says(&library);
+    assert_eq!(look::at_folders(&library).unwrap().parsed, 1, "the one Windows spells two ways");
+}
+
+/// A drive pulled out while its folders are listed takes no clip with it, and neither does one
+/// that is out for a while: the clips are none of the library's until it is back, and then they
+/// are, without a file read again.
+#[test]
+fn a_drive_that_is_out_takes_no_clip_with_it() {
+    let scratch = Scratch::new("catalogue-out");
+    let paths = scratch.paths();
+    let entry = clip_one(&paths);
+    let library = Catalogue::of(&paths);
+    library.look();
+    let mark = library.read(None).mark;
+
+    let (folder, out) = (paths.clips_dir().to_owned(), scratch.path().join("out"));
+    let (from, to) = (folder.clone(), out.clone());
+    seams::set(move |moment| {
+        if moment == Moment::RootListed && from.exists() {
+            fs::rename(&from, &to).unwrap();
+        }
+    });
+    library.look();
+    seams::clear();
+    step(&[&entry.video_path]);
+    assert!(library.read(None).clips.is_empty(), "nothing to play is there");
+    fs::rename(&out, &folder).unwrap();
+    assert_eq!(look::at_folders(&library).unwrap().parsed, 0, "it knew them all the time");
+    let back = library.read(mark);
+    assert!(back.is_whole, "which clips are the library's changed for every reader");
+    assert_eq!(back.clips.len(), 1);
+    assert_eq!(back.clips[0].entry, entry);
+}
+
+/// Another volume under the same letter holds other clips, also where a name, a length and a time
+/// are the same: nothing known of the one before counts for it.
+#[test]
+fn another_volume_under_the_same_letter_is_read_anew() {
+    let scratch = Scratch::new("catalogue-volume");
+    let paths = scratch.paths();
+    let entry = clip_one(&paths);
+    let library = Catalogue::of(&paths);
+    seams::set_volume(|_| Some(1));
+    library.look();
+    let written = fs::metadata(&entry.sidecar_path).unwrap().modified().unwrap();
+    let mut other = entry.sidecar.clone();
+    other.id = ClipId::from_u128(7);
+    fs::write(&entry.sidecar_path, serde_json::to_vec(&other).unwrap()).unwrap();
+    let file = fs::File::options().write(true).open(&entry.sidecar_path).unwrap();
+    file.set_modified(written).unwrap();
+    drop(file);
+    library.look();
+    assert_eq!(known(&library).remove(0).0, 1, "the same name, length and time are the same file");
+    seams::set_volume(|_| Some(2));
+    library.look();
+    assert_eq!(known(&library).remove(0).0, 7);
+    seams::clear();
+}
+
+/// A first clip makes the clips folder: the look before found none, so the step looks again.
+#[test]
+fn the_first_clip_of_a_library_is_known_with_its_step() {
+    let scratch = Scratch::new("catalogue-first");
+    let paths = scratch.paths();
+    let library = Catalogue::of(&paths);
+    let empty = library.read(None);
+    assert!(empty.is_whole && empty.clips.is_empty());
+    let folder = paths.game_dir(&GameId::new("cs2")).unwrap();
+    let video = folder.join("first.mp4");
+    fs::write(&video, b"video").unwrap();
+    let entry = write_new(&sidecar(1, "cs2", ClipKind::Auto, 1_000), &video).unwrap();
+    let news = library.read(empty.mark);
+    assert_eq!(news.clips.iter().map(|own| &own.entry).collect::<Vec<_>>(), [&entry]);
+    let taken = write_new(&sidecar(2, "cs2", ClipKind::Auto, 1_000), &video).unwrap_err();
+    assert_eq!(taken.kind(), io::ErrorKind::AlreadyExists, "and nobody takes its place");
+}
+
+/// A storage puts a clip's video back and then sets a mark that stands already: the clip is here
+/// all the same. Before that it is only on its copy, and it is asked for no picture.
+#[test]
+fn a_video_that_came_back_is_here_though_nothing_else_changed() {
+    let scratch = Scratch::new("catalogue-back");
+    let paths = scratch.paths();
+    let entry = clip_one(&paths);
+    let library = Catalogue::of(&paths);
+    let entry = update_sidecar(&entry, |own| {
+        own.copies.push(copy_of(&entry, true));
+        own.brought_back = true;
+    })
+    .unwrap();
+    let away = scratch.path().join("away.mp4");
+    fs::rename(&entry.video_path, &away).unwrap();
+    library.look();
+    assert!(!library.clip(entry.id).unwrap().is_here);
+    assert_eq!(library.without_picture(None, 9), []);
+    fs::rename(&away, &entry.video_path).unwrap();
+    assert!(!patch_brought_back(&entry.sidecar_path, entry.id, true).unwrap());
+    assert!(library.clip(entry.id).unwrap().is_here);
+    assert_eq!(library.without_picture(None, 9).len(), 1);
+}
+
+/// A clip needs a picture until one of its video as it is now lies beside it. That it has one is no
+/// news for whoever lists the clips, and a step that read the clip before it is told all the same.
+#[test]
+fn a_clip_needs_a_picture_until_it_has_the_right_one() {
+    let scratch = Scratch::new("catalogue-picture");
+    let paths = scratch.paths();
+    let entry = clip_one(&paths);
+    let library = Catalogue::of(&paths);
+    let bell = library.bell(Reader::App).unwrap();
+    library.look();
+    assert!(bell.has_rung());
+    let mark = library.read(None).mark;
+    let needs = || !library.without_picture(None, 9).is_empty();
+    assert!(needs());
+    let jpeg = picture::encode(2, 2, &[90; 16], picture::Stamp::of(&entry)).unwrap();
+    // The picture lands between a step's read of the clip and its row.
+    let beside = std::sync::Once::new();
+    let video = entry.video_path.clone();
+    seams::set(move |at| {
+        if at == Moment::Read {
+            beside.call_once(|| picture::write_picture(&video, &jpeg).map(drop).unwrap());
+        }
+    });
+    step(&[&entry.video_path]);
+    seams::clear();
+    assert!(!needs());
+    let news = library.read(mark);
+    assert_eq!((news.is_whole, news.clips.len(), news.gone.len()), (false, 0, 0));
+    assert!(!bell.has_rung());
+    fs::write(&entry.video_path, b"a cut video").unwrap();
+    library.look();
+    assert!(needs(), "it is of the video before");
+}
+
+/// The clips without a picture come newest first and in parts, with a catalogue and without one.
+#[test]
+fn the_clips_without_a_picture_come_in_parts() {
+    let scratch = Scratch::new("catalogue-parts");
+    let paths = scratch.paths();
+    for id in 1..=5 {
+        // Two of one moment.
+        let created = 1_000 * i64::try_from(id.min(4)).unwrap();
+        let own = sidecar(id, "cs2", ClipKind::Auto, created);
+        write_clip(&paths, &format!("clip {id}"), &own, b"video");
+    }
+    let parts = |library: &Catalogue| {
+        let mut parts = Vec::new();
+        let mut last = None;
+        loop {
+            let part = library.without_picture(last.as_ref(), 2);
+            let Some(own) = part.last() else { return parts };
+            parts.push(part.iter().map(|own| own.id.as_u128()).collect::<Vec<_>>());
+            last = Some(own.clone());
+        }
+    };
+    let library = Catalogue::of(&paths);
+    library.look();
+    assert_eq!(parts(&library), [vec![5, 4], vec![3, 2], vec![1]]);
+    *super::lock(&library.hold) = Hold::Without;
+    assert_eq!(parts(&library), [vec![5, 4], vec![3, 2], vec![1]]);
+}
+
+/// Regression: Windows' SQLite read the ids of the whole library for the news of one clip: 69 ms at
+/// 20,000 clips, 237 ms at 50,000.
+#[test]
+fn a_question_about_some_clips_finds_them_by_their_index() {
+    let scratch = Scratch::new("catalogue-plan");
+    let library = Catalogue::of(&scratch.paths());
+    let plan = |question: &str| {
+        let mut steps = Vec::new();
+        let asked = format!("EXPLAIN QUERY PLAN {question}");
+        let read = library.with(|own| {
+            own.prepare(&asked)?.rows(&[], |row| {
+                steps.push(row.text(3).to_owned());
+                Ok::<(), Error>(())
+            })
+        });
+        assert!(read.is_some(), "{question}");
+        steps
+    };
+    let questions = [rows::CHANGED_IDS, &rows::of_clip_rows(), &rows::without_picture_rows()];
+    for question in questions {
+        let plan = plan(question);
+        assert!(plan.iter().any(|step| step.starts_with("SEARCH files")), "{plan:?}");
+        assert!(!plan.iter().any(|step| step.starts_with("SCAN")), "{plan:?}");
+    }
+}
+
+/// Without a file for the catalogue a save succeeds all the same and the library is what the files
+/// say, each time it is asked.
+#[test]
+fn without_a_catalogue_saves_stand_and_the_files_answer() {
+    let scratch = Scratch::new("catalogue-none");
+    let paths = scratch.paths();
+    fs::create_dir_all(paths.catalogue_file()).unwrap();
+    let entry = clip_one(&paths);
+    let library = Catalogue::of(&paths);
+    let entry = update_sidecar(&entry, |own| own.favourite = true).unwrap();
+    let reading = library.read(None);
+    assert_eq!((reading.mark, reading.is_whole), (None, true));
+    assert_eq!(reading.clips.iter().map(|own| &own.entry).collect::<Vec<_>>(), [&entry]);
+    assert_eq!(scan(&paths).entries, [entry]);
+}
+
+/// A damaged file is made anew by whoever has it alone. While another program has it open it stays,
+/// and this one answers from the files.
+#[test]
+fn a_damaged_catalogue_is_made_anew_once_nobody_has_it_open() {
+    let scratch = Scratch::new("catalogue-damaged");
+    let paths = scratch.paths();
+    clip_one(&paths);
+    let library = Catalogue::of(&paths);
+    library.look();
+    let known_mark = library.read(None).mark;
+    let second = Second::start(Part::Holds, &scratch);
+    library.with(|own| own.run("PRAGMA wal_checkpoint(TRUNCATE)")).unwrap();
+    library.rest();
+    let damage = || {
+        let length = fs::metadata(paths.catalogue_file()).unwrap().len();
+        let mut file = fs::File::options().write(true).open(paths.catalogue_file()).unwrap();
+        file.write_all(&vec![b'x'; usize::try_from(length).unwrap()]).unwrap();
+    };
+    damage();
+    let beside = library.read(known_mark);
+    assert_eq!((beside.mark, beside.clips.len()), (None, 1), "from the files");
+    assert!(paths.catalogue_file().exists(), "the other one has it open");
+    second.ends();
+    drop(library);
+
+    let library = Catalogue::of(&paths);
+    let anew = library.read(known_mark);
+    assert!(anew.is_whole && anew.mark.is_some() && anew.mark != known_mark);
+    assert_eq!(anew.clips.len(), 1);
+}
+
+/// Who is further behind than the clips that left are remembered reads the library anew.
+#[test]
+fn a_reader_too_far_behind_reads_anew() {
+    let scratch = Scratch::new("catalogue-behind");
+    let paths = scratch.paths();
+    clip_one(&paths);
+    let library = Catalogue::of(&paths);
+    let mark = library.read(None).mark;
+    library
+        .with(|own| {
+            own.run(
+                "WITH RECURSIVE own(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM own LIMIT 20001)
+                 INSERT INTO left_behind SELECT randomblob(16), 100 + n FROM own;
+                 UPDATE library SET seq = 100 + 20001",
+            )
+        })
+        .unwrap();
+    assert!(!library.read(mark).is_whole, "all of them are remembered");
+    library.look();
+    let anew = library.read(mark);
+    assert!(anew.is_whole);
+    assert_eq!((anew.clips.len(), anew.gone.len()), (1, 0));
+    assert!(!library.read(anew.mark).is_whole);
+}

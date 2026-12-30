@@ -85,8 +85,10 @@ bsp-games = { path = "crates/bsp-games" }
 bsp-host = { path = "crates/bsp-host" }
 bsp-testkit = { path = "crates/bsp-testkit" }
 bsp-ring = { path = "crates/bsp-ring" }
+bsp-sqlite = { path = "crates/bsp-sqlite" }
 bsp-store = { path = "crates/bsp-store" }
 bsp-ipc = { path = "crates/bsp-ipc" }
+bsp-process = { path = "crates/bsp-process" }
 bsp-gpu = { path = "crates/bsp-gpu" }
 bsp-audio = { path = "crates/bsp-audio" }
 bsp-media = { path = "crates/bsp-media" }
@@ -203,6 +205,9 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 ring = { version = "0.17", default-features = false, features = ["alloc"] }
 # Certificates made at test time for the poll client's loopback TLS tests (dev-dependency only).
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
+# Windows' check of a certificate for the connections bsp-cloud opens itself; the crate ureq's
+# `platform-verifier` uses.
+rustls-platform-verifier = { version = "0.7", default-features = false }
 # The cloud module's HTTP client, the workspace's HTTP client (rule `crates`, Dependencies): blocking, no async
 # runtime, TLS through the rustls and ring the workspace already has.
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }

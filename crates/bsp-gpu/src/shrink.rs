@@ -16,12 +16,11 @@ use windows::Win32::Graphics::Direct3D11::ID3D11ShaderResourceView;
 
 use crate::error::GpuError;
 use crate::pending::PendingRing;
-use crate::platform::compute::{ComputeShader, ConstantBuffer, FloatRules, Pass, dispatch};
+use crate::platform::compute::{ComputeShader, ConstantBuffer, Pass, dispatch};
 use crate::platform::fence::Fence;
 use crate::platform::masks::MaskBuffers;
 use crate::platform::{GpuDevice, PictureFormat, PictureLease};
-
-const SHADER: &str = include_str!("shaders/shrink.hlsl");
+use crate::shaders;
 
 /// How many small pictures may wait at once. Ours: the card is ahead of the reading CPU by then.
 pub const IN_FLIGHT: usize = 4;
@@ -53,7 +52,7 @@ pub struct Shrinker {
 impl Shrinker {
     pub fn new(device: &GpuDevice) -> Result<Self, GpuError> {
         Ok(Self {
-            shader: ComputeShader::compile(device, "shrink", SHADER, FloatRules::Ieee)?,
+            shader: ComputeShader::new(device, shaders::SHRINK)?,
             constants: ConstantBuffer::new(device)?,
             held: None,
             buffers: MaskBuffers::new(device, 1, 0)?,

@@ -205,17 +205,20 @@ fn open_file(
     let sidecar = sidecar::draft(draft, &tracks);
     let local = draft.created.with_offset_minutes(utc_offset_minutes);
     // The clips folder only (module doc).
-    let path = library::new_clip_path(paths, &sidecar, local).map_err(|error| {
+    let name = library::new_clip_path(paths, &sidecar, local).map_err(|error| {
         t!(
             "recording.folder",
             folder = paths.clips_dir().display().to_string(),
             error = error.to_string()
         )
     })?;
+    let path = name.video().to_owned();
     let specs = tracks.all();
     let writer =
         FragmentWriter::create(&path, &specs, Durability::ProcessCrash, Some(draft.created))
             .map_err(|e| e.to_string())?;
+    // The video lies there from here on, which holds the name.
+    drop(name);
     let record = RecordingState { video_path: path.clone(), sidecar: sidecar.clone() };
     if let Err(error) = state::save(paths, &record) {
         tracing::warn!("recording-state.json not written; a crash would leave no sidecar: {error}");

@@ -1,28 +1,27 @@
 //! Clips and recordings as the library sees them: the sidecar JSON next to every video file
-//! (rule `desktop`, Clip library). The library index is a cache rebuilt from sidecars, so the
-//! sidecar is the only durable record of a clip's game, events, trim and the user's labels.
+//! (rule `desktop`, Clip library). The library's catalogue is a cache of the sidecars' own words, so
+//! the sidecar is the only durable record of a clip's game, events, trim and the user's labels, and
+//! a new field is in the catalogue as soon as it is in a file.
 //!
 //! Schema changes add fields with serde defaults; [`SIDECAR_VERSION`] rises only when an old
 //! reader would misread a new file. Fixtures of every version load in `bsp-store`'s tests.
 //! Version 2 added the user's [`tags`]: a reader of version 1 drops them when it rewrites the
-//! file, so a version-1 library index is rebuilt (`bsp-store`, `library::scan`).
+//! file.
 //!
 //! The [`facets`] of a clip's session came later without a new version: a file without them
 //! loads as a clip with none, and a clip with none is written as before.
 //!
 //! Version 3 added the clip's copies on its cloud targets (as `cloud`): a file without
 //! them loads as a clip never uploaded, and a clip without copies is written as before. A reader
-//! of an older version drops them when it rewrites the file, so a library index of an older
-//! version is rebuilt.
+//! of an older version drops them when it rewrites the file.
 //!
 //! Version 4 added the clip's input [`overlay`]: a reader of version 3 drops it when it
-//! rewrites the file, so a library index of an older version is rebuilt too.
+//! rewrites the file.
 //!
 //! Version 5 made the copies generic ([`Sidecar::copies`]): one shape for every add-on,
 //! under `copies`. The `cloud` entries of version 3 and 4 still read, as copies of the add-on
 //! `cloud-s3` ([`copy`], Copies of version 3 and 4), and are never written again. A reader of
-//! version 4 finds no `cloud` and drops `copies` when it rewrites the file, so a library index of
-//! an older version is rebuilt.
+//! version 4 finds no `cloud` and drops `copies` when it rewrites the file.
 //!
 //! [`Sidecar::brought_back`] came later without a new version: a file without it loads
 //! as a clip never brought back, and such a clip is written as before. A reader of an older
@@ -33,17 +32,15 @@
 //! ([`marker`]) and the file holds, once per kind, its words, its mark and what it counts as
 //! ([`Sidecar::kinds`], [`kinds`]). A file of an older version reads through the legacy table
 //! (`legacy`), which fills the kinds in memory, so every later write stores them. A reader of
-//! version 5 cannot read a marker of version 6, so a library index of an older version is
-//! rebuilt; the base and its add-ons ship together.
+//! version 5 cannot read a marker of version 6; the base and its add-ons ship together.
 //!
 //! Version 7 added the collections the user put the clip in ([`Sidecar::collections`]): a file
 //! without them loads as a clip in no collection, and a clip in none is written as before. A reader
-//! of version 6 drops them when it rewrites the file, so a library index of an older version is
-//! rebuilt.
+//! of version 6 drops them when it rewrites the file.
 //!
 //! Version 8 added what add-ons know about the clip ([`Sidecar::ext`]): a file without it loads as
 //! a clip no add-on knows anything about, and such a clip is written as before. A reader of
-//! version 7 drops it when it rewrites the file, so a library index of an older version is rebuilt.
+//! version 7 drops it when it rewrites the file.
 //!
 //! A long recording's [`course`] (its `rounds` and `matches`) came later without a new
 //! version: a file without them loads as a recording whose game reported none, and a clip

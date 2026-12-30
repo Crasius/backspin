@@ -50,6 +50,18 @@ pub struct LogDef {
     /// The file the game writes now; older ones it renames.
     #[serde(deserialize_with = "kept::text")]
     pub file: Str,
+    /// What the tracker looks for in a line: one without any of these is not handed to it. None:
+    /// every line is. A game writes a hundred lines for one that says something, and each would
+    /// wake the game's code. All of them have to stand here: a line that is missing here is missed.
+    #[serde(default, deserialize_with = "kept::texts", skip_serializing_if = "<[Str]>::is_empty")]
+    pub texts: &'static [Str],
+}
+
+impl LogDef {
+    /// Whether the tracker has to see `line`.
+    pub fn reads(&self, line: &str) -> bool {
+        self.texts.is_empty() || self.texts.iter().any(|text| line.contains(text))
+    }
 }
 
 /// The folder a game's log folder lies below (module doc, The file).

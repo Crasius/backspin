@@ -2,11 +2,13 @@
 //! and hands what the game's code says of it to a sink. It is no pipeline thread (PL-01): it may
 //! block on its socket and on the game's code, and nothing on the frame path waits for it.
 //!
-//! - **A round** asks the game's code (`bsp_integration::GameAsk::Round`), gets each body it names
-//!   and asks again, at most [`MAX_GETS`] times (our own number), until the code says what the
-//!   round meant, at the time the last body came. The thread keeps what the code has to know the
-//!   next time (`bsp_integration::PollMemory`): nothing when it starts, and it has the code start
-//!   over when the API went silent, so the next match begins with a baseline.
+//! - **A round** gets what the round before read, asks the game's code
+//!   (`bsp_integration::GameAsk::Round`), gets each body it names beyond that and asks again, at
+//!   most [`MAX_GETS`] times (our own number), until the code says what the round meant, at the
+//!   time the last body came. One that reads the same as the one before is one question. The thread
+//!   keeps what the code has to know the next time (`bsp_integration::PollMemory`): nothing when it
+//!   starts, and it has the code start over when the API went silent, so the next match begins with
+//!   a baseline.
 //! - **No answer.** A code that is gone is no news of the game: the round counts as if it had not
 //!   been, and the next one goes on from the same memory.
 //! - **Rate.** One round per second, counted from the end of the round before, so a slow API
@@ -226,11 +228,20 @@ fn round(
     now: &impl Fn() -> Timestamp,
 ) -> Round {
     let mut got = Vec::new();
+    for path in memory.reads.iter().take(MAX_GETS) {
+        let body = body_of(api, path);
+        let is_there = body.is_ok();
+        got.push((path.clone(), body));
+        // The code sees that; an API that is gone is asked once a round.
+        if !is_there {
+            break;
+        }
+    }
     for _ in 0..=MAX_GETS {
         let at = now();
         match code.ask(GameAsk::Round { got: got.clone(), at, memory: memory.clone() }) {
             GameAnswer::Get(path) => {
-                let body = api.get(&path).map(|body| String::from_utf8_lossy(body).into_owned());
+                let body = body_of(api, &path);
                 got.push((path, body));
             }
             GameAnswer::Said(said, kept) => {
@@ -245,6 +256,10 @@ fn round(
         }
     }
     Ok(None)
+}
+
+fn body_of(api: &mut dyn LoopbackGet, path: &str) -> Result<String, RoundError> {
+    api.get(path).map(|body| String::from_utf8_lossy(body).into_owned())
 }
 
 /// Has the code start over after the API went silent (`is_silent`); false without an answer.
@@ -350,6 +365,27 @@ mod tests {
         assert_eq!(said, Ok(None));
         let (said, asked) = ask(vec![get("/a"); 100]);
         assert!(said == Ok(None) && asked.len() == MAX_GETS + 1);
+    }
+
+    /// What the round before read is there with the first question; behind a body that is missing
+    /// nothing more is asked of the API.
+    #[test]
+    fn a_round_like_the_one_before_is_one_question() {
+        let mut memory =
+            PollMemory { reads: vec!["/a".into(), "/a".into()], ..PollMemory::default() };
+        let last = GameAnswer::Said(data("one"), PollMemory::default());
+        let code = Scripted(Mutex::new((vec![last].into(), Vec::new())));
+        let now = || Timestamp::from_hns(7);
+        let said = round(&code, &mut memory, &mut Api, &now);
+        assert_eq!(said, Ok(Some((data("one"), Timestamp::from_hns(7)))));
+        assert_eq!(code.0.into_inner().unwrap().1, [r#"7 /a=Ok("1") /a=Ok("1")"#]);
+
+        let mut memory =
+            PollMemory { reads: vec!["/b".into(), "/a".into()], ..PollMemory::default() };
+        let none = GameAnswer::NoRound(RoundError::NotAnswering, PollMemory::default());
+        let code = Scripted(Mutex::new((vec![none].into(), Vec::new())));
+        assert_eq!(round(&code, &mut memory, &mut Api, &now), Err(RoundError::NotAnswering));
+        assert_eq!(code.0.into_inner().unwrap().1, ["7 /b=Err(NotAnswering)"]);
     }
 
     /// What a round said of the match `map`.

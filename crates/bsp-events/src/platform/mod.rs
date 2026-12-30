@@ -1,8 +1,7 @@
 //! The Win32 calls of the GSI parts: filling the auth token from the system RNG and the
 //! listener's wait on its two sockets. Steam's folder comes from the caller
-//! (`gsi_config::find_config_dir`). The stats thread's wait on its folder is module `changes`,
-//! its question to a game's history database module `sqlite`, and the folder Unity games keep
-//! their data below module `folders`.
+//! (`gsi_config::find_config_dir`). The stats thread's wait on its folder is module `changes`, and
+//! the folder Unity games keep their data below module `folders`.
 #![expect(
     unsafe_code,
     reason = "Win32 calls for the RNG and the socket wait; each block is one documented call"
@@ -10,7 +9,6 @@
 
 mod changes;
 mod folders;
-mod sqlite;
 
 use std::io;
 use std::net::{TcpListener, TcpStream};
@@ -27,9 +25,6 @@ use windows_sys::Win32::Security::Cryptography::{
 
 pub(crate) use changes::{FolderChanges, StopSignal, Wake, wait};
 pub(crate) use folders::local_low;
-pub(crate) use sqlite::first_number;
-#[cfg(test)]
-pub(crate) use sqlite::run_script;
 
 /// Fills `buf` from the system's preferred RNG.
 pub(crate) fn fill_random(buf: &mut [u8]) -> io::Result<()> {

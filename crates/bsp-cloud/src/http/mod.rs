@@ -19,14 +19,15 @@
 //! and a part whose answer never comes fails after [`ANSWER`]. [`Timeouts::PRODUCT`] holds
 //! them.
 //!
-//! # Hanging up
-//! A [`Line`] is an agent that can be hung up: [`Line::hang_up`] shuts it down, which closes its
-//! connections and fails a call blocked on one in another thread at once \[docs:
-//! `ureq::Agent::shutdown`\], and puts a new agent in its place for the calls after.
+//! # Connections
+//! A place keeps its connections open between calls and jobs ([`Lines`]), each up to [`KEPT_FOR`]
+//! after its last request: a seek after a pause and the next clip wait for no handshake. A job's
+//! calls are hung up alone ([`Calls::hang_up`]). How a connection moves its bytes says
+//! [`connection`].
 //!
-//! # Kept connections
-//! An agent keeps [`KEPT`] connections a host open for [`KEPT_FOR`] after their last request.
-//! A stream reads on several at once, and a seek after a pause must not wait for a handshake.
+//! An answer has to be read to its end, or its connection serves nobody any more: `ureq` keeps it
+//! only then \[seen in `ureq` 3.5.1, `run.rs`: `BodyHandler::do_read`\]. [`read_into`] therefore
+//! asks once more behind the bytes it wants.
 //!
 //! # IPv4 first
 //! `ureq` tries a host's addresses one after another, not side by side (no Happy Eyeballs), and an
@@ -47,20 +48,23 @@
 //! `ureq`'s own error texts can hold the request's URL, which may carry a signature or a
 //! session. So [`transport_error`] builds the text from the error's kind alone.
 
+pub mod connection;
+mod lines;
+
 use std::io::{ErrorKind, Read};
 use std::net::{IpAddr, SocketAddr};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use bsp_i18n::{Kept, kept, text};
 use bsp_model::time::TimeSpan;
 use ureq::config::Config;
-use ureq::http::Uri;
-use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
+use ureq::http::{HeaderMap, StatusCode, Uri};
 use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
-use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
+use ureq::unversioned::transport::{Connector, NextTimeout};
 use ureq::{Agent, Body};
 
+use self::connection::Dial;
+pub use self::lines::{Calls, Line, Lines};
 use crate::pace::is_stopped;
 use crate::target::{Problem, TargetError};
 
@@ -74,10 +78,6 @@ pub const SEND_HEAD: Duration = Duration::from_secs(30);
 pub const ANSWER: Duration = Duration::from_secs(120);
 /// Every single socket read and write.
 pub const PER_IO: Duration = Duration::from_secs(30);
-/// Connections an agent keeps open between requests (our own): a stream's fetch lanes
-/// (`crate::source::LANES`) each keep theirs, so a seek opens none. `ureq` keeps three a host
-/// unless told \[docs: `ConfigBuilder::max_idle_connections_per_host`\].
-pub const KEPT: usize = 16;
 /// How long a connection without a request is kept (our own): a clip paused for a minute
 /// seeks on without a new handshake.
 pub const KEPT_FOR: Duration = Duration::from_secs(90);
@@ -106,48 +106,15 @@ impl Timeouts {
     };
 }
 
-/// An agent as the module doc says, `https` only unless `https_only` is false.
-fn agent(https_only: bool, timeouts: Timeouts) -> Agent {
-    Agent::with_parts(
-        config(https_only, timeouts),
-        DefaultConnector::default(),
-        Guarded(Ipv4First(DefaultResolver::default())),
-    )
+/// An agent as the module doc says, `https` only unless `https_only` is false, with one connection.
+pub fn agent(https_only: bool, timeouts: Timeouts) -> Agent {
+    agent_over(Dial::default(), https_only, timeouts)
 }
 
-/// An agent whose calls another thread can end (module doc, Hanging up).
-#[derive(Debug)]
-pub struct Line {
-    agent: Mutex<Agent>,
-    https_only: bool,
-    timeouts: Timeouts,
-}
-
-impl Line {
-    pub fn new(https_only: bool, timeouts: Timeouts) -> Self {
-        Self { agent: Mutex::new(agent(https_only, timeouts)), https_only, timeouts }
-    }
-
-    /// The line whose first calls go through `agent`, until it is hung up.
-    #[cfg(test)]
-    pub(crate) fn over(agent: Agent) -> Self {
-        Self { agent: Mutex::new(agent), https_only: false, timeouts: Timeouts::PRODUCT }
-    }
-
-    /// The agent for a call that starts now.
-    pub fn agent(&self) -> Agent {
-        self.agent.lock().unwrap_or_else(PoisonError::into_inner).clone()
-    }
-
-    /// Closes every connection and fails the calls in flight (module doc, Hanging up).
-    pub fn hang_up(&self) {
-        let fresh = agent(self.https_only, self.timeouts);
-        let old = {
-            let mut agent = self.agent.lock().unwrap_or_else(PoisonError::into_inner);
-            std::mem::replace(&mut *agent, fresh)
-        };
-        old.shutdown();
-    }
+/// The same over the connections `dial` opens.
+pub fn agent_over(dial: impl Connector, https_only: bool, timeouts: Timeouts) -> Agent {
+    let resolver = Guarded(Ipv4First(DefaultResolver::default()));
+    Agent::with_parts(config(https_only, timeouts), dial, resolver)
 }
 
 /// The system's resolver, a host's IPv4 addresses first (module doc, IPv4 first).
@@ -220,12 +187,7 @@ impl<R: Resolver> Resolver for Guarded<R> {
 }
 
 /// The configuration of an agent.
-pub fn config(https_only: bool, timeouts: Timeouts) -> Config {
-    let tls = TlsConfig::builder()
-        .provider(TlsProvider::Rustls)
-        .root_certs(RootCerts::PlatformVerifier)
-        .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
-        .build();
+pub(crate) fn config(https_only: bool, timeouts: Timeouts) -> Config {
     Agent::config_builder()
         .http_status_as_error(false)
         .https_only(https_only)
@@ -233,15 +195,14 @@ pub fn config(https_only: bool, timeouts: Timeouts) -> Config {
         .max_redirects(0)
         .max_redirects_will_error(false)
         .user_agent("Backspin")
-        .tls_config(tls)
         .timeout_resolve(Some(timeouts.resolve))
         .timeout_connect(Some(timeouts.connect))
         .timeout_send_request(Some(timeouts.send_head))
         .timeout_recv_response(Some(timeouts.answer))
         .timeout_per_read(Some(timeouts.per_io))
         .timeout_per_write(Some(timeouts.per_io))
-        .max_idle_connections(KEPT)
-        .max_idle_connections_per_host(KEPT)
+        .max_idle_connections(1)
+        .max_idle_connections_per_host(1)
         .max_idle_age(KEPT_FOR)
         .build()
 }
@@ -251,18 +212,68 @@ pub fn read_text(body: &mut Body) -> Option<String> {
     body.with_config().limit(MAX_TEXT).lossy_utf8(true).read_to_string().ok()
 }
 
-/// Fills `into` from `body`; how many bytes came. `what` names the call.
+/// Fills `into` from `body` and reads on to its end (module doc, Connections); how many bytes came.
+/// `what` names the call.
 pub fn read_into(what: impl Into<Kept>, body: Body, into: &mut [u8]) -> Result<usize, TargetError> {
     let mut reader = body.into_reader();
     let mut filled = 0;
-    while let Some(rest) = into.get_mut(filled..).filter(|rest| !rest.is_empty()) {
-        match reader.read(rest) {
+    loop {
+        let rest = into.get_mut(filled..).filter(|rest| !rest.is_empty());
+        let is_full = rest.is_none();
+        match reader.read(rest.unwrap_or(&mut [0])) {
+            // More than was asked for, or a line that broke behind the last byte: the bytes are
+            // there, and the connection is not kept.
+            Ok(1..) | Err(_) if is_full => break,
             Ok(0) => break,
             Ok(read) => filled += read,
             Err(error) => return Err(io_error(what, &error)),
         }
     }
     Ok(filled)
+}
+
+/// Fills `into` with the bytes from `start` on that an answer to a ranged request holds; how many
+/// came. An answer that does not say it holds exactly those is [`Problem::Unsupported`]: bytes of
+/// another place are never handed on. A whole object that says its length is taken for a range from
+/// its beginning.
+pub fn read_range(
+    what: impl Into<Kept> + Clone,
+    (status, headers): (StatusCode, &HeaderMap),
+    body: Body,
+    (start, into): (u64, &mut [u8]),
+) -> Result<usize, TargetError> {
+    let wrong =
+        |what| Err(TargetError::of_call(Problem::Unsupported, what, text!("why.other_range")));
+    let asked = u64::try_from(into.len()).unwrap_or(u64::MAX);
+    let held = if status == StatusCode::PARTIAL_CONTENT {
+        let range = headers.get("content-range").and_then(|own| own.to_str().ok());
+        range.and_then(range_in).and_then(|(first, last, total)| {
+            let is_asked = first == start && last + 1 == start.saturating_add(asked).min(total);
+            is_asked.then_some(last + 1 - first)
+        })
+    } else {
+        body.content_length().filter(|_| start == 0).map(|total| total.min(asked))
+    };
+    let Some(held) = held.and_then(|held| usize::try_from(held).ok()) else { return wrong(what) };
+    let read = read_into(what.clone(), body, into.get_mut(..held).unwrap_or_default())?;
+    if read < held {
+        return Err(TargetError::of_call(
+            Problem::Unreachable,
+            what,
+            text!("why.answer_broke_off"),
+        ));
+    }
+    Ok(read)
+}
+
+/// First and last byte and the whole length in `bytes 0-9/100`; none for another unit or an unknown
+/// length.
+fn range_in(header: &str) -> Option<(u64, u64, u64)> {
+    let (range, total) = header.trim().strip_prefix("bytes ")?.split_once('/')?;
+    let (first, last) = range.split_once('-')?;
+    let (first, last, total): (u64, u64, u64) =
+        (first.trim().parse().ok()?, last.trim().parse().ok()?, total.trim().parse().ok()?);
+    (first <= last && last < total).then_some((first, last, total))
 }
 
 /// The wait a `Retry-After` header asks for, when it counts seconds.
@@ -387,14 +398,26 @@ mod tests {
         }
     }
 
-    /// Every line looks where it dials, also after it was hung up. No computer has this address.
+    /// Every line looks where it dials. No computer has this address.
     #[test]
     fn a_line_is_guarded_from_its_first_call_on() {
-        let line = Line::new(false, Timeouts::PRODUCT);
+        let calls = Lines::new(false, 1).calls();
         for _ in 0..2 {
+            let line = calls.line("0.0.0.0:9");
             let error = line.agent().get("http://0.0.0.0:9/").call().unwrap_err();
             assert!(matches!(&error, ureq::Error::Other(why) if why.is::<Shut>()), "{error}");
-            line.hang_up();
+            calls.hang_up();
+        }
+    }
+
+    #[test]
+    fn a_range_is_read_only_from_a_header_that_names_it_whole() {
+        assert_eq!(range_in("bytes 0-9/100"), Some((0, 9, 100)));
+        assert_eq!(range_in(" bytes 90-99/100 "), Some((90, 99, 100)));
+        for other in
+            ["bytes 0-9/*", "bytes */100", "items 0-9/100", "bytes 9-0/100", "bytes 0-100/100"]
+        {
+            assert_eq!(range_in(other), None, "{other}");
         }
     }
 

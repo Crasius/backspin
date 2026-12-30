@@ -15,4 +15,4 @@ pub mod gpu;
 pub mod pattern;
 mod platform;
 
-pub use platform::counting_alloc::{CountingAllocator, count_allocations};
+pub use platform::counting_alloc::{CountingAllocator, count_allocations, count_held};

@@ -289,9 +289,15 @@ struct FramePath {
 
 impl FramePath {
     fn start(clock: SharedClock) -> Self {
+        let recording =
+            RecordingSettings { resolution: OutputResolution::Native, ..settings().recording };
+        Self::of(clock, recording, true)
+    }
+
+    /// The path of a session on `recording`; without `whole` no encoder thread runs, and the
+    /// conversion's frames go nowhere.
+    fn of(clock: SharedClock, recording: RecordingSettings, whole: bool) -> Self {
         let device = Arc::new(GpuDevice::new(crate::e2e_gpu::adapter()).unwrap());
-        let mut recording = settings().recording;
-        recording.resolution = OutputResolution::Native;
         let (ring, specs) = (
             Arc::new(SharedRing::new(ByteSize::from_mib(256), TimeSpan::from_secs(30))),
             Arc::new(SessionSpecs::default()),
@@ -302,7 +308,7 @@ impl FramePath {
         let to_encoder = Arc::new(EncodeHandOff::new());
         let (commands, receiver) = mpsc::sync_channel(8);
         let encoder_stop = Arc::new(AtomicBool::new(false));
-        let encoder = encode::spawn(EncodeParts {
+        let parts = EncodeParts {
             device: Arc::clone(&device),
             recording,
             input: Arc::clone(&to_encoder),
@@ -315,13 +321,13 @@ impl FramePath {
             health: Arc::new(EncoderHealth::default()),
             loss: Arc::clone(&loss),
             size: Arc::clone(&size),
-        })
-        .unwrap();
+        };
+        let encoder = whole.then(|| (encoder_stop, encode::spawn(parts).unwrap()));
         let input = Arc::new(CaptureHandOff::new());
         let convert_stop = Arc::new(AtomicBool::new(false));
         let parts = ConvertParts {
             device: Arc::clone(&device),
-            rate: FrameRate::fps(FPS),
+            rate: crate::config::frame_rate(&recording),
             resolution: recording.resolution,
             width_step: 2,
             format: bsp_gpu::OutputFormat::Nv12,
@@ -348,7 +354,7 @@ impl FramePath {
             counters,
             commands,
             stages: vec![(convert_stop, converter)],
-            encoder: Some((encoder_stop, encoder)),
+            encoder,
         }
     }
 

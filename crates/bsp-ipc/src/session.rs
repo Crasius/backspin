@@ -8,6 +8,7 @@
 //! The side that queues a message never blocks: it pushes into a bounded channel and sets the
 //! wake event.
 
+use std::borrow::Borrow;
 use std::io;
 
 use crate::frame::{Body, FrameDecoder, FrameError};
@@ -36,7 +37,7 @@ pub(crate) struct Signals<'a> {
 
 /// Runs the session until it ends. `next_out` yields the next frame to write; `on_input` takes
 /// the decoder after new bytes arrived and returns only stream-breaking errors.
-pub(crate) fn run<B: AsRef<[u8]>>(
+pub(crate) fn run<B: Borrow<Vec<u8>>>(
     pipe: &mut Pipe,
     body: Body,
     signals: &Signals<'_>,
@@ -56,7 +57,7 @@ pub(crate) fn run<B: AsRef<[u8]>>(
                 decoder.push(bytes);
                 arrived = true;
             };
-            match pipe.write_all(frame.as_ref(), &stops, on_data) {
+            match pipe.write_all(frame.borrow(), &stops, on_data) {
                 Ok(WriteEnd::Written) => {}
                 Ok(WriteEnd::Stopped) if signals.stop.is_set() => return SessionEnd::Stopped,
                 Ok(WriteEnd::Stopped | WriteEnd::Closed) => return SessionEnd::Closed,

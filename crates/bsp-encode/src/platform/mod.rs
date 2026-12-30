@@ -16,4 +16,4 @@ mod vpl;
 
 pub use encoder::{CompletionMode, Encoder, RateChange, backend_of, encode_support, width_step};
 #[cfg(feature = "test-support")]
-pub use nvenc::qp::delta as nvenc_qp_delta;
+pub use nvenc::{NvencChoice, qp::delta as nvenc_qp_delta};

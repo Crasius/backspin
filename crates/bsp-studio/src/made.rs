@@ -126,10 +126,9 @@ pub(crate) fn compose(studio: &Studio, compose: &Compose, work: Work<'_>) -> Res
             known.map_or_else(|| compose.game.clone(), |clip| clip.sidecar.game_name.clone());
     }
     let cover = compose.cover.as_ref().map(|cover| cover_file(studio, cover, work)).transpose()?;
-    let destination = studio
-        .library
-        .place(&sidecar)
-        .map_err(|error| failed("The new clip has no place", &error))?;
+    let name = studio.library.place(&sidecar);
+    let name = name.map_err(|error| failed("The new clip has no place", &error))?;
+    let destination = name.video();
     let part = |(clip, part): (&ClipEntry, &backspin_contract::op::Part)| ComposePart {
         video: clip.video_path.clone(),
         from: time(part.from),
@@ -138,7 +137,7 @@ pub(crate) fn compose(studio: &Studio, compose: &Compose, work: Work<'_>) -> Res
     let kind = |track: &Track| crate::sound::kind(*track).ok_or_else(crate::sound::no_track);
     let tracks = compose.tracks.iter().map(kind).collect::<Result<_>>()?;
     let job = MediaJob::Compose(ComposeJob {
-        destination: destination.clone(),
+        destination: destination.to_owned(),
         parts: clips.iter().zip(&compose.parts).map(part).collect(),
         cover: cover.as_ref().zip(compose.cover.as_ref()).map(|((_, file), cover)| ComposeCover {
             picture: file.0.clone(),
@@ -153,7 +152,7 @@ pub(crate) fn compose(studio: &Studio, compose: &Compose, work: Work<'_>) -> Res
     sidecar.keep_markers(moments(&clips, &made));
     let shown = compose.cover.as_ref().is_some_and(|cover| cover.is_clip_picture);
     let shown = cover.filter(|_| shown).map(|(bytes, _)| bytes);
-    add(studio, &sidecar, (&destination, &made), shown.as_deref())
+    add(studio, &sidecar, (destination, &made), shown.as_deref())
 }
 
 /// The cover's picture: its bytes, and a file of them for the worker.
@@ -175,19 +174,18 @@ pub(crate) fn copied(
 ) -> Result<ClipId> {
     let id = ids::ClipId::new(&*studio.clock);
     let mut sidecar = anew(&clip.sidecar, title, id, studio);
-    let destination = studio
-        .library
-        .place(&sidecar)
-        .map_err(|error| failed("The new clip has no place", &error))?;
-    let made = media(studio, &job(&destination), work)?;
+    let name = studio.library.place(&sidecar);
+    let name = name.map_err(|error| failed("The new clip has no place", &error))?;
+    let destination = name.video();
+    let made = media(studio, &job(destination), work)?;
     measured(&mut sidecar, &made);
     let own = input::input_path(&clip.video_path);
     if own.exists()
-        && let Err(error) = std::fs::copy(own, input::input_path(&destination))
+        && let Err(error) = std::fs::copy(own, input::input_path(destination))
     {
         tracing::warn!("studio: a copy has no input track: {error}");
     }
-    add(studio, &sidecar, (&destination, &made), None)
+    add(studio, &sidecar, (destination, &made), None)
 }
 
 /// Runs `job` in the worker.

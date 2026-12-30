@@ -170,6 +170,12 @@ impl Mp4File {
         read_exact_at(source, buf, sample.offset)
     }
 
+    /// Fills `buf` with the bytes from `offset` on of the file `track` lies in.
+    pub(crate) fn read_at(&self, track: usize, offset: u64, buf: &mut [u8]) -> Result<()> {
+        let track = self.tracks.get(track).ok_or(MediaError::InvalidInput("track"))?;
+        read_exact_at(self.source_of(track), buf, offset)
+    }
+
     /// Tells the source of `track` that sample `index` is read soon ([`ByteSource::will_read`]).
     pub fn will_read(&self, track: usize, index: usize) {
         let Some(track) = self.tracks.get(track) else { return };

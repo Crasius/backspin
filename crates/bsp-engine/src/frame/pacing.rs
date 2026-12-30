@@ -237,7 +237,13 @@ impl<C: Convert> Pacing<C> {
         self.pacer.push(at, seq, &mut |paced| stage.decide(paced, out));
     }
 
-    /// Closes the slots that ended a period before `now` (a stall's duplicates).
+    /// When [`Self::tick`] closes the next slot, unless an arrival closes it before
+    /// (`FramePacer::next_close`).
+    pub(crate) fn next_close(&self) -> Option<Timestamp> {
+        self.pacer.next_close()
+    }
+
+    /// Closes the slots whose time ran out by `now` (a stall's duplicates).
     pub(crate) fn tick(&mut self, now: Timestamp, out: &EncodeHandOff<C::Target>) {
         let stage = &mut self.stage;
         #[cfg(test)]

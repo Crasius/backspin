@@ -65,7 +65,7 @@ impl Core {
     /// window is open that shows it.
     pub(super) fn say_at_the_tray(&self, id: &str, text: &str, is_warning: bool) {
         let Some(client) = self.behind.map(|click| click.window) else { return };
-        let is_recorder = self.clients.get(&client) == Some(&Some(Who::Recorder));
+        let is_recorder = self.clients.get(&client).is_some_and(|own| own.who == Who::Recorder);
         if is_recorder && self.newest(Who::App).is_none() {
             let language = &self.parts.shared.language;
             let language = language.read().unwrap_or_else(PoisonError::into_inner);

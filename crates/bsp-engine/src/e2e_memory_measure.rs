@@ -109,7 +109,7 @@ fn session(steps: &mut Steps, recording: &RecordingSettings, skip: &str) {
     let support = crate::devices::asked_of(&device).unwrap();
     steps.step("the encoder asked for its codecs (library loaded, a session opened and closed)");
     let mut converter = Converter::new(&device, OutputFormat::Nv12).unwrap();
-    steps.step("the converter (shader compiled)");
+    steps.step("the converter");
 
     let capture = CapturePool::new(&device, SIZE, CaptureFormat::Bgra8, CAPTURE_POOL).unwrap();
     let mut bgra = vec![0_u8; usize::try_from(SIZE.width * SIZE.height * 4).unwrap()];

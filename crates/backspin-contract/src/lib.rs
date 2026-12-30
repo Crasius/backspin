@@ -135,13 +135,18 @@ impl std::error::Error for Malformed {}
 /// `value` as bytes of the contract, for the contract's own types, which can all be written. What
 /// somebody else declared goes through [`try_encode`].
 pub fn encode<T: Serialize + ?Sized>(value: &T) -> Vec<u8> {
-    bytes::write(value).expect("a type of the contract refuses nothing")
+    encode_after(Vec::new(), value)
+}
+
+/// [`encode`] behind what `head` holds already, as the length a frame begins with.
+pub fn encode_after<T: Serialize + ?Sized>(head: Vec<u8>, value: &T) -> Vec<u8> {
+    bytes::write(head, value).expect("a type of the contract refuses nothing")
 }
 
 /// `value` as bytes. It fails only when the type itself refuses to be written; an error is an
 /// error then, never an empty value.
 pub fn try_encode<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, Malformed> {
-    bytes::write(value).map_err(|error| Malformed(error.into_text()))
+    bytes::write(Vec::new(), value).map_err(|error| Malformed(error.into_text()))
 }
 
 /// The value the bytes hold.

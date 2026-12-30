@@ -213,6 +213,18 @@ impl Encoder {
         Ok(Self { session })
     }
 
+    /// [`Encoder::open`] of an NVENC session with a preset of the caller's choice, open for the
+    /// measurement of others than the recorder's (`tests/nvenc_gpu/variants_measure.rs`).
+    #[cfg(feature = "test-support")]
+    pub fn open_nvenc(
+        device: &ID3D11Device,
+        config: EncoderConfig,
+        choice: nvenc::NvencChoice,
+    ) -> Result<Self, EncodeError> {
+        config.validate()?;
+        Ok(Self { session: Session::Nvenc(NvencSession::open_as(device, config, choice)?) })
+    }
+
     pub fn config(&self) -> &EncoderConfig {
         forward!(&self.session, s => s.config())
     }

@@ -193,6 +193,7 @@ fn the_way_to_a_first_frame_cold_and_again() {
 #[ignore = "measure: many stills; BSP_DECODE_CLIP names the clip"]
 fn many_stills_with_a_decoder_for_each_and_with_one_for_all() {
     const WIDTH: u32 = 480;
+    let _hardware = hardware();
     let path = PathBuf::from(std::env::var_os("BSP_DECODE_CLIP").expect("BSP_DECODE_CLIP"));
     let (file, track) = clip();
     let count = std::env::var("BSP_DECODE_STILLS").ok().and_then(|n| n.parse().ok()).unwrap_or(24);

@@ -240,7 +240,10 @@ fn show_addons(app: &mut App, page: &mut Ui, content: Rect, out: &mut PageOut) {
     let shown = known.iter().map(|addon| {
         let status = addon.storage.as_deref().and_then(|id| app.addons.status(id));
         let page = host::page_of(&mut app.host, &addon.package.id);
-        host::manage::list::Shown { addon, page, status }
+        let game = addon.package.setup.games.iter().find_map(|game| bsp_games::id_of(game));
+        let picture = game
+            .and_then(|game| ui_settings::quick::game_art(&mut app.settings, below.ctx(), &game));
+        host::manage::list::Shown { addon, page, status, picture }
     });
     let shown = shown.collect();
     let state = (&app.host.state(), app.host.places.is_known());

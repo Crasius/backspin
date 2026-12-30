@@ -1,8 +1,11 @@
-//! The settings' Add-ons page: every add-on, under the app's page head, as one list by name in the
-//! settings pages' frame (`ui_widgets::layout::page`), so that twenty add-ons read at a glance.
+//! The settings' Add-ons page: every add-on, under the app's page head, in the settings pages' frame
+//! (`ui_widgets::layout::page`), so that twenty add-ons read at a glance.
 //!
-//! - **A row** has the add-on's icon, its name, one line under it, its switch and a chevron. The
-//!   line says what the add-on is for; while the add-on has something to say (it works, waits,
+//! - **Groups** say what the add-ons in them are for ([`Group`]). The app reads that from what an
+//!   add-on brings, so no author picks a word and none can stand in the wrong place. In a group they
+//!   stand by name. Games, by far the most, have the left column and the others the right one.
+//! - **A row** has the add-on's icon, for a game its picture, then its name, one line under it, its
+//!   switch and a chevron. A game that is off has its picture faint. The line says what the add-on is for; while the add-on has something to say (it works, waits,
 //!   stopped, or cannot run here) it says that instead. An add-on that stopped has "Start again"
 //!   beside its switch.
 //! - **A click on the row** opens its details under it, one add-on at a time: everything the add-on
@@ -13,14 +16,20 @@
 //! again".
 
 use backspin_contract::link::{AddonState, Condition};
+use backspin_contract::package::Setup;
+use backspin_contract::place::Place;
 use bsp_i18n::{Text, t, text};
 use bsp_ipc::storage::message::status::{Activity, Status};
 use egui::accesskit::Role;
-use egui::{Align, Id, Layout, Rect, Sense, Ui, UiBuilder, WidgetInfo, pos2, vec2};
+use egui::{
+    Align, Align2, Color32, Id, Layout, Rect, Sense, TextureHandle, Ui, UiBuilder, Vec2,
+    WidgetInfo, pos2, vec2,
+};
 use ui_theme::theme::tokens::{self, TypeRole};
 use ui_theme::theme::{self, icons};
 use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::chips::Tone;
+use ui_widgets::controls::filmstrip::cover_uv;
 use ui_widgets::controls::toggles::{switch, switch_disabled};
 use ui_widgets::glyph;
 use ui_widgets::layout::page as frame;
@@ -34,8 +43,17 @@ use crate::app::nav::Page;
 /// The page's title, which the app's page head shows.
 pub const TITLE: Text = text!("addons.title");
 const NONE: Text = text!("addons.none");
+const GAMES: Text = text!("addons.groups.games");
+const OVERLAYS: Text = text!("addons.groups.overlays");
+const STORAGES: Text = text!("addons.groups.storages");
+const LIBRARY: Text = text!("addons.groups.library");
+const MORE: Text = text!("addons.groups.more");
 /// Between a row's icon and its words, and between the controls at its right end.
 const GAP: f32 = tokens::SPACE_M;
+/// A game's picture in a row: Steam's header (460 by 215) as high as the row allows.
+const PICTURE: Vec2 = vec2(86.0, 40.0);
+/// How much is left of the picture of a game that is off.
+const FAINT: f32 = 0.4;
 /// Between a row's name and the line under it, as in every settings row.
 const HINT_GAP: f32 = panel::HINT_GAP;
 
@@ -61,7 +79,64 @@ pub struct Shown<'a> {
     pub page: Option<Page>,
     /// How a storage that runs is doing.
     pub status: Option<Status>,
+    /// The picture of its game, once it is read; the icon stands in its place until then.
+    pub picture: Option<TextureHandle>,
 }
+
+/// What an add-on is for (module doc), in the order the groups stand on the page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Group {
+    /// It brings a game.
+    Games,
+    /// It draws over the picture of a clip.
+    Overlays,
+    /// It keeps clips elsewhere.
+    Storages,
+    /// It works on the wall of clips or on the details of one.
+    Library,
+    More,
+}
+
+impl Group {
+    fn of(setup: &Setup) -> Self {
+        let is_in =
+            |places: &[Place]| setup.contributions.iter().any(|c| places.contains(&c.place));
+        if !setup.games.is_empty() {
+            Self::Games
+        } else if setup.is_storage() {
+            Self::Storages
+        } else if is_in(&[Place::Overlay]) {
+            Self::Overlays
+        } else if is_in(&LIBRARY_PLACES) {
+            Self::Library
+        } else {
+            Self::More
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::Games => GAMES,
+            Self::Overlays => OVERLAYS,
+            Self::Storages => STORAGES,
+            Self::Library => LIBRARY,
+            Self::More => MORE,
+        }
+        .get()
+    }
+}
+
+/// Where an add-on for the library stands.
+const LIBRARY_PLACES: [Place; 8] = [
+    Place::Wall,
+    Place::WallHead,
+    Place::WallTool,
+    Place::Rail,
+    Place::Card,
+    Place::ClipMenu,
+    Place::GroupMenu,
+    Place::Details,
+];
 
 /// Draws `shown` into `ui` (module doc); `host` is how the host stands, and whether it said what
 /// there is.
@@ -70,7 +145,7 @@ pub fn show(
     mut shown: Vec<Shown<'_>>,
     (host, is_known): (&State, bool),
 ) -> Option<Asked> {
-    shown.sort_by_key(|own| own.addon.package.name.to_lowercase());
+    shown.sort_by_key(|own| (group_of(own), own.addon.package.name.to_lowercase()));
     let mut asked = None;
     frame::area("addons page").show(ui, |ui| {
         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
@@ -88,31 +163,85 @@ pub fn show(
             }
             return;
         }
+        let groups: Vec<_> = shown.chunk_by(|a, b| group_of(a) == group_of(b)).collect();
+        // One kind alone has the whole width.
+        let games = usize::from(groups.len() > 1 && group_of(&shown[0]) == Group::Games);
+        let (left, right) = groups.split_at(games);
+        if left.is_empty() {
+            stack(ui, host, right, &mut asked);
+            return;
+        }
+        let right = |ui: &mut Ui, asked: &mut _| stack(ui, host, right, asked);
+        let left = |ui: &mut Ui, asked: &mut _| stack(ui, host, left, asked);
+        frame::columns(ui, &mut asked, frame::CARD_MIN, left, Some(right));
+    });
+    asked
+}
+
+fn group_of(shown: &Shown<'_>) -> Group {
+    Group::of(&shown.addon.package.setup)
+}
+
+/// `groups` one under the other, each a card under its title.
+fn stack(ui: &mut Ui, host: &State, groups: &[&[Shown<'_>]], asked: &mut Option<Asked>) {
+    // One add-on's details are open at a time, over all groups.
+    let open_id = Id::unique("add-on details");
+    let open: Option<String> = ui.data(|data| data.get_temp(open_id)).flatten();
+    for (at, group) in groups.iter().enumerate() {
+        let Some(first) = group.first() else { continue };
+        if at > 0 {
+            ui.add_space(frame::LINE_GAP);
+        }
+        panel::group_title(ui, group_of(first).title());
         card(ui, None, |ui, rows| {
-            let open_id = Id::unique("add-on details");
-            let open: Option<String> = ui.data(|data| data.get_temp(open_id)).flatten();
-            for (index, own) in shown.iter().enumerate() {
+            for (index, own) in group.iter().enumerate() {
                 let id = &own.addon.package.id;
                 let is_open = open.as_ref() == Some(id);
-                let ends = (index == 0, index + 1 == shown.len() && !is_open);
+                let ends = (index == 0, index + 1 == group.len() && !is_open);
                 let (is_clicked, picked) = row(ui, rows, host, own, (is_open, ends));
                 if is_clicked {
                     let next = (!is_open).then(|| id.clone());
                     ui.data_mut(|data| data.insert_temp(open_id, next));
                 }
-                asked = picked.or(asked.take());
+                *asked = picked.or(asked.take());
                 if is_open {
-                    asked = details::show(ui, own, text_left(ui)).or(asked.take());
+                    *asked = details::show(ui, own, text_left(ui, group_of(own))).or(asked.take());
                 }
             }
         });
-    });
-    asked
+    }
 }
 
-/// Where the words of every row and its details begin, from the card's left edge.
-fn text_left(ui: &Ui) -> f32 {
-    ui.max_rect().left() + panel::ROW_PAD_X + tokens::ICON_LARGE + GAP
+/// Where the words of a row of `group` and its details begin, from the card's left edge.
+fn text_left(ui: &Ui, group: Group) -> f32 {
+    ui.max_rect().left() + panel::ROW_PAD_X + mark_size(group).x + GAP
+}
+
+/// The place of what stands before a name: a game's picture, or an icon.
+fn mark_size(group: Group) -> Vec2 {
+    match group {
+        Group::Games => PICTURE,
+        _ => Vec2::splat(tokens::ICON_LARGE),
+    }
+}
+
+/// Draws the picture or the icon of `shown` (module doc) into `rect`.
+fn mark(ui: &Ui, shown: &Shown<'_>, rect: Rect) {
+    let palette = theme::palette(ui.ctx());
+    if let Some(picture) = &shown.picture {
+        // Cut in the middle to fill its place, as on the page Games.
+        let uv = cover_uv(rect.aspect_ratio(), picture.aspect_ratio());
+        let tint = if shown.addon.is_on { 1.0 } else { FAINT };
+        egui::Image::new((picture.id(), rect.size()))
+            .uv(uv)
+            .tint(Color32::WHITE.gamma_multiply(tint))
+            .corner_radius(tokens::RADIUS_SMALL)
+            .paint_at(ui, rect);
+        return;
+    }
+    let icon = shown.addon.package.icon.as_ref().and_then(|icon| icons::Icon::named(&icon.0));
+    let icon = icon.unwrap_or(icons::SLIDERS_HORIZONTAL);
+    glyph::paint(ui, icon, rect.center(), tokens::ICON_LARGE, palette.text_strong);
 }
 
 /// The row of `shown` (module doc), its details open (`is_open`), at the card's top or bottom
@@ -132,10 +261,9 @@ fn row(
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &label));
     ui.ctx().accesskit_node_builder(response.id, |node| node.set_expanded(is_open));
     let inner = panel::row_inner(rect, has_line);
-    let icon = package.icon.as_ref().and_then(|icon| icons::Icon::named(&icon.0));
-    let icon = icon.unwrap_or(icons::SLIDERS_HORIZONTAL);
-    let center = pos2(inner.left() + tokens::ICON_LARGE / 2.0, inner.center().y);
-    glyph::paint(ui, icon, center, tokens::ICON_LARGE, palette.text_strong);
+    let group = group_of(shown);
+    let place = Align2::LEFT_CENTER.anchor_size(inner.left_center(), mark_size(group));
+    mark(ui, shown, place);
 
     let caret = if is_open { icons::CARET_UP } else { icons::CARET_DOWN };
     let center = pos2(inner.right() - tokens::ICON / 2.0, inner.center().y);
@@ -162,7 +290,7 @@ fn row(
         });
     }
     let right = controls.min_rect().left() - GAP;
-    words(ui, (text_left(ui), right, inner.center().y), &package.name, &line);
+    words(ui, (text_left(ui, group), right, inner.center().y), &package.name, &line);
     (response.clicked(), asked)
 }
 

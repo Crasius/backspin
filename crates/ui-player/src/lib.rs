@@ -87,7 +87,6 @@ mod audio;
 mod clock;
 mod decode;
 mod due;
-pub mod hardware;
 pub mod peaks;
 mod player;
 mod rate;

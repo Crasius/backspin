@@ -29,9 +29,8 @@
 //!   codec keeps the settings' codec, and the open then fails as it would for any codec.
 //! - **4:4:4**. The settings' 4:4:4 is a wish. The control thread decides it with the
 //!   codec, before the stages start ([`EncoderHealth::choose_chroma`]): the session records
-//!   4:4:4 only when its codec is one this GPU encodes in 4:4:4 and the app's player said it
-//!   plays that in hardware on this GPU with this driver
-//!   (`bsp_model::control::PlaybackSupport::offered`), and the device writes the AYUV picture.
+//!   4:4:4 only when its codec is one this GPU encodes in 4:4:4 and its decoder plays, as the
+//!   session asked both (`crate::devices`, 4:4:4), and the device writes the AYUV picture.
 //!   Otherwise it records 4:2:0, which health reports as `FullChromaOff` with the reason. The
 //!   decision is the session's: the conversion and the encoder are built on it, and it
 //!   changes only with a restart.
@@ -99,12 +98,10 @@
 //! - **Statistics.** `frames_encoded`, `encoder_queue_max` (frames in flight), and once a second
 //!   the mean time from submit to packet (`encode_latency_us`).
 
-mod chroma;
 mod health;
 mod latency;
 mod stream;
 
-pub(crate) use chroma::ChromaGpu;
 pub(crate) use health::{EncoderHealth, Fallback};
 
 use std::sync::mpsc::Receiver;

@@ -6,10 +6,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use bsp_model::clip::VideoCodec;
-use bsp_model::control::{EncoderBackend, PlaybackSupport};
+use bsp_model::control::EncoderBackend;
 use bsp_model::stats::FullChromaBlock;
 
-use super::chroma::{self, ChromaGpu};
 use crate::devices::Asked;
 
 /// The encoder's state for health and the GPU list.
@@ -70,18 +69,22 @@ impl EncoderHealth {
     }
 
     /// The control thread, after [`Self::choose`] gave `codec`: whether the session records
-    /// 4:4:4 for the settings' wish `wanted`, given the player's answers `playback` (`super`,
-    /// module doc, 4:4:4).
-    pub(crate) fn choose_chroma(
-        &self,
-        wanted: bool,
-        codec: VideoCodec,
-        gpu: ChromaGpu<'_>,
-        playback: &[PlaybackSupport],
-    ) -> bool {
+    /// 4:4:4 for the settings' wish `wanted`, on a device that `converts` to it (`super`, module
+    /// doc, 4:4:4).
+    pub(crate) fn choose_chroma(&self, wanted: bool, codec: VideoCodec, converts: bool) -> bool {
         let mut codecs = self.codecs.lock().unwrap_or_else(PoisonError::into_inner);
-        codecs.chroma_block = chroma::block(wanted, codec, gpu, playback, codecs.asked.encode);
-        wanted && codecs.chroma_block.is_none()
+        let block = if !wanted {
+            None
+        } else if !codecs.asked.encode.full_chroma.has(codec) {
+            Some(FullChromaBlock::Codec(codec))
+        } else {
+            (!converts).then_some(FullChromaBlock::Conversion)
+        };
+        if let Some(block) = block {
+            tracing::warn!("the settings ask for 4:4:4; the session records 4:2:0: {block:?}");
+        }
+        codecs.chroma_block = block;
+        wanted && block.is_none()
     }
 
     /// Why the session records 4:2:0 although the settings ask for 4:4:4.

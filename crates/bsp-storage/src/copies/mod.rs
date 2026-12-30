@@ -336,8 +336,8 @@ pub(crate) mod test_support {
             let mut behind = Behind::default();
             let of_us = (&self.addon, &self.target_id);
             behind.read((&scan.entries, &scan.remote_only), of_us, self.now, |_| false);
-            for (clip, video) in behind.clips() {
-                self.run(Job::Beside(*clip, video.clone()));
+            for own in behind.clips() {
+                self.run(Job::Beside(own.clip, own.video.clone()));
             }
             behind.clips().len()
         }

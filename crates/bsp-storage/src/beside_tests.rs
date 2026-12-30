@@ -85,6 +85,13 @@ impl Shelf {
         CloudCopy::on_addon(&entry.sidecar, "shelf", &self.target).unwrap()
     }
 
+    /// The copy once the clip is called `stem`.
+    fn copy_at(&self, stem: &str) -> CloudCopy {
+        let video = self.entry.video_path.with_file_name(format!("{stem}.mp4"));
+        let entry = library::read_listed(&video).unwrap();
+        CloudCopy::on_addon(&entry.sidecar, "shelf", &self.target).unwrap()
+    }
+
     fn is_behind(&self) -> bool {
         let away = [library::read_listed(&self.entry.video_path).unwrap()];
         let mut list = Behind::default();
@@ -202,6 +209,58 @@ fn what_was_sent_for_a_copy_that_is_gone_goes_with_it() {
         delete_unowned(&sender, &shelf.entry.video_path, (&copy, &now));
         assert_eq!(shelf.place.objects(), Vec::<String>::new());
     }
+}
+
+/// Regression: the clip got another name while its files went. Its copy could not be found under the old
+/// one and counted as deleted, and with it went the sidecar that had lain there before and was only looked
+/// at. What lies there stays, and the clip records it under its new name.
+#[test]
+fn what_was_sent_stays_when_its_clip_got_another_name_meanwhile() {
+    let shelf = Shelf::new("renamed", &[]);
+    let object = shelf.copy().sibling(SIDECAR).unwrap();
+    let sidecar = fs::read(&shelf.entry.sidecar_path).unwrap();
+    shelf.place.put_object(&object, &sidecar);
+    shelf.write("bspinput", b"track");
+    let entry = shelf.entry.clone();
+    let renames = move |_: &FakeTarget| {
+        library::rename(&entry, "clutch").unwrap();
+    };
+    shelf.place.meanwhile(Call::Send, renames);
+    shelf.send(&|_| false).unwrap_err();
+    let (there, track) = (shelf.place.objects(), shelf.copy_at("clutch").sibling(INPUT).unwrap());
+    assert_eq!(there, [track, object]);
+}
+
+/// A clip that rests after a failure rests for what failed. Regression: a title that was set after somebody
+/// else's picture was found in the place of the clip's waited a day.
+#[test]
+fn a_clip_rests_until_something_else_of_it_is_to_go() {
+    let shelf = Shelf::new("rests", &[]);
+    let (now, until) = (WallTime::from_unix_millis(2), WallTime::from_unix_millis(1_000));
+    let mut list = Behind::default();
+    let read = |list: &mut Behind| {
+        let away = [library::read_listed(&shelf.entry.video_path).unwrap()];
+        list.read((&[], &away), (&shelf.addon, &shelf.target), now, |_| false);
+        (list.clips().len(), list.resting())
+    };
+    let title = |title: &str| {
+        let entry = library::read_listed(&shelf.entry.video_path).unwrap();
+        library::update_sidecar(&entry, |own| own.title = Some(title.to_owned())).unwrap();
+    };
+    let clip = shelf.entry.id;
+    assert_eq!(read(&mut list), (1, 0));
+    list.goes(clip);
+    list.rests(clip, until, "the first".into());
+    assert_eq!((read(&mut list), read(&mut list)), ((0, 1), (0, 1)), "nothing else is to go");
+    title("Ace");
+    assert_eq!(read(&mut list), (1, 0));
+    list.goes(clip);
+    // While it is on its way the library is read once more.
+    title("Clutch");
+    assert_eq!(read(&mut list), (1, 0));
+    list.rests(clip, until, "the second".into());
+    assert_eq!(list.why().as_deref(), Some("the second"));
+    assert_eq!(read(&mut list), (1, 0), "the later title never went");
 }
 
 /// Bringing back fills in what is missing and leaves what is here; a file the place does not have

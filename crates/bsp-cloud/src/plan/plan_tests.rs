@@ -59,6 +59,7 @@ fn copy_of(entry: &ClipEntry, on: &TargetId, verified: bool) -> CloudCopy {
         crc64nvme: None,
         uploaded: NOW,
         verified,
+        left: Vec::new(),
     }
 }
 

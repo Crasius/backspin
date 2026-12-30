@@ -129,7 +129,7 @@ fn an_upload_in_parts_begins_sends_and_ends_over_one_connection() {
         size: ByteSize::from_bytes(20),
         part_size: ByteSize::from_bytes(10),
         checksum: false,
-        clip: None,
+        over: None,
     };
     let session = target.begin(&plan, None).unwrap();
     let parts = [1_u32, 2].map(|number| {
@@ -153,7 +153,7 @@ fn a_body_goes_up_whole_over_tls_and_the_connection_serves_on() {
         upload_id: None,
         held: Vec::new(),
         checksum: false,
-        clip: None,
+        over: None,
     };
     for _ in 0..2 {
         let len = u64::try_from(clip.len()).unwrap();

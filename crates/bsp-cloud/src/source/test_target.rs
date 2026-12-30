@@ -15,8 +15,8 @@ use bsp_model::units::{Bitrate, ByteSize};
 
 use super::{Cache, Near, Placement, Stream, StreamEnv, StreamSetup, StreamedClip};
 use crate::target::{
-    ByteRange, ObjectPlan, Piece, PieceDone, Probe, Problem, Recorded, RemoteRef, RemoteStat,
-    Resume, Session, Sink, Target, TargetError, TargetTraits, Unfinished,
+    ByteRange, Guard, ObjectPlan, Piece, PieceDone, Probe, Problem, Recorded, RemoteRef,
+    RemoteStat, Resume, Session, Sink, Target, TargetError, TargetTraits, Unfinished,
 };
 use crate::verify::Md5;
 use crate::wait::StepClock;
@@ -184,6 +184,12 @@ impl<T: Target> Target for Slow<T> {
     fn delete(&self, own: &Recorded) -> Result<(), TargetError> {
         self.inner.delete(own)
     }
+    fn free_name(&self, name: &str) -> Result<String, TargetError> {
+        self.inner.free_name(name)
+    }
+    fn guard(&self) -> Guard {
+        self.inner.guard()
+    }
     fn hang_up(&self) {
         self.gate().hang_ups += 1;
         self.opened.notify_all();
@@ -263,6 +269,7 @@ pub fn copy_of(object: &str, bytes: &[u8]) -> CloudCopy {
         crc64nvme: None,
         uploaded: WallTime::from_unix_millis(1_794_500_000_000),
         verified: true,
+        left: Vec::new(),
     }
 }
 

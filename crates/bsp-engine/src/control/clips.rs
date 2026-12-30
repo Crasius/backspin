@@ -516,6 +516,7 @@ fn save(
             return Err(t!("clip.not_held").to_owned());
         }
         Err(ClipGap::DriveBehind) => return Err(t!("clip.drive_behind").to_owned()),
+        Err(ClipGap::Lost) => return Err(t!("clip.drive_lost").to_owned()),
     };
     if let Some(run) = holds.filter(|run| snapshot.start() > *run) {
         tracing::info!(

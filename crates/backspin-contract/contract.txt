@@ -496,7 +496,7 @@ Answer
   | AboutInput (Option<Box<input::About>>)
   | Input (Option<Box<input::Input>>)
   | Described (Box<Described>)
-  | OnWall (Vec<Clip>)
+  | OnWall (Vec<Option<Clip>>)
   | Newer (and whatever is newer)
 Words
   language?: String

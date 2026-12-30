@@ -126,8 +126,9 @@ pub enum Answer {
     AboutInput(Option<Box<input::About>>),
     Input(Option<Box<input::Input>>),
     Described(Box<Described>),
-    /// Nothing for a place the wall does not have, and for a clip that is gone.
-    OnWall(Vec<Clip>),
+    /// The clip at each place that was asked for, and none where that clip is gone; as many as the
+    /// wall has places there.
+    OnWall(Vec<Option<Clip>>),
     /// What this version does not know yet; nobody here asked for it.
     #[serde(other)]
     Newer,

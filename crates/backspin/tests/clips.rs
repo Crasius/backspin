@@ -20,6 +20,7 @@ impl Addon for Reads {
         app.clip_menu("Bin", Self::bin);
         app.wall_tool("Count", Self::count);
         app.wall_tool("Look", Self::look);
+        app.wall_tool("Places", Self::places);
         app.may(Permission::DeleteClips, "to move them to the bin");
     }
 }
@@ -39,6 +40,16 @@ impl Reads {
     fn look(&self, wall: OnWall) {
         let at = |at| wall.clip(at).map(|clip| clip.length.0);
         backspin::info(format!("{:?} {:?} {:?} of {}", at(0), at(149), at(150), wall.count));
+    }
+
+    /// Each place by both ways to ask for it.
+    fn places(&self, wall: OnWall) {
+        for at in 0..wall.count {
+            let one = wall.clip(at).map(|clip| clip.length.0);
+            let same = wall.clips(at..at + 1).first().map(|clip| clip.length.0);
+            backspin::info(format!("{at}: {one:?} {same:?}"));
+        }
+        backspin::info(format!("{} of {}", wall.clips(0..wall.count).len(), wall.count));
     }
 
     async fn bin(&self, clip: Clip) -> Result {
@@ -101,4 +112,17 @@ fn a_tool_reads_the_clips_of_the_wall_it_was_picked_on() {
     app.use_tool("Look", filter(), clips);
     let said: Vec<&str> = app.logged().iter().map(|(_, line)| line.as_str()).collect();
     assert_eq!(said, ["150 clips", "Some(0) Some(149) None of 150"]);
+}
+
+/// A clip is deleted while the wall shows it: every other one stays at its place.
+#[test]
+fn a_clip_that_is_gone_leaves_its_place_on_the_wall_empty() {
+    let mut app = TestApp::<Reads>::new();
+    let of = |at| Clip { length: Span(at), ..clip("cs2") };
+    let clips: Vec<ClipId> = [5, 3, 8, 2].map(|at| app.clip(of(at))).to_vec();
+    app.pick("Bin", [clips[2]]);
+    app.use_tool("Places", WallFilter::default(), clips);
+    let said: Vec<&str> = app.logged().iter().map(|(_, line)| line.as_str()).collect();
+    let places = ["0: Some(5) Some(5)", "1: Some(3) Some(3)", "2: None None", "3: Some(2) Some(2)"];
+    assert_eq!(said[said.len() - 5..], [&places[..], &["3 of 4"]].concat());
 }

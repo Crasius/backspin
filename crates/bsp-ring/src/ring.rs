@@ -1,14 +1,7 @@
-//! The ring itself: the packet index per stream, eviction by whole GOPs, stretches, statistics
-//! and snapshots. The design and the overflow policy are in the crate doc.
-//!
-//! **The index's room** (a ring as long as a match). The queues of the index are
-//! reserved for the ring's span when it is made and when [`ReplayRing::set_limits`] takes a
-//! longer one, both on the caller's thread: a queue that doubles during the first fill copies
-//! every record it holds inside a push, 4 ms for the video queue of a 75 min ring at 240 fps
-//! (`tests/steady_state.rs`, the measure test). The room is our own numbers a second
-//! of span ([`VIDEO_PER_SEC`], [`AUDIO_PER_SEC`] a track, [`KEYFRAMES_PER_SEC`]): 32 bytes a
-//! record, about 12 KiB a second, so 1.5 MB for two minutes and 55 MB for 75 min, close to what
-//! doubling reaches at 144 fps. A stream with more packets a second grows its queue as before.
+//! The ring itself: its keyframes, eviction by whole GOPs, stretches, statistics and snapshots.
+//! The packets lie in the arena's blocks with their records (`crate::block`); the ring knows
+//! only the keyframes, one entry a second. The design and the overflow policy are in the crate
+//! doc.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -17,8 +10,9 @@ use bsp_model::clip::AudioTrackKind;
 use bsp_model::time::{HNS_PER_SEC, TimeSpan, Timestamp};
 use bsp_model::units::ByteSize;
 
-use crate::arena::{Arena, Block, Location};
-use crate::snapshot::Snapshot;
+use crate::arena::Arena;
+use crate::block::{Block, NEVER, VIDEO};
+use crate::snapshot::{PacketKind, Snapshot};
 use crate::spill::{self, SlotStore, SpillWorker};
 
 /// Whether a video packet starts a GOP.
@@ -30,31 +24,12 @@ pub enum FrameKind {
     Delta,
 }
 
-/// The audio tracks the ring keeps, one queue each.
-pub(crate) const TRACKS: usize = AudioTrackKind::ALL.len();
-
-pub(crate) const fn track_index(track: AudioTrackKind) -> usize {
-    match track {
-        AudioTrackKind::Game => 0,
-        AudioTrackKind::System => 1,
-        AudioTrackKind::Microphone => 2,
-    }
-}
-
-/// One stored packet: its time, where its bytes are, how long it is.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct PacketRecord {
-    pub(crate) pts: Timestamp,
-    pub(crate) at: Location,
-    pub(crate) len: u32,
-    /// Audio packets are all `Key`.
-    pub(crate) frame: FrameKind,
-}
-
 /// One entry of the keyframe index.
 #[derive(Clone, Copy, Debug)]
 struct Keyframe {
     pts: Timestamp,
+    /// The pts of the video packet pushed before it; `None` for the ring's first.
+    before: Option<Timestamp>,
     /// The first keyframe pushed after [`ReplayRing::park`], so a stretch begins here (crate
     /// doc, Stretches). Read it through [`ReplayRing::starts_stretch`], which also counts the
     /// ring's oldest keyframe, whatever its flag says.
@@ -73,14 +48,10 @@ struct Stretch {
     end: Option<Timestamp>,
 }
 
-/// The packets a second the index is reserved for (module doc, The index's room): video at
-/// the highest frame rate the settings take, an audio track at 48 kHz in packets of 1024
-/// samples (46.9 a second) rounded up, and a keyframe a second, as the encoders are set up. A
-/// faster stream grows its queue as it fills.
-const VIDEO_PER_SEC: u64 = 240;
-const AUDIO_PER_SEC: u64 = 50;
+/// The keyframes a second their queue is reserved for, as the encoders are set up, over the
+/// span and two seconds, more than what the ring holds past it (less than one GOP). A stream
+/// with more of them grows the queue as it fills.
 const KEYFRAMES_PER_SEC: u64 = 1;
-/// What the ring holds past its span: less than one GOP, reserved as two seconds.
 const SPAN_MARGIN_SECS: u64 = 2;
 
 /// Smallest and largest arena block in memory mode; between them a block is 1/64 of the budget.
@@ -93,7 +64,7 @@ pub struct RingStats {
     pub video_packets: u64,
     pub audio_packets: u64,
     pub gops_evicted: u64,
-    /// Packets of every stream removed by eviction.
+    /// Packets of every stream that left with their blocks.
     pub packets_evicted: u64,
     /// Delta frames dropped because the keyframe they depend on is not in the ring.
     pub dropped_before_keyframe: u64,
@@ -150,16 +121,14 @@ pub struct ReplayRing {
     arena: Arena,
     budget: u64,
     max_span: TimeSpan,
-    video: VecDeque<PacketRecord>,
-    /// Every keyframe in `video`, oldest first, with its stretch flag.
+    /// Every keyframe a clip may start at, oldest first, with its stretch flag. The blocks may
+    /// hold packets older than the first of them: they leave with their block.
     keyframes: VecDeque<Keyframe>,
-    audio: [VecDeque<PacketRecord>; TRACKS],
     /// Delta frames are dropped until the next keyframe: at the start, and after a video packet
     /// was dropped, since the frames after it reference it.
     awaiting_keyframe: bool,
     /// Parked ([`ReplayRing::park`]) and no keyframe pushed since: the next one begins a stretch.
     parked: bool,
-    payload: u64,
     stats: RingStats,
 }
 
@@ -193,49 +162,34 @@ impl ReplayRing {
             arena,
             budget: budget.as_bytes(),
             max_span,
-            video: VecDeque::new(),
             keyframes: VecDeque::new(),
-            audio: std::array::from_fn(|_| VecDeque::new()),
             awaiting_keyframe: true,
             parked: false,
-            payload: 0,
             stats: RingStats::default(),
         };
-        ring.reserve_index();
+        ring.reserve_keyframes();
         ring
     }
 
-    /// Makes room in the index for every packet of `max_span` (module doc). Here, at the
-    /// ring's making and with new limits, and so on the caller's thread: a queue that grows
-    /// during the first fill of a long ring copies all its records inside a push.
-    fn reserve_index(&mut self) {
+    /// Makes room for every keyframe of `max_span`. Here, at the ring's making and with new
+    /// limits, and so on the caller's thread: no later push grows the queue.
+    fn reserve_keyframes(&mut self) {
         let seconds = u64::try_from(self.max_span.as_hns() / HNS_PER_SEC).unwrap_or(0);
-        let seconds = seconds.saturating_add(SPAN_MARGIN_SECS);
-        let room = |per_sec: u64| usize::try_from(seconds.saturating_mul(per_sec)).ok();
-        // A span no address space holds reserves nothing; the queues then grow as they fill.
-        let (Some(video), Some(audio), Some(keyframes)) =
-            (room(VIDEO_PER_SEC), room(AUDIO_PER_SEC), room(KEYFRAMES_PER_SEC))
-        else {
-            return;
-        };
-        // `reserve` counts from the length: the room is for the whole queue.
-        let more = |room: usize, len: usize| room.saturating_sub(len);
-        self.video.reserve(more(video, self.video.len()));
-        self.keyframes.reserve(more(keyframes, self.keyframes.len()));
-        for queue in &mut self.audio {
-            queue.reserve(more(audio, queue.len()));
-        }
+        let room = seconds.saturating_add(SPAN_MARGIN_SECS).saturating_mul(KEYFRAMES_PER_SEC);
+        // A span no address space holds reserves nothing; the queue then grows as it fills.
+        let Ok(room) = usize::try_from(room) else { return };
+        self.keyframes.reserve(room.saturating_sub(self.keyframes.len()));
     }
 
     /// Another byte budget and span for the running ring (crate doc, New limits while it runs):
-    /// it keeps its packets, evicts down to the new limits at once and reserves the index of a
-    /// longer span. In SSD mode the store must
-    /// already hold the [`crate::spill_slots`] slots of a larger `budget`.
+    /// it keeps its packets, evicts down to the new limits at once and reserves the keyframes of a
+    /// longer span. In SSD mode the store must already hold the [`crate::spill_slots`] slots of a
+    /// larger `budget`.
     pub fn set_limits(&mut self, budget: ByteSize, max_span: TimeSpan) -> Released {
         self.budget = budget.as_bytes();
         self.max_span = max_span;
         self.evict();
-        self.reserve_index();
+        self.reserve_keyframes();
         Released(self.arena.set_budget(self.budget))
     }
 
@@ -257,8 +211,8 @@ impl ReplayRing {
     /// Copies one encoded video packet into the ring and evicts what no longer fits. Packets
     /// arrive in pts order without B-frames, so pts is also the decode order.
     pub fn push_video(&mut self, pts: Timestamp, frame: FrameKind, data: &[u8]) {
-        let in_order = self.video.back().is_none_or(|last| pts > last.pts);
-        if !in_order {
+        let before = self.newest_video();
+        if before.is_some_and(|newest| pts <= newest) {
             self.stats.dropped_out_of_order += 1;
             self.awaiting_keyframe = true;
             return;
@@ -267,37 +221,33 @@ impl ReplayRing {
             self.stats.dropped_before_keyframe += 1;
             return;
         }
-        let Some(len) = self.storable_len(data) else {
+        if !self.is_storable(data) {
             self.stats.dropped_oversize += 1;
             self.awaiting_keyframe = true;
             return;
-        };
-        let at = self.arena.write(data);
-        self.video.push_back(PacketRecord { pts, at, len, frame });
+        }
+        self.arena.write(PacketKind::Video(frame), pts, data);
         if frame == FrameKind::Key {
-            self.keyframes.push_back(Keyframe { pts, after_park: self.parked });
+            self.keyframes.push_back(Keyframe { pts, before, after_park: self.parked });
             self.awaiting_keyframe = false;
             self.parked = false;
         }
-        self.payload += u64::from(len);
         self.stats.video_packets += 1;
         self.evict();
     }
 
     /// Copies one encoded audio packet of `track` into the ring and evicts what no longer fits.
     pub fn push_audio(&mut self, track: AudioTrackKind, pts: Timestamp, data: &[u8]) {
-        let Some(len) = self.storable_len(data) else {
+        if !self.is_storable(data) {
             self.stats.dropped_oversize += 1;
             return;
-        };
-        let Some(queue) = self.audio.get_mut(track_index(track)) else { return };
-        if queue.back().is_some_and(|last| pts <= last.pts) {
+        }
+        let kind = PacketKind::Audio(track);
+        if pts <= self.arena.newest_of(kind.stream()) {
             self.stats.dropped_out_of_order += 1;
             return;
         }
-        let at = self.arena.write(data);
-        queue.push_back(PacketRecord { pts, at, len, frame: FrameKind::Key });
-        self.payload += u64::from(len);
+        self.arena.write(kind, pts, data);
         self.stats.audio_packets += 1;
         self.evict();
     }
@@ -327,15 +277,9 @@ impl ReplayRing {
         if end < first_key {
             return None;
         }
-        let video = records_between(&self.video, first_key, end);
-        let audio = self.audio.each_ref().map(|queue| records_between(queue, first_key, end));
-        let seqs = video.iter().chain(audio.iter().flatten()).map(|r| r.at.seq);
-        let first_seq = seqs.clone().min()?;
-        let last_seq = seqs.max()?;
-        let blocks = self.arena.share(first_seq, last_seq)?;
+        let window = self.arena.share(first_key, end)?;
         self.stats.snapshots += 1;
-        let disk = self.arena.disk_access();
-        Some(Snapshot::new(blocks, first_seq, video, audio, first_key, disk))
+        Some(Snapshot::new(window, first_key, self.arena.disk_access()))
     }
 
     /// The time the held stretches cover, each from its first keyframe to its last video packet;
@@ -346,7 +290,7 @@ impl ReplayRing {
         let mut first = 0;
         while let Some(start) = self.keyframes.get(first) {
             let stretch = self.stretch(first);
-            let last = stretch.end.or_else(|| self.video.back().map(|r| r.pts));
+            let last = stretch.end.or_else(|| self.newest_video());
             if let Some(last) = last {
                 span = span + last.since(start.pts);
             }
@@ -355,9 +299,10 @@ impl ReplayRing {
         span
     }
 
-    /// The packet bytes the ring holds.
+    /// The packet bytes of the ring's blocks. The oldest block may still hold packets of the GOP
+    /// evicted last.
     pub fn bytes(&self) -> ByteSize {
-        ByteSize::from_bytes(self.payload)
+        ByteSize::from_bytes(self.arena.payload())
     }
 
     /// The byte budget it evicts down to: the one it was made with or took last
@@ -404,8 +349,8 @@ impl ReplayRing {
         let count = self.keyframes.len();
         let next = (first + 1..count).find(|&i| self.starts_stretch(i)).unwrap_or(count);
         let end = match self.keyframes.get(next) {
-            Some(key) => self.last_video_before(key.pts),
-            None if self.parked => self.video.back().map(|r| r.pts),
+            Some(key) => key.before,
+            None if self.parked => self.newest_video(),
             None => None,
         };
         Stretch { first, next, end }
@@ -427,14 +372,13 @@ impl ReplayRing {
         Some(self.stretch(first))
     }
 
-    /// The pts of the newest video packet older than `pts`.
-    fn last_video_before(&self, pts: Timestamp) -> Option<Timestamp> {
-        let before = self.video.partition_point(|r| r.pts < pts);
-        self.video.get(before.checked_sub(1)?).map(|r| r.pts)
+    /// The pts of the newest video packet; `None` in an empty ring.
+    fn newest_video(&self) -> Option<Timestamp> {
+        Some(self.arena.newest_of(VIDEO)).filter(|newest| *newest != NEVER)
     }
 
-    fn storable_len(&self, data: &[u8]) -> Option<u32> {
-        u32::try_from(data.len()).ok().filter(|&len| u64::from(len) <= self.budget)
+    fn is_storable(&self, data: &[u8]) -> bool {
+        u32::try_from(data.len()).is_ok_and(|len| u64::from(len) <= self.budget)
     }
 
     /// Drops whole GOPs, oldest first, while the blocks in use exceed the budget or the oldest
@@ -445,12 +389,12 @@ impl ReplayRing {
         loop {
             let over_budget = self.arena.in_use() > self.budget;
             let covered = match self.keyframes.get(1) {
-                Some(second) if self.starts_stretch(1) => self.last_video_before(second.pts),
+                Some(second) if self.starts_stretch(1) => second.before,
                 Some(second) => Some(second.pts),
                 None => None,
             };
-            let over_span = match (covered, self.video.back()) {
-                (Some(covered), Some(newest)) => newest.pts.since(covered) >= self.max_span,
+            let over_span = match (covered, self.newest_video()) {
+                (Some(covered), Some(newest)) => newest.since(covered) >= self.max_span,
                 _ => false,
             };
             if !over_budget && !over_span {
@@ -466,20 +410,13 @@ impl ReplayRing {
         }
     }
 
-    /// Video from the oldest keyframe up to the next one, and the audio before the next one.
+    /// Forgets the oldest keyframe and frees the blocks whose packets are all older than the next
+    /// one: the video up to it and the audio before it.
     fn evict_oldest_gop(&mut self) {
         let Some(next_key) = self.keyframes.get(1).map(|k| k.pts) else { return };
-        let (mut packets, mut bytes) = pop_older(&mut self.video, next_key);
-        for queue in &mut self.audio {
-            let (p, b) = pop_older(queue, next_key);
-            packets += p;
-            bytes += b;
-        }
         self.keyframes.pop_front();
-        self.payload -= bytes;
-        self.stats.packets_evicted += packets;
         self.stats.gops_evicted += 1;
-        self.release_blocks();
+        self.stats.packets_evicted += self.arena.release_before(next_key);
     }
 
     /// The one GOP the ring holds outgrew the budget: drop everything and wait for a keyframe.
@@ -489,25 +426,9 @@ impl ReplayRing {
     }
 
     fn drop_all(&mut self) {
-        let audio: usize = self.audio.iter().map(VecDeque::len).sum();
-        let packets = self.video.len() + audio;
-        self.stats.packets_evicted += u64::try_from(packets).unwrap_or(u64::MAX);
-        self.video.clear();
         self.keyframes.clear();
-        self.audio.iter_mut().for_each(VecDeque::clear);
-        self.payload = 0;
         self.awaiting_keyframe = true;
-        self.arena.release_all();
-    }
-
-    /// Frees the blocks older than the oldest live packet of any stream.
-    fn release_blocks(&mut self) {
-        let fronts = self.audio.iter().filter_map(VecDeque::front);
-        let oldest = self.video.front().into_iter().chain(fronts).map(|r| r.at.seq).min();
-        match oldest {
-            Some(seq) => self.arena.release_before(seq),
-            None => self.arena.release_all(),
-        }
+        self.stats.packets_evicted += self.arena.release_all();
     }
 }
 
@@ -515,25 +436,4 @@ impl ReplayRing {
 pub(crate) fn memory_block(budget: ByteSize) -> usize {
     let block = (budget.as_bytes() / 64).clamp(MIN_BLOCK, MAX_BLOCK);
     usize::try_from(block).unwrap_or(1 << 20)
-}
-
-/// Removes the records with pts before `before` from the front; returns their count and bytes.
-fn pop_older(queue: &mut VecDeque<PacketRecord>, before: Timestamp) -> (u64, u64) {
-    let (mut packets, mut bytes) = (0, 0);
-    while let Some(record) = queue.pop_front_if(|r| r.pts < before) {
-        packets += 1;
-        bytes += u64::from(record.len);
-    }
-    (packets, bytes)
-}
-
-/// The records with pts in `from..=to`.
-fn records_between(
-    queue: &VecDeque<PacketRecord>,
-    from: Timestamp,
-    to: Timestamp,
-) -> Vec<PacketRecord> {
-    let first = queue.partition_point(|r| r.pts < from);
-    let end = queue.partition_point(|r| r.pts <= to).max(first);
-    queue.range(first..end).copied().collect()
 }

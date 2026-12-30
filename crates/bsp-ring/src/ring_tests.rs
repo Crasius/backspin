@@ -29,12 +29,7 @@ fn audio_pts(packet: i64) -> Timestamp {
 }
 
 fn salt(kind: PacketKind) -> u64 {
-    match kind {
-        PacketKind::Video(_) => 0,
-        PacketKind::Audio(AudioTrackKind::Game) => 1,
-        PacketKind::Audio(AudioTrackKind::System) => 2,
-        PacketKind::Audio(AudioTrackKind::Microphone) => 3,
-    }
+    u64::try_from(kind.stream()).unwrap()
 }
 
 /// The bytes of the packet of `kind` at `pts`, so every packet can be checked after a snapshot:
@@ -668,5 +663,109 @@ fn clear_starts_a_first_stretch() {
         // Open again: an anchor past the newest packet is served, as before any park.
         let later = now + TimeSpan::from_secs(1);
         assert!(ring.snapshot(video_pts(16 * GOP), later, later).is_some(), "{mode:?}");
+    }
+}
+
+/// A packet of `kind` at `pts` with the bytes [`assert_intact`] expects.
+fn push(ring: &mut TestRing, kind: PacketKind, pts: Timestamp, len: usize) {
+    let mut buf = Vec::new();
+    fill(kind, pts, len, &mut buf);
+    match kind {
+        PacketKind::Video(frame) => ring.push_video(pts, frame, &buf),
+        PacketKind::Audio(track) => ring.push_audio(track, pts, &buf),
+    }
+    ring.settle();
+}
+
+/// The streams reach the ring at different times, so a block's bounds are each stream's own: the
+/// sound of a clip's first and last frames may lie in the blocks before and after theirs.
+#[test]
+fn a_clip_holds_its_sound_from_the_blocks_around_its_frames() {
+    let game = PacketKind::Audio(AudioTrackKind::Game);
+    let microphone = PacketKind::Audio(AudioTrackKind::Microphone);
+    let (key, delta) = (PacketKind::Video(FrameKind::Key), PacketKind::Video(FrameKind::Delta));
+    for mode in MODES {
+        let mut ring = TestRing::new(mode, ByteSize::from_mib(64), TimeSpan::from_secs(600));
+        // Two packets of this size never share a block, so every one lies in its own.
+        let block = usize::try_from(ring.block_size().as_bytes()).unwrap() * 2 / 3;
+        let at = |millis: i64| Timestamp::from_hns(millis * 10_000);
+        push(&mut ring, key, at(0), block);
+        push(&mut ring, game, at(900), block);
+        // The sound of the keyframe at 1 s comes before it, the last frame's after the next one.
+        push(&mut ring, game, at(1_010), block);
+        push(&mut ring, key, at(1_000), block);
+        push(&mut ring, delta, at(1_500), block);
+        push(&mut ring, key, at(2_000), block);
+        push(&mut ring, microphone, at(1_400), block);
+        push(&mut ring, microphone, at(2_100), block);
+
+        let clip = ring.snapshot(at(1_200), at(1_999), at(1_500)).unwrap();
+        let packets: Vec<_> = clip.iter().map(|p| (p.kind, p.pts)).collect();
+        let expected =
+            [(key, at(1_000)), (game, at(1_010)), (microphone, at(1_400)), (delta, at(1_500))];
+        assert_eq!(packets, expected, "{mode:?}");
+        assert_eq!((clip.start(), clip.end()), (at(1_000), at(1_500)), "{mode:?}");
+        assert_eq!((clip.packet_count(), clip.iter().len()), (4, 4), "{mode:?}");
+        assert_eq!(clip.bytes().as_bytes(), u64::try_from(4 * block).unwrap(), "{mode:?}");
+        assert_intact(&clip);
+    }
+}
+
+/// A block's records count from its first packet in 32 bits: a packet minutes later, as after
+/// a park, starts the next block and keeps its time.
+#[test]
+fn a_packet_minutes_after_its_block_began_keeps_its_time() {
+    for mode in MODES {
+        let mut ring = TestRing::new(mode, ByteSize::from_mib(64), TimeSpan::from_secs(3600));
+        let key = PacketKind::Video(FrameKind::Key);
+        let times = [0, 200, 220, 400, 1_000].map(|s| Timestamp::from_hns(s * HNS_PER_SEC));
+        for at in times {
+            push(&mut ring, key, at, 700);
+        }
+        let all = everything(&mut ring);
+        assert_eq!(all.iter().map(|p| p.pts).collect::<Vec<_>>(), times, "{mode:?}");
+        assert_intact(&all);
+    }
+}
+
+/// Two clips over the same blocks: the ring evicts them, starts over with another format and is
+/// parked, the clips are done in either order, and each keeps its own packets to its end.
+#[test]
+fn two_clips_of_the_same_blocks_keep_their_packets_whichever_ends_first() {
+    for mode in MODES {
+        for first_ends_first in [true, false] {
+            let case = format!("{mode:?}, first ends first: {first_ends_first}");
+            let budget = ByteSize::from_mib(8);
+            let mut ring = TestRing::new(mode, budget, TimeSpan::from_secs(600));
+            let mut feeder = Feeder::new(60_000, 12_000, 500);
+            feeder.push(&mut ring, 4 * GOP + 30);
+            let now = feeder.newest();
+            let first = ring.snapshot(video_pts(GOP), video_pts(3 * GOP), now).unwrap();
+            let second = ring.snapshot(video_pts(2 * GOP), now, now).unwrap();
+            let window =
+                |clip: &Snapshot| (clip.start(), clip.end(), clip.packet_count(), clip.bytes());
+            let (before_first, before_second) = (window(&first), window(&second));
+
+            // The ring wraps, the encoder changes its format, the game leaves the front.
+            feeder.push(&mut ring, 20 * GOP);
+            ring.clear();
+            feeder.push(&mut ring, 6 * GOP);
+            ring.park();
+            assert_eq!(window(&first), before_first, "{case}");
+            let (ends, stays, expected) = if first_ends_first {
+                (first, second, before_second)
+            } else {
+                (second, first, before_first)
+            };
+            assert_intact(&ends);
+            drop(ends);
+            feeder.push(&mut ring, 20 * GOP);
+            assert_eq!(window(&stays), expected, "{case}");
+            assert_intact(&stays);
+            drop(stays);
+            feeder.push(&mut ring, 10 * GOP);
+            assert!(ring.memory().as_bytes() <= ring.ram_limit(budget), "{case}");
+            assert_intact(&everything(&mut ring));
+        }
     }
 }

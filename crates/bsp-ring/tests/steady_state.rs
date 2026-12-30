@@ -117,7 +117,7 @@ impl Stream {
 fn pushing_and_evicting_allocate_nothing_after_warm_up() {
     for (mode, mut rig) in [("memory", Rig::memory()), ("ssd", Rig::ssd())] {
         let mut stream = Stream::new();
-        // Warm-up: the first fill allocates the blocks and grows the packet queues to their size.
+        // Warm-up: the first fill allocates the blocks and their record lists.
         stream.push(&mut rig, 30 * FPS);
         let before = rig.ring.stats();
         let ((), allocations) = count_allocations(|| stream.push(&mut rig, 10_000));
@@ -172,12 +172,12 @@ fn long_rig(span: TimeSpan) -> Rig {
     Rig { ring, worker: Some(worker), clock: ManualClock::default() }
 }
 
-/// RS-ENG-02 for the index (`ring`, The index's room): a ring reserves its packet index for its
-/// span when it is made and when it takes a longer one, so the first fill of a ring as long as
-/// a match grows no queue inside a push. Five minutes of the first fill of a 20 min ring: an
-/// index that grew by doubling would allocate three times for the video alone.
+/// The first fill of a ring as long as a match: a push that opens a block takes a record list for
+/// it, two allocations, and nothing else grows. Five minutes of the first fill of a 20 min ring,
+/// made with its span or given it later: queues of the packets would double inside a push and
+/// copy what they hold.
 #[test]
-fn the_first_fill_of_a_long_ring_allocates_nothing_after_warm_up() {
+fn the_first_fill_of_a_long_ring_allocates_once_a_block() {
     let long = TimeSpan::from_secs(20 * 60);
     let mut resized = long_rig(TimeSpan::from_secs(60));
     drop(resized.ring.set_limits(ByteSize::from_gib(4), long));
@@ -185,9 +185,13 @@ fn the_first_fill_of_a_long_ring_allocates_nothing_after_warm_up() {
         let mut stream = Stream::new();
         // Warm-up: the head's block, the blocks being written and the pool.
         stream.push(&mut rig, 30 * FPS);
+        let before = rig.ring.stats();
         let ((), allocations) = count_allocations(|| stream.push(&mut rig, 5 * 60 * FPS));
         let stats = rig.ring.stats();
-        assert_eq!(allocations, 0, "{made}: allocations in five minutes of the first fill");
+        // Every block the pushes opened, but the head, went to the drive.
+        let opened = stats.blocks_spilled - before.blocks_spilled + 1;
+        assert!(allocations <= 2 * opened, "{made}: {allocations} for {opened} blocks");
+        assert_eq!(stats.blocks_allocated, before.blocks_allocated, "{made}: the pool serves all");
         assert_eq!(stats.gops_evicted + stats.budget_overflows, 0, "{made}: {stats:?}");
         assert!(rig.ring.span() > TimeSpan::from_secs(5 * 60), "{made}: {}", rig.ring.span());
     }

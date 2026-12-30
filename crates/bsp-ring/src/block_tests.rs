@@ -1,6 +1,7 @@
 //! A block's bytes (`Block`).
 
 use super::*;
+use crate::spill::SPILL_ALIGN;
 
 #[test]
 fn a_new_block_is_zeroed_and_its_window_starts_on_the_alignment() {

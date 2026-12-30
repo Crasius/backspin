@@ -29,6 +29,10 @@
 //! While a hand sizes or moves the window or has its menu open, Windows runs a loop inside a message
 //! and winit's never comes round ([`Edge::is_looping`]). Frames then come by `WM_PAINT`, which Windows
 //! gives when no other message waits, so drawing never holds up the hand.
+//!
+//! # A window that lies under others
+//! The desktop takes its frames when it likes, up to half a second after they are due \[measured\], and
+//! Windows has no message for it. [`is_covered`] asks who has the points of the window.
 #![expect(unsafe_code, reason = "a window procedure of our own and the calls it makes")]
 
 use std::cell::Cell;
@@ -37,14 +41,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::{RDW_INTERNALPAINT, RedrawWindow};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClientRect, IsIconic, KillTimer, NCCALCSIZE_PARAMS, SendMessageW, SetTimer,
-    WM_DISPLAYCHANGE, WM_ENTERMENULOOP, WM_ENTERSIZEMOVE, WM_EXITMENULOOP, WM_EXITSIZEMOVE,
-    WM_NCCALCSIZE, WM_PAINT, WM_QUERYOPEN, WM_TIMER,
+    GA_ROOT, GetAncestor, GetClientRect, GetWindowRect, IsIconic, KillTimer, NCCALCSIZE_PARAMS,
+    SendMessageW, SetTimer, WM_DISPLAYCHANGE, WM_ENTERMENULOOP, WM_ENTERSIZEMOVE, WM_EXITMENULOOP,
+    WM_EXITSIZEMOVE, WM_NCCALCSIZE, WM_PAINT, WM_QUERYOPEN, WM_TIMER, WindowFromPoint,
 };
 
 use crate::error::DrawError;
@@ -128,6 +132,32 @@ pub(crate) fn settle() {
     }
 }
 
+/// Whether nobody sees `window`: other windows have each of [`points`], or it lies beyond every display.
+pub(crate) fn is_covered(window: HWND) -> bool {
+    let mut area = RECT::default();
+    // SAFETY: a plain question about a window of this thread; the out pointer is a valid local.
+    if unsafe { GetWindowRect(window, &raw mut area) }.is_err() {
+        return true;
+    }
+    !points(area).any(|at| {
+        // SAFETY: a plain question about a point, wherever it lies.
+        let there = unsafe { WindowFromPoint(at) };
+        // SAFETY: a plain question about the window there, or about none.
+        let whole = unsafe { GetAncestor(there, GA_ROOT) };
+        whole == window
+    })
+}
+
+/// The middles of the 16 equal parts of `area`, 4 beside and 4 below each other.
+fn points(area: RECT) -> impl Iterator<Item = POINT> {
+    let middle = |from: i32, to: i32, part: i32| from + (to - from) * (2 * part + 1) / 8;
+    let row = move |y| (0..4).map(move |x| (x, y));
+    (0..4).flat_map(row).map(move |(x, y)| POINT {
+        x: middle(area.left, area.right, x),
+        y: middle(area.top, area.bottom, y),
+    })
+}
+
 /// Asks for a `RedrawRequested` when no other message waits. Inside one it does nothing, because the
 /// paint message counts as answered afterwards; there winit's `request_redraw` asks again.
 fn paint_soon(window: HWND) {
@@ -201,4 +231,19 @@ fn next_size(window: HWND, inside: RECT) -> Option<[u32; 2]> {
     let is_other = size(inside) != size(now);
     let [Ok(width), Ok(height)] = size(inside).map(u32::try_from) else { return None };
     (is_other && width > 0 && height > 0).then_some([width, height])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_is_asked_for_in_all_its_parts_on_a_display_left_of_the_first_one_too() {
+        let of = |left, top, right, bottom| {
+            let at: Vec<_> = points(RECT { left, top, right, bottom }).collect();
+            (at.len(), at[0], at[15])
+        };
+        let (first, last) = (POINT { x: -1500, y: 150 }, POINT { x: -300, y: 1050 });
+        assert_eq!(of(-1700, 0, -100, 1200), (16, first, last));
+    }
 }

@@ -163,6 +163,38 @@ fn an_upload_that_goes_on_replaces_nothing() {
     }
 }
 
+/// Regression: Amazon S3 says so when somebody else writes the name at the very moment, and the parts are
+/// of no use to it any more. The clip was put aside as one it does not take. It goes up once more, from
+/// its first part, and whoever has the name by then keeps it.
+#[test]
+fn a_clip_whose_name_is_written_at_this_very_moment_begins_again() {
+    for (len, has_come) in [(800, false), (800, true), (3500, false), (3500, true)] {
+        let store = Store::start(Ways::Md5);
+        let is_told = AtomicBool::new(false);
+        let other = store.clone();
+        store.meets(move |asked| {
+            let is_write = asked.finishes() || asked.method == "PUT" && asked.part().is_none();
+            if !is_write || is_told.swap(true, Ordering::SeqCst) {
+                return Act::Serve;
+            }
+            if has_come {
+                other.put(CLIP, THEIRS.to_vec());
+            }
+            let conflict =
+                super::super::store::Reply::error("409 Conflict", "ConditionalRequestConflict");
+            Act::Answer(conflict)
+        });
+        let bench = Bench::new("conflict");
+        let video = bench.file("cs2/clip.mp4", len);
+        let copy = bench.upload_to(&target(&store.endpoint()).guarded_by(Guard::Condition), &video);
+        let name = if has_come { "clips/cs2/clip (2).mp4" } else { CLIP };
+        assert_eq!((copy.object.as_str(), copy.verified), (name, true), "{len} bytes");
+        assert!(*store.object(name).unwrap() == bytes(len), "{len} bytes");
+        assert_eq!(store.unfinished(), 0, "{len} bytes");
+        assert!(!has_come || *store.object(CLIP).unwrap() == *THEIRS, "{len} bytes");
+    }
+}
+
 /// A write whose answer was lost is asked again. A service that takes conditions finds the name taken,
 /// by this very upload; one that only keeps versions would take the file a second time.
 #[test]

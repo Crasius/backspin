@@ -27,6 +27,8 @@ fn every_failure_is_sorted_by_its_code_first_and_its_status_second() {
         (404, None, Problem::Missing, ErrorClass::Clip),
         (412, Some("PreconditionFailed"), Problem::Replaced, ErrorClass::Clip),
         (412, None, Problem::Replaced, ErrorClass::Clip),
+        (409, Some("ConditionalRequestConflict"), Problem::Replaced, ErrorClass::Clip),
+        (409, Some("OperationAborted"), Problem::Busy, ErrorClass::Later),
         (416, Some("InvalidRange"), Problem::PastEnd, ErrorClass::Clip),
         (400, Some("EntityTooLarge"), Problem::Rejected, ErrorClass::Clip),
         (400, Some("InvalidPart"), Problem::Rejected, ErrorClass::Clip),

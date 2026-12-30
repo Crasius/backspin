@@ -13,7 +13,8 @@ pub(crate) mod texture;
 pub(crate) mod timer;
 
 pub use device::{
-    Adapter, AdapterChoice, AdapterInfo, DeviceRemoval, GPU_CLASS, GpuDevice, list_adapters,
+    Adapter, AdapterChoice, AdapterInfo, DeviceRemoval, GPU_CLASS, GpuDevice, Hold, Topology,
+    list_adapters,
 };
 pub use priority::{GpuClass, gpu_class};
 pub use texture::{CaptureTexture, OutputFormat, OutputTexture};

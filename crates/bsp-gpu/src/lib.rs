@@ -85,7 +85,7 @@ pub use convert::Converter;
 pub use error::GpuError;
 pub use platform::{
     Adapter, AdapterChoice, AdapterInfo, CaptureTexture, DeviceRemoval, GPU_CLASS, GpuClass,
-    GpuDevice, OutputFormat, OutputTexture, gpu_class, list_adapters,
+    GpuDevice, Hold, OutputFormat, OutputTexture, Topology, gpu_class, list_adapters,
 };
 pub use pool::{Lease, MAX_SLOTS, PoolTexture, TexturePool};
 pub use regions::{MAX_REGIONS, READBACK_SLOTS, RegionStats};

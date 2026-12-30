@@ -28,8 +28,8 @@
 //! crate whose tests write clips (feature `test-support`): their clips have small ids such as 1,
 //! which other tests, crates and checkouts use too, and the session's names are shared by every
 //! process. A writer waited out its bound for such a name while a process that held it stood paused by
-//! the build guard. The run is the one nextest names a test by ([`ATTEMPT`]), which a child process
-//! of the test inherits with its environment, so the two still take turns.
+//! the build guard. The run is the one nextest names a test by (`NEXTEST_ATTEMPT_ID`), which a child
+//! process of the test inherits with its environment, so the two still take turns.
 //!
 //! **Weighed and not taken:** compare and retry (read, write a temporary file, check that the
 //! sidecar is unchanged, rename). Windows has no rename conditional on the target's content, so

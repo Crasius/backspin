@@ -74,7 +74,7 @@ impl Decoders {
         drop(gone);
     }
 
-    /// Lets go of those that waited for [`PATIENCE`] at `now`.
+    /// Lets go of those that waited long enough for a clip at `now`.
     pub fn let_go(&self, now: Timestamp) {
         let gone = self.spares().old(now);
         // Behind the lock, as in `keep`.

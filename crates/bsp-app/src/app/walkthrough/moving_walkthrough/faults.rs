@@ -9,6 +9,8 @@ use bsp_ipc::storage::message::action::{
 };
 use bsp_ipc::storage::message::status::{Activity, Status};
 use bsp_model::ids::ClipId;
+use bsp_model::time::TimeSpan;
+use bsp_model::units::ByteSize;
 
 use super::DELETING;
 use super::yard::*;
@@ -62,6 +64,30 @@ fn a_copy_that_is_only_recorded_is_made_before_the_other_one_goes() {
         assert_eq!(yard.asked(), steps, "{name}");
         assert!(yard.has(CLOUD, 1) && yard.has(S3, 1) != deletes, "{name}");
         assert_eq!(yard.state(1).0, is_here, "{name}");
+    }
+}
+
+/// Regression: a clip that is only on its copies was trimmed at one of the places, so the cut is there and
+/// the whole clip at the other. A move took one of the two away. Now neither place is asked for anything,
+/// whichever way the clip goes and whether the copies are to stay, and the card says why.
+#[test]
+fn two_versions_of_a_clip_stay_at_both_places() {
+    for (name, whole_at, cut_at) in [("cut-there", S3, CLOUD), ("cut-here", CLOUD, S3)] {
+        for deletes in [false, true] {
+            let (world, yard) = (world(&format!("moving-versions-{name}-{deletes}")), Yard::new());
+            yard.clip(&world, 1, whole_at, false);
+            let mut cut = yard.entry(1);
+            cut.size = ByteSize::from_bytes(cut.size.as_bytes() / 2);
+            cut.modified = cut.modified + TimeSpan::from_secs(60);
+            record(&cut, cut_at, true);
+            yard.there.lock().unwrap().insert((cut_at.to_owned(), 1));
+            let (mut stage, _) = start(world, &yard, &[S3, CLOUD]);
+            begin(&mut stage, CLOUD_NAME, deletes);
+            until_says(&mut stage, "have two different versions of it, so both stay.");
+            assert_eq!(yard.asked(), Vec::<String>::new(), "{name}, deletes: {deletes}");
+            assert!(yard.has(S3, 1) && yard.has(CLOUD, 1), "{name}, deletes: {deletes}");
+            assert_eq!(yard.state(1).1.len(), 2, "{name}, deletes: {deletes}");
+        }
     }
 }
 

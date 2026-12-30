@@ -213,3 +213,16 @@ fn a_delete_asks_naming_the_clip_then_dims_and_removes_it() {
     settle(&mut harness);
     assert_eq!(support::ids(harness.state()), [1, 3]);
 }
+
+/// Regression (30 December): with the panel open already, Rename on another clip left its field without
+/// the keyboard. What was typed went to the wall, where letters are shortcuts.
+#[test]
+fn rename_on_a_second_clip_has_its_field_ready_too() {
+    let (_scratch, _writes, mut harness) = held("rename-second");
+    for id in [1, 2] {
+        choose(&mut harness, id, "Rename");
+        let field = harness.get_by_role_and_label(Role::TextInput, "Clip name");
+        assert_eq!(field.value(), Some(format!("Round {id}")));
+        assert!(field.is_focused(), "Round {id}");
+    }
+}

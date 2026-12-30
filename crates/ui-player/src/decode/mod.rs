@@ -43,7 +43,7 @@ mod worker;
 
 use std::io;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::Thread;
 
@@ -158,6 +158,8 @@ pub(crate) struct Progress {
     pending: AtomicUsize,
     /// No played frame waits for its time: the next one is waited for.
     is_hungry: AtomicBool,
+    /// Frames of a play the decoder worked on, whether or not they went to the UI.
+    decoded: AtomicU64,
 }
 
 impl Progress {
@@ -185,6 +187,15 @@ impl Progress {
 
     fn restart(&self) {
         self.pending.store(0, Ordering::Release);
+    }
+
+    fn has_decoded(&self) {
+        self.decoded.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// How many frames of a play were decoded since the last call.
+    pub(crate) fn take_decoded(&self) -> u64 {
+        self.decoded.swap(0, Ordering::Relaxed)
     }
 
     fn sent(&self) {

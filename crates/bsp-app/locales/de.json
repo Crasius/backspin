@@ -458,6 +458,7 @@
   },
   "copy_message": "Meldung kopieren",
   "its_copy": "seiner Kopie",
+  "no_window": "Backspin kann sein Fenster nicht zeichnen. Aktualisiere den Grafiktreiber oder starte Windows neu und öffne Backspin dann wieder.",
   "closes_later": "Backspin schließt, sobald der Editor gespeichert hat.",
   "layout": {
     "unread": "Die gespeicherte Anordnung des Fensters ließ sich nicht lesen ({error}), sie beginnt neu.",

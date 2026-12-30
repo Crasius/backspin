@@ -30,7 +30,7 @@ use windows::core::Interface as _;
 use crate::error::DrawError;
 use crate::platform::Card;
 use crate::platform::bell::Bell;
-use crate::platform::chain::{Alpha, Chain, Content, Shown, When};
+use crate::platform::chain::{Alpha, Chain, Content, Seen, Shown, When};
 use crate::platform::pipeline::Slot;
 use crate::platform::press::{Press, Sheet};
 
@@ -145,7 +145,8 @@ impl Film {
         let bell = Arc::new(Bell::new()?);
         let mut state = self.0.lock();
         state.bell = Some(Arc::clone(&bell));
-        Ok(Projector { film: Arc::clone(&self.0), reel: state.reel, bell, screen: None })
+        let (film, displayed) = (Arc::clone(&self.0), Displayed::default());
+        Ok(Projector { film, reel: state.reel, bell, screen: None, displayed })
     }
 
     /// Ends the projector's sleep.
@@ -176,6 +177,27 @@ pub struct Projector {
     reel: u64,
     bell: Arc<Bell>,
     screen: Option<Screen>,
+    displayed: Displayed,
+}
+
+/// How many pictures were on a display.
+#[derive(Debug, Default)]
+struct Displayed {
+    count: Option<u64>,
+    /// What the chain of now said last.
+    last: Option<Seen>,
+}
+
+impl Displayed {
+    /// The chain says `seen`. Of several pictures taken since the last word, no more were on the display than
+    /// it was drawn anew.
+    fn hear(&mut self, seen: Seen) {
+        let new = self.last.replace(seen).map_or(1, |last| {
+            let pictures = seen.pictures.wrapping_sub(last.pictures);
+            pictures.min(seen.refreshes.wrapping_sub(last.refreshes))
+        });
+        *self.count.get_or_insert(0) += u64::from(new);
+    }
 }
 
 /// What the pictures of one device are shown on.
@@ -248,7 +270,10 @@ impl Projector {
         };
         let screen = match self.screen.take() {
             Some(screen) if screen.fits(gpu, size) => screen,
-            _ => Screen::new(gpu, self.film.place, size)?,
+            _ => {
+                self.displayed.last = None;
+                Screen::new(gpu, self.film.place, size)?
+            }
         };
         let screen = self.screen.insert(screen);
         // Nobody could wait for the first slot of a chain that is new.
@@ -275,9 +300,20 @@ impl Projector {
         Ok(if is_new { Projected::New } else { Projected::Next })
     }
 
+    /// How many pictures were on a display so far, as far as the desktop says by now; none when it never did.
+    /// The last ones are still on their way there.
+    pub fn displayed(&mut self) -> Option<u64> {
+        if let Some(Screen { on: On::Chain(chain), .. }) = &self.screen
+            && let Some(seen) = chain.seen()
+        {
+            self.displayed.hear(seen);
+        }
+        self.displayed.count
+    }
+
     /// Lets go of what the pictures were shown on: the device is gone, or the clip closes.
     pub fn let_go(&mut self) {
-        self.screen = None;
+        (self.screen, self.displayed.last) = (None, None);
         let mut state = self.film.lock();
         if state.reel == self.reel {
             state.showing = None;
@@ -356,6 +392,25 @@ mod tests {
         assert_eq!(within(video, [400, 225]), [400, 225]);
         assert_eq!(within(video, [4000, 2250]), video);
         assert_eq!(within(video, [0, 0]), video, "the page has not shown it yet");
+    }
+
+    #[test]
+    fn a_picture_that_was_replaced_before_the_display_was_drawn_anew_does_not_count() {
+        let mut displayed = Displayed::default();
+        for (pictures, refreshes, count) in [
+            (1, 100, 1),
+            (1, 100, 1),
+            (3, 104, 3),
+            // Three more in the time of two.
+            (6, 106, 5),
+        ] {
+            displayed.hear(Seen { pictures, refreshes });
+            assert_eq!(displayed.count, Some(count), "{pictures} at {refreshes}");
+        }
+        // Another chain counts from its own start.
+        displayed.last = None;
+        displayed.hear(Seen { pictures: 1, refreshes: 107 });
+        assert_eq!(displayed.count, Some(6));
     }
 
     /// A frame that took none left its chain a slot too many, and each one after it waited behind another

@@ -458,6 +458,7 @@
   },
   "copy_message": "Copy message",
   "its_copy": "its copy",
+  "no_window": "Backspin cannot draw its window. Update the graphics driver or restart Windows, then open Backspin again.",
   "closes_later": "Backspin closes once the editor has saved.",
   "layout": {
     "unread": "The window's saved layout could not be read ({error}); it starts as new.",

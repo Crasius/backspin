@@ -28,8 +28,10 @@ const MIN_INTERVAL: Duration = Duration::from_millis(1);
 pub(super) struct Turn {
     /// The picture to show from now on, when it is another one.
     pub(super) picture: Option<Chosen>,
-    /// Pictures whose time was over before they could show.
-    pub(super) late: u64,
+    /// Pictures of the play the decoder worked on since the last turn, and those passed over
+    /// (`super::frames`).
+    pub(super) decoded: u64,
+    pub(super) passed: u64,
     /// When the next turn is due; none until the decode thread or a command asks for one.
     pub(super) next: Option<Duration>,
     /// The interface has something to draw (module doc).
@@ -166,7 +168,8 @@ pub(super) fn turn(core: &mut Core) -> Turn {
     let has_moved = core.news.moves(head) && !is_news;
     Turn {
         picture: core.frames.take_upload(),
-        late: core.frames.take_late(),
+        decoded: core.decode.as_ref().map_or(0, |decode| decode.progress().take_decoded()),
+        passed: core.frames.take_passed(),
         next: next_turn(core),
         is_news,
         has_moved,

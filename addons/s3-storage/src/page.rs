@@ -74,7 +74,7 @@ impl S3Storage {
         let is_set_up = self.bucket.read(Bucket::is_set_up);
         let right = is_set_up
             .then(|| column((rules::cards(self, true), network::cards(self, &storage_state))));
-        columns(COLUMN_MIN, left, right).on_arrive(Self::arrived)
+        columns(COLUMN_MIN, left, right).on_arrive(Self::page_opened)
     }
 
     /// "Where clips go".
@@ -107,11 +107,9 @@ impl S3Storage {
         (!saved_bucket.is_set_up()).then(|| message(t!("test.first")))
     }
 
-    fn arrived(&self, is_new: bool) {
-        if is_new {
-            self.form.set(None);
-            self.page.opened();
-        }
+    fn page_opened(&self) {
+        self.form.set(None);
+        self.page.opened();
     }
 
     fn change_form(&self, change: impl FnOnce(&mut Form)) {

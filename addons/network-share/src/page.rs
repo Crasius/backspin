@@ -72,7 +72,7 @@ impl NetworkShare {
         let left = column((uploads::card(self, &storage_state, None), self.place(&storage_state)));
         let is_set_up = self.share.read(|share| !share.folder.is_empty());
         let right = is_set_up.then(|| column(rules::cards(self, true)));
-        columns(COLUMN_MIN, left, right).on_arrive(Self::arrived)
+        columns(COLUMN_MIN, left, right).on_arrive(Self::page_opened)
     }
 
     /// "Where clips go".
@@ -101,11 +101,9 @@ impl NetworkShare {
         saved_share.folder.is_empty().then(|| message(t!("test.first")))
     }
 
-    fn arrived(&self, is_new: bool) {
-        if is_new {
-            self.form.set(None);
-            self.page.opened();
-        }
+    fn page_opened(&self) {
+        self.form.set(None);
+        self.page.opened();
     }
 
     fn change_form(&self, change: impl FnOnce(&mut Form)) {

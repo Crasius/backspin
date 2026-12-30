@@ -38,7 +38,7 @@ use backspin_contract::view::{
     Counted, EmptyWall, Icon, Kind, Look, Node, On, Paint, Reaction, Room, Shows,
 };
 
-use crate::action::{Action, Handler, Listed, Lists, both, erase, listed};
+use crate::action::{Action, Handler, Listed, Lists, both, erase, erase_if, listed};
 use crate::run;
 pub use alive::Alive;
 use alive::keep;
@@ -225,11 +225,17 @@ impl<V> View<V> {
         alive::with(self, (On::Click, Click), action)
     }
 
-    /// What happens when the user comes to it: `true` once it is on the screen, `false` when the
-    /// pointer is back in the window, as after a look at the browser.
+    /// What happens once it is on the screen: the user opened it.
     #[must_use]
-    pub fn on_arrive<T: 'static, M: 'static>(self, action: impl Action<T, bool, M>) -> Self {
-        self.handled(On::Arrive, erase(action))
+    pub fn on_arrive<T: 'static, M: 'static>(self, action: impl Action<T, (), M>) -> Self {
+        self.handled(On::Arrive, erase_if(true, action))
+    }
+
+    /// What happens when the pointer is back in the window while it is on the screen, as after a look
+    /// at the browser.
+    #[must_use]
+    pub fn on_return<T: 'static, M: 'static>(self, action: impl Action<T, (), M>) -> Self {
+        self.handled(On::Arrive, erase_if(false, action))
     }
 
     /// Puts the clips on the wall that a method of yours says, `Self::best`, when it is clicked.
@@ -311,16 +317,16 @@ impl<V> View<V> {
     /// Lets the user type over its label, with F2 or a double click; the handler gets the new
     /// one.
     #[must_use]
-    pub fn renamed<T: 'static, M: 'static>(self, action: impl Action<T, String, M>) -> Self {
+    pub fn on_rename<T: 'static, M: 'static>(self, action: impl Action<T, String, M>) -> Self {
         self.handled(On::Rename, erase(action))
     }
 
     /// Asks for its name right now: the label is a field with the keyboard in it for as long as
-    /// this says so. The handler of [`View::renamed`] ends that; it also hears the label as it
+    /// this says so. The handler of [`View::on_rename`] ends that; it also hears the label as it
     /// was when the user gives up, and leaves the field open when it refuses the name.
     ///
     /// ```ignore
-    /// item(&own.name, ()).renamed(Self::rename.with(own.id)).renaming(self.naming.get() == Some(own.id))
+    /// item(&own.name, ()).on_rename(Self::rename.with(own.id)).renaming(self.naming.get() == Some(own.id))
     ///
     /// fn rename(&self, id: Id, name: String) -> Result {
     ///     self.change(|all| all.rename(id, &name))?;

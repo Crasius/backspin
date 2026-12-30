@@ -802,7 +802,7 @@ Contribution
   needs_filter?: bool
   one_clip?: bool
   changes_clip?: bool
-  on_selection?: Option<SelectionButton>
+  in_selection_bar?: Option<SelectionButton>
   does?: Does
   layer?: Option<Box<Layer>>
 SelectionButton

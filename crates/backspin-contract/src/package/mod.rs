@@ -141,8 +141,8 @@ impl Package {
             let place = format!("contributions.{}", own.id);
             each(&format!("{place}.title"), &mut own.title);
             each(&format!("{place}.title_of_many"), &mut own.title_of_many);
-            if let Some(button) = &mut own.on_selection {
-                let place = format!("{place}.on_selection");
+            if let Some(button) = &mut own.in_selection_bar {
+                let place = format!("{place}.in_selection_bar");
                 each(&format!("{place}.label"), &mut button.label);
                 each(&format!("{place}.hint"), &mut button.hint);
                 each(&format!("{place}.name_of_one"), &mut button.name_of_one);
@@ -430,7 +430,7 @@ fn no_group(own: &Contribution) -> Option<String> {
     if let Some(problem) = group.problem() {
         return Some(format!("`{}`: {problem}", own.id));
     }
-    let is_button = own.place == Place::WallTool || own.on_selection.is_some();
+    let is_button = own.place == Place::WallTool || own.in_selection_bar.is_some();
     let has_icon = group.known().is_some() || group.0.first().is_some_and(|own| own.icon.is_some());
     (is_button && !has_icon).then(|| {
         format!("`{}`: the group `{path}` is a button, which needs an icon: `.icon(..)`", own.id)
@@ -440,7 +440,7 @@ fn no_group(own: &Contribution) -> Option<String> {
 /// Why `own` cannot have a button for a selection.
 fn no_button(own: &Contribution) -> Option<String> {
     let has_place = own.place == Place::ClipMenu && !own.one_clip && own.does == Does::Runs;
-    (own.on_selection.is_some() && !has_place).then(|| {
+    (own.in_selection_bar.is_some() && !has_place).then(|| {
         let who = &own.id;
         format!("`{who}`: only an entry of a clip's menu that runs on several clips has a button")
     })
@@ -701,9 +701,9 @@ mod tests {
     #[test]
     fn only_an_entry_that_runs_on_several_clips_has_a_button_for_a_selection() {
         let problems = |place: Place, one_clip: bool| {
-            let on_selection = Some(crate::place::SelectionButton::default());
+            let in_selection_bar = Some(crate::place::SelectionButton::default());
             let own = Contribution::new("own", place, "Own");
-            let own = Contribution { one_clip, on_selection, ..own };
+            let own = Contribution { one_clip, in_selection_bar, ..own };
             Setup { contributions: vec![own], ..Setup::default() }.problems().len()
         };
         assert_eq!(problems(Place::ClipMenu, false), 0);

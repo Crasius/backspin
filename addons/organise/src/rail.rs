@@ -72,7 +72,7 @@ impl Organise {
             .showing(wall_of(tree, collection), Self::clips_in.with(id))
             .tools((new_inside, more))
             .menu(Self::entries(id))
-            .renamed(Self::rename_collection.with(id))
+            .on_rename(Self::rename_collection.with(id))
             .renaming(self.collection_being_named.get() == Some(id));
         drops(line, tree, collection)
     }
@@ -132,7 +132,7 @@ fn drops(line: View, tree: &Tree, collection: &Collection) -> View {
             |count| t!("collections.drop.clips", moving = false, count, path),
             Organise::add_clips.with(id),
         )
-        .moves_clips(
+        .takes_moved_clips(
             |count| t!("collections.drop.clips", moving = true, count, path),
             Organise::move_clips.with(id),
         )

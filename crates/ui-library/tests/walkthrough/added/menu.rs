@@ -214,7 +214,7 @@ fn sorts() -> Added {
         name_of_many: "Collect the {count} clips selected".to_owned(),
     };
     let collect = Contribution {
-        on_selection: Some(button),
+        in_selection_bar: Some(button),
         ..entry("collect", "Collect", "Collect {count} clips", "C")
     };
     let link = Contribution {

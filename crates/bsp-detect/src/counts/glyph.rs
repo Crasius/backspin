@@ -242,9 +242,9 @@ fn percent(part: u32, whole: u32) -> i32 {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Read {
     pub value: u8,
-    /// How well the cells are the number, in percent ([`Shape::score`]).
+    /// How well the cells are the number, in percent.
     pub score: i32,
-    /// How surely they are it and no other number, in percent ([`Shape::apart`]).
+    /// How surely they are it and no other number, in percent.
     pub apart: i32,
 }
 

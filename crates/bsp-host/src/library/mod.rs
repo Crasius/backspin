@@ -111,7 +111,7 @@ impl Librarian {
         let (send, work) = channel();
         let send = Arc::new(send);
         library.is_read_by(Arc::downgrade(&send), paths.clone());
-        let mut desk = Desk::new(paths, programs, library, Box::new(heard));
+        let mut desk = Desk::new(paths, Some(programs), library, Box::new(heard));
         desk.rings = Some(Arc::downgrade(&send));
         thread::Builder::new().name("bsp-host-library".into()).spawn(move || {
             desk.run(&work);
@@ -177,8 +177,9 @@ impl Librarian {
 
 pub(crate) struct Desk {
     paths: AppPaths,
-    /// Where the shipped packages lie.
-    programs: PathBuf,
+    /// Where the shipped packages lie; `None` in a process that knows its games by
+    /// itself (`crate::testing::Clips`).
+    programs: Option<PathBuf>,
     library: Library,
     heard: Box<dyn Fn(ClipsChanged) + Send>,
     /// What the clips of the list say of their moments, each once.
@@ -209,7 +210,7 @@ impl Drop for Followed {
 impl Desk {
     pub(crate) fn new(
         paths: AppPaths,
-        programs: PathBuf,
+        programs: Option<PathBuf>,
         library: Library,
         heard: Box<dyn Fn(ClipsChanged) + Send>,
     ) -> Self {
@@ -436,11 +437,12 @@ impl Desk {
     /// Reads the words of the games that are there now; whether there are other ones. In English
     /// a clip has them itself.
     fn learn_games(&self) -> bool {
+        let Some(programs) = &self.programs else { return false };
         if bsp_i18n::language().tag == bsp_i18n::LANGUAGES[0].tag {
             return false;
         }
         let before = bsp_games::generation();
-        let (_, problems) = bsp_games::load_installed(&self.paths, &self.programs);
+        let (_, problems) = bsp_games::load_installed(&self.paths, programs);
         for problem in problems {
             tracing::warn!("A game does not read: {problem}");
         }
@@ -619,8 +621,7 @@ mod tests {
             std::fs::write(folder.join(format!("{id}.mp4")), [7]).unwrap();
         }
         let (paths, library) = (scratch.paths.clone(), Library::default());
-        let programs = PathBuf::new();
-        let mut desk = Desk::new(paths, programs, library, Box::new(|_| {}));
+        let mut desk = Desk::new(paths, None, library, Box::new(|_| {}));
         desk.load();
         desk
     }

@@ -7,7 +7,8 @@
 //!
 //! - **An add-on that has not answered yet** has its line from the start, resting ([`Line::waits`]).
 //!   Its answer comes into that line ([`Line::answered`]): one entry in its place, several beside
-//!   it.
+//!   it. What an entry says of its group is read from where the line stands ([`answer`]): the group
+//!   that is over it already is neither opened once more nor missed.
 //! - **What several add-ons have is merged** ([`bsp_groups`]) as the menu opens; [`stand`] makes
 //!   its rows lines.
 //! - **A pick goes to what the user read** ([`Choice`]): that package of the add-on ([`Whose`]),
@@ -41,8 +42,10 @@ pub struct Choice {
 pub enum Waits {
     /// What a contribution shows.
     View(Whose),
-    /// What the storage of this add-on offers.
-    Storage(String),
+    /// Whether a storage takes the clips.
+    Upload(String),
+    /// What else a storage offers for them.
+    Stored(String),
 }
 
 /// Whether a line rests, and why.
@@ -133,15 +136,17 @@ impl<P> Line<P> {
         1 + self.beside.iter().map(Self::size).sum::<usize>()
     }
 
-    /// The answer it waited for has these lines: one stands in its place, several open beside it,
-    /// and with none it rests.
-    pub fn answered(&mut self, mut lines: Vec<Self>) {
-        lines.retain(|line| !line.is_separator());
+    /// The answer it waited for has these `rows`: a single entry stands in its place, anything else
+    /// opens beside it, and with none it rests.
+    pub fn answered(&mut self, rows: Vec<Row<Self>>) {
         self.waits = None;
-        match lines.len() {
-            0 => self.rests = Rests::Because(t!("menu.nothing").to_owned()),
-            1 => *self = lines.remove(0),
-            _ => {
+        let is_one = matches!(&rows[..], [Row::One { .. }]);
+        let mut lines = stand(rows);
+        match lines.pop() {
+            None => self.rests = Rests::Because(t!("menu.nothing").to_owned()),
+            Some(line) if is_one => *self = line,
+            Some(last) => {
+                lines.push(last);
                 self.rests = Rests::No;
                 self.beside = lines;
             }
@@ -224,19 +229,40 @@ pub(crate) fn lines_by<P>(
     entries: &[MenuEntry],
     to: &impl Fn(&MenuEntry) -> Option<P>,
 ) -> Vec<Line<P>> {
-    let own = |(group, entry): (Option<_>, &MenuEntry)| {
-        let what = line_by(entry, to);
-        Own {
-            addon: "",
-            addon_name: "",
-            order: 0,
-            group,
-            can_stand_alone: !what.alone.is_empty(),
-            size: what.size(),
-            what: Some(what),
+    let own = grouped(entries, None).into_iter();
+    stand(merged(own.map(|(group, entry)| of_one(group, line_by(entry, to)))).rest())
+}
+
+/// `what` in `group`, where only one add-on has something.
+fn of_one<P>(group: Option<&Group>, what: Line<P>) -> Own<'_, Line<P>> {
+    Own {
+        addon: "",
+        addon_name: "",
+        order: 0,
+        group,
+        can_stand_alone: !what.alone.is_empty(),
+        size: what.size(),
+        what: Some(what),
+    }
+}
+
+/// The `entries` an add-on answered for a line that stands in `group` since its menu opened, for
+/// [`Line::answered`]; `is_alone` as in [`Row::One`]. `to` as in [`lines`].
+pub fn answer<P>(
+    entries: &[MenuEntry],
+    (group, is_alone): (Option<&Group>, bool),
+    to: &impl Fn(u32) -> P,
+) -> Vec<Row<Line<P>>> {
+    let all = grouped(entries, None).into_iter().filter(|(_, entry)| !entry.label.is_empty());
+    let (groups, lines): (Vec<_>, Vec<_>) =
+        all.map(|(own, entry)| (own.and_then(|own| own.below(group)), line(entry, to))).unzip();
+    let own = groups.iter().zip(lines).map(|(below, mut line)| {
+        if below.is_none() && !is_alone {
+            line.alone.clear();
         }
-    };
-    stand(merged(grouped(entries, None).into_iter().map(own)).rest())
+        of_one(below.as_ref(), line)
+    });
+    merged(own).rest()
 }
 
 /// What add-ons have for a place, merged by their groups. What cannot stand there is in the log, for

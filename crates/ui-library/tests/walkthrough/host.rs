@@ -138,6 +138,13 @@ impl Host {
         self.0.borrow().open.keys().any(|(_, own, asked)| own == contribution && asked == about)
     }
 
+    /// What `contribution` is asked about.
+    pub fn asked(&self, contribution: &str) -> Option<About> {
+        let own = self.0.borrow();
+        let mut keys = own.open.keys().filter(|(_, own, _)| own == contribution);
+        keys.next().map(|(_, _, about)| about.clone())
+    }
+
     /// The wall as the app told of it last.
     pub fn wall(&self) -> Option<ShownWall> {
         self.0.borrow().wall.clone()

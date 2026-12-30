@@ -22,6 +22,7 @@
 
 use std::borrow::Cow;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use backspin_contract::clip::ClipId as ContractClip;
 use backspin_contract::group::{Group, Known};
@@ -179,7 +180,7 @@ impl Target<'_> {
 
     /// What the add-ons have for this place, and the views it is from. One that has nothing for
     /// these clips still counts for whether another stands alone in its group.
-    fn parts(&self) -> (Vec<Part>, Vec<Whose>) {
+    fn parts(&self) -> (Vec<Part>, Vec<Asked>) {
         let (mut parts, mut asked) = (Vec::new(), Vec::new());
         let here = self.added();
         for added in self.places.at_every_game(&self.place) {
@@ -202,7 +203,7 @@ impl Target<'_> {
             }
             let whose = whose_on(&added, clips);
             let answer = self.places.answer_of(&whose);
-            asked.push(whose.clone());
+            asked.push(Asked { whose: whose.clone(), group: own.group.clone() });
             let Some((content, answer)) = answer else {
                 let waits = Some(Waits::View(whose));
                 let line = self.line(own, clips);
@@ -275,24 +276,36 @@ pub(in crate::ui) struct Part {
     pub line: Option<Line<Ask>>,
 }
 
+/// A view entries of a menu are from, and the group its contribution is in.
+#[derive(Clone, Debug)]
+struct Asked {
+    whose: Whose,
+    group: Option<Group>,
+}
+
 /// What stands in a menu since it opened, of whoever.
 #[derive(Clone, Debug)]
 pub(in crate::ui) struct Stood {
     merged: Merged<Line<Ask>>,
     /// What is in no group: the other entries of the storages for a clip, a heading's own.
     pub own: Vec<Line<Ask>>,
-    /// The views its entries are from. They are asked for while it is open, so that a pick in one
-    /// still finds what it means.
-    asked: Vec<Whose>,
+    /// They are asked for while it is open, so that a pick in one still finds what it means.
+    asked: Vec<Asked>,
     waiting: Vec<Waits>,
+    /// It was one line that only opened others, so those stand in it.
+    is_opened: bool,
 }
+
+/// The rows that came for a line, by whether that stands alone ([`Row::One`]).
+type Came<'a> = Box<dyn Fn(bool) -> Vec<Row<Line<Ask>>> + 'a>;
 
 impl Stood {
     /// What the add-ons have for `target`, with the `others` that come from elsewhere.
     pub fn of(target: Option<&Target<'_>>, others: Vec<Part>, own: Vec<Line<Ask>>) -> Self {
         let (mut parts, asked) = target.map(Target::parts).unwrap_or_default();
         parts.extend(others);
-        let waiting = parts.iter().filter_map(|part| part.line.as_ref()?.waits.clone()).collect();
+        let lines = parts.iter().filter_map(|part| part.line.as_ref()).chain(&own);
+        let waiting = lines.filter_map(|line| line.waits.clone()).collect();
         let merged = menu::merged(parts.iter().map(|part| Own {
             addon: &part.addon,
             addon_name: &part.name,
@@ -303,7 +316,12 @@ impl Stood {
             size: part.line.as_ref().map_or(0, Line::size),
             what: part.line.clone(),
         }));
-        Self { merged, own, asked, waiting }
+        Self { merged, own, asked, waiting, is_opened: false }
+    }
+
+    /// The menu has a line of its own that opens what is in `known`.
+    pub fn has_word(&mut self, known: Known) {
+        self.merged.has_word(known);
     }
 
     /// Takes the answers that came since the menu of `held` opened: `stored` says those of a
@@ -311,49 +329,47 @@ impl Stood {
     pub fn renew(
         held: &mut Held<Self>,
         (ui, places): (&Ui, Option<&Places>),
-        stored: impl Fn(&str) -> Option<Vec<Line<Ask>>>,
+        stored: impl Fn(&Waits) -> Option<Vec<Line<Ask>>>,
     ) {
-        let mut came: Vec<(Waits, Vec<Line<Ask>>)> = Vec::new();
-        for whose in &held.what.asked {
-            let Some((content, answer)) = places.and_then(|own| own.answer_of(whose)) else {
-                continue;
-            };
+        let was = Arc::clone(&held.what);
+        let mut came: Vec<(Waits, Came<'_>)> = Vec::new();
+        for Asked { whose, group } in &was.asked {
+            let answer = places.and_then(|own| own.answer_of(whose));
             let waits = Waits::View(whose.clone());
-            if held.what.waiting.contains(&waits) {
-                came.push((waits, menu::lines(entries(&content), &picks(whose, answer))));
+            if let Some((content, answer)) = answer.filter(|_| was.waiting.contains(&waits)) {
+                let rows = move |is_alone| {
+                    let to = picks(whose, answer);
+                    menu::answer(entries(&content), (group.as_ref(), is_alone), &to)
+                };
+                came.push((waits, Box::new(rows)));
             }
         }
-        for waits in &held.what.waiting {
-            if let Waits::Storage(addon) = waits {
-                came.extend(stored(addon).map(|lines| (waits.clone(), lines)));
-            }
+        for waits in &was.waiting {
+            let one = |what: &Line<Ask>, is_alone| Row::One { what: what.clone(), is_alone };
+            let rows = stored(waits).map(|lines| -> Came<'_> {
+                Box::new(move |is_alone| lines.iter().map(|line| one(line, is_alone)).collect())
+            });
+            came.extend(rows.map(|rows| (waits.clone(), rows)));
         }
         if came.is_empty() {
             return;
         }
+        let answers = |line: &mut Line<Ask>, is_alone| {
+            let answer = came.iter().find(|(of, _)| Some(of) == line.waits.as_ref());
+            if let Some((_, rows)) = answer {
+                line.answered(rows(is_alone));
+            }
+        };
         held.change(ui, |own| {
             own.waiting.retain(|waits| !came.iter().any(|(of, _)| of == waits));
-            own.merged.each_mut(&mut |line| {
-                let answer = came.iter().find(|(of, _)| Some(of) == line.waits.as_ref());
-                if let Some((_, lines)) = answer {
-                    line.answered(lines.clone());
-                }
-            });
+            own.merged.each_mut(&mut |line, is_alone| answers(line, is_alone));
+            own.own.iter_mut().for_each(|line| answers(line, true));
         });
     }
 
     /// The lines of `known`, which has a place of its own in this menu.
     pub fn take(&mut self, known: Known) -> Vec<Line<Ask>> {
         plain(menu::stand(self.merged.take(known)))
-    }
-
-    /// The lines of `known` where the app's own word for it stands over them.
-    pub fn below(&mut self, known: Known) -> Vec<Line<Ask>> {
-        let rows = self.merged.take(known).into_iter().flat_map(|row| match row {
-            Row::Group { rows, .. } => rows,
-            Row::One { what, .. } => vec![Row::One { what, is_alone: false }],
-        });
-        plain(menu::stand(rows.collect()))
     }
 
     /// All others.
@@ -467,12 +483,16 @@ pub(in crate::ui) fn heading(
     let make = || {
         let own = group.map(|group| own_entries(places, group)).unwrap_or_default();
         let mut stood = Stood::of(Some(target), Vec::new(), own);
-        stood.asked.extend(group.map(whose));
+        stood.asked.extend(group.map(|group| Asked { whose: whose(group), group: None }));
+        stood.is_opened = is_one_to_open(&heading_blocks(stood.clone()));
         stood
     };
     let Some(mut held) = menu::held(ui, owner, make) else { return false };
     Stood::renew(&mut held, (ui, Some(places)), |_| None);
-    let blocks = heading_blocks((*held.what).clone());
+    let mut blocks = heading_blocks((*held.what).clone());
+    if held.what.is_opened {
+        blocks = blocks.map(|block| block.into_iter().flat_map(|line| line.beside).collect());
+    }
     if blocks.iter().all(Vec::is_empty) {
         return false;
     }
@@ -483,24 +503,23 @@ pub(in crate::ui) fn heading(
 }
 
 /// The blocks of a heading's menu: the group's own entries with what it is about, what sorts,
-/// makes and gives, and the rest. A menu of one line that only opens another shows that one at
-/// once.
+/// makes and gives, and the rest.
 fn heading_blocks(mut stood: Stood) -> [Vec<Line<Ask>>; 3] {
     let mut own = std::mem::take(&mut stood.own);
     own.extend(stood.take(Known::About));
     let known = [Known::Organise, Known::Make, Known::Share];
     let sorts = known.into_iter().flat_map(|known| stood.take(known)).collect();
-    let blocks = [own, sorts, stood.rest()];
-    if blocks.iter().map(Vec::len).sum::<usize>() > 1 {
-        return blocks;
-    }
-    blocks.map(|block| {
-        let lines = block.into_iter().flat_map(|line| match &line {
-            Line { pick: None, rests: Rests::No, beside, .. } if !beside.is_empty() => line.beside,
-            _ => vec![line],
-        });
-        lines.collect()
-    })
+    [own, sorts, stood.rest()]
+}
+
+/// Whether a menu that opens is a single line that only opens others: then it shows those at once,
+/// until it closes.
+fn is_one_to_open(blocks: &[Vec<Line<Ask>>; 3]) -> bool {
+    let mut lines = blocks.iter().flatten();
+    let is_it = |line: &Line<Ask>| {
+        line.pick.is_none() && line.rests == Rests::No && !line.beside.is_empty()
+    };
+    lines.next().is_some_and(is_it) && lines.next().is_none()
 }
 
 /// The view the heading `group` is from.

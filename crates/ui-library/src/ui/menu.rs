@@ -18,8 +18,9 @@
 //! can go under the presets of Export, and the rest above Delete between two separators.
 //!
 //! **What the storages offer for the clip** ([`stored`]): the upload of each stands in Uploads, with
-//! what other add-ons have there; Stop, Bring back and Remove after it, disabled with their reason
-//! where the add-on says so. The delete of a copy is the delete dialog's choice, not an entry.
+//! what other add-ons have there, and nothing else of theirs does; Stop, Bring back and Remove
+//! after it, disabled with their reason where the add-on says so. The delete of a copy is the
+//! delete dialog's choice, not an entry.
 //!
 //! **It stands as it opened** ([`ui_view::menu`]): what add-ons and storages have in it stays where
 //! it is until it closes, and a pick is for what the user read. Only the app's own entries follow
@@ -80,7 +81,7 @@ use bsp_model::ids::ClipId;
 use bsp_model::settings::{Columns, ExportPreset, RecordingSettings, Taken, Template, columns};
 use egui::{Response, Ui};
 use ui_view::Places;
-use ui_view::menu::{self as lines, Line, Rests};
+use ui_view::menu::{self as lines, Line, Rests, Waits};
 use ui_widgets::controls::menu;
 
 use super::added::menu::{Stood, Target};
@@ -130,9 +131,16 @@ impl Facts<'_> {
         let target = self.added.map(|Added { places, model }| {
             Target::of((places, Place::ClipMenu), model, clips, Some(self.clip))
         });
-        let stored = self.copies.map(|copies| stored::of(copies, self.clip, self.joined));
+        let has_copy = |clip, storage: &str| {
+            let entry = self.added.and_then(|own| own.model.entry(clip));
+            entry.is_some_and(|entry| stored::has_copy(entry, storage))
+        };
+        let clips = (self.clip, self.joined);
+        let stored = self.copies.map(|copies| stored::of(copies, clips, has_copy));
         let (uploads, others) = stored.unwrap_or_default();
-        Stood::of(target.as_ref(), uploads, others)
+        let mut stood = Stood::of(target.as_ref(), uploads, others);
+        stood.has_word(Known::Export);
+        stood
     }
 }
 
@@ -282,7 +290,7 @@ fn blocks(facts: &Facts<'_>, mut stood: Stood) -> [Vec<Line<Ask>>; 6] {
         row(t!("menu.trim"), Ask::Trim),
         row(t!("menu.reveal"), Ask::Reveal),
         keyed(&words.copy, "Ctrl+C", Ask::CopyFile),
-        export_line(&words, facts, stood.below(Known::Export)),
+        export_line(&words, facts, stood.take(Known::Export)),
     ];
     acts.extend(facts.export.recordings.map(|own| recode_line(&words, facts, own)));
     if facts.is_recording {
@@ -328,7 +336,7 @@ pub(super) fn show(ui: &Ui, owner: &Response, facts: &Facts<'_>) -> Option<Ask> 
     let places = facts.added.map(|added| added.places);
     let shown = std::sync::Arc::clone(&held.what);
     let clips = (facts.clip, facts.joined);
-    let stored = |id: &str| stored::answered(facts.copies?, id, clips, &shown.own);
+    let stored = |waits: &Waits| stored::answered(facts.copies?, waits, clips, &shown.own);
     Stood::renew(&mut held, (ui, places), stored);
     lines::show(ui, owner, &blocks(facts, (*held.what).clone()))
 }

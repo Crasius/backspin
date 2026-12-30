@@ -19,11 +19,11 @@ use crate::support::{App, FakeCopies, Scratch, settle};
 
 const UPLOAD: &str = "upload_now";
 
-fn id(clip: u128) -> ClipId {
+pub(super) fn id(clip: u128) -> ClipId {
     ClipId::from_u128(clip)
 }
 
-fn upload(storage: &str) -> Offer {
+pub(super) fn upload(storage: &str) -> Offer {
     Offer {
         addon: storage.to_owned(),
         action: UPLOAD.to_owned(),
@@ -37,26 +37,37 @@ fn upload(storage: &str) -> Offer {
 fn with_storage(
     offers: impl IntoIterator<Item = (u128, Vec<Offer>)>,
 ) -> (Harness<'static, App>, Scratch) {
+    with_storages(&["NAS"], offers)
+}
+
+/// The library with the storages `names`, which answer what `offers` has.
+pub(super) fn with_storages(
+    names: &[&str],
+    offers: impl IntoIterator<Item = (u128, Vec<Offer>)>,
+) -> (Harness<'static, App>, Scratch) {
     let added = (Host::default(), Vec::new());
     let (mut harness, _host, scratch) = stage_of(added, Filter::default(), Theme::Dark, BOARD);
-    let nas =
-        Storage { id: "nas".to_owned(), addon: "nas-addon".to_owned(), name: "NAS".to_owned() };
+    let storage = |name: &&str| {
+        let id = name.to_lowercase();
+        Storage { addon: format!("{id}-addon"), id, name: (*name).to_owned() }
+    };
+    let storages = names.iter().map(storage).collect();
     let offers = offers.into_iter().map(|(clip, offers)| (id(clip), offers)).collect();
-    let copies = FakeCopies { offers, storages: vec![nas], ..FakeCopies::default() };
+    let copies = FakeCopies { offers, storages, ..FakeCopies::default() };
     harness.state_mut().copies = Some(copies);
     settle(&mut harness);
     (harness, scratch)
 }
 
 /// What the app was asked to have the storages do.
-fn asked(harness: &mut Harness<'_, App>) -> Vec<AddonAsk> {
+pub(super) fn asked(harness: &mut Harness<'_, App>) -> Vec<AddonAsk> {
     let actions = harness.state_mut().take_actions().into_iter();
     actions
         .filter_map(|action| if let Action::Addon(ask) = action { Some(ask) } else { None })
         .collect()
 }
 
-fn click(harness: &mut Harness<'_, App>, item: &str) {
+pub(super) fn click(harness: &mut Harness<'_, App>, item: &str) {
     harness.get_by_role_and_label(Role::MenuItem, item).click();
     harness.run();
 }

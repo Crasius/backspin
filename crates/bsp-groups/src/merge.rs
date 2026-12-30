@@ -61,13 +61,25 @@ impl<T> Merged<T> {
         own.map(|(_, rows)| std::mem::take(rows)).unwrap_or_default()
     }
 
+    /// The place has a menu of its own for `known`, so its word stands over what is in it, also
+    /// where a single add-on has something there.
+    pub fn has_word(&mut self, known: Known) {
+        for (_, rows) in self.parts.iter_mut().filter(|(own, _)| *own == Some(known)) {
+            let inside = std::mem::take(rows).into_iter().flat_map(|row| match row {
+                Row::Group { rows, .. } => rows,
+                Row::One { what, .. } => vec![Row::One { what, is_alone: false }],
+            });
+            *rows = inside.collect();
+        }
+    }
+
     /// All the rest, in order.
     pub fn rest(self) -> Vec<Row<T>> {
         self.parts.into_iter().flat_map(|(_, rows)| rows).collect()
     }
 
-    /// Every entry, for what changes in one while it stands.
-    pub fn each_mut(&mut self, on: &mut impl FnMut(&mut T)) {
+    /// Every entry and whether it stands alone, for what changes in one while it stands.
+    pub fn each_mut(&mut self, on: &mut impl FnMut(&mut T, bool)) {
         for row in self.parts.iter_mut().flat_map(|(_, rows)| rows) {
             row.each_mut(on);
         }
@@ -98,9 +110,9 @@ impl<T> Row<T> {
         }
     }
 
-    fn each_mut(&mut self, on: &mut impl FnMut(&mut T)) {
+    fn each_mut(&mut self, on: &mut impl FnMut(&mut T, bool)) {
         match self {
-            Self::One { what, .. } => on(what),
+            Self::One { what, is_alone } => on(what, *is_alone),
             Self::Group { rows, .. } => {
                 for row in rows {
                     row.each_mut(on);

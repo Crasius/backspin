@@ -4,12 +4,16 @@
 //! other add-ons have there. A storage that is on is in that group for every clip, whether it takes
 //! this one or not, so the menu looks the same for all of them. Its other entries follow the group.
 //!
-//! One that has not answered for all of the clips has its row in Uploads, resting, and nothing else;
-//! what it offers comes into that row. So every entry a user can pick says which clips it is for
-//! ([`Whose::about`]), and a pick goes to those of them whose offer still has it ([`takes`]).
+//! One that has not answered for all of the clips has its row in Uploads, resting, for its upload.
+//! What else it may offer is about a copy it has of a clip: then a second row waits for that, after
+//! the group. What comes and has no row is there when the menu opens next. So every entry a user can
+//! pick says which clips it is for ([`Whose::about`]), and a pick goes to those of them whose offer
+//! still has it ([`takes`]).
 
 use backspin_contract::group::{Group, Known, Step};
+use bsp_i18n::t;
 use bsp_model::ids::ClipId;
+use bsp_store::library::ClipEntry;
 use ui_view::menu::{Line, Rests, Waits, Whose};
 
 use crate::ui::added::menu::{Part, about};
@@ -17,26 +21,36 @@ use crate::ui::card::{self, Copies, Offer, Storage};
 use crate::ui::tile::Ask;
 
 /// The storages' uploads for the menu of `clip`, and their other entries; `joined` as in
-/// [`in_menu`].
+/// [`in_menu`], and `has_copy` says what [`has_copy`] does of a clip.
 pub(super) fn of(
     copies: &dyn Copies,
-    clip: ClipId,
-    joined: &[ClipId],
+    (clip, joined): (ClipId, &[ClipId]),
+    has_copy: impl Fn(ClipId, &str) -> bool,
 ) -> (Vec<Part>, Vec<Line<Ask>>) {
     let own = [clip];
     let clips = if joined.is_empty() { &own } else { joined };
     let mut offers = in_menu(copies, clip, joined);
+    let is_open = |storage: &Storage| !has_answered(copies, &storage.id, clips);
+    let is_kept = |storage: &Storage| clips.iter().any(|&clip| has_copy(clip, &storage.id));
+    let storages = copies.storages();
+    let open = storages.iter().filter(|own| is_open(own) && is_kept(own));
+    let waits = |storage: &Storage| Line {
+        label: t!("menu.copy_on", name = storage.name.as_str()),
+        rests: Rests::Silent,
+        waits: Some(Waits::Stored(storage.id.clone())),
+        ..Line::default()
+    };
+    let waiting: Vec<_> = open.map(waits).collect();
     // The app's own job is known without an answer.
     offers.retain(|offer| offer.job.is_some() || has_answered(copies, &offer.addon, clips));
     let upload = |storage: Storage| {
         let at = offers.iter().position(|offer| is_upload(offer) && offer.addon == storage.id);
         let line = match at.map(|at| offers.remove(at)) {
             Some(offer) => Some(upload(&storage, line(copies, offer, (clip, clips)))),
-            None if has_answered(copies, &storage.id, clips) => None,
-            None => Some(Line {
+            None => is_open(&storage).then(|| Line {
                 label: storage.name.clone(),
                 rests: Rests::Silent,
-                waits: Some(Waits::Storage(storage.id.clone())),
+                waits: Some(Waits::Upload(storage.id.clone())),
                 ..Line::default()
             }),
         };
@@ -44,19 +58,31 @@ pub(super) fn of(
         let group = Some(Group(vec![uploads]));
         Part { addon: storage.addon, name: storage.name, group, line }
     };
-    let uploads = copies.storages().into_iter().map(upload).collect();
+    let uploads = storages.into_iter().map(upload).collect();
     let others = offers.into_iter().map(|offer| line(copies, offer, (clip, clips)));
-    (uploads, others.collect())
+    (uploads, others.chain(waiting).collect())
 }
 
-/// What the storage `id` offers now that it has answered, as lines for its row in Uploads: none
-/// before, and none of what is `shown` already.
+/// Whether `entry` has a copy on `storage` that can be the clip: what the storage offers for it
+/// besides an upload is about that.
+pub(super) fn has_copy(entry: &ClipEntry, storage: &str) -> bool {
+    let mut copies = entry.sidecar.copies.iter().filter(|copy| copy.stands_for_video);
+    copies.any(|copy| copy.addon.as_str() == storage)
+}
+
+/// What a storage offers for the row that `waits` for it, now that it has answered: none before, and
+/// none of what is `shown` already.
 pub(super) fn answered(
     copies: &dyn Copies,
-    id: &str,
+    waits: &Waits,
     (clip, joined): (ClipId, &[ClipId]),
     shown: &[Line<Ask>],
 ) -> Option<Vec<Line<Ask>>> {
+    let (id, is_for_upload) = match waits {
+        Waits::Upload(id) => (id, true),
+        Waits::Stored(id) => (id, false),
+        Waits::View(_) => return None,
+    };
     let own = [clip];
     let clips = if joined.is_empty() { &own } else { joined };
     if !has_answered(copies, id, clips) {
@@ -66,14 +92,15 @@ pub(super) fn answered(
         shown.iter().any(|line| matches!(&line.pick, Some(Ask::Stored(own)) if is_it(offer, own)))
     };
     let mut offers = in_menu(copies, clip, joined);
-    offers.retain(|offer| offer.addon == id && !is_shown(offer));
-    let storage = copies.storages().into_iter().find(|own| own.id == id);
-    let is_one = matches!(&offers[..], [only] if is_upload(only));
-    let lines = offers.into_iter().map(|offer| line(copies, offer, (clip, clips)));
-    Some(match storage.filter(|_| is_one) {
-        Some(storage) => lines.map(|line| upload(&storage, line)).collect(),
-        None => lines.collect(),
-    })
+    offers.retain(|offer| {
+        offer.addon == *id && is_upload(offer) == is_for_upload && !is_shown(offer)
+    });
+    let storage = copies.storages().into_iter().find(|own| is_for_upload && own.id == *id);
+    let lines = offers.into_iter().map(|offer| {
+        let line = line(copies, offer, (clip, clips));
+        storage.iter().fold(line, |line, storage| upload(storage, line))
+    });
+    Some(lines.collect())
 }
 
 /// Whether the storage `id` said for every clip of the menu what it offers.

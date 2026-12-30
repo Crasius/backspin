@@ -254,6 +254,41 @@ fn a_click_on_a_clip_that_changed_meanwhile_counts_and_one_on_another_clip_does_
 }
 
 #[test]
+fn a_component_keeps_what_it_remembers_until_the_view_is_about_another_clip() {
+    #[component]
+    struct Pressed {
+        times: State<u32>,
+    }
+    impl Component for Pressed {
+        fn view(&self) -> View {
+            button(self.times.get().to_string()).on_click(Self::press)
+        }
+    }
+    impl Pressed {
+        fn press(&self) {
+            self.times.update(|times| *times += 1);
+        }
+    }
+    #[derive(Default)]
+    struct Presses;
+    impl Addon for Presses {
+        fn setup(app: &mut Setup<Self>) {
+            app.clip_details("Pressed", |_, _| Pressed::new()).id("pressed");
+        }
+    }
+    program::begin::<Presses>("presses", std::rc::Rc::new(|question| question.unanswered()));
+    let show = |id: u128, title: &str| {
+        let clip = Clip { id: ClipId(id), title: title.to_owned(), ..Clip::default() };
+        let (view, contribution) = (VIEW, "pressed".to_owned());
+        run::handle(ToAddon::Show { view, contribution, subject: Subject::Clip(Box::new(clip)) })
+    };
+    show(1, "Ace");
+    assert_eq!(shown(&click(1)), [(2, vec!["1".into()])]);
+    assert_eq!(shown(&show(1, "Renamed")), [(3, vec!["1".into()])], "it is the same clip");
+    assert_eq!(shown(&show(2, "Clutch")), [(4, vec!["0".into()])]);
+}
+
+#[test]
 fn what_a_handler_holds_ends_with_it() {
     begin();
     let started =

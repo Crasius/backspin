@@ -10,7 +10,7 @@ use backspin_contract::op::FaultKind;
 use backspin_contract::place::Content;
 use backspin_contract::view::Value;
 
-use super::{drawing, failed, log, redraw, with};
+use super::{components, drawing, failed, log, redraw, with};
 use crate::action::Handler;
 use crate::error::Error;
 use crate::services::app;
@@ -48,6 +48,7 @@ pub(super) fn begin_names(view: ViewId) {
         own.scope.take();
         if let Some(live) = own.views.borrow_mut().get_mut(&view) {
             live.locals.values_mut().for_each(|own| own.is_asked = false);
+            components::begin_components(&mut live.instances);
         }
     });
 }
@@ -58,11 +59,15 @@ pub(super) fn end_names(view: ViewId, content: &mut Content, handlers: &mut Vec<
     let lives = with(|own| own.lives.take());
     let gone = with(|own| {
         let mut views = own.views.borrow_mut();
-        let locals = &mut views.get_mut(&view)?.locals;
-        Some(locals.extract_if(.., |_, own| !own.is_asked).collect::<Vec<_>>())
+        let live = views.get_mut(&view)?;
+        let locals = live.locals.extract_if(.., |_, own| !own.is_asked).collect::<Vec<_>>();
+        Some((locals, components::not_asked(&mut live.instances)))
     });
     // What an author keeps may do something when it goes, so nothing is borrowed here.
-    drop(gone);
+    if let Some((locals, instances)) = gone {
+        drop(locals);
+        components::leave(instances);
+    }
     let Content::View(node) = content else { return };
     let lives = lives.into_iter().map(|own| {
         let mut own = own.borrow_mut();
@@ -140,7 +145,7 @@ pub(crate) fn rows_of(key: &str) -> (u32, u32) {
 /// A handler that takes the rows the app wants of the list `key`.
 pub(crate) fn rows_handler(key: String) -> Handler {
     let view = drawing();
-    Rc::new(move |_, value| {
+    Handler::new(move |value| {
         if let (Some(view), Value::Range { first, count }) = (view, value) {
             with(|own| {
                 if let Some(live) = own.views.borrow_mut().get_mut(&view) {

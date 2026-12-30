@@ -25,6 +25,7 @@
 
 #![expect(clippy::panic, reason = "a sentence that ends the test is how it says what is wrong")]
 
+mod alone;
 mod app_side;
 mod areas;
 mod bare;
@@ -56,6 +57,10 @@ use crate::Addon;
 use crate::event::Event;
 use crate::run::Runtime;
 use crate::run::{self, program};
+use alone::Around;
+#[doc(hidden)]
+pub use alone::Nobody;
+pub use alone::Received;
 pub use areas::AboutArea;
 pub use backspin_contract::op::Op;
 pub use backspin_contract::place::{Place, Subject};

@@ -11,7 +11,7 @@ use backspin_contract::op::Query;
 use backspin_contract::place::{Card, Content, Group, Mark};
 use backspin_contract::view::Node;
 
-use super::{Op, Place, Shown, Subject, TestApp};
+use super::{Around, Op, Place, Shown, Subject, TestApp};
 use crate::Addon;
 
 #[expect(clippy::multiple_inherent_impl, reason = "the app's part for its places")]
@@ -75,13 +75,13 @@ impl<T: Addon> TestApp<T> {
     /// Opens a page by its id or its title.
     pub fn page(&mut self, id: &str) -> Shown<'_, T> {
         let view = self.show(&Place::Page, Some(id), Subject::None);
-        Shown { app: self, view }
+        Shown { app: Around::Test(self), view }
     }
 
     /// Opens a page of the settings the add-on draws itself, by its title.
     pub fn settings_page(&mut self, title: &str) -> Shown<'_, T> {
         let view = self.show(&Place::Settings, Some(title), Subject::None);
-        Shown { app: self, view }
+        Shown { app: Around::Test(self), view }
     }
 
     /// Opens a clip in the player and looks at the panel beside it.
@@ -132,7 +132,7 @@ impl<T: Addon> TestApp<T> {
     /// `app.place(&Place::GameSettings, Subject::Game("cs2".into()))`.
     pub fn place(&mut self, place: &Place, subject: Subject) -> Shown<'_, T> {
         let view = self.show(place, None, subject);
-        Shown { app: self, view }
+        Shown { app: Around::Test(self), view }
     }
 
     /// What this add-on puts into the places that `view` of another one opens; `None` where it
@@ -151,7 +151,7 @@ impl<T: Addon> TestApp<T> {
         let (place, about) = (Place::Region(name.to_owned()), Subject::Own(about.clone()));
         let view = self.show(&place, None, about);
         let draws = matches!(self.shown.get(&view), Some((_, Content::View(_))));
-        draws.then_some(Shown { app: self, view })
+        draws.then_some(Shown { app: Around::Test(self), view })
     }
 
     /// The sheet that is open.
@@ -165,7 +165,7 @@ impl<T: Addon> TestApp<T> {
         });
         let contribution = open.unwrap_or_else(|| panic!("no sheet is open"));
         let view = self.open_view(contribution, Subject::None);
-        Shown { app: self, view }
+        Shown { app: Around::Test(self), view }
     }
 
     /// The user closes the sheet.

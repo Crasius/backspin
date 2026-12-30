@@ -19,7 +19,7 @@ use backspin_contract::clip::ClipId;
 use backspin_contract::view::{self, Effect, HandAt, Spot, Value};
 
 use crate::error::{Error, Result};
-use crate::run;
+use crate::run::{self, Owners};
 
 /// Work a handler left to do.
 pub(crate) type Task = Pin<Box<dyn Future<Output = Result>>>;
@@ -55,31 +55,46 @@ pub mod way {
     pub struct Bare;
     pub struct InTheApp;
     pub struct Both<M>(std::marker::PhantomData<M>);
-    pub struct Picks<M>(std::marker::PhantomData<M>);
+    pub struct Picks;
+    pub struct Sends;
+    pub struct Receives;
 }
 
-/// Something that can handle an `A` for an add-on `T`. Written for you: see the module.
+/// Something that can handle an `A` for a struct `T`. Written for you: see the module.
 #[diagnostic::on_unimplemented(
     message = "this is not a handler for a value of type `{A}`",
     label = "not a handler here",
-    note = "a handler is a method of your add-on, `fn name(&self)` or `fn name(&self, value: {A})`, either of them `async`, returning nothing or `Result`; a closure without a value, `move || ..`; something in the app, `more.flip()`; or both, `(more.flip(), Self::name)`"
+    note = "a handler is a method of the struct whose view this is, `fn name(&self)` or `fn name(&self, value: {A})`, either of them `async`, returning nothing or `Result`; a closure without a value, `move || ..`; an output of a component, `&self.on_delete`; something in the app, `more.flip()`; or both, `(more.flip(), Self::name)`"
 )]
-pub trait Action<T, A, M>: 'static {
-    /// Runs it; what an `async` one has left to do comes back.
+pub trait Action<T, A, M> {
     #[doc(hidden)]
-    fn start(&self, this: Rc<T>, value: A) -> Option<Task>;
+    fn reaction(self) -> Reaction<T, A>;
+}
 
-    /// What it does in the app at once.
-    #[doc(hidden)]
-    fn does(&self) -> Option<Effect> {
-        None
-    }
+/// What comes of an [`Action`]: work of the add-on, something in the app at once, or both.
+#[doc(hidden)]
+pub struct Reaction<T, A> {
+    pub(crate) work: Option<Work<T, A>>,
+    pub(crate) in_app: Option<Effect>,
+}
 
-    /// Whether the add-on is told at all.
-    #[doc(hidden)]
-    fn is_heard(&self) -> bool {
-        true
+/// Runs a handler on its struct; what an `async` one has left to do comes back.
+pub(crate) type Work<T, A> = Box<dyn Fn(Rc<T>, A) -> Option<Task>>;
+
+impl<T, A> Reaction<T, A> {
+    pub(crate) fn of(work: impl Fn(Rc<T>, A) -> Option<Task> + 'static) -> Self {
+        Self { work: Some(Box::new(work)), in_app: None }
     }
+}
+
+/// The work of `action`, for a place where nothing can happen in the app.
+#[track_caller]
+pub(crate) fn work<T, A, M>(action: impl Action<T, A, M>) -> Work<T, A> {
+    let Reaction { work, in_app } = action.reaction();
+    if in_app.is_some() {
+        run::out_of_place(Location::caller());
+    }
+    work.unwrap_or_else(|| Box::new(|_, _| None))
 }
 
 fn ended(result: Result) -> Option<Task> {
@@ -89,24 +104,26 @@ fn ended(result: Result) -> Option<Task> {
     }
 }
 
-impl<T: 'static, A, F, O> Action<T, A, way::Plain> for F
+impl<T: 'static, A: 'static, F, O> Action<T, A, way::Plain> for F
 where
     F: Fn(&T) -> O + 'static,
     O: Outcome,
 {
-    fn start(&self, this: Rc<T>, _: A) -> Option<Task> {
-        ended(self(&this).into_result())
+    fn reaction(self) -> Reaction<T, A> {
+        Reaction::of(move |this, _| ended(self(&this).into_result()))
     }
 }
 
-impl<T: 'static, A, F, O> Action<T, A, way::Async> for F
+impl<T: 'static, A: 'static, F, O> Action<T, A, way::Async> for F
 where
     F: AsyncFn(&T) -> O + Clone + 'static,
     O: Outcome,
 {
-    fn start(&self, this: Rc<T>, _: A) -> Option<Task> {
-        let handler = self.clone();
-        Some(Box::pin(async move { handler(&this).await.into_result() }))
+    fn reaction(self) -> Reaction<T, A> {
+        Reaction::of(move |this: Rc<T>, _| {
+            let handler = self.clone();
+            Some(Box::pin(async move { handler(&this).await.into_result() }))
+        })
     }
 }
 
@@ -115,8 +132,8 @@ where
     F: Fn(&T, A) -> O + 'static,
     O: Outcome,
 {
-    fn start(&self, this: Rc<T>, value: A) -> Option<Task> {
-        ended(self(&this, value).into_result())
+    fn reaction(self) -> Reaction<T, A> {
+        Reaction::of(move |this, value| ended(self(&this, value).into_result()))
     }
 }
 
@@ -125,21 +142,23 @@ where
     F: AsyncFn(&T, A) -> O + Clone + 'static,
     O: Outcome,
 {
-    fn start(&self, this: Rc<T>, value: A) -> Option<Task> {
-        let handler = self.clone();
-        Some(Box::pin(async move { handler(&this, value).await.into_result() }))
+    fn reaction(self) -> Reaction<T, A> {
+        Reaction::of(move |this: Rc<T>, value| {
+            let handler = self.clone();
+            Some(Box::pin(async move { handler(&this, value).await.into_result() }))
+        })
     }
 }
 
-/// A closure that holds what it needs, for a component that belongs to no add-on:
+/// A closure that holds what it needs, for a part that belongs to no struct:
 /// `.on_click(move || count.update(|own| *own += 1))`.
-impl<A, F, O> Action<(), A, way::Bare> for F
+impl<A: 'static, F, O> Action<(), A, way::Bare> for F
 where
     F: Fn() -> O + 'static,
     O: Outcome,
 {
-    fn start(&self, _: Rc<()>, _: A) -> Option<Task> {
-        ended(self().into_result())
+    fn reaction(self) -> Reaction<(), A> {
+        Reaction::of(move |_, _| ended(self().into_result()))
     }
 }
 
@@ -157,14 +176,17 @@ pub trait With: Sized {
 
 impl<F: 'static> With for F {}
 
-impl<T: 'static, A, B, M, F> Action<T, A, way::Bound<M>> for Bound<F, B>
+impl<T: 'static, A: 'static, B, M, F> Action<T, A, way::Bound<M>> for Bound<F, B>
 where
     B: Clone + 'static,
-    M: 'static,
     F: Action<T, B, M>,
 {
-    fn start(&self, this: Rc<T>, _: A) -> Option<Task> {
-        self.0.start(this, self.1.clone())
+    fn reaction(self) -> Reaction<T, A> {
+        let Self(handler, bound) = self;
+        let Reaction { work, in_app } = handler.reaction();
+        let bind =
+            |work: Work<T, B>| -> Work<T, A> { Box::new(move |this, _| work(this, bound.clone())) };
+        Reaction { work: work.map(bind), in_app }
     }
 }
 
@@ -174,8 +196,9 @@ where
     F: Fn(&T, B, A) -> O + 'static,
     O: Outcome,
 {
-    fn start(&self, this: Rc<T>, value: A) -> Option<Task> {
-        ended((self.0)(&this, self.1.clone(), value).into_result())
+    fn reaction(self) -> Reaction<T, A> {
+        let Self(handler, bound) = self;
+        Reaction::of(move |this, value| ended(handler(&this, bound.clone(), value).into_result()))
     }
 }
 
@@ -185,9 +208,11 @@ where
     F: AsyncFn(&T, B, A) -> O + Clone + 'static,
     O: Outcome,
 {
-    fn start(&self, this: Rc<T>, value: A) -> Option<Task> {
-        let Self(handler, bound) = self.clone();
-        Some(Box::pin(async move { handler(&this, bound, value).await.into_result() }))
+    fn reaction(self) -> Reaction<T, A> {
+        Reaction::of(move |this: Rc<T>, value| {
+            let Self(handler, bound) = self.clone();
+            Some(Box::pin(async move { handler(&this, bound, value).await.into_result() }))
+        })
     }
 }
 
@@ -239,13 +264,13 @@ where
     }
 }
 
-/// A [`Lists`] with its types put away: it reads the struct the view belongs to, as a handler
-/// does.
-pub(crate) type Listed = Rc<dyn Fn(&Rc<dyn Any>) -> Vec<ClipId>>;
+/// A [`Lists`] with its types put away: it reads the struct a handler there would run on.
+pub(crate) type Listed = Rc<dyn Fn() -> Vec<ClipId>>;
 
 pub(crate) fn listed<T: 'static, M: 'static>(clips: impl Lists<T, M>) -> Listed {
-    Rc::new(move |owner| {
-        let this = this_of::<T>(owner);
+    let owners = run::owners();
+    Rc::new(move || {
+        let this = run::owned(owners.clone(), this_of::<T>);
         if this.is_none() {
             crate::warn(stranger::<T>().to_string());
         }
@@ -255,7 +280,33 @@ pub(crate) fn listed<T: 'static, M: 'static>(clips: impl Lists<T, M>) -> Listed 
 
 /// A handler with its types put away, as a view keeps it.
 // repo-lint: expect(RL003) handler is the SDK's own word for what an author writes, in every page
-pub(crate) type Handler = Rc<dyn Fn(&Rc<dyn Any>, Value) -> Option<Task>>;
+#[doc(hidden)]
+#[derive(Clone)]
+pub struct Handler {
+    /// Whose view it was made in: it runs on one of these.
+    owners: Option<Owners>,
+    act: Rc<dyn Fn(Value) -> Option<Task>>,
+}
+
+impl Handler {
+    pub(crate) fn new(act: impl Fn(Value) -> Option<Task> + 'static) -> Self {
+        Self { owners: run::owners(), act: Rc::new(act) }
+    }
+
+    /// Runs it as a part of the contribution or the sheet `name`.
+    pub(crate) fn run(&self, name: &str, value: Value) {
+        run::owned(self.owners.clone(), || {
+            let task = run::working_at(name, || (self.act)(value));
+            run::spawn(name, task);
+        });
+    }
+
+    /// Its work, for one that is a part of another handler.
+    fn start(&self, value: Value) -> Option<Task> {
+        let task = run::owned(self.owners.clone(), || (self.act)(value))?;
+        Some(Box::pin(run::Owned { owners: self.owners.clone(), task }))
+    }
+}
 
 /// What a widget's change brings to its handler.
 pub trait FromValue: Sized + 'static {
@@ -325,24 +376,15 @@ pub(crate) fn erase<T, A, M>(action: impl Action<T, A, M>) -> Handler
 where
     T: 'static,
     A: FromValue,
-    M: 'static,
 {
-    if action.does().is_some() {
-        run::out_of_place(Location::caller());
-    }
-    erased(action)
+    erased(work(action))
 }
 
-/// `action` with its types put away. It runs on the struct the view belongs to; a handler of
-/// another struct runs on that struct's one instance ([`crate::inject`]).
-fn erased<T, A, M>(action: impl Action<T, A, M>) -> Handler
-where
-    T: 'static,
-    A: FromValue,
-    M: 'static,
-{
-    Rc::new(move |owner, value| match A::from_value(value) {
-        Some(value) => start(&action, owner, value),
+/// `work` with its types put away. It runs on the struct it was written for: the one whose view it
+/// was made in or one around that, else the one instance there is of it ([`crate::inject`]).
+fn erased<T: 'static, A: FromValue>(work: Work<T, A>) -> Handler {
+    Handler::new(move |value| match A::from_value(value) {
+        Some(value) => start(&work, value),
         None => ended(Err(Error::new("The app sent a value this handler does not take"))),
     })
 }
@@ -352,13 +394,13 @@ pub(crate) fn parts<T, A, M>(action: impl Action<T, A, M>) -> (Option<Handler>, 
 where
     T: 'static,
     A: FromValue,
-    M: 'static,
 {
-    let does = action.does();
-    (action.is_heard().then(|| erased(action)), does)
+    let Reaction { work, in_app } = action.reaction();
+    (work.map(erased), in_app)
 }
 
 /// [`erase`] for one of the ways something can be dropped; `read` leaves the others alone.
+#[track_caller]
 pub(crate) fn erase_drop<T, A, M>(
     read: fn(view::Drop) -> Option<A>,
     action: impl Action<T, A, M>,
@@ -366,36 +408,35 @@ pub(crate) fn erase_drop<T, A, M>(
 where
     T: 'static,
     A: 'static,
-    M: 'static,
 {
-    Rc::new(move |owner, value| match value {
-        Value::Drop(dropped) => start(&action, owner, read(dropped)?),
+    let work = work(action);
+    Handler::new(move |value| match value {
+        Value::Drop(dropped) => start(&work, read(dropped)?),
         _ => None,
     })
 }
 
-fn start<T, A, M>(action: &impl Action<T, A, M>, owner: &Rc<dyn Any>, value: A) -> Option<Task>
-where
-    T: 'static,
-    M: 'static,
-{
-    match this_of::<T>(owner) {
-        Some(this) => action.start(this, value),
+/// Runs `work` on its struct, of those whose handler this is.
+pub(crate) fn start<T: 'static, A>(work: &Work<T, A>, value: A) -> Option<Task> {
+    match this_of::<T>() {
+        Some(this) => work(this, value),
         None => ended(Err(stranger::<T>())),
     }
 }
 
-/// The struct a handler runs on: the one the view belongs to, or the one instance of another.
-fn this_of<T: 'static>(owner: &Rc<dyn Any>) -> Option<Rc<T>> {
-    // A closure without a value belongs to nobody.
-    let nobody: Rc<dyn Any> = Rc::new(());
-    let owner = if TypeId::of::<T>() == TypeId::of::<()>() { &nobody } else { owner };
-    Rc::clone(owner).downcast::<T>().ok().or_else(run::injected::<T>)
+/// The struct a handler runs on.
+fn this_of<T: 'static>() -> Option<Rc<T>> {
+    if TypeId::of::<T>() == TypeId::of::<()>() {
+        // A closure without a value belongs to nobody.
+        let nobody: Rc<dyn Any> = Rc::new(());
+        return nobody.downcast().ok();
+    }
+    run::nearest::<T>().or_else(run::injected::<T>)
 }
 
 /// Both handlers, one after the other.
 pub(crate) fn both(first: Handler, second: Handler) -> Handler {
-    Rc::new(move |owner, value| match (first(owner, value.clone()), second(owner, value)) {
+    Handler::new(move |value| match (first.start(value.clone()), second.start(value)) {
         (Some(first), Some(second)) => Some(Box::pin(async move {
             first.await?;
             second.await

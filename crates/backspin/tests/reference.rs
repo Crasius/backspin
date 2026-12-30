@@ -12,7 +12,7 @@ use syn::{Attribute, FnArg, Item, ItemImpl, Signature, TraitItem, Type, Visibili
 
 /// What a beginner meets, in the order they meet it: the heading, the type, and the traits whose
 /// methods it has besides its own.
-const TYPES: [(&str, &str, &[&str]); 52] = [
+const TYPES: [(&str, &str, &[&str]); 56] = [
     ("A place, after the line that adds it", "More", &[]),
     ("A page, after `app.page(..)`", "AddedPage", &[]),
     ("What follows a widget", "View", &[]),
@@ -48,6 +48,9 @@ const TYPES: [(&str, &str, &[&str]); 52] = [
     ("Time that runs in the app: `clock(name, length)`", "Clock", &[]),
     ("The pointer over a group: `pointer(name)`", "Pointer", &[]),
     ("What each of them can be asked, and `over.x()` too", "Read", &[]),
+    ("A part with inputs, outputs and a state: `#[component]`", "Component", &[]),
+    ("What it tells: `on_save: Output<String>`", "Output", &[]),
+    ("A value of somebody else that it changes: `volume: Binding<f64>`", "Binding", &[]),
     ("A clip", "Clip", &["ClipExt"]),
     ("Finding clips: `clips::find()`", "Find", &[]),
     ("A point in time", "Time", &["TimeExt"]),
@@ -69,6 +72,7 @@ const TYPES: [(&str, &str, &[&str]); 52] = [
     ("What a line about it is about: `app.rule(..)`", "Matter", &[]),
     ("A test: `TestApp::<MyAddon>::new()`", "TestApp", &[]),
     ("What it shows: `app.page(id)`", "Shown", &[]),
+    ("What an output brought: `NoteRow::new(note).on_save(&saved)`", "Received", &[]),
 ];
 
 /// The modules whose functions an add-on calls; what each is for.

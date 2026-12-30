@@ -21,7 +21,6 @@ mod more;
 mod names;
 mod picked;
 
-use std::any::Any;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -33,7 +32,7 @@ use backspin_contract::place::{Card, Content, Contribution, Does, Place, Stands,
 use backspin_contract::view::{Kind, Node};
 use backspin_contract::{Blob, package};
 
-use crate::action::{Action, Handler, Listed, Task};
+use crate::action::{Action, Handler, Listed, Task, work};
 use crate::event::Event;
 use crate::interface::{Asked, Provide};
 use crate::run::{self, Calling};
@@ -143,7 +142,8 @@ impl<T: 'static> Setup<T> {
 
     /// Something to do from the command search, and by a key: `.key("Ctrl+M")`.
     pub fn command<M>(&mut self, title: &str, action: impl Action<T, (), M>) -> More<'_> {
-        self.do_it(named(&action), Place::Command, title, move |this, _| action.start(this, ()))
+        let (name, work) = (named(&action), work(action));
+        self.do_it(name, Place::Command, title, move |this, _| work(this, ()))
     }
 
     /// A small word or icon in the window's head.
@@ -264,10 +264,9 @@ impl<T: 'static> Setup<T> {
             } else {
                 drawn(this).1.remove(key)
             };
-            let owner: Rc<dyn Any> = Rc::clone(this) as _;
             lists.map_or(Content::Nothing, |lists| Content::Clips {
                 key: key.clone(),
-                clips: lists(&owner),
+                clips: lists(),
             })
         })
     }
@@ -329,9 +328,9 @@ impl<T: 'static> Setup<T> {
         title: &str,
         action: impl Action<T, A, M>,
     ) -> More<'_> {
-        let more = self.do_it(named(&action), place, title, move |this, subject| {
-            action.start(this, A::picked(subject)?)
-        });
+        let (name, work) = (named(&action), work(action));
+        let more =
+            self.do_it(name, place, title, move |this, subject| work(this, A::picked(subject)?));
         more.0.one_clip = A::IS_ONE;
         more
     }
@@ -471,7 +470,8 @@ impl<T: 'static> Setup<T> {
     /// An entry in the recorder's tray menu, there whether a window of Backspin is open or not. What
     /// the add-on tells the user then ([`crate::app::tell`]) comes up at the tray's icon while none is.
     pub fn tray<M>(&mut self, title: &str, action: impl Action<T, (), M>) -> More<'_> {
-        self.do_it(named(&action), Place::Tray, title, move |this, _| action.start(this, ()))
+        let (name, work) = (named(&action), work(action));
+        self.do_it(name, Place::Tray, title, move |this, _| work(this, ()))
     }
 
     /// A place that keeps clips elsewhere ([`crate::storage`]), one for each add-on. The method says
@@ -511,12 +511,13 @@ impl<T: 'static> Setup<T> {
         if !is_told_here && !self.says.listens.iter().any(|own| own == E::TOPIC) {
             self.says.listens.push(E::TOPIC.to_owned());
         }
+        let work = work(action);
         let heard: Heard<T> = Rc::new(move |this, data| {
             let Some(event) = E::read(data) else {
                 crate::run::warn_once(E::TOPIC, "came in a form this add-on cannot read");
                 return None;
             };
-            action.start(this, event)
+            work(this, event)
         });
         self.heard.push((E::TOPIC, heard));
     }

@@ -25,7 +25,7 @@ impl<V: FromValue> View<V> {
 
 /// Puts what the user chose into `value`.
 pub(super) fn following<V: FromValue + 'static>(value: impl Bind<V>) -> Handler {
-    std::rc::Rc::new(move |_, sent| {
+    Handler::new(move |sent| {
         if let Some(sent) = V::from_value(sent) {
             value.put(sent);
         }

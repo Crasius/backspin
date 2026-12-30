@@ -13,8 +13,8 @@
 //!   [`State`], which a flag can follow: `flag("more").of(&self.is_open)`.
 //! - **The same name is the same value.** In [`each`] and [`list`](super::list) every row has its
 //!   own; elsewhere [`scope`] makes room for one more of the same.
-//! - [`local`] is a value of the add-on that belongs to the view: for a component that remembers
-//!   something.
+//! - [`local`] is a value of the add-on that belongs to the view: for a function that remembers
+//!   something. What has handlers of its own besides is a [`Component`](crate::component::Component).
 
 use std::cell::RefCell;
 use std::ops::RangeInclusive;
@@ -32,7 +32,7 @@ use super::rich::Piece;
 use super::style::Style;
 use super::when::While;
 use super::{IntoView, View};
-use crate::action::{Action, FromValue, Handler, Task, both, parts, way};
+use crate::action::{Action, FromValue, Handler, Reaction, Work, both, parts, way, work};
 use crate::run;
 use crate::state::{Bind, State};
 
@@ -64,7 +64,7 @@ fn heard<T: 'static, A: FromValue, M: 'static>(own: &Own, reaction: impl Action<
 
 fn bind<V: FromValue>(own: &Own, value: &impl Bind<V>) {
     let value = value.clone();
-    let put: Handler = Rc::new(move |_, sent| {
+    let put = Handler::new(move |sent| {
         if let Some(sent) = V::from_value(sent) {
             value.put(sent);
         }
@@ -384,20 +384,23 @@ pub fn pointer(group: impl ToString) -> Pointer {
 }
 
 /// See [`Pointer::picks`]: places across, and the number of each.
-pub(super) struct Picks<F> {
-    action: F,
+pub(super) struct Picks<T> {
+    work: Work<T, usize>,
     stops: Vec<(f32, usize)>,
 }
 
-pub(super) const fn picks<F>(action: F, stops: Vec<(f32, usize)>) -> Picks<F> {
-    Picks { action, stops }
+pub(super) const fn picks<T>(work: Work<T, usize>, stops: Vec<(f32, usize)>) -> Picks<T> {
+    Picks { work, stops }
 }
 
-impl<T: 'static, M: 'static, F: Action<T, usize, M>> Action<T, HandAt, way::Picks<M>> for Picks<F> {
-    fn start(&self, this: Rc<T>, hand: HandAt) -> Option<Task> {
-        let near = |own: &&(f32, usize)| (own.0 - hand.part[0]).abs();
-        let at = self.stops.iter().min_by(|a, b| near(a).total_cmp(&near(b)))?.1;
-        self.action.start(this, at)
+impl<T: 'static> Action<T, HandAt, way::Picks> for Picks<T> {
+    fn reaction(self) -> Reaction<T, HandAt> {
+        let Self { work, stops } = self;
+        Reaction::of(move |this, hand: HandAt| {
+            let near = |own: &&(f32, usize)| (own.0 - hand.part[0]).abs();
+            let at = stops.iter().min_by(|a, b| near(a).total_cmp(&near(b)))?.1;
+            work(this, at)
+        })
     }
 }
 
@@ -456,12 +459,12 @@ impl Pointer {
     pub fn picks<T: 'static, M: 'static>(
         &self,
         action: impl Action<T, usize, M>,
-    ) -> impl Action<T, HandAt, way::Picks<M>> {
+    ) -> impl Action<T, HandAt, way::Picks> {
         let stops = match &self.0.borrow().live.value {
             LiveValue::Pointer { stops, .. } => stops.clone(),
             _ => Vec::new(),
         };
-        picks(action, stops.into_iter().zip(0..).collect())
+        picks(work(action), stops.into_iter().zip(0..).collect())
     }
 }
 
@@ -576,8 +579,8 @@ pub trait Read {
     }
 }
 
-/// A value of the add-on that belongs to the view and goes with it, by a name: what a component
-/// remembers without a field in your struct.
+/// A value of the add-on that belongs to the view and goes with it, by a name: what a function that
+/// makes a part of a view remembers without a field in your struct.
 ///
 /// ```ignore
 /// fn counter() -> View {
@@ -593,8 +596,9 @@ pub fn local<T: 'static>(name: impl ToString, start: T) -> State<T> {
     run::local(&name.to_string(), start)
 }
 
-/// Gives the names of [`flag`], [`value`], [`clock`] and [`local`] inside a room of their own, so a
-/// component can stand in a view twice.
+/// Gives the names of [`flag`], [`value`], [`clock`] and [`local`] inside a room of their own, so
+/// what a function makes can stand in a view twice. A [`Component`](crate::component::Component) has
+/// that by itself.
 pub fn scope<R>(id: impl ToString, make: impl FnOnce() -> R) -> R {
     run::scoped(&id.to_string(), make)
 }

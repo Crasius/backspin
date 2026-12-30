@@ -163,7 +163,7 @@ impl TagMany {
     }
 }
 
-impl Sheet for TagMany {
+impl Component for TagMany {
     fn view(&self) -> View {
         let clips: Vec<Clip> = self.clips.iter().filter_map(|id| clips::get(*id)).collect();
         let count = clips.len();
@@ -181,3 +181,5 @@ impl Sheet for TagMany {
         column((field, options(rows).on_pick(Self::picked))).gap(Space::Tiny)
     }
 }
+
+impl Sheet for TagMany {}

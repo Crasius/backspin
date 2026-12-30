@@ -45,8 +45,8 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `place(name: impl ToString, start: [f64 ; 2], within: [RangeInclusive<f64> ; 2]) -> Position` | Two numbers in the app, across and down, which a `point` moves and looks outside of it follow: a colour, the part of a picture that is seen, a stick. |
 | `clock(name: impl ToString, length: Span) -> Clock` | Runs from 0 to 1 in this time: a spinner, a title that comes in, a playhead. |
 | `pointer(group: impl ToString) -> Pointer` | Where the pointer is over the view or the area that says `.group(name)`, in shares of it: the line of a chart, a picture that is wiped open. |
-| `local(name: impl ToString, start: T) -> State<T>` | A value of the add-on that belongs to the view and goes with it, by a name: what a component remembers without a field in your struct. |
-| `scope(id: impl ToString, make: impl FnOnce() -> R) -> R` | Gives the names of `flag`, `value`, `clock` and `local` inside a room of their own, so a component can stand in a view twice. |
+| `local(name: impl ToString, start: T) -> State<T>` | A value of the add-on that belongs to the view and goes with it, by a name: what a function that makes a part of a view remembers without a field in your struct. |
+| `scope(id: impl ToString, make: impl FnOnce() -> R) -> R` | Gives the names of `flag`, `value`, `clock` and `local` inside a room of their own, so what a function makes can stand in a view twice. |
 | `each(items: impl IntoIterator<Item = T>, id: impl Fn(&T) -> K, make: impl Fn(T) -> V) -> Vec<View>` | A view for each of them, each known by what `id` says of it: it keeps what is typed, open and turned in it when others come and go. |
 | `entry(label: impl Into<String>, action: impl Action<T,(), M>) -> Entry` | An entry of a menu: `entry("Rename", Self::rename.with(id))`, `entry("Show all", all.flip())`. |
 | `separator() -> Entry` | A line between two groups of a menu's entries. |
@@ -836,7 +836,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.steps(count: usize)` | `Pointer::stops` at so many places with the same room between them, from one side to the other: `pointer("chart").steps(days.len())`. |
 | `.names(own: impl IntoIterator<Item = impl Into<String>>) -> Piece` | The words of the stop it is at, one for each of `Pointer::stops`: `text(over.names(["Monday", "Tuesday"]))`. |
 | `.y() -> Reading` | How far down it is. |
-| `.picks(action: impl Action<T, usize, M>) -> impl Action<T, HandAt, way::Picks<M>>` | What happens on the stop it is at, for a gesture on the view with its name: `Self::jump` gets the number of the stop. |
+| `.picks(action: impl Action<T, usize, M>) -> impl Action<T, HandAt, way::Picks>` | What happens on the stop it is at, for a gesture on the view with its name: `Self::jump` gets the number of the stop. |
 
 ## What each of them can be asked, and `over.x()` too
 
@@ -851,6 +851,35 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.at_least(from: impl Into<f64>) -> While<Style>` | For a `when`: it is at least this. |
 | `.below(below: impl Into<f64>) -> While<Style>` | For a `when`: it is less than this. |
 | `.between(from: impl Into<f64>, to: impl Into<f64>) -> While<Style>` | For a `when`: it is one of these or between them. |
+
+## A part with inputs, outputs and a state: `#[component]`
+
+`Component`: A part of a view with inputs, outputs and a state of its own: a struct with `#[component]` over it.
+
+| | |
+|---|---|
+| `.view() -> View` | What it looks like now. |
+| `.run().await -> Result` | Runs while it is shown, from the moment it appears: what it loads, what it waits for. |
+| `.id(id: impl ToString)` | Which of several that the same line makes this is: `NoteRow::new(note).id(id)`. |
+
+## What it tells: `on_save: Output<String>`
+
+`Output`: What a component tells whoever uses it. `Output` alone is a sign without a value, `Output<String>` brings a text along. Whoever does not listen hears nothing: it does no harm to send.
+
+| | |
+|---|---|
+| `Output::to(listener: impl Action<T, A, M>)` | One that `listener` hears, which runs on the struct in whose view or handler this is written. |
+| `.send(value: A)` | Tells it to whoever listens. |
+
+## A value of somebody else that it changes: `volume: Binding<f64>`
+
+`Binding`: A value of somebody else that a component shows and changes: a `State`, a setting that is saved, a number in the app. `Volume::new(&self.volume)`, and in it `slider(&self.volume, 0.0..=1.0)`.
+
+| | |
+|---|---|
+| `Binding::to(value: &impl Bind<V>)` | One to `value`. |
+| `.get() -> V` | The value as it is now. |
+| `.set(value: V)` | Changes it where it belongs, for everybody who shows it. |
 
 ## A clip
 
@@ -1174,6 +1203,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.meet(other: &mut TestApp<U>)` | Hands over what the two add-ons told and asked each other since the last time, until both are quiet: events the other listens to, calls of what it provides, what it gives to a point this one reads, clips it changed. |
 | `.speaks(language: &str)` | The user reads another language from now on: `app.speaks("de")`. |
 | `.setup() -> Setup` | What `setup` says. |
+| `TestApp::component(component: impl Component) -> Shown<'static, Nobody>` | Opens one component alone, in an app of its own. |
 | `.replaced(name: N, about: impl AboutArea<N::About>) -> Shown<'_, T>` | Looks at what the add-on shows instead of an area (`app.replace(..)`), about a clip where it is an area of the player. |
 | `.wrapped(name: N, about: impl AboutArea<N::About>) -> Shown<'_, T>` | Looks at what the add-on puts around an area (`app.wrap(..)`). |
 | `.beside(name: N, about: impl AboutArea<N::About>) -> Shown<'_, T>` | Looks at what the add-on puts beside what is in an area (`app.beside(..)`). |
@@ -1307,6 +1337,14 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 | `.act(action: u32, value: Value) -> &mut Self` | Does what the tree has this number for, as the app does: for a program that shows the view itself. |
 | `.revision() -> u64` | Which of the add-on's answers this is, for `Self::act_on`. |
 | `.act_on(revision: u64, action: u32, value: Value) -> &mut Self` | The user does something to what the add-on showed as `revision`; it may show something else by now. |
+
+## What an output brought: `NoteRow::new(note).on_save(&saved)`
+
+`Received`: Listens to an output of a component in a test and keeps what it brought: `NoteRow::new(note).on_save(&saved)`.
+
+| | |
+|---|---|
+| `.all() -> Vec<A>` | Everything it brought so far, the first one first. |
 
 ## The areas of the app
 

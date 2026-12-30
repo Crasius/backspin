@@ -1,0 +1,221 @@
+//! The components in a view, and whose handler runs.
+//!
+//! - **A component is made anew whenever its view is drawn** ([`stand`]). What it remembers goes
+//!   from the one before to the one after, which is found by its type and the line that made it, or
+//!   by its id; what is not made again is gone, and its `run` ends.
+//! - **A handler remembers whose view it was made in** ([`Owners`]). It runs on the nearest struct
+//!   it fits, from the component outwards, also after it waited.
+
+use std::any::Any;
+use std::collections::BTreeMap;
+use std::panic::Location;
+use std::path::Path;
+use std::pin::Pin;
+use std::rc::Rc;
+use std::task::{Context, Poll};
+
+use super::{cancel, drawing, name_here, scoped, spawn, warn_once, with};
+use crate::action::Task;
+use crate::component::{Component, Made, Place};
+use crate::error::Result;
+use crate::view::View;
+
+/// The struct whose view is being drawn or whose handler runs, and those around it. Nobody stands
+/// for the add-on itself, which every handler finds.
+#[derive(Clone)]
+pub(crate) struct Owners(Rc<Owner>);
+
+struct Owner {
+    this: Rc<dyn Any>,
+    around: Option<Owners>,
+}
+
+impl Owners {
+    /// Nobody but `this`.
+    pub(crate) fn only(this: Rc<dyn Any>) -> Self {
+        Self(Rc::new(Owner { this, around: None }))
+    }
+}
+
+/// Those for whom something is made right now.
+pub(crate) fn owners() -> Option<Owners> {
+    with(|own| own.owners.borrow().clone())
+}
+
+/// Runs `work` for `owners`.
+pub(crate) fn owned<R>(owners: Option<Owners>, work: impl FnOnce() -> R) -> R {
+    let before = with(|own| own.owners.replace(owners));
+    let result = work();
+    with(|own| own.owners.replace(before));
+    result
+}
+
+/// The nearest `T` of those for whom something runs.
+pub(crate) fn nearest<T: 'static>() -> Option<Rc<T>> {
+    let all = owners();
+    let mut each = std::iter::successors(all.as_ref(), |Owners(owner)| owner.around.as_ref());
+    each.find_map(|Owners(owner)| Rc::clone(&owner.this).downcast().ok())
+}
+
+/// Work that goes on for its own `owners`, whoever polls it.
+pub(crate) struct Owned {
+    pub(crate) owners: Option<Owners>,
+    pub(crate) task: Task,
+}
+
+impl Future for Owned {
+    type Output = Result;
+
+    fn poll(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Result> {
+        let Self { owners, task } = self.get_mut();
+        owned(owners.clone(), || task.as_mut().poll(context))
+    }
+}
+
+/// A component as it stood when its view was drawn last.
+pub(super) struct Instance {
+    this: Rc<dyn Any>,
+    /// The view still asked for it.
+    is_asked: bool,
+    run: Option<u64>,
+}
+
+/// What the runtime knows of the components of the view that is being drawn, and where in the code
+/// components are made.
+#[derive(Default)]
+pub(super) struct Lines {
+    /// A number for each line, in their order.
+    known: BTreeMap<Location<'static>, usize>,
+    /// How many more of the same there were.
+    again: BTreeMap<String, usize>,
+}
+
+/// Puts a component into the view that is being drawn. Outside of one nothing remembers it.
+pub(crate) fn stand<C: Made>(mut component: C) -> View {
+    let place = component.place().clone();
+    let name = short_name::<C>();
+    let mut key = with(|own| {
+        let mut lines = own.lines.borrow_mut();
+        let next = lines.known.len();
+        match &place.id {
+            Some(id) => format!("{name}={id}"),
+            None => format!("{name}{}", lines.known.entry(*place.line).or_insert(next)),
+        }
+    });
+    let mut whole = name_here(&key);
+    let mut found = take(&whole);
+    if let Taken::Again(count) = found {
+        stands_twice(name, &place);
+        key = format!("{key}.{count}");
+        whole = name_here(&key);
+        found = take(&whole);
+    }
+    let (before, run) = match found {
+        Taken::Before(this, run) => (this.downcast::<C>().ok(), run),
+        _ => (None, None),
+    };
+    match &before {
+        Some(before) => component.remember(before),
+        // Another type with the same name and id stood there.
+        None => run.into_iter().for_each(cancel),
+    }
+    let this = Rc::new(component);
+    let owners = Owners(Rc::new(Owner { this: Rc::clone(&this) as _, around: owners() }));
+    let view = owned(Some(owners.clone()), || scoped(&key, || this.view()));
+    let run = if before.is_some() || drawing().is_none() {
+        run
+    } else {
+        owned(Some(owners), || appear(&this))
+    };
+    keep(whole, Instance { this, is_asked: true, run });
+    view
+}
+
+/// Starts what `this` does while it is shown.
+pub(crate) fn appear<C: Component>(this: &Rc<C>) -> Option<u64> {
+    let this = Rc::clone(this);
+    spawn(short_name::<C>(), Some(Box::pin(async move { this.run().await })))
+}
+
+/// What there is under a name.
+enum Taken {
+    New,
+    Before(Rc<dyn Any>, Option<u64>),
+    /// It stands in this drawing already, with so many more.
+    Again(usize),
+}
+
+fn take(name: &str) -> Taken {
+    let Some(view) = drawing() else { return Taken::New };
+    with(|own| {
+        let views = own.views.borrow();
+        let Some(before) = views.get(&view).and_then(|live| live.instances.get(name)) else {
+            return Taken::New;
+        };
+        if !before.is_asked {
+            return Taken::Before(Rc::clone(&before.this), before.run);
+        }
+        let mut lines = own.lines.borrow_mut();
+        let count = lines.again.entry(name.to_owned()).or_insert(1);
+        *count += 1;
+        Taken::Again(*count)
+    })
+}
+
+fn keep(name: String, instance: Instance) {
+    let before = with(|own| {
+        let mut views = own.views.borrow_mut();
+        views.get_mut(&drawing()?)?.instances.insert(name, instance)
+    });
+    // What it holds may do something when it goes, so nothing is borrowed here.
+    drop(before);
+}
+
+fn stands_twice(name: &str, place: &Place) {
+    let Place { line, id } = place;
+    let what = format!("{name}::new(..)");
+    // `.map(NoteRow::new)`: the line is one of the standard library, which helps nobody.
+    let made = if Path::new(line.file()).ends_with("ops/function.rs") {
+        format!("handed over as `{name}::new`")
+    } else {
+        line.to_string()
+    };
+    let text = match id {
+        Some(id) => format!("stands twice in a view with the id `{id}` ({made})"),
+        None => format!("stands more than once in a view ({made})"),
+    };
+    warn_once(
+        &what,
+        &format!("{text}, so only their order tells them apart: use `each(..)` or `.id(..)`"),
+    );
+}
+
+/// The view begins to be drawn: nobody has asked for its components yet.
+pub(super) fn begin_components(instances: &mut BTreeMap<String, Instance>) {
+    with(|own| own.lines.borrow_mut().again.clear());
+    for instance in instances.values_mut() {
+        instance.is_asked = false;
+    }
+}
+
+/// Those nobody asked for any more.
+pub(super) fn not_asked(instances: &mut BTreeMap<String, Instance>) -> Vec<Instance> {
+    instances.extract_if(.., |_, own| !own.is_asked).map(|(_, own)| own).collect()
+}
+
+/// They are no longer shown: what they do ends where it waits.
+pub(super) fn leave(gone: impl IntoIterator<Item = Instance>) {
+    for Instance { run, this, .. } in gone {
+        if let Some(run) = run {
+            cancel(run);
+        }
+        drop(this);
+    }
+}
+
+/// `NoteRow` of `coach::notes::NoteRow<T>`.
+fn short_name<C>() -> &'static str {
+    let name = std::any::type_name::<C>();
+    let name = name.split('<').next().unwrap_or(name);
+    name.rsplit("::").next().unwrap_or(name)
+}

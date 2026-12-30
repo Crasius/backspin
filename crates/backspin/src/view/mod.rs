@@ -96,6 +96,25 @@ pub struct View<V = ()> {
     value: PhantomData<V>,
 }
 
+impl<V> Clone for View<V> {
+    fn clone(&self) -> Self {
+        Self {
+            kind: self.kind.clone(),
+            look: self.look.clone(),
+            children: self.children.clone(),
+            key: self.key.clone(),
+            on: self.on.clone(),
+            menu: self.menu.clone(),
+            tools: self.tools.clone(),
+            handlers: self.handlers.clone(),
+            lists: self.lists.clone(),
+            arranges: self.arranges.clone(),
+            made: self.made,
+            value: PhantomData,
+        }
+    }
+}
+
 impl Default for View {
     fn default() -> Self {
         View::of(Kind::Nothing)
@@ -162,7 +181,7 @@ impl<V> View<V> {
     /// The tree as the app gets it, its handlers put into the list.
     pub(crate) fn into_node(mut self, handlers: &mut Vec<Handler>) -> Node {
         if let (Some(shows), Some(lists)) = (&mut self.look.shows, &self.lists) {
-            shows.clips = run::owner_of_drawn().map(|owner| lists(&owner)).unwrap_or_default();
+            shows.clips = lists();
         }
         let mut own = Node { kind: self.kind, look: Box::new(self.look), ..Node::default() };
         if !self.handlers.is_empty() {
@@ -397,11 +416,21 @@ pub(crate) fn counted(says: impl Fn(usize) -> String) -> Counted {
 }
 
 /// What can stand as children: a tuple, an array, a `Vec`, `.iter().map(..)`, an `Option`, one view.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot stand in a view",
+    label = "neither a view nor several of them",
+    note = "a tuple, an array, a `Vec` and `.map(..)` of views can, and one view by itself: a text, a number, a component, which `#[component]` over a struct makes"
+)]
 pub trait Children {
     fn into_views(self) -> Vec<View>;
 }
 
-/// Anything that is one view: a [`View`], a text, or an `Option` of one.
+/// Anything that is one view: a [`View`], a component, a text, a number, or an `Option` of one.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot stand in a view",
+    label = "neither a view nor a component",
+    note = "a view, a text, a number, an `Option` of one of them, and a component can: `#[component]` over a struct makes it one"
+)]
 pub trait IntoView {
     fn into_view(self) -> View;
 }
@@ -409,6 +438,12 @@ pub trait IntoView {
 impl<V> IntoView for View<V> {
     fn into_view(self) -> View {
         self.change()
+    }
+}
+
+impl IntoView for &View {
+    fn into_view(self) -> View {
+        self.clone()
     }
 }
 
@@ -468,6 +503,13 @@ impl<I: IntoView, const N: usize> Children for [I; N] {
 impl<I: Iterator, V: IntoView, F: FnMut(I::Item) -> V> Children for std::iter::Map<I, F> {
     fn into_views(self) -> Vec<View> {
         self.map(IntoView::into_view).collect()
+    }
+}
+
+/// The children of a component, in its own view: `column(&self.children)`.
+impl Children for &Vec<View> {
+    fn into_views(self) -> Vec<View> {
+        self.clone()
     }
 }
 

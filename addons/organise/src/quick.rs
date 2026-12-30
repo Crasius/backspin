@@ -54,7 +54,7 @@ impl PickCollections {
     }
 }
 
-impl Sheet for PickCollections {
+impl Component for PickCollections {
     fn view(&self) -> View {
         let clips = self.filed();
         let (count, now) = (clips.len(), app::now());
@@ -89,3 +89,5 @@ impl Sheet for PickCollections {
             .into_view()
     }
 }
+
+impl Sheet for PickCollections {}

@@ -11,7 +11,7 @@ use backspin_contract::Blob;
 use backspin_contract::message::Ticket;
 use backspin_contract::op::{Fault, FaultKind};
 
-use super::{failed, held, next, points, with, working_at};
+use super::{Owners, failed, held, next, owned, owners, points, with, working_at};
 use crate::action::Task;
 use crate::error::{Error, Result};
 
@@ -19,6 +19,8 @@ use crate::error::{Error, Result};
 pub(super) struct Job {
     pub(super) what: String,
     pub(super) work: Pin<Box<dyn Future<Output = Result>>>,
+    /// For whom it goes on.
+    owners: Option<Owners>,
 }
 
 #[derive(Default)]
@@ -44,7 +46,9 @@ pub(super) fn poll(id: u64) {
     let Some(mut job) = with(|own| own.tasks.borrow_mut().remove(&id)) else { return };
     let waker = Waker::from(Arc::new(Wakes(id, with(|own| Arc::clone(&own.awake)))));
     with(|own| own.polling.set(Some(id)));
-    let polled = working_at(&job.what, || job.work.as_mut().poll(&mut Context::from_waker(&waker)));
+    let polled = owned(job.owners.clone(), || {
+        working_at(&job.what, || job.work.as_mut().poll(&mut Context::from_waker(&waker)))
+    });
     with(|own| own.polling.set(None));
     match polled {
         Poll::Pending => with(|own| {
@@ -60,7 +64,7 @@ pub(crate) fn spawn(what: impl Into<String>, task: Option<Task>) -> Option<u64> 
     let work = task?;
     let id = next();
     with(|own| {
-        own.tasks.borrow_mut().insert(id, Job { what: what.into(), work });
+        own.tasks.borrow_mut().insert(id, Job { what: what.into(), work, owners: owners() });
         own.awake.0.lock().unwrap_or_else(PoisonError::into_inner).insert(id);
     });
     Some(id)

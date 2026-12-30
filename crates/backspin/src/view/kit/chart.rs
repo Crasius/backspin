@@ -2,7 +2,7 @@ use backspin_contract::drawing::{Color, Drawing};
 use backspin_contract::view::{Align, Corners, Space, Tone};
 
 use super::spark::{ends, line, place, shade, under};
-use crate::action::Action;
+use crate::action::{Action, work};
 use crate::view::live::picks;
 use crate::view::{
     Alive, Children, Click, FocusWithin, Hover, IntoView, Painted, Pointer, Read, View, column,
@@ -80,7 +80,8 @@ impl Chart {
 
     /// A click on a step, or Enter on the one the arrows went to: `Self::jump` gets its number.
     pub fn on_pick<T: 'static, M: 'static>(mut self, action: impl Action<T, usize, M>) -> Self {
-        self.picks = Some(Box::new(move |view, stops| view.on(Click, picks(action, stops))));
+        let work = work(action);
+        self.picks = Some(Box::new(move |view, stops| view.on(Click, picks(work, stops))));
         self
     }
 

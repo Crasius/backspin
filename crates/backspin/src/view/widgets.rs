@@ -1,7 +1,5 @@
 //! The widgets, a function each.
 
-use std::rc::Rc;
-
 use backspin_contract::clip::{ClipId, Moment};
 use backspin_contract::drawing::Drawing;
 use backspin_contract::view::{
@@ -279,7 +277,7 @@ pub fn button(label: impl Into<String>) -> View {
 #[track_caller]
 pub fn link(label: impl Into<String>, url: impl Into<String>) -> View {
     let url = url.into();
-    let open: Handler = Rc::new(move |_, _| {
+    let open = Handler::new(move |_| {
         crate::app::open_url(url.as_str());
         None
     });

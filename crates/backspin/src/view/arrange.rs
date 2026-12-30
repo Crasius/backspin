@@ -14,6 +14,8 @@
 //! lays out itself, at once. A method of the add-on gets what the others are called, never what is
 //! in them, and runs again when somebody comes or goes.
 //!
+//! - Which tab stands open is the user's to pick. `.tab(&self.tab)` says it too, by [`Part::id`], and
+//!   follows the user's pick.
 //! - Whom it leaves out stands behind the app's "More": nobody hides anybody.
 //! - What it puts around one alone, as its heading, is not there while that has nothing to show.
 //! - Whoever is new stands below the rest until it has run again.
@@ -23,13 +25,16 @@ use std::rc::Rc;
 
 use backspin_contract::message::Level;
 use backspin_contract::op::{Answer, Question};
-use backspin_contract::view::{Arrange, Arranged, Guest, Icon, Kind};
+use backspin_contract::view::{Arrange, Arranged, Guest, Icon, Kind, On};
 
+use super::alive::Alive as _;
+use super::controls::following;
 use super::{Children, IntoView, View};
 use crate::contract::group;
 use crate::group::Group;
 use crate::region::{Region, is_ours};
 use crate::run;
+use crate::state::Bind;
 
 /// What [`added`] is until it stands in a view.
 pub struct Others;
@@ -61,6 +66,8 @@ impl View<Others> {
     #[must_use]
     pub fn with(mut self, parts: impl Children) -> Self {
         self.add(parts);
+        // A method that arranges them was called with those there were.
+        self.settle();
         self
     }
 }
@@ -87,17 +94,40 @@ impl<K: HoldsOthers> View<K> {
     /// How those who stand here stand to each other: a way of [`Arrange`], or a method of the
     /// add-on (module doc).
     #[must_use]
-    pub fn arrange<M>(mut self, how: impl Arranges<M>) -> Self {
-        if !self.may("arrange") {
-            return self;
-        }
-        let Said { how, known, view } = how.said(&|| self.parts());
-        let own = self.arranged();
-        own.children.extend(view);
-        if let Kind::Arranged(own) = &mut own.kind {
-            *own = Arranged { how, known, is_titled: own.is_titled };
+    pub fn arrange<M>(mut self, how: impl Arranges<M> + 'static) -> Self {
+        if self.may("arrange") {
+            self.arranges = Some(Rc::new(move |parts: &dyn Fn() -> Parts| how.said(parts)));
+            self.settle();
         }
         self
+    }
+
+    /// Whose tab stands open with [`Arrange::Tabs`], by [`Part::id`]: `.tab(&self.tab)`, a
+    /// `State<String>`. It follows the user's pick. While it is empty or names nobody who is there,
+    /// the tab the user picked last stands open.
+    #[must_use]
+    pub fn tab(mut self, value: &impl Bind<String>) -> Self {
+        if self.may("tab") {
+            let (now, value) = (value.bound(), value.clone());
+            let own = self.arranged();
+            if let Kind::Arranged(own) = &mut own.kind {
+                own.open = Some(now).filter(|now| !now.is_empty());
+            }
+            own.answers(On::Change, following(value));
+        }
+        self
+    }
+
+    /// Calls what arranges them with everybody who is here now, and puts its tree in the place of the
+    /// one before.
+    fn settle(&mut self) {
+        let Some(arranges) = self.arranges.clone() else { return };
+        let Said { how, known, view } = arranges(&|| self.who_is_here());
+        let own = self.arranged();
+        own.children = view.into_iter().collect();
+        if let Kind::Arranged(own) = &mut own.kind {
+            (own.how, own.known) = (how, known);
+        }
     }
 
     /// With the title of each over it. A tab and a line that folds say it anyway.
@@ -131,7 +161,7 @@ impl<K: HoldsOthers> View<K> {
     }
 
     /// Everybody here: the parts of the view itself, then the others.
-    fn parts(&self) -> Parts {
+    fn who_is_here(&self) -> Parts {
         let name = match &self.kind {
             Kind::Region { name, .. } => Some(name.clone()),
             _ => run::replaces(),
@@ -181,6 +211,12 @@ impl<'a> IntoIterator for &'a Parts {
 pub struct Part(Guest);
 
 impl Part {
+    /// Its name, which stays from one time to the next: what an add-on remembers of it, and what
+    /// opens its tab. A part of the view itself has its number, `#0`.
+    pub fn id(&self) -> &str {
+        &self.0.name
+    }
+
     /// What the user calls it; without a title of its own the name of its add-on.
     pub fn title(&self) -> &str {
         if self.0.title.is_empty() { &self.0.addon } else { &self.0.title }
@@ -231,6 +267,9 @@ pub trait Arranges<M> {
     #[doc(hidden)]
     fn said(&self, parts: &dyn Fn() -> Parts) -> Said;
 }
+
+/// What says how those in a place stand, asked again when one of the view's own parts comes.
+pub(super) type Arranging = Rc<dyn Fn(&dyn Fn() -> Parts) -> Said>;
 
 /// How they stand, and the add-on's own tree with whom that was made for.
 #[doc(hidden)]

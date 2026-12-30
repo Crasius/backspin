@@ -41,8 +41,7 @@ pub(crate) struct VideoRoute {
     expecting: bool,
     /// The codec of the encoder that runs.
     codec: VideoCodec,
-    /// The NAL units of the packet being routed (`super`, module doc, Packet bytes); it grows only
-    /// for a packet with more of them than any before.
+    /// The NAL units of the packet being routed (`super`, module doc, Packet bytes).
     units: Units,
 }
 
@@ -58,7 +57,7 @@ impl VideoRoute {
             next: None,
             expecting: false,
             codec: VideoCodec::Av1,
-            units: Units::with_capacity(16),
+            units: Units::default(),
         }
     }
 

@@ -12,7 +12,7 @@ use bsp_model::event::EventDef;
 use bsp_model::game::GameId;
 use bsp_model::time::Timestamp;
 
-use crate::{GameCodes, HostSide, RunBook};
+use crate::{GameCodes, HostSide, Kept};
 
 /// `game` with its code: its own for a game of a test's, its crate's for a registered one.
 pub(crate) fn whole(game: &'static Game) -> &'static Game {
@@ -29,7 +29,7 @@ pub(crate) fn native_codes() -> GameCodes {
 
 /// An engine's side without a host: the code here, and nobody to tell.
 pub(crate) fn no_host() -> HostSide {
-    HostSide { codes: native_codes(), tell: Arc::new(|_| {}), runs: RunBook::default() }
+    HostSide { codes: native_codes(), tell: Arc::new(|_| {}), kept: Kept::default() }
 }
 
 /// The registered games as their sources' threads hear them: their code here, and what it has to

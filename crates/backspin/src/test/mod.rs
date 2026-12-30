@@ -49,7 +49,7 @@ use backspin_contract::op::{Fault, FaultKind, HttpReply};
 use backspin_contract::package::Setup;
 use backspin_contract::place::{Content, Contribution};
 use backspin_contract::point::{Gift, Point};
-use backspin_contract::view::Spot;
+use backspin_contract::view::{Gesture, Spot};
 use serde::Serialize;
 
 use crate::Addon;
@@ -168,6 +168,10 @@ pub struct Shot {
     pub focused: Option<String>,
     /// What the hand holds and has not let go.
     pub held: Option<InHand>,
+    /// What the hand does in the picture itself, and to what: by a name, as in [`Shot::hovered`].
+    pub hand: Option<(String, Gesture)>,
+    /// It is a film, so many milliseconds long.
+    pub film: Option<u32>,
     /// The user asked for less motion.
     pub is_still: bool,
 }

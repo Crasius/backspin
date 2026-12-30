@@ -20,6 +20,8 @@ path = "src/main.rs"
 backspin.workspace = true
 backspin-contract.workspace = true
 backspin-words.workspace = true
+# Every building block of the SDK, for `preview`: the add-on that shows them, at work in it.
+gallery.workspace = true
 bsp-groups.workspace = true
 bsp-integration.workspace = true
 # Compiles a module and asks it what it adds.
@@ -39,8 +41,11 @@ notify.workspace = true
 bsp-view.workspace = true
 eframe.workspace = true
 egui.workspace = true
+egui-wgpu.workspace = true
 egui_kittest = { workspace = true, features = ["wgpu", "snapshot"] }
 image.workspace = true
+# A film of a view that moves.
+png.workspace = true
 ui-theme.workspace = true
 ui-view.workspace = true
 ui-widgets.workspace = true

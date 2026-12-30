@@ -69,7 +69,7 @@ impl Coach {
     }
 
     fn table(&self, wall: &OnWall) -> View {
-        list(wall.count, 32.0, |at| wall.clip(at).map(|clip| self.line(&clip)))
+        list(wall.count, 32.0, |at| wall.clip(at).map(|clip| self.line(&clip).clip(clip.id)))
     }
 
     fn line(&self, clip: &Clip) -> View {

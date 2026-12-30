@@ -8,7 +8,13 @@
     "timeline": "Timeline",
     "controls": "Controls",
     "details": "Details",
-    "actions": "Buttons"
+    "actions": "Buttons",
+    "trim": "Trim",
+    "clips": "Clips",
+    "rail": "List",
+    "empty": "Empty library",
+    "filters": "Filters",
+    "selection": "Selection"
   },
   "board": {
     "size": "Size {part}",
@@ -16,7 +22,13 @@
   },
   "menu": {
     "nothing": "Nothing here for this one",
-    "gone": "The menu had changed. Open it again to pick."
+    "gone": "The menu had changed. Open it again to pick.",
+    "why": {
+      "not_here": "The video is not on this PC.",
+      "not_all_here": "A selected clip's video is not on this PC.",
+      "no_track": "The clip has no such sound track.",
+      "saving": "A change to a selected clip is still being saved."
+    }
   },
   "number": {
     "less": "Lower {name}",

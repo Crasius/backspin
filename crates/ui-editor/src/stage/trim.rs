@@ -1,4 +1,4 @@
-//! Trim's side panel and control row.
+//! Trim's side panel and control row, and the page as areas of add-ons ([`areas`]).
 //!
 //! - **Side panel**: Keep (the Start and End steppers, one frame a step; Length below them, read
 //!   only, its value where the steppers show theirs), Sound tracks (a keep switch per track: what
@@ -14,6 +14,11 @@
 //!   primary action: the save that loses nothing has the key. A window too narrow for the row drops
 //!   its parts from the end of the left group (the speeds, Loop, "Set end", "Set start"); their
 //!   keys still work.
+//! - **In a narrow view** of an add-on, which gives the controls the height they ask for, the buttons
+//!   at the right stand in a row of their own below the left group, and the two saves in a third
+//!   where not all four fit in one.
+
+pub(super) mod areas;
 
 use bsp_i18n::t;
 use egui::{Rect, ScrollArea, Sense, Stroke, Ui, Vec2, pos2, vec2};
@@ -25,6 +30,7 @@ use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::{stepper, tabs, toggles};
 
 use super::act::Intent;
+use super::layout::CONTROLS;
 use super::parts::{self, SECTION, SIDE_PAD};
 use super::session::Cut;
 use super::{Mode, Stage, viewer};
@@ -46,10 +52,13 @@ const ROW_GAP: f32 = tokens::GAP_6;
 const TIME_BEFORE: f32 = tokens::SPACE_XS;
 const TIME_AFTER: f32 = tokens::SPACE_S;
 const SEPARATOR_MARGIN: f32 = tokens::GAP_10;
+/// The least the left group takes: play, the frame steps and the time (our own number).
+const TRANSPORT: f32 = 164.0;
 /// Trim's speeds (`Trim`: parts at least 40 wide, 7 beside the words).
 const SPEEDS_LOOK: tabs::Segments = tabs::Segments::ToolbarCompact;
 
-pub(super) fn aside(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
+/// Draws the side panel into `rect`, its line included.
+fn aside(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
     let inner = rect.shrink(1.0);
     let foot_height = 1.0 + 2.0 * FOOT_PAD + FOOT_LINE;
     let foot = Rect::from_min_max(pos2(inner.left(), inner.bottom() - foot_height), inner.max);
@@ -186,16 +195,15 @@ pub(super) fn new_size(ui: &mut Ui, stage: &mut Stage<'_>, foot: Rect) {
     });
 }
 
-pub(super) fn controls(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
-    let palette = theme::palette(ui.ctx());
-    let is_playing = stage.player.state() == PlayerState::Playing;
+/// The buttons at the right of the control row: Cancel, Export and the two saves.
+fn ends(stage: &Stage<'_>) -> [Button<'static>; 4] {
     // The spinner's slot only while a save runs: the buttons have no icon at rest.
     let busy = |button: Button<'static>, is_busy: bool| {
         if is_busy { button.busy(true) } else { button }
     };
     let is_cutting = stage.session.cut == Cut::Writing;
     let export_tip = stage.list_blocker.unwrap_or(super::presets::TIP.get());
-    let saves = [
+    [
         Button::subtle(t!("cancel")).bar().tooltip(t!("trim.cancel_tip")),
         Button::secondary(t!("export.name"))
             .with_icon(icons::EXPORT)
@@ -205,65 +213,65 @@ pub(super) fn controls(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
             .tooltip(export_tip),
         busy(Button::secondary(t!("save.cut")).bar(), is_cutting),
         busy(Button::primary(t!("save.new")).bar().key_hint("Enter"), stage.is_saving),
-    ];
-    let right: f32 = saves.iter().map(|button| button.width(ui)).sum::<f32>() + 3.0 * ROW_GAP;
-    let left = Rect::from_min_max(rect.min, pos2(rect.right() - right - ROW_GAP, rect.bottom()));
+    ]
+}
+
+/// The room of the control row's parts in `rect`: the player's at the left, then Cancel with Export
+/// and the two saves at the right (module doc, In a narrow view). As many rows as `rect` holds.
+fn split(ui: &Ui, ends: &[Button<'_>; 4], rect: Rect) -> [Rect; 3] {
+    let [first, second] = [&ends[..2], &ends[2..]]
+        .map(|own| own.iter().map(|button| button.width(ui)).sum::<f32>() + ROW_GAP);
+    let both = first + ROW_GAP + second;
+    let rows = f32::from(rows_of((both, TRANSPORT + ROW_GAP), rect.width()));
+    let rows = rows.min((rect.height() / CONTROLS).round()).max(1.0);
+    let row = |at: f32| {
+        let top = rect.top() + rect.height() * at / rows;
+        rect.with_min_y(top).with_max_y(top + rect.height() / rows)
+    };
+    let ends_at = |row: Rect, after: f32, width: f32| {
+        let right = row.right() - after;
+        Rect::from_x_y_ranges(right - width..=right, row.y_range())
+    };
+    if rows > 2.0 {
+        return [row(0.0), ends_at(row(1.0), 0.0, first), ends_at(row(2.0), 0.0, second)];
+    }
+    let last = row(rows - 1.0);
+    let left = if rows > 1.0 { row(0.0) } else { last.with_max_x(last.right() - both - ROW_GAP) };
+    [left, ends_at(last, second + ROW_GAP, first), ends_at(last, 0.0, second)]
+}
+
+/// How many rows the controls need at `width`, where the buttons at the right are `ends` wide
+/// together and the player's at least `transport`.
+fn rows_of((ends, transport): (f32, f32), width: f32) -> u8 {
+    if transport + ends <= width {
+        1
+    } else if ends <= width {
+        2
+    } else {
+        3
+    }
+}
+
+/// How high the controls like to be at `width`.
+fn controls_high(ui: &Ui, stage: &Stage<'_>, width: f32) -> f32 {
+    let widths = ends(stage).iter().map(|button| button.width(ui)).sum::<f32>() + 3.0 * ROW_GAP;
+    CONTROLS * f32::from(rows_of((widths, TRANSPORT + ROW_GAP), width))
+}
+
+/// Draws the control row into `rect`.
+fn controls(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
+    let ends = ends(stage);
+    let [left, first, second] = split(ui, &ends, rect);
     ui_widgets::within(ui, left, |ui| {
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = ROW_GAP;
-            let name = if is_playing { t!("controls.pause") } else { t!("trim.play") };
-            if parts::play_button(ui, is_playing, name, stage.mode).clicked() {
-                stage.intents.push(Intent::Command(Command::TogglePlay));
-            }
-            if let Some(frames) = parts::frame_steps(ui) {
-                stage.intents.push(Intent::Command(Command::Step(frames)));
-            }
-            ui.add_space(TIME_BEFORE);
-            let time = stage.session.texts.position.of(stage.player.position());
-            parts::words(ui, time, (TypeRole::Body.font(), palette.text_strong), f32::INFINITY);
-            ui.add_space(TIME_AFTER);
-            // Each part shows while it and the ones before it fit (module doc).
-            let mut has_room = true;
-            let mut fits = |ui: &Ui, width: f32| {
-                has_room &= ui.available_width() >= width;
-                has_room
-            };
-            let set_start = Button::secondary(t!("trim.set_start")).bar().key_hint("I");
-            if fits(ui, set_start.width(ui)) && set_start.show(ui).clicked() {
-                stage.intents.push(Intent::Command(Command::SetIn));
-            }
-            let set_end = Button::secondary(t!("trim.set_end")).bar().key_hint("O");
-            if fits(ui, ROW_GAP + set_end.width(ui)) && set_end.show(ui).clicked() {
-                stage.intents.push(Intent::Command(Command::SetOut));
-            }
-            let looping = Button::secondary(t!("trim.loop"))
-                .bar()
-                .pressed(stage.switches.loops)
-                .tooltip(t!("trim.loop_tip"));
-            if fits(ui, ROW_GAP + looping.width(ui)) && looping.show(ui).clicked() {
-                stage.intents.push(Intent::Loop(!stage.switches.loops));
-            }
-            let separator = 2.0 * SEPARATOR_MARGIN + 1.0;
-            let speed = stage.player.speed();
-            if fits(ui, 2.0 * ROW_GAP + separator + parts::speeds_width(ui, SPEEDS_LOOK, speed)) {
-                parts::separator(ui, SEPARATOR_MARGIN);
-                if let Some(speed) = parts::speeds(ui, SPEEDS_LOOK, speed, stage.sliders) {
-                    stage.intents.push(Intent::Speed(speed));
-                }
-            }
+            transport(ui, stage);
         });
     });
-    let right = Rect::from_min_max(pos2(rect.right() - right, rect.top()), rect.max);
-    save_buttons(ui, stage, right, saves);
-}
-
-/// Cancel, Export and Trim's two saves at the control row's right (module doc); a save or an
-/// Export that cannot run is greyed and says why.
-fn save_buttons(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect, buttons: [Button<'_>; 4]) {
-    ui_widgets::within(ui, rect, |ui| {
+    let [cancel, export, cut, save_new] = ends;
+    ui_widgets::within(ui, first, |ui| {
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = ROW_GAP;
-            let [cancel, export, cut, save_new] = buttons;
             if cancel.show(ui).clicked() {
                 stage.intents.push(Intent::Cancel);
             }
@@ -271,9 +279,60 @@ fn save_buttons(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect, buttons: [Button
             let export = ui.add_enabled_ui(is_free, |ui| export.show(ui)).inner;
             let export = export.on_disabled_hover_text(stage.list_blocker.unwrap_or_default());
             super::presets::list(ui, stage, &export, export.clicked());
+        });
+    });
+    ui_widgets::within(ui, second, |ui| {
+        ui.horizontal_centered(|ui| {
+            ui.spacing_mut().item_spacing.x = ROW_GAP;
             saves(ui, stage, cut, save_new);
         });
     });
+}
+
+/// Play, the frame steps, the time, the points, Loop and the speeds, each while it and the ones
+/// before it fit (module doc).
+fn transport(ui: &mut Ui, stage: &mut Stage<'_>) {
+    let palette = theme::palette(ui.ctx());
+    let is_playing = stage.player.state() == PlayerState::Playing;
+    let name = if is_playing { t!("controls.pause") } else { t!("trim.play") };
+    if parts::play_button(ui, is_playing, name, stage.mode).clicked() {
+        stage.intents.push(Intent::Command(Command::TogglePlay));
+    }
+    if let Some(frames) = parts::frame_steps(ui) {
+        stage.intents.push(Intent::Command(Command::Step(frames)));
+    }
+    ui.add_space(TIME_BEFORE);
+    let time = stage.session.texts.position.of(stage.player.position());
+    parts::words(ui, time, (TypeRole::Body.font(), palette.text_strong), f32::INFINITY);
+    ui.add_space(TIME_AFTER);
+    let mut has_room = true;
+    let mut fits = |ui: &Ui, width: f32| {
+        has_room &= ui.available_width() >= width;
+        has_room
+    };
+    let set_start = Button::secondary(t!("trim.set_start")).bar().key_hint("I");
+    if fits(ui, set_start.width(ui)) && set_start.show(ui).clicked() {
+        stage.intents.push(Intent::Command(Command::SetIn));
+    }
+    let set_end = Button::secondary(t!("trim.set_end")).bar().key_hint("O");
+    if fits(ui, ROW_GAP + set_end.width(ui)) && set_end.show(ui).clicked() {
+        stage.intents.push(Intent::Command(Command::SetOut));
+    }
+    let looping = Button::secondary(t!("trim.loop"))
+        .bar()
+        .pressed(stage.switches.loops)
+        .tooltip(t!("trim.loop_tip"));
+    if fits(ui, ROW_GAP + looping.width(ui)) && looping.show(ui).clicked() {
+        stage.intents.push(Intent::Loop(!stage.switches.loops));
+    }
+    let separator = 2.0 * SEPARATOR_MARGIN + 1.0;
+    let speed = stage.player.speed();
+    if fits(ui, 2.0 * ROW_GAP + separator + parts::speeds_width(ui, SPEEDS_LOOK, speed)) {
+        parts::separator(ui, SEPARATOR_MARGIN);
+        if let Some(speed) = parts::speeds(ui, SPEEDS_LOOK, speed, stage.sliders) {
+            stage.intents.push(Intent::Speed(speed));
+        }
+    }
 }
 
 /// Both the direct cut and the dedicated editor use the same save guards and confirmation.
@@ -292,5 +351,19 @@ pub(super) fn saves(ui: &mut Ui, stage: &mut Stage<'_>, cut: Button<'_>, new: Bu
     }
     if save(ui, new, parts::SAVE_NEW_TIP.get()) {
         stage.intents.push(Intent::SaveNew);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rows_of;
+
+    #[test]
+    fn what_does_not_fit_in_one_row_stands_in_more() {
+        let needs = (480.0, 170.0);
+        assert_eq!(
+            [650.0, 649.0, 480.0, 479.0, 100.0].map(|own| rows_of(needs, own)),
+            [1, 2, 2, 3, 3]
+        );
     }
 }

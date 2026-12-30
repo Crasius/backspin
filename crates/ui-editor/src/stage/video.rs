@@ -1,5 +1,5 @@
 //! The picture: inside the picture panel ([`Frame::Panel`], the panel drawn by
-//! [`super::parts::panels`]), or alone over the whole stage in full screen ([`Frame::Bare`]); the
+//! [`super::parts::panel`]), or alone over the whole stage in full screen ([`Frame::Bare`]); the
 //! clip in it as large as its aspect allows ("contain", UL-11; the panel's ground shows beside a
 //! clip of another aspect; a clip only slivers off the panel's aspect covers it, `ui_player::fit`),
 //! its skeleton while it opens, and the state of a clip that does not play, with its reason and its

@@ -1,7 +1,6 @@
 use backspin_contract::drawing::Color;
 use backspin_contract::view::{Pads, Sides, Space};
 
-use super::{Example, example};
 use crate::view::{Painted, Roomed, View, row, small, stack};
 
 /// Keys as they look on a keyboard: `keycaps("Ctrl+Shift+R")`.
@@ -18,8 +17,4 @@ pub fn keycaps(own: impl AsRef<str>) -> View {
             .corners(4.0)
     };
     row(own.as_ref().split('+').map(cap).collect::<Vec<_>>()).gap(Space::Tiny)
-}
-
-pub(super) fn examples() -> Vec<Example> {
-    vec![example("three keys", keycaps("Ctrl+Shift+R")), example("one", keycaps("F9"))]
 }

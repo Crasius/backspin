@@ -12,11 +12,13 @@
 //!   the gate is open: the game in front, depth recorded, the typing guard not holding. When
 //!   the gate closes, every key that is not at rest gets a depth of 0, as a held key gets a
 //!   release; when it opens, the keys that are pressed then are stored with what the keyboard
-//!   last said. When the typing guard trips, the depth samples of the erased time go with the
-//!   key samples. The window thread sees another program in front with a report of its own or at
-//!   its next poll, and a key that is pressed a little makes no such report, so the thread that
-//!   reads the keyboard says what it sees with its reports ([`DepthWriter::look`]): the gate is
-//!   closed as well while that is not the game.
+//!   last said in the game. What it says while another program is in front is not even
+//!   remembered, so after a return every key is at rest until its next report. When the typing
+//!   guard trips, the depth samples of the erased time go with the key samples. The window thread
+//!   sees another program in front with a report of its own or at its next poll, and a key that is
+//!   pressed a little makes no such report, so the thread that reads the keyboard says what it
+//!   sees with its reports ([`DepthWriter::look`]): the gate is closed as well while that is not
+//!   the game.
 //! - **Changes only**, with the dead band of [`crate::analog::stores`], and at most one sample
 //!   per key and millisecond: a value that comes in a millisecond that already has one of its
 //!   key replaces it. So an 8 kHz board costs what a 1 kHz board costs.
@@ -41,6 +43,15 @@ use crate::analog::{Decoder, LiveRule, stores};
 use crate::sample::DepthSample;
 use crate::track::{DepthState, Track};
 
+/// What the window thread's gate is made of: whether it is open, whether the game is in front, and
+/// the capture set.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Gate {
+    pub open: bool,
+    pub in_front: bool,
+    pub keys: KeySet,
+}
+
 /// The depth ring and what its writers know (module doc). It lives in the log's mutex.
 pub(super) struct DepthLog {
     ring: Box<[DepthSample]>,
@@ -50,13 +61,14 @@ pub(super) struct DepthLog {
     /// The state the samples the ring gave up left behind: the state before its oldest sample.
     base: DepthState,
     span_ms: u32,
-    /// The window thread's gate, and whether the keyboard's thread last saw another program in
+    /// The window thread's gate, and whether that thread and the keyboard's last saw the game in
     /// front.
     gate: bool,
-    away: bool,
+    in_front: bool,
+    seen: bool,
     /// The capture set.
     keys: KeySet,
-    /// What the keyboard last said of each key of the capture set, stored or not.
+    /// What the keyboard last said of each key of the capture set in the game, stored or not.
     current: [u16; 256],
     /// What the ring last holds of each key.
     stored: [u16; 256],
@@ -76,7 +88,8 @@ impl DepthLog {
             base: DepthState::default(),
             span_ms,
             gate: false,
-            away: false,
+            in_front: false,
+            seen: true,
             keys: KeySet::EMPTY,
             current: [0; 256],
             stored: [0; 256],
@@ -173,7 +186,7 @@ impl DepthLog {
 
     /// A report at `t_ms` says `key` is pressed `depth` deep.
     pub(super) fn take(&mut self, t_ms: u32, key: KeyPos, depth: u16) {
-        if !self.keys.contains(key) {
+        if !self.is_game() || !self.keys.contains(key) {
             return;
         }
         if let Some(current) = self.current.get_mut(usize::from(key.index())) {
@@ -203,22 +216,27 @@ impl DepthLog {
         }
     }
 
-    const fn is_open(&self) -> bool {
-        self.gate && !self.away
+    const fn is_game(&self) -> bool {
+        self.in_front && self.seen
     }
 
-    /// What the keyboard's thread sees in front at `t_ms` (module doc, The keys' gate).
+    const fn is_open(&self) -> bool {
+        self.gate && self.is_game()
+    }
+
+    /// Whether the keyboard's thread sees the game in front at `t_ms` (module doc, The keys' gate).
     fn look(&mut self, t_ms: u32, in_front: bool) {
-        if self.away != in_front {
-            return;
+        if self.seen && !in_front {
+            self.forget(t_ms);
         }
-        if self.is_open() {
-            self.rest_all(t_ms);
-        }
-        self.away = !in_front;
-        if self.is_open() {
-            self.show_pressed(t_ms);
-        }
+        self.seen = in_front;
+    }
+
+    /// Another program is in front from `t_ms` on: every key is at rest, and nothing is known of
+    /// it.
+    fn forget(&mut self, t_ms: u32) {
+        self.current = [0; 256];
+        self.rest_all(t_ms);
     }
 
     /// Stores what the keyboard last said of the keys that are pressed.
@@ -231,12 +249,15 @@ impl DepthLog {
         }
     }
 
-    /// Opens or closes the gate at `t_ms`, for the capture set `keys` (module doc, The keys'
-    /// gate).
-    pub(super) fn set_gate(&mut self, t_ms: u32, open: bool, keys: KeySet) {
+    /// Opens or closes the gate at `t_ms` (module doc, The keys' gate).
+    pub(super) fn set_gate(&mut self, t_ms: u32, Gate { open, in_front, keys }: Gate) {
         if self.is_open() {
             self.rest_all(t_ms);
         }
+        if self.in_front && !in_front {
+            self.forget(t_ms);
+        }
+        self.in_front = in_front;
         if keys != self.keys {
             self.keys = keys;
             for index in 0..=u8::MAX {
@@ -344,9 +365,9 @@ impl DepthWriter {
         carried
     }
 
-    /// Whether the recorded game is in front at `at`, asked after a wait brought reports and before
-    /// they are handed over: while it is not, no key's depth is stored (module doc, The keys'
-    /// gate).
+    /// Whether the reports a wait brought by `at` came while the recorded game was in front, said
+    /// before they are handed over: while they did not, no key's depth is stored (module doc, The
+    /// keys' gate).
     pub fn look(&mut self, at: Timestamp, in_front: bool) {
         let t_ms = self.shared.ms(at);
         if let Some(mut log) = self.shared.depth() {

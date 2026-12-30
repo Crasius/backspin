@@ -33,6 +33,7 @@ pub mod display;
 mod evidence;
 pub mod pacer;
 mod platform;
+mod pool;
 pub mod programs;
 pub mod proof;
 mod running;
@@ -42,9 +43,10 @@ pub mod watcher;
 
 pub use display::{ColourDue, ColourWatch};
 pub use pacer::{DELIVERY_ALLOWANCE, FramePacer, Paced, PacerStats};
+pub use pool::CaptureBuffer;
 pub use programs::{RunningProgram, running_programs};
 pub use session::{
-    BorderAccess, CaptureBuffer, CaptureError, CaptureOptions, CaptureSession, CaptureStats,
-    CaptureTarget, CapturedFrame, SessionSetup, TargetVisibility, exclusive_fullscreen,
+    BorderAccess, CaptureError, CaptureOptions, CaptureSession, CaptureStats, CaptureTarget,
+    CapturedFrame, SessionSetup, TargetVisibility, exclusive_fullscreen,
 };
 pub use watcher::{FocusSource, GameSighting, GameWatcher, SCAN_INTERVAL, WatchEvent};

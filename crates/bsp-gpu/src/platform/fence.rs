@@ -76,10 +76,16 @@ impl Fence {
 
     /// Sets a mark behind everything queued so far, and sends all of it to the card.
     pub(crate) fn mark(&mut self, device: &GpuDevice) -> Result<u64, GpuError> {
+        let mark = self.queue_mark()?;
+        device.flush();
+        Ok(mark)
+    }
+
+    /// Sets a mark behind everything queued so far, which reaches the card with the next flush.
+    pub(crate) fn queue_mark(&mut self) -> Result<u64, GpuError> {
         self.marks += 1;
         // SAFETY: a fence of this context's device; the values only grow.
         unsafe { self.context.Signal(&self.count, self.marks) }.context("Signal")?;
-        device.flush();
         Ok(self.marks)
     }
 

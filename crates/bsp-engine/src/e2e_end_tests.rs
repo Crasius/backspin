@@ -76,7 +76,11 @@ fn e2e_a_recording_that_ends_with_its_stages_holds_the_last_frame_and_the_last_t
     };
     seam::after_each_item(Some(Box::new(ends)));
     let first = pattern_surface(&path.device, size, FPS + 20);
-    path.hand_on(&first, size, Timestamp::from_hns(i64::from(FPS + 20) * 10_000_000 / 60));
+    path.hand_on(
+        CaptureBuffer::of(first),
+        size,
+        Timestamp::from_hns(i64::from(FPS + 20) * 10_000_000 / 60),
+    );
     is_busy.recv().unwrap();
     let Some(Stage::Whole(video)) = path.stage.take() else { unreachable!("the whole path") };
     let shared = (Arc::clone(&path.ring), Arc::clone(&path.specs));

@@ -3,7 +3,6 @@
 //! `cargo test -p bsp-capture --test pattern_capture -- --ignored --nocapture --test-threads 1`.
 
 use std::collections::VecDeque;
-use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 
 use bsp_capture::{CaptureOptions, CaptureSession, CaptureTarget, CapturedFrame, TargetVisibility};
@@ -137,16 +136,16 @@ fn a_new_size_waits_for_the_frames_on_their_way() {
     let waiting = session.stats();
     assert!(held.iter().all(|(counter, frame)| *counter == read(frame)), "the pictures stay");
     drop(held);
-    let followed = session.stats();
     window.show(Phase::Counter);
     let resized = frames.recv().unwrap();
+    let followed = session.stats();
     println!("waiting {waiting:?}\nfollowed {followed:?}");
-    assert_eq!((waiting.recreations, followed.recreations), (0, 1), "when the last one came back");
+    assert_eq!((waiting.recreations, followed.recreations), (0, 1), "once the last one was back");
     assert!(waiting.withheld > 0 && surface(&resized) == (640, 360));
     assert!(read(&resized).is_some());
     drop(resized);
     drop(frames);
-    assert_eq!(session.stop().unwrap().overdue, 0);
+    assert_eq!(session.stop().unwrap().pools, 0);
     window.close().unwrap();
 }
 
@@ -235,47 +234,45 @@ fn surface(frame: &CapturedFrame) -> (u32, u32) {
     texture_size(frame.buffer.texture())
 }
 
-/// Regression: a stop closed the pool under the frames the video thread still read. The consumer
-/// here gives them back when the sink is gone, as the engine's does.
+/// Regression: a stop or a rebuild closed the pool under the frames the video thread still read, at
+/// first at once, then after it had held up whoever stopped it for a second. A frame that is out keeps
+/// its pool, and the last one that comes back closes it.
 #[test]
 #[ignore = "gpu: opens a pattern window and captures it through Windows.Graphics.Capture"]
-fn a_stop_ends_the_sink_and_then_waits_for_the_frames_on_their_way() {
+fn a_pool_that_has_to_go_goes_with_its_last_frame_and_nobody_waits_for_it() {
     let fps = FrameRate::fps(60);
     let window = PatternWindow::open((640, 360), fps).unwrap();
     let device = display_device().unwrap();
     let mut readback = Readback::new(&device).unwrap();
+    let mut read = move |frame: &CapturedFrame| {
+        let size = frame.size;
+        readback.read(frame.buffer.texture(), size.width, size.height, decode_counter).unwrap()
+    };
     let mut options = CaptureOptions::for_rate(fps);
-    options.buffers = 5;
-    let (session, frames) = to_this_thread(&device, &window, options);
-    let (full_tx, full_rx) = mpsc::channel();
-    let out = Arc::new(());
-    let is_out = Arc::clone(&out);
-    let consumer = std::thread::spawn(move || {
-        let mut held = VecDeque::new();
-        for frame in frames {
-            // The token goes before its frame, so none is left when every frame is back.
-            held.push_back((Arc::clone(&is_out), frame));
-            if held.len() == 4 {
-                held.pop_front();
-                full_tx.send(()).unwrap();
-            }
-        }
-        // The sink is gone, and the session waits.
-        drop(is_out);
-        let read = held.iter().map(|(_, frame)| {
-            let (width, height) = (frame.size.width, frame.size.height);
-            readback.read(frame.buffer.texture(), width, height, decode_counter).unwrap()
-        });
-        read.collect::<Vec<_>>()
-    });
-    full_rx.recv().unwrap();
-    let stats = session.stop().unwrap();
-    assert_eq!(Arc::strong_count(&out), 1, "every frame is back");
-    let pictures = consumer.join().unwrap();
+    options.buffers = 4;
+    let (mut session, frames) = to_this_thread(&device, &window, options);
+    let three = |read: &mut dyn FnMut(&CapturedFrame) -> Option<u32>| {
+        let held: Vec<_> = frames.iter().take(3).map(|frame| (read(&frame), frame)).collect();
+        assert!(held.iter().all(|(counter, _)| counter.is_some()));
+        held
+    };
+    let mut former = three(&mut read);
+    // This thread holds the frames: a rebuild that waited for them would not come back.
+    session.rebuild().unwrap();
+    assert_eq!(session.stats().pools, 2);
+    // The new session brings pictures while the old one's stay.
+    let later = frames.iter().skip(4).take(30).filter_map(|frame| read(&frame)).last();
+    assert!(former.iter().all(|(counter, frame)| *counter == read(frame) && later > *counter));
+    let last = former.pop();
+    drop(former);
+    assert_eq!(session.stats().pools, 2, "one is still out");
+    drop(last);
+    assert_eq!(session.stats().pools, 1);
+
+    let held = three(&mut read);
+    assert_eq!(session.stop().unwrap().pools, 1);
+    assert!(held.iter().all(|(counter, frame)| *counter == read(frame)), "the pictures stay");
     window.close().unwrap();
-    println!("stats {stats:?}\npictures {pictures:?}");
-    assert_eq!(stats.overdue, 0);
-    assert!(pictures.windows(2).all(|pair| pair[0].is_some() && pair[0] < pair[1]));
 }
 
 /// A session on `window` that hands its frames to the test's thread.

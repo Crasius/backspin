@@ -1160,6 +1160,7 @@ dependencies = [
  "bsp-i18n",
  "bsp-integration",
  "bsp-model",
+ "bsp-sqlite",
  "bsp-testkit",
  "serde",
  "serde_json",

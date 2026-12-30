@@ -31,7 +31,11 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     ("bsp-testkit", &["bsp-model"], &[]),
     ("bsp-ring", &["bsp-model"], &["bsp-testkit"]),
     ("bsp-sqlite", &[], &[]),
-    ("bsp-store", &["backspin-contract", "bsp-model", "bsp-integration"], &["bsp-testkit"]),
+    (
+        "bsp-store",
+        &["backspin-contract", "bsp-model", "bsp-integration", "bsp-sqlite"],
+        &["bsp-testkit"],
+    ),
     ("bsp-input", &["backspin-contract", "bsp-model"], &["bsp-testkit"]),
     ("bsp-ipc", &["backspin-contract", "bsp-model"], &["bsp-testkit"]),
     ("bsp-integration", &["bsp-model"], &[]),

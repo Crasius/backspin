@@ -16,7 +16,7 @@ use serde_json::{Map, Value};
 
 use super::ops::{self, file_stem_for};
 use super::patch::{BROUGHT_BACK, came_back, raise_version};
-use super::{ClipEntry, input, picture, read_listed};
+use super::{ClipEntry, catalogue, input, picture, read_listed};
 use crate::{AppPaths, atomic};
 
 /// Held from the choice of a name until its sidecar stands: two clips of one name that join at once
@@ -59,6 +59,7 @@ pub fn add_remote(
         atomic::write(&input::input_path(&video_path), input)?;
     }
     atomic::write_json(&video_path.with_extension("json"), &Value::Object(file))?;
+    catalogue::step(&[&video_path]);
     read_listed(&video_path)
 }
 

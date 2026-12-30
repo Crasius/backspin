@@ -29,6 +29,7 @@ use bsp_model::ids::ClipId;
 use serde::Deserialize as _;
 use serde_json::{Map, Value};
 
+use super::catalogue;
 use super::lock::{self, ClipLock};
 use crate::{at_path, atomic};
 
@@ -73,7 +74,11 @@ pub(super) fn patch_copy_within(
     wait: Option<Duration>,
 ) -> io::Result<bool> {
     let _lock = ClipLock::take_within(clip, wait)?;
-    patch_file(sidecar_path, clip, patch)
+    let has_changed = patch_file(sidecar_path, clip, patch)?;
+    if has_changed {
+        catalogue::step(&[&sidecar_path.with_extension("mp4")]);
+    }
+    Ok(has_changed)
 }
 
 /// [`patch_copy`]'s change of the file; the caller holds the clip's lock.
@@ -137,16 +142,18 @@ pub fn patch_brought_back(
     let _lock = ClipLock::take(clip)?;
     let mut file = read_object(sidecar_path, clip)?;
     let was = file.get(BROUGHT_BACK).and_then(Value::as_bool).unwrap_or(false);
-    if was == brought_back {
-        return Ok(false);
+    if was != brought_back {
+        if brought_back {
+            file.insert(BROUGHT_BACK.to_owned(), Value::Bool(true));
+        } else {
+            file.remove(BROUGHT_BACK);
+        }
+        atomic::write_json(sidecar_path, &Value::Object(file))?;
     }
-    if brought_back {
-        file.insert(BROUGHT_BACK.to_owned(), Value::Bool(true));
-    } else {
-        file.remove(BROUGHT_BACK);
-    }
-    atomic::write_json(sidecar_path, &Value::Object(file))?;
-    Ok(true)
+    // Also when the file says so already: a storage calls this once the video is back or before it
+    // goes, and nobody else says that the video came.
+    catalogue::step(&[&sidecar_path.with_extension("mp4")]);
+    Ok(was != brought_back)
 }
 
 /// The sidecar field [`patch_brought_back`] writes.

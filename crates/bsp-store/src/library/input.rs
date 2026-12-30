@@ -17,7 +17,8 @@
 //!   writes the mark: [`remove_input`] and [`super::replace_video`]. Nothing takes it back, because
 //!   every companion a clip gets after it was saved is made from the one it has. So a removal
 //!   writes the mark first and deletes second: a process that dies in between leaves a marked clip
-//!   with its file, which no add-on sends or brings back, and the next scan deletes the file.
+//!   with its file, which no add-on sends or brings back, and the next look at the folders deletes
+//!   the file.
 //! - **No companion is a state**, not an error: clips from before the input layer, clips of a
 //!   game whose input recording is off. A companion alone is no clip; the scan never looks at
 //!   one.
@@ -27,8 +28,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::ClipEntry;
+use bsp_model::ids::ClipId;
+
 use super::lock::{self, ClipLock, Held};
+use super::{ClipEntry, catalogue};
 use crate::{at_path, atomic};
 
 /// The companion's file extension, without the dot (module doc).
@@ -56,22 +59,19 @@ pub fn remove_input(entry: &ClipEntry) -> io::Result<ClipEntry> {
         }
         return Err(error);
     }
+    catalogue::step(&[&entry.video_path]);
     Ok(ClipEntry { sidecar, ..entry.clone() })
 }
 
 /// Deletes the companion a removal left when its process died (module doc, Removed for good). A
-/// clip another writer holds, or a file that cannot go, is the next scan's.
-pub(super) fn finish_removal(entry: &ClipEntry) {
-    let path = input_path(&entry.video_path);
-    if !entry.sidecar.input_removed || !path.exists() {
-        return;
-    }
-    let finished = ClipLock::take_within(entry.id, Some(Duration::ZERO)).and_then(|_lock| {
-        let now = lock::read_now(&entry.sidecar_path, entry.id)?;
-        if now.input_removed { delete(&path) } else { Ok(()) }
+/// clip another writer holds, or a file that cannot go, is the next look's.
+pub(super) fn finish_removal(clip: ClipId, video: &Path) {
+    let finished = ClipLock::take_within(clip, Some(Duration::ZERO)).and_then(|_lock| {
+        let now = lock::read_now(&video.with_extension("json"), clip)?;
+        if now.input_removed { delete(&input_path(video)) } else { Ok(()) }
     });
     if let Err(error) = finished {
-        tracing::warn!("The removed input track of clip {} is still here: {error}", entry.id);
+        tracing::warn!("The removed input track of clip {clip} is still here: {error}");
     }
 }
 

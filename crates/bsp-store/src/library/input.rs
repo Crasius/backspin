@@ -42,7 +42,9 @@ use super::catalogue;
 use super::catalogue::Catalogue;
 use super::lock::{self, ClipLock};
 use super::ops::{self, file_name};
-use super::proven::{self, FileIdentity, HeldClip, HeldFile, Swapped, UnderWay, read_own};
+use super::proven::{
+    self, FileIdentity, HeldClip, HeldFile, Noted, Swapped, UnderWay, held, read_own,
+};
 use super::{ClipEntry, NotProven};
 use crate::{at_path, atomic};
 
@@ -187,6 +189,14 @@ impl Part {
         self.held().path()
     }
 
+    /// It as it is written down, once it is whole.
+    fn noted(&self) -> io::Result<Noted> {
+        // The time of a file that is still open for a write is not told for good yet, unless
+        // somebody sets it \[docs: `GetFileTime`, `SetFileTime`\].
+        self.file().set_modified(self.file().metadata()?.modified()?)?;
+        Noted::of(self.file())
+    }
+
     /// Gives it the name `to`, where no file may be. It still goes with this ([`Self::stays`]).
     fn rename(&mut self, to: &Path) -> io::Result<()> {
         let held = self.held.as_mut().expect("a part is held until its clip has it");
@@ -212,16 +222,13 @@ fn staged_path(video: &Path) -> io::Result<PathBuf> {
     Ok(atomic::temp_path(&input_path(video))?.with_extension(STAGED))
 }
 
-/// Whether a file called `name` is a [`Part`]; every name [`staged_path`] does not give is somebody
-/// else's.
-pub(super) fn is_part(name: &str) -> bool {
-    let parsed = || {
-        let (name, written) =
-            name.strip_prefix('.')?.strip_suffix(STAGED)?.strip_suffix('.')?.rsplit_once('.')?;
-        let stem = name.strip_suffix(EXTENSION)?.strip_suffix('.')?;
-        Some(!stem.is_empty() && is_a_writers(written))
-    };
-    parsed().unwrap_or(false)
+/// The stem of the clip that the [`Part`] called `name` is for; `None` for every name [`staged_path`]
+/// does not give, which is somebody else's file.
+pub(super) fn part_of(name: &str) -> Option<&str> {
+    let (name, written) =
+        name.strip_prefix('.')?.strip_suffix(STAGED)?.strip_suffix('.')?.rsplit_once('.')?;
+    let stem = name.strip_suffix(EXTENSION)?.strip_suffix('.')?;
+    (!stem.is_empty() && is_a_writers(written)).then_some(stem)
 }
 
 /// Whether `written` is `<process>-<number>` as a hidden name of ours says who made it.
@@ -253,7 +260,7 @@ pub fn write_new_with(
     // Only a look can have it, for a moment.
     let _own = ClipLock::take_within(sidecar.id, None)?;
     // The sidecar first: when the program dies in between, the next look gives the clip its track.
-    let under_way = UnderWay::track(sidecar.id, video, part.held())?;
+    let under_way = UnderWay::track(sidecar.id, video, part.path())?;
     let published = ops::publish(&sidecar, video).and_then(|entry| {
         #[cfg(test)]
         catalogue::seams::at(catalogue::seams::Moment::Published);
@@ -310,14 +317,6 @@ pub fn put_back(entry: &ClipEntry, bytes: &[u8]) -> io::Result<bool> {
     }
 }
 
-/// The companion at `path`, held; `None` when there is none.
-fn held(path: &Path) -> io::Result<Option<HeldFile>> {
-    match HeldFile::open(path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        held => held.map(Some).map_err(|error| at_path(error, path)),
-    }
-}
-
 /// A clip's companion while its video is cut (`super::replace`): the cut companion in the old one's
 /// place, the old one kept beside it until the replace is through. Both are held all the time.
 pub(super) struct InputSwap {
@@ -355,12 +354,11 @@ impl InputSwap {
 
     /// Both as they are written down before they move.
     pub(super) fn noted(&self) -> io::Result<Swapped> {
-        let old =
-            self.old.as_ref().map(|(old, aside)| Ok::<_, io::Error>((&**aside, old.identity()?)));
-        let new = self
-            .new
+        let old = self
+            .old
             .as_ref()
-            .map(|(new, from)| Ok::<_, io::Error>((&**from, new.held().identity()?)));
+            .map(|(old, aside)| Ok::<_, io::Error>((&**aside, Noted::of(old.file())?)));
+        let new = self.new.as_ref().map(|(new, from)| Ok::<_, io::Error>((&**from, new.noted()?)));
         Swapped::new(old.transpose()?, new.transpose()?)
     }
 

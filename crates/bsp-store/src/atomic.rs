@@ -86,7 +86,11 @@ pub fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 fn write_durably(temp: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut file = File::create_new(temp)?;
+    fill(&File::create_new(temp)?, bytes)
+}
+
+/// Writes `bytes` to the new `file` and to the disk.
+pub(crate) fn fill(mut file: &File, bytes: &[u8]) -> io::Result<()> {
     file.write_all(bytes)?;
     #[cfg(any(test, feature = "test-support"))]
     if bsp_model::scratch::is_declared() {

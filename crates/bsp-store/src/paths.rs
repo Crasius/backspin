@@ -40,7 +40,7 @@ use bsp_model::game::GameId;
 use bsp_model::profile;
 use bsp_model::settings::StorageSettings;
 
-use crate::library::catalogue;
+use crate::library::catalogue::LAYOUT;
 use crate::platform::{KnownFolder, known_folder, ssd_check};
 
 /// The folder name under each root.
@@ -162,7 +162,7 @@ impl AppPaths {
     /// The library's catalogue ([`crate::library::catalogue`]), which every program of Backspin
     /// writes. A layout of its tables has a file of its own.
     pub fn catalogue_file(&self) -> PathBuf {
-        self.local.join(catalogue::file_name(catalogue::LAYOUT))
+        self.local.join(format!("library-{LAYOUT}.db"))
     }
 
     /// The running long recording, so a crash leaves a record of what to finalise (PL-08).

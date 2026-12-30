@@ -1,7 +1,10 @@
 //! What the files of one clip hold now: the one way a row of the catalogue comes to be. A step of
 //! a writer, a look and a reader without a catalogue all read a clip here, so a row is what the
 //! disk said at one moment, never what a caller remembered. That is also how the disk spells the
-//! names and which volume it was: a folder of the same path may be on another one a moment later.
+//! names and which volume it was: a folder of the same path may be on another one a moment later. The
+//! volume is the one of the clips folder ([`Under`]). A game's folder in it may be the door to another
+//! drive, or to a folder of another name (a junction); its clips are the library's all the same, under
+//! the name the clips folder has for it.
 
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -12,8 +15,9 @@ use bsp_model::clip::Sidecar;
 
 use super::super::picture::{self, Stamp};
 use super::listing::FileStamp;
+use super::names;
 #[cfg(test)]
-use super::seams::{self, volume_serial};
+use super::seams::volume_serial;
 #[cfg(not(test))]
 use crate::platform::volume_serial;
 use crate::platform::{self, FileFacts};
@@ -78,13 +82,43 @@ impl Clip {
     }
 }
 
+/// A folder clips are read in or under, and the volume it was on before.
+pub(super) struct Under<'r> {
+    root: &'r Path,
+    volume: Option<u32>,
+}
+
+impl<'r> Under<'r> {
+    pub fn of(root: &'r Path) -> Self {
+        Self { root, volume: volume_serial(root).ok() }
+    }
+
+    /// The volume the folder was on while a file under it was read from the volume `own`.
+    fn volume_of(&self, own: u32) -> Option<u32> {
+        if self.volume == Some(own) {
+            return self.volume;
+        }
+        let now = volume_serial(self.root).ok();
+        // It is another one since, or the file is behind a junction.
+        now.filter(|now| *now == own || self.volume == Some(*now))
+    }
+
+    /// The volume that has no file at `path`: the same one before it was looked for once more and
+    /// after. A drive that was out for that moment has none.
+    fn volume_without(&self, path: &Path) -> Option<u32> {
+        let volume = volume_serial(self.root).ok()?;
+        let is_sure = File::open(path).is_err_and(|error| is_gone(&error));
+        (is_sure && volume_serial(self.root).ok() == Some(volume)).then_some(volume)
+    }
+}
+
 /// The sidecar of the clip whose video is, or was, at `video`.
 pub(super) fn sidecar_path(video: &Path) -> PathBuf {
     video.with_extension("json")
 }
 
-/// Reads the clip whose video is, or was, at `video`, in or under the folder `root`.
-pub(super) fn read(video: &Path, root: &Path) -> Read {
+/// Reads the clip whose video is, or was, at `video`, in or under the folder `under`.
+pub(super) fn read(video: &Path, under: &Under<'_>) -> Read {
     let path = sidecar_path(video);
     let name = |path: Option<&OsStr>| path.unwrap_or_default().to_string_lossy().into_owned();
     let given = |disk, volume| {
@@ -94,21 +128,24 @@ pub(super) fn read(video: &Path, root: &Path) -> Read {
     let (file, facts) = match open(&path) {
         Ok(own) => own,
         Err(error) if is_gone(&error) => {
-            return given(OnDisk::Nothing, volume_without(&path, root));
+            return given(OnDisk::Nothing, under.volume_without(&path));
         }
         Err(error) => return given(OnDisk::Unreadable(error.to_string()), None),
     };
-    let volume = Some(facts.volume);
-    // A test says itself which volume a folder is on.
-    #[cfg(test)]
-    let volume = seams::volume_of(root, || volume);
-    let own = given(OnDisk::Nothing, volume);
+    let own = given(OnDisk::Nothing, under.volume_of(facts.volume));
     let own = match platform::spelled(&file) {
-        Some(path) => Read {
-            stem: name(path.file_stem()),
-            folder: name(path.parent().and_then(Path::file_name)),
-            ..own
-        },
+        Some(path) => {
+            // Behind a junction or a link it has another name, by which nobody finds it here.
+            let spelled = |of: String, spelled| {
+                let spelled = name(spelled);
+                if names::key(&spelled) == names::key(&of) { spelled } else { of }
+            };
+            Read {
+                stem: spelled(own.stem, path.file_stem()),
+                folder: spelled(own.folder, path.parent().and_then(Path::file_name)),
+                ..own
+            }
+        }
         None => own,
     };
     Read { disk: read_opened(video, (&file, FileStamp::of(&facts))), ..own }
@@ -156,14 +193,6 @@ fn read_up_to(file: &File, len: u64, limit: u64) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::with_capacity(usize::try_from(len.min(limit)).unwrap_or(0));
     file.take(limit).read_to_end(&mut bytes)?;
     Ok(bytes)
-}
-
-/// The volume that has no file at `path`, which is in or under `root`: the same one before it was
-/// looked for once more and after. A drive that was out for that moment has none.
-fn volume_without(path: &Path, root: &Path) -> Option<u32> {
-    let volume = volume_serial(root).ok()?;
-    let is_sure = File::open(path).is_err_and(|error| is_gone(&error));
-    (is_sure && volume_serial(root).ok() == Some(volume)).then_some(volume)
 }
 
 /// The file is not there, or its folder is not.

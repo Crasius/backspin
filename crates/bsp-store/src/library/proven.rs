@@ -9,13 +9,13 @@
 //!   the disk says now: the id in the sidecar. There are three answers, yes, no and "cannot tell"
 //!   ([`NotProven`]), and only a yes lets anybody touch a file. A sidecar that somebody has open, or
 //!   that a later Backspin wrote in a way this one does not read, is no "no".
-//! - **A file without an id of its own** (a video, a picture, an input track) is told by what it is
-//!   ([`FileIdentity`]), noted while it was the clip's: so what a program left between two files can be
-//!   ended after it died ([`under_way`]).
+//! - **A file without an id of its own** (a video, a picture, an input track) is told by what it is:
+//!   as long as a program lives by its number ([`FileIdentity`]), and after it died by its length and its
+//!   last write ([`Noted`]). So what it left between two files can be ended ([`under_way`]).
 
 mod under_way;
 
-use std::fs::{File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read as _};
 use std::os::windows::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
@@ -34,12 +34,11 @@ use super::lock::ClipLock;
 use super::scan::of_video;
 use crate::{at_path, platform};
 
-pub(super) use under_way::{Change, Swapped, UnderWay, end_all, end_of, is_note};
+pub(super) use under_way::{Change, Swapped, UnderWay, end_all, end_of, end_rename_of, is_note};
 
-/// Which file one is, whatever it is called: two of these are equal only when they are of one file.
-/// It can be written down and compared after a program died.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+/// Which file one is, whatever it is called: two of these are equal only when they are of one file. What
+/// was written into it since is not in it ([`Noted`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileIdentity {
     /// Its volume and its number there, which it keeps for its life.
     Number { volume: u32, number: u64 },
@@ -57,21 +56,34 @@ impl FileIdentity {
         })
     }
 
-    /// Whether it is the file that was `noted` before it took another one's place. Windows gives it that
-    /// one's time of creation there \[docs: `ReplaceFileW`\].
-    pub(super) fn is_replacing(self, noted: Self) -> bool {
-        match (self, noted) {
-            (
-                Self::Looks { volume, len, created: _, written },
-                Self::Looks { volume: its_volume, len: its_len, created: _, written: its_written },
-            ) => (volume, len, written) == (its_volume, its_len, its_written),
-            _ => self == noted,
-        }
-    }
-
     /// The one of the file at `path`, which stands in nobody's way for it.
     pub fn at(path: &Path) -> io::Result<Self> {
         Self::of(&platform::open_to_ask(path)?)
+    }
+}
+
+/// A file as it was written down: how long it was and when it was written last. A rename leaves both
+/// as they are, and so does a copy to another drive, where the numbers are others. A write into it
+/// changes them, and then nobody knows whether it is still what was noted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Noted {
+    len: u64,
+    written: u64,
+}
+
+impl Noted {
+    pub fn of(file: &File) -> io::Result<Self> {
+        let platform::FileFacts { len, written, .. } = platform::file_facts(file)?;
+        Ok(Self { len, written })
+    }
+
+    /// The one of the file at `path`, which stands in nobody's way for it; `None` when none is there.
+    pub fn at(path: &Path) -> io::Result<Option<Self>> {
+        match platform::open_to_ask(path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            opened => opened.and_then(|own| Self::of(&own)).map(Some),
+        }
+        .map_err(|error| at_path(error, path))
     }
 }
 
@@ -160,16 +172,11 @@ impl HeldFile {
     }
 }
 
-/// The file `own` at `path`, held; `None` when none is there. Another one there is an error.
-pub(super) fn held_as(path: &Path, own: FileIdentity) -> io::Result<Option<HeldFile>> {
-    let held = match HeldFile::open(path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        held => held.map_err(|error| at_path(error, path))?,
-    };
-    if held.identity()?.is_replacing(own) {
-        Ok(Some(held))
-    } else {
-        Err(at_path(io::Error::other("it is another file now"), path))
+/// The file at `path`, held; `None` when there is none.
+pub(super) fn held(path: &Path) -> io::Result<Option<HeldFile>> {
+    match HeldFile::open(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        held => held.map(Some).map_err(|error| at_path(error, path)),
     }
 }
 
@@ -259,6 +266,20 @@ impl From<NotProven> for io::Error {
 pub(super) fn read_own(clip: ClipId, video: &Path) -> Result<Sidecar, NotProven> {
     let opened = File::open(video.with_extension("json"));
     own_sidecar(clip, video, opened, |own| own).map(|(_file, own)| own)
+}
+
+/// Whose the sidecar beside `video` is; `None` when there is none.
+pub(super) fn owner(video: &Path) -> io::Result<Option<ClipId>> {
+    #[derive(Deserialize)]
+    struct Own {
+        id: ClipId,
+    }
+    let path = video.with_extension("json");
+    let read = match fs::read(&path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        read => read.and_then(|bytes| Ok(serde_json::from_slice::<Own>(&bytes)?.id)),
+    };
+    read.map(Some).map_err(|error| at_path(error, &path))
 }
 
 /// [`read_own`], and the sidecar is held.

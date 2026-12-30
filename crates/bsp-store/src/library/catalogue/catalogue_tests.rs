@@ -711,14 +711,14 @@ fn a_damaged_catalogue_is_made_anew_once_nobody_has_it_open() {
     assert_eq!(anew.clips.len(), 1);
 }
 
-/// The file of a layout before this one is of no use to anybody after an update.
+/// The catalogue of 0.8.0 is of no use to anybody after an update, also when it does not read.
 #[test]
-fn a_new_catalogue_takes_the_ones_before_it_away() {
+fn a_look_takes_the_catalogue_of_before_away() {
     let scratch = Scratch::new("catalogue-before");
     let paths = scratch.paths();
     let folder = paths.catalogue_file().parent().unwrap().to_owned();
     fs::create_dir_all(&folder).unwrap();
-    let left = ["library-1.db", "library-1.db-wal", "library-2.db"].map(|own| folder.join(own));
+    let left = ["library-1.db", "library-1.db-wal"].map(|own| folder.join(own));
     for own in &left {
         fs::write(own, b"rows").unwrap();
     }

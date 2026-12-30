@@ -8,8 +8,9 @@
 //!   no process opens what another one is about to take away.
 //! - **Another layout** is another file: [`LAYOUT`] is part of the name
 //!   (`crate::AppPaths::catalogue_file`), so a program of an older version that still runs keeps
-//!   its own and neither misreads the other's. Whoever makes the file of a layout takes those of the
-//!   ones before away.
+//!   its own and neither misreads the other's.
+//! - **The catalogue of 0.8.0** ([`BEFORE`]) held one thing that is nowhere else: the renames that were
+//!   under way. A look ends those whose program died, and then the file goes ([`end_before`]).
 //! - **A damaged file**, or one that is no catalogue, is deleted and made anew, both under the mutex.
 //!   Windows refuses the delete while any process has it open. Then this process does without a
 //!   catalogue for this question ([`super::Catalogue`], Without a catalogue), and whoever asks next
@@ -21,13 +22,17 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use bsp_model::ids::ClipId;
 use bsp_sqlite::{Access, Database, Error, Row};
 
-use super::names;
+use super::super::proven;
+use super::{names, rows};
 use crate::platform::HeldMutex;
 
 /// The layout of the tables; rises with every change of them or of what a column holds.
 pub(crate) const LAYOUT: i64 = 3;
+/// What the file was called in 0.8.0.
+const BEFORE: &str = "library-1.db";
 /// How long a step or a read waits for another process's transaction (our own bound: one is over
 /// in milliseconds).
 const BUSY: Duration = Duration::from_secs(2);
@@ -73,11 +78,6 @@ CREATE TABLE sidecars(file INTEGER PRIMARY KEY, words BLOB NOT NULL);
 CREATE TABLE left_behind(id BLOB PRIMARY KEY, seq INTEGER NOT NULL) WITHOUT ROWID;
 CREATE INDEX left_by_seq ON left_behind(seq);
 ";
-
-/// What the catalogue's file is called in `layout`.
-pub(crate) fn file_name(layout: i64) -> String {
-    format!("library-{layout}.db")
-}
 
 /// Opens the catalogue at `path`, making it when it is missing or anew when it is damaged.
 pub(super) fn open(path: &Path) -> io::Result<Database> {
@@ -147,13 +147,55 @@ fn open_whole(path: &Path) -> Result<Database, Error> {
             }
             Error::damaged(format!("no tables can be made in it: {error}"))
         })?;
-        // What a Backspin before the catalogue kept in its place, and the catalogues before this one.
+        // What a Backspin before the catalogue kept in its place.
         let _none_there = fs::remove_file(path.with_file_name("library-index.json"));
-        for before in 1..LAYOUT {
-            let _in_use = remove(&path.with_file_name(file_name(before)));
-        }
     }
     Ok(database)
+}
+
+/// Ends the renames that the catalogue of 0.8.0 beside the one at `path` says are under way, and
+/// deletes it once there is none. A clip whose folder is away, or that a program has, waits for the
+/// next look, and so does a file that somebody has open.
+pub(super) fn end_before(path: &Path) {
+    let before = path.with_file_name(BEFORE);
+    if !before.exists() {
+        return;
+    }
+    match end_renames_in(&before) {
+        Ok(false) => {}
+        Err(error) if !error.is_damaged() => {
+            tracing::warn!("The library's catalogue of before: {error}");
+        }
+        Ok(true) | Err(_) => {
+            if let Err(error) = remove(&before) {
+                tracing::warn!("The library's catalogue of before stays for now: {error}");
+            }
+        }
+    }
+}
+
+/// Ends the renames in the catalogue at `path`; whether none is left.
+fn end_renames_in(path: &Path) -> Result<bool, Error> {
+    let database = Database::open(path, Access::Write, BUSY)?;
+    let mut under_way: Vec<(ClipId, PathBuf, PathBuf)> = Vec::new();
+    database.prepare("SELECT id, was, becomes FROM renames")?.rows(&[], |row| {
+        let path = |at| PathBuf::from(row.text(at));
+        under_way.extend(rows::id(row, 0).map(|clip| (clip, path(1), path(2))));
+        Ok::<(), Error>(())
+    })?;
+    let mut is_over = true;
+    for (clip, was, becomes) in under_way {
+        let ended = proven::end_rename_of(clip, &was, &becomes).unwrap_or_else(|error| {
+            tracing::warn!("The rename of clip {clip} waits for the next look: {error}");
+            false
+        });
+        if ended {
+            let own = "DELETE FROM renames WHERE id = ?1";
+            database.prepare(own)?.run(&[rows::blob(clip).as_slice().into()])?;
+        }
+        is_over &= ended;
+    }
+    Ok(is_over)
 }
 
 /// Deletes the catalogue at `path` with its journal; fails while anybody has it open.

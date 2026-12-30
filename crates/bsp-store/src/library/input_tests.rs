@@ -336,7 +336,7 @@ fn a_look_leaves_the_files_nobody_here_made() {
         fs::write(own, b"the user's").unwrap();
     }
     let made = staged_path(&entry.video_path).unwrap();
-    assert!(is_part(made.file_name().unwrap().to_str().unwrap()));
+    assert!(part_of(made.file_name().unwrap().to_str().unwrap()).is_some());
 
     scan(&Catalogue::of(&scratch.paths()));
     let gone: Vec<_> = files.iter().filter(|own| !own.exists()).collect();

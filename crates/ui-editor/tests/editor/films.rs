@@ -200,7 +200,7 @@ fn the_look_of_a_clip_is_used_for_all_games_and_undone() {
     click(&mut rig, Role::MenuItem, "All games");
     rig.settle_on_label("Undo");
     assert!(rig.harness.query_by_label("Used for All games").is_some());
-    let keeps = "All games use this now. Counter-Strike 2 keeps its own look.";
+    let keeps = "Counter-Strike 2 keeps its own look.";
     assert!(rig.harness.query_by_label(keeps).is_some());
     // The next change is one the Undo would lose.
     click(&mut rig, Role::Switch, "Logo");

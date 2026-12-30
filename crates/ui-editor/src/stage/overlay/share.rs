@@ -54,8 +54,7 @@ pub(in crate::stage) struct Undo {
 impl Undo {
     /// Writes its words, in the language in use now.
     pub(super) fn write_words(&mut self) {
-        let keep = if self.to == Whose::All { whose::keep(&self.keepers) } else { None };
-        self.note = keep.map(|keep| t!("overlay.all_use", keep = keep.as_str()));
+        self.note = if self.to == Whose::All { whose::keep(&self.keepers) } else { None };
     }
 }
 

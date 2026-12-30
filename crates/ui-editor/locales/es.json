@@ -302,7 +302,6 @@
     "stays": "Las subidas aún no incluyen imágenes.",
     "use_for": "Usar para…",
     "used_for": "Usado para {name}",
-    "all_use": "Ahora vale para todos los juegos. {keep}",
     "undo": "Deshacer",
     "undo_tip": "Recuperar los estilos de antes",
     "not_used_for": "No se pudo usar este estilo en otros clips. {reason}",

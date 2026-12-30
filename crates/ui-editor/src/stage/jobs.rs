@@ -263,7 +263,7 @@ pub enum Done {
         source: ClipId,
         result: Result<Box<ClipEntry>, ExportFailure>,
     },
-    /// The files of a clip's look are there for others ([`share`](super::overlay::share)).
+    /// The files of a clip's look are there for others ([`share`]).
     Shared(share::Shared),
     /// The open clip's input track was opened (`crate::input`).
     Input {

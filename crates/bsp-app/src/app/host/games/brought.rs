@@ -116,7 +116,7 @@ fn read(app: &App, ctx: &Context) {
     let Some(programs) = app.host.brought.programs.clone() else { return };
     let (paths, ctx) = (app.paths.clone(), ctx.clone());
     app.background.spawner().spawn(move || {
-        let (_, problems) = bsp_games::load_installed(&paths, &programs);
+        let (_, problems) = bsp_games::load_installed(&paths, &programs, None);
         for problem in problems {
             tracing::warn!("a game was not read: {problem}");
         }

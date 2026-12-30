@@ -10,16 +10,13 @@ use backspin_contract::package::{Package, Setup};
 use backspin_contract::place::{Content, Contribution, Place};
 use backspin_contract::view::{Kind, Node, On, Picture, Reaction, Shows, TextStyle, Value};
 use backspin_contract::{Blob, encode};
-use egui::epaint::RectShape;
 use egui::{
-    Color32, ColorImage, Context, LayerId, Rect, TextureHandle, TextureOptions, Ui, Vec2, pos2,
-    vec2,
+    Color32, ColorImage, Context, LayerId, Response, TextureHandle, TextureOptions, Ui, Vec2, vec2,
 };
 use egui_kittest::Harness;
 use ui_theme::test_support;
-use ui_theme::theme::{icons, tokens};
 
-use crate::{Added, Everything, Kept, Link, Painter, Parts, Pictures, Places, Shown};
+use crate::{Added, Everything, Kept, Link, Order, Own, Painter, Parts, Pictures, Places, Shown};
 
 /// The host's side of the pipe.
 #[derive(Clone, Default)]
@@ -106,32 +103,45 @@ impl Pictures for Painted {
     }
 }
 
-/// The app's parts as pictures, and what was put on the wall.
+/// What a page does with clips and its wall, written down.
 #[derive(Default)]
 pub(crate) struct Stage {
     pub wall: Vec<Shows>,
     pub is_closed: bool,
-    scenes: Painted,
+    /// Clips there are none of any more, and those the user selected.
+    pub gone: Vec<ClipId>,
+    pub picked: Vec<ClipId>,
+    /// The clips a click opened, whose menu a right click asked for, and that were dragged.
+    pub opened: Vec<ClipId>,
+    pub menus: Vec<ClipId>,
+    pub carried: Vec<ClipId>,
+    /// How they stood in the view last.
+    pub order: Order,
 }
 
 impl Parts for Stage {
-    fn clips(&mut self, ui: &mut Ui, clips: &[ClipId], _: bool) {
-        let left = ui.max_rect().left_top();
-        for (at, clip) in clips.iter().enumerate() {
-            let at = f32::from(u8::try_from(at).unwrap_or(u8::MAX));
-            let rect = Rect::from_min_size(left + vec2(at * 208.0, 0.0), vec2(200.0, 112.0));
-            self.scene(ui, *clip, rect, tokens::RADIUS_TILE);
+    fn title_of(&self, clip: ClipId) -> Option<String> {
+        (!self.gone.contains(&clip)).then(|| format!("Clip {}", clip.0))
+    }
+
+    fn touched(&mut self, clip: ClipId, response: &Response, own: Own) {
+        if response.clicked() {
+            self.opened.push(clip);
+        }
+        if response.secondary_clicked() && !own.has_menu {
+            self.menus.push(clip);
+        }
+        if response.drag_started() && !own.is_carried {
+            self.carried.push(clip);
         }
     }
 
-    fn clips_height(&mut self, _: &Context, _: &[ClipId], _: bool, _: f32) -> f32 {
-        112.0
+    fn stand(&mut self, _: egui::Id, order: Order) {
+        self.order = order;
     }
 
-    fn player(&mut self, ui: &mut Ui, clip: ClipId) {
-        let rect = ui.max_rect();
-        self.scene(ui, clip, rect, tokens::RADIUS_MEDIUM);
-        icons::paint(ui.painter(), icons::PLAY, rect.center(), 44.0, Color32::WHITE);
+    fn is_picked(&self, clip: ClipId) -> bool {
+        self.picked.contains(&clip)
     }
 
     fn show_on_wall(&mut self, _: &str, shows: &Shows) {
@@ -158,15 +168,6 @@ impl Parts for Stage {
 
     fn close(&mut self) {
         self.is_closed = true;
-    }
-}
-
-impl Stage {
-    fn scene(&mut self, ui: &Ui, clip: ClipId, rect: Rect, radius: u8) {
-        let texture = self.scenes.texture(ui.ctx(), &Picture::Clip(clip));
-        let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-        let shape = RectShape::filled(rect, radius, Color32::WHITE).with_texture(texture, whole);
-        ui.painter().add(shape);
     }
 }
 

@@ -18,13 +18,14 @@
 //!   for a core\]. A clock thread counts [`TICK`] while calls run and sleeps for good while none
 //!   does, so an idle host costs nothing, and one with many short calls two wakes a second.
 //! - **Stack**: [`STACK`] for its own code; a module that goes deeper ends with a trap, never the
-//!   process.
+//!   process, and its author reads which function filled it (`stack`).
 
 mod clock;
 mod instance;
 mod platform;
 #[cfg(feature = "compile")]
 mod setup;
+mod stack;
 mod wasi;
 
 use std::time::Duration;
@@ -84,6 +85,7 @@ impl Engine {
         let mut config = Config::new();
         config.epoch_interruption(true);
         config.max_wasm_stack(STACK);
+        config.wasm_backtrace_max_frames(Some(stack::MOST_FRAMES));
         // A memory grows in place inside address space alone; nothing is committed ahead.
         config.memory_reservation(1 << 32);
         #[cfg(feature = "compile")]

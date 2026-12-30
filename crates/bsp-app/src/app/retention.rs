@@ -28,6 +28,7 @@
 
 use std::io;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use bsp_i18n::t;
@@ -156,7 +157,7 @@ impl Retention {
     /// asks `ctx` for one repaint when the delay is over. A call that holds it asks for no entries.
     pub fn start(
         &mut self,
-        (entries, addons): (impl FnOnce() -> Vec<ClipEntry>, &UsableAddons),
+        (entries, addons): (impl FnOnce() -> Vec<Arc<ClipEntry>>, &UsableAddons),
         (storage, moving): (&StorageSettings, PathBuf),
         now: WallTime,
         link: &Link,
@@ -181,7 +182,7 @@ impl Retention {
 
     fn remove(
         &mut self,
-        (entries, addons): (&[ClipEntry], &UsableAddons),
+        (entries, addons): (&[Arc<ClipEntry>], &UsableAddons),
         (storage, moving): (&StorageSettings, PathBuf),
         now: WallTime,
         background: &Background,
@@ -194,7 +195,7 @@ impl Retention {
         let going: Vec<ClipEntry> = entries
             .iter()
             .filter(|entry| plan.remove.iter().any(|removal| removal.id == entry.id))
-            .cloned()
+            .map(|entry| ClipEntry::clone(entry))
             .collect();
         let delete = self.delete;
         let rule = rule(&plan, storage.max_age_days);

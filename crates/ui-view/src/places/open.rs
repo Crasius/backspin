@@ -24,7 +24,7 @@ pub(super) struct Open {
     pub(super) menu_in: u64,
     /// The revision `content` answers to; zero while no action may be sent for it.
     pub(super) revision: u64,
-    /// The first of those of this run that came one after the other.
+    /// The first of those of this run that came one after the other; zero until one came.
     pub(super) first: u64,
     pub(super) content: Option<Rc<Content>>,
     /// How large `content` is, for a view.
@@ -42,6 +42,19 @@ pub(super) struct Open {
 }
 
 impl Open {
+    /// Another run of the add-on begins, or another host: nothing said before counts for it.
+    pub(super) fn begins_anew(&mut self) {
+        self.revision = 0;
+        self.first = 0;
+        self.is_asked_again = false;
+    }
+
+    /// Whether the add-on has said in this run what it shows. It still has while the whole of it is
+    /// on its way once more.
+    pub(super) fn has_answered(&self) -> bool {
+        self.revision > 0 || (self.is_asked_again && self.first > 0)
+    }
+
     /// Whether the add-on still knows what the user could do in the answer `revision`.
     pub(super) fn knows(&self, revision: u64) -> bool {
         let is_of_this_run = self.revision > 0 && revision >= self.first;

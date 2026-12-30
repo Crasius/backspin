@@ -235,8 +235,9 @@ fn notices(place: &Place) -> (Host, App) {
     };
     let module = Module::new(own.clone()).on("Show", "", vec![shown()]);
     let module = module.on("Act", "", vec![does(1, notice("one.example"))]);
-    let module = module.on("Changed", "", vec![does(2, notice("two.example"))]).made();
-    place.package("own", &module, Some(own));
+    let module = module.on("Changed", "", vec![does(2, notice("two.example"))]);
+    let done = FromAddon::Log { level: Level::Info, text: "done".to_owned() };
+    place.package("own", &module.on("Done", "", vec![done]).made(), Some(own));
     let data = place.paths.addon_data_dir("own");
     std::fs::create_dir_all(&data).unwrap();
     std::fs::write(data.join("knows-user"), "").unwrap();
@@ -264,10 +265,15 @@ fn comes_up(app: &App) -> (u64, String) {
 fn after_a_no_only_a_click_brings_up_the_next_question() {
     let place = Place::new("knows-notice");
     let (_host, app) = notices(&place);
+    let tool = place.app(Who::Tool);
+    tool.state("own", |own| own.is_on);
     let shows = |notice: &str| {
         let (ask, what) = comes_up(&app);
         assert_eq!(what, notice);
         app.answer(ask, encode(&()));
+        // The answer goes to a thread that waits for it. Until the add-on has it too, its number is
+        // taken, and it would use it a second time.
+        tool.until(|notice| matches!(notice, FromHost::Log { .. }).then_some(()));
     };
 
     click(&app, "own");
@@ -765,22 +771,27 @@ fn a_loop_that_one_click_began_waits_for_the_end_of_the_game() {
         let op = MediaOp::Portable { clip: ClipId(clip), max_height: 720, max_bytes: Some(1) };
         does(ticket, Op::Media(op))
     };
-    let woke = FromAddon::Log { level: Level::Info, text: "woke".to_owned() };
-    let module = Module::new(setup())
+    let says = |text: &str| FromAddon::Log { level: Level::Info, text: text.to_owned() };
+    let setup = Setup { listens: vec![topic::GAME_STARTED.to_owned()], ..reader() };
+    let module = Module::new(setup.clone())
+        .on("Event", "", vec![says("a game runs")])
         .on("Show", "", vec![shown()])
         .on("Act", "", vec![does(1, Op::Sleep(Span(0)))])
-        .on("Done", "", vec![copy(2, 1), woke])
+        .on("Done", "", vec![copy(2, 1), says("woke")])
         .on("Run", "", vec![copy(3, 2)]);
-    place.package("own", &module.made(), Some(setup()));
+    place.package("own", &module.made(), Some(setup));
     let ((began, begins), (ends, is_over)) = (channel(), channel());
     let media = Copies { began, ends: Arc::new(Mutex::new(is_over)) };
     let _host = place.host(Limits::default(), Seams { media: Box::new(media), ..Seams::default() });
     let (app, recorder) = (place.app(Who::Tool), place.app(Who::Recorder));
     app.switch("own", true);
+    let hears_a_line = || app.until(|notice| matches!(notice, FromHost::Log { .. }).then_some(()));
     recorder.send(ToHost::Running(vec![run(1, 0)]));
+    // The recorder has a pipe of its own: the click could pass the game on the way.
+    hears_a_line();
 
     click(&app, "own");
-    app.until(|notice| matches!(notice, FromHost::Log { .. }).then_some(()));
+    hears_a_line();
     let (addon, contribution) = ("own".to_owned(), "page".to_owned());
     app.send(ToHost::Run(Whose { addon, contribution, ..Whose::default() }));
 

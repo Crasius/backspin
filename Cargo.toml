@@ -84,6 +84,8 @@ game-valorant = { path = "crates/game-valorant" }
 bsp-games = { path = "crates/bsp-games" }
 # The add-on host as a library: the recorder's tests have a real one at the other end of the line.
 bsp-host = { path = "crates/bsp-host" }
+# The add-on with every building block of the SDK: `backspin preview` shows it, and tests draw it.
+gallery = { path = "addons/examples/gallery" }
 bsp-testkit = { path = "crates/bsp-testkit" }
 bsp-ring = { path = "crates/bsp-ring" }
 bsp-sqlite = { path = "crates/bsp-sqlite" }
@@ -153,6 +155,8 @@ thiserror = "2"
 # the wall is two functions of bytes, and Rust's library needs six system functions. A compiled
 # module is refused by another version, so both programs take exactly this one.
 wasmtime = { version = "=48.0.12", default-features = false, features = ["runtime", "std"] }
+# The names of an add-on's functions as its author wrote them (bsp-wasm); wasmtime's compiler has it.
+rustc-demangle = "0.1"
 # Small modules written as text, for the tests of the sandbox and of the host.
 wat = "1"
 # Unicode's plural rules as compiled data (bsp-i18n): which amounts a language calls one, few or
@@ -186,6 +190,8 @@ png = { version = "0.18", default-features = false }
 eframe = { version = "0.37", default-features = false, features = ["glow", "accesskit", "default_fonts", "clipboard"] }
 egui = { version = "0.37", default-features = false, features = ["default_fonts", "monochrome_emoji_fonts"] }
 egui_kittest = "0.37"
+# What kittest draws with: `backspin shot` gives all its pictures one graphics device.
+egui-wgpu = { version = "0.37", default-features = false }
 # The QR codes add-ons show (ui-view): text to modules, no pictures and no dependencies.
 qrcodegen = "1.8"
 # The app's own window (ui-shell): winit's, with egui's input and clipboard glue. The same versions

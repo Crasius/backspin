@@ -84,7 +84,7 @@ impl<T: 'static> Setup<T> {
         let named: Name = named(&view);
         let mut added = Added::standing(named, (place, stands), title);
         added.drawn = Some(std::rc::Rc::new(move |this, about, handlers: &mut Vec<Handler>| {
-            let content = shown(view.of(this, &region, about).map(IntoView::into_view), handlers);
+            let content = shown(view.of(this, &region, about), handlers);
             if let Content::View(node) = &content {
                 looked_at(node, &region, stands);
             }

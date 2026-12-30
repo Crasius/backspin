@@ -3,322 +3,237 @@
 
 use backspin::prelude::*;
 
-use crate::Workbench;
+use crate::lists::{Selection, insert_beside, is_carried};
+use crate::{Workbench, page_intro};
 
 #[derive(Clone, Debug)]
 pub struct Folder {
-    pub id: String,
-    pub name: String,
-    pub parent: Option<String>,
-    pub clips: u32,
-    pub starts_closed: bool,
+    id: String,
+    name: String,
+    /// The id of the folder it lies in; `None` at the top level.
+    parent: Option<String>,
+    clip_count: u32,
+    starts_closed: bool,
 }
 
-pub fn initial_folders() -> Vec<Folder> {
+pub fn first_folders() -> Vec<Folder> {
     vec![
-        Folder {
-            id: "highlights".into(),
-            name: "Highlights".into(),
-            parent: None,
-            clips: 24,
-            starts_closed: false,
-        },
-        Folder {
-            id: "aces".into(),
-            name: "Aces".into(),
-            parent: Some("highlights".into()),
-            clips: 9,
-            starts_closed: false,
-        },
-        Folder {
-            id: "clutches".into(),
-            name: "Clutches".into(),
-            parent: Some("highlights".into()),
-            clips: 11,
-            starts_closed: false,
-        },
-        Folder {
-            id: "flicks".into(),
-            name: "Flicks".into(),
-            parent: Some("highlights".into()),
-            clips: 4,
-            starts_closed: false,
-        },
-        Folder {
-            id: "matches".into(),
-            name: "Matches".into(),
-            parent: None,
-            clips: 18,
-            starts_closed: true,
-        },
-        Folder {
-            id: "ranked".into(),
-            name: "Ranked".into(),
-            parent: Some("matches".into()),
-            clips: 12,
-            starts_closed: false,
-        },
-        Folder {
-            id: "scrims".into(),
-            name: "Scrims".into(),
-            parent: Some("matches".into()),
-            clips: 6,
-            starts_closed: false,
-        },
-        Folder {
-            id: "archive".into(),
-            name: "Archive".into(),
-            parent: None,
-            clips: 31,
-            starts_closed: false,
-        },
+        folder("highlights", "Highlights", None, 24),
+        folder("aces", "Aces", Some("highlights"), 9),
+        folder("clutches", "Clutches", Some("highlights"), 11),
+        folder("flicks", "Flicks", Some("highlights"), 4),
+        Folder { starts_closed: true, ..folder("matches", "Matches", None, 18) },
+        folder("ranked", "Ranked", Some("matches"), 12),
+        folder("scrims", "Scrims", Some("matches"), 6),
+        folder("archive", "Archive", None, 31),
     ]
 }
 
-fn descendants(all: &[Folder], root: &str) -> Vec<String> {
-    let mut out = vec![root.to_owned()];
-    let mut i = 0;
-    while i < out.len() {
-        let cur = out[i].clone();
-        for f in all {
-            if f.parent.as_deref() == Some(cur.as_str()) && !out.contains(&f.id) {
-                out.push(f.id.clone());
-            }
-        }
-        i += 1;
+fn folder(id: &str, name: &str, parent: Option<&str>, clip_count: u32) -> Folder {
+    Folder {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        parent: parent.map(str::to_owned),
+        clip_count,
+        starts_closed: false,
     }
-    out
 }
 
 impl Workbench {
     pub fn folders_page(&self) -> View {
-        let all = self.folders.get();
-        let picked = self.folders_picked.get();
-        let renaming = self.folders_renaming.get();
-        let status = self.folders_status.get();
+        let intro = page_intro(
+            "Clip Folders",
+            "Organise nested clip folders with keyboard arrows, inline rename and drag-and-drop.",
+        );
+        let note = self.folders_note.get().map(|note| small(note).muted());
+        scroll(
+            column((intro, self.folder_toolbar(), self.folder_tree(), note))
+                .gap(Space::Medium)
+                .pad(Space::Large),
+        )
+    }
 
-        let roots: Vec<View> = all
-            .iter()
-            .filter(|f| f.parent.is_none())
-            .map(|f| Self::folder_node(f, &all, &picked, renaming.as_deref()))
-            .collect();
+    fn folder_toolbar(&self) -> View {
+        let picked_count = self.folders_selection.get().ids.len();
+        let help =
+            "· Click, Ctrl+click, Shift+click, right-click menu, F2 to rename, drag to move.";
+        row((
+            small(format!("{picked_count} selected")).strong(),
+            small(help).muted().grow(),
+            button("New folder").quiet().icon(Icon::PLUS).on_click(Self::add_top_folder),
+        ))
+        .gap(Space::Small)
+        .when(narrow(520.0), Roomed::down)
+    }
 
-        let tree = walk(Walk::Down, column(roots).gap(2.0))
+    fn folder_tree(&self) -> View {
+        let folders = self.folders.get();
+        walk(Walk::Down, column(self.folder_items(&folders, None)).gap(2.0))
             .pad(Space::Small)
             .corners(Corners::Card)
             .fill(Color::Surface)
             .edge(1.0, Color::Line)
-            .takes_items("Move to top level", Self::folder_drop_root)
-            .when(DropOver, |own| own.edge(2.0, Tone::Accent));
-
-        let info_bar = row((
-            small(format!("{} selected", picked.len())).strong(),
-            small(
-                "· Click, Ctrl+click, Shift+click, right-click menu, F2 to rename, drag to move.",
-            )
-            .muted()
-            .grow(),
-            button("New folder").quiet().icon(Icon::PLUS).on_click(Self::folder_add_root),
-        ))
-        .gap(Space::Small)
-        .when(narrow(520.0), Roomed::down);
-
-        scroll(
-            column((
-                column((
-                    title("Clip Folders"),
-                    small("Organise nested clip folders with keyboard arrows, inline rename and drag-and-drop.")
-                        .muted(),
-                ))
-                .gap(2.0),
-                info_bar,
-                tree,
-                status.map(|note| small(note).muted()),
-            ))
-            .gap(Space::Medium)
-            .pad(Space::Large),
-        )
+            .takes_items("Move to top level", Self::move_folders_to_top)
+            .when(DropOver, |look| look.edge(2.0, Tone::Accent))
     }
 
-    fn folder_node(
-        folder: &Folder,
-        all: &[Folder],
-        picked: &[String],
-        renaming: Option<&str>,
-    ) -> View {
-        let children: Vec<View> = all
+    /// An item for each folder that lies in `parent`.
+    fn folder_items(&self, folders: &[Folder], parent: Option<&str>) -> Vec<View> {
+        folders
             .iter()
-            .filter(|f| f.parent.as_deref() == Some(folder.id.as_str()))
-            .map(|child| Self::folder_node(child, all, picked, renaming))
-            .collect();
+            .filter(|folder| folder.parent.as_deref() == parent)
+            .map(|folder| self.folder_item(folder, folders))
+            .collect()
+    }
 
-        let is_picked = picked.contains(&folder.id);
-        let is_renaming = renaming == Some(folder.id.as_str());
-        let id = folder.id.clone();
-        let blocked = descendants(all, &folder.id);
+    fn folder_item(&self, folder: &Folder, folders: &[Folder]) -> View {
+        let id = &folder.id;
+        let selection = self.folders_selection.get();
+        let is_renaming = self.folders_renaming.get().as_ref() == Some(id);
+        let folder_icon =
+            if folder.starts_closed { Icon::FOLDER_SIMPLE } else { Icon::FOLDER_OPEN };
 
-        let mut node = item(&folder.name, children)
-            .icon(if folder.starts_closed { Icon::FOLDER_SIMPLE } else { Icon::FOLDER_OPEN })
-            .trailing(folder.clips)
-            .selected(is_picked)
+        let view = item(&folder.name, self.folder_items(folders, Some(id)))
+            .icon(folder_icon)
+            .trailing(folder.clip_count)
+            .selected(selection.contains(id))
             .renaming(is_renaming)
-            .renamed(Self::folder_commit_rename.with(id.clone()))
-            .drags(id.clone())
-            .drags_with(picked.to_vec())
+            .on_rename(Self::rename_folder.with(id.clone()))
+            .drags(id)
+            .drags_with(&selection.ids)
             .takes_items(
                 format!("Move into {}", folder.name),
-                Self::folder_drop_on.with(id.clone()),
+                Self::move_folders_to.with(id.clone()),
             )
             .takes_beside("Move here")
-            .refuses(blocked, None, "Cannot move a folder into itself")
-            .when(DropOver, |own| {
-                own.fill(Color::Tone(Tone::Accent).faded(0.16)).edge(1.5, Tone::Accent)
+            .refuses(ids_within(folders, id), None, "Cannot move a folder into itself")
+            .when(DropOver, |look| {
+                look.fill(Color::Tone(Tone::Accent).faded(0.16)).edge(1.5, Tone::Accent)
             })
-            .on(Click.alone(), Self::folder_pick.with(id.clone()))
-            .on(Click.ctrl(), Self::folder_ctrl_pick.with(id.clone()))
-            .on(Click.shift(), Self::folder_shift_pick.with(id.clone()))
-            .on(Key::F2, Self::folder_start_rename.with(id.clone()))
-            .menu([
-                entry("New subfolder", Self::folder_add_child.with(id.clone())).icon(Icon::PLUS),
-                entry("Rename", Self::folder_start_rename.with(id.clone()))
-                    .icon(Icon::PENCIL_SIMPLE)
-                    .key("F2"),
-                separator(),
-                entry("Delete", Self::folder_delete.with(id.clone())).icon(Icon::TRASH).danger(),
-            ])
+            .on(Click.alone(), Self::pick_folder.with(id.clone()))
+            .on(Click.ctrl(), Self::toggle_folder.with(id.clone()))
+            .on(Click.shift(), Self::pick_folders_up_to.with(id.clone()))
+            .on(Key::F2, Self::start_renaming.with(id.clone()))
+            .menu(folder_menu(id))
             .key(id);
-
-        if folder.starts_closed {
-            node = node.closed();
-        }
-        node
+        if folder.starts_closed { view.closed() } else { view }
     }
 
-    fn folder_pick(&self, id: String) {
+    fn pick_folder(&self, id: String) {
         self.folders_renaming.set(None);
-        self.folders_picked.set(vec![id.clone()]);
-        self.folders_anchor.set(Some(id));
+        self.folders_selection.set(Selection::only(&id));
     }
 
-    fn folder_ctrl_pick(&self, id: String) {
-        self.folders_picked.update(|picked| {
-            if let Some(pos) = picked.iter().position(|x| x == &id) {
-                picked.remove(pos);
-            } else {
-                picked.push(id.clone());
-            }
-        });
-        self.folders_anchor.set(Some(id));
+    fn toggle_folder(&self, id: String) {
+        self.folders_selection.update(|selection| selection.toggle(&id));
     }
 
-    fn folder_shift_pick(&self, id: String) {
-        let all = self.folders.get();
-        let anchor = self.folders_anchor.get().unwrap_or_else(|| id.clone());
-        let a = all.iter().position(|f| f.id == anchor).unwrap_or(0);
-        let b = all.iter().position(|f| f.id == id).unwrap_or(a);
-        let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
-        let range: Vec<String> = all[lo..=hi].iter().map(|f| f.id.clone()).collect();
-        self.folders_picked.set(range);
+    fn pick_folders_up_to(&self, id: String) {
+        let ids: Vec<String> = self.folders.get().into_iter().map(|folder| folder.id).collect();
+        self.folders_selection.update(|selection| selection.extend_to(&id, &ids));
     }
 
-    fn folder_start_rename(&self, id: String) {
+    fn start_renaming(&self, id: String) {
         self.folders_renaming.set(Some(id));
     }
 
-    fn folder_commit_rename(&self, id: String, new_name: String) {
-        let clean = new_name.trim().to_owned();
-        if !clean.is_empty() {
-            self.folders.update(|all| {
-                if let Some(f) = all.iter_mut().find(|own| own.id == id) {
-                    f.name.clone_from(&clean);
-                }
-            });
-            self.folders_status.set(Some(format!("Renamed folder to \"{clean}\"")));
-        }
+    fn rename_folder(&self, id: String, typed_name: String) {
         self.folders_renaming.set(None);
-    }
-
-    fn folder_add_root(&self) {
-        self.folder_add(None);
-    }
-
-    fn folder_add_child(&self, parent: String) {
-        self.folder_add(Some(parent));
-    }
-
-    fn folder_add(&self, parent: Option<String>) {
-        self.folders.update(|all| {
-            let n = all.len() + 1;
-            all.push(Folder {
-                id: format!("folder-{n}"),
-                name: format!("New folder {n}"),
-                parent,
-                clips: 0,
-                starts_closed: false,
-            });
-        });
-    }
-
-    fn folder_delete(&self, id: String) {
-        self.folders.update(|all| {
-            let drop_ids = descendants(all, &id);
-            all.retain(|f| !drop_ids.contains(&f.id));
-        });
-        self.folders_picked.update(|picked| picked.retain(|x| x != &id));
-    }
-
-    fn folder_drop_root(&self, carried: Carried) {
-        let moving: Vec<String> = carried.all().map(str::to_owned).collect();
-        self.folders.update(|all| {
-            for f in all.iter_mut() {
-                if moving.contains(&f.id) {
-                    f.parent = None;
-                }
+        let new_name = typed_name.trim();
+        if new_name.is_empty() {
+            return;
+        }
+        self.folders.update(|folders| {
+            if let Some(renamed) = folders.iter_mut().find(|folder| folder.id == id) {
+                new_name.clone_into(&mut renamed.name);
             }
         });
+        self.folders_note.set(Some(format!("Renamed folder to \"{new_name}\"")));
     }
 
-    fn folder_drop_on(&self, target_id: String, carried: Carried) {
-        let moving: Vec<String> = carried.all().map(str::to_owned).collect();
-        self.folders.update(|all| {
-            if moving.iter().any(|m| descendants(all, m).contains(&target_id)) {
+    fn add_top_folder(&self) {
+        self.add_folder(None);
+    }
+
+    fn add_subfolder(&self, parent: String) {
+        self.add_folder(Some(&parent));
+    }
+
+    fn add_folder(&self, parent: Option<&str>) {
+        self.folders.update(|folders| {
+            let number = folders.len() + 1;
+            let id = format!("folder-{number}");
+            let name = format!("New folder {number}");
+            folders.push(folder(&id, &name, parent, 0));
+        });
+    }
+
+    fn delete_folder(&self, id: String) {
+        self.folders.update(|folders| {
+            let deleted_ids = ids_within(folders, &id);
+            folders.retain(|folder| !deleted_ids.contains(&folder.id));
+        });
+        self.folders_selection.update(|selection| selection.remove(&id));
+    }
+
+    fn move_folders_to_top(&self, carried: Carried) {
+        self.folders.update(|folders| move_into(folders, &carried, None));
+    }
+
+    /// Into the folder they were dropped on, or beside it.
+    fn move_folders_to(&self, target_id: String, carried: Carried) {
+        self.folders.update(|folders| {
+            let is_into_itself =
+                carried.all().any(|id| ids_within(folders, id).contains(&target_id));
+            if is_into_itself {
                 return;
             }
-            let target_parent =
-                all.iter().find(|f| f.id == target_id).and_then(|f| f.parent.clone());
             match carried.spot {
-                Spot::On => {
-                    for f in all.iter_mut() {
-                        if moving.contains(&f.id) {
-                            f.parent = Some(target_id.clone());
-                        }
-                    }
-                }
-                Spot::Before | Spot::After => {
-                    let mut pulled = Vec::new();
-                    all.retain(|f| {
-                        if moving.contains(&f.id) {
-                            let mut moved = f.clone();
-                            moved.parent.clone_from(&target_parent);
-                            pulled.push(moved);
-                            false
-                        } else {
-                            true
-                        }
-                    });
-                    if let Some(pos) = all.iter().position(|f| f.id == target_id) {
-                        let at = if carried.spot == Spot::After { pos + 1 } else { pos };
-                        for (i, item) in pulled.into_iter().enumerate() {
-                            all.insert(at + i, item);
-                        }
-                    } else {
-                        all.extend(pulled);
-                    }
-                }
+                Spot::On => move_into(folders, &carried, Some(&target_id)),
+                Spot::Before | Spot::After => move_beside(folders, &carried, &target_id),
             }
         });
-        self.folders_status.set(Some(format!("Moved {} folder(s)", moving.len())));
+        let moved_count = carried.all().count();
+        self.folders_note.set(Some(format!("Moved {moved_count} folder(s)")));
     }
+}
+
+fn folder_menu(id: &str) -> [Entry; 4] {
+    let id = id.to_owned();
+    [
+        entry("New subfolder", Workbench::add_subfolder.with(id.clone())).icon(Icon::PLUS),
+        entry("Rename", Workbench::start_renaming.with(id.clone()))
+            .icon(Icon::PENCIL_SIMPLE)
+            .key("F2"),
+        separator(),
+        entry("Delete", Workbench::delete_folder.with(id)).icon(Icon::TRASH).danger(),
+    ]
+}
+
+/// The folder's own id and those of all that lie in it, however deep.
+fn ids_within(folders: &[Folder], folder_id: &str) -> Vec<String> {
+    let mut ids = vec![folder_id.to_owned()];
+    for child in folders.iter().filter(|folder| folder.parent.as_deref() == Some(folder_id)) {
+        ids.extend(ids_within(folders, &child.id));
+    }
+    ids
+}
+
+fn move_into(folders: &mut [Folder], carried: &Carried, parent: Option<&str>) {
+    for folder in folders.iter_mut().filter(|folder| is_carried(carried, &folder.id)) {
+        folder.parent = parent.map(str::to_owned);
+    }
+}
+
+/// Puts the carried folders before or after the target, in the folder the target lies in.
+fn move_beside(folders: &mut Vec<Folder>, carried: &Carried, target_id: &str) {
+    let target = folders.iter().find(|folder| folder.id == target_id);
+    let Some(parent) = target.map(|folder| folder.parent.clone()) else { return };
+    let moved_folders = folders
+        .extract_if(.., |folder| is_carried(carried, &folder.id))
+        .map(|folder| Folder { parent: parent.clone(), ..folder })
+        .collect();
+    insert_beside(folders, moved_folders, carried.spot, |folder| folder.id == target_id);
 }
 
 #[cfg(test)]

@@ -802,7 +802,7 @@ Contribution
   needs_filter?: bool
   one_clip?: bool
   changes_clip?: bool
-  on_selection?: Option<SelectionButton>
+  in_selection_bar?: Option<SelectionButton>
   does?: Does
   layer?: Option<Box<Layer>>
 SelectionButton
@@ -1188,6 +1188,7 @@ Look
   drags_as?: Option<Box<Node>>
   takes?: Option<Takes>
   shows?: Option<Shows>
+  clip?: Option<ClipId>
   menu?: Vec<MenuEntry>
   is_alone?: bool
   paint?: Option<Box<Paint>>
@@ -1303,6 +1304,7 @@ Arranged
   how?: Arrange
   is_titled?: bool
   known?: Vec<String>
+  open?: Option<String>
 Guest
   name?: String
   title?: String

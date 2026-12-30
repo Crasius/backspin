@@ -39,8 +39,7 @@ impl Places {
 
     pub(super) fn show_again(&self) {
         for (key, open) in self.open.borrow_mut().iter_mut() {
-            open.revision = 0;
-            open.is_asked_again = false;
+            open.begins_anew();
             self.ask_for(key, open);
         }
     }
@@ -51,11 +50,11 @@ impl Places {
         self.link.send(ToHost::Show { view, addon, contribution, about });
     }
 
-    /// Asks for the whole content of a view, once until it comes (module doc, Revisions).
+    /// Asks for the whole content of a view, once until it comes (module doc, Revisions). It is not
+    /// closed for that: with it would go what its parts remember, and what they do would end.
     fn ask_again(&self, key: &Key, open: &mut Open) {
         open.revision = 0;
         if !std::mem::replace(&mut open.is_asked_again, true) {
-            self.link.send(ToHost::Hide(open.view));
             self.ask_for(key, open);
         }
     }
@@ -122,8 +121,7 @@ impl Places {
         self.forgets_last(has_ended);
         let mut open = self.open.borrow_mut();
         for (_, open) in open.iter_mut().filter(|((id, ..), _)| has_ended(id)) {
-            open.revision = 0;
-            open.is_asked_again = false;
+            open.begins_anew();
         }
     }
 
@@ -136,7 +134,7 @@ impl Places {
         if open.root.as_deref() != at.root {
             open.root = at.root.map(str::to_owned);
         }
-        (open.size, open.revision > 0)
+        (open.size, open.has_answered())
     }
 
     /// Whether the view of `key` stands around or instead of something.
@@ -206,8 +204,8 @@ impl Places {
         }
         let whether = About::Whether(Box::new(about.clone()));
         let key = (added.addon.clone(), added.contribution.id.clone(), subject(&whether));
-        let has_said = |open: &Open| open.revision > 0;
-        added.contribution.does != Does::Asks || self.open.borrow().get(&key).is_some_and(has_said)
+        added.contribution.does != Does::Asks
+            || self.open.borrow().get(&key).is_some_and(Open::has_answered)
     }
 
     /// The place of a view stands while the view itself is not drawn: it stays open if it was.

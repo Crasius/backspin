@@ -18,7 +18,7 @@
 //!     fn words() -> Words { .. }
 //! }
 //!
-//! columns(COLUMN_MIN, [uploads::card::<Self>(&own, None), ..], [rules::cards(self, true), ..])
+//! columns(COLUMN_MIN, column(uploads::card(self, &storage_state, None)), column(rules::cards(self, true)))
 //! ```
 
 pub mod network;
@@ -58,7 +58,7 @@ impl Page {
         storage::show();
     }
 
-    fn change(&self, change: impl FnOnce(&mut Chosen)) {
+    fn change_chosen(&self, change: impl FnOnce(&mut Chosen)) {
         self.chosen.update(change);
     }
 }
@@ -67,11 +67,11 @@ impl Page {
 #[derive(Clone, Debug, Default)]
 struct Form {
     /// They picked "Remove" and read what it does.
-    asks_remove: bool,
+    is_asking_to_remove: bool,
     /// The count of tries when they clicked "Try again".
-    tried: Option<u32>,
+    tries_when_clicked: Option<u32>,
     /// The count of asks when they clicked "Test speed".
-    tested: Option<u32>,
+    asks_when_clicked: Option<u32>,
 }
 
 /// An add-on with a page of these cards.

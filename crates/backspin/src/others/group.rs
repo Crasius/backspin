@@ -49,7 +49,8 @@ pub const MAKE: Group = Group::backspins(Known::Make);
 pub const ABOUT: Group = Group::backspins(Known::About);
 /// Where a copy of a clip can go. Every storage is in it by itself.
 pub const UPLOADS: Group = Group::backspins(Known::Uploads);
-/// Where an export can go: below Backspin's own presets under Export.
+/// Where an export can go: below Backspin's own presets under Export, in a clip's menu and in the
+/// player. It gets the clip there too, not the part the user kept.
 pub const EXPORT: Group = Group::backspins(Known::Export);
 /// The matches of a game, for its page in the navigation.
 pub const MATCHES: Group = Group::backspins(Known::Matches);

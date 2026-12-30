@@ -13,11 +13,12 @@
 //!   [`State`], which a flag can follow: `flag("more").of(&self.is_open)`.
 //! - **The same name is the same value.** In [`each`] and [`list`](super::list) every row has its
 //!   own; elsewhere [`scope`] makes room for one more of the same.
-//! - [`local`] is a value of the add-on that belongs to the view: for a component that remembers
-//!   something.
+//! - [`local`] is a value of the add-on that belongs to the view: for a function that remembers
+//!   something. What has handlers of its own besides is a [`Component`](crate::component::Component).
 
 use std::cell::RefCell;
 use std::ops::RangeInclusive;
+use std::panic::Location;
 use std::rc::Rc;
 
 use backspin_contract::clip::Span;
@@ -32,7 +33,7 @@ use super::rich::Piece;
 use super::style::Style;
 use super::when::While;
 use super::{IntoView, View};
-use crate::action::{Action, FromValue, Handler, Task, both, parts, way};
+use crate::action::{Action, FromValue, Handler, Reaction, Work, both, parts, way, work};
 use crate::run;
 use crate::state::{Bind, State};
 
@@ -64,7 +65,7 @@ fn heard<T: 'static, A: FromValue, M: 'static>(own: &Own, reaction: impl Action<
 
 fn bind<V: FromValue>(own: &Own, value: &impl Bind<V>) {
     let value = value.clone();
-    let put: Handler = Rc::new(move |_, sent| {
+    let put = Handler::new(move |sent| {
         if let Some(sent) = V::from_value(sent) {
             value.put(sent);
         }
@@ -311,14 +312,14 @@ impl Clock {
 
     /// Whether it runs; it stands where it is when it does not.
     #[must_use]
-    pub fn runs(self, own: bool) -> Self {
-        self.change(|is_running, _, _| *is_running = own)
+    pub fn runs(self, is_on: bool) -> Self {
+        self.change(|is_running, _, _| *is_running = is_on)
     }
 
-    /// Where it begins, from 0 to 1.
+    /// Where it begins, from 0 to 1. With less motion one that repeats stands there.
     #[must_use]
-    pub fn starts_at(self, own: f32) -> Self {
-        self.change(|_, _, at| *at = own)
+    pub fn starts_at(self, share: f32) -> Self {
+        self.change(|_, _, at| *at = share)
     }
 
     /// Hears when it is at its end.
@@ -383,21 +384,20 @@ pub fn pointer(group: impl ToString) -> Pointer {
     Pointer(declare(format!("pointer {over}"), start))
 }
 
-/// See [`Pointer::picks`]: places across, and the number of each.
-pub(super) struct Picks<F> {
-    action: F,
+/// See [`Pointer::picks`]: the places across, and the number of each.
+struct Picks<T> {
+    work: Work<T, usize>,
     stops: Vec<(f32, usize)>,
 }
 
-pub(super) const fn picks<F>(action: F, stops: Vec<(f32, usize)>) -> Picks<F> {
-    Picks { action, stops }
-}
-
-impl<T: 'static, M: 'static, F: Action<T, usize, M>> Action<T, HandAt, way::Picks<M>> for Picks<F> {
-    fn start(&self, this: Rc<T>, hand: HandAt) -> Option<Task> {
-        let near = |own: &&(f32, usize)| (own.0 - hand.part[0]).abs();
-        let at = self.stops.iter().min_by(|a, b| near(a).total_cmp(&near(b)))?.1;
-        self.action.start(this, at)
+impl<T: 'static> Action<T, HandAt, way::Picks> for Picks<T> {
+    fn reaction(self) -> Reaction<T, HandAt> {
+        let Self { work, stops } = self;
+        Reaction::of(move |this, hand: HandAt| {
+            let near = |own: &&(f32, usize)| (own.0 - hand.part[0]).abs();
+            let at = stops.iter().min_by(|a, b| near(a).total_cmp(&near(b)))?.1;
+            work(this, at)
+        })
     }
 }
 
@@ -409,9 +409,9 @@ impl Pointer {
     /// Where it lands across, in shares: the nearest of these. The arrows walk them too, while the
     /// view has the keyboard.
     #[must_use]
-    pub fn stops(self, own: impl IntoIterator<Item = f32>) -> Self {
+    pub fn stops(self, places: impl IntoIterator<Item = f32>) -> Self {
         if let LiveValue::Pointer { stops, .. } = &mut self.0.borrow_mut().live.value {
-            *stops = own.into_iter().collect();
+            *stops = places.into_iter().collect();
         }
         self
     }
@@ -432,7 +432,7 @@ impl Pointer {
 
     /// The words of the stop it is at, one for each of [`Pointer::stops`]:
     /// `text(over.names(["Monday", "Tuesday"]))`.
-    pub fn names(&self, own: impl IntoIterator<Item = impl Into<String>>) -> Piece {
+    pub fn names(&self, names: impl IntoIterator<Item = impl Into<String>>) -> Piece {
         let along = match &self.0.borrow().live.value {
             LiveValue::Pointer { stops, .. } => stops.iter().zip(0_u16..).collect::<Vec<_>>(),
             _ => Vec::new(),
@@ -440,7 +440,7 @@ impl Pointer {
         .into_iter()
         .map(|(stop, at)| [*stop, f32::from(at)])
         .collect();
-        let form = Form::OneOf(own.into_iter().map(Into::into).collect());
+        let form = Form::OneOf(names.into_iter().map(Into::into).collect());
         let says = Some(Says { number: self.x().follow(along), form });
         Piece::of(Run { text: "{}".into(), says, ..Run::default() })
     }
@@ -456,12 +456,12 @@ impl Pointer {
     pub fn picks<T: 'static, M: 'static>(
         &self,
         action: impl Action<T, usize, M>,
-    ) -> impl Action<T, HandAt, way::Picks<M>> {
+    ) -> impl Action<T, HandAt, way::Picks> {
         let stops = match &self.0.borrow().live.value {
             LiveValue::Pointer { stops, .. } => stops.clone(),
             _ => Vec::new(),
         };
-        picks(action, stops.into_iter().zip(0..).collect())
+        Picks { work: work(action), stops: stops.into_iter().zip(0..).collect() }
     }
 }
 
@@ -576,25 +576,30 @@ pub trait Read {
     }
 }
 
-/// A value of the add-on that belongs to the view and goes with it, by a name: what a component
-/// remembers without a field in your struct.
+/// A value of the add-on that belongs to the view and goes with it, by a name: what a function that
+/// makes a part of a view remembers without a field in your struct.
 ///
 /// ```ignore
 /// fn counter() -> View {
 ///     let count = local("count", 0);
 ///     let more = count.clone();
-///     button(count.get().to_string()).on_click(move || more.update(|own| *own += 1))
+///     button(count.get().to_string()).on_click(move || more.update(|count| *count += 1))
 /// }
 /// ```
 ///
 /// What the user only sees change, open or closed, turned, faded, is quicker as a [`flag`] or a
 /// [`value`]: the add-on is not even asked.
+///
+/// A function that stands in a view twice has one value for both. In [`each`] and in [`scope`] each
+/// has its own, and the log names the line where neither is around them.
+#[track_caller]
 pub fn local<T: 'static>(name: impl ToString, start: T) -> State<T> {
-    run::local(&name.to_string(), start)
+    run::local(&name.to_string(), start, Location::caller())
 }
 
-/// Gives the names of [`flag`], [`value`], [`clock`] and [`local`] inside a room of their own, so a
-/// component can stand in a view twice.
+/// Gives the names of [`flag`], [`value`], [`clock`] and [`local`] inside a room of their own, so
+/// what a function makes can stand in a view twice. A [`Component`](crate::component::Component) has
+/// that by itself.
 pub fn scope<R>(id: impl ToString, make: impl FnOnce() -> R) -> R {
     run::scoped(&id.to_string(), make)
 }
@@ -603,7 +608,7 @@ pub fn scope<R>(id: impl ToString, make: impl FnOnce() -> R) -> R {
 /// turned in it when others come and go.
 ///
 /// ```ignore
-/// column(each(&matches, |own| own.id, |own| self.card(own)))
+/// column(each(&matches, |played| played.id, |played| self.card(played)))
 /// ```
 pub fn each<T, V: IntoView, K: ToString>(
     items: impl IntoIterator<Item = T>,

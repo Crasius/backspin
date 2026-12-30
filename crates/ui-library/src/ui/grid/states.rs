@@ -20,7 +20,7 @@ use ui_theme::theme::icons;
 use ui_theme::theme::tokens;
 use ui_widgets::feedback::states::{self, Ways};
 
-use super::super::{Action, PAGE_PADDING, Page, SettingsSection, View, added};
+use super::super::{Action, PAGE_PADDING, Page, SettingsSection, View, added, areas};
 use super::WALL_TOP;
 use crate::logic::derived::Narrowing;
 use crate::logic::filter::Field;
@@ -40,25 +40,24 @@ pub(super) fn show(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>, area: 
     let heads = added::views::show_heads(ui, top, page, view);
     page.state.added.heads = heads;
     ui.add_space(heads);
-    say(ui, page, view);
+    let mut room = ui.available_rect_before_wrap().shrink2(vec2(PAGE_PADDING, 0.0));
+    room.min.y += tokens::SPACE_XL;
+    areas::show(ui, (page, view), areas::EMPTY, room);
 }
 
-fn say(ui: &mut egui::Ui, page: &mut Page<'_>, view: &mut View<'_>) {
-    let mut area = ui.available_rect_before_wrap().shrink2(egui::vec2(PAGE_PADDING, 0.0));
-    area.min.y += tokens::SPACE_XL;
-    ui_widgets::within(ui, area, |ui| {
-        let only_favourites =
-            page.filter.fields().eq([Field::Favourites]) && !page.filter.is_searching();
-        if page.model.shown().is_empty() {
-            no_clips_yet(ui, page, view);
-        } else if added::scope::empty(ui, page) {
-            // Its own words stand there.
-        } else if only_favourites {
-            no_favourites(ui, page);
-        } else {
-            no_match(ui, page);
-        }
-    });
+/// Why it is empty, and the ways on.
+pub(in crate::ui) fn say(ui: &mut egui::Ui, page: &mut Page<'_>, view: &mut View<'_>) {
+    let only_favourites =
+        page.filter.fields().eq([Field::Favourites]) && !page.filter.is_searching();
+    if page.model.shown().is_empty() {
+        no_clips_yet(ui, page, view);
+    } else if added::scope::empty(ui, page) {
+        // Its own words stand there.
+    } else if only_favourites {
+        no_favourites(ui, page);
+    } else {
+        no_match(ui, page);
+    }
 }
 
 fn no_clips_yet(ui: &mut egui::Ui, page: &Page<'_>, view: &mut View<'_>) {

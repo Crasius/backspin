@@ -200,7 +200,9 @@ mod tests {
         fn set_efficiency_mode(&mut self, _on: bool) {}
         fn set_autostart(&mut self, _on: bool) {}
         fn play_clip_sound(&mut self) {}
-        fn load_addons(&mut self) {}
+        fn load_addons(&mut self) -> Vec<(&'static str, String)> {
+            Vec::new()
+        }
         fn show_balloon(&mut self, _: Balloon) {}
     }
 

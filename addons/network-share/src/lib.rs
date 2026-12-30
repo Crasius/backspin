@@ -64,8 +64,8 @@ impl NetworkShare {
         let name = share.folder.clone();
         let mut folder = Folder { path: share.folder, ..Folder::default() };
         if share.signs_in {
-            let password = settings::<Prefs>().password.name();
-            (folder.user, folder.password) = (share.user, password);
+            folder.user = share.user;
+            folder.password = settings::<Prefs>().password.name();
         }
         let rules = self.page.chosen.get().rules;
         Some(Storage { rules, ..Storage::new(name, folder) })

@@ -23,7 +23,8 @@
 //!   what the user asked of a card.
 //! - `select`: the multi-selection's keys (Ctrl+A, Escape) and the selection bar the head shows
 //!   while any clip is selected; a selected clip's menu and keys act on the selection (`menu`).
-//! - `added`: what add-ons put on the page.
+//! - `added`: what add-ons put on the page; `areas` the page as places they can stand in, beside,
+//!   around or instead of what is there.
 //! - `drag_out`: the drag of tiles, and its way out of the window as files.
 //!
 //! Keyboard: Tab and the arrow keys move between the head's controls and the tiles, a tile being
@@ -42,6 +43,7 @@
 //! but takes no pointer, no focus and none of these keys.
 
 mod added;
+mod areas;
 mod card;
 mod details;
 mod dialog;
@@ -67,11 +69,11 @@ use bsp_model::settings::{
 };
 use bsp_model::time::TimeSpan;
 use bsp_store::library::ClipEntry;
-use egui::{Rect, Ui};
+use egui::{Id, Rect, Ui};
 use ui_base::runtime::Background;
-use ui_theme::theme::tokens;
 use ui_theme::toasts::Toasts;
-use ui_view::{Pictures, Places};
+use ui_view::places::Taken;
+use ui_view::{Painter, Pictures, Places};
 
 use crate::logic::derived::Derived;
 use crate::logic::filter::Filter;
@@ -219,10 +221,8 @@ pub struct View<'a> {
     /// The recording settings a game runs on now: the clip menu's Re-encode; without them Re-encode
     /// is not offered.
     pub recordings: Option<menu::Recordings<'a>>,
-    /// What add-ons add to the page, and the pictures they name; a page without them is the plain
-    /// library.
-    pub places: Option<&'a Places>,
-    pub pictures: Option<&'a mut dyn Pictures>,
+    /// What draws what add-ons add to the page; a page without it is the plain library.
+    pub painter: Option<Painter<'a>>,
     /// The app carries these out after the frame, in order.
     pub actions: Vec<Action>,
 }
@@ -247,8 +247,7 @@ impl<'a> View<'a> {
             may_fill: true,
             exports: &[],
             recordings: None,
-            places: None,
-            pictures: None,
+            painter: None,
             actions: Vec::new(),
         }
     }
@@ -260,11 +259,10 @@ impl<'a> View<'a> {
         self
     }
 
-    /// What add-ons add to the page, with the pictures they name.
+    /// What add-ons add to the page.
     #[must_use]
-    pub fn with_places(mut self, places: &'a Places, pictures: &'a mut dyn Pictures) -> Self {
-        self.places = Some(places);
-        self.pictures = Some(pictures);
+    pub fn with_painter(mut self, painter: Painter<'a>) -> Self {
+        self.painter = Some(painter);
         self
     }
 
@@ -309,6 +307,40 @@ impl<'a> View<'a> {
     }
 }
 
+impl View<'_> {
+    fn pictures(&mut self) -> Option<&mut dyn Pictures> {
+        Some(&mut *self.painter.as_mut()?.pictures)
+    }
+
+    /// Whether what add-ons have in `area` by a place of their own stands among the others there
+    /// ([`Painter::has_moved`]).
+    fn has_moved(&self, area: &str) -> bool {
+        self.painter.as_ref().is_some_and(|painter| painter.has_moved(area))
+    }
+
+    /// The same view with `painter`, which is somewhere inside a view of an add-on. It has the
+    /// actions until they are taken back.
+    fn lent<'s>(&'s mut self, painter: &'s mut Painter<'_>) -> View<'s> {
+        let preview = self.preview.as_mut();
+        View {
+            background: self.background,
+            toasts: &mut *self.toasts,
+            hotkeys: self.hotkeys,
+            recording: self.recording,
+            library: self.library,
+            preview: preview.map(|preview| &mut **preview as &mut dyn HoverPreview),
+            copies: self.copies,
+            has_pointer_come: self.has_pointer_come,
+            is_covered: self.is_covered,
+            may_fill: self.may_fill,
+            exports: self.exports,
+            recordings: self.recordings,
+            painter: Some(painter.borrowed()),
+            actions: std::mem::take(&mut self.actions),
+        }
+    }
+}
+
 /// What the view keeps between frames.
 #[derive(Default)]
 pub(crate) struct ViewState {
@@ -327,8 +359,9 @@ pub(crate) struct ViewState {
     pub selection: Selection,
     pub held_against: u64,
     pub(in crate::ui) picked: Option<Rc<card::answer::Picked>>,
-    /// What add-ons put on the page.
+    /// What add-ons put on the page, and the areas some of them stand in.
     pub added: added::State,
+    pub areas: areas::Drawn,
     /// [`View::is_covered`] last frame, for the head, which is drawn before the page.
     pub is_covered: bool,
 }
@@ -349,10 +382,27 @@ pub(crate) struct Page<'p> {
     pub changes: Vec<(ClipId, Change)>,
     /// The clips of a delete of several confirmed this frame: the page reports them as one.
     pub batch: Vec<ClipId>,
-    /// The add-ons' places while the page itself is drawn ([`View::places`]).
+    /// The add-ons' places while the page itself is drawn ([`View::painter`]), and who stands in its
+    /// areas.
     pub places: Option<&'p Places>,
-    /// Where the user's hand is on the wall this frame.
+    pub taken: Taken,
+    /// Where the user's hand is on the wall this frame, and the tile the pointer is on.
     pub hand: Hand,
+    pub hovered: Option<ClipId>,
+    /// The wall was drawn in this frame.
+    pub has_wall: bool,
+    /// The clips add-ons drew their own way in this frame (`card::rows`), and how they stand in each
+    /// view.
+    pub rows: Vec<card::rows::Drawn>,
+    pub lines: Vec<(Id, ui_view::Order)>,
+}
+
+impl<'p> Page<'p> {
+    /// The page with what add-ons put into it.
+    pub fn with_places(self, places: Option<&'p Places>) -> Self {
+        let taken = places.map(|places| places.taken(areas::LIBRARY)).unwrap_or_default();
+        Self { places, taken, ..self }
+    }
 }
 
 impl Page<'_> {
@@ -393,10 +443,15 @@ fn side(points: f32) -> i8 {
 }
 
 /// Draws the head's controls into `ui` (module doc, `head`).
-pub(crate) fn show_head(ui: &mut Ui, page: &mut Page<'_>) {
+pub(crate) fn show_head(ui: &mut Ui, page: &mut Page<'_>, painter: Option<Painter<'_>>) {
     page.is_covered = page.state.is_covered;
     added::keys::take(ui, page, ui_view::KeyTurn::First);
-    head::show(ui, page);
+    head::show(ui, page, painter);
+}
+
+/// The app shows another page: what add-ons have open in the areas of this one is closed.
+pub(crate) fn left(state: &mut ViewState, places: &Places) {
+    areas::left(&mut state.areas, places);
 }
 
 /// Whether the date rail stands at the right: the app's head keeps clear of it.
@@ -438,31 +493,24 @@ pub(crate) fn show(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) {
     added::walls::take(page);
     page.derive();
     page.keep_selection();
+    areas::begin(ui, (page, view), full);
     select::keys(ui, page, &page.order());
     added::rail::keys(ui, page, view);
     added::keys::take(ui, page, ui_view::KeyTurn::Last);
-    let panel_width = if page.state.details.is_open() { tokens::DETAILS_WIDTH } else { 0.0 };
-    let (rail, full_rest) = added::rail::split(full, page, panel_width);
-    if let Some(rail) = rail {
-        added::rail::show(ui, rail, page, view);
-        // What was picked there is asked for, or stands on the wall, in this frame.
-        page.derive();
+    areas::show(ui, (page, view), areas::LIBRARY, full);
+    if !page.has_wall {
+        grid::is_gone(page);
     }
-    let (wall, panel) = details::split(full_rest, page.state.details.is_open());
-    let wall = added::scope::head(ui, wall, page, view);
-    let wall = filters::chips(ui, wall, page);
-    let hovered = ui_widgets::within(ui, wall, |ui| grid::show(ui, page, view));
-    if let Some(panel) = panel {
-        details::show(ui, panel, page, view);
-    }
+    card::rows::answer(ui, page, view);
     // Also when no tile shows, so a preview that played lets go.
-    let rested = hovered.filter(|_| view.has_pointer_come);
+    let rested = page.hovered.filter(|_| view.has_pointer_come);
     hover::rest::update(ui.ctx(), &mut page.state.rest, rested, view);
     dialog::show(ui, page, view);
     if ui.is_enabled() {
         drag_out::hand_over(ui.ctx(), page, view);
         drag_out::badge(ui);
     }
+    areas::end(page);
     ui.advance_cursor_after_rect(full);
 }
 
@@ -470,7 +518,8 @@ pub(crate) fn show(ui: &mut Ui, page: &mut Page<'_>, view: &mut View<'_>) {
 /// button then.
 pub(crate) fn rail_is_hidden(ui: &Ui, state: &ViewState) -> bool {
     let full = ui.ctx().content_rect();
-    let panel = if state.details.is_open() { tokens::DETAILS_WIDTH } else { 0.0 };
-    let has_room = added::rail::has_room(full, panel);
-    state.added.has_rail() && (state.added.is_rail_closed || !has_room)
+    let has_room = added::rail::has_room(full, state.details.is_open());
+    let added = &state.added;
+    // Who has the page their own way puts the rail somewhere, or not at all.
+    added.has_rail() && !added.is_replaced && (added.is_rail_closed || !has_room)
 }

@@ -83,7 +83,7 @@ app.clip_menu("Send to Discord", Self::send).group(group::SHARE);
 | `group::MAKE` | makes something new from it | after Export and Re-encode |
 | `group::ABOUT` | shows what the clip belongs to: its match, its run | above Delete, between two lines |
 | `group::UPLOADS` | copies it to another place | one line "Uploads" below what makes something new, which opens them |
-| `group::EXPORT` | is a way for an export | under the presets of Export |
+| `group::EXPORT` | is a way for an export | under the presets of Export, also in the player and the trim, where it gets the whole clip too |
 
 An entry without a group stands above Delete. The entries of the first four stand in the menu itself, yours below each other in the order you add them. Where several add-ons have some, they fold into one line with the group's word. A key works for an entry that is folded away too. These menus show words alone, so an entry needs no icon.
 
@@ -98,13 +98,13 @@ app.clip_menu("Add to collection", Self::collect)
     .group(group::ORGANISE)
     .changes_clip()
     .for_many(|count| format!("Add {count} clips to collection"))
-    .on_selection("Collect", "Add to a collection (C)", |count| {
+    .in_selection_bar("Collect", "Add to a collection (C)", |count| {
         format!("Add the {count} clips selected to a collection")
     });
 ```
 
 - `for_many` has its words on a selection: "Add 3 clips to collection".
-- `on_selection` gives it a button in the bar that shows while clips are selected. Its key then works on the selection wherever the keyboard is; the key of any other entry needs a clip that has the keyboard.
+- `in_selection_bar` gives it a button in the bar that shows while clips are selected. Its key then works on the selection wherever the keyboard is; the key of any other entry needs a clip that has the keyboard.
 - `changes_clip` lets it rest while another change of the clip is being saved.
 - `one_clip` on `clip_entries` asks about the clip whose menu it is, also in the menu of a selection.
 - `key` on `clip_entries` is the key of the first of its entries that does something. The others say their own: `entry("Small", ..).key("Ctrl+M")`. Both work without opening the menu, on the clip that has the keyboard: your method runs as the keyboard comes to it.
@@ -168,7 +168,7 @@ The place decides how a group looks:
 | `clip_menu`, `clip_entries`, `group_menu`, the menus in your own views | a line that opens its entries |
 | `page` | one entry of the navigation, with a switch between the pages on top. The matches of the games are one: `.group(group::MATCHES)` |
 | `settings_page` | one item of the sidebar, with the switch in its head |
-| `wall_tool`, `on_selection` | one button that opens its entries, so the group needs an icon |
+| `wall_tool`, `in_selection_bar` | one button that opens its entries, so the group needs an icon |
 
 The user's order of add-ons is the order in a group, then your `.order(..)`, then the order you add them in.
 
@@ -266,7 +266,7 @@ fn paint(&self, _: &Clip, frame: &Frame) -> Drawing {
 | Line | What the user sees | Your method |
 |---|---|---|
 | `app.settings::<Prefs>()` | A page made from a struct | none: `#[derive(Settings)]` |
-| `app.settings_page("Title", Self::page)` | A page you build yourself | `fn page(&self) -> View` |
+| `app.settings_page("Title", Self::page)` | A page you build yourself; only while `.when(Self::is_there)` says so | `fn page(&self) -> View` |
 | `app.game_settings("Title", Self::part)` | A part of a game's page | `fn part(&self, game: &str) -> View` |
 | `app.quick("Title", Self::row)` | A row of the quick settings | `fn row(&self) -> View` |
 | `app.tray("Title", Self::run)` | An entry in the tray's menu | `fn run(&self)` |

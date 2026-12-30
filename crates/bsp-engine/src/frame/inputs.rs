@@ -7,7 +7,10 @@
 //! - **Spare rows.** An NVIDIA card's textures have rows below the picture
 //!   (`bsp_gpu::OutputTexture`). All we know of what NVENC says to them is measured on one card, so
 //!   an encoder that refuses such a texture is taken at its word once: from then on the device
-//!   makes textures of exactly the picture's size ([`register`]), and the log says so.
+//!   makes textures of exactly the picture's size ([`register`]), and the log says so. It is asked
+//!   with a texture of the first pool before a picture goes into one
+//!   (`frame::pacing::EncodeItem::Ask`), so no picture is the price. No refusal is what a lost
+//!   device or a card without memory answers ([`refuses_rows`]).
 //! - **Leases.** A lease returns its texture to the pool when it drops, and the video thread
 //!   may write it right after. So the shown frame stays `current` (repeats submit it again) and a
 //!   replaced one moves to `held` until `Encoder::input_busy` says NVENC is done with it.
@@ -34,7 +37,7 @@ pub(crate) fn register(
         encoder.register(texture.texture())
     };
     match registered {
-        Err(error) if spare => {
+        Err(error) if spare && refuses_rows(&error, device.removal().is_some()) => {
             tracing::warn!(
                 "the encoder refused a texture with rows below the picture; from now on they have \
                  exactly the picture's size: {error}"
@@ -44,6 +47,11 @@ pub(crate) fn register(
         }
         registered => registered.map(Some),
     }
+}
+
+/// Whether `error` says that the encoder takes no texture with spare rows (module doc).
+fn refuses_rows(error: &EncodeError, device_is_lost: bool) -> bool {
+    !device_is_lost && error.is_about_the_texture()
 }
 
 pub(crate) struct Inputs {
@@ -102,5 +110,36 @@ impl Inputs {
         self.ids = [None; MAX_SLOTS];
         self.current = None;
         self.held.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bsp_encode::BackendStatus;
+    use bsp_model::control::EncoderBackend;
+
+    use super::*;
+
+    /// Regression: a device that was lost as the first texture was registered, or a card without
+    /// memory, was taken for an encoder that refuses taller textures, and the failure was not seen.
+    #[test]
+    fn only_a_word_about_the_texture_refuses_its_rows() {
+        let answer = |name: &'static str| EncodeError::Backend {
+            backend: EncoderBackend::Nvenc,
+            call: "NvEncRegisterResource",
+            status: BackendStatus { name, code: 0 },
+            detail: String::new(),
+        };
+        for (error, refuses) in [
+            (EncodeError::InputMismatch("rows".to_owned()), true),
+            (answer("NV_ENC_ERR_INVALID_PARAM"), true),
+            (answer("NV_ENC_ERR_RESOURCE_REGISTER_FAILED"), true),
+            (answer("NV_ENC_ERR_OUT_OF_MEMORY"), false),
+            (answer("NV_ENC_ERR_DEVICE_NOT_EXIST"), false),
+            (EncodeError::Timeout { millis: 1 }, false),
+        ] {
+            assert_eq!(refuses_rows(&error, false), refuses, "{error:?}");
+            assert!(!refuses_rows(&error, true), "the device is lost: {error:?}");
+        }
     }
 }

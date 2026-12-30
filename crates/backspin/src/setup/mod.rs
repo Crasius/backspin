@@ -14,6 +14,12 @@
 //!
 //! A method that shows a view returns a [`View`] or an `Option` of one: `None` leaves the place
 //! as if the add-on were not there.
+//!
+//! A page, a page of the settings and a part beside the player can be a component:
+//! `app.page("calendar", "Calendar", Calendar::new)`, or a method that returns one where it has
+//! inputs. It is the add-on's then: what it remembers is still there when the user comes back, and
+//! its `run` goes on only while it is shown. One about a clip is kept for the clip that was open
+//! last.
 
 mod areas;
 mod faces;
@@ -21,7 +27,6 @@ mod more;
 mod names;
 mod picked;
 
-use std::any::Any;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -33,9 +38,10 @@ use backspin_contract::place::{Card, Content, Contribution, Does, Place, Stands,
 use backspin_contract::view::{Kind, Node};
 use backspin_contract::{Blob, package};
 
-use crate::action::{Action, Handler, Listed, Task};
+use crate::action::{Action, Handler, Listed, Task, work};
 use crate::event::Event;
 use crate::interface::{Asked, Provide};
+use crate::region::Fills;
 use crate::run::{self, Calling};
 use crate::settings::Settings;
 use crate::storage::{STORAGE, Storage};
@@ -128,22 +134,26 @@ impl<T: 'static> Setup<T> {
 
     // The window.
 
-    /// A page with an entry in the navigation.
-    pub fn page<V: IntoView>(
+    /// A page with an entry in the navigation: a method that returns its view, or a component,
+    /// `Calendar::new`, which remembers what it remembers as long as the add-on runs.
+    pub fn page<M>(
         &mut self,
         id: &str,
         title: &str,
-        view: impl Fn(&T) -> V + 'static,
+        view: impl Fills<T, (), M, Gives: IntoView>,
     ) -> AddedPage<'_, T> {
         let at = self.added.len();
-        self.view(given(id, &view), Place::Page, title, view);
+        self.show(given(id, &view), Place::Page, title, move |this, subject, handlers| {
+            shown(view.of(this, "", subject), handlers)
+        });
         #[expect(clippy::indexing_slicing, reason = "the page added a line above")]
         AddedPage(&mut self.added[at])
     }
 
     /// Something to do from the command search, and by a key: `.key("Ctrl+M")`.
     pub fn command<M>(&mut self, title: &str, action: impl Action<T, (), M>) -> More<'_> {
-        self.do_it(named(&action), Place::Command, title, move |this, _| action.start(this, ()))
+        let (name, work) = (named(&action), work(action));
+        self.do_it(name, Place::Command, title, move |this, _| work(this, ()))
     }
 
     /// A small word or icon in the window's head.
@@ -170,7 +180,7 @@ impl<T: 'static> Setup<T> {
     /// app.wall("league-of-legends", "By match", Self::match_of, Self::heading);
     ///
     /// fn match_of(&self, clip: &Clip) -> Option<String> {
-    ///     clip.fact::<Match>().map(|own| own.id)
+    ///     clip.fact::<Match>().map(|played| played.id)
     /// }
     /// fn heading(&self, clips: &[&Clip]) -> Heading { .. }
     /// ```
@@ -264,10 +274,9 @@ impl<T: 'static> Setup<T> {
             } else {
                 drawn(this).1.remove(key)
             };
-            let owner: Rc<dyn Any> = Rc::clone(this) as _;
             lists.map_or(Content::Nothing, |lists| Content::Clips {
                 key: key.clone(),
-                clips: lists(&owner),
+                clips: lists(),
             })
         })
     }
@@ -310,10 +319,10 @@ impl<T: 'static> Setup<T> {
     }
 
     /// A part of a clip's details beside the wall.
-    pub fn clip_details<V: IntoView>(
+    pub fn clip_details<M>(
         &mut self,
         title: &str,
-        view: impl Fn(&T, &Clip) -> V + 'static,
+        view: impl Fills<T, Clip, M, Gives: IntoView>,
     ) -> More<'_, IsThere<'_, T, Clip>> {
         self.about_clip(Place::Details, title, view)
     }
@@ -329,9 +338,9 @@ impl<T: 'static> Setup<T> {
         title: &str,
         action: impl Action<T, A, M>,
     ) -> More<'_> {
-        let more = self.do_it(named(&action), place, title, move |this, subject| {
-            action.start(this, A::picked(subject)?)
-        });
+        let (name, work) = (named(&action), work(action));
+        let more =
+            self.do_it(name, place, title, move |this, subject| work(this, A::picked(subject)?));
         more.0.one_clip = A::IS_ONE;
         more
     }
@@ -339,33 +348,34 @@ impl<T: 'static> Setup<T> {
     // The player.
 
     /// A panel beside the player.
-    pub fn player_panel<V: IntoView>(
+    pub fn player_panel<M>(
         &mut self,
         title: &str,
-        view: impl Fn(&T, &Clip) -> V + 'static,
+        view: impl Fills<T, Clip, M, Gives: IntoView>,
     ) -> More<'_, IsThere<'_, T, Clip>> {
         self.about_clip(Place::PlayerPanel, title, view)
     }
 
     /// A part of the clip's details beside the player, above its moments and its sound. It brings
     /// its own heading; the tools of its root stand in the head of the details.
-    pub fn player_details<V: IntoView>(
+    pub fn player_details<M>(
         &mut self,
         title: &str,
-        view: impl Fn(&T, &Clip) -> V + 'static,
+        view: impl Fills<T, Clip, M, Gives: IntoView>,
     ) -> More<'_, IsThere<'_, T, Clip>> {
         self.about_clip(Place::PlayerDetails, title, view)
     }
 
-    fn about_clip<V: IntoView>(
+    fn about_clip<M>(
         &mut self,
         place: Place,
         title: &str,
-        view: impl Fn(&T, &Clip) -> V + 'static,
+        view: impl Fills<T, Clip, M, Gives: IntoView>,
     ) -> More<'_, IsThere<'_, T, Clip>> {
         let mut added = Added::new(named(&view), place, title);
         added.drawn = Some(Rc::new(move |this: &Rc<T>, subject: &Subject, handlers: &mut _| {
-            clip_of(subject).map_or(Content::Nothing, |clip| shown(view(this, clip), handlers))
+            let is_about_one = clip_of(subject).is_some();
+            shown(is_about_one.then(|| view.of(this, "", subject)), handlers)
         }));
         More::about(&mut self.added, added)
     }
@@ -433,12 +443,16 @@ impl<T: 'static> Setup<T> {
     }
 
     /// A page of the settings the add-on draws itself.
-    pub fn settings_page<V: IntoView>(
+    pub fn settings_page<M>(
         &mut self,
         title: &str,
-        view: impl Fn(&T) -> V + 'static,
-    ) -> More<'_> {
-        self.view(named(&view), Place::Settings, title, view)
+        view: impl Fills<T, (), M, Gives: IntoView>,
+    ) -> More<'_, IsThere<'_, T, ()>> {
+        let mut added = Added::new(named(&view), Place::Settings, title);
+        added.drawn = Some(Rc::new(move |this: &Rc<T>, subject: &Subject, handlers: &mut _| {
+            shown(view.of(this, "", subject), handlers)
+        }));
+        More::about(&mut self.added, added)
     }
 
     /// A part of a game's page in the settings.
@@ -467,7 +481,8 @@ impl<T: 'static> Setup<T> {
     /// An entry in the recorder's tray menu, there whether a window of Backspin is open or not. What
     /// the add-on tells the user then ([`crate::app::tell`]) comes up at the tray's icon while none is.
     pub fn tray<M>(&mut self, title: &str, action: impl Action<T, (), M>) -> More<'_> {
-        self.do_it(named(&action), Place::Tray, title, move |this, _| action.start(this, ()))
+        let (name, work) = (named(&action), work(action));
+        self.do_it(name, Place::Tray, title, move |this, _| work(this, ()))
     }
 
     /// A place that keeps clips elsewhere ([`crate::storage`]), one for each add-on. The method says
@@ -507,12 +522,13 @@ impl<T: 'static> Setup<T> {
         if !is_told_here && !self.says.listens.iter().any(|own| own == E::TOPIC) {
             self.says.listens.push(E::TOPIC.to_owned());
         }
+        let work = work(action);
         let heard: Heard<T> = Rc::new(move |this, data| {
             let Some(event) = E::read(data) else {
                 crate::run::warn_once(E::TOPIC, "came in a form this add-on cannot read");
                 return None;
             };
-            action.start(this, event)
+            work(this, event)
         });
         self.heard.push((E::TOPIC, heard));
     }
@@ -592,7 +608,7 @@ impl<T: 'static> Setup<T> {
 
 /// What a view says of its place: an empty one leaves the place as if nobody added to it.
 fn shown(view: impl IntoView, handlers: &mut Vec<Handler>) -> Content {
-    match view.into_view().into_node(handlers) {
+    match view.into_place().into_node(handlers) {
         Node { kind: Kind::Nothing, .. } => Content::Nothing,
         node => Content::View(node),
     }
@@ -605,7 +621,7 @@ impl<T> Added<T> {
 
     fn standing(name: Name, (place, stands): (Place, Stands), title: impl Into<String>) -> Self {
         let has_own_id = name.id.is_some();
-        let id = name.id.unwrap_or_else(|| joined(&place, stands, handler_name(&name.handler)));
+        let id = name.id.unwrap_or_else(|| joined(&place, stands, &handler_name(&name.handler)));
         let contribution = Contribution { stands, ..Contribution::new(id, place, title) };
         let method = method_name(&name.handler);
         let (drawn, stands, runs, closes) = (None, None, None, None);

@@ -229,7 +229,7 @@ pub struct Contribution {
     pub changes_clip: bool,
     /// It stands as a button too in the bar that shows while clips are selected.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub on_selection: Option<SelectionButton>,
+    pub in_selection_bar: Option<SelectionButton>,
     /// What becomes of it when its place appears or the user picks it.
     #[serde(default, skip_serializing_if = "is_default")]
     pub does: Does,
@@ -266,7 +266,7 @@ impl Contribution {
             needs_filter: false,
             one_clip: false,
             changes_clip: false,
-            on_selection: None,
+            in_selection_bar: None,
             does,
             layer: None,
         }

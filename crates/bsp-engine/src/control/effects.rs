@@ -75,7 +75,7 @@ use crate::platform;
 use crate::recording::RecordingRun;
 use crate::recording::writer::{RecordingOutcome, WriterParts};
 
-use super::live::{Live, LiveStart, feeds, stages};
+use super::live::{Live, LiveStart, detector, feeds, stages};
 use super::run::Run;
 use super::run::front::MAX_RUNS;
 use super::session::{Effect, Input};
@@ -394,6 +394,14 @@ pub(super) fn follow_device(control: &mut Control) {
     control.runs[at].live = Some(live);
 }
 
+/// The game of the run at `at` has other rules now: what reads its screen follows
+/// (`super::live::detector`), and nothing else of its pipeline.
+pub(super) fn follow_rules(control: &mut Control, at: usize) {
+    let Some(mut live) = control.runs[at].live.take() else { return };
+    detector::follow(&mut live, live_start(control, &control.runs[at]));
+    control.runs[at].live = Some(live);
+}
+
 /// Ends the run at `at`'s buffer: its stages, its ring and in SSD mode its file.
 fn stop_pipeline(control: &mut Control, at: usize) {
     report::buffer_ended(control, at);
@@ -428,10 +436,10 @@ fn start_recording(control: &mut Control, at: usize) -> Result<(), String> {
     // The match the recording starts in opens its course.
     let opened = (!facets.is_empty()).then(|| facets.clone());
     let (facets, known) = (Arc::new(Mutex::new(facets)), Arc::new(Mutex::new(known)));
-    let number = control.last_recording + 1;
+    let number = control.writes.next_recording();
     let specs = Arc::clone(live.specs());
     let paths = control.paths.clone();
-    let (sender, ended) = (control.sender.clone(), control.sender.clone());
+    let (writes, ended) = (control.writes.clone(), control.sender.clone());
     let input = control.input_for(&settings.recording).cloned();
     let build = |video, audio, markers| WriterParts {
         video,
@@ -446,18 +454,14 @@ fn start_recording(control: &mut Control, at: usize) -> Result<(), String> {
         known,
         input,
         pictures_ended: Box::new(move |at| {
-            // As for the report below.
+            // A closed channel is the engine's end, which ends the sound too.
             let _closed = ended.send(ControlMessage::PicturesEnded { run: number, at });
         }),
     };
-    let report = move |outcome| {
-        // A closed channel is the engine's end; nobody waits for the report any more.
-        let _closed = sender.send(ControlMessage::Recording { run: number, outcome });
-    };
+    let report = move |outcome| writes.recorded(number, outcome);
     let video_bytes = config::video_feed_bytes(&settings.recording);
     let (recording, recording_feeds) =
         RecordingRun::start(video_bytes, config::AUDIO_FEED_BYTES, build, report)?;
-    control.last_recording = number;
     if let Some(live) = control.runs[at].live.as_mut() {
         feeds::start(live, recording_feeds);
     }

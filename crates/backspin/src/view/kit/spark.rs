@@ -1,7 +1,6 @@
 use backspin_contract::drawing::{Color, Drawing};
 use backspin_contract::view::{Fill, Tone};
 
-use super::{Example, example};
 use crate::view::{Painted, Path, View, drawing, path};
 
 /// The run of a few numbers without a word, as wide as its room: `spark([3.0, 8.0, 5.0])`. For
@@ -12,26 +11,28 @@ pub fn spark(points: impl IntoIterator<Item = f32>) -> View {
     let ends = ends(points.iter().copied());
     drawing(Drawing::new(1.0, 1.0))
         .spread_out()
-        .area("under", |own| own.path(under(&points, ends)).fill(shade(Color::INK)))
-        .area("line", |own| own.path(line(&points, ends)).edge(1.5, Color::INK).round_ends())
+        .area("under", |area| area.path(under(&points, ends)).fill(shade(Color::INK)))
+        .area("line", |area| area.path(line(&points, ends)).edge(1.5, Color::INK).round_ends())
         .height(32.0)
         .ink(Tone::Accent)
 }
 
 /// The least and the most of some numbers.
 pub(super) fn ends(all: impl Iterator<Item = f32>) -> [f32; 2] {
-    all.filter(|own| own.is_finite())
-        .fold([f32::INFINITY, f32::NEG_INFINITY], |ends, own| [ends[0].min(own), ends[1].max(own)])
+    all.filter(|number| number.is_finite())
+        .fold([f32::INFINITY, f32::NEG_INFINITY], |[least, most], number| {
+            [least.min(number), most.max(number)]
+        })
 }
 
 /// Where the number at the place `at` stands in a room of one by one.
 pub(super) fn place(at: usize, points: &[f32], [least, most]: [f32; 2]) -> [f32; 2] {
     #[expect(clippy::cast_precision_loss, reason = "a chart has a few hundred points")]
     let across = at as f32 / points.len().saturating_sub(1).max(1) as f32;
-    let own = points.get(at).copied().filter(|own| own.is_finite()).unwrap_or(least);
+    let number = points.get(at).copied().filter(|number| number.is_finite()).unwrap_or(least);
     let long = most - least;
     // A line that never changes runs through the middle.
-    [across, if long > 0.0 { 1.0 - (own - least) / long } else { 0.5 }]
+    [across, if long > 0.0 { 1.0 - (number - least) / long } else { 0.5 }]
 }
 
 /// The most places a line goes through. More stand closer to each other than an eye tells apart,
@@ -48,17 +49,17 @@ fn through(points: &[f32], ends: [f32; 2]) -> Vec<[f32; 2]> {
         return all;
     }
     let few = all.len().div_ceil(MOST / 2 - 1);
-    let by_height = |one: &&[f32; 2], other: &&[f32; 2]| one[1].total_cmp(&other[1]);
-    let mut own: Vec<_> = all.first().copied().into_iter().collect();
+    let by_height = |left: &&[f32; 2], right: &&[f32; 2]| left[1].total_cmp(&right[1]);
+    let mut kept: Vec<_> = all.first().copied().into_iter().collect();
     for some in all.chunks(few) {
         let mut both: Vec<_> = some.iter().min_by(by_height).into_iter().copied().collect();
         both.extend(some.iter().max_by(by_height));
-        both.sort_by(|one, other| one[0].total_cmp(&other[0]));
-        own.extend(both);
+        both.sort_by(|left, right| left[0].total_cmp(&right[0]));
+        kept.extend(both);
     }
-    own.extend(all.last());
-    own.dedup();
-    own
+    kept.extend(all.last());
+    kept.dedup();
+    kept
 }
 
 pub(super) fn line(points: &[f32], ends: [f32; 2]) -> Path {
@@ -75,13 +76,6 @@ pub(super) fn shade(color: Color) -> Fill {
     Fill::along(90.0, [(0.0, color.faded(0.28)), (1.0, color.faded(0.0))])
 }
 
-pub(super) fn examples() -> Vec<Example> {
-    vec![
-        example("a week", spark([3.0, 8.0, 5.0, 9.0, 12.0, 7.0, 14.0])),
-        example("always the same", spark([4.0, 4.0, 4.0]).ink(Tone::Neutral)),
-    ]
-}
-
 #[cfg(test)]
 mod tests {
     use super::{MOST, ends, place, through};
@@ -94,12 +88,15 @@ mod tests {
             let mut many = vec![1.0_f32; count];
             (many[count / 3], many[count / 2]) = (9.0, -4.0);
             let ends = ends(many.iter().copied());
-            let own = through(&many, ends);
-            assert!(own.len() <= MOST, "{count}: {}", own.len());
+            let kept = through(&many, ends);
+            assert!(kept.len() <= MOST, "{count}: {}", kept.len());
             for at in [0, count / 3, count / 2, count - 1] {
-                assert!(own.contains(&place(at, &many, ends)), "{count}: the one at {at}");
+                assert!(kept.contains(&place(at, &many, ends)), "{count}: the one at {at}");
             }
-            assert!(own.is_sorted_by(|one, next| one[0] < next[0]), "{count}: from left to right");
+            assert!(
+                kept.is_sorted_by(|left, right| left[0] < right[0]),
+                "{count}: from left to right"
+            );
         }
     }
 }

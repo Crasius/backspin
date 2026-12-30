@@ -50,8 +50,9 @@ const SPACE_SIGN: (f32, f32, f32) = (0.3, 0.6, 16.0);
 /// Between these depths a key with live depth reads its percent.
 const PERCENT_RANGE: (f32, f32) = (0.02, 0.995);
 
-fn lerp(from: f32, to: f32, t: f32) -> f32 {
-    from + (to - from) * t
+/// The value `share` of the way from `from` to `to`.
+fn between(from: f32, to: f32, share: f32) -> f32 {
+    from + (to - from) * share
 }
 
 /// `0..=1` as a byte.
@@ -66,10 +67,10 @@ fn unit_to_byte(unit: f32) -> u8 {
 }
 
 /// A colour between `from` and `to` with their own alphas.
-fn mix(from: Rgba, to: Rgba, t: f32) -> Rgba {
-    let t = t.clamp(0.0, 1.0);
+fn mix(from: Rgba, to: Rgba, share: f32) -> Rgba {
+    let share = share.clamp(0.0, 1.0);
     let channel =
-        |a: u8, b: u8| unit_to_byte((f32::from(a) + (f32::from(b) - f32::from(a)) * t) / 255.0);
+        |from: u8, to: u8| unit_to_byte(between(f32::from(from), f32::from(to), share) / 255.0);
     Rgba(channel(from.0, to.0), channel(from.1, to.1), channel(from.2, to.2), channel(from.3, to.3))
 }
 
@@ -90,16 +91,14 @@ fn plate(min: [f32; 2], max: [f32; 2], round: f32, colour: Rgba) -> Shape {
 /// The box of a cap in the cell `cell`, its top left and bottom right corner in pixels of the layer,
 /// whose key unit is `key_px` pixels (module doc, A cap never moves).
 pub fn box_of(cell: Cell, look: &KeysLook, key_px: f32) -> [[f32; 2]; 2] {
-    let quarter = key_px / 4.0;
+    let quarter = key_px / board::CELLS_PER_KEY;
     let scale = key_px / f32::from(KeysLook::DESIGN_CAP_PX);
     let inset = f32::from(look.gap) / 10.0 * scale / 2.0;
-    let Cell(x, y, w, h) = cell;
+    let Cell(left, top, width, height) = cell;
+    let (right, bottom) = (left + u16::from(width), top + u16::from(height));
     [
-        [f32::from(x) * quarter + inset, f32::from(y) * quarter + inset],
-        [
-            f32::from(x + u16::from(w)) * quarter - inset,
-            f32::from(y + u16::from(h)) * quarter - inset,
-        ],
+        [f32::from(left) * quarter + inset, f32::from(top) * quarter + inset],
+        [f32::from(right) * quarter - inset, f32::from(bottom) * quarter - inset],
     ]
 }
 
@@ -146,7 +145,7 @@ impl Pen<'_> {
     }
 
     fn corners(&self) -> f32 {
-        lerp(self.px(self.idle.corners), self.px(self.pressed.corners), self.press)
+        between(self.px(self.idle.corners), self.px(self.pressed.corners), self.press)
     }
 
     fn is_space(&self) -> bool {
@@ -189,7 +188,7 @@ impl Pen<'_> {
     fn pressed_outline(&self, out: &mut Out) {
         let (idle, pressed) = (self.idle, self.pressed);
         let tenths =
-            lerp(f32::from(idle.outline_width), f32::from(pressed.outline_width), self.press);
+            between(f32::from(idle.outline_width), f32::from(pressed.outline_width), self.press);
         out.shapes.extend(self.outline(tenths, mix(idle.outline, pressed.outline, self.press)));
     }
 
@@ -241,13 +240,13 @@ impl Pen<'_> {
     }
 
     fn word(&self, center: [f32; 2], width: f32, colour: Rgba) -> Shape {
-        let high = f32::from(self.placed.cell.3) / 4.0;
+        let height_in_keys = f32::from(self.placed.cell.3) / board::CELLS_PER_KEY;
         Shape::Word {
             center,
             text: self
                 .percent
                 .map_or_else(|| self.placed.label.clone(), |percent| format!("{percent}%")),
-            size: TEXT_SHARE * self.key * high.min(1.0),
+            size: TEXT_SHARE * self.key * height_in_keys.min(1.0),
             most: (width - 2.0 * TEXT_INSET * self.key).max(1.0),
             color: ink(colour),
             face: match self.look.font {
@@ -296,7 +295,7 @@ impl Pen<'_> {
         // it to the pressed text colour with the cap.
         let mut text = mix(idle.text, pressed.text, solid);
         if idle.text.3 > 0 {
-            let alpha = lerp(f32::from(text.3), 255.0, self.press * (1.0 - solid));
+            let alpha = between(f32::from(text.3), 255.0, self.press * (1.0 - solid));
             text.3 = unit_to_byte(alpha / 255.0);
         }
         let centre_y = f32::midpoint(self.min[1], self.max[1]);
@@ -315,7 +314,7 @@ impl Pen<'_> {
         let (min, max) = self.level(share * (self.max[0] - self.min[0]), y, BAR_TENTHS);
         out.shapes.push(plate(min, max, 0.0, BAR_TRACK));
         if self.depth > 0.0 && pressed.key.3 > 0 {
-            let right = lerp(min[0], max[0], self.depth);
+            let right = between(min[0], max[0], self.depth);
             out.shapes.push(plate(min, [right, max[1]], 0.0, pressed.key));
         }
         if !space || self.percent.is_some() {

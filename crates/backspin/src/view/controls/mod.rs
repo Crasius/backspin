@@ -10,35 +10,63 @@ use crate::action::{Action, FromValue, Handler, erase};
 use crate::state::Bind;
 pub use faces::{Pointing, Ranging, pickable, point, pressable, range, toggleable, walk};
 
+/// The value of a control that has one, which its change brings.
+#[diagnostic::on_unimplemented(
+    message = "this view has no value of its own that changes",
+    label = "`.on_change(..)` would never hear anything",
+    note = "a list the user picks from tells `.on_pick(..)` which row it was, and `.on_set(..)` its new number"
+)]
+pub trait Changes: FromValue {}
+
+impl Changes for bool {}
+impl Changes for String {}
+impl Changes for f64 {}
+impl Changes for usize {}
+impl Changes for [f64; 2] {}
+impl Changes for Placed {}
+
 impl<V: FromValue> View<V> {
     /// What a change does: the handler gets the new value.
     #[must_use]
-    pub fn on_change<T: 'static, M: 'static>(self, action: impl Action<T, V, M>) -> Self {
+    pub fn on_change<T: 'static, M: 'static>(self, action: impl Action<T, V, M>) -> Self
+    where
+        V: Changes,
+    {
         self.handled(On::Change, erase(action))
+    }
+
+    /// What the `×` does that stands on a chip then; for [`tokens`](super::tokens) the handler gets
+    /// the word.
+    #[must_use]
+    pub fn on_remove<T: 'static, M: 'static>(self, action: impl Action<T, V, M>) -> Self {
+        self.handled(On::Remove, erase(action))
     }
 
     /// Follows a value and changes it, both ways.
     pub(super) fn follows(self, value: &impl Bind<V>) -> Self {
-        let value = value.clone();
-        let handler: Handler = std::rc::Rc::new(move |_, sent| {
-            if let Some(sent) = V::from_value(sent) {
-                value.put(sent);
-            }
-            None
-        });
-        self.handled(On::Change, handler)
+        self.handled(On::Change, following(value.clone()))
     }
+}
+
+/// Puts what the user chose into `value`.
+pub(super) fn following<V: FromValue + 'static>(value: impl Bind<V>) -> Handler {
+    Handler::new(move |sent| {
+        if let Some(sent) = V::from_value(sent) {
+            value.put(sent);
+        }
+        None
+    })
 }
 
 impl View<String> {
     /// What stands in it while it is empty.
     #[must_use]
-    pub fn placeholder(mut self, own: impl Into<String>) -> Self {
+    pub fn placeholder(mut self, words: impl Into<String>) -> Self {
         if let Kind::Field { placeholder, .. }
         | Kind::Tokens { placeholder, .. }
         | Kind::Finder { placeholder, .. } = &mut self.kind
         {
-            *placeholder = own.into();
+            *placeholder = words.into();
         }
         self
     }
@@ -57,18 +85,18 @@ impl View<String> {
 
     /// Offered while the user types.
     #[must_use]
-    pub fn suggests(mut self, own: impl IntoIterator<Item = impl Into<String>>) -> Self {
+    pub fn suggests(mut self, words: impl IntoIterator<Item = impl Into<String>>) -> Self {
         if let Kind::Field { suggestions, .. } = &mut self.kind {
-            suggestions.extend(own.into_iter().map(Into::into));
+            suggestions.extend(words.into_iter().map(Into::into));
         }
         self
     }
 
     /// A text area of this many lines.
     #[must_use]
-    pub fn lines(mut self, own: u16) -> Self {
+    pub fn lines(mut self, count: u16) -> Self {
         if let Kind::Field { lines, .. } = &mut self.kind {
-            *lines = own;
+            *lines = count;
         }
         self
     }
@@ -122,9 +150,9 @@ impl View<Picked> {
 
     /// What the pointer reads over the offer of [`View::on_create`].
     #[must_use]
-    pub fn create_hint(mut self, own: impl Into<String>) -> Self {
+    pub fn create_hint(mut self, words: impl Into<String>) -> Self {
         if let Kind::Picker { create, .. } = &mut self.kind {
-            create.get_or_insert_default().hint = own.into();
+            create.get_or_insert_default().hint = words.into();
         }
         self
     }
@@ -137,9 +165,9 @@ impl View<Picked> {
 
     /// No more rows than these stand there at once; the user reaches the others by typing.
     #[must_use]
-    pub fn at_most(mut self, own: u32) -> Self {
+    pub fn at_most(mut self, rows: u32) -> Self {
         if let Kind::Picker { most, .. } = &mut self.kind {
-            *most = own;
+            *most = rows;
         }
         self
     }
@@ -190,9 +218,9 @@ impl FromValue for Placed {
 impl View<Placed> {
     /// Parts land on multiples of it.
     #[must_use]
-    pub fn step(mut self, own: f32) -> Self {
+    pub fn step(mut self, size: f32) -> Self {
         if let Kind::Board { step, .. } = &mut self.kind {
-            *step = own;
+            *step = size;
         }
         self
     }
@@ -213,12 +241,6 @@ impl View<Placed> {
             *may_overlap = true;
         }
         self
-    }
-
-    /// What the end of a drag does. Keep the place and show the part there.
-    #[must_use]
-    pub fn on_place<T: 'static, M: 'static>(self, action: impl Action<T, Placed, M>) -> Self {
-        self.handled(On::Change, erase(action))
     }
 
     /// What a click on a part does: show it as the picked one.
@@ -250,18 +272,18 @@ impl View<f64> {
 
     /// How far an arrow or a key goes.
     #[must_use]
-    pub fn step(mut self, own: f64) -> Self {
+    pub fn step(mut self, size: f64) -> Self {
         if let Kind::Number { step, .. } | Kind::Slider { step, .. } = &mut self.kind {
-            *step = own;
+            *step = size;
         }
         self
     }
 
     /// What stands behind the number: `s`, `%`.
     #[must_use]
-    pub fn unit(mut self, own: impl Into<String>) -> Self {
-        if let Kind::Number { unit, .. } | Kind::Slider { unit, .. } = &mut self.kind {
-            *unit = own.into();
+    pub fn unit(mut self, unit: impl Into<String>) -> Self {
+        if let Kind::Number { unit: held, .. } | Kind::Slider { unit: held, .. } = &mut self.kind {
+            *held = unit.into();
         }
         self
     }

@@ -16,6 +16,7 @@ use std::sync::atomic::Ordering;
 use bsp_model::clip::overlay::{KeyPos, KeySet};
 use bsp_model::time::Timestamp;
 
+use super::depth::Gate;
 use super::{Capture, Shared};
 use crate::guard::{ERASE_MS, Guard, Verdict};
 use crate::sample::{Buttons, KeyReport, KeySample, KeyState, MouseReport, MouseSample};
@@ -54,8 +55,8 @@ pub struct LogWriter {
     guard: Guard,
     /// The time of the last pushed key sample.
     last_key: u32,
-    /// The depth gate and the capture set it was last set with.
-    gate: (bool, KeySet),
+    /// The depth gate as it was last set.
+    gate: Gate,
 }
 
 impl LogWriter {
@@ -74,7 +75,7 @@ impl LogWriter {
             vkeys: [0; 256],
             guard: Guard::default(),
             last_key: 0,
-            gate: (false, KeySet::EMPTY),
+            gate: Gate::default(),
         }
     }
 
@@ -147,7 +148,7 @@ impl LogWriter {
                 let state = if report.down { KeyState::Down } else { KeyState::Up };
                 self.push_key(KeySample { t_ms, key, vkey, state });
                 if report.down
-                    && self.gate.0
+                    && self.gate.open
                     && let Some(mut depth) = self.shared.depth()
                 {
                     depth.press(t_ms);
@@ -253,11 +254,11 @@ impl LogWriter {
         self.release_shown(from);
         self.push_key(KeySample::mark(from, KeyState::GuardStart));
         self.shared.guard_trips.fetch_add(1, Ordering::Relaxed);
-        if self.gate.0
+        if self.gate.open
             && let Some(mut depth) = self.shared.depth()
         {
             depth.erase(from);
-            self.gate.0 = false;
+            self.gate.open = false;
         }
     }
 
@@ -265,11 +266,11 @@ impl LogWriter {
     /// now, where that changed (module doc).
     fn sync_gate(&mut self, t_ms: u32) {
         let open = self.in_front && self.capture.wants_depth() && !self.guard.holds();
-        let gate = (open, self.capture.keys);
+        let gate = Gate { open, in_front: self.in_front, keys: self.capture.keys };
         if gate != self.gate
             && let Some(mut depth) = self.shared.depth()
         {
-            depth.set_gate(t_ms, open, gate.1);
+            depth.set_gate(t_ms, gate);
         }
         self.gate = gate;
     }

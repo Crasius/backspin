@@ -339,7 +339,8 @@ fn a_key_outside_the_capture_set_and_a_closed_gate_leave_no_depth() {
     depth.push(at(2100), &[(w, 50_000), (a, 20_000)]);
     depth.push(at(2200), &[(w, 51_000), (a, 0)]);
     depth.push(at(2300), &[(a, 25_000)]);
-    // It comes back: the keys pressed then show with what the keyboard last said.
+    // It comes back: what the keyboard said elsewhere is not known, so every key is at rest until
+    // a report in the game names it.
     writer.set_focus(at(3000), true);
     depth.push(at(3100), &[(w, 52_000)]);
     // The user turns the depth off: the gate closes for good.
@@ -355,15 +356,12 @@ fn a_key_outside_the_capture_set_and_a_closed_gate_leave_no_depth() {
             (1000, Some(a), 20_000),
             (2000, Some(w), 0),
             (2000, Some(a), 0),
-            (3000, Some(w), 51_000),
-            (3000, Some(a), 25_000),
             (3100, Some(w), 52_000),
             (4000, Some(w), 0),
-            (4000, Some(a), 0),
         ]
     );
     assert!(track.depth.iter().all(|sample| sample.key != H.0));
-    assert_eq!(track.depth_state(2500).pressed().count(), 0, "at rest while away");
+    assert_eq!(track.depth_state(3050).pressed().count(), 0, "at rest while away and after it");
 
     // The keyboard's thread sees another program in front before the window's: at rest at once,
     // and only what it presses in the game shows again. The window's gate stands beside it.
@@ -377,13 +375,7 @@ fn a_key_outside_the_capture_set_and_a_closed_gate_leave_no_depth() {
     depth.look(at(600), true);
     depth.push(at(601), &[(a, 40_000)]);
     let track = whole(&reader, 1000);
-    let shown = [
-        (100, None, 1),
-        (100, Some(w), 30_000),
-        (200, Some(w), 0),
-        (600, Some(a), 21_000),
-        (601, Some(a), 40_000),
-    ];
+    let shown = [(100, None, 1), (100, Some(w), 30_000), (200, Some(w), 0), (601, Some(a), 40_000)];
     assert_eq!(depths(&track), shown);
 
     // A capture set that loses a key forgets what the keyboard said of it.

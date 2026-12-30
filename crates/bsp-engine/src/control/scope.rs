@@ -57,6 +57,8 @@ pub(crate) struct Scope {
     games: Vec<GameProfile>,
     /// The integrations of the scope's own games, by the id each is listed under.
     integrations: Vec<(GameId, &'static Game)>,
+    /// The scope's own games that read a registered game's integration, and which.
+    reads: Vec<(GameId, GameId)>,
     /// SSD mode's block size in this engine's sessions; `None` is the recorder's.
     ssd_block: Option<ByteSize>,
     /// The game a test puts in front (module doc, The focus).
@@ -92,8 +94,9 @@ impl Scope {
     #[cfg(test)]
     #[must_use]
     pub(crate) fn with_game(mut self, game: GameProfile, hud_game: &str) -> Self {
-        let hud = bsp_games::by_id(&GameId::new(hud_game)).expect("a registered game");
-        self.integrations.push((game.id.clone(), hud));
+        let hud = GameId::new(hud_game);
+        assert!(bsp_games::by_id(&hud).is_some(), "a registered game");
+        self.reads.push((game.id.clone(), hud));
         self.games.push(game);
         self
     }
@@ -169,7 +172,10 @@ impl Scope {
     /// the game's screen rules load.
     pub(super) fn integration(&self, game: &GameId) -> Option<&'static Game> {
         let own = self.integrations.iter().find(|(id, _)| id == game).map(|(_, own)| *own);
-        own.or_else(|| bsp_games::by_id(game))
+        own.or_else(|| {
+            let read = self.reads.iter().find(|(id, _)| id == game);
+            bsp_games::by_id(read.map_or(game, |(_, registered)| registered))
+        })
     }
 }
 

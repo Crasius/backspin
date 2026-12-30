@@ -160,6 +160,30 @@ fn the_steady_state_is_allocation_free_again_after_a_snapshot() {
     }
 }
 
+/// Regression: the chunks of records a clip still reads do not come back to the ring, and a push
+/// allocated one for each the ring passed meanwhile. The cut brings them. A block costs its buffer
+/// and the count of its holders, two allocations.
+#[test]
+fn what_a_clip_holds_while_the_ring_passes_it_costs_blocks_and_nothing_else() {
+    for (mode, mut rig) in Rig::both() {
+        let mut stream = Stream::new();
+        stream.push(&mut rig, 60 * FPS);
+        for clip in 0..3 {
+            let end = Timestamp::from_hns((stream.frame - 1) * HNS_PER_SEC / FPS);
+            let clip_of_all = rig.ring.snapshot(Timestamp::default(), end, end);
+            let clip_of_all = clip_of_all.expect("the whole ring");
+            let before = rig.ring.stats();
+            let ((), allocations) = count_allocations(|| stream.push(&mut rig, 20 * FPS));
+            let after = rig.ring.stats();
+            let blocks = after.blocks_allocated - before.blocks_allocated;
+            assert!(after.packets_evicted > before.packets_evicted + 4 * 1024, "{mode}: {after:?}");
+            assert_eq!(allocations, 2 * blocks, "{mode}: clip {clip}, {blocks} blocks");
+            drop(clip_of_all);
+            stream.push(&mut rig, 20 * FPS);
+        }
+    }
+}
+
 /// Regression: a block of a calm picture holds many times the packets of the one before it, whose
 /// list of records it took over: the list grew, and moved, inside a push.
 #[test]

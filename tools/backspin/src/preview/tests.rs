@@ -80,7 +80,7 @@ impl Window {
         };
         let authors = names.iter().map(author).collect();
         let is_light = theme == Theme::Light;
-        let desk = Desk::new(authors, news, Arc::new(clock.clone()), is_light);
+        let desk = Desk::new(authors, None, news, Arc::new(clock.clone()), is_light);
         let base = if is_light { egui::Theme::Light } else { egui::Theme::Dark };
         let harness = Harness::builder()
             .with_size(size)
@@ -166,15 +166,15 @@ impl Window {
 }
 
 #[test]
-fn the_views_of_the_tests_stand_beside_the_kit_and_one_is_chosen() {
+fn the_views_of_the_tests_stand_beside_the_gallery_and_one_is_chosen() {
     let mut own = Window::new(SIZE, Theme::Dark);
     assert!(own.sees("Building"), "nothing has come yet");
     own.built(vec![view("empty", ranks("No ranks")), view("ranks", ranks("All ranks"))], None);
     assert!(own.sees("No ranks") && !own.sees("All ranks"), "the first is open");
     own.click(Role::ListItem, "ranks");
     assert!(own.sees("All ranks") && !own.sees("No ranks"));
-    own.click(Role::ListItem, "rating");
-    assert!(!own.sees("All ranks"), "a component of the kit");
+    own.click(Role::ListItem, "drawing-area");
+    assert!(!own.sees("All ranks"), "a building block of the SDK");
 }
 
 #[test]
@@ -350,8 +350,8 @@ fn everything_has_its_place_in_every_window() {
             assert_eq!(found, Vec::<String>::new(), "{name}{what}");
             shots::save(&own.harness, &format!("preview-{name}{what}")).unwrap();
         };
-        own.click(Role::ListItem, "rating");
-        looks(&mut own, "kit");
+        own.click(Role::ListItem, "drawing-area");
+        looks(&mut own, "gallery");
         own.click(Role::ListItem, "ranks");
         own.click(Role::RadioButton, "380");
         own.click(Role::Button, "States");

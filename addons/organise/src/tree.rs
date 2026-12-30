@@ -17,7 +17,7 @@ use backspin::serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
 use backspin::words::in_english;
 
-use crate::rules::{Rules, once};
+use crate::rules::{Rules, remove_repeats};
 
 /// The longest name: a line of the rail stays one line.
 pub const MOST_CHARS: usize = 64;
@@ -38,8 +38,8 @@ impl Id {
 }
 
 impl fmt::Display for Id {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:032x}", self.0)
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{:032x}", self.0)
     }
 }
 
@@ -51,14 +51,14 @@ impl FromStr for Id {
 }
 
 impl Serialize for Id {
-    fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
-        to.collect_str(self)
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
     }
 }
 
 impl<'de> Deserialize<'de> for Id {
-    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
-        String::deserialize(from)?.parse().map_err(de::Error::custom)
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer)?.parse().map_err(de::Error::custom)
     }
 }
 
@@ -88,13 +88,13 @@ pub enum Refusal {
 }
 
 impl fmt::Display for Refusal {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Gone => f.write_str(t!("collection.unknown")),
-            Self::NoName => f.write_str(t!("collection.empty")),
-            Self::TooLong => f.write_str(&t!("collection.long", most = MOST_CHARS)),
-            Self::Taken(name) => f.write_str(&t!("collection.taken", name)),
-            Self::IntoItself => f.write_str(t!("collection.cycle")),
+            Self::Gone => formatter.write_str(t!("collection.unknown")),
+            Self::NoName => formatter.write_str(t!("collection.empty")),
+            Self::TooLong => formatter.write_str(&t!("collection.long", most = MOST_CHARS)),
+            Self::Taken(name) => formatter.write_str(&t!("collection.taken", name)),
+            Self::IntoItself => formatter.write_str(t!("collection.cycle")),
         }
     }
 }
@@ -105,7 +105,7 @@ type Changed<T = ()> = Result<T, Refusal>;
 
 /// All collections. See the module.
 #[data]
-#[serde(from = "Read")]
+#[serde(from = "TreeOnDisk")]
 pub struct Tree {
     version: u32,
     pub collections: Vec<Collection>,
@@ -124,99 +124,103 @@ impl Default for Tree {
 #[data]
 #[derive(Default)]
 #[serde(default)]
-struct Read {
+struct TreeOnDisk {
     collections: Vec<Collection>,
 }
 
-impl From<Read> for Tree {
-    fn from(read: Read) -> Self {
+impl From<TreeOnDisk> for Tree {
+    fn from(on_disk: TreeOnDisk) -> Self {
         let mut tree = Self::default();
-        tree.join(read.collections);
+        tree.join(on_disk.collections);
         tree
     }
 }
 
 impl Tree {
     pub fn get(&self, id: Id) -> Option<&Collection> {
-        self.collections.iter().find(|own| own.id == id)
+        self.collections.iter().find(|collection| collection.id == id)
     }
 
     fn get_mut(&mut self, id: Id) -> Changed<&mut Collection> {
-        self.collections.iter_mut().find(|own| own.id == id).ok_or(Refusal::Gone)
+        let mut collections = self.collections.iter_mut();
+        collections.find(|collection| collection.id == id).ok_or(Refusal::Gone)
+    }
+
+    /// Its place in the list of all collections.
+    pub fn position(&self, id: Id) -> Option<usize> {
+        self.collections.iter().position(|collection| collection.id == id)
     }
 
     /// The collections in `parent`, or those at the top.
     pub fn children(&self, parent: Option<Id>) -> impl Iterator<Item = &Collection> {
-        self.collections.iter().filter(move |own| own.parent == parent)
+        self.collections.iter().filter(move |collection| collection.parent == parent)
     }
 
     /// `id` and what it is in, the nearest first.
     pub fn up_from(&self, id: Id) -> impl Iterator<Item = &Collection> {
-        let mut next = Some(id);
-        let up = std::iter::from_fn(move || {
-            let own = self.get(next?)?;
-            next = own.parent;
-            Some(own)
-        });
-        up.take(self.collections.len())
+        let first = self.get(id);
+        std::iter::successors(first, |collection| self.get(collection.parent?))
+            .take(self.collections.len())
     }
 
     /// `Finals / Aces`
     pub fn path(&self, id: Id) -> String {
-        let mut names: Vec<&str> = self.up_from(id).map(|own| own.name.as_str()).collect();
+        let mut names: Vec<&str> =
+            self.up_from(id).map(|collection| collection.name.as_str()).collect();
         names.reverse();
         names.join(" / ")
     }
 
     /// Everything inside `id`, at any depth.
-    pub fn below(&self, id: Id) -> Vec<&Collection> {
+    pub fn all_inside(&self, id: Id) -> Vec<&Collection> {
         let mut found: Vec<&Collection> = self.children(Some(id)).collect();
-        let mut at = 0;
-        while let Some(own) = found.get(at) {
-            found.extend(self.children(Some(own.id)));
-            at += 1;
+        let mut next = 0;
+        while let Some(collection) = found.get(next) {
+            found.extend(self.children(Some(collection.id)));
+            next += 1;
         }
         found
     }
 
     /// Those used last first, then the others by their names.
-    pub fn by_use(&self) -> Vec<&Collection> {
-        let mut all: Vec<&Collection> = self.collections.iter().collect();
-        all.sort_by_cached_key(|own| {
-            let path = self.path(own.id).to_lowercase();
-            (std::cmp::Reverse(own.used), own.name.to_lowercase(), path)
+    pub fn by_last_use(&self) -> Vec<&Collection> {
+        let mut collections: Vec<&Collection> = self.collections.iter().collect();
+        collections.sort_by_cached_key(|collection| {
+            let name = collection.name.to_lowercase();
+            let path = self.path(collection.id).to_lowercase();
+            (std::cmp::Reverse(collection.used), name, path)
         });
-        all
+        collections
     }
 
     pub fn create(&mut self, parent: Option<Id>, name: &str) -> Changed<Id> {
         if parent.is_some_and(|parent| self.get(parent).is_none()) {
             return Err(Refusal::Gone);
         }
-        let name = self.free(name, parent, None)?;
-        let (id, rules, used) = (Id::new(), None, None);
-        self.collections.push(Collection { id, name, parent, rules, used });
+        let name = self.free_name(name, parent, None)?;
+        let id = Id::new();
+        self.collections.push(Collection { id, name, parent, rules: None, used: None });
         Ok(id)
     }
 
     /// [`Tree::create`] with a number behind the name when it is taken.
     pub fn create_numbered(&mut self, parent: Option<Id>, name: &str) -> Changed<Id> {
-        let mut tried = name.to_owned();
+        let mut numbered = name.to_owned();
         let mut number = 1;
         loop {
-            match self.create(parent, &tried) {
+            match self.create(parent, &numbered) {
                 Err(Refusal::Taken(_)) if number <= self.collections.len() => {
                     number += 1;
-                    tried = format!("{name} {number}");
+                    numbered = format!("{name} {number}");
                 }
-                done => return done,
+                created_or_refused => return created_or_refused,
             }
         }
     }
 
     pub fn rename(&mut self, id: Id, name: &str) -> Changed {
         let parent = self.get(id).ok_or(Refusal::Gone)?.parent;
-        let name = self.free(name, parent, Some(id))?;
+        let name = self.free_name(name, parent, Some(id))?;
         self.get_mut(id)?.name = name;
         Ok(())
     }
@@ -227,41 +231,47 @@ impl Tree {
             return self.move_to(id, Some(target), usize::MAX);
         }
         let parent = self.get(target).ok_or(Refusal::Gone)?.parent;
-        let at = self.children(parent).filter(|own| own.id != id).position(|own| own.id == target);
-        self.move_to(id, parent, at.unwrap_or(0) + usize::from(spot == Spot::After))
+        let siblings: Vec<Id> = self.children(parent).map(|sibling| sibling.id).collect();
+        let mut others = siblings.into_iter().filter(|sibling| *sibling != id);
+        let target_place = others.position(|sibling| sibling == target).unwrap_or(0);
+        let place = if spot == Spot::After { target_place + 1 } else { target_place };
+        self.move_to(id, parent, place)
     }
 
     /// Puts `id` into `parent` at `place` among those there without itself; a place past the last
     /// puts it last.
     fn move_to(&mut self, id: Id, parent: Option<Id>, place: usize) -> Changed {
-        let own = self.get(id).ok_or(Refusal::Gone)?;
+        let collection = self.get(id).ok_or(Refusal::Gone)?;
         if let Some(parent) = parent {
             self.get(parent).ok_or(Refusal::Gone)?;
-            if self.up_from(parent).any(|above| above.id == id) {
+            if self.up_from(parent).any(|outer| outer.id == id) {
                 return Err(Refusal::IntoItself);
             }
         }
-        self.free(&own.name, parent, Some(id))?;
-        let from = self.collections.iter().position(|own| own.id == id).ok_or(Refusal::Gone)?;
-        let mut own = self.collections.remove(from);
-        own.parent = parent;
-        let before = self.children(parent).nth(place).map(|next| next.id);
-        let to = before.and_then(|next| self.collections.iter().position(|own| own.id == next));
-        self.collections.insert(to.unwrap_or(self.collections.len()), own);
+        self.free_name(&collection.name, parent, Some(id))?;
+
+        let old_position = self.position(id).ok_or(Refusal::Gone)?;
+        let mut moved = self.collections.remove(old_position);
+        moved.parent = parent;
+        let next_sibling = self.children(parent).nth(place).map(|sibling| sibling.id);
+        let new_position = next_sibling.and_then(|sibling| self.position(sibling));
+        self.collections.insert(new_position.unwrap_or(self.collections.len()), moved);
         Ok(())
     }
 
     /// Takes out `id` and everything in it. No clip is touched.
     pub fn delete(&mut self, id: Id) -> Changed<HashSet<Id>> {
         self.get(id).ok_or(Refusal::Gone)?;
-        let gone: HashSet<Id> = self.below(id).iter().map(|own| own.id).chain([id]).collect();
-        self.collections.retain(|own| !gone.contains(&own.id));
-        Ok(gone)
+        let mut deleted: HashSet<Id> =
+            self.all_inside(id).iter().map(|collection| collection.id).collect();
+        deleted.insert(id);
+        self.collections.retain(|collection| !deleted.contains(&collection.id));
+        Ok(deleted)
     }
 
     /// Rules that narrow nothing would show every clip, so they are none.
     pub fn set_rules(&mut self, id: Id, rules: Rules) -> Changed {
-        self.get_mut(id)?.rules = Some(rules.cleaned()).filter(|own| !own.is_empty());
+        self.get_mut(id)?.rules = Some(rules.cleaned()).filter(|rules| !rules.is_empty());
         Ok(())
     }
 
@@ -273,88 +283,106 @@ impl Tree {
     /// Where a typed name would make a new one, and its name: `Raw` for `For video / Raw` goes into
     /// `For video` when that is there. `None` for nothing, and for a name that is there already,
     /// anywhere when it was typed without a path.
-    pub fn wanted(&self, typed: &str) -> Option<(Option<Id>, String)> {
+    pub fn wanted_collection(&self, typed: &str) -> Option<(Option<Id>, String)> {
         let typed = typed.trim();
-        let inside = typed.rsplit_once('/').and_then(|(path, name)| {
-            let path = path.trim().to_lowercase();
-            let mut all = self.collections.iter();
-            let parent = all.find(|own| self.path(own.id).to_lowercase() == path)?;
-            Some((parent.id, name.trim()))
-        });
-        let name = inside.map_or(typed, |(_, name)| name);
-        let lower = name.to_lowercase();
-        let is_same = |own: &Collection| own.name.to_lowercase() == lower;
-        let is_taken = match inside {
-            Some((parent, _)) => self.children(Some(parent)).any(is_same),
-            None => self.collections.iter().any(is_same),
+        let typed_inside = typed
+            .rsplit_once('/')
+            .and_then(|(path, name)| Some((self.id_at_path(path)?, name.trim())));
+        let (parent, name) = match typed_inside {
+            Some((parent, name)) => (Some(parent), name),
+            None => (None, typed),
         };
-        let parent = inside.map(|(parent, _)| parent);
-        (!name.is_empty() && !is_taken).then(|| (parent, name.to_owned()))
+
+        let lower_name = name.to_lowercase();
+        let has_name = |collection: &Collection| collection.name.to_lowercase() == lower_name;
+        let is_taken = if parent.is_some() {
+            self.children(parent).any(has_name)
+        } else {
+            self.collections.iter().any(has_name)
+        };
+        if name.is_empty() || is_taken {
+            return None;
+        }
+        Some((parent, name.to_owned()))
     }
 
-    /// `own` without the ids no collection has any more, each once.
-    pub fn known(&self, own: &[Id]) -> Vec<Id> {
-        let mut known: Vec<Id> = own.iter().copied().filter(|id| self.get(*id).is_some()).collect();
-        once(&mut known);
+    /// The collection a user means with `for video / raw`, in any case.
+    fn id_at_path(&self, typed: &str) -> Option<Id> {
+        let path = typed.trim().to_lowercase();
+        let mut collections = self.collections.iter();
+        let found =
+            collections.find(|collection| self.path(collection.id).to_lowercase() == path)?;
+        Some(found.id)
+    }
+
+    /// `ids` without those no collection has any more, each once.
+    pub fn known_ids(&self, ids: &[Id]) -> Vec<Id> {
+        let mut known: Vec<Id> = ids.iter().copied().filter(|id| self.get(*id).is_some()).collect();
+        remove_repeats(&mut known);
         known
     }
 
     /// Takes in collections from elsewhere, in their order, behind the ones that are here.
     fn join(&mut self, others: Vec<Collection>) {
         let mut seen = HashSet::new();
-        let mut waiting: Vec<_> = others.into_iter().filter(|own| seen.insert(own.id)).collect();
+        let mut waiting: Vec<Collection> =
+            others.into_iter().filter(|collection| seen.insert(collection.id)).collect();
         loop {
-            let before = waiting.len();
-            let (ready, rest): (Vec<_>, Vec<_>) = waiting
-                .into_iter()
-                .partition(|own| own.parent.is_none_or(|parent| self.get(parent).is_some()));
-            for own in ready {
-                self.join_one(own);
+            let count_before = waiting.len();
+            let has_its_parent = |collection: &Collection| {
+                collection.parent.is_none_or(|parent| self.get(parent).is_some())
+            };
+            let (ready, still_waiting): (Vec<_>, Vec<_>) =
+                waiting.into_iter().partition(has_its_parent);
+            for collection in ready {
+                self.join_collection(collection);
             }
-            waiting = rest;
+            waiting = still_waiting;
             // What is left has a parent that is lost or in a circle.
-            if waiting.len() == before {
+            if waiting.len() == count_before {
                 break;
             }
         }
-        for own in waiting {
-            self.join_one(Collection { parent: None, ..own });
+        for collection in waiting {
+            self.join_collection(Collection { parent: None, ..collection });
         }
     }
 
-    fn join_one(&mut self, own: Collection) {
-        let whole = clean(&own.name).unwrap_or_else(|_| in_english(nameless).to_owned());
-        let mut name = whole.clone();
+    fn join_collection(&mut self, collection: Collection) {
+        let whole_name =
+            cleaned_name(&collection.name).unwrap_or_else(|_| in_english(nameless).to_owned());
+        let mut name = whole_name.clone();
         let mut number = 2;
-        while matches!(self.free(&name, own.parent, None), Err(Refusal::Taken(_))) {
+        while matches!(self.free_name(&name, collection.parent, None), Err(Refusal::Taken(_))) {
             let end = format!(" ({number})");
-            let start: String = whole.chars().take(MOST_CHARS - end.len()).collect();
+            let start: String = whole_name.chars().take(MOST_CHARS - end.len()).collect();
             name = format!("{}{end}", start.trim_end());
             number += 1;
         }
-        let rules = own.rules.map(Rules::cleaned).filter(|own| !own.is_empty());
-        self.collections.push(Collection { name, rules, ..own });
+        let rules = collection.rules.map(Rules::cleaned).filter(|rules| !rules.is_empty());
+        self.collections.push(Collection { name, rules, ..collection });
     }
 
-    /// `raw` as a name no other one in `parent` has.
-    fn free(&self, raw: &str, parent: Option<Id>, own: Option<Id>) -> Changed<String> {
-        let name = clean(raw)?;
-        let lower = name.to_lowercase();
-        let mut others = self.children(parent).filter(|other| Some(other.id) != own);
-        match others.find(|other| other.name.to_lowercase() == lower) {
+    /// `raw` as a name nothing in `parent` has, except the collection `renamed` itself.
+    fn free_name(&self, raw: &str, parent: Option<Id>, renamed: Option<Id>) -> Changed<String> {
+        let name = cleaned_name(raw)?;
+        let lower_name = name.to_lowercase();
+        let mut others = self.children(parent).filter(|other| Some(other.id) != renamed);
+        match others.find(|other| other.name.to_lowercase() == lower_name) {
             Some(other) => Err(Refusal::Taken(other.name.clone())),
             None => Ok(name),
         }
     }
 }
 
+/// What a collection is called whose name was lost.
 fn nameless() -> &'static str {
     t!("collection.nameless")
 }
 
-fn clean(raw: &str) -> Changed<String> {
-    let kept: String = raw.chars().filter(|own| !own.is_control()).collect();
-    let name = kept.trim();
+fn cleaned_name(raw: &str) -> Changed<String> {
+    let printable: String = raw.chars().filter(|letter| !letter.is_control()).collect();
+    let name = printable.trim();
     match name.chars().count() {
         0 => Err(Refusal::NoName),
         count if count > MOST_CHARS => Err(Refusal::TooLong),

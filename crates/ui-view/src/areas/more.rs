@@ -9,6 +9,7 @@
 //!
 //! It belongs to the replacement: while that is only painted, the button rests and nothing is open.
 
+use backspin_contract::area::is_the_apps;
 use bsp_i18n::t;
 use egui::{Align, Id, Layout, Rect, Response, Ui, UiBuilder, vec2};
 use ui_theme::theme::icons;
@@ -17,7 +18,7 @@ use ui_widgets::controls::buttons::Button;
 use ui_widgets::controls::menu::toggle_below;
 
 use super::composed::{LeftOut, Level, Opens};
-use super::{At, Next, Stand, Walk, ask_view, draw_view};
+use super::{At, Next, Spot, Stand, Walk, ask_view, draw_view};
 use crate::limits::{self, Refused};
 use crate::menu::{self, Line, Whose};
 use crate::painter::{Painter, Paints};
@@ -48,7 +49,7 @@ fn id(stand: &Stand<'_>) -> Id {
 }
 
 fn name_of(own: &LeftOut) -> Name {
-    (own.added.whose(own.about.clone()), (own.area.clone(), own.part))
+    (own.added.whose(own.subject.0.clone()), (own.area.clone(), own.part))
 }
 
 fn place_of(own: &LeftOut) -> Place {
@@ -136,7 +137,8 @@ pub(super) fn go(ui: &Ui, painter: &mut Painter<'_>, stand: &mut Stand<'_>, walk
 
 /// Where it stands in the popover. A part of the replacement is a view of its own there.
 fn at<'s>(at: &'s At<'_>, own: &'s LeftOut) -> At<'s> {
-    let at = at.leaves_out(&own.area, &own.about);
+    let (about, game) = &own.subject;
+    let at = At::lies_in(at, Spot { area: &own.area, about, game: game.as_deref() });
     let id = own.part.map_or(at.id, |part| at.id.with(("part", part)));
     At { id, ..at }
 }
@@ -172,13 +174,22 @@ fn title(own: &LeftOut, all: &[LeftOut]) -> String {
 /// What the user calls the area `name`. One of an add-on has no words but its name.
 pub(super) fn area(name: &str) -> String {
     let last = name.rsplit('/').next().unwrap_or(name);
-    let words = match name {
-        "backspin/player" => t!("areas.player"),
-        "backspin/player/picture" => t!("areas.picture"),
-        "backspin/player/timeline" => t!("areas.timeline"),
-        "backspin/player/controls" => t!("areas.controls"),
-        "backspin/player/details" => t!("areas.details"),
-        "backspin/player/actions" => t!("areas.actions"),
+    if !is_the_apps(name) {
+        return last.to_owned();
+    }
+    let words = match last {
+        "player" => t!("areas.player"),
+        "trim" => t!("areas.trim"),
+        "picture" => t!("areas.picture"),
+        "timeline" => t!("areas.timeline"),
+        "controls" => t!("areas.controls"),
+        "details" => t!("areas.details"),
+        "actions" => t!("areas.actions"),
+        "clips" => t!("areas.clips"),
+        "rail" => t!("areas.rail"),
+        "empty" => t!("areas.empty"),
+        "filters" => t!("areas.filters"),
+        "selection" => t!("areas.selection"),
         _ => last,
     };
     words.to_owned()

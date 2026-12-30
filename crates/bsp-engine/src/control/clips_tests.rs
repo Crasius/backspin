@@ -5,13 +5,14 @@
 //!   there and clears it, and nothing moves back.
 //! - Pending auto clips (module doc, Pending auto clips): a step that ends the run's ring,
 //!   buffer or game saves the pending clip of a buffering session and skips that of any other,
-//!   and engine stop announces a clip whose report came as the disk thread ended.
-//! - A drive that hangs (`clips::disk`, A drive that hangs): engine stop leaves the clip that
-//!   reads it behind, and the clip is written once the drive answers.
+//!   and engine stop announces a clip whose report came just before.
+//! - A drive that hangs (`clips::disk`, A drive that hangs): engine stop leaves the clip and the
+//!   recording it holds, and the next engine tells once what came of each.
 //! - The disk queue (`clips::disk`, The queue): a cut of every pending auto clip fits beside a
 //!   manual clip while the disk thread writes another one.
 //! - Auto clips per day (`clips::budget`): a game at its limit drops its due clip, and saves the
-//!   next one after the user deleted today's clips; manual clips count for nothing.
+//!   next one after the user deleted today's clips; manual clips count for nothing, and one that
+//!   still waits for the disk counts.
 //! - The policy's game (module doc): the policy judges by the kinds the scope's lookup gives for
 //!   the run's game.
 //! - A long recording marks instead of clipping (module doc): its events are markers of
@@ -22,10 +23,10 @@
 
 use std::fs;
 use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError, mpsc};
-use std::time::Duration;
 
-use bsp_model::clip::{ClipKind, Facet, FacetKind};
+use bsp_model::clip::{ClipKind, Facet, FacetKind, Sidecar};
 use bsp_model::control::PipelineEvent;
 use bsp_model::event::RoundState::{Over, Playing};
 use bsp_model::event::{Event, EventSource};
@@ -39,13 +40,13 @@ use bsp_store::AppPaths;
 use bsp_store::library;
 
 use super::super::detect_tests::{
-    Harness, OBJECTIVE, OWN_GAME, at, edit_rules, live_on, moments, near, settings, shown,
+    CAPTURE, Harness, NEWER_GAME, OBJECTIVE, OWN_GAME, at, edit_rules, live_on, moments, near,
+    settings, shown,
 };
-use super::super::effects;
 use super::super::session::Input;
-use super::super::{ControlMessage, Scope};
-use crate::clips::disk::{DiskReport, DiskThread};
-use crate::recording::writer::WriterParts;
+use super::super::{Control, Scope, effects, games};
+use crate::clips::disk::writes::Writes;
+use crate::recording::writer::{RecordingOutcome, WriterParts};
 use crate::recording::{Feeds, RecordingRun};
 use crate::ring::SharedRing;
 use crate::test_kinds::declared;
@@ -225,17 +226,17 @@ fn a_step_that_ends_the_session_saves_the_pending_auto_clip_only_when_it_was_buf
     }
 }
 
-/// Regression: engine stop saw the disk thread finished and left its last clip's report in the
-/// channel, so the clip was written but never announced.
+/// Regression: engine stop saw the disk thread finished and left its last clip's report untaken, so
+/// the clip was written but never announced.
 #[test]
-fn engine_stop_announces_a_clip_whose_report_came_as_the_disk_thread_ended() {
+fn engine_stop_announces_a_clip_that_was_written_just_before() {
     let mut harness = Harness::session("late-report", "the-finals", settings());
     harness.stream();
     kill(&mut harness, 20);
     kill(&mut harness, 25);
     harness.run_to(at(30));
     super::flush_policy(&mut harness.control, 0);
-    harness.control.disk.await_end();
+    harness.control.writes.await_idle();
     let events = harness.shutdown();
     assert_eq!(clips_of(&events, ClipKind::Auto), 1);
     assert!(failures(&events).is_empty(), "{:?}", failures(&events));
@@ -248,6 +249,7 @@ struct HangingDrive {
     /// Whether a read began, and whether it may end.
     read: Mutex<(bool, bool)>,
     changed: Condvar,
+    is_full: AtomicBool,
 }
 
 impl HangingDrive {
@@ -272,7 +274,9 @@ impl HangingDrive {
         drop(began.unwrap_or_else(PoisonError::into_inner));
     }
 
-    fn let_go(&self) {
+    /// The reads that hang come to an end; they fail when the drive `is_full`.
+    fn let_go(&self, is_full: bool) {
+        self.is_full.store(is_full, Ordering::Relaxed);
         self.read.lock().unwrap_or_else(PoisonError::into_inner).1 = true;
         self.changed.notify_all();
     }
@@ -294,6 +298,9 @@ impl SlotStore for HangingDrive {
         self.changed.notify_all();
         let done = self.changed.wait_while(read, |(_, may_end)| !*may_end);
         drop(done.unwrap_or_else(PoisonError::into_inner));
+        if self.is_full.load(Ordering::Relaxed) {
+            return Err(io::Error::from(io::ErrorKind::StorageFull));
+        }
         let slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
         let slot = usize::try_from(slot).map_err(io::Error::other)?;
         buf.copy_from_slice(&slots[slot][..buf.len()]);
@@ -301,35 +308,72 @@ impl SlotStore for HangingDrive {
     }
 }
 
-/// Regression: the computer went to sleep while a clip read the ring file of a drive that hung.
-/// The stop waited for the disk thread, so nothing recorded after the computer woke up.
-#[test]
-fn engine_stop_leaves_a_clip_behind_whose_drive_hangs_and_it_is_written_later() {
-    let mut harness = Harness::session("hanging-read", "the-finals", settings());
-    let drive = Arc::new(HangingDrive::default());
-    harness.control.holder_run_mut().live = Some(live_on(Arc::new(drive.ring())));
-    harness.run_to(at(30));
-    // The disk thread tells the test as well: after the stop nobody else listens.
-    let (tell, told) = mpsc::channel();
-    let to_control = harness.control.sender.clone();
-    let disk = DiskThread::spawn(move |report| {
-        if let DiskReport::Clip { result, .. } = &report {
-            tell.send(result.as_ref().map(|_| ()).map_err(String::clone)).unwrap();
-        }
-        let _stopped = to_control.send(ControlMessage::Disk(report));
-    });
-    harness.control.disk.await_end();
-    harness.settle();
-    harness.control.disk = disk.unwrap();
-    harness.control.patience = Duration::ZERO;
-    super::save_manual(&mut harness.control, None, at(30)).unwrap();
-    drive.await_read();
+/// A recording that was stopped and whose writer has not come to its end, as on a drive that hangs,
+/// until its feeds go: no frame came, so it fails then.
+fn hanging_recording(harness: &mut Harness) -> Feeds {
+    let control = &mut harness.control;
+    let (writes, number) = (control.writes.clone(), control.writes.next_recording());
+    let (recording, feeds) = writer(control, move |outcome| writes.recorded(number, outcome));
+    control.finishing.push((number, recording));
+    feeds
+}
 
-    let (events, root) = harness.stop();
-    assert_eq!(clips_of(&events, ClipKind::Manual), 0, "the stop did not wait for it");
-    drive.let_go();
-    assert_eq!(told.iter().collect::<Vec<_>>(), [Ok(())], "it is written, and the thread ends");
-    fs::remove_dir_all(root).unwrap();
+/// Regression: the computer went to sleep while a drive held a clip and a recording. The stop waited
+/// for the recording for as long as the drive did, so nothing recorded after the computer woke up,
+/// and what came of the clip was told to nobody.
+#[test]
+fn what_a_drive_holds_past_a_stop_is_told_once_by_the_next_engine() {
+    for is_full in [false, true] {
+        let name = format!("held-{is_full}");
+        let mut harness = Harness::session(&name, "the-finals", settings());
+        let drive = Arc::new(HangingDrive::default());
+        harness.control.holder_run_mut().live = Some(live_on(Arc::new(drive.ring())));
+        harness.run_to(at(30));
+        let feeds = hanging_recording(&mut harness);
+        harness.control.patience = TimeSpan::ZERO;
+        super::save_manual(&mut harness.control, None, at(30)).unwrap();
+        drive.await_read();
+        let kept = harness.kept();
+        let (events, _root) = harness.stop();
+        assert_eq!(clips_of(&events, ClipKind::Manual), 0, "the stop waited for neither");
+        assert!(failures(&events).is_empty(), "{:?}", failures(&events));
+
+        let next = Harness::next_session(&name, "the-finals", settings(), kept);
+        assert_eq!(next.control.finishing.len(), 1, "the recording is the next one's");
+        drive.let_go(is_full);
+        drop(feeds);
+        let events = next.shutdown();
+        assert_eq!(clips_of(&events, ClipKind::Manual), usize::from(!is_full));
+        let failed = failures(&events);
+        assert_eq!(failed.len(), 1 + usize::from(is_full), "each once: {failed:?}");
+    }
+}
+
+/// Regression: while the disk was busy the clips that waited for it were not counted, and a game got
+/// more than its auto clips per day.
+#[test]
+fn a_clip_still_being_written_counts_for_the_day() {
+    let mut settings = every_pair_a_fight();
+    // One clip of any size uses up the day.
+    edit_rules(&mut settings, "the-finals", |rules| rules.daily_budget = ByteSize::from_bytes(1));
+    let mut harness = Harness::session("still-written", "the-finals", settings);
+    harness.stream();
+    harness.run_to(at(60));
+    let (entered, writing) = mpsc::channel();
+    let (release, gate) = mpsc::channel::<()>();
+    harness.write_with(gated(entered, gate));
+    super::save_manual(&mut harness.control, None, at(60)).unwrap();
+    writing.recv().expect("the first clip is written");
+    // Two fights while the disk is busy, as below; the first one's clip uses up the day.
+    for secs in [20, 26] {
+        kill(&mut harness, secs);
+        kill(&mut harness, secs + 1);
+    }
+    super::flush_policy(&mut harness.control, 0);
+    assert_eq!(harness.control.holder_run().policy.stats().requests, 2);
+    drop(release);
+    let events = harness.shutdown();
+    assert_eq!(clips_of(&events, ClipKind::Auto), 1, "the second found the first in the library");
 }
 
 /// Regression: the disk queue had room for 4 jobs, the
@@ -347,17 +391,7 @@ fn a_cut_of_every_pending_auto_clip_fits_the_disk_queue_beside_a_manual_clip() {
     // the one being written while the others queue.
     let (entered, writing) = mpsc::channel();
     let (release, gate) = mpsc::channel::<()>();
-    let to_control = harness.control.sender.clone();
-    let gated = DiskThread::spawn(move |report| {
-        let _test_gone = entered.send(());
-        let _released = gate.recv();
-        let _gone = to_control.send(ControlMessage::Disk(report));
-    })
-    .unwrap();
-    // The first thread's end is taken before the gated one stands in its place.
-    harness.control.disk.await_end();
-    harness.settle();
-    harness.control.disk = gated;
+    harness.write_with(gated(entered, gate));
     super::save_manual(&mut harness.control, None, at(60)).unwrap();
     writing.recv().expect("the first clip is written");
     super::save_manual(&mut harness.control, None, at(60)).unwrap();
@@ -379,6 +413,15 @@ fn a_cut_of_every_pending_auto_clip_fits_the_disk_queue_beside_a_manual_clip() {
     assert_eq!(clips_of(&events, ClipKind::Manual), 2);
     assert_eq!((stats.requests, stats.groups_dropped), (5, 0), "{stats:?}");
     assert_eq!(clips_of(&events, ClipKind::Auto), 5);
+}
+
+/// Writes whose disk thread tells `entered` of each report and holds it until `gate` lets it go.
+fn gated(entered: mpsc::Sender<()>, gate: mpsc::Receiver<()>) -> Writes {
+    let gate = Mutex::new(gate);
+    Writes::tapped(move |_report| {
+        let _test_gone = entered.send(());
+        let _released = gate.lock().unwrap_or_else(PoisonError::into_inner).recv();
+    })
 }
 
 /// Two kills from `secs` on and the 10 s in which their clip comes due.
@@ -466,6 +509,45 @@ fn a_games_own_kind_makes_a_clip_named_by_its_words_and_none_when_switched_off()
     }
 }
 
+/// A new version of the game's package while the game runs: the run goes on with its replay buffer,
+/// the new kind makes a clip, and so does the one the new version lacks, which the detector of
+/// before may still tell.
+#[test]
+fn the_kinds_of_a_games_new_version_count_beside_those_of_the_one_before() {
+    let mut settings = settings();
+    settings.auto_clips.edit(&OWN_GAME.game_id(), OWN_GAME.events, |rules| {
+        rules.fight_span = TimeSpan::ZERO;
+        rules.watch = TimeSpan::ZERO;
+        rules.cooldown = TimeSpan::ZERO;
+    });
+    let mut harness = Harness::new("new-rules", OWN_GAME.id, settings);
+    harness.control.scope = Scope::default().with_integration(&OWN_GAME);
+    super::name_game(&mut harness.control, 0);
+    let ring_of = |harness: &Harness| {
+        let live = harness.control.holder_run().live.as_ref();
+        Arc::clone(live.expect("the run buffers").ring())
+    };
+    let ring = ring_of(&harness);
+    harness.run_to(at(20));
+    harness.control.scope = Scope::default().with_integration(&NEWER_GAME);
+    games::take_changed(&mut harness.control);
+    for (kind, secs) in [(&OBJECTIVE, 21), (&CAPTURE, 80)] {
+        harness.run_to(at(secs));
+        let event = Event::new(kind, at(secs), EventSource::Detector);
+        super::on_source_event(&mut harness.control, 0, GameSource::ScreenRules, event);
+    }
+    harness.run_to(at(140));
+    let stats = harness.control.holder_run().policy.stats();
+    assert_eq!(stats.requests, 2, "{stats:?}");
+    let clips = harness.auto_clips(2);
+    let titles: Vec<_> = clips.iter().filter_map(Sidecar::event_title).collect();
+    assert_eq!(titles, ["Objective", "Capture"]);
+    assert!(Arc::ptr_eq(&ring, &ring_of(&harness)), "the same replay buffer");
+    games::take_changed(&mut harness.control);
+    assert_eq!(harness.control.holder_run().kinds.len(), 2, "each kind once");
+    harness.end();
+}
+
 /// Starts the holder's long recording at `secs`: its session records, and a writer runs on feeds
 /// the test holds (the harness has no video thread to take them, and a writer whose feeds end
 /// before a frame ends the recording). The test reads the marker log instead of a file
@@ -474,7 +556,16 @@ fn record(harness: &mut Harness, secs: i64) -> Feeds {
     harness.run_to(at(secs));
     let toggle = Input::ToggleRecording { at: at(secs) };
     harness.control.holder_run_mut().session.apply(toggle, true, at(secs)).unwrap();
-    let control = &harness.control;
+    let (recording, feeds) = writer(&harness.control, drop);
+    harness.control.recording = Some((1, recording));
+    feeds
+}
+
+/// A recording's writer on the holder's tracks, and the feeds it waits for.
+fn writer(
+    control: &Control,
+    report: impl FnOnce(RecordingOutcome) + Send + 'static,
+) -> (RecordingRun, Feeds) {
     let run = control.holder_run();
     let draft = control.draft(run.game(), &run.settings, ClipKind::Recording);
     let tracks = Arc::clone(run.live.as_ref().expect("the holder's pipeline").specs());
@@ -493,9 +584,7 @@ fn record(harness: &mut Harness, secs: i64) -> Feeds {
         input: None,
         pictures_ended: Box::new(|_| {}),
     };
-    let (recording, feeds) = RecordingRun::start(1 << 16, 1 << 16, build, drop).unwrap();
-    harness.control.recording = Some((1, recording));
-    feeds
+    RecordingRun::start(1 << 16, 1 << 16, build, report).unwrap()
 }
 
 /// The kind and time of each marker of the running recording.

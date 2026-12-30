@@ -248,6 +248,56 @@ fn what_lies_past_the_picture_is_never_mixed_into_its_edge() {
     assert!(want == got, "the picture's edge shows what lies past it");
 }
 
+/// Regression: a window that changed its shape in a session was drawn over the whole output. It lies
+/// in the middle in its own shape, and around it the output is black.
+#[test]
+#[ignore = "gpu: a D3D11 device on the high-performance adapter"]
+fn a_picture_of_another_shape_lies_between_black_bars() {
+    let device = device();
+    let dst = FrameSize::new(640, 360);
+    // Bars above and below with every pixel 1:1, and at the sides at half the size.
+    let cases = [
+        (FrameSize::new(640, 200), 1, FrameSize::new(640, 200), (0, 80)),
+        (FrameSize::new(400, 720), 2, FrameSize::new(200, 360), (220, 0)),
+    ];
+    for (src, factor, picture, (left, top)) in cases {
+        let capture = capture_texture(&device, src, &frame(src, pattern));
+        let mut planes = [OutputFormat::Nv12, OutputFormat::Ayuv].map(|format| {
+            let outputs = OutputPool::new(&device, dst, format, 1).unwrap();
+            let output = outputs.acquire().unwrap();
+            let mut converter = Converter::new(&device, format).unwrap();
+            converter.convert(&device, &capture, output.texture()).unwrap();
+            output.texture().read_planes(&device)
+        });
+        // Each plane with its bytes a sample, the output pixels a sample covers, its black and what
+        // the picture is there.
+        let (luma, chroma) = bt709_reference(picture, factor);
+        let packed = bt709_packed_reference(picture, factor);
+        let [(got_luma, got_chroma), (got_packed, _)] = &mut planes;
+        for (name, got, want, black, side) in [
+            ("luma", got_luma, luma, &[16][..], 1),
+            ("chroma", got_chroma, chroma, &[128, 128], 2),
+            ("packed", got_packed, packed, &[128, 128, 16, 255], 1),
+        ] {
+            let bytes = black.len();
+            let row = (dst.width / side) as usize * bytes;
+            let (width, height) = (picture.width / side, picture.height / side);
+            let (left, top) = ((left / side) as usize * bytes, (top / side) as usize);
+            let mut shown = Vec::new();
+            for line in 0..height as usize {
+                let from = (top + line) * row + left;
+                let part = &mut got[from..from + width as usize * bytes];
+                shown.extend_from_slice(part);
+                part.chunks_exact_mut(bytes).for_each(|sample| sample.copy_from_slice(black));
+            }
+            let diff = max_difference(name, &shown, &want);
+            assert!(diff <= 1, "{src}: {name} of the picture, {diff}");
+            let is_black = got.chunks_exact(bytes).all(|sample| sample == black);
+            assert!(is_black, "{src}: {name} around it");
+        }
+    }
+}
+
 /// The CPU reference of the 4:4:4 pass: each output pixel the mean of its `factor`^2 source
 /// block, BT.709 limited range, as the AYUV bytes Cr, Cb, luma, alpha.
 fn bt709_packed_reference(dst: FrameSize, factor: u32) -> Vec<u8> {

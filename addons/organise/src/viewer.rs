@@ -14,20 +14,22 @@ use std::rc::Rc;
 use backspin::prelude::*;
 
 use crate::index::Index;
-use crate::tags::{self, MOST, MOST_CHARS};
+use crate::tags::{self, MOST_CHARS, MOST_TAGS};
 use crate::tree::{Collection, Id, Tree};
-use crate::{Filing, Organise, filed, refused};
+use crate::{Filing, Organise, collections_of, decline_with_warning};
 
 /// How many collections stand there while the list is closed, and how many tags are offered.
-const FEW: usize = 4;
+const SHOWN_WHEN_CLOSED: usize = 4;
 const SUGGESTED: usize = 3;
-/// The height of a line of tags.
-const PILLS: f32 = 32.0;
+const TAG_LINE_HEIGHT: f32 = 32.0;
+const HEADING_HEIGHT: f32 = 28.0;
+/// What stands between several typed tags.
+const SEPARATORS: [char; 3] = [',', ';', '\n'];
 
 #[derive(Default)]
 pub struct Viewer {
-    open: State<Option<List>>,
-    clip: RefCell<Rc<OfClip>>,
+    open_list: State<Option<List>>,
+    clip: RefCell<Rc<ViewedClip>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -38,7 +40,7 @@ enum List {
 
 /// What is kept for the clip that is there.
 #[derive(Default)]
-struct OfClip {
+struct ViewedClip {
     id: Option<ClipId>,
     typed: State<String>,
     /// The collections in the order they stand.
@@ -55,154 +57,172 @@ enum Undo {
 }
 
 /// A line of the list of collections.
-struct Line {
+struct CollectionLine {
     id: Id,
     path: String,
     /// Its place in the tree, which its colour follows.
     place: usize,
-    by_hand: bool,
-    by_rule: bool,
+    is_by_hand: bool,
+    is_by_rule: bool,
+}
+
+impl CollectionLine {
+    fn has_clip(&self) -> bool {
+        self.is_by_hand || self.is_by_rule
+    }
 }
 
 impl Viewer {
-    fn of(&self, clip: ClipId) -> Rc<OfClip> {
-        let mut own = self.clip.borrow_mut();
-        if own.id != Some(clip) {
-            *own = Rc::new(OfClip { id: Some(clip), ..OfClip::default() });
+    /// What is kept for `clip`, empty when another one was there before.
+    fn show(&self, clip: ClipId) -> Rc<ViewedClip> {
+        let mut viewed = self.clip.borrow_mut();
+        if viewed.id != Some(clip) {
+            *viewed = Rc::new(ViewedClip { id: Some(clip), ..ViewedClip::default() });
         }
-        Rc::clone(&own)
+        Rc::clone(&viewed)
+    }
+
+    /// The clip that is there.
+    fn viewed(&self) -> Rc<ViewedClip> {
+        Rc::clone(&self.clip.borrow())
     }
 }
 
 impl Organise {
     pub(crate) fn viewer_tags(&self, clip: &Clip) -> View {
-        let own = self.viewer.of(clip.id);
-        let is_open = self.viewer.open.get() == Some(List::Tags);
+        let viewed = self.viewer.show(clip.id);
         let index = self.index();
-        let end = if is_open {
-            (t!("organize.done"), t!("organize.done_tags"))
-        } else {
-            (t!("organize.all"), t!("organize.all_tags"))
-        };
-        let end = button(end.0).quiet().named(end.1);
-        let end = end.on_click(Self::toggle_list.with(List::Tags));
-        let heading = heading_row(t!("organize.tags"), clip.tags.len(), end);
-        let held = |tag: &String| {
-            chip(tag).key(tag).on_remove::<_, (), _>(Self::untag_seen.with(tag.clone()))
-        };
-        let held: Vec<View> = clip.tags.iter().map(held).collect();
-        let held = (!held.is_empty()).then(|| wrap(held).gap(Space::Small).height(PILLS));
+        let is_open = self.viewer.open_list.get() == Some(List::Tags);
+
+        let heading =
+            heading_row(t!("organize.tags"), clip.tags.len(), list_button(List::Tags, is_open));
+        let removable =
+            |tag: &String| chip(tag).key(tag).on_remove(Self::remove_viewed_tag.with(tag.clone()));
+        let tags = tag_line(clip.tags.iter().map(removable).collect());
         let view = if is_open {
-            column((heading, held, self.find_tags(clip, &own, &index))).alone(true)
+            column((heading, tags, self.tag_finder(clip, &viewed, &index))).alone(true)
         } else {
-            let opener = opener(t!("organize.find_tag"), "#");
-            let opener = opener.on_click(Self::toggle_list.with(List::Tags));
-            let room = if clip.tags.len() < MOST { SUGGESTED } else { 0 };
-            let offered = index.missing(&clip.tags).take(room);
-            let add =
-                |tag: &String| tags::suggestion(tag).on_click(Self::tag_seen.with(tag.clone()));
-            let offered: Vec<View> = offered.map(add).collect();
-            let offered =
-                (!offered.is_empty()).then(|| wrap(offered).gap(Space::Small).height(PILLS));
-            column((heading, held, opener, offered))
+            let opener =
+                opener(t!("organize.find_tag"), "#").on_click(Self::toggle_list.with(List::Tags));
+            let room = if clip.tags.len() < MOST_TAGS { SUGGESTED } else { 0 };
+            let suggest = |tag: &String| {
+                tags::suggestion(tag).on_click(Self::add_viewed_tag.with(tag.clone()))
+            };
+            let suggestions =
+                tag_line(index.tags_besides(&clip.tags).take(room).map(suggest).collect());
+            column((heading, tags, opener, suggestions))
         };
-        view.gap(Space::Medium).tools(self.undo_button(&own, List::Collections))
+        view.gap(Space::Medium).tools(self.undo_button(&viewed, List::Collections))
     }
 
     pub(crate) fn viewer_collections(&self, clip: &Clip) -> View {
-        let own = self.viewer.of(clip.id);
-        let is_open = self.viewer.open.get() == Some(List::Collections);
-        let lines = self.shelf.read(|shelf| lines(&shelf.tree, clip, &own));
-        let count = lines.iter().filter(|line| line.by_hand || line.by_rule).count();
-        let end = if is_open {
-            (t!("organize.done"), t!("organize.done_collections"))
-        } else {
-            (t!("organize.all"), t!("organize.all_collections"))
-        };
-        let end = button(end.0).quiet().named(end.1);
-        let end = end.on_click(Self::toggle_list.with(List::Collections));
+        let viewed = self.viewer.show(clip.id);
+        let is_open = self.viewer.open_list.get() == Some(List::Collections);
+        let lines = self.shelf.read(|shelf| collection_lines(&shelf.tree, clip, &viewed));
+
+        let count = lines.iter().filter(|line| line.has_clip()).count();
+        let end = list_button(List::Collections, is_open);
         let heading = heading_row(t!("organize.collections"), count, end);
         if is_open {
-            let finder = self.find_collections(&own, &lines);
-            let view = column((heading, finder)).gap(Space::Medium).alone(true);
-            return view.tools(self.undo_button(&own, List::Tags));
+            return column((heading, self.collection_finder(&viewed, &lines)))
+                .gap(Space::Medium)
+                .alone(true)
+                .tools(self.undo_button(&viewed, List::Tags));
         }
-        let opener = opener(t!("organize.find_collection"), "C").listed_as(t!("sheet.collection"));
-        let opener = opener.on_click(Self::toggle_list.with(List::Collections));
-        let few: Vec<View> = lines.iter().take(FEW).map(tick_of).collect();
+        let opener = opener(t!("organize.find_collection"), "C")
+            .listed_as(t!("sheet.collection"))
+            .on_click(Self::toggle_list.with(List::Collections));
+        let ticks: Vec<View> = lines.iter().take(SHOWN_WHEN_CLOSED).map(collection_tick).collect();
         let head = column((heading, opener)).gap(Space::Medium);
-        column((head, column(few).gap(Space::None))).gap(Space::Small)
+        column((head, column(ticks).gap(Space::None))).gap(Space::Small)
     }
 
     /// Stands in the head of the details, once: not while the `other` list has it alone.
-    fn undo_button(&self, own: &OfClip, other: List) -> Option<View> {
-        let has_undo = own.undo.read(Option::is_some) && self.viewer.open.get() != Some(other);
-        has_undo.then(|| {
-            let undo = button("").icon(Icon::ARROW_COUNTER_CLOCKWISE).hint(t!("viewer.undo"));
-            undo.shortcut("Ctrl+Z").on_click(Self::undo)
-        })
+    fn undo_button(&self, viewed: &ViewedClip, other: List) -> Option<View> {
+        let has_undo = viewed.undo.read(Option::is_some);
+        if !has_undo || self.viewer.open_list.get() == Some(other) {
+            return None;
+        }
+        let button = button("")
+            .icon(Icon::ARROW_COUNTER_CLOCKWISE)
+            .hint(t!("viewer.undo"))
+            .shortcut("Ctrl+Z")
+            .on_click(Self::undo);
+        Some(button)
     }
 
     fn toggle_list(&self, list: List) {
-        self.now().typed.set(String::new());
-        let is_open = self.viewer.open.get() == Some(list);
-        self.viewer.open.set((!is_open).then_some(list));
+        self.clear_search();
+        let is_open = self.viewer.open_list.get() == Some(list);
+        self.viewer.open_list.set((!is_open).then_some(list));
     }
 
     fn close_list(&self) {
-        self.now().typed.set(String::new());
-        self.viewer.open.set(None);
+        self.clear_search();
+        self.viewer.open_list.set(None);
+    }
+
+    fn clear_search(&self) {
+        self.viewer.viewed().typed.set(String::new());
     }
 
     pub(crate) fn leave_viewer(&self) {
-        self.viewer.open.set(None);
+        self.viewer.open_list.set(None);
         self.viewer.clip.take();
     }
 
-    /// The clip that is there.
-    fn now(&self) -> Rc<OfClip> {
-        Rc::clone(&self.viewer.clip.borrow())
-    }
+    fn tag_finder(&self, clip: &Clip, viewed: &ViewedClip, index: &Index) -> View {
+        let typed = viewed.typed.get();
+        let found = matching_tags(&typed, index);
+        let reason_against = reason_not_to_add(&clip.tags, &typed);
 
-    fn find_tags(&self, clip: &Clip, own: &OfClip, index: &Index) -> View {
-        let typed = own.typed.get();
-        let found = found_tags(&typed, index);
-        let limit = limit(&clip.tags, &typed);
-        let can_add = !typed.trim().is_empty() && !is_first_tag(&found, &typed) && limit.is_none();
-        let add = can_add.then(|| {
-            let add = Self::add_typed_tags.with(typed);
-            button(t!("organize.add_tags")).icon(Icon::PLUS).grow().on_click(add)
+        let lines: Vec<_> = found
+            .iter()
+            .map(|tag| {
+                let is_on = clip.tags.contains(tag);
+                let line = tick(*tag, is_on)
+                    .key(tag)
+                    .icon(Icon::TAG)
+                    .hint(*tag)
+                    .on_change(Self::switch_tag.with((*tag).clone()));
+                let can_switch = is_on || clip.tags.len() < MOST_TAGS;
+                if can_switch { line } else { line.disabled("") }
+            })
+            .collect();
+        let is_new = !typed.trim().is_empty() && !is_first_tag(&found, &typed);
+        let add_button = (is_new && reason_against.is_none()).then(|| {
+            button(t!("organize.add_tags"))
+                .icon(Icon::PLUS)
+                .grow()
+                .on_click(Self::add_typed_tags.with(typed))
         });
-        let note = match limit {
-            Some(limit) => small(limit).tone(Tone::Warning),
+        let note = match reason_against {
+            Some(reason) => small(reason).tone(Tone::Warning),
             None => small(t!("organize.commas")).muted(),
         };
-        let lines = found.iter().map(|tag| {
-            let is_on = clip.tags.contains(tag);
-            let line = tick(*tag, is_on).key(tag).icon(Icon::TAG).hint(*tag);
-            let line = line.on_change(Self::switch_tag.with((*tag).clone()));
-            if is_on || clip.tags.len() < MOST { line } else { line.disabled("") }
-        });
-        finder(&own.typed, lines.collect::<Vec<_>>())
+        finder(&viewed.typed, lines)
             .placeholder(t!("organize.find_tag"))
-            .tools((add, note))
+            .tools((add_button, note))
             .on_submit(Self::enter_tag)
             .on_leave(Self::close_list)
             .into_view()
     }
 
-    fn find_collections(&self, own: &OfClip, lines: &[Line]) -> View {
-        let typed = own.typed.get();
-        let found = found_collections(&typed, lines);
-        let can_create = !typed.trim().is_empty() && !is_first_collection(&found, &typed);
-        let create = can_create.then(|| {
-            let create = Self::create_typed.with(typed);
-            button(t!("organize.create")).icon(Icon::PLUS).grow().on_click(create)
+    fn collection_finder(&self, viewed: &ViewedClip, lines: &[CollectionLine]) -> View {
+        let typed = viewed.typed.get();
+        let found = matching_collections(&typed, lines);
+        let ticks: Vec<View> = found.iter().copied().map(collection_tick).collect();
+        let is_new = !typed.trim().is_empty() && !is_first_collection(&found, &typed);
+        let create_button = is_new.then(|| {
+            button(t!("organize.create"))
+                .icon(Icon::PLUS)
+                .grow()
+                .on_click(Self::create_typed_collection.with(typed))
         });
         let note = small(t!("organize.parent")).muted();
-        finder(&own.typed, found.into_iter().map(tick_of).collect::<Vec<_>>())
+        finder(&viewed.typed, ticks)
             .placeholder(t!("organize.find_collection"))
-            .tools((create, note))
+            .tools((create_button, note))
             .on_submit(Self::enter_collection)
             .on_leave(Self::close_list)
             .into_view()
@@ -211,199 +231,233 @@ impl Organise {
     /// Enter in the search over the tags: the first match, and what was typed when there is none or
     /// it is several.
     fn enter_tag(&self, typed: String) {
-        let Some(clip) = self.now().id.and_then(clips::get) else { return };
+        let Some(clip) = self.viewer.viewed().id.and_then(clips::get) else { return };
         let index = self.index();
-        let found = found_tags(&typed, &index);
-        let is_typed = typed.trim().is_empty() || is_first_tag(&found, &typed);
-        let is_many = typed.contains([',', ';']) && !is_first_tag(&found, &typed);
-        if is_many || found.is_empty() {
-            if !is_typed && limit(&clip.tags, &typed).is_none() {
-                self.add_typed_tags(typed);
+        let found = matching_tags(&typed, &index);
+        let is_known = is_first_tag(&found, &typed);
+        let is_several = typed.contains([',', ';']) && !is_known;
+        match found.first() {
+            Some(tag) if !is_several => {
+                let is_on = clip.tags.contains(tag);
+                if is_on || clip.tags.len() < MOST_TAGS {
+                    self.switch_tag((*tag).clone(), !is_on);
+                }
             }
-        } else if let Some(tag) = found.first() {
-            let is_on = clip.tags.contains(tag);
-            if is_on || clip.tags.len() < MOST {
-                self.switch_tag((*tag).clone(), !is_on);
+            _ => {
+                let is_new = !typed.trim().is_empty() && !is_known;
+                if is_new && reason_not_to_add(&clip.tags, &typed).is_none() {
+                    self.add_typed_tags(typed);
+                }
             }
         }
     }
 
     fn enter_collection(&self, typed: String) -> Result {
-        let own = self.now();
-        let Some(clip) = own.id.and_then(clips::get) else { return Ok(()) };
-        let lines = self.shelf.read(|shelf| lines(&shelf.tree, &clip, &own));
-        match found_collections(&typed, &lines).first() {
+        let viewed = self.viewer.viewed();
+        let Some(clip) = viewed.id.and_then(clips::get) else { return Ok(()) };
+        let lines = self.shelf.read(|shelf| collection_lines(&shelf.tree, &clip, &viewed));
+        match matching_collections(&typed, &lines).first() {
             None if typed.trim().is_empty() => Ok(()),
-            None => self.create_typed(typed),
-            Some(line) if line.by_rule => Ok(()),
-            Some(line) => self.switch_collection(line.id, !line.by_hand),
+            None => self.create_typed_collection(typed),
+            Some(line) if line.is_by_rule => Ok(()),
+            Some(line) => self.switch_collection(line.id, !line.is_by_hand),
         }
     }
 
     fn add_typed_tags(&self, typed: String) {
-        self.retag(|tags| tags::with(tags, typed.split([',', ';', '\n'])));
-        self.now().typed.set(String::new());
+        self.change_viewed_tags(|tags| tags::with_added(tags, typed.split(SEPARATORS)));
+        self.clear_search();
     }
 
     fn switch_tag(&self, tag: String, is_on: bool) {
         if is_on {
-            self.tag_seen(tag);
+            self.add_viewed_tag(tag);
         } else {
-            self.untag_seen(tag);
+            self.remove_viewed_tag(tag);
         }
-        self.now().typed.set(String::new());
+        self.clear_search();
     }
 
-    fn tag_seen(&self, tag: String) {
-        self.retag(|tags| tags::with(tags, std::iter::once(&tag)));
+    fn add_viewed_tag(&self, tag: String) {
+        self.change_viewed_tags(|tags| tags::with_added(tags, std::iter::once(&tag)));
     }
 
-    fn untag_seen(&self, tag: String) {
-        self.retag(|tags| tags.iter().filter(|own| **own != tag).cloned().collect());
+    fn remove_viewed_tag(&self, tag: String) {
+        self.change_viewed_tags(|tags| tags.iter().filter(|held| **held != tag).cloned().collect());
     }
 
     /// Changes the tags of the clip that is there, so that it can be taken back.
-    fn retag(&self, change: impl FnOnce(&[String]) -> Vec<String>) {
-        let own = self.now();
-        let Some(clip) = own.id.and_then(clips::get) else { return };
-        let after = change(&clip.tags);
-        if after != clip.tags {
-            tags::put(vec![clip.id], after, clip.tags.clone());
-            own.undo.set(Some(Undo::Tags(clip.tags)));
+    fn change_viewed_tags(&self, change: impl FnOnce(&[String]) -> Vec<String>) {
+        let viewed = self.viewer.viewed();
+        let Some(clip) = viewed.id.and_then(clips::get) else { return };
+        let new_tags = change(&clip.tags);
+        if new_tags != clip.tags {
+            tags::change_tags(vec![clip.id], new_tags, clip.tags.clone());
+            viewed.undo.set(Some(Undo::Tags(clip.tags)));
         }
     }
 
     fn switch_collection(&self, id: Id, is_on: bool) -> Result {
-        let own = self.now();
-        let Some(clip) = own.id else { return Ok(()) };
-        let (filing, back) = if is_on {
-            (Filing::into(id), Filing::out_of(id))
-        } else {
-            (Filing::out_of(id), Filing::into(id))
-        };
-        self.file(&[clip], filing)?;
-        own.undo.set(Some(Undo::File(back)));
-        own.typed.set(String::new());
+        let viewed = self.viewer.viewed();
+        let Some(clip_id) = viewed.id else { return Ok(()) };
+        let (into, out_of) = (Filing::into(id), Filing::out_of(id));
+        let (filing, way_back) = if is_on { (into, out_of) } else { (out_of, into) };
+        self.file_clips(&[clip_id], filing)?;
+        viewed.undo.set(Some(Undo::File(way_back)));
+        viewed.typed.set(String::new());
         Ok(())
     }
 
     /// Makes the collection of a typed path and puts the clip into it.
-    fn create_typed(&self, typed: String) -> Result {
-        let own = self.now();
-        let Some(clip) = own.id else { return Ok(()) };
-        own.undo.set(None);
-        own.typed.set(String::new());
-        let wanted = self.shelf.read(|shelf| shelf.tree.wanted(&typed));
-        let Some((parent, name)) = wanted else { return Err(refused(t!("collect.no_target"))) };
+    fn create_typed_collection(&self, typed: String) -> Result {
+        let viewed = self.viewer.viewed();
+        let Some(clip_id) = viewed.id else { return Ok(()) };
+        viewed.undo.set(None);
+        viewed.typed.set(String::new());
+        let wanted = self.shelf.read(|shelf| shelf.tree.wanted_collection(&typed));
+        let Some((parent, name)) = wanted else {
+            return Err(decline_with_warning(t!("collect.no_target")));
+        };
         if parent.is_none() && typed.contains('/') {
-            return Err(refused(t!("collect.no_parent")));
+            return Err(decline_with_warning(t!("collect.no_parent")));
         }
-        let id = self.change(|tree| tree.create(parent, &name))?;
-        self.file(&[clip], Filing::into(id))
+        let id = self.change_collections(|tree| tree.create(parent, &name))?;
+        self.file_clips(&[clip_id], Filing::into(id))
     }
 
     fn undo(&self) -> Result {
-        let own = self.now();
-        let (Some(clip), Some(undo)) = (own.id, own.undo.take()) else { return Ok(()) };
-        match undo {
-            Undo::Tags(before) => {
-                let now = clips::get(clip).map(|clip| clip.tags).unwrap_or_default();
-                tags::put(vec![clip], before, now);
+        let viewed = self.viewer.viewed();
+        let Some(clip_id) = viewed.id else { return Ok(()) };
+        match viewed.undo.take() {
+            None => Ok(()),
+            Some(Undo::Tags(old_tags)) => {
+                let tags = clips::get(clip_id).map(|clip| clip.tags).unwrap_or_default();
+                tags::change_tags(vec![clip_id], old_tags, tags);
                 Ok(())
             }
-            Undo::File(filing) => self.file(&[clip], filing),
+            Some(Undo::File(filing)) => self.file_clips(&[clip_id], filing),
         }
     }
+}
+
+/// "All" opens the list, "Done" closes it.
+fn list_button(list: List, is_open: bool) -> View {
+    let words = if is_open { t!("organize.done") } else { t!("organize.all") };
+    let name = match (list, is_open) {
+        (List::Tags, true) => t!("organize.done_tags"),
+        (List::Tags, false) => t!("organize.all_tags"),
+        (List::Collections, true) => t!("organize.done_collections"),
+        (List::Collections, false) => t!("organize.all_collections"),
+    };
+    button(words).quiet().named(name).on_click(Organise::toggle_list.with(list))
 }
 
 /// `Tags 2`, and at its end the button that opens or closes the list.
 fn heading_row(words: &str, count: usize, end: View) -> View {
     let count = text(count.to_string()).muted();
-    let end = end.height(28.0);
-    let row = row((heading(words).strong(), count, spacer(), end)).align(Align::Center);
-    row.gap(Space::Small).height(28.0)
+    row((heading(words).strong(), count, spacer(), end.height(HEADING_HEIGHT)))
+        .align(Align::Center)
+        .gap(Space::Small)
+        .height(HEADING_HEIGHT)
 }
 
-fn tick_of(line: &Line) -> View {
-    let own = tick(&line.path, line.by_hand || line.by_rule).key(line.id);
-    let own = own.on_change(Organise::switch_collection.with(line.id));
-    if line.by_rule {
-        let own = own.icon(Icon::LIGHTNING).tone(Tone::Accent);
-        let hint = t!("organize.auto_tip", collection = &line.path);
-        own.by_itself(t!("organize.auto")).hint(hint).into_view()
+/// Without a tag there is no line.
+fn tag_line(tags: Vec<View>) -> Option<View> {
+    (!tags.is_empty()).then(|| wrap(tags).gap(Space::Small).height(TAG_LINE_HEIGHT))
+}
+
+fn collection_tick(line: &CollectionLine) -> View {
+    let tick = tick(&line.path, line.has_clip())
+        .key(line.id)
+        .on_change(Organise::switch_collection.with(line.id));
+    if line.is_by_rule {
+        tick.icon(Icon::LIGHTNING)
+            .tone(Tone::Accent)
+            .by_itself(t!("organize.auto"))
+            .hint(t!("organize.auto_tip", collection = &line.path))
+            .into_view()
     } else {
-        let own = own.icon(Icon::FOLDER_SIMPLE).hue(u32::try_from(line.place).unwrap_or(0));
-        own.hint(&line.path).into_view()
+        tick.icon(Icon::FOLDER_SIMPLE)
+            .hue(u32::try_from(line.place).unwrap_or(0))
+            .hint(&line.path)
+            .into_view()
     }
 }
 
 /// Every collection as it stands for this clip (module doc).
-fn lines(tree: &Tree, clip: &Clip, own: &OfClip) -> Vec<Line> {
-    let (filed, now) = (filed(clip), app::now());
-    let line = |collection: &Collection| {
+fn collection_lines(tree: &Tree, clip: &Clip, viewed: &ViewedClip) -> Vec<CollectionLine> {
+    let by_hand = collections_of(clip);
+    let now = app::now();
+    let line_of = |collection: &Collection| {
         let id = collection.id;
-        let by_hand = filed.contains(&id);
+        let is_by_hand = by_hand.contains(&id);
         let fits = || collection.rules.as_ref().is_some_and(|rules| rules.fits(clip, now));
-        Line {
+        CollectionLine {
             id,
             path: tree.path(id),
-            place: tree.collections.iter().position(|own| own.id == id).unwrap_or(0),
-            by_hand,
-            by_rule: !by_hand && fits(),
+            place: tree.position(id).unwrap_or(0),
+            is_by_hand,
+            is_by_rule: !is_by_hand && fits(),
         }
     };
-    let mut lines: Vec<Line> = tree.by_use().into_iter().map(line).collect();
-    let mut order = own.order.borrow_mut();
+    let mut lines: Vec<CollectionLine> = tree.by_last_use().into_iter().map(line_of).collect();
+    let mut order = viewed.order.borrow_mut();
     if order.is_empty() {
-        lines.sort_by_key(|line| (!line.by_hand, !line.by_rule));
+        lines.sort_by_key(|line| (!line.is_by_hand, !line.is_by_rule));
     } else {
-        let place = |line: &Line| order.iter().position(|id| *id == line.id).map(|at| at + 1);
-        lines.sort_by_cached_key(|line| place(line).unwrap_or(0));
+        // A new one has no place yet: `None` comes before every place.
+        lines.sort_by_cached_key(|line| order.iter().position(|id| *id == line.id));
     }
     *order = lines.iter().map(|line| line.id).collect();
     lines
 }
 
 /// The tags with what was typed in them, the one that is it first.
-fn found_tags<'i>(typed: &str, index: &'i Index) -> Vec<&'i String> {
-    let key = tags::spelled(typed).unwrap_or_default();
-    let mut found: Vec<&String> = index.tags.iter().filter(|tag| tag.contains(&key)).collect();
-    found.sort_by_key(|tag| **tag != key);
+fn matching_tags<'index>(typed: &str, index: &'index Index) -> Vec<&'index String> {
+    let wanted = tags::normalized(typed).unwrap_or_default();
+    let mut found: Vec<&String> = index.tags.iter().filter(|tag| tag.contains(&wanted)).collect();
+    found.sort_by_key(|tag| **tag != wanted);
     found
 }
 
+/// Whether the first match is what was typed, not only something with it inside.
 fn is_first_tag(found: &[&String], typed: &str) -> bool {
-    found.first().is_some_and(|tag| tags::spelled(typed).as_ref() == Some(*tag))
+    found.first().is_some_and(|tag| tags::normalized(typed).as_ref() == Some(*tag))
 }
 
-fn found_collections<'l>(typed: &str, lines: &'l [Line]) -> Vec<&'l Line> {
-    let typed = typed.trim().to_lowercase();
-    let has_it = |line: &&Line| line.path.to_lowercase().contains(&typed);
-    let mut found: Vec<&Line> = lines.iter().filter(has_it).collect();
-    found.sort_by_key(|line| line.path.to_lowercase() != typed);
+fn matching_collections<'lines>(
+    typed: &str,
+    lines: &'lines [CollectionLine],
+) -> Vec<&'lines CollectionLine> {
+    let wanted = typed.trim().to_lowercase();
+    let mut found: Vec<&CollectionLine> =
+        lines.iter().filter(|line| line.path.to_lowercase().contains(&wanted)).collect();
+    found.sort_by_key(|line| line.path.to_lowercase() != wanted);
     found
 }
 
-fn is_first_collection(found: &[&Line], typed: &str) -> bool {
+fn is_first_collection(found: &[&CollectionLine], typed: &str) -> bool {
     found.first().is_some_and(|line| line.path.to_lowercase() == typed.trim().to_lowercase())
 }
 
 /// Why the typed tags cannot all go on a clip with `tags`: all or none of them do.
-fn limit(tags: &[String], typed: &str) -> Option<String> {
-    if tags.len() >= MOST {
-        return Some(t!("organize.limit", most = MOST));
+fn reason_not_to_add(tags: &[String], typed: &str) -> Option<String> {
+    if tags.len() >= MOST_TAGS {
+        return Some(t!("organize.limit", most = MOST_TAGS));
     }
     let mut planned = tags.to_vec();
-    for word in typed.split([',', ';', '\n']) {
+    for word in typed.split(SEPARATORS) {
         if word.trim().chars().count() > MOST_CHARS {
             return Some(t!("organize.limit_chars", most = MOST_CHARS));
         }
-        if let Some(tag) = tags::spelled(word).filter(|tag| !planned.contains(tag)) {
-            if planned.len() == MOST {
-                return Some(t!("organize.limit_clip", most = MOST));
-            }
-            planned.push(tag);
+        let Some(tag) = tags::normalized(word) else { continue };
+        if planned.contains(&tag) {
+            continue;
         }
+        if planned.len() == MOST_TAGS {
+            return Some(t!("organize.limit_clip", most = MOST_TAGS));
+        }
+        planned.push(tag);
     }
     None
 }
@@ -414,9 +468,9 @@ mod tests {
 
     #[test]
     fn a_batch_must_fit_in_full_and_counts_only_distinct_tags() {
-        let tags: Vec<_> = (1..MOST).map(|id| id.to_string()).collect();
-        assert!(limit(&tags, "1, Clutch, clutch").is_none());
-        assert!(limit(&tags, "1, Clutch, ace").is_some());
-        assert!(limit(&[], &"a".repeat(MOST_CHARS + 1)).is_some());
+        let tags: Vec<_> = (1..MOST_TAGS).map(|number| number.to_string()).collect();
+        assert!(reason_not_to_add(&tags, "1, Clutch, clutch").is_none());
+        assert!(reason_not_to_add(&tags, "1, Clutch, ace").is_some());
+        assert!(reason_not_to_add(&[], &"a".repeat(MOST_CHARS + 1)).is_some());
     }
 }

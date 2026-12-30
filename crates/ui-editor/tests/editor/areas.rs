@@ -25,12 +25,16 @@ pub fn stands(id: &str, stands: Stands, name: &str, view: Node) -> (Contribution
     (Contribution { stands, ..contribution(id, &place, id) }, Content::View(view))
 }
 
-fn part(name: &str) -> Node {
-    let name = format!("backspin/player/{name}");
-    Kind::Region { name, subject: Blob::default() }.into()
+/// The app's own area `name`, in a view.
+pub fn region(name: &str) -> Node {
+    Kind::Region { name: format!("backspin/{name}"), subject: Blob::default() }.into()
 }
 
-fn grows(mut node: Node) -> Node {
+fn part(name: &str) -> Node {
+    region(&format!("player/{name}"))
+}
+
+pub fn grows(mut node: Node) -> Node {
     node.look.grow = 1.0;
     node
 }
@@ -40,11 +44,11 @@ fn spaced(mut node: Node, gap: Space) -> Node {
     node
 }
 
-fn original() -> Node {
+pub fn original() -> Node {
     Kind::Original.into()
 }
 
-fn line(words: &str) -> Node {
+pub fn line(words: &str) -> Node {
     text(words, TextStyle::Small)
 }
 
@@ -75,13 +79,13 @@ pub fn with(name: &str, shows: Vec<(Contribution, Content)>) -> (Rig, Host, impl
     (rig, host, dir)
 }
 
-fn switch_on(rig: &mut Rig) {
+pub fn switch_on(rig: &mut Rig) {
     let places = rig.shell().added.as_ref().expect("the add-on's places");
     places.switch("matches", true);
     rig.harness.run_steps(4);
 }
 
-fn says(rig: &Rig, words: &str) -> bool {
+pub fn says(rig: &Rig, words: &str) -> bool {
     rig.harness.query_by_label(words).is_some()
 }
 
@@ -90,13 +94,13 @@ fn shot(rig: &mut Rig, name: &str) {
 }
 
 /// The add-on has nothing to say, so every part is as it was.
-fn nothing(rig: &mut Rig, host: &Host, id: &str) {
+pub fn nothing(rig: &mut Rig, host: &Host, id: &str) {
     host.now_shows(id, Content::Nothing);
     rig.harness.run_steps(2);
 }
 
 /// Where the button is whose name starts with one of these.
-fn button(rig: &Rig, starts: &[&str]) -> Rect {
+pub fn button(rig: &Rig, starts: &[&str]) -> Rect {
     let is_it = |name: String| starts.iter().any(|own| name.starts_with(own));
     let mut buttons = rig.harness.get_all_by_role(Role::Button);
     let button = buttons.find(|node| node.accesskit_node().label().is_some_and(is_it));
@@ -104,7 +108,7 @@ fn button(rig: &Rig, starts: &[&str]) -> Rect {
 }
 
 /// Plays, seeks and cuts with the mouse and the keyboard where the parts stand now.
-fn assert_the_hands_work(rig: &mut Rig) {
+pub fn assert_the_hands_work(rig: &mut Rig) {
     let is_playing = |rig: &Rig| rig.shell().editor().player().state() == PlayerState::Playing;
     let places = rig.places();
     let before = is_playing(rig);

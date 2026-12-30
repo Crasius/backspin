@@ -24,14 +24,13 @@
 //!   keyboard while its capture set is not empty; a mouse binding keeps its registration as
 //!   before. After every change and at every poll the capture hears what is recorded and
 //!   whether the game is in front ([`InputApi::keep_input`]). Between two polls it asks itself
-//!   with every report (`crate::input`, Never another program's), so nothing is kept while
-//!   another program is in front.
+//!   with every report (`crate::input`, Never another program's), so nothing is kept that may have
+//!   been typed into another program.
 //! - **The drain** (`crate::input`, submodule `drain`): exactly while input is kept (a
 //!   game runs, its session records input and the game is in front) the window reads its Raw
 //!   Input queue once per [`DRAIN_PERIOD`] while reports come, in place of waking for every
-//!   one ([`InputApi::set_drain`]). It runs before the capture begins to keep input, so what was
-//!   queued until then is read and dropped first. A bound mouse button comes through the same
-//!   read, at most one period later.
+//!   one ([`InputApi::set_drain`]). A bound mouse button comes through the same read, at most one
+//!   period later.
 //!   Outside of it no such timer runs and a report is a message as before: a user whose mouse is
 //!   registered for a binding alone pays what they paid.
 //! - **Taken**: actions bound like an earlier one, keys whose last try in their binding failed,

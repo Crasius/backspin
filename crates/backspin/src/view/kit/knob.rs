@@ -3,10 +3,9 @@ use std::ops::RangeInclusive;
 use backspin_contract::drawing::{Color, Drawing};
 use backspin_contract::view::{Align, Tone, Turn};
 
-use super::{Example, example};
 use crate::state::Bind;
 use crate::view::{
-    Alive, Disabled, FocusSeen, Hover, Painted, Read, View, column, drawing, label, local, range,
+    Alive, Area, Disabled, FocusSeen, Hover, Painted, Read, View, column, drawing, label, range,
     text,
 };
 
@@ -25,10 +24,10 @@ pub fn knob(
     let words = name.clone();
     range(name, value, within).by(Turn::Drag(140.0)).face(move |at| {
         let dial = drawing(Drawing::new(64.0, 64.0))
-            .area("groove", |own| arc(own).edge(5.0, Color::Line))
-            .area("part", |own| arc(own).edge(5.0, Tone::Accent).trim(0.0, at.over(0.0, 1.0)))
-            .area("cap", |own| {
-                own.circle([32.0, 32.0], 20.0)
+            .area("groove", |area| arc(area).edge(5.0, Color::Line))
+            .area("part", |area| arc(area).edge(5.0, Tone::Accent).trim(0.0, at.over(0.0, 1.0)))
+            .area("cap", |area| {
+                area.circle([32.0, 32.0], 20.0)
                     .fill(Color::CONTROL)
                     .edge(1.0, Color::EDGE)
                     .turn(at.over(-SIDE, SIDE))
@@ -42,20 +41,12 @@ pub fn knob(
         column((label(words), dial, text(at.says("{}")).number()))
             .align(Align::Center)
             .gap(4.0)
-            .when(Hover | FocusSeen, |own| own.ink(Color::Text))
-            .when(Disabled, |own| own.opacity(0.5))
+            .when(Hover | FocusSeen, |look| look.ink(Color::Text))
+            .when(Disabled, |look| look.opacity(0.5))
     })
 }
 
 /// The way around the cap, open at the foot.
-fn arc(own: crate::view::Area) -> crate::view::Area {
-    own.ring([32.0, 32.0], (26.0, 26.0), (-SIDE, SIDE)).round_ends()
-}
-
-pub(super) fn examples() -> Vec<Example> {
-    let gain = local("gain", 40.0);
-    vec![
-        example("a number", knob("Gain", &gain, 0.0..=100.0)),
-        example("cannot be used", knob("Echo", &10.0, 0.0..=100.0).disabled("No microphone")),
-    ]
+fn arc(area: Area) -> Area {
+    area.ring([32.0, 32.0], (26.0, 26.0), (-SIDE, SIDE)).round_ends()
 }

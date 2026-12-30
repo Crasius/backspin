@@ -28,7 +28,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::BuildHasherDefault;
 use std::rc::Rc;
 
-use backspin_contract::view::{Align, Axis, Kind, Letters, Node, On, Room, Value};
+use backspin_contract::view::{Align, Around, Axis, Kind, Letters, Node, On, Room, Value};
 
 use crate::alive::Alive;
 use crate::geometry::{Inset, Rect};
@@ -214,7 +214,8 @@ fn parts_beside(node: &Node, own: &Own) -> Beside {
 
 /// Whether a click on a node does something.
 pub fn takes_click(node: &Node) -> bool {
-    node.action(On::Click).is_some() || node.look.shows.is_some()
+    let look = &node.look;
+    node.action(On::Click).is_some() || look.shows.is_some() || look.clip.is_some()
 }
 
 /// Whether one or two clicks on it do.
@@ -422,6 +423,20 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         self.given = before;
     }
 
+    /// Whether `node`, which [`Self::each_there`] looks at, is hidden: it keeps its room.
+    pub fn is_hidden(&self, node: &Node) -> bool {
+        let look = &node.look;
+        let is_first = look.paint.as_deref().and_then(|own| own.is_hidden).unwrap_or_default();
+        if !is_first && !look.when.iter().any(|own| own.paint.is_hidden == Some(true)) {
+            return false;
+        }
+        let now = |at| {
+            let hidden = |eyes: &dyn Around| look.now(eyes, true).0.is_hidden.unwrap_or_default();
+            self.alive.ask(at, self.given.width, hidden)
+        };
+        self.alive.find(node).map_or(is_first, now)
+    }
+
     /// The room a condition of the node that is looked at asks for: as wide as it can be at most.
     pub const fn room_wide(&self) -> f32 {
         self.given.width
@@ -503,7 +518,11 @@ impl<'d, S: Stage<'d>> View<'d, S> {
         {
             return own.high(height);
         }
-        let width = own.clamped(width);
+        let mut width = own.clamped(width);
+        if let Some(fixed) = own.fixed().filter(|_| own.grow <= 0.0) {
+            // The first node of a view is asked for all the room there is.
+            width = width.min(fixed);
+        }
         if let Some(ratio) = own.ratio {
             return own.high((width / ratio).ceil());
         }
@@ -580,6 +599,17 @@ impl<'d, S: Stage<'d>> View<'d, S> {
     pub fn is_on_wall(&self, node: &Node) -> bool {
         let shows = node.look.shows.as_ref();
         shows.is_some_and(|shows| !shows.key.is_empty() && self.stage.is_shown(shows))
+    }
+
+    /// Whether `node` is lit: the add-on says so, the wall shows what a click on it puts there, or
+    /// it is a clip the user selected.
+    pub fn is_lit(&self, node: &Node) -> bool {
+        node.look.is_selected || self.is_on_wall(node) || self.is_picked(node)
+    }
+
+    /// Whether `node` is a clip the user selected.
+    pub(crate) fn is_picked(&self, node: &Node) -> bool {
+        node.look.clip.is_some_and(|clip| self.stage.is_picked(clip))
     }
 }
 

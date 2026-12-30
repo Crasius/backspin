@@ -561,9 +561,12 @@ dependencies = [
  "bsp-wasm",
  "eframe",
  "egui",
+ "egui-wgpu",
  "egui_kittest",
+ "gallery",
  "image",
  "notify",
+ "png",
  "serde_json",
  "ui-theme",
  "ui-view",
@@ -1237,6 +1240,7 @@ version = "0.8.0"
 dependencies = [
  "backspin-contract",
  "ring",
+ "rustc-demangle",
  "thiserror 2.0.21",
  "tracing",
  "wasmtime",
@@ -1863,6 +1867,7 @@ version = "0.8.0"
 dependencies = [
  "bsp-detect",
  "bsp-games",
+ "bsp-integration",
  "bsp-model",
  "image",
  "serde",
@@ -2451,6 +2456,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "gallery"
+version = "0.1.0"
+dependencies = [
+ "backspin",
+]
+
+[[package]]
 name = "game-aimlab"
 version = "0.8.0"
 dependencies = [
@@ -2488,7 +2500,6 @@ dependencies = [
  "bsp-model",
  "serde",
  "serde_json",
- "tracing",
 ]
 
 [[package]]
@@ -5907,6 +5918,7 @@ dependencies = [
  "bsp-view-walks",
  "egui",
  "egui_kittest",
+ "gallery",
  "qrcodegen",
  "serde",
  "serde_json",

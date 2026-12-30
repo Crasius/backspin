@@ -30,6 +30,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::time::Timestamp;
+
 /// At most this many classes per profile and constraints per class (the shader's fixed buffers).
 pub const MAX_CLASSES: usize = 8;
 pub const MAX_CONSTRAINTS: usize = 4;
@@ -270,6 +272,24 @@ impl ClassMasks {
     pub fn clear(&mut self) {
         self.words.fill(0);
     }
+}
+
+/// One of the two numbers a game prints side by side, as a detector read it off the picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Count {
+    pub value: u8,
+    /// The first frame that showed it.
+    pub since: Timestamp,
+    /// The last frame that showed the number before it, so the change lies between the two;
+    /// `None` for the first number read.
+    pub before: Option<Timestamp>,
+}
+
+/// Both numbers at one moment (`bsp_detect::counts`): what they count is their game's to say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Counts {
+    pub left: Count,
+    pub right: Count,
 }
 
 /// How the bytes of a frame are laid out.

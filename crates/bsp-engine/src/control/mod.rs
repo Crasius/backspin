@@ -91,6 +91,7 @@ use bsp_input::LogReader;
 use bsp_integration::Said;
 use bsp_model::clip::ClipKind;
 use bsp_model::control::{MicLevel, PipelineCommand, PipelineEvent, PipelineSink, PipelineStatus};
+use bsp_model::detect::Counts;
 use bsp_model::event::Event;
 use bsp_model::game::{DetectedGame, GameCatalog, GameId};
 use bsp_model::ids::{ClipId, RecordingId};
@@ -101,20 +102,20 @@ use bsp_model::units::ByteSize;
 use bsp_store::AppPaths;
 
 use crate::clips::budget::DailyBudget;
-use crate::clips::disk::{DiskReport, DiskThread};
+use crate::clips::disk::HANGS_AFTER;
+use crate::clips::disk::writes::{Writes, Written};
 use crate::clips::facets::FacetLog;
 use crate::clips::known::{Ext, Known};
 use crate::clips::sidecar::Draft;
 use crate::clock::SharedClock;
 use crate::devices::Devices;
-use crate::engine::{GameCodes, HostSide};
+use crate::engine::{GameCodes, HostSide, Kept};
 use crate::gsi::Gsi;
 use crate::health::HealthMonitor;
 use crate::holds::Hold;
 use crate::platform;
 use crate::poll::Polls;
 use crate::recording::RecordingRun;
-use crate::recording::writer::RecordingOutcome;
 use crate::stats::StageCounters;
 use crate::stats_files::{Arrival, StatsWatch};
 
@@ -131,9 +132,6 @@ pub(crate) const CONTROL_MESSAGES: usize = 64;
 /// The longest wait while a game runs: the trigger policy's 4 Hz.
 const GAME_WAIT: Duration = Duration::from_millis(250);
 const DISK_EVERY: TimeSpan = TimeSpan::from_secs(30);
-/// How long a stop waits for a step of the disk thread before it takes its drive for one that
-/// hangs, our own: far above a write beside a reader that never lets the drive idle.
-const HANGS_AFTER: Duration = Duration::from_secs(10);
 const GSI_RETRY_EVERY: TimeSpan = TimeSpan::from_secs(30);
 
 /// What reaches the control thread.
@@ -155,13 +153,13 @@ pub(crate) enum ControlMessage {
     /// An event of the HUD detector of a run of the game, stamped with its frame's time
     /// (`crate::detect`).
     Detected(GameId, Event),
+    /// The numbers the HUD detector of a run of the game read, with the name of the form they
+    /// stand in (`crate::detect`, Numbers).
+    Counted(GameId, Counts, Arc<str>),
     /// What a source heard, with its hold until it is taken (`crate::holds`).
     Late(Box<ControlMessage>, Hold),
-    Disk(DiskReport),
-    Recording {
-        run: u64,
-        outcome: RecordingOutcome,
-    },
+    /// A clip or a recording was written; only a wake-up, [`Writes`] holds the result.
+    Written,
     /// The pictures of recording `run` ended before it did, with the one of `at`; it waits for the
     /// sound of then (`crate::recording::writer`, End).
     PicturesEnded {
@@ -224,17 +222,13 @@ pub(crate) struct ControlStart {
     pub(crate) host: HostSide,
 }
 
-/// Starts the control thread, which starts the disk thread.
+/// Starts the control thread, and the disk thread with the program's first engine.
 pub(crate) fn spawn(start: ControlStart) -> std::io::Result<JoinHandle<()>> {
     let ControlStart { paths, clock, sink, shared, sender, receiver, scope, host } = start;
-    let reports = sender.clone();
-    let disk = DiskThread::spawn(move |report| {
-        // A closed channel is the engine's end; nobody waits for the report any more.
-        let _closed = reports.send(ControlMessage::Disk(report));
-    })?;
+    let left = host.kept.writes.listen(sender.clone())?;
     thread::Builder::new().name("bsp-engine control".to_owned()).spawn(move || {
-        let mut control = Control::new(paths, clock, sink, shared, sender, (disk, host));
-        control.scope = scope;
+        let mut control = Control::new(paths, clock, sink, shared, sender, host);
+        (control.scope, control.finishing) = (scope, left);
         games::rebuild_catalog(&mut control);
         control.run(&receiver);
     })
@@ -277,16 +271,15 @@ struct Control {
     front: Front,
     /// The holder's running recording and its number.
     recording: Option<(u64, RecordingRun)>,
-    /// Stopped recordings whose writer has not reported yet.
+    /// Stopped recordings whose writer has not reported yet, those of the engine before too.
     finishing: Vec<(u64, RecordingRun)>,
-    /// The number of the last recording started.
-    last_recording: u64,
     /// What the games' sources stated of their sessions, for the clips' facets.
     facets: FacetLog,
     budget: DailyBudget,
-    disk: DiskThread,
+    /// What is being written (`crate::clips::disk::writes`).
+    writes: Writes,
     /// [`HANGS_AFTER`]; a test's own is none.
-    patience: Duration,
+    patience: TimeSpan,
     /// The games' code, wherever it runs.
     codes: GameCodes,
     /// The payloads of the push games on their way through their code ([`sources::push`]).
@@ -324,9 +317,9 @@ impl Control {
         sink: PipelineSink,
         shared: Arc<Shared>,
         sender: SyncSender<ControlMessage>,
-        (disk, host): (DiskThread, HostSide),
+        host: HostSide,
     ) -> Self {
-        let HostSide { codes, tell, runs } = host;
+        let HostSide { codes, tell, kept: Kept { runs, writes } } = host;
         let now = clock.now();
         let late = late::Late::default();
         let payloads =
@@ -357,10 +350,9 @@ impl Control {
             front: Front::default(),
             recording: None,
             finishing: Vec::new(),
-            last_recording: 0,
             facets: FacetLog::default(),
             budget: DailyBudget::default(),
-            disk,
+            writes,
             patience: HANGS_AFTER,
             codes,
             payloads,
@@ -404,6 +396,7 @@ impl Control {
             }
             self.take_input();
             self.take_settings();
+            self.take_written();
             late::release(&mut self);
             ticks::tick(&mut self);
             effects::follow_device(&mut self);
@@ -437,9 +430,7 @@ impl Control {
     fn wait(&self) -> Option<Duration> {
         self.sent.as_ref()?;
         let wait = if self.runs.is_empty() { scan_wait() } else { GAME_WAIT };
-        let until = self.cuts.until().map(|until| until.since(self.clock.now()));
-        let until =
-            until.map(|left| Duration::from_nanos(left.as_hns().max(0).cast_unsigned() * 100));
+        let until = self.cuts.until().map(|until| std_duration(until.since(self.clock.now())));
         Some(until.map_or(wait, |left| left.min(wait)))
     }
 
@@ -484,6 +475,7 @@ impl Control {
             ControlMessage::Settings
             | ControlMessage::Addons
             | ControlMessage::Colour
+            | ControlMessage::Written
             | ControlMessage::Shutdown => {}
             ControlMessage::Cut => cuts::follow(self),
             ControlMessage::Command(command) => self.command(&command),
@@ -495,9 +487,8 @@ impl Control {
                 report::arrived(self, *update, number, arrival);
             }
             ControlMessage::Detected(game, event) => clips::detected(self, &game, event),
-            ControlMessage::Disk(report) => clips::disk_report(self, report),
-            ControlMessage::Recording { run, outcome } => {
-                effects::recording_ended(self, run, outcome);
+            ControlMessage::Counted(game, counts, form) => {
+                clips::counted(self, &game, (counts, &form));
             }
             ControlMessage::PicturesEnded { run, at } => effects::pictures_ended(self, run, at),
             ControlMessage::MicLevel(level) => {
@@ -567,6 +558,24 @@ impl Control {
         }
     }
 
+    /// Everything written since the last look, once the first settings said whom to tell.
+    fn take_written(&mut self) {
+        while self.sent.is_some()
+            && let Some(written) = self.writes.take()
+        {
+            self.written(written);
+        }
+    }
+
+    fn written(&mut self, written: Written) {
+        match written {
+            Written::Disk(report) => clips::disk_report(self, report),
+            Written::Recording(number, outcome) => {
+                effects::recording_ended(self, number, outcome);
+            }
+        }
+    }
+
     fn take_input(&mut self) {
         let next = self.shared.input.lock().unwrap_or_else(PoisonError::into_inner).take();
         if let Some(InputHandOver(input)) = next {
@@ -621,11 +630,11 @@ impl Control {
         }
     }
 
-    /// Ends every run, finishes a running recording and the queued clips, and takes their
-    /// reports until the last one of each thread: every recording writer reports its outcome,
-    /// the disk thread its end, also after a panic (`crate::recording`, `crate::clips::disk`). A
-    /// disk thread whose drive hangs is left behind (`crate::clips::disk`, A drive that hangs).
+    /// Ends every run and takes the results of its recording and of the queued clips, for
+    /// [`HANGS_AFTER`] from here at most: what a drive then still holds is the next engine's to hear
+    /// of (`crate::clips::disk`, A drive that hangs).
     fn shutdown(mut self, receiver: &Receiver<ControlMessage>) {
+        let until = self.clock.now() + self.patience;
         for run in &self.runs {
             tracing::info!("stopping the session of {}", run.game().as_str());
         }
@@ -634,34 +643,34 @@ impl Control {
         self.polls.stop();
         self.stats.stop();
         self.log.stop();
-        self.disk.close();
-        while !self.finishing.is_empty() || !self.disk.has_ended() {
-            match receiver.recv_timeout(self.patience) {
-                Ok(ControlMessage::Disk(report)) => clips::disk_report(&mut self, report),
-                Ok(ControlMessage::Recording { run, outcome }) => {
-                    effects::recording_ended(&mut self, run, outcome);
-                }
-                Ok(_) => {}
-                Err(RecvTimeoutError::Timeout) => {
-                    if self.disk.stands_still() && self.finishing.is_empty() {
-                        tracing::error!("a drive hangs: the clip in work is left to finish later");
-                        self.disk.leave();
-                        break;
-                    }
-                }
-                Err(RecvTimeoutError::Disconnected) => break,
+        loop {
+            self.take_written();
+            // An engine that got no settings queued nothing and takes nothing.
+            if self.finishing.is_empty() && (self.writes.is_idle() || self.sent.is_none()) {
+                break;
+            }
+            let left = until.since(self.clock.now()).max(TimeSpan::ZERO);
+            // Whatever comes only wakes it.
+            if left == TimeSpan::ZERO || receiver.recv_timeout(std_duration(left)).is_err() {
+                tracing::error!(
+                    "a drive hangs: what is being written goes on without this session"
+                );
+                break;
             }
         }
+        self.writes.leave(std::mem::take(&mut self.finishing));
         self.gsi.stop();
         self.payloads.stop();
         let now = self.clock.now();
         ticks::publish_status(&mut self, now, false);
-        let Self { disk, .. } = self;
-        disk.join();
     }
 }
 
 fn scan_wait() -> Duration {
-    let hns = u64::try_from(bsp_capture::SCAN_INTERVAL.as_hns()).unwrap_or(15_000_000);
-    Duration::from_nanos(hns.saturating_mul(100))
+    std_duration(bsp_capture::SCAN_INTERVAL)
+}
+
+/// `span` as the standard library's waits take it; none for one that has passed.
+pub(crate) fn std_duration(span: TimeSpan) -> Duration {
+    Duration::from_nanos(u64::try_from(span.as_hns()).unwrap_or(0).saturating_mul(100))
 }

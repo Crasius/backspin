@@ -21,8 +21,8 @@ pub fn newest_first(entry: &ClipEntry) -> Reverse<(WallTime, ClipId)> {
     Reverse((entry.sidecar.created, entry.id))
 }
 
-pub fn sort_newest_first(entries: &mut [ClipEntry]) {
-    entries.sort_by_key(newest_first);
+pub fn sort_newest_first<E: Borrow<ClipEntry>>(entries: &mut [E]) {
+    entries.sort_by_key(|entry| newest_first(entry.borrow()));
 }
 
 /// Count and bytes of one kind.

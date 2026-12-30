@@ -63,6 +63,7 @@
 //! | use the internet | [`http`] |
 //! | ask, say or open something | [`app`] |
 //! | say when something was | [`time`]: the user's own day and clock |
+//! | make a part with a state of its own | [`mod@component`] |
 //! | open a dialog | [`sheet`] |
 //! | show long work | [`jobs`] |
 //! | make a video, change sound | [`media`] |
@@ -93,8 +94,11 @@
 
 pub mod action;
 pub mod area;
+pub mod component;
 mod error;
 mod memo;
+#[cfg(doctest)]
+mod mistakes;
 mod others;
 #[doc(hidden)]
 pub mod platform;
@@ -195,6 +199,7 @@ pub fn warn(text: impl Into<String>) {
 pub mod prelude {
     pub use crate::action::{Carried, Moved, With};
     pub use crate::clips::{ClipExt, Fact, fact};
+    pub use crate::component::{Binding, Component, Output, component};
     pub use crate::contract::clip::{
         Clip, ClipId, Moment, Origin, Span, Time, hours, millis, mins, secs,
     };
@@ -207,8 +212,8 @@ pub mod prelude {
         Align, BoardPart, Choice, Icon, Phrase, PickRow, Picture, Shows, Sizing, Space, Spot, Tone,
     };
     pub use crate::contract::view::{
-        Amount, Axis, Column, Corners, Cursor, Curve, Dist, Ease, Fill, HandAt, Letters, Pads,
-        Phase, Scrolls, Side, Sides, Spread, TextStyle, Turn, Walk,
+        Amount, Axis, Column, Corners, Cursor, Curve, Dist, Ease, Fill, HandAt, Length, Letters,
+        Pads, Phase, Scrolls, Side, Sides, Spread, TextStyle, Turn, Walk,
     };
     pub use crate::event::{
         ClipSaved, Event, GameEnded, GameStarted, MenuAsked, SettingsChanged, Started, event,

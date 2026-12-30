@@ -59,6 +59,14 @@ fn an_add_on_that_traps_starts_again_and_waits_for_the_user_after_the_third_time
     is_caught(&Place::new("trap"), Limits::default(), "unreachable", "unreachable");
 }
 
+/// Its author read "wasm trap: out of bounds memory access" before.
+#[test]
+fn a_function_that_calls_itself_without_an_end_is_named() {
+    let act = "(call $_ZN5coach5Coach6thread17h0123456789abcdefE)";
+    let why = "its stack is full, because `coach::Coach::thread` called itself 17 times";
+    is_caught(&Place::new("deep"), Limits::default(), act, why);
+}
+
 #[test]
 fn a_call_without_an_end_is_ended() {
     let limits = Limits { work: Duration::from_millis(100), ..Limits::default() };

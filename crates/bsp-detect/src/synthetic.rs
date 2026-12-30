@@ -11,6 +11,10 @@
 //! starts in the middle of the band's allowed start rows, and the name's glyphs are as tall as a
 //! band plus a row above and below (the text height the band was sized for), half as wide, a
 //! sixth of their height apart.
+//!
+//! The two numbers of a counts rule are drawn by [`row`].
+
+pub mod row;
 
 use bsp_model::detect::{ClassMasks, FrameView, PixelLayout, RegionSpec, reduce};
 

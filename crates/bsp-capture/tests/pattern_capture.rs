@@ -18,6 +18,8 @@ use windows::Win32::Graphics::Direct3D11::ID3D11Device;
 const CAPTURED: usize = 180;
 /// The frames in a row a new size must hold before the pool follows it (`bsp_capture`'s `size`).
 const HOLDS: usize = 15;
+/// The same for a size that came with a jump, as [`PatternWindow::resize`] to another mode does.
+const HOLDS_SET: usize = 4;
 
 #[test]
 #[ignore = "gpu: opens a pattern window and captures it through Windows.Graphics.Capture"]
@@ -130,7 +132,7 @@ fn a_new_size_waits_for_the_frames_on_their_way() {
     window.resize((640, 360)).unwrap();
     // The new size holds, each picture of it gone back at once; the frames after them are withheld.
     let shown = frames.iter().filter(|frame| picture(frame) == (640, 360));
-    assert_eq!(shown.take(HOLDS).count(), HOLDS);
+    assert_eq!(shown.take(HOLDS_SET).count(), HOLDS_SET);
     window.resize_for((640, 360), HOLDS as u64).unwrap();
     window.show(Phase::Frozen);
     let waiting = session.stats();
@@ -223,7 +225,7 @@ fn a_dragged_window_costs_one_pool_and_its_picture_keeps_its_shape() {
 }
 
 /// A change of the display mode and full screen on and off are followed within the frames a size
-/// must hold.
+/// must hold: a few for one the window was set to, and those of a drag for a title bar's height.
 #[test]
 #[ignore = "gpu: opens a pattern window, resizes it and captures it through Windows.Graphics.Capture"]
 fn a_new_mode_is_followed_within_the_frames_it_must_hold() {
@@ -232,8 +234,14 @@ fn a_new_mode_is_followed_within_the_frames_it_must_hold() {
     let device = display_device().unwrap();
     let (session, frames) = to_this_thread(&device, &window, CaptureOptions::for_rate(fps));
     let mut newest = frames.recv().unwrap().time;
-    let modes = [(2560, 1440), (1920, 1080), (1920, 1017), (2560, 1440), (1280, 747)];
-    for (n, mode) in modes.into_iter().enumerate() {
+    let modes = [
+        ((2560, 1440), HOLDS_SET),
+        ((1920, 1080), HOLDS_SET),
+        ((1920, 1017), HOLDS),
+        ((2560, 1440), HOLDS_SET),
+        ((1280, 747), HOLDS_SET),
+    ];
+    for (n, (mode, holds)) in modes.into_iter().enumerate() {
         let before = session.stats();
         window.resize(mode).unwrap();
         // The last picture of the size before; on a busy machine several are still on their way.
@@ -254,7 +262,7 @@ fn a_new_mode_is_followed_within_the_frames_it_must_hold() {
         );
         assert_eq!((picture(&first), after.recreations), (mode, n as u64 + 1));
         // One was composed before the window had the size, or waited for one that was out.
-        assert!(cut + unseen <= HOLDS as u64 + 3, "{cut} and {unseen}");
+        assert!(cut + unseen <= holds as u64 + 3, "{cut} and {unseen}");
     }
     drop(frames);
     session.stop().unwrap();

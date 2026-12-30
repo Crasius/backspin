@@ -232,7 +232,7 @@ pub trait Alive: Painted {
     /// Takes clips the user moves here with Shift, out of what the wall shows
     /// ([`View::shows`](super::View::shows)): `Move 3 clips to Aces`.
     #[must_use]
-    fn moves_clips<T: 'static, M: 'static>(
+    fn takes_moved_clips<T: 'static, M: 'static>(
         mut self,
         says: impl Fn(usize) -> String,
         action: impl Action<T, Moved, M>,

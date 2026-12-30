@@ -141,7 +141,7 @@ fn a_storages_action_goes_to_the_clips_that_offer_it_and_to_none_that_is_still_o
 fn a_button_in_the_bar_asks_what_its_row_in_a_group_asks() {
     let button = |name: &str| Contribution {
         needs_track: Some(Track::Microphone),
-        on_selection: Some(SelectionButton {
+        in_selection_bar: Some(SelectionButton {
             label: format!("Clean with {name}"),
             ..SelectionButton::default()
         }),

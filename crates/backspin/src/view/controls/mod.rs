@@ -243,12 +243,6 @@ impl View<Placed> {
         self
     }
 
-    /// What the end of a drag does. Keep the place and show the part there.
-    #[must_use]
-    pub fn on_place<T: 'static, M: 'static>(self, action: impl Action<T, Placed, M>) -> Self {
-        self.handled(On::Change, erase(action))
-    }
-
     /// What a click on a part does: show it as the picked one.
     #[must_use]
     pub fn on_pick<T: 'static, M: 'static>(self, action: impl Action<T, Picked, M>) -> Self {

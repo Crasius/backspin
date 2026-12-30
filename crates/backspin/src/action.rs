@@ -6,7 +6,7 @@
 //! button("Reload").on_click(Self::reload)          // async fn reload(&self) -> Result
 //! field(..).on_change(Self::typed)                 // fn typed(&self, text: String)
 //! button("Open").on_click(Self::open.with(id))     // fn open(&self, id: MatchId)
-//! item(..).renamed(Self::rename.with(id))          // fn rename(&self, id: MatchId, name: String)
+//! item(..).on_rename(Self::rename.with(id))          // fn rename(&self, id: MatchId, name: String)
 //! field(..).on_change(move |text: String| ..)      // in a function that belongs to no struct
 //! ```
 
@@ -358,7 +358,7 @@ impl FromValue for usize {
     }
 }
 
-/// Clips the user takes out of what the wall shows and drops on a view (`.moves_clips(..)`).
+/// Clips the user takes out of what the wall shows and drops on a view (`.takes_moved_clips(..)`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Moved {
     pub clips: Vec<ClipId>,
@@ -425,6 +425,19 @@ where
     let work = work(action);
     Handler::new(move |value| match value {
         Value::Drop(dropped) => start(&work, read(dropped)?),
+        _ => None,
+    })
+}
+
+/// [`erase`] for one of two things that come as one event, told apart by `wanted`.
+#[track_caller]
+pub(crate) fn erase_if<T, M>(wanted: bool, action: impl Action<T, (), M>) -> Handler
+where
+    T: 'static,
+{
+    let work = work(action);
+    Handler::new(move |value| match value {
+        Value::Bool(said) if said == wanted => start(&work, ()),
         _ => None,
     })
 }

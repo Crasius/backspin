@@ -87,24 +87,7 @@ impl Module {
               (func $answer (param $at i32) (param $length i32) (result i64)
                 (i64.or (i64.shl (i64.extend_i32_u (local.get $at)) (i64.const 32))
                         (i64.extend_i32_u (local.get $length))))
-              ;; Whether the host's answer to a question of eight bytes holds these seven bytes. It
-              ;; takes the room of the message, whose number is gone then.
-              (func $says (param $question i64) (param $seven i64) (result i32)
-                (local $at i32) (local $end i32)
-                (i64.store (i32.const 16) (local.get $question))
-                (local.set $at (i32.const {room}))
-                (local.set $end (i32.add (local.get $at) (call $ask (i32.const 16) (i32.const 8))))
-                (loop $next
-                  (if (i64.eq (local.get $seven)
-                        (i64.and (i64.load (local.get $at)) (i64.const 0xFFFFFFFFFFFFFF)))
-                    (then (return (i32.const 1))))
-                  (local.set $at (i32.add (local.get $at) (i32.const 1)))
-                  (br_if $next (i32.lt_u (local.get $at) (local.get $end))))
-                (i32.const 0))
-              ;; Whether the message says these eight letters right after its name.
-              (func $names (param $eight i64) (result i32)
-                (i64.eq (local.get $eight) (i64.load (i32.add (i32.const {word})
-                  (i32.and (i32.load8_u (i32.const {length_of_name})) (i32.const 31))))))
+              {looks}
               ;; Puts the number at `from`, of one, two or three bytes, into the two at `to`.
               (func $number (param $from i32) (param $to i32) (local $first i32)
                 (local.set $first (i32.load8_u (local.get $from)))
@@ -125,8 +108,7 @@ impl Module {
                 {react}
                 (call $answer (i32.const {nothing_at}) (i32.const {nothing_length}))))"#,
             name = room + 2,
-            length_of_name = room + 1,
-            word = room + 3,
+            looks = looks(room),
             setup_at = setup.0,
             setup_length = setup.1,
             nothing_at = nothing.0,
@@ -134,6 +116,32 @@ impl Module {
         ))
         .unwrap()
     }
+}
+
+/// What a prepared line of code can ask, for a module whose messages lie at `room`.
+fn looks(room: usize) -> String {
+    format!(
+        r";; Whether the host's answer to a question of eight bytes holds these seven bytes. It
+      ;; takes the room of the message, whose number is gone then.
+      (func $says (param $question i64) (param $seven i64) (result i32)
+        (local $at i32) (local $end i32)
+        (i64.store (i32.const 16) (local.get $question))
+        (local.set $at (i32.const {room}))
+        (local.set $end (i32.add (local.get $at) (call $ask (i32.const 16) (i32.const 8))))
+        (loop $next
+          (if (i64.eq (local.get $seven)
+                (i64.and (i64.load (local.get $at)) (i64.const 0xFFFFFFFFFFFFFF)))
+            (then (return (i32.const 1))))
+          (local.set $at (i32.add (local.get $at) (i32.const 1)))
+          (br_if $next (i32.lt_u (local.get $at) (local.get $end))))
+        (i32.const 0))
+      ;; Whether the message says these eight letters right after its name.
+      (func $names (param $eight i64) (result i32)
+        (i64.eq (local.get $eight) (i64.load (i32.add (i32.const {word})
+          (i32.and (i32.load8_u (i32.const {length})) (i32.const 31))))))",
+        length = room + 1,
+        word = room + 3,
+    )
 }
 
 fn spelled(bytes: &[u8]) -> String {

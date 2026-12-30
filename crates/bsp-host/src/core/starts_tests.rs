@@ -65,7 +65,7 @@ impl Compile for Slow {
     fn compile(&self, module: &[u8], code: &Path) -> Result<(), String> {
         let first = self.0.lock().ok().and_then(|mut first| first.take());
         if let Some((begins, first)) = first {
-            begins.send(()).unwrap();
+            begins.send(()).map_err(|_| "nobody waits for it".to_owned())?;
             return first.recv().map_err(|_| "nobody wants it any more".to_owned());
         }
         Here.compile(module, code)
@@ -230,15 +230,15 @@ fn an_add_on_rests_a_while_after_its_last_word() {
     until_quiet(core);
     core.wake("bad", a_letter());
     until_quiet(core);
-    assert!(runs(&core));
+    assert!(runs(core));
     core.wake("bad", a_letter());
     after_a_while(core);
-    assert!(runs(&core), "a letter is on its way");
+    assert!(runs(core), "a letter is on its way");
     assert_eq!(core.times.wait(core.now()), None, "one time for all of them");
 
     until_quiet(core);
     after_a_while(core);
-    assert!(!runs(&core));
+    assert!(!runs(core));
 }
 
 /// The code of an add-on is looked up once for a package that was read.
@@ -264,7 +264,7 @@ fn a_late_load_of_a_package_that_was_replaced_is_nobody_elses_code() {
     let module = folder.join(CODE_FILE);
     let load =
         |core: &Core, kept: &Kept| core.parts.shared.codes.load(kept, ("bad", &folder, false));
-    let code = load(&core, &Kept::new()).unwrap();
+    let code = load(core, &Kept::new()).unwrap();
     let of_the_start = Arc::clone(&core.addons["bad"].code);
 
     let about = fs::metadata(&module).unwrap();
@@ -275,7 +275,7 @@ fn a_late_load_of_a_package_that_was_replaced_is_nobody_elses_code() {
     core.reload("bad");
     assert!(of_the_start.set(code).is_ok(), "only now it has loaded");
 
-    assert!(load(&core, &core.addons["bad"].code).is_err(), "the new package has no code at all");
+    assert!(load(core, &core.addons["bad"].code).is_err(), "the new package has no code at all");
 }
 
 /// Regression: a package that was replaced while its code was compiled had the code of the new version
@@ -350,15 +350,11 @@ fn a_choice_that_is_not_kept_is_told_and_only_what_the_user_took_back_holds() {
     let refused = |core: &Core| core.addons["bad"].refused.read().unwrap().clone();
     let clips = || Permission::ChangeClips;
     let stands = fails(core, &|core| core.allow("bad", clips(), false));
-    assert_eq!((stands.refused, refused(&core)), (vec![clips()], vec![clips()]), "at once");
+    assert_eq!((stands.refused, refused(core)), (vec![clips()], vec![clips()]), "at once");
     let stands = fails(core, &|core| core.allow("bad", clips(), true));
-    assert_eq!(
-        (stands.refused, refused(&core)),
-        (vec![clips()], vec![clips()]),
-        "until it is kept"
-    );
+    assert_eq!((stands.refused, refused(core)), (vec![clips()], vec![clips()]), "until it is kept");
     core.allow("bad", clips(), true);
-    assert_eq!(refused(&core), []);
+    assert_eq!(refused(core), []);
 }
 
 /// Regression: a view that was drawn again after a permission was taken back reached a window
@@ -620,7 +616,7 @@ fn a_storage_that_starts_again_is_up_by_the_word_of_its_new_engine_alone() {
     core.switch("bad", true);
     assert!(core.is_on("bad"));
     let mut first = None;
-    while !is_up(&core) {
+    while !is_up(core) {
         let event = arrived.recv().unwrap();
         first = start_in(&event);
         core.take(event);
@@ -628,7 +624,7 @@ fn a_storage_that_starts_again_is_up_by_the_word_of_its_new_engine_alone() {
     let first = first.unwrap();
     let late = |is_up| Event::Stored { addon: "bad".to_owned(), start: first, is_up };
     core.switch("bad", false);
-    assert!(!is_up(&core));
+    assert!(!is_up(core));
 
     // The engine's thread is slow: the add-on said its place again before the last words come.
     core.switch("bad", true);
@@ -643,16 +639,16 @@ fn a_storage_that_starts_again_is_up_by_the_word_of_its_new_engine_alone() {
             core.take(event);
         }
     }
-    assert!(!is_up(&core), "its engine said nothing yet");
+    assert!(!is_up(core), "its engine said nothing yet");
     core.take(late(true));
-    assert!(!is_up(&core), "that was the one before");
+    assert!(!is_up(core), "that was the one before");
 
     let mut events = waiting.into_iter().chain(arrived.iter());
     let next = events.find(|event| start_in(event).is_some_and(|start| start != first));
     core.take(next.unwrap());
-    assert!(is_up(&core));
+    assert!(is_up(core));
     core.take(late(false));
-    assert!(is_up(&core), "the end of the one before is not its own");
+    assert!(is_up(core), "the end of the one before is not its own");
 }
 
 /// The recorder has a line for such an add-on as long as it runs. Without it and without a window

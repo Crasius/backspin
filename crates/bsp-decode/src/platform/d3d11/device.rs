@@ -10,9 +10,10 @@
 //! - **One picture** ([`VideoDecoder::decode`]) is `super::submit`'s; the calls it makes stand here.
 #![expect(unsafe_code, reason = "Windows' decoder interface")]
 
+use std::cell::RefCell;
 use std::sync::Arc;
 
-use bsp_gpu::{GpuDevice, Hold, PictureArray, PictureFormat, PictureLayout};
+use bsp_gpu::{Fence, GpuDevice, Hold, PictureArray, PictureFormat, PictureLayout};
 use bsp_model::clip::VideoCodec;
 use bsp_model::time::{QpcClock, TimeSpan};
 use bsp_model::units::FrameSize;
@@ -182,7 +183,12 @@ impl<'a> VideoDevice<'a> {
             .collect::<Result<_, _>>()?;
         let context =
             self.gpu.context().cast().map_err(|e| failed("QueryInterface(VideoContext)", &e))?;
-        Ok(VideoDecoder { gpu: Arc::clone(self.gpu), context, decoder, pictures, views })
+        let fence = Fence::new(self.gpu).map_err(|error| {
+            tracing::warn!(%error, "decode: no fence");
+            empty("CreateFence")
+        })?;
+        let (gpu, fence) = (Arc::clone(self.gpu), RefCell::new(fence));
+        Ok(VideoDecoder { gpu, context, decoder, pictures, views, fence })
     }
 
     fn view(
@@ -225,6 +231,8 @@ pub(super) struct VideoDecoder {
     decoder: ID3D11VideoDecoder,
     pictures: PictureArray,
     views: Vec<ID3D11VideoDecoderOutputView>,
+    /// For the waits for room (`super::submit`).
+    fence: RefCell<Fence>,
 }
 
 impl VideoDecoder {
@@ -260,8 +268,13 @@ impl<'a> submit::Driver for Card<'a> {
         unsafe { context.DecoderBeginFrame(decoder, self.view, 0, None) }
     }
 
+    fn rest(&self) {
+        Fence::rest();
+    }
+
     fn catch_up(&self, patience: TimeSpan) -> Result<(), DecodeError> {
-        self.decoder.gpu.catch_up(patience).map_err(|error| {
+        let VideoDecoder { gpu, fence, .. } = self.decoder;
+        fence.borrow_mut().catch_up(gpu, patience).map_err(|error| {
             tracing::warn!(%error, "decode: the card does not get done");
             empty("the card's answer")
         })

@@ -6,7 +6,9 @@
 //!   kinds keep their own order.
 //! - **What is outdated is dropped before it starts**: a view shown again replaces its question
 //!   that still waits, a look whether one changed is there once, a hidden one takes its question
-//!   and its clicks along, and changes of clips that nobody has heard yet become one.
+//!   along, and changes of clips that nobody has heard yet become one.
+//! - **What the user did is never dropped**: it is done in its order, and only then its view goes, so
+//!   who chooses something and closes the app at once has chosen it.
 //! - **It has an end** ([`MOST`]): events beyond it are lost with a line in the log, and a game
 //!   hears at once that nobody can read it now. Whatever else waits is one per open view,
 //!   operation or click.
@@ -181,10 +183,9 @@ fn drop_outdated(waiting: &mut VecDeque<Letter>, new: &Letter) -> bool {
             }
             waiting.retain(|old| !is_same(old));
         }
-        Letter::Message(ToAddon::Hide(view)) => waiting.retain(|old| match old {
-            Letter::Show { view: own, .. } | Letter::Act { view: own, .. } => own != view,
-            _ => true,
-        }),
+        Letter::Message(ToAddon::Hide(view)) => {
+            waiting.retain(|old| !matches!(old, Letter::Show { view: own, .. } if own == view));
+        }
         _ => {}
     }
     false
@@ -262,7 +263,18 @@ mod tests {
         mail.send(show(1, "dota2"));
         mail.send(Letter::Message(ToAddon::Hide(ViewId(2))));
         mail.send(heard());
-        assert_eq!(all(&mail), ["heard", r#"show 1 Game("dota2")"#, "hide 2"]);
+        assert_eq!(all(&mail), ["heard", "act 2", r#"show 1 Game("dota2")"#, "hide 2"]);
+    }
+
+    /// Regression: a choice made right before the app was closed was thrown away with its view.
+    #[test]
+    fn what_the_user_did_in_a_view_is_done_before_the_view_goes() {
+        let mail = Mail::default();
+        mail.send(act(1));
+        mail.send(show(1, "cs2"));
+        mail.send(act(1));
+        mail.send(Letter::Message(ToAddon::Hide(ViewId(1))));
+        assert_eq!(all(&mail), ["act 1", "act 1", "hide 1"]);
     }
 
     #[test]

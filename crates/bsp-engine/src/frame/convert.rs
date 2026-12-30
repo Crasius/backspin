@@ -1,10 +1,11 @@
 //! The conversion thread (crate doc, Threads): capture leases through the pacer
 //! (`frame::pacing`), each fresh slot converted on the GPU into a pooled NV12 texture (AYUV in a
-//! 4:4:4 session), handed to the encoder thread. It waits only for its input, at most half a frame
-//! period, so a stall still yields the pacer's duplicates on time: in the health check's stall at
-//! 60 fps it woke every 9.0 to 9.5 ms for a wait of 8.3 ms, and each of the 713 duplicates came
-//! from its own wake, 0.4 to 10.6 ms after the pacer could close its slot. The system timer's
-//! resolution does not delay them, so nothing here raises it or waits on a timer of its own.
+//! 4:4:4 session), handed to the encoder thread. It waits for its input, until the pacer can close
+//! its next slot without one (`FramePacer::next_close`) or the statistics are due, whichever comes
+//! first: with frames coming, one wake a frame; in a stall, one a duplicate. A wait ends up to a
+//! millisecond late (in the health check's stall at 60 fps, waits of 8.3 ms took 9.0 to 9.5 ms),
+//! which delays a duplicate by as much and moves no stamp, so nothing here raises the system
+//! timer's resolution or waits on a timer of its own.
 //!
 //! - **Output size** (`frame::pacing`, Output size). Each arrival's content size gives the target
 //!   size; the first sets the output, a larger one that holds is proposed to the encoder thread,
@@ -185,7 +186,6 @@ fn run(
     mut detector: Option<SessionDetector>,
 ) {
     parts.input.register_consumer();
-    let wait = half_period(parts.rate);
     let mut published = parts.clock.now();
     loop {
         if parts.loss.removal().is_some() {
@@ -193,7 +193,8 @@ fn run(
             if parts.stop.load(Ordering::Acquire) {
                 break;
             }
-            thread::park_timeout(wait);
+            // The next arrival or the stop wakes it.
+            thread::park();
             continue;
         }
         while let Some((lease, at)) = parts.input.pop() {
@@ -237,7 +238,9 @@ fn run(
         if parts.stop.load(Ordering::Acquire) {
             break;
         }
-        thread::park_timeout(wait);
+        let statistics = published + PUBLISH_EVERY;
+        let due = pacing.next_close().map_or(statistics, |close| close.min(statistics));
+        thread::park_timeout(until(due, now));
     }
     if parts.loss.removal().is_none() {
         pacing.finish(&parts.output);
@@ -267,8 +270,8 @@ fn publish(
     }
 }
 
-/// Half a frame period as a wait, at least 1 ms.
-fn half_period(rate: FrameRate) -> Duration {
-    let hns = u64::try_from(rate.frame_duration().as_hns() / 2).unwrap_or(10_000);
-    Duration::from_nanos(hns.saturating_mul(100)).max(Duration::from_millis(1))
+/// The wait from `now` until `due`; none once it has passed.
+fn until(due: Timestamp, now: Timestamp) -> Duration {
+    let hns = u64::try_from(due.since(now).as_hns()).unwrap_or(0);
+    Duration::from_nanos(hns.saturating_mul(100))
 }

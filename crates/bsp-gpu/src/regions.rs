@@ -45,8 +45,9 @@
 //!   rows of 65,535. The mask limit holds a layout to 2^30 cells, so the rows stay within the
 //!   limit as well.
 //! - **Flow:** [`RegionStats::submit`] clears the output buffer, dispatches the groups, copies the
-//!   buffer into the next of [`READBACK_SLOTS`] staging buffers and flushes, at the detector rate
-//!   (at most 10 Hz). [`RegionStats::poll`] maps the oldest pending copy with `DO_NOT_WAIT` and
+//!   buffer into the next of [`READBACK_SLOTS`] staging buffers, at the detector rate (at most
+//!   10 Hz). The commands reach the card with the encoder's next frame, not in a buffer of their
+//!   own. [`RegionStats::poll`] maps the oldest pending copy with `DO_NOT_WAIT` and
 //!   scatters it into the caller's masks, or returns `None` while the GPU is behind. With three
 //!   slots a result is read about two submissions later; a fourth submission before any read
 //!   overwrites the oldest result and counts it ([`RegionStats::dropped`]).
@@ -408,7 +409,6 @@ impl RegionStats {
         self.timer.end(device);
         let slot = self.pending.push(tag);
         self.buffers.copy_to_staging(device, slot);
-        device.flush();
         Ok(())
     }
 

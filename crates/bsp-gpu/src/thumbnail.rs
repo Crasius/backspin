@@ -10,8 +10,9 @@
 //!   The sizes are those of a mip chain's levels (`thumbnail_level`): each halving rounds down,
 //!   so up to a block's width less one at the right and bottom edge is left out.
 //! - **Calls:** one dispatch that writes the thumbnail-sized target, a copy of it into a staging
-//!   texture, and later a `Map` with `DO_NOT_WAIT`. The dispatch binds compute state, so the pass
-//!   runs on the thread that owns the compute binds, the conversion thread (crate doc, Threads).
+//!   texture, and later a `Map` with `DO_NOT_WAIT`. They reach the card with the encoder's next
+//!   frame. The dispatch binds compute state, so the pass runs on the thread that owns the compute
+//!   binds, the conversion thread (crate doc, Threads).
 //! - **Ring:** the staging textures are a ring of [`READBACK_SLOTS`] with the region pass's
 //!   bookkeeping (`PendingRing`): a result is read about two submissions
 //!   later, a fourth submission before any read overwrites the oldest and counts it, and a frame
@@ -156,7 +157,6 @@ impl Thumbnails {
         self.timer.end(device);
         let slot = self.pending.push(tag);
         target.copy_to_staging(device, slot);
-        device.flush();
         Ok(())
     }
 

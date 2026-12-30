@@ -45,13 +45,13 @@ impl MatchTimeline {
             says: t!("kill").to_owned(),
         };
         let kills: Vec<_> = own.kills.iter().map(kill).collect();
-        let others = gifts::<MatchMarks>(&own.id).into_iter();
+        let mut lanes = vec![self.lane(own, t!("kills"), Some(&kills))];
+        for gift in gifts::<MatchMarks>(&own.id) {
+            lanes.push(self.lane(own, gift.addon(), gift.value().map(Vec::as_slice)));
+        }
         card((
             heading(own.title),
-            self.lane(own, t!("kills"), Some(&kills)),
-            column(
-                others.map(|gift| self.lane(own, gift.addon(), gift.value().map(Vec::as_slice))),
-            ),
+            column(lanes),
             region("match").about(&own.id).arrange(Arrange::Tabs),
         ))
     }
@@ -67,7 +67,7 @@ impl MatchTimeline {
                 let says = format!("{} {}", mark.at, mark.says);
                 (along(mark.at), icon(mark.icon.clone()).size(18.0).hint(says))
             })),
-            None => column(small(t!("on_its_way")).muted()).height(28.0),
+            None => row(small(t!("on_its_way")).muted()).height(28.0),
         };
         Some(row((label(from).width(120.0), line.grow())))
     }

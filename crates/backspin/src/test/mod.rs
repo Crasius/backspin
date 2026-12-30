@@ -47,7 +47,7 @@ use backspin_contract::clip::{Clip, Time};
 use backspin_contract::message::{Changed, Level, Ticket, ToAddon, ViewId};
 use backspin_contract::op::{Fault, FaultKind, HttpReply};
 use backspin_contract::package::Setup;
-use backspin_contract::place::{Content, Stands};
+use backspin_contract::place::{Content, Contribution};
 use backspin_contract::point::{Gift, Point};
 use backspin_contract::view::Spot;
 use serde::Serialize;
@@ -158,9 +158,8 @@ pub const SHOTS: &str = "BACKSPIN_SHOTS";
 #[doc(hidden)]
 #[derive(Clone, Debug, PartialEq, Serialize, serde::Deserialize)]
 pub struct Shot {
-    pub place: Place,
-    /// How it stands in an area.
-    pub stands: Stands,
+    /// What it is in `setup`; a page without a name for a view that stands in no place.
+    pub own: Contribution,
     pub content: Content,
     /// The room the test gave it, where it gave one.
     pub size: Option<[f32; 2]>,

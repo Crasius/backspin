@@ -4,8 +4,8 @@
 //! width beside it. A second add-on that puts something there has a section below, under its own
 //! title.
 //!
-//! A line that shows clips puts them on the wall ([`super::scope`]) without asking the add-on, and
-//! takes clips that are dropped on it as its node says.
+//! A line that shows clips puts them on the wall ([`super::scope`]), and takes clips that are
+//! dropped on it as its node says.
 
 use backspin_contract::link::About;
 use backspin_contract::view::{Kind, Node};

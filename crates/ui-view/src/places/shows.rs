@@ -8,7 +8,7 @@ use backspin_contract::message::ViewId;
 use backspin_contract::place::{Content, Does, Place, Stands};
 use backspin_contract::view::Value;
 
-use super::open::{Key, Open, kept_name, subject};
+use super::open::{Key, Open, is_of, kept_name, subject};
 use super::{Added, Places, Standing};
 use crate::limits::{self, Size};
 
@@ -92,7 +92,7 @@ impl Places {
         open.is_asked_again = false;
         open.is_old = false;
         let is_refused = limits::content(&content).err();
-        if let Some(name) = kept_name(key) {
+        if let Some(name) = kept_name(key).filter(|_| is_of(&content, &key.2)) {
             self.kept.keep(&name, if is_refused.is_some() { &[] } else { bytes });
         }
         let content = match (is_refused, content) {
@@ -156,7 +156,7 @@ impl Places {
         if content.is_none() {
             self.kept.keep(&name, &[]);
         }
-        content.map(Rc::new)
+        content.filter(|content| is_of(content, &key.2)).map(Rc::new)
     }
 
     /// What a contribution shows for a subject: its last content, or nothing yet.

@@ -836,6 +836,7 @@ Content
   | Marks (Vec<Mark>)
   | Frames (Vec<Drawing>)
   | Storage (Box<Storage>)
+  | Clips key: String clips: Vec<ClipId>
 Mark
   moment?: Moment
   detail?: Option<Node>

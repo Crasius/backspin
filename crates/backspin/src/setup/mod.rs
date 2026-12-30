@@ -21,6 +21,9 @@ mod more;
 mod names;
 mod picked;
 
+use std::any::Any;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use backspin_contract::clip::{Clip, Span};
@@ -30,10 +33,10 @@ use backspin_contract::place::{Card, Content, Contribution, Does, Place, Stands,
 use backspin_contract::view::{Kind, Node};
 use backspin_contract::{Blob, package};
 
-use crate::action::{Action, Handler, Task};
+use crate::action::{Action, Handler, Listed, Task};
 use crate::event::Event;
 use crate::interface::{Asked, Provide};
-use crate::run::Calling;
+use crate::run::{self, Calling};
 use crate::settings::Settings;
 use crate::storage::{STORAGE, Storage};
 use crate::view::{Entry, IntoView, View, clip_of, entries};
@@ -238,9 +241,35 @@ impl<T: 'static> Setup<T> {
         })
     }
 
-    /// A section of the list on the left of the wall.
+    /// A section of the list on the left of the wall. Its lines put their clips there
+    /// ([`View::shows`]).
     pub fn rail<V: IntoView>(&mut self, title: &str, view: impl Fn(&T) -> V + 'static) -> More<'_> {
-        self.view(named(&view), Place::Rail, title, view)
+        let name = named(&view);
+        let drawn = move |this: &T| {
+            let (mut view, mut lists) = (view(this).into_view(), BTreeMap::new());
+            view.take_lists(&mut lists);
+            (view, lists)
+        };
+        // Of the lines that stand there: whoever shows the clips of one need not draw them all.
+        let last: RefCell<BTreeMap<String, Listed>> = RefCell::default();
+        self.show(name, Place::Rail, title, move |this, subject, handlers| {
+            let Subject::Shown(key) = subject else {
+                let (view, lists) = drawn(this);
+                last.replace(lists);
+                run::redraw_lines();
+                return shown(view, handlers);
+            };
+            let lists = if run::stands_beside() {
+                last.borrow().get(key).cloned()
+            } else {
+                drawn(this).1.remove(key)
+            };
+            let owner: Rc<dyn Any> = Rc::clone(this) as _;
+            lists.map_or(Content::Nothing, |lists| Content::Clips {
+                key: key.clone(),
+                clips: lists(&owner),
+            })
+        })
     }
 
     /// A button above the wall. The handler gets the clips that are shown, or [`OnWall`] with the

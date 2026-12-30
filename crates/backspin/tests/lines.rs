@@ -44,7 +44,7 @@ impl Shelves {
     fn rail(&self) -> View {
         let line = item("Best", ())
             .drags("best")
-            .shows("best", "Best", [])
+            .shows("best", "Best", || [])
             .renamed(Self::rename.with(7))
             .takes_clips(|count| format!("Add {count} to Best"), Self::add.with(7))
             .moves_clips(|count| format!("Move {count} to Best"), Self::move_here.with(7))

@@ -816,6 +816,31 @@ mod tests {
         }
     }
 
+    /// So that the wall stands at once at the next start, on the one line it showed last.
+    #[test]
+    fn of_the_lines_of_a_rail_the_last_one_is_kept_and_only_for_itself() {
+        let (host, kept) = (ByHand::default(), InMemory::default());
+        let places = |host: &ByHand| Places::new(Box::new(host.clone()), Box::new(kept.clone()));
+        let contribution = Contribution::new("page", Place::Rail, "Matches");
+        let (addon, addon_name) = ("matches".to_owned(), "Matches".to_owned());
+        let added = Added { addon, addon_name, contribution };
+        let line = |key: &str| About::Shown(key.to_owned());
+        let clips = |key: &str| Content::Clips { key: key.to_owned(), clips: vec![ClipId(1)] };
+        let running = places(&host);
+        for (view, key, content) in
+            [(1, "aces", clips("aces")), (2, "best", clips("best")), (3, "gone", Content::Nothing)]
+        {
+            assert_eq!(running.show(&added, line(key)), None, "{key} is not kept yet");
+            host.shows(ViewId(view), 1, encode(&content));
+            running.begin_frame();
+            assert_eq!(running.show(&added, line(key)).as_deref(), Some(&content));
+        }
+        let started = places(&ByHand::default());
+        assert_eq!(started.show(&added, line("best")).as_deref(), Some(&clips("best")));
+        assert_eq!(started.show(&added, line("aces")), None);
+        assert_eq!(kept.0.borrow().len(), 1);
+    }
+
     #[test]
     fn an_unchanged_view_answers_to_its_newest_revision() {
         let (host, places, added, view) = page();

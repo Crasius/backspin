@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc::channel;
 
+use bsp_cloud::beside::SIDECAR;
 use bsp_cloud::target::fake::{Call, FakeTarget};
 use bsp_cloud::target::share::ShareTarget;
 use bsp_cloud::target::{Problem, Recorded, RemoteRef, Target as _, TargetError};
@@ -96,11 +98,11 @@ fn two_pcs_that_move_a_clip_past_each_other_never_lose_it() {
             back.from = addon("y");
             let theirs = Arc::clone(&other);
             let place = if is_at_x { &town.x } else { &town.y };
-            place.meanwhile(call, move |_place| {
-                let shown = moved(&theirs, back);
-                assert_eq!((shown.done, shown.stand), (1, Stand::Ended), "{:?}", shown.failed);
-            });
+            let (tells, told) = channel();
+            place.meanwhile(call, move |_place| tells.send(moved(&theirs, back)).unwrap());
             let shown = moved(&town, only(town.order(y())));
+            let past = told.try_recv().unwrap();
+            assert_eq!((past.done, past.stand), (1, Stand::Ended), "{name}: {:?}", past.failed);
             assert!(other.held(2) == ["x"] && is_whole(&other, 2, ("x", &town.x)), "{name}");
             let had_read_it =
                 matches!((is_at_x, call), (true, Call::Delete) | (false, Call::Finish));
@@ -126,9 +128,12 @@ fn a_pc_of_the_version_before_that_deletes_the_other_copy_meanwhile_loses_nothin
         let town = Town::new(&format!("rule-before-{at}"), 1);
         town.comes("y", &town.y);
         town.is_in_both(0, &bytes(0));
-        let (theirs, y_too) = (town.copy(0, "y").unwrap().video(), Arc::clone(&town.y));
+        let (theirs, y_too) = (town.copy(0, "y").unwrap(), Arc::clone(&town.y));
         let place = if is_at_x { &town.x } else { &town.y };
-        place.meanwhile(call, move |_place| y_too.delete(&theirs).unwrap());
+        place.meanwhile(call, move |_place| {
+            y_too.delete(&theirs.video()).unwrap();
+            y_too.delete(&theirs.stored(SIDECAR).unwrap()).unwrap();
+        });
         let shown = moved(&town, town.order(y()));
         assert_eq!((shown.done, shown.stand), (1, Stand::Ended), "{name}: {:?}", shown.failed);
         assert!(town.held(0) == ["y"] && is_whole(&town, 0, ("y", &town.y)), "{name}");
@@ -408,29 +413,34 @@ fn clips_do_not_go_into_the_folder_they_are_in() {
     }
 }
 
-/// What a share has on its disk is read back before X's copy goes: a byte that changed on the way there
-/// is found, and the clip goes once more.
+/// What a share has on its disk is read back before X's copy goes: a byte that is another one there is
+/// found, though the share still takes the file for the recorded one, and the clip goes once more.
 #[test]
 fn a_share_shows_its_own_bytes_before_the_copy_goes() {
     let town = Town::new("rule-share", 1);
     let root = town.dir.join("nas");
     fs::create_dir_all(&root).unwrap();
     let share = Arc::new(ShareTarget::new(&root.display().to_string(), None).unwrap());
+    let looks = Arc::clone(&share);
     let end =
         Bucket::new("y", town.dir.join("journals/y"), Box::new(move || Arc::clone(&share) as _));
     town.board.comes(Arc::new(end));
     let x = town.end("x", &town.x);
     let folder = root.join("cs2");
+    let (tells, told) = channel();
     x.before_delete(move || {
         let video = fs::read_dir(&folder).unwrap().flatten().map(|own| own.path());
         let video = video.into_iter().find(|own| own.extension().is_some_and(|own| own == "mp4"));
         let video = video.unwrap();
-        let mut damaged = fs::read(&video).unwrap();
-        damaged[300] ^= 1;
-        fs::write(&video, damaged).unwrap();
+        let object = format!("cs2/{}", video.file_name().unwrap().to_string_lossy());
+        let stat = looks.stat(&RemoteRef { object: object.clone(), etag: None, version: None });
+        bsp_cloud::damage(&video, 300).unwrap();
+        let held = looks.hold(&Recorded { object, stat: stat.unwrap() }).unwrap();
+        tells.send(held.is_some()).unwrap();
     });
     town.board.comes(Arc::new(x));
     let shown = moved(&town, town.order(y()));
+    assert_eq!(told.try_recv(), Ok(true), "the share takes the damaged file for the recorded one");
     assert_eq!((shown.done, shown.stand), (1, Stand::Ended), "{:?}", shown.failed);
     let own = town.copy(0, "y").unwrap();
     assert_eq!(fs::read(root.join(own.object)).unwrap(), bytes(0));

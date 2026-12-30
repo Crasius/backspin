@@ -1,13 +1,14 @@
 //! Clips at a place in memory and another place beside it, for the tests of what a move does. The clock is
 //! the test's.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, channel};
 
-use bsp_cloud::beside::digest_of;
+use bsp_cloud::beside::{SIDECAR, digest_of};
 use bsp_cloud::target::fake::FakeTarget;
 use bsp_cloud::target::{Problem, Recorded, TargetError, names};
 use bsp_cloud::{CloudCopy, Objects, TargetId};
@@ -60,8 +61,8 @@ impl Town {
             let copy = CloudCopy {
                 target: TargetId::new("x").unwrap(),
                 object: stored.object,
-                beside: std::collections::BTreeMap::new(),
-                sent: std::collections::BTreeMap::new(),
+                beside: BTreeMap::new(),
+                sent: BTreeMap::new(),
                 objects: Objects { version: stored.stat.version, ..Objects::default() },
                 size: stored.stat.size,
                 file_modified: WallTime::from_unix_millis(1_794_500_000_000),
@@ -84,11 +85,14 @@ impl Town {
         own
     }
 
-    /// The clip `at` is in Y as well, with these `bytes`, and its files say so.
+    /// The clip `at` is in Y as well, with these `bytes` and its sidecar, and its files say so.
     pub(crate) fn is_in_both(&self, at: usize, bytes: &[u8]) {
         let copy = self.copy(at, "x").unwrap();
         let stored = self.y.put_object(&copy.object, bytes);
-        let objects = Objects { version: stored.stat.version, ..Objects::default() };
+        let told = fs::read(self.clips[at].1.with_extension("json")).unwrap();
+        let told = self.y.put_object(&copy.sibling(SIDECAR).unwrap(), &told);
+        let beside = BTreeMap::from([(SIDECAR.to_owned(), told)]);
+        let objects = Objects { version: stored.stat.version, beside, ..Objects::default() };
         let target = TargetId::new("y").unwrap();
         let (etag, crc64nvme, size) = (stored.stat.etag, stored.stat.crc64nvme, stored.stat.size);
         self.records(at, "y", CloudCopy { target, objects, etag, crc64nvme, size, ..copy });

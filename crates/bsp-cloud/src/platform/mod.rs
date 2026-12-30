@@ -11,7 +11,8 @@
               Credential Manager; GetBestInterfaceEx and GetIfEntry2 for the line's counters; \
               WNetAddConnection2W, GetDiskFreeSpaceExW and GetDriveTypeW for a network share; \
               the AVX2 instructions of the MD5s side by side; DeviceIoControl and MoveFileExW \
-              for a video on its way back; GetFileInformationByHandleEx for when a file changed; \
+              for a video on its way back; GetFileInformationByHandleEx for when a file changed, and in tests \
+              SetFileInformationByHandle for one that changed and does not tell; \
               CancelIoEx for a read or write that waits on a connection given up"
 )]
 
@@ -24,6 +25,8 @@ mod share;
 mod socket;
 
 pub use credentials::KeyStore;
+#[cfg(any(test, feature = "test-support"))]
+pub use files::damage;
 pub(crate) use files::{changed, move_to_free, set_sparse};
 pub use net::LineCounters;
 pub use net_cost::connection;

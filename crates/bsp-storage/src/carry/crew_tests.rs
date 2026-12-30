@@ -246,15 +246,17 @@ fn a_stop_is_written_before_anything_ends() {
     let carrier = Arc::new(carrier);
     let file = town.paths.clip_move_file();
     let (stops, asks) = (Arc::downgrade(&carrier), file.clone());
+    let (tells, told) = channel();
     town.x.meanwhile(Call::Delete, move |_x| {
         let carrier = stops.upgrade().unwrap();
         carrier.stop();
-        assert_eq!(order::load(&asks).0.unwrap().stand, Stand::Stopped);
+        tells.send(order::load(&asks).0.unwrap().stand).unwrap();
         // The host ends too.
         carrier.0.leave();
     });
     carrier.start(town.order(y())).unwrap();
     carrier.rest();
+    assert_eq!(told.try_recv(), Ok(Stand::Stopped), "while the clips are still under way");
     assert_eq!(carrier.shown().unwrap().stand, Stand::Stopped);
     drop(carrier);
     let (next, _hears) = town.carrier();

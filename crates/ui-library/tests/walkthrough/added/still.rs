@@ -168,3 +168,23 @@ fn only_an_upload_comes_into_uploads_and_a_copy_has_a_line_of_its_own() {
     let asks = asked(&mut harness);
     assert_eq!(asks.iter().map(|ask| ask.clip).collect::<Vec<_>>(), [id(1)]);
 }
+
+/// Regression: what came late was bounded for each answer alone, so two rows that waited had
+/// thousands of entries each.
+#[test]
+fn a_late_answer_of_thousands_of_entries_gets_as_much_as_an_add_on_has() {
+    let nas = Contribution { does: Does::Asks, ..adds("nas", Place::ClipMenu, "NAS", None) };
+    let (mut harness, host, _scratch) =
+        slow(adds("send", Place::ClipMenu, "Send away", None), vec![("nas", vec![nas])]);
+    open_menu(&mut harness, "Round 2,");
+    for (addon, id) in [("cloud", "send"), ("nas", "nas")] {
+        let entries = (0..6_000).map(|at| way(&format!("{addon} {at}"), at)).collect();
+        host.show(addon, id, About::Clips(vec![Id(2)]), Content::Menu(entries));
+    }
+    harness.run();
+    for (addon, row) in [("cloud ", "Send away"), ("nas ", "NAS")] {
+        point_at(&mut harness, row);
+        let count = items(&harness).iter().filter(|own| own.starts_with(addon)).count();
+        assert_eq!(count, 499, "{row}, which counts itself");
+    }
+}

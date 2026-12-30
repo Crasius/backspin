@@ -52,12 +52,13 @@ use bsp_model::time::{WallTime, utc_offset_minutes_at};
 use bsp_store::{AppPaths, library};
 use bsp_wasm::{Limits, thread_time};
 
-use crate::core::{Event, Guests, STORAGE, Stored, is_for_a_point};
+use crate::core::{Event, Guests, STORAGE, Stored};
 use crate::keep::{self, Keep};
 use crate::library::pictures::Pictures;
 use crate::library::{Clips, Held, Library, clip_of};
 use crate::net::http::Lines;
 use crate::permission;
+use crate::points::is_for_a_point;
 use crate::runner::clicks::{Clicks, Turn};
 use crate::runner::code::{Codes, Kept, Works};
 use crate::runner::input::Inputs;

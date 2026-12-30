@@ -62,7 +62,6 @@ pub(crate) use guests::Guests;
 #[cfg(feature = "test-support")]
 pub(crate) use guests::guests;
 pub(crate) use outside::Telling;
-pub(crate) use points::is_for_a_point;
 pub use storage::Storages;
 pub(crate) use storage::{STORAGE, Stored};
 use times::{Due, Times};

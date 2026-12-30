@@ -177,7 +177,7 @@ fn marks_of_others(&self, id: MatchId) -> View {
 - Nobody waits for anybody. Whoever has not answered yet is there without a value.
 - An add-on that is switched off or stops takes its own values with it, and nothing else.
 - When you change the type, raise the number: `match-marks/2`. Whoever still gives to the old one is left out, and `backspin dev` says so to both of you.
-- 2,000 elements and 256 KB are the most one add-on gives.
+- 2,000 elements and 256 KB are the most one add-on gives, all its methods for a point together. Whoever gives more is left out until it fits, and `backspin dev` says so.
 - The method that gives can read other points. Two that read each other would never end, so the second reading is refused.
 
 `addons/examples/match-timeline` is a timeline of this kind, and `match-notes` puts notes on it.

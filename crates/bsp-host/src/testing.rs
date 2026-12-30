@@ -25,7 +25,7 @@ use crate::runner::walls::Wall;
 use crate::world::World;
 use crate::{runner, takeover};
 
-pub use crate::points::{Asked, Points, Step};
+pub use crate::points::{Asked, Points, Step, is_for_a_point};
 
 /// What a test puts in the place of the world outside the host.
 #[derive(Default)]

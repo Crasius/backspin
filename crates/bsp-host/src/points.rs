@@ -8,12 +8,17 @@
 //! - **A circle is never closed.** Whoever reads a point to give to another one says so; a reading
 //!   that would lead back to where it began is refused. Else each answer would have the other one
 //!   made anew, for ever.
-//! - **What is too much is left out**, with a line for its author: an answer over the bounds of one,
-//!   and those behind the place where all together are over theirs.
+//! - **What is too much is left out**, with a line for its author, and is not kept: an answer over the
+//!   bounds of one, and what is over what its add-on or all of them may have in one list. Each
+//!   add-on has a part there that nobody else gets, whether it has answered or not ([`Budget`]). Who
+//!   was left out is asked again once there is room.
+//! - **Nobody is asked without end.** An add-on that gives to many points or often to one is asked
+//!   for so many of them at once and no more ([`VIEWS`]).
 
 use std::collections::BTreeSet;
 
 use backspin_contract::Blob;
+use backspin_contract::limits::budget::{Budget, Over, Share};
 use backspin_contract::message::ViewId;
 use backspin_contract::op::{Fault, FaultKind};
 use backspin_contract::package::Package;
@@ -22,6 +27,23 @@ use backspin_contract::point::{
     ALL_BYTES, ALL_ELEMENTS, BYTES, ELEMENTS, Gift, OPEN, Point, elements,
 };
 
+/// The numbers of the views that are asked for a point begin here; those of windows never get so
+/// far.
+const FIRST: u64 = 1 << 62;
+
+/// Whether what an add-on shows there is for a point and not for a window.
+pub const fn is_for_a_point(view: ViewId) -> bool {
+    view.0 >= FIRST
+}
+
+/// The most views that are open for all points together, and for those one add-on gives (our own
+/// bounds).
+const VIEWS: Share = Share::new(1_024, usize::MAX);
+const VIEWS_OF_ONE: Share = Share::new(256, usize::MAX);
+/// What one list has at most, and what of it is from one add-on.
+const LIST: Share = Share::new(ALL_ELEMENTS, ALL_BYTES);
+const LIST_OF_ONE: Share = Share::new(ELEMENTS, BYTES);
+
 /// What is to be done.
 #[derive(Debug, PartialEq)]
 pub enum Step<R> {
@@ -29,8 +51,8 @@ pub enum Step<R> {
     Ask { addon: String, contribution: String, view: ViewId, about: Blob },
     /// Nobody wants to know it any more.
     Close { addon: String, view: ViewId },
-    /// This one hears what there is now.
-    Tell { reader: R, gifts: Vec<Gift> },
+    /// These hear what there is now.
+    Tell { readers: Vec<R>, gifts: Vec<Gift> },
     /// A line for the author of `addon`.
     Say { addon: String, text: String },
 }
@@ -47,6 +69,8 @@ pub struct Asked {
 /// Every reading there is; `R` names whoever reads.
 pub struct Points<R> {
     readings: Vec<Reading<R>>,
+    /// How many views were asked for.
+    views: u64,
     /// The lines that were said already.
     said: BTreeSet<(String, String)>,
 }
@@ -56,6 +80,8 @@ struct Reading<R> {
     about: Blob,
     readers: Vec<Reader<R>>,
     givers: Vec<Giver>,
+    /// Somebody who gives to it is not asked, for want of room.
+    is_short: bool,
 }
 
 struct Reader<R> {
@@ -76,25 +102,48 @@ struct Giver {
 enum Gives {
     OnItsWay,
     Value(Blob),
-    /// It stopped, or what it gave is too much.
+    /// It stopped, or what it gave is too much for one.
     Nothing,
+    /// There was no room for so much beside the others.
+    LeftOut(Share),
+}
+
+impl Giver {
+    /// It is asked, as a view of its own.
+    fn asked<R>(&mut self, views: &mut u64, about: &Blob) -> Step<R> {
+        *views += 1;
+        self.view = ViewId(FIRST + *views);
+        self.gives = Gives::OnItsWay;
+        let (addon, contribution) = (self.addon.clone(), self.contribution.clone());
+        Step::Ask { addon, contribution, view: self.view, about: about.clone() }
+    }
+
+    /// What it takes of the list.
+    fn takes(&self) -> Option<Share> {
+        let own = match &self.gives {
+            Gives::Nothing => return None,
+            Gives::OnItsWay => Share::new(1, 0),
+            Gives::Value(own) => Share::new(elements(own), own.0.len()),
+            Gives::LeftOut(own) => *own,
+        };
+        Some(own)
+    }
 }
 
 impl<R> Default for Points<R> {
     fn default() -> Self {
-        Self { readings: Vec::new(), said: BTreeSet::new() }
+        Self { readings: Vec::new(), views: 0, said: BTreeSet::new() }
     }
 }
 
 impl<R: Clone + PartialEq> Points<R> {
     /// `addon` reads something, by the name `key`. `on` are the add-ons that are on, in the user's
-    /// order; `next` gives a view a number.
+    /// order.
     pub fn reads(
         &mut self,
         (key, addon): (R, &str),
         asked: Asked,
         on: &[Package],
-        next: &mut dyn FnMut() -> ViewId,
     ) -> Result<Vec<Step<R>>, Fault> {
         let readers = self.readings.iter().flat_map(|own| &own.readers);
         if readers.filter(|own| own.addon == addon).count() >= OPEN {
@@ -113,18 +162,18 @@ impl<R: Clone + PartialEq> Points<R> {
         let mut steps = Vec::new();
         let is_it = |own: &Reading<R>| own.point == point && own.about == about;
         let at = self.readings.iter().position(is_it).unwrap_or_else(|| {
-            let givers = Vec::new();
-            self.readings.push(Reading { point, about, readers: Vec::new(), givers });
+            let (readers, givers) = (Vec::new(), Vec::new());
+            self.readings.push(Reading { point, about, readers, givers, is_short: false });
             self.readings.len() - 1
         });
         let Some(own) = self.readings.get_mut(at) else { return Ok(steps) };
         let is_new = own.readers.is_empty();
         own.readers.push(Reader { key: key.clone(), addon: addon.to_owned(), within });
         if is_new {
-            self.gather(at, on, next, &mut steps);
+            self.gather(at, on, &mut steps);
         }
         let gifts = self.gifts(at, &mut steps);
-        steps.push(Step::Tell { reader: key, gifts });
+        steps.push(Step::Tell { readers: vec![key], gifts });
         Ok(in_order(steps))
     }
 
@@ -151,6 +200,12 @@ impl<R: Clone + PartialEq> Points<R> {
         self.readings.is_empty()
     }
 
+    /// Whether somebody is not asked for want of room ([`Self::there_are`] asks as many as there is
+    /// room for).
+    pub fn is_short(&self) -> bool {
+        self.readings.iter().any(|own| own.is_short)
+    }
+
     /// `key` reads nothing any more.
     pub fn leaves(&mut self, key: &R) -> Vec<Step<R>> {
         for own in &mut self.readings {
@@ -162,10 +217,10 @@ impl<R: Clone + PartialEq> Points<R> {
     }
 
     /// Other add-ons are on, or are called something else.
-    pub fn there_are(&mut self, on: &[Package], next: &mut dyn FnMut() -> ViewId) -> Vec<Step<R>> {
+    pub fn there_are(&mut self, on: &[Package]) -> Vec<Step<R>> {
         let mut steps = Vec::new();
         for at in 0..self.readings.len() {
-            if self.gather(at, on, next, &mut steps) {
+            if self.gather(at, on, &mut steps) {
                 self.tell(at, &mut steps);
             }
         }
@@ -191,7 +246,7 @@ impl<R: Clone + PartialEq> Points<R> {
             self.say(at, addon, &text, &mut steps);
         }
         self.tell(at, &mut steps);
-        steps
+        in_order(steps)
     }
 
     /// `addon` ended. What it gave goes with it; when it `is_back` it is asked again.
@@ -208,7 +263,7 @@ impl<R: Clone + PartialEq> Points<R> {
                 self.tell(at, &mut steps);
             }
         }
-        steps
+        in_order(steps)
     }
 
     fn giver(&mut self, is_it: impl Fn(&Giver) -> bool) -> Option<(usize, &mut Giver)> {
@@ -216,18 +271,23 @@ impl<R: Clone + PartialEq> Points<R> {
         all.find_map(|(at, own)| Some((at, own.givers.iter_mut().find(|own| is_it(own))?)))
     }
 
+    /// What there is left of the views that may be open.
+    fn room(&self, on: &[Package]) -> Budget {
+        let mut room = Budget::new(VIEWS, VIEWS_OF_ONE, on.iter().map(|own| own.id.as_str()));
+        for own in self.readings.iter().flat_map(|own| &own.givers) {
+            // Those that are open stay so.
+            let _over = room.take(&own.addon, Share::new(1, 0));
+        }
+        room
+    }
+
     /// Who gives to the reading at `at` now; whether that is somebody else than before.
-    fn gather(
-        &mut self,
-        at: usize,
-        on: &[Package],
-        next: &mut dyn FnMut() -> ViewId,
-        steps: &mut Vec<Step<R>>,
-    ) -> bool {
+    fn gather(&mut self, at: usize, on: &[Package], steps: &mut Vec<Step<R>>) -> bool {
+        let mut room = self.room(on);
         let Some(own) = self.readings.get_mut(at) else { return false };
         let mut before = std::mem::take(&mut own.givers);
         let was: Vec<_> = before.iter().map(|own| (own.view, own.called.clone())).collect();
-        let mut others = Vec::new();
+        let (mut others, mut too_many) = (Vec::new(), Vec::new());
         for package in on {
             let mut all: Vec<_> = package.setup.contributions.iter().collect();
             all.sort_by_key(|own| own.order);
@@ -243,25 +303,26 @@ impl<R: Clone + PartialEq> Points<R> {
                     (&own.addon, &own.contribution) == (&package.id, &contribution.id)
                 };
                 let giver = before.iter().position(is_it).map(|at| before.remove(at));
-                let giver = giver.unwrap_or_else(|| {
-                    let (addon, id) = (package.id.clone(), contribution.id.clone());
-                    let view = next();
-                    steps.push(Step::Ask {
-                        addon: addon.clone(),
-                        contribution: id.clone(),
-                        view,
-                        about: own.about.clone(),
-                    });
-                    let called = String::new();
-                    Giver { addon, contribution: id, called, view, gives: Gives::OnItsWay }
-                });
-                own.givers.push(Giver { called: package.name.clone(), ..giver });
+                let (addon, called) = (package.id.clone(), package.name.clone());
+                if let Some(giver) = giver {
+                    own.givers.push(Giver { called, ..giver });
+                    continue;
+                }
+                if room.take(&addon, Share::new(1, 0)).is_err() {
+                    too_many.push(addon);
+                    continue;
+                }
+                let (contribution, view) = (contribution.id.clone(), ViewId(FIRST));
+                let mut giver = Giver { addon, contribution, called, view, gives: Gives::OnItsWay };
+                steps.push(giver.asked(&mut self.views, &own.about));
+                own.givers.push(giver);
             }
         }
         let is_other =
             !own.givers.iter().map(|own| (own.view, own.called.clone())).eq(was.iter().cloned());
         let gone = before.into_iter();
         steps.extend(gone.map(|own| Step::Close { addon: own.addon, view: own.view }));
+        own.is_short = !too_many.is_empty();
         let (point, readers) = (own.point.clone(), own.readers.iter());
         let readers: BTreeSet<String> = readers.map(|own| own.addon.clone()).collect();
         for (addon, other) in others {
@@ -271,6 +332,14 @@ impl<R: Clone + PartialEq> Points<R> {
                 self.say(at, author.clone(), &text, steps);
             }
         }
+        for addon in too_many {
+            let text = format!(
+                "is not asked for some of it: at most {} views of one add-on and {} of all are \
+                 open for points",
+                VIEWS_OF_ONE.count, VIEWS.count
+            );
+            self.say(at, addon, &text, steps);
+        }
         is_other
     }
 
@@ -278,32 +347,40 @@ impl<R: Clone + PartialEq> Points<R> {
     fn tell(&mut self, at: usize, steps: &mut Vec<Step<R>>) {
         let gifts = self.gifts(at, steps);
         let Some(own) = self.readings.get(at) else { return };
-        let each = own.readers.iter();
-        steps.extend(each.map(|own| Step::Tell { reader: own.key.clone(), gifts: gifts.clone() }));
+        let readers = own.readers.iter().map(|own| own.key.clone()).collect();
+        steps.push(Step::Tell { readers, gifts });
     }
 
+    /// What stands in the list at `at`, as far as there is room; what there is none for is not kept.
     fn gifts(&mut self, at: usize, steps: &mut Vec<Step<R>>) -> Vec<Gift> {
-        let Some(own) = self.readings.get(at) else { return Vec::new() };
-        let (mut bytes, mut count) = (0, 0);
+        let Some(own) = self.readings.get_mut(at) else { return Vec::new() };
+        let whose = own.givers.iter().map(|own| own.addon.as_str());
+        let mut room = Budget::new(LIST, LIST_OF_ONE, whose);
         let (mut gifts, mut late) = (Vec::new(), Vec::new());
-        for giver in &own.givers {
-            let value = match &giver.gives {
-                Gives::Nothing => continue,
-                Gives::OnItsWay => None,
-                Gives::Value(value) => Some(value.clone()),
-            };
-            bytes += value.as_ref().map_or(0, |own| own.0.len());
-            count += value.as_ref().map_or(0, elements);
-            if bytes > ALL_BYTES || count > ALL_ELEMENTS {
-                late.push(giver.addon.clone());
+        for giver in &mut own.givers {
+            let Some(takes) = giver.takes() else { continue };
+            let named = takes.and(Share::new(0, giver.called.len()));
+            if let Err(over) = room.take(&giver.addon, named) {
+                late.push((giver.addon.clone(), over));
+                giver.gives = Gives::LeftOut(takes);
                 continue;
             }
+            if let Gives::LeftOut(_) = giver.gives {
+                steps.push(Step::Close { addon: giver.addon.clone(), view: giver.view });
+                steps.push(giver.asked(&mut self.views, &own.about));
+            }
+            let value = if let Gives::Value(own) = &giver.gives { Some(own.clone()) } else { None };
             gifts.push(Gift { addon: giver.called.clone(), value });
         }
-        for addon in late {
+        for (addon, over) in late {
+            let (whose, most) = match over {
+                Over::Own(most) => ("one add-on", most),
+                Over::All(most) => ("all add-ons", most),
+            };
             let text = format!(
-                "is left out, for those before it gave {ALL_ELEMENTS} elements or {} KB already",
-                ALL_BYTES >> 10
+                "is left out, for a list has at most {} elements and {} KB of {whose}",
+                most.count,
+                most.bytes >> 10
             );
             self.say(at, addon, &text, steps);
         }
@@ -346,11 +423,10 @@ mod tests {
 
     const MARKS: &str = "league.marks/1";
 
-    /// The points under test, which count the views they ask for.
+    /// The points under test.
     #[derive(Default)]
     struct Town {
         points: Points<u32>,
-        views: u64,
         on: Vec<Package>,
     }
 
@@ -391,45 +467,43 @@ mod tests {
         ) -> Result<Vec<Step<u32>>, Fault> {
             let (about, within) = (Blob(vec![about]), within.to_owned());
             let asked = Asked { point: point(name), about, within };
-            let views = &mut self.views;
-            self.points.reads((reader, "league"), asked, &self.on, &mut || {
-                *views += 1;
-                ViewId(*views)
-            })
+            self.points.reads((reader, "league"), asked, &self.on)
         }
 
         fn there_are(&mut self, on: Vec<Package>) -> Vec<Step<u32>> {
-            let views = &mut self.views;
             self.on = on;
-            self.points.there_are(&self.on, &mut || {
-                *views += 1;
-                ViewId(*views)
-            })
+            self.points.there_are(&self.on)
         }
 
-        fn gave(&mut self, view: u64, value: Blob) -> Vec<Step<u32>> {
-            self.points.gave(ViewId(view), Some(value))
+        fn gave(&mut self, own: u64, value: Blob) -> Vec<Step<u32>> {
+            self.points.gave(view(own), Some(value))
         }
     }
 
-    /// Whom the add-ons are asked as, and what each reader hears: a name alone while it is on its
-    /// way, else with how many elements it gave.
+    /// The view that was asked for as the `own`th.
+    const fn view(own: u64) -> ViewId {
+        ViewId(FIRST + own)
+    }
+
+    /// Whom the add-ons are asked as, the first view as 1, and what each reader hears: a name alone
+    /// while it is on its way, else with how many elements it gave.
     fn told(steps: &[Step<u32>]) -> (Vec<u64>, Vec<(u32, Vec<String>)>) {
         let asked = steps.iter().filter_map(|own| match own {
-            Step::Ask { view, .. } => Some(view.0),
+            Step::Ask { view, .. } => Some(view.0 - FIRST),
             _ => None,
         });
         let heard = steps.iter().filter_map(|own| match own {
-            Step::Tell { reader, gifts } => {
+            Step::Tell { readers, gifts } => {
                 let gifts = gifts.iter().map(|own| match &own.value {
                     None => own.addon.clone(),
                     Some(value) => format!("{} {}", own.addon, elements(value)),
                 });
-                Some((*reader, gifts.collect()))
+                let gifts: Vec<String> = gifts.collect();
+                Some(readers.iter().map(move |own| (*own, gifts.clone())))
             }
             _ => None,
         });
-        (asked.collect(), heard.collect())
+        (asked.collect(), heard.flatten().collect())
     }
 
     fn said(steps: &[Step<u32>]) -> Vec<(&str, &str)> {
@@ -465,7 +539,7 @@ mod tests {
         town.reads(1, 7);
         town.reads(2, 7);
         assert_eq!(town.points.leaves(&1), []);
-        let close = Step::Close { addon: "notes".to_owned(), view: ViewId(1) };
+        let close = Step::Close { addon: "notes".to_owned(), view: view(1) };
         assert_eq!(town.points.leaves(&2), [close]);
         assert!(town.points.is_idle());
 
@@ -487,7 +561,7 @@ mod tests {
 
         let steps = town.there_are(vec![package("notes", &[point(MARKS)])]);
         assert_eq!(heard(&steps), ["NOTES"]);
-        assert!(steps.contains(&Step::Close { addon: "tips".to_owned(), view: ViewId(1) }));
+        assert!(steps.contains(&Step::Close { addon: "tips".to_owned(), view: view(1) }));
     }
 
     #[test]
@@ -526,13 +600,61 @@ mod tests {
         assert_eq!(said(&steps)[0].0, "a");
         assert_eq!(heard(&town.gave(1, Blob(vec![0; BYTES + 1])))[0], "B");
 
-        for view in 1..=5 {
+        for view in 1..=4 {
             town.gave(view, list(ELEMENTS));
         }
-        let steps = town.gave(6, list(1));
-        assert_eq!(heard(&steps).len(), 5, "the five before it gave all there may be");
-        assert_eq!(said(&steps)[0].0, "f");
-        assert_eq!(heard(&town.gave(2, list(1))).last().map(String::as_str), Some("F 1"));
+        let steps = town.gave(5, list(ELEMENTS));
+        assert_eq!(heard(&steps), ["A 2000", "B 2000", "C 2000", "D 2000", "F"]);
+        assert_eq!(said(&steps)[0].0, "e", "the others have a part of their own");
+        assert_eq!(heard(&town.gave(6, list(800))).last().map(String::as_str), Some("F 800"));
+
+        // Once there is room the one that was left out is asked once more, for nobody kept it.
+        let steps = town.gave(2, list(1));
+        assert_eq!(told(&steps).0, [7]);
+        assert_eq!(heard(&steps), ["A 2000", "B 1", "C 2000", "D 2000", "E", "F 800"]);
+        assert!(steps.contains(&Step::Close { addon: "e".to_owned(), view: view(5) }));
+        assert_eq!(heard(&town.gave(7, list(ELEMENTS)))[4], "E 2000");
+    }
+
+    /// Regression: the bounds were those of a registration, so one add-on with five of them filled the
+    /// list, and one that was refused took the room of those behind it all the same.
+    #[test]
+    fn an_add_on_has_one_part_however_often_it_gives() {
+        let mut town = Town::with(&["zoo"]);
+        town.on.insert(0, package("a", &[point(MARKS), point(MARKS), point(MARKS)]));
+        town.reads(1, 7);
+        town.gave(1, list(1_500));
+        let steps = town.gave(2, list(1_000));
+        assert_eq!(heard(&steps), ["A 1500", "A", "ZOO"]);
+        assert_eq!(said(&steps).len(), 1, "{steps:?}");
+        assert!(said(&steps)[0].1.contains("2000 elements"), "{steps:?}");
+        assert_eq!(heard(&town.gave(3, list(499))), ["A 1500", "A 499", "ZOO"]);
+        assert_eq!(heard(&town.gave(4, list(ELEMENTS)))[2], "ZOO 2000");
+    }
+
+    /// Regression: each subject somebody read had a view for each registration, without an end.
+    #[test]
+    fn an_add_on_is_asked_for_so_many_things_at_once_and_for_the_rest_when_there_is_room() {
+        let own = vec![point(MARKS); 100];
+        let mut town =
+            Town { on: vec![package("a", &own), package("b", &[point(MARKS)])], ..Town::default() };
+        let asked = |steps: &[Step<u32>], whose: &str| {
+            let is_it = |own: &&Step<u32>| matches!(own, Step::Ask { addon, .. } if addon == whose);
+            steps.iter().filter(is_it).count()
+        };
+        let steps: Vec<_> = (0..4).map(|about| town.reads(about.into(), about)).collect();
+        assert_eq!(steps.iter().map(|own| asked(own, "a")).collect::<Vec<_>>(), [100, 100, 56, 0]);
+        assert_eq!(steps.iter().map(|own| asked(own, "b")).collect::<Vec<_>>(), [1; 4]);
+        assert_eq!(said(&steps[2])[0].0, "a");
+        assert!(town.points.is_short());
+
+        assert_eq!(town.points.leaves(&0).len(), 101);
+        let steps = town.there_are(town.on.clone());
+        assert_eq!((asked(&steps, "a"), asked(&steps, "b")), (100, 0));
+        assert_eq!(told(&steps).1.iter().map(|(own, _)| *own).collect::<Vec<_>>(), [2, 3]);
+        town.points.leaves(&1);
+        town.there_are(town.on.clone());
+        assert!(!town.points.is_short());
     }
 
     #[test]

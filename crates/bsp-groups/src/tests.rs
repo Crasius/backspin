@@ -1,10 +1,10 @@
 //! What stands where, for add-ons that do not know each other.
 
 use backspin_contract::group::{DEPTH, Group, Known, Step};
-use backspin_contract::limits::NODES;
+use backspin_contract::limits::budget::Share;
 use backspin_contract::view::Icon;
 
-use crate::{Merged, Own, Row, merge};
+use crate::{Merged, Own, Row, later, merge};
 
 fn step(key: &str, word: &str) -> Step {
     Step { key: key.to_owned(), word: word.to_owned(), ..Step::default() }
@@ -31,7 +31,8 @@ fn entry<'a>(addon: &'a str, group: Option<&'a Group>, what: &'a str) -> Own<'a,
         order: 0,
         group,
         can_stand_alone: false,
-        size: 1,
+        size: Share::new(1, what.len()),
+        levels: 0,
         what: Some(what),
     }
 }
@@ -164,10 +165,91 @@ fn an_entry_of_a_group_that_can_be_none_stands_without_it() {
     assert_eq!(said(&merged.rest()), "a! b!");
 }
 
+/// How many entries stand there.
+fn count(rows: Vec<Row<&str>>) -> usize {
+    let mut count = 0;
+    for row in rows {
+        row.each(&mut |_| count += 1);
+    }
+    count
+}
+
+/// Regression: the first add-on that had more than there was room for took all of it, and everybody
+/// behind it lost their entries too, the smallest one included.
 #[test]
-fn all_add_ons_together_have_no_more_than_one_may() {
-    let large = |addon| Own { size: NODES / 2, ..entry(addon, None, addon) };
-    let merged = merge([large("a"), large("b"), entry("c", None, "c")]);
-    assert_eq!((merged.left_out.len(), merged.left_out[0].addon.as_str()), (1, "c"));
-    assert_eq!(said(&merged.rest()), "a! b!");
+fn a_greedy_add_on_loses_its_own_entries_and_nobody_elses() {
+    let greedy = std::iter::repeat_n(entry("a", None, "a"), 9_999);
+    let large = Own { size: Share::new(501, 0), ..entry("b", None, "large") };
+    let last = ["c", "d", "e", "f"].map(|own| entry(own, None, own));
+    let merged = merge(greedy.chain([large, entry("b", None, "b")]).chain(last));
+    let whose: Vec<&str> = merged.left_out.iter().map(|own| own.addon.as_str()).collect();
+    assert_eq!(whose, ["a", "b"], "each author reads it once");
+    assert!(merged.left_out[0].why.contains("500 entries"), "{:?}", merged.left_out);
+    let rows = merged.rest();
+    assert_eq!(said(&rows[500..]), "b! c! d! e! f!");
+}
+
+/// Regression: many of them that each have much left nothing for the last.
+#[test]
+fn many_add_ons_with_much_leave_the_last_one_its_part() {
+    let names: Vec<String> = (0..40).map(|at| format!("n{at}")).collect();
+    let all = names.iter().flat_map(|own| std::iter::repeat_n(entry(own, None, own), 500));
+    let merged = merge(all);
+    assert_eq!(merged.left_out.len(), 38, "two found room for all of it");
+    let mut of_the_last = 0;
+    let rows = merged.rest();
+    for row in &rows {
+        of_the_last += usize::from(matches!(row, Row::One { what: "n39", .. }));
+    }
+    assert_eq!((of_the_last, rows.len() <= 2_000), (25, true), "{}", rows.len());
+}
+
+/// Regression: the groups entries bring were not counted, nor how deep an entry opens within them.
+#[test]
+fn an_entry_counts_with_the_groups_it_brings_and_as_deep_as_they_lie() {
+    let own: Vec<Group> = (0..500).map(|at| own_of(&format!("g{at}"), "Group")).collect();
+    let merged = merge(own.iter().map(|group| entry("a", Some(group), "a")));
+    assert_eq!((merged.left_out.len(), count(merged.rest())), (1, 250));
+
+    let deep = (1..DEPTH).fold(known(Known::Uploads), |group, _| below(group, "deeper", "Deeper"));
+    let opens = |levels, what| Own { levels, ..entry("a", Some(&deep), what) };
+    let merged = merge([opens(0, "stands"), opens(1, "too deep"), entry("a", None, "a")]);
+    assert!(merged.left_out[0].why.contains("at most 4 deep"), "{:?}", merged.left_out);
+    assert_eq!(count(merged.rest()), 2);
+}
+
+/// Regression: two rows that waited had thousands of entries each once their answers came.
+#[test]
+fn what_comes_later_counts_on_with_what_is_there() {
+    let uploads = known(Known::Uploads);
+    let all = [("a", 400), ("a", 0), ("b", 0), ("c", 1)];
+    let all = all.map(|(own, more)| Own {
+        size: Share::new(1 + more, 0),
+        ..entry(own, Some(&uploads), own)
+    });
+    let mut merged = merge(all);
+    let mut came = Vec::new();
+    merged.each_mut(&mut |own, here| {
+        let own: &str = own;
+        assert!(!here.is_alone);
+        let entries = std::iter::repeat_n(entry(own, None, own), 6_000);
+        let (rows, left_out) = later(entries, here);
+        came.push((own.to_owned(), rows.len(), left_out.len()));
+    });
+    let came: Vec<_> = came.iter().map(|(own, rows, out)| (own.as_str(), *rows, *out)).collect();
+    // "a" had 403 already, with the group it is the first in.
+    assert_eq!(came, [("a", 97, 1), ("a", 0, 1), ("b", 499, 1), ("c", 498, 1)]);
+
+    let deep = (1..DEPTH).fold(uploads, |group, _| below(group, "deeper", "Deeper"));
+    let mut merged = merge([entry("a", Some(&deep), "a")]);
+    let opened = |own: Own<'static, &'static str>, count, merged: &mut Merged<&str>| {
+        let mut stood = Vec::new();
+        merged.each_mut(&mut |_, here| {
+            let (rows, left_out) = later(std::iter::repeat_n(own.clone(), count), here);
+            stood.push((rows.len(), left_out.len()));
+        });
+        stood
+    };
+    assert_eq!(opened(entry("a", None, "a"), 1, &mut merged), [(1, 0)], "it takes the row's place");
+    assert_eq!(opened(entry("a", None, "a"), 2, &mut merged), [(0, 1)], "beside it is too deep");
 }

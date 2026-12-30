@@ -16,6 +16,7 @@
 
 use std::rc::Rc;
 
+use backspin_contract::limits::budget::Share;
 use backspin_contract::link::{About, Condition};
 use backspin_contract::place::{Content, Place};
 use bsp_groups::{Own, Row};
@@ -111,7 +112,8 @@ pub fn tabs(app: &mut App, place: &Place) -> Vec<Tab> {
         group: group.as_ref(),
         // Every page has words of its own.
         can_stand_alone: true,
-        size: 1,
+        size: Share::new(1, added.contribution.title.len()),
+        levels: 0,
         what: Some(added),
     }));
     let current = app.history.current();

@@ -171,6 +171,8 @@ The place decides how a group looks:
 
 The user's order of add-ons is the order in a group, then your `.order(..)`, then the order you add them in.
 
+There is room for everybody: a menu has 500 entries of one add-on at most, with the groups it makes for them, and opens four deep. What is more is left out, and the app's log says why. A package adds up to 256 things.
+
 ## The player
 
 ![The player with app.overlay, app.moments and app.player_panel](pictures/player.webp)

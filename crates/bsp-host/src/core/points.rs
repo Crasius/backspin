@@ -17,15 +17,6 @@ use crate::points::{Asked, Step};
 use crate::runner::mail::Letter;
 use crate::work::Key;
 
-/// The numbers of the views that are asked for a point begin here; those of windows never get so
-/// far.
-const FIRST: u64 = 1 << 62;
-
-/// Whether what an add-on shows there is for a point and not for a window.
-pub(crate) const fn is_for_a_point(view: ViewId) -> bool {
-    view.0 >= FIRST
-}
-
 type Steps = Vec<Step<Key>>;
 
 #[expect(clippy::multiple_inherent_impl, reason = "the core's part for points")]
@@ -52,8 +43,7 @@ impl Core {
 
     pub(super) fn read_point(&mut self, key: &Key, asked: Asked) {
         let on = self.givers();
-        let number = &mut self.number;
-        let steps = self.points.reads((key.clone(), &key.addon), asked, &on, &mut || next(number));
+        let steps = self.points.reads((key.clone(), &key.addon), asked, &on);
         match steps {
             Ok(steps) => {
                 self.doing(key, Doing::Point);
@@ -66,6 +56,9 @@ impl Core {
     pub(super) fn leave_point(&mut self, key: &Key) {
         let steps = self.points.leaves(key);
         self.go(steps);
+        if self.points.is_short() {
+            self.tell_points();
+        }
     }
 
     /// Other add-ons are on, or are called something else.
@@ -74,8 +67,7 @@ impl Core {
             return;
         }
         let on = self.givers();
-        let number = &mut self.number;
-        let steps = self.points.there_are(&on, &mut || next(number));
+        let steps = self.points.there_are(&on);
         self.go(steps);
     }
 
@@ -113,9 +105,12 @@ impl Core {
                     self.views.remove(&view);
                     self.hidden(view, &addon);
                 }
-                Step::Tell { reader, gifts } => {
-                    let (ticket, gifts) = (reader.ticket, answer::GIFTS.write(&gifts));
-                    self.post(&reader, Letter::Gifts { ticket, gifts });
+                Step::Tell { readers, gifts } => {
+                    let gifts = answer::GIFTS.write(&gifts);
+                    for reader in readers {
+                        let (ticket, gifts) = (reader.ticket, gifts.clone());
+                        self.post(&reader, Letter::Gifts { ticket, gifts });
+                    }
                 }
                 Step::Say { addon, text } => {
                     tracing::warn!("{addon}: {text}");
@@ -133,9 +128,4 @@ impl Core {
             self.send(client, &line);
         }
     }
-}
-
-fn next(number: &mut u64) -> ViewId {
-    *number += 1;
-    ViewId(FIRST + *number)
 }

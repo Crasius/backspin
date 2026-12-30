@@ -47,12 +47,13 @@ serde.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 # Only what the `platform` modules call: background mode for the threads that write files
-# (`clips::platform`), and the staging texture an export's frames pass through
+# (`clips::platform`), and an export's wait for its turn on the graphics card
 # (`export::platform`).
 windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Direct3D11",
     "Win32_Graphics_Dxgi_Common",
+    "Win32_Security",
     "Win32_System_Threading",
 ] }
 

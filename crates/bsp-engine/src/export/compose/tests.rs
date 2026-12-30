@@ -79,18 +79,17 @@ fn each_parts_sound_lies_under_its_frames_and_what_a_clip_lacks_is_silent() {
     let mut pieces = Vec::new();
     let mut places = Vec::new();
     for job in &jobs {
-        let (clip, range) = open(job).unwrap().unwrap();
+        let clip = open(job).unwrap().unwrap();
         let pick = Pick::every(clip.frames());
         places.push(Place { first: at, frames: pick.frames() });
         at += pick.frames();
-        pieces.push(Piece { job, range, clip, pick });
+        pieces.push(Piece { job, clip, pick });
     }
     assert_eq!(at, 105, "the parts end before the frame they name");
-    let watch = (&still() as &dyn Clock, &Control::new());
     let rate = FrameRate::fps(FPS);
     let half = TimeSpan::from_millis(500);
     let read = |kept: &[AudioTrackKind]| {
-        sound::read((&pieces, &places, at), (kept, half, rate), watch, &mut |_| {}).unwrap()
+        sound::read((&pieces, &places, at), (kept, half, rate), &Control::new()).unwrap()
     };
     let tracks = read(&[]);
     let kinds = |tracks: &[Mixed]| -> Vec<_> {
@@ -129,7 +128,7 @@ fn a_part_outside_its_clip_is_none_and_no_part_makes_no_file() {
     test_support::write_clip(&clip, &[AudioTrackKind::Game], None);
     assert!(open(&part(&clip, 90, 120)).unwrap().is_none(), "behind the end");
     assert!(open(&part(&clip, -30, 0)).unwrap().is_none(), "before the start");
-    let (whole, _) = open(&part(&clip, -30, 300)).unwrap().unwrap();
+    let whole = open(&part(&clip, -30, 300)).unwrap().unwrap();
     assert_eq!(whole.frames(), test_support::FRAMES);
     let job = ComposeJob {
         destination: dir.join("made.mp4"),
@@ -213,7 +212,7 @@ fn parts_of_clips_of_every_codec_become_one_video_behind_its_cover() {
     let control = Control::new();
     let job = ComposeJob { destination: dir.join("none.mp4"), ..job };
     let ended = run(&job, None, (&clock, &control), &mut |done| {
-        if done > PICTURES_FROM {
+        if done > 0 {
             control.cancel();
         }
     });

@@ -15,10 +15,11 @@
 //!   resolved to, the progress with its step and pass, then `done` or `failed`
 //!   ([`ExportNotice`]). The exit code says the same once more.
 //! - **Standard input** is read on a thread of its own (`bsp-export-stdin`): the word
-//!   [`EXPORT_PAUSE`] makes the export wait before its next frame and [`EXPORT_RESUME`] lets it
-//!   go on; [`EXPORT_CANCEL`] and the end of the stream both end the export, which then removes
-//!   what it wrote. The thread is not joined: it sleeps in a read that only the app can end,
-//!   and the process ends with the export.
+//!   [`EXPORT_PAUSE`] makes the export give the graphics card back and wait, and
+//!   [`EXPORT_RESUME`] lets it begin the pass it was in again; [`EXPORT_CANCEL`] and the end of
+//!   the stream both end the export, which then removes what it wrote. The thread is not
+//!   joined: it sleeps in a read that only the app can end, and the process ends with the
+//!   export.
 //! - **The graphics card** is the one the settings name, read once from `settings.json`; its
 //!   vendor's native SDK encodes.
 

@@ -1,38 +1,17 @@
 //! The pictures of a composed video that are not its own size: a part from a smaller or larger
-//! clip, and the cover. Both are fitted whole into the middle, with black beside them.
+//! clip ([`fitted`]), and the cover ([`Cover`]). Both stand whole in the middle, with black beside
+//! them.
 
 use std::path::Path;
+use std::sync::Arc;
 
+use bsp_gpu::{ColourRange, Composer, Composition, GpuDevice, Layer};
 use bsp_model::units::FrameSize;
 
 use crate::export::ExportError;
-use crate::export::picture::blend::Nv12;
-use crate::export::picture::scale::Scaler;
 
 /// The widest cover that is read as it is; a wider one is scaled down while it is read.
 const WIDEST_COVER: u32 = 7680;
-
-/// Fits pictures of one size into the new video's (module doc).
-pub(super) struct Fitted {
-    /// `None` when they have it already.
-    scale: Option<Scale>,
-}
-
-struct Scale {
-    scaler: Scaler,
-    /// The picture at the size it gets, and where that goes.
-    small: Nv12,
-    origin: [usize; 2],
-    whole: Nv12,
-}
-
-fn sides(size: FrameSize) -> [usize; 2] {
-    [size.width as usize, size.height as usize]
-}
-
-fn black(size: FrameSize) -> Nv12 {
-    Nv12::new(size.width as usize, size.height as usize, false)
-}
 
 /// The size `from` has when it fills `to` in one direction and keeps its shape; both sides even.
 /// A line or two of black would only look like a fault, so a shape that close fills it.
@@ -51,57 +30,62 @@ fn inside(from: FrameSize, to: FrameSize) -> FrameSize {
     }
 }
 
-impl Fitted {
-    pub(super) fn new(from: FrameSize, to: FrameSize) -> Self {
-        let scale = (from != to).then(|| {
-            let small = inside(from, to);
-            let beside = [to.width - small.width, to.height - small.height];
-            Scale {
-                scaler: Scaler::new(sides(from), sides(small)),
-                small: black(small),
-                origin: beside.map(|side| side as usize / 4 * 2),
-                whole: black(to),
-            }
-        });
-        Self { scale }
-    }
-
-    /// `picture` in the new video's size.
-    pub(super) fn fit<'a>(&'a mut self, picture: &'a Nv12) -> Result<&'a Nv12, ExportError> {
-        let Some(scale) = &mut self.scale else { return Ok(picture) };
-        scale.scaler.scale(picture, &mut scale.small)?;
-        scale.whole.paste(&scale.small, scale.origin);
-        Ok(&scale.whole)
-    }
+/// What makes pictures of `from` pixels into the new video's of `to` (module doc).
+pub(super) fn fitted(from: FrameSize, to: FrameSize) -> Composition {
+    let size = if from == to { to } else { inside(from, to) };
+    let origin = [to.width - size.width, to.height - size.height].map(|beside| beside / 4 * 2);
+    Composition { from, to, origin, size, range: ColourRange::Limited }
 }
 
-/// The picture of the JPEG or PNG file `path` in the size of the new video.
-pub(super) fn cover(path: &Path, size: FrameSize) -> Result<Nv12, ExportError> {
-    let unreadable = |error: std::io::Error| {
-        tracing::warn!("export: the cover does not read: {error}");
-        ExportError::Picture("a readable cover")
-    };
-    let bytes = std::fs::read(path).map_err(unreadable)?;
-    let read = bsp_store::library::picture::decode(&bytes, WIDEST_COVER).map_err(unreadable)?;
-    // The blend and the scaler work on pairs of rows and columns.
-    let (width, height) = (read.width / 2 * 2, read.height / 2 * 2);
-    if width == 0 || height == 0 {
-        return Err(ExportError::Picture("a cover of two pixels at least"));
-    }
-    let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);
-    for row in read.pixels.chunks_exact(read.width as usize * 4).take(height as usize) {
-        for &[red, green, blue, alpha] in row.as_chunks::<4>().0.iter().take(width as usize) {
-            let over = |value: u8| {
-                let value = u16::from(value) * u16::from(alpha) / 255;
-                u8::try_from(value).unwrap_or(u8::MAX)
-            };
-            pixels.extend_from_slice(&[over(red), over(green), over(blue), alpha]);
+/// A cover as its file has it.
+pub(super) struct Cover {
+    size: FrameSize,
+    /// Premultiplied red, green, blue and alpha.
+    pixels: Vec<u8>,
+}
+
+impl Cover {
+    /// The picture of the JPEG or PNG file `path`.
+    pub(super) fn read(path: &Path) -> Result<Self, ExportError> {
+        let unreadable = |error: std::io::Error| {
+            tracing::warn!("export: the cover does not read: {error}");
+            ExportError::Picture("a readable cover")
+        };
+        let bytes = std::fs::read(path).map_err(unreadable)?;
+        let read = bsp_store::library::picture::decode(&bytes, WIDEST_COVER).map_err(unreadable)?;
+        // The card lays pairs of rows and columns over the picture's colours.
+        let (width, height) = (read.width / 2 * 2, read.height / 2 * 2);
+        if width == 0 || height == 0 {
+            return Err(ExportError::Picture("a cover of two pixels at least"));
         }
+        let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);
+        for row in read.pixels.chunks_exact(read.width as usize * 4).take(height as usize) {
+            for &[red, green, blue, alpha] in row.as_chunks::<4>().0.iter().take(width as usize) {
+                let over = |value: u8| {
+                    let value = u16::from(value) * u16::from(alpha) / 255;
+                    u8::try_from(value).unwrap_or(u8::MAX)
+                };
+                pixels.extend_from_slice(&[over(red), over(green), over(blue), alpha]);
+            }
+        }
+        Ok(Self { size: FrameSize::new(width, height), pixels })
     }
-    let own = FrameSize::new(width, height);
-    let mut picture = black(own);
-    picture.blend(&pixels, [width, height], [0, 0]);
-    Fitted::new(own, size).fit(&picture).cloned()
+
+    /// What makes the cover's picture of `to` pixels: a layer over black.
+    pub(super) fn composer(
+        &self,
+        device: &Arc<GpuDevice>,
+        to: FrameSize,
+    ) -> Result<Composer, ExportError> {
+        let mut composer = Composer::new(device, fitted(self.size, to))?;
+        let size = [self.size.width, self.size.height];
+        composer.set_layer(
+            device,
+            0,
+            Some(Layer { origin: [0; 2], size, pixels: &self.pixels }),
+        )?;
+        Ok(composer)
+    }
 }
 
 #[cfg(test)]
@@ -117,14 +101,11 @@ mod tests {
         // 1366 by 768 is not quite 16 to 9: no thin black line at its side.
         assert_eq!(inside(size(1366, 768), size(1920, 1080)), size(1920, 1080));
 
-        let mut white = Nv12::new(8, 8, false);
-        white.write_luma(|_, _| 235);
-        let mut fitted = Fitted::new(size(8, 8), size(32, 16));
-        let whole = fitted.fit(&white).unwrap();
-        for row in whole.luma().as_chunks::<32>().0 {
-            assert_eq!((&row[..8], &row[24..]), (&[16; 8][..], &[16; 8][..]), "black beside it");
-            assert_eq!(row[8..24], [235; 16], "and all of its height in the middle");
-        }
-        assert!(whole.chroma().iter().all(|value| *value == 128));
+        let square = fitted(size(8, 8), size(32, 16));
+        assert_eq!((square.origin, square.size), ([8, 0], size(16, 16)), "all of its height");
+        let wide = fitted(size(3440, 1440), size(1920, 1080));
+        assert_eq!((wide.origin, wide.size), ([0, 138], size(1920, 804)));
+        let own = fitted(size(1920, 1080), size(1920, 1080));
+        assert_eq!((own.origin, own.size, own.from), ([0, 0], own.to, own.to));
     }
 }

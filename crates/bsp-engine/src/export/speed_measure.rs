@@ -80,7 +80,7 @@ fn export_speed_against_real_time() {
 /// One line of [`export_speed_against_real_time`]: `decoded` is the clip's frames, `peak` the
 /// process's largest private bytes and working set as the progress saw them.
 fn print_speed(name: &str, job: &Job, report: &Report, (decoded, peak): (u32, (u64, u64))) {
-    let Timings { decode, paint, scale, encode, mix, write } = report.timings;
+    let Timings { open, decode, paint, encode, mix, write } = report.timings;
     let passes = f64::from(report.passes);
     #[expect(clippy::cast_precision_loss, reason = "a frame count")]
     let per_encoded = |span: TimeSpan| span.as_secs_f64() * 1e3 / (report.frames as f64 * passes);
@@ -96,8 +96,8 @@ fn print_speed(name: &str, job: &Job, report: &Report, (decoded, peak): (u32, (u
     let first = report.pass_bytes[0] + (report.bytes.as_bytes() - last);
     eprintln!(
         "export {name}: {size} at {} fps and {video_bitrate}; {} frames of {:.2} s in {:.2} s, \
-         {:.2}x real time; decode {per_decoded:.2} ms per decoded frame; per encoded frame: \
-         paint {:.2} ms, scale {:.2} ms, encode {:.2} ms; mix {:.2} s; write {:.2} s; {} \
+         {:.2}x real time; open {:.2} s; decode {per_decoded:.2} ms per decoded frame; per encoded frame: \
+         paint {:.2} ms, encode {:.2} ms; mix {:.2} s; write {:.2} s; {} \
          rasters; {} bytes in {} pass(es), the first pass {first} bytes of a limit of {limit}; \
          peak {} MB private, {} MB working set",
         frame_rate.rounded(),
@@ -105,8 +105,8 @@ fn print_speed(name: &str, job: &Job, report: &Report, (decoded, peak): (u32, (u
         report.duration.as_secs_f64(),
         report.elapsed.as_secs_f64(),
         report.duration.as_secs_f64() / report.elapsed.as_secs_f64(),
+        open.as_secs_f64(),
         per_encoded(paint),
-        per_encoded(scale),
         per_encoded(encode),
         mix.as_secs_f64(),
         write.as_secs_f64(),

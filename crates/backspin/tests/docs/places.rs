@@ -119,7 +119,7 @@ mod tips {
 
     impl Addon for Tips {
         fn setup(app: &mut Setup<Self>) {
-            app.region("league-of-legends/match", Self::tips);
+            app.beside("league-of-legends/match", Self::tips);
         }
     }
 

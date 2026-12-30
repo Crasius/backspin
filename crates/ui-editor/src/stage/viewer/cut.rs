@@ -13,16 +13,14 @@ use super::super::session::Cut;
 use super::super::{Stage, trim};
 use super::around;
 
-pub(super) fn times(ui: &mut Ui, stage: &mut Stage<'_>, bottom: Rect) {
-    let rect = Rect::from_min_size(bottom.min, vec2(bottom.width(), tokens::ROW_CONTROL));
+pub(super) fn times(ui: &mut Ui, stage: &mut Stage<'_>, rect: Rect) {
     let editing = stage.session.inline_trim();
     let session = &mut *stage.session;
     let range = if editing { session.range } else { session.whole() };
     let palette = theme::palette(ui.ctx());
     let painter = ui.painter();
-    let wide = rect.width() >= 4.0 * tokens::ROW_STEPPER_WIDTH;
-    let left = rect.left() + tokens::GAP_6;
-    let right = rect.right() - tokens::GAP_6;
+    let wide = rect.width() + 2.0 * tokens::GAP_6 >= 4.0 * tokens::ROW_STEPPER_WIDTH;
+    let (left, right) = (rect.left(), rect.right());
     let start = session.texts.start.of(range.start());
     let end = session.texts.end.of(range.kept_end(&session.grid));
     let y = rect.center().y;

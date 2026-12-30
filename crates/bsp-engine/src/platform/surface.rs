@@ -1,6 +1,5 @@
-//! A texture holding a test's pixels, the stand-in for a WGC frame surface in the detector's and
-//! the capture sink's GPU tests: the test copies it into a capture lease the way the WGC callback
-//! copies a frame (`CaptureTexture::copy_from_surface`). Tests only; shipped frames come from WGC.
+//! A texture holding a test's pixels, the stand-in for a WGC frame surface in the GPU tests of the
+//! detector, the capture sink and the frame path. Tests only; shipped frames come from WGC.
 #![expect(unsafe_code, reason = "D3D11 texture creation with initial data and a blocking map")]
 
 use bsp_gpu::GpuDevice;
@@ -85,8 +84,8 @@ fn surface(
     };
     let mut texture = None;
     // SAFETY: the desc and the data are valid locals; the data points at `height` rows of `pitch`
-    // bytes (the callers check the length), which D3D11 copies before the call returns; the out pointer is a
-    // valid local.
+    // bytes (the callers check the length), which D3D11 copies before the call returns; the out
+    // pointer is a valid local.
     unsafe {
         device.device().CreateTexture2D(
             &raw const desc,

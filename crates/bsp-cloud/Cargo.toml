@@ -34,6 +34,7 @@ ureq.workspace = true
 rustls.workspace = true
 rustls-platform-verifier.workspace = true
 rusty-s3.workspace = true
+crc-fast.workspace = true
 md-5.workspace = true
 base64.workspace = true
 # Credential Manager: CredWriteW, CredReadW, CredDeleteW, CredFree, and the named mutex every
@@ -52,6 +53,7 @@ windows = { workspace = true, features = [
     "Win32_Networking_WinSock",
     "Win32_Storage_FileSystem",
     "Win32_System_Threading",
+    "Win32_System_WindowsProgramming",
     "Networking_Connectivity",
 ] }
 

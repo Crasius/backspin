@@ -1,10 +1,10 @@
 //! The shell (crate doc): [`App`] holds the pages, the editor stage and the shell's parts.
-//! [`eframe::App::logic`] runs every pass, also while the window is minimized: it takes what the
+//! [`ui_shell::App::logic`] runs every pass, also while the window is minimized: it takes what the
 //! recorder, the workers and retention sent, and holds a close of the window while the editor
-//! saves. [`eframe::App::ui`] draws the page (`page`), its head the window's title bar with the
+//! saves. [`ui_shell::App::ui`] draws the page (`page`), its head the window's title bar with the
 //! caption buttons (`ui_base::platform::title_bar`), the quick settings under the head's recorder
 //! state (`quick`) and the toasts, then carries out what the user asked for (`actions`).
-//! After a clip's file drag out of the window (`drag_out`), [`eframe::App::raw_input_hook`] lets go
+//! After a clip's file drag out of the window (`drag_out`), [`ui_shell::App::raw_input_hook`] lets go
 //! of the press Windows' drag loop took.
 
 mod actions;
@@ -163,7 +163,7 @@ impl App {
         self.is_caption = true;
     }
 
-    /// Says once that the window is up ([`crate::second_start`]). eframe shows it after its first
+    /// Says once that the window is up ([`crate::second_start`]). It shows after its first
     /// painted frame and a maximized one needs a few more, so the passes until then ask for the
     /// one that finds it up.
     fn announce_window(&mut self, ctx: &egui::Context) {
@@ -228,6 +228,7 @@ impl App {
         self.take_addons(ctx);
         if self.stage.take_closed() {
             self.host.places.left(&ui_editor::ADDED);
+            self.host.places.left_area(ui_editor::PLAYER);
         }
         host::follow(self, ctx);
         words::rebuild(self);
@@ -315,17 +316,17 @@ impl App {
     }
 }
 
-impl eframe::App for App {
+impl ui_shell::App for App {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         drag_out::after(ctx, raw_input);
     }
 
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context) {
         self.announce_window(ctx);
         self.every_pass(ctx);
     }
 
-    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut Ui, frame: &ui_shell::Frame<'_>) {
         let started = self.clock.now();
         let ctx = ui.ctx().clone();
         // In the drawn passes only: a minimized window has no input time to rest by.
@@ -379,12 +380,14 @@ impl eframe::App for App {
         self.ui_state.keep_levels(self.stage.editor().levels());
         self.ui_state.playback = self.stage.editor().playback();
         self.ui_state.keep_panel(self.stage.editor());
+        self.ui_state.keep_areas(&self.host.places.picks());
         if self.ui_state.overlay_backdrops != *self.settings.backdrops() {
             self.ui_state.overlay_backdrops.clone_from(self.settings.backdrops());
         }
         host::pages::keep_last(self);
         let built = self.clock.now().since(started);
-        self.frame_stats.finish(ui, frame, built, &mut self.ui_state.frame_stats);
+        let times = (built, frame.cpu());
+        self.frame_stats.finish(ui, frame, times, &mut self.ui_state.frame_stats);
         // Also in the pass that closes the window: the exit waits for this write.
         self.state_file.save(&self.background.spawner(), &self.ui_state);
     }

@@ -307,7 +307,7 @@ impl Keeper {
     fn took(&self, found: Found) -> Option<HostClient> {
         match found {
             Found::Client(client) => {
-                self.set(State::Up);
+                self.set(State::Up(self.made.get()));
                 Some(client)
             }
             Found::Nothing(why) => {

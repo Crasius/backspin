@@ -1,0 +1,21 @@
+[package]
+name = "bsp-groups"
+description = "What several add-ons put into one place, merged by the groups they name: pure, for every place of the app and the recorder's tray. Holds the words and icons of the groups Backspin knows itself."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+backspin-contract.workspace = true
+bsp-i18n.workspace = true
+
+[dev-dependencies]
+bsp-i18n = { workspace = true, features = ["test-support"] }

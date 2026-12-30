@@ -469,6 +469,8 @@ impl ShellState {
 
 #[cfg(test)]
 mod measure_tests;
+#[cfg(test)]
+mod rest_tests;
 
 #[cfg(test)]
 mod tests {

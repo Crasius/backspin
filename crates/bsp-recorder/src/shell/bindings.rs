@@ -7,10 +7,10 @@
 //!   every change (`ShellMail::Game`), `None` while no game runs.
 //! - **The foreground poll**: while a game runs and a game action has a key
 //!   ([`has_game_keys`]) or the session records input, a window timer of [`FOCUS_POLL`] reads
-//!   the foreground window's process; a change of [`Focus`] plans the bindings again. A poll that finds the same focus touches no
-//!   key. No timer runs otherwise, so the idle recorder still wakes only on messages. The poll
-//!   reads the foreground only (`crate::platform`, input): no hook, no `SetWinEventHook`, no
-//!   `GetAsyncKeyState` (AC-03).
+//!   the foreground window's process; a change of [`Focus`] plans the bindings again. A poll that
+//!   finds the same focus touches no key. No timer runs otherwise, so the idle recorder still wakes
+//!   only on messages. The poll reads the foreground only (`crate::platform`, input): no hook, no
+//!   `SetWinEventHook`, no `GetAsyncKeyState` (AC-03).
 //! - **Presses**: a game action acts only while the foreground belongs to the game at the press,
 //!   read again then, so a key pressed within one poll after a switch away does nothing and a
 //!   mouse binding (Raw Input takes no button from another program, so it stays registered while
@@ -27,10 +27,11 @@
 //!   program is in front, with the poll's 100 ms of slack at a switch.
 //! - **The drain** (`crate::input`, submodule `drain`): exactly while input is kept (a
 //!   game runs, its session records input and the game is in front) the window reads its Raw
-//!   Input queue once per [`DRAIN_PERIOD`] in place of waking for every report
-//!   ([`InputApi::set_drain`]). A bound mouse button comes through the same read then, at most
-//!   one period later. Outside of it no such timer runs and a report is a message as before:
-//!   a user whose mouse is registered for a binding alone pays what they paid.
+//!   Input queue once per [`DRAIN_PERIOD`] while reports come, in place of waking for every
+//!   one ([`InputApi::set_drain`]); the first report after a pause polls the foreground before it
+//!   is read. A bound mouse button comes through the same read then, at most one period later.
+//!   Outside of it no such timer runs and a report is a message as before: a user whose mouse is
+//!   registered for a binding alone pays what they paid.
 //! - **Taken**: actions bound like an earlier one, keys whose last try in their binding failed,
 //!   and the mouse bindings when Raw Input failed. A key freed on purpose is not taken. The list
 //!   goes to the control thread only when it changed.

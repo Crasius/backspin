@@ -109,7 +109,7 @@ fn the_runs_game_takes_a_live_change_and_keeps_its_pipeline_and_its_ring() {
 }
 
 /// NVENC refuses a bitrate above the level of its stream (`live::changes`, Rate control): the
-/// live change is on its way, the encoder thread reports the refusal, and the next wake restarts
+/// live change is on its way, the video thread reports the refusal, and the next wake restarts
 /// the pipeline on the run's settings (`Run::settings`).
 #[test]
 fn a_rate_control_the_encoder_refused_restarts_the_pipeline_at_the_next_wake() {

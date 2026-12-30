@@ -704,7 +704,8 @@ impl Running<'_> {
         is_there
     }
 
-    fn rests(&self) {
+    /// Blocks until the storage has worked off everything it was told, by the add-on too.
+    pub fn rests(&self) {
         // What the storage said may change what the add-on asks of it.
         for _ in 0..2 {
             if self.app.is_connected() || self.has_storage() {

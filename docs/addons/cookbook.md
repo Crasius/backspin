@@ -277,7 +277,7 @@ fn a_clip_goes_to_the_channel_and_says_so() {
 | Say no to a question | `app.says_no()` |
 | Have something fail | `app.refuses(\|op\| matches!(op, Op::Http(_)), FaultKind::Unreachable, "No connection")` |
 | Close Backspin and start it again | `let app = app.started_again();` |
-| Let a second add-on take part | `let mut other = app.beside::<Tips>("tips"); app.meet(&mut other);` |
+| Let a second add-on take part | `let mut other = app.neighbour::<Tips>("tips"); app.meet(&mut other);` |
 | Read a lane | `app.lane("Song", clip)` |
 | Have a server take its time | `app.holds_up(\|op\| matches!(op, Op::Http(_)))`, then `app.answer_http(200, "..")` and `app.goes_on()` |
 | Switch the other one off, also in the middle of a call | `app.loses(other)` |

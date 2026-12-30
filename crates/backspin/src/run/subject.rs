@@ -9,9 +9,7 @@ use backspin_contract::place::Subject;
 
 fn clips_of(subject: &mut Subject) -> Option<&mut Vec<Clip>> {
     match subject {
-        Subject::Clips(clips) | Subject::Library { clips, .. } | Subject::Wall { clips, .. } => {
-            Some(clips)
-        }
+        Subject::Clips(clips) | Subject::Library { clips, .. } => Some(clips),
         _ => None,
     }
 }
@@ -23,6 +21,7 @@ pub(crate) fn is_about_the_same(before: &Subject, now: &Subject) -> bool {
         (Subject::Clips(before), Subject::Clips(now)) => {
             before.iter().map(|clip| clip.id).eq(now.iter().map(|clip| clip.id))
         }
+        (Subject::Wall(_), Subject::Wall(_)) => true,
         _ => before == now,
     }
 }

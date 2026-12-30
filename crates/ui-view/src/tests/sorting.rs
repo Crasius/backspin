@@ -50,10 +50,10 @@ fn picked(key: &str, is_on: bool) -> (u32, Value) {
 fn the_field_of_a_picker_narrows_and_makes_and_enter_closes() {
     let mut harness = sheet(picker(names(), false));
     assert!(harness.get_by_role(Role::TextInput).is_focused(), "it opens with the keyboard");
-    shots::save(&mut harness, "picker-dark").expect("the shot is written");
+    shots::save(&harness, "picker-dark").expect("the shot is written");
     write(&mut harness, "clu");
     assert!(harness.query_by_label("Aces").is_none(), "narrowed");
-    shots::save(&mut harness, "picker-typed-dark").expect("the shot is written");
+    shots::save(&harness, "picker-typed-dark").expect("the shot is written");
     press(&mut harness, Key::Enter);
     assert_eq!(done(&harness), [(2, Value::Text("clu".into()))], "a name no row has is made");
     assert!(harness.state().stage.is_closed);
@@ -129,7 +129,7 @@ fn rule() -> Node {
 fn a_picker_without_a_field_starts_on_its_first_row_and_its_numbers_answer() {
     let mut harness = sheet(rule());
     assert!(has_focus(&harness, "Kill"));
-    shots::save(&mut harness, "picker-rule-dark").expect("the shot is written");
+    shots::save(&harness, "picker-rule-dark").expect("the shot is written");
     press(&mut harness, Key::ArrowUp);
     assert!(has_focus(&harness, "Remove this rule"), "the rows are a ring");
     let set = |key: &str, value| (3, Value::Set { key: key.into(), value });
@@ -172,7 +172,7 @@ fn a_value_of_a_sentence_opens_its_choice_and_a_long_sentence_is_cut() {
         )
     };
     let mut harness = Bench::harness(line(), Place::Page, Theme::Dark, vec2(700.0, 200.0));
-    shots::save(&mut harness, "sentence-dark").expect("the shot is written");
+    shots::save(&harness, "sentence-dark").expect("the shot is written");
     harness.get_by_label("MOMENT").click();
     harness.run();
     assert_eq!(done(&harness), [(4, Value::Picked { key: "moment".into(), is_on: true })]);
@@ -203,7 +203,7 @@ fn finder(typed: &str, names: &[&str]) -> Node {
 fn a_finder_keeps_the_keyboard_while_the_arrows_walk_its_lines() {
     let names = ["Aces", "Clutches", "Mirage", "Kills"];
     let mut harness = bench(finder("", &names));
-    shots::save(&mut harness, "finder-dark").expect("the shot is written");
+    shots::save(&harness, "finder-dark").expect("the shot is written");
     let field = |harness: &Harness<'_, Bench>| harness.get_by_role(Role::TextInput).is_focused();
     assert!(field(&harness), "from the start");
     write(&mut harness, "c");
@@ -234,7 +234,7 @@ fn words_go_into_the_box_and_out_of_it() {
     };
     let own = on(on(on(node(kind, Vec::new()), On::Submit, 1), On::Remove, 2), On::Leave, 3);
     let mut harness = Bench::harness(own, Place::Page, Theme::Dark, vec2(300.0, 200.0));
-    shots::save(&mut harness, "tokens-dark").expect("the shot is written");
+    shots::save(&harness, "tokens-dark").expect("the shot is written");
     harness.get_by_label("Remove tag clutch").click();
     harness.run();
     assert_eq!(done(&harness), [(2, Value::Text("clutch".into()))]);
@@ -303,7 +303,7 @@ fn shelf() -> Node {
 #[test]
 fn the_list_beside_the_wall_starts_with_the_apps_own_line_and_the_arrows_walk_all() {
     let mut harness = Bench::harness(shelf(), Place::Rail, Theme::Dark, vec2(248.0, 300.0));
-    shots::save(&mut harness, "shelf-dark").expect("the shot is written");
+    shots::save(&harness, "shelf-dark").expect("the shot is written");
     harness.get_by_label("All clips, 12 clips").focus();
     harness.run();
     press(&mut harness, Key::ArrowDown);

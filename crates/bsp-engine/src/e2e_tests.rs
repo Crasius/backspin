@@ -1004,6 +1004,7 @@ fn e2e_pattern_window_clip_and_recording_decode_with_every_frame_and_aligned_aud
     );
     print_ring(&buffered, &status.stats);
     Box::new(engine).shutdown();
+    crate::ring::spill::seam::await_open(0);
     let ring_files = std::fs::read_dir(paths.replay_buffer_dir()).map_or(0, Iterator::count);
     let load_exit = load.map(ChildProcess::close);
     let gpu_exit = close_gpu_load(gpu);

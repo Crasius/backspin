@@ -7,7 +7,7 @@
 use std::rc::Rc;
 
 use backspin_contract::clip::{ClipId as Id, Origin};
-use backspin_contract::link::About;
+use backspin_contract::link::{About, ShownWall};
 use backspin_contract::place::{Kept, MomentFilter, Place, WallFilter};
 use bsp_i18n::t;
 use bsp_model::clip::{ClipKind, FacetKind, kinds};
@@ -66,17 +66,23 @@ pub(in crate::ui) fn on_filter(page: &Page<'_>) -> Vec<(Rc<Added>, bool)> {
     own.into_iter().map(can).collect()
 }
 
-/// Runs a wall tool with the clips the wall shows and its filter.
+/// Runs a wall tool on what the wall shows.
 pub(in crate::ui) fn run(page: &Page<'_>, added: &Added) {
     let Some(places) = page.places else { return };
-    let clips = page.order().iter().map(|clip| Id(clip.as_u128())).collect();
-    places.run(added, About::Wall { clips, filter: wall_filter(page, added) });
+    places.wall_shows(wall(page));
+    places.run(added, About::Wall);
 }
 
-/// What `added` itself shows on the wall, by its own key.
-fn shown_of(page: &Page<'_>, added: &Added) -> Option<String> {
-    let own = page.filter.own.as_ref().filter(|own| own.addon == added.addon)?;
-    (!own.key.is_empty()).then(|| own.key.clone())
+/// What the wall shows, as add-ons hear of it.
+fn wall(page: &Page<'_>) -> ShownWall {
+    let own = page.filter.own.as_ref().filter(|own| !own.key.is_empty());
+    let shown = own.map(|own| own.key.clone());
+    ShownWall {
+        filter: WallFilter { shown, ..wall_filter(page) },
+        shown_by: own.map(|own| own.addon.clone()),
+        clips: page.order().iter().map(|clip| Id(clip.as_u128())).collect(),
+        all: u32::try_from(page.model.shown().len()).unwrap_or(u32::MAX),
+    }
 }
 
 impl Tools {
@@ -99,8 +105,8 @@ impl Tools {
     }
 }
 
-/// The page's filter in the words of the add-on that `added` is from.
-fn wall_filter(page: &Page<'_>, added: &Added) -> WallFilter {
+/// The page's filter in the words of the add-ons.
+fn wall_filter(page: &Page<'_>) -> WallFilter {
     let (filter, sub) = (&*page.filter, &page.filter.sub);
     let session = FacetKind::ALL.into_iter().filter_map(|kind| {
         let name = match kind {
@@ -127,7 +133,7 @@ fn wall_filter(page: &Page<'_>, added: &Added) -> WallFilter {
             Where::OnlyCopy => Kept { is_here: false, has_copy: true },
         }),
         session: session.collect(),
-        shown: shown_of(page, added),
+        shown: None,
     }
 }
 

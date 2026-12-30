@@ -25,7 +25,7 @@
 //!   [`REBUILD_WINDOW`]. The issue stays shown throughout and after the budget is spent; a
 //!   capture explained by exclusive fullscreen is not rebuilt, since a new session cannot see it
 //!   either.
-//! - **Encoder.** [`RestartBudget`]: after a runtime error the encoder thread reopens the encoder
+//! - **Encoder.** [`RestartBudget`]: after a runtime error the video thread reopens the encoder
 //!   with the same configuration, at most [`MAX_RESTARTS`] times within [`RESTART_WINDOW`]. An
 //!   open that fails, or a spent budget, raises `EncoderFailed` until an open succeeds.
 //! - **Audio.** A track whose device is lost raises `AudioDeviceLost` with the track

@@ -61,7 +61,7 @@ impl Session for Fake {
 
     fn resume<F>(&mut self, _sink: F) -> Result<(), String>
     where
-        F: FnMut(&CapturedFrame<'_>) + Send + 'static,
+        F: FnMut(CapturedFrame) + Send + 'static,
     {
         if self.log.refuse_resume.swap(false, Ordering::Relaxed) {
             return Err("refused".to_owned());
@@ -104,8 +104,8 @@ pub(crate) fn wanted(source: CaptureSource) -> Wanted {
 }
 
 /// A sink that does nothing; the fake never calls it.
-pub(crate) fn sink() -> impl FnMut(&CapturedFrame<'_>) + Send + 'static {
-    |_frame: &CapturedFrame<'_>| {}
+pub(crate) fn sink() -> impl FnMut(CapturedFrame) + Send + 'static {
+    |_frame: CapturedFrame| {}
 }
 
 /// Starts a fake session on a target with `options`, as `CaptureSession::start` does; a window

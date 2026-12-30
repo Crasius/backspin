@@ -127,7 +127,7 @@ fn shoot(stage: &mut Stage, name: &str) {
     for (theme, suffix) in [(Theme::Dark, ""), (Theme::Light, "-light")] {
         ui_theme::theme::activate(&stage.harness.ctx, theme);
         stage.harness.run();
-        if let Some(path) = shots::save(&mut stage.harness, &format!("{name}{suffix}")).unwrap() {
+        if let Some(path) = shots::save(&stage.harness, &format!("{name}{suffix}")).unwrap() {
             assert!(path.is_file(), "{}", path.display());
         }
     }

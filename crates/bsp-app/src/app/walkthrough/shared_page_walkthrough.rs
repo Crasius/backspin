@@ -139,7 +139,7 @@ fn the_switch_has_room_at_every_size() {
             stage.check_frame();
         }
         if shots_on() {
-            shots::save(&mut stage.harness, &format!("shared-page-{name}")).unwrap();
+            shots::save(&stage.harness, &format!("shared-page-{name}")).unwrap();
         }
     }
     assert_eq!(games(&stage).0, Vec::<String>::new());

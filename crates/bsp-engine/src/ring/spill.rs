@@ -91,6 +91,9 @@ pub(crate) struct RingFile {
     /// The writes begun so far, for the tests' wait ([`RingFile::await_writes`]).
     #[cfg(test)]
     begun: (std::sync::Mutex<u32>, std::sync::Condvar),
+    /// Behind `file`, so it drops once the handle is closed.
+    #[cfg(test)]
+    _open: seam::Open,
 }
 
 impl RingFile {
@@ -114,6 +117,8 @@ impl RingFile {
             slot_len,
             #[cfg(test)]
             begun: Default::default(),
+            #[cfg(test)]
+            _open: seam::Open::new(),
         })
     }
 
@@ -365,6 +370,44 @@ pub(crate) fn remove_leftovers(paths: &AppPaths) {
         .count();
     if removed > 0 {
         tracing::info!("removed {removed} replay buffer file(s) a power loss left behind");
+    }
+}
+
+/// The test seam of the ring files' ends: a session leaves its spill thread (module doc), so its
+/// file is deleted a moment after the session, or as much later as the drive's last write takes.
+/// The files of the whole process count, so the tests that use it run one at a time.
+#[cfg(test)]
+pub(crate) mod seam {
+    use std::sync::{Condvar, Mutex, PoisonError};
+
+    static OPEN: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
+
+    fn count(change: impl FnOnce(&mut usize)) {
+        change(&mut OPEN.0.lock().unwrap_or_else(PoisonError::into_inner));
+        OPEN.1.notify_all();
+    }
+
+    /// An open ring file; dropped once its handle is closed.
+    pub(super) struct Open;
+
+    impl Open {
+        pub(super) fn new() -> Self {
+            count(|open| *open += 1);
+            Self
+        }
+    }
+
+    impl Drop for Open {
+        fn drop(&mut self) {
+            count(|open| *open -= 1);
+        }
+    }
+
+    /// Blocks until at most `files` ring files are open.
+    pub(crate) fn await_open(files: usize) {
+        let open = OPEN.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let _open =
+            OPEN.1.wait_while(open, |open| *open > files).unwrap_or_else(PoisonError::into_inner);
     }
 }
 

@@ -44,7 +44,7 @@ fn a_clip_the_gpu_refuses_says_cant_play_and_why_on_its_card() {
     let shown = stage.harness.get_by_label(refusal.sentence());
     assert_eq!(shown.accesskit_node().role(), Role::Label);
     assert!(stage.harness.query_by_label_contains("Video damaged").is_none());
-    if let Some(path) = shots::save(&mut stage.harness, "refused-card").unwrap() {
+    if let Some(path) = shots::save(&stage.harness, "refused-card").unwrap() {
         assert!(path.is_file(), "{}", path.display());
     }
 }

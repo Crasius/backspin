@@ -192,8 +192,7 @@ impl<T: Addon> TestApp<T> {
         let own = own.unwrap_or_else(|| panic!("`setup` adds no tool called `{title}`"));
         let is_there = !own.needs_filter || filter != WallFilter::default();
         assert!(is_there, "`{title}` is not there without a filter");
-        let clips = clips.into_iter().map(|id| self.clip_now(id)).collect();
-        let subject = Subject::Wall { clips, filter };
+        let subject = Subject::Wall(self.library.wall(filter, clips.into_iter().collect()));
         self.tell(ToAddon::Run { contribution: own.id.clone(), subject });
     }
 }

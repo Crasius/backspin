@@ -67,8 +67,7 @@ impl Live {
             content: Arc::new(ContentWatch::default()),
             tone: Arc::new(ToneLatch::default()),
             capture: None,
-            convert: None,
-            encode: None,
+            video: None,
             audio: None,
         }
     }

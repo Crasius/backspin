@@ -10,10 +10,11 @@
 //!   that shares every clip with the old one. An add-on's question is answered on its own thread.
 //! - **Writing** goes through the clip's own lock (`bsp_store::library`), one change after the
 //!   other, so two changes of an add-on never pass each other.
-//! - **Who tells of a change**: the app names the clips it changed, the recorder names the file
+//! - **Who tells of a change**: the app names the clips it changed, the recorder names the clip
 //!   it saved, and what an add-on changed the librarian knows itself. A clip whose file is no
 //!   longer where it was (renamed, deleted) is looked for by a new scan, which reads only what
-//!   changed.
+//!   changed; one that was just saved by its id in the catalogue, for the word of it may come long
+//!   after the user gave it another name.
 //!
 //! **A clip has a version** ([`Held::version`]), a new one whenever something the contract says of
 //! it is different: whoever knows a clip knows by a number whether it is still the same. An
@@ -31,7 +32,7 @@ mod said;
 
 use std::collections::{HashMap, HashSet};
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::thread;
@@ -44,6 +45,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use bsp_i18n::t;
 use bsp_i18n::{Language, set_language};
 use bsp_model::clip::Sidecar;
+use bsp_store::library::catalogue::Catalogue;
 use bsp_store::library::{self, ClipEntry};
 use bsp_store::{AppPaths, settings_file};
 
@@ -75,7 +77,7 @@ pub struct Clips {
 }
 
 impl Clips {
-    fn new(mut list: Vec<Arc<Held>>) -> Self {
+    pub(crate) fn new(mut list: Vec<Arc<Held>>) -> Self {
         list.sort_by_key(|held| std::cmp::Reverse((held.clip.created, held.clip.id)));
         let at = list.iter().enumerate().map(|(at, held)| (held.clip.id, at)).collect();
         Self { list, at, described: OnceLock::new() }
@@ -230,8 +232,8 @@ enum Work {
     Load,
     /// Reads these clips again; an empty list means all.
     Look(Vec<ClipId>),
-    /// The recorder wrote a new clip.
-    Saved(PathBuf),
+    /// The recorder wrote this new clip to that file.
+    Saved(ClipId, PathBuf),
     /// Somebody made a clip for an add-on: it is new for the app too. The answer is that the
     /// library has it.
     Made(PathBuf, Sender<()>),
@@ -290,8 +292,8 @@ impl Librarian {
         self.send(Work::After(Box::new(it)));
     }
 
-    pub(crate) fn saved(&self, video: PathBuf) {
-        self.send(Work::Saved(video));
+    pub(crate) fn saved(&self, clip: ClipId, video: PathBuf) {
+        self.send(Work::Saved(clip, video));
     }
 
     /// A clip was made for an add-on; its sidecar stands beside `video`. It is in the library when
@@ -353,10 +355,19 @@ impl Desk {
                     self.look(&clips);
                     self.tell(clips, false);
                 }
-                Work::Saved(video) => self.add(&video, false),
+                Work::Saved(clip, video) => {
+                    if let Some(entry) = self.just_saved(clip, &video) {
+                        self.add(&entry, false);
+                    } else {
+                        tracing::info!("A clip went before an add-on could hear of it.");
+                    }
+                }
                 Work::After(it) => it(),
                 Work::Made(video, done) => {
-                    self.add(&video, true);
+                    match library::read_entry(&video) {
+                        Ok(entry) => self.add(&entry, true),
+                        Err(error) => tracing::warn!("A new clip does not read: {error}"),
+                    }
                     let _nobody_waits = done.send(());
                 }
                 Work::Touched(clip) => {
@@ -429,9 +440,13 @@ impl Desk {
         (self.heard)(ClipsChanged { clips, is_ours, saved: None });
     }
 
+    /// The folders as the settings have them now.
+    fn paths(&self) -> AppPaths {
+        self.paths.clone().with_storage(&settings_file::load(&self.paths).settings.storage)
+    }
+
     pub(crate) fn scan(&mut self) {
-        let storage = settings_file::load(&self.paths).settings.storage;
-        let found = library::scan(&self.paths.clone().with_storage(&storage));
+        let found = library::scan(&self.paths());
         let known = self.library.known().unwrap_or_default();
         self.described.clear();
         let here = found.entries.iter().map(|entry| (entry, true));
@@ -496,17 +511,29 @@ impl Desk {
         self.library.set(Clips::new(list));
     }
 
-    fn add(&mut self, video: &std::path::Path, is_ours: bool) {
-        match library::read_entry(video) {
-            Ok(entry) => {
-                if !self.is_cold() {
-                    self.put(std::slice::from_ref(&entry));
-                }
-                let id = ClipId(entry.id.as_u128());
-                (self.heard)(ClipsChanged { clips: vec![id], is_ours, saved: Some(id) });
-            }
-            Err(error) => tracing::warn!("A new clip does not read: {error}"),
+    /// The clip the recorder wrote to `video`, under the name it has now (module doc).
+    fn just_saved(&self, clip: ClipId, video: &Path) -> Option<ClipEntry> {
+        let read = |video: &Path| {
+            library::read_entry(video).ok().filter(|entry| entry.id.as_u128() == clip.0)
+        };
+        read(video).or_else(|| {
+            let catalogue = Catalogue::of(&self.paths());
+            let id = bsp_model::ids::ClipId::from_u128(clip.0);
+            let listed = || read(&catalogue.clip(id)?.entry.video_path);
+            // A name somebody gave it in Explorer is in the catalogue only after a look.
+            listed().or_else(|| {
+                catalogue.look();
+                listed()
+            })
+        })
+    }
+
+    fn add(&mut self, entry: &ClipEntry, is_ours: bool) {
+        if !self.is_cold() {
+            self.put(std::slice::from_ref(entry));
         }
+        let id = ClipId(entry.id.as_u128());
+        (self.heard)(ClipsChanged { clips: vec![id], is_ours, saved: Some(id) });
     }
 
     /// Does what an add-on asked: the clips it changed, and how it went. A clip that does not take
@@ -775,7 +802,7 @@ mod tests {
         librarian.look(vec![ClipId(1)]);
         librarian.learn_games();
         librarian.touched(ClipId(1));
-        librarian.saved(scratch.paths.clips_dir().join("cs2/2.mp4"));
+        librarian.saved(ClipId(2), scratch.paths.clips_dir().join("cs2/2.mp4"));
         all_is_done(&librarian);
         assert!(library.known().is_none(), "nobody asked");
         let told: Vec<_> = said.try_iter().map(|own| (own.clips, own.is_ours, own.saved)).collect();
@@ -807,11 +834,33 @@ mod tests {
         let librarian = Librarian::start(paths, programs, library.clone(), heard).unwrap();
         // The reading finds the clip, and only then the recorder's word of it is read.
         librarian.send(Work::Load);
-        librarian.saved(scratch.paths.clips_dir().join("cs2/2.mp4"));
+        librarian.saved(ClipId(2), scratch.paths.clips_dir().join("cs2/2.mp4"));
         librarian.after(move || saw.send(None).unwrap());
         assert_eq!(said.recv().unwrap(), Some((ClipId(2), true)));
         assert_eq!(said.recv().unwrap(), None, "told once, and before its game is over");
         assert_eq!(library.clips().list.len(), 2);
+    }
+
+    /// Regression: the recorder's word waits for a host to start, and only the path said which clip
+    /// it was. One that was renamed meanwhile was never told of, and when another clip had taken the
+    /// name, that one was.
+    #[test]
+    fn a_saved_clip_is_the_one_that_was_saved_whatever_its_file_is_called_by_now() {
+        let scratch = Scratch::new("saved-renamed");
+        drop(desk(&scratch, &[1, 2]));
+        let clips = scratch.paths.clips_dir().join("cs2");
+        let video = clips.join("1.mp4");
+        library::rename(&library::read_entry(&video).unwrap(), "ace").unwrap();
+        library::rename(&library::read_entry(&clips.join("2.mp4")).unwrap(), "1").unwrap();
+        assert!(video.exists(), "another clip has the name now");
+        let (librarian, _library, said) = librarian(&scratch);
+
+        librarian.saved(ClipId(1), video.clone());
+        librarian.saved(ClipId(7), video);
+        all_is_done(&librarian);
+
+        let told: Vec<_> = said.try_iter().map(|own| own.saved).collect();
+        assert_eq!(told, [Some(ClipId(1))], "and nobody hears of one that is gone");
     }
 
     #[test]

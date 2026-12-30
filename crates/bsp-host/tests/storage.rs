@@ -473,6 +473,8 @@ fn a_removed_storage_ends_and_can_be_installed_again() {
     // The engine ends on a thread of its own. A window hears nothing of that, a tool of before hears
     // the list at every word.
     let tool = place.older_tool();
+    // Its word and the app's come on two pipes: it has to be there first.
+    tool.state("theirs", |_| true);
     app.send(ToHost::Remove { addon: "theirs".to_owned() });
     tool.until(|notice| match notice {
         FromHost::Addons(addons) if addons.is_empty() => {

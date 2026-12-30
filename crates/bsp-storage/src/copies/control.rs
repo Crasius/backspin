@@ -2,8 +2,7 @@
 //! gates.
 //!
 //! A place of the user's own takes one clip at a time, with no gate on the line. A place in the
-//! internet names its [`Network`]: then several clips go up side by side under the user's rate
-//! limit, the gates of the connection, the hours and the quiet line are asked, and the line's speed
+//! internet names its [`Network`]: then several clips go up side by side, the gates of the connection, the hours and the quiet line are asked, and the line's speed
 //! is tested (`crate::uploads`). Every rule that keeps the game and
 //! the user's files safe holds for both:
 //!
@@ -274,7 +273,6 @@ impl<D: Desk> Control<D> {
         }
         self.desk.round(&mut self.moves);
         if let Some(Network { limits, .. }) = self.desk.network() {
-            self.moves.row.set_rate(limits.rate_limit, now);
             self.gates.line.set_threshold(limits.quiet_line);
             if module.is_some() {
                 self.moves.row.stop(Which::All);

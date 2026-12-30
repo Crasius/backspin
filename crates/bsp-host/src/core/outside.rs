@@ -2,14 +2,16 @@
 //! waits while one does ([`Core::hold`]).
 
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
 
 use backspin_contract::clip::{ClipId, Time};
-use backspin_contract::link::{About, FromHost};
+use backspin_contract::link::{About, FromHost, ShownWall};
 use backspin_contract::message::{Changed, GameRun, ToAddon, topic};
 use backspin_contract::op::MediaOp;
 use backspin_contract::{Blob, encode};
+use bsp_ipc::ClientId;
 
 use super::clients::show;
 use super::operations::Doing;
@@ -17,7 +19,11 @@ use super::{Core, Event};
 use crate::library::ClipsChanged;
 use crate::manners::Stance;
 use crate::runner::mail::Letter;
+use crate::runner::walls::Wall;
 use crate::work::{Cancel, Key};
+
+/// The clips the host knows it was told of: as many as wait in the recorder.
+const MOST_SAVED: usize = 128;
 
 #[expect(clippy::multiple_inherent_impl, reason = "the core's part for clips and games")]
 impl Core {
@@ -86,26 +92,59 @@ impl Core {
         let has = |own: &[ClipId]| ids.is_empty() || own.iter().any(|id| ids.contains(id));
         let is_about = |about: &About| match about {
             About::Clip(id) | About::Frames { clip: id, .. } => has(&[*id]),
-            About::Clips(ids) | About::Wall { clips: ids, .. } => has(ids),
+            About::Clips(ids) => has(ids),
             About::Library(game) => {
                 clips.is_empty()
                     || clips
                         .iter()
                         .any(|id| library.get(*id).is_none_or(|held| held.clip.game == *game))
             }
-            About::None | About::Whether | About::Game(_) | About::Shown(_) | About::Own(_) => {
-                false
-            }
+            // Who asked for clips of the wall read them, and hears of it above.
+            About::Wall
+            | About::None
+            | About::Whether
+            | About::Game(_)
+            | About::Shown(_)
+            | About::Own(_) => false,
         };
+        self.ask_again(is_about);
+        if let Some(id) = saved {
+            self.publish(topic::CLIP_SAVED, &Blob(encode(&id)));
+        }
+    }
+
+    /// Asks the open views anew that are about something of this.
+    fn ask_again(&self, is_about: impl Fn(&About) -> bool) {
         for (view, open) in self.views.iter().filter(|(_, open)| is_about(&open.about)) {
             // One that does not run is asked when it starts.
             if let Some(up) = self.addons.get(&open.addon).and_then(|own| own.up.as_ref()) {
                 up.mail.send(show(*view, open, true));
             }
         }
-        if let Some(id) = saved {
-            self.publish(topic::CLIP_SAVED, &Blob(encode(&id)));
+    }
+
+    /// The wall shows something else.
+    pub(super) fn wall_changed(&mut self, shown: ShownWall) {
+        let wall = Arc::new(Wall { id: self.next_number(), shown });
+        *self.parts.shared.wall.write().unwrap_or_else(PoisonError::into_inner) = wall;
+        self.ask_again(|about| matches!(about, About::Wall));
+    }
+
+    /// The recorder wrote `clip` to `video`. It hears when everybody who listens was told, and says
+    /// it again when a line ended before that: then the clip is told of already.
+    pub(super) fn saved(&mut self, client: ClientId, clip: ClipId, video: PathBuf) {
+        let librarian = &self.parts.librarian;
+        if !self.saved.contains(&clip) {
+            self.saved.push_back(clip);
+            if self.saved.len() > MOST_SAVED {
+                self.saved.pop_front();
+            }
+            librarian.saved(clip, video);
         }
+        let events = self.parts.events.clone();
+        librarian.after(move || {
+            let _ending = events.send(Event::Took { client, clip });
+        });
     }
 
     /// A run is over when it leaves the list; what the recorder tells of one that goes on changes

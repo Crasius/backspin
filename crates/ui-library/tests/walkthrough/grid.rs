@@ -361,7 +361,7 @@ fn ctrl_wheel_and_keys_over_the_wall_step_the_tile_size_and_keep_the_view() {
         };
         assert_eq!(columns(&harness), expected, "the setting applies live: {size:?}");
         let name = format!("library-tile-size-{}", size.label().to_lowercase());
-        ui_theme::test_support::shots::save(&mut harness, &name).unwrap();
+        ui_theme::test_support::shots::save(&harness, &name).unwrap();
     }
     harness.state_mut().settings.tile_size = TileSize::Medium;
     settle(&mut harness);

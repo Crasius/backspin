@@ -86,7 +86,7 @@ fn own(node: &Node) -> Own<'_> {
 }
 
 fn has_lines(node: &Node) -> bool {
-    node.children.iter().any(|child| child.kind != Kind::Nothing)
+    node.children.iter().any(|child| !child.kind.is_nothing())
 }
 
 fn is_naming_below(node: &Node) -> bool {

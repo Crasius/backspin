@@ -60,7 +60,7 @@ fn stepped() -> (Exporter, Sender<Step>) {
             match told.recv().map_err(|_| ExportFailure::Other)? {
                 Step::Frames(done) => watch.tell(done, 90),
                 Step::Finish => {
-                    std::fs::copy(&job.source, &job.destination).unwrap();
+                    std::fs::copy(&job.source, job.name.video()).unwrap();
                     return Ok(ExportDone { duration: LENGTH });
                 }
                 Step::Cancelled => return Err(ExportFailure::Cancelled),

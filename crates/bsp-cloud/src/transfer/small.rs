@@ -2,24 +2,22 @@
 //! recording's layout ([`Small`]).
 //!
 //! They keep no journal: they are small, and a try that ends begins again. Each goes through the
-//! pace and the transfer's progress as a video's parts do, so the user's rate holds for them and
-//! the quiet line knows their bytes as our own. Only an input track may be larger than a part, that
+//! transfer's progress as a video's parts do, so the quiet line knows their bytes as our own. Only an input track may be larger than a part, that
 //! of a long recording: it goes up part by part, one in memory at a time. An upload the target
 //! began and that does not end well is aborted there.
 
 use std::fs::File;
-use std::io::Cursor;
+use std::io::{Cursor, ErrorKind, Read as _, Seek as _, SeekFrom};
 use std::path::Path;
 
 use bsp_i18n::text;
 use bsp_model::ids::ClipId;
 use bsp_model::units::ByteSize;
 
-use super::book::{Part, read_part};
 use super::upload::Uploading;
 use super::{Backoff, PartPlan, Transfer, TransferError};
 use crate::beside::{INPUT, SIDECAR, digest_of};
-use crate::pace::Paced;
+use crate::pace::Watched;
 use crate::target::{ObjectPlan, Piece, PieceDone, RemoteRef, Session};
 use crate::verify::{Crc64Nvme, Md5, crc64_of_parts};
 
@@ -30,6 +28,14 @@ pub(super) enum Name<'a> {
     New(&'a str),
     /// The full one, beside a video that is there ([`ObjectPlan::is_full_name`]).
     Full(&'a str),
+}
+
+/// A piece of a file, small enough for memory.
+struct Part {
+    number: u32,
+    md5: Md5,
+    crc64nvme: Option<u64>,
+    bytes: Vec<u8>,
 }
 
 /// A file that went up.
@@ -137,8 +143,9 @@ impl Small<'_, '_> {
     ) -> Result<PieceDone, TransferError> {
         let len = u64::try_from(part.bytes.len()).unwrap_or(u64::MAX);
         self.attempt_on_lane(backoff, text!("call.file"), || {
-            let mut body = Paced::new(Cursor::new(part.bytes.as_slice()), self.pace, self.progress);
-            let (number, md5, crc64nvme) = (part.number, part.md5, part.crc64nvme);
+            let mut body =
+                Watched::new(Cursor::new(part.bytes.as_slice()), self.pace, self.progress);
+            let (number, md5, crc64nvme) = (part.number, Some(part.md5), part.crc64nvme);
             let sent =
                 self.target.send(session, Piece { number, len, md5, crc64nvme, body: &mut body });
             if sent.is_err() {
@@ -160,4 +167,24 @@ impl Small<'_, '_> {
             self.target.finish(session, parts, crc64nvme)
         })
     }
+}
+
+/// Reads part `number` of `plan` from `file` and hashes it; a file that ends before the part
+/// does is a file that changed.
+fn read_part(
+    mut file: &File,
+    plan: &PartPlan,
+    number: u32,
+    checksum: bool,
+) -> Result<Part, TransferError> {
+    let range = plan.part(number).ok_or(TransferError::FileChanged)?;
+    let len = usize::try_from(range.len).map_err(|_| TransferError::FileChanged)?;
+    let mut bytes = vec![0_u8; len];
+    let read = file.seek(SeekFrom::Start(range.start)).and_then(|_| file.read_exact(&mut bytes));
+    read.map_err(|error| match error.kind() {
+        ErrorKind::UnexpectedEof => TransferError::FileChanged,
+        _ => TransferError::file(text!("file.read"))(error),
+    })?;
+    let crc64nvme = checksum.then(|| Crc64Nvme::of(&bytes));
+    Ok(Part { number, md5: Md5::of(&bytes), crc64nvme, bytes })
 }

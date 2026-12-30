@@ -743,6 +743,7 @@ dependencies = [
  "ui-overlay",
  "ui-player",
  "ui-settings",
+ "ui-shell",
  "ui-theme",
  "ui-view",
  "ui-widgets",
@@ -787,6 +788,7 @@ dependencies = [
  "bsp-model",
  "bsp-store",
  "bsp-testkit",
+ "crc-fast",
  "md-5",
  "rcgen",
  "rustls",
@@ -959,6 +961,14 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "windows",
+]
+
+[[package]]
+name = "bsp-groups"
+version = "0.7.3"
+dependencies = [
+ "backspin-contract",
+ "bsp-i18n",
 ]
 
 [[package]]
@@ -1714,6 +1724,16 @@ name = "cranelift-srcgen"
 version = "0.135.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c69d2f8978c83c433dd156570a5511469bd0df0d70767fee51322c3a838c0b5"
+
+[[package]]
+name = "crc-fast"
+version = "1.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e75b2483e97a5a7da73ac68a05b629f9c53cff58d8ed1c77866079e18b00dba5"
+dependencies = [
+ "digest 0.10.7",
+ "spin",
+]
 
 [[package]]
 name = "crc32fast"
@@ -5274,6 +5294,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "spin"
+version = "0.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "023a211cb3138dbc438680b32560ad89f699977624c9f8dbb95a47d5b4c07dd3"
+
+[[package]]
 name = "spirv"
 version = "0.4.0+sdk-1.4.341.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5839,6 +5865,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ui-shell"
+version = "0.7.3"
+dependencies = [
+ "egui",
+ "egui_kittest",
+ "raw-window-handle",
+ "thiserror 2.0.21",
+ "tracing",
+ "windows",
+]
+
+[[package]]
 name = "ui-theme"
 version = "0.7.3"
 dependencies = [
@@ -5846,7 +5884,9 @@ dependencies = [
  "bsp-model",
  "egui",
  "egui_kittest",
+ "image",
  "resvg",
+ "ui-shell",
 ]
 
 [[package]]

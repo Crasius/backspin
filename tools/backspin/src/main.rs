@@ -6,6 +6,7 @@
 //! backspin test                its tests
 //! backspin preview             the views its tests look at, in a window, new on every save
 //! backspin shot                pictures of them
+//! backspin check               what is wrong with it, and what it adds
 //! backspin pack                the package others can install
 //! ```
 //!
@@ -57,6 +58,7 @@ backspin: make add-ons for Backspin
                                                   components, new on every save
   backspin shot [name..] [--light] [--states hover,focus] [--widths 380,1100]
                                                   pictures of the views its tests show
+  backspin check [name..] [--all]                 say what is wrong and what it adds, make nothing
   backspin pack [name..] [--all] [--to <folder>]  make its package
 
 Without a name it is the add-on whose folder you are in.
@@ -102,6 +104,7 @@ fn run(args: &[String]) -> Result {
         "preview" => preview::preview(&asked.names, asked.pictures.is_light),
         #[cfg(windows)]
         "shot" => shot::shot(&project::find(&asked.names, asked.all)?, &asked.pictures),
+        "check" => pack::check(&project::find(&asked.names, asked.all)?),
         "pack" => pack::pack(&project::find(&asked.names, asked.all)?, asked.to.as_deref()),
         "help" | "--help" | "-h" => {
             say(HELP);

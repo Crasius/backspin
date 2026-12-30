@@ -9,12 +9,14 @@
 //!
 //! **The cover** is the first part and, when the add-on says so, the picture the library shows.
 //! That picture carries the stamp of the new clip as the app would write it
-//! ([`library::picture`]), so nothing makes another one from the video.
+//! ([`picture`]), so nothing makes another one from the video.
 //!
 //! **A copy with other sound** ([`copied`]) is its clip again: the same moments, facts,
 //! tags and mouse and key track, under a new id and title.
 
 use std::collections::BTreeMap;
+use std::fs::File;
+use std::io;
 use std::path::Path;
 
 use backspin_contract::clip::{ClipId, Span};
@@ -26,7 +28,7 @@ use bsp_model::ids;
 use bsp_model::media_job::{ComposeCover, ComposeJob, ComposePart, MediaJob, MediaMade};
 use bsp_model::time::TimeSpan;
 use bsp_store::library::picture::{self, Stamp};
-use bsp_store::library::{self, ClipEntry, input};
+use bsp_store::library::{ClipEntry, ClipName, input};
 
 use crate::pictures;
 use crate::worker;
@@ -146,13 +148,13 @@ pub(crate) fn compose(studio: &Studio, compose: &Compose, work: Work<'_>) -> Res
         tracks,
         fade_out: time(compose.fade_out),
     });
-    let made = media(studio, &job, work)?;
+    let made = media(studio, (&job, Some(&name)), work)?;
     measured(&mut sidecar, &made);
     sidecar.kinds = kinds(&clips);
     sidecar.keep_markers(moments(&clips, &made));
     let shown = compose.cover.as_ref().is_some_and(|cover| cover.is_clip_picture);
     let shown = cover.filter(|_| shown).map(|(bytes, _)| bytes);
-    add(studio, &sidecar, (destination, &made), shown.as_deref())
+    add(studio, sidecar, (destination, &made), shown.as_deref(), None)
 }
 
 /// The cover's picture: its bytes, and a file of them for the worker.
@@ -177,22 +179,35 @@ pub(crate) fn copied(
     let name = studio.library.place(&sidecar);
     let name = name.map_err(|error| failed("The new clip has no place", &error))?;
     let destination = name.video();
-    let made = media(studio, &job(destination), work)?;
+    let made = media(studio, (&job(destination), Some(&name)), work)?;
     measured(&mut sidecar, &made);
-    let own = input::input_path(&clip.video_path);
-    if own.exists()
-        && let Err(error) = std::fs::copy(own, input::input_path(destination))
-    {
+    let track = copied_track(clip, destination).unwrap_or_else(|error| {
         tracing::warn!("studio: a copy has no input track: {error}");
-    }
-    add(studio, &sidecar, (destination, &made), None)
+        None
+    });
+    add(studio, sidecar, (destination, &made), None, track)
 }
 
-/// Runs `job` in the worker.
-pub(crate) fn media(studio: &Studio, job: &MediaJob, work: Work<'_>) -> Result<MediaMade> {
+/// A copy of the input track of `clip` for its copy at `destination`; `None` when it has none.
+fn copied_track(clip: &ClipEntry, destination: &Path) -> io::Result<Option<input::Part>> {
+    let mut track = match File::open(input::input_path(&clip.video_path)) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        track => track?,
+    };
+    let part = input::Part::of((clip.id, &clip.video_path, &track), destination)?;
+    io::copy(&mut track, &mut File::create(part.file())?)?;
+    Ok(Some(part))
+}
+
+/// Runs `job` in the worker, which holds the name of the clip it writes.
+pub(crate) fn media(
+    studio: &Studio,
+    (job, name): (&MediaJob, Option<&ClipName>),
+    work: Work<'_>,
+) -> Result<MediaMade> {
     let text = job.to_json().map_err(|error| failed("The job", &error))?;
     let file = studio.scratch(work.addon, "json")?;
-    worker::run(&*studio.program, (MEDIA_ARG, &text, &file), work.cancel, &mut |line| {
+    worker::run(&*studio.program, (MEDIA_ARG, &text, &file), name, work.cancel, &mut |line| {
         match MediaNotice::from_line(line)? {
             MediaNotice::Progress(done) => {
                 #[expect(clippy::cast_precision_loss, reason = "a part of a thousand")]
@@ -209,12 +224,13 @@ pub(crate) fn media(studio: &Studio, job: &MediaJob, work: Work<'_>) -> Result<M
 /// is a clip. A video that gets none goes, with what lies beside it.
 fn add(
     studio: &Studio,
-    sidecar: &Sidecar,
+    sidecar: Sidecar,
     (video, made): (&Path, &MediaMade),
     shown: Option<&[u8]>,
+    track: Option<input::Part>,
 ) -> Result<ClipId> {
     if let Some(shown) = shown {
-        let stamp = Stamp { moment: picture::moment(sidecar), video_bytes: made.bytes.as_bytes() };
+        let stamp = Stamp { moment: picture::moment(&sidecar), video_bytes: made.bytes.as_bytes() };
         let written = picture::decode(shown, picture::PICTURE_WIDTH)
             .and_then(|own| picture::encode(own.width, own.height, &own.pixels, stamp))
             .and_then(|jpeg| picture::write_picture(video, &jpeg));
@@ -223,17 +239,14 @@ fn add(
             tracing::warn!("studio: the cover is not the clip's picture: {error}");
         }
     }
-    match library::write_new(sidecar, video) {
+    match input::write_new_with(sidecar, video, track) {
         Ok(entry) => {
+            let id = ClipId(entry.id.as_u128());
             studio.library.added(entry);
-            Ok(ClipId(sidecar.id.as_u128()))
+            Ok(id)
         }
         Err(error) => {
-            drop([
-                Scratch(video.to_path_buf()),
-                Scratch(picture::picture_path(video)),
-                Scratch(input::input_path(video)),
-            ]);
+            drop([Scratch(video.to_path_buf()), Scratch(picture::picture_path(video))]);
             Err(failed("The new clip did not get into the library", &error))
         }
     }

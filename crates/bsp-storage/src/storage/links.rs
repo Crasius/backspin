@@ -395,7 +395,7 @@ impl Maker<'_> {
         let target = self.way.target()?;
         hang_up_with(self.hands.stop, &target);
         let journal = work.0.join("upload.json");
-        let pace = Pace::free(self.hands.clock().as_ref(), self.hands.stop);
+        let pace = Pace::new(self.hands.clock().as_ref(), self.hands.stop);
         let progress = Progress::telling(told);
         let sent = Transfer::new(target.as_ref(), &pace, &progress).upload_file(&FileUpload {
             clip,

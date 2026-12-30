@@ -59,6 +59,16 @@ pub trait Stage<'d>: Sized {
         width: f32,
     ) -> f32;
 
+    /// Whether a place for somebody else's content ([`Kind::Region`], [`Kind::Original`]) scrolls in a
+    /// room that is lower than it ([`View::gives_way`]). A painter that shows only what its owner put
+    /// there keeps this answer.
+    ///
+    /// [`Kind::Region`]: backspin_contract::view::Kind::Region
+    /// [`Kind::Original`]: backspin_contract::view::Kind::Original
+    fn own_gives_way(view: &mut View<'d, Self>, on: &Self::Floor, node: &'d Node) -> bool {
+        node.children.iter().any(|child| view.gives_way(on, child))
+    }
+
     /// Draws a part of its own in `rect` and does what the user does to it ([`View::act`],
     /// [`View::changed`]).
     fn own(view: &mut View<'d, Self>, on: &mut Self::Floor, node: &'d Node, id: Id, rect: Rect);

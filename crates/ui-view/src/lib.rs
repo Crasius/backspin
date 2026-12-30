@@ -3,6 +3,7 @@
 //! - [`places`]: where something can be added, who did, and what it shows there now.
 //! - [`Painter`]: a view's tree drawn with the app's own widgets, and what the user does to it sent
 //!   back. What stands where and what a click does is `bsp-view`'s; this crate is its painter.
+//! - [`areas`]: what stands beside, around and instead of a part of the app or of an add-on.
 //! - [`popup`]: a small dialog of an add-on's own, under what the user picked in it.
 //! - [`drawing`]: free shapes, in a view or over the player's picture.
 //! - [`looks`]: the colours add-ons bring, for the app or for their own pages.
@@ -10,6 +11,7 @@
 //! - [`parts`]: what a view needs of the app: its pictures and its own big parts.
 #![forbid(unsafe_code)]
 
+pub mod areas;
 mod controls;
 pub mod drawing;
 pub mod form;
@@ -31,6 +33,6 @@ pub use controls::menus::{KeyTurn, shortcut};
 pub use looks::Looks;
 pub use painter::Painter;
 pub use parts::{Everything, NoParts, NoPictures, Parts, Pictures, Shown};
-pub use places::{Added, Around, Asked, For, Kept, Link, Picked, Places};
+pub use places::{Added, Around, Asked, For, Kept, Link, Pick, Picked, Places};
 
 bsp_i18n::catalog!("en", "de", "es");

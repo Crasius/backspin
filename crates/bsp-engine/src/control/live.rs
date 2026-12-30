@@ -2,18 +2,18 @@
 //! the ring and track specs of one run, with the device, encoder, conversion, capture and audio
 //! that fill it, started, parked, resumed and stopped by the control thread.
 //!
-//! - **Start**, from the end of the data flow: the GPU device (the settings' `general.gpu`, else the
-//!   high-performance adapter, as everywhere; a chosen GPU that does not open falls back), the
+//! - **Start**, from the end of the data flow: the GPU device (the settings' `general.gpu`, else
+//!   the high-performance adapter, as everywhere; a chosen GPU that does not open falls back), the
 //!   ring in the storage the settings and the drive allow (`crate::ring::spill`) and the track
-//!   specs, the encoder thread, the game's detector (`crate::detect`, its flag
-//!   set from the settings) and the conversion thread, the capture (the game's window, or its
-//!   monitor when the settings say so or the window cannot be captured), the audio tracks. A
+//!   specs, the game's detector (`crate::detect`, its flag
+//!   set from the settings) and the video thread (`frame::video`), the capture (the game's window,
+//!   or its monitor when the settings say so or the window cannot be captured), the audio tracks. A
 //!   video step that fails stops what started and fails the start; an audio track that does not
 //!   open is left out and reported; a detector that does not set up is left out and logged, and
 //!   why stays in its watch for the integration status (`crate::detect`, Report). The codec and
 //!   4:4:4 are decided here once for the run ([`resume::session_recording`]).
 //! - **Park** ([`Live::park`]): the run lost the capture. The stages stop in the order of the data
-//!   flow (the capture parks: it hands no frame on; the conversion, the encoder, which flushes
+//!   flow (the capture parks: it hands no frame on; the video thread, whose encoder flushes
 //!   into the ring), then the audio tracks, then the ring is parked (`bsp_ring`, Stretches: the
 //!   next keyframe begins a stretch). The NVENC session and the audio captures are released; the
 //!   WGC session and the device it runs on are kept ([`capture`], Why kept: every session that
@@ -55,14 +55,14 @@
 //!   not come back (`recording::feed::Cut::CaptureLost`; no GPU was lost), and the writer
 //!   finishes the file it has.
 //! - **Stop** ([`Live::stop`]), from the start of the data flow: the capture (its session ends),
-//!   the conversion thread (it flushes the pacer), the encoder thread (it drains NVENC into the
-//!   ring and a recording's feed), the audio (the captures end, the encoder thread flushes), the
+//!   the video thread (it closes the pacer's last slot and drains the encoder into the ring and a
+//!   recording's feed), the audio (the captures end, the encoder thread flushes), the
 //!   ring and in SSD mode its spill thread, whose file is deleted (`crate::ring::spill`). A
 //!   recording's writer then sees both feeds end and finishes its file. A parked buffer stops the
 //!   same way, with nothing left running but its spill thread and its parked capture session.
 //! - **Device loss** (PL-09, `frame::encode`, Device loss). The control thread looks at every
 //!   wake ([`Live::follow_device`]). Once a stage saw the device lost, the video stages stop
-//!   (the encoder thread hands back a recording's feed, kept here meanwhile; the capture session
+//!   (the video thread hands back a recording's feed, kept here meanwhile; the capture session
 //!   ends with its device) and are rebuilt on a new device and capture session for the same
 //!   adapter (its LUID, else the high-performance one, as at the start),
 //!   with the same ring, specs, audio and detector settings, at the times
@@ -80,8 +80,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, SyncSender};
-use std::thread::JoinHandle;
+use std::sync::mpsc::SyncSender;
 
 use bsp_capture::{CaptureSession, CapturedFrame, GameSighting, TargetVisibility};
 use bsp_gpu::{AdapterChoice, DeviceRemoval, GpuDevice, OutputFormat};
@@ -93,16 +92,17 @@ use bsp_model::time::{Clock, TimeSpan, Timestamp};
 use bsp_model::units::ByteSize;
 use bsp_store::AppPaths;
 
-use crate::audio::{AudioStart, AudioTracks};
+use crate::audio::{AudioEncoding, AudioStart, AudioTracks};
 use crate::clips::timeline::SessionSpecs;
 use crate::clock::SharedClock;
 use crate::config;
 use crate::control::ControlMessage;
 use crate::detect::{self, DetectorWatch, GpuRegions, Hud, Wiring};
 use crate::frame::capture::{CaptureHandOff, CaptureSink};
-use crate::frame::convert::{self, ConvertParts, OutputLease, SessionDetector};
-use crate::frame::encode::{self, DeviceLoss, EncodeParts, EncoderCommand, EncoderHealth};
-use crate::frame::pacing::{EncodeHandOff, OutputSize};
+use crate::frame::convert::{Conversion, ConvertParts, SessionDetector};
+use crate::frame::encode::{self, DeviceLoss, EncodeParts, EncoderHealth};
+use crate::frame::pacing::OutputSize;
+use crate::frame::video::VideoStage;
 use crate::frame::{content::ContentWatch, tone::ToneLatch};
 use crate::health::{self, CaptureHealth, REBUILD_TRIES, RebuildStep};
 use crate::recording::feed::{Cut, FeedProducer};
@@ -118,10 +118,6 @@ pub(crate) mod probe;
 mod resume;
 #[cfg(test)]
 mod threadless;
-
-/// Commands the encoder thread may have waiting: a recording's start and stop, twice, and as
-/// many rate controls; the thread empties the channel before every frame.
-const ENCODER_COMMANDS: usize = 8;
 
 /// What a session starts from.
 #[derive(Clone, Copy)]
@@ -142,24 +138,6 @@ pub(crate) struct LiveStart<'a> {
     pub(crate) paths: &'a AppPaths,
     /// SSD mode's block size (`super::scope::Scope::ssd_block`).
     pub(crate) ssd_block: ByteSize,
-}
-
-/// A thread with its own stop flag, ending with a `T`.
-struct Stage<T = ()> {
-    stop: Arc<AtomicBool>,
-    thread: JoinHandle<T>,
-}
-
-impl<T> Stage<T> {
-    fn end(self, name: &str) -> Option<T> {
-        self.stop.store(true, Ordering::Release);
-        self.thread.thread().unpark();
-        let ended = self.thread.join();
-        if ended.is_err() {
-            tracing::error!("the {name} thread panicked");
-        }
-        ended.ok()
-    }
 }
 
 /// A device loss and its rebuild's progress (module doc, Device loss).
@@ -228,7 +206,7 @@ pub(crate) struct Live {
     /// The output size, kept across a rebuild (`frame::pacing`, Output size).
     output: Arc<OutputSize>,
     rebuild: Option<Rebuild>,
-    /// A recording's feed while no encoder thread runs (module doc, Device loss, A recording
+    /// A recording's feed while no video thread runs (module doc, Device loss, A recording
     /// waits).
     feed: Option<FeedProducer>,
     /// A recording's audio feed while a parked buffer waits for its resume (module doc, A
@@ -239,14 +217,13 @@ pub(crate) struct Live {
     /// The detector's report or why it did not set up; `None` for a game without one, or one
     /// whose profile did not load (`control::sources::integrations` knows that one).
     detector_watch: Option<DetectorWatch>,
-    /// The black-capture check's run, written by the conversion thread (`crate::frame::content`).
+    /// The black-capture check's run, written by the video thread (`crate::frame::content`).
     content: Arc<ContentWatch>,
     /// The run's HDR tone latch, kept by rebuilds, parks and resumes (`crate::frame::tone`).
     tone: Arc<ToneLatch>,
     /// The capture session and its device, running or kept while parked ([`capture`]).
     capture: Option<capture::Capture>,
-    convert: Option<Stage>,
-    encode: Option<(Stage<Option<FeedProducer>>, SyncSender<EncoderCommand>)>,
+    video: Option<VideoStage>,
     audio: Option<AudioTracks>,
 }
 
@@ -302,8 +279,7 @@ impl Live {
             content: Arc::new(ContentWatch::default()),
             tone: Arc::new(ToneLatch::default()),
             capture: None,
-            convert: None,
-            encode: None,
+            video: None,
             audio: None,
         };
         let recording = resume::session_recording(&mut live, &device, start);
@@ -320,11 +296,13 @@ impl Live {
     fn start_audio(&mut self, start: LiveStart<'_>) -> Vec<(AudioTrackKind, String)> {
         let (audio, failed) = AudioTracks::start(AudioStart {
             sources: config::audio_sources(&start.settings.audio, start.sighting.pid),
-            bitrate: start.settings.audio.bitrate,
-            clock: start.clock.clone(),
-            ring: Arc::clone(&self.ring),
-            specs: Arc::clone(&self.specs),
-            counters: Arc::clone(start.counters),
+            encoding: AudioEncoding {
+                bitrate: start.settings.audio.bitrate,
+                clock: start.clock.clone(),
+                ring: Arc::clone(&self.ring),
+                specs: Arc::clone(&self.specs),
+                counters: Arc::clone(start.counters),
+            },
         });
         self.audio = Some(audio);
         failed
@@ -338,15 +316,25 @@ impl Live {
     ) -> Result<(), String> {
         self.started = start.clock.now();
         self.loss = Arc::new(DeviceLoss::default());
-        let to_encoder = Arc::new(EncodeHandOff::<OutputLease>::new());
-        let (commands, receiver) = mpsc::sync_channel(ENCODER_COMMANDS);
-        let stop = Arc::new(AtomicBool::new(false));
-        let thread = encode::spawn(EncodeParts {
+        let input = Arc::new(CaptureHandOff::new());
+        let parts = ConvertParts {
+            device: Arc::clone(device),
+            rate: config::frame_rate(&recording),
+            resolution: recording.resolution,
+            width_step: bsp_encode::width_step(self.encoder_health.backend(), recording.codec),
+            format: if recording.full_chroma { OutputFormat::Ayuv } else { OutputFormat::Nv12 },
+            input: Arc::clone(&input),
+            counters: Arc::clone(start.counters),
+            loss: Arc::clone(&self.loss),
+            size: Arc::clone(&self.output),
+            content: Arc::clone(&self.content),
+            tone: Arc::clone(&self.tone),
+        };
+        let conversion = Conversion::new(parts, self.detector(device, start))?;
+        self.video = Some(VideoStage::spawn(conversion, |commands| EncodeParts {
             device: Arc::clone(device),
             recording,
-            input: Arc::clone(&to_encoder),
-            commands: receiver,
-            stop: Arc::clone(&stop),
+            commands,
             clock: start.clock.clone(),
             counters: Arc::clone(start.counters),
             specs: Arc::clone(&self.specs),
@@ -354,37 +342,15 @@ impl Live {
             health: Arc::clone(&self.encoder_health),
             loss: Arc::clone(&self.loss),
             size: Arc::clone(&self.output),
-        })?;
-        self.encode = Some((Stage { stop, thread }, commands));
-        let to_convert = Arc::new(CaptureHandOff::new());
-        let rate = config::frame_rate(&recording);
-        let stop = Arc::new(AtomicBool::new(false));
-        let parts = ConvertParts {
-            device: Arc::clone(device),
-            rate,
-            resolution: recording.resolution,
-            width_step: bsp_encode::width_step(self.encoder_health.backend(), recording.codec),
-            format: if recording.full_chroma { OutputFormat::Ayuv } else { OutputFormat::Nv12 },
-            input: Arc::clone(&to_convert),
-            output: to_encoder,
-            stop: Arc::clone(&stop),
-            clock: start.clock.clone(),
-            counters: Arc::clone(start.counters),
-            loss: Arc::clone(&self.loss),
-            size: Arc::clone(&self.output),
-            content: Arc::clone(&self.content),
-            tone: Arc::clone(&self.tone),
-        };
-        let thread = convert::spawn(parts, self.detector(device, start))?;
-        self.convert = Some(Stage { stop, thread });
+        })?);
         let wanted = wanted(start, &recording);
         let sink = || {
             let mut sink = CaptureSink::new(
                 Arc::clone(device),
-                Arc::clone(&to_convert),
+                Arc::clone(&input),
                 Arc::clone(start.counters),
             );
-            move |frame: &CapturedFrame<'_>| sink.on_frame(frame)
+            move |frame: CapturedFrame| sink.on_frame(frame)
         };
         let begin = |target, sink| {
             CaptureSession::start(device.device(), target, &wanted.options, sink)
@@ -395,8 +361,8 @@ impl Live {
             .map_err(|e| t!("video.capture", error = e))
     }
 
-    /// Stops the capture, conversion and encoder threads, in the order of the data flow; the
-    /// recording's feed the encoder thread held comes back.
+    /// Stops the capture and the video thread, in the order of the data flow; the recording's
+    /// feed the thread held comes back.
     fn stop_video(&mut self) -> Option<FeedProducer> {
         if let Some(capture) = self.capture.take() {
             capture.stop();
@@ -420,18 +386,23 @@ impl Live {
         self.end_stages()
     }
 
-    /// Ends the conversion and encoder threads; the recording's feed the encoder thread held
-    /// comes back.
+    /// Ends the video thread; the recording's feed it held comes back.
     fn end_stages(&mut self) -> Option<FeedProducer> {
-        if let Some(stage) = self.convert.take() {
-            stage.end("conversion");
-        }
         #[cfg(test)]
         if let Some(took) = self.threadless.as_mut() {
             return took.video.take();
         }
-        let (stage, _commands) = self.encode.take()?;
-        stage.end("encoder").flatten()
+        self.video.take()?.end()
+    }
+
+    /// Has the ring hold every frame of the capture the encoder was handed so far, before a clip
+    /// up to `end` is cut (`frame::video`, A cut). Nothing to do for a clip that ends before the
+    /// ring's newest frame, or while no video thread runs.
+    pub(crate) fn settle(&self, end: Timestamp) {
+        let Some(video) = self.video.as_ref() else { return };
+        if self.ring.newest_video().is_none_or(|newest| newest < end) {
+            video.drain();
+        }
     }
 
     /// Parks the stages at `now` (module doc, Park); a parked buffer stays as it is.
@@ -530,7 +501,7 @@ impl Live {
     }
 
     /// One rebuild try (module doc, Device loss): the device, then the video stages; the feed
-    /// that waited goes to the new encoder thread.
+    /// that waited goes to the new video thread.
     fn rebuild_video(&mut self, start: LiveStart<'_>) -> Option<u64> {
         let rebuilt = encode::seam::rebuild_refused()
             .map_or_else(|| open_device(AdapterChoice::Luid(self.luid)).map(Arc::new), Err);

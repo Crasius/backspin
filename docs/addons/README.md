@@ -6,6 +6,7 @@ An add-on is one struct with plain methods. `setup` says where it adds something
 |---|---|
 | This page | From nothing to an add-on in your Backspin, in five minutes |
 | [places.md](places.md) | Where an add-on can add something, with the line that does it |
+| [regions.md](regions.md) | How you add to a part of Backspin itself, wrap it or show it your own way |
 | [views.md](views.md) | How a view is built, and why it is always up to date |
 | [design.md](design.md) | Your own look: states such as hover, motion, layout, every kind of click, controls and drawings of your own |
 | [reference.md](reference.md) | What a `Clip`, a `Heading`, an error and the others hold, and the names of the icons |
@@ -102,6 +103,7 @@ What you did not have to write: nobody registers the page anywhere else, nobody 
 | `backspin test [name..]` | Runs its tests, and names what a language lacks. No Backspin, no game, no internet, no waiting |
 | `backspin preview [name..]` | A window with every view a test hands over with `.shot("a name")`, new on every save, and with the kit's components. Backspin does not have to run |
 | `backspin shot [name..]` | Draws the same views into `target/shots`, dark or with `--light` |
+| `backspin check [name..]` | Says what is wrong with it, what it adds, and what of that this Backspin does not show yet. Makes nothing |
 | `backspin pack [name..]` | Makes the package others can install, and says what it adds, under which ids, and what it may do |
 
 Without a name it is the add-on whose folder you are in.

@@ -3,14 +3,14 @@
 use std::rc::Rc;
 
 use backspin_contract::decode;
-use backspin_contract::link::{About, ToHost};
+use backspin_contract::link::{About, AddonState, Condition, ShownWall, ToHost};
 use backspin_contract::message::ViewId;
-use backspin_contract::place::{Content, Does, Place};
+use backspin_contract::place::{Content, Does, Place, Stands};
 use backspin_contract::view::Value;
 
 use super::open::{Key, Open, kept_name, subject};
-use super::{Added, Places};
-use crate::limits;
+use super::{Added, Places, Standing};
+use crate::limits::{self, Size};
 
 #[expect(clippy::multiple_inherent_impl, reason = "what is shown is a topic of its own")]
 impl Places {
@@ -94,7 +94,8 @@ impl Places {
         }
         let content = match (is_refused, content) {
             (None, content) => content,
-            (Some(why), Content::View(_)) => {
+            // In an area what was there before stands then.
+            (Some(why), Content::View(_)) if !self.replaces_something(key) => {
                 tracing::warn!(addon = key.0, contribution = key.1, %why, "a view is not shown");
                 limits::refused(&why, &self.name_of(&key.0))
             }
@@ -103,8 +104,43 @@ impl Places {
                 Content::Nothing
             }
         };
+        open.size = size_of(&content);
         open.content = Some(Rc::new(content));
         true
+    }
+
+    /// The add-ons that stopped or are gone from their run: what they said is that run's, and the
+    /// next one is heard once it has answered itself.
+    pub(super) fn end_runs(&self, addons: &[AddonState]) {
+        let has_ended = |id: &str| {
+            let own = addons.iter().find(|own| own.package.id == id);
+            own.is_some_and(|own| is_stopped(&own.condition))
+        };
+        let mut open = self.open.borrow_mut();
+        for (_, open) in open.iter_mut().filter(|((id, ..), _)| has_ended(id)) {
+            open.revision = 0;
+            open.is_asked_again = false;
+        }
+    }
+
+    /// Says where the view of `added` stands that was just asked for: how large it is, and whether
+    /// the add-on has answered in this run.
+    pub(super) fn settle_view(&self, added: &Added, at: &Standing<'_>) -> (Size, bool) {
+        let key = (added.addon.clone(), added.contribution.id.clone(), subject(at.about));
+        let mut open = self.open.borrow_mut();
+        let Some(open) = open.get_mut(&key) else { return (Size::default(), false) };
+        if open.root.as_deref() != at.root {
+            open.root = at.root.map(str::to_owned);
+        }
+        (open.size, open.revision > 0)
+    }
+
+    /// Whether the view of `key` stands around or instead of something.
+    fn replaces_something(&self, (addon, contribution, _): &Key) -> bool {
+        self.added.borrow().iter().any(|own| {
+            (&own.addon, &own.contribution.id) == (addon, contribution)
+                && own.contribution.stands != Stands::Beside
+        })
     }
 
     /// What a view showed when the app ran last. One that does not read or is too large is thrown
@@ -173,7 +209,9 @@ impl Places {
             is_old: false,
             asked_in: self.frame.get(),
             revision: 0,
+            size: content.as_deref().map(size_of).unwrap_or_default(),
             content: content.clone(),
+            root: None,
             is_asked_again: false,
             answers: 0,
             done: 0,
@@ -243,10 +281,33 @@ impl Places {
         self.open.borrow().get(&key).map_or(0, |open| open.done)
     }
 
+    /// What the wall shows by now, before anybody is asked about it ([`About::Wall`]) or runs for
+    /// it. The host is told only of a change.
+    pub fn wall_shows(&self, wall: ShownWall) {
+        let mut told = self.wall.borrow_mut();
+        if told.as_deref() != Some(&wall) {
+            let wall = Box::new(wall);
+            self.link.send(ToHost::Wall(wall.clone()));
+            *told = Some(wall);
+        }
+    }
+
     /// Picks a contribution that runs: a menu entry, a command, a tool.
     pub fn run(&self, added: &Added, about: About) {
         self.picked.set(None);
         let (addon, contribution) = (added.addon.clone(), added.contribution.id.clone());
         self.link.send(ToHost::Run { addon, contribution, about });
     }
+}
+
+fn size_of(content: &Content) -> Size {
+    match content {
+        Content::View(node) => limits::size(node),
+        _ => Size::default(),
+    }
+}
+
+/// Whether an add-on that is on does not run: it crashed, or it cannot run at all.
+pub(super) const fn is_stopped(own: &Condition) -> bool {
+    matches!(own, Condition::Stopped(_) | Condition::Paused(_) | Condition::Cannot(_))
 }

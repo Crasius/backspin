@@ -13,6 +13,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use backspin_contract::Blob;
 use backspin_contract::op::Fault;
 use backspin_contract::storage::{StorageOp, StorageState};
+use bsp_cloud::limit::Limits;
 use bsp_cloud::wait::StopSignal;
 use bsp_ipc::storage::message::{FromStorage, Outcome, ToStorage};
 use bsp_ipc::{StorageClient, StorageEvent};
@@ -98,6 +99,7 @@ impl Rig {
                 signs: Arc::clone(&signs),
                 exporter: Arc::clone(&exporter) as _,
                 film_strip: |_file, _size| Some(STRIP.to_vec()),
+                limits: Limits::default(),
                 connection: bsp_cloud::connection,
                 layers: Arc::new(|_clip, file, _stop| {
                     std::fs::write(file, b"layers").unwrap();

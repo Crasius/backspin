@@ -3,11 +3,11 @@
 //! or loads the compiler (`d3dcompiler_47.dll`). They are not compiled by the build: a release is
 //! built on Linux, where the compiler does not exist (`ci/build-release.sh`).
 //!
-//! - **What stands for what** ([`tests::SOURCES`]). Each bytecode is made of the pass's source, behind the
-//!   tone map's where it reads a capture, with the compiler's float rules of that pass.
-//!   `made_of.txt` holds a hash of both per shader; a test compares it with the sources of today, on
-//!   any system, so a changed source without its bytecode fails. Another compiles every source again
-//!   and compares the bytes.
+//! - **What stands for what** (`SOURCES` in the tests). Each bytecode is made of the pass's source,
+//!   behind the tone map's where it reads a capture, with the compiler's float rules of that pass.
+//!   `made_of.txt` holds a hash of both per shader; a test compares it with the sources of today,
+//!   on any system, so a changed source without its bytecode fails. Another compiles every source
+//!   again and compares the bytes.
 //! - **After a change of a source**, on Windows:
 //!   `cargo test -p bsp-gpu --lib write_the_bytecode -- --ignored`, then the GPU tests of the
 //!   crate, which hold every pass against the CPU's own math.

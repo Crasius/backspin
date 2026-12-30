@@ -478,6 +478,7 @@ mod tests {
                 place: None,
                 name: "Test/clip.mp4".to_owned(),
                 object: object.to_owned(),
+                is_once: false,
                 upload_id: None,
                 part_size: 5,
                 file: FileStamp { size, modified: started },

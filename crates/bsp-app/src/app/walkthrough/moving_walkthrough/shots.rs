@@ -161,6 +161,38 @@ fn the_obstacles_shots() {
     shoot(&mut stage, "window-stopped");
 }
 
+/// What the user hears of other PCs, of what stayed in the first place and of clips in two versions, on a
+/// move that is `going` and one at its `end`.
+fn words_of(going: &MoveState, end: &MoveState) -> [(&'static str, MoveState); 3] {
+    let (failed, why, under_way) = (0, Vec::new(), Vec::new());
+    let other = "Ein anderer PC verschiebt gerade Clips in Backspin Cloud. Hier geht es von selbst \
+                 weiter, sobald er fertig ist.";
+    let left = "Einige seiner Dateien liegen noch in S3-Speicher: Der Zugriff wurde verweigert.";
+    let versions = "S3-Speicher und Backspin Cloud haben zwei Fassungen dieses Clips. Lösche im Menü \
+                    des Clips die, die du nicht willst, und versuche es dann erneut.";
+    let waits = Some(other.to_owned());
+    [
+        ("other-pc", MoveState { waits, under_way, rate: 0, left_s: None, ..going.clone() }),
+        (
+            "end-left",
+            MoveState {
+                done: 1461,
+                failed,
+                why,
+                left_there: Some((4, left.to_owned())),
+                ..end.clone()
+            },
+        ),
+        (
+            "end-versions",
+            MoveState {
+                why: (14..17).map(|clip| (ClipId(clip), versions.to_owned())).collect(),
+                ..end.clone()
+            },
+        ),
+    ]
+}
+
 #[test]
 #[ignore = "shots only: run with BSP_SHOTS set and --ignored (rule ui, Acceptance)"]
 fn the_progress_shots() {
@@ -201,7 +233,8 @@ fn the_progress_shots() {
         waits: Some("Es gibt gerade keine Verbindung.".to_owned()),
         ..failed(MoveStand::Goes)
     };
-    for (name, state) in [
+    let words = words_of(&going, &end);
+    let states = [
         ("progress", going.clone()),
         ("progress-few", few),
         ("progress-waits", MoveState { failed: 0, why: Vec::new(), ..waits }),
@@ -218,7 +251,8 @@ fn the_progress_shots() {
         ("stopped", failed(MoveStand::Stopped)),
         ("end-failed", end.clone()),
         ("end", MoveState { done: 1461, failed: 0, why: Vec::new(), ..end }),
-    ] {
+    ];
+    for (name, state) in states.into_iter().chain(words) {
         says(&mut stage, &kept.host, Some(state));
         for _ in 0..4 {
             stage.harness.run_steps(4);

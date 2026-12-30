@@ -67,7 +67,7 @@ pub(super) fn publish(
         let is_other = |error: &TargetError| error.is(Problem::Replaced);
         let refused = |error| if is_other(&error) { TargetError::taken(WHAT) } else { error };
         let mut before = held.map_err(refused)?;
-        before.rename(&unfinished::temp_of(&place, &names::new_id())).map_err(failed)?;
+        before.rename(&unfinished::temp_of(&place, &names::new_id()?)).map_err(failed)?;
         aside = Some(before);
     }
     if let Err(error) = own.rename(&place) {

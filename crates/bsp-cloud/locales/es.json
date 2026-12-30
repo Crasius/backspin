@@ -11,7 +11,6 @@
     "read": "Leer el objeto",
     "finish": "Finalizar la subida",
     "abort": "Cancelar la subida",
-    "sweep": "Cancelar las subidas sin terminar",
     "unfinished": "Listar las subidas sin terminar",
     "objects": "Listar los objetos del bucket",
     "delete": "Eliminar el objeto",

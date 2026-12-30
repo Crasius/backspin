@@ -1,10 +1,10 @@
 //! The upload of one clip: the video as `super::upload` sends a file, and what lies beside it.
 //!
 //! [`Transfer::upload_clip`] sends the video, then the picture, the input track and the sidecar,
-//! under `<game folder>/<file name>`, the names they have in the clips folder, or the first that is
-//! free there (`crate::target`, A name that is taken); what lies beside the video has the video's.
-//! When somebody else takes one of these names meanwhile, all of it goes under another one, and what
-//! went before stays there (`crate::journal`, What it leaves). It returns
+//! under `<game folder>/<file name>`, the names they have in the clips folder, with the mark of a name that
+//! is given once (`crate::target`); what lies beside the video has the video's. In a folder on a share it is
+//! the first name that is free. When somebody else takes that for one of the files meanwhile, all of it goes
+//! under another one, and what went before stays there (`crate::journal`, What it leaves). It returns
 //! the [`CloudCopy`] of the video, with what the target has of the files beside it.
 //!
 //! Where the target names its objects, each file names the video it belongs to (`crate::beside`,
@@ -38,7 +38,7 @@ use crate::target::{Problem, TargetError};
 use crate::verify::Verdict;
 use crate::{CloudCopy, Objects, TargetId};
 
-/// How often a clip starts over because its name was taken meanwhile (our own).
+/// How often a clip starts over because its name in a folder was taken meanwhile (our own).
 const NAMES: u32 = 3;
 
 /// A clip on its way to a target.
@@ -246,3 +246,7 @@ pub(super) fn object_name(path: &Path) -> Result<String, TransferError> {
         ))),
     }
 }
+
+#[cfg(test)]
+#[path = "clip_tests.rs"]
+mod tests;

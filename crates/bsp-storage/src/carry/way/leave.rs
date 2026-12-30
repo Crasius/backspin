@@ -10,14 +10,14 @@ use bsp_i18n::{Kept, kept};
 use bsp_model::clip::Sidecar;
 use bsp_model::ids::ClipId;
 use bsp_store::library::clip_move::step::Goal;
-use bsp_store::library::{ClipEntry, CopyPatch, patch_copy, update_sidecar};
+use bsp_store::library::{ClipEntry, update_sidecar};
 
 use super::super::ends::End;
 use super::out::keep;
 use super::unable::{Unable, unmarked, unsaved};
 use super::{To, Turn, Way};
 use crate::deletes::Deleted;
-use crate::library::unchecked;
+use crate::library::patch_own_copy;
 
 /// What became of a clip at X; with why something of it is still there.
 pub(super) enum Gone {
@@ -109,14 +109,10 @@ impl Way {
             // Its sidecar names X until it goes, so a crash in between finds the clip once more.
             return self.leave(entry, turn).map(|()| Gone::Clip(left));
         }
-        if let Deleted::Video(Some(_)) = came_to {
-            // It names what is left there, and stands for nothing.
-            unchecked(entry, &addon, copy).map_err(|error| unmarked(&error))?;
-        } else {
-            let patch = CopyPatch::Remove { addon, target: copy.target.as_str().to_owned() };
-            let patched = patch_copy(&entry.sidecar_path, entry.id, &patch);
-            patched.map_err(|error| unmarked(&error))?;
-        }
+        // One that left something behind names that, and stands for nothing.
+        let is_named = matches!(came_to, Deleted::Video(Some(_)));
+        let now = |_own| is_named.then(|| copy.clone().lost());
+        patch_own_copy(entry, &addon, copy, now).map_err(|error| unmarked(&error))?;
         Ok(Gone::Copy(left))
     }
 
@@ -197,7 +193,8 @@ impl Way {
 /// Y does not have the copy this PC made there: it counts no more, and the clip goes once more.
 fn lost(end: &dyn End, entry: &ClipEntry) -> Result<Gone, Unable> {
     if let Some(own) = end.copy_of(entry).map_err(Unable::Move)? {
-        unchecked(entry, &end.addon(), &own).map_err(|error| unmarked(&error))?;
+        patch_own_copy(entry, &end.addon(), &own, |own| Some(own.lost()))
+            .map_err(|error| unmarked(&error))?;
     }
     journal::remove(&end.journal(entry.id)).map_err(|error| unsaved(&error))?;
     Ok(Gone::Lost(kept!("carry.y_lost", name = end.name())))

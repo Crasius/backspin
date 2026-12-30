@@ -5,10 +5,12 @@
 //! to a request the test names, and the program is ended right then, so every other clip is wherever it
 //! is at that moment.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+use bsp_cloud::CloudCopy;
+use bsp_cloud::target::names;
 use bsp_cloud::target::s3::hollow::{Hold, Setup};
 use bsp_model::units::ByteSize;
 use bsp_store::library::clip_move::on_the_way;
@@ -99,7 +101,7 @@ fn crashes(name: &str, many: bool, (is_x, hold): (bool, Hold)) {
 fn is_moved(rig: &Rig, name: &str) {
     let (x, y) = (there(rig.x.endpoint()), there(rig.y.endpoint()));
     assert_eq!(x.len(), 0, "{name}: {x:?}");
-    let own: Vec<String> = rig
+    let own: BTreeSet<String> = rig
         .clips
         .iter()
         .flat_map(|(_, copy)| {
@@ -108,10 +110,11 @@ fn is_moved(rig: &Rig, name: &str) {
         })
         .collect();
     assert_eq!(y.len(), own.len(), "{name}: {y:?}");
-    assert!(own.iter().all(|own| y.contains_key(own)), "{name}: {y:?}");
+    assert_eq!(y.keys().map(|own| names::bare(own)).collect::<BTreeSet<_>>(), own, "{name}");
     for (id, copy) in &rig.clips {
-        assert_eq!(y[&copy.object], copy.size.as_bytes(), "{name}");
         let sidecar = read_listed(&rig.video(copy)).unwrap().sidecar;
+        let new = sidecar.copies.iter().find_map(|own| CloudCopy::of_addon(own, "y")).unwrap();
+        assert_eq!(y.get(&new.object), Some(&copy.size.as_bytes()), "{name}: {id}");
         let held: Vec<_> =
             sidecar.copies.iter().map(|own| (own.addon.as_str(), own.stands_for_video)).collect();
         assert_eq!(held, [("y", true)], "{name}: {id}");

@@ -7,14 +7,14 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use bsp_model::time::Clock;
+use bsp_model::time::{Clock, WallTime};
 use bsp_model::units::{Bitrate, ByteSize};
 
 use super::*;
+use crate::journal::MAX_AGE;
 use crate::limit::Limit;
-use crate::target::Guard;
-use crate::transfer::TransferError;
 use crate::transfer::test_support::{Bench, PART, bytes};
+use crate::transfer::{TransferError, sweep_leftovers};
 use crate::verify::{Crc64Nvme, Md5, Mismatch, Sent, Verdict, expected_etag, judge};
 use crate::wait::StepClock;
 
@@ -118,6 +118,43 @@ fn an_upload_to_one_folder_says_nothing_about_its_mirror() {
         let own = bench.upload(&other, &video, true).unwrap();
         assert_eq!((own.remote, own.parts_sent), (again.remote, 0), "{len}");
     }
+}
+
+/// Regression: the journal of an upload that nobody went on with ran out after the user had taken another
+/// folder, a mirror of the first with the same unfinished file in it: the sweep deleted that one. Only what
+/// went to the folder at hand goes, and a journal of an earlier build does not say where it went.
+#[test]
+fn a_journal_that_ran_out_gives_up_nothing_in_another_folder() {
+    let bench = Bench::new("share-expired");
+    let (folder, target) = share(&bench);
+    let video = bench.file("clips/cs2/clip.mp4", 3500);
+    let journals = bench.journal().parent().unwrap().to_owned();
+    let left = |place: &Path| files_under(place).len();
+    for says_where in [true, false] {
+        bench.upload(&Cut { inner: &target, at: 3 }, &video, true).unwrap_err();
+        let mirror = bench.path(if says_where { "mirror" } else { "another" });
+        fs::create_dir_all(mirror.join("cs2")).unwrap();
+        for name in files_under(&folder) {
+            fs::copy(folder.join(&name), mirror.join(&name)).unwrap();
+        }
+        let other = ShareTarget::new(&mirror.to_string_lossy(), None).unwrap().with_part_size(PART);
+        if !says_where {
+            let json = fs::read_to_string(bench.journal()).unwrap();
+            let mut before: serde_json::Value = serde_json::from_str(&json).unwrap();
+            assert!(before.as_object_mut().unwrap().remove("place").is_some());
+            fs::write(bench.journal(), before.to_string()).unwrap();
+        }
+        let now = bench.clock.wall_now().as_unix_millis() + MAX_AGE.as_millis() + 1;
+        let now = WallTime::from_unix_millis(now);
+        assert_eq!(sweep_leftovers(&other, &journals, now), Ok(0));
+        assert_eq!((left(&mirror), bench.journal().exists()), (1, false), "{says_where}");
+        fs::remove_dir_all(folder.join("cs2")).unwrap();
+    }
+    // In its own folder it goes.
+    bench.upload(&Cut { inner: &target, at: 3 }, &video, true).unwrap_err();
+    let now = bench.clock.wall_now().as_unix_millis() + MAX_AGE.as_millis() + 1;
+    assert_eq!(sweep_leftovers(&target, &journals, WallTime::from_unix_millis(now)), Ok(1));
+    assert_eq!(left(&folder), 0);
 }
 
 /// Everything under the names of `folder`, with its bytes.
@@ -353,8 +390,11 @@ impl Target for Cut<'_> {
     fn free_name(&self, name: &str) -> Result<String, TargetError> {
         self.inner.free_name(name)
     }
-    fn guard(&self) -> Guard {
-        self.inner.guard()
+    fn is_once(&self, object: &str) -> bool {
+        self.inner.is_once(object)
+    }
+    fn may_go_on(&self, object: &str) -> bool {
+        self.inner.may_go_on(object)
     }
     fn hang_up(&self) {
         self.inner.hang_up();
@@ -450,7 +490,7 @@ fn the_sweep_takes_unfinished_copies_of_ours_and_no_other_file() {
     let bench = Bench::new("share-sweep");
     let (folder, target) = share(&bench);
     fs::create_dir_all(folder.join("cs2")).unwrap();
-    let id = names::new_id();
+    let id = names::new_id().unwrap();
     let own = [
         format!("cs2/a.mp4.bsppart-{id}"),
         format!("cs2/Ace.bsppart-final.mp4.bsppart-{id}"),
@@ -583,12 +623,7 @@ fn the_test_writes_reads_back_and_removes_its_own_file() {
     let (folder, target) = share(&bench);
     assert_eq!(
         target.check(),
-        Ok(Probe {
-            can_delete: true,
-            stores_crc64nvme: true,
-            proof: Proof::Checksum,
-            guard: Guard::Condition,
-        })
+        Ok(Probe { can_delete: true, stores_crc64nvme: true, proof: Proof::Checksum })
     );
     assert_eq!(files_under(&folder), Vec::<String>::new());
     assert!(target.free_space().unwrap() > ByteSize::from_bytes(0));

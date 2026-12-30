@@ -11,23 +11,23 @@
 //!
 //! # A record without a version
 //! It is of a bucket that keeps none, or from before versions were recorded. `HeadObject` says what is
-//! there now, and only an object that is the recorded one in size, `ETag` and checksum goes: by the
-//! version it names, if it names one, else by its name. One that goes by itself, because another came in
-//! its place, has to have the recorded time too (`Last-Modified`): a program that died after such a delete
-//! asks for it again, and by then another PC may have put the very same bytes under the free name.
+//! there now:
+//! - **Under a name that was given once** that is the upload's, whatever is said of it, and it goes: by the
+//!   version it has now, else by its name.
+//! - **Under any other name**, from before names were given once, only an object goes that is the recorded
+//!   one in size, `ETag` and checksum. One that goes by itself, because another came in its place, has to
+//!   have the recorded time too (`Last-Modified`): a program that died after such a delete asks for it again,
+//!   and by then another PC may have put the very same bytes under the free name.
 //!
+//! # What may still go wrong under an old name
 //! Between that look and the delete another PC can put its own object there. Amazon S3 takes the
 //! `ETag` that was seen as a condition of the delete (`If-Match`) and refuses it then \[docs:
 //! <https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-deletes.html>\]. No other
-//! service documents one: there the moment between the two calls remains. An upload of ours takes no
-//! name that is taken, so it comes into that moment only when another PC deleted the same object in it.
-//!
-//! # A version over somebody else's
-//! Where nothing keeps a write from a name that was taken since it was found free, the object under it is
-//! only hidden, and a lifecycle rule may delete it soon. So the versions of the name are listed right after
-//! \[docs: <https://www.backblaze.com/apidocs/s3-list-object-versions>\]. The new one has to be the only one
-//! that no delete marker lies on; else it is somebody else's that was there, and the new one goes again
-//! ([`covers`]).
+//! service documents one: there the moment between the two calls remains. And a record of an earlier build
+//! may hold neither a version nor a time, so the same bytes of another PC pass for its own. Both take
+//! somebody who writes to that name after it was free, and no upload of this build does. A PC that still
+//! runs 0.7.3 does: it puts a clip under the clip's own name, over what is there, and a delete there takes
+//! every version of the name it remembers. It knows no name that was given once.
 //!
 //! The id `null` is what a bucket without versioning lists; it means the same as none.
 //!
@@ -50,8 +50,8 @@ use rusty_s3::{Bucket, S3Action as _};
 
 use super::answer::{deleted_in, error_in};
 use super::wire::Payload;
-use super::{S3Target, answer, guard, odd, replaced};
-use crate::target::{ErrorClass, Recorded, RemoteStat, TargetError};
+use super::{S3Target, over, replaced};
+use crate::target::{ErrorClass, Recorded, RemoteStat, TargetError, names};
 
 /// Objects of one `DeleteObjects` (module doc, Many at once).
 const MANY: usize = 1000;
@@ -60,27 +60,11 @@ const PROVEN: [&str; 0] = [];
 
 /// Whether many objects of `bucket` go with one call (module doc, Many at once).
 pub(super) fn is_proven(bucket: &Bucket) -> bool {
-    PROVEN.iter().any(|end| guard::host_of(bucket).ends_with(end))
+    PROVEN.iter().any(|end| over::host_of(bucket).ends_with(end))
 }
 
-/// Whether another object than `version` was the one that `object` named (module doc, A version over
-/// somebody else's).
-pub(super) fn covers(target: &S3Target, object: &str, version: &str) -> Result<bool, TargetError> {
-    const WHAT: Text = text!("call.objects");
-    let mut action = target.bucket.get_object(Some(target.wire.credentials()), "");
-    let query = action.query_mut();
-    query.insert("versions", "");
-    query.insert("prefix", object.to_owned());
-    let text = target.call(WHAT, action, &[], Payload::None)?.text(WHAT)?;
-    // The newest thousand; a prefix also matches longer names.
-    let all = answer::versions_in(&text).ok_or_else(|| odd(WHAT, text!("odd.no_object_list")))?;
-    let others = all.iter().filter(|own| own.object == object && own.id != version);
-    let (markers, objects): (Vec<_>, Vec<_>) = others.partition(|own| own.is_marker);
-    let is_deleted = |at: &str| markers.iter().any(|marker| *marker.modified >= *at);
-    Ok(objects.iter().any(|own| !is_deleted(&own.modified)))
-}
-
-/// Deletes the object `own` recorded (module doc), unless what is there now `is_another`.
+/// Deletes the object `own` recorded (module doc); one under an old name not when what is there now
+/// `is_another`.
 pub(super) fn delete(
     target: &S3Target,
     own: &Recorded,
@@ -89,13 +73,14 @@ pub(super) fn delete(
     if let Some(version) = &own.stat.version {
         return delete_one(target, &own.object, &By::Version(version));
     }
-    let now = target.head(&own.object, own.stat.crc64nvme.is_some())?;
-    if !own.stat.matches(&now) || is_another(&now) {
+    let is_ours = names::is_once(&own.object);
+    let now = target.head(&own.object, !is_ours && own.stat.crc64nvme.is_some())?;
+    if !is_ours && (!own.stat.matches(&now) || is_another(&now)) {
         return Err(replaced(text!("call.delete")));
     }
     let by = match &now.version {
         Some(version) => By::Version(version),
-        None if guard::is_amazon(&target.bucket) => By::Tag(&now.etag),
+        None if !is_ours && over::is_amazon(&target.bucket) => By::Tag(&now.etag),
         None => By::Name,
     };
     delete_one(target, &own.object, &by)

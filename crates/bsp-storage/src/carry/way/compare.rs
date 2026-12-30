@@ -16,7 +16,7 @@ use super::super::ends::End;
 use super::out::{Broken, Folder};
 use super::unable::{Unable, unmarked};
 use super::{To, Turn, Way};
-use crate::library::unchecked;
+use crate::library::patch_own_copy;
 
 #[expect(clippy::multiple_inherent_impl, reason = "how two copies of a clip are compared")]
 impl Way {
@@ -39,7 +39,8 @@ impl Way {
         let target = self.takes(end)?.target;
         if self.ask(|| target.hold(&y.video()))?.is_none() {
             // Until the clip is there again nothing counts on this one.
-            unchecked(entry, &end.addon(), &y).map_err(|error| unmarked(&error))?;
+            patch_own_copy(entry, &end.addon(), &y, |own| Some(own.lost()))
+                .map_err(|error| unmarked(&error))?;
             return Ok(Said::Gone);
         }
         let is_same = if let Some(is_same) = x.is_of_the_same_bytes(&y) {

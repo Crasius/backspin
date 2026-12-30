@@ -10,7 +10,6 @@ use std::sync::{Arc, Mutex};
 
 use bsp_cloud::secret::S3Keys;
 use bsp_cloud::settings::S3Target as Place;
-use bsp_cloud::target::Guard;
 use bsp_cloud::target::fake::{Call, ROOT};
 use bsp_cloud::target::s3::S3Target;
 use bsp_cloud::verify::Md5;
@@ -86,6 +85,16 @@ fn name_of(request: &str) -> String {
     signs.iter().fold(name.to_owned(), |name, (code, sign)| name.replace(code, sign))
 }
 
+/// The names in the bucket as people see them.
+fn bare_names(objects: &Objects) -> Vec<String> {
+    objects.lock().unwrap().keys().map(|own| bare(own)).collect()
+}
+
+/// The one video in the bucket.
+fn video_in(objects: &Objects) -> String {
+    objects.lock().unwrap().keys().find(|own| own.strip_suffix(".mp4").is_some()).unwrap().clone()
+}
+
 fn length_of(request: &str) -> usize {
     let mut lines = request.lines().filter_map(|line| line.split_once(": "));
     let length = lines.find(|(name, _)| name.eq_ignore_ascii_case("content-length"));
@@ -93,9 +102,6 @@ fn length_of(request: &str) -> usize {
 }
 
 fn answer(request: &str, objects: &BTreeMap<String, Vec<u8>>) -> (&'static str, Vec<u8>) {
-    if request.contains("versions") {
-        return ("501 Not Implemented", Vec::new());
-    }
     if request.contains("list-type=2") {
         let mut list = String::from("<ListBucketResult><IsTruncated>false</IsTruncated>");
         for (at, (name, bytes)) in objects.iter().enumerate() {
@@ -145,7 +151,7 @@ fn target_of(endpoint: &str, prefix: &str) -> Arc<S3Target> {
         ..Place::default()
     };
     let keys = S3Keys::new("test-access".to_owned(), "test-secret-0001".to_owned()).unwrap();
-    Arc::new(S3Target::new(&place, &keys, false).unwrap().guarded_by(Guard::Condition))
+    Arc::new(S3Target::new(&place, &keys, false).unwrap())
 }
 
 fn main_target() -> TargetId {
@@ -259,6 +265,34 @@ fn the_library_is_filled_from_the_bucket_and_goes_on_after_a_failure() {
     drop(fs::remove_dir_all(&dir));
 }
 
+/// A clip joins the library under the name it had, whatever mark its name in the bucket has, of this build or
+/// of the one before; its copy names the object as it is.
+#[test]
+fn a_clip_from_the_bucket_is_called_as_it_was() {
+    scratch::declare();
+    let dir = std::env::temp_dir().join(format!("bsp-s3-named-{}", std::process::id()));
+    let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
+    let objects = Objects::default();
+    let marks =
+        [(1, "Ace (x0123456789abcdef)"), (2, "Triple (a2c5baa80014e7c0)"), (3, "Clutch (2)")];
+    for (id, name) in marks {
+        let files = [("mp4", b"a whole video".to_vec()), ("json", sidecar(id, "Named"))];
+        for (extension, bytes) in files {
+            objects.lock().unwrap().insert(format!("my/test/{name}.{extension}"), bytes);
+        }
+    }
+    let steps = restored(&paths, &target_of(&bucket(&objects), "my"));
+    assert_eq!(added(&steps), Some(3), "{steps:?}");
+    let found = library::scan(&paths).remote_only;
+    for ((id, name), called) in marks.into_iter().zip(["Ace", "Triple", "Clutch (2)"]) {
+        let entry = found.iter().find(|entry| entry.id == ClipId::from_u128(id)).unwrap();
+        assert_eq!(entry.video_path.file_stem().unwrap(), called);
+        let copy = CloudCopy::on(&entry.sidecar, &main_target()).unwrap();
+        assert_eq!(copy.object, format!("my/test/{name}.mp4"));
+    }
+    drop(fs::remove_dir_all(&dir));
+}
+
 /// Regression: every clip found in a bucket joined the library as a proven copy, also one whose
 /// `ETag` says nothing about its bytes, and a proven copy is a reason to delete another one. Such a
 /// clip stays where it is, and the user hears of it.
@@ -299,7 +333,7 @@ fn a_clip_comes_back_with_everything_that_belonged_to_it() {
     let dir = std::env::temp_dir().join(format!("bsp-s3-whole-{}", std::process::id()));
     let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
     let objects = Objects::default();
-    let names = || objects.lock().unwrap().keys().cloned().collect::<Vec<_>>();
+    let names = || bare_names(&objects);
     let endpoint = bucket(&objects);
     let of_process = u128::from(std::process::id()) << 64;
     let made = |number: u128, stem: &str, title: &str| {
@@ -360,7 +394,9 @@ fn a_clip_comes_back_with_everything_that_belonged_to_it() {
     );
     assert_eq!((uploader.follow(), uploader.follow()), (1, 0));
     assert!(!names().contains(&"my/test/Old.bspinput".into()));
-    objects.lock().unwrap().insert("my/test/Old.bspinput".to_owned(), b"a track".to_vec());
+    let copy = CloudCopy::on(&read_listed(&old.video_path).unwrap().sidecar, &main_target());
+    let track = copy.unwrap().sibling("bspinput").unwrap();
+    objects.lock().unwrap().insert(track, b"a track".to_vec());
     fs::remove_dir_all(paths.clips_dir()).unwrap();
     let steps = restored(&paths, &target);
     assert_eq!(added(&steps), Some(2), "{steps:?}");
@@ -391,9 +427,9 @@ fn a_new_video_never_gets_the_track_of_the_old_one() {
     fs::write(input_path(&video), b"track").unwrap();
     let target = target_of(&bucket(&objects), "my");
     let upload = || uploader(&paths, &target).send(&video);
-    let track_is_there = || objects.lock().unwrap().contains_key("my/test/Ace.bspinput");
     upload();
-    assert!(track_is_there());
+    let first = video_in(&objects);
+    assert_eq!(bare_names(&objects)[0], "my/test/Ace.bspinput");
 
     let new = video.with_file_name("new.tmp");
     fs::write(&new, b"a part").unwrap();
@@ -405,10 +441,11 @@ fn a_new_video_never_gets_the_track_of_the_old_one() {
     };
     looks();
     upload();
-    let names = objects.lock().unwrap().keys().cloned().collect::<Vec<_>>();
-    assert_eq!(names, ["my/test/Ace (2).json", "my/test/Ace (2).mp4"], "the old one went");
-    for name in ["my/test/Ace.bspinput", "my/test/Ace (2).bspinput"] {
-        objects.lock().unwrap().insert(name.to_owned(), b"track".to_vec());
+    assert_eq!(bare_names(&objects), ["my/test/Ace.json", "my/test/Ace.mp4"], "the old one went");
+    let second = video_in(&objects);
+    assert_ne!(first, second);
+    for video in [first, second] {
+        objects.lock().unwrap().insert(video.replace(".mp4", ".bspinput"), b"track".to_vec());
     }
     looks();
     drop(fs::remove_dir_all(&dir));

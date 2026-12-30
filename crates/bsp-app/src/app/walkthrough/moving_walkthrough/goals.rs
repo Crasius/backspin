@@ -8,7 +8,7 @@ use backspin_contract::moving::{MoveAsk, MoveStand, MoveState, MoveTo};
 use bsp_model::addon::AddonId;
 use bsp_model::settings::Settings;
 use bsp_model::units::ByteSize;
-use bsp_store::library::clip_move::order::{self, Goes, Order, Stand};
+use bsp_store::library::clip_move::order::{self, Goes, Order};
 use egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
 
@@ -91,7 +91,7 @@ fn no_limit_of_storage_takes_a_clip_of_a_move() {
     let paths = world.scratch.paths();
     std::fs::create_dir_all(paths.local_dir()).unwrap();
     let (from, list) = (AddonId::new(S3).unwrap(), vec![(yard.entry(1).id, SIZE)]);
-    let own = Order { from, to: Goes::THIS_PC, delete: true, list, stand: Stand::Goes };
+    let own = Order::new(from, Goes::THIS_PC, true, list);
     order::save(&paths.clip_move_file(), Some(&own)).unwrap();
     let (mut stage, _dials, _host) = start(world, &yard, &[S3]);
     stage.until("retention's first pass", |app| {

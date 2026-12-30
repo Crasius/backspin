@@ -244,3 +244,39 @@ fn a_service_that_does_not_take_the_call_is_asked_for_each() {
         assert!(said.iter().filter_map(|own| own.as_ref().err()).all(|own| own.is(Problem::Busy)));
     }
 }
+/// Under a name that was given once whatever lies there is the upload's: the object goes though its record
+/// says other sums, another time or no version, and by its version where there is one.
+#[test]
+fn under_a_name_that_was_given_once_nothing_is_compared() {
+    const ONCE: &str = "clips/cs2/a (x0123456789abcdef).mp4";
+    for keeps_versions in [false, true] {
+        for by_itself in [false, true] {
+            let (store, target) = bucket(keeps_versions);
+            store.put(ONCE, b"one".to_vec());
+            let etag = "\"what another service said\"".to_owned();
+            let written = Some("Sun, 01 Nov 2020 00:00:00 GMT".to_owned());
+            let own = Recorded {
+                object: ONCE.to_owned(),
+                stat: RemoteStat { etag, written, ..RemoteStat::default() },
+            };
+            if by_itself { target.retire(&own) } else { target.delete(&own) }.unwrap();
+            assert_eq!((store.object(ONCE), store.versions(ONCE)), (None, Vec::new()));
+            assert_eq!(target.delete(&own).unwrap_err().problem, Problem::Missing);
+            assert_eq!(deletes(&store), 1);
+        }
+    }
+}
+
+/// Regression: a bucket began to keep versions after a copy went there. The record of that copy had a time,
+/// the object another PC put under the same name since had a version and none, and nothing was compared.
+#[test]
+fn an_object_with_a_version_is_not_the_one_from_before_there_were_any() {
+    let (store, target) = bucket(false);
+    let own = sent(&store, &target, b"one");
+    assert!(own.stat.written.is_some());
+    target.delete(&own).unwrap();
+    store.keep_versions();
+    sent(&store, &target, b"one");
+    assert_eq!(target.retire(&own).unwrap_err().problem, Problem::Replaced);
+    assert_eq!(store.versions(CLIP).len(), 1);
+}

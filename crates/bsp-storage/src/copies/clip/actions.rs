@@ -43,7 +43,7 @@ use bsp_cloud::CloudCopy;
 use bsp_cloud::pace::{Pace, Progress};
 use bsp_cloud::settings::AfterUpload;
 use bsp_cloud::source::HeldParts;
-use bsp_cloud::target::Target;
+use bsp_cloud::target::{ErrorClass, Target, there};
 use bsp_cloud::transfer::{Bringing, Transfer, TransferError, release_copy};
 use bsp_cloud::wait::StopSignal;
 use bsp_i18n::{Kept, Text, kept, t, text};
@@ -53,7 +53,7 @@ use bsp_ipc::storage::message::action::{
 use bsp_ipc::storage::message::{ClipOffer, FromStorage, Outcome};
 use bsp_model::clip::ClipCopy;
 use bsp_model::ids::ClipId;
-use bsp_store::library::{ClipEntry, CopyPatch, patch_copy, read_entry, read_listed};
+use bsp_store::library::{ClipEntry, CopyPatch, patch_copy, read_entry};
 
 use super::Site;
 use crate::beside::bring;
@@ -61,7 +61,7 @@ use crate::check::check;
 use crate::copies::asked::OnCopy;
 use crate::copies::{Place, Words, work};
 use crate::deletes::{Deleted, delete_copy};
-use crate::library::{mark_brought_back, patch_own_copy};
+use crate::library::{mark_brought_back, own_copy, patch_own_copy};
 
 /// What a download the user stopped says: while it ran, or while it waited for its turn.
 pub(in crate::copies) const STOPPED: Text = text!("clip.stopped");
@@ -140,25 +140,27 @@ fn back_label(copy: &CloudCopy, may_go: bool) -> &'static str {
 /// Deletes `copy` of the clip of `entry` on `line` (`crate::deletes`), as its sidecar names it now: a
 /// picture that was sent since goes with it, and the copy of another video stays. While the video is
 /// here the entry says first, under the clip's lock, that it stands for nothing (module doc); it
-/// stands again when nothing of the copy was deleted. Why not, for the sentence of the caller.
+/// stands again when the place says that nothing of the copy was deleted. Without an answer the copy may be
+/// gone, so nobody trusts it any more. Why not, for the sentence of the caller.
 fn delete_there(
     site: &Site,
     (entry, copy): (&ClipEntry, &CloudCopy),
     line: &dyn Target,
 ) -> Result<Deleted, Kept> {
     let addon = site.place.addon();
-    let now = read_listed(&entry.video_path).ok().filter(|now| now.id == entry.id);
-    let named = now.iter().flat_map(|now| &now.sidecar.copies).find_map(|was| {
-        let own = CloudCopy::of_addon(was, addon.as_str())?;
-        (own.target == copy.target && own.video() == copy.video()).then(|| (was.clone(), own))
-    });
     let changed = || Kept::from(text!("deletes.changed"));
-    let (stands, copy) = named.ok_or_else(changed)?;
+    let (stands, copy) = own_copy(entry, &addon, copy).ok().flatten().ok_or_else(changed)?;
     let renew = |was: ClipCopy, now: ClipCopy| {
         patch_copy(&entry.sidecar_path, entry.id, &CopyPatch::Renew { was, now })
     };
     let mut marked = None;
     if copy.verified && entry.video_path.exists() {
+        // A place that does not answer at all deletes nothing, and the copy stays the one it was.
+        if let Err(error) = there(line, &copy.object)
+            && error.class() == ErrorClass::Later
+        {
+            return Err(error.what);
+        }
         let nothing = CloudCopy { verified: false, ..copy.clone() };
         let nothing = nothing.into_copy_of(addon, &stands.label);
         let is_noted = renew(stands.clone(), nothing.clone())
@@ -170,6 +172,7 @@ fn delete_there(
     }
     delete_copy(line, entry.id, &copy).map_err(|error| {
         if let Some(nothing) = marked
+            && error.class() != ErrorClass::Later
             && let Err(error) = renew(nothing, stands)
         {
             tracing::warn!("The copy of clip {} is there and counts as none: {error}", entry.id);
@@ -192,8 +195,7 @@ fn forget_copy(
     if matches!(came_to, Deleted::Video(Some(_))) && entry.video_path.exists() {
         return Ok(Some(FromStorage::ClipChanged { clip: entry.id.to_string() }));
     }
-    let patch = CopyPatch::Remove { addon, target: copy.target.as_str().to_owned() };
-    patch_own_copy(&entry.sidecar_path, entry.id, &patch)
+    patch_own_copy(entry, &addon, copy, |_gone| None)
 }
 
 /// Downloads the video of `entry` from `copy` on `line` to its place, less what the cache has of it

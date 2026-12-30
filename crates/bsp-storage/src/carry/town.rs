@@ -9,7 +9,7 @@ use std::sync::mpsc::{Receiver, channel};
 
 use bsp_cloud::beside::digest_of;
 use bsp_cloud::target::fake::FakeTarget;
-use bsp_cloud::target::{Problem, Recorded, TargetError};
+use bsp_cloud::target::{Problem, Recorded, TargetError, names};
 use bsp_cloud::{CloudCopy, Objects, TargetId};
 use bsp_media::test_support::TempDir;
 use bsp_model::ids::ClipId;
@@ -181,8 +181,9 @@ impl Town {
 /// Whether the bytes of the clip `at` are in `target`.
 pub(crate) fn is_in(target: &FakeTarget, at: usize) -> bool {
     let name = format!("cs2/clip {at}.mp4");
-    let own = target.objects().into_iter().find(|own| own.ends_with(&name));
-    own.and_then(|own| target.object(&own)) == Some(bytes(u32::try_from(at).unwrap()))
+    let bytes = Some(bytes(u32::try_from(at).unwrap()));
+    let mut own = target.objects().into_iter().filter(|own| names::bare(own).ends_with(&name));
+    own.any(|own| target.object(&own) == bytes)
 }
 
 /// The bytes of the clip `at`: no two alike.

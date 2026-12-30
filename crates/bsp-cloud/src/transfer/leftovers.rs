@@ -12,16 +12,16 @@
 //! user may upload to the same place at this moment. So one goes only when nobody can go on with it:
 //! - this PC began it and its journal is too old to resume (`crate::journal::MAX_AGE`; the journal
 //!   goes with it, so a clip that was deleted or never came back holds nothing at the target for
-//!   longer);
+//!   longer). One that went to another folder on a share is not looked for in this one;
 //! - or it began longer ago than any PC resumes one (`OVER`), whatever became of its journal;
 //! - or it is a speed test's (`crate::measure`), which nobody resumes.
 //!
 //! Every other one stays: the clip's next try goes on with it, here or there.
 //!
 //! Not every target lists the uploads under a folder: `MinIO` answers that listing with nothing
-//! and lists by an object's whole name only \[seen in the end-to-end check\]. So an upload
-//! that starts fresh first looks at what is unfinished of its own object
-//! (`crate::transfer::upload`), which every target can list, by the same rule.
+//! and lists by an object's whole name only \[seen in the end-to-end check\]. Its server drops an upload
+//! nobody goes on with by itself, after a day unless it is set otherwise (`stale_uploads_expiry`
+//! \[docs: <https://docs.min.io/enterprise/aistor-object-store/reference/aistor-server/settings/core/>\]).
 
 use std::path::Path;
 
@@ -42,7 +42,7 @@ pub fn sweep_leftovers(
     journals: &Path,
     now: WallTime,
 ) -> Result<u32, TargetError> {
-    let expired = journal::remove_expired(journals, now);
+    let expired = journal::remove_expired(journals, target.place().as_deref(), now);
     if !expired.is_empty() {
         tracing::info!("Removed {} upload journals too old to resume.", expired.len());
     }
@@ -62,7 +62,7 @@ pub fn sweep_leftovers(
 }
 
 /// Whether nobody goes on with `upload` at `now`, by its age (module doc, Whose they are).
-pub fn is_over(upload: &Unfinished, now: WallTime) -> bool {
+fn is_over(upload: &Unfinished, now: WallTime) -> bool {
     upload.since.is_some_and(|since| {
         now.as_unix_millis().saturating_sub(since.as_unix_millis()) > OVER.as_millis()
     })
@@ -137,6 +137,7 @@ mod tests {
                 place: None,
                 name: session.object.clone(),
                 object: session.object.clone(),
+                is_once: false,
                 upload_id: session.upload_id.clone(),
                 part_size: 10,
                 file: FileStamp { size: ByteSize::from_bytes(100), modified: started },

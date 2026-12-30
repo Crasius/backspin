@@ -36,6 +36,7 @@ fn journal() -> Journal {
         place: None,
         name: NAME.to_owned(),
         object: "clips/cs2/clip.mp4".to_owned(),
+        is_once: false,
         upload_id: Some("upload-1".to_owned()),
         part_size: 1000,
         file: stamp(),
@@ -147,6 +148,7 @@ fn a_journal_holds_no_field_a_secret_could_sit_in() {
         "clip",
         "file_modified",
         "file_size",
+        "is_once",
         "name",
         "object",
         "part_size",
@@ -216,7 +218,10 @@ fn a_journal_is_the_receipt_for_the_copy_it_made_of_the_video_it_read() {
         left: Vec::new(),
     };
     let (made, mine) = (object("v1"), copy(&own.object, "v1"));
-    assert!(!own.is_receipt(&mine, &read), "it is not finished");
+    assert!(!own.is_receipt(&mine, &read), "the share did not say which file it made");
+    let once = Journal { is_once: true, ..own.clone() };
+    assert!(once.is_receipt(&copy(&own.object, "v2"), &read), "nobody else had the name");
+    assert!(!once.is_receipt(&copy("clips/cs2/other.mp4", "v1"), &read));
     own.made(&made);
     assert!(own.is_receipt(&mine, &read));
     assert!(!own.is_receipt(&mine, &video("x.mp4", "3")), "another video lies there since");

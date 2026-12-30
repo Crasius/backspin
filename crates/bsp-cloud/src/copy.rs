@@ -92,7 +92,8 @@ pub struct CloudCopy {
     pub left: Vec<Self>,
 }
 
-/// What a target said of the objects of a copy when they were stored (module doc, Its objects).
+/// What a target said of the objects of a copy: when they were stored, and of the video later (module doc, Its
+/// objects).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Objects {
     /// The version the video is, where the target keeps versions.
@@ -101,6 +102,10 @@ pub struct Objects {
     /// When it was stored, where it keeps none ([`RemoteStat::written`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub written: Option<String>,
+    /// It is not there any more. The copy stands for nothing then and still names what may lie beside it;
+    /// the clip goes up as one without a copy (`crate::plan`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gone: bool,
     /// The objects beside it by their extension.
     #[serde(default, rename = "objects", skip_serializing_if = "BTreeMap::is_empty")]
     pub beside: BTreeMap<String, Recorded>,
@@ -133,6 +138,13 @@ impl CloudCopy {
             self.left.push(before);
         }
         self
+    }
+
+    /// This copy after the target said that its video is not there.
+    #[must_use]
+    pub fn lost(mut self) -> Self {
+        self.objects.gone = true;
+        Self { verified: false, ..self }
     }
 
     /// Whether the copy is of the video as it is now: the same length and modified time.

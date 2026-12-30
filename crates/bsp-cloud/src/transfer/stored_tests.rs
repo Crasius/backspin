@@ -7,9 +7,9 @@ use super::super::test_support::{Bench, PART, bytes};
 use super::super::{ClipUpload, Transfer, TransferError};
 use super::*;
 use crate::journal::Journal;
-use crate::target::Problem;
 use crate::target::fake::{Call, FakeTarget, ROOT};
 use crate::target::share::ShareTarget;
+use crate::target::{Problem, names};
 
 /// A clip of `len` bytes that is only at `x`.
 struct Away {
@@ -92,7 +92,8 @@ impl Away {
 
     fn lies_at_y(&self) -> Option<Vec<u8>> {
         assert!(!self.bench.path("cs2/clip.mp4").exists(), "no byte of the video on this PC");
-        self.y.object(&format!("{ROOT}/cs2/clip.mp4"))
+        let is_it = |own: &String| names::bare(own) == format!("{ROOT}/cs2/clip.mp4");
+        self.y.objects().into_iter().find(is_it).and_then(|own| self.y.object(&own))
     }
 }
 
@@ -288,7 +289,6 @@ fn an_upload_that_was_finished_is_held_against_the_copy_too() {
         let mut journal = Journal::load(&away.bench.journal()).unwrap();
         journal.like = Some(away.copy.video());
         journal.file_modified = away.copy.file_modified;
-        journal.checksum = true;
         journal.proof = if len == 700 { Proof::Ahead } else { Proof::Passing };
         journal.save(&away.bench.journal()).unwrap();
         let error = away.goes().unwrap_err();

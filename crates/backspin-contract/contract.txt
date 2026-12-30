@@ -504,6 +504,7 @@ MoveState
   under_way?: Vec<ClipUnderWay>
   failed?: u64
   why?: Vec<(ClipId, String)>
+  left_there?: Option<(u64, String)>
   stand: MoveStand
   waits?: Option<String>
   is_stopping?: bool

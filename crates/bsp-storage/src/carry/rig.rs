@@ -15,7 +15,7 @@ use bsp_cloud::settings::{Addressing, S3Provider, S3Target as Place};
 use bsp_cloud::target::fake::FakeTarget;
 use bsp_cloud::target::s3::hollow::{self, Apart, Setup};
 use bsp_cloud::target::s3::{self, S3Target};
-use bsp_cloud::target::{Guard, Recorded, RemoteStat, Target};
+use bsp_cloud::target::{Recorded, RemoteStat, Target};
 use bsp_cloud::wait::{StopSignal, Timing};
 use bsp_cloud::{CloudCopy, Objects, TargetId};
 use bsp_i18n::Kept;
@@ -214,7 +214,7 @@ pub(super) fn bucket(endpoint: &str) -> S3Target {
         addressing: Addressing::Path,
     };
     let keys = S3Keys::new("key".to_owned(), "secret".to_owned()).unwrap();
-    S3Target::new(&place, &keys, false).unwrap().guarded_by(Guard::Versions)
+    S3Target::new(&place, &keys, false).unwrap()
 }
 
 type Reaches = Box<dyn Fn() -> Arc<dyn Target> + Send + Sync>;

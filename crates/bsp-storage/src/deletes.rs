@@ -4,7 +4,9 @@
 //! - **The video decides, and it goes first.** One that is not the one that was sent is somebody
 //!   else's, and then so is what lies beside it: all of it stays ([`Deleted::Replaced`]). One that is
 //!   gone is no reason to leave the rest.
-//! - **Each file beside it goes by its own record** ([`delete_beside`]). Another one in the place of the
+//! - **Beside a video whose name was given once** ([`Target::is_once`]) all of it is the clip's, also what
+//!   another PC with the same clip put there since: it goes, whatever is recorded of it.
+//! - **Elsewhere each file goes by its own record** ([`delete_beside`]). Another one in the place of the
 //!   recorded one stays, and so does one without a record, from before records were kept: a sidecar that
 //!   names the clip says nothing about what lies beside it. Only the sidecar says itself whose it is, so it
 //!   goes without a record too, and when another PC with the same clip replaced it since. It goes as the
@@ -14,10 +16,10 @@
 //!   there, and held where the place can hold it: the old one may be the last that is left. And only as
 //!   the very objects that were recorded ([`Target::retire`]): the place may be a copy of the one they were
 //!   sent to. A sidecar without a record goes then only right after its video.
-//! - **A copy that leaves in a move** goes by its records alone ([`delete_recorded`]), the sidecar too:
-//!   nobody asked for the files of another PC, and what that one wrote is not at the other place yet. Many
-//!   of them go in three steps ([`delete_copies`]): the videos, then what lies beside those the place says
-//!   are gone, then the sidecars of those that left nothing else.
+//! - **A copy that leaves in a move** goes by its records alone ([`delete_recorded`]), the sidecar too, also
+//!   beside a name that was given once: nobody asked for the files of another PC, and what that one wrote is
+//!   not at the other place yet. Many of them go in three steps ([`delete_copies`]): the videos, then what
+//!   lies beside those the place says are gone, then the sidecars of those that left nothing else.
 //! - **What nobody can tell stays**, and the user hears it ([`Deleted::Video`]). So does what the place
 //!   did not delete once the video was gone, after a second try.
 
@@ -93,15 +95,16 @@ fn delete_all(
 }
 
 /// [`delete_recorded`] of each of `copies`, all at the place `line`, in as few calls as it has for them
-/// ([`Target::delete_many`]; module doc). One that does not record all of its files, or came in the place
-/// of another one, goes by itself.
+/// ([`Target::delete_many`]; module doc). One that does not record all of its files, came in the place of
+/// another one, or has to be looked at first ([`delete_own`]), goes by itself.
 pub fn delete_copies(
     line: &dyn Target,
     copies: &[(ClipId, CloudCopy)],
 ) -> Vec<Result<Deleted, TargetError>> {
     let goes_along = |(clip, copy): &(ClipId, CloudCopy)| {
         let is_recorded = copy.left.is_empty() && copy.stored(SIDECAR).is_some();
-        is_recorded && line.names(&copy.object, *clip).unwrap_or(false)
+        let is_sure = copy.objects.version.is_some() || !line.is_once(&copy.object);
+        is_recorded && is_sure && line.names(&copy.object, *clip).unwrap_or(false)
     };
     let along: Vec<_> = copies.iter().enumerate().filter(|(_, own)| goes_along(own)).collect();
     let videos: Vec<Recorded> = along.iter().map(|(_, (_, copy))| copy.video()).collect();
@@ -241,7 +244,7 @@ fn delete_one(
         Err(error) if error.is(Problem::Replaced) => return Ok(replaced(clip)),
         Err(error) => return Err(error),
     };
-    Ok(delete_rest(line, (clip, copy), says_itself, &delete))
+    Ok(delete_rest(line, (clip, copy), (by, says_itself), &delete))
 }
 
 fn replaced(clip: ClipId) -> Deleted {
@@ -253,12 +256,13 @@ fn replaced(clip: ClipId) -> Deleted {
 fn delete_rest(
     line: &dyn Target,
     (clip, copy): (ClipId, &CloudCopy),
-    says_itself: bool,
+    (by, says_itself): (By, bool),
     delete: &Delete<'_>,
 ) -> Deleted {
+    let goes = if by == By::Move { delete_own } else { delete_beside };
     let mut is_whole = true;
     for extension in BESIDE {
-        let delete = || match delete_beside(line, copy, extension, delete) {
+        let delete = || match goes(line, copy, extension, delete) {
             Ok(false) if says_itself && extension == SIDECAR => {
                 delete_sidecar(line, clip, copy, delete)
             }
@@ -277,23 +281,55 @@ fn delete_rest(
 /// How an object goes: [`Target::delete`] or [`Target::retire`].
 pub type Delete<'a> = dyn Fn(&Recorded) -> Result<(), TargetError> + 'a;
 
-/// Deletes the file of `copy` with `extension` beside its video by its record (module doc). Whether
-/// nothing is left under its name.
+/// Deletes the file of `copy` with `extension` beside its video (module doc). Whether nothing is left under
+/// its name.
 pub fn delete_beside(
     line: &dyn Target,
     copy: &CloudCopy,
     extension: &str,
     delete: &Delete<'_>,
 ) -> Result<bool, TargetError> {
+    let once = copy.sibling(extension).filter(|object| line.is_once(object));
+    let Some(object) = once else { return delete_own(line, copy, extension, delete) };
+    let own = copy.stored(extension);
+    let gone = own.as_ref().map(|own| is_gone(delete(own))).transpose()?;
+    if let Some(gone) = gone.filter(|_| own.is_some_and(|own| own.stat.version.is_none())) {
+        return Ok(gone);
+    }
+    // A place that keeps versions has the one before when the newest is gone.
+    loop {
+        match there(line, &object) {
+            Ok(Some(stat)) => is_gone(delete(&Recorded { object: object.clone(), stat }))?,
+            // It says no more of what is not there to a key that may not list.
+            Err(error) if gone.is_some() && error.is(Problem::KeysRefused) => return Ok(true),
+            Ok(None) => return Ok(true),
+            Err(error) => return Err(error),
+        };
+    }
+}
+
+/// The same by the record of the file alone. One without a record stays, and what lies there is nobody's. A
+/// file whose name was given once goes with whatever lies there ([`Target::delete`]), so it is looked at
+/// first where no version tells it from one that came since.
+fn delete_own(
+    line: &dyn Target,
+    copy: &CloudCopy,
+    extension: &str,
+    delete: &Delete<'_>,
+) -> Result<bool, TargetError> {
     if let Some(own) = copy.stored(extension) {
+        if own.stat.version.is_none() && line.is_once(&own.object) && !line.names_objects() {
+            match there(line, &own.object)? {
+                None => return Ok(true),
+                Some(now) if !own.stat.matches(&now) => return Ok(false),
+                Some(_its_own) => {}
+            }
+        }
         return is_gone(delete(&own));
     }
-    if copy.has_none(extension) {
-        return Ok(true);
-    }
     // None where the place names its objects and has none of it.
-    let Some(object) = copy.sibling(extension) else { return Ok(true) };
-    Ok(there(line, &object)?.is_none())
+    let object = copy.sibling(extension).filter(|_| !copy.has_none(extension));
+    object.map_or(Ok(true), |object| Ok(there(line, &object)?.is_none()))
 }
 
 /// Deletes the sidecar beside the video of `copy`, which is gone, when it says that it is `clip`'s. Whether

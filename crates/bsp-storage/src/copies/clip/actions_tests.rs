@@ -398,6 +398,79 @@ fn a_copy_stands_for_nothing_before_it_is_deleted() {
     assert_eq!((stands(&away.entry), away.state()), (Some(true), (true, 1, 4, false)));
 }
 
+/// Regression: the place deleted the video and its answer was lost, and the entry stood for the video again:
+/// the automatic removal took the one on this PC on its word, and nothing was left. Without an answer the copy
+/// may be gone, so the entry stands for nothing until the place says so, and the user can delete it again. A
+/// place that does not answer at all was asked for nothing, and the copy stays the one it was.
+#[test]
+fn a_copy_stands_for_nothing_when_the_answer_to_its_delete_was_lost() {
+    let stop = StopSignal::new();
+    let delete = |away: &Away| {
+        let clip = away.entry.id.to_string();
+        run(&away.site, OnCopy::DeleteRemote, &clip, (&stop, &|_, _| {}))
+    };
+    let away = Away::new("stands-unknown", true);
+    restore(&away);
+    let offline = TargetError::new(Problem::Unreachable, "no answer");
+    away.bucket().fail_next(Call::Stat, 1, &offline);
+    delete(&away).unwrap_err();
+    assert_eq!((stands(&away.entry), away.bucket().deleted()), (Some(true), 0));
+
+    away.bucket().lose_answer(Call::Delete);
+    delete(&away).unwrap_err();
+    assert_eq!((stands(&away.entry), away.bucket().object(OBJECT)), (Some(false), None));
+    let now = away.site.entry(&away.entry.id.to_string()).unwrap();
+    let copy = away.place.copy_of(&now).unwrap();
+    let after = (AfterUpload::Remove, &(|_: &ClipEntry| true) as _);
+    release_copy(away.bucket(), &copy, after, &now, "a test").unwrap_err();
+    assert_eq!(away.state(), (true, 1, 3, false), "the video stays on this PC");
+    assert_eq!(delete(&away).unwrap().0, Outcome::Changed);
+    assert_eq!(away.state(), (true, 0, 0, false));
+}
+
+/// Regression: a copy was deleted while a cut of its clip went up. The cut was recorded in its place before the
+/// answer to the delete came, and then the delete took that record out: nothing knew of the cut any more. The
+/// same for a check that found the copy gone. What an own job recorded of the same video meanwhile goes with it.
+#[test]
+fn a_copy_that_was_recorded_meanwhile_is_not_forgotten() {
+    let stop = StopSignal::new();
+    let cases = [
+        (OnCopy::DeleteRemote, Call::Delete, true),
+        (OnCopy::DeleteRemote, Call::Delete, false),
+        (OnCopy::Check, Call::Stat, true),
+        (OnCopy::Check, Call::Stat, false),
+    ];
+    for (asked, call, is_cut) in cases {
+        let away = Away::new("recorded-meanwhile", true);
+        restore(&away);
+        if asked == OnCopy::Check {
+            away.bucket().delete(&away.copy.video()).unwrap();
+        }
+        let (entry, target) = (away.entry.clone(), away.copy.target.clone());
+        away.bucket().meanwhile(call, move |_| {
+            let now = library::read_listed(&entry.video_path).unwrap();
+            let mut copy = CloudCopy::on(&now.sidecar, &target).unwrap();
+            copy.sent.insert("jpg".to_owned(), 5);
+            if is_cut {
+                copy = CloudCopy { object: "the cut.mp4".to_owned(), verified: true, ..copy };
+            }
+            let patch = CopyPatch::Record(copy.into_copy("Backblaze B2"));
+            library::patch_copy(&entry.sidecar_path, entry.id, &patch).unwrap();
+        });
+        let clip = away.entry.id.to_string();
+        run(&away.site, asked, &clip, (&stop, &|_, _| {})).unwrap();
+        let now = away.place.copy_of(&away.site.entry(&clip).unwrap());
+        match (asked, is_cut) {
+            (_, true) => {
+                let now = now.unwrap();
+                assert_eq!((now.object.as_str(), now.verified), ("the cut.mp4", true));
+            }
+            (OnCopy::Check, false) => assert!(now.unwrap().objects.gone),
+            _ => assert_eq!(now, None),
+        }
+    }
+}
+
 /// The video of the clip is on this PC as its copy records it.
 fn restore(away: &Away) {
     let video = std::fs::File::create(&away.entry.video_path).unwrap();

@@ -9,13 +9,13 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use bsp_cloud::target::fake::{Call, FakeTarget};
 use bsp_cloud::target::share::ShareTarget;
 use bsp_cloud::target::{Problem, Recorded, RemoteRef, Target as _, TargetError};
-use bsp_i18n::text;
+use bsp_i18n::{kept, text};
 use bsp_model::clip::Sidecar;
 use bsp_store::library::clip_move::order::{Goes, Order, Out, Stand};
 use bsp_store::library::update_sidecar;
 
 use super::rig::{Bucket, addon, sidecar};
-use super::town::{Town, bytes, y};
+use super::town::{Town, bytes, until, y};
 use super::{Carrier, Shown};
 
 /// Another version of the clip `at`: as long, so its bytes alone tell.
@@ -223,7 +223,8 @@ fn a_new_copy_that_is_gone_before_the_delete_is_made_again() {
     let x = town.end("x", &town.x);
     let gone = Arc::clone(&town.y);
     x.before_delete(move || {
-        for object in gone.objects().into_iter().filter(|own| !own.ends_with(".json")) {
+        let is_video = |own: &String| gone.object(own) == Some(bytes(0));
+        for object in gone.objects().into_iter().filter(is_video) {
             let stat = gone.stat(&RemoteRef::named(object.clone())).unwrap();
             gone.delete(&Recorded { object, stat }).unwrap();
         }
@@ -345,13 +346,13 @@ fn a_file_the_place_never_deletes_ends_no_move_and_is_not_asked_for_forever() {
     assert!(!town.copy(0, "x").unwrap().verified, "and stands for nothing");
 }
 
-/// The user set up another account while the move stood: it holds, and no clip counts as arrived in a place
-/// it never went to.
+/// The user set up another account while the move stood: it waits and says so, no clip counts as arrived in a
+/// place it never went to, and it goes on by itself with the account it began with.
 #[test]
 fn a_move_goes_on_only_between_the_places_it_began_with() {
     let town = Town::new("rule-account", 2);
     town.comes("y", &town.y);
-    let (carrier, _hears) = town.carrier();
+    let (carrier, hears) = town.carrier();
     let carrier = Arc::new(carrier);
     stops_at_a_delete(&town, &carrier);
     carrier.start(town.order(y())).unwrap();
@@ -360,12 +361,10 @@ fn a_move_goes_on_only_between_the_places_it_began_with() {
     let another = Arc::new(FakeTarget::new());
     town.board.comes(Arc::new(town.end("y", &another).at("another")));
     carrier.go_on();
-    carrier.rest();
-    let shown = carrier.shown().unwrap();
-    assert!(matches!(shown.stand, Stand::Holds(_)), "{shown:?}");
+    let waits = until(&hears, |shown| shown.waits.is_some()).waits.unwrap();
+    assert_eq!(waits, kept!("carry.other_place", name = "y"));
     assert_eq!((all(&town.x), another.objects().len()), (before, 0));
     town.comes("y", &town.y);
-    carrier.go_on();
     carrier.rest();
     let shown = carrier.shown().unwrap();
     assert_eq!((shown.done, shown.stand), (2, Stand::Ended), "{:?}", shown.failed);

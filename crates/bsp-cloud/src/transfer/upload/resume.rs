@@ -49,14 +49,7 @@ impl Resuming<'_, '_, '_> {
             journal.say_left();
             return Ok(None);
         }
-        let now = self.pace.clock.wall_now();
-        let plan = PartPlan::with_part_size(stamp.size, journal.part_size)
-            .filter(|_| journal.describes(upload.target, upload.name, stamp, now))
-            .filter(|_| journal.checksum == upload.checksum)
-            .filter(|_| journal.like == self.like.map(CloudCopy::video))
-            // Its parts carry the sums of that proof.
-            .filter(|plan| journal.proof == self.proof_of(plan));
-        let Some(plan) = plan else {
+        let Some(plan) = self.plan_of(upload, stamp, &journal) else {
             tracing::info!(
                 "The upload of clip {} starts over: its file or its journal changed.",
                 upload.clip
@@ -67,7 +60,7 @@ impl Resuming<'_, '_, '_> {
         };
         let object = object_plan(upload, journal.object.clone(), &plan);
         let Some(upload_id) = journal.upload_id.clone() else {
-            if journal.object_made().is_some() {
+            if !journal.parts.is_empty() {
                 return self.finished_before(upload, stamp, plan, journal, backoff);
             }
             // Its answer may have been lost: the send looks first.
@@ -125,10 +118,28 @@ impl Resuming<'_, '_, '_> {
         Ok(Some(Start::Run(Box::new(run))))
     }
 
+    /// The parts of the journal's upload, when it is still the one of `upload`.
+    fn plan_of(
+        &self,
+        upload: &FileUpload<'_>,
+        stamp: FileStamp,
+        journal: &Journal,
+    ) -> Option<PartPlan> {
+        let now = self.pace.clock.wall_now();
+        PartPlan::with_part_size(stamp.size, journal.part_size)
+            .filter(|_| journal.describes(upload.target, upload.name, stamp, now))
+            .filter(|_| journal.checksum == upload.checksum)
+            .filter(|_| journal.like == self.like.map(CloudCopy::video))
+            // Its parts carry the sums of that proof.
+            .filter(|plan| journal.proof == self.proof_of(plan))
+            // An earlier build began it under a name that others may have by now.
+            .filter(|_| self.target.may_go_on(&journal.object))
+    }
+
     /// A journal with every part whose upload the target no longer knows, or one piece that went: the
-    /// object may have been made and the journal outlived it (`super`). It has to be the one the target
-    /// answered with (`crate::journal`, Whose the object is) and hold the journal's parts. Anything else
-    /// starts the upload over.
+    /// object may have been made and the journal outlived it (`super`). It has to be this upload's
+    /// (`crate::journal`, Whose the object is) and hold the journal's parts. Anything else starts the upload
+    /// over.
     fn finished_before(
         &self,
         upload: &FileUpload<'_>,
@@ -138,18 +149,13 @@ impl Resuming<'_, '_, '_> {
         backoff: &mut Backoff,
     ) -> Result<Option<Start>, TransferError> {
         let Some(sent) = whole(&journal) else { return Ok(None) };
-        let made = journal.object_made();
-        if made.is_none() && !self.target.names_objects() {
-            return Ok(None);
-        }
         let remote = RemoteRef::named(journal.object.clone());
         let look = || there(self.target, &remote.object);
         let Some(stat) = self.attempt_on_lane(backoff, text!("call.ask"), look)? else {
             return Ok(None);
         };
-        let version = made.and_then(|own| own.version);
-        let is_other = version.is_some() && version != stat.version;
-        if is_other || judge(&sent, &stat) != Verdict::Verified {
+        let is_ours = self.target.is_once(&journal.object) || journal.is_made(&stat);
+        if !is_ours || judge(&sent, &stat) != Verdict::Verified {
             return Ok(None);
         }
         tracing::info!(

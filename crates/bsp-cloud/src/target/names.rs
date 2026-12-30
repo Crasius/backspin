@@ -2,12 +2,9 @@
 //! (`free_among`), and whose the sidecar under a name is ([`whose`]) (`super`, A name that is given once;
 //! A name that is taken).
 
-use std::sync::atomic::{AtomicU64, Ordering};
-
 use bsp_i18n::text;
 use bsp_model::clip::Sidecar;
 use bsp_model::ids::ClipId;
-use bsp_model::time::{Clock as _, QpcClock};
 use ring::rand::{SecureRandom as _, SystemRandom};
 
 use super::{Problem, Recorded, RemoteRef, RemoteStat, Target, TargetError, read_named, there};
@@ -34,14 +31,13 @@ pub(crate) fn split(name: &str) -> (&str, &str) {
 /// `name` with a mark before its extension, in the place of the one it may have: a name nobody ever had
 /// and nobody will have (`super`, A name that is given once).
 pub fn once(name: &str) -> Result<String, TargetError> {
-    let mut id = [0; 8];
-    let failed = |_unspecified| {
-        TargetError::of_call(Problem::Busy, text!("call.begin"), text!("why.no_random"))
-    };
-    SystemRandom::new().fill(&mut id).map_err(failed)?;
+    Ok(with_mark(name, &new_id()?))
+}
+
+/// [`once`] with `id` as the mark's own digits, 16 of them.
+pub(crate) fn with_mark(name: &str, id: &str) -> String {
     let (stem, extension) = split(name);
-    let id = u64::from_be_bytes(id);
-    Ok(format!("{} ({ONCE}{id:016x}){extension}", unmarked(stem)))
+    format!("{} ({ONCE}{id}){extension}", unmarked(stem))
 }
 
 /// Whether [`once`] made `name`, or gave its mark to the video it lies beside.
@@ -78,30 +74,29 @@ const fn is_hex(own: u8) -> bool {
 }
 
 /// The first of `name` and it with ` (2)`, ` (3)`, .. whose part before the extension `is_taken` by
-/// nothing.
-pub(crate) fn free_among(name: &str, is_taken: impl Fn(&str) -> bool) -> String {
+/// nothing; one that is given once when all of them are taken.
+pub(crate) fn free_among(
+    name: &str,
+    is_taken: impl Fn(&str) -> bool,
+) -> Result<String, TargetError> {
     let (stem, extension) = split(name);
     let numbered = (2..=MOST).map(|n| format!("{stem} ({n})"));
     let free = std::iter::once(stem.to_owned()).chain(numbered).find(|stem| !is_taken(stem));
-    free.map_or_else(|| own(name), |stem| format!("{stem}{extension}"))
+    free.map_or_else(|| once(name), |stem| Ok(format!("{stem}{extension}")))
 }
 
-/// `name` with a mark that nobody else gives.
-pub(crate) fn own(name: &str) -> String {
-    let (stem, extension) = split(name);
-    format!("{stem} ({}){extension}", new_id())
+/// 64 bits of the system's random numbers, in 16 hexadecimal digits: an id nobody else ever gives.
+pub(crate) fn new_id() -> Result<String, TargetError> {
+    let mut id = [0; 8];
+    let failed = |_unspecified| {
+        TargetError::of_call(Problem::Busy, text!("call.begin"), text!("why.no_random"))
+    };
+    SystemRandom::new().fill(&mut id).map_err(failed)?;
+    Ok(format!("{:016x}", u64::from_be_bytes(id)))
 }
 
-/// An id no other call and no other program gives: the time, the process and a count (our own).
-pub(crate) fn new_id() -> String {
-    static COUNT: AtomicU64 = AtomicU64::new(0);
-    let millis = QpcClock.wall_now().as_unix_millis();
-    let count = COUNT.fetch_add(1, Ordering::Relaxed);
-    format!("{:x}{:x}{count:x}", millis & 0xff_ffff_ffff, std::process::id())
-}
-
-/// Whether `id` is one that [`new_id`] gives, here or on another PC: the time has ten digits until 2039,
-/// the process one to eight and the count one to sixteen.
+/// Whether `id` is one that [`new_id`] gives, here or on another PC, or gave in an earlier build: the time
+/// in ten digits, the process in one to eight and a count in one to sixteen.
 pub(crate) fn is_id(id: &str) -> bool {
     (12..=34).contains(&id.len()) && id.bytes().all(is_hex)
 }
@@ -193,16 +188,15 @@ mod tests {
     #[test]
     fn a_name_is_free_when_nothing_lies_under_it_with_any_extension() {
         let free = |name: &str, lying: &[&str]| {
-            free_among(name, |stem| lying.iter().any(|own| own.starts_with(&format!("{stem}."))))
+            let is_taken =
+                |stem: &str| lying.iter().any(|own| own.starts_with(&format!("{stem}.")));
+            free_among(name, is_taken).unwrap()
         };
         assert_eq!(free("p/cs2/a.b.mp4", &["p/cs2/a.b c.mp4"]), "p/cs2/a.b.mp4");
         assert_eq!(free("cs2/a.mp4", &["cs2/a.json"]), "cs2/a (2).mp4");
         assert_eq!(free("cs2/a.mp4", &["cs2/a.jpg", "cs2/a (2).mp4"]), "cs2/a (3).mp4");
         assert_eq!(free("v1.2/a", &[]), "v1.2/a", "no extension");
-        let (first, second) = (own("cs2/a.mp4"), own("cs2/a.mp4"));
-        assert!(first.starts_with("cs2/a (") && first.ends_with(").mp4"), "{first}");
-        assert_ne!(first, second);
-        let everything = free_among("a.mp4", |_| true);
-        assert!(everything.starts_with("a (") && everything.len() > "a (999).mp4".len());
+        assert!(is_once(&free_among("a.mp4", |_| true).unwrap()));
+        assert!(is_id(&new_id().unwrap()), "what the sweep of another PC takes for an id");
     }
 }

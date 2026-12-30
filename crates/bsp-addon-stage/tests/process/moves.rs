@@ -114,7 +114,7 @@ fn net_a_copy_in_another_account_is_not_there() {
     upload(&running);
     let own = library::read_entry(&video).expect(OWN);
     let mut other = own.sidecar.copies[0].clone();
-    let patch = CopyPatch::Remove { addon: other.addon.clone(), target: other.target.clone() };
+    let patch = CopyPatch::Remove { was: other.clone() };
     library::patch_copy(&own.sidecar_path, own.id, &patch).expect(OWN);
     account_id("someone@example.com").as_str().clone_into(&mut other.target);
     library::patch_copy(&own.sidecar_path, own.id, &CopyPatch::Record(other.clone())).expect(OWN);

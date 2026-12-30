@@ -8,9 +8,9 @@
 //! of one kind fail with a given error), [`FakeTarget::forget_uploads`] (the target lost its
 //! unfinished uploads), [`FakeTarget::opaque_etags`] (an `ETag` that is no MD5, as with
 //! server-side encryption) and [`FakeTarget::set_traits`], and reads what happened from
-//! [`FakeTarget::sent_parts`] and [`FakeTarget::object`]. It refuses an object under a name that is
-//! taken, as Amazon S3 does when it is asked to. It keeps no versions and its names are
-//! keys, unless [`FakeTarget::keep_versions`] or [`FakeTarget::go_by_id`] say so. Another PC does
+//! [`FakeTarget::sent_parts`] and [`FakeTarget::object`]. Its names are given once and are keys, and it
+//! keeps no versions, unless [`FakeTarget::names_as_a_folder`], [`FakeTarget::go_by_id`] or
+//! [`FakeTarget::keep_versions`] say so. The marks of its names count from 1 ([`marked`]). Another PC does
 //! something in the very moment before a call with [`FakeTarget::meanwhile`], and an answer is lost
 //! with [`FakeTarget::lose_answer`].
 
@@ -22,8 +22,8 @@ use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
 use super::{
-    ByteRange, Guard, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, Recorded,
-    RemoteRef, RemoteStat, Resume, Session, Target, TargetError, TargetTraits, Unfinished, names,
+    ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, Recorded, RemoteRef,
+    RemoteStat, Resume, Session, Target, TargetError, TargetTraits, Unfinished, names,
 };
 use crate::verify::{Crc64Nvme, Md5, bare_etag, expected_etag};
 use crate::word::Word;
@@ -43,6 +43,11 @@ pub enum Call {
 /// The root the fake puts every object under, as an S3 target puts its prefix.
 pub const ROOT: &str = "fake-root";
 
+/// The name the fake gives as its `nth` one, of an object that is to be called `name`.
+pub fn marked(name: &str, nth: u64) -> String {
+    names::with_mark(&format!("{ROOT}/{name}"), &format!("{nth:016x}"))
+}
+
 /// Something another PC does before a call of the kind.
 type Between = (Call, Box<dyn FnOnce(&FakeTarget) + Send>);
 
@@ -60,8 +65,9 @@ struct State {
     objects: BTreeMap<String, Vec<Stored>>,
     /// The versions so far, where they are kept.
     versions: Option<u32>,
-    /// An object's name is an id nobody else ever has.
-    by_id: bool,
+    names: Names,
+    /// The names given so far.
+    given: u64,
     between: Vec<Between>,
     uploads: BTreeMap<String, Upload>,
     failures: VecDeque<(Call, TargetError)>,
@@ -78,6 +84,17 @@ struct State {
     /// How many objects each call of [`Target::delete_many`] was for, where it takes many.
     many: Option<Vec<usize>>,
     hang_ups: u32,
+}
+
+/// How it names its objects.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Names {
+    /// By a name that is given once, as a bucket's.
+    Once,
+    /// By an id nobody else ever has.
+    Ids,
+    /// As the clips are called; a name may be taken.
+    Folder,
 }
 
 struct Stored {
@@ -120,6 +137,8 @@ impl State {
     /// Whether an object of `session` may take its name now.
     fn is_clear(&self, session: &Session) -> Result<(), TargetError> {
         match (self.current(&session.object), &session.over) {
+            // As a bucket does with a write that has no condition.
+            (_, None) if self.names != Names::Folder => Ok(()),
             (None, None) => Ok(()),
             (Some(now), Some(over)) if over.matches(&self.stat(now)) => Ok(()),
             (None, Some(_)) => Err(missing("object")),
@@ -174,7 +193,8 @@ impl FakeTarget {
             now: WallTime::from_unix_millis(0),
             objects: BTreeMap::new(),
             versions: None,
-            by_id: false,
+            names: Names::Once,
+            given: 0,
             between: Vec::new(),
             uploads: BTreeMap::new(),
             failures: VecDeque::new(),
@@ -224,7 +244,19 @@ impl FakeTarget {
 
     /// It takes a name for an id that only one object ever has, as a service that names each itself.
     pub fn go_by_id(&self) {
-        self.state().by_id = true;
+        self.state().names = Names::Ids;
+    }
+
+    /// It names a new object as its clip is called, else the first of ` (2)`, ` (3)`, .., refuses one under a
+    /// name that is taken, and gives every upload an id, as a folder on a share does.
+    pub fn names_as_a_folder(&self) {
+        self.state().names = Names::Folder;
+    }
+
+    /// It names new objects once again, as at first: what it was given as a folder is what an earlier build
+    /// left in a bucket.
+    pub fn names_as_a_bucket(&self) {
+        self.state().names = Names::Once;
     }
 
     /// The next call of `call` is done, and its answer does not arrive.
@@ -370,8 +402,7 @@ impl Target for FakeTarget {
     }
 
     fn check(&self) -> Result<Probe, TargetError> {
-        let (proof, guard) = (self.proof(), Guard::Condition);
-        Ok(Probe { can_delete: true, stores_crc64nvme: true, proof, guard })
+        Ok(Probe { can_delete: true, stores_crc64nvme: true, proof: self.proof() })
     }
 
     fn proof(&self) -> Proof {
@@ -386,7 +417,7 @@ impl Target for FakeTarget {
             format!("{ROOT}/{}", object.name)
         };
         let mut state = self.state();
-        let is_known = state.by_id && state.objects.contains_key(&name);
+        let is_known = state.names == Names::Ids && state.objects.contains_key(&name);
         let name = if is_known { format!("{name}#{}", state.sent_parts.len()) } else { name };
         let is_sent = object.is_single() || state.proof == Proof::Ahead;
         let checksum = object.checksum && is_sent && !state.no_checksums;
@@ -406,7 +437,7 @@ impl Target for FakeTarget {
                 .collect();
             return Ok(session(Some(resume.upload_id.clone()), held));
         }
-        if object.is_single() {
+        if object.is_single() && state.names != Names::Folder {
             return Ok(session(None, Vec::new()));
         }
         state.next_upload += 1;
@@ -554,11 +585,23 @@ impl Target for FakeTarget {
     }
 
     fn free_name(&self, name: &str) -> Result<String, TargetError> {
-        let state = self.state();
-        Ok(names::free_among(&format!("{ROOT}/{name}"), |stem| {
+        let mut state = self.state();
+        if state.names != Names::Folder {
+            state.given += 1;
+            return Ok(marked(name, state.given));
+        }
+        names::free_among(&format!("{ROOT}/{name}"), |stem| {
             let own = format!("{stem}.");
             state.objects.keys().any(|there| there.starts_with(&own))
-        }))
+        })
+    }
+
+    fn is_once(&self, object: &str) -> bool {
+        self.state().names != Names::Folder && names::is_once(object)
+    }
+
+    fn may_go_on(&self, object: &str) -> bool {
+        self.state().names == Names::Folder || names::is_once(object)
     }
 
     fn delete(&self, own: &Recorded) -> Result<(), TargetError> {
@@ -571,7 +614,8 @@ impl Target for FakeTarget {
         };
         let one = at.and_then(|at| Some((at, under.get(at)?)));
         let (at, one) = one.ok_or_else(|| missing("object"))?;
-        if !state.by_id && !own.stat.matches(&state.stat(one)) {
+        let is_once = state.names == Names::Ids || names::is_once(&own.object);
+        if !is_once && !own.stat.matches(&state.stat(one)) {
             return Err(replaced());
         }
         if let Some(under) = state.objects.get_mut(&own.object) {
@@ -579,7 +623,7 @@ impl Target for FakeTarget {
         }
         state.objects.retain(|_, under| !under.is_empty());
         state.deleted += 1;
-        Ok(())
+        state.answers(Call::Delete)
     }
 
     fn words(&self, start: &str) -> Result<Vec<Word>, TargetError> {

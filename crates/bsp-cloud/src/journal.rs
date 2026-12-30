@@ -30,16 +30,17 @@
 //! zero. A journal of an earlier build has no count and starts at zero.
 //!
 //! # Whose the object is
-//! An object that is whole is this upload's when the target said so and the journal holds that answer:
-//! the one to its only part, or to the finish ([`Journal::stored`]). One with the very same bytes proves
-//! nothing: another PC with the same clip may have put it there, and deletes it when its own clip is cut.
-//! So an upload whose last answer was lost goes up a second time, under a name of its own.
+//! Under a name that was given once an object that is whole is this upload's, whether its last answer came
+//! or not (`crate::target`, A name that is given once). In a folder on a share it is only when the share
+//! said so and it is still the very file it named then ([`Journal::made`]). One with the very same bytes
+//! proves nothing there: another PC with the same clip may have put it there, and deletes it when its own
+//! clip is cut. So an upload whose last answer was lost goes there a second time, under another name.
 //!
 //! # A receipt
-//! An upload that has to be a certain copy's video names that copy ([`Journal::like`]). So the journal of
-//! a finished one says that this PC made the object, and of which video ([`Journal::is_receipt`]). A move of
-//! clips deletes a copy only on such a word, so it keeps the journal until then
-//! (`bsp_storage::carry`).
+//! An upload that has to be a certain copy's video names that copy ([`Journal::like`]), and says whether its
+//! own name was given once. So the journal of a finished one says that this PC made the object, and of which
+//! video ([`Journal::is_receipt`]). A move of clips deletes a copy only on such a word, so it keeps the
+//! journal until then (`bsp_storage::carry`).
 //!
 //! # What it leaves
 //! A journal never deletes an object that is whole, not even one its own upload made: another PC with
@@ -63,7 +64,7 @@ use crate::{CloudCopy, TargetId};
 use bsp_model::ids::ClipId;
 use bsp_model::time::{TimeSpan, WallTime};
 
-use crate::target::{HeldPiece, PieceDone, Proof, Recorded, RemoteRef, Session};
+use crate::target::{HeldPiece, PieceDone, Proof, Recorded, RemoteRef, RemoteStat, Session};
 use crate::verify::{FileStamp, bare_etag};
 
 /// The version this build writes and reads.
@@ -109,9 +110,13 @@ pub struct Journal {
     pub proof: Proof,
     /// The finished parts by rising number, each once (module doc, A set of parts).
     pub parts: Vec<PieceDone>,
-    /// What the target answered when it made the object of the parts (module doc, Whose the object is).
+    /// The name of the object was given to this upload alone ([`crate::Target::is_once`]).
+    #[serde(default)]
+    pub is_once: bool,
+    /// Which file a share said the parts became ([`crate::target::RemoteStat::version`]; module doc, Whose
+    /// the object is).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    stored: Option<Stored>,
+    file: Option<String>,
     /// Rounds in a row that reached the parts and landed none (module doc, Rounds without
     /// progress).
     #[serde(default)]
@@ -128,14 +133,6 @@ pub struct Journal {
     pub sent: BTreeMap<String, u64>,
 }
 
-/// What a target said of an object it made.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct Stored {
-    etag: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    version: Option<String>,
-}
-
 /// What a new journal starts with.
 #[derive(Clone, Debug)]
 pub struct Opening {
@@ -144,6 +141,7 @@ pub struct Opening {
     pub place: Option<String>,
     pub name: String,
     pub object: String,
+    pub is_once: bool,
     pub upload_id: Option<String>,
     pub part_size: u64,
     pub file: FileStamp,
@@ -172,7 +170,8 @@ impl Journal {
             checksum: opening.checksum,
             proof: opening.proof,
             parts: Vec::new(),
-            stored: None,
+            is_once: opening.is_once,
+            file: None,
             stalled: 0,
             beside: BTreeMap::new(),
             objects: BTreeMap::new(),
@@ -254,25 +253,22 @@ impl Journal {
         self.stalled = 0;
     }
 
-    /// Records that the target made the object, as it answered (module doc, Whose the object is).
+    /// Records which file the share said it made (module doc, Whose the object is).
     pub fn made(&mut self, own: &RemoteRef) {
-        let etag = own.etag.clone().unwrap_or_default();
-        self.stored = Some(Stored { etag, version: own.version.clone() });
+        self.file.clone_from(&own.version);
     }
 
-    /// The object, when the target said that this upload made it (module doc, Whose the object is).
-    pub fn object_made(&self) -> Option<RemoteRef> {
-        let only = self.parts.first().filter(|_| self.upload_id.is_none());
-        let only = only.map(|part| (part.etag.clone(), part.version.clone()));
-        let of_parts = || self.stored.clone().map(|own| (own.etag, own.version));
-        let (etag, version) = only.or_else(of_parts)?;
-        Some(RemoteRef { object: self.object.clone(), etag: Some(etag), version })
+    /// Whether `now`, which lies in a folder under the object's name, is the very file the share said this
+    /// upload became.
+    pub fn is_made(&self, now: &RemoteStat) -> bool {
+        self.file.is_some() && self.file == now.version
     }
 
-    /// Whether this upload made `copy`.
+    /// Whether this upload made `copy` (module doc, Whose the object is).
     pub fn is_of(&self, copy: &CloudCopy) -> bool {
-        let made = self.object_made().filter(|_| self.target == copy.target);
-        made.is_some_and(|own| own.object == copy.object && own.version == copy.objects.version)
+        let is_its_file = || self.file.is_some() && self.file == copy.objects.version;
+        let is_named = self.target == copy.target && self.object == copy.object;
+        is_named && (self.is_once || is_its_file())
     }
 
     /// Whether this upload made `copy`, and made it of the very video `like` (module doc, A receipt).
@@ -336,16 +332,17 @@ pub fn upload_ids(dir: &Path) -> BTreeSet<String> {
 }
 
 /// Deletes the journals in `dir` that are [`Journal::expired`] at `now`: no upload resumes from
-/// one, so the sweep may abort the uploads they name (`crate::transfer::leftovers`), which are
-/// returned. One that could not be deleted is logged and stays.
-pub fn remove_expired(dir: &Path, now: WallTime) -> Vec<Session> {
+/// one, so the sweep may abort the uploads they name (`crate::transfer::leftovers`). Returned are those to
+/// `place` ([`Journal::place`]): what lies under the same name and id in another folder is not theirs. One
+/// that could not be deleted is logged and stays.
+pub fn remove_expired(dir: &Path, place: Option<&str>, now: WallTime) -> Vec<Session> {
     let mut removed = Vec::new();
     for (path, journal) in journals(dir).filter(|(_, journal)| journal.expired(now)) {
         match remove(&path) {
             Ok(()) => {
                 journal.say_left();
                 // One piece leaves no upload behind.
-                if journal.upload_id.is_some() {
+                if journal.upload_id.is_some() && journal.place.as_deref() == place {
                     removed.push(Session {
                         object: journal.object,
                         upload_id: journal.upload_id,

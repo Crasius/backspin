@@ -411,8 +411,7 @@ impl Target for SignedTarget {
 
     fn check(&self) -> Result<Probe, TargetError> {
         let _ended: Vec<String> = self.call(text!("storage.call.unfinished"), "ended", ())?;
-        let (proof, guard) = (Proof::Ahead, self.guard());
-        Ok(Probe { can_delete: true, stores_crc64nvme: false, proof, guard })
+        Ok(Probe { can_delete: true, stores_crc64nvme: false, proof: Proof::Ahead })
     }
 
     fn begin(&self, object: &ObjectPlan, resume: Option<&Resume>) -> Result<Session, TargetError> {
@@ -637,7 +636,7 @@ pub(super) fn sweep(
     journals: &Path,
     now: WallTime,
 ) -> Result<u32, TargetError> {
-    let expired = journal::remove_expired(journals, now);
+    let expired = journal::remove_expired(journals, None, now);
     if !expired.is_empty() {
         let expired = expired.len();
         tracing::info!("Removed {expired} upload journals too old to resume.");

@@ -454,11 +454,8 @@ fn the_objects_are_listed_page_by_page_under_the_prefix() {
 fn a_finish_and_every_failure_are_read_as_what_they_mean() {
     let done = "<CompleteMultipartUploadResult><ETag>&quot;abc-2&quot;</ETag>\
         </CompleteMultipartUploadResult>";
-    let is_free = || answer("404 Not Found", &[], "");
     let canned = serve(vec![
-        is_free(),
         answer("200 OK", &[], done),
-        is_free(),
         answer("200 OK", &[], "<Error><Code>InternalError</Code></Error>"),
         answer("503 Slow Down", &[("Retry-After", "7")], ""),
         answer("301 Moved Permanently", &[("Location", "http://127.0.0.1:9/elsewhere")], ""),
@@ -486,16 +483,15 @@ fn a_finish_and_every_failure_are_read_as_what_they_mean() {
     target.abort(&session).unwrap();
 
     let requests = canned.requests();
-    assert_eq!(requests.len(), 7, "one request per call, none after the redirect");
+    assert_eq!(requests.len(), 5, "one request per call, none after the redirect");
     let request = |at: usize| &requests[at];
-    assert!([0, 2].iter().all(|at| request(*at).starts_with("HEAD ")), "each finish looks first");
-    assert!(request(1).starts_with("POST "), "{}", request(1));
+    assert!(request(0).starts_with("POST "), "{}", request(0));
     let part = "<Part><PartNumber>2</PartNumber><ETag>&quot;p2&quot;</ETag>\
         <ChecksumCRC64NVME>AAAAAAAAAAI=</ChecksumCRC64NVME></Part>";
-    assert!(request(1).contains(part), "{}", request(1));
+    assert!(request(0).contains(part), "{}", request(0));
     let whole = crate::verify::crc64_to_base64(77);
-    assert!(has_header(request(1), &format!("{CHECKSUM_HEADER}: {whole}")));
-    assert!(request(6).starts_with("DELETE ") && request(6).contains("uploadId=up-1"));
+    assert!(has_header(request(0), &format!("{CHECKSUM_HEADER}: {whole}")));
+    assert!(request(4).starts_with("DELETE ") && request(4).contains("uploadId=up-1"));
 }
 
 /// Collects what the tracing macros write while it is the thread's subscriber.
@@ -647,44 +643,26 @@ fn the_connection_test_deletes_each_version_it_made() {
             answer("200 OK", &of_object, ""),
         ]
     };
-    // It takes no other object under the name, in one piece and in parts.
-    let refused = || {
-        let begun = "<InitiateMultipartUploadResult><UploadId>u-2</UploadId>\
-            </InitiateMultipartUploadResult>";
-        [
-            s3_error("412 Precondition Failed", "PreconditionFailed"),
-            answer("200 OK", &[], begun),
-            answer("200 OK", &[("ETag", "\"part\"")], ""),
-            s3_error("412 Precondition Failed", "PreconditionFailed"),
-            answer("204 No Content", &[], ""),
-        ]
-    };
     let mut steps = written("v1", "v2");
-    steps.extend(refused());
     steps.extend([answer("204 No Content", &[], ""), answer("204 No Content", &[], "")]);
     // A key that may not delete a version.
     steps.extend(written("v3", "v4"));
-    steps.extend(refused());
     steps.push(s3_error("403 Forbidden", "AccessDenied"));
     let canned = serve(steps);
     let target = target(&canned, false);
 
-    let (proof, guard) = (Proof::Checksum, Guard::Condition);
-    let may = Probe { can_delete: true, stores_crc64nvme: true, proof, guard };
+    let may = Probe { can_delete: true, stores_crc64nvme: true, proof: Proof::Checksum };
     assert_eq!(target.check(), Ok(may));
     assert_eq!(target.check(), Ok(Probe { can_delete: false, ..may }));
     let requests = canned.requests();
-    assert_eq!(requests.len(), 27);
+    assert_eq!(requests.len(), 17);
     for of_parts in &requests[3..7] {
         let is_asked = of_parts.to_ascii_lowercase().contains("x-amz-checksum-mode");
         assert_eq!(is_asked, of_parts.starts_with("HEAD "), "{of_parts}");
         assert!(!of_parts.to_ascii_lowercase().contains("content-md5"), "{of_parts}");
     }
-    let only_new = |at: usize| requests[at].to_ascii_lowercase().contains("if-none-match: *");
-    let conditions: Vec<usize> = (0..14).filter(|at| only_new(*at)).collect();
-    assert_eq!(conditions, [7, 10], "the piece and the end of the parts");
-    assert!(requests[12].contains("versionId=v1&") && requests[13].contains("versionId=v2&"));
-    assert!(requests[26].starts_with("DELETE ") && requests[26].contains("versionId=v3&"));
+    assert!(requests[7].contains("versionId=v1&") && requests[8].contains("versionId=v2&"));
+    assert!(requests[16].starts_with("DELETE ") && requests[16].contains("versionId=v3&"));
 }
 
 #[test]
@@ -805,16 +783,14 @@ fn a_part_cut_off_on_its_way_goes_again_and_the_upload_completes() {
 }
 
 /// Regression: a piece whose answer was lost went once more, and in a bucket that keeps versions there
-/// were two of it. The look finds that something is there, and the clip goes on under another name.
+/// were two of it. The look finds it under its own name, and it counts.
 #[test]
 fn a_piece_that_arrived_and_was_not_answered_does_not_go_over_it() {
     const LEN: usize = 8 << 20;
-    let [_, there] = piece_taken(LEN);
-    let canned = serve(vec![Step::Cut, there]);
+    let [[_, there], [_, again]] = [piece_taken(LEN), piece_taken(LEN)];
+    let canned = serve(vec![Step::Cut, there, again]);
     let (uploaded, waits) = upload_through(&target(&canned, false), LEN);
-    let taken = uploaded.unwrap_err();
-    assert!(matches!(taken, TransferError::Target(error) if error.is(Problem::Taken)));
-    assert_eq!(waits, 1);
+    assert_eq!((uploaded.unwrap().verdict, waits), (Verdict::Verified, 1));
     let requests = canned.requests();
     assert_eq!(requests.iter().filter(|own| own.starts_with("PUT ")).count(), 1);
 }

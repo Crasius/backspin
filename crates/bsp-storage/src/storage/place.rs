@@ -17,7 +17,7 @@ use bsp_cloud::settings::{Addressing, CloudPlayback, S3Provider, S3Target as S3S
 use bsp_cloud::target::s3::endpoint::{region_in_host, with_scheme};
 use bsp_cloud::target::s3::{self, S3Target};
 use bsp_cloud::target::share::{ShareLogin, ShareTarget};
-use bsp_cloud::target::{Problem, Proof, Target, TargetError};
+use bsp_cloud::target::{Guard, Probe, Problem, Proof, Target, TargetError};
 use bsp_cloud::verify::{bare_etag, md5_kind};
 use bsp_cloud::{CloudCopy, TargetId};
 use bsp_i18n::{Kept, Text, text};
@@ -175,7 +175,8 @@ impl Way {
             said::Target::S3(own) => {
                 let stores = check.is_some_and(|check| check.stores_crc64nvme);
                 let proof = check.map_or(Proof::Ahead, |check| check.proof);
-                let bucket = self.bucket(own, stores)?.proving(proof);
+                let guard = check.map(|check| check.guard).unwrap_or_default();
+                let bucket = self.bucket(own, stores)?.proving(proof).guarded_by(guard);
                 Reach::Bucket(Arc::new(bucket.over(&self.lines(&target))))
             }
             said::Target::Folder(own) => Reach::Folder(Arc::new(self.folder(own)?)),
@@ -220,7 +221,8 @@ impl Way {
         // A folder's checksum is read from the file itself.
         let stores_crc64nvme = probe.stores_crc64nvme || folder.is_some();
         let free = folder.and_then(|own| self.folder(&own).ok()?.free_space().ok());
-        Ok(Found { can_delete: probe.can_delete, stores_crc64nvme, proof: probe.proof, free })
+        let Probe { can_delete, proof, guard, .. } = probe;
+        Ok(Found { can_delete, stores_crc64nvme, proof, guard, free })
     }
 
     /// Whether a clip did not fit since this was asked last.
@@ -252,6 +254,7 @@ pub(super) struct Found {
     pub(super) can_delete: bool,
     pub(super) stores_crc64nvme: bool,
     pub(super) proof: Proof,
+    pub(super) guard: Guard,
     pub(super) free: Option<ByteSize>,
 }
 

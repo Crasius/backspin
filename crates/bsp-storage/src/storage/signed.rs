@@ -411,7 +411,8 @@ impl Target for SignedTarget {
 
     fn check(&self) -> Result<Probe, TargetError> {
         let _ended: Vec<String> = self.call(text!("storage.call.unfinished"), "ended", ())?;
-        Ok(Probe { can_delete: true, stores_crc64nvme: false, proof: Proof::Ahead })
+        let (proof, guard) = (Proof::Ahead, self.guard());
+        Ok(Probe { can_delete: true, stores_crc64nvme: false, proof, guard })
     }
 
     fn begin(&self, object: &ObjectPlan, resume: Option<&Resume>) -> Result<Session, TargetError> {
@@ -453,7 +454,7 @@ impl Target for SignedTarget {
             upload_id: Some(upload),
             held,
             checksum: false,
-            clip: None,
+            over: None,
         })
     }
 
@@ -527,7 +528,7 @@ impl Target for SignedTarget {
             upload_id: Some(id),
             held: Vec::new(),
             checksum: false,
-            clip: None,
+            over: None,
         };
         if object == Some(measure::OBJECT) {
             let left = speed_test::left(&self.shared.0.speed_test).map(session);
@@ -609,6 +610,14 @@ impl Target for SignedTarget {
     /// By its name alone, which the service gives to one object and never again.
     fn delete(&self, own: &Recorded) -> Result<(), TargetError> {
         self.remove(&own.object)
+    }
+
+    fn free_name(&self, name: &str) -> Result<String, TargetError> {
+        Ok(name.to_owned())
+    }
+
+    fn names_objects(&self) -> bool {
+        true
     }
 
     fn hang_up(&self) {

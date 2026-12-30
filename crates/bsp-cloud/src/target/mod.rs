@@ -21,6 +21,19 @@
 //! [`Target::delete`] take. What goes beside a video that is there already is named in full
 //! ([`ObjectPlan::is_full_name`]): the root may be another one by now.
 //!
+//! # A name that is taken
+//! Nothing is written over something that is there. Two PCs write to one place, other programs put
+//! files into a folder, and what lies under a name may be the only copy of a clip.
+//! - **A new object gets a name under which nothing lies**, whatever its extension
+//!   ([`Target::free_name`]): the one it is to have, else the first of ` (2)`, ` (3)`, .. as in the
+//!   library. So the files beside a video find their names free too.
+//! - **Somebody may take it before the upload ends.** What is there stays ([`Problem::Taken`]), and
+//!   the transfer starts over under another name. What keeps a target from it is its [`Guard`].
+//! - **What takes the place of an object says which** ([`ObjectPlan::over`]), and only that one goes.
+//!
+//! A target that names its objects by itself ([`Target::names_objects`]) takes a name for a label,
+//! and two may have the same.
+//!
 //! # Errors
 //! [`TargetError`] says what failed in the target's own words and sorts every failure into one
 //! of four classes ([`ErrorClass`]): try again later, the target refuses this setup, this clip
@@ -37,6 +50,7 @@
 mod blocks;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fake;
+pub mod names;
 pub mod s3;
 pub mod share;
 
@@ -52,6 +66,7 @@ use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
 pub use self::blocks::failure_of;
+pub use self::names::{Whose, whose};
 use crate::verify::{Md5, bare_etag};
 
 /// Bytes of one ranged read of [`read_whole`] (our own).
@@ -66,6 +81,10 @@ pub trait Target: Send + Sync {
     /// What proves the parts of an upload to it, as its last probe found it.
     fn proof(&self) -> Proof {
         Proof::Ahead
+    }
+    /// What keeps an upload from the place of another object, as its last probe found it.
+    fn guard(&self) -> Guard {
+        Guard::Condition
     }
     /// Starts an upload, or picks up the one the journal names. A `resume` the target no longer
     /// knows is [`Problem::Missing`].
@@ -120,6 +139,13 @@ pub trait Target: Send + Sync {
     ) -> Result<Box<dyn Read + Send + 'a>, TargetError> {
         Ok(Box::new(blocks::Blocks::new(self, remote, range)))
     }
+    /// The full name for a new object that is to be called `name` under the root (module doc, A name
+    /// that is taken).
+    fn free_name(&self, name: &str) -> Result<String, TargetError>;
+    /// Whether it names its objects by itself and takes a name for a label.
+    fn names_objects(&self) -> bool {
+        false
+    }
     /// Whether what lies under the name of `video` and beside it says that it is `clip`'s; asked before
     /// that video is deleted. Only a place where other programs put clips too has to look.
     fn names(&self, _video: &str, _clip: ClipId) -> Result<bool, TargetError> {
@@ -169,6 +195,7 @@ pub struct Probe {
     /// The target stores a full-object CRC64NVME and returns it.
     pub stores_crc64nvme: bool,
     pub proof: Proof,
+    pub guard: Guard,
 }
 
 /// What proves that the parts of an upload arrived as they were sent. A target is asked for no more
@@ -185,6 +212,22 @@ pub enum Proof {
     Checksum,
 }
 
+/// What keeps an upload from the place of an object that came there after the look for a free name
+/// (module doc, A name that is taken). As with [`Proof`], a target is trusted with no more than its
+/// connection test saw or its service documents.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Guard {
+    /// Nothing, so a new object gets a name that nobody else gives.
+    #[default]
+    OwnName,
+    /// Nothing either, but it keeps every object of a name as a version: one that comes after another
+    /// hides it and destroys nothing. The name is looked at right before the object is made.
+    Versions,
+    /// It makes an object only where there is none, when that is asked for.
+    Condition,
+}
+
 /// The object an upload makes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ObjectPlan {
@@ -197,9 +240,9 @@ pub struct ObjectPlan {
     pub part_size: ByteSize,
     /// The upload sends a CRC64NVME with every piece and for the whole object.
     pub checksum: bool,
-    /// The clip it belongs to; `None` for the object of a test. A target whose files other programs
-    /// can put there too replaces none of another clip.
-    pub clip: Option<ClipId>,
+    /// What the target said of the object it takes the place of; `None` for one that goes where
+    /// nothing is (module doc, A name that is taken).
+    pub over: Option<RemoteStat>,
 }
 
 impl ObjectPlan {
@@ -225,8 +268,8 @@ pub struct Session {
     /// The pieces the target holds of a resumed upload.
     pub held: Vec<HeldPiece>,
     pub checksum: bool,
-    /// The clip of its plan ([`ObjectPlan::clip`]); `None` for an upload that is only given up.
-    pub clip: Option<ClipId>,
+    /// As in its plan ([`ObjectPlan::over`]); `None` for an upload that is only given up.
+    pub over: Option<RemoteStat>,
 }
 
 /// An upload the target holds unfinished, whoever began it.
@@ -393,6 +436,8 @@ pub enum Problem {
     Missing,
     /// The object was replaced since it was stored.
     Replaced,
+    /// Another object has the name (module doc, A name that is taken).
+    Taken,
     /// A read starts at or past the object's end.
     PastEnd,
     /// The target lacks the call.
@@ -404,7 +449,9 @@ impl Problem {
         match self {
             Self::Unreachable | Self::Busy | Self::Damaged | Self::Stopped => ErrorClass::Later,
             Self::KeysRefused | Self::NoBucket | Self::BadSetup | Self::Full => ErrorClass::Refused,
-            Self::Rejected | Self::Missing | Self::Replaced | Self::PastEnd => ErrorClass::Clip,
+            Self::Rejected | Self::Missing | Self::Replaced | Self::Taken | Self::PastEnd => {
+                ErrorClass::Clip
+            }
             Self::Unsupported => ErrorClass::Unsupported,
         }
     }
@@ -431,6 +478,11 @@ impl TargetError {
         Self::new(problem, kept!("call.failed", what = what.into(), why = why.into()))
     }
 
+    /// The call `what` found another object under the name.
+    pub fn taken(what: impl Into<Kept>) -> Self {
+        Self::of_call(Problem::Taken, what, text!("why.taken"))
+    }
+
     /// The call `what` was told to stop.
     pub fn stopped(what: impl Into<Kept>) -> Self {
         Self::of_call(Problem::Stopped, what, text!("why.stopped"))
@@ -442,6 +494,15 @@ impl TargetError {
 
     pub fn is(&self, problem: Problem) -> bool {
         self.problem == problem
+    }
+}
+
+/// What `target` holds under the name `object` now, if anything.
+pub fn there(target: &dyn Target, object: &str) -> Result<Option<RemoteStat>, TargetError> {
+    match target.stat(&RemoteRef::named(object.to_owned())) {
+        Ok(stat) => Ok(Some(stat)),
+        Err(error) if error.is(Problem::Missing) => Ok(None),
+        Err(error) => Err(error),
     }
 }
 
@@ -462,11 +523,7 @@ pub fn read_named(
     object: &str,
     largest: u64,
 ) -> Result<Option<(RemoteStat, Vec<u8>)>, TargetError> {
-    let stat = match target.stat(&RemoteRef::named(object.to_owned())) {
-        Ok(stat) => stat,
-        Err(error) if error.is(Problem::Missing) => return Ok(None),
-        Err(error) => return Err(error),
-    };
+    let Some(stat) = there(target, object)? else { return Ok(None) };
     let size = stat.size.as_bytes();
     if size > largest {
         tracing::warn!("The object {object} is {size} bytes; not read.");

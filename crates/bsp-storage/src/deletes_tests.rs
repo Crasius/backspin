@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use bsp_cloud::target::RemoteRef;
 use bsp_cloud::target::fake::{Call, FakeTarget};
 use bsp_cloud::target::share::ShareTarget;
 use bsp_cloud::{Objects, TargetId};
@@ -53,6 +54,7 @@ fn send(place: &FakeTarget, (id, video): (u32, &[u8]), files: &[&str]) -> CloudC
         crc64nvme: own.stat.crc64nvme,
         uploaded: WallTime::from_unix_millis(1),
         verified: true,
+        left: Vec::new(),
     }
 }
 
@@ -197,4 +199,60 @@ fn a_folder_gives_up_the_recorded_files_alone() {
     write("mp4", b"one");
     assert_eq!(delete_copy(&share, CLIP, &copy), Ok(Deleted::Whole), "the recorded bytes");
     assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
+}
+
+/// Two copies of one clip, the second under a name of its own. What the second one came in the place
+/// of goes by its record once and leaves the second alone; what the place would not delete stays named
+/// and goes later; a file of somebody else under the old name stays, and that is said once.
+#[test]
+fn the_copy_before_goes_by_its_own_record() {
+    let away = TargetError::new(Problem::Unreachable, "no answer");
+    let place = FakeTarget::new();
+    let before = send(&place, (7, b"one"), &BESIDE);
+    let video = place.put_object("clips/Test/clip (2).mp4", b"two");
+    let sent = place.put_object("clips/Test/clip (2).json", &sidecar(7, "second"));
+    let mut now =
+        CloudCopy { object: video.object.clone(), etag: video.stat.etag, ..before.clone() };
+    now.objects.beside = BTreeMap::from([(SIDECAR.to_owned(), sent)]);
+    now.crc64nvme = video.stat.crc64nvme;
+    now = now.in_place_of(Some(before.clone()));
+
+    place.fail_next(Call::Delete, 1, &away);
+    assert_eq!(delete_left(&place, CLIP, &mut now), Err(away));
+    assert_eq!((now.left.len(), place.objects().len()), (1, 7));
+    assert_eq!(delete_left(&place, CLIP, &mut now), Ok(()));
+    let second = ["clips/Test/clip (2).json", "clips/Test/clip (2).mp4"];
+    assert_eq!((now.left.len(), place.objects()), (0, second.map(String::from).to_vec()));
+
+    // Somebody else has the old name by now.
+    now.left = vec![before.clone()];
+    place.put_object(VIDEO, b"theirs");
+    let said = delete_left(&place, CLIP, &mut now).unwrap_err();
+    assert_eq!((said.problem, now.left.len()), (Problem::Rejected, 0));
+    assert_eq!(place.object(VIDEO).unwrap(), b"theirs");
+    assert_eq!(delete_left(&place, CLIP, &mut now), Ok(()), "said once");
+
+    // The name was free again when the new one was sent: what lies there is the new one.
+    now.left = vec![CloudCopy { object: now.object.clone(), ..before }];
+    assert_eq!(delete_left(&place, CLIP, &mut now), Ok(()));
+    assert_eq!((now.left.len(), place.objects().len()), (0, 3));
+}
+
+/// The user deletes a copy whose objects before it are still there: they go with it, and while the
+/// place does not answer for them the copy stays whole.
+#[test]
+fn a_copy_takes_what_it_came_in_the_place_of_along() {
+    let away = TargetError::new(Problem::Unreachable, "no answer");
+    let place = FakeTarget::new();
+    let before = send(&place, (7, b"one"), &BESIDE);
+    let video = place.put_object("clips/Test/clip (2).mp4", b"two");
+    let mut now =
+        CloudCopy { object: video.object.clone(), etag: video.stat.etag, ..before.clone() };
+    (now.objects.beside, now.crc64nvme) = (BTreeMap::new(), video.stat.crc64nvme);
+    now = now.in_place_of(Some(before));
+    place.fail_next(Call::Delete, 1, &away);
+    assert_eq!(delete_copy(&place, CLIP, &now), Err(away));
+    assert!(place.object(&now.object).is_some());
+    assert_eq!(delete_copy(&place, CLIP, &now), Ok(Deleted::Whole));
+    assert_eq!(place.objects(), [""; 0]);
 }

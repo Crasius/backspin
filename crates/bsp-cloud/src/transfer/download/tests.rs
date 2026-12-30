@@ -11,7 +11,7 @@ use super::super::{TransferError, file_stamp};
 use super::*;
 use crate::target::fake::{Call, FakeTarget};
 use crate::target::{
-    ObjectPlan, Piece, PieceDone, Probe, Recorded, RemoteStat, Resume, Session, Target,
+    Guard, ObjectPlan, Piece, PieceDone, Probe, Recorded, RemoteStat, Resume, Session, Target,
     TargetError, TargetTraits, Unfinished,
 };
 
@@ -102,6 +102,12 @@ impl Target for Watched<'_> {
     }
     fn delete(&self, own: &Recorded) -> Result<(), TargetError> {
         self.inner.delete(own)
+    }
+    fn free_name(&self, name: &str) -> Result<String, TargetError> {
+        self.inner.free_name(name)
+    }
+    fn guard(&self) -> Guard {
+        self.inner.guard()
     }
     fn hang_up(&self) {
         self.inner.hang_up();

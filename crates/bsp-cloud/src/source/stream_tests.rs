@@ -187,10 +187,21 @@ fn held(map: &HeldMap) -> Vec<u64> {
 
 /// The maps of `stream` as they are handed out, and the end of it.
 fn maps_of(stream: &Stream) -> (mpsc::Receiver<HeldMap>, std::thread::JoinHandle<Option<Ended>>) {
+    maps_with(stream, || ())
+}
+
+/// The same with `taking`, what happens while each is taken.
+fn maps_with(
+    stream: &Stream,
+    taking: impl Fn() + Send + 'static,
+) -> (mpsc::Receiver<HeldMap>, std::thread::JoinHandle<Option<Ended>>) {
     let (sent, maps) = mpsc::channel();
     let stream = stream.clone();
-    let telling = std::thread::spawn(move || stream.tell(&|map| sent.send(map).unwrap()));
-    (maps, telling)
+    let told = move |map| {
+        taking();
+        sent.send(map).unwrap();
+    };
+    (maps, std::thread::spawn(move || stream.tell(&told)))
 }
 
 /// What a reader waits for is handed out at once, everything else a few times a second; a reader
@@ -209,10 +220,13 @@ fn a_map_comes_at_once_for_a_reader_that_waits_and_else_after_a_rest() {
 
     // A wait far in: its block's map comes although the clock stands. The block behind it does not.
     let far = stream.len() / BLOCK - 3;
+    // That one is held back until the first map is read, or it would be in it on a busy PC.
+    rig.slow.allow(Some(1));
     stream.want(Want::Waits { offset: far * BLOCK + 7, len: 16 });
     let next = maps.recv().unwrap();
     assert_ne!(next.version, first.version);
     assert_eq!(held(&next), [far]);
+    rig.slow.allow(None);
     stream.wait_for(|seen| seen.stats.held == 2 && seen.at_rest());
     assert!(maps.try_recv().is_err(), "nobody waits: it rests");
     clock.advance(TimeSpan::from_millis(150));
@@ -251,7 +265,8 @@ fn a_block_is_here_while_the_rest_of_its_run_is_on_the_line() {
     stream.close();
 }
 
-/// A line so slow that no block becomes whole: the maps go on, so the reader waits on.
+/// A line so slow that no block becomes whole: the maps go on, so the reader waits on. Each map takes
+/// a second to hand out, which is part of the rest behind it.
 #[test]
 fn bytes_that_come_slowly_are_a_sign_of_life() {
     let rig = Rig::new("sign", 20);
@@ -259,11 +274,10 @@ fn bytes_that_come_slowly_are_a_sign_of_life() {
     rig.slow.drip(1000);
     rig.slow.allow(Some(0));
     let stream = rig.stream(env_on(&clock));
-    let (maps, _telling) = maps_of(&stream);
+    let (maps, _telling) = maps_with(&stream, move || clock.advance(TimeSpan::from_secs(1)));
     let mut before = maps.recv().unwrap();
     stream.want(Want::Waits { offset: 0, len: 1 });
     for _ in 0..3 {
-        clock.advance(TimeSpan::from_secs(1));
         rig.slow.allow(Some(1));
         let next = maps.recv().unwrap();
         assert_ne!(next.version, before.version);

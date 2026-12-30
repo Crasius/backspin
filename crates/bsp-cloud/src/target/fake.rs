@@ -8,9 +8,11 @@
 //! of one kind fail with a given error), [`FakeTarget::forget_uploads`] (the target lost its
 //! unfinished uploads), [`FakeTarget::opaque_etags`] (an `ETag` that is no MD5, as with
 //! server-side encryption) and [`FakeTarget::set_traits`], and reads what happened from
-//! [`FakeTarget::sent_parts`] and [`FakeTarget::object`]. It keeps no versions and its names are
+//! [`FakeTarget::sent_parts`] and [`FakeTarget::object`]. It refuses an object under a name that is
+//! taken, as Amazon S3 does when it is asked to. It keeps no versions and its names are
 //! keys, unless [`FakeTarget::keep_versions`] or [`FakeTarget::go_by_id`] say so. Another PC does
-//! something in the very moment before a call with [`FakeTarget::meanwhile`].
+//! something in the very moment before a call with [`FakeTarget::meanwhile`], and an answer is lost
+//! with [`FakeTarget::lose_answer`].
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io::Read;
@@ -20,8 +22,8 @@ use bsp_model::time::WallTime;
 use bsp_model::units::ByteSize;
 
 use super::{
-    ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, Recorded, RemoteRef,
-    RemoteStat, Resume, Session, Target, TargetError, TargetTraits, Unfinished,
+    ByteRange, Guard, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, Recorded,
+    RemoteRef, RemoteStat, Resume, Session, Target, TargetError, TargetTraits, Unfinished, names,
 };
 use crate::verify::{Crc64Nvme, Md5, bare_etag, expected_etag};
 
@@ -55,6 +57,7 @@ struct State {
     between: Vec<Between>,
     uploads: BTreeMap<String, Upload>,
     failures: VecDeque<(Call, TargetError)>,
+    lost: Option<Call>,
     sent_parts: Vec<u32>,
     next_upload: u32,
     opaque_etags: bool,
@@ -90,6 +93,24 @@ impl State {
         }
         under.push(Stored { bytes, etag, version: version.clone() });
         version
+    }
+
+    /// Fails when the answer of this `call` is lost.
+    fn answers(&mut self, call: Call) -> Result<(), TargetError> {
+        match self.lost.take_if(|lost| *lost == call) {
+            Some(_) => Err(TargetError::new(Problem::Unreachable, "the answer was lost")),
+            None => Ok(()),
+        }
+    }
+
+    /// Whether an object of `session` may take its name now.
+    fn is_clear(&self, session: &Session) -> Result<(), TargetError> {
+        match (self.current(&session.object), &session.over) {
+            (None, None) => Ok(()),
+            (Some(now), Some(over)) if over.matches(&self.stat(now)) => Ok(()),
+            (None, Some(_)) => Err(missing("object")),
+            _ => Err(TargetError::taken("the fake")),
+        }
     }
 
     fn stat(&self, stored: &Stored) -> RemoteStat {
@@ -142,6 +163,7 @@ impl FakeTarget {
             between: Vec::new(),
             uploads: BTreeMap::new(),
             failures: VecDeque::new(),
+            lost: None,
             sent_parts: Vec::new(),
             next_upload: 0,
             opaque_etags: false,
@@ -176,6 +198,11 @@ impl FakeTarget {
     /// It takes a name for an id that only one object ever has, as a service that names each itself.
     pub fn go_by_id(&self) {
         self.state().by_id = true;
+    }
+
+    /// The next call of `call` is done, and its answer does not arrive.
+    pub fn lose_answer(&self, call: Call) {
+        self.state().lost = Some(call);
     }
 
     /// `does` happens once, right before the next call of `call` is answered: what another PC does in
@@ -305,7 +332,8 @@ impl Target for FakeTarget {
     }
 
     fn check(&self) -> Result<Probe, TargetError> {
-        Ok(Probe { can_delete: true, stores_crc64nvme: true, proof: self.proof() })
+        let (proof, guard) = (self.proof(), Guard::Condition);
+        Ok(Probe { can_delete: true, stores_crc64nvme: true, proof, guard })
     }
 
     fn proof(&self) -> Proof {
@@ -320,11 +348,13 @@ impl Target for FakeTarget {
             format!("{ROOT}/{}", object.name)
         };
         let mut state = self.state();
+        let is_known = state.by_id && state.objects.contains_key(&name);
+        let name = if is_known { format!("{name}#{}", state.sent_parts.len()) } else { name };
         let is_sent = object.is_single() || state.proof == Proof::Ahead;
         let checksum = object.checksum && is_sent && !state.no_checksums;
-        let clip = object.clip;
+        let over = object.over.clone();
         let session =
-            |upload_id, held| Session { object: name.clone(), upload_id, held, checksum, clip };
+            |upload_id, held| Session { object: name.clone(), upload_id, held, checksum, over };
         if let Some(resume) = resume {
             let upload = state.uploads.get(&resume.upload_id).ok_or_else(|| missing("upload"))?;
             let held = upload
@@ -377,11 +407,13 @@ impl Target for FakeTarget {
             upload.parts.insert(number, (bytes, etag.clone()));
             (etag, None)
         } else {
+            state.is_clear(session)?;
             let etag = etag_for(&state, &[md5], true);
             (etag.clone(), state.store(&session.object, bytes, etag))
         };
         state.sent_parts.push(number);
         self.arrived.notify_all();
+        state.answers(Call::Send)?;
         let crc64nvme = piece.crc64nvme.or(own);
         Ok(PieceDone { number, len, md5: piece.md5, etag, crc64nvme, version })
     }
@@ -415,10 +447,12 @@ impl Target for FakeTarget {
                 "the object's checksum is not the one sent",
             ));
         }
+        state.is_clear(session)?;
         let etag = etag_for(&state, &md5s, false);
         let object = upload.object.clone();
         state.uploads.remove(upload_id);
         let version = state.store(&object, bytes, etag.clone());
+        state.answers(Call::Finish)?;
         Ok(RemoteRef { object, etag: Some(etag), version })
     }
 
@@ -441,7 +475,7 @@ impl Target for FakeTarget {
                     upload_id: Some(upload_id.clone()),
                     held: Vec::new(),
                     checksum: false,
-                    clip: None,
+                    over: None,
                 },
                 since: Some(upload.since),
             })
@@ -476,6 +510,14 @@ impl Target for FakeTarget {
         let mut from = stored.bytes.get(start..).unwrap_or_default();
         from.read(into.get_mut(..wanted).unwrap_or_default())
             .map_err(|error| TargetError::new(Problem::Unreachable, error.to_string()))
+    }
+
+    fn free_name(&self, name: &str) -> Result<String, TargetError> {
+        let state = self.state();
+        Ok(names::free_among(&format!("{ROOT}/{name}"), |stem| {
+            let own = format!("{stem}.");
+            state.objects.keys().any(|there| there.starts_with(&own))
+        }))
     }
 
     fn delete(&self, own: &Recorded) -> Result<(), TargetError> {

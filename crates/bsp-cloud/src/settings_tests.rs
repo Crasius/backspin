@@ -21,6 +21,7 @@ fn s3_target(id: &str) -> CloudTarget {
             can_delete: false,
             stores_crc64nvme: true,
             proof: Proof::Ahead,
+            guard: Guard::OwnName,
         }),
     }
 }

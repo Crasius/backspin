@@ -242,7 +242,7 @@ fn session(upload_id: Option<&str>, checksum: bool) -> Session {
         upload_id: upload_id.map(str::to_owned),
         held: Vec::new(),
         checksum,
-        clip: None,
+        over: None,
     }
 }
 
@@ -330,7 +330,7 @@ fn a_resume_a_stat_and_a_ranged_read_are_read_as_what_they_mean() {
         size: ByteSize::from_bytes(3500),
         part_size: ByteSize::from_bytes(1000),
         checksum: true,
-        clip: None,
+        over: None,
     };
     let resume = Resume { upload_id: "up-1".to_owned() };
 
@@ -439,8 +439,11 @@ fn the_objects_are_listed_page_by_page_under_the_prefix() {
 fn a_finish_and_every_failure_are_read_as_what_they_mean() {
     let done = "<CompleteMultipartUploadResult><ETag>&quot;abc-2&quot;</ETag>\
         </CompleteMultipartUploadResult>";
+    let is_free = || answer("404 Not Found", &[], "");
     let canned = serve(vec![
+        is_free(),
         answer("200 OK", &[], done),
+        is_free(),
         answer("200 OK", &[], "<Error><Code>InternalError</Code></Error>"),
         answer("503 Slow Down", &[("Retry-After", "7")], ""),
         answer("301 Moved Permanently", &[("Location", "http://127.0.0.1:9/elsewhere")], ""),
@@ -468,15 +471,16 @@ fn a_finish_and_every_failure_are_read_as_what_they_mean() {
     target.abort(&session).unwrap();
 
     let requests = canned.requests();
-    assert_eq!(requests.len(), 5, "one request per call, none after the redirect");
+    assert_eq!(requests.len(), 7, "one request per call, none after the redirect");
     let request = |at: usize| &requests[at];
-    assert!(request(0).starts_with("POST "), "{}", request(0));
+    assert!([0, 2].iter().all(|at| request(*at).starts_with("HEAD ")), "each finish looks first");
+    assert!(request(1).starts_with("POST "), "{}", request(1));
     let part = "<Part><PartNumber>2</PartNumber><ETag>&quot;p2&quot;</ETag>\
         <ChecksumCRC64NVME>AAAAAAAAAAI=</ChecksumCRC64NVME></Part>";
-    assert!(request(0).contains(part), "{}", request(0));
+    assert!(request(1).contains(part), "{}", request(1));
     let whole = crate::verify::crc64_to_base64(77);
-    assert!(has_header(request(0), &format!("{CHECKSUM_HEADER}: {whole}")));
-    assert!(request(4).starts_with("DELETE ") && request(4).contains("uploadId=up-1"));
+    assert!(has_header(request(1), &format!("{CHECKSUM_HEADER}: {whole}")));
+    assert!(request(6).starts_with("DELETE ") && request(6).contains("uploadId=up-1"));
 }
 
 /// Collects what the tracing macros write while it is the thread's subscriber.
@@ -628,26 +632,44 @@ fn the_connection_test_deletes_each_version_it_made() {
             answer("200 OK", &of_object, ""),
         ]
     };
+    // It takes no other object under the name, in one piece and in parts.
+    let refused = || {
+        let begun = "<InitiateMultipartUploadResult><UploadId>u-2</UploadId>\
+            </InitiateMultipartUploadResult>";
+        [
+            s3_error("412 Precondition Failed", "PreconditionFailed"),
+            answer("200 OK", &[], begun),
+            answer("200 OK", &[("ETag", "\"part\"")], ""),
+            s3_error("412 Precondition Failed", "PreconditionFailed"),
+            answer("204 No Content", &[], ""),
+        ]
+    };
     let mut steps = written("v1", "v2");
+    steps.extend(refused());
     steps.extend([answer("204 No Content", &[], ""), answer("204 No Content", &[], "")]);
     // A key that may not delete a version.
     steps.extend(written("v3", "v4"));
+    steps.extend(refused());
     steps.push(s3_error("403 Forbidden", "AccessDenied"));
     let canned = serve(steps);
     let target = target(&canned, false);
 
-    let proof = Proof::Checksum;
-    assert_eq!(target.check().unwrap(), Probe { can_delete: true, stores_crc64nvme: true, proof });
-    assert_eq!(target.check().unwrap(), Probe { can_delete: false, stores_crc64nvme: true, proof });
+    let (proof, guard) = (Proof::Checksum, Guard::Condition);
+    let may = Probe { can_delete: true, stores_crc64nvme: true, proof, guard };
+    assert_eq!(target.check(), Ok(may));
+    assert_eq!(target.check(), Ok(Probe { can_delete: false, ..may }));
     let requests = canned.requests();
-    assert_eq!(requests.len(), 17);
+    assert_eq!(requests.len(), 27);
     for of_parts in &requests[3..7] {
         let is_asked = of_parts.to_ascii_lowercase().contains("x-amz-checksum-mode");
         assert_eq!(is_asked, of_parts.starts_with("HEAD "), "{of_parts}");
         assert!(!of_parts.to_ascii_lowercase().contains("content-md5"), "{of_parts}");
     }
-    assert!(requests[7].contains("versionId=v1&") && requests[8].contains("versionId=v2&"));
-    assert!(requests[16].starts_with("DELETE ") && requests[16].contains("versionId=v3&"));
+    let only_new = |at: usize| requests[at].to_ascii_lowercase().contains("if-none-match: *");
+    let conditions: Vec<usize> = (0..14).filter(|at| only_new(*at)).collect();
+    assert_eq!(conditions, [7, 10], "the piece and the end of the parts");
+    assert!(requests[12].contains("versionId=v1&") && requests[13].contains("versionId=v2&"));
+    assert!(requests[26].starts_with("DELETE ") && requests[26].contains("versionId=v3&"));
 }
 
 #[test]
@@ -688,7 +710,7 @@ fn an_upload_in_parts_refused_with_its_checksum_begins_without_and_stays_without
         size: ByteSize::from_bytes(3500),
         part_size: ByteSize::from_bytes(1000),
         checksum: true,
-        clip: None,
+        over: None,
     };
     let session = target.begin(&plan, None).unwrap();
     assert_eq!((session.upload_id.as_deref(), session.checksum), (Some("up-2"), false));
@@ -744,6 +766,10 @@ fn piece_taken(len: usize) -> [Step; 2] {
     ]
 }
 
+fn not_there() -> Step {
+    answer("404 Not Found", &[], "")
+}
+
 /// A part cut off while its bytes are on their way fails as a failure that may pass, goes
 /// again after the back-off, and the upload completes (the "connection aborted" seen with B2).
 #[test]
@@ -751,13 +777,27 @@ fn a_part_cut_off_on_its_way_goes_again_and_the_upload_completes() {
     // Larger than a socket's buffers, so the cut comes while the body is still being written.
     const LEN: usize = 8 << 20;
     let [taken, head] = piece_taken(LEN);
-    let canned = serve(vec![Step::Cut, taken, head]);
+    let canned = serve(vec![Step::Cut, not_there(), taken, head]);
     let (uploaded, waits) = upload_through(&target(&canned, false), LEN);
     assert_eq!(uploaded.unwrap().verdict, Verdict::Verified);
     assert_eq!(waits, 1, "one back-off after the cut");
     let requests = canned.requests();
-    assert_eq!(requests.len(), 3, "the cut PUT, the PUT again and the HEAD");
-    assert!(requests[0].starts_with("PUT ") && requests[1].starts_with("PUT "));
+    let methods: Vec<_> = requests.iter().filter_map(|own| own.split(' ').next()).collect();
+    assert_eq!(methods, ["PUT", "HEAD", "PUT", "HEAD"], "it looks before it sends again");
+}
+
+/// Regression: a piece whose answer was lost went once more, and in a bucket that keeps versions there
+/// were two of it. The look finds that it is there.
+#[test]
+fn a_piece_that_arrived_and_was_not_answered_does_not_go_again() {
+    const LEN: usize = 8 << 20;
+    let [_, there] = piece_taken(LEN);
+    let [_, head] = piece_taken(LEN);
+    let canned = serve(vec![Step::Cut, there, head]);
+    let (uploaded, waits) = upload_through(&target(&canned, false), LEN);
+    assert_eq!((uploaded.unwrap().verdict, waits), (Verdict::Verified, 1));
+    let requests = canned.requests();
+    assert_eq!(requests.iter().filter(|own| own.starts_with("PUT ")).count(), 1);
 }
 
 /// A part whose answer never comes times out instead of holding its lane forever, goes again,
@@ -766,12 +806,12 @@ fn a_part_cut_off_on_its_way_goes_again_and_the_upload_completes() {
 fn a_part_the_target_never_answers_times_out_goes_again_and_the_upload_completes() {
     const LEN: usize = 4000;
     let [taken, head] = piece_taken(LEN);
-    let mut canned = serve(vec![Step::Hold, taken, head]);
+    let mut canned = serve(vec![Step::Hold, not_there(), taken, head]);
     let holds = std::mem::replace(&mut canned.holding, mpsc::channel().1);
     let endpoint = format!("http://127.0.0.1:{}", canned.port);
     let target = dialling(&endpoint, false, Some(holds)).unwrap();
     let (uploaded, waits) = upload_through(&target, LEN);
     assert_eq!(uploaded.unwrap().verdict, Verdict::Verified);
     assert_eq!(waits, 1, "one back-off after the timeout");
-    assert_eq!(canned.requests().len(), 3);
+    assert_eq!(canned.requests().len(), 4);
 }

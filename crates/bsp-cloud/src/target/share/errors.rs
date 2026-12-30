@@ -28,8 +28,10 @@ mod code {
     pub(super) const NETWORK_ACCESS_DENIED: i32 = 65;
     pub(super) const BAD_NET_NAME: i32 = 67;
     pub(super) const INVALID_PASSWORD: i32 = 86;
+    pub(super) const FILE_EXISTS: i32 = 80;
     pub(super) const DISK_FULL: i32 = 112;
     pub(super) const SEM_TIMEOUT: i32 = 121;
+    pub(super) const ALREADY_EXISTS: i32 = 183;
     pub(super) const NO_NET_OR_BAD_PATH: i32 = 1203;
     pub(super) const SESSION_CREDENTIAL_CONFLICT: i32 = 1219;
     pub(super) const NO_NETWORK: i32 = 1222;
@@ -48,6 +50,7 @@ pub(crate) fn of_io(error: &io::Error, what: impl Into<Kept>) -> TargetError {
         Some(code::DISK_FULL | code::HANDLE_DISK_FULL) => kept!("share.full"),
         Some(code::SESSION_CREDENTIAL_CONFLICT) => kept!("share.other_user"),
         Some(code::LOGON_FAILURE | code::INVALID_PASSWORD) => kept!("share.wrong_login"),
+        Some(code::FILE_EXISTS | code::ALREADY_EXISTS) => kept!("why.taken"),
         _ => error.to_string().into(),
     };
     TargetError::of_call(problem_of(error), what, why)
@@ -57,6 +60,7 @@ pub(crate) fn of_io(error: &io::Error, what: impl Into<Kept>) -> TargetError {
 pub(crate) fn problem_of(error: &io::Error) -> Problem {
     match error.raw_os_error() {
         Some(code::FILE_NOT_FOUND | code::PATH_NOT_FOUND) => Problem::Missing,
+        Some(code::FILE_EXISTS | code::ALREADY_EXISTS) => Problem::Taken,
         Some(
             code::ACCESS_DENIED
             | code::NETWORK_ACCESS_DENIED

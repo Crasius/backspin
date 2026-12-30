@@ -178,8 +178,8 @@ impl<'a> Painter<'a> {
         at: egui::Id,
         own: (&'d Added, &'d About, &'d Node),
     ) -> (Drawer<'d, 'a>, Id) {
-        let (added, about, _) = own;
-        let id = view_id(at, added, about);
+        let (added, about, node) = own;
+        let id = view_id(at, (added, about), Some(node));
         let nest = Nest::around(added, self.nest.as_ref());
         let mut d = Hand::view(self, own, (theme::palette(ui.ctx()), id), nest);
         d.stage.place = seen(ui);
@@ -232,7 +232,7 @@ impl Painter<'_> {
         let nest = Nest::around(added, self.nest.as_ref());
         let is_filled = fills_its_room(&added.contribution.place);
         let room = if is_filled { Room::Filled } else { Room::Its };
-        let id = view_id(ui.scope_id(), added, about);
+        let id = view_id(ui.scope_id(), (added, about), Some(node));
         self.nested(ui, OneView { added, about, node, nest, id, room, is_resting: false });
     }
 
@@ -354,7 +354,7 @@ impl Painter<'_> {
                 ui_widgets::within(ui, below, |ui| self.node(ui, added, about, node));
             });
         } else {
-            let salt = view_id(ui.scope_id(), added, about);
+            let salt = view_id(ui.scope_id(), (added, about), node);
             let area = page::area("page of an add-on").id_salt(eid(salt));
             let id = scrolling::known(ui, eid(salt));
             scrolling::show_carried(area, ui, (id, false), |ui| {
@@ -546,6 +546,13 @@ pub(crate) fn seen(ui: &Ui) -> bsp_view::Size {
 }
 
 /// What a view's state in egui's memory hangs on.
-fn view_id(at: egui::Id, added: &Added, about: &About) -> Id {
-    Id::of(at.with((&added.addon, &added.contribution.id, about)))
+fn view_id(at: egui::Id, (added, about): (&Added, &About), node: Option<&Node>) -> Id {
+    root_id(Id::of(at.with((&added.addon, &added.contribution.id, about))), node)
+}
+
+/// The id of `node`, which is all that a view with this id shows. With another key it is another one:
+/// the page of another player begins where nobody typed or scrolled.
+pub(crate) fn root_id(id: Id, node: Option<&Node>) -> Id {
+    let key = node.map(|node| node.key.as_str()).filter(|key| !key.is_empty());
+    key.map_or(id, |key| id.with(key))
 }

@@ -12,7 +12,7 @@ use backspin_contract::{Blob, encode};
 
 use super::components::{self, Instance};
 use super::held::{self, Local};
-use super::{Draw, Owners, Program, owned, passed_over, points, subject, with};
+use super::{Draw, Owners, Program, owned, passed_over, points, reads, subject, with};
 use crate::action::Handler;
 
 /// A view on the screen.
@@ -114,11 +114,33 @@ pub(super) fn show(
 /// The place is gone. Whoever heard the start of a drag in it hears that nothing comes of it, and
 /// with the last view of a contribution the user has left it.
 pub(super) fn hide(program: &Rc<dyn Program>, view: ViewId) {
+    let Some(name) = close(view) else { return };
+    let is_left = with(|own| own.views.borrow().values().all(|own| own.name != name));
+    if let Some(handler) = program.closes(&name).filter(|_| is_left) {
+        handler.run(&name, Value::None);
+    }
+}
+
+/// Closes every view of the sheet `name`.
+pub(super) fn close_all(name: &str) {
+    let all: Vec<ViewId> = with(|own| {
+        let views = own.views.borrow();
+        views.iter().filter(|(_, own)| own.name == name).map(|(view, _)| *view).collect()
+    });
+    for view in all {
+        close(view);
+    }
+}
+
+/// Ends all that is in a view, and says of which contribution it was.
+fn close(view: ViewId) -> Option<String> {
     let gone = with(|own| {
         own.ahead.borrow_mut().remove(&view);
+        own.stale.borrow_mut().remove(&view);
         own.views.borrow_mut().remove(&view)
     });
-    let Some(Live { grips, name, subject, mut instances, .. }) = gone else { return };
+    let Live { grips, name, subject, mut instances, .. } = gone?;
+    reads::forget(view);
     components::put_away(&name, &subject, &mut instances);
     components::leave(instances.into_values());
     points::begins(view);
@@ -127,10 +149,7 @@ pub(super) fn hide(program: &Rc<dyn Program>, view: ViewId) {
         let hand = HandAt { grip, phase: Phase::Cancel, ..HandAt::default() };
         handler.run(&name, Value::Hand(hand));
     }
-    let is_left = with(|own| own.views.borrow().values().all(|own| own.name != name));
-    if let Some(handler) = program.closes(&name).filter(|_| is_left) {
-        handler.run(&name, Value::None);
-    }
+    Some(name)
 }
 
 pub(super) fn act(view: ViewId, revision: u64, action: u32, value: Value) {
@@ -201,13 +220,12 @@ pub(super) fn draw(view: ViewId) {
     });
     let Some((draw, subject, owners)) = found else { return };
     let mut handlers = Vec::new();
-    with(|own| {
-        own.drawing.set(Some(view));
-        own.reads_words.set(None);
-    });
+    with(|own| own.drawing.set(Some(view)));
     held::begin_names(view);
     points::begins(view);
+    let before = reads::begin();
     let mut content = owned(owners, || draw(&subject, &mut handlers));
+    reads::end(view, before);
     points::ends();
     held::end_names(view, &mut content, &mut handlers);
     with(|own| {

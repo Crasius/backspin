@@ -8,9 +8,12 @@
 mod ask;
 mod components;
 mod held;
+mod names;
 mod notes;
+mod owners;
 mod points;
 pub(crate) mod program;
+mod reads;
 mod subject;
 mod tasks;
 #[cfg(test)]
@@ -42,13 +45,18 @@ use crate::view::Draft;
 use crate::words::Learned;
 pub use ask::Ask;
 pub(crate) use ask::{call, work, work_only};
-pub(crate) use components::{Owned, Owners, appear, nearest, owned, owners, stand, stand_in_place};
+pub(crate) use components::{Described, appear, stand, stood};
 pub(crate) use held::{
-    close_sheet, injected, keep_instance, live, local, name_here, only_reads, open_sheet,
-    rows_handler, rows_of, scoped,
+    close_sheet, injected, keep_instance, live, local, only_reads, open_sheet, rows_handler,
+    rows_of,
 };
-pub(crate) use notes::{log, misused, out_of_place, say_once, warn_once};
+pub(crate) use names::{begin_row, end_row, name_here, scoped};
+pub(crate) use notes::{log, misused, misused_outside, out_of_place, say_once, warn_once};
+pub(crate) use owners::{Owned, Owners, nearest, owned, owners};
 pub(crate) use points::gifts;
+#[cfg(test)]
+use reads::readers;
+pub(crate) use reads::{Source, changed, reads};
 pub(crate) use subject::is_about_the_same;
 use tasks::is_at_work;
 use tasks::{Awake, Job, Waiting, done, poll, progress};
@@ -127,20 +135,17 @@ pub(crate) struct Runtime {
     drawing: Cell<Option<ViewId>>,
     /// The values in the app that the view being drawn has named, and the room its names stand in.
     lives: RefCell<Vec<Rc<RefCell<Draft>>>>,
-    scope: RefCell<String>,
-    lines: RefCell<components::Lines>,
+    names: RefCell<names::Names>,
     /// The component a place shows, by the place's name, while it is not open.
     put_away: RefCell<BTreeMap<String, components::PutAway>>,
     /// Whose handler runs or whose view is drawn, besides the add-on itself.
     owners: RefCell<Option<Owners>>,
     stale: RefCell<BTreeSet<ViewId>>,
-    readers: RefCell<BTreeMap<Outside, BTreeSet<ViewId>>>,
+    reads: RefCell<reads::Reads>,
     readings: RefCell<Vec<points::Reading>>,
     words: Cell<InUse>,
     /// Every language it was asked in, so a switch back finds the same one.
     learned: RefCell<Vec<&'static Learned>>,
-    /// The view that is known to read words, so that its next word says nothing new.
-    reads_words: Cell<Option<ViewId>>,
     instances: RefCell<BTreeMap<TypeId, Rc<dyn Any>>>,
     sheets: RefCell<BTreeMap<String, Rc<OpenSheet>>>,
     /// What was warned of, so a wall of clips says it once; at most `MOST_WARNED`.
@@ -152,18 +157,6 @@ pub(crate) struct Runtime {
 /// Something that was worked out of values and is worked out again when one of them changes.
 pub(crate) trait Forgets {
     fn forget(&self);
-}
-
-/// Something outside the add-on that a view can read.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Outside {
-    Clips,
-    Settings,
-    Running,
-    Words,
-    Storage,
-    Day,
-    Guests,
 }
 
 fn with<R>(use_it: impl FnOnce(&Runtime) -> R) -> R {
@@ -359,25 +352,21 @@ fn outside_changed(changed: &Changed) {
         crate::services::every::changed(clips);
     }
     if *changed == Changed::Language {
-        with(|own| {
-            own.words.set(InUse::Unasked);
-            own.reads_words.set(None);
-        });
+        with(|own| own.words.set(InUse::Unasked));
     }
-    let outside = match changed {
-        Changed::Clips(_) => Outside::Clips,
-        Changed::Settings => Outside::Settings,
-        Changed::Running => Outside::Running,
-        Changed::Language => Outside::Words,
-        Changed::Storage => Outside::Storage,
-        Changed::Day => Outside::Day,
-        Changed::Guests => Outside::Guests,
+    let source = match changed {
+        Changed::Clips(_) => Source::Clips,
+        Changed::Settings => Source::Settings,
+        Changed::Running => Source::Running,
+        Changed::Language => Source::Words,
+        Changed::Storage => Source::Storage,
+        Changed::Day => Source::Day,
+        Changed::Guests => Source::Guests,
         // Only this add-on writes what it saved, and it tells its readers itself.
         Changed::Saved(_) => return,
         Changed::Newer => return passed_over("a change"),
     };
-    let readers = with(|own| own.readers.borrow_mut().remove(&outside)).unwrap_or_default();
-    redraw(readers);
+    reads::changed(&source);
 }
 
 /// The view that is being drawn right now.
@@ -391,6 +380,7 @@ pub(crate) fn redraw(views: impl IntoIterator<Item = ViewId>) {
     for view in views {
         let memo = with(|own| own.memos.borrow_mut().remove(&view));
         if let Some(memo) = memo {
+            reads::forget(view);
             if let Some(memo) = memo.upgrade() {
                 memo.forget();
             }
@@ -410,14 +400,12 @@ pub(crate) fn work_out<T>(
     let id = id.unwrap_or_else(|| ViewId(u64::MAX - next()));
     let before = with(|own| {
         own.memos.borrow_mut().insert(id, memo);
-        own.reads_words.set(None);
         own.drawing.replace(Some(id))
     });
+    let read_before = reads::begin();
     let result = work();
-    with(|own| {
-        own.reads_words.set(None);
-        own.drawing.set(before);
-    });
+    reads::end(id, read_before);
+    with(|own| own.drawing.set(before));
     (id, result)
 }
 
@@ -426,30 +414,29 @@ pub(crate) fn say(message: FromAddon) {
     with(|own| own.out.borrow_mut().push(message));
 }
 
-/// Whoever is drawn right now is drawn again when `outside` changes.
-fn reads(outside: Outside) {
-    if let Some(view) = drawing() {
-        with(|own| own.readers.borrow_mut().entry(outside).or_default().insert(view));
-    }
-}
-
-/// [`reads`] for the clips the add-on holds itself.
-pub(crate) fn reads_clips() {
-    reads(Outside::Clips);
+/// What was worked out under the name `id` is gone.
+pub(crate) fn forget_memo(id: ViewId) {
+    // It can go with its thread, when there is no runtime any more.
+    let _gone = CURRENT.try_with(|own| {
+        if let Ok(own) = own.try_borrow() {
+            own.memos.borrow_mut().remove(&id);
+            own.reads.borrow_mut().forget(id);
+        }
+    });
 }
 
 /// Asks for a fact; a view that asks is drawn again when the fact changes.
 pub(crate) fn ask(question: Question) -> Answer {
-    let outside = match &question {
+    let source = match &question {
         Question::Clip(_) | Question::Clips(_) | Question::OnWall { .. } | Question::Described => {
-            Some(Outside::Clips)
+            Some(Source::Clips)
         }
-        Question::Settings { .. } | Question::HasSecret(_) => Some(Outside::Settings),
-        Question::Running => Some(Outside::Running),
-        Question::Words => Some(Outside::Words),
-        Question::Storage => Some(Outside::Storage),
-        Question::Now => Some(Outside::Day),
-        Question::Guests(_) => Some(Outside::Guests),
+        Question::Settings { .. } | Question::HasSecret(_) => Some(Source::Settings),
+        Question::Running => Some(Source::Running),
+        Question::Words => Some(Source::Words),
+        Question::Storage => Some(Source::Storage),
+        Question::Now => Some(Source::Day),
+        Question::Guests(_) => Some(Source::Guests),
         // What was recorded changes only with its clip, and the view is about that.
         Question::Offset(_)
         | Question::Saved(_)
@@ -457,8 +444,8 @@ pub(crate) fn ask(question: Question) -> Answer {
         | Question::AboutInput(_)
         | Question::Input { .. } => None,
     };
-    if let Some(outside) = outside {
-        reads(outside);
+    if let Some(source) = source {
+        reads(source);
     }
     if let Question::Saved(name) = &question
         && let Some(value) = with(|own| own.unsent.borrow().get(name).cloned())

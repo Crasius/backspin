@@ -442,3 +442,16 @@ fn who_is_left_hears_it_once_and_with_the_last_view() {
     assert_eq!(left(&mut app), 1, "once for both views of it");
     assert!(app.place(&Place::Quick, Subject::None).sees("Open it"), "it starts anew");
 }
+
+/// Regression: a page that was opened again and again left a reader behind each time, and all of them
+/// were gone through with the next change.
+#[test]
+fn a_view_that_is_gone_reads_nothing() {
+    begin();
+    for view in 1..=3 {
+        show(ViewId(view));
+        assert_eq!(run::readers(), 1);
+        run::handle(ToAddon::Hide(ViewId(view)));
+    }
+    assert_eq!(run::readers(), 0);
+}

@@ -9,10 +9,11 @@ use backspin_contract::view::{
 
 use super::hands::Trigger;
 use super::live::Flag;
+use super::sent::waits;
 use super::style::{Painted, Paints, Style};
 use super::when::{Changes, Condition};
-use super::{IntoView, View, counted};
-use crate::action::{Action, Carried, Handler, Moved, both, erase_drop, parts};
+use super::{IntoView, counted};
+use crate::action::{Action, Carried, Handler, Hears, Moved, both, erase_drop, parts};
 
 /// Where the look and the handlers of something stand while it is being made. A number of an action
 /// is the place of its handler here, until the tree is put together.
@@ -33,10 +34,7 @@ fn takes<A: Alive>(own: &mut A) -> &mut Takes {
     look.takes.get_or_insert_default()
 }
 
-fn takes_carried<A: Alive, T: 'static, M: 'static>(
-    own: &mut A,
-    action: impl Action<T, Carried, M>,
-) {
+fn takes_carried<A: Alive, T: 'static, M: 'static>(own: &mut A, action: impl Hears<T, Carried, M>) {
     let read = |own: Dropped| {
         let (others, spot) = (own.others, own.spot);
         own.item.map(|item| Carried { item, others, spot })
@@ -126,7 +124,7 @@ pub trait Alive: Painted {
     fn on<G: Trigger, T: 'static, M: 'static>(
         mut self,
         trigger: G,
-        reaction: impl Action<T, G::Brings, M>,
+        reaction: impl Hears<T, G::Brings, M>,
     ) -> Self {
         let (handler, does) = parts(reaction);
         react(&mut self, trigger.into_gesture(), handler, does);
@@ -155,9 +153,8 @@ pub trait Alive: Painted {
     /// `.drags_as(chip(&own.name))`. No hand reaches it there.
     #[must_use]
     fn drags_as(mut self, what: impl IntoView) -> Self {
-        let what: View = what.into_view();
         let parts = self.parts();
-        parts.look.drags_as = Some(Box::new(what.into_node(parts.handlers)));
+        parts.look.drags_as = Some(Box::new(waits(what.into_view(), parts.handlers)));
         self
     }
 
@@ -167,7 +164,7 @@ pub trait Alive: Painted {
     fn takes_items<T: 'static, M: 'static>(
         mut self,
         says: impl Into<String>,
-        action: impl Action<T, Carried, M>,
+        action: impl Hears<T, Carried, M>,
     ) -> Self {
         takes(&mut self).items = says.into();
         takes_carried(&mut self, action);
@@ -188,7 +185,7 @@ pub trait Alive: Painted {
     fn takes_order<T: 'static, M: 'static>(
         mut self,
         says: impl Into<String>,
-        action: impl Action<T, Carried, M>,
+        action: impl Hears<T, Carried, M>,
     ) -> Self {
         takes(&mut self).beside = says.into();
         takes_carried(&mut self, action);
@@ -220,7 +217,7 @@ pub trait Alive: Painted {
     fn takes_clips<T: 'static, M: 'static>(
         mut self,
         says: impl Fn(usize) -> String,
-        action: impl Action<T, Vec<ClipId>, M>,
+        action: impl Hears<T, Vec<ClipId>, M>,
     ) -> Self {
         takes(&mut self).clips = counted(says);
         let read =
@@ -235,7 +232,7 @@ pub trait Alive: Painted {
     fn takes_moved_clips<T: 'static, M: 'static>(
         mut self,
         says: impl Fn(usize) -> String,
-        action: impl Action<T, Moved, M>,
+        action: impl Hears<T, Moved, M>,
     ) -> Self {
         takes(&mut self).moves = counted(says);
         let read = |own: Dropped| own.from.map(|from| Moved { clips: own.clips, from });
@@ -317,9 +314,8 @@ fn react(
 }
 
 fn opens_over<A: Alive>(mut own: A, above: Above, what: impl IntoView) -> A {
-    let what: View = what.into_view();
     let parts = own.parts();
-    let node = what.into_node(parts.handlers);
+    let node = waits(what.into_view(), parts.handlers);
     parts.look.above = Some(Box::new(Above { node, ..above }));
     own
 }

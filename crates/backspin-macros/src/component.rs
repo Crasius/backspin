@@ -1,8 +1,8 @@
 //! `#[component]`: what a struct's fields say of a part of a view, as a `new(..)` with its inputs and
 //! a method for everything that can be left out.
 
-use proc_macro2::TokenStream;
-use quote::quote;
+use proc_macro2::{TokenStream, TokenTree};
+use quote::{ToTokens, quote, quote_spanned};
 use syn::spanned::Spanned;
 use syn::{
     Attribute, Expr, Field, Fields, FieldsNamed, GenericArgument, Ident, ItemStruct, Meta,
@@ -11,8 +11,10 @@ use syn::{
 
 /// What a field is, by the name of its type.
 enum Role {
-    /// `State<T>`: it begins with this and stays with the component.
+    /// `State<T>`: it begins with its default and stays with the component.
     State,
+    /// `Memo<T>`: it begins empty and stays with the component.
+    Memo,
     /// `Output<T>`: who listens gets this.
     Output(Type),
     /// `Option<T>`, or anything with a `#[default(..)]`: a method takes this.
@@ -24,8 +26,24 @@ struct Part {
     name: Ident,
     kind: Type,
     role: Role,
-    default: Option<TokenStream>,
+    default: Start,
     docs: Vec<Attribute>,
+}
+
+/// What a field begins with.
+#[derive(Clone)]
+enum Start {
+    Unsaid,
+    /// `#[default]`
+    Default,
+    /// `#[default(..)]`
+    Is(Expr),
+}
+
+impl Part {
+    fn is_remembered(&self) -> bool {
+        matches!(self.role, Role::State | Role::Memo)
+    }
 }
 
 pub(crate) fn write(mut input: ItemStruct) -> syn::Result<TokenStream> {
@@ -33,9 +51,11 @@ pub(crate) fn write(mut input: ItemStruct) -> syn::Result<TokenStream> {
     let (name, visibility) = (&input.ident, &input.vis);
     let (impls, types, wheres) = input.generics.split_for_impl();
     let (new, methods) = (new(name, visibility, &parts), methods(visibility, &parts));
-    let states = parts.iter().filter(|part| matches!(part.role, Role::State));
-    let states: Vec<_> = states.map(|part| &part.name).collect();
-    let remembers = !states.is_empty();
+    let another = another(&parts);
+    let states: Vec<_> = parts.iter().filter(|part| part.is_remembered()).collect();
+    let (names, kinds): (Vec<_>, Vec<_>) = states.iter().map(|own| (&own.name, &own.kind)).unzip();
+    let places = (0..names.len()).map(syn::Index::from);
+    let memos = states.iter().filter(|own| matches!(own.role, Role::Memo)).map(|own| &own.name);
     Ok(quote! {
         #input
 
@@ -45,8 +65,9 @@ pub(crate) fn write(mut input: ItemStruct) -> syn::Result<TokenStream> {
             #(#methods)*
         }
 
+        #[allow(unused_variables, clippy::unused_unit, reason = "it may remember nothing")]
         impl #impls ::backspin::component::Made for #name #types #wheres {
-            const REMEMBERS: bool = #remembers;
+            type States = (#(#kinds,)*);
 
             fn place(&self) -> &::backspin::component::Place {
                 &self.place_in_view
@@ -56,9 +77,19 @@ pub(crate) fn write(mut input: ItemStruct) -> syn::Result<TokenStream> {
                 &mut self.place_in_view
             }
 
-            fn remember(&mut self, before: &Self) {
-                #(self.#states = ::core::clone::Clone::clone(&before.#states);)*
+            fn states(&self) -> Self::States {
+                (#(::core::clone::Clone::clone(&self.#names),)*)
             }
+
+            fn go_on_with(&mut self, states: &Self::States) {
+                #(self.#names = ::core::clone::Clone::clone(&states.#places);)*
+            }
+
+            fn forget_memos(&self) {
+                #(self.#memos.forget();)*
+            }
+
+            #another
         }
     })
 }
@@ -78,28 +109,30 @@ fn parts(input: &mut ItemStruct) -> syn::Result<Vec<Part>> {
 }
 
 fn part(field: &mut Field) -> syn::Result<Part> {
-    let mut default = None;
+    let mut default = Start::Unsaid;
     for attribute in field.attrs.extract_if(.., |own| own.path().is_ident("default")) {
-        default = Some(match &attribute.meta {
-            Meta::Path(_) => quote! { ::core::default::Default::default() },
-            Meta::List(own) => {
-                let value: Expr = own.parse_args()?;
-                quote! { #value }
-            }
+        default = match &attribute.meta {
+            Meta::Path(_) => Start::Default,
+            Meta::List(own) => Start::Is(own.parse_args()?),
             Meta::NameValue(own) => {
                 return Err(syn::Error::new_spanned(own, "write it as `#[default(..)]`"));
             }
-        });
+        };
     }
+    let has_default = !matches!(default, Start::Unsaid);
     let kind = field.ty.clone();
     let role = match inside(&kind) {
         Some(("State", _)) => Role::State,
-        Some(("Output", _)) if default.is_some() => {
+        Some(("Output", _)) if has_default => {
             return Err(syn::Error::new_spanned(field, "an `Output` begins without a listener"));
         }
+        Some(("Memo", _)) if has_default => {
+            return Err(syn::Error::new_spanned(field, "a `Memo` begins empty"));
+        }
+        Some(("Memo", _)) => Role::Memo,
         Some(("Output", value)) => Role::Output(value.unwrap_or_else(|| parse_quote!(()))),
         Some(("Option", Some(value))) => Role::Optional(value),
-        _ if default.is_some() => Role::Optional(kind.clone()),
+        _ if has_default => Role::Optional(kind.clone()),
         _ => Role::Input,
     };
     let name = field.ident.clone().unwrap_or_else(|| Ident::new("field", field.span()));
@@ -115,7 +148,7 @@ fn part(field: &mut Field) -> syn::Result<Part> {
 fn inside(kind: &Type) -> Option<(&'static str, Option<Type>)> {
     let Type::Path(path) = kind else { return None };
     let last = path.path.segments.last()?;
-    let known = ["State", "Output", "Option", "Binding", "Vec", "String", "View"];
+    let known = ["State", "Memo", "Output", "Option", "Binding", "Vec", "String", "View"];
     let name = known.into_iter().find(|name| last.ident == name)?;
     let PathArguments::AngleBracketed(inside) = &last.arguments else { return Some((name, None)) };
     let value = inside.args.iter().find_map(|own| match own {
@@ -130,7 +163,7 @@ fn given(kind: &Type, name: &Ident) -> (TokenStream, TokenStream) {
     let is_view = |own: &Type| matches!(inside(own), Some(("View", None)));
     match inside(kind) {
         Some(("Binding", Some(value))) => (
-            quote! { &impl ::backspin::state::Bind<#value> },
+            quote! { &impl ::backspin::state::Changeable<#value> },
             quote! { ::backspin::component::Binding::to(#name) },
         ),
         Some(("Vec", Some(value))) if is_view(&value) => (
@@ -157,6 +190,19 @@ fn given(kind: &Type, name: &Ident) -> (TokenStream, TokenStream) {
     }
 }
 
+/// What is asked for where a field of this type can be left out, and how it becomes an `Option`.
+fn given_or_not(kind: &Type, name: &Ident) -> (TokenStream, TokenStream) {
+    let (asked, value) = given(kind, name);
+    match inside(kind) {
+        Some(("View", None)) => (asked, quote! { ::backspin::component::some_view(#name) }),
+        Some(("Vec", Some(_))) => (asked, quote! { ::core::option::Option::Some(#value) }),
+        _ => (
+            quote! { impl ::backspin::component::Optional<#kind> },
+            quote! { ::backspin::component::Optional::optional(#name) },
+        ),
+    }
+}
+
 /// `new(..)` with the inputs, in the order of the fields.
 fn new(name: &Ident, visibility: &Visibility, parts: &[Part]) -> TokenStream {
     let inputs = || parts.iter().filter(|part| matches!(part.role, Role::Input));
@@ -169,18 +215,10 @@ fn new(name: &Ident, visibility: &Visibility, parts: &[Part]) -> TokenStream {
         quote! { let #name: #kind = #value; }
     });
     // Before the inputs go into the struct: a default can look at them.
-    let begun = parts.iter().filter_map(|Part { name, kind, role, default, .. }| {
-        let start = default.clone();
-        let start = start.unwrap_or_else(|| quote! { ::core::default::Default::default() });
-        let value = match role {
-            Role::Input => return None,
-            Role::State => quote! { ::backspin::State::new(#start) },
-            Role::Optional(own) if matches!(inside(own), Some(("String", None))) => {
-                quote! { ::core::convert::Into::into(#start) }
-            }
-            Role::Output(_) | Role::Optional(_) => start,
-        };
-        Some(quote! { let #name: #kind = #value; })
+    let others = parts.iter().filter(|part| !matches!(part.role, Role::Input));
+    let begun = others.map(|part| {
+        let (Part { name, kind, .. }, start) = (part, start(part, parts, &quote! {}));
+        quote! { let #name: #kind = #start; }
     });
     let names = parts.iter().map(|part| &part.name);
     let doc = format!("A `{name}`, to stand in a view.");
@@ -197,40 +235,144 @@ fn new(name: &Ident, visibility: &Visibility, parts: &[Part]) -> TokenStream {
     }
 }
 
+/// What a field begins with. The default can name fields before it, of which it gets copies: from
+/// `this`, `self.`, or from the variables of their names.
+fn start(part: &Part, parts: &[Part], this: &TokenStream) -> TokenStream {
+    let value = match &part.default {
+        Start::Unsaid | Start::Default => quote! { ::core::default::Default::default() },
+        Start::Is(value) => {
+            let named = named(value, parts).into_iter();
+            let is_text = matches!(inside(&part.kind), Some(("String", None)));
+            let value = if is_text {
+                quote! { ::core::convert::Into::into(#value) }
+            } else {
+                quote! { #value }
+            };
+            let copies = named.map(|name| {
+                quote! { let #name = ::core::clone::Clone::clone(&#this #name); }
+            });
+            quote! { { #(#copies)* #value } }
+        }
+    };
+    match part.role {
+        Role::State => quote! { ::backspin::State::new(#value) },
+        _ => value,
+    }
+}
+
+/// The fields that `value` names.
+fn named<'a>(value: &Expr, parts: &'a [Part]) -> Vec<&'a Ident> {
+    fn names(tokens: TokenStream, found: &mut Vec<Ident>) {
+        for token in tokens {
+            match token {
+                TokenTree::Ident(name) => found.push(name),
+                TokenTree::Group(group) => names(group.stream(), found),
+                TokenTree::Punct(_) | TokenTree::Literal(_) => {}
+            }
+        }
+    }
+    let mut found = Vec::new();
+    names(value.to_token_stream(), &mut found);
+    parts.iter().map(|part| &part.name).filter(|name| found.contains(name)).collect()
+}
+
+/// Another one with the same inputs. Each has to be `Clone`, which the compiler says by its name.
+fn another(parts: &[Part]) -> TokenStream {
+    let copied = parts.iter().filter(|part| !part.is_remembered()).map(|Part { name, kind, .. }| {
+        let message = format!(
+            "`{name}` is an input of a component, so it must be `Clone`: the same row can stand in \
+             two views"
+        );
+        let copy = quote_spanned! { kind.span() => copy(&self.#name) };
+        quote! {
+            let #name: #kind = {
+                #[diagnostic::on_unimplemented(
+                    message = #message,
+                    label = "`{Self}` is not `Clone`",
+                    note = "write `#[derive(Clone)]` over the type, or take an `Rc` of it"
+                )]
+                trait Input {
+                    fn copied(&self) -> Self;
+                }
+                #[diagnostic::do_not_recommend]
+                impl<T: ::core::clone::Clone> Input for T {
+                    fn copied(&self) -> Self {
+                        ::core::clone::Clone::clone(self)
+                    }
+                }
+                fn copy<T: Input>(input: &T) -> T {
+                    input.copied()
+                }
+                #copy
+            };
+        }
+    });
+    let begun = parts.iter().filter(|part| part.is_remembered()).map(|part| {
+        let (Part { name, kind, .. }, start) = (part, start(part, parts, &quote! {}));
+        quote! { let #name: #kind = #start; }
+    });
+    let names = parts.iter().map(|part| &part.name);
+    quote! {
+        fn another(&self) -> Self {
+            let place_in_view = ::core::clone::Clone::clone(&self.place_in_view);
+            #(#copied)*
+            #(#begun)*
+            Self { #(#names,)* place_in_view }
+        }
+    }
+}
+
 /// A method for each field that can be left out.
 fn methods(visibility: &Visibility, parts: &[Part]) -> Vec<TokenStream> {
     let method = |Part { name, kind, role, docs, .. }: &Part| {
         let is_option = matches!(inside(kind), Some(("Option", Some(_))));
         let (asked, value) = match role {
             Role::Output(value) => {
+                let is_plain = matches!(value, Type::Tuple(own) if own.elems.is_empty());
+                let hears = if is_plain {
+                    quote! { Action }
+                } else {
+                    quote! { Hears }
+                };
                 return Some(quote! {
                     #(#docs)*
                     #[must_use]
                     #visibility fn #name<Listener: 'static, Way>(
                         mut self,
-                        listener: impl ::backspin::action::Action<Listener, #value, Way>,
+                        listener: impl ::backspin::action::#hears<Listener, #value, Way>,
                     ) -> Self {
-                        self.#name = ::backspin::component::Output::to(listener);
+                        self.#name = ::backspin::component::Output::heard_by(listener);
                         self
                     }
                 });
             }
+            Role::Optional(own) if is_option => given_or_not(own, name),
             Role::Optional(own) => given(own, name),
-            Role::State | Role::Input => return None,
+            Role::State | Role::Memo | Role::Input => return None,
         };
-        let value = if is_option {
-            quote! { ::core::option::Option::Some(#value) }
-        } else {
-            value
-        };
+        let begun = again(name, parts);
         Some(quote! {
             #(#docs)*
             #[must_use]
             #visibility fn #name(mut self, #name: #asked) -> Self {
                 self.#name = #value;
+                #(#begun)*
                 self
             }
         })
     };
     parts.iter().filter_map(method).collect()
+}
+
+/// The states that begin with the field `input`, once that has another value.
+fn again(input: &Ident, parts: &[Part]) -> Vec<TokenStream> {
+    let begins_with_it = |part: &&Part| match (&part.role, &part.default) {
+        (Role::State, Start::Is(value)) => named(value, parts).contains(&input),
+        _ => false,
+    };
+    let begin = |part: &Part| {
+        let (name, start) = (&part.name, start(part, parts, &quote! { self. }));
+        quote! { self.#name = #start; }
+    };
+    parts.iter().filter(begins_with_it).map(begin).collect()
 }

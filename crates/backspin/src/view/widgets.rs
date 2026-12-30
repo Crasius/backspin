@@ -8,7 +8,7 @@ use backspin_contract::view::{
 
 use super::rich::styled;
 use super::{Children, Entry, IntoView, Picked, Placed, View, Words, scope};
-use crate::action::Handler;
+use crate::action::{Action, Handler, erase};
 use crate::run;
 use crate::settings::Secret;
 use crate::state::Bind;
@@ -432,7 +432,13 @@ pub fn keyed_list<I: IntoView>(
     let (first, wanted) = run::rows_of(&asked);
     let first = (first as usize).min(count);
     let rows = first..count.min(first + wanted as usize);
-    let row = |at| scope(at, || make(at).into_view());
+    let row = |at| {
+        scope(at, || {
+            let mut row = make(at).into_view();
+            row.row = run::name_here("");
+            row
+        })
+    };
     let rows: Vec<View> = scope(key, || rows.map(row).collect());
     let kind = Kind::List {
         count: place(count),
@@ -458,12 +464,18 @@ impl View {
         };
         let head = head.into_view();
         if !*has_head {
-            heights.push((1, head.look.height.unwrap_or(*row_height)));
+            heights.push((1, *row_height));
             heads.push(0);
             (*count, *first, *has_head) = (*count + 1, *first + 1, true);
             self.children.insert(0, head);
         }
         self
+    }
+
+    /// What the `×` does that stands on a [`chip`] then.
+    #[must_use]
+    pub fn on_remove<T: 'static, M: 'static>(self, action: impl Action<T, (), M>) -> Self {
+        self.handled(On::Remove, erase(action))
     }
 }
 

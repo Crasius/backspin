@@ -84,7 +84,7 @@ fn show<S: Sheet>(title: String, sheet: S, is_popup: bool) {
 
 /// Has the app find the view of `component` under the name `id`.
 pub(crate) fn put_up<C: Component>(id: &str, component: &Rc<C>) -> Owners {
-    let owners = Owners::only(Rc::clone(component) as _);
+    let owners = Owners::of(Rc::clone(component) as _, None);
     let drawn = Rc::clone(component);
     let draw: Draw = Rc::new(move |_, handlers| Content::View(drawn.view().into_node(handlers)));
     run::open_sheet(id.to_owned(), Rc::new(OpenSheet { draw, owners: owners.clone() }));

@@ -35,7 +35,7 @@ use backspin_contract::clip::{Clip, Span};
 use backspin_contract::drawing::Drawing;
 use backspin_contract::package::{Matter, Permission, Rule, Theme, Wish};
 use backspin_contract::place::{Card, Content, Contribution, Does, Place, Stands, Subject};
-use backspin_contract::view::{Kind, Node};
+use backspin_contract::view::Node;
 use backspin_contract::{Blob, package};
 
 use crate::action::{Action, Handler, Listed, Task, work};
@@ -255,24 +255,19 @@ impl<T: 'static> Setup<T> {
     /// ([`View::shows`]).
     pub fn rail<V: IntoView>(&mut self, title: &str, view: impl Fn(&T) -> V + 'static) -> More<'_> {
         let name = named(&view);
-        let drawn = move |this: &T| {
-            let (mut view, mut lists) = (view(this).into_view(), BTreeMap::new());
-            view.take_lists(&mut lists);
-            (view, lists)
-        };
         // Of the lines that stand there: whoever shows the clips of one need not draw them all.
         let last: RefCell<BTreeMap<String, Listed>> = RefCell::default();
         self.show(name, Place::Rail, title, move |this, subject, handlers| {
             let Subject::Shown(key) = subject else {
-                let (view, lists) = drawn(this);
+                let (node, lists) = view(this).into_view().into_node_with_lists(handlers);
                 last.replace(lists);
                 run::redraw_lines();
-                return shown(view, handlers);
+                return content_of(node);
             };
             let lists = if run::stands_beside() {
                 last.borrow().get(key).cloned()
             } else {
-                drawn(this).1.remove(key)
+                view(this).into_view().into_lists().remove(key)
             };
             lists.map_or(Content::Nothing, |lists| Content::Clips {
                 key: key.clone(),
@@ -608,10 +603,11 @@ impl<T: 'static> Setup<T> {
 
 /// What a view says of its place: an empty one leaves the place as if nobody added to it.
 fn shown(view: impl IntoView, handlers: &mut Vec<Handler>) -> Content {
-    match view.into_place().into_node(handlers) {
-        Node { kind: Kind::Nothing, .. } => Content::Nothing,
-        node => Content::View(node),
-    }
+    content_of(view.into_place().into_node(handlers))
+}
+
+fn content_of(node: Node) -> Content {
+    if node.kind.is_nothing() { Content::Nothing } else { Content::View(node) }
 }
 
 impl<T> Added<T> {

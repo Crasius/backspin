@@ -23,22 +23,20 @@ mod live;
 mod look;
 mod menu;
 mod rich;
+mod sent;
 mod style;
 mod when;
 mod widgets;
 
-use std::collections::BTreeMap;
 use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut};
 use std::panic::Location;
 
 use backspin_contract::clip::{Clip, ClipId};
 use backspin_contract::place::Subject;
-use backspin_contract::view::{
-    Counted, EmptyWall, Icon, Kind, Look, Node, On, Paint, Reaction, Room, Shows,
-};
+use backspin_contract::view::{Counted, EmptyWall, Icon, Kind, Look, On, Paint, Room, Shows};
 
-use crate::action::{Action, Handler, Listed, Lists, both, erase, erase_if, listed};
+use crate::action::{Action, Handler, Hears, Listed, Lists, both, erase, erase_if, listed};
 use crate::run;
 pub use alive::Alive;
 use alive::keep;
@@ -103,6 +101,10 @@ pub struct Inside {
     lists: Option<Listed>,
     /// What says how others in it stand to each other ([`arrange`]).
     arranges: Option<arrange::Arranging>,
+    /// It is what this one draws, once it is sent; the rest is what whoever uses it said of it.
+    component: Option<run::Described>,
+    /// The room its names stand in, for a row of a long list; else empty.
+    row: String,
     made: &'static Location<'static>,
 }
 
@@ -147,6 +149,8 @@ impl<V> View<V> {
             handlers: Vec::new(),
             lists: None,
             arranges: None,
+            component: None,
+            row: String::new(),
             made: Location::caller(),
         };
         Self { inside: Box::new(inside), value: PhantomData }
@@ -160,6 +164,19 @@ impl<V> View<V> {
         own
     }
 
+    /// What `component` will draw.
+    #[track_caller]
+    pub(crate) fn described(component: run::Described) -> Self {
+        let mut own = Self::of(Kind::Nothing);
+        own.component = Some(component);
+        own
+    }
+
+    /// Whether it is what an empty `Option` is in a view.
+    pub(crate) fn is_nothing(&self) -> bool {
+        self.component.is_none() && self.kind.is_nothing()
+    }
+
     /// Keeps a handler for something in its kind or its look; the number that stands for it there.
     pub(crate) fn keep(&mut self, handler: Handler) -> u32 {
         keep(&mut self.handlers, handler)
@@ -168,7 +185,10 @@ impl<V> View<V> {
     /// Says to the developer that a word does nothing on what this is.
     #[track_caller]
     fn misused(&self, word: &str, fits: &str) {
-        run::misused(word, &self.kind, fits, Location::caller());
+        match &self.component {
+            Some(component) => run::misused_outside(word, &component.said(), Location::caller()),
+            None => run::misused(word, &self.kind, fits, Location::caller()),
+        }
     }
 
     /// Puts more into it.
@@ -182,34 +202,6 @@ impl<V> View<V> {
 
     fn change<W>(self) -> View<W> {
         View { inside: self.inside, value: PhantomData }
-    }
-
-    /// The tree as the app gets it, its handlers put into the list.
-    pub(crate) fn into_node(self, handlers: &mut Vec<Handler>) -> Node {
-        let mut inside = self.inside;
-        if let (Some(shows), Some(lists)) = (&mut inside.look.shows, &inside.lists) {
-            shows.clips = lists();
-        }
-        let Inside { kind, look, children, key, on, menu, tools, handlers: kept, made, .. } =
-            *inside;
-        let mut own = Node { kind, look: Box::new(look), key, ..Node::default() };
-        if !kept.is_empty() {
-            let first = u32::try_from(handlers.len()).unwrap_or(u32::MAX);
-            handlers.extend(kept);
-            own.each_action(&mut |action| *action += first);
-        }
-        own.look.menu = entries(menu, handlers);
-        if let Kind::Menu { entries: all, .. } = &mut own.kind {
-            *all = std::mem::take(&mut own.look.menu);
-        }
-        let on = on.into_iter();
-        own.on = on.map(|(on, one)| Reaction { on, action: keep(handlers, one) }).collect();
-        own.children = children.into_iter().map(|child| child.into_node(handlers)).collect();
-        own.tools = tools.into_iter().map(|tool| tool.into_node(handlers)).collect();
-        if cfg!(debug_assertions) {
-            own.source = format!("{}:{}", made.file(), made.line());
-        }
-        own
     }
 
     /// Keeps its state (what is typed, how far it is scrolled) when its neighbours change.
@@ -271,18 +263,6 @@ impl<V> View<V> {
         self
     }
 
-    /// Takes what says the clips of its lines out of it, by their key: they are asked for one by
-    /// one.
-    pub(crate) fn take_lists(&mut self, into: &mut BTreeMap<String, Listed>) {
-        let Inside { look, lists, children, tools, .. } = &mut *self.inside;
-        if let Some(shows) = look.shows.as_ref().filter(|shows| !shows.key.is_empty())
-            && let Some(lists) = lists.take()
-        {
-            into.entry(shows.key.clone()).or_insert(lists);
-        }
-        children.iter_mut().chain(tools).for_each(|own| own.take_lists(into));
-    }
-
     /// What stands on the wall while [`View::shows`] has no clip: a title, how clips get there, and
     /// the button that leads back to all clips.
     #[must_use]
@@ -317,7 +297,7 @@ impl<V> View<V> {
     /// Lets the user type over its label, with F2 or a double click; the handler gets the new
     /// one.
     #[must_use]
-    pub fn on_rename<T: 'static, M: 'static>(self, action: impl Action<T, String, M>) -> Self {
+    pub fn on_rename<T: 'static, M: 'static>(self, action: impl Hears<T, String, M>) -> Self {
         self.handled(On::Rename, erase(action))
     }
 

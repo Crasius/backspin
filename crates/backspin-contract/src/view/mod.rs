@@ -14,6 +14,7 @@ mod fill;
 mod hands;
 pub mod icons;
 mod kind;
+mod lay;
 mod live;
 mod lives;
 mod style;

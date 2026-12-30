@@ -175,3 +175,69 @@ fn it_is_forgotten_when_the_add_on_starts_anew() {
     let mut app = app.started_again();
     assert!(app.page("calendar").sees("Ana, month 0"));
 }
+
+/// Regression: a page the user had left held everything it was made of until they came back.
+mod what_a_closed_page_holds {
+    use std::cell::{Cell, RefCell};
+    use std::rc::{Rc, Weak};
+
+    use super::*;
+
+    /// The rounds of a match, which are much to hold.
+    #[component]
+    struct Timeline {
+        rounds: Rc<Vec<u32>>,
+        worked: Rc<Cell<u32>>,
+        round: State<u32>,
+        is_even: Memo<bool>,
+    }
+
+    impl Component for Timeline {
+        fn view(&self) -> View {
+            let is_even = self.is_even.get(|| {
+                self.worked.set(self.worked.get() + 1);
+                self.round.get().is_multiple_of(2)
+            });
+            let half = if *is_even { "first" } else { "second" };
+            let (round, count) = (self.round.get(), self.rounds.len());
+            button(format!("Round {round} of {count}, {half} half")).on_click(Self::next)
+        }
+    }
+
+    impl Timeline {
+        fn next(&self) {
+            self.round.update(|round| *round += 1);
+        }
+    }
+
+    #[derive(Default)]
+    struct Match {
+        given: RefCell<Weak<Vec<u32>>>,
+        worked: Rc<Cell<u32>>,
+    }
+
+    impl Addon for Match {
+        fn setup(app: &mut Setup<Self>) {
+            app.page("rounds", "Rounds", Self::rounds);
+        }
+    }
+
+    impl Match {
+        fn rounds(&self) -> Timeline {
+            let rounds = Rc::new(vec![40, 95, 12]);
+            self.given.replace(Rc::downgrade(&rounds));
+            Timeline::new(rounds, Rc::clone(&self.worked))
+        }
+    }
+
+    #[test]
+    fn is_what_the_user_did_and_nothing_it_was_given_or_worked_out() {
+        let mut app = TestApp::<Match>::new();
+        app.page("rounds").click("Round 0 of 3, first half");
+        assert_eq!(app.addon(|game| game.worked.get()), 2);
+        app.leaves(&Place::Page);
+        assert!(app.addon(|game| game.given.borrow().upgrade().is_none()));
+        assert!(app.page("rounds").sees("Round 1 of 3, second half"));
+        assert_eq!(app.addon(|game| game.worked.get()), 3);
+    }
+}

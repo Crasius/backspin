@@ -11,7 +11,7 @@ use backspin_contract::op::FaultKind;
 use backspin_contract::place::Content;
 use backspin_contract::view::Value;
 
-use super::{components, drawing, failed, log, redraw, warn_once, with};
+use super::{components, drawing, failed, log, name_here, redraw, views, warn_once, with};
 use crate::action::Handler;
 use crate::error::Error;
 use crate::services::app;
@@ -48,7 +48,7 @@ pub(super) struct Local {
 pub(super) fn begin_names(view: ViewId) {
     with(|own| {
         own.lives.take();
-        own.scope.take();
+        own.names.borrow_mut().begin();
         if let Some(live) = own.views.borrow_mut().get_mut(&view) {
             live.locals.values_mut().for_each(|own| own.is_asked = false);
             components::begin_components(&mut live.instances);
@@ -81,11 +81,6 @@ pub(super) fn end_names(view: ViewId, content: &mut Content, handlers: &mut Vec<
         own.live.clone()
     });
     node.look.lives = lives.collect();
-}
-
-/// The whole name of what is called so in the scope the view stands in.
-pub(crate) fn name_here(name: &str) -> String {
-    with(|own| format!("{}{name}", own.scope.borrow()))
 }
 
 /// The value in the app that is called so in the scope the view stands in; `make` gets its whole
@@ -143,20 +138,6 @@ pub(crate) fn local<T: 'static>(
     value
 }
 
-/// Runs `make` with names of its own ([`live`], [`local`]).
-pub(crate) fn scoped<R>(id: &str, make: impl FnOnce() -> R) -> R {
-    let before = with(|own| {
-        let mut scope = own.scope.borrow_mut();
-        let before = scope.len();
-        scope.push_str(id);
-        scope.push('/');
-        before
-    });
-    let all = make();
-    with(|own| own.scope.borrow_mut().truncate(before));
-    all
-}
-
 /// The rows a list is asked for; the first ones until the app said.
 pub(crate) fn rows_of(key: &str) -> (u32, u32) {
     const FIRST: (u32, u32) = (0, 40);
@@ -205,7 +186,9 @@ pub(crate) fn open_sheet(id: String, sheet: Rc<OpenSheet>) {
     with(|own| own.sheets.borrow_mut().insert(id, sheet));
 }
 
+/// A sheet is closed. All that stood in it ends now, however long the app still shows it.
 pub(crate) fn close_sheet(id: &str) {
     let sheet = with(|own| own.sheets.borrow_mut().remove(id));
+    views::close_all(id);
     drop(sheet);
 }

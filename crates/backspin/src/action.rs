@@ -21,6 +21,7 @@ use backspin_contract::view::{self, Effect, HandAt, Spot, Value};
 
 use crate::error::{Error, Result};
 use crate::run::{self, Owners};
+use crate::view::View;
 
 /// Work a handler left to do.
 pub(crate) type Task = Pin<Box<dyn Future<Output = Result>>>;
@@ -60,6 +61,8 @@ pub mod way {
     pub struct Picks;
     pub struct Sends;
     pub struct Receives;
+    pub struct Itself<M>(std::marker::PhantomData<M>);
+    pub struct LeavesOut;
 }
 
 /// Something that can handle an `A` for a struct `T`. Written for you: see the module.
@@ -71,6 +74,26 @@ pub mod way {
 pub trait Action<T, A, M> {
     #[doc(hidden)]
     fn reaction(self) -> Reaction<T, A>;
+}
+
+/// Something that can hear of an event that brings an `A`: all that is an [`Action`] for it, and an
+/// output without a value, which leaves the `A` out as a method without a parameter does. Written for
+/// you: see the module.
+#[diagnostic::on_unimplemented(
+    message = "this is not a handler for a value of type `{A}`",
+    label = "not a handler here",
+    note = "a handler is a method of the struct whose view this is, `fn name(&self)` or `fn name(&self, value: {A})`, either of them `async`, returning nothing or `Result`; a closure that needs no struct, `move || ..` or `move |value: {A}| ..`; an output of a component, `&self.on_delete`; something in the app, `more.flip()`; or both, `(more.flip(), Self::name)`"
+)]
+pub trait Hears<T, A, M> {
+    #[doc(hidden)]
+    fn heard(self) -> Reaction<T, A>;
+}
+
+#[diagnostic::do_not_recommend]
+impl<T, A, M, F: Action<T, A, M>> Hears<T, A, way::Itself<M>> for F {
+    fn heard(self) -> Reaction<T, A> {
+        self.reaction()
+    }
 }
 
 /// What comes of an [`Action`]: work of the add-on, something in the app at once, or both.
@@ -91,8 +114,8 @@ impl<T, A> Reaction<T, A> {
 
 /// The work of `action`, for a place where nothing can happen in the app.
 #[track_caller]
-pub(crate) fn work<T, A, M>(action: impl Action<T, A, M>) -> Work<T, A> {
-    let Reaction { work, in_app } = action.reaction();
+pub(crate) fn work<T, A, M>(action: impl Hears<T, A, M>) -> Work<T, A> {
+    let Reaction { work, in_app } = action.heard();
     if in_app.is_some() {
         run::out_of_place(Location::caller());
     }
@@ -299,11 +322,28 @@ pub struct Handler {
     /// Whose view it was made in: it runs on one of these.
     owners: Option<Owners>,
     act: Rc<dyn Fn(Value) -> Option<Task>>,
+    /// A view that waits among the handlers until the one it belongs to is sent
+    /// ([`Handler::for_view`]).
+    view: Option<View>,
 }
 
 impl Handler {
     pub(crate) fn new(act: impl Fn(Value) -> Option<Task> + 'static) -> Self {
-        Self { owners: run::owners(), act: Rc::new(act) }
+        Self { owners: run::owners(), act: Rc::new(act), view: None }
+    }
+
+    /// Does nothing and holds `view`, whose place in a tree has the number of this one: what opens over
+    /// a part, or what is carried of it.
+    pub(crate) fn for_view(view: View) -> Self {
+        Self { view: Some(view), ..Self::new(|_| None) }
+    }
+
+    pub(crate) const fn is_a_view(&self) -> bool {
+        self.view.is_some()
+    }
+
+    pub(crate) const fn take_view(&mut self) -> Option<View> {
+        self.view.take()
     }
 
     /// Runs it as a part of the contribution or the sheet `name`.
@@ -385,7 +425,7 @@ impl Carried {
 
 /// The handler of `action`, where nothing happens in the app at once: a field, a command.
 #[track_caller]
-pub(crate) fn erase<T, A, M>(action: impl Action<T, A, M>) -> Handler
+pub(crate) fn erase<T, A, M>(action: impl Hears<T, A, M>) -> Handler
 where
     T: 'static,
     A: FromValue,
@@ -403,12 +443,16 @@ fn erased<T: 'static, A: FromValue>(work: Work<T, A>) -> Handler {
 }
 
 /// The handler of `action`, if the add-on is told, and what it does in the app.
-pub(crate) fn parts<T, A, M>(action: impl Action<T, A, M>) -> (Option<Handler>, Option<Effect>)
+pub(crate) fn parts<T, A, M>(action: impl Hears<T, A, M>) -> (Option<Handler>, Option<Effect>)
 where
     T: 'static,
     A: FromValue,
 {
-    let Reaction { work, in_app } = action.reaction();
+    let Reaction { mut work, in_app } = action.heard();
+    if work.is_none() && in_app.is_none() {
+        // An output nobody listens to: what has it can be clicked all the same.
+        work = Some(Box::new(|_, _| None));
+    }
     (work.map(erased), in_app)
 }
 
@@ -416,7 +460,7 @@ where
 #[track_caller]
 pub(crate) fn erase_drop<T, A, M>(
     read: fn(view::Drop) -> Option<A>,
-    action: impl Action<T, A, M>,
+    action: impl Hears<T, A, M>,
 ) -> Handler
 where
     T: 'static,

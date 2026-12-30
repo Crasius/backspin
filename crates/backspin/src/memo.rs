@@ -22,6 +22,10 @@ use crate::state::Readers;
 /// }
 /// ```
 ///
+/// In a [`component`](crate::component) it is remembered as a `State` is. An input is no such value:
+/// what is worked out from one stays when whoever uses the component gives another. Say then which
+/// one it is about, `Summary::new(played).id(id)`, or take a [`Binding`](crate::component::Binding).
+///
 /// **Bound**: it holds one value.
 pub struct Memo<T>(Rc<Kept<T>>);
 
@@ -48,10 +52,34 @@ impl<T: 'static> Memo<T> {
     }
 }
 
+impl<T> Memo<T> {
+    /// It is worked out again when it is read next.
+    #[doc(hidden)]
+    pub fn forget(&self) {
+        Forgets::forget(&*self.0);
+        self.0.forget_id();
+    }
+}
+
+impl<T> Kept<T> {
+    /// Nothing it was made from tells it any more.
+    fn forget_id(&self) {
+        if let Some(id) = self.id.get() {
+            run::forget_memo(id);
+        }
+    }
+}
+
 impl<T> Forgets for Kept<T> {
     fn forget(&self) {
         self.value.take();
         self.readers.tell();
+    }
+}
+
+impl<T> Drop for Kept<T> {
+    fn drop(&mut self) {
+        self.forget_id();
     }
 }
 

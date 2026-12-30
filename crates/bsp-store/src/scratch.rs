@@ -34,6 +34,7 @@ pub(crate) fn sidecar(id: u128, game: &str, kind: ClipKind, created_ms: i64) -> 
         game_name: format!("Game {game}"),
         kind,
         created: WallTime::from_unix_millis(created_ms),
+        began: None,
         duration: TimeSpan::from_secs(30),
         video: VideoInfo {
             codec: VideoCodec::Av1,

@@ -232,9 +232,10 @@ fn is_a_writers(written: &str) -> bool {
 
 /// [`super::write_new`] for a clip made of the clip of `source`, with `part` as its input track. The
 /// new clip is one nothing marks as without input, so it gets the part only while the other clip
-/// has the track ([`Source`]), and what was drawn of a track goes where there is none. No one can
-/// remove the track until the new clip stands with it, and nobody changes the new clip until its own
-/// track stands: both locks are held, the one of the clip that nobody knows yet last.
+/// has the track ([`Source`]), and what was drawn of a track goes where there is none; an overlay that
+/// is off stays so, or the clip would follow its game's. No one can remove the track until the new
+/// clip stands with it, and nobody changes the new clip until its own track stands: both locks are
+/// held, the one of the clip that nobody knows yet last.
 pub fn write_new_with(
     mut sidecar: Sidecar,
     video: &Path,
@@ -245,7 +246,7 @@ pub fn write_new_with(
     let Some(mut part) = part else {
         if !matches!(source.track, Track::None) {
             tracing::info!("{} gets no input track: its clip has none.", file_name(video));
-            sidecar.overlay = None;
+            sidecar.overlay = sidecar.overlay.filter(|own| !own.on);
         }
         return super::write_new(&source.library, &sidecar, video);
     };

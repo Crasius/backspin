@@ -362,12 +362,12 @@ fn held_today(library: &Catalogue, day: i64, utc_offset_minutes: i32) -> Vec<(Ga
 /// fails its check stays without a sidecar, and the error names it.
 fn write_clip(job: &mut ClipJob, steps: &Progress) -> Result<SavedClip, String> {
     let samples = clip_samples(&job.snapshot, &job.tracks);
-    let mut sidecar = sidecar::draft(&job.draft, &job.tracks);
+    let first = job.snapshot.start();
+    let mut sidecar = sidecar::draft(&job.draft, &job.tracks, first);
     // The one marker list, made before the file is named: the name and the sidecar read it, so
     // they cannot disagree. Its window is the snapshot's, first frame to last packet's pts, which
     // lies inside the written file (the file's duration adds the last sample's own length, one
     // frame or AAC packet), so no marker falls outside the file.
-    let first = job.snapshot.start();
     let marked = markers(&job.events, first, job.snapshot.end());
     sidecar::mark(&mut sidecar, &job.draft, &marked, &job.labels);
     let local = job.draft.created.with_offset_minutes(job.utc_offset_minutes);

@@ -215,6 +215,7 @@ impl Clip {
             game_name: game_name(self.game).to_owned(),
             kind: self.kind,
             created: WallTime::from_unix_millis(NEWEST_MS - self.minutes_ago * 60_000),
+            began: None,
             duration: TimeSpan::from_secs(45),
             video: VideoInfo {
                 codec: VideoCodec::Av1,

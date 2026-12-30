@@ -10,7 +10,7 @@ use bsp_store::AppPaths;
 use bsp_store::library::input::input_path;
 
 use super::*;
-use crate::logic::export::tests::source;
+use crate::logic::export::tests::{BEGAN, source};
 use crate::logic::export::{Made, OverlayExportPlan};
 use crate::overlay_export::ExportDone;
 
@@ -38,6 +38,10 @@ struct Split {
 
 impl Split {
     fn new(name: &str) -> Self {
+        Self::of(name, &recording(ClipKind::Recording))
+    }
+
+    fn of(name: &str, details: &Sidecar) -> Self {
         let dir = TempDir::new(name);
         let own = |name| dir.path().join(name);
         let paths = AppPaths::new(own("config"), own("local"), dir.path().to_path_buf());
@@ -45,7 +49,7 @@ impl Split {
         let video = dir.path().join("recording.mp4");
         write_clip(&video, &[AudioTrackKind::Game], None);
         fs::write(input_path(&video), bsp_input::synthetic::file(13, 3)).unwrap();
-        let clip = library::write_new(&library, &recording(ClipKind::Recording), &video).unwrap();
+        let clip = library::write_new(&library, details, &video).unwrap();
         let created = WallTime::from_unix_millis(0);
         let part = |at| {
             let made = Made { id: unique(), created, local: created };
@@ -56,11 +60,24 @@ impl Split {
         Self { dir, library, clip, plans }
     }
 
+    /// The editor's writes in this folder, which export through `export`.
+    fn files(&self, export: Exporter) -> DiskFiles {
+        DiskFiles { library: Arc::clone(&self.library), export }
+    }
+
     /// Makes the parts; `made` hears each of them.
     fn run(&self, made: &mut dyn FnMut(ClipEntry)) -> Result<(), Kept> {
-        let export: Exporter = Arc::new(|_, _| Err(ExportFailure::Other));
-        let files = DiskFiles { library: Arc::clone(&self.library), export };
+        let files = self.files(Arc::new(|_, _| Err(ExportFailure::Other)));
         files.save_parts(self.plans.clone(), &self.clip.video_path, made)
+    }
+
+    /// Cuts the recording, or what is left of it, down to what follows `start`; the in point lies
+    /// `inside` the frame that shows there.
+    fn cut(&self, clip: &ClipEntry, start: TimeSpan, inside: TimeSpan) -> ClipEntry {
+        let end = clip.sidecar.duration;
+        let (in_at, keep_audio) = (start + inside, vec![true]);
+        let plan = CutPlan { in_at, out_at: end, kept_end: end, keep_audio, label: None };
+        self.files(Arc::new(|_, _| Err(ExportFailure::Other))).cut(clip, &plan).unwrap()
     }
 
     /// Saves the recording with its overlay through `export`.
@@ -70,8 +87,7 @@ impl Split {
         let of = (&self.clip.sidecar, self.clip.video_path.as_path());
         let plan = OverlayExportPlan::new(of, InputOverlay::default(), made);
         let watch = ExportWatch::new(|| {});
-        let files = DiskFiles { library: Arc::clone(&self.library), export };
-        files.export_overlay(plan, &self.clip.video_path, &watch)
+        self.files(export).export_overlay(plan, &self.clip.video_path, &watch)
     }
 }
 
@@ -107,6 +123,27 @@ fn a_split_is_of_the_recording_it_was_planned_for() {
     };
     split.run(&mut made).unwrap();
     assert_eq!(parts, [(1, true); 3]);
+}
+
+/// What is cut out of a clip begins with a later picture, by what is really gone: the parts of a
+/// recording, and two cuts of one clip in a row, neither at a keyframe and both within a frame. A clip
+/// that does not know when it began does not learn it by that.
+#[test]
+fn what_is_cut_out_of_a_clip_says_when_its_first_picture_was_taken() {
+    let millis = TimeSpan::from_millis;
+    for began in [Some(BEGAN), None] {
+        let split = Split::of("began", &Sidecar { began, ..recording(ClipKind::Recording) });
+        let after = |cut| began.map(|own| own + millis(cut));
+        let mut parts = Vec::new();
+        split.run(&mut |part| parts.push(part.sidecar.began)).unwrap();
+        assert_eq!(parts, [after(0), after(1_000), after(2_000)]);
+        // 30 frames a second and a keyframe each second: frame 12, then frame 9 of the rest.
+        let once = split.cut(&split.clip, millis(400), millis(20));
+        let twice = split.cut(&once, millis(300), millis(1));
+        let told = [&once, &twice].map(|own| (own.sidecar.began, own.sidecar.duration));
+        assert_eq!(told, [(after(400), millis(2_600)), (after(700), millis(2_300))]);
+        assert_eq!(library::read_entry(&twice.video_path).unwrap(), twice, "as its file says");
+    }
 }
 
 /// An exporter that copies the clip, as the worker does it: by its name.

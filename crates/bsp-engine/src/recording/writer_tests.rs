@@ -6,7 +6,7 @@ use bsp_model::event::Event;
 use bsp_model::event::RoundState::{Over, Playing};
 use bsp_model::game::GameId;
 use bsp_model::ids::ClipId;
-use bsp_model::time::{ManualClock, TimeSpan, Timestamp, WallTime};
+use bsp_model::time::{Clock as _, ManualClock, TimeSpan, Timestamp, WallTime};
 use bsp_model::units::Bitrate;
 use bsp_store::AppPaths;
 
@@ -34,7 +34,8 @@ fn parts(paths: &AppPaths, video: FeedConsumer, audio: Vec<FeedConsumer>) -> Wri
         game: GameId::new("cs2"),
         game_name: "Counter-Strike 2".to_owned(),
         kind: ClipKind::Recording,
-        created: WallTime::from_unix_millis(1_700_000_000_000),
+        created: clock.wall_now(),
+        moment: (clock.now(), clock.wall_now()),
         bitrate: None,
         title: None,
         facets: Vec::new(),
@@ -273,6 +274,8 @@ fn a_recordings_sidecar_carries_the_events_marked_while_it_ran() {
         sidecar.markers.iter().map(|m| (m.kind.as_str(), m.at.as_millis())).collect();
     assert_eq!(marked, [("kill", 500), ("bookmark", 750)]);
     assert_eq!(sidecar.markers[1].label.as_deref(), Some("Ward down"));
+    // Asked for at 0 s of the engine's clock; the first picture came a second later.
+    assert_eq!(sidecar.began, Some(sidecar.created + TimeSpan::from_secs(1)));
     std::fs::remove_dir_all(root).unwrap();
 }
 

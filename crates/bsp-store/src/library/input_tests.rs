@@ -244,10 +244,11 @@ fn the_parts_of_a_clip_that_is_renamed_meanwhile_keep_their_input() {
 }
 
 /// A clip that never had a track may have an overlay all the same: some of what add-ons draw needs
-/// none. One that lost it before anybody opened it has none to draw of.
+/// none. One that lost it before anybody opened it has none to draw of, but what is off stays off: a
+/// clip with an overlay burnt into its picture would show its game's over that.
 #[test]
 fn a_part_keeps_the_overlay_of_a_clip_that_never_had_a_track() {
-    for is_removed in [false, true] {
+    for (is_removed, is_on) in [(false, true), (true, true), (false, false), (true, false)] {
         let scratch = Scratch::new("input-part-overlay");
         let entry = clip(&scratch);
         if is_removed {
@@ -261,9 +262,10 @@ fn a_part_keeps_the_overlay_of_a_clip_that_never_had_a_track() {
         let video = entry.video_path.with_file_name("part.mp4");
         fs::write(&video, b"a part").unwrap();
         let mut own = sidecar(2, "cs2", ClipKind::Auto, 2_000);
-        own.overlay = entry.sidecar.overlay.clone();
+        own.overlay = Some(InputOverlay { on: is_on, ..InputOverlay::default() });
         let made = write_new_with(own, &video, (&mut source, None)).unwrap();
-        assert_eq!(made.sidecar.overlay.is_some(), !is_removed);
+        let kept = made.sidecar.overlay.map(|own| own.on);
+        assert_eq!(kept, (!is_removed || !is_on).then_some(is_on), "{is_removed} {is_on}");
     }
 }
 

@@ -90,6 +90,7 @@ fn sidecar_round_trips() {
         game_name: "Counter-Strike 2".to_owned(),
         kind: ClipKind::Auto,
         created: WallTime::from_unix_millis(1),
+        began: Some(WallTime::from_unix_millis(2)),
         duration: TimeSpan::from_secs(30),
         video: VideoInfo {
             codec: VideoCodec::Av1,
@@ -157,7 +158,7 @@ fn a_file_without_the_newer_fields_loads_and_names_none_of_them() {
     // What a clip does not have it does not name, so its file keeps the older versions' shape.
     let newer =
         ["kinds", "tags", "copies", "overlay", "brought_back", "moved_from", "input_removed"];
-    for field in newer.into_iter().chain(["collections"]) {
+    for field in newer.into_iter().chain(["collections", "began"]) {
         assert!(!json.contains(field), "{field}: {json}");
     }
 }

@@ -8,7 +8,8 @@
 //!   `source_clip` set, created now, the markers inside the kept range moved to their offset from
 //!   its first frame with the course of a recording's part (`bsp_model::clip::course`), only the
 //!   kept audio tracks, no trim, no favourite, no labels. Its duration is
-//!   the kept range's until the trim reports the written one.
+//!   the kept range's and it began when the source did until the trim reports what it wrote
+//!   ([`written`]).
 //! - **The kinds** of the markers it keeps come with them ([`Sidecar::keep_markers`]): the new clip
 //!   describes its own markers in the source's words, and a kind none of its markers use stays
 //!   behind. A new file is written in this build's version, whatever the source's.
@@ -25,14 +26,15 @@
 //! **Trim this clip** ([`CutPlan`]): the same frames and tracks, written over the clip's own
 //! video. The sidecar stays the clip's: its id, kind, title, tags, favourite and time; the
 //! markers inside the kept range move to their offset from its first frame and the others go
-//! (their kinds as in a new clip's sidecar), only the kept audio tracks stay, the duration is
-//! the written file's, and a trim an older version kept in the sidecar goes.
+//! (their kinds as in a new clip's sidecar), only the kept audio tracks stay, the duration and when
+//! it began are the written file's, and a trim an older version kept in the sidecar goes.
 //!
 //! **Export with overlay** ([`OverlayExportPlan`]; `crate::overlay_export`): the whole clip
 //! written again with the overlay's parts burnt into its picture. The new sidecar is the
 //! source's, re-made as a trimmed copy's is: a new id, kind [`ClipKind::Export`], `source_clip`
-//! set, created now, no favourite, no labels, no cloud copies; and no `overlay`, since the new
-//! clip has no companion file and its layer is in its pixels. Its name is an edit's.
+//! set, created now, no favourite, no labels, no cloud copies. Its own `overlay` is the one burnt in,
+//! switched off: a clip without one follows its game's, which would be drawn over the picture that
+//! has it already. Its name is an edit's.
 //!
 //! Both lossless saves:
 //! - **Audio**: a lossless trim copies samples and cannot change a track's volume, so the volume
@@ -47,6 +49,7 @@ pub mod presets;
 
 use std::path::{Path, PathBuf};
 
+use bsp_media::TrimReport;
 use bsp_model::clip::{
     AudioTrackInfo, ClipKind, ClipMarker, InputOverlay, Label, SIDECAR_VERSION, Sidecar,
     clip_file_stem,
@@ -231,8 +234,8 @@ impl OverlayExportPlan {
             brought_back: false,
             moved_from: Vec::new(),
             input_removed: false,
-            // Burnt in: the new clip has no layer to switch.
-            overlay: None,
+            // Burnt in (module doc).
+            overlay: Some(InputOverlay { on: false, ..overlay.clone() }),
             ..source.clone()
         };
         Self {
@@ -297,15 +300,21 @@ impl CutPlan {
         }
     }
 
-    /// Makes `sidecar` the one of the cut clip, whose video presents `written` (module doc).
-    pub fn apply(&self, sidecar: &mut Sidecar, written: TimeSpan) {
+    /// Makes `sidecar` the one of the cut clip, whose video is the one of `report` (module doc).
+    pub fn apply(&self, sidecar: &mut Sidecar, report: &TrimReport) {
         sidecar.keep_markers(shifted_markers(&sidecar.markers, self.in_at, self.kept_end));
         sidecar.keep_course(self.in_at, self.kept_end);
         sidecar.audio = kept_tracks(&sidecar.audio, &self.keep_audio);
-        sidecar.duration = written;
+        written(sidecar, report);
         sidecar.trim = None;
         sidecar.labels.extend(self.label.clone());
     }
+}
+
+/// Says in `sidecar` what the trim of `report` really cut and wrote.
+pub fn written(sidecar: &mut Sidecar, report: &TrimReport) {
+    sidecar.cut_front(report.from);
+    sidecar.duration = report.duration;
 }
 
 /// The tracks of `audio` whose flag in `keep` is on; a track without a flag stays.
@@ -345,7 +354,8 @@ pub(crate) mod tests {
     use bsp_model::clip::{AudioTrackKind, Trim, VideoCodec, VideoInfo};
     use bsp_model::event::{Confidence, EventSource, Mark};
     use bsp_model::game::GameId;
-    use bsp_model::units::{Bitrate, FrameRate};
+    use bsp_model::settings::OverlaySettings;
+    use bsp_model::units::{Bitrate, ByteSize, FrameRate};
     use bsp_store::AppPaths;
     use bsp_store::library;
     use bsp_store::library::catalogue::Catalogue;
@@ -369,6 +379,23 @@ pub(crate) mod tests {
         AudioTrackInfo { kind, sample_rate: 48_000, channels: 2 }
     }
 
+    /// When the first picture of [`source`] was taken.
+    pub(crate) const BEGAN: WallTime = WallTime::from_unix_millis(1_793_999_955_000);
+
+    /// The report of a trim that took `from` off the start and wrote `duration`.
+    fn report(from: TimeSpan, duration: TimeSpan) -> TrimReport {
+        TrimReport {
+            exact_start: true,
+            from,
+            hidden_lead_in: TimeSpan::ZERO,
+            duration,
+            frames: 1,
+            video_samples: 1,
+            audio_samples: Vec::new(),
+            bytes: ByteSize::from_bytes(1),
+        }
+    }
+
     /// A clip of an older version as it reads: its kinds are those its markers name.
     pub(crate) fn source(kind: ClipKind) -> Sidecar {
         let mut source = Sidecar {
@@ -379,6 +406,7 @@ pub(crate) mod tests {
             game_name: "Counter-Strike 2".to_owned(),
             kind,
             created: WallTime::from_unix_millis(1_794_000_000_000),
+            began: Some(BEGAN),
             duration: TimeSpan::from_secs(45),
             video: VideoInfo {
                 codec: VideoCodec::Av1,
@@ -506,7 +534,7 @@ pub(crate) mod tests {
         assert_eq!(plan.kept_end, grid.time(931), "the out frame is kept whole");
         let mut cut = before.clone();
         let written = grid.time(931) - grid.time(300);
-        plan.apply(&mut cut, written);
+        plan.apply(&mut cut, &report(plan.in_at, written));
         assert_eq!(
             placed(&cut.markers),
             [("headshot", TimeSpan::from_millis(8_500)), ("assist", TimeSpan::from_secs(21))],
@@ -514,6 +542,7 @@ pub(crate) mod tests {
         );
         assert!(kinds::find(&cut.kinds, "round_win").is_none(), "nor its kind");
         assert_eq!(cut.duration, written, "the written file's length");
+        assert_eq!(cut.began, Some(BEGAN + TimeSpan::from_secs(10)), "ten seconds are gone");
         assert_eq!(cut.audio, [track(AudioTrackKind::Game)], "the microphone was switched off");
         assert_eq!(cut.trim, None, "an older version's trim goes");
         assert_eq!(cut.labels, [Label::Kept], "the user kept the auto clip");
@@ -523,6 +552,7 @@ pub(crate) mod tests {
             kinds: before.kinds.clone(),
             audio: before.audio.clone(),
             duration: before.duration,
+            began: before.began,
             trim: before.trim,
             labels: Vec::new(),
             ..cut
@@ -580,7 +610,7 @@ pub(crate) mod tests {
         let whole = TrimRange::full(&grid);
         let plan = CutPlan::new(&clip, (whole, &grid), Vec::new(), Labels::Record);
         let mut cut = clip.clone();
-        plan.apply(&mut cut, clip.duration);
+        plan.apply(&mut cut, &report(TimeSpan::ZERO, clip.duration));
         assert_eq!(cut, clip, "every marker and track stays, and a manual clip earns no label");
     }
 
@@ -596,21 +626,27 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn an_export_with_the_overlay_is_the_whole_source_without_a_layer() {
+    fn an_export_with_the_overlay_is_the_whole_source_with_its_layers_off() {
         let mut source = source(ClipKind::Auto);
         source.labels.push(Label::Kept);
-        source.overlay = Some(InputOverlay { on: true, ..InputOverlay::default() });
-        let overlay = InputOverlay { on: true, ..InputOverlay::default() };
+        // Regression: a clip that follows its game's look got a copy that follows it too, so what is
+        // in the copy's picture was drawn over it once more.
+        let mut settings = OverlaySettings::default();
+        settings.set_for_game(&source.game, InputOverlay { on: true, ..InputOverlay::default() });
+        let overlay = settings.of_clip(&source).clone();
+        assert!(source.overlay.is_none() && overlay.on);
         let video = Path::new(r"C:\Clips\cs2\clip.mp4");
-        let plan = OverlayExportPlan::new((&source, video), overlay, made());
+        let plan = OverlayExportPlan::new((&source, video), overlay.clone(), made());
         let new = &plan.sidecar;
         assert_eq!((new.id, new.kind), (made().id, ClipKind::Export));
         assert_eq!(new.source_clip, Some(source.id));
         assert_eq!(new.created, made().created);
         assert!(!new.favourite && new.labels.is_empty() && new.copies.is_empty());
-        assert_eq!(new.overlay, None, "burnt in: no layer to switch");
+        assert_eq!(plan.overlay, overlay, "what is burnt in");
+        assert_eq!(settings.of_clip(new), &InputOverlay { on: false, ..overlay });
         assert_eq!((&new.markers, &new.audio), (&source.markers, &source.audio), "the whole clip");
         assert_eq!((new.duration, &new.title), (source.duration, &source.title));
+        assert_eq!(new.began, source.began, "of the same first picture");
         assert_eq!(plan.dir, Path::new(r"C:\Clips\cs2"));
     }
 }

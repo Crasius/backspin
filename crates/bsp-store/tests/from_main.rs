@@ -92,6 +92,8 @@ fn clips_of_the_version_before_are_read_and_written_whole() {
         let mut now = lost(&before, &read(entry.sidecar_path.clone()));
         now.sort();
         assert_eq!(now, ["/tags", "/version"], "written");
+        let written = read(entry.sidecar_path.clone());
+        assert_eq!(written.get("began"), None, "nobody knows when it began, and nothing says so");
     }
     drop(own);
     fs::remove_dir_all(root).unwrap();

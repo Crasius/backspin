@@ -3,11 +3,16 @@
 //
 // One thread per 2x2 block of output pixels: four luma values and their one pair of chroma. All of
 // it is whole numbers but the blend of a layer, so a picture without layers keeps its exact codes.
+//
+// Built twice. With LAY defined it puts the layers on the source picture at its own size, in the part
+// they cover; what is scaled reads that part from there.
 
 Texture2D<float4> luma_or_packed : register(t0);
 Texture2D<float4> chroma_pairs : register(t1);
 ByteAddressBuffer layer_pixels : register(t2);
 ByteAddressBuffer axes : register(t3);
+Texture2D<float> laid_luma : register(t4);
+Texture2D<float2> laid_chroma : register(t5);
 RWTexture2D<unorm float> luma_plane : register(u0);
 RWTexture2D<unorm float2> chroma_plane : register(u1);
 
@@ -36,6 +41,7 @@ cbuffer Params : register(b0)
     uint is_faded;
     uint is_full;        // the source's codes span 0 to 255
     uint2 unused;
+    uint4 laid;          // the part of the source with its layers on: its first pixel and its size, even
     Layer layers[MAX_LAYERS];
     uint4 fade[32];      // 256 luma codes, then 256 chroma codes, four to a word
 };
@@ -87,8 +93,8 @@ uint blended(uint under, float over, float alpha)
     return uint(clamp(floor(over + float(under) * (255.0 - alpha) / 255.0 + 0.5), 0.0, 255.0));
 }
 
-// The luma of one pixel of the source picture, layers and all.
-uint source_luma(uint2 p)
+// The luma of one pixel of the source picture.
+uint plain_luma(uint2 p)
 {
     uint value = BLACK;
     if (source_kind == PLANAR)
@@ -99,6 +105,13 @@ uint source_luma(uint2 p)
     {
         value = limited_luma(code(luma_or_packed.Load(int3(p, 0)).b));
     }
+    return value;
+}
+
+// The same with the layers over it.
+uint source_luma(uint2 p)
+{
+    uint value = plain_luma(p);
     [loop] for (uint i = 0; i < layer_count; ++i)
     {
         Layer layer = layers[i];
@@ -116,8 +129,8 @@ uint source_luma(uint2 p)
     return value;
 }
 
-// The Cb and Cr of one 2x2 block of the source picture, layers and all.
-uint2 source_chroma(uint2 block)
+// The Cb and Cr of one 2x2 block of the source picture.
+uint2 plain_chroma(uint2 block)
 {
     uint2 value = uint2(128, 128);
     if (source_kind == PLANAR)
@@ -136,6 +149,13 @@ uint2 source_chroma(uint2 block)
         }
         value = limited_chroma(sum / 4);
     }
+    return value;
+}
+
+// The same with the layers over it.
+uint2 source_chroma(uint2 block)
+{
+    uint2 value = plain_chroma(block);
     [loop] for (uint i = 0; i < layer_count; ++i)
     {
         Layer layer = layers[i];
@@ -151,6 +171,36 @@ uint2 source_chroma(uint2 block)
                 value = uint2(blended(value.x, over.x, mean.a), blended(value.y, over.y, mean.a));
             }
         }
+    }
+    return value;
+}
+
+// The same for the filter: the layers are on already. A place before the part wraps to one far behind it.
+uint taken_luma(uint2 p)
+{
+    uint value;
+    [branch] if (all(p - laid.xy < laid.zw))
+    {
+        value = code(laid_luma.Load(int3(p, 0)));
+    }
+    else
+    {
+        value = plain_luma(p);
+    }
+    return value;
+}
+
+uint2 taken_chroma(uint2 block)
+{
+    uint2 value;
+    [branch] if (all(block - laid.xy / 2 < laid.zw / 2))
+    {
+        float2 pair = laid_chroma.Load(int3(block, 0));
+        value = uint2(code(pair.x), code(pair.y));
+    }
+    else
+    {
+        value = plain_chroma(block);
     }
     return value;
 }
@@ -180,7 +230,7 @@ uint2 scaled(uint2 at, uint plane)
             if (weight > 0)
             {
                 uint2 p = first + uint2(i, j);
-                sum += weight * (plane == 0 ? source_luma(p).xx : source_chroma(p));
+                sum += weight * (plane == 0 ? taken_luma(p).xx : taken_chroma(p));
             }
         }
     }
@@ -212,6 +262,18 @@ float2 output_chroma(uint2 block)
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID)
 {
+#ifdef LAY
+    if (any(id.xy * 2 >= laid.zw))
+    {
+        return;
+    }
+    uint2 p = laid.xy + id.xy * 2;
+    luma_plane[p] = source_luma(p) / 255.0;
+    luma_plane[p + uint2(1, 0)] = source_luma(p + uint2(1, 0)) / 255.0;
+    luma_plane[p + uint2(0, 1)] = source_luma(p + uint2(0, 1)) / 255.0;
+    luma_plane[p + uint2(1, 1)] = source_luma(p + uint2(1, 1)) / 255.0;
+    chroma_plane[p / 2] = source_chroma(p / 2) / 255.0;
+#else
     uint2 p = id.xy * 2;
     if (any(p >= target_size))
     {
@@ -222,4 +284,5 @@ void main(uint3 id : SV_DispatchThreadID)
     luma_plane[p + uint2(0, 1)] = output_luma(p + uint2(0, 1));
     luma_plane[p + uint2(1, 1)] = output_luma(p + uint2(1, 1));
     chroma_plane[id.xy] = output_chroma(id.xy);
+#endif
 }

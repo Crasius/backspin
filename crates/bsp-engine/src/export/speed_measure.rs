@@ -2,6 +2,7 @@
 //! makes its own 1440p clip with the export's encoder and exports it. Run it optimised when no
 //! game runs: `cargo test --release -p bsp-engine --lib -- --ignored export_speed --nocapture`.
 
+use bsp_model::settings::{GpuChoice, Picture};
 use bsp_model::time::QpcClock;
 
 use super::*;
@@ -13,7 +14,8 @@ use super::*;
 ///
 /// `BSP_EXPORT_PRESETS` names what is exported, separated by commas: `overlay` ("Save with
 /// overlay", the default), `discord`, `youtube`, `compact` (the shipped presets by their id).
-/// `BSP_EXPORT_LAYERS=none` exports them without what add-ons draw.
+/// `BSP_EXPORT_LAYERS=none` exports them without what add-ons draw. `BSP_EXPORT_PICTURE` (`1080p`, `720p`)
+/// gives the presets another size, `BSP_EXPORT_CARD` (a part of its name) another card.
 /// `BSP_EXPORT_KEEP=<folder>` keeps a copy of the pattern clip and every exported
 /// file there.
 #[test]
@@ -53,6 +55,16 @@ fn export_speed_against_real_time() {
         std::fs::copy(&source, keep.join("pattern.mp4")).unwrap();
     }
     let is_plain = std::env::var("BSP_EXPORT_LAYERS").is_ok_and(|layers| layers == "none");
+    let picture = std::env::var("BSP_EXPORT_PICTURE").ok().map(|name| match name.as_str() {
+        "1080p" => Picture::P1080,
+        "720p" => Picture::P720,
+        _ => Picture::Source,
+    });
+    let card = std::env::var("BSP_EXPORT_CARD").ok().map(|part| {
+        let cards = bsp_gpu::list_adapters().unwrap();
+        let card = cards.into_iter().find(|card| card.name.contains(&part)).unwrap();
+        GpuChoice { name: Some(card.name), luid: card.luid }
+    });
     let shipped = ExportPreset::shipped();
     for name in presets.split(',') {
         let preset = shipped.iter().find(|preset| preset.id.as_str() == name);
@@ -64,7 +76,13 @@ fn export_speed_against_real_time() {
                 }
                 None => overlay_job(&source, destination.clone(), layers(&dir)),
             };
-            let job = if is_plain { Job { layers: None, ..job } } else { job };
+            let mut job = Job { adapter: card.clone(), ..job };
+            if is_plain {
+                job.layers = None;
+            }
+            if let (Video::Preset { picture: own, .. }, Some(picture)) = (&mut job.video, picture) {
+                *own = picture;
+            }
             let mut peak = (0u64, 0u64);
             let report = run(&job, &QpcClock, &Control::new(), &mut |_| {
                 let (private, working) = crate::clips::platform::probes::process_memory();

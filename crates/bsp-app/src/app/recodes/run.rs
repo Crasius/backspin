@@ -13,7 +13,8 @@
 //!    markers and its place in the library. Every frame keeps its time, so the input track stays
 //!    where it is: no copy of the user's keys is made, which a program that dies would leave.
 //!
-//! Every failure leaves the clip as it was and removes what the run wrote.
+//! Every failure leaves the clip as it was and removes what the run wrote. Until the new video is
+//! whole, Windows does that for a program that dies, too (`bsp_model::unfinished`).
 
 use std::io;
 use std::path::{Path, PathBuf};

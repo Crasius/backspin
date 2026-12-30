@@ -6,8 +6,8 @@
 //!   frames last one tick of the new rate each and the file starts at 0.
 //! - **The mixed track** starts at its first sample and hides nothing: its edit has no offset
 //!   and no empty lead, so a player that ignores edit lists plays it in step too.
-//! - **Cancelled** while it writes, the writer removes its `.part` file; the pause does not
-//!   reach this step, which takes seconds.
+//! - **Cancelled** while it writes, the writer takes its half file along; the pause does not reach
+//!   this step, which takes seconds.
 
 pub(super) mod keep;
 

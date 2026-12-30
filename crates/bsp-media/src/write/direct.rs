@@ -1,5 +1,6 @@
 //! [`DirectFile`]: a new file written front to back past the system cache, for the moov-first
-//! writer (`super::mp4`), whose whole length is known before its first byte.
+//! writer (`super::mp4`), whose whole length is known before its first byte. It gets its name when it
+//! is whole, and goes with the program until then ([`Unfinished`]).
 //!
 //! - **Why past the cache.** A clip is hundreds of MB written once in a burst next to a game; the
 //!   library reads back only its index and one keyframe. Through the cache, every byte is copied
@@ -22,10 +23,12 @@
 //!   (`bsp_engine`'s `clips::disk`, Priority), and the measurements there show its writes yield to
 //!   other readers of the disk.
 
-use std::fs::{File, OpenOptions};
-use std::io::Write;
+use std::fs::OpenOptions;
+use std::io::Write as _;
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+
+use bsp_model::unfinished::Unfinished;
 
 use crate::error::{MediaError, Result};
 
@@ -37,7 +40,8 @@ pub(crate) const ALIGN: usize = 64 << 10;
 pub(crate) const STAGE: usize = 4 << 20;
 
 pub(crate) struct DirectFile {
-    file: File,
+    file: Unfinished,
+    /// The name it gets.
     path: PathBuf,
     /// [`STAGE`] bytes from `start` are the aligned window; the rest pads it to [`ALIGN`].
     stage: Vec<u8>,
@@ -47,18 +51,14 @@ pub(crate) struct DirectFile {
 }
 
 impl DirectFile {
-    /// Creates (or truncates) `path` for `len` bytes.
+    /// Begins the file `path` of `len` bytes.
     pub(crate) fn create(path: &Path, len: u64) -> Result<Self> {
         let io = |e| MediaError::io("create", path, e);
-        let file = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .custom_flags(FILE_FLAG_NO_BUFFERING)
-            .open(path)
-            .map_err(io)?;
+        let past_the_cache = &mut OpenOptions::new();
+        past_the_cache.custom_flags(FILE_FLAG_NO_BUFFERING);
+        let file = Unfinished::beside(path, past_the_cache).map_err(io)?;
         // The whole length at once: one allocation instead of one per extending write.
-        file.set_len(aligned(len)).map_err(|e| MediaError::io("size", path, e))?;
+        file.file().set_len(aligned(len)).map_err(|e| MediaError::io("size", path, e))?;
         let stage = vec![0_u8; STAGE + ALIGN];
         let start = stage.as_ptr().align_offset(ALIGN);
         if start > ALIGN {
@@ -85,19 +85,26 @@ impl DirectFile {
         Ok(())
     }
 
-    /// Writes the rest padded to [`ALIGN`], cuts the file to `len` and flushes it.
+    /// Writes the rest padded to [`ALIGN`], cuts the file to `len`, flushes it and gives it its name, in
+    /// the place of a file that has it.
     pub(crate) fn finish(mut self, len: u64) -> Result<()> {
         let tail = self.filled.next_multiple_of(ALIGN);
         if let Some(padding) = self.stage.get_mut(self.start + self.filled..self.start + tail) {
             padding.fill(0);
         }
         self.flush_window(tail)?;
-        self.file.set_len(len).map_err(|e| MediaError::io("size", &self.path, e))?;
+        self.file.file().set_len(len).map_err(|e| MediaError::io("size", &self.path, e))?;
+        self.flush().map_err(|e| MediaError::io("sync", &self.path, e))?;
+        let Self { file, path, .. } = self;
+        file.becomes(&path).map_err(|e| MediaError::io("rename", &path, e))
+    }
+
+    fn flush(&self) -> std::io::Result<()> {
         #[cfg(any(test, feature = "test-support"))]
         if bsp_model::scratch::is_declared() {
             return Ok(());
         }
-        self.file.sync_all().map_err(|e| MediaError::io("sync", &self.path, e))
+        self.file.file().sync_all()
     }
 
     /// The unfilled rest of the window.

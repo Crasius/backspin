@@ -7,14 +7,16 @@
 //! the disk, not in memory: written in encode order as the samples the file stores
 //! (`bsp_media::codec::sample_of`), read back one at a time when the file is written. The
 //! drive holds the video twice for that moment, so there has to be room for both before the work
-//! begins ([`has_room`]). The temp file goes when the spool drops, whatever ended the export.
+//! begins ([`has_room`]). The temp file goes when the spool drops, and with the program
+//! ([`Unfinished`]): it never becomes a file that stays.
 
-use std::fs::{File, OpenOptions};
-use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::fs::OpenOptions;
+use std::io::{self, BufWriter, Read as _, Seek as _, SeekFrom, Write as _};
+use std::path::Path;
 
 use bsp_media::codec::{Units, sample_of};
 use bsp_model::clip::VideoCodec;
+use bsp_model::unfinished::Unfinished;
 use bsp_model::units::ByteSize;
 
 use super::ExportError;
@@ -31,19 +33,6 @@ pub(crate) fn has_room(target: &Target, free: io::Result<ByteSize>) -> Result<()
     Ok(())
 }
 
-/// The temp file, removed on drop.
-struct TempFile(PathBuf);
-
-impl Drop for TempFile {
-    fn drop(&mut self) {
-        if let Err(error) = std::fs::remove_file(&self.0)
-            && error.kind() != io::ErrorKind::NotFound
-        {
-            tracing::warn!(%error, "export: the encoded video's temp file stays in the clip's folder");
-        }
-    }
-}
-
 /// One spooled sample: where it lies and whether it is a keyframe.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Spooled {
@@ -54,8 +43,7 @@ pub(crate) struct Spooled {
 
 /// The spool while the encoder fills it (module doc).
 pub(crate) struct Spool {
-    temp: TempFile,
-    out: BufWriter<File>,
+    out: BufWriter<Unfinished>,
     codec: VideoCodec,
     samples: Vec<Spooled>,
     bytes: u64,
@@ -65,10 +53,8 @@ pub(crate) struct Spool {
 impl Spool {
     /// A new spool beside `destination`, for the packets of `codec` and about `frames` of them.
     pub(crate) fn create(destination: &Path, codec: VideoCodec, frames: usize) -> io::Result<Self> {
-        let path = bsp_store::atomic::temp_path(destination)?;
-        let file = OpenOptions::new().read(true).write(true).create_new(true).open(&path)?;
+        let file = Unfinished::beside(destination, &mut OpenOptions::new())?;
         Ok(Self {
-            temp: TempFile(path),
             out: BufWriter::with_capacity(1 << 20, file),
             codec,
             samples: Vec::with_capacity(frames),
@@ -96,16 +82,15 @@ impl Spool {
 
     /// Ends the writing; the samples can be read back from here.
     pub(crate) fn finish(self) -> io::Result<SpoolReader> {
-        let Self { temp, out, samples, .. } = self;
+        let Self { out, samples, .. } = self;
         let file = out.into_inner().map_err(io::IntoInnerError::into_error)?;
-        Ok(SpoolReader { temp, file, samples, at: None, buf: Vec::new() })
+        Ok(SpoolReader { file, samples, at: None, buf: Vec::new() })
     }
 }
 
 /// The spool while the file is written from it.
 pub(crate) struct SpoolReader {
-    temp: TempFile,
-    file: File,
+    file: Unfinished,
     samples: Vec<Spooled>,
     /// The offset the file stands at, while it is known.
     at: Option<u64>,
@@ -118,7 +103,7 @@ impl SpoolReader {
     }
 
     pub(crate) fn path(&self) -> &Path {
-        &self.temp.0
+        self.file.path()
     }
 
     /// The bytes of every sample together: the encoded video's size in the new file.
@@ -133,12 +118,13 @@ impl SpoolReader {
             .get(index)
             .copied()
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no such sample"))?;
+        let mut file = self.file.file();
         if self.at != Some(sample.offset) {
-            self.file.seek(SeekFrom::Start(sample.offset))?;
+            file.seek(SeekFrom::Start(sample.offset))?;
         }
         self.at = None;
         self.buf.resize(sample.size as usize, 0);
-        self.file.read_exact(&mut self.buf)?;
+        file.read_exact(&mut self.buf)?;
         self.at = Some(sample.offset + u64::from(sample.size));
         Ok(&self.buf)
     }
@@ -146,9 +132,28 @@ impl SpoolReader {
 
 #[cfg(test)]
 mod tests {
-    use bsp_media::test_support::TempDir;
+    use bsp_media::test_support::{TempDir, at_work, killed_at_work, work_dir};
 
     use super::*;
+
+    #[test]
+    #[ignore = "a part of the test after it, which starts it"]
+    fn has_a_spool_until_it_is_killed() {
+        let clip = work_dir().join("clip.mp4");
+        let mut spool = Spool::create(&clip, VideoCodec::Hevc, 1).unwrap();
+        spool.push(&[0, 0, 0, 1, 0x26, 1, 2, 3], true).unwrap();
+        let _reader = spool.finish().unwrap();
+        at_work();
+    }
+
+    /// Regression: the encoded video of a worker that died stayed beside the clip.
+    #[test]
+    fn a_worker_that_dies_leaves_no_spool() {
+        let dir = TempDir::new("export-spool-killed");
+        let test = "export::spool::tests::has_a_spool_until_it_is_killed";
+        assert_eq!(killed_at_work(test, &dir, || dir.names().len()), 1);
+        assert_eq!(dir.names(), [""; 0]);
+    }
 
     #[test]
     fn samples_read_back_in_any_order_and_the_temp_file_goes_with_the_spool() {

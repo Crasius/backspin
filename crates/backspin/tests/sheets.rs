@@ -50,7 +50,7 @@ impl Rules {
     }
 }
 
-impl Sheet for Rules {
+impl Component for Rules {
     fn view(&self) -> View {
         column((
             text("The rules"),
@@ -61,6 +61,8 @@ impl Sheet for Rules {
     }
 }
 
+impl Sheet for Rules {}
+
 impl Pick {
     async fn take(&self) -> Result {
         app::sleep(secs(1)).await?;
@@ -69,11 +71,13 @@ impl Pick {
     }
 }
 
-impl Sheet for Pick {
+impl Component for Pick {
     fn view(&self) -> View {
         column((text("One of these"), button("Take").on_click(Self::take)))
     }
 }
+
+impl Sheet for Pick {}
 
 /// The titles of the open sheets, the first at the bottom.
 fn open(app: &TestApp<Boxes>) -> Vec<&'static str> {

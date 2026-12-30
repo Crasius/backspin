@@ -29,8 +29,7 @@ use bsp_cloud::secret::S3Keys;
 use bsp_cloud::settings::Addressing;
 use bsp_cloud::target::s3::S3Target;
 use bsp_cloud::target::{
-    ByteRange, Guard, ObjectPlan, Probe, Problem, Proof, RemoteRef, Resume, Session, Target,
-    Unfinished,
+    ByteRange, ObjectPlan, Probe, Problem, Proof, RemoteRef, Resume, Session, Target, Unfinished,
 };
 use bsp_cloud::transfer::{Bringing, ClipUpload, PART_SIZE, TransferError, abort_leftovers};
 use bsp_cloud::verify::{Crc64Nvme, Verdict, bare_etag};
@@ -151,7 +150,7 @@ fn ranges_read_back(rig: &Rig, target: &dyn Target, remote: &RemoteRef, bytes: &
 fn clip_round_trip(rig: &Rig, target: &dyn Target, name: &str, len: usize) -> CloudCopy {
     let live = rig.live;
     let video = rig.file(&format!("cs2/{name}.mp4"), len);
-    let picture = rig.file(&format!("cs2/{name}.jpg"), 20_000);
+    rig.file(&format!("cs2/{name}.jpg"), 20_000);
     let sidecar = rig.dir.join(format!("cs2/{name}.json"));
     fs::write(&sidecar, SIDECAR).expect("the test's own files and names are sound");
     let (id, journal) = (target_id(), rig.journal(name));
@@ -161,9 +160,6 @@ fn clip_round_trip(rig: &Rig, target: &dyn Target, name: &str, len: usize) -> Cl
             clip: ClipId::from_u128(7),
             target: &id,
             video: &video,
-            picture: Some(&picture),
-            input: None,
-            sidecar: &sidecar,
             journal: &journal,
             checksum,
             recording: false,
@@ -228,9 +224,8 @@ fn net_b2_6_clips_go_up_verified_and_read_back_in_ranges() {
     let old = clip_round_trip(&rig, &target, "small", 300 * 1024);
     clip_round_trip(&rig, &target, "large", large);
 
-    // The small video is replaced in the bucket: a read with the copy's ETag must fail.
-    let other = rig.file("cs2/small.mp4", 200 * 1024);
-    rig.live.hold("replacing the small video", rig.upload(&target, &other, PART_SIZE));
+    // Somebody replaces the small video in the bucket: a read with the copy's ETag must fail.
+    rig.replace(&target, &old.object, &rig.file("cs2/other.mp4", 200 * 1024));
     let mut into = vec![0_u8; 1000];
     let replaced =
         target.read(&RemoteRef::of_copy(&old), ByteRange { start: 0, len: 1000 }, &mut into);
@@ -282,8 +277,8 @@ fn net_b2_7_a_killed_upload_resumes_and_sends_only_the_missing_parts() {
     let video = rig.file("cs2/killed.mp4", len);
     let journal_path = rig.journal("killed");
 
-    // The child uploads the same file and dies when its third part is due. It reads the keys
-    // itself, from the file the variable it inherits names.
+    // The child uploads the same file, a part at a time, and dies when its third part is due. It
+    // reads the keys itself, from the file the variable it inherits names.
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args(["--ignored", "--exact", "net_b2_child_upload_that_dies", "--nocapture"])
         .env(CHILD_DIR, &rig.dir)
@@ -303,7 +298,7 @@ fn net_b2_7_a_killed_upload_resumes_and_sends_only_the_missing_parts() {
     let journal = Journal::load(&journal_path).expect("the journal outlives the process");
     assert_eq!(journal.parts.len(), 2, "written after each part");
     let upload_id = journal.upload_id.unwrap();
-    let of_video = Some("cs2/killed.mp4");
+    let of_video = journal.object.strip_prefix(&format!("{}/", rig.prefix));
     let target = Metered::new(&s3);
     let listed = ids(&rig.live.hold("ListMultipartUploads", target.unfinished(of_video)));
     rig.say(format!(
@@ -342,15 +337,11 @@ fn net_b2_child_upload_that_dies() {
     let checksum = std::env::var(CHILD_CHECKSUM).is_ok_and(|value| value == "true");
     assert!(
         PROBE
-            .set(Probe {
-                can_delete: true,
-                stores_crc64nvme: checksum,
-                proof: Proof::Ahead,
-                guard: Guard::Versions,
-            })
+            .set(Probe { can_delete: true, stores_crc64nvme: checksum, proof: Proof::Ahead })
             .is_ok()
     );
-    let rig = Rig::at(PathBuf::from(dir), prefix, false);
+    let mut rig = Rig::at(PathBuf::from(dir), prefix, false);
+    rig.lanes = 1;
     let s3 = rig.target();
     let dying = Metered::dying_at(&s3, 3);
     let ended = rig.upload(&dying, &rig.dir.join("cs2/killed.mp4"), SMALL_PART);
@@ -376,7 +367,8 @@ fn net_b2_8_unfinished_uploads_are_listed_and_aborted() {
     let id = |session: &Session| session.upload_id.clone().unwrap();
     let all = BTreeSet::from([id(&kept), id(&stray), id(&second)]);
     let listed = |object| ids(&live.hold("ListMultipartUploads", target.unfinished(object)));
-    let (of_kept, of_stray) = (Some("cs2/kept.mp4"), Some("cs2/stray.mp4"));
+    let stray_name = "cs2/stray.mp4";
+    let (of_kept, of_stray) = (Some("cs2/kept.mp4"), Some(stray_name));
     let by_name = listed(of_stray) == BTreeSet::from([id(&stray), id(&second)])
         && listed(of_kept) == BTreeSet::from([id(&kept)]);
     let under_root = listed(None);
@@ -390,7 +382,7 @@ fn net_b2_8_unfinished_uploads_are_listed_and_aborted() {
     // The sweep by object takes what it is told to; an aborted upload cannot be resumed.
     let keep = BTreeSet::from([id(&second)]);
     let goes = |upload: &Unfinished| upload.session.upload_id == stray.upload_id;
-    let aborted = live.hold("abort_leftovers", abort_leftovers(&target, of_stray, &goes));
+    let aborted = live.hold("abort_leftovers", abort_leftovers(&target, stray_name, &goes));
     let after = listed(of_stray);
     let resume = Resume { upload_id: id(&stray) };
     let gone = target.begin(&plan("stray"), Some(&resume)).map(|session| session.held.len());
@@ -401,7 +393,7 @@ fn net_b2_8_unfinished_uploads_are_listed_and_aborted() {
         gone.as_ref().map_err(|error| error.problem)
     ));
 
-    // An upload that starts fresh leaves a young one of its object alone: another PC may send it.
+    // An upload of a clip of that name has a name of its own and leaves that one alone.
     let video = rig.file("cs2/stray.mp4", usize::try_from(SMALL_PART).unwrap() + 5);
     let uploaded = live.hold("the fresh upload", rig.upload(&target, &video, SMALL_PART));
     let (strays, others) = (listed(of_stray), listed(of_kept));
@@ -409,7 +401,7 @@ fn net_b2_8_unfinished_uploads_are_listed_and_aborted() {
     live.hold("AbortMultipartUpload", target.abort(&second));
     let last = listed(of_kept);
     rig.say(format!(
-        "a fresh upload of the object: {:?}; the young one beside it stays: {}, the other object's \
+        "an upload of a clip of that name: {:?}; the young one beside it stays: {}, the other object's \
          upload stays: {}; after AbortMultipartUpload nothing is listed: {}",
         uploaded.verdict,
         strays == keep,

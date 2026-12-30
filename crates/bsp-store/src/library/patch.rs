@@ -22,7 +22,6 @@ use std::io;
 use std::path::Path;
 use std::time::Duration;
 
-use bsp_model::addon::AddonId;
 use bsp_model::clip::ClipCopy;
 use bsp_model::clip::copy::read_copies;
 use bsp_model::ids::ClipId;
@@ -44,19 +43,9 @@ pub enum CopyPatch {
     /// Records `now` in the place of `was`, and only while the file still names that one: work on
     /// an existing copy never brings back one the user deleted meanwhile.
     Renew { was: ClipCopy, now: ClipCopy },
-    /// Removes the entry of `addon` on `target`.
-    Remove { addon: AddonId, target: String },
-}
-
-impl CopyPatch {
-    fn names(&self) -> (&str, &str) {
-        match self {
-            Self::Record(copy) | Self::Renew { was: copy, .. } => {
-                (copy.addon.as_str(), &copy.target)
-            }
-            Self::Remove { addon, target } => (addon.as_str(), target),
-        }
-    }
+    /// Removes `was`, and only while the file still names that one: who forgets a copy does not forget
+    /// another one that was recorded in its place meanwhile.
+    Remove { was: ClipCopy },
 }
 
 /// Applies `patch` to the sidecar of `clip` at `sidecar_path` as the file is now (module doc);
@@ -96,36 +85,29 @@ pub(super) fn patch_file(sidecar_path: &Path, clip: ClipId, patch: &CopyPatch) -
         Some(_) => return Err(bad("its copies are not a list".to_owned())),
         None => Vec::new(),
     };
-    let converted = match file.remove("cloud") {
-        Some(old) => {
-            let copies = read_copies(old).map_err(|e| bad(e.to_string()))?;
-            for copy in &copies {
-                list.push(serde_json::to_value(copy).map_err(|e| bad(e.to_string()))?);
-            }
-            true
+    let value_of = |copy: &ClipCopy| serde_json::to_value(copy).map_err(|e| bad(e.to_string()));
+    if let Some(old) = file.remove("cloud") {
+        for copy in &read_copies(old).map_err(|e| bad(e.to_string()))? {
+            list.push(value_of(copy)?);
         }
-        None => false,
-    };
-    let before = list.len();
-    let (addon, target) = patch.names();
-    if let CopyPatch::Renew { was, now } = patch {
-        let holds = |entry: &Value| ClipCopy::deserialize(entry).is_ok_and(|held| held == *was);
-        let Some(entry) = list.iter_mut().find(|entry| holds(entry)) else { return Ok(false) };
-        *entry = serde_json::to_value(now).map_err(|e| bad(e.to_string()))?;
-        file.insert("copies".to_owned(), Value::Array(list));
-        raise_version(&mut file);
-        atomic::write_json(sidecar_path, &Value::Object(file))?;
-        return Ok(true);
     }
-    list.retain(|entry| !is_entry_of(entry, addon, target));
-    let mut changed = converted || list.len() != before;
-    if let CopyPatch::Record(copy) = patch {
-        list.push(serde_json::to_value(copy).map_err(|e| bad(e.to_string()))?);
-        changed = true;
-        came_back(&mut file, addon);
-    }
-    if !changed {
-        return Ok(false);
+    let is = |entry: &Value, own: &ClipCopy| ClipCopy::deserialize(entry).is_ok_and(|e| e == *own);
+    match patch {
+        CopyPatch::Record(copy) => {
+            list.retain(|entry| !is_in_the_place_of(entry, copy));
+            list.push(value_of(copy)?);
+            came_back(&mut file, copy.addon.as_str());
+        }
+        CopyPatch::Renew { was, now } => {
+            let entry = list.iter_mut().find(|entry| is(entry, was));
+            let Some(entry) = entry else { return Ok(false) };
+            *entry = value_of(now)?;
+        }
+        CopyPatch::Remove { was } => {
+            let at = list.iter().position(|entry| is(entry, was));
+            let Some(at) = at else { return Ok(false) };
+            list.remove(at);
+        }
     }
     if !list.is_empty() {
         file.insert("copies".to_owned(), Value::Array(list));
@@ -194,10 +176,10 @@ pub(super) fn came_back(file: &mut Map<String, Value>, addon: &str) {
     }
 }
 
-/// Whether the JSON entry is the one of `addon` on `target`.
-fn is_entry_of(entry: &Value, addon: &str, target: &str) -> bool {
-    entry.get("addon").and_then(Value::as_str) == Some(addon)
-        && entry.get("target").and_then(Value::as_str) == Some(target)
+/// Whether the JSON entry is the one of the add-on and the target of `copy`.
+fn is_in_the_place_of(entry: &Value, copy: &ClipCopy) -> bool {
+    entry.get("addon").and_then(Value::as_str) == Some(copy.addon.as_str())
+        && entry.get("target").and_then(Value::as_str) == Some(copy.target.as_str())
 }
 
 /// A file older than the version with `copies` takes that version (module doc, The version).

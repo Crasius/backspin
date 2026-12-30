@@ -115,7 +115,7 @@ impl Probe<'_> {
 
 /// Aborts every unfinished upload of the measurement's object; how many there were.
 pub fn clear_leftovers(target: &dyn Target) -> Result<u32, TargetError> {
-    abort_leftovers(target, Some(OBJECT), &|_nobody_resumes_one| true)
+    abort_leftovers(target, OBJECT, &|_nobody_resumes_one| true)
 }
 
 /// Tests the upload speed (module doc, The steps).

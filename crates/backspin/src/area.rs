@@ -28,6 +28,7 @@ use backspin_contract::clip::Clip;
 use backspin_contract::place::{Stands, Subject};
 
 use crate::setup::OnWall;
+use crate::view::clip_of;
 
 /// The name of an area of the app that is about an `S`, and whether something can stand `BESIDE` it
 /// and `INSTEAD` of it. Every one can be wrapped.
@@ -100,10 +101,7 @@ impl Given for str {
 impl Given for Clip {
     const GIVES: Gives = Gives::Clip;
     fn given(about: &Subject) -> Option<Cow<'_, Self>> {
-        match about {
-            Subject::Clip(clip) => Some(Cow::Borrowed(clip)),
-            _ => None,
-        }
+        clip_of(about).map(Cow::Borrowed)
     }
 }
 

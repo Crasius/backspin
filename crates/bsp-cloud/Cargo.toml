@@ -33,6 +33,8 @@ ureq.workspace = true
 # provider, as in bsp-events, and Windows' check of the certificates.
 rustls.workspace = true
 rustls-platform-verifier.workspace = true
+# The random numbers of a name that is given once (src/target/names.rs).
+ring.workspace = true
 rusty-s3.workspace = true
 crc-fast.workspace = true
 md-5.workspace = true

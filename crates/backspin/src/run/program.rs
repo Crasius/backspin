@@ -1,6 +1,5 @@
 //! An add-on at work: its struct, what its `setup` said, and the way from a message to a method.
 
-use std::any::Any;
 use std::rc::Rc;
 
 use backspin_contract::Blob;
@@ -51,10 +50,6 @@ fn said<T>(setup: &Setup<T>) -> package::Setup {
 impl<T: Addon> Program for Runs<T> {
     fn setup(&self) -> package::Setup {
         said(&self.setup)
-    }
-
-    fn owner(&self) -> Rc<dyn Any> {
-        Rc::clone(&self.this) as Rc<dyn Any>
     }
 
     fn method(&self, contribution: &str) -> Option<String> {

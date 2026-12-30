@@ -43,7 +43,7 @@ impl Addon for Notebook {
         app.clip_menu("Forget", Self::forget)
             .changes_clip()
             .for_many(|count| format!("Forget {count} clips"))
-            .on_selection("Forget", "Forget them", |count| match count {
+            .in_selection_bar("Forget", "Forget them", |count| match count {
                 1 => "Forget the clip".to_owned(),
                 _ => format!("Forget the {count} clips"),
             });
@@ -188,7 +188,7 @@ fn an_entry_for_a_selection_has_its_words_with_the_place_of_the_count() {
     let forget = of("Forget");
     assert!(forget.changes_clip && !forget.one_clip);
     assert_eq!(forget.title_of_many, "Forget {count} clips");
-    let button = forget.on_selection.as_ref().unwrap();
+    let button = forget.in_selection_bar.as_ref().unwrap();
     assert_eq!(button.name_of_one, "Forget the clip");
     assert_eq!(button.name_of_many, "Forget the {count} clips");
 }

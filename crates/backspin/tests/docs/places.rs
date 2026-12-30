@@ -18,7 +18,7 @@ impl Addon for Matches {
             .group(group::ORGANISE)
             .changes_clip()
             .for_many(|count| format!("Add {count} clips to collection"))
-            .on_selection("Collect", "Add to a collection (C)", |count| {
+            .in_selection_bar("Collect", "Add to a collection (C)", |count| {
                 format!("Add the {count} clips selected to a collection")
             });
         app.clip_entries("Share link", Self::links).group(group::SHARE).one_clip();

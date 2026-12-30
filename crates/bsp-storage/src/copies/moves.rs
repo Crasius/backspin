@@ -377,10 +377,11 @@ impl<M: Send + 'static> Moves<M> {
 
     /// Starts what changed beside videos that are at the place, as many as have room.
     pub(super) fn start_beside<D: Desk<Mail = M>>(&mut self, desk: &D) {
-        let changed = self.due.behind.clips().iter().filter(|(clip, _)| !self.row.flies(*clip));
-        for (clip, video) in changed.take(BESIDE_AT_ONCE).cloned().collect::<Vec<_>>() {
+        let changed = self.due.behind.clips().iter().filter(|own| !self.row.flies(own.clip));
+        for own in changed.take(BESIDE_AT_ONCE).cloned().collect::<Vec<_>>() {
             if self.halted.is_none() && self.row.has_place_beside() {
-                self.start(desk, Job::Beside(clip, video), false);
+                self.due.behind.goes(own.clip);
+                self.start(desk, Job::Beside(own.clip, own.video), false);
             }
         }
     }

@@ -22,7 +22,7 @@ pub(crate) const ALL: &[Specimen] = &[
     specimen!(context_menu, "Menu on a right click").of("menu"),
     specimen!(entries, "Entries of a menu").of("entry"),
     specimen!(tools, "Tools of a line"),
-    specimen!(renamed, "Typed over"),
+    specimen!(on_rename, "Typed over"),
     specimen!(takes_order, "Cards in order"),
     specimen!(takes_items, "Into another column"),
     specimen!(refuses, "Refused, and why"),
@@ -160,8 +160,8 @@ impl Gallery {
             .tools(button("").icon(Icon::PLUS).quiet().hint("New inside").on_click(Self::save))
     }
 
-    fn renamed(&self) -> View {
-        item("Aces", ()).renamed(Self::typed)
+    fn on_rename(&self) -> View {
+        item("Aces", ()).on_rename(Self::typed)
     }
 }
 

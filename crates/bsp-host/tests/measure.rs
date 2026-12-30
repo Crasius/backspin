@@ -34,6 +34,7 @@ use backspin_contract::view::Value;
 use backspin_contract::{Blob, encode};
 use bsp_cloud::target::{Recorded, RemoteStat};
 use bsp_cloud::{CloudCopy, Objects, TargetId};
+use bsp_host::RESTS_AFTER;
 use bsp_ipc::storage::message::action::UPLOAD_NOW;
 use bsp_ipc::storage::message::{FromStorage, ToStorage};
 use bsp_ipc::{StorageClient, StorageEvent, host_pipe_name, storage_pipe_name};
@@ -212,6 +213,11 @@ fn start_and_memory() {
         println!("{count} copies of a small add-on awake: pipe after {pipe:.1?}");
         say("shown", &heard);
         println!("  {}", running.memory());
+        for view in (1..).take(views.len()) {
+            app.send(ToHost::Hide(ViewId(view)));
+        }
+        std::thread::sleep(RESTS_AFTER + Duration::from_secs(2));
+        println!("  asleep again: {}", running.memory());
     }
     let (running, all) = Running::shipped();
     let app = app();
@@ -520,7 +526,7 @@ fn fill(paths: &AppPaths, count: u128, storages: [&str; 2]) {
                 target: TargetId::new("share").unwrap(),
                 beside: BTreeMap::new(),
                 sent: ["jpg", "json", "bspinput"].map(|ends| (ends.to_owned(), 7)).into(),
-                objects: Objects { version: None, beside: beside.into() },
+                objects: Objects { beside: beside.into(), ..Objects::default() },
                 object: object("mp4"),
                 size: ByteSize::from_bytes(5),
                 file_modified: modified,

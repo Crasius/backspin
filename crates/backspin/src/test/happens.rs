@@ -82,7 +82,7 @@ impl<T: Addon> TestApp<T> {
     }
 
     /// Does something with the add-on itself that no place leads to, or looks at what it holds:
-    /// `app.addon(|own| own.count.get())`.
+    /// `app.addon(|counter| counter.count.get())`.
     pub fn addon<R>(&mut self, use_it: impl FnOnce(&T) -> R) -> R {
         let entered = run::enter(&self.runtime);
         let result = use_it(&crate::inject::<T>());

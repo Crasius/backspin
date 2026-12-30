@@ -12,6 +12,8 @@
 //!   the disk says now: the id in the sidecar. There are three answers, yes, no and "cannot tell"
 //!   ([`NotProven`]), and only a yes lets anybody touch a file. A sidecar that somebody has open, or
 //!   that a later Backspin wrote in a way this one does not read, is no "no".
+//! - **Who only reads** ([`while_it_stays`]) holds the lock and no file: a player that has the video open in
+//!   its own way is in nobody's way then.
 //! - **A file without an id of its own** (a video, a picture, an input track) is told by what it is:
 //!   as long as a program lives by its number ([`FileIdentity`]), and after it died by its length and its
 //!   last write ([`Noted`]). So what it left between two files can be ended ([`under_way`]). Neither is a
@@ -440,11 +442,40 @@ fn own_sidecar<T>(
     };
     let mut bytes = Vec::new();
     file(&opened).read_to_end(&mut bytes).map_err(NotProven::CannotTell)?;
-    let own: Sidecar = serde_json::from_slice(&bytes).map_err(|error| {
-        let error = io::Error::new(io::ErrorKind::InvalidData, error);
-        NotProven::CannotTell(at_path(error, &path))
-    })?;
+    let own = parsed(&bytes, &path).map_err(NotProven::CannotTell)?;
     if own.id == clip { Ok((opened, own)) } else { Err(NotProven::Anothers) }
+}
+
+/// Does `work` while no writer of this program renames the clip `clip`, cuts it or gives its name to another
+/// one; its video is, or was, at `video`. `work` gets the bytes of the sidecar, what they say, and the length
+/// and the time of the video, if it is here.
+pub fn while_it_stays<T>(
+    clip: ClipId,
+    video: &Path,
+    work: impl FnOnce((&[u8], &Sidecar), Option<(ByteSize, WallTime)>) -> T,
+) -> Result<T, NotProven> {
+    let _lock = ClipLock::take(clip).map_err(NotProven::CannotTell)?;
+    let (path, read) = sidecar_by(video, |path| fs::read(path));
+    let bytes = if_there(read)?.ok_or(NotProven::NotThere)?;
+    let own = parsed(&bytes, &path).map_err(NotProven::CannotTell)?;
+    if own.id != clip {
+        return Err(NotProven::Anothers);
+    }
+    let placed = if_there(fs::metadata(video))?.map(|video| of_video(&video));
+    Ok(work((&bytes, &own), placed))
+}
+
+fn if_there<T>(read: io::Result<T>) -> Result<Option<T>, NotProven> {
+    match read {
+        Ok(own) => Ok(Some(own)),
+        Err(error) if is_gone(&error) => Ok(None),
+        Err(error) => Err(NotProven::CannotTell(error)),
+    }
+}
+
+fn parsed(bytes: &[u8], path: &Path) -> io::Result<Sidecar> {
+    let own = serde_json::from_slice(bytes);
+    own.map_err(|e| at_path(io::Error::new(io::ErrorKind::InvalidData, e), path))
 }
 
 #[cfg(test)]

@@ -11,7 +11,8 @@
 //! - its video was not changed in the last [`SETTLE`]: a recording still grows, a trim is
 //!   still being saved over the clip;
 //! - the target holds no copy of the video as it is now. A copy of a video replaced since (a
-//!   trim saved over the clip) differs in size or time, and the clip is due again;
+//!   trim saved over the clip) differs in size or time, and the clip is due again. So it is when the
+//!   target said that the copy is not there any more (`crate::copy::Objects::gone`);
 //! - the user did not move it from this add-on's place to another one
 //!   (`Sidecar::moved_from`): it would come back where the user took it from;
 //! - the target did not refuse it in the last 24 hours (`skipped`, from the uploader's
@@ -183,7 +184,9 @@ fn aged_ready_at(entry: &ClipEntry, input: &PlanInput<'_>, addon: &str) -> Optio
         return None;
     }
     let copy = CloudCopy::on_addon(&entry.sidecar, addon, input.target);
-    if copy.is_some_and(|copy| copy.matches_video(entry.size, entry.modified)) {
+    let is_there =
+        |copy: CloudCopy| !copy.objects.gone && copy.matches_video(entry.size, entry.modified);
+    if copy.is_some_and(is_there) {
         return None;
     }
     let aged = after(entry.sidecar.created, input.settings.upload_after.span());

@@ -107,7 +107,8 @@ fn net_a_clip_goes_up_after_a_minute_without_a_game_stops_for_one_and_resumes() 
     app.status(|status| {
         status.activity == Activity::Waiting && status.waiting == 0 && status.in_flight.is_none()
     });
-    let firsts = proxy.now().passed.iter().filter(|line| is_first_part(line)).count();
+    let passed = proxy.now().passed;
+    let firsts = passed.iter().filter(|line| line.contains("big") && is_first_part(line)).count();
     assert_eq!(firsts, 1, "the kept part did not go again");
 
     // Both clips are up, verified and recorded; the journal is gone, the videos stay.

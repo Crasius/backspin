@@ -795,6 +795,7 @@ dependencies = [
  "crc-fast",
  "md-5",
  "rcgen",
+ "ring",
  "rustls",
  "rustls-platform-verifier",
  "rusty-s3",
@@ -1239,6 +1240,7 @@ version = "0.8.0"
 dependencies = [
  "backspin-contract",
  "ring",
+ "rustc-demangle",
  "thiserror 2.0.21",
  "tracing",
  "wasmtime",
@@ -5786,6 +5788,7 @@ dependencies = [
 name = "ui-library"
 version = "0.8.0"
 dependencies = [
+ "backspin",
  "backspin-contract",
  "bsp-addon-stage",
  "bsp-decode",

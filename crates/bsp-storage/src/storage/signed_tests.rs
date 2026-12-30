@@ -178,6 +178,36 @@ fn net_a_read_address_is_kept_until_it_runs_out() {
     }
 }
 
+/// Takes the bytes of a range that another connection brought.
+struct Over(Cut, Vec<u8>);
+
+impl Sink for Over {
+    fn room(&mut self) -> &mut [u8] {
+        &mut self.1
+    }
+
+    fn came(&mut self, _count: usize) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    fn cut(&self) -> Option<&Cut> {
+        Some(&self.0)
+    }
+}
+
+/// A range that another connection brought meanwhile ends its call.
+#[test]
+fn net_a_range_that_is_over_is_not_read() {
+    let service = SigningStore::start(vec![7; 1000]);
+    let (target, _clock) = target_of(&service, "over");
+    let remote = RemoteRef { etag: Some("e".to_owned()), ..RemoteRef::named("clip".to_owned()) };
+    let range = ByteRange { start: 0, len: 1000 };
+    let mut into = Over(Cut::default(), vec![0; 1000]);
+    assert_eq!(Target::fetch(&target, &remote, range, &mut into), Ok(1000));
+    into.0.end();
+    Target::fetch(&target, &remote, range, &mut into).expect_err("it is over");
+}
+
 /// A part whose address ran out goes up with a new one at the next try, whichever status the store
 /// answers: Backblaze B2 says 401, others 403.
 #[test]

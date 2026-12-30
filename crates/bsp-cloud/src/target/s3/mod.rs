@@ -78,8 +78,9 @@ use bsp_model::units::ByteSize;
 
 use self::wire::{Answer, Call, Payload, Wire};
 use super::{
-    ByteRange, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, Recorded, RemoteRef,
-    RemoteStat, Resume, Session, Sink, Target, TargetError, TargetTraits, Unfinished, names,
+    ByteRange, Cut, HeldPiece, ObjectPlan, Piece, PieceDone, Probe, Problem, Proof, Recorded,
+    RemoteRef, RemoteStat, Resume, Session, Sink, Target, TargetError, TargetTraits, Unfinished,
+    names,
 };
 use crate::http::Lines;
 use crate::limit::Limits;
@@ -299,7 +300,7 @@ impl S3Target {
         if len == 0 {
             return Ok(0);
         }
-        let answer = match self.range_of(remote, ByteRange { len, ..range }) {
+        let answer = match self.range_of(remote, ByteRange { len, ..range }, None) {
             Ok(answer) => answer,
             // A range that starts at or past the object's end: nothing to read.
             Err(error) if error.is(Problem::PastEnd) => return Ok(0),
@@ -310,8 +311,13 @@ impl S3Target {
         answer.read_range(text!("call.read"), range.start, into)
     }
 
-    /// The answer to a request for `range`, which is not empty.
-    fn range_of(&self, remote: &RemoteRef, range: ByteRange) -> Result<Answer, TargetError> {
+    /// The answer to a request for `range`, which is not empty; `cut` ends the call.
+    fn range_of(
+        &self,
+        remote: &RemoteRef,
+        range: ByteRange,
+        cut: Option<&Cut>,
+    ) -> Result<Answer, TargetError> {
         const WHAT: Text = text!("call.read");
         let last = range.start.saturating_add(range.len).saturating_sub(1);
         let bytes = format!("bytes={}-{last}", range.start);
@@ -320,7 +326,8 @@ impl S3Target {
             headers.push(("if-match", etag.as_str()));
         }
         let action = self.bucket.get_object(Some(self.wire.credentials()), &remote.object);
-        let answer = self.call(WHAT, action, &headers, Payload::None)?;
+        let answer =
+            self.call(WHAT, action, &headers, cut.map_or(Payload::None, Payload::Until))?;
         // Module doc, A replaced object.
         if let (Some(stored), Some(found)) = (&remote.etag, answer.header("etag"))
             && bare_etag(stored) != bare_etag(found)
@@ -547,7 +554,8 @@ impl Target for S3Target {
         if range.len == 0 {
             return Ok(0);
         }
-        self.range_of(remote, range)?.fetch_range(text!("call.read"), range, into)
+        let answer = self.range_of(remote, range, into.cut())?;
+        answer.fetch_range(text!("call.read"), range, into)
     }
 
     fn delete(&self, own: &Recorded) -> Result<(), TargetError> {

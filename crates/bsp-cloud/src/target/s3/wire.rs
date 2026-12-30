@@ -27,6 +27,8 @@ use crate::target::{ByteRange, Cut, Problem, Sink, TargetError};
 /// What a request sends after its head.
 pub(super) enum Payload<'a> {
     None,
+    /// Nothing, and what ends the call.
+    Until(&'a Cut),
     Bytes(&'a [u8]),
     /// A reader, the number of bytes it gives, and what ends the call.
     Stream(&'a mut (dyn Read + Send), u64, Option<&'a Cut>),
@@ -150,6 +152,10 @@ impl Wire {
         };
         let response = match payload {
             Payload::None => run(request, SendBody::none()),
+            Payload::Until(cut) => {
+                cut.holds(line.ends());
+                run(request, SendBody::none())
+            }
             Payload::Bytes(bytes) => {
                 request = request.header("content-length", bytes.len());
                 run(request, SendBody::from_reader(&mut Cursor::new(bytes)))

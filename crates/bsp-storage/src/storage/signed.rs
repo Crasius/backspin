@@ -555,12 +555,13 @@ impl Target for SignedTarget {
         if len == 0 {
             return Ok(0);
         }
-        let read = self.range_of(remote, ByteRange { len, ..range }).and_then(|(answer, _line)| {
-            let (head, body) = answer.into_parts();
-            let into = into.get_mut(..usize::try_from(len).unwrap_or(usize::MAX));
-            let into = into.unwrap_or_default();
-            read_range(READ, (head.status, &head.headers), body, (range.start, into))
-        });
+        let read =
+            self.range_of(remote, ByteRange { len, ..range }, None).and_then(|(answer, _line)| {
+                let (head, body) = answer.into_parts();
+                let into = into.get_mut(..usize::try_from(len).unwrap_or(usize::MAX));
+                let into = into.unwrap_or_default();
+                read_range(READ, (head.status, &head.headers), body, (range.start, into))
+            });
         self.told_of(read)
     }
 
@@ -573,7 +574,7 @@ impl Target for SignedTarget {
         if range.len == 0 {
             return Ok(0);
         }
-        let fetched = self.range_of(remote, range).and_then(|(answer, _line)| {
+        let fetched = self.range_of(remote, range, into.cut()).and_then(|(answer, _line)| {
             let (head, body) = answer.into_parts();
             fetch_range(READ, (head.status, &head.headers), body, (range, into))
         });

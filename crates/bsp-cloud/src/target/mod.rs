@@ -437,6 +437,10 @@ pub trait Sink {
     fn room(&mut self) -> &mut [u8];
     /// `count` bytes came into it. A failure ends the call.
     fn came(&mut self, count: usize) -> io::Result<()>;
+    /// What ends the call alone, for a range that comes over two connections.
+    fn cut(&self) -> Option<&Cut> {
+        None
+    }
 }
 
 /// `len` bytes from `start`.

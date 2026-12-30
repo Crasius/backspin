@@ -105,11 +105,12 @@ impl SignedTarget {
         read
     }
 
-    /// The answer to a request for `range`, which is not empty, and its line.
+    /// The answer to a request for `range`, which is not empty, and its line; `cut` ends the call.
     pub(super) fn range_of(
         &self,
         remote: &RemoteRef,
         range: ByteRange,
+        cut: Option<&Cut>,
     ) -> Result<(Response<ureq::Body>, Line), TargetError> {
         let last = range.start.saturating_add(range.len).saturating_sub(1);
         let get = |url: &str| {
@@ -118,7 +119,7 @@ impl SignedTarget {
             if let Some(etag) = &remote.etag {
                 request = request.header("if-match", format!("\"{}\"", bare_etag(etag)));
             }
-            self.store(READ, request, (SendBody::none(), None))
+            self.store(READ, request, (SendBody::none(), cut))
         };
         let address = self.read_address(&remote.object, Wanted::Held)?.url;
         let answer = match get(&address) {

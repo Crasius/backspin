@@ -35,7 +35,7 @@ use bsp_model::clip::Sidecar;
 use bsp_model::event::{Event, EventDef};
 use bsp_model::ids::ClipId;
 use bsp_model::settings::Settings;
-use bsp_model::time::{Clock, TimeSpan, Timestamp, WallTime};
+use bsp_model::time::{Clock, Timestamp};
 use bsp_policy::split::{self, Recording};
 use bsp_store::library::ClipEntry;
 use ui_editor::ClipFiles;
@@ -121,7 +121,7 @@ pub fn plans(
         return Err(if off { Nothing::Off } else { Nothing::NoMoment });
     }
     let plans = split.pieces.iter().map(|piece| {
-        let moment = later(sidecar.created, piece.start);
+        let moment = sidecar.created + piece.start;
         let made = Made {
             id: ClipId::new(clock),
             created: clock.wall_now(),
@@ -146,11 +146,6 @@ fn events_of(sidecar: &Sidecar, kinds: &[&'static EventDef]) -> Vec<Event> {
             Some(event)
         })
         .collect()
-}
-
-/// `wall` moved on by `span`.
-fn later(wall: WallTime, span: TimeSpan) -> WallTime {
-    WallTime::from_unix_millis(wall.as_unix_millis() + span.as_millis())
 }
 
 /// Split into clips on `clip` (module doc).

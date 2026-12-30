@@ -1,5 +1,5 @@
 //! What takes no room of its own: nothing at all, and what pushes its neighbours apart
-//! ([`crate::view::grows`]).
+//! (`crate::view::View::grows`).
 
 use backspin_contract::view::{Kind, Look, Node};
 

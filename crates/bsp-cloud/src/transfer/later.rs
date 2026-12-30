@@ -3,7 +3,7 @@
 //!
 //! - **Where names are keys** a file keeps the name of the video's object, whatever the clip is
 //!   called here by now and whatever folder of the target new clips go to: it takes the place of
-//!   the one before, and of no other one ([`Beside::send`]).
+//!   the one before, and of no other one (`Beside::send`).
 //! - **Where the target names objects** the file becomes an object of its own under a label that
 //!   names its video (`crate::beside`, Labels). The one before stays until the caller has recorded
 //!   the new copy and deletes it.

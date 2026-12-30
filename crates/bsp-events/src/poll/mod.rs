@@ -51,7 +51,8 @@ pub(crate) use verify::PinnedRoot;
 /// The body of one GET of `path` on `127.0.0.1:port` with `headers`, when the server's certificate
 /// chains to `root_pem` and it answers 200: a request of the add-on host
 /// (`HttpRequest::root` of the contract). Each step of the answer may take `wait`. `connected` gets
-/// the socket before anything is sent: shutting it down ends the request.
+/// the socket before anything is sent: ending what waits on it (`shutdown` and `CancelIoEx`) ends the
+/// request.
 pub fn get_pinned(
     (port, root_pem): (u16, &str),
     path: &str,

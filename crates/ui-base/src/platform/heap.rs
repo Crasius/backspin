@@ -3,9 +3,9 @@
 //! and memory walkthroughs check that a closed clip gives its memory back (UM-02).
 //!
 //! The count covers what Rust code allocates (the app, egui, the decoders), not the memory the
-//! OpenGL driver or system libraries allocate.
+//! graphics driver or system libraries allocate.
 //! Counting costs one relaxed atomic add per allocation and free. Tests also count what a thread
-//! asked for ([`asked_by_thread`]).
+//! asked for (`asked_by_thread`).
 //!
 //! This crate owns the process's `#[global_allocator]`: a binary or test that links it installs
 //! no other.

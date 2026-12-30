@@ -177,10 +177,16 @@ impl SharedRing {
         self.lock().park();
     }
 
-    /// Another session's ring takes over from this parked one: it gives up what the running one may
-    /// need while their drive has fallen behind (`bsp_ring`'s `spill`, Several rings).
-    pub(crate) fn make_way(&self) {
-        self.lock().make_way();
+    /// What this ring holds of the RAM the rings on the drive share; `None` in memory mode.
+    pub(crate) fn owned(&self) -> Option<ByteSize> {
+        self.lock().owned()
+    }
+
+    /// Another session's ring, which holds `owned`, takes over from this parked one: it gives up
+    /// what the running one may need beyond that while their drive has fallen behind (`bsp_ring`'s
+    /// `spill`, Several rings).
+    pub(crate) fn make_way(&self, owned: ByteSize) {
+        self.lock().make_way(owned);
     }
 
     fn lock(&self) -> MutexGuard<'_, ReplayRing> {

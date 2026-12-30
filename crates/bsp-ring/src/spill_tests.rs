@@ -465,6 +465,32 @@ fn a_clip_leaves_the_ring_blocks_to_go_on_with_while_a_write_hangs() {
     });
 }
 
+/// Regression: back at the first of two programs, the second gave up all but its newest blocks for
+/// the half the first one had already.
+#[test]
+fn of_two_programs_in_turn_neither_takes_the_others_half() {
+    let limit = RamLimit::new(ram_of(SMALL));
+    let ring = || -> (TestRing, SpillWorker) {
+        TestRing::over(Arc::new(Hanging::default()), (SMALL, SPAN), &limit)
+    };
+    let ((mut first, _first_worker), (mut second, _second_worker)) = (ring(), ring());
+    a_group_a_block().push(&mut first, 30 * GOP);
+    first.park();
+    first.make_way(second.owned().unwrap());
+    let mut feeder = a_group_a_block();
+    feeder.push(&mut second, 30 * GOP);
+    second.park();
+
+    let (kept, old) = (second.span(), feeder.newest() - TimeSpan::from_secs(6));
+    let owned = first.owned().unwrap();
+    second.make_way(owned);
+    assert_eq!(second.span(), kept);
+    assert_whole(&second.snapshot(old, old + TimeSpan::from_secs(1), old).unwrap());
+    // One that holds nothing yet gets its half.
+    second.make_way(ByteSize::ZERO);
+    assert!(second.span() < kept);
+}
+
 /// Regression: each ring had the whole limit for itself, so a parked game, a new one and a writer
 /// left in a hanging write took three times as much.
 #[test]
@@ -487,7 +513,7 @@ fn the_rings_of_one_drive_share_the_limit_and_the_running_one_gets_half() {
     let (parked_at, second) = (feeder.newest(), TimeSpan::from_secs(1));
 
     let (mut running, _running_worker) = ring();
-    parked.make_way();
+    parked.make_way(running.owned().unwrap());
     let mut feeder = a_group_a_block();
     for _ in 0..30 * GOP {
         feeder.push_frame(&mut running);

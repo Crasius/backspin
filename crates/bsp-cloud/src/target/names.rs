@@ -1,4 +1,4 @@
-//! Which names are free at a target ([`free_among`], [`own`]), and whose the file under one is
+//! Which names are free at a target (`free_among`, `own`), and whose the file under one is
 //! ([`whose`]) (`super`, A name that is taken).
 
 use std::sync::atomic::{AtomicU64, Ordering};

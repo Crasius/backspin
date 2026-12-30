@@ -4,7 +4,7 @@
 //! # In ranges, side by side
 //! [`Transfer::download`] reads the copy's object in ranges, as many at once as there are lanes
 //! (`super::lanes`), each with the copy's `ETag`, so a replaced object is an error and never a mix
-//! of two files. The ranges are cut so that a clip fills every lane ([`cut`]); the bytes of each go
+//! of two files. The ranges are cut so that a clip fills every lane (`cut`); the bytes of each go
 //! from the line to their place in the file as they come, through one buffer.
 //!
 //! # The file on the way
@@ -31,7 +31,7 @@
 //! progress for the app.
 //!
 //! # Memory
-//! One buffer of [`ROOM`] and one connection's for each range on its way, and the sums' (`super::sums`).
+//! One buffer of `ROOM` and one connection's for each range on its way, and the sums' (`super::sums`).
 
 mod board;
 mod partial;

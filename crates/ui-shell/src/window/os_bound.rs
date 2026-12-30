@@ -21,6 +21,7 @@ use egui::{
 };
 use winit::platform::windows::EventLoopBuilderExtWindows as _;
 
+use super::due::Next;
 use super::life::GRACE;
 use super::*;
 use crate::film::{Film, Place, Projected};
@@ -253,13 +254,18 @@ impl Rig {
             let (tell, told) = channel();
             self.meddle(move |open| tell.send(open.rests()).expect("the test waits"));
             match told.recv().expect("the window runs") {
-                (true, has_last) if has_last || !is_shown => {
+                (Next::Rest(None), has_last) if has_last || !is_shown => {
                     passes.extend(self.passes.try_iter());
                     return passes;
                 }
+                // Not a moment more: the window counts from its last frame how long it rests, and the
+                // test from now on.
+                (Next::Rest(Some(at)), _) => {
+                    self.clock.advance(at - self.clock.now());
+                    self.meddle(|_open| {});
+                }
                 // It is drawn as soon as the desktop has room for it.
-                (true, _) => {}
-                (false, _) => self.clock.advance(TimeSpan::from_secs(1)),
+                (Next::Rest(None) | Next::Frame | Next::Again, _) => {}
             }
             // One comes, or came just now.
             passes.push(self.until(|_pass| true));

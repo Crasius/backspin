@@ -293,7 +293,7 @@ const DIRECTION: &[(&str, &[&str], &[&str])] = &[
     // window on the app's theme and widgets; it links no program it installs.
     ("bsp-setup", &["backspin-contract", "bsp-model", "bsp-store", "ui-theme", "ui-widgets"], &[]),
     ("repo-lint", &[], &[]),
-    ("detect-eval", &["bsp-model", "bsp-detect", "bsp-games"], &[]),
+    ("detect-eval", &["bsp-model", "bsp-detect", "bsp-games", "bsp-integration"], &[]),
     ("render-icon", &[], &[]),
     // The anti-cheat proof: the product's reads through bsp-capture, run against the
     // pattern window in its ignored test.

@@ -18,8 +18,12 @@
 //! lit and clear shares), for one with a kill marker `marker.csv` (the marker rule's reading
 //! of every tick that saw strokes on all four arms), for one with a disc row `discs.csv` (every
 //! disc of every tick: its column, lit sectors, fill and outside shares and the cells of each
-//! kind's class) and for one with a feed `feed.csv` (the slots that carried each mark and the
-//! columns of their bars, and the slots that held a tile, on every tick a mark was read).
+//! kind's class), for one with a feed `feed.csv` (the slots that carried each mark and the
+//! columns of their bars, and the slots that held a tile, on every tick a mark was read) and for
+//! one that reads numbers `numbers.csv` (every tick that looked: both numbers as read, the form
+//! they were read in, the labelled ones, and what each side looked like: the nearest number, its
+//! score and its lead). Such a profile runs beside its game's own code
+//! (`crate::numbers`).
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -35,10 +39,11 @@ use bsp_detect::sha256::sha256_hex;
 use bsp_detect::{Detector, Fired};
 use bsp_model::detect::{ClassMasks, FrameView, PixelLayout, RegionSpec, reduce};
 use bsp_model::event::EventDef;
-use bsp_model::time::{HNS_PER_SEC, Timestamp};
+use bsp_model::time::{HNS_PER_SEC, TimeSpan, Timestamp};
 
 use crate::clip::{self, ClipInfo, FrameStream};
 use crate::labels::{Detection, LabelFile, match_events, scored_kind, scored_kinds};
+use crate::numbers::{self, Look, Play, Tally};
 use crate::report::{ClipReport, Report, totals};
 use crate::sheets;
 
@@ -77,6 +82,9 @@ pub struct Run {
     pub decoder: Mutex<()>,
     /// Set by the first error, so the clips still running end at their next frame.
     pub stop: AtomicBool,
+    /// The detector of a profile that reads numbers, from clip to clip: it keeps where they stand
+    /// as it does from round to round (`crate::numbers`, One detector).
+    pub kept: Mutex<Option<Detector>>,
 }
 
 /// The diagnostics of every tick: the run's files, or one clip's rows in memory until the clips
@@ -87,6 +95,7 @@ struct Traces<W> {
     marker: Option<W>,
     discs: Option<W>,
     feed: Option<W>,
+    numbers: Option<W>,
 }
 
 impl Traces<BufWriter<File>> {
@@ -139,7 +148,16 @@ impl Traces<BufWriter<File>> {
             }
             None => None,
         };
-        Ok(Self { hits, dead, marker, discs, feed })
+        let numbers = match run.profile.counts() {
+            Some(_) => {
+                let mut out = create("numbers.csv")?;
+                writeln!(out, "clip,t,left,right,form,label_left,label_right,seen_left,seen_right")
+                    .map_err(|e| e.to_string())?;
+                Some(out)
+            }
+            None => None,
+        };
+        Ok(Self { hits, dead, marker, discs, feed, numbers })
     }
 
     /// Appends one clip's rows.
@@ -150,6 +168,7 @@ impl Traces<BufWriter<File>> {
             (&mut self.marker, &rows.marker),
             (&mut self.discs, &rows.discs),
             (&mut self.feed, &rows.feed),
+            (&mut self.numbers, &rows.numbers),
         ];
         for (file, rows) in pairs {
             if let (Some(file), Some(rows)) = (file, rows) {
@@ -166,7 +185,8 @@ impl Traces<BufWriter<File>> {
             .iter_mut()
             .chain(self.marker.iter_mut())
             .chain(self.discs.iter_mut())
-            .chain(self.feed.iter_mut());
+            .chain(self.feed.iter_mut())
+            .chain(self.numbers.iter_mut());
         rest.try_for_each(Write::flush).map_err(|e| e.to_string())
     }
 }
@@ -180,7 +200,26 @@ impl Traces<Vec<u8>> {
             marker: profile.marker().map(|_| Vec::new()),
             discs: profile.discs().map(|_| Vec::new()),
             feed: profile.feed().map(|_| Vec::new()),
+            numbers: profile.counts().map(|_| Vec::new()),
         }
+    }
+
+    /// A tick that looked at the picture's numbers.
+    fn look(&mut self, stem: &str, t: f64, look: &Look<'_>) -> Result<(), String> {
+        let Some(out) = self.numbers.as_mut() else { return Ok(()) };
+        let shown = |number: Option<u8>| number.map_or(String::new(), |number| number.to_string());
+        let [left, right] = look.read.map(shown);
+        let [label_left, label_right] =
+            look.label.map_or([None; 2], |label| label.map(Some)).map(shown);
+        let stem = csv_field(stem);
+        write!(out, "{stem},{t:.1},{left},{right},{},{label_left},{label_right}", look.form)
+            .map_err(|e| e.to_string())?;
+        // Each side's nearest number with its score and its lead over every other one.
+        for seen in look.seen {
+            let seen = seen.map(|seen| format!("{} {} {}", seen.value, seen.score, seen.apart));
+            write!(out, ",{}", seen.unwrap_or_default()).map_err(|e| e.to_string())?;
+        }
+        writeln!(out).map_err(|e| e.to_string())
     }
 
     fn tick(&mut self, stem: &str, t: f64, detector: &Detector) -> Result<(), String> {
@@ -249,9 +288,10 @@ pub fn run(run: &Run) -> Result<Report, String> {
         .ok_or_else(|| format!("{}: no game of that id", run.profile.game().as_str()))?;
     let mut traces = Traces::create(run)?;
     let mut clips = Vec::new();
+    let workers = if run.profile.counts().is_some() { 1 } else { WORKERS };
     each_in_order(
         &paths,
-        &run.stop,
+        (workers, &run.stop),
         |path| evaluate(run, game.events, path),
         |outcome| {
             outcome.lines.iter().for_each(|line| crate::say(line));
@@ -261,10 +301,16 @@ pub fn run(run: &Run) -> Result<Report, String> {
         },
     )?;
     traces.flush()?;
-    // The sheets show the banner, or the emblem ring of a profile without one.
+    // The sheets show the banner, or the emblem ring or the numbers of a profile without one.
     let banner = run.profile.banner().map(|banner| banner.region);
-    let region = banner.or_else(|| run.profile.ring().map(|ring| ring.region));
-    let region = region.ok_or("the profile has neither a banner nor a ring")?;
+    let region = banner
+        .or_else(|| run.profile.ring().map(|ring| ring.region))
+        .or_else(|| run.profile.counts().map(|counts| counts.region))
+        .ok_or("the profile has no region a sheet could show")?;
+    let kinds = match run.profile.counts() {
+        Some(_) => numbers::fires(game),
+        None => scored_kinds(game.events),
+    };
     let sheets = if run.sheets {
         sheets::write_all(&run.out, &run.clips, &region, &clips)?
     } else {
@@ -279,7 +325,8 @@ pub fn run(run: &Run) -> Result<Report, String> {
         fps: run.fps,
         tolerance_s: run.tolerance_s,
         frames: clips.iter().map(|c| c.frames).sum(),
-        totals: totals(&clips, &scored_kinds(game.events)),
+        totals: totals(&clips, &kinds),
+        numbers: clips.iter().filter_map(|clip| clip.numbers).reduce(Tally::add),
         clips,
         sheets,
     };
@@ -288,19 +335,19 @@ pub fn run(run: &Run) -> Result<Report, String> {
     Ok(report)
 }
 
-/// Runs `work` on every item, at most [`WORKERS`] at once, and hands the results to `take` in the
+/// Runs `work` on every item, at most `workers` at once, and hands the results to `take` in the
 /// items' order, each as soon as those before it are taken. An error of `take` sets `stop`, and no
 /// further item starts.
 fn each_in_order<T: Sync, R: Send>(
     items: &[T],
-    stop: &AtomicBool,
+    (workers, stop): (usize, &AtomicBool),
     work: impl Fn(&T) -> R + Sync,
     mut take: impl FnMut(R) -> Result<(), String>,
 ) -> Result<(), String> {
     let next = AtomicUsize::new(0);
     let (send, results) = mpsc::channel();
     thread::scope(|scope| {
-        for _ in 0..WORKERS.min(items.len()) {
+        for _ in 0..workers.min(items.len()) {
             let (send, next, work) = (send.clone(), &next, &work);
             scope.spawn(move || {
                 while !stop.load(Ordering::Relaxed) {
@@ -363,8 +410,9 @@ fn report_clip(
     let window = clip_window(labels.window_s, info.duration_s).ok_or_else(|| {
         format!("{}: window {:?} is empty", label_path.display(), labels.window_s)
     })?;
-    let Found { frames, detections, suppressed } =
-        detect_clip(run, (path, events), &info, window, &stem, (&mut *lines, rows))?;
+    let play = Play::new(&run.profile, &labels, run.fps)?;
+    let Found { frames, detections, suppressed, numbers } =
+        detect_clip(run, (path, events, play), &info, window, &stem, (&mut *lines, rows))?;
     let matching = match_events(&labels.events, &detections, run.tolerance_s);
     let suppressed_matching = match_events(&labels.events, &suppressed, run.tolerance_s);
     let pick = |ids: &[usize]| ids.iter().filter_map(|&d| detections.get(d).cloned()).collect();
@@ -387,6 +435,7 @@ fn report_clip(
         leaked: pick(&matching.watched),
         detections,
         suppressed,
+        numbers,
         matching,
         suppressed_matching,
         labels: labels.events,
@@ -406,14 +455,16 @@ struct Found {
     detections: Vec<Detection>,
     /// The events the dead-state rule dropped.
     suppressed: Vec<Detection>,
+    numbers: Option<Tally>,
 }
 
 /// Ticks the detector from the warm-up through the clip's window; returns the ticked frames and
 /// the events inside the window, each of the scored kind of its kind among `declared`, the
-/// game's kinds (`crate::labels`, Scored kinds).
+/// game's kinds (`crate::labels`, Scored kinds). A profile that reads numbers comes with the clip
+/// played to its game's code (`crate::numbers`).
 fn detect_clip(
     run: &Run,
-    (path, declared): (&Path, &[&'static EventDef]),
+    (path, declared, mut play): (&Path, &[&'static EventDef], Option<Play<'_>>),
     info: &ClipInfo,
     [start_s, end_s]: [f64; 2],
     stem: &str,
@@ -424,8 +475,11 @@ fn detect_clip(
     let span = Span { start_s: decode_s, duration_s: end_s - decode_s, crop };
     let mut source = Source::open(run, path, span, info, stem)?;
     let mut masks = blank_masks(&run.profile);
-    let mut detector = Detector::new(&run.profile);
-    let mut found = Found { frames: 0, detections: Vec::new(), suppressed: Vec::new() };
+    let kept = run.kept.lock().unwrap_or_else(PoisonError::into_inner).take();
+    let mut detector = kept.unwrap_or_else(|| Detector::new(&run.profile));
+    detector.rest();
+    let mut found =
+        Found { frames: 0, detections: Vec::new(), suppressed: Vec::new(), numbers: None };
     let mut in_window = |Fired { event, banner }: Fired| {
         #[expect(clippy::cast_precision_loss, reason = "hns of a clip stay far below 2^52")]
         let seconds = |time: Timestamp| time.as_hns() as f64 / HNS_PER_SEC as f64;
@@ -436,6 +490,10 @@ fn detect_clip(
                 event.kind.id()
             ));
             return None;
+        }
+        if event.lead > TimeSpan::ZERO {
+            let (kind, value, lead) = (event.kind.id(), event.value, event.lead.as_secs_f64());
+            lines.push(format!("{stem}: {kind} {value} at {time_s:.1} s, {lead:.1} s long"));
         }
         let confidence = event.confidence.as_percent();
         let kind = scored_kind(declared, event.kind.id()).to_owned();
@@ -450,6 +508,14 @@ fn detect_clip(
         found.frames += 1;
         #[expect(clippy::cast_possible_truncation, reason = "seconds of a clip fit i64 hns")]
         let time = Timestamp::from_hns((t * 1e7).round() as i64);
+        if let Some(play) = play.as_mut() {
+            let fired = play.tick((t, time), &masks, &mut detector)?;
+            if let Some(look) = play.look(&detector) {
+                rows.look(stem, t, &look)?;
+            }
+            found.detections.extend(fired.into_iter().filter_map(&mut in_window));
+            continue;
+        }
         let fired = detector.tick(time, &masks).and(detector.last_fired());
         rows.tick(stem, t, &detector)?;
         found.detections.extend(fired.and_then(&mut in_window));
@@ -459,6 +525,11 @@ fn detect_clip(
         found.detections.extend(in_window(fired));
     }
     source.finish()?;
+    if let Some(play) = play {
+        *run.kept.lock().unwrap_or_else(PoisonError::into_inner) = Some(detector);
+        found.numbers = Some(play.tally);
+        lines.extend(play.notes.iter().map(|note| format!("{stem}: {note}")));
+    }
     Ok(found)
 }
 
@@ -637,6 +708,7 @@ mod tests {
             sheets: false,
             decoder: Mutex::default(),
             stop: AtomicBool::default(),
+            kept: Mutex::default(),
         };
         let refused = Err("gbrp: refused".to_owned());
         let info = ClipInfo { width: 1920, height: 1080, duration_s: 10.0, decode: refused };
@@ -674,7 +746,7 @@ mod tests {
         };
         let stop = AtomicBool::default();
         let mut taken = Vec::new();
-        let result = each_in_order(&[0, 1, 2, 3], &stop, work, |item| {
+        let result = each_in_order(&[0, 1, 2, 3], (WORKERS, &stop), work, |item| {
             taken.push(item);
             if item == 2 { Err("third".to_owned()) } else { Ok(()) }
         });

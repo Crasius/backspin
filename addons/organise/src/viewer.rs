@@ -96,9 +96,8 @@ impl Organise {
 
         let heading =
             heading_row(t!("organize.tags"), clip.tags.len(), list_button(List::Tags, is_open));
-        let removable = |tag: &String| {
-            chip(tag).key(tag).on_remove::<_, (), _>(Self::remove_viewed_tag.with(tag.clone()))
-        };
+        let removable =
+            |tag: &String| chip(tag).key(tag).on_remove(Self::remove_viewed_tag.with(tag.clone()));
         let tags = tag_line(clip.tags.iter().map(removable).collect());
         let view = if is_open {
             column((heading, tags, self.tag_finder(clip, &viewed, &index))).alone(true)

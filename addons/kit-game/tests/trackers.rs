@@ -17,6 +17,7 @@ use bsp_integration::{
     RoundError, Said,
 };
 use bsp_model::clip::FacetKind;
+use bsp_model::detect::{Count, Counts};
 use bsp_model::game::GameSource;
 use bsp_model::time::{TimeSpan, Timestamp, WallTime};
 
@@ -168,7 +169,17 @@ fn counter_strike_2_reads_its_posts_the_same() {
         "gameover_ct_win.json",
     ];
     posts(&mut both, "game-cs2", &names);
-    both.saw(&["kill", "death"]);
+    // A clutch needs the numbers the picture shows, a question of their own.
+    both.memory = Memory::default();
+    for (name, second) in [("live_freezetime.json", 100), ("live_kill.json", 110)] {
+        post(&mut both, fixture("game-cs2", name), second);
+    }
+    let count = |value, second| Count { value, since: at(second), before: Some(at(second)) };
+    let counts = Counts { left: count(1, 112), right: count(2, 105) };
+    let memory = both.memory.clone();
+    both.ask(GameAsk::Seen { counts, memory });
+    post(&mut both, fixture("game-cs2", "gameover_ct_win.json"), 120);
+    both.saw(&["kill", "death", "clutch"]);
     both.is_on_the_page();
 }
 

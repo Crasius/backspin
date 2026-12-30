@@ -57,7 +57,7 @@ impl PickCollections {
     }
 }
 
-impl Sheet for PickCollections {
+impl Component for PickCollections {
     fn view(&self) -> View {
         let clips = self.filed_clips();
         let now = app::now();
@@ -75,6 +75,8 @@ impl Sheet for PickCollections {
             .into_view()
     }
 }
+
+impl Sheet for PickCollections {}
 
 fn collection_row(tree: &Tree, collection: &Collection, clips: &[FiledClip], now: Time) -> PickRow {
     let id = collection.id;

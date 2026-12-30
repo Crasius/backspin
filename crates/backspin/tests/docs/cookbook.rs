@@ -159,7 +159,7 @@ struct Phone {
     address: State<Option<String>>,
 }
 
-impl Sheet for Phone {
+impl Component for Phone {
     fn view(&self) -> View {
         let address = self.address.get();
         column((address.map(qr), button("Done").on_click(Self::done)))
@@ -172,6 +172,8 @@ impl Sheet for Phone {
         offer.fetched().await
     }
 }
+
+impl Sheet for Phone {}
 
 impl Phone {
     fn done(&self) {

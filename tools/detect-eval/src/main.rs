@@ -22,6 +22,7 @@
 mod clip;
 mod eval;
 mod labels;
+mod numbers;
 mod platform;
 mod profile_tools;
 mod report;
@@ -120,6 +121,7 @@ fn evaluate(flags: &Flags<'_>) -> Result<(), String> {
         cache: flags.get("--cache").map(PathBuf::from),
         decoder: Mutex::default(),
         stop: AtomicBool::default(),
+        kept: Mutex::default(),
         sheets: match flags.get("--sheets") {
             None => true,
             Some("none") => false,
@@ -145,6 +147,12 @@ fn evaluate(flags: &Flags<'_>) -> Result<(), String> {
             total.timed,
             report::ON_TIME_S,
             total.worst_s.map_or_else(|| "-".to_owned(), |worst| format!("{worst:.2} s")),
+        ));
+    }
+    if let Some(numbers::Tally { right, wrong, unread, told_wrong }) = report.numbers {
+        say(&format!(
+            "numbers: {right} ticks right, {wrong} wrong, {unread} unread; {told_wrong} wrong \
+             numbers told to the game's code"
         ));
     }
     say(&format!("{} frames; report in {}", report.frames, run.out.join("report.json").display()));

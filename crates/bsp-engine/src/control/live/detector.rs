@@ -87,7 +87,7 @@ fn made(
     let Some(game) = start.game else { return Ok(None) };
     let wiring = Wiring {
         game: start.sighting.game.clone(),
-        on: Arc::clone(&live.detector_on),
+        switch: Arc::clone(&live.detector),
         events: start.events.clone(),
         clock: start.clock.clone(),
         counters: Arc::clone(start.counters),

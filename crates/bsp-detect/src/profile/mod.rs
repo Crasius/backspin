@@ -5,7 +5,7 @@
 //! A profile folder holds `profile.json` (regions, colour classes, rule thresholds, the action
 //! words, beside a name or alone, and their masks, the dead-state checks, the kill marker, the
 //! emblem ring, the feed of marked entries, how the readings become events (`fusion` or `tally`,
-//! [`Fuse`]), the game and HUD language it was made for;
+//! [`Fuse`]), or the numbers it only reads ([`counts`]), the game and HUD language it was made for;
 //! [`format`](mod@format) documents every field), the masks as 1-bit PNGs ([`mask`]) and
 //! `manifest.json`, which pins the sha256 of every other file and records where each mask was cut
 //! and what the profile scored in the offline evaluation. The shipped profiles lie in
@@ -33,6 +33,7 @@
 //! ([`Confirmed`]), so the tick compares definitions by address only.
 #![warn(clippy::string_slice, clippy::indexing_slicing)]
 
+pub mod counts;
 pub mod format;
 mod fuse;
 pub mod mask;
@@ -46,6 +47,7 @@ use bsp_model::event::{EventDef, EventKind, Role, find};
 use bsp_model::game::GameId;
 use bsp_model::time::TimeSpan;
 
+pub use counts::{Align, CountsForm, CountsSide, CountsSpec};
 pub use format::{
     BandSpec, BarSpec, CentreSpec, DeadFile, DiscCandidate, DiscsFile, FeedFile, FusionSpec,
     MadeFor, Manifest, MarkerFile, NameSpec, NoseSpec, ProfileFile, RingFile, Side, TallySpec,
@@ -100,10 +102,11 @@ pub struct Profile {
     ring: Option<RingSpec>,
     discs: Option<DiscSpec>,
     feed: Option<FeedSpec>,
-    fuse: Fuse,
+    counts: Option<CountsSpec>,
+    fuse: Option<Fuse>,
     manifest: Manifest,
     /// The banner's region where it has one, then each dead-state check's, then the kill
-    /// marker's, then the emblem ring's, then the disc row's, then the feed's.
+    /// marker's, then the emblem ring's, then the disc row's, then the feed's, then the counts'.
     regions: Vec<RegionSpec>,
 }
 
@@ -408,18 +411,16 @@ impl Profile {
             )));
         }
         check_classes(&file.classes)?;
+        let counts =
+            file.counts.as_ref().map(|c| counts::resolve(c, &file.classes, &read)).transpose()?;
         let fuse = Fuse::of(file.fusion, file.tally)?;
         let banner =
             file.banner.as_ref().map(|b| resolve_banner((&file, b), events, &read)).transpose()?;
-        if banner.is_none() && (file.ring.is_none() || matches!(fuse, Fuse::Tally(_))) {
-            return Err(invalid(
-                "no banner: a profile without one reads its emblem ring through a fusion"
-                    .to_owned(),
-            ));
-        }
+        check_parts(&file, fuse.is_some())?;
         let actions = banner.as_ref().map_or(&[][..], |b| b.actions.as_slice());
         let dead = file.dead.as_ref().map(|d| resolve_dead(d, &file.classes)).transpose()?;
-        if dead.as_ref().is_some_and(|d| d.settle_ticks > fuse.fire_ticks()) {
+        let fire_ticks = fuse.as_ref().map_or(0, Fuse::fire_ticks);
+        if dead.as_ref().is_some_and(|d| d.settle_ticks > fire_ticks) {
             return Err(invalid(
                 "dead state: settle_ticks above the fusion's fire_ticks".to_owned(),
             ));
@@ -429,12 +430,12 @@ impl Profile {
             .as_ref()
             .map(|m| resolve_marker(m, &file.classes, (events, actions)))
             .transpose()?;
-        if file.ring.is_some() && matches!(fuse, Fuse::Tally(_)) {
+        if file.ring.is_some() && matches!(fuse, Some(Fuse::Tally(_))) {
             return Err(invalid("ring: only with a fusion, which its readings feed".to_owned()));
         }
         let ring =
             file.ring.as_ref().map(|r| resolve_ring(r, &file.classes, events)).transpose()?;
-        let discs = resolve_discs(&file, banner.as_ref(), &fuse, events)?;
+        let discs = resolve_discs(&file, banner.as_ref(), fuse.as_ref(), events)?;
         let feed =
             file.feed.as_ref().map(|f| resolve_feed(f, &file.classes, events)).transpose()?;
         let evaluated = manifest.evaluation.iter().flat_map(|evaluation| &evaluation.kinds);
@@ -447,6 +448,7 @@ impl Profile {
         regions.extend(ring.iter().map(|r| r.region));
         regions.extend(discs.iter().map(|d| d.region));
         regions.extend(feed.iter().map(|f| f.region));
+        regions.extend(counts.iter().map(|c| c.region));
         Ok(Self {
             game: GameId::new(&file.game),
             version: file.version,
@@ -458,6 +460,7 @@ impl Profile {
             ring,
             discs,
             feed,
+            counts,
             fuse,
             manifest,
             regions,
@@ -499,12 +502,12 @@ impl Profile {
 
     /// The regions a frame is reduced to, in the order [`crate::Detector::tick`] expects their
     /// masks: the banner where the profile has one, then each dead-state check, then the kill
-    /// marker, then the emblem ring, then the disc row, then the feed.
+    /// marker, then the emblem ring, then the disc row, then the feed, then the counts.
     pub fn regions(&self) -> &[RegionSpec] {
         &self.regions
     }
 
-    /// The banner rule's parameters; `None` for a profile that reads only its emblem ring.
+    /// The banner rule's parameters; `None` for a profile without a banner.
     pub const fn banner(&self) -> Option<&BannerSpec> {
         self.banner.as_ref()
     }
@@ -530,9 +533,15 @@ impl Profile {
         self.feed.as_ref()
     }
 
-    /// How the banner rule's readings become events.
-    pub const fn fuse(&self) -> &Fuse {
-        &self.fuse
+    /// The counts rule's parameters; `None` for a profile that reads no numbers.
+    pub const fn counts(&self) -> Option<&CountsSpec> {
+        self.counts.as_ref()
+    }
+
+    /// How the banner's or the ring's readings become events; `None` for a profile that only
+    /// reads numbers.
+    pub const fn fuse(&self) -> Option<&Fuse> {
+        self.fuse.as_ref()
     }
 
     pub const fn manifest(&self) -> &Manifest {
@@ -562,6 +571,22 @@ fn check_listed(manifest: &Manifest, files: &[(&str, &[u8])]) -> Result<(), Prof
 
 fn invalid(reason: String) -> ProfileError {
     ProfileError::Invalid(reason)
+}
+
+/// A profile shows events, which its fuse turns into moments, or reads numbers alone.
+fn check_parts(file: &ProfileFile, has_fuse: bool) -> Result<(), ProfileError> {
+    let shows_events = file.banner.is_some() || file.ring.is_some();
+    if shows_events && !has_fuse {
+        return Err(invalid("a profile has either a `fusion` or a `tally`".to_owned()));
+    }
+    if !shows_events && (has_fuse || file.counts.is_none()) {
+        return Err(invalid(
+            "no banner: a profile without one reads its emblem ring through a fusion, or numbers \
+             alone"
+                .to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 /// The kind of `id` among `events`, the game's declared kinds, when it is a moment (module doc,
@@ -641,6 +666,8 @@ fn region_ok(r: &RegionSpec) -> bool {
         && (1..=MAX_GRID).contains(&r.grid_h)
 }
 
+#[cfg(test)]
+mod counts_tests;
 #[cfg(test)]
 mod feed_tests;
 #[cfg(test)]

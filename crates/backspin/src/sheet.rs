@@ -1,22 +1,21 @@
-//! A dialog of the add-on's own: a struct with a view, which lives as long as it is open.
+//! A dialog of the add-on's own: a [`Component`] over the app, which lives as long as it is open.
 
-use std::any::Any;
 use std::rc::Rc;
 
 use backspin_contract::Blob;
 use backspin_contract::op::Op;
 use backspin_contract::place::Content;
 
-use crate::error::Result;
-use crate::run::{self, Draw};
-use crate::view::View;
+use crate::component::Component;
+use crate::run::{self, Draw, Owners};
 
-/// A dialog over the app.
+/// A dialog over the app. What it shows and what it does while it is open is its [`Component`]'s;
+/// one with `#[component]` can stand on a page as well.
 ///
 /// ```ignore
 /// struct Phone { clip: Clip, address: State<Option<String>> }
 ///
-/// impl Sheet for Phone {
+/// impl Component for Phone {
 ///     fn view(&self) -> View { .. }
 ///     async fn run(&self) -> Result {
 ///         let offer = files::offer(self.clip.video(), &self.clip.title).await?;
@@ -25,18 +24,14 @@ use crate::view::View;
 ///     }
 /// }
 ///
+/// impl Sheet for Phone {}
+///
 /// sheet::open("Send to your phone", Phone { clip, address: State::default() });
 /// ```
-#[expect(async_fn_in_trait, reason = "an add-on is one thread: nothing here is ever sent")]
-pub trait Sheet: 'static {
-    fn view(&self) -> View;
-
-    /// Runs while the sheet is open. Closing ends it where it waits, and everything it holds
-    /// ends with it. An error closes the sheet, and the user reads its line.
-    async fn run(&self) -> Result {
-        Ok(())
-    }
-}
+///
+/// Closing ends its `run` where it waits. An error there closes the sheet, and the user reads its
+/// line.
+pub trait Sheet: Component {}
 
 /// How the names of sheets begin; no contribution is called so.
 const SHEET: &str = "sheet:";
@@ -44,7 +39,7 @@ const SHEET: &str = "sheet:";
 /// A sheet that is open.
 pub(crate) struct OpenSheet {
     pub(crate) draw: Draw,
-    pub(crate) owner: Rc<dyn Any>,
+    pub(crate) owners: Owners,
 }
 
 /// Opens a sheet.
@@ -64,13 +59,7 @@ fn show<S: Sheet>(title: String, sheet: S, is_popup: bool) {
     }
     let sheet = Rc::new(sheet);
     let id = format!("{SHEET}{}", run::next());
-    let drawn = Rc::clone(&sheet);
-    let open = OpenSheet {
-        draw: Rc::new(move |_, handlers| Content::View(drawn.view().into_node(handlers))),
-        owner: Rc::clone(&sheet) as Rc<dyn Any>,
-    };
-    run::open_sheet(id.clone(), Rc::new(open));
-
+    let owners = put_up(&id, &sheet);
     let own = id.clone();
     let work = async move {
         let result = sheet.run().await;
@@ -79,7 +68,7 @@ fn show<S: Sheet>(title: String, sheet: S, is_popup: bool) {
         }
         result
     };
-    let running = run::spawn(id.clone(), Some(Box::pin(work)));
+    let running = run::owned(Some(owners), || run::spawn(id.clone(), Some(Box::pin(work))));
     let closed =
         run::work_only(Op::Sheet { id: id.clone(), title, subject: Blob::default(), is_popup });
     let wait = async move {
@@ -91,6 +80,15 @@ fn show<S: Sheet>(title: String, sheet: S, is_popup: bool) {
         result
     };
     run::spawn("sheet", Some(Box::pin(wait)));
+}
+
+/// Has the app find the view of `component` under the name `id`.
+pub(crate) fn put_up<C: Component>(id: &str, component: &Rc<C>) -> Owners {
+    let owners = Owners::only(Rc::clone(component) as _);
+    let drawn = Rc::clone(component);
+    let draw: Draw = Rc::new(move |_, handlers| Content::View(drawn.view().into_node(handlers)));
+    run::open_sheet(id.to_owned(), Rc::new(OpenSheet { draw, owners: owners.clone() }));
+    owners
 }
 
 /// Closes the sheet this is called in: from a handler of its view or from its `run`. Another one

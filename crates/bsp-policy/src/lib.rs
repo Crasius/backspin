@@ -49,8 +49,9 @@
 //!   after the round's end), as a decided round's group does; an event of the next round never
 //!   joins it. The fight span and the watch still decide the groups, and a streak still needs
 //!   the least count: a lost round tells nothing.
-//! - **A run is its own clip** (an event with a lead, the time its moment ran before it: a
-//!   KovaaK's highscore). It never joins the open group and nothing joins it: it is final
+//! - **A run is its own clip** (an event with a lead, the time its moment ran before it, in a
+//!   game without rounds: a KovaaK's highscore). It never joins the open group and nothing joins
+//!   it: it is final
 //!   once its post-roll has passed, whatever the fight span, the watch or the rounds. Each
 //!   highscore is one clip with its own name, also when the next run's countdown starts inside
 //!   the results the clip before holds; the two clips then share those seconds.
@@ -58,6 +59,12 @@
 //!   after the run's start (a run longer than the replay buffer) makes no clip and stays a marker
 //!   ([`PolicyStats::too_long`]); every other run's request names its start
 //!   ([`ClipRequest::holds`]), and the recorder saves it only while the ring still holds that.
+//! - **A moment with a lead in a round** (CS2's clutch, whose lead is the time since the player
+//!   was the last one alive) is a moment of that round like any other: it joins the round's
+//!   group, so its kills and it are one clip, which reaches back over its lead. It always ends
+//!   the round it stands in, so where its window would not fit the ring rule below the clip's
+//!   start is cut rather than a second clip of the round made. A lead longer than the buffer
+//!   holds is cut, too: its end is what decides it, and the buffer still has that.
 //! - **A target makes the clip**, in two ways only. A final group becomes a clip when it holds
 //!   a moment whose own target, or a target it counts as, is on (a kill while Kill is on, a
 //!   headshot while Headshot or Kill is on, a death, a round or a match won). Or a
@@ -80,8 +87,8 @@
 //!   the Kill row's): `[first.time - pre_roll(first), last.time + post_roll(last)]` when the
 //!   rolls are equal, and a later event with a longer pre-roll (a round won) reaches back
 //!   further. So a streak's seconds reach its clip through the moments it counts, in every
-//!   game alike. The lead is zero but for a run, whose event comes at its end: its pre-roll
-//!   counts from the run's start. Times are the events' own, never the time of the poll or the
+//!   game alike. The lead is zero but for a run and a moment like it, whose event comes at its
+//!   end: its pre-roll counts from its start. Times are the events' own, never the time of the poll or the
 //!   save (regression `clip_window_uses_event_time_not_save_time`).
 //! - [`TriggerPolicy::poll`] emits a final group once its last post-roll has passed, so the clip
 //!   holds the moment after the event, and finishes the open group once it is final. The ring
@@ -215,15 +222,15 @@ struct Group {
 
 impl Group {
     /// A group of `event` in `game` with its rule table, a round or a fight, with the clip
-    /// window `(start, end)`, cut to `limit` from its end.
+    /// window `(start, end)`, cut to `limit` from its end; `run` for a run's.
     fn new(
         (game, table, round): (GameId, Arc<RuleTable>, bool),
-        event: Event,
+        (event, run): (Event, bool),
         (start, end): (Timestamp, Timestamp),
         limit: TimeSpan,
     ) -> Self {
         let start = start.max(end - limit);
-        let (first, last, run) = (event.time, event.time, rules::is_run(&event));
+        let (first, last) = (event.time, event.time);
         let holds = run.then(|| event.time - event.lead);
         Self { game, table, events: vec![event], start, end, first, last, run, round, holds }
     }
@@ -244,6 +251,14 @@ impl Group {
         self.first = self.first.min(event.time);
         self.last = self.last.max(event.time);
         self.events.push(event);
+    }
+
+    /// Cuts the window to `limit` from its end; the events before it, which are the group's no
+    /// more.
+    fn cut(&mut self, limit: TimeSpan) -> Vec<Event> {
+        self.start = self.start.max(self.end - limit);
+        let start = self.start;
+        self.events.extract_if(.., |event| event.time < start).collect()
     }
 }
 
@@ -317,16 +332,24 @@ impl TriggerPolicy {
             return;
         }
         let window = rules::window(&table, &event);
-        let joins = !rules::is_run(&event)
+        // Module doc: a run in a game without rounds, else a moment that ends its round.
+        let has_lead = event.lead > TimeSpan::ZERO;
+        let in_round = !matches!(self.rounds, Rounds::Unreported) || self.decided.is_some();
+        let is_run = has_lead && !in_round;
+        let joins = !is_run
             && self.open.as_ref().is_some_and(|open| {
                 !open.run
                     && open.game == game
                     && self.reach(open).is_none_or(|reach| event.time <= reach)
-                    && open.fits(window, self.limit)
+                    && (has_lead || open.fits(window, self.limit))
             });
         if let Some(open) = self.open.as_mut().filter(|_| joins) {
             open.add(event, window);
+            let before = open.cut(self.limit);
             self.stats.merged += 1;
+            for event in before {
+                self.keep_marker(event);
+            }
             return;
         }
         self.finish_open();
@@ -337,7 +360,7 @@ impl TriggerPolicy {
             return;
         }
         let round = !matches!(self.rounds, Rounds::Unreported);
-        let group = Group::new((game, table, round), event, window, self.limit);
+        let group = Group::new((game, table, round), (event, is_run), window, self.limit);
         if group.misses_its_start() {
             self.stats.too_long += 1;
             self.keep_marker(event);

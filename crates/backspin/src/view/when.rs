@@ -206,8 +206,8 @@ pub const fn narrow(below: f32) -> While<Style> {
 }
 
 /// The room is at least so many points wide.
-pub const fn wide(from: f32) -> While<Style> {
-    While::of(Cond::Wide { from, below: f32::INFINITY })
+pub const fn wide(width: f32) -> While<Style> {
+    While::of(Cond::Wide { from: width, below: f32::INFINITY })
 }
 
 /// The place the whole view is in is less than so many points high.
@@ -216,23 +216,23 @@ pub const fn low(below: f32) -> While<Style> {
 }
 
 /// The place the whole view is in is at least so many points high.
-pub const fn high(from: f32) -> While<Style> {
-    While::of(Cond::High { from, below: f32::INFINITY })
+pub const fn high(height: f32) -> While<Style> {
+    While::of(Cond::High { from: height, below: f32::INFINITY })
 }
 
 /// It holds for the nearest view around it that says `.group(name)`:
 /// `button("Play").hidden().when(within("card", Hover), Painted::shown)`.
-pub fn within<C: Condition>(group: impl Into<String>, own: C) -> While<C::Changes> {
-    let own = own.into_cond().unwrap_or_else(never);
-    While::of(Cond::Within(group.into(), Box::new(own)))
+pub fn within<C: Condition>(group: impl Into<String>, condition: C) -> While<C::Changes> {
+    let condition = condition.into_cond().unwrap_or_else(never);
+    While::of(Cond::Within(group.into(), Box::new(condition)))
 }
 
 /// It holds for one of all views and areas that say `.group(name)`, wherever they stand: a line of a
 /// chart and its word below it, all the matches of one team in a draw.
-/// `line.group("Tide").when(anywhere("Tide", Hover), |own| own.edge(3.0, Tone::Accent))`.
-pub fn anywhere<C: Condition>(group: impl Into<String>, own: C) -> While<C::Changes> {
-    let own = own.into_cond().unwrap_or_else(never);
-    While::of(Cond::Anywhere(group.into(), Box::new(own)))
+/// `line.group("Tide").when(anywhere("Tide", Hover), |look| look.edge(3.0, Tone::Accent))`.
+pub fn anywhere<C: Condition>(group: impl Into<String>, condition: C) -> While<C::Changes> {
+    let condition = condition.into_cond().unwrap_or_else(never);
+    While::of(Cond::Anywhere(group.into(), Box::new(condition)))
 }
 
 #[cfg(test)]

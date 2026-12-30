@@ -9,8 +9,8 @@ use std::fs::{self, File, OpenOptions};
 use std::os::windows::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
 
 use backspin_contract::clip::ClipId;
 use backspin_contract::link::{About, Condition, FromHost, SPEAKS, ToHost, Who};
@@ -54,8 +54,31 @@ impl Compile for Late {
     }
 }
 
+/// One whose first module is not done before the test lets go of the other end.
+struct Slow(Mutex<Option<Receiver<()>>>);
+
+impl Compile for Slow {
+    fn compile(&self, module: &[u8], code: &Path) -> Result<(), String> {
+        let first = self.0.lock().ok().and_then(|mut first| first.take());
+        if let Some(first) = first {
+            return first.recv().map_err(|_| "nobody wants it any more".to_owned());
+        }
+        Here.compile(module, code)
+    }
+}
+
 /// A host with one package `bad`, that does what `code` says in every call.
 fn with_one(name: &str, setup: Setup, code: &[u8]) -> (Scratch, String, Made) {
+    with_compiler(name, setup, code, Box::new(Here))
+}
+
+/// [`with_one`] with a compiler of the test's own.
+fn with_compiler(
+    name: &str,
+    setup: Setup,
+    code: &[u8],
+    compiler: Box<dyn Compile>,
+) -> (Scratch, String, Made) {
     let own = Scratch::new(name);
     let folder = own.paths.user_packages_dir().join("bad");
     fs::create_dir_all(&folder).unwrap();
@@ -74,7 +97,7 @@ fn with_one(name: &str, setup: Setup, code: &[u8]) -> (Scratch, String, Made) {
         paths: own.paths.clone(),
         programs: own.paths.local_dir().join("programs"),
         pipe: pipe.clone(),
-        compiler: Box::new(Here),
+        compiler,
         secrets: Box::new(|_| KeyStore::in_memory()),
         limits: Limits::default(),
         seams: Seams::default(),
@@ -367,9 +390,13 @@ struct Listens {
 
 impl Listens {
     fn new(name: &str, it: &str) -> Self {
+        Self::with_compiler(name, it, Box::new(Here))
+    }
+
+    fn with_compiler(name: &str, it: &str, compiler: Box<dyn Compile>) -> Self {
         let setup = Setup { listens: vec![topic::CLIP_SAVED.to_owned()], ..Setup::default() };
         let code = module::Module::new(setup.clone()).on("Event", it, heard()).made();
-        let (own, pipe, made) = with_one(name, setup, &code);
+        let (own, pipe, made) = with_compiler(name, setup, &code, compiler);
         let Made { mut core, arrived, events, server } = made;
         let video = own.paths.clips_dir().join("one.mp4");
         fs::write(video.with_extension("json"), include_str!("../../tests/clip.json")).unwrap();
@@ -453,6 +480,34 @@ fn a_clip_counts_as_told_once_its_listener_has_run() {
     stage.core.take(ended);
     let (before, _told) = stage.before(|event| matches!(event, Event::Told(_)));
     assert_eq!(before, [Seen::Heard]);
+}
+
+/// Regression: a package that was read anew, or came in a new version, took what the one before it had
+/// not heard yet along, and the recorder heard that everybody was told of its clip.
+#[test]
+fn what_an_add_on_did_not_hear_the_one_in_its_place_does() {
+    let (_lets_go, first) = channel();
+    let slow = Box::new(Slow(Mutex::new(Some(first))));
+    let mut stage = Listens::with_compiler("told-replaced", "", slow);
+    stage.is_saved();
+    while stage.core.addons["bad"].up.is_none() {
+        let event = stage.arrived.recv().unwrap();
+        stage.core.take(event);
+    }
+    // The first one still waits for its code.
+    stage.core.reload("bad");
+    let (before, _told) = stage.before(|event| matches!(event, Event::Told(_)));
+    assert_eq!((before, stage.answers()), (vec![Seen::Heard], 0));
+
+    // Off is off: nobody is left who has it to hear.
+    let mut stage = Listens::new("told-off", "");
+    let held = alone(&stage.host.0.paths.user_packages_dir().join("bad").join(CODE_FILE));
+    stage.is_saved();
+    let (_, ended) = stage.before(|event| matches!(event, Event::Ended { .. }));
+    stage.core.switch("bad", false);
+    drop((held, ended));
+    let (before, _told) = stage.before(|event| matches!(event, Event::Told(_)));
+    assert_eq!(before, []);
 }
 
 /// One that ends on a clip has heard of it: the recorder does not wait for it, and its next start is

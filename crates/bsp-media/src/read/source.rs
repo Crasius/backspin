@@ -92,6 +92,11 @@ pub struct FileSource {
 impl FileSource {
     pub fn open(path: &Path) -> Result<Self> {
         let file = File::open(path).map_err(|e| MediaError::io("open", path, e))?;
+        Self::of(file, path)
+    }
+
+    /// The open `file`, which lay at `path`: another one may have that name by now.
+    pub fn of(file: File, path: &Path) -> Result<Self> {
         let metadata = file.metadata().map_err(|e| MediaError::io("read", path, e))?;
         let len = metadata.len();
         let mut identity = [0; 24];

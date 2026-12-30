@@ -31,7 +31,7 @@ use bsp_store::library::{ClipEntry, ClipName, input, write_new};
 
 use crate::pictures;
 use crate::worker;
-use crate::{Result, Scratch, Studio, Work, failed, fault};
+use crate::{Result, Scratch, Studio, Work, failed, fault, is_of};
 
 /// What the worker writes every sound track as.
 const SOUND: (u32, u8) = (48_000, 2);
@@ -147,7 +147,7 @@ pub(crate) fn compose(studio: &Studio, compose: &Compose, work: Work<'_>) -> Res
         tracks,
         fade_out: time(compose.fade_out),
     });
-    let made = media(studio, (job, Some(&name)), work)?;
+    let made = media(studio, (job, Some(&name)), &clips, work)?;
     measured(&mut sidecar, &made);
     sidecar.kinds = kinds(&clips);
     sidecar.keep_markers(moments(&clips, &made));
@@ -178,7 +178,8 @@ pub(crate) fn copied(
     let name = studio.library.place(&sidecar);
     let name = name.map_err(|error| failed("The new clip has no place", &error))?;
     let destination = name.video();
-    let made = media(studio, (job(destination), Some(&name)), work)?;
+    let of = std::slice::from_ref(clip);
+    let made = media(studio, (job(destination), Some(&name)), of, work)?;
     measured(&mut sidecar, &made);
     let mut track = input::Source::of(studio.library.catalogue(), clip.id, &clip.video_path);
     let copy = copied_track(&mut track, destination).unwrap_or_else(|error| {
@@ -196,14 +197,16 @@ fn copied_track(track: &mut input::Source, destination: &Path) -> io::Result<Opt
     Ok(Some(part))
 }
 
-/// Runs `job` in the worker, which holds the name of the clip it writes.
+/// Runs `job` of `clips` in the worker, which holds the name of the clip it writes. What it made of
+/// another clip goes.
 pub(crate) fn media(
     studio: &Studio,
     (job, name): (MediaJob, Option<&ClipName>),
+    clips: &[ClipEntry],
     work: Work<'_>,
 ) -> Result<MediaMade> {
     let job = (ToWorker::Media(job), name);
-    worker::run(&*studio.program, job, work.cancel, &mut |notice| match notice {
+    let made = worker::run(&*studio.program, job, work.cancel, &mut |notice| match notice {
         MediaNotice::Progress(done) => {
             #[expect(clippy::cast_precision_loss, reason = "a part of a thousand")]
             (work.told)(done.min(MEDIA_WHOLE) as f32 / MEDIA_WHOLE as f32);
@@ -211,7 +214,9 @@ pub(crate) fn media(
         }
         MediaNotice::Made(made) => Some(Ok(made)),
         MediaNotice::Failed { reason, detail } => Some(Err((reason, detail))),
-    })
+    })?;
+    is_of(clips).inspect_err(|_| drop(name.map(|name| Scratch(name.video().to_path_buf()))))?;
+    Ok(made)
 }
 
 /// Puts the new clip into the library: `shown` as its picture, then the sidecar, with which it

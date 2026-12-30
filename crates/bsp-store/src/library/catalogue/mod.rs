@@ -56,7 +56,7 @@ mod look;
 mod renames;
 mod rows;
 #[cfg(test)]
-mod seams;
+pub(super) mod seams;
 
 use std::collections::HashSet;
 use std::io;
@@ -225,16 +225,39 @@ impl Catalogue {
     /// for they may be on their way to another name. Such a rename is waited for, however long it
     /// takes (`library::lock`), and a name somebody gave it in Explorer is found by a look.
     pub fn find(&self, id: ClipId, at: &Path) -> Option<Listed> {
-        let _no_rename = ClipLock::take_within(id, None)
+        let held = self
+            .find_locked(id, at)
             .inspect_err(|error| tracing::warn!("The lock of clip {id}: {error}"));
+        // The lock goes first. A clip whose files do not read now is still known.
+        held.ok().and_then(|(_lock, found)| found).or_else(|| self.clip(id))
+    }
+
+    /// [`Self::find`] with the clip's lock, so what its files say holds while the caller has it. Only
+    /// they count here. The look, which may read a whole library, runs without the lock: others
+    /// write to the clip meanwhile, so its files are read again after it.
+    pub(super) fn find_locked(
+        &self,
+        id: ClipId,
+        at: &Path,
+    ) -> io::Result<(ClipLock, Option<Listed>)> {
         let read = |video: &Path| {
             let entry = scan::read_listed(video).ok().filter(|entry| entry.id == id)?;
             Some(Listed { is_here: entry.video_path.exists(), entry })
         };
-        read(at).or_else(|| read(&self.clip(id)?.entry.video_path)).or_else(|| {
-            self.look();
-            self.clip(id)
-        })
+        let in_its_row = || {
+            let stored = self.with(|own| rows::of_clip(own, &self.roots, id))?;
+            read(&settle(stored, &mut Vec::new()).pop()?.entry.video_path)
+        };
+        let lock = ClipLock::take_within(id, None)?;
+        if let Some(found) = read(at).or_else(in_its_row) {
+            return Ok((lock, Some(found)));
+        }
+        drop(lock);
+        self.look();
+        let known = self.clip(id);
+        let lock = ClipLock::take_within(id, None)?;
+        let found = known.and_then(|own| read(&own.entry.video_path).or_else(in_its_row));
+        Ok((lock, found))
     }
 
     /// The next `most` clips whose video is here without a picture of it as it is now, newest

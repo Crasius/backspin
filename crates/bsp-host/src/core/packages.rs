@@ -15,6 +15,7 @@ use super::{Core, Event, Own, Untold};
 use crate::files;
 use crate::keep::Keep;
 use crate::net::places::Places;
+use crate::runner::mail::Letter;
 
 #[expect(clippy::multiple_inherent_impl, reason = "the core's part for packages")]
 impl Core {
@@ -36,9 +37,12 @@ impl Core {
         self.take_over(&new, &done);
     }
 
-    /// Takes a package in, in the place of the one of its id.
+    /// Takes a package in, in the place of the one of its id. What that one was still to hear, the new
+    /// one hears.
     fn put(&mut self, found: Found, choice: Choice) {
         let id = found.package.id.clone();
+        let up = self.addons.get(&id).and_then(|own| own.up.as_ref());
+        let left = up.map(|up| up.mail.events_left()).unwrap_or_default();
         self.close(&id);
         // It was installed again.
         self.removed.remove(&id);
@@ -67,9 +71,15 @@ impl Core {
             condition,
             faults: VecDeque::new(),
         };
+        let listens = own.package.setup.listens.clone();
         self.addons.insert(id.clone(), own);
         self.bind_storage(&id);
         self.untold = Untold::Packages;
+        for event in left {
+            if matches!(&event, Letter::Event { topic, .. } if listens.contains(topic)) {
+                self.wake(&id, event);
+            }
+        }
     }
 
     /// Writes what the user chose of the add-ons down; one that is not kept is only logged.

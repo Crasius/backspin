@@ -15,6 +15,7 @@
 //! elsewhere in the source than in the new file, the sound lies some MB behind what was read of the
 //! video already. One window for all would be read anew at every turn.
 
+use std::fs::File;
 use std::path::Path;
 
 use bsp_model::time::TimeSpan;
@@ -69,6 +70,11 @@ pub struct Trimmer {
 impl Trimmer {
     pub fn open(src: &Path) -> Result<Self> {
         Ok(Self::of(Mp4File::open(src)?))
+    }
+
+    /// The source `file`, open already, which lay at `path`.
+    pub fn of_file(file: File, path: &Path) -> Result<Self> {
+        Ok(Self::of(Mp4File::of_file(file, path)?))
     }
 
     fn of(file: Mp4File) -> Self {

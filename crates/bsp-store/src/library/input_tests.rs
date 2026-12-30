@@ -1,9 +1,12 @@
+use std::cell::RefCell;
 use std::io::Write as _;
 use std::os::windows::fs::FileTimesExt as _;
+use std::rc::Rc;
 
 use bsp_model::clip::{ClipKind, InputOverlay};
 
 use super::*;
+use crate::library::catalogue::seams::{self, Moment};
 use crate::library::{CopyPatch, patch_copy, read_entry, replace_video, scan, update_sidecar};
 use crate::scratch::{Scratch, copy_of, sidecar, write_clip};
 
@@ -272,11 +275,156 @@ fn what_a_program_that_died_left_of_a_cut_goes_at_the_next_look() {
     let left = dead.path().to_owned();
     drop(dead);
     fs::write(&left, b"keys").unwrap();
-    let own = video.with_file_name(".mine.cut");
-    fs::write(&own, b"the user's").unwrap();
 
     assert_eq!(scan(&scratch.paths()).entries, [entry]);
-    assert!(!left.exists() && own.exists());
+    assert!(!left.exists());
     assert!(living.path().exists(), "somebody writes it");
     living.file().write_all(b"keys").unwrap();
+}
+
+/// Regression: a look deleted every hidden file of the clips folder whose name only looked like the
+/// one of a part.
+#[test]
+fn a_look_leaves_the_files_nobody_here_made() {
+    let scratch = Scratch::new("input-part-foreign");
+    let entry = clip(&scratch);
+    let names = [
+        ".mine.cut",
+        ".demo.bspinput.backup.cut",
+        ".demo.bspinput..cut",
+        ".demo.bspinput.1.cut",
+        ".demo.bspinput.1-.cut",
+        ".demo.bspinput.01-1.cut",
+        ".demo.bspinput.1-1.CUT",
+        "..bspinput.1-1.cut",
+        ".bspinput.1-1.cut",
+        "demo.bspinput.1-1.cut",
+        ".demo.jpg.1-1.cut",
+    ];
+    let files = names.map(|name| entry.video_path.with_file_name(name));
+    for own in &files {
+        fs::write(own, b"the user's").unwrap();
+    }
+    let made = staged_path(&entry.video_path).unwrap();
+    assert_eq!(staged_for(&made), Some(entry.video_path));
+
+    scan(&scratch.paths());
+    let gone: Vec<_> = files.iter().filter(|own| !own.exists()).collect();
+    assert_eq!(gone, Vec::<&PathBuf>::new());
+}
+
+/// What was left of a cut is the track of a clip that was made with it, and of no other.
+#[test]
+fn a_part_that_was_left_goes_to_no_clip_that_was_not_made_with_it() {
+    let scratch = Scratch::new("input-part-whose");
+    let whole = clip(&scratch);
+    let of_another = |own: &mut Sidecar| own.source_clip = Some(ClipId::from_u128(7));
+    // As the recorder saves one, as a cut whose input the user removed, and as one that has its own.
+    fs::remove_file(input_path(&whole.video_path)).unwrap();
+    let mut left = Vec::new();
+    let mut leaves = |video: &Path| {
+        let own = staged_path(video).unwrap();
+        fs::write(&own, b"keys").unwrap();
+        left.push(own);
+    };
+    leaves(&whole.video_path);
+    let made = |id, name: &str, change: &dyn Fn(&mut Sidecar)| {
+        let mut own = sidecar(id, "cs2", ClipKind::Auto, 2_000);
+        change(&mut own);
+        write_clip(&scratch.paths(), name, &own, b"a part")
+    };
+    let removed = made(2, "removed", &|own| {
+        of_another(own);
+        own.input_removed = true;
+    });
+    leaves(&removed);
+    let has_one = made(3, "has one", &of_another);
+    fs::write(input_path(&has_one), b"its own").unwrap();
+    leaves(&has_one);
+
+    scan(&scratch.paths());
+    assert_eq!(left.iter().filter(|own| own.exists()).count(), 0);
+    assert!(!input_path(&whole.video_path).exists() && !input_path(&removed).exists());
+    assert_eq!(fs::read(input_path(&has_one)).unwrap(), b"its own");
+}
+
+/// Another program looks between the sidecar of a part and its input track: the part is open, so it is
+/// left to the one that publishes it.
+#[test]
+fn a_look_leaves_a_part_that_is_being_published() {
+    let scratch = Scratch::new("input-part-seen");
+    let entry = clip(&scratch);
+    let mut split = Split::of(&scratch, &entry);
+    let looks = Rc::new(RefCell::new(0));
+    let (own, paths) = (Rc::clone(&looks), scratch.paths());
+    seams::set(move |moment| {
+        if moment == Moment::Published {
+            assert_eq!(scan(&paths).entries.len(), 2, "the part is a clip already");
+            *own.borrow_mut() += 1;
+        }
+    });
+    assert!(split.part(2, || {}));
+    seams::clear();
+    assert_eq!(*looks.borrow(), 1);
+}
+
+/// Regression: a part waited two seconds for another writer of the recording. A rename on a slow
+/// drive took longer, and the split stopped, or a copy came without its input.
+#[test]
+fn whoever_makes_something_of_a_clip_waits_until_nobody_writes_to_it() {
+    let scratch = Scratch::new("input-part-waits");
+    let entry = clip(&scratch);
+    let mut source = Source::of(Catalogue::of(&scratch.paths()), entry.id, &entry.video_path);
+    let video = entry.video_path.with_file_name("part.mp4");
+    fs::write(&video, b"a part").unwrap();
+    let waits = Rc::new(RefCell::new(Vec::new()));
+    let own = Rc::clone(&waits);
+    lock::seam::hears(move |wait| own.borrow_mut().push(wait));
+    source.video().unwrap();
+    assert!(source.track().unwrap().is_some());
+    let part = Some(Part::new(&video).unwrap());
+    write_new_with(sidecar(2, "cs2", ClipKind::Auto, 2_000), &video, (&mut source, part)).unwrap();
+    assert_eq!(*waits.borrow(), [None; 3]);
+}
+
+/// Regression: a clip that has another name since Explorer gave it one is looked for in all folders,
+/// and nobody else could write to it for that long.
+#[test]
+fn nobody_waits_for_a_clip_that_is_looked_for() {
+    let scratch = Scratch::new("input-part-looked-for");
+    let entry = clip(&scratch);
+    let library = Catalogue::of(&scratch.paths());
+    library.look();
+    let mut source = Source::of(Arc::clone(&library), entry.id, &entry.video_path);
+    let in_explorer = |from: &Path, to: &str| {
+        let to = from.with_file_name(to);
+        for own in ["mp4", "json", EXTENSION] {
+            fs::rename(from.with_extension(own), to.with_extension(own)).unwrap();
+        }
+        to
+    };
+    let free = Rc::new(RefCell::new(Vec::new()));
+    let (own, id) = (Rc::clone(&free), entry.id);
+    seams::set(move |moment| {
+        if moment == Moment::RootListed {
+            let other = move || ClipLock::take_within(id, Some(Duration::ZERO)).is_ok();
+            own.borrow_mut().push(std::thread::spawn(other).join().unwrap());
+        }
+    });
+
+    let second = in_explorer(&entry.video_path, "second.mp4");
+    assert_eq!(library.find(entry.id, &entry.video_path).unwrap().entry.video_path, second);
+    let third = in_explorer(&second, "third.mp4");
+    assert_eq!(source.video().unwrap().1, third);
+    let fourth = in_explorer(&third, "fourth.mp4");
+    assert!(source.track().unwrap().is_some());
+    in_explorer(&fourth, "fifth.mp4");
+    let video = entry.video_path.with_file_name("part.mp4");
+    fs::write(&video, b"a part").unwrap();
+    let part = Some(Part::new(&video).unwrap());
+    write_new_with(sidecar(2, "cs2", ClipKind::Auto, 2_000), &video, (&mut source, part)).unwrap();
+    seams::clear();
+    assert!(input_path(&video).exists());
+    let free = free.borrow();
+    assert!(free.len() >= 4 && free.iter().all(|own| *own), "{free:?}");
 }

@@ -8,10 +8,6 @@
 //! **A bucket keeps the id its first copies were recorded under** ([`Memory::name`]), whichever
 //! folder in it the user picks later: the folder is where new clips go, and a copy is read by its
 //! whole name, so the clips of the folder before play and come back as ever.
-//!
-//! **A folder on a share is another matter** ([`File::folder`]). Its copies have one id whatever it is, for
-//! a NAS that got another address, and their names hold under it alone. So what is kept is since when
-//! the folder is this one: what was recorded before and is only due to go stays (`crate::deletes`).
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -28,7 +24,6 @@ use bsp_cloud::settings::{
 use bsp_cloud::{CloudSettings, TargetId};
 use bsp_i18n::Kept;
 use bsp_model::addon::AddonId;
-use bsp_model::time::WallTime;
 use bsp_model::units::Bitrate;
 use bsp_store::AppPaths;
 use bsp_store::json_file::{load_json, save_json};
@@ -49,18 +44,6 @@ struct File {
     /// The ids the copies in the user's buckets are recorded under, by [`bucket_key`].
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     names: BTreeMap<String, TargetId>,
-    /// The folder on a share that passed its test last (module doc).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    folder: Option<Picked>,
-}
-
-/// A folder the user picked.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct Picked {
-    /// Its [`folder_key`].
-    key: String,
-    /// When it passed its first test; `None` for the one that was there before this was kept.
-    since: Option<WallTime>,
 }
 
 /// What was known of a place before the storages were add-ons of the host.
@@ -82,7 +65,6 @@ impl Before {
             measured: self.measured,
             is_paused: false,
             names: name.into_iter().collect(),
-            folder: None,
         };
         save_json(&file_of(paths, addon), &own)
     }
@@ -108,8 +90,6 @@ impl Memory {
         let mut own = loaded.value;
         if own.place != fingerprint(target) {
             own.check = None;
-        } else if own.folder.is_none() {
-            own.folder = folder_key(target).map(|key| Picked { key, since: None });
         }
         let mut memory = Self { path, own };
         memory.name(target);
@@ -169,14 +149,6 @@ fn bucket_key(target: &Target) -> Option<String> {
     Some(format!("bucket-{}", short_digest(&(&own.endpoint, &own.bucket))))
 }
 
-/// What a folder on a share is known by, whoever signs in there and however its path is written; none for
-/// another place.
-fn folder_key(target: &Target) -> Option<String> {
-    let Target::Folder(own) = target else { return None };
-    let path = own.path.trim().replace('/', "\\").to_lowercase();
-    Some(format!("folder-{}", short_digest(&path.trim_end_matches('\\'))))
-}
-
 /// The id the copies at `target` are recorded under, for a bucket when it is first used
 /// ([`Memory::name`]). A folder has one name whatever it is, as its first add-on wrote it: a NAS
 /// that got another address keeps its copies.
@@ -224,23 +196,8 @@ impl Standing {
 
     /// The place passed its test.
     pub(super) fn passed(&mut self, check: TargetCheck) {
-        let (place, key) = (self.place(), folder_key(&self.said.target));
-        self.memory.keep(|own| {
-            if let Some(key) =
-                key.filter(|key| own.folder.as_ref().is_none_or(|had| had.key != *key))
-            {
-                own.folder = Some(Picked { key, since: Some(check.at) });
-            }
-            (own.place, own.check) = (place, Some(check));
-        });
-    }
-
-    /// Since when the folder on the share is this one (module doc); before its test nothing of ours is
-    /// known to lie there.
-    pub(super) fn since(&self) -> Option<WallTime> {
-        let key = folder_key(&self.said.target)?;
-        let had = self.memory.own.folder.as_ref().filter(|had| had.key == key);
-        had.map_or(Some(WallTime::from_unix_millis(i64::MAX)), |had| had.since)
+        let place = self.place();
+        self.memory.keep(|own| (own.place, own.check) = (place, Some(check)));
     }
 
     pub(super) fn measured(&mut self, found: LineMeasurement) {
@@ -368,6 +325,7 @@ pub(super) fn rules(own: &Rules) -> CloudSettings {
 mod tests {
     use backspin_contract::storage::{Age, Days, Folder, S3, Signed};
     use bsp_cloud::target::{Guard, Proof};
+    use bsp_model::time::WallTime;
 
     use super::*;
 
@@ -464,57 +422,6 @@ mod tests {
         save_json(&file_of(&paths, &addon), &File { names, ..File::default() }).unwrap();
         assert_eq!(load(&of("clips", "backspin")).target_id().as_str(), "main");
         assert_eq!(load(&of("clips", "games")).target_id().as_str(), "main");
-        let _removed = std::fs::remove_dir_all(&dir);
-    }
-
-    /// Every folder on a share has the same id, so what is known is since when it is this one: from its
-    /// first test on, however its path is written and whoever signs in, and also after a restart. One
-    /// that was in use before this was kept has always been this one, and before a test of it nothing
-    /// is known to lie there.
-    #[test]
-    fn a_folder_on_a_share_is_known_since_its_first_test() {
-        let dir = std::env::temp_dir().join(format!("bsp-folder-since-{}", std::process::id()));
-        let _absent = std::fs::remove_dir_all(&dir);
-        let paths = AppPaths::new(dir.join("config"), dir.join("local"), dir.join("clips"));
-        let addon = AddonId::new("share").unwrap();
-        let of = |path: &str, user: &str| {
-            let (path, user) = (path.to_owned(), user.to_owned());
-            Target::from(Folder { path, user, ..Folder::default() })
-        };
-        let said = |target: &Target| Storage::new("NAS", target.clone());
-        let load =
-            |target: &Target| Standing::new(said(target), Memory::load(&paths, &addon, target));
-        let at = |millis| Some(WallTime::from_unix_millis(millis));
-        let check = |millis| TargetCheck {
-            at: WallTime::from_unix_millis(millis),
-            can_delete: true,
-            stores_crc64nvme: true,
-            proof: Proof::Checksum,
-            guard: Guard::Condition,
-        };
-        // As the build before this one left it.
-        let (nas, place) = (of(r"\\nas\clips", ""), fingerprint(&of(r"\\nas\clips", "")));
-        let file = File { place, check: Some(check(1)), ..File::default() };
-        save_json(&file_of(&paths, &addon), &file).unwrap();
-        let mut standing = load(&nas);
-        assert_eq!(standing.since(), None);
-
-        standing.declare(said(&of("//NAS/Clips/", "ada")));
-        assert_eq!(standing.since(), None, "the same folder, another user");
-        standing.passed(check(2));
-        assert_eq!(standing.since(), None);
-
-        standing.declare(said(&of(r"\\backup\clips", "")));
-        assert_eq!(standing.since(), at(i64::MAX), "not tested yet");
-        standing.passed(check(3));
-        assert_eq!(standing.since(), at(3));
-        standing.passed(check(4));
-        assert_eq!(standing.since(), at(3), "its first test");
-        assert_eq!(load(&of(r"\\backup\clips", "")).since(), at(3));
-        standing.declare(said(&nas));
-        standing.passed(check(5));
-        assert_eq!(load(&nas).since(), at(5), "back again: what lies there is not known");
-        assert_eq!(load(&S3::default().into()).since(), None, "a bucket has an id of its own");
         let _removed = std::fs::remove_dir_all(&dir);
     }
 

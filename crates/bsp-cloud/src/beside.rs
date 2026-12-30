@@ -55,6 +55,11 @@ pub fn digest_of(json: &[u8]) -> Option<u64> {
     serde_json::from_slice(json).ok().map(|sidecar| digest(&sidecar))
 }
 
+/// What a copy notes of the file at `path` here ([`CloudCopy::sent`]); `None` for one that does not read.
+pub(crate) fn mark_of(extension: &str, path: &Path) -> Option<u64> {
+    if extension == SIDECAR { digest_of(&std::fs::read(path).ok()?) } else { len_of(path) }
+}
+
 /// The files of `entry` that changed since `copy` took them, in the order they are sent, by their
 /// extension; `is_here` while its video is on this PC (module doc).
 pub fn behind(entry: &ClipEntry, copy: &CloudCopy, is_here: bool) -> Vec<(&'static str, PathBuf)> {

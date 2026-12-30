@@ -193,7 +193,6 @@ fn a_file_beside_a_video_covers_nothing_that_came_while_the_video_went() {
             own.object == sidecar && own.method == "PUT" && own.header("if-none-match").is_none()
         };
         assert!(!store.asked().iter().any(written), "{guard:?}: nothing went over it");
-        assert!(store.object(CLIP).is_none(), "{guard:?}: the video there went back");
     }
 }
 

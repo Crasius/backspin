@@ -2,10 +2,14 @@
 //! delete, and in the middle of it.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU32, Ordering};
 
-use bsp_cloud::target::RemoteRef;
 use bsp_cloud::target::fake::{Call, FakeTarget};
 use bsp_cloud::target::share::ShareTarget;
+use bsp_cloud::target::{
+    ByteRange, Hold, ObjectPlan, Piece, PieceDone, Probe, RemoteRef, RemoteStat, Resume, Session,
+    TargetTraits, Unfinished,
+};
 use bsp_cloud::{Objects, TargetId};
 use bsp_model::time::WallTime;
 
@@ -111,15 +115,21 @@ fn a_file_replaced_once_the_video_was_gone_stays() {
     }
 }
 
-/// A copy of an earlier build has no record of what lies beside its video. The sidecar there says
-/// whose it is: this clip's goes, another clip's and what no sidecar names stay.
+/// Regression: a copy of an earlier build has no record of what lies beside its video, and everything
+/// there went with it because the sidecar names the clip. That one says whose it is itself and goes, when it
+/// is this clip's; of a picture or an input track it says nothing: another program may have put it there.
 #[test]
 fn an_old_copy_leaves_what_nobody_can_tell() {
     let place = FakeTarget::new();
-    let own = of_before(&send(&place, (7, b"one"), &BESIDE));
+    let own = of_before(&send(&place, (7, b"one"), &[SIDECAR]));
     assert_eq!(delete_copy(&place, CLIP, &own), Ok(Deleted::Whole));
     assert_eq!(place.objects(), [""; 0]);
 
+    let own = of_before(&send(&place, (7, b"one"), &BESIDE));
+    assert_eq!(delete_copy(&place, CLIP, &own), Ok(Deleted::Video(None)));
+    assert_eq!(place.objects(), [INPUT, LAYOUT_EXTENSION, PICTURE].map(beside));
+
+    let place = FakeTarget::new();
     let own = of_before(&send(&place, (8, b"one"), &BESIDE));
     assert_eq!(delete_copy(&place, CLIP, &own), Ok(Deleted::Video(None)));
     assert_eq!(place.objects().len(), 4, "another clip's");
@@ -142,7 +152,7 @@ fn the_clips_newer_sidecar_goes_with_its_video() {
     assert_eq!(place.objects(), [""; 0]);
 
     place.keep_versions();
-    let own = send(&place, (7, b"one"), &BESIDE);
+    let own = send(&place, (7, b"one"), &[SIDECAR]);
     for title in ["second", "third"] {
         place.put_object(&beside(SIDECAR), &sidecar(7, title));
     }
@@ -370,32 +380,149 @@ fn a_name_in_other_letters_is_the_same_file_on_a_share() {
     assert_eq!((now.left.len(), names_in(&share)), (0, vec!["ace.json".into(), "ace.mp4".into()]));
 }
 
-/// Regression: every folder on a share has one id, so with another folder, a backup of the one before for
-/// one, what was only due to go went from there. What was recorded before the folder was this one stays,
-/// with what a clip that is sent there again comes in the place of; what was recorded since goes.
-#[test]
-fn nothing_that_is_due_goes_from_a_folder_the_user_picked_since() {
-    let dir = bsp_media::test_support::TempDir::new("deletes-moved");
-    let share = ShareTarget::new(&dir.path().to_string_lossy(), None).unwrap();
-    let at = |millis| Some(WallTime::from_unix_millis(millis));
-    let before = send_to(&share, "clip.mp4", b"one");
-    let there = ["clip (2).json", "clip (2).mp4", "clip.json", "clip.mp4"].map(String::from);
-    let share = share.there_since(at(2));
-    // Both were sent before; and only the old one was.
-    for uploaded in [1, 3] {
-        let mut now = send_to(&share, "clip (2).mp4", b"two").in_place_of(Some(before.clone()));
-        now.uploaded = WallTime::from_unix_millis(uploaded);
-        let said = delete_left(&share, CLIP, &mut now).unwrap_err();
-        assert_eq!((said.problem, now.left.len()), (Problem::Rejected, 0), "said once");
-        assert_eq!(names_in(&share), there);
-    }
-    let mut now = send_to(&share, "clip (2).mp4", b"two");
-    now.left = vec![before.clone()];
-    assert_eq!(delete_copy(&share, CLIP, &now), Ok(Deleted::Video(None)), "by hand");
-    assert_eq!(names_in(&share), there[2..]);
+/// The share at a folder of its own under `dir`.
+fn share_at(dir: &std::path::Path, name: &str) -> ShareTarget {
+    std::fs::create_dir_all(dir.join(name).join("clips").join("Test")).unwrap();
+    ShareTarget::new(&dir.join(name).to_string_lossy(), None).unwrap()
+}
 
-    let share = share.there_since(at(1));
-    let mut now = send_to(&share, "clip (2).mp4", b"two").in_place_of(Some(before));
+/// Regression: every folder on a share has one id, so with another folder or drive, a backup of the one
+/// before for one, what was only due to go went from there, by its bytes. By itself a file goes only as the
+/// very one that was recorded, and the old copy stays there whole: with its video, with the sidecar alone,
+/// and with a record of an earlier build, which names no file. The user reads it once. At the place it was
+/// sent to it goes.
+#[test]
+fn an_old_copy_on_a_share_goes_by_itself_only_as_the_files_that_were_recorded() {
+    let dir = bsp_media::test_support::TempDir::new("deletes-moved");
+    let nas = share_at(dir.path(), "nas");
+    let before = send_to(&nas, "clip.mp4", b"one");
+    let there = ["clip (2).json", "clip (2).mp4", "clip.json", "clip.mp4"].map(String::from);
+    for has_video in [true, false] {
+        let backup = share_at(dir.path(), if has_video { "backup" } else { "half a backup" });
+        for name in
+            ["clip.mp4", "clip.json"].iter().filter(|name| has_video || **name != "clip.mp4")
+        {
+            let of = |share: &ShareTarget| share.root().join("clips").join("Test").join(name);
+            std::fs::copy(of(&nas), of(&backup)).unwrap();
+        }
+        let expected = &there[..if has_video { 4 } else { 3 }];
+        let mut now = send_to(&backup, "clip (2).mp4", b"two").in_place_of(Some(before.clone()));
+        let whole = now.clone();
+        let said = delete_left(&backup, CLIP, &mut now).unwrap_err();
+        assert_eq!((said.problem, now.left.len()), (Problem::Rejected, 0), "said once");
+        assert_eq!(names_in(&backup), expected);
+        assert_eq!(delete_copy(&backup, CLIP, &whole), Ok(Deleted::Video(None)), "by hand");
+        assert_eq!(names_in(&backup), expected[2..]);
+    }
+
+    let mut now = send_to(&nas, "clip (2).mp4", b"two");
+    now.left = vec![of_before(&before)];
+    let said = delete_left(&nas, CLIP, &mut now).unwrap_err();
+    assert_eq!((said.problem, now.left.len()), (Problem::Rejected, 0), "an earlier build's");
+    assert_eq!(names_in(&nas), there);
+
+    now.left = vec![before];
+    assert_eq!(delete_left(&nas, CLIP, &mut now), Ok(()));
+    assert_eq!(names_in(&nas), there[..2]);
+}
+
+/// Regression: a long name of Windows has a short one too, and a record under that one named the new copy:
+/// its clip and its bytes were right, and it was deleted as the old one. A hard link stands for it here,
+/// which every volume has.
+#[test]
+fn a_second_name_of_the_new_copy_is_not_the_old_one() {
+    let dir = bsp_media::test_support::TempDir::new("deletes-second-name");
+    let share = share_at(dir.path(), "nas");
+    let now = send_to(&share, "Longfilename.mp4", b"one");
+    let folder = share.root().join("clips").join("Test");
+    let short = folder.join("LONGFI~1.mp4");
+    std::fs::hard_link(folder.join("Longfilename.mp4"), &short).unwrap();
+    std::fs::copy(folder.join("Longfilename.json"), short.with_extension("json")).unwrap();
+    let object = "clips/Test/LONGFI~1.mp4".to_owned();
+    let mut now = now.clone().in_place_of(Some(CloudCopy { object, ..now }));
+    let there = names_in(&share);
     assert_eq!(delete_left(&share, CLIP, &mut now), Ok(()));
-    assert_eq!(names_in(&share), there[..2]);
+    assert_eq!((now.left.len(), names_in(&share)), (0, there));
+}
+
+/// A share with a look at what happens right before a file goes by itself.
+struct Looked<'a> {
+    share: &'a ShareTarget,
+    look: &'a (dyn Fn() + Sync),
+}
+
+impl Target for Looked<'_> {
+    fn traits(&self) -> TargetTraits {
+        self.share.traits()
+    }
+    fn check(&self) -> Result<Probe, TargetError> {
+        self.share.check()
+    }
+    fn begin(&self, object: &ObjectPlan, resume: Option<&Resume>) -> Result<Session, TargetError> {
+        self.share.begin(object, resume)
+    }
+    fn send(&self, session: &Session, piece: Piece<'_>) -> Result<PieceDone, TargetError> {
+        self.share.send(session, piece)
+    }
+    fn finish(
+        &self,
+        session: &Session,
+        pieces: &[PieceDone],
+        crc64nvme: Option<u64>,
+    ) -> Result<RemoteRef, TargetError> {
+        self.share.finish(session, pieces, crc64nvme)
+    }
+    fn abort(&self, session: &Session) -> Result<(), TargetError> {
+        self.share.abort(session)
+    }
+    fn unfinished(&self, object: Option<&str>) -> Result<Vec<Unfinished>, TargetError> {
+        self.share.unfinished(object)
+    }
+    fn stat(&self, remote: &RemoteRef) -> Result<RemoteStat, TargetError> {
+        self.share.stat(remote)
+    }
+    fn read(&self, own: &RemoteRef, at: ByteRange, into: &mut [u8]) -> Result<usize, TargetError> {
+        self.share.read(own, at, into)
+    }
+    fn free_name(&self, name: &str) -> Result<String, TargetError> {
+        self.share.free_name(name)
+    }
+    fn is_one(&self, one: &str, other: &str) -> Result<bool, TargetError> {
+        self.share.is_one(one, other)
+    }
+    fn hold(&self, own: &Recorded) -> Result<Option<Hold>, TargetError> {
+        self.share.hold(own)
+    }
+    fn delete(&self, own: &Recorded) -> Result<(), TargetError> {
+        self.share.delete(own)
+    }
+    fn retire(&self, own: &Recorded) -> Result<(), TargetError> {
+        (self.look)();
+        self.share.retire(own)
+    }
+    fn hang_up(&self) {
+        self.share.hang_up();
+    }
+}
+
+/// Regression: the new copy was looked at, and nothing kept it while the old one was read back and deleted:
+/// a restore of the folder took the new one away in between, and then the old one went. From before the
+/// first file of the old copy goes to after its last nobody can take the new one.
+#[test]
+fn the_new_copy_on_a_share_is_held_while_the_old_one_goes() {
+    let dir = bsp_media::test_support::TempDir::new("deletes-held");
+    let share = share_at(dir.path(), "nas");
+    let before = send_to(&share, "clip.mp4", b"one");
+    let mut now = send_to(&share, "clip (2).mp4", b"two").in_place_of(Some(before));
+    let new = share.root().join("clips").join("Test").join("clip (2).mp4");
+    let looks = AtomicU32::new(0);
+    let look = || {
+        looks.fetch_add(1, Ordering::Relaxed);
+        assert!(std::fs::remove_file(&new).is_err(), "held");
+    };
+    let looked = Looked { share: &share, look: &look };
+    assert_eq!(delete_left(&looked, CLIP, &mut now), Ok(()));
+    assert_eq!(looks.into_inner(), 2, "the video and its sidecar");
+    assert_eq!(names_in(&share), ["clip (2).json", "clip (2).mp4"]);
+    std::fs::remove_file(&new).unwrap();
 }

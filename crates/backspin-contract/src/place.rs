@@ -47,7 +47,7 @@ pub enum Place {
     /// A section of the list on the left of the wall, under its title; the first line, `All
     /// clips`, is the app's. Content: a view, whose [`Node::tools`] stand at the end of the title.
     Rail,
-    /// A button above the wall. It runs with what is shown ([`Subject::Wall`]).
+    /// A button above the wall. It runs with what that shows ([`Subject::Wall`]).
     WallTool,
     /// An entry in a clip's menu, also for a selection. Subject: the clips. Content: entries.
     ClipMenu,
@@ -317,11 +317,7 @@ pub enum Subject {
     Clips(Vec<Clip>),
     /// What the wall shows, by the add-on's own key ([`crate::view::Shows::key`]).
     Shown(String),
-    /// What the wall shows, and how the user narrowed it.
-    Wall {
-        clips: Vec<Clip>,
-        filter: WallFilter,
-    },
+    Wall(Wall),
     /// A game with all its clips, the newest first.
     Library {
         game: String,
@@ -340,6 +336,22 @@ pub enum Subject {
     /// Something this version does not know yet, so it has nothing to show for it.
     #[serde(other)]
     Newer,
+}
+
+/// What the wall shows, without its clips: a library has thousands, and a view asks for those it
+/// draws by their places ([`crate::op::Question::OnWall`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Wall {
+    /// Which wall it is. The clips asked for by it are always those the add-on was told of here,
+    /// whatever the wall shows by then.
+    pub id: u64,
+    /// How the user narrowed it.
+    pub filter: WallFilter,
+    /// How many clips it shows, the newest first.
+    pub count: u32,
+    /// How many there are without the filter and the search.
+    pub all: u32,
 }
 
 /// How the user narrowed the wall with the app's own filter; nothing set is the whole library.

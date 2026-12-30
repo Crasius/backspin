@@ -227,7 +227,7 @@ region("match").about(&own.id)
 Yours fills it, and neither of you knows the other:
 
 ```rust
-app.region("league-of-legends/match", Self::tips);
+app.beside("league-of-legends/match", Self::tips);
 ```
 
 ```rust

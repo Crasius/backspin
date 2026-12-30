@@ -12,6 +12,7 @@ use backspin_contract::op::{
 use backspin_contract::package::{
     Entered, Permission, SettingValue, SettingValues, missing_for, reaches,
 };
+use backspin_contract::place::{Wall, WallFilter};
 use backspin_contract::storage::{Plays, StorageState};
 use backspin_contract::{Blob, decode};
 
@@ -63,6 +64,8 @@ pub(super) struct Library {
     pub(super) plays: RefCell<BTreeMap<ClipId, Plays>>,
     /// What `setup` asks for.
     pub(super) may: RefCell<Vec<Permission>>,
+    /// The clips of every wall the test showed, the first one with the number 1.
+    pub(super) walls: RefCell<Vec<Vec<ClipId>>>,
     /// Whether the add-on heard or saw something of the user ([`Op::needs`]).
     pub(super) knows_user: Cell<bool>,
 }
@@ -165,6 +168,9 @@ impl Library {
                 Answer::Plays(self.plays.borrow().get(&clip).cloned().map(Box::new))
             }
             Question::Described => Answer::Described(Box::new(self.described())),
+            Question::OnWall { wall, first, count } => {
+                Answer::OnWall(self.on_wall(wall, first as usize, count as usize))
+            }
             Question::AboutInput(clip) => {
                 let inputs = self.inputs.borrow();
                 Answer::AboutInput(inputs.get(&clip).map(|(about, _)| Box::new(about.clone())))
@@ -188,6 +194,23 @@ impl Library {
             own.kinds.push(MomentKind { id: moment.kind, one, many, is_sum: moment.count > 0 });
         }
         own
+    }
+
+    /// A wall with these clips, narrowed so.
+    pub(super) fn wall(&self, filter: WallFilter, clips: Vec<ClipId>) -> Wall {
+        let number = |own: usize| u32::try_from(own).unwrap_or(u32::MAX);
+        let (count, all) = (number(clips.len()), number(self.world.clips.borrow().len()));
+        let mut walls = self.walls.borrow_mut();
+        walls.push(clips);
+        Wall { id: walls.len() as u64, filter, count, all }
+    }
+
+    fn on_wall(&self, wall: u64, first: usize, count: usize) -> Vec<Clip> {
+        let walls = self.walls.borrow();
+        let own = usize::try_from(wall).ok().and_then(|own| walls.get(own.checked_sub(1)?));
+        let ids = own.into_iter().flatten().skip(first).take(count);
+        let clips = self.world.clips.borrow();
+        ids.filter_map(|id| clips.iter().find(|clip| clip.id == *id)).cloned().collect()
     }
 
     pub(super) fn find(&self, query: &Query) -> Vec<Clip> {

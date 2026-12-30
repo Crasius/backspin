@@ -1,5 +1,6 @@
 //! What always holds where add-ons stand around, beside and instead of a part of the app.
 
+mod composed;
 mod measure;
 mod regions;
 mod town;
@@ -46,7 +47,7 @@ fn an_area_nobody_stands_in_is_drawn_as_it_is() {
     let page = page();
     assert!(!is_the_coachs(&page));
     assert_eq!(page.state().own.drawn.len(), 3, "each part once");
-    assert_eq!(page.state().places.taken(PLAYER).capacity(), 0, "nothing is made for it");
+    assert!(!page.state().places.taken(PLAYER).has(PLAYER, Some("league")));
 }
 
 #[test]
@@ -77,7 +78,7 @@ fn one_that_shows_nothing_or_too_much_leaves_the_apps_own() {
 }
 
 #[test]
-fn one_that_stopped_is_gone_in_the_same_frame_and_comes_back() {
+fn one_that_stopped_is_gone_in_the_same_frame_and_comes_back_with_a_new_answer() {
     let mut page = coached();
     for condition in [
         Condition::Stopped("crashed".to_owned()),
@@ -88,6 +89,9 @@ fn one_that_stopped_is_gone_in_the_same_frame_and_comes_back() {
         page.step();
         assert!(!is_the_coachs(&page), "{condition:?}");
         page.state().is_now("coach", &Condition::Working);
+        page.step();
+        assert!(!is_the_coachs(&page), "what the one before said is not this one's");
+        page.state().shows("coach", coach());
         page.step();
         assert!(is_the_coachs(&page), "it runs again");
     }
@@ -213,7 +217,8 @@ fn the_one_for_the_game_goes_before_one_for_all_whichever_came_first() {
     assert!(says(&page, "Any game"), "it has the area for all games");
     page.state().places.pick(Pick::of(&of_the_game().added()).expect("it replaces something"));
     page.step();
-    assert!(says(&page, "Any game"), "until the other one answers");
+    assert!(!is_the_coachs(&page), "until it answers the app's own, not somebody else's");
+    assert!(!says(&page, "Any game"));
     page.state().shows("league-coach", words("League"));
     page.step();
     assert!(says(&page, "League") && !says(&page, "Any game"));

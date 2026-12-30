@@ -26,6 +26,7 @@ use super::{Core, Own, Then, Untold, Up};
 use crate::library::fault;
 use crate::runner::input::Inputs;
 use crate::runner::mail::{Letter, Mail};
+use crate::runner::walls::Told;
 use crate::runner::{Life, Run};
 use crate::work::Key;
 
@@ -86,6 +87,7 @@ impl Core {
             refused: Arc::clone(&own.refused),
             stored: Arc::clone(&own.stored),
             inputs: Inputs::default(),
+            walls: Told::default(),
             usage: Arc::clone(&own.usage),
             mail: Arc::clone(&mail),
             life: Arc::clone(&life),

@@ -34,7 +34,7 @@ fn host_of(parts: &mut Parts, ctx: &egui::Context) -> Host {
     let line = std::mem::replace(&mut parts.host, host::HostParts::none());
     let mut host = Host::new(line, ctx, !state.setup_seen);
     host.looks = Looks::new(state.look.clone());
-    host.places.set_picks(state.areas.clone());
+    host.places.set_picks(state.areas.in_force.clone());
     host
 }
 

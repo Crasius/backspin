@@ -1,4 +1,8 @@
 //! What stands beside what is in an area: above it, below it, or at the end of its line.
+//!
+//! What was there keeps the height it needs, and those beside it share the rest: where that is less
+//! than they are high, each scrolls in its part. Where what was there takes any room there is, and at
+//! the end of a line, they have at most half of it.
 
 use backspin_contract::area::Side;
 use backspin_contract::view::Node;
@@ -8,8 +12,8 @@ use egui::{Rect, Ui, pos2, vec2};
 use ui_theme::text;
 use ui_theme::theme::tokens::TypeRole;
 
-use super::levels::{Level, Levels};
-use super::{At, ask_view, draw_view};
+use super::composed::Level;
+use super::{At, Composition, Stand, ask_view, draw_view};
 use crate::limits;
 use crate::nodes::words;
 use crate::painter::{Drawer, Painter};
@@ -54,12 +58,12 @@ impl Sizes {
 pub(super) fn sizes(
     ui: &Ui,
     painter: &mut Painter<'_>,
-    (at, levels): (&At<'_>, &Levels),
+    (at, composed): (&At<'_>, &Composition),
     width: f32,
 ) -> Sizes {
     let (side, gap) = (at.side, at.gap);
     let mut own = Sizes { side, gap, each: Vec::new(), tallest: 0.0 };
-    for (_, shown) in &levels.beside {
+    for (_, shown) in &composed.beside {
         let Ok(level) = shown else {
             own.each.push(if side == Side::InLine { 0.0 } else { LINE });
             continue;
@@ -82,55 +86,66 @@ pub(super) fn sizes(
 pub(super) fn split(
     ui: &Ui,
     painter: &mut Painter<'_>,
-    (at, levels): (&At<'_>, &Levels),
+    stand: &mut Stand<'_>,
     rect: Rect,
 ) -> (Rect, Vec<Rect>) {
-    if levels.beside.is_empty() {
+    let (at, composed) = (stand.at, stand.own);
+    if composed.beside.is_empty() {
         return (rect, Vec::new());
     }
-    let sizes = sizes(ui, painter, (at, levels), rect.width());
-    let room = if sizes.side == Side::InLine { rect.width() } else { rect.height() };
-    // Where the area does not grow with them, each gives as much of itself as they are too large.
-    let is_tight = at.fills || sizes.side == Side::InLine;
-    let part = if is_tight { (room * MOST / sizes.all()).min(1.0) } else { 1.0 };
-    let each = sizes.each.iter().map(|own| (own * part, sizes.gap * part));
+    let sizes = sizes(ui, painter, (at, composed), rect.width());
+    if sizes.side == Side::InLine {
+        return in_line(&sizes, rect);
+    }
+    // What was there has no more than it needs either, so they follow right below it.
+    let most = rect.height();
+    let (own, room) = if at.fills {
+        let room = sizes.all().min(most * MOST);
+        (most - room, room)
+    } else {
+        let own = stand.inmost_high(ui, painter, rect.width()).min(most);
+        (own, sizes.all().min(most - own))
+    };
+    let part = room / sizes.all();
+    let high = own + room;
+    let (whole, mut top) = match sizes.side {
+        Side::Above => {
+            (rect.with_max_y(rect.top() + high).with_min_y(rect.top() + room), rect.top())
+        }
+        Side::Below | Side::InLine => (rect.with_max_y(rect.top() + own), rect.top() + own),
+    };
+    let mut places = Vec::with_capacity(sizes.each.len());
+    for height in &sizes.each {
+        let (height, gap) = (height * part, sizes.gap * part);
+        let before = if sizes.side == Side::Above { 0.0 } else { gap };
+        let own = Rect::from_x_y_ranges(rect.x_range(), top + before..=top + before + height);
+        places.push(own);
+        top += height + gap;
+    }
+    (whole, places)
+}
+
+/// The same at the end of a line.
+fn in_line(sizes: &Sizes, rect: Rect) -> (Rect, Vec<Rect>) {
+    let part = (rect.width() * MOST / sizes.all()).min(1.0);
     let mut own = rect;
     let mut places = Vec::with_capacity(sizes.each.len());
-    match sizes.side {
-        Side::InLine => {
-            for (width, gap) in each.rev() {
-                let left = own.right() - width;
-                places.push(Rect::from_min_max(pos2(left, rect.top()), own.right_bottom()));
-                own.set_right(left - gap);
-            }
-            places.reverse();
-        }
-        Side::Below => {
-            for (height, gap) in each.rev() {
-                let top = own.bottom() - height;
-                places.push(Rect::from_min_max(pos2(rect.left(), top), own.right_bottom()));
-                own.set_bottom((top - gap).max(rect.top()));
-            }
-            places.reverse();
-        }
-        Side::Above => {
-            for (height, gap) in each {
-                let bottom = own.top() + height;
-                places.push(Rect::from_min_max(own.left_top(), pos2(rect.right(), bottom)));
-                own.set_top(bottom + gap);
-            }
-        }
+    for width in sizes.each.iter().rev() {
+        let left = own.right() - width * part;
+        places.push(Rect::from_min_max(pos2(left, rect.top()), own.right_bottom()));
+        own.set_right(left - sizes.gap * part);
     }
+    places.reverse();
     (own, places)
 }
 
 pub(super) fn draw(
     ui: &mut Ui,
     painter: &mut Painter<'_>,
-    (at, levels): (&At<'_>, &Levels),
+    (at, composed): (&At<'_>, &Composition),
     places: &[Rect],
 ) {
-    for ((added, shown), place) in levels.beside.iter().zip(places) {
+    for ((added, shown), place) in composed.beside.iter().zip(places) {
         let level = match shown {
             Ok(level) => level,
             Err(why) => {
@@ -144,7 +159,7 @@ pub(super) fn draw(
             let high = high(ui, painter, (at, level), rect.width()).min(rect.height());
             rect = Rect::from_center_size(rect.center(), vec2(rect.width(), high));
         }
-        draw_view(ui, &mut painter.borrowed(), (level, at.id_of(level)), rect);
+        draw_view(ui, &mut painter.borrowed(), (level, at), rect);
     }
 }
 

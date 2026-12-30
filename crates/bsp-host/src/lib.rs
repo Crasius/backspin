@@ -168,6 +168,7 @@ impl Made {
             library,
             windows: Arc::new(Windows::new(server.notices().clone())),
             running: RwLock::default(),
+            wall: RwLock::default(),
             language: RwLock::new(language.tag.to_owned()),
             limits,
             lines: Lines::new(world.clone()),

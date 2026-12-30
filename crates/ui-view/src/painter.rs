@@ -23,8 +23,8 @@ use egui::{Rect, ScrollArea, Sense, Ui, Vec2, vec2};
 use ui_theme::theme::{self, Palette};
 use ui_widgets::layout::page;
 
-use crate::areas::Stand;
 use crate::areas::nest::Nest;
+use crate::areas::{Spot, Stand, region};
 use crate::controls::drag;
 use crate::controls::menus;
 use crate::limits;
@@ -48,8 +48,10 @@ pub struct Painter<'a> {
     pub parts: &'a mut dyn Parts,
     /// What the view it draws stands around or instead of.
     pub(crate) stand: Option<Stand<'a>>,
-    /// How deep the views are together in which it draws an area of the app.
-    pub(crate) levels: usize,
+    /// What lies around what it draws, where that is an area of the app.
+    pub(crate) nest: Option<Nest>,
+    /// It paints something about a moment ago: nothing in it takes a hand, a key or the focus.
+    pub(crate) is_painted_only: bool,
 }
 
 /// The app's hand on one view: the painter, whose view it is, and what its nodes leave for each
@@ -118,7 +120,16 @@ impl<'a> Painter<'a> {
         pictures: &'a mut dyn Pictures,
         parts: &'a mut dyn Parts,
     ) -> Self {
-        Self { places, pictures, parts, stand: None, levels: 0 }
+        Self { places, pictures, parts, stand: None, nest: None, is_painted_only: false }
+    }
+
+    /// The painter of a page that is the area `area` of the app, about `about`: what it draws there
+    /// in any way has its keys while it is there ([`crate::areas::keys`]) and is closed with it
+    /// ([`Places::left_area`]).
+    #[must_use]
+    pub fn of_area(self, area: &str, about: &About) -> Self {
+        let nest = Nest::default().rooted(Spot { area, about, game: None });
+        Self { nest: Some(nest), ..self }
     }
 
     /// The hand on a view as it stands in `ui`, to ask it something.
@@ -129,7 +140,7 @@ impl<'a> Painter<'a> {
     ) -> (Drawer<'d, 'a>, Id) {
         let (added, about, _) = own;
         let id = view_id(ui, added, about);
-        let nest = Nest::around(added, self.levels);
+        let nest = Nest::around(added, self.nest.as_ref());
         let mut d = Hand::view(self, own, (theme::palette(ui.ctx()), id), nest);
         d.stage.place = seen(ui);
         (d, id)
@@ -144,13 +155,20 @@ impl Painter<'_> {
 
     /// The same for one that stands around or instead of something.
     pub(crate) fn standing<'s>(&'s mut self, stand: Option<Stand<'s>>) -> Painter<'s> {
-        let Self { places, pictures, parts, levels, .. } = self;
-        Painter { places, pictures: &mut **pictures, parts: &mut **parts, stand, levels: *levels }
+        let Self { places, pictures, parts, nest, is_painted_only, .. } = self;
+        Painter {
+            places,
+            pictures: &mut **pictures,
+            parts: &mut **parts,
+            stand,
+            nest: nest.clone(),
+            is_painted_only: *is_painted_only,
+        }
     }
 
-    /// The same for an area of the app inside views that are so deep together.
-    pub(crate) fn deep(&mut self, levels: usize) -> Painter<'_> {
-        Painter { levels, ..self.standing(None) }
+    /// The same for an area of the app that lies in `nest`.
+    pub(crate) fn inside(&mut self, nest: &Nest) -> Painter<'_> {
+        Painter { nest: Some(nest.clone()), ..self.standing(None) }
     }
 
     /// Shows a contribution's view and sends what the user does to it. Nothing while there is
@@ -164,7 +182,7 @@ impl Painter<'_> {
 
     /// Draws a node that came inside something else: a heading of a group, a mark's detail.
     pub fn node(&mut self, ui: &mut Ui, added: &Added, about: &About, node: &Node) {
-        let nest = Nest::around(added, self.levels);
+        let nest = Nest::around(added, self.nest.as_ref());
         let is_filled = fills_its_room(&added.contribution.place);
         let room = if is_filled { Room::Filled } else { Room::Its };
         let id = view_id(ui, added, about);
@@ -173,6 +191,12 @@ impl Painter<'_> {
 
     pub(crate) fn nested(&mut self, ui: &mut Ui, own: OneView<'_>) {
         let OneView { added, about, node, nest, id, room, is_resting } = own;
+        let is_resting = is_resting || self.is_painted_only;
+        if is_resting {
+            // Not even the focus; it looks as before.
+            ui.visuals_mut().disabled_alpha = 1.0;
+            ui.disable();
+        }
         let mut d = Hand::view(self, (added, about, node), (theme::palette(ui.ctx()), id), nest);
         d.stage.is_resting = is_resting;
         let width = ui.available_width();
@@ -304,7 +328,6 @@ impl<'d> PutDown<'d> for Drawer<'d, '_> {
         let most = node.look.max_width.or(node.look.width).unwrap_or(f32::INFINITY);
         let own = Rect::from_min_size(rect.min, vec2(size.x.min(most), size.y));
         self.stage.stands_in(own);
-        self.stage.nest.is_measured();
         self.draw(ui, node, id, area(own));
         done(self, ui);
     }
@@ -314,7 +337,9 @@ impl<'d> PutDown<'d> for Drawer<'d, '_> {
 pub(crate) fn done(d: &mut Drawer<'_, '_>, ui: &mut Ui) {
     d.finish(ui);
     items::keys(d, ui);
-    drag::land(d, ui);
+    if !d.stage.is_resting() {
+        drag::land(d, ui);
+    }
     lifted::follows(d, ui);
 }
 
@@ -372,6 +397,16 @@ impl<'d, 'a> Hand<'d, 'a> {
     /// Whether it takes no input for now.
     pub const fn is_resting(&self) -> bool {
         self.is_resting
+    }
+
+    /// It takes none, for a part of a view that takes none.
+    pub const fn rests(&mut self, is_resting: bool) {
+        self.is_resting = is_resting;
+    }
+
+    /// The id of `node` in the view's own tree.
+    pub fn id_in_view(&self, node: &Node) -> Id {
+        region::id_in((self.root, self.id), node).unwrap_or(self.id)
     }
 
     /// Whether the area `name` stands here now for the first time: each does once.

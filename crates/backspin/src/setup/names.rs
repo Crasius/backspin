@@ -11,13 +11,14 @@ pub(super) struct Name {
     pub(super) handler: String,
 }
 
-/// `clip-menu-send`: one method can stand in several places. What wraps or replaces an area says so:
-/// `replace-backspin-player-coach`.
+/// `clip-menu-send`: one method can stand in several places. In an area it is the hand it is added
+/// with: `replace-backspin-player-coach`.
 pub(super) fn joined(place: &Place, stands: Stands, handler: &str) -> String {
-    let word = match stands {
-        Stands::Around => "Wrap",
-        Stands::Instead => "Replace",
-        Stands::Beside | Stands::Newer => &name_of(place),
+    let word = match (place, stands) {
+        (_, Stands::Around) => "Wrap",
+        (_, Stands::Instead) => "Replace",
+        (Place::Region(_), _) => "Beside",
+        _ => &name_of(place),
     };
     let mut id = String::new();
     for letter in word.chars() {
@@ -103,7 +104,7 @@ mod tests {
             assert_eq!(joined, id, "{name}");
         }
         let region = Place::Region("league/match".into());
-        assert_eq!(joined(&region, Stands::Beside, "view"), "region-league-match-view");
+        assert_eq!(joined(&region, Stands::Beside, "view"), "beside-league-match-view");
         assert_eq!(joined(&region, Stands::Around, "view"), "wrap-league-match-view");
         assert_eq!(joined(&region, Stands::Instead, "view"), "replace-league-match-view");
     }

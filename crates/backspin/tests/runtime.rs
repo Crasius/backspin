@@ -96,7 +96,7 @@ impl ProvideCount for Counts {
 #[test]
 fn two_add_ons_hear_and_call_each_other_in_one_app() {
     let mut game = TestApp::<Game>::named("game");
-    let mut counts = game.beside::<Counts>("counts");
+    let mut counts = game.neighbour::<Counts>("counts");
     game.pick("End", []);
     assert_eq!(game.addon(|own| own.counted.get()), None);
     game.meet(&mut counts);
@@ -145,7 +145,7 @@ mod other {
 #[test]
 fn a_caller_built_for_another_version_is_told_so_in_words() {
     let mut asks = TestApp::<other::Asks>::named("asks");
-    let mut counts = asks.beside::<Counts>("counts");
+    let mut counts = asks.neighbour::<Counts>("counts");
     asks.pick("Add", []);
     asks.meet(&mut counts);
     assert_eq!(asks.failed(), ["test.count/1: `add` was built for another version"]);
@@ -154,7 +154,7 @@ fn a_caller_built_for_another_version_is_told_so_in_words() {
 #[test]
 fn a_provider_that_goes_ends_the_calls_that_wait_for_it() {
     let mut game = TestApp::<Game>::named("game");
-    let mut counts = game.beside::<Counts>("counts");
+    let mut counts = game.neighbour::<Counts>("counts");
     game.pick("End", []);
     game.meet(&mut counts);
     assert!(game.failed().is_empty(), "the other one is at it");

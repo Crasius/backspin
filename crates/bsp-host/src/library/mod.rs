@@ -77,7 +77,7 @@ pub struct Clips {
 }
 
 impl Clips {
-    fn new(mut list: Vec<Arc<Held>>) -> Self {
+    pub(crate) fn new(mut list: Vec<Arc<Held>>) -> Self {
         list.sort_by_key(|held| std::cmp::Reverse((held.clip.created, held.clip.id)));
         let at = list.iter().enumerate().map(|(at, held)| (held.clip.id, at)).collect();
         Self { list, at, described: OnceLock::new() }

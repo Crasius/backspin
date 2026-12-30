@@ -123,7 +123,7 @@ fn at_share(times: &mut [Duration], share: usize) -> f64 {
 fn a_frame_of_the_scrolling_wall_by_day_and_in_groups() {
     let scratch = Scratch::new("measure");
     support::write_wall(&scratch.paths(), CLIPS, 11);
-    let mut walls = [stage(false, &scratch), stage(true, &scratch)];
+    let mut walls = vec![stage(false, &scratch), stage(true, &scratch)];
     let mut times = [Vec::new(), Vec::new()];
     let mut moved = [0; 2];
     for _ in 0..TURNS {

@@ -7,7 +7,7 @@
 //! region("match").about(&own.id).or(self.scoreboard(own))
 //!
 //! // `build-tips`, which has never heard of the page it stands on:
-//! app.region("league-of-legends/match", Self::tips);
+//! app.beside("league-of-legends/match", Self::tips);
 //! // `bracket`, which shows the match its own way:
 //! app.replace("league-of-legends/match", "Bracket", Self::bracket);
 //!
@@ -44,7 +44,16 @@ pub struct Region;
 /// the one this view stands around or instead of: `region(area::PLAYER_PICTURE)`.
 #[track_caller]
 pub fn region(name: impl AreaName) -> View<Region> {
-    let name = full_name(name.name()).or_else(|| lies_here(name.name()));
+    let short = name.name();
+    let ours = full_name(short);
+    if ours.as_ref().is_some_and(|own| !run::opens(own)) {
+        let says = format!(
+            "is not opened to others, who cannot stand in it: write `app.opens(\"{short}\")` into \
+             `setup`"
+        );
+        run::say_once(Level::Error, short, &says);
+    }
+    let name = ours.or_else(|| lies_here(short));
     View::of(name.map_or(Kind::Nothing, |name| Kind::Region { name, subject: Blob::default() }))
 }
 

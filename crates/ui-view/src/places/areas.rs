@@ -4,20 +4,31 @@
 //! - **One replacement for each area** ([`Pick`]). Switching an add-on on picks it for the areas
 //!   nobody has, as they are at that moment; whoever comes later waits, and an update takes nothing.
 //!   One for a single game stands before one for all.
-//! - **An area nobody stands in costs one look** into a map ([`Places::here`]).
-//! - **What an add-on has not answered yet** stands as it was about the subject before, for
-//!   [`STANDS`] and without taking input: a user who steps through clips sees one layout. After that,
-//!   and at once when the add-on stopped, the area is as it was without it ([`Places::stands_now`]).
+//! - **A pick is for exactly what the user saw**: the area, the game, the add-on and the
+//!   contribution. When an update makes something else of the contribution, the pick is not in force,
+//!   and once the host's own list says so it goes.
+//! - **An area nobody stands in costs one look** into a map ([`Places::here`]), and one into which
+//!   areas lie in it ([`Places::taken`]), however many add-ons stand elsewhere.
+//! - **What an add-on has not answered yet** stands as it was about the subject before, in the same
+//!   place, for [`STANDS`] and without taking input: a user who steps through clips sees one layout.
+//!   After that, and at once when the add-on stopped, the area is as it was without it
+//!   ([`Places::stands_now`]).
 
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use backspin_contract::area;
-use backspin_contract::link::{About, Condition};
+use backspin_contract::link::About;
 use backspin_contract::place::{Content, Place, Stands};
+use bsp_view::Id;
 use serde::{Deserialize, Serialize};
 
-use super::{Added, KEEP_FRAMES, Places};
+use super::open::Key;
+use super::shows::is_stopped;
+use super::{Added, Places};
+use crate::areas::nest::{Nest, Root};
+use crate::areas::{Composition, Level, is_for};
+use crate::limits::Size;
 
 /// How long the view about the clip before stands while the add-on has not answered, in seconds.
 pub(crate) const STANDS: f64 = 0.25;
@@ -49,19 +60,56 @@ impl Pick {
         })
     }
 
+    /// Whether it picks `added`, as that is now.
     fn is_of(&self, added: &Added) -> bool {
-        (&*self.addon, &*self.contribution) == (&*added.addon, &*added.contribution.id)
+        let own = &added.contribution;
+        let is_there = matches!(&own.place, Place::Region(area) if *area == self.area);
+        is_there
+            && own.stands == Stands::Instead
+            && own.game == self.game
+            && (&*self.addon, &*self.contribution) == (&*added.addon, &*own.id)
     }
 }
 
 /// Everybody in one region, for all games.
 #[derive(Debug, Default)]
-pub(crate) struct Here {
-    pub beside: Vec<Rc<Added>>,
+pub struct Here {
+    pub(crate) beside: Vec<Rc<Added>>,
     /// The innermost first.
-    pub around: Vec<Rc<Added>>,
+    pub(crate) around: Vec<Rc<Added>>,
     /// Only those the user picked.
-    pub instead: Vec<Rc<Added>>,
+    pub(crate) instead: Vec<Rc<Added>>,
+}
+
+impl Here {
+    fn each(&self) -> impl Iterator<Item = &Rc<Added>> {
+        self.beside.iter().chain(&self.around).chain(&self.instead)
+    }
+}
+
+/// Regions somebody stands in, by their names.
+pub(super) type Within = Rc<Vec<(String, Rc<Here>)>>;
+
+/// Whoever stands in an area and in those that lie in it, whatever game that is for.
+#[derive(Clone, Debug, Default)]
+pub struct Taken(Option<Within>);
+
+impl Taken {
+    /// Whether somebody stands in `area` for `game`.
+    pub fn has(&self, area: &str, game: Option<&str>) -> bool {
+        let own = self.0.iter().flat_map(|own| own.iter()).find(|(name, _)| name == area);
+        own.is_some_and(|(_, here)| here.each().any(|added| is_for(added, game)))
+    }
+}
+
+/// Where a contribution stands: an area or a region in one view, whichever clip or match that is
+/// about at the moment.
+pub(crate) struct Standing<'a> {
+    pub id: Id,
+    /// The outermost area of the app it lies in.
+    pub root: Option<&'a str>,
+    pub about: &'a About,
+    pub now: f64,
 }
 
 /// What a contribution shows in an area in this frame.
@@ -69,17 +117,27 @@ pub(crate) struct Seen {
     pub content: Rc<Content>,
     /// What it is about: the clip before, while it rests.
     pub about: About,
-    /// It takes no input: the add-on has not answered about this one yet.
-    pub is_resting: bool,
+    pub size: Size,
+    /// Since when it takes no input: the add-on has not answered about this one yet.
+    pub since: Option<f64>,
 }
 
-/// What a contribution showed in the last frame.
+/// What a contribution showed in the last frame at one place.
 pub(super) struct Last {
     about: About,
     content: Rc<Content>,
+    size: Size,
     /// Since when it stands without an answer.
     since: Option<f64>,
-    pub(super) frame: u64,
+    frame: u64,
+}
+
+/// A view in an area whose keys work while it is there.
+#[derive(Clone)]
+pub(crate) struct Stood {
+    root: Rc<Root>,
+    pub added: Rc<Added>,
+    pub about: About,
 }
 
 #[expect(clippy::multiple_inherent_impl, reason = "the areas are a topic of their own")]
@@ -105,8 +163,19 @@ impl Places {
                 Stands::Instead | Stands::Newer => {}
             }
         }
-        let all = all.into_iter().map(|(name, here)| (name, Rc::new(here)));
-        self.regions.replace(all.collect());
+        let all: Vec<_> = all.into_iter().map(|(name, here)| (name, Rc::new(here))).collect();
+        let mut within: HashMap<String, Vec<(String, Rc<Here>)>> = HashMap::new();
+        for (name, here) in &all {
+            let ends = name.match_indices('/').map(|(at, _)| at).chain([name.len()]);
+            for outer in ends.filter_map(|end| name.get(..end)) {
+                let own = within.entry(outer.to_owned()).or_default();
+                own.push((name.clone(), Rc::clone(here)));
+            }
+        }
+        let within = within.into_iter().map(|(outer, own)| (outer, Rc::new(own)));
+        self.within.replace(within.collect());
+        self.regions.replace(all.into_iter().collect());
+        self.composed.borrow_mut().clear();
     }
 
     /// Who stands in the region `name`; `None` where nobody does.
@@ -114,21 +183,18 @@ impl Places {
         self.regions.borrow().get(name).cloned()
     }
 
-    /// The names of `area` and of those in it, as far as somebody stands in them. One look into the
-    /// map for all of them, and nothing is allocated while nobody does.
-    pub(crate) fn taken(&self, area: &str) -> Vec<String> {
-        let regions = self.regions.borrow();
-        let own = regions.keys().filter(|name| *name == area || area::is_inside(name, area));
-        own.cloned().collect()
+    /// Who stands in `area` and in those that lie in it: one look for a page with many of them.
+    pub fn taken(&self, area: &str) -> Taken {
+        Taken(self.within.borrow().get(area).cloned())
     }
 
-    /// The regions in which somebody stands and which lie in `outer`.
-    pub(crate) fn inside(&self, outer: &str) -> Vec<(String, Rc<Here>)> {
-        let regions = self.regions.borrow();
-        let inside = regions.iter().filter(|(name, _)| area::is_inside(name, outer));
-        let mut inside: Vec<_> = inside.map(|(name, own)| (name.clone(), Rc::clone(own))).collect();
-        inside.sort_by(|one, other| one.0.cmp(&other.0));
-        inside
+    /// What the area at the place `id` is composed of in this frame, once somebody asked.
+    pub(crate) fn composition(&self, id: Id) -> Option<Rc<Composition>> {
+        self.composed.borrow().get(&id).cloned()
+    }
+
+    pub(crate) fn compose(&self, id: Id, own: Rc<Composition>) {
+        self.composed.borrow_mut().insert(id, own);
     }
 
     /// The replacements the user picked, as the app kept them.
@@ -158,16 +224,55 @@ impl Places {
         self.set_picks(picks);
     }
 
-    /// The add-on `id` was switched on: it gets each area there is now that nobody has.
+    /// The add-on `id` was switched on: it gets each area there is now that nobody has, and those
+    /// it opens itself go to the add-ons that waited for them, by the same rule.
     pub(super) fn takes_free_areas(&self, id: &str) {
-        let own: Vec<Pick> = {
-            let added = self.added.borrow();
-            added.iter().filter(|own| own.addon == id).filter_map(|own| Pick::of(own)).collect()
+        let opened: Vec<String> = {
+            let addons = self.addons.borrow();
+            let own = addons.iter().find(|own| own.package.id == id);
+            own.map(|own| own.package.setup.regions.clone()).unwrap_or_default()
         };
-        for pick in own.into_iter().filter(|pick| self.is_open(&pick.area)) {
+        let wanted: Vec<Pick> = {
+            let added = self.added.borrow();
+            let (own, others): (Vec<_>, Vec<_>) =
+                added.iter().filter_map(|own| Pick::of(own)).partition(|own| own.addon == id);
+            let others = others.into_iter().filter(|own| opened.contains(&own.area));
+            own.into_iter().chain(others).collect()
+        };
+        for pick in wanted.into_iter().filter(|pick| self.is_open(&pick.area)) {
             if !self.is_taken(&pick) {
+                if self.switched.borrow().contains_key(id) {
+                    let mut taken = self.taken_by.borrow_mut();
+                    taken.entry(id.to_owned()).or_default().push(pick.clone());
+                }
                 self.pick(pick);
             }
+        }
+    }
+
+    /// Switching the add-on `id` on failed: what that took is free again.
+    pub(super) fn gives_back_areas(&self, id: &str) {
+        let taken = self.taken_by.borrow_mut().remove(id).unwrap_or_default();
+        if !taken.is_empty() {
+            let picks = self.picks();
+            self.set_picks(picks.iter().filter(|own| !taken.contains(own)).cloned().collect());
+        }
+    }
+
+    /// The host said all there is: the pick of something an add-on that is on has no more goes. One
+    /// of an add-on that is not there at the moment stays, and is not in force.
+    pub(super) fn drop_old_picks(&self) {
+        let picks = self.picks();
+        let kept: Vec<Pick> = {
+            let (added, addons) = (self.added.borrow(), self.addons.borrow());
+            let is_old = |pick: &&Pick| {
+                addons.iter().any(|own| own.is_on && own.package.id == pick.addon)
+                    && !added.iter().any(|added| pick.is_of(added))
+            };
+            picks.iter().filter(|pick| !is_old(pick)).cloned().collect()
+        };
+        if kept.len() < picks.len() {
+            self.set_picks(kept);
         }
     }
 
@@ -200,47 +305,102 @@ impl Places {
         others.any(|own| added.iter().any(|added| own.is_of(added)))
     }
 
-    /// What `added` shows about `about` now; `None` where the area is as it was without it.
-    pub(crate) fn stands_now(&self, added: &Added, about: &About, now: f64) -> Option<Seen> {
-        let content = self.show(added, about.clone());
-        let key = (added.addon.clone(), added.contribution.id.clone());
-        let mut last = self.last.borrow_mut();
+    /// What `added` shows where it stands now; `None` where the area is as it was without it.
+    pub(crate) fn stands_now(&self, added: &Added, at: &Standing<'_>) -> Option<Seen> {
         if self.around().is_host_gone || self.is_stopped(&added.addon) {
-            last.remove(&key);
             return None;
         }
-        let frame = self.frame.get();
-        if let Some(content) = content.filter(|_| self.hears(added, about)) {
-            if *content == Content::Nothing {
-                last.remove(&key);
-                return None;
-            }
-            let (own, kept) = (about.clone(), Rc::clone(&content));
-            last.insert(key, Last { about: own, content: kept, since: None, frame });
-            return Some(Seen { content, about: about.clone(), is_resting: false });
+        let about = at.about;
+        let content = self.show(added, about.clone());
+        let (size, is_heard) = self.settle_view(added, at);
+        if let Some(content) = content.filter(|_| is_heard) {
+            let is_there = *content != Content::Nothing;
+            return is_there.then(|| Seen { content, about: about.clone(), size, since: None });
         }
-        let was = last.get_mut(&key).filter(|own| own.frame + 1 >= frame)?;
-        was.frame = frame;
-        let since = *was.since.get_or_insert(now);
+        // Another clip or match in the same place. An add-on that starts anew has nothing to say
+        // about this one yet, and what it said before is another life's.
+        let last = self.last.borrow();
+        let was = last.get(&name_at(at.id, added)).filter(|own| own.about != *about)?;
+        if was.frame + 1 < self.frame.get() {
+            return None;
+        }
+        let since = was.since.unwrap_or(at.now);
         let (content, about) = (Rc::clone(&was.content), was.about.clone());
-        (now - since < STANDS).then_some(Seen { content, about, is_resting: true })
+        (at.now - since < STANDS).then_some(Seen {
+            content,
+            about,
+            size: was.size,
+            since: Some(since),
+        })
     }
 
-    /// Forgets what was not shown for a while.
-    pub(super) fn forget_areas(&self) {
+    /// The view of `level` was drawn at the place `id`; while it takes no input it has no keys.
+    pub(crate) fn was_drawn(&self, id: Id, level: &Level, is_resting: bool) {
+        let Seen { content, about, size, since } = &level.seen;
+        let own = Last {
+            about: about.clone(),
+            content: Rc::clone(content),
+            size: *size,
+            since: *since,
+            frame: self.frame.get(),
+        };
+        self.last.borrow_mut().insert(name_at(id, &level.added), own);
+        if !is_resting {
+            self.is_heard(&level.nest, &level.added, about);
+        }
+    }
+
+    /// The keys of a view that lies in `nest` work until the next frame.
+    pub(crate) fn is_heard(&self, nest: &Nest, added: &Rc<Added>, about: &About) {
+        if let Some(root) = nest.root().cloned() {
+            let own = Stood { root, added: Rc::clone(added), about: about.clone() };
+            self.stands.borrow_mut().push(own);
+        }
+    }
+
+    /// The views that stood in `area` about `about` in the last frame.
+    pub(crate) fn stood(&self, area: &str, about: &About) -> Vec<Stood> {
+        let is_it = |own: &&Stood| {
+            let root = &own.root;
+            (root.area == area || area::is_inside(&root.area, area)) && root.about == *about
+        };
+        self.stood.borrow().iter().filter(is_it).cloned().collect()
+    }
+
+    /// The user left the page that is the area `area`: everything in it is closed at once.
+    pub fn left_area(&self, area: &str) {
+        let is_in = |root: &str| root == area || area::is_inside(root, area);
+        let gone: Vec<Key> = {
+            let open = self.open.borrow();
+            let gone = open.iter().filter(|(_, own)| own.root.as_deref().is_some_and(is_in));
+            gone.map(|(key, _)| key.clone()).collect()
+        };
+        for key in gone {
+            self.close(&key);
+        }
+        self.stood.borrow_mut().retain(|own| !is_in(&own.root.area));
+        self.stands.borrow_mut().retain(|own| !is_in(&own.root.area));
+        self.composed.borrow_mut().clear();
+    }
+
+    /// A new frame: what is composed is found out anew, and what stood in the last one is known.
+    pub(super) fn begin_areas(&self) {
         let frame = self.frame.get();
-        self.last.borrow_mut().retain(|_, own| own.frame + KEEP_FRAMES >= frame);
+        self.composed.borrow_mut().clear();
+        self.last.borrow_mut().retain(|_, own| own.frame + 1 >= frame);
+        std::mem::swap(&mut *self.stood.borrow_mut(), &mut *self.stands.borrow_mut());
+        self.stands.borrow_mut().clear();
     }
 
     /// Whether the add-on is on and does not run: it crashed, or it cannot run at all.
     fn is_stopped(&self, addon: &str) -> bool {
         let addons = self.addons.borrow();
         let own = addons.iter().find(|own| own.package.id == addon);
-        own.is_none_or(|own| {
-            matches!(
-                own.condition,
-                Condition::Stopped(_) | Condition::Paused(_) | Condition::Cannot(_)
-            )
-        })
+        own.is_none_or(|own| is_stopped(&own.condition))
     }
+}
+
+/// What a contribution at a place is remembered by.
+fn name_at(id: Id, added: &Added) -> Id {
+    id.with((&added.addon, &added.contribution.id))
 }

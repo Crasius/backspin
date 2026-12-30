@@ -98,7 +98,7 @@ Lengths of time are written `secs(3)`, `mins(5)`, `hours(24)` and `millis(250)`.
 const AREAS: &str = "\
 ## The areas of the app
 
-What `app.region(..)`, `app.wrap(..)` and `app.replace(..)` take first: [regions.md](regions.md). \
+What `app.beside(..)`, `app.wrap(..)` and `app.replace(..)` take first: [regions.md](regions.md). \
 Every one can be wrapped. One of a later version can be named already; until Backspin has it, nothing is shown there.";
 
 #[test]
@@ -166,6 +166,7 @@ fn areas(root: &Path) -> String {
         assert!(consts.iter().any(|(own, _)| *own == name), "`area::{name}` is missing");
         let about = match own.gives {
             Gives::Nothing => "",
+            Gives::Game => "`&str`",
             Gives::Clip => "`&Clip`",
             Gives::Clips => "`&[Clip]`",
             Gives::Wall => "`&OnWall`",

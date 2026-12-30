@@ -195,18 +195,20 @@ struct Hold {
     private: u64,
 }
 
-/// The two buffers as the probe holds them, A's and B's.
+/// `game`'s buffer as the probe holds it.
+fn buffer_of(game: &GameId) -> (Arc<SharedRing>, Arc<SessionSpecs>) {
+    let (_, begun) = probe::told();
+    let first = begun.iter().find(|b| b.game == *game).expect("its buffer began");
+    let both = first.ring.upgrade().zip(first.specs.upgrade());
+    both.expect("its buffer lives")
+}
+
+/// The two buffers, A's and B's.
 struct Buffers([(Arc<SharedRing>, Arc<SessionSpecs>); 2]);
 
 impl Buffers {
     fn told(games: &[GameId; 2]) -> Self {
-        let (_, begun) = probe::told();
-        let of = |game: &GameId| {
-            let first = begun.iter().find(|b| b.game == *game).expect("its buffer began");
-            let both = first.ring.upgrade().zip(first.specs.upgrade());
-            both.expect("its buffer lives")
-        };
-        Self([of(&games[0]), of(&games[1])])
+        Self([buffer_of(&games[0]), buffer_of(&games[1])])
     }
 }
 
@@ -498,7 +500,8 @@ fn e2e_multi_two_games_switch_twenty_times_and_keep_each_replay_buffer() {
     multi.two_runs();
     let first = first_hold(&mut multi);
     let opens = seam::encoder_opens();
-    let a_spec = Buffers::told(&multi.games).0[0].1.tracks().expect("A's tracks").video;
+    // B has a buffer by now only if the watcher saw it first.
+    let a_spec = buffer_of(&multi.games[0]).1.tracks().expect("A's tracks").video;
     let (holds, gpu) = switch(&mut multi);
     // A's session began before the switches and B's at its first hold at the latest; a parked
     // run keeps its session (module doc).

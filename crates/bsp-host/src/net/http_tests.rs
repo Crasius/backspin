@@ -155,8 +155,17 @@ impl MediaWork for Copied {
 }
 
 fn send_as(own: &Own, work: &Work, request: HttpRequest) -> Result<HttpReply, Fault> {
+    send_over(&Lines::new(World::default()), own, work, request)
+}
+
+fn send_over(
+    lines: &Lines,
+    own: &Own,
+    work: &Work,
+    request: HttpRequest,
+) -> Result<HttpReply, Fault> {
     let copied = Copied(work.library.get(CLIP).unwrap().video.clone());
-    let reply = send(request, own, &Lines::default(), &copied, work)?;
+    let reply = send(request, own, lines, &copied, work)?;
     decode(&reply.0).map_err(|error| fault(FaultKind::Failed, error.to_string()))
 }
 
@@ -440,6 +449,30 @@ fn what_may_have_arrived_is_called_lost_and_a_question_is_not() {
     let kinds = [&lost, &broken, &refused].map(|fault| fault.kind);
     assert_eq!(kinds, [FaultKind::Lost, FaultKind::Unreachable, FaultKind::Unreachable]);
     assert!(!lost.text.contains(TOKEN) && !broken.text.contains(TOKEN));
+}
+
+/// A service that is asked and told in turn (sign in, begin, complete) hears it all on one
+/// connection.
+#[test]
+fn a_request_that_changes_something_goes_over_the_connection_the_last_one_left_open() {
+    let setting = Setting::new("http-kept");
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    let serving = thread::spawn(move || {
+        let (mut line, _) = listener.accept().unwrap();
+        ["GET", "POST", "DELETE", "POST"].map(|method| {
+            let asked = asked(&line);
+            line.write_all(ok(method).replace("Connection: close\r\n", "").as_bytes()).unwrap();
+            asked.starts_with(method) && !asked.to_ascii_lowercase().contains("transfer-encoding")
+        })
+    });
+    let lines = Lines::new(World::default());
+    for method in ["GET", "POST", "DELETE", "POST"] {
+        let request = HttpRequest { method: method.into(), ..get(url.clone()) };
+        let reply = send_over(&lines, &setting.own, &setting.work, request).unwrap();
+        assert_eq!(reply.body.0, method.as_bytes());
+    }
+    assert_eq!(serving.join().unwrap(), [true; 4]);
 }
 
 /// The connection is taken and nobody ever says a word on it.

@@ -203,6 +203,9 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 ring = { version = "0.17", default-features = false, features = ["alloc"] }
 # Certificates made at test time for the poll client's loopback TLS tests (dev-dependency only).
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
+# Windows' check of a certificate for the connections bsp-cloud opens itself; the crate ureq's
+# `platform-verifier` uses.
+rustls-platform-verifier = { version = "0.7", default-features = false }
 # The cloud module's HTTP client, the workspace's HTTP client (rule `crates`, Dependencies): blocking, no async
 # runtime, TLS through the rustls and ring the workspace already has.
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }

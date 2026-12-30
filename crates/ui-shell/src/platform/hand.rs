@@ -8,7 +8,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetClientRect, GetMessageW, GetWindowRect, IsWindowVisible, MSG,
     PostMessageW, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
     SendMessageW, SetWindowPos, ShowWindowAsync, TranslateMessage, WM_APP, WM_CLOSE,
-    WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_MOUSEWHEEL,
+    WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_MOUSEWHEEL, WM_PAINT,
 };
 use winit::window::Window;
 
@@ -99,7 +99,13 @@ impl Hand {
         unsafe { SendMessageW(self.window(), IS_IN, None, None) }.0 != 0
     }
 
-    fn post(self, message: u32, w: usize) {
+    /// Tells the window that Windows wants it painted; returns when it was.
+    pub(crate) fn paint(self) {
+        // SAFETY: a message to the test's own window, without pointers; the call waits for its thread.
+        unsafe { SendMessageW(self.window(), WM_PAINT, None, None) };
+    }
+
+    pub(crate) fn post(self, message: u32, w: usize) {
         // SAFETY: a message to the test's own window, without pointers.
         unsafe { PostMessageW(Some(self.window()), message, WPARAM(w), LPARAM(0)) }
             .expect("the window is there");

@@ -158,7 +158,7 @@ impl Gallery {
     }
 
     fn high_place(&self) -> View {
-        column((title("Harbor"), text("Won with 13 to 11").when(high(300.0), |look| look.strong())))
+        column((title("Harbor"), text("Won with 13 to 11").when(high(300.0), Roomed::strong)))
     }
 
     fn less_motion(&self) -> View {

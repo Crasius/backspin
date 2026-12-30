@@ -7,10 +7,12 @@ use backspin::test::{Shown, TestApp};
 use super::{Alone, CHAPTERS, Gallery};
 
 type Page<'a> = Shown<'a, Alone>;
+/// What a hand does before the picture is taken.
+type Pose = fn(&mut Page<'_>);
 
 /// What a hand has done to a specimen in another picture of it, by its name and what that shows.
 /// Every state that is a look (`Hover`, `Pressed`) has its pictures without a word here.
-const POSED: &[(&str, &str, fn(&mut Page<'_>))] = &[
+const POSED: &[(&str, &str, Pose)] = &[
     ("widget-button-icon-alone", "hover", |page| _ = page.in_picture("Reload", PointerOver)),
     ("widget-menu", "open", |page| _ = page.in_picture("More", Click)),
     ("widget-select", "open", |page| _ = page.in_picture("Device", Click)),

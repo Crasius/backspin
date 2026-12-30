@@ -169,7 +169,7 @@ pub(crate) fn shot(projects: &[Project], wanted: &Wanted) -> Result {
     std::thread::scope(|scope| {
         let all: Vec<_> = (0..AT_ONCE).map(|_| scope.spawn(draws)).collect();
         let broke = || Err("a picture could not be drawn".to_owned());
-        all.into_iter().map(|own| own.join().unwrap_or_else(|_| broke())).collect()
+        all.into_iter().try_for_each(|own| own.join().unwrap_or_else(|_| broke()))
     })
 }
 

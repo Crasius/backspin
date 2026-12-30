@@ -52,15 +52,15 @@ pub(super) fn draw(
     }
     let (width, height) = frames[0].dimensions();
     let out = BufWriter::new(File::create(file).map_err(|error| wrong(&error))?);
-    let mut film = png::Encoder::new(out, width, height);
-    film.set_color(png::ColorType::Rgba);
-    film.set_depth(png::BitDepth::Eight);
+    let mut encoder = png::Encoder::new(out, width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
     let count = u32::try_from(frames.len()).unwrap_or(u32::MAX);
-    film.set_animated(count, 0).map_err(|error| wrong(&error))?;
-    film.set_frame_delay(1, FRAMES).map_err(|error| wrong(&error))?;
-    let mut film = film.write_header().map_err(|error| wrong(&error))?;
+    encoder.set_animated(count, 0).map_err(|error| wrong(&error))?;
+    encoder.set_frame_delay(1, FRAMES).map_err(|error| wrong(&error))?;
+    let mut writer = encoder.write_header().map_err(|error| wrong(&error))?;
     for own in &frames {
-        film.write_image_data(own).map_err(|error| wrong(&error))?;
+        writer.write_image_data(own).map_err(|error| wrong(&error))?;
     }
-    film.finish().map_err(|error| wrong(&error))
+    writer.finish().map_err(|error| wrong(&error))
 }

@@ -180,7 +180,7 @@ impl Gallery {
     fn face(&self) -> View {
         let letters = Letters::default().size(24.0);
         let faces = [Face::App, Face::Narrow, Face::Plain];
-        column(faces.map(|face| text("Round 24").letters(letters.clone().face(face))))
+        column(faces.map(|face| text("Round 24").letters(letters.face(face))))
     }
 
     fn most_lines(&self) -> View {

@@ -6,17 +6,18 @@
 //!   ... (`Slot`). A name belongs to the clip when the sidecar there has its id. A name with any
 //!   other file is someone else's and stays as it is, and so does a video of the clip that is not
 //!   the one that goes there now.
-//! - **Whole or not there.** The video goes to a temp name, is flushed, read back past Windows'
-//!   cache and compared byte by byte with the video here ([`copy_to_folder`]). Then the sidecar
-//!   takes the name, the picture and the input track follow, and the video's rename comes last. So
-//!   a video under a clip's name is a whole one, whatever cut the copy off, and a copy that starts
-//!   again goes on under the name it took. The names are taken with `create_new`, which never
-//!   replaces a file another program put there meanwhile.
+//! - **Whole or not there.** The video goes to a temp name, written past Windows' cache, and is
+//!   flushed and looked at: its length and its time ([`copy_to_folder`]). Then the sidecar takes the
+//!   name, the picture and the input track follow, and the video's rename comes last. So a video under
+//!   a clip's name is a whole one, whatever cut the copy off, and a copy that starts again goes on
+//!   under the name it took. The names are taken with `create_new`, which never replaces a file
+//!   another program put there meanwhile.
 //! - **There already** ([`find_in_folder`]): the clip's own sidecar with a video of the same length
 //!   and time. The time tells it from a copy another program did not finish, and may be
 //!   `TIME_SLACK_MS` off, since a FAT drive keeps two seconds.
-//! - **Proven** ([`prove_in_folder`]): the video in the folder is read whole and compared with the
-//!   one here at that moment, what belongs to the clip is made complete, and all of it is flushed
+//! - **Proven** ([`prove_in_folder`]) before anything is deleted because of the copy, and only then:
+//!   the video in the folder is read whole past Windows' cache and compared with the one here at that
+//!   moment, what belongs to the clip is made complete, and all of it is flushed
 //!   under its names. A rename alone may still be in a cache when the power goes, and the copy at
 //!   the place the clip leaves is deleted on this yes.
 //! - **Brought up to date** ([`renew_in_folder`]) before the clip leaves the library: the user may
@@ -25,7 +26,7 @@
 //!   folder itself is never created.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, Read as _, Write as _};
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
@@ -103,8 +104,8 @@ pub fn copy_to_folder(
     let dir = root.join(game_folder_name(&entry.sidecar.game));
     fs::create_dir_all(&dir).map_err(|error| failed(root, at_path(error, &dir)))?;
     let temp = dir.join(format!(".{}.tmp", entry.id));
-    let placed = write_checked(&entry.video_path, &temp, told)
-        .and_then(|()| place(root, (entry, sidecar), &temp));
+    let placed =
+        write(&entry.video_path, &temp, told).and_then(|()| place(root, (entry, sidecar), &temp));
     if placed.is_err() {
         // The next copy of the clip writes over it, and every reader skips the name.
         let _left_behind = fs::remove_file(&temp);
@@ -186,7 +187,7 @@ fn is_whole(slot: &Slot, entry: &ClipEntry) -> bool {
     *size == entry.size && off <= TIME_SLACK_MS
 }
 
-/// Gives the checked copy `temp` its name in the folder, after what belongs to it (module doc).
+/// Gives the whole copy `temp` its name in the folder, after what belongs to it (module doc).
 fn place(
     root: &Path,
     (entry, sidecar): (&ClipEntry, &Sidecar),
@@ -259,26 +260,49 @@ fn settle(video: &Path, entry: &ClipEntry, sidecar: &Sidecar) -> io::Result<()> 
     Ok(())
 }
 
-/// Copies `from` to `temp`, flushes it, reads it back and compares it (module doc).
-fn write_checked(from: &Path, temp: &Path, told: Told<'_>) -> io::Result<()> {
-    let mut source = File::open(from).map_err(|error| at_path(error, from))?;
-    let modified = source.metadata()?.modified()?;
-    let mut copy = File::create(temp).map_err(|error| at_path(error, temp))?;
-    let mut buffer = vec![0_u8; STEP];
+/// Copies `from` to `temp` and flushes it (module doc). What was written is at the folder or fails
+/// at once: a share that goes away takes no bytes with it that Windows still held.
+fn write(from: &Path, temp: &Path, told: Told<'_>) -> io::Result<()> {
+    let mut source = past_the_cache(OpenOptions::new().read(true), from)?;
+    let found = source.metadata()?;
+    let mut writes = OpenOptions::new();
+    let writes = writes.write(true).create(true).truncate(true);
+    let mut copy = past_the_cache(writes, temp)?;
+    let mut memory = Aligned::default();
     let mut gone = 0_u64;
     loop {
         go_on(told, gone)?;
-        let read = source.read(&mut buffer)?;
-        if read == 0 {
+        let buffer = memory.whole()?;
+        let read = source.read(buffer)?;
+        // Whole sectors; what is behind the video's last byte goes right after.
+        copy.write_all(buffer.get(..read.next_multiple_of(SECTOR)).unwrap_or_default())?;
+        gone += read as u64;
+        if read < STEP {
             break;
         }
-        copy.write_all(buffer.get(..read).unwrap_or_default())?;
-        gone += read as u64;
     }
-    copy.set_modified(modified)?;
-    flush(temp, &copy)?;
     drop(copy);
-    if is_same(from, temp, &|_| told(gone))? { Ok(()) } else { Err(unlike(temp)) }
+    let copy = OpenOptions::new().write(true).open(temp).map_err(|error| at_path(error, temp))?;
+    copy.set_len(gone)?;
+    copy.set_modified(found.modified()?)?;
+    flush(temp, &copy)?;
+    if gone == found.len() && copy.metadata()?.len() == gone { Ok(()) } else { Err(unlike(temp)) }
+}
+
+fn past_the_cache(options: &mut OpenOptions, path: &Path) -> io::Result<File> {
+    options.custom_flags(PAST_THE_CACHE).open(path).map_err(|error| at_path(error, path))
+}
+
+/// A step's bytes from a sector's border on, as a file read or written past the cache wants them.
+#[derive(Default)]
+struct Aligned(Vec<u8>);
+
+impl Aligned {
+    fn whole(&mut self) -> io::Result<&mut [u8]> {
+        self.0.resize(STEP + SECTOR, 0);
+        let skip = self.0.as_ptr().align_offset(SECTOR);
+        self.0.get_mut(skip..skip + STEP).ok_or_else(|| io::Error::other("no buffer"))
+    }
 }
 
 #[cfg_attr(not(test), expect(unused_variables, reason = "the tests ask which file it was"))]
@@ -295,18 +319,13 @@ fn flush(path: &Path, file: &File) -> io::Result<()> {
 /// Whether `copy`, read from its disk and not from Windows' cache, holds what `from` holds.
 fn is_same(from: &Path, copy: &Path, told: Told<'_>) -> io::Result<bool> {
     let mut source = File::open(from).map_err(|error| at_path(error, from))?;
-    let mut there = OpenOptions::new()
-        .read(true)
-        .custom_flags(PAST_THE_CACHE)
-        .open(copy)
-        .map_err(|error| at_path(error, copy))?;
+    let mut there = past_the_cache(OpenOptions::new().read(true), copy)?;
     let length = source.metadata()?.len();
     if there.metadata()?.len() != length {
         return Ok(false);
     }
-    let mut raw = vec![0_u8; STEP + SECTOR];
-    let skip = raw.as_ptr().align_offset(SECTOR);
-    let buffer = raw.get_mut(skip..skip + STEP).ok_or_else(|| io::Error::other("no buffer"))?;
+    let mut memory = Aligned::default();
+    let buffer = memory.whole()?;
     let mut expected = vec![0_u8; STEP];
     let mut gone = 0_u64;
     loop {
@@ -331,7 +350,7 @@ fn go_on(told: Told<'_>, gone: u64) -> io::Result<()> {
 }
 
 fn unlike(path: &Path) -> io::Error {
-    let what = "what was read back is not what was written";
+    let what = "the file is not what was written";
     at_path(io::Error::new(io::ErrorKind::InvalidData, what), path)
 }
 
@@ -347,6 +366,9 @@ fn failed(root: &Path, error: io::Error) -> CopyError {
     }
 }
 
+#[cfg(test)]
+#[path = "folder_measure.rs"]
+mod measure;
 #[cfg(test)]
 #[path = "folder_tests.rs"]
 mod tests;

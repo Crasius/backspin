@@ -22,7 +22,7 @@
 //! - **What is cut of a track goes with it** ([`Part`]). A part lies in its new clip's folder under
 //!   a hidden name (`.….cut`) until that clip stands there. The program that writes it has it open
 //!   all the time, so one that nobody has open was left by a program that died, and the next look at
-//!   the folders ends what it began ([`end_part`]). Where the new clip stands and only its track has
+//!   the folders ends what it began (`end_part`). Where the new clip stands and only its track has
 //!   not its name yet, it gets it: the clip was published with it. Any other part goes: the user may
 //!   have removed the track since, and would not know of it.
 //! - **No companion is a state**, not an error: clips from before the input layer, clips of a

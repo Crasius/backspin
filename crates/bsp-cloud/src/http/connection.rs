@@ -10,7 +10,7 @@
 //!
 //! # Its memory
 //! A buffer of [`ROOM`] for what goes out and up to two for what comes in, which begin at
-//! [`SMALL`] and double each time one read fills them. All go when the connection falls idle
+//! `SMALL` and double each time one read fills them. All go when the connection falls idle
 //! ([`Transport::is_open`], which `ureq` asks before it keeps one): a kept connection holds none.
 //!
 //! The buffer that goes out begins at a page's border (`crate::pages`), and a body is read right into it

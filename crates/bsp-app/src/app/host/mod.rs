@@ -4,7 +4,7 @@
 //! No add-on code runs here, and nothing here waits: a page asks a place in the frame it draws
 //! ([`ui_view::places`]) and gets what the add-on showed last.
 //!
-//! - [`line`]: the way to `Backspin Host.exe`, started when the first message goes to it, and what
+//! - `line`: the way to `Backspin Host.exe`, started when the first message goes to it, and what
 //!   pages showed last.
 //! - [`manage`]: the Add-ons page.
 //! - [`pages`]: an add-on's page in the navigation and in the settings. [`games`]: its part of a

@@ -1,5 +1,5 @@
 //! The lines a user sorts by ([`Kind::Shelf`]) in the list beside the wall: the app's own line for
-//! everything there is ([`Everything`]), a line that parts it from them, then the add-on's. The
+//! everything there is, a line that parts it from them, then the add-on's. The
 //! arrows walk them all.
 //!
 //! [`Kind::Shelf`]: backspin_contract::view::Kind::Shelf

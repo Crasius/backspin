@@ -11,7 +11,7 @@
 //! the caller's job.
 //!
 //! **Reads.** The samples of a part lie close together, and one read per sample was some 18,000 of
-//! them for 400 MB. Each written track reads its source through a window of its own ([`Ahead`]):
+//! them for 400 MB. Each written track reads its source through a window of its own (`Ahead`):
 //! the new file asks for half a second of the video and then of each sound, and where these begin
 //! elsewhere in the source than in the new file, the sound lies some MB behind what was read of the
 //! video already. One window for all would be read anew at every turn.
